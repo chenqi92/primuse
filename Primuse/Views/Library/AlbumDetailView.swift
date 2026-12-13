@@ -1240,13 +1240,15 @@ struct AlbumDetailView: View {
         .padding(.top, -2)
     }
 
+    @State private var trackPlays = SongPlayCountPage()
+
     private func macTrackTable(_ table: MacAlbumTableRows, viewportWidth: CGFloat, viewportHeight: CGFloat) -> some View {
         let ordinalWidth = MacOrdinalColumn.width(
             for: table.largestTrackNumber, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
         )
         let columns = tableLayout.activeColumns
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
-        let playCounts = columns.contains(.plays) ? PlayHistoryStore.shared.playCountsBySongID : [:]
+        let playCounts = trackPlays.counts
         let sourcesByID = columns.contains(.source)
             ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
             : [:]
@@ -1284,6 +1286,7 @@ struct AlbumDetailView: View {
                 }
             }
         }
+        .songPlayCounts($trackPlays, for: loadedSongs.loadedKey, when: columns.contains(.plays)) { songs }
     }
 
     @ViewBuilder

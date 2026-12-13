@@ -944,7 +944,6 @@
 "cloud_manage_signed_out" = "Вхід не виконано";
 "cloud_manage_credentials_footer" = "Змінивши ідентифікатор або секрет клієнта, спершу збережіть, а потім натисніть «Увійти знову», щоб вони застосувалися.";
 "cloud_setup_inline_desc" = "Цей диск входить через програму, яку ви самі реєструєте на його платформі для розробників. Створивши її, введіть нижче ідентифікатор клієнта.";
-"Wrapped" = "Загорнуто";
 "source_diag_scan_ready_warning" = "Джерело доступне, але перегляньте попередження перед скануванням.";
 "scrape_accuracy_notice" = "Автоматичні результати можуть бути неточними. Якщо вони не збігаються, скористайтеся ручним пошуком і порівняйте тривалість доріжок.";
 "scrape_review_no_parts_message" = "Увімкніть хоча б метадані, обкладинку або текст, а потім виконайте пошук.";
@@ -1322,7 +1321,7 @@
 "theme_color_forest" = "Ліс";
 "tag_editor_next_song %@" = "Далі · %@";
 "source_diag_advice_certificate_suggestion" = "Перевірте сертифікат, а потім довіряйте йому, лише якщо він належить вашому серверу.";
-"playback_history_note" = "Підраховує відтворення, прогрес відтворення яких досяг %1$d секунд, з останніх збережених записів %2$d.";
+"playback_history_note" = "Враховуються відтворення тривалістю від %1$d секунд.";
 "THEME-02 · Doesn't force-tint system controls · Affects only custom buttons, progress bars, active highlights, and ambient fallback" = "ТЕМА-02 · Не примусово тонує елементи керування системою · Впливає лише на спеціальні кнопки, індикатори прогресу, активне підсвічування та резервне середовище";
 "Open-source components used by Primuse" = "Компоненти з відкритим кодом, які використовує Primuse";
 "backfill_keep_app_alive_hint" = "Слухайте будь-яку пісню, щоб продовжити читання тегів";
@@ -2050,7 +2049,6 @@
 "licenses" = "Ліцензії з відкритим кодом";
 "security" = "Безпека";
 "fullscreen_effect_exit" = "Вийти з повноекранного режиму";
-"yearly_card_closing_next_format" = "%@, продовжуймо";
 "ai_primuse_relay_diagnostic_storekit_unverified_detail" = "App Store повернув неперевірену транзакцію програми. Оновіть або перевстановіть авторизовану збірку Apple і повторіть спробу.";
 "tag_editor_lyrics_format_hint" = "Підтримує звичайний текст, LRC [mm:ss.xxx] і ELRC <mm:ss.xxx>word. Наявні часові мітки зберігаються.";
 "navigation_mode_title" = "Навігація";
@@ -2171,7 +2169,7 @@
 "listen_rule_local_history" = "Застосовувати до статистики й рекомендацій на пристрої";
 "listen_rule_local_history_info" = "Якщо ввімкнено, недослухані відтворення не потрапляють до лічильників, рейтингів, часу прослуховування й рекомендацій на пристрої. Якщо вимкнено, як і раніше записується будь-яке відтворення від 30 секунд.";
 "listen_rule_summary_long_track_format" = "%@ або 4 хвилини";
-"playback_history_note_rule_format" = "Підраховує відтворення, що досягли %1$@, з останніх %2$d збережених записів.";
+"playback_history_note_rule_format" = "Враховуються відтворення тривалістю від %1$@.";
 "scrobble_enabled" = "Увімкнути Scrobble";
 "ai_path_mode_append_v1" = "Додайте /v1";
 "ai_playlist_current_section" = "Поточний список відтворення";
@@ -2188,7 +2186,6 @@
 "playback_error_decode" = "Не вдається відтворити цей трек";
 "playback_error_audio_output" = "Зараз не вдається запустити виведення звуку. Можливо, його займає дзвінок або інший застосунок чи навушники підключено неправильно. Перепідключіть навушники або спробуйте ще раз трохи згодом.";
 "Click to switch · Drag the slider below to make it custom" = "Клацніть, щоб переключитися · Перетягніть повзунок нижче, щоб налаштувати його";
-"yearly_wrapped_brand" = "Primuse Загорнуто";
 "relay_import_ready" = "Оригінальне аудіо буде додано до локальної музики на цьому пристрої.";
 "library_default_flat_view" = "Показувати пісні як плоский список за замовчуванням";
 "Name" = "Ім'я";
@@ -2318,7 +2315,6 @@
 "Listening Stats · Medium" = "Статистика прослуховування · Середній";
 "tag_editor_metadata_writeback_checking" = "Перевірка того, де можна зберегти теги та обкладинку…";
 "songs_row_standard" = "Стандарт";
-"yearly_report_title" = "Рік у музиці";
 "lyrics_color" = "Колір тексту";
 "error_cloudkit_record_upload %@" = "Збій завантаження запису CloudKit: %@";
 "lyrics_editor_menu" = "Редагувати текст пісні";
@@ -2339,7 +2335,6 @@
 "server_share_kind_album" = "Альбом";
 "audio_output_type_builtin" = "Вбудований";
 "ssl_trust_fingerprint %@" = "SHA-256: %@";
-"yearly_report_entry_subtitle" = "Подивіться, що сталося з вами та музикою цього року";
 "metadata_status_explanation_title" = "Пояснення статусів";
 "keyboard_shortcuts_click_a_keycap" = "Натисніть клавішу нижче";
 "ai_recommendation_intent_prompt_label" = "Підказка AI";
@@ -2610,7 +2605,7 @@
 "source_diag_config_missing_bucket_suggestion" = "Відредагуйте джерело та введіть назву сегмента в поле шляху.";
 "share_sheet_title" = "Поділіться";
 "library_recommendations_local_fallback_detail" = "Існуючі рекомендації зберігаються спочатку; локальні рекомендації з’являються, якщо жоден не можна використати повторно, не впливаючи на відтворення.";
-"home_stats_glimpse_format" = "Цього тижня прослуховувань: %1$d · %2$@ · %3$d днів";
+"home_stats_glimpse_format" = "%1$d прослуховувань · %2$@ · %3$d днів";
 "Standard HIG accent" = "Стандартний ВИСОКИЙ акцент";
 "carplay_tab_search" = "Пошук";
 "lyrics_editor_line_summary %lld %lld" = "Рядків: %1$lld · Із мітками: %2$lld";
@@ -3053,7 +3048,6 @@
 "scraper_import_file_too_large" = "Файл більший за 2 МБ, тому його не можна імпортувати як джерело метаданих.";
 "scraper_import_file_unreadable" = "Не вдалося прочитати файл. Виберіть файл конфігурації JSON у кодуванні UTF-8.";
 "scrobble_mac_recent_reports_subtitle" = "Нещодавно надіслано до Last.fm / ListenBrainz";
-"View Year in Review" = "Переглянути огляд року";
 "cloud_pending_desc_format" = "Primuse подає заявку на офіційний доступ до відкритої платформи %@. Після підтвердження ви зможете ввійти напряму — слідкуйте за оновленнями. Якщо у вас уже є програма розробника на цій платформі, ви можете ввести облікові дані нижче, щоб спробувати її зараз.";
 "remove_from_playlist" = "Видалити зі списку відтворення";
 "playlist_moved_to_top_one" = "Переміщено вгору";
@@ -3106,7 +3100,6 @@
 "recently_deleted_scraper_configs" = "Конфігурації пошуку метаданих";
 "crossfade" = "Кроссфейд";
 "create" = "Створюй";
-"Year in Review" = "Огляд року";
 "edit" = "Редагувати";
 "queue_all_songs" = "Додати все до черги";
 "ai_enable_audio_transcription" = "Транскрибувати пісню";
@@ -3290,7 +3283,6 @@
 "desktop_widget_sync_explanation_title" = "Увімкнути синхронізацію віджетів робочого столу";
 "source_remove_confirm_message" = "Джерело та записи про його пісні буде видалено з медіатеки. Локальні та віддалені файли залишаться без змін.";
 "onboarding_mac_sources_title" = "З будь-якого місця";
-"Your 2026\n847 hours listened" = "Ваші 2026\n847 годин прослуховування";
 "Restore Defaults" = "Відновити налаштування за замовчуванням";
 "source_cache_all_confirm" = "Завантажити все";
 "source_diag_select_dirs" = "Каталог сканування не вибрано.";
@@ -3438,7 +3430,7 @@
 "cloud_authorizing_hint" = "Це вікно автоматично відкриє браузер каталогів після завершення авторизації. Не закривайте сторінку зворотного виклику в системному браузері.";
 "Off" = "Вимкнено";
 "keyboard_shortcuts_recorder_title" = "Запис швидкого доступу";
-"yearly_report_entry_title" = "Ваш %d рік у музиці";
+"yearly_report_entry_title" = "Статистика прослуховування за %d рік";
 "ai_recommendation_scene_workout" = "Тренування";
 "share_name" = "Назва спільного доступу";
 "search_section_fuzzy" = "Піньїнь / нечіткі збіги";
@@ -3904,7 +3896,7 @@
 "Use artwork palette for NowPlaying / Mini / Desktop Lyrics" = "Використовуйте палітру ілюстрацій для NowPlaying / Mini / Desktop Lyrics";
 "There is no Primuse playback session to resume." = "Немає сеансу відтворення Primuse для відновлення.";
 "stats_no_previous_comparison" = "Немає попереднього періоду для порівняння";
-"onboarding_experience_insights" = "Розумні списки відтворення, статистика прослуховування та річні звіти";
+"onboarding_experience_insights" = "Розумні списки відтворення та статистика прослуховування";
 "radio_batch_paste_from_clipboard" = "Вставити з буфера обміну";
 "keyboard_shortcuts_replace" = "Замінити";
 "lyrics_transcription_models_empty" = "Каталог моделей Google не повернув жодної сумісної моделі транскрипції.";
@@ -3925,7 +3917,7 @@
 "onboarding_sources_dlna" = "Медіасервери UPnP / DLNA у вашій мережі";
 "relay_share_password" = "Пароль слухача";
 "immersive_demo_lyric_16" = "Звук розходиться і знову зустрічається тут";
-"family_sharing_private_history" = "Історія прослуховування / річний звіт";
+"family_sharing_private_history" = "Історія прослуховувань / Статистика прослуховування";
 "L-08 · Two-Line Display" = "L-08 · Дворядковий дисплей";
 "directory_has_lrc" = "Включає файли .lrc";
 "lyrics_transcription_settings_title" = "Транскрипція пісень";
@@ -4131,7 +4123,6 @@
 "source_diag_connection_ok" = "Рукостискання сервера успішне.";
 "synology_connection_method" = "Спосіб підключення";
 "scraper_no_source_title" = "Немає ввімкнених джерел метаданих";
-"Year in Review · Medium" = "Огляд року · Середній";
 "ai_recommendation_status_device_registration_local" = "Помилка реєстрації пристрою; існуючі рекомендації збережено";
 "lyrics_converter_input" = "Вхід";
 "Live Data" = "Живі дані";
@@ -4277,18 +4268,16 @@
 "clear" = "Очистити";
 "tv_remote_siri" = "Siri";
 "yearly_meta_top_songs_sub_format" = "%@ · прослуховувань: %d";
-"yearly_cover_lead_complete" = "Стільки часу ви провели з музикою за рік";
-"yearly_cover_lead_in_progress_format" = "Час із музикою з 1 січня до %@";
 "yearly_growth_more_so_far_format" = "На %d%% більше, ніж за той самий період минулого року";
 "yearly_growth_less_so_far_format" = "На %d%% менше, ніж за той самий період минулого року";
 "yearly_growth_same_so_far" = "Приблизно стільки ж, скільки за той самий період минулого року";
-"yearly_chapter_first_song" = "Перша пісня";
-"yearly_chapter_artists" = "Виконавці року";
-"yearly_chapter_songs" = "Пісні року";
+"yearly_chapter_first_song" = "Перша прослухана пісня";
+"yearly_chapter_artists" = "Найчастіше слухані виконавці";
+"yearly_chapter_songs" = "Найчастіше слухані пісні";
 "yearly_chapter_taste" = "Ваш смак";
 "yearly_chapter_time" = "Коли ви слухаєте";
 "yearly_chapter_moments" = "Яскраві моменти";
-"yearly_chapter_month" = "Ваш музичний місяць";
+"yearly_chapter_month" = "Місяць із найбільшим часом прослуховування";
 "yearly_chapter_sources" = "Звідки ваша музика";
 "yearly_chapter_personality" = "Музична особистість";
 "yearly_chapter_closing" = "Фінал";
@@ -4304,13 +4293,9 @@
 "yearly_time_night_share_format" = "%d%% часу прослуховування — з 18:00 до 6:00";
 "yearly_latest_night_format" = "Найпізніше вночі з вами була «%1$@», %2$@";
 "yearly_moments_session_lead_format" = "%1$@ ви прослухали %2$d пісень поспіль";
-"yearly_moments_streak_lead" = "Найдовша серія за рік";
+"yearly_moments_streak_lead" = "Найдовша серія днів із музикою";
 "yearly_month_lead_format" = "Цього місяця ви слухали %@";
 "yearly_sources_lead_format" = "%d%% часу прослуховування — звідси";
-"yearly_closing_in_progress_title_format" = "%@ ще не закінчився";
-"yearly_closing_in_progress_lead" = "Кожна пісня, яку ви послухаєте, потрапить до цього звіту";
-"yearly_this_year_needs_more_format" = "Послухайте ще %2$d пісень, і з'явиться звіт за %1$@";
-"yearly_not_enough_format" = "Послухайте ще %2$d пісень у %1$@ році, і тут з'явиться музичний підсумок року";
 "yearly_source_deleted" = "Видалено";
 "yearly_source_deleted_unknown" = "Видалені музичні джерела";
 "lyrics_converter_plain_notice" = "Виведення звичайного тексту видаляє синхронізацію та голосову інформацію.";
@@ -6319,7 +6304,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "Настрій прослуховування";
-"stats_clear_recap_message" = "Уся історія прослуховування на цьому пристрої, зокрема річні архіви, буде видалена без можливості відновлення.";
+"stats_clear_recap_message" = "Усю історію відтворення на цьому пристрої буде видалено без можливості відновлення.";
 "stats_moment_busiest_day_format" = "Наймузичніший день — %1$@: усього %2$@";
 "stats_moment_spoken_format" = "А ще %@ аудіокниг і розмовного контенту";
 "stats_moment_streak_format" = "Днів поспіль із музикою: %d";
@@ -6652,7 +6637,7 @@
 "home_filter_bar_follow_sections" = "Знову стежити за розділами головної";
 "player_control_tint_white_theme_note" = "З кольором теми «Білий» елементи керування програвача завжди монохромні.";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Ранжувати за";
 "stats_top_header" = "Топ";
 "stats_previous_week" = "минулого тижня";
@@ -6660,9 +6645,9 @@
 "stats_previous_year" = "минулого року";
 "stats_comparison_format" = "%1$@ проти %2$@";
 "stats_style_title" = "Вигляд статистики";
-"stats_style_report" = "Рік у музиці";
+"stats_style_report" = "Уся статистика";
 "stats_style_charts" = "Графіки";
-"stats_style_footer" = "«Рік у музиці» — увесь рік на одній сторінці. Графіки: прослуховування, календар і рейтинги за тиждень, місяць чи рік, разом із музичними серверами.";
+"stats_style_footer" = "Загальний час, кількість прослуховувань та улюблений виконавець.";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "Відображення";
@@ -8851,10 +8836,10 @@
 "fps_hud_render_format" = "Рендер %d";
 "fps_hud_render_unavailable" = "Рендер –";
 
-"yearly_artwork_title" = "Ілюстрації «Року в музиці»";
+"yearly_artwork_title" = "Ілюстрації до статистики";
 "yearly_artwork_download_inline_format" = "Завантажити ілюстрації (%@)";
 "yearly_artwork_remove" = "Видалити ілюстрації";
-"yearly_artwork_remove_confirm" = "Видалити ілюстрації «Року в музиці»?";
+"yearly_artwork_remove_confirm" = "Видалити ілюстрації до статистики?";
 "yearly_artwork_download_dev_build" = "Збірки для розробки не можуть завантажити пакет ресурсів з App Store. Використовуйте версію з TestFlight або App Store.";
 
 "source_server_search_toggle" = "Онлайн-пошук на сервері";

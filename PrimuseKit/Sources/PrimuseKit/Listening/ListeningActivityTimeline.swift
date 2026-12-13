@@ -5,7 +5,12 @@ public struct ListeningActivityTimeline: Sendable {
         public let date: Date
         public let seconds: TimeInterval
 
-        public init(date: Date, seconds: TimeInterval) {
+        public let count: Int
+        public let hour: Int?
+
+        public init(date: Date, seconds: TimeInterval, count: Int = 1, hour: Int? = nil) {
+            self.count = count
+            self.hour = hour
             self.date = date
             self.seconds = seconds
         }
@@ -37,7 +42,7 @@ public struct ListeningActivityTimeline: Sendable {
         let selected = validEvents.filter { $0.date.timeIntervalSinceReferenceDate >= start.timeIntervalSinceReferenceDate }
         var hours = [Int](repeating: 0, count: 24)
         for event in selected {
-            hours[calendar.component(.hour, from: event.date)] += 1
+            hours[event.hour.flatMap { (0..<24).contains($0) ? $0 : nil } ?? calendar.component(.hour, from: event.date)] += event.count
         }
         hourlyCounts = hours
 
@@ -46,7 +51,7 @@ public struct ListeningActivityTimeline: Sendable {
             var cursor = start
             while cursor.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate {
                 let events = buckets[cursor] ?? []
-                result.append(Day(date: cursor, count: events.count, totalSec: events.reduce(0) {
+                result.append(Day(date: cursor, count: events.reduce(0) { $0 + $1.count }, totalSec: events.reduce(0) {
                     $0 + ($1.seconds.isFinite ? max(0, $1.seconds) : 0)
                 }))
                 guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }

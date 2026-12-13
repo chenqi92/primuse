@@ -8,7 +8,7 @@ import AppKit
 typealias YearlyReportShareImage = NSImage
 #endif
 
-/// 年度报告的章节，按讲述的先后排：听了多久 → 从哪首歌开始 → 听谁、听什么 → 口味 →
+/// 听歌统计的章节，按讲述的先后排：听了多久 → 从哪首歌开始 → 听谁、听什么 → 口味 →
 /// 什么时候听 → 高光 → 哪个月 → 从哪来 → 你是谁 → 谢幕。没有数据的章不出现。
 enum YearlyChapterKind: String, Hashable, CaseIterable {
     case cover, firstSong, artists, songs, taste, time, moments, month, sources, personality, closing
@@ -27,11 +27,11 @@ enum YearlyChapterKind: String, Hashable, CaseIterable {
         case .taste, .personality: return data.personality != nil
         case .time: return recap.peakHour != nil
         case .moments:
-            return (recap.longestSession?.songs ?? 0) >= YearlyReportFacts.minimumSessionSongs
+            return YearlyReportFacts.hasSession(recap.longestSession)
                 || (recap.longestStreak?.days ?? 0) >= YearlyReportFacts.minimumStreakDays
         case .month:
-            // 一年里只在一个月听过歌，「你的音乐月」没有可比的。
-            guard let peak = data.highlights.peakMonth else { return false }
+            // 只在一个月听过歌时没有可比的月份。
+            guard data.scope.range == .all || data.scope.range == .year, let peak = data.highlights.peakMonth else { return false }
             return peak.plays < recap.totals.plays
         case .sources: return !data.sources.isEmpty
         }
@@ -59,9 +59,14 @@ enum YearlyReportFacts {
     /// 连听不到三首算不上「一口气」。
     static let minimumSessionSongs = 3
     static let minimumStreakDays = 3
+
+    static func hasSession(_ session: ListeningRecap.Session?) -> Bool {
+        guard let session else { return false }
+        return session.songs >= minimumSessionSongs && session.seconds > 0
+    }
 }
 
-/// 「最近的状态」要用的东西：只在今年的报告里接在音乐人格后面。
+/// 最近的状态始终只取本机近 30 天。
 struct YearlyReportMood {
     let signals: ListeningMoodSignals
     /// 最近的播放时间，新的在前。
@@ -69,19 +74,20 @@ struct YearlyReportMood {
     let clearedAt: Date?
 }
 
-/// 年度报告：一章接一章从上往下铺开。
+/// 听歌统计按章节从上往下铺开。
 ///
 /// 每章自己画一段从本章底色渐变到下一章底色的背景，整页连成一条色带；章与章之间
-/// 一小段竖线接着。`header` 放在封面那一章最上面（换年份），`footer` 放在最后一章
+/// 一小段竖线接着。`header` 放在封面那一章最上面（换时间范围），`footer` 放在最后一章
 /// 下面（清空记录），都落在同一条色带里。
 struct YearlyReportPages<Header: View, Footer: View>: View {
     let data: YearlyReportData
     var mood: YearlyReportMood?
-    /// 这一年听有声内容的时长；有声内容不进报告的任何一项，只在高光里提一句。
+    /// 有声内容的时长只在高光里单独列出。
     var spokenWordSeconds: TimeInterval = 0
     @ViewBuilder let header: () -> Header
     @ViewBuilder let footer: () -> Footer
 
+    @Environment(MusicLibrary.self) private var library: MusicLibrary?
     @State private var shareItem: ShareImageItem?
 
     var body: some View {
@@ -118,6 +124,14 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                 YearlyThread()
                     .padding(.bottom, 22)
             }
+            if kind == .closing, let mood, mood.signals.plays >= ListeningMoodRefreshPolicy.minimumPlays {
+                ListeningMoodCard(
+                    signals: mood.signals,
+                    recentPlayDates: mood.recentPlayDates,
+                    clearedAt: mood.clearedAt
+                )
+                .padding(.bottom, 30)
+            }
             chapter(kind, number: index)
             if isLast {
                 footer()
@@ -152,45 +166,75 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
         }
     }
 
-    /// 「02 · 年度艺人」。
+    /// 「02 · 最常听的艺人」。
     private func eyebrow(_ number: Int, _ key: String.LocalizationValue) -> String {
         String(format: "%02d", number) + "  ·  " + String(localized: key)
     }
 
-    private var yearText: String { String(data.year) }
+    private func dateLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month().day())
+    }
+
+    private var shareTitle: String {
+        switch data.scope.range {
+        case .week, .month: coverLead ?? data.title
+        case .year, .all: data.title
+        }
+    }
 
     // MARK: 封面
 
     private var coverChapter: some View {
         let totals = data.recap.totals
         return YearlyChapter(
-            eyebrow: String(format: String(localized: "yearly_report_entry_title"), data.year),
+            eyebrow: data.title,
             art: YearlyArt(name: "decor_overview_hourglass", fallbackSymbol: "hourglass", maxWidth: 200, maxHeight: 168),
             lead: [coverLead, growthLine].compactMap { $0 }
         ) {
-            RecapHeroDuration(seconds: totals.seconds, numberSize: 56)
-                .multilineTextAlignment(.center)
+            if totals.seconds > 0 {
+                RecapHeroDuration(seconds: totals.seconds, numberSize: 56)
+                    .multilineTextAlignment(.center)
+            } else {
+                YearlyHeadline(text: ListeningRankText.playCount(totals.plays))
+            }
         } content: {
-            YearlyFigureGrid(figures: [
-                .init(id: "songs", value: totals.uniqueSongs.formatted(), label: String(localized: "stats_unique_songs")),
-                .init(id: "artists", value: totals.uniqueArtists.formatted(), label: String(localized: "stats_recap_figure_artists")),
-                .init(id: "plays", value: totals.plays.formatted(), label: String(localized: "stats_total_plays")),
-                .init(id: "days", value: totals.activeDays.formatted(), label: String(localized: "stats_active_days")),
-            ])
+            YearlyFigureGrid(figures: coverFigures(totals))
         }
     }
 
-    private var coverLead: String {
-        guard data.isInProgress else { return String(localized: "yearly_cover_lead_complete") }
-        return String(
-            format: String(localized: "yearly_cover_lead_in_progress_format"),
-            data.interval.end.formatted(.dateTime.month().day())
-        )
+    private func coverFigures(_ totals: ListeningRecap.Totals) -> [RecapFigureRow.Figure] {
+        var figures: [RecapFigureRow.Figure] = [
+            .init(id: "songs", value: totals.uniqueSongs.formatted(), label: String(localized: "stats_unique_songs")),
+            .init(id: "artists", value: totals.uniqueArtists.formatted(), label: String(localized: "stats_recap_figure_artists")),
+        ]
+        if totals.seconds > 0 {
+            figures.append(.init(id: "plays", value: totals.plays.formatted(), label: String(localized: "stats_total_plays")))
+        } else if totals.uniqueAlbums > 0 {
+            figures.append(.init(id: "albums", value: totals.uniqueAlbums.formatted(), label: String(localized: "stats_rank_albums")))
+        }
+        if totals.activeDays > 0 {
+            figures.append(.init(id: "days", value: totals.activeDays.formatted(), label: String(localized: "stats_active_days")))
+        }
+        return figures
+    }
+
+    private var coverLead: String? {
+        let start: Date
+        if data.scope.range == .all {
+            guard let first = data.highlights.firstPlay else { return nil }
+            start = first.playedAt
+        } else {
+            start = data.interval.start
+        }
+        let end = data.isInProgress ? data.interval.end : data.interval.end.addingTimeInterval(-1)
+        let first = dateLabel(start)
+        let last = dateLabel(end)
+        return first == last ? first : first + " – " + last
     }
 
     /// 今年还没过完就比去年同期，过完了比去年整年。
     private var growthLine: String? {
-        guard let growth = data.growth else { return nil }
+        guard data.scope.range == .year, let growth = data.growth else { return nil }
         let percent = Int((abs(growth) * 100).rounded())
         if growth > 0.05 {
             return String(format: String(localized: data.isInProgress ? "yearly_growth_more_so_far_format" : "yearly_card_growth_more_format"), percent)
@@ -206,18 +250,28 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
     @ViewBuilder
     private func firstSongChapter(_ number: Int) -> some View {
         if let first = data.highlights.firstPlay {
-            let when = first.playedAt.formatted(.dateTime.month().day().hour().minute())
+            let when = first.playedAt.formatted(.dateTime.year().month().day().hour().minute())
             YearlyChapter(
                 eyebrow: eyebrow(number, "yearly_chapter_first_song"),
                 art: YearlyArt(name: "decor_first_song", fallbackSymbol: "play.rectangle.fill", maxWidth: 150, maxHeight: 190),
                 lead: [first.artist.isEmpty ? when : first.artist + "  ·  " + when]
             ) {
                 YearlyHeadline(text: first.title)
+                    .opacity(isUnavailable(first) ? 0.5 : 1)
             }
         }
     }
 
-    // MARK: 年度艺人
+    private func isUnavailable(_ play: ListeningYearHighlights.Play) -> Bool {
+        guard let library, library.isReady else { return false }
+        if let match = data.songs.first(where: { $0.artworkCandidateSongIDs.contains(play.songID) }) {
+            return match.reportUnavailable(in: library)
+        }
+        return !PlayHistoryStore.shared.expandingResolvedSongIDs([play.songID])
+            .contains { library.unobservedVisibleSong(id: $0)?.isPlayable == true }
+    }
+
+    // MARK: 最常听的艺人
 
     @ViewBuilder
     private func artistsChapter(_ number: Int) -> some View {
@@ -225,13 +279,14 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
             YearlyChapter(
                 eyebrow: eyebrow(number, "yearly_chapter_artists"),
                 art: YearlyArt(name: "decor_trophy", fallbackSymbol: "trophy.fill", maxWidth: 180, maxHeight: 170),
-                lead: [String(
+                lead: [leader.totalSec > 0 ? String(
                     format: String(localized: "yearly_card_top_artist_detail_format"),
                     leader.playCount,
                     RecapHeroDuration.format(leader.totalSec)
-                )]
+                ) : ListeningRankText.playCount(leader.playCount)]
             ) {
                 YearlyHeadline(text: leader.title)
+                    .opacity(leader.reportUnavailable(in: library) ? 0.5 : 1)
             } content: {
                 YearlyRankRows(
                     items: data.artists,
@@ -244,7 +299,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
         }
     }
 
-    // MARK: 年度歌曲
+    // MARK: 最常听的歌曲
 
     @ViewBuilder
     private func songsChapter(_ number: Int) -> some View {
@@ -257,6 +312,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                     : String(format: String(localized: "yearly_meta_top_songs_sub_format"), leader.subtitle, leader.playCount)]
             ) {
                 YearlyHeadline(text: leader.title)
+                    .opacity(leader.reportUnavailable(in: library) ? 0.5 : 1)
             } content: {
                 VStack(spacing: 16) {
                     YearlyRankRows(
@@ -340,7 +396,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                     YearlyFactList(facts: [.init(symbol: "moon.stars.fill", text: String(
                         format: String(localized: "yearly_latest_night_format"),
                         latest.title,
-                        latest.playedAt.formatted(.dateTime.month().day().hour().minute())
+                        latest.playedAt.formatted(.dateTime.year().month().day().hour().minute())
                     ))])
                 }
             }
@@ -358,7 +414,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
 
     private func momentsChapter(_ number: Int) -> some View {
         let recap = data.recap
-        let session = recap.longestSession.flatMap { $0.songs >= YearlyReportFacts.minimumSessionSongs ? $0 : nil }
+        let session = YearlyReportFacts.hasSession(recap.longestSession) ? recap.longestSession : nil
         let streak = recap.longestStreak.flatMap { $0.days >= YearlyReportFacts.minimumStreakDays ? $0 : nil }
         let facts = momentFacts(session: session, streak: streak)
         let headline: String
@@ -367,7 +423,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
             headline = RecapHeroDuration.format(session.seconds)
             lead = String(
                 format: String(localized: "yearly_moments_session_lead_format"),
-                session.start.formatted(.dateTime.month().day()),
+                dateLabel(session.start),
                 session.songs
             )
         } else {
@@ -394,10 +450,10 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
         if session != nil, let streak {
             facts.append(.init(symbol: "flame.fill", text: String(format: String(localized: "stats_moment_streak_format"), streak.days)))
         }
-        if recap.totals.activeDays > 1, let day = recap.busiestDay {
+        if recap.totals.activeDays > 1, let day = recap.busiestDay, day.seconds > 0 {
             facts.append(.init(symbol: "calendar", text: String(
                 format: String(localized: "stats_moment_busiest_day_format"),
-                day.date.formatted(.dateTime.month().day()),
+                dateLabel(day.date),
                 RecapHeroDuration.format(day.seconds)
             )))
         }
@@ -420,7 +476,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                 art: YearlyArt(name: String(format: "month_%02d", peak.month), fallbackSymbol: "calendar", maxWidth: 340, maxHeight: 164),
                 lead: monthLead(peak)
             ) {
-                YearlyHeadline(text: monthName(peak.month))
+                YearlyHeadline(text: peak.start.formatted(.dateTime.year().month(.wide)))
             }
         }
     }
@@ -431,15 +487,6 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
             lead.append(String(format: String(localized: "yearly_card_peak_month_top_format"), song.title))
         }
         return lead
-    }
-
-    private func monthName(_ month: Int) -> String {
-        guard (1...12).contains(month) else {
-            return String(format: String(localized: "yearly_month_n_format"), month)
-        }
-        // 先拼成普通字符串：直接写插值字面量会被当成带占位符的键「yearly_month_%lld」。
-        let key = "yearly_month_\(month)"
-        return String(localized: String.LocalizationValue(key))
     }
 
     // MARK: 音乐源
@@ -464,6 +511,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                 lead: hasDuration ? [String(format: String(localized: "yearly_sources_lead_format"), percent(top))] : []
             ) {
                 YearlyHeadline(text: top.name)
+                    .opacity(top.isDeleted ? 0.5 : 1)
             } content: {
                 if sources.count > 1 {
                     VStack(spacing: 14) {
@@ -503,15 +551,6 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(YearlyReportPalette.accent)
-
-                    if let mood, mood.signals.plays >= ListeningMoodRefreshPolicy.minimumPlays {
-                        ListeningMoodCard(
-                            signals: mood.signals,
-                            recentPlayDates: mood.recentPlayDates,
-                            clearedAt: mood.clearedAt
-                        )
-                        .padding(.top, 8)
-                    }
                 }
             }
         }
@@ -519,7 +558,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
 
     @MainActor
     private func share(_ personality: MusicPersonality) {
-        let card = YearlyPersonalityShareCard(year: data.year, personality: personality)
+        let card = YearlyPersonalityShareCard(title: shareTitle, personality: personality)
             .environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
@@ -537,16 +576,9 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
         YearlyChapter(
             eyebrow: String(localized: data.isInProgress ? "yearly_chapter_to_be_continued" : "yearly_chapter_closing"),
             art: YearlyArt(name: "decor_curtain_close", fallbackSymbol: "music.note", maxWidth: 340, maxHeight: 180),
-            lead: [data.isInProgress
-                ? String(localized: "yearly_closing_in_progress_lead")
-                : String(format: String(localized: "yearly_card_closing_next_format"), String(data.year + 1))]
+            lead: []
         ) {
-            YearlyHeadline(
-                text: data.isInProgress
-                    ? String(format: String(localized: "yearly_closing_in_progress_title_format"), yearText)
-                    : String(localized: "yearly_card_closing_thanks"),
-                style: data.isInProgress ? .title : .title2
-            )
+            YearlyHeadline(text: String(localized: "yearly_card_closing_thanks"), style: .title2)
         }
     }
 }
@@ -576,12 +608,12 @@ struct YearlyReportBackdrop: View {
 
 /// 音乐人格的分享图：固定深色，竖版 360 × 640 点，按 3 倍渲染成 1080 × 1920。
 private struct YearlyPersonalityShareCard: View {
-    let year: Int
+    let title: String
     let personality: MusicPersonality
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(verbatim: String(format: String(localized: "yearly_report_entry_title"), year))
+            Text(verbatim: title)
                 .font(.system(size: 13, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(YearlyReportPalette.accent)
@@ -632,36 +664,6 @@ private struct YearlyPersonalityShareCard: View {
 private struct ShareImageItem: Identifiable {
     let id = UUID()
     let images: [YearlyReportShareImage]
-}
-
-// MARK: - 一月自动弹出的报告
-
-/// 去年报告的那一年，给 `fullScreenCover(item:)` 用。
-struct YearlyReportYear: Identifiable {
-    let year: Int
-    var id: Int { year }
-}
-
-/// 一月自动弹出的去年报告：就是「听歌统计」这一页，单独开一屏，右上角关掉。
-struct YearlyReportScreen: View {
-    let year: Int
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ListeningStatsView(initialYear: year, showsManagement: false)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .accessibilityLabel(Text("close"))
-                    }
-                }
-        }
-    }
 }
 
 // MARK: - 叫法

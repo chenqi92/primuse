@@ -158,9 +158,7 @@ struct PlaylistDetailView: View {
     }
 
     /// 歌单里存着的顺序 —— 手动重排改的是它,不跟随下面的显示排序。
-    private var storedSongs: [Song] {
-        library.playlistSongs(playlist.id)
-    }
+    private var storedSongs: [Song] { library.playlistSongs(playlist.id) }
 
     var isReorderingSongs: Bool { songOrderDraft != nil }
 
@@ -202,23 +200,19 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 界面上看到的顺序。「我喜欢」默认按添加日期倒序，其他歌单默认保持歌单顺序；
-    /// 播放全部 / 加入队列 / 离线下载 / 导出也一并按看到的顺序走 —— 用户按的是
-    /// 眼前这一列,不是歌单里存的那一列。
+    /// 播放、入队、下载和导出沿用显示顺序。「我喜欢」默认最新添加在前，其他歌单默认保持歌单顺序。
     var songs: [Song] {
         guard let order = displaySortOrder else { return storedSongs }
         let usesPlayCounts = order.criterion == .playCount
         let key = PlaylistSortedSongsCache.Key(
-            content: library.playlistContentVersion,
-            playlistID: playlist.id,
-            order: order,
-            playCountsVersion: usesPlayCounts ? PlayHistoryStore.shared.playCountsVersion : 0
+            content: library.playlistContentVersion, playlistID: playlist.id, order: order,
+            playCountsVersion: usesPlayCounts ? songPlays.revision : 0
         )
         return sortedSongsCache.songs(for: key) {
             // 置顶的歌在任何排序下都排在最上面(#412), 彼此按置顶先后; 其余照所选排序。车机照同一份排。
             displayOrder.arranged(
                 storedSongs, pinned: library.pinnedSongIDs(forPlaylist: playlist.id),
-                sortValues: usesPlayCounts ? SongListSortValues(playCountsBySongID: playCountsBySongID) : .empty
+                sortValues: usesPlayCounts ? SongListSortValues(playCountsBySongID: songPlays.counts) : .empty
             )
         }
     }
@@ -311,9 +305,12 @@ struct PlaylistDetailView: View {
         library.pendingEntryCount(forPlaylist: playlist.id)
     }
 
-    /// 按播放次数排序和 macOS 的曲目表都要读它,所以放在平台分支之外。
-    private var playCountsBySongID: [String: Int] {
-        PlayHistoryStore.shared.playCountsBySongID
+    @State private var songPlays = SongPlayCountPage()
+    private var needsPlayCounts: Bool {
+        #if os(macOS)
+        if tableLayout.activeColumns.contains(.plays) { return true }
+        #endif
+        return displaySortOrder?.criterion == .playCount
     }
 
     /// nil = 保持歌单自己的顺序。
@@ -505,6 +502,9 @@ struct PlaylistDetailView: View {
         .songLocationReader(songLocation, revision: displayEntries.map(\.id))
         #endif
         .onDisappear { songLocation.cancel() }
+        .songPlayCounts($songPlays, for: PlaylistSortedSongsCache.ContentKey(
+            content: library.playlistContentVersion, playlistID: playlist.id
+        ), when: needsPlayCounts) { await library.playlistSongsOffTheMain(playlist.id, order: .playlist) }
         .task(id: initialLocationID) {
             guard let initialLocationID, consumedInitialLocationID != initialLocationID else { return }
             consumedInitialLocationID = initialLocationID
@@ -1971,10 +1971,8 @@ struct PlaylistDetailView: View {
     private func macTableRows() -> MacTableRows {
         let order = displaySortOrder
         let key = MacTableRowsCache.Key(
-            content: library.playlistContentVersion,
-            playlistID: playlist.id,
-            order: order,
-            playCountsVersion: order?.criterion == .playCount ? PlayHistoryStore.shared.playCountsVersion : 0,
+            content: library.playlistContentVersion, playlistID: playlist.id, order: order,
+            playCountsVersion: order?.criterion == .playCount ? songPlays.revision : 0,
             findText: findText
         )
         return macTableRowsCache.rows(for: key, make: makeMacTableRows)
@@ -1997,7 +1995,7 @@ struct PlaylistDetailView: View {
     /// 有限的高度, 每次布局都要把整张歌单逐行估一遍高度, 「我喜欢」这种上千首的歌单一点进去
     /// 主线程就卡死。这里按页面的滚动位置只建可见的一段行, 上下用占位撑出整张表的高度。
     private func macSongTable(_ table: MacTableRows, viewportWidth: CGFloat, viewportHeight: CGFloat) -> some View {
-        let playCounts = playCountsBySongID
+        let playCounts = songPlays.counts
         // 置顶的歌给「取消置顶」, 其余给「置顶」; 镜像与文件夹歌单都没有。
         let pinned = pinnedSongIDSet
         let indexColumnWidth = MacOrdinalColumn.width(

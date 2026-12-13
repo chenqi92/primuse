@@ -61,9 +61,8 @@
 "ext.widget.lyrics.empty.subtitle"         = "가사가 있는 곡을 재생하면 표시됩니다";
 
 "ext.widget.stats.displayName"             = "감상 통계";
-"ext.widget.stats.description"             = "최근 30일간의 재생 수와 가장 많이 들은 곡.";
+"ext.widget.stats.description"             = "이번 달 재생 횟수와 가장 많이 들은 곡입니다.";
 "ext.widget.stats.eyebrow"                 = "이번 달 감상";
-"ext.widget.stats.last30Days"              = "최근 30일";
 "ext.widget.stats.plays"                   = "회 재생";
 "ext.widget.stats.totalTime"               = "총 재생 시간";
 "ext.widget.stats.hoursFormat"             = "%d시간";
@@ -74,13 +73,13 @@
 "ext.widget.sources.eyebrow"               = "음악 소스";
 "ext.widget.sources.indexed"               = "곡 색인됨";
 
-"ext.widget.wrapped.displayName"           = "연간 리포트";
-"ext.widget.wrapped.description"           = "한 해 동안의 감상을 요약했습니다.";
-"ext.widget.wrapped.headline"             = "당신의 %@\n%d시간 감상";
+"ext.widget.wrapped.displayName"           = "전체 청취 통계";
+"ext.widget.wrapped.description"           = "총 청취 시간, 재생 횟수와 가장 많이 들은 아티스트입니다.";
+"ext.widget.wrapped.headline"             = "총 %@ 청취\n%d회 재생";
 "ext.widget.wrapped.topArtist"             = "최다 감상 · %@";
-"ext.widget.wrapped.viewReport"            = "연간 리포트 보기";
-"ext.widget.wrapped.empty.title"           = "연간 데이터 생성 중";
-"ext.widget.wrapped.empty.subtitle"        = "더 많은 곡을 들으면 연간 리포트가 공개됩니다";
+"ext.widget.wrapped.viewReport"            = "전체 청취 통계 보기";
+"ext.widget.wrapped.empty.title"           = "아직 기록이 없습니다";
+"ext.widget.wrapped.empty.subtitle"        = "곡을 재생하면 청취 통계가 표시됩니다.";
 
 "ext.widget.recent.displayName"            = "최근 재생";
 "ext.widget.recent.description"            = "최근 재생한 앨범을 홈 화면에 바로 배치하세요.";
@@ -759,7 +758,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "이 서버는 메타데이터에 필요한 파일 끝부분의 범위 읽기를 지원하지 않습니다.";
 "metadata.rangeRead.error.invalidRangeResponse" = "이 서버가 메타데이터 읽기에 대해 잘못된 바이트 범위 응답을 반환했습니다.";
 "ext.widget.live" = "라이브";
-"ext.widget.wrapped.brand" = "PRIMUSE WRAPPED";
+"ext.widget.wrapped.brand" = "Primuse · 전체 청취 통계";
 "audio.quality.lossless" = "무손실";
 "audio.quality.standard" = "표준";
 "audio.bit_depth.padded" = "%1$@ (실제 %2$@)";

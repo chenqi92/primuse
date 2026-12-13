@@ -15,13 +15,27 @@ struct LibraryListRows: Sendable, Equatable {
     static let empty = LibraryListRows(ids: [], sections: [], revision: 0)
 }
 
-/// 歌曲页「播放次数」排序用的计数(歌曲 id → 本机播放次数,播放记录折出来的)。
-/// 比较只看修订号:计数一换,页面给的修订号就换,不必逐项比字典。
+/// 歌曲页「播放次数」排序用的有界快照或后台批量读取入口。仅比较数据版本。
 struct LibrarySongPlayCounts: Sendable, Equatable {
     let revision: UUID?
     let counts: [String: Int]
+    var historyVersion: UInt64?
+    var resolution: Int?
+    var read: (@Sendable ([String]) throws -> [String: Int])?
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && lhs.historyVersion == rhs.historyVersion && lhs.resolution == rhs.resolution
+    }
+}
+
+extension LibrarySongPlayCounts {
+    @MainActor
+    init(history: PlayHistoryStore) {
+        let reader = history.lifetimeStatsReader()
+        self.init(revision: nil, counts: reader == nil ? history.playCountsBySongID : [:],
+                  historyVersion: history.playCountsVersion, resolution: history.resolutionRevision)
+        if let reader { read = { try reader($0).mapValues(\.playCount) } }
+    }
 }
 
 /// 列表模型的数据来源:怎么取整列的行号、怎么按行号物化、哪些变化要重查。
@@ -64,7 +78,11 @@ struct LibrarySongListQuery: LibraryListQuery {
         case .sorted(let order, let scope):
             list = try catalog.songRowList(order: order, scope: scope, sourceRanking: sourceRanking)
         case .playCounts(let counts, let ascending, let scope):
-            list = try catalog.songRowList(playCounts: counts.counts, ascending: ascending, scope: scope)
+            if let read = counts.read {
+                list = try catalog.songRowList(readPlayCounts: read, ascending: ascending, scope: scope)
+            } else {
+                list = try catalog.songRowList(playCounts: counts.counts, ascending: ascending, scope: scope)
+            }
         case .scope(let scope): list = try catalog.rowList(scope)
         case .album(let albumID): list = try catalog.albumSongRowList(albumID: albumID)
         case .artist(let artistID): list = try catalog.artistSongRowList(artistID: artistID)

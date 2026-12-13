@@ -17,30 +17,16 @@ struct ListeningHistoryView: View {
     @MainActor @Observable
     final class Model {
         var timeline: Timeline?
-        private(set) var visibleDays: [Timeline.Day] = []
-        private(set) var visibleLimit = 100
-        private(set) var paginationTriggerID: String?
-        // crash-pattern: allow song-id-collection-property 仅存历史记录里按原 ID 找不到的条目映射，规模以播放历史不重复缺失曲目为界
-        private(set) var resolvedSongIDs: [String: String] = [:]
+        var totals: [Date:ListeningLedger.Total] = [:]
+        var hasPrevious = false
+        var hasNext = false
+        var first: PlayHistoryStore.Entry?
+        var last: PlayHistoryStore.Entry?
+        var page = 0
+        var loading = false
+        // crash-pattern: allow song-id-collection-property 仅当前页 50 条历史的本机候选
+        var resolvedSongIDs: [String: String] = [:]
         fileprivate var loaded: Request?
-
-        func setTimeline(_ timeline: Timeline) {
-            self.timeline = timeline
-            updatePage()
-        }
-
-        func rowAppeared(_ id: String) {
-            guard let paginationTriggerID, let timeline,
-                  id == paginationTriggerID || id == visibleDays.last?.entries.last?.id else { return }
-            visibleLimit = min(timeline.count, visibleLimit + 100)
-            updatePage()
-        }
-
-        private func updatePage() {
-            guard let timeline else { return }
-            visibleDays = timeline.visibleDays(limit: visibleLimit)
-            paginationTriggerID = timeline.paginationTriggerID(limit: visibleLimit)
-        }
     }
 
     fileprivate struct Request: Equatable {
@@ -57,13 +43,15 @@ struct ListeningHistoryView: View {
     /// 曲库进了歌、删了歌才重认;这页开着时新记下的播放是本机的歌,不为它重认。
     private struct ResolutionRequest: Equatable {
         let hasTimeline: Bool
+        let first: String?
+        let last: String?
         let libraryCollection: Int
         let catalogMembership: UInt64
     }
 
     private var resolutionRequest: ResolutionRequest {
         ResolutionRequest(
-            hasTimeline: model.timeline != nil,
+            hasTimeline: model.timeline != nil, first: model.first?.id, last: model.last?.id,
             libraryCollection: library?.visibleSongCollectionRevision ?? 0,
             catalogMembership: library?.catalogHost?.revisions.membership ?? 0
         )
@@ -101,14 +89,18 @@ struct ListeningHistoryView: View {
 
     private var historyList: some View {
         List {
-            ForEach(model.visibleDays) { day in
+            if model.hasPrevious {
+                Button { Task { await refresh(request, moving: -1) } } label: {
+                    Label("keyboard_shortcut_navigate_back", systemImage: "chevron.up")
+                }.disabled(model.loading)
+            }
+            ForEach(model.timeline?.days ?? []) { day in
                 Section {
                     ForEach(day.entries) { entry in
                         ListeningHistoryRow(entry: entry, resolvedSongID: model.resolvedSongIDs[entry.songID])
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
-                            .onAppear { model.rowAppeared(entry.id) }
                     }
                 } header: {
                     dayHeader(day)
@@ -116,7 +108,13 @@ struct ListeningHistoryView: View {
                         .listRowInsets(EdgeInsets())
                 }
             }
+            if model.hasNext {
+                Button { Task { await refresh(request, moving: 1) } } label: {
+                    Label("keyboard_shortcut_navigate_forward", systemImage: "chevron.down")
+                }.disabled(model.loading)
+            }
         }
+        .id(model.page)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: 1000)
@@ -146,8 +144,8 @@ struct ListeningHistoryView: View {
 
     private func daySummary(_ day: Timeline.Day) -> some View {
         HStack(spacing: 12) {
-            Text(ListeningRankText.playCount(day.playCount))
-            Text(ListeningRankText.duration(day.listenedSeconds))
+            Text(ListeningRankText.playCount(model.totals[day.date]?.count ?? day.playCount))
+            Text(ListeningRankText.duration(model.totals[day.date]?.seconds ?? day.listenedSeconds))
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -173,22 +171,37 @@ struct ListeningHistoryView: View {
         today = calendar.startOfDay(for: Date())
     }
 
-    private func refresh(_ request: Request) async {
-        guard model.loaded != request else { return }
-        let live = store.entries
-        let worker = Task.detached(priority: .userInitiated) {
-            let entries = PlayHistoryArchiver.completeHistory(live: live, clearedAt: request.clearedAt)
-            return Timeline(entries: entries, calendar: request.calendar,
-                            playedAt: { $0.playedAt }, listenedSeconds: { $0.listenedSec })
+    private func refresh(_ request: Request, moving: Int = 0) async {
+        guard moving != 0 || request != model.loaded else { return }
+        let first = model.first, last = model.last
+        model.loading = true
+        defer { model.loading = false }
+        do {
+            let ledger = try await store.historyDatabase()
+            let (entries, totals, more) = try await Task.detached(priority: .userInitiated) {
+                let records = try ledger.page(
+                    before: moving > 0 ? last.map { ($0.playedAt,$0.id) } : nil,
+                    after: moving < 0 ? first.map { ($0.playedAt,$0.id) } : nil, limit: 51
+                )
+                let page = moving < 0 ? records.suffix(50) : records.prefix(50)
+                let entries = page.map(PlayHistoryStore.Entry.init(play:))
+                let totals = try ledger.dayTotals(entries.map(\.playedAt),calendar:request.calendar)
+                return (entries,totals,records.count > 50)
+            }.value
+            guard !Task.isCancelled, request == self.request else { return }
+            model.timeline = Timeline(entries:entries,calendar:request.calendar,
+                                      playedAt:{ $0.playedAt },listenedSeconds:{ $0.listenedSec })
+            model.totals = totals
+            model.resolvedSongIDs = [:]
+            model.hasPrevious = moving > 0 || (moving < 0 && more)
+            model.hasNext = moving < 0 || more
+            model.page = moving == 0 ? 0 : model.page + moving
+            model.first = entries.first
+            model.last = entries.last
+            model.loaded = request
+        } catch {
+            plog("Listening history: \(error.localizedDescription)")
         }
-        let timeline = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, request == self.request else { return }
-        model.setTimeline(timeline)
-        model.loaded = request
     }
 
     private func resolveMissingSongs(_ request: ResolutionRequest) async {
@@ -237,6 +250,8 @@ private struct ListeningHistoryRow: View {
                 .buttonStyle(.plain)
             } else {
                 historyRowLabel(entry, song: song)
+                    .opacity(0.5)
+                    .accessibilityAddTraits(.isStaticText)
             }
         }
         .accessibilityElement(children: .combine)

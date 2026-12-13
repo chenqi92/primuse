@@ -58,10 +58,9 @@
 "ext.widget.lyrics.empty.subtitle"         = "播放帶歌詞的歌曲後顯示";
 
 "ext.widget.stats.displayName"             = "聆聽統計";
-"ext.widget.stats.description"             = "最近 30 天的播放量與最常聽";
+"ext.widget.stats.description"             = "本月播放次數和最常聽的歌曲。";
 "ext.widget.stats.eyebrow"                 = "本月聆聽";
-"ext.widget.stats.last30Days"              = "過去 30 天";
-"ext.widget.stats.plays"                   = "首播放";
+"ext.widget.stats.plays"                   = "次播放";
 "ext.widget.stats.totalTime"               = "總時長";
 "ext.widget.stats.hoursFormat"             = "%d 小時";
 "ext.widget.stats.topThisMonth"            = "本月最常聽";
@@ -71,13 +70,13 @@
 "ext.widget.sources.eyebrow"               = "音樂來源";
 "ext.widget.sources.indexed"               = "首已索引";
 
-"ext.widget.wrapped.displayName"           = "年度報告";
-"ext.widget.wrapped.description"           = "你的年度聆聽總結";
-"ext.widget.wrapped.headline"             = "你的 %@\n已聽 %d 小時";
+"ext.widget.wrapped.displayName"           = "全部統計資料";
+"ext.widget.wrapped.description"           = "累計聆聽時間、播放次數和最常聽的藝人。";
+"ext.widget.wrapped.headline"             = "已聽 %@\n播放 %d 次";
 "ext.widget.wrapped.topArtist"             = "最常聽 · %@";
-"ext.widget.wrapped.viewReport"            = "查看年度報告";
-"ext.widget.wrapped.empty.title"           = "年度資料產生中";
-"ext.widget.wrapped.empty.subtitle"        = "多聽一些歌曲後揭曉你的年度報告";
+"ext.widget.wrapped.viewReport"            = "查看全部統計資料";
+"ext.widget.wrapped.empty.title"           = "暫無聽歌記錄";
+"ext.widget.wrapped.empty.subtitle"        = "播放歌曲後就能看到聽歌統計。";
 
 "ext.widget.recent.displayName"            = "最近播放";
 "ext.widget.recent.description"            = "把最近播放的專輯直接放到桌面上";
@@ -756,7 +755,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "此伺服器不支援讀取中繼資料所需的檔案尾端範圍。";
 "metadata.rangeRead.error.invalidRangeResponse" = "此伺服器回傳的位元組範圍回應無效，無法讀取中繼資料。";
 "ext.widget.live" = "直播";
-"ext.widget.wrapped.brand" = "PRIMUSE 年度回顧";
+"ext.widget.wrapped.brand" = "Primuse · 全部統計資料";
 "audio.quality.lossless" = "無損";
 "audio.quality.standard" = "標準";
 "audio.bit_depth.padded" = "%1$@（實際 %2$@）";

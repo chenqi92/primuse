@@ -431,7 +431,6 @@
 "Update Available" = "มีการอัปเดตแล้ว";
 "Use artwork palette for NowPlaying / Mini / Desktop Lyrics" = "ใช้จานสีอาร์ตเวิร์กสำหรับเนื้อเพลง NowPlaying / Mini / Desktop";
 "Valid format" = "รูปแบบที่ถูกต้อง";
-"View Year in Review" = "ดูภาพรวมทั้งปี";
 "Vintage Vinyl" = "ไวนิลวินเทจ";
 "Waiting for valid JSON" = "กำลังรอความถูกต้อง JSON";
 "When on, keeps existing title, artist, album, and cover" = "เมื่อเปิด จะเก็บชื่อเพลง ศิลปิน อัลบั้ม และปกที่มีอยู่ไว้";
@@ -444,13 +443,9 @@
 "Wine in hand, I ask the sky" = "ไวน์ในมือฉันถามท้องฟ้า";
 "Word-by-Word Lyrics" = "เนื้อเพลงแบบซิงค์รายคำ";
 "Switches the output device to each song's sample rate; some devices ignore it" = "สลับอุปกรณ์เอาต์พุตไปใช้อัตราสุ่มตัวอย่างของแต่ละเพลง อุปกรณ์บางตัวอาจไม่ทำตาม";
-"Wrapped" = "ห่อแล้ว";
 "Write Timeout" = "หมดเวลาเขียน";
 "Write sidecar files next to source tracks" = "เขียนไฟล์ไซด์คาร์ถัดจากแทร็กต้นฉบับ";
-"Year in Review" = "ปีแห่งการทบทวน";
-"Year in Review · Medium" = "ทบทวนทั้งปี · ปานกลาง";
 "You're up to date" = "คุณทันสมัยแล้ว";
-"Your 2026\n847 hours listened" = "ฟังแล้ว 2026\n847 ชั่วโมงของคุณ";
 "Yu Xi Tan" = "หยู ซี ตัน";
 "a11y_button_generic" = "ปุ่ม";
 "a11y_close_lyrics" = "ซ่อนเนื้อเพลง";
@@ -1399,7 +1394,7 @@
 "family_sharing_leave" = "ลาออก / ยุบแฟมิลี่แพ็ก";
 "family_sharing_manage" = "เชิญสมาชิก / จัดการ";
 "family_sharing_private_header" = "ในพื้นที่เท่านั้น";
-"family_sharing_private_history" = "ประวัติการฟัง/รายงานประจำปี";
+"family_sharing_private_history" = "ประวัติการเล่น / สถิติการฟัง";
 "family_sharing_private_liked" = "เพลงที่ชอบ";
 "family_sharing_private_settings" = "EQ / เสียงเชิงพื้นที่ / การตั้งค่าความเร็ว";
 "family_sharing_scope_footer" = "✓ ครอบครัวมองเห็นและแก้ไขได้; — อยู่ในพื้นที่ และไม่เคยอัปโหลดไปยังแพ็กครอบครัว";
@@ -1651,7 +1646,7 @@
 "home_similar_to_format" = "คล้ายกับ %@";
 "home_source_pipeline" = "การประมวลผลแหล่งที่มา";
 "home_sources_title" = "แหล่งที่มา";
-"home_stats_glimpse_format" = "สัปดาห์นี้เล่น %1$d · %2$@ · %3$d วัน";
+"home_stats_glimpse_format" = "เล่น %1$d ครั้ง · %2$@ · %3$d วัน";
 "home_title" = "หน้าแรก";
 "home_todays_pick_title" = "รายการเด็ดวันนี้";
 "home_top_artists_title" = "ฟังบ่อยๆ";
@@ -2597,7 +2592,7 @@
 "onboarding_add_first_source" = "เพิ่มแหล่งที่มาแรกของคุณ";
 "onboarding_experience_devices" = "AirPlay, DLNA, Apple TV และการเล่นในรถยนต์";
 "onboarding_experience_footer" = "จัดระเบียบคลังเพลงของคุณและเพลิดเพลินกับมันได้ทุกที่ - ใช้เฉพาะคุณสมบัติที่คุณต้องการเท่านั้น";
-"onboarding_experience_insights" = "เพลย์ลิสต์อัจฉริยะ สถิติการฟัง และรายงานประจำปี";
+"onboarding_experience_insights" = "เพลย์ลิสต์อัจฉริยะและสถิติการฟัง";
 "onboarding_experience_media" = "เสียงแบบไม่สูญเสีย เนื้อเพลงที่ประสานคำ และมิวสิควิดีโอ";
 "onboarding_experience_title" = "มากกว่าการฟังบนโทรศัพท์ของคุณ";
 "onboarding_later" = "อาจจะภายหลัง";
@@ -2748,7 +2743,7 @@
 "source_card_unreachable_add_route_hint" = "แหล่งนี้ตั้งค่าไว้เฉพาะที่อยู่ในเครือข่ายภายใน แก้ไขแล้วเพิ่มที่อยู่สาธารณะ เพื่อให้เล่นได้แม้อยู่นอกเครือข่ายนั้น";
 "playlist_unreachable_notice" = "บางเพลงมาจากแหล่งที่เชื่อมต่อไม่ได้บนเครือข่ายปัจจุบัน เพลงที่ยังไม่ได้ดาวน์โหลดลงอุปกรณ์นี้จะเล่นไม่ได้ชั่วคราว";
 "playlist_unreachable_offline_hint_format" = "เปิด “%@” แล้วเพลงจะดาวน์โหลดอัตโนมัติเมื่อเชื่อมต่อแหล่งได้ และเล่นได้บนทุกเครือข่าย";
-"playback_history_note" = "นับการเล่นที่มีความคืบหน้าในการเล่นถึง %1$d วินาที จากบันทึกที่เก็บไว้ล่าสุด %2$d";
+"playback_history_note" = "นับการเล่นที่ถึง %1$d วินาทีเท่านั้น";
 "playback_info" = "การเล่น";
 "playback_menu" = "การเล่น";
 "ios_keyboard_navigation_menu" = "การนำทาง";
@@ -3367,7 +3362,7 @@
 "listen_rule_local_history" = "ใช้กับสถิติและคำแนะนำในเครื่องด้วย";
 "listen_rule_local_history_info" = "เมื่อเปิด การเล่นที่ฟังไม่ถึงเกณฑ์จะไม่ถูกบันทึกในจำนวนครั้งที่เล่น อันดับ เวลาฟัง และคำแนะนำในเครื่อง เมื่อปิด จะบันทึกทุกการเล่นที่ฟังครบ 30 วินาทีเหมือนเดิม";
 "listen_rule_summary_long_track_format" = "%@ หรือ 4 นาที";
-"playback_history_note_rule_format" = "นับการเล่นที่ถึง %1$@ จากบันทึกที่เก็บไว้ล่าสุด %2$d รายการ";
+"playback_history_note_rule_format" = "นับการเล่นที่ถึง %1$@ เท่านั้น";
 "scrobble_enabled" = "เปิดใช้งาน Scrobble";
 "scrobble_lastfm_advanced_hint" = "หากคุณต้องการใช้แอปพลิเคชัน Last.fm ของคุณเอง (โควต้าแยกกัน) ให้วางคีย์ API + ความลับที่แชร์ที่นี่ เว้นว่างไว้เพื่อใช้ค่าเริ่มต้นในตัว";
 "scrobble_lastfm_advanced_title" = "ใช้แอปพลิเคชันของฉันเอง";
@@ -4363,7 +4358,6 @@
 "widget_preview_hours_format" = "%d ชม";
 "year" = "ปี";
 "year_label" = "ปี";
-"yearly_card_closing_next_format" = "%@ ไปต่อเลย";
 "yearly_card_closing_thanks" = "ขอบคุณสำหรับทุกการเผชิญหน้ากับ Primuse";
 "yearly_card_genres_plays_format" = "%d เล่นแล้ว";
 "yearly_card_growth_less_format" = "%d%% น้อยกว่าปีที่แล้ว — ทำต่อไป";
@@ -4418,28 +4412,23 @@
 "yearly_personality_lovd_name" = "เอกสารนักวิชาการ";
 "yearly_personality_lovm_description" = "ช่วยให้ศิลปินที่รู้จักกันมานานสองสามคนพูดซ้ำได้ตลอดช่วงเวลาที่เงียบที่สุด";
 "yearly_personality_lovm_name" = "ผู้เฝ้าดูแสงจันทร์";
-"yearly_report_entry_subtitle" = "ดูว่าเกิดอะไรขึ้นกับคุณและดนตรีในปีนี้";
-"yearly_report_entry_title" = "ปีแห่งดนตรีของคุณ %d";
-"yearly_report_title" = "ปีแห่งดนตรี";
+"yearly_report_entry_title" = "สถิติการฟังปี %d";
 "yearly_share_footer" = "สร้างโดย Primuse";
 "yearly_time_afternoon" = "ช่วงบ่าย";
 "yearly_time_dawn" = "รุ่งอรุณ";
 "yearly_time_evening" = "ยามเย็น";
 "yearly_time_late_night" = "ดึกดื่น";
 "yearly_time_morning" = "เช้า";
-"yearly_wrapped_brand" = "Primuse ห่อแล้ว";
-"yearly_cover_lead_complete" = "เวลาที่คุณใช้ไปกับเพลงตลอดทั้งปี";
-"yearly_cover_lead_in_progress_format" = "เวลาที่ใช้กับเพลงตั้งแต่ 1 มกราคมถึง %@";
 "yearly_growth_more_so_far_format" = "มากกว่าช่วงเดียวกันของปีที่แล้ว %d%%";
 "yearly_growth_less_so_far_format" = "น้อยกว่าช่วงเดียวกันของปีที่แล้ว %d%%";
 "yearly_growth_same_so_far" = "พอ ๆ กับช่วงเดียวกันของปีที่แล้ว";
-"yearly_chapter_first_song" = "เพลงแรก";
-"yearly_chapter_artists" = "ศิลปินแห่งปี";
-"yearly_chapter_songs" = "เพลงแห่งปี";
+"yearly_chapter_first_song" = "เพลงแรกที่ฟัง";
+"yearly_chapter_artists" = "ศิลปินที่ฟังบ่อยที่สุด";
+"yearly_chapter_songs" = "เพลงที่ฟังบ่อยที่สุด";
 "yearly_chapter_taste" = "รสนิยมของคุณ";
 "yearly_chapter_time" = "เวลาที่คุณฟัง";
 "yearly_chapter_moments" = "ไฮไลต์";
-"yearly_chapter_month" = "เดือนแห่งเพลงของคุณ";
+"yearly_chapter_month" = "เดือนที่ฟังนานที่สุด";
 "yearly_chapter_sources" = "เพลงของคุณมาจากไหน";
 "yearly_chapter_personality" = "บุคลิกทางดนตรี";
 "yearly_chapter_closing" = "ปิดม่าน";
@@ -4455,13 +4444,9 @@
 "yearly_time_night_share_format" = "%d%% ของเวลาฟังอยู่ระหว่าง 18:00 ถึง 06:00 น.";
 "yearly_latest_night_format" = "เพลงที่อยู่กับคุณดึกที่สุดคือ “%1$@” เมื่อ %2$@";
 "yearly_moments_session_lead_format" = "วันที่ %1$@ คุณฟังรวด %2$d เพลง";
-"yearly_moments_streak_lead" = "สถิติต่อเนื่องที่ยาวที่สุดของปี";
+"yearly_moments_streak_lead" = "ช่วงเวลาที่ฟังเพลงต่อเนื่องกันหลายวันที่สุด";
 "yearly_month_lead_format" = "เดือนนั้นคุณฟังไปทั้งหมด %@";
 "yearly_sources_lead_format" = "%d%% ของเวลาฟังมาจากที่นี่";
-"yearly_closing_in_progress_title_format" = "ปี %@ ยังไม่จบ";
-"yearly_closing_in_progress_lead" = "ทุกเพลงที่คุณฟังต่อจากนี้จะถูกเพิ่มลงในรายงานนี้";
-"yearly_this_year_needs_more_format" = "ฟังอีก %2$d เพลงเพื่อดูรายงานปี %1$@";
-"yearly_not_enough_format" = "ฟังอีก %2$d เพลงในปี %1$@ แล้วปีแห่งเพลงของคุณจะปรากฏที่นี่";
 "yearly_source_deleted" = "ถูกลบแล้ว";
 "yearly_source_deleted_unknown" = "แหล่งเพลงที่ถูกลบ";
 "· Yu Xi Tan" = "· หยู ซี ตัน";
@@ -6319,7 +6304,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "อารมณ์การฟัง";
-"stats_clear_recap_message" = "ประวัติการฟังทั้งหมดในอุปกรณ์นี้ รวมถึงไฟล์เก็บรายปี จะถูกลบอย่างถาวรและกู้คืนไม่ได้";
+"stats_clear_recap_message" = "ประวัติการเล่นทั้งหมดในอุปกรณ์นี้จะถูกลบอย่างถาวรและไม่สามารถกู้คืนได้";
 "stats_moment_busiest_day_format" = "วันที่ฟังมากที่สุดคือ %1$@ รวม %2$@";
 "stats_moment_spoken_format" = "และฟังหนังสือเสียงหรือเนื้อหาพูดอีก %@";
 "stats_moment_streak_format" = "ฟังติดต่อกัน %d วัน";
@@ -6652,7 +6637,7 @@
 "home_filter_bar_follow_sections" = "กลับไปแสดงตามส่วนในหน้าหลัก";
 "player_control_tint_white_theme_note" = "เมื่อสีธีมเป็นขาว ตัวควบคุมในหน้าเล่นจะเป็นสีเดียวเสมอ";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "อันดับตาม";
 "stats_top_header" = "อันดับยอดนิยม";
 "stats_previous_week" = "เมื่อสัปดาห์ที่แล้ว";
@@ -6660,9 +6645,9 @@
 "stats_previous_year" = "ปีที่แล้ว";
 "stats_comparison_format" = "%1$@ กับ %2$@";
 "stats_style_title" = "รูปแบบสถิติการฟัง";
-"stats_style_report" = "ปีแห่งดนตรี";
+"stats_style_report" = "สถิติการฟังทั้งหมด";
 "stats_style_charts" = "แผนภูมิ";
-"stats_style_footer" = "ปีแห่งดนตรีสรุปทั้งปีไว้ในหน้าเดียว แผนภูมิแสดงจำนวนการเล่น ปฏิทิน และอันดับรายสัปดาห์ รายเดือน หรือรายปี รวมถึงเซิร์ฟเวอร์เพลง";
+"stats_style_footer" = "เวลาฟังรวม จำนวนครั้งที่เล่น และศิลปินที่ฟังบ่อยที่สุด";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "รูปแบบการแสดง";
@@ -8851,10 +8836,10 @@
 "fps_hud_render_format" = "เรนเดอร์ %d";
 "fps_hud_render_unavailable" = "เรนเดอร์ –";
 
-"yearly_artwork_title" = "ภาพประกอบปีแห่งดนตรี";
+"yearly_artwork_title" = "ภาพประกอบสถิติการฟัง";
 "yearly_artwork_download_inline_format" = "ดาวน์โหลดภาพประกอบ (%@)";
 "yearly_artwork_remove" = "ลบภาพประกอบ";
-"yearly_artwork_remove_confirm" = "ลบภาพประกอบปีแห่งดนตรีหรือไม่?";
+"yearly_artwork_remove_confirm" = "นำภาพประกอบสถิติการฟังออกไหม";
 "yearly_artwork_download_dev_build" = "บิลด์สำหรับพัฒนาไม่สามารถดาวน์โหลดชุดทรัพยากรจาก App Store ได้ โปรดใช้เวอร์ชัน TestFlight หรือ App Store";
 
 "source_server_search_toggle" = "ค้นหาออนไลน์จากเซิร์ฟเวอร์";

@@ -4,7 +4,7 @@ import XCTest
 @testable import Primuse
 
 /// 6c 单元 4 U6b:目录页(首页目录区、目录管理页、歌曲页的目录版式、资料库首页的目录收藏)要的目录索引在歌曲模型放掉之后
-/// 按曲库目录建,与模型在内存里时按整库数组建的那份逐个节点相同;统计页的歌曲特征表放掉之后从目录取,与内存里的相同。
+/// 按曲库目录建,与模型在内存里时按整库数组建的那份逐个节点相同;听歌记录需要的曲库特征在模型放掉之后也能从目录读到。
 /// 都不装模型、不读整库数组。
 @MainActor
 final class LibraryPagesU6bReleasedTests: LibraryReleasedTwinTestCase {
@@ -83,12 +83,20 @@ final class LibraryPagesU6bReleasedTests: LibraryReleasedTwinTestCase {
                 sourceID: song.sourceID
             )
         }
-        let loaded = YearlyReportAnalyzer.songTraits(for: entries, library: library, resolvedCandidates: [:])
+        let loaded = try entries.map { try XCTUnwrap(library.song(id: $0.songID)) }
         XCTAssertFalse(loaded.isEmpty)
-
         let before = try await releaseForReal(library)
-        let released = await ListeningStatsView.catalogSongTraits(for: entries, library: library)
-        XCTAssertEqual(released, loaded, "the same traits (genre, album, artist, year …) for every played song")
+        let lookup = try XCTUnwrap(library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
+        let classification = PlayHistoryStore.Classification(library: lookup)
+        let released = await Task.detached {
+            let context = classification.resolvingSongsInSlices(for: entries)
+            return entries.map { context.enriching($0).ledgerPlay }
+        }.value
+        XCTAssertEqual(released.map(\.songID), loaded.map(\.id))
+        XCTAssertEqual(released.map(\.genre), loaded.map(\.genre))
+        XCTAssertEqual(released.map(\.year), loaded.map(\.year))
+        XCTAssertEqual(released.map(\.duration), loaded.map { $0.duration > 0 ? $0.duration : nil })
+        XCTAssertEqual(released.compactMap(\.filePath), loaded.map(\.filePath))
         assertNoLoadAndNoArrayRead(library, since: before, "statistics traits while released")
     }
 }

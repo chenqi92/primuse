@@ -110,16 +110,16 @@ struct ShuffleWeighting: Sendable {
 /// 随机播放加权用的播放次数(#332)。一首歌取本机听歌记录与音乐服务器记下的次数中较大的那个,
 /// 歌手按名下各首累加(见 `ShufflePlayCounts`)。
 ///
-/// 本机记录只留最近 5000 条, 更早的在年归档里(`PlayHistoryArchiver`, 只有 iPhone / iPad / Mac 有):
-/// 归档要读文件, 第一次用到时在后台读一遍, 读好之前先只按本机记录算。电视只按本机记录。
+/// 全部播放次数在后台按页写入只读映射，新播放的少数歌曲在下一份快照生成前单独补上。
 /// 只读不登记观察的曲库入口, 播放器在视图取值的过程中排下一轮随机时, 不会让视图跟着曲库变动重算。
 @MainActor
 final class ShufflePlayCountStore {
     static let shared = ShufflePlayCountStore()
 
     private struct CacheKey: Equatable {
+        let history: ObjectIdentifier
         let historyVersion: UInt64
-        let archiveGeneration: UInt64
+        let indexGeneration: UInt64
         let library: ObjectIdentifier?
         let libraryRevision: UInt64?
         let serverCatalogRevision: Int64?
@@ -167,12 +167,22 @@ final class ShufflePlayCountStore {
     private var localCandidatesWithoutTheModel: (
         library: ObjectIdentifier, revision: UInt64, candidates: [String: ShuffleCandidate?]
     )?
-    private var archiveGeneration: UInt64 = 0
-    #if !os(tvOS)
-    /// 年归档里、本机记录之外的播放次数。清空听歌记录(也可能是别的设备清的)之后要重读。
-    private var archived: (clearedAt: Date?, counts: [String: Int])?
-    private var archiveLoad: (clearedAt: Date?, task: Task<Void, Never>)?
-    #endif
+    private struct IndexKey: Equatable {
+        let history: ObjectIdentifier
+        let reset: UInt64
+        let clearedAt: Date?
+        let catalog: ObjectIdentifier?
+        let catalogRevision: Int64?
+    }
+    private struct Index {
+        let key: IndexKey
+        let latestID: String?
+        let songs: ShufflePlayCountIndex
+        let artistExcess: ShufflePlayCountIndex?
+    }
+    private var indexGeneration: UInt64 = 0
+    private var index: Index?
+    private var indexLoad: (key: IndexKey, token: UUID, task: Task<Void, Never>)?
 
     private init() {}
 
@@ -388,20 +398,20 @@ final class ShufflePlayCountStore {
     }
 
     func playCounts(library: MusicLibrary?, history: PlayHistoryStore = .shared) -> ShufflePlayCounts {
-        #if !os(tvOS)
-        loadArchivedCountsIfNeeded(history: history)
-        #endif
         if let library { _ = serverCountedSongs(in: library) }
+        loadLifetimeCountsIfNeeded(history: history, library: library)
         let key = CacheKey(
+            history: ObjectIdentifier(history),
             historyVersion: history.playCountsVersion,
-            archiveGeneration: archiveGeneration,
+            indexGeneration: indexGeneration,
             library: library.map(ObjectIdentifier.init),
             libraryRevision: library?.musicSongsRevision,
             serverCatalogRevision: library.flatMap { catalogServerCounts(for: $0)?.revision }
         )
         if let cached, cached.key == key { return cached.counts }
 
-        let local = localPlayCounts(history: history)
+        let base = currentIndex(history: history)
+        let local = base.map { additions(since: $0, history: history) } ?? history.playCountsBySongID
         var counted: [ShuffleCandidate] = []
         if let library {
             counted = serverCountedSongs(in: library)
@@ -426,23 +436,37 @@ final class ShufflePlayCountStore {
                 }
                 let stillAnswers = library.canAnswerSongLookups || library.authoritativeCatalogLookup != nil
                 localCandidatesWithoutTheModel = stillAnswers ? (identity, revision, memo) : nil
-            } else {
-                return cached?.counts ?? ShufflePlayCounts(localCounts: local, countedSongs: counted)
             }
         }
-        let counts = ShufflePlayCounts(localCounts: local, countedSongs: counted)
+        let counts = ShufflePlayCounts(
+            localCounts: local, countedSongs: counted, songIndex: base?.songs, artistExcess: base?.artistExcess
+        )
         cached = (key, counts)
         return counts
     }
 
     func localPlayCounts(history: PlayHistoryStore = .shared) -> [String: Int] {
-        var local = history.playCountsBySongID
-        #if !os(tvOS)
-        loadArchivedCountsIfNeeded(history: history)
-        if let archived, archived.clearedAt == history.clearedAt {
-            local.merge(archived.counts, uniquingKeysWith: +)
+        loadLifetimeCountsIfNeeded(history: history)
+        guard let base = currentIndex(history: history) else { return history.playCountsBySongID }
+        var local = additions(since: base, history: history)
+        for id in history.playCountsBySongID.keys where local[id] == nil {
+            local[id] = base.songs[id]
         }
-        #endif
+        return local
+    }
+
+    private func currentIndex(history: PlayHistoryStore) -> Index? {
+        guard let index, index.key.history == ObjectIdentifier(history),
+              index.key.reset == history.ledgerResetRevision, index.key.clearedAt == history.clearedAt else { return nil }
+        return index
+    }
+
+    private func additions(since base: Index, history: PlayHistoryStore) -> [String: Int] {
+        var local: [String: Int] = [:]
+        for entry in history.entries {
+            if entry.id == base.latestID { break }
+            local[entry.songID, default: base.songs[entry.songID]] += 1
+        }
         return local
     }
 
@@ -465,34 +489,61 @@ final class ShufflePlayCountStore {
         return serverCounted.flatMap { $0.library == identity ? $0.songs : nil } ?? []
     }
 
-    #if !os(tvOS)
-    /// 在后台读年归档。已经读好(且清空听歌记录的时刻没变)时什么也不做; 返回的任务可以等它读完。
+    /// 首次加权、统计重置、同步或曲库变化时重建。普通播放只累加最近的新记录。
     @discardableResult
-    func loadArchivedCountsIfNeeded(history: PlayHistoryStore = .shared) -> Task<Void, Never>? {
-        let clearedAt = history.clearedAt
-        if let archived, archived.clearedAt == clearedAt { return nil }
-        if let archiveLoad, archiveLoad.clearedAt == clearedAt { return archiveLoad.task }
-        // 当年的归档和本机记录有重叠, 按记录 id 去掉已经在本机记录里的。
-        let liveIDs = Set(history.entries.map(\.id))
-        let task = Task { [weak self] in
-            let counts = await Task.detached(priority: .utility) { () -> [String: Int] in
-                var counts: [String: Int] = [:]
-                for entry in PlayHistoryArchiver.completeHistory(live: [], clearedAt: clearedAt)
-                where !liveIDs.contains(entry.id) {
-                    counts[entry.songID, default: 0] += 1
-                }
-                return counts
-            }.value
-            guard let self else { return }
-            if self.archiveLoad?.clearedAt == clearedAt { self.archiveLoad = nil }
-            guard history.clearedAt == clearedAt else { return }
-            self.archived = (clearedAt, counts)
-            self.archiveGeneration &+= 1
+    func loadLifetimeCountsIfNeeded(
+        history: PlayHistoryStore = .shared, library: MusicLibrary? = nil
+    ) -> Task<Void, Never>? {
+        let catalog = library?.authoritativeCatalogLookup?.catalog ?? library?.lookupOutsideTheModel?.catalog
+            ?? history.catalogSongLookup?.catalog
+        let catalogRevision = library.flatMap { catalogServerCounts(for: $0)?.revision }
+        func key() -> IndexKey {
+            IndexKey(history: ObjectIdentifier(history), reset: history.ledgerResetRevision, clearedAt: history.clearedAt,
+                     catalog: catalog.map(ObjectIdentifier.init), catalogRevision: catalogRevision)
         }
-        archiveLoad = (clearedAt, task)
+        let requested = key()
+        if let base = currentIndex(history: history), library == nil || base.key == requested {
+            let recent = history.entries.prefix(256)
+            if let latest = base.latestID {
+                if recent.contains(where: { $0.id == latest }) { return nil }
+            } else if recent.count < 256 { return nil }
+        }
+        if let indexLoad, indexLoad.key == requested { return indexLoad.task }
+        indexLoad?.task.cancel()
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { if self?.indexLoad?.token == token { self?.indexLoad = nil } }
+            do {
+                _ = try await history.historyDatabase()
+                while !Task.isCancelled {
+                    let start = key()
+                    let version = history.entriesMutation
+                    let latestID = history.entries.first?.id
+                    let builder = try await Task.detached(priority: .utility) { try ShufflePlayCountIndex.Builder() }.value
+                    try await history.forEachLifetimeStatsPage { try builder.append($0.mapValues(\.playCount)) }
+                    let worker = Task.detached(priority: .utility) {
+                        let songs = try builder.finish()
+                        let excess = try catalog?.shuffleLocalArtistExcess(songs)
+                        return (songs, excess)
+                    }
+                    let (songs, excess) = try await withTaskCancellationHandler {
+                        try await worker.value
+                    } onCancel: { worker.cancel() }
+                    guard !Task.isCancelled, let self, self.indexLoad?.token == token else { return }
+                    guard version == history.entriesMutation, start == key() else { continue }
+                    self.index = Index(key: start, latestID: latestID, songs: songs, artistExcess: excess)
+                    self.indexGeneration &+= 1
+                    self.localCandidatesWithoutTheModel = nil
+                    return
+                }
+            } catch is CancellationError {
+            } catch {
+                plog("Shuffle play counts unavailable: \(error.localizedDescription)")
+            }
+        }
+        indexLoad = (requested, token, task)
         return task
     }
-    #endif
 }
 
 extension ShufflePlayCountStore {
@@ -503,6 +554,7 @@ extension ShufflePlayCountStore {
     ) async -> ShuffleWeighting? {
         guard preference != .uniform else { return nil }
         await readCatalogServerCounts(weakLibrary: WeakLibrary(value: library), catalog: catalog)
+        await loadLifetimeCountsIfNeeded(library: library)?.value
         _ = await prepareSmartSignals(for: library, catalog: catalog)
         return weighting(for: preference, library: library)
     }
@@ -657,6 +709,9 @@ extension ShufflePlayCountStore {
     #if DEBUG
     /// 测试用:清空已缓存的播放次数,验证释放后或不装模型启动后的第一次同步加权随机已经拿到预热好的目录次数。
     func resetForTesting() {
+        indexLoad?.task.cancel()
+        indexLoad = nil
+        index = nil
         for inflight in catalogServerCountsRefresh.values { inflight.task.cancel() }
         catalogServerCountsRefresh.removeAll()
         for inflight in smartSignalsRefresh.values { inflight.task.cancel() }

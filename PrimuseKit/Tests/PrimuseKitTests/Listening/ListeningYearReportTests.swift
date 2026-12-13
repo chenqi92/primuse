@@ -20,19 +20,71 @@ struct ListeningYearReportTests {
         )
     }
 
-    @Test func reportYearsSkipThinYearsAndStartLastYearInJanuary() {
-        let plays = [2026: 25, 2025: 300, 2024: 19, 2023: 40, 2027: 50]
-        let october = ListeningYearReportPolicy.years(playsByYear: plays, currentYear: 2026, currentMonth: 10)
-        #expect(october == .init(years: [2026, 2025, 2023], initial: 2026))
+    @Test func onePlayShowsTheRecapWithoutAProfile() {
+        var accumulator = ListeningReportAccumulator(calendar: Self.calendar, referenceYear: 2026)
+        let first = Self.event("first", at: Self.date(2024, 8, 10))
+        accumulator.append(first)
+        var totals = ListeningRecap.Totals()
+        totals.plays = 1
+        totals.seconds = first.seconds
+        let report = accumulator.recap(totals: totals, topFiveArtistShare: 1)
+        #expect(!report.isEmpty)
+        #expect(report.personality == nil)
+        #expect(accumulator.highlights.firstPlay?.playedAt == first.playedAt)
+        #expect(report.previous == nil)
+    }
 
-        let january = ListeningYearReportPolicy.years(playsByYear: plays, currentYear: 2026, currentMonth: 1)
-        #expect(january?.initial == 2025)
+    @Test func sameMonthInDifferentYearsIsSeparateAndCopiesShareTheMonthlyRank() throws {
+        var accumulator = ListeningReportAccumulator(calendar: Self.calendar, referenceYear: 2026)
+        accumulator.append(Self.event("january", at: Self.date(2024, 1, 13), seconds: 390))
+        accumulator.append(Self.event("local", at: Self.date(2024, 12, 30), seconds: 200), canonicalID: "same")
+        accumulator.append(Self.event("remote", at: Self.date(2024, 12, 30, 12, 4), seconds: 200), canonicalID: "same")
+        accumulator.append(Self.event("other", at: Self.date(2024, 12, 31), seconds: 300))
+        accumulator.append(Self.event("january", at: Self.date(2025, 1, 1), seconds: 400))
+        let peak = try #require(accumulator.highlights.peakMonth)
+        #expect(peak.start == Self.date(2024, 12, 1, 0))
+        #expect(peak.seconds == 700)
+        #expect(peak.topSongPlays == 2)
+        #expect(peak.topSong?.songID == "local")
+        let report = accumulator.recap(totals: .init(), topFiveArtistShare: 1)
+        #expect(report.longestStreak?.days == 3)
+        #expect(report.longestSession?.songs == 2)
+        #expect(report.longestSession?.start == Self.date(2024, 12, 30))
+        #expect(report.busiestDay?.date == Self.date(2024, 12, 30, 0))
+    }
 
-        // 今年还没听够：先看最近够数的一年。
-        let thin = ListeningYearReportPolicy.years(playsByYear: [2026: 5, 2024: 80], currentYear: 2026, currentMonth: 6)
-        #expect(thin == .init(years: [2024], initial: 2024))
+    @Test func allTimeProfileMatchesDatedListeningAndDoesNotInferHoursFromCounters() {
+        var accumulator = ListeningReportAccumulator(calendar: Self.calendar, referenceYear: 2026)
+        var totals = ListeningRecap.Totals()
+        totals.plays = 6_000
+        totals.seconds = 4_200
+        #expect(accumulator.recap(totals: totals, topFiveArtistShare: 1).personality == nil)
+        let events = (0..<21).map { Self.event("song", at: Self.date(2025, 11, $0 + 1, 23), seconds: 200) }
+        let traits = ListeningRecapSongTraits(genre: "Jazz", year: 2016)
+        for event in events { accumulator.append(event, traits: traits) }
+        let report = accumulator.recap(totals: totals, topFiveArtistShare: 1)
+        let dated = ListeningRecapBuilder.build(
+            events: events, interval: nil, previousInterval: nil, traits: ["song": traits],
+            calendar: Self.calendar, referenceYear: 2026
+        )
+        #expect(report.totals.plays == 6_000)
+        #expect(report.personality == dated.personality)
+        #expect(report.personality != nil)
+        #expect(report.topGenres == dated.topGenres)
+        #expect(report.longestStreak == dated.longestStreak)
+        #expect(report.peakDaypart == .lateNight)
+        #expect(report.nightShare == 1)
+    }
 
-        #expect(ListeningYearReportPolicy.years(playsByYear: [2026: 3], currentYear: 2026, currentMonth: 6) == nil)
+    @Test func oversizedMonthKeepsAllTimeTotalsWithoutGuessingATopSong() {
+        var accumulator = ListeningReportAccumulator(calendar: Self.calendar, referenceYear: 2026)
+        let start = Self.date(2025, 12, 1)
+        for index in 0..<6_000 {
+            accumulator.append(Self.event("track-\(index)", at: start.addingTimeInterval(Double(index) * 200)))
+        }
+        #expect(accumulator.highlights.peakMonth?.plays == 6_000)
+        #expect(accumulator.highlights.peakMonth?.seconds == 1_080_000)
+        #expect(accumulator.highlights.peakMonth?.topSong == nil)
     }
 
     @Test func thisYearComparesWithTheSameStretchOfLastYear() throws {

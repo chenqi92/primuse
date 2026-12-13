@@ -1194,12 +1194,7 @@ struct SongListView: View {
     /// 右键菜单里的「编辑歌词」「重新读取文件标签」交给 `macSongActionHost`，和 iPhone 长按走同一套。
     @State private var contextSongAction: SongRowActionRequest?
     @State private var exportError: String?
-    /// songID → 播放次数, 由 PlayHistory 一次性折叠而来。重建只发生在
-    /// onAppear 和 PlayHistory 变更通知时, 而不是每行重算 (否则 LazyVStack
-    /// 滚动时每实例化一行都要 O(5000) 折叠+建字典)。
-    @State private var playCountsBySongID: [String: Int] = [:]
-    @State private var playCountsRevision: UInt64 = 0
-    @State private var playCountsTask: Task<Void, Never>?
+    @State private var songPlays = SongPlayCountPage()
     #endif
 
     enum Scope: Hashable, Sendable {
@@ -1360,6 +1355,13 @@ struct SongListView: View {
             }
             .onChange(of: catalogListKey, initial: true) { _, key in
                 handleCatalogListKeyChange(key)
+            }
+            .onChange(of: SongPlayCountRequest(scope)) { _, _ in
+                sortValuesVersion.invalidate(.playCount)
+                if sortOrder.criterion == .playCount, !usesCatalogList {
+                    scheduleSortedRecompute(delay: .milliseconds(40), pruneRowModels: false,
+                                            isExplicitSort: activeSortIsExplicit)
+                }
             }
             .task(id: catalogOfflineProbe) {
                 await refreshCatalogOfflineState(catalogOfflineProbe)
@@ -1773,13 +1775,7 @@ struct SongListView: View {
         listScope.downloadedOnly = effectiveSongFilter == .downloaded
         var key = SongListCatalogList.Key(order: sortOrder.libraryOrder, scope: listScope, baseScope: base)
         if sortOrder.criterion == .playCount {
-            // 与内存排序同一份计数(iOS 的内存排序不带计数,两边都是空的)。
-            #if os(macOS)
-            let counts = playCountsBySongID
-            #else
-            let counts: [String: Int] = [:]
-            #endif
-            key.playCounts = LibrarySongPlayCounts(revision: sortValuesVersion.revision(for: .playCount), counts: counts)
+            key.playCounts = LibrarySongPlayCounts(history: .shared)
         }
         key.find = LibraryFindPolicy.query(projectionQuery)
         return key
@@ -1928,7 +1924,6 @@ struct SongListView: View {
             }
         }
         return SongListSortValues(
-            playCountsBySongID: playCountsBySongID,
             downloadedSongIDs: downloadedSongIDs,
             sourceNamesByID: Dictionary(uniqueKeysWithValues: sourcesStore.sources.map {
                 ($0.id, $0.name)
@@ -2442,12 +2437,13 @@ struct SongListView: View {
             catalogLocatedRow = position.map { SongListCatalogLocatedRow(key: catalogLocateKey, position: $0) }
         }
         .task(id: downloadedProbe) { await refreshCatalogDownloadedColumn() }
-        .onAppear { rebuildPlayCounts() }
+        .songPlayCounts($songPlays,
+                        for: usesCatalogRows ? catalogList.materializedRevision : UInt64(truncatingIfNeeded: listCache.rowOrderRevision),
+                        when: activeTableColumns.contains(.plays)) {
+            usesCatalogRows ? catalogList.materializedSongs() : songs
+        }
         .onChange(of: selectedSourceID) { _, _ in
             pruneSelection()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            rebuildPlayCounts()
         }
     }
 
@@ -2469,9 +2465,6 @@ struct SongListView: View {
         let columns = activeTableColumns
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
         let sourceLookup = columns.contains(.source) ? macSourceDisplayLookup() : [:]
-        let resolvedPlayCounts = playCountsBySongID.isEmpty && columns.contains(.plays)
-            ? PlayHistoryStore.shared.playCountsBySongID
-            : playCountsBySongID
         let locateRequest: MacSongNativeLocateRequest? = {
             guard let songID = request.songID, case .windowedRow(let offset, _) = request.target else { return nil }
             return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
@@ -2482,7 +2475,7 @@ struct SongListView: View {
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(PlayHistoryStore.shared.revision)
         visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
-        visualHasher.combine(playCountsRevision)
+        visualHasher.combine(songPlays.revision)
         visualHasher.combine(downloadedRevision)
 
         return MacSongNativeTableConfig(
@@ -2493,7 +2486,7 @@ struct SongListView: View {
             sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
             selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
-            playCountsBySongID: resolvedPlayCounts, isSongDownloaded: { downloadedIDs.contains($0) },
+            playCountsBySongID: songPlays.counts, isSongDownloaded: { downloadedIDs.contains($0) },
             sourceLookup: sourceLookup, resetKey: request.resetKey, locateRequest: locateRequest,
             chromeModel: macScrollChrome, tableLayout: tableLayout, library: library,
             sourceManager: sourceManager, selection: selection, songAt: songAt,
@@ -3037,40 +3030,6 @@ struct SongListView: View {
     private var activeTableColumns: [MacSongsColumn] { tableLayout.activeColumns }
 
     private func columnWidth(_ column: MacSongsColumn) -> CGFloat { tableLayout.width(column) }
-
-    /// 一次性把 PlayHistory 折叠成 songID → count 字典, 避免每行 O(N) 扫描。
-    /// 结果写入 @State playCountsBySongID, 仅在 onAppear / 变更通知时调用。
-    /// 折叠放到后台: 播放记录上万条时在主线程上折, 正赶上换页那一帧, 进页面就慢半拍。
-    private func rebuildPlayCounts() {
-        let entries = PlayHistoryStore.shared.entries
-        playCountsTask?.cancel()
-        playCountsTask = Task { @MainActor in
-            let dict = await Task.detached(priority: .utility) {
-                var dict: [String: Int] = [:]
-                for entry in entries {
-                    dict[entry.songID, default: 0] += 1
-                }
-                return dict
-            }.value
-            guard !Task.isCancelled else { return }
-            applyPlayCounts(dict)
-        }
-    }
-
-    private func applyPlayCounts(_ dict: [String: Int]) {
-        guard dict != playCountsBySongID else { return }
-        playCountsBySongID = dict
-        playCountsRevision &+= 1
-        sortValuesVersion.invalidate(.playCount)
-        // 目录列表的键带着计数的修订号,换了就重取那一份。
-        if sortOrder.criterion == .playCount, !usesCatalogList {
-            scheduleSortedRecompute(
-                delay: .milliseconds(40),
-                pruneRowModels: false,
-                isExplicitSort: activeSortIsExplicit
-            )
-        }
-    }
 
     /// 目录列表的「已下载」一列:只问眼前物化着的那几页(与内存路径同一个判断,不为整页取一遍歌)。
     private func refreshCatalogDownloadedColumn() async {
@@ -4110,12 +4069,21 @@ struct SongListView: View {
                 }
             }
             guard !Task.isCancelled else { return }
+            let values: SongListSortValues
+            if order.criterion == .playCount {
+                let ids = songsSnapshot.prefix(LibraryScale.maxMaterializedRows).map(\.id)
+                guard let stats = try? await PlayHistoryStore.shared.lifetimeStats(for: ids),
+                      !Task.isCancelled else { return }
+                values = SongListSortValues(playCountsBySongID: stats.mapValues(\.playCount))
+            } else {
+                values = sortValues
+            }
             guard let prepared = await SongListSnapshotStore.shared.snapshot(
                 scopeKey: scopeKey,
                 version: snapshotVersion,
                 order: order.libraryOrder,
                 songs: songsSnapshot,
-                sortValues: sortValues,
+                sortValues: values,
                 sortValuesVersion: sortValuesVersion,
                 cancelSuperseded: true
             ) else { return }

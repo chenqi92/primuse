@@ -1,20 +1,7 @@
 import Foundation
 import PrimuseKit
 
-/// 本地播放历史 — 给「听歌统计」页用。
-///
-/// 跟现有的两条数据通路是互补关系:
-/// - `MusicLibrary.recentPlaybackSongIDs`: 只是个 100 条的滑动窗口, 不带
-///   时间戳, 给 Home 页「最近播放」用, 不能做按周/月聚合。
-/// - `ScrobbleService`: 把每条播放发到 ListenBrainz / Last.fm, 但不在本地
-///   留底, 用户不开 scrobble 就什么也没。
-///
-/// 这里用 append-only 的本地 JSON 日志, 滚动保留最近 5000 条 (够覆盖
-/// 普通用户 1-2 年的高强度听歌), 给统计页的「本周 / 本月 / 全部」
-/// + Top 排行 + 热力图提供原始数据。
-///
-/// **隐私**: 默认本地存储; 用户开启 iCloud「听歌统计」频道后才进入私有
-/// CloudKit 同步。
+/// entries 是最近播放的有界缓存。持久历史、排行、同步由 ListeningLedger 提供。
 @MainActor
 @Observable
 final class PlayHistoryStore {
@@ -36,14 +23,23 @@ final class PlayHistoryStore {
     @ObservationIgnored var podcastStatsObservers: Set<UUID> = []
     @ObservationIgnored var podcastStatsRefresh: Task<Void, Never>?
     @ObservationIgnored var podcastStatsScanCount = 0
-    @ObservationIgnored private weak var library: MusicLibrary?
+    @ObservationIgnored weak var library: MusicLibrary?
     @ObservationIgnored private var classificationInputs: SpokenWordClassificationInputs?
     @ObservationIgnored private var classificationLegacyIDs: Set<String> = []
     @ObservationIgnored private var classificationLegacyAmbientIDs: Set<String> = []
     @ObservationIgnored private var classificationLibraryGeneration: UInt64?
     @ObservationIgnored private var classificationLibraryID: ObjectIdentifier?
     @ObservationIgnored private var classificationObserver: NSObjectProtocol?
-    @ObservationIgnored private var archiveClassificationTask: Task<Void, Never>?
+    @ObservationIgnored var openingLedger: Task<ListeningLedger, Error>?
+    @ObservationIgnored var historyMigration: Task<ListeningLedger, Error>?
+    @ObservationIgnored var historyWrites: Task<Void, Error>?
+    @ObservationIgnored var readyLedger: ListeningLedger?
+    @ObservationIgnored var linkedBasis: SongResolutionBasis?
+    @ObservationIgnored var needsHistoryFallback = false
+    var ledgerRevision = 0
+    var ledgerResetRevision: UInt64 = 0
+    @ObservationIgnored var historyWriteFailure: Error?
+    @ObservationIgnored var archiveClassificationTask: Task<Void, Never>?
     @ObservationIgnored private var classificationRecoveryTask: Task<Void, Never>?
     /// 判定依据变了的那一轮:记录里的歌在主线程外读,读好了回主线程套回(`reclassifyEntries(with:)`)。
     @ObservationIgnored var classificationPass: Task<Void, Never>?
@@ -63,7 +59,7 @@ final class PlayHistoryStore {
     /// 依据变了的整份重认,两轮之间至少隔这么久(扫描进歌时每一批都会动成员修订号)。
     @ObservationIgnored var songResolutionMinimumFullInterval: Duration = .seconds(60)
     private let spokenWordStore: SpokenWordStore
-    private let updatesArchives: Bool
+    let usesPersistentHistory: Bool
     /// 单调递增, `entries` 每变一次就 +1。云同步用它判断预先编码好的
     /// payload 还配不配得上当前这份历史。
     @ObservationIgnored private(set) var revision = 0
@@ -84,6 +80,7 @@ final class PlayHistoryStore {
 
     init(
         storeURL: URL? = nil,
+        temporaryLedger: Bool = false,
         defaults: UserDefaults = .standard,
         spokenWordStore: SpokenWordStore = .shared,
         localListenRule: @escaping @MainActor () -> (rule: ListenCountRule, followsRule: Bool) = {
@@ -94,7 +91,7 @@ final class PlayHistoryStore {
         self.defaults = defaults
         self.spokenWordStore = spokenWordStore
         self.localListenRule = localListenRule
-        self.updatesArchives = storeURL == nil
+        self.usesPersistentHistory = storeURL == nil
         #if os(tvOS)
         let docs = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("Primuse", isDirectory: true)
@@ -105,7 +102,8 @@ final class PlayHistoryStore {
         try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
         self.storeURL = storeURL ?? docs.appendingPathComponent("play_history.json")
         clearedAt = defaults.object(forKey: Self.clearedAtDefaultsKey) as? Date
-        load()
+        if !usesPersistentHistory { load() }
+        openHistory(at: self.storeURL, importArchives: usesPersistentHistory, temporaryLedger: temporaryLedger)
         refreshClassification()
         if storeURL == nil {
             classificationObserver = NotificationCenter.default.addObserver(
@@ -177,6 +175,8 @@ extension PlayHistoryStore {
         var serverLibraryID: String?
         var sourceID: String?
         var duration: TimeInterval? = nil
+        var year: Int? = nil
+        var artworkKey: String? = nil
     }
 
     struct Classification: Sendable {
@@ -217,7 +217,8 @@ extension PlayHistoryStore {
                     ? song.duration : entry.content?.duration
                 entry.content = Content(kind: kind, filePath: song.filePath,
                                         genre: song.genre, serverLibraryID: song.serverLibraryID,
-                                        sourceID: song.sourceID, duration: songDuration)
+                                        sourceID: song.sourceID, duration: songDuration,
+                                year: song.year, artworkKey: song.coverArtFileName)
             } else if entry.content != nil || recoveredContent[entry.songID] != nil || kind != .music || inputs.overrides[entry.songID] != nil {
                 var content = recoveredContent[entry.songID] ?? entry.content ?? Content(kind: kind)
                 content.kind = kind
@@ -274,9 +275,8 @@ extension PlayHistoryStore {
     /// 听够 `ListenCountRule` (见 `recordsListen`)。
     static let recordedThresholdSec: TimeInterval = 30
 
-    /// 最大保留条目数 — 滚动 evict 最老的。5000 条按平均 3 分钟一首
-    /// 大约 250h = 10 天纯听歌, 实际能覆盖 1-2 年的零散听歌。
-    static let maxRetainedEntries = 5000
+    /// 近期缓存的上限，历史库与聚合查询不受此限制。
+    nonisolated static let maxRetainedEntries = 5000
 
     /// 每首歌各被播放过几次。歌单页每次重绘都要读, 原来每读一次都把整份历史折叠一遍。
     /// 读它同时登记对 `entries` 的观察, 和直接读历史时一样。
@@ -294,7 +294,7 @@ extension PlayHistoryStore {
     /// `playCountsBySongID` 的版本, 按它缓存排序结果。
     var playCountsVersion: UInt64 {
         _ = entries
-        return entriesMutation
+        return entriesMutation &+ UInt64(ledgerRevision)
     }
 
     /// 正在听的那首歌截至此刻的实听秒数(不记拖动位置), 供随机切歌反馈判断早跳。
@@ -355,13 +355,7 @@ extension PlayHistoryStore {
         classificationLibraryGeneration = generation
         classificationLibraryID = libraryID
         classificationRevision &+= 1
-        if updatesArchives {
-            archiveClassificationTask?.cancel()
-            archiveClassificationTask = Task {
-                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                PlayHistoryArchiver.scheduleClassificationRefresh(context)
-            }
-        }
+        refreshLedgerClassification(context)
         // 记录里的歌在主线程外一批读好,回到主线程才逐条判定、套回(启动时在主线程上读几千首要卡零点几秒)。
         reclassifyEntries(with: context)
     }
@@ -406,7 +400,7 @@ extension PlayHistoryStore {
     /// 后台给按原 ID 在当前曲库里找不到的历史条目补上本机可见副本映射（跨设备同源但 songID 不同）。
     /// 每次发布、每首歌播完都会来问一次:依据(`SongResolutionBasis`)没变时只认新出现的历史 ID,
     /// 一个新的也没有就什么都不做。歌曲模型不在内存里时照样从目录认。
-    private func scheduleMissingSongResolution() {
+    func scheduleMissingSongResolution() {
         guard let library, let basis = Self.songResolutionBasis(for: library) else { return }
         let historyIDs = Set(entries.map(\.songID))
         let isFull = songResolutionBasis != basis
@@ -444,6 +438,8 @@ extension PlayHistoryStore {
             }
             self.songResolutionBasis = basis
             if self.resolvedSongIDsByHistoryID != next {
+                let updates = Dictionary(uniqueKeysWithValues: wanted.map { ($0, next[$0] ?? []) })
+                self.writeHistory { try $0.link(updates) }
                 self.resolvedSongIDsByHistoryID = next
                 self.resolutionRevision &+= 1
             }
@@ -565,7 +561,10 @@ extension PlayHistoryStore {
         let songDuration: TimeInterval? = rawDuration.isFinite && rawDuration > 0 ? rawDuration : nil
         entry.content = Content(kind: identity != .music ? identity : ListeningHistorySpacePolicy.space(of: kind),
                                 filePath: song.filePath, genre: song.genre, serverLibraryID: song.serverLibraryID,
-                                sourceID: song.sourceID, duration: songDuration)
+                                sourceID: song.sourceID, duration: songDuration,
+                                year: song.year, artworkKey: song.coverArtFileName)
+        let play = entry.ledgerPlay
+        writeHistory(reset: false) { try $0.insert([play]) }
         let overflow = max(0, entries.count + 1 - Self.maxRetainedEntries)
         let evicted = Array(entries.suffix(overflow))
         entries.insert(entry, at: 0)
@@ -581,7 +580,11 @@ extension PlayHistoryStore {
         replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
-        clearedAt = Date()
+        if usesPersistentHistory { try? FileManager.default.removeItem(at: storeURL.appendingPathExtension("recovery")) }
+        let cutoff = Date()
+        clearedAt = cutoff
+        writeHistory { try $0.clear(before: cutoff, all: true) }
+        if usesPersistentHistory { PlayHistoryArchiver.removeAll() }
         notifyChanged()
     }
 
@@ -589,9 +592,10 @@ extension PlayHistoryStore {
 
     var entriesForSync: [Entry] { entries }
 
-    func mergeRemoteEntries(_ remoteEntries: [Entry], remoteClearedAt: Date? = nil) {
+    func mergeRemoteEntries(_ remoteEntries: [Entry], remoteClearedAt: Date? = nil, pendingUpload: Bool = false) {
         if let remoteClearedAt, remoteClearedAt > (clearedAt ?? .distantPast) {
             clearedAt = remoteClearedAt
+            writeHistory { try $0.clear(before: remoteClearedAt) }
         }
         let cutoff = clearedAt ?? .distantPast
         let survivingRemote = remoteEntries.filter { $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate }
@@ -615,6 +619,14 @@ extension PlayHistoryStore {
             entry = context.enriching(entry)
             mergedByID[entry.id] = entry
         }
+        let plays = survivingRemote.compactMap { mergedByID[$0.id]?.ledgerPlay }
+        if !plays.isEmpty {
+            writeHistory { try $0.insert(plays, pending: pendingUpload) }
+            if library != nil {
+                linkedBasis = nil
+                refreshLedgerClassification(classification)
+            }
+        }
         let merged = mergedByID.values.sorted { $0.playedAt > $1.playedAt }
         let window = Array(merged.prefix(Self.maxRetainedEntries))
         guard window != previous else { return }
@@ -626,10 +638,14 @@ extension PlayHistoryStore {
     }
 
     func clearFromRemote() {
-        guard !entries.isEmpty else { return }
+        let cutoff = Date()
+        clearedAt = cutoff
+        writeHistory { try $0.clear(before: cutoff, all: true) }
+        if usesPersistentHistory { PlayHistoryArchiver.removeAll() }
         replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
+        if usesPersistentHistory { try? FileManager.default.removeItem(at: storeURL.appendingPathExtension("recovery")) }
         notifyChanged(origin: "remote")
     }
 
@@ -741,8 +757,8 @@ extension PlayHistoryStore {
         /// 封面用的那首：听得最多的那份已经不在曲库里时，换同一首歌（或这一项里别的歌）还在的一份。
         @MainActor func artworkSong(in library: MusicLibrary?) -> Song? {
             guard let library else { return nil }
-            if let id = artworkSongID, let song = library.unobservedVisibleSong(id: id) { return song }
-            return artworkCandidateSongIDs.lazy.compactMap { library.unobservedVisibleSong(id: $0) }.first
+            let candidates = artworkCandidateSongIDs.lazy.compactMap { library.unobservedVisibleSong(id: $0) }
+            return candidates.first(where: { $0.isPlayable }) ?? candidates.first
         }
 
         @MainActor var artworkCandidateSongIDs: [String] {
@@ -807,32 +823,6 @@ extension PlayHistoryStore {
 
     /// 按天聚合的播放数 (热力图用)。返回 [日期: 当天播放次数],
     /// 跨度从 `range` 起点到今天, 缺失的日子值为 0。
-    func dailyPlayCounts(in range: Range, now: Date = Date()) -> [(date: Date, count: Int)] {
-        let cal = ListeningCalendar.current
-        let end = cal.startOfDay(for: now)
-        let scoped = musicEntries(in: range, now: now)
-        // `.all` 没有固定起点 —— 从最早一条记录那天开始; 同时兜底最多回看 ~2 年,
-        // 避免极端长的历史把热力图撑出成千上万列。
-        let rawStart: Date
-        if range == .all {
-            rawStart = scoped.map(\.playedAt).min().map { cal.startOfDay(for: $0) } ?? end
-        } else {
-            rawStart = cal.startOfDay(for: range.startDate(now: now))
-        }
-        let floor = cal.date(byAdding: .day, value: -740, to: end) ?? rawStart
-        let start = max(rawStart, floor)
-        let bucketed = Dictionary(grouping: scoped) {
-            cal.startOfDay(for: $0.playedAt)
-        }.mapValues(\.count)
-        var result: [(Date, Int)] = []
-        var cursor = start
-        while cursor.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate {
-            result.append((cursor, bucketed[cursor] ?? 0))
-            cursor = cal.date(byAdding: .day, value: 1, to: cursor) ?? cursor.addingTimeInterval(86400)
-        }
-        return result
-    }
-
     /// 总览数字 (顶部摘要卡用)。
     struct Summary: Sendable {
         let totalPlays: Int
@@ -880,6 +870,7 @@ extension PlayHistoryStore {
     }
 
     func remapSongIDs(_ replacements: [String: String]) {
+        if !replacements.isEmpty { writeHistory { try $0.link(replacements.mapValues { [$0] }, permanent: true) } }
         guard entries.contains(where: { replacements[$0.songID] != nil }) else { return }
         replaceEntries(entries.map { entry in
             Entry(songID: replacements[entry.songID] ?? entry.songID,
@@ -903,10 +894,12 @@ extension PlayHistoryStore {
         decoder.dateDecodingStrategy = .secondsSince1970
         guard let loaded = try? decoder.decode([Entry].self, from: data) else { return }
         // 按 playedAt 降序保证插入端不变
-        entries = loaded.sorted { $0.playedAt > $1.playedAt }
+        let cutoff = clearedAt ?? .distantPast
+        entries = Array(loaded.filter { $0.playedAt >= cutoff }.sorted { $0.playedAt > $1.playedAt }.prefix(Self.maxRetainedEntries))
     }
 
     func scheduleSave() {
+        guard !usesPersistentHistory || needsHistoryFallback else { return }
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(for: .seconds(2))
@@ -916,10 +909,12 @@ extension PlayHistoryStore {
     }
 
     private func saveNow() {
+        guard !usesPersistentHistory || needsHistoryFallback else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         guard let data = try? encoder.encode(entries) else { return }
-        try? data.write(to: storeURL, options: .atomic)
+        let destination = usesPersistentHistory ? storeURL.appendingPathExtension("recovery") : storeURL
+        try? data.write(to: destination, options: .atomic)
     }
 
     /// `origin` 让 CloudKit 的观察者分得清这是本机播放还是远端并进来的, 后者
@@ -942,7 +937,7 @@ extension Notification.Name {
 /// 一条解不出整批记录都会丢,所以环境音照它们认得的音乐写,另加一个它们会忽略的 `ambient` 标记。
 extension PlayHistoryStore.Content: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, filePath, genre, serverLibraryID, sourceID, ambient, duration
+        case kind, filePath, genre, serverLibraryID, sourceID, ambient, duration, year, artworkKey
     }
 
     init(from decoder: Decoder) throws {
@@ -954,6 +949,8 @@ extension PlayHistoryStore.Content: Codable {
         genre = try container.decodeIfPresent(String.self, forKey: .genre)
         serverLibraryID = try container.decodeIfPresent(String.self, forKey: .serverLibraryID)
         sourceID = try container.decodeIfPresent(String.self, forKey: .sourceID)
+        year = try container.decodeIfPresent(Int.self, forKey: .year)
+        artworkKey = try container.decodeIfPresent(String.self, forKey: .artworkKey)
         let decodedDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration)
         duration = decodedDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     }
@@ -965,6 +962,8 @@ extension PlayHistoryStore.Content: Codable {
         try container.encodeIfPresent(genre, forKey: .genre)
         try container.encodeIfPresent(serverLibraryID, forKey: .serverLibraryID)
         try container.encodeIfPresent(sourceID, forKey: .sourceID)
+        try container.encodeIfPresent(year, forKey: .year)
+        try container.encodeIfPresent(artworkKey, forKey: .artworkKey)
         if kind == .ambient { try container.encode(true, forKey: .ambient) }
         if let duration, duration.isFinite, duration > 0 { try container.encode(duration, forKey: .duration) }
     }

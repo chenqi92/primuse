@@ -153,6 +153,7 @@ extension CarPlayEditorCatalog {
         var memberships: [String: [String]]
         var stations: [CarPlayHomeItem]
         var artistNames: ArtistNameConfiguration
+        var ranking: [HomeListeningRank]?
         var history: [HomeListeningEvent] = []
         /// 播放记录里本机找不到的歌认出的本机候选(`PlayHistoryStore.resolvedHistoryCandidates`),至多 5000 项。
         var historyCandidates: [String: [String]] = [:]
@@ -208,7 +209,8 @@ extension CarPlayEditorCatalog {
             _ = library.playlistCollectionRevision
             _ = library.artistNameConfiguration
             _ = AppServices.shared.radioStationsStore.stations
-            _ = PlayHistoryStore.shared.entries
+            _ = PlayHistoryStore.shared.snapshotRevision
+            _ = AppServices.shared.serverListeningStats.snapshotsRevision
             _ = PlayHistoryStore.shared.resolutionRevision
             let wanted = Self.wantedLiveKinds()
             if wanted.contains(.forYou) {
@@ -255,7 +257,7 @@ extension CarPlayEditorCatalog {
             recentIDs.joined(separator: ","),
             intents.map { $0.id + "/" + ($0.subtitle ?? "") }.joined(separator: ","),
         ].joined(separator: "#")
-        var version = "\(library.visibleSongCollectionRevision):\(library.searchRevision):\(library.playlistCollectionRevision):\(PlayHistoryStore.shared.revision):\(PlayHistoryStore.shared.resolutionRevision):\(radioVersion):\(liveVersion)"
+        var version = "\(library.visibleSongCollectionRevision):\(library.searchRevision):\(library.playlistCollectionRevision):\(PlayHistoryStore.shared.snapshotRevision.history):\(AppServices.shared.serverListeningStats.snapshotsRevision):\(PlayHistoryStore.shared.resolutionRevision):\(radioVersion):\(liveVersion)"
         if library.catalogHost != nil {
             version += catalogVersion(library)
             guard version != cachedVersion else { return }
@@ -315,6 +317,22 @@ extension CarPlayEditorCatalog {
         }
     }
 
+    private static func listeningRanks() async -> [HomeListeningRank]? {
+        let services = AppServices.shared
+        let library = services.musicLibrary
+        let sources = HomeListeningRankingSources.eligibleServerSources(in: services.sourcesStore.sources)
+        let gathered = await MergedListeningServers.gather(
+            sources: sources, stats: services.serverListeningStats, surface: .homeCard
+        )
+        guard let projection = try? await PlayHistoryStore.shared.statistics(
+            gathered: gathered, reader: PlaybackCatalogAccess.reader(for: library),
+            membership: MergedListeningServers.membershipRevision(of: library), calendar: ListeningCalendar.current
+        ) else { return nil }
+        return try? await Task.detached(priority: .utility) {
+            try projection.ledger.ranks(period: .all, category: .songs, limit: CarPlayHomeCatalog.rankingLimit * 2)
+        }.value
+    }
+
     func load(_ input: Input, sourceVersion: String? = nil, answers: Bool = true) {
         task?.cancel()
         generation &+= 1
@@ -323,7 +341,11 @@ extension CarPlayEditorCatalog {
         let forYouDay = input.recommendation.map { Self.day(of: $0.now) }
         task = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            let worker = Task.detached(priority: .userInitiated) { Self.project(input) }
+            var prepared = input
+            if sourceVersion != nil, Self.wantedLiveKinds().contains(.ranking) {
+                prepared.ranking = await Self.listeningRanks()
+            }
+            let worker = Task.detached(priority: .userInitiated) { [prepared] in Self.project(prepared) }
             let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard let self, !Task.isCancelled, expected == self.generation else { return }
             if let forYouDay { self.forYouCarry = ForYouCarry(day: forYouDay, snapshot: result) }
@@ -430,7 +452,7 @@ extension CarPlayEditorCatalog {
         }
         result.startListening = input.listeningIntents
         guard !Task.isCancelled else { return result }
-        let ranked = HomeListeningRanking.ranks(events: input.history, songs: [:], folders: nil, period: .all, category: .songs)
+        let ranked = input.ranking ?? HomeListeningRanking.ranks(events: input.history, songs: [:], folders: nil, period: .all, category: .songs)
         // 同一首歌在几个源里各有一份时取库里还在的那份;别的设备上播的、本机 ID 不同的,取认出来的本机那首。
         let rankedQueue = ranked.compactMap { rank in
             rank.songGroups.first.flatMap {
@@ -542,7 +564,9 @@ extension CarPlayEditorCatalog {
                 }
             }
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            let result = await CarPlayHomeCatalog.shared.snapshot(request, library: library)
+            var prepared = request
+            if request.wantsRanking { prepared.ranking = await Self.listeningRanks() }
+            let result = await CarPlayHomeCatalog.shared.snapshot(prepared, library: library)
             guard let self, !Task.isCancelled, expected == self.generation else { return }
             self.isLoading = false
             guard let result else { return }
@@ -568,7 +592,6 @@ extension CarPlayEditorCatalog {
             CarPlayHomeItem(id: $0.id, title: $0.name, subtitle: $0.playbackSubtitle, symbol: "radio", target: .radio($0.id))
         }
         request.artistNames = library.artistNameConfiguration
-        request.history = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
         request.historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
         request.recentlyPlayed = recentSongs
         request.listeningIntents = intents

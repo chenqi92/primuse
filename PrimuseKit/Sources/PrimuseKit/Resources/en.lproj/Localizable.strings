@@ -59,9 +59,8 @@
 "ext.widget.lyrics.empty.subtitle"         = "Shown after you play a song with lyrics";
 
 "ext.widget.stats.displayName"             = "Listening Stats";
-"ext.widget.stats.description"             = "Your plays and top track over the last 30 days.";
+"ext.widget.stats.description"             = "Your plays and top song this month.";
 "ext.widget.stats.eyebrow"                 = "This Month";
-"ext.widget.stats.last30Days"              = "Last 30 days";
 "ext.widget.stats.plays"                   = "plays";
 "ext.widget.stats.totalTime"               = "total time";
 "ext.widget.stats.hoursFormat"             = "%d h";
@@ -72,13 +71,13 @@
 "ext.widget.sources.eyebrow"               = "Sources";
 "ext.widget.sources.indexed"               = "indexed";
 
-"ext.widget.wrapped.displayName"           = "Year in Review";
-"ext.widget.wrapped.description"           = "Your year of listening, summed up.";
-"ext.widget.wrapped.headline"             = "Your %@\nlistened for %d hours";
+"ext.widget.wrapped.displayName"           = "All Listening Stats";
+"ext.widget.wrapped.description"           = "Your total listening time, plays and most played artist.";
+"ext.widget.wrapped.headline"             = "%@ listened\n%d plays";
 "ext.widget.wrapped.topArtist"             = "Top artist · %@";
-"ext.widget.wrapped.viewReport"            = "View your year in review";
-"ext.widget.wrapped.empty.title"           = "Building your year";
-"ext.widget.wrapped.empty.subtitle"        = "Listen to more songs to unlock your year in review";
+"ext.widget.wrapped.viewReport"            = "View all listening stats";
+"ext.widget.wrapped.empty.title"           = "No History Yet";
+"ext.widget.wrapped.empty.subtitle"        = "Play a song to see your listening stats.";
 
 "ext.widget.recent.displayName"            = "Recently Played";
 "ext.widget.recent.description"            = "Put your recently played albums right on your Home Screen.";
@@ -757,7 +756,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "This server cannot provide the bounded file-tail read needed for metadata.";
 "metadata.rangeRead.error.invalidRangeResponse" = "This server returned an invalid byte-range response for the metadata read.";
 "ext.widget.live" = "LIVE";
-"ext.widget.wrapped.brand" = "PRIMUSE WRAPPED";
+"ext.widget.wrapped.brand" = "Primuse · All Listening Stats";
 "audio.quality.lossless" = "Lossless";
 "audio.quality.standard" = "Standard";
 "audio.bit_depth.padded" = "%1$@ (actually %2$@)";

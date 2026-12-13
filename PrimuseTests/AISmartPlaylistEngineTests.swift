@@ -343,6 +343,40 @@ final class AISmartPlaylistEngineTests: XCTestCase {
 /// 取到的就是新结果; 随机排序每次取用照旧重新洗牌、截断。
 @MainActor
 final class SmartPlaylistEngineCacheTests: XCTestCase {
+    func testPersistentPlaybackRulesAndSortCrossCandidateBatches() async throws {
+        let suite = "SmartPlaylistHistory-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true,
+                                       defaults: defaults)
+        let ledger = try await history.historyDatabase()
+        let stored = [("id-0", 2, 100), ("id-256", 3, 500), ("id-514", 4, 300)]
+        let plays = stored.flatMap { id, count, timestamp in
+            (0..<count).map { offset in
+                ListeningLedger.Play(songID: id, title: id, artist: "Solace", album: "Rainfall",
+                                     playedAt: Date(timeIntervalSince1970: Double(timestamp + offset)),
+                                     listenedSec: 42, sourceID: "local-source")
+            }
+        }
+        _ = try await Task.detached { try ledger.insert(plays) }.value
+        XCTAssertTrue(history.entries.isEmpty)
+        let smart = SmartPlaylist(name: "Played", rules: [.init(field: .playCount, op: .greaterThan, value: "1")],
+                                  sortField: .lastPlayedAt, sortDirection: .descending)
+        let plan = SmartPlaylistEngine.makeEvaluationPlan(for: smart, in: library, history: history)
+        let candidates = (0...514).map { song(id: "id-\($0)", title: "Track \($0)") }
+        let result = try SmartPlaylistEngine.catalogMatch(plan: plan, excludedSourceID: nil) { consume in
+            for song in candidates { try consume(song) }
+        }
+        XCTAssertEqual(result.ids, ["id-256", "id-514", "id-0"])
+        let preview = SmartPlaylistEngine.evaluatePreview(songs: candidates, plan: plan)
+        XCTAssertEqual(preview.previewCovers.map(\.id), result.ids)
+    }
+
     func testCachedMatchFollowsSongsRulesAndMembership() async throws {
         let storageDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseSmartPlaylistCache-\(UUID().uuidString)", isDirectory: true)
@@ -395,7 +429,7 @@ final class SmartPlaylistEngineCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: storageDirectory) }
 
         let library = MusicLibrary(storageDirectory: storageDirectory)
-        let history = PlayHistoryStore(storeURL: storageDirectory.appendingPathComponent("history.json"))
+        let history = PlayHistoryStore(storeURL: storageDirectory.appendingPathComponent("history.json"), temporaryLedger: true)
         let now = Date()
         let recentDate = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -2, to: now))
         let olderDate = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -20, to: now))

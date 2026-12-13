@@ -11,14 +11,14 @@ struct HomeListeningRankingSection: View {
     @Environment(\.playerCoversContent) private var playerCoversContent
     @Environment(\.pmHeightClass) private var heightClass
     @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
-    @State private var period: HomeListeningPeriod = .week
+    @AppStorage("primuse.home.listeningPeriod") private var period = HomeListeningPeriod.all
     @State private var category: HomeListeningCategory = .songs
     @State private var ranks: [HomeListeningRank] = []
     @State private var mergedNotes = MergedListeningNotes()
     /// `ranks` 算的是哪一张榜。切换分类后新榜要等后台算完才到，这段时间屏幕上
     /// 还是旧榜 —— 封面形状、点了播什么都得跟着旧榜走，不能跟着刚选中的分类走。
     @State private var rankedCategory: HomeListeningCategory = .songs
-    @State private var rankedPeriod: HomeListeningPeriod = .week
+    @State private var rankedPeriod: HomeListeningPeriod = .all
     @State private var isLoading = true
     @State private var showsExpandedRanking = false
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
@@ -44,8 +44,9 @@ struct HomeListeningRankingSection: View {
     @MainActor private static var lastBoard: Board?
 
     init() {
-        guard let board = Self.lastBoard else { return }
-        _period = State(initialValue: board.request.period)
+        guard let board = Self.lastBoard,
+              board.request.period.rawValue == (UserDefaults.standard.string(forKey:"primuse.home.listeningPeriod") ?? "all")
+        else { return }
         _category = State(initialValue: board.request.category)
         _ranks = State(initialValue: board.ranks)
         _rankedCategory = State(initialValue: board.request.category)
@@ -147,9 +148,11 @@ struct HomeListeningRankingSection: View {
                 emptyStateCard
             }
 
-            Text(scopeDescription)
-                .font(.caption2).foregroundStyle(.tertiary)
-                .padding(.horizontal, 20)
+            if !scopeDescription.isEmpty {
+                Text(scopeDescription)
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .padding(.horizontal, 20)
+            }
         }
         .task(id: playerCoversContent ? nil : currentRequest) {
             guard !playerCoversContent else { return }
@@ -191,9 +194,8 @@ struct HomeListeningRankingSection: View {
     }
 
     private var scopeDescription: String {
-        let base = HomeDiscoveryText.string(category == .folders ? "folder_ranking_scope" : "ranking_scope")
-        let suffix = mergedNotes.scopeSuffix()
-        return suffix.isEmpty ? base : base + " · " + suffix
+        [category == .folders ? HomeDiscoveryText.string("folder_ranking_scope") : "", mergedNotes.scopeSuffix()]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     // MARK: - 顶栏
@@ -434,11 +436,13 @@ struct HomeListeningRankingSection: View {
                 )
             } label: { label() }
             .disabled(!canPlay(rank))
+            .opacity(canPlay(rank) ? 1 : 0.5)
         } else {
             NavigationLink {
                 HomeRankedSongsView(title: rank.title, songIDs: playableSongIDs(rank))
             } label: { label() }
             .disabled(!canPlay(rank))
+            .opacity(canPlay(rank) ? 1 : 0.5)
         }
     }
 
@@ -516,7 +520,7 @@ struct HomeListeningRankingSection: View {
 
     /// 这一名里的歌，每首一份：同一首歌在几个源里各有一份时取能播的那份。
     private func playableSongIDs(_ rank: HomeListeningRank) -> [String] {
-        rank.distinctSongIDs { isPlayable($0) }
+        rank.songGroups.compactMap { group in group.first { isPlayable($0) } }
     }
 
     private var cardSurface: Color {
@@ -542,50 +546,22 @@ struct HomeListeningRankingSection: View {
         let request = currentRequest
         // Lazy-stack reappearance must not collapse a loaded card to its
         // spinner height and repeatedly move it across the visible boundary.
-        guard preparedRequest != request,
-              let reader = PlaybackCatalogAccess.reader(for: library) else { return }
-
-        let folders = category == .folders ? model.index : nil
-        let period = period
-        let category = category
-
-        // 有启用的统计服务端：本机历史和各服务端的播放合在一起排，每次收听只算一次。
-        // 记录里本机找不到的歌：后台从曲库目录补认出的本机副本（至多 5000 项，不读整库）。
-        let historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
-        if ListeningStatsScope.isMerged(serverSourceIDs: eligibleServerSources.map(\.id)) {
-            isLoading = ranks.isEmpty
-            guard let merged = await HomeListeningMergedRanking.compute(
-                sources: eligibleServerSources, stats: serverStats, reader: reader,
-                membership: MergedListeningServers.membershipRevision(of: library), folders: folders,
-                historyCandidates: historyCandidates,
-                period: period, category: category, calendar: request.calendar,
-                artistNameConfiguration: request.artistNameConfiguration
-            ), currentRequest == request else { return }
-            if merged.ranks != ranks { ranks = merged.ranks }
-            if merged.notes != mergedNotes { mergedNotes = merged.notes }
-            finishBoard(merged.ranks, request: request)
+        guard preparedRequest != request else { return }
+        isLoading = ranks.isEmpty
+        guard let merged = await HomeListeningMergedRanking.compute(
+            sources: eligibleServerSources, stats: serverStats, reader: PlaybackCatalogAccess.reader(for: library),
+            limit: max(20, expandedRankLimit + 1),
+            membership: MergedListeningServers.membershipRevision(of: library),
+            folders: category == .folders ? model.index : nil,
+            period: period, category: category, calendar: request.calendar,
+            artistNameConfiguration: request.artistNameConfiguration
+        ), !Task.isCancelled, currentRequest == request else {
+            if !Task.isCancelled { isLoading = false }
             return
         }
-
-        isLoading = ranks.isEmpty
-        // Music only: audiobook chapters are not songs to rank.
-        let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
-        let referencedIDs = Array(Set(events.map(\.songID)))
-        guard let matched = try? await reader.songsChunked(ids: referencedIDs, scope: .visible) else { return }
-        let songsByID = Dictionary(matched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let task = Task.detached(priority: .utility) {
-            HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
-                                       period: period, category: category, calendar: request.calendar,
-                                       artistNameConfiguration: request.artistNameConfiguration,
-                                       historyCandidates: historyCandidates)
-        }
-        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled, currentRequest == request else { return }
-        // 结果没变就不写：写一次整张榜连同领奖台都要重新描述。
-        if result != ranks { ranks = result }
-        // 服务端都停用后，上一次合并带来的说明不再适用。
-        if mergedNotes != MergedListeningNotes() { mergedNotes = MergedListeningNotes() }
-        finishBoard(result, request: request)
+        if merged.ranks != ranks { ranks = merged.ranks }
+        if merged.notes != mergedNotes { mergedNotes = merged.notes }
+        finishBoard(merged.ranks, request: request)
     }
 
     /// 都按播放记录的时间算，时长可以显示。

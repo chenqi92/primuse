@@ -24,9 +24,7 @@ struct MergedListeningStatsKey: Equatable, Sendable {
     }
 }
 
-/// 统计页「全部」的合并结果。本机历史马上有（页面先用它画出来），服务端的快照到一份并进一份，
-/// 全程不等网络；结果按（本机历史版本、每个服务端快照的身份、呈现条件）缓存，条件变了、或者来了更新的请求，
-/// 旧的计算被取消。合并和统计都在主线程外做。
+/// 缓存统计页当前选择的范围与服务器快照。
 @MainActor
 @Observable
 final class MergedListeningStatsModel {
@@ -44,6 +42,7 @@ extension MergedListeningStatsModel {
         let key: MergedListeningStatsKey
         let history: PlayHistoryStore.SnapshotRevision
         let serverIdentity: [String]
+        let membership: Int
     }
 
     /// 呈现条件和已经算好的合并结果对得上时才给结果；条件变了（换了范围等）先用本机的，不拿别的范围的结果顶。
@@ -66,33 +65,24 @@ extension MergedListeningStatsModel {
         if updatedNotes != notes { notes = updatedNotes }
 
         let store = PlayHistoryStore.shared
-        let request = Request(key: key, history: store.snapshotRevision, serverIdentity: gathered.identity)
+        let request = Request(key: key, history: store.snapshotRevision, serverIdentity: gathered.identity,
+                              membership: MergedListeningServers.membershipRevision(of: library))
         guard computedFor != request else { return }
 
-        let reader = PlaybackCatalogAccess.reader(for: library)
-        guard let inputs = await MergedListeningServers.inputs(
-            for: gathered.servers, resolver: reader.map(CatalogRemoteIDResolver.init(reader:)),
-            membership: MergedListeningServers.membershipRevision(of: library)
-        ), !Task.isCancelled else { return }
-
-        let entries = store.entries
-        let classification = store.classification
-        let now = Date()
-        let task = Task.detached(priority: .userInitiated) { () -> (ListeningStatsChartsView.StatsSnapshot, MergedListeningAssembly)? in
-            try? Self.compute(
-                entries: entries, classification: classification, servers: inputs,
-                key: key, calendar: calendar, now: now
+        do {
+            let input = try await store.statisticsInput(
+                range: key.range, calendar: calendar, now: Date(), displayYear: key.displayYear,
+                library: library, gathered: gathered, configuration: key.artistNameConfiguration, limit: key.rankLimit
             )
+            guard !Task.isCancelled, store.snapshotRevision == request.history else { return }
+            snapshot = input.snapshot
+            snapshotKey = key
+            notes = input.notes
+            computedFor = request
+        } catch is CancellationError {
+        } catch {
+            plog("Listening charts: \(error.localizedDescription)")
         }
-        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled, let result else { return }
-        snapshot = result.0
-        snapshotKey = key
-        updatedNotes = notes
-        updatedNotes.includesCountOnlyServer = result.1.includesCountOnlyServer
-        updatedNotes.hasUnknownDuration = result.1.unknownDurationPlays > 0
-        if updatedNotes != notes { notes = updatedNotes }
-        computedFor = request
     }
 
     /// 合并加统计的全部计算，纯函数，可在任意线程跑，循环里查取消。

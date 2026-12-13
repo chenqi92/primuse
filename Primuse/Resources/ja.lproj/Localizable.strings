@@ -1374,7 +1374,7 @@
 "listen_rule_local_history" = "端末の統計とおすすめにも適用";
 "listen_rule_local_history_info" = "オンにすると、基準に届かなかった再生は端末の再生回数、ランキング、再生時間、おすすめに記録されません。オフのときは従来どおり 30 秒以上で記録します。";
 "listen_rule_summary_long_track_format" = "%@ または 4 分";
-"playback_history_note_rule_format" = "%1$@ に達した再生を、保存されている最新 %2$d 件から集計します。";
+"playback_history_note_rule_format" = "%1$@ に達した再生のみを集計します。";
 "scrobble_enabled" = "Scrobble を有効にする";
 "scrobble_send_now_playing" = "再生中の曲を送信";
 "scrobble_overall_footer" = "再生履歴を Last.fm / ListenBrainz に送信します。「再生済みとみなす割合」に従ってカウントされます。";
@@ -1617,9 +1617,7 @@
 "backfill_keep_app_alive_hint" = "いずれかの曲を再生すると、タグの読み込みが継続されます";
 "notify_backfill_complete" = "長時間の処理が終わったら通知";
 "notify_permission_denied_hint" = "通知が許可されていません。「設定」→「Primuse」で許可してください。";
-"yearly_report_title" = "ミュージックの1年";
-"yearly_report_entry_title" = "%d 年のミュージックの1年";
-"yearly_report_entry_subtitle" = "今年のあなたと音楽の歩みを振り返りましょう";
+"yearly_report_entry_title" = "%d年の再生統計";
 "update_banner_title" = "Primuse の新しいバージョンがあります";
 "update_banner_version_format" = "App Store の最新バージョン：%@";
 "update_banner_now" = "今すぐアップデート";
@@ -1638,7 +1636,7 @@
 "home_top_artists_title" = "よく聴くアーティスト";
 "home_continue_listening" = "続きを聴く";
 "home_todays_pick_title" = "今日のおすすめ";
-"home_stats_glimpse_format" = "今週 %1$d 曲再生 · %2$@ · %3$d 日";
+"home_stats_glimpse_format" = "%1$d 回再生 · %2$@ · %3$d 日";
 "home_section_for_you" = "あなたへのおすすめ";
 "home_section_album_pick" = "いまのアルバム";
 "home_section_album_pick_hint" = "時間帯や曜日、最近聴いている曲に合わせてアルバムを1枚選びます。";
@@ -1816,7 +1814,7 @@
 "family_sharing_shared_sources" = "NAS／クラウド／Apple Music ソース";
 "family_sharing_shared_apple_mirror" = "Apple Music ライブラリのミラー";
 "family_sharing_private_liked" = "好きな曲";
-"family_sharing_private_history" = "再生履歴／年間レポート";
+"family_sharing_private_history" = "再生履歴 / 再生統計";
 "family_sharing_private_settings" = "EQ／空間オーディオ／再生速度の設定";
 "dlna_status_listening" = "送信側を待機中";
 "dlna_status_playing_format" = "キャスト中: %@";
@@ -2453,7 +2451,6 @@
 "Trusted self-signed certificates" = "信頼済みの自己署名証明書";
 "Type" = "種類";
 "Unknown halls of heaven" = "不知天上宮闕";
-"View Year in Review" = "年間レポートを見る";
 "Vintage Vinyl" = "ヴィンテージレコード";
 "When on, keeps existing title, artist, album, and cover" = "オンにすると、既存のタイトル、アーティスト、アルバム、カバーアートを保持します";
 "When will the moon be bright" = "明月幾時有";
@@ -2462,10 +2459,7 @@
 "Wine in hand, I ask the sky" = "把酒問青天";
 "Word-by-Word Lyrics" = "一文字ずつ表示する歌詞";
 "Switches the output device to each song's sample rate; some devices ignore it" = "出力デバイスを曲ごとのサンプルレートに切り替えます。一部のデバイスでは無視されます";
-"Year in Review" = "年間レポート";
 "Widget Gallery" = "ウィジェットギャラリー";
-"Year in Review · Medium" = "ふりかえり · 中";
-"Your 2026\n847 hours listened" = "あなたの 2026\n847 時間再生";
 "Yu Xi Tan" = "Yu Xi Tan";
 "failed" = "失敗";
 "iOS / macOS Shared · CloudKVS Sync" = "iOS / macOS 共有 · CloudKVS 同期";
@@ -2593,7 +2587,6 @@
 "smart_mac_default_name" = "スマートプレイリスト";
 
 // MARK: - Yearly Report (extra)
-"yearly_wrapped_brand" = "Primuse Wrapped";
 "yearly_share_footer" = "Primuse で作成";
 "yearly_meta_top_songs_sub_format" = "%@ · %d 回再生";
 "yearly_card_growth_more_format" = "昨年より %d%% 多く聴きました";
@@ -2604,7 +2597,6 @@
 "yearly_card_genres_plays_format" = "%d 回再生";
 "yearly_card_peak_month_top_format" = "その月にもっともよく聴いた曲: %@";
 "yearly_card_closing_thanks" = "Primuse との一つひとつの出会いに感謝します";
-"yearly_card_closing_next_format" = "%@、続けましょう";
 "yearly_month_1" = "1 月";
 "yearly_month_2" = "2 月";
 "yearly_month_3" = "3 月";
@@ -2712,7 +2704,7 @@
 "onboarding_experience_title" = "スマートフォンだけにとどまらない音楽体験";
 "onboarding_experience_media" = "ロスレス音源、単語同期歌詞、ミュージックビデオ";
 "onboarding_experience_devices" = "AirPlay、DLNA、Apple TV、車載再生";
-"onboarding_experience_insights" = "スマートプレイリスト、再生統計、年間レポート";
+"onboarding_experience_insights" = "スマートプレイリストと再生統計";
 "onboarding_experience_footer" = "ライブラリの整理からあらゆる場所での再生まで、必要な機能だけを使えます。";
 "update_show_more" = "すべて表示";
 "update_show_less" = "折りたたむ";
@@ -2755,7 +2747,6 @@
 "Medium" = "中";
 "Medium / Large" = "中 / 大";
 "Small" = "小";
-"Wrapped" = "年間まとめ";
 
 // MARK: - macOS appearance material
 "material_liquid_glass" = "リキッドグラス";
@@ -3007,7 +2998,7 @@
 "playback_info" = "再生履歴";
 "last_played_label" = "最後に再生";
 "no_recorded_playback" = "再生記録なし";
-"playback_history_note" = "再生位置が %1$d 秒に達した記録を、保存されている最新 %2$d 件から集計します。";
+"playback_history_note" = "再生位置が %1$d 秒に達した記録のみを集計します。";
 "library_info" = "ライブラリ";
 "date_added_label" = "追加日";
 "last_modified_label" = "ソースの日付";
@@ -3120,18 +3111,16 @@
 "yearly_personality_lfvd_description" = "少数のアーティスト、一つの懐かしいジャンル、昔の愛聴曲を昼に聴きます。";
 "yearly_personality_lfvm_name" = "レコードの夜番";
 "yearly_personality_lfvm_description" = "少数のアーティスト、一つの懐かしいジャンル、昔の愛聴曲を夜に聴きます。";
-"yearly_cover_lead_complete" = "この一年、音楽と過ごした時間";
-"yearly_cover_lead_in_progress_format" = "1月1日から%@までに音楽と過ごした時間";
 "yearly_growth_more_so_far_format" = "昨年の同じ時期より %d%% 多く聴いています";
 "yearly_growth_less_so_far_format" = "昨年の同じ時期より %d%% 少なめです";
 "yearly_growth_same_so_far" = "昨年の同じ時期とほぼ同じです";
-"yearly_chapter_first_song" = "最初の一曲";
-"yearly_chapter_artists" = "年間トップアーティスト";
-"yearly_chapter_songs" = "年間トップソング";
+"yearly_chapter_first_song" = "最初に聴いた曲";
+"yearly_chapter_artists" = "よく聴いたアーティスト";
+"yearly_chapter_songs" = "よく聴いた曲";
 "yearly_chapter_taste" = "あなたの好み";
 "yearly_chapter_time" = "聴く時間帯";
 "yearly_chapter_moments" = "ハイライト";
-"yearly_chapter_month" = "あなたの音楽月";
+"yearly_chapter_month" = "最も長く聴いた月";
 "yearly_chapter_sources" = "音楽の出どころ";
 "yearly_chapter_personality" = "音楽パーソナリティ";
 "yearly_chapter_closing" = "カーテンコール";
@@ -3139,21 +3128,17 @@
 "yearly_top_albums_title" = "よく聴いたアルバム";
 "yearly_taste_explorer_title" = "いつも新しい音を探して";
 "yearly_taste_loyalist_title" = "好きな音を深く";
-"yearly_taste_explorer_lead" = "この一年、たくさんの新しい名前に耳を傾けました";
-"yearly_taste_loyalist_lead" = "この一年、好きな音をじっくり聴き込みました";
+"yearly_taste_explorer_lead" = "たくさんの新しい名前に耳を傾けました";
+"yearly_taste_loyalist_lead" = "好きな音をじっくり聴き込みました";
 "yearly_taste_artists_format" = "%1$d 組のアーティストを聴き、上位5組が再生の %2$d%% を占めました";
 "yearly_taste_genres_format" = "%1$d のジャンルを聴き、特によく聴いたのは%2$@";
-"yearly_discoveries_format" = "%d 曲はこの一年で初めて聴いた曲";
+"yearly_discoveries_format" = "%d 曲は初めて聴いた曲";
 "yearly_time_night_share_format" = "再生時間の %d%% は夕方6時から朝6時のあいだ";
 "yearly_latest_night_format" = "いちばん遅くまで付き合ってくれたのは「%1$@」（%2$@）";
 "yearly_moments_session_lead_format" = "%1$@、%2$d 曲を立て続けに聴きました";
-"yearly_moments_streak_lead" = "この一年でいちばん長く続いた記録";
+"yearly_moments_streak_lead" = "最も長く続いた連続再生記録です";
 "yearly_month_lead_format" = "この月は合計 %@ 聴きました";
 "yearly_sources_lead_format" = "再生時間の %d%% がここから";
-"yearly_closing_in_progress_title_format" = "%@ はまだ続く";
-"yearly_closing_in_progress_lead" = "これから聴く一曲一曲も、このレポートに書き加えられます";
-"yearly_this_year_needs_more_format" = "あと %2$d 曲聴くと %1$@ 年のレポートが見られます";
-"yearly_not_enough_format" = "%1$@ 年にあと %2$d 曲聴くと、ここに年間レポートが広がります";
 "yearly_source_deleted" = "削除済み";
 "yearly_source_deleted_unknown" = "削除された音楽ソース";
 "auth_two_factor_required" = "2 ステップ確認が必要です。";
@@ -6414,7 +6399,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "リスニングの気分";
-"stats_clear_recap_message" = "このデバイスのすべての再生記録（年ごとのアーカイブを含む）が完全に削除されます。元に戻すことはできません。";
+"stats_clear_recap_message" = "このデバイスの再生履歴をすべて削除します。この操作は取り消せません。";
 "stats_moment_busiest_day_format" = "いちばん聴いた日は%1$@、合計%2$@";
 "stats_moment_spoken_format" = "ほかにオーディオブックなどを%@";
 "stats_moment_streak_format" = "%d日連続で聴いています";
@@ -6747,7 +6732,7 @@
 "home_filter_bar_follow_sections" = "ホームのセクションに合わせる";
 "player_control_tint_white_theme_note" = "テーマカラーが「ホワイト」のときは、再生画面のコントロールも常にモノクロになります。";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "並べ替え";
 "stats_top_header" = "トップ";
 "stats_previous_week" = "先週";
@@ -6755,9 +6740,9 @@
 "stats_previous_year" = "昨年";
 "stats_comparison_format" = "%2$@比 %1$@";
 "stats_style_title" = "再生統計の表示";
-"stats_style_report" = "ミュージックの1年";
+"stats_style_report" = "すべての再生統計";
 "stats_style_charts" = "グラフ";
-"stats_style_footer" = "「ミュージックの1年」は1年を1ページにまとめます。「グラフ」は週・月・年ごとの再生回数、カレンダー、ランキングを表示し、音楽サーバーの記録も見られます。";
+"stats_style_footer" = "合計再生時間、再生回数、よく聴いたアーティスト。";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "表示方法";
@@ -8946,10 +8931,10 @@
 "fps_hud_render_format" = "描画 %d";
 "fps_hud_render_unavailable" = "描画 –";
 
-"yearly_artwork_title" = "年間レポートのイラスト";
+"yearly_artwork_title" = "再生統計のイラスト";
 "yearly_artwork_download_inline_format" = "イラストをダウンロード（%@）";
 "yearly_artwork_remove" = "イラストを削除";
-"yearly_artwork_remove_confirm" = "年間レポートのイラストを削除しますか？";
+"yearly_artwork_remove_confirm" = "再生統計のイラストを削除しますか？";
 "yearly_artwork_download_dev_build" = "開発ビルドでは App Store からアセットパックをダウンロードできません。TestFlight 版または App Store 版をご利用ください。";
 
 "source_server_search_toggle" = "サーバーオンライン検索";

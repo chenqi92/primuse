@@ -21,8 +21,7 @@ struct ListeningStatsChartsView: View {
     }
     #if os(macOS)
     @State var range: PlayHistoryStore.Range
-    @State private var statsRefreshGeneration = 0
-    @State private var model: Model
+    @Environment(MusicLibrary.self) private var library: MusicLibrary?
     #else
     @State var range: PlayHistoryStore.Range
     @State private var activityChart: MobileActivityChart = .duration
@@ -33,19 +32,18 @@ struct ListeningStatsChartsView: View {
     @State var merged = MergedListeningStatsModel()
     @State private var rankTab: RankTab = .songs
     @State private var showClearConfirm = false
-    private var store: PlayHistoryStore { .shared }
 
     #if os(macOS)
     init(
         initialRange: PlayHistoryStore.Range? = nil,
         model: Model = Model()
     ) {
-        _range = State(initialValue: initialRange ?? .year)
-        _model = State(initialValue: model)
+        _range = State(initialValue: initialRange ?? .all)
+        _merged = State(initialValue: model)
     }
     #else
     init(initialRange: PlayHistoryStore.Range? = nil) {
-        _range = State(initialValue: initialRange ?? .month)
+        _range = State(initialValue: initialRange ?? .all)
     }
     #endif
 
@@ -80,7 +78,6 @@ struct ListeningStatsChartsView: View {
         #if os(macOS)
         macBody
         #else
-        let snapshot = mergedVisibleSnapshot ?? makeStatsSnapshot(rankLimit: 20)
         Form {
             Section {
                 Picker("stats_range", selection: $range) {
@@ -92,14 +89,18 @@ struct ListeningStatsChartsView: View {
             }
 
             mergedNotesView
-            if !snapshot.hasHistory {
-                emptySection
+            if let snapshot = mergedVisibleSnapshot {
+                if snapshot.hasHistory {
+                    summarySection(snapshot: snapshot)
+                    mobileActivitySection(timeline: snapshot.timeline)
+                    mobileChartsSection(timeline: snapshot.timeline)
+                    rankingSection(snapshot: snapshot)
+                    clearSection
+                } else {
+                    emptySection
+                }
             } else {
-                summarySection(snapshot: snapshot)
-                mobileActivitySection(timeline: snapshot.timeline)
-                mobileChartsSection(timeline: snapshot.timeline)
-                rankingSection(snapshot: snapshot)
-                clearSection
+                ProgressView().frame(maxWidth: .infinity)
             }
         }
         .navigationTitle("stats_title")
@@ -129,7 +130,7 @@ struct ListeningStatsChartsView: View {
 
     #if os(macOS)
     private var macBody: some View {
-        let snapshot = visibleMacSnapshot
+        let snapshot = mergedVisibleSnapshot
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
                 macStatsHeader(snapshot: snapshot)
@@ -157,15 +158,7 @@ struct ListeningStatsChartsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(PMColor.bg.ignoresSafeArea())
-        .task(id: macRefreshTrigger) {
-            await refreshMacSnapshot(trigger: macRefreshTrigger)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            statsRefreshGeneration &+= 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            statsRefreshGeneration &+= 1
-        }
+
     }
 
     private func macStatsHeader(snapshot: StatsSnapshot?) -> some View {
@@ -674,7 +667,7 @@ struct ListeningStatsChartsView: View {
 
     private typealias MacDailyStat = ListeningActivityTimeline.Day
 
-    fileprivate struct MacHeatmapCell: Identifiable, Sendable {
+    struct MacHeatmapCell: Identifiable, Sendable {
         let date: Date
         let count: Int
         let isFuture: Bool
@@ -685,14 +678,14 @@ struct ListeningStatsChartsView: View {
         var id: Date { date }
     }
 
-    fileprivate struct MacHeatmapSnapshot: Sendable {
+    struct MacHeatmapSnapshot: Sendable {
         var cells: [MacHeatmapCell] = []
         var weekdaySymbols: [String] = []
         var monthLabels: [String?] = []
         var weekCount: Int { monthLabels.count }
     }
 
-    nonisolated private static func makeMacHeatmapSnapshot(
+    nonisolated static func makeMacHeatmapSnapshot(
         timeline: ListeningActivityTimeline,
         range: PlayHistoryStore.Range,
         now: Date,
@@ -750,6 +743,7 @@ struct ListeningStatsChartsView: View {
                         Rectangle().fill(PMColor.divider).frame(height: 0.5)
                     }
                     macTopRow(rank: idx + 1, item: item)
+                        .opacity(item.artworkSong(in: library)?.isPlayable == true ? 1 : 0.5)
                         .padding(.vertical, 5)
                 }
             }
@@ -804,120 +798,13 @@ struct ListeningStatsChartsView: View {
         /// apart: everything else in the snapshot is music only.
         var spokenWordSec: TimeInterval = 0
         #if os(macOS)
-        fileprivate var heatmap = MacHeatmapSnapshot()
+        var heatmap = MacHeatmapSnapshot()
         #endif
     }
 
     #if os(macOS)
-    @MainActor
-    @Observable
-    final class Model {
-        fileprivate var snapshot: StatsSnapshot?
-        fileprivate var request: StatsSnapshotRequest?
-
-        fileprivate func visibleSnapshot(for presentation: StatsPresentationKey) -> StatsSnapshot? {
-            guard request?.presentation == presentation else { return nil }
-            return snapshot
-        }
-    }
-
-    fileprivate struct StatsPresentationKey: Equatable, Sendable {
-        let range: PlayHistoryStore.Range
-        let displayYear: Int?
-        let day: Date
-        let localeIdentifier: String
-        let timeZoneIdentifier: String
-        let artistNameConfiguration: ArtistNameConfiguration
-    }
-
-    fileprivate struct StatsRefreshTrigger: Equatable {
-        let presentation: StatsPresentationKey
-        let generation: Int
-        let history: PlayHistoryStore.SnapshotRevision
-    }
-
-    fileprivate struct StatsSnapshotRequest: Equatable, Sendable {
-        let presentation: StatsPresentationKey
-        let historyRevision: Int
-        /// A kind correction changes the music / spoken-word split without
-        /// touching the history itself.
-        let classificationRevision: Int
-    }
-
-    private var macPresentationKey: StatsPresentationKey {
-        StatsPresentationKey(
-            range: range,
-            displayYear: heatmapYear,
-            day: statsCalendar.startOfDay(for: Date()),
-            localeIdentifier: statsCalendar.locale?.identifier ?? Locale.current.identifier,
-            timeZoneIdentifier: statsCalendar.timeZone.identifier,
-            artistNameConfiguration: artistNameConfiguration
-        )
-    }
-
-    private var macRefreshTrigger: StatsRefreshTrigger {
-        StatsRefreshTrigger(
-            presentation: macPresentationKey,
-            generation: statsRefreshGeneration,
-            history: store.snapshotRevision
-        )
-    }
-
-    private var visibleMacSnapshot: StatsSnapshot? {
-        mergedVisibleSnapshot ?? model.visibleSnapshot(for: macPresentationKey)
-    }
-
-    private func refreshMacSnapshot(trigger: StatsRefreshTrigger) async {
-        await Task.yield()
-        guard !Task.isCancelled, trigger == macRefreshTrigger else { return }
-
-        let store = PlayHistoryStore.shared
-        let classification = store.classification
-        let request = StatsSnapshotRequest(
-            presentation: trigger.presentation,
-            historyRevision: store.revision,
-            classificationRevision: store.classificationRevision
-        )
-        guard model.request != request || model.snapshot == nil else { return }
-
-        let entries = store.entries
-        let calendar = statsCalendar
-        let now = Date()
-        let snapshot = await Task.detached(priority: .userInitiated) {
-            Self.makeStatsSnapshot(
-                entries: entries,
-                classification: classification,
-                range: trigger.presentation.range,
-                displayYear: trigger.presentation.displayYear,
-                now: now,
-                calendar: calendar,
-                artistNameConfiguration: trigger.presentation.artistNameConfiguration
-            )
-        }.value
-
-        guard !Task.isCancelled,
-              trigger == macRefreshTrigger,
-              store.revision == request.historyRevision else { return }
-        model.request = request
-        model.snapshot = snapshot
-        logHeatmapStats(snapshot: snapshot, range: trigger.presentation.range)
-    }
+    typealias Model = MergedListeningStatsModel
     #endif
-
-    /// 同一次 SwiftUI 渲染共享统计结果，避免标题、摘要、热力图和三个榜单
-    /// 分别再次过滤完整播放历史。
-    private func makeStatsSnapshot(rankLimit: Int = 6) -> StatsSnapshot {
-        Self.makeStatsSnapshot(
-            entries: store.entries,
-            classification: store.classification,
-            range: range,
-            displayYear: heatmapYear,
-            now: Date(),
-            calendar: statsCalendar,
-            rankLimit: rankLimit,
-            artistNameConfiguration: artistNameConfiguration
-        )
-    }
 
     nonisolated static func makeStatsSnapshot(
         entries allEntries: [PlayHistoryStore.Entry],

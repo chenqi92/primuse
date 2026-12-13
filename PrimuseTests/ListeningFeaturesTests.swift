@@ -2970,11 +2970,10 @@ extension ListeningFeaturesTests {
             (id: "radio:ranking-station", source: "server-source"),
             (id: "legacy-station", source: RadioStation.playbackSourceID),
         ]
-        let dates = [
-            now.addingTimeInterval(-60),
-            try XCTUnwrap(HomeListeningPeriod.week.previousInterval(now: now, calendar: calendar)).start.addingTimeInterval(60),
-            try XCTUnwrap(HomeListeningPeriod.month.previousInterval(now: now, calendar: calendar)).start.addingTimeInterval(60),
-        ]
+        let priorDates = try HomeListeningPeriod.allCases.filter { $0 != .all }.map { period in
+            try XCTUnwrap(period.previousInterval(now: now, calendar: calendar)).start.addingTimeInterval(60)
+        }
+        let dates = [now.addingTimeInterval(-60)] + priorDates
         let entries = dates.flatMap { date in
             identities.map { identity in
                 PlayHistoryStore.Entry(

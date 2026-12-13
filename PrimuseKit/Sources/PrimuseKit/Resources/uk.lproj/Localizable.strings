@@ -232,7 +232,7 @@
 "source_connection_local" = "LAN";
 "ext.tv.scan.fullLibrary" = "%@ · Повна медіатека";
 "ext.tv.settings.tip.touch.body" = "Проведіть вгору / вниз / вліво / вправо · натисніть, щоб вибрати";
-"ext.widget.wrapped.headline" = "Ваш %@\n прослуховував %d годин";
+"ext.widget.wrapped.headline" = "%@ музики\n%d прослуховувань";
 "ext.tv.demo.lyric3" = "Ми бредемо додому старим провулком";
 "radio.streamFormat.automatic" = "Автоматично";
 "fnmusic_connection_method" = "Спосіб підключення";
@@ -356,7 +356,7 @@
 "ext.tv.search.songs" = "Пісні";
 "ext.tv.playback.relayUnavailable" = "Для цього джерела потрібне реле iPhone — тримайте Primuse відкритим на своєму телефоні на тому ж Wi-Fi, що й Apple TV";
 "ext.tv.settings.intelligence.ready" = "Семантичний пошук готовий";
-"ext.widget.wrapped.displayName" = "Огляд року";
+"ext.widget.wrapped.displayName" = "Уся статистика";
 "ext.tv.scan.interrupted" = "Сканування перервано";
 "error.catalog.duplicateItem" = "Сторінка композиції містить повторюваний елемент.";
 "source_connection_public_port" = "Зовнішній порт";
@@ -397,13 +397,12 @@
 "ext.widget.lyrics.description" = "Показати поточний текст пісні синхронно з відтворенням.";
 "ext.tv.sources.recycleEmpty" = "Немає нещодавно видалених музичних джерел.";
 "ext.tv.otp.missingCredential" = "Спочатку введіть обліковий запис і пароль для цього джерела.";
-"ext.widget.stats.description" = "Ваші відтворення та найпопулярніший трек за останні 30 днів.";
+"ext.widget.stats.description" = "Кількість прослуховувань і найпопулярніша пісня цього місяця.";
 "ext.tv.sources.form.share" = "Назва спільного доступу";
 "src.subtitle.pan123" = "123 Відкрита платформа OAuth";
 "src.subtitle.guangya"       = "GuangYa Відкрита платформа OAuth";
 "serverShare.error.unsupported" = "Цей сервер не підтримує загальнодоступні медіапосилання, або спільний доступ вимкнено.";
 "error.catalog.invalidTrackReference" = "Посилання на трек недійсне.";
-"ext.widget.stats.last30Days" = "Останні 30 днів";
 "ext.tv.sources.editConnection" = "Редагувати підключення";
 "fnmusic_access_code" = "Код доступу FN Connect (необов’язково)";
 "ext.tv.nav.library" = "Медіатека";
@@ -418,7 +417,7 @@
 "ext.tv.sources.signInAgainBody" = "Цей Apple TV окремо використовуватиме новий вхід у цей хмарний диск. Медіатека, проскановані папки й історія відтворення збережуться, а вхід на iPhone і Mac не зміниться.";
 "ext.tv.test.failedPrefix" = "Помилка підключення · ";
 "ext.widget.stats.displayName" = "Статистика прослуховування";
-"ext.widget.wrapped.empty.subtitle" = "Слухайте більше пісень, щоб розблокувати огляд свого року";
+"ext.widget.wrapped.empty.subtitle" = "Увімкніть пісню, щоб побачити статистику.";
 "source_connection_local_address" = "Адреса LAN";
 "ext.tv.sources.typeSongs" = "%1$@ · %2$@ пісні";
 "ext.tv.scan.inProgress" = "У процесі";
@@ -436,7 +435,7 @@
 "ext.tv.home.shuffle" = "Перемішати";
 "ext.widget.demo.songTitle" = "Прелюдія до мелодії води";
 "ext.watch.appName" = "Primuse";
-"ext.widget.wrapped.description" = "Підсумки року прослуховування.";
+"ext.widget.wrapped.description" = "Загальний час, кількість прослуховувань та улюблений виконавець.";
 "error.fnConnect.unreachable" = "Ні прямий, ні ретрансляційний маршрут FN Connect недоступні.";
 "ext.widget.lyricsPreview.empty3" = ", і вони підуть тут";
 "ext.tv.sources.cancel" = "Скасувати";
@@ -446,7 +445,7 @@
 "ext.widget.recent.empty.large" = "Альбоми, які ви нещодавно відтворювали, автоматично синхронізуються з головним екраном";
 "error.baidu.firstFailedItem" = ": %@ (помилка %@)";
 "ext.tv.certificate.title" = "Сертифікат сервера вимагає підтвердження";
-"ext.widget.wrapped.viewReport" = "Перегляньте підсумок свого року";
+"ext.widget.wrapped.viewReport" = "Переглянути всю статистику";
 "send_to_tv_error_payload_encoding" = "Не вдалося закодувати корисне навантаження передавання: %@";
 "ftp.encryption.none" = "Жодного";
 "ext.tv.scan.metadata" = "Метадані";
@@ -530,7 +529,7 @@
 "error.json.unsupportedType" = "Непідтримуване значення JSON типу %@";
 "ext.widget.demo.topArtist" = "Демонстраційний виконавець";
 "eq.preset.vocal" = "Вокал";
-"ext.widget.wrapped.brand" = "ПРАЙМУС УПАКОВАНИЙ";
+"ext.widget.wrapped.brand" = "Primuse · Уся статистика";
 "ai_recommendation_intent_familiarContinuity_detail" = "Залишається близьким до улюблених виконавців і знайомих жанрів";
 "ext.tv.search.aiFailed" = "Помилка інтелектуального пошуку; регулярні результати залишаються доступними";
 "src.subtitle.upnp" = "Автоматичне виявлення";
@@ -705,7 +704,7 @@
 "ext.tv.search.hint" = "Виберіть поле пошуку, щоб відкрити клавіатуру, або скористайтеся голосовим диктуванням";
 "error.catalog.loginMissingHTTPResponse" = "Запит на вхід не дав відповіді HTTP.";
 "ext.tv.demo.lyric7" = "Кожен крок – луна";
-"ext.widget.wrapped.empty.title" = "Будуємо свій рік";
+"ext.widget.wrapped.empty.title" = "Історії ще немає";
 "send_to_tv_error_invalid_response" = "Apple TV повернув недійсну відповідь мережі.";
 "ext.tv.sources.chooseTypeBody" = "NAS, медіасервери та хмарні диски можна додати й просканувати просто на Apple TV. Вхід у хмарний диск — за підказкою: скануванням коду телефоном або введенням токена.";
 "ext.tv.sources.hint.fnMusic" = "Прямий сервіс Feiniu Music";

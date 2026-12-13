@@ -30,7 +30,8 @@ final class ListeningHistoryClassificationTests: XCTestCase {
     }
 
     private func makeHistory() -> PlayHistoryStore {
-        PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), defaults: defaults, spokenWordStore: spoken)
+        PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true,
+                         defaults: defaults, spokenWordStore: spoken)
     }
 
     private func song(_ id: String, genre: String? = nil, path: String? = nil, source: String = "nas") -> Song {
@@ -54,12 +55,13 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         return library
     }
 
-    func testRecordedTypesSurviveRestartAndFilterEveryMusicSurface() throws {
+    func testRecordedTypesSurviveRestartAndFilterEveryMusicSurface() async throws {
         let songs = [song("music"), song("book", path: "/Books/book.m4b"), song("local-podcast", genre: "Podcast"),
                      song("podcast:episode"), song("legacy-podcast", source: PodcastPlaybackSong.sourceID),
                      song("radio:station"), song("legacy-radio", source: RadioStation.playbackSourceID)]
         for song in songs { history.record(song: song, startedAt: now.addingTimeInterval(-60), listenedSec: 120) }
         history.flush()
+        try await history.waitForHistoryWrites()
         let restored = makeHistory()
         XCTAssertEqual(restored.entries.count, songs.count)
         XCTAssertEqual(restored.musicEntries.map(\.songID), ["music"], "Long music must stay music")
@@ -83,10 +85,50 @@ final class ListeningHistoryClassificationTests: XCTestCase {
                 XCTAssertEqual(ranks.first?.songIDs, ["music"])
             }
         }
-        let year = ListeningCalendar.current.component(.year, from: now)
-        let report = try XCTUnwrap(YearlyReportAnalyzer.compute(year: year, music: music, traits: [:], now: now, calendar: ListeningCalendar.current))
+        let report = try await recap(in: restored, scope: .init(range: .all), now: now, calendar: ListeningCalendar.current)
         XCTAssertEqual(report.songs.map(\.title), ["Title music"])
         XCTAssertEqual(report.sources.reduce(0) { $0 + $1.plays }, 1)
+        XCTAssertEqual(report.recap.totals.plays, 1)
+        XCTAssertNil(report.personality)
+    }
+
+    func testListeningRecapDistinguishesAllTimeAndPastYearsEvenWithOnePlay() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        calendar.firstWeekday = 2
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 2, day: 11)))
+        history.record(song: song("previous"), startedAt: start.addingTimeInterval(-120), listenedSec: 120)
+        history.record(song: song("january"), startedAt: start, listenedSec: 180)
+        history.record(song: song("february"), startedAt: now.addingTimeInterval(-8 * 86400), listenedSec: 240)
+        history.record(song: song("latest"), startedAt: now.addingTimeInterval(-3600), listenedSec: 300)
+        let all = try await recap(in: history, scope: .init(range: .all), now: now, calendar: calendar)
+        XCTAssertEqual(all.recap.totals.plays, 4)
+        XCTAssertNil(all.growth)
+        XCTAssertEqual(all.highlights.firstPlay?.songID, "previous")
+        let past = try await recap(in: history, scope: .init(range: .year, selectedYear: 2025), now: now, calendar: calendar)
+        XCTAssertEqual(past.recap.totals.plays, 1)
+        XCTAssertEqual(past.sources.map(\.plays), [1], "The midnight play belongs to the next year")
+        XCTAssertEqual(past.highlights.firstPlay?.songID, "previous")
+        XCTAssertFalse(past.isInProgress)
+        for (range, count) in [(PlayHistoryStore.Range.week, 1), (.month, 2), (.year, 3)] {
+            let selected = try await recap(in: history, scope: .init(range: range), now: now, calendar: calendar)
+            XCTAssertEqual(selected.recap.totals.plays, count)
+            XCTAssertEqual(selected.sources.map(\.plays), [count])
+        }
+    }
+
+    private func recap(
+        in store: PlayHistoryStore, scope: ListeningReportScope, now: Date, calendar: Calendar
+    ) async throws -> YearlyReportData {
+        let input = try await store.reportInput(
+            range: scope.range, selectedYear: scope.selectedYear, calendar: calendar, now: now,
+            library: nil, sources: [], stats: nil, artistNameConfiguration: .defaultValue
+        )
+        let analysis = try await Task.detached {
+            try YearlyReportAnalyzer.compute(input: input, scope: scope, now: now, calendar: calendar, live: [], deleted: [])
+        }.value
+        return try XCTUnwrap(analysis.report)
     }
 
     func testLegacyEntriesStayExcludedWhenSourceIsDisabledRemovedAndRestarted() async throws {
@@ -350,16 +392,44 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(archived).write(to: url)
-        let context = PlayHistoryStore.Classification(library: library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
-        PlayHistoryArchiver.refreshClassification(in: directory, using: context)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let restored = try decoder.decode(PlayHistoryArchiver.ArchivedYear.self, from: Data(contentsOf: url))
-        XCTAssertEqual(restored.entries.count, 1)
-        XCTAssertEqual(restored.archivedAt.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1)
-        XCTAssertEqual(restored.entries[0].listenedSec, 120)
-        XCTAssertTrue(PlayHistoryStore.musicEntries(restored.entries).isEmpty, "No library is needed after archive migration")
-        XCTAssertTrue(PlayHistoryArchiver.merged(live: [], archived: restored.entries, clearedAt: now).isEmpty)
+        let original = try Data(contentsOf: url)
+        let ledger = try await history.historyDatabase()
+        try PlayHistoryArchiver.importArchive(at: url, into: ledger)
+        history.refreshClassification(library: library)
+        await history.archiveClassificationTask?.value
+        let restored = try await history.historyPage(before: nil, since: nil, limit: 50)
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored.first?.listenedSec, 120)
+        XCTAssertEqual(try XCTUnwrap(restored.first?.playedAt).timeIntervalSince1970,
+                       archived.entries[0].playedAt.timeIntervalSince1970, accuracy: 1)
+        XCTAssertTrue(PlayHistoryStore.musicEntries(restored).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        XCTAssertTrue(try ledger.ranks(period: .all, category: .songs, limit: 5).isEmpty)
+    }
+
+    func testArchiveCheckpointsResumeWithEscapedMetadataAndRespectClear() async throws {
+        let ledger = try await history.historyDatabase()
+        let source = song("sample-\"quoted\\{title}]")
+        let archive = directory.appendingPathComponent("year-2025.json")
+        let live = directory.appendingPathComponent("play_history.json")
+        let items = (1...525).map { entry(source, offset: Double($0)) }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(Array(items.prefix(20))).write(to: live)
+        try PlayHistoryArchiver.importArchive(at: live, into: ledger, live: true)
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(PlayHistoryArchiver.ArchivedYear(year: 2025, entries: items, archivedAt: now))
+        try data.write(to: archive)
+        try PlayHistoryArchiver.importArchive(at: archive, into: ledger)
+        try PlayHistoryArchiver.importArchive(at: archive, into: ledger)
+        XCTAssertEqual(try ledger.summary(period: .all).plays, 525)
+        XCTAssertEqual(try ledger.page(limit: 50).first?.title, source.title)
+        let latest = try XCTUnwrap(ledger.page(limit: 50).first)
+        XCTAssertEqual(latest.playedAt.timeIntervalSince1970, items[0].playedAt.timeIntervalSince1970, accuracy: 0.000001)
+        try ledger.clear(before: now, all: true)
+        try data.write(to: directory.appendingPathComponent("year-2024.json"))
+        try PlayHistoryArchiver.importArchive(at: directory.appendingPathComponent("year-2024.json"), into: ledger)
+        XCTAssertEqual(try ledger.summary(period: .all).plays, 0)
     }
 
     func testServerAggregateEventsAndCumulativeCountersUseTheSameClassification() async throws {
@@ -399,7 +469,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         XCTAssertEqual(roundTrip, eventPayload)
     }
 
-    func testAnnualReportRefreshesAfterClassificationWithoutANewPlay() async throws {
+    func testListeningRecapRefreshesAfterClassificationWithoutANewPlay() async throws {
         let item = song("annual-\(UUID().uuidString)")
         for index in 1...30 {
             history.record(song: item, startedAt: now.addingTimeInterval(-Double(index) * 60), listenedSec: 120)
@@ -419,15 +489,19 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
         for _ in 0..<200 where model.snapshot == nil { try await Task.sleep(for: .milliseconds(25)) }
-        let before = try XCTUnwrap(model.snapshot?.playsThisYear)
-        XCTAssertGreaterThanOrEqual(before, 30)
+        func displayedPlays() -> Int? {
+            model.snapshot.map { $0.report?.recap.totals.plays ?? 0 }
+        }
+        XCTAssertEqual(model.snapshot?.scope.range, .all)
+        let before = try XCTUnwrap(displayedPlays())
+        XCTAssertEqual(before, 30)
         spoken.setKind(.spokenWord, forSongIDs: [item.id])
         history.refreshClassification()
-        for _ in 0..<200 where model.snapshot?.playsThisYear != before - 30 { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertEqual(model.snapshot?.playsThisYear, before - 30)
+        for _ in 0..<200 where displayedPlays() != before - 30 { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(displayedPlays(), before - 30)
         spoken.setKind(.music, forSongIDs: [item.id])
         history.refreshClassification()
-        for _ in 0..<200 where model.snapshot?.playsThisYear != before { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertEqual(model.snapshot?.playsThisYear, before)
+        for _ in 0..<200 where displayedPlays() != before { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(displayedPlays(), before)
     }
 }

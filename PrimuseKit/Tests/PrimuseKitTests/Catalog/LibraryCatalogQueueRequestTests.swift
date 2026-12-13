@@ -8,6 +8,35 @@ import Testing
 /// 放不了的歌、字符串里带 NUL 的艺人(列里存的是 U+FFFD)、占位署名、极端的播放次数,跨过分段的边界。
 @Suite("Catalog queue request answers")
 struct LibraryCatalogQueueRequestTests {
+    @Test("Lifetime artist weighting counts visible tracks once and applies new plays over the server floor")
+    func lifetimeArtistExcess() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let songs = (0..<4).map { i -> Song in
+            var song = Song(id: "song-\(i)", title: "Track \(i)", artistName: "Solace",
+                            fileFormat: .flac, filePath: "/\(i).flac", sourceID: i == 3 ? "hidden" : "visible")
+            song.artistID = "artist"
+            song.serverPlayCount = [5, 3, 0, 20][i]
+            return song
+        }
+        try catalog.apply(upserts: songs)
+        try catalog.setSourceEnabled(false, sourceID: "hidden")
+        let server = try catalog.readingOneVersion { try $0.serverCountedShuffleCandidates() }.value
+        let builder = try ShufflePlayCountIndex.Builder()
+        try builder.append(["song-0": 2, "song-1": 8, "song-2": 12, "song-3": 100, "missing": 99])
+        let index = try builder.finish()
+        let excess = try catalog.shuffleLocalArtistExcess(index)
+        let artist = try #require(server.first?.artistKey)
+        let third = ShuffleCandidate(songID: "song-2", artistKey: artist, serverPlayCount: 0)
+        let initial = ShufflePlayCounts(localCounts: [:], countedSongs: server, songIndex: index, artistExcess: excess)
+        #expect(initial.songPlayCount(third) == 12)
+        #expect(initial.artistPlayCount(third) == 25)
+        let updated = ShufflePlayCounts(localCounts: ["song-0": 4, "song-1": 9, "song-2": 14],
+                                        countedSongs: server + [third], songIndex: index, artistExcess: excess)
+        #expect(updated.songPlayCount(third) == 14)
+        #expect(updated.artistPlayCount(third) == 28)
+    }
+
     private static func fixture(seed: UInt64) throws -> (temporary: TemporaryCatalog, songs: [Song], asked: [String]) {
         var rng = CatalogTestRandom(seed: seed)
         let songs = (0..<1_950).map { CatalogSongFactory.randomSong(&rng, index: $0, exotic: true) }

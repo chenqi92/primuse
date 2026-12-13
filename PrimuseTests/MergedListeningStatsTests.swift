@@ -217,6 +217,7 @@ final class MergedListeningStatsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = PlayHistoryStore(
             storeURL: directory.appendingPathComponent("history.json"),
+            temporaryLedger: true,
             defaults: try XCTUnwrap(UserDefaults(suiteName: "primuse.test.\(UUID().uuidString)")),
             localListenRule: { (ListenCountRule(percent: 50, countsAfterFourMinutes: false), false) }
         )
@@ -379,6 +380,29 @@ final class MergedListeningStatsTests: XCTestCase {
         let unreadable = await MergedListeningServers.inputs(
             for: gathered(payload, identity: "snapshot-3"), resolver: nil, membership: 8, cache: cache)
         XCTAssertNil(unreadable, "Without a readable catalog the plays cannot be identified, so nothing is merged")
+    }
+
+    func testMissingCatalogKeepsLocalPlaysAndServersWithIdentifiedSongs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PlayHistoryStore(
+            storeURL: directory.appendingPathComponent("history.json"),
+            temporaryLedger: true,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "primuse.test.\(UUID().uuidString)"))
+        )
+        store.mergeRemoteEntries([local("song-1", at: 0)])
+        let missing = try input(events: [event("e1", track: "t1", songID: nil, at: 1)])
+        let ready = try input(events: [event("e2", track: "t2", songID: "song-2", at: 200)])
+        var sources = MergedListeningServers.Gathered()
+        sources.servers = gathered(missing.payload, identity: UUID().uuidString)
+        let other = MusicSource(id: "other", name: "Other", type: .navidrome, host: "n.example.com", username: "u")
+        sources.servers.append((other, ready.payload, UUID().uuidString))
+        sources.statuses = sources.servers.map { .init(id: $0.source.id, name: $0.source.name, kind: .ready) }
+        let projection = try await store.statistics(gathered: sources, reader: nil, membership: 0, calendar: calendar)
+        XCTAssertEqual(projection.statuses.map(\.kind), [.unavailable, .ready])
+        XCTAssertEqual(try projection.ledger.summary(period: .all).plays, 2)
+        let local = try await store.historyDatabase()
+        XCTAssertEqual(try local.summary(period: .all).plays, 1)
     }
 
     func testAHugeCountOnlyCounterIsOneEntryWithACountNotOneEntryPerPlay() throws {

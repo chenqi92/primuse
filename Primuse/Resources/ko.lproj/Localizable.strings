@@ -1373,7 +1373,7 @@
 "listen_rule_local_history" = "기기 통계와 추천에도 적용";
 "listen_rule_local_history_info" = "켜면 기준에 못 미친 재생은 기기의 재생 횟수, 순위, 청취 시간, 추천에 기록되지 않습니다. 끄면 기존처럼 30초 이상이면 기록합니다.";
 "listen_rule_summary_long_track_format" = "%@ 또는 4분";
-"playback_history_note_rule_format" = "최근 보관된 %2$d개 기록 중 %1$@에 도달한 재생을 집계합니다.";
+"playback_history_note_rule_format" = "%1$@에 도달한 재생만 집계합니다.";
 "scrobble_enabled" = "Scrobble 사용";
 "scrobble_send_now_playing" = "현재 재생 중 전송";
 "scrobble_overall_footer" = "청취 기록을 Last.fm / ListenBrainz로 전송합니다. ‘재생으로 인정하는 비율’에 따라 집계됩니다.";
@@ -1616,9 +1616,7 @@
 "backfill_keep_app_alive_hint" = "아무 곡이나 재생하면 태그 읽기를 계속할 수 있습니다";
 "notify_backfill_complete" = "긴 작업이 끝나면 알림";
 "notify_permission_denied_hint" = "알림 권한이 거부되었습니다. iOS 설정 → Primuse에서 허용하세요.";
-"yearly_report_title" = "올해의 음악";
-"yearly_report_entry_title" = "%d년 올해의 음악";
-"yearly_report_entry_subtitle" = "올해 당신과 음악에 어떤 일이 있었는지 확인해 보세요";
+"yearly_report_entry_title" = "%d년 청취 통계";
 "update_banner_title" = "Primuse의 새 버전이 있습니다";
 "update_banner_version_format" = "App Store 최신 버전: %@";
 "update_banner_now" = "지금 업데이트";
@@ -1637,7 +1635,7 @@
 "home_top_artists_title" = "자주 듣는 아티스트";
 "home_continue_listening" = "이어서 듣기";
 "home_todays_pick_title" = "오늘의 추천";
-"home_stats_glimpse_format" = "이번 주 %1$d곡 재생 · %2$@ · %3$d일";
+"home_stats_glimpse_format" = "%1$d회 재생 · %2$@ · %3$d일";
 "home_section_for_you" = "추천 항목";
 "home_section_album_pick" = "지금 이 순간의 앨범";
 "home_section_album_pick_hint" = "시간대, 요일, 최근 들은 곡에 맞춰 앨범 한 장을 골라 드립니다.";
@@ -1815,7 +1813,7 @@
 "family_sharing_shared_sources" = "NAS / 클라우드 / Apple Music 소스";
 "family_sharing_shared_apple_mirror" = "Apple Music 보관함 미러";
 "family_sharing_private_liked" = "좋아하는 곡";
-"family_sharing_private_history" = "청취 기록 / 연간 리포트";
+"family_sharing_private_history" = "재생 기록 / 청취 통계";
 "family_sharing_private_settings" = "EQ / 공간 음향 / 속도 설정";
 "dlna_status_listening" = "보내는 기기 대기 중";
 "dlna_status_playing_format" = "캐스트 중: %@";
@@ -2452,7 +2450,6 @@
 "Trusted self-signed certificates" = "신뢰하는 자체 서명 인증서";
 "Type" = "유형";
 "Unknown halls of heaven" = "Unknown halls of heaven";
-"View Year in Review" = "연말 결산 보기";
 "Vintage Vinyl" = "빈티지 바이닐";
 "When on, keeps existing title, artist, album, and cover" = "켜면 기존 제목, 아티스트, 앨범, 커버를 유지합니다";
 "When will the moon be bright" = "When will the moon be bright";
@@ -2461,10 +2458,7 @@
 "Wine in hand, I ask the sky" = "Wine in hand, I ask the sky";
 "Word-by-Word Lyrics" = "한 글자씩 가사";
 "Switches the output device to each song's sample rate; some devices ignore it" = "출력 기기를 곡마다 샘플레이트에 맞춰 전환합니다. 일부 기기에서는 무시됩니다";
-"Year in Review" = "연말 결산";
 "Widget Gallery" = "위젯 갤러리";
-"Year in Review · Medium" = "연말 결산 · 중간";
-"Your 2026\n847 hours listened" = "나의 2026\n847시간 청취";
 "Yu Xi Tan" = "Yu Xi Tan";
 "failed" = "실패";
 "iOS / macOS Shared · CloudKVS Sync" = "iOS / macOS 공유 · CloudKVS 동기화";
@@ -2592,7 +2586,6 @@
 "smart_mac_default_name" = "스마트 재생목록";
 
 // MARK: - Yearly Report (extra)
-"yearly_wrapped_brand" = "Primuse Wrapped";
 "yearly_share_footer" = "Primuse로 생성됨";
 "yearly_meta_top_songs_sub_format" = "%@ · %d회 재생";
 "yearly_card_growth_more_format" = "작년보다 %d%% 더 들었습니다";
@@ -2603,7 +2596,6 @@
 "yearly_card_genres_plays_format" = "%d회 재생";
 "yearly_card_peak_month_top_format" = "그달에 가장 많이 들은 곡: %@";
 "yearly_card_closing_thanks" = "Primuse와의 모든 만남에 감사드립니다";
-"yearly_card_closing_next_format" = "%@, 계속 가요";
 "yearly_month_1" = "1월";
 "yearly_month_2" = "2월";
 "yearly_month_3" = "3월";
@@ -2711,7 +2703,7 @@
 "onboarding_experience_title" = "휴대폰을 넘어서는 음악 경험";
 "onboarding_experience_media" = "무손실 오디오, 단어별 가사 및 뮤직비디오";
 "onboarding_experience_devices" = "AirPlay, DLNA, Apple TV 및 차량 재생";
-"onboarding_experience_insights" = "스마트 재생목록, 감상 통계 및 연간 리포트";
+"onboarding_experience_insights" = "스마트 재생목록 및 청취 통계";
 "onboarding_experience_footer" = "라이브러리 정리부터 어디서나 재생까지 필요한 기능만 사용할 수 있습니다.";
 "update_show_more" = "모두 보기";
 "update_show_less" = "접기";
@@ -2754,7 +2746,6 @@
 "Medium" = "중형";
 "Medium / Large" = "중형 / 대형";
 "Small" = "소형";
-"Wrapped" = "연간 결산";
 
 // MARK: - macOS appearance material
 "material_liquid_glass" = "리퀴드 글래스";
@@ -3006,7 +2997,7 @@
 "playback_info" = "재생 기록";
 "last_played_label" = "최근 재생";
 "no_recorded_playback" = "재생 기록 없음";
-"playback_history_note" = "최근 보관된 %2$d개 기록 중 재생 위치가 %1$d초에 도달한 재생을 집계합니다.";
+"playback_history_note" = "재생 위치가 %1$d초에 도달한 재생만 집계합니다.";
 "library_info" = "보관함";
 "date_added_label" = "추가 날짜";
 "last_modified_label" = "소스 날짜";
@@ -3119,18 +3110,16 @@
 "yearly_personality_lfvd_description" = "소수의 아티스트와 한 오래된 장르, 옛 애청곡을 낮에 듣습니다.";
 "yearly_personality_lfvm_name" = "바이닐 야간지기";
 "yearly_personality_lfvm_description" = "소수의 아티스트와 한 오래된 장르, 옛 애청곡을 밤에 듣습니다.";
-"yearly_cover_lead_complete" = "한 해 동안 음악과 함께한 시간";
-"yearly_cover_lead_in_progress_format" = "1월 1일부터 %@까지 음악과 함께한 시간";
 "yearly_growth_more_so_far_format" = "작년 같은 기간보다 %d%% 더 들었어요";
 "yearly_growth_less_so_far_format" = "작년 같은 기간보다 %d%% 덜 들었어요";
 "yearly_growth_same_so_far" = "작년 같은 기간과 비슷하게 들었어요";
-"yearly_chapter_first_song" = "첫 곡";
-"yearly_chapter_artists" = "올해의 아티스트";
-"yearly_chapter_songs" = "올해의 노래";
+"yearly_chapter_first_song" = "처음 들은 곡";
+"yearly_chapter_artists" = "가장 많이 들은 아티스트";
+"yearly_chapter_songs" = "가장 많이 들은 곡";
 "yearly_chapter_taste" = "나의 취향";
 "yearly_chapter_time" = "듣는 시간";
 "yearly_chapter_moments" = "하이라이트";
-"yearly_chapter_month" = "나의 음악의 달";
+"yearly_chapter_month" = "가장 오래 들은 달";
 "yearly_chapter_sources" = "음악의 출처";
 "yearly_chapter_personality" = "음악 성향";
 "yearly_chapter_closing" = "커튼콜";
@@ -3138,21 +3127,17 @@
 "yearly_top_albums_title" = "가장 많이 들은 앨범";
 "yearly_taste_explorer_title" = "늘 새로운 소리를 찾아서";
 "yearly_taste_loyalist_title" = "좋아하는 소리를 깊이";
-"yearly_taste_explorer_lead" = "한 해 동안 새로운 이름들에 귀를 기울였어요";
-"yearly_taste_loyalist_lead" = "한 해 동안 좋아하는 소리를 깊이 들었어요";
+"yearly_taste_explorer_lead" = "새로운 이름들에 귀를 기울였어요";
+"yearly_taste_loyalist_lead" = "좋아하는 소리를 깊이 들었어요";
 "yearly_taste_artists_format" = "아티스트 %1$d명을 들었고, 상위 5명이 재생의 %2$d%%를 차지했어요";
 "yearly_taste_genres_format" = "%1$d가지 장르를 들었고, 가장 많이 들은 건 %2$@";
 "yearly_discoveries_format" = "%d곡은 처음 들은 곡이에요";
 "yearly_time_night_share_format" = "재생 시간의 %d%%가 저녁 6시에서 아침 6시 사이였어요";
 "yearly_latest_night_format" = "가장 늦은 밤을 함께한 곡은 ‘%1$@’ (%2$@)";
 "yearly_moments_session_lead_format" = "%1$@, %2$d곡을 쉬지 않고 들었어요";
-"yearly_moments_streak_lead" = "한 해 중 가장 길게 이어진 기록이에요";
+"yearly_moments_streak_lead" = "가장 오래 연속으로 음악을 들은 기록이에요";
 "yearly_month_lead_format" = "이 달에 모두 %@ 들었어요";
 "yearly_sources_lead_format" = "재생 시간의 %d%%가 여기서 나왔어요";
-"yearly_closing_in_progress_title_format" = "%@년은 아직 진행 중";
-"yearly_closing_in_progress_lead" = "앞으로 듣는 모든 곡이 이 리포트에 더해져요";
-"yearly_this_year_needs_more_format" = "%2$d곡을 더 들으면 %1$@년 리포트를 볼 수 있어요";
-"yearly_not_enough_format" = "%1$@년에 %2$d곡을 더 들으면 여기에 연간 리포트가 펼쳐져요";
 "yearly_source_deleted" = "삭제됨";
 "yearly_source_deleted_unknown" = "삭제된 음악 소스";
 "auth_two_factor_required" = "2단계 인증이 필요합니다.";
@@ -6413,7 +6398,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "감상 상태 해석";
-"stats_clear_recap_message" = "이 기기의 모든 재생 기록(연도별 보관본 포함)이 영구적으로 삭제됩니다. 되돌릴 수 없습니다.";
+"stats_clear_recap_message" = "이 기기의 모든 재생 기록이 영구적으로 삭제됩니다. 이 작업은 취소할 수 없습니다.";
 "stats_moment_busiest_day_format" = "가장 많이 들은 날은 %1$@, 모두 %2$@";
 "stats_moment_spoken_format" = "그 밖에 오디오북 등 %@";
 "stats_moment_streak_format" = "%d일 연속으로 들었어요";
@@ -6746,7 +6731,7 @@
 "home_filter_bar_follow_sections" = "홈 섹션을 다시 따르기";
 "player_control_tint_white_theme_note" = "테마 색상이 화이트이면 재생 화면 컨트롤도 항상 모노크롬입니다.";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "정렬 기준";
 "stats_top_header" = "순위";
 "stats_previous_week" = "지난주";
@@ -6754,9 +6739,9 @@
 "stats_previous_year" = "작년";
 "stats_comparison_format" = "%2$@ 대비 %1$@";
 "stats_style_title" = "청취 통계 스타일";
-"stats_style_report" = "올해의 음악";
+"stats_style_report" = "전체 청취 통계";
 "stats_style_charts" = "차트";
-"stats_style_footer" = "올해의 음악은 한 해를 한 페이지로 보여 줍니다. 차트는 주·월·연 단위 재생 횟수, 달력, 순위를 보여 주며 음악 서버 기록도 볼 수 있습니다.";
+"stats_style_footer" = "총 청취 시간, 재생 횟수와 가장 많이 들은 아티스트입니다.";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "표시 방식";
@@ -8945,10 +8930,10 @@
 "fps_hud_render_format" = "렌더 %d";
 "fps_hud_render_unavailable" = "렌더 –";
 
-"yearly_artwork_title" = "올해의 음악 일러스트";
+"yearly_artwork_title" = "청취 통계 일러스트";
 "yearly_artwork_download_inline_format" = "일러스트 다운로드(%@)";
 "yearly_artwork_remove" = "일러스트 제거";
-"yearly_artwork_remove_confirm" = "올해의 음악 일러스트를 제거하시겠습니까?";
+"yearly_artwork_remove_confirm" = "청취 통계 일러스트를 삭제할까요?";
 "yearly_artwork_download_dev_build" = "개발 빌드에서는 App Store에서 리소스 팩을 다운로드할 수 없습니다. TestFlight 또는 App Store 버전을 사용하세요.";
 
 "source_server_search_toggle" = "서버 온라인 검색";

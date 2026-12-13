@@ -106,6 +106,17 @@ struct LibrarySongListFolderOrderTests {
             catalog: LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: false)
         )
         let root = try #require(built.sourceNodeIDs.first { (built.rowids(in: $0, scope: .descendants)?.count ?? 0) > 3 })
+        let input = Self.sortValues(library.songs, seed: 5)
+        let expected = try LibrarySongListFolderOrder.ordered(
+            in: root, scope: .descendants, index: built, listOrder: .playCountDescending, sortValues: input,
+            catalog: temporary.catalog
+        )
+        let paged = try LibrarySongListFolderOrder.ordered(
+            in: root, scope: .descendants, index: built, listOrder: .playCountDescending, catalog: temporary.catalog,
+            songLimit: 3, readPlayCounts: { ids in input.playCountsBySongID.filter { ids.contains($0.key) } }
+        )
+        #expect(paged?.ids == expected?.ids)
+        #expect(paged?.rowids == expected?.rowids)
         #expect(try LibrarySongListFolderOrder.ordered(
             in: root, scope: .descendants, index: built, listOrder: nil, catalog: temporary.catalog, songLimit: 3
         ) != nil)

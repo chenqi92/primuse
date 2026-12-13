@@ -1350,9 +1350,6 @@ struct ContentView: View {
     @State private var minimalPageSwitchMotion = MinimalPageSwitchMotion()
     @State var showsMinimalQueue = false
     @State private var scraperSettingsRoute = ScraperSettingsRouteState()
-    /// 跨年自动弹年度报告的状态。1/1 之后用户首次进 app + 上一年听满 2 个月
-    /// 时由 YearlyReportAutoTrigger 触发。
-    @State var autoYearlyReport: YearlyReportYear?
     /// 首启 onboarding —— @AppStorage 持久, 关掉后永久 true。
     @AppStorage("primuse.hasSeenOnboarding") private var hasSeenOnboarding: Bool = false
     @AppStorage(LibraryDisplayConfiguration.sectionOrderKey)
@@ -2224,9 +2221,6 @@ struct ContentView: View {
         // 播放页背景选了图时，没展开前先备好，点迷你条拉起来就是那张图，不先露出底色。
         // 设置页也在这里预先建一次，见 `SettingsTabPrewarmer`。
         .background { idlePrewarmers }
-        // 跨年自动弹年度报告 ── 每次 ContentView 进入 (app 启动 / 切前台后
-        // 重新出现) 都跑一次, trigger 内部用 UserDefaults 记录已弹避免重复。
-        // 触发条件: 当前月份 == 1 + 上一年没弹过 + 上一年听满 ≥ 2 个不同月份。
         .task {
             if AppNavigationMode(rawValue: navigationModeRawValue) == nil {
                 navigationModeRawValue = AppNavigationMode.standard.rawValue
@@ -2245,11 +2239,9 @@ struct ContentView: View {
             if !hasSeenOnboarding && sourcesStore.sources.isEmpty {
                 hasSeenOnboarding = true
                 showInitialOnboarding = true
-            } else if let year = YearlyReportAutoTrigger.yearToShow() {
-                autoYearlyReport = YearlyReportYear(year: year)
             } else {
                 // 上次切出去时进程被系统结束、没填完的音乐源表单: 回到
-                // 「设置 › 音乐源」接着填。和引导页、年度报告不同时弹。
+                // 「设置 › 音乐源」接着填。和引导页不同时弹。
                 AddSourceDraftRestoration.shared.restoreIfNeeded()
             }
         }
@@ -2287,9 +2279,6 @@ struct ContentView: View {
             if let tab = currentMinimalPage.topTab, removed.contains(tab) {
                 selectMinimalPage(minimalLandingPage)
             }
-        }
-        .fullScreenCover(item: $autoYearlyReport) { item in
-            YearlyReportScreen(year: item.year)
         }
         // 首启 onboarding —— 仅当未看过且库里没源 (避免 CloudKit 同步迟到时
         // 让老用户重看一次)

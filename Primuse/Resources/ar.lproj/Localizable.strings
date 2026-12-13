@@ -431,7 +431,6 @@
 "Update Available" = "التحديث متاح";
 "Use artwork palette for NowPlaying / Mini / Desktop Lyrics" = "استخدم لوحة الأعمال الفنية لـ NowPlaying / Mini / Desktop Lyrics";
 "Valid format" = "صيغة صالحة";
-"View Year in Review" = "عرض السنة قيد المراجعة";
 "Vintage Vinyl" = "فينيل عتيق";
 "Waiting for valid JSON" = "في انتظار صالح JSON";
 "When on, keeps existing title, artist, album, and cover" = "عند التفعيل، يحتفظ بالعنوان والفنان والألبوم والغلاف الحاليين";
@@ -444,13 +443,9 @@
 "Wine in hand, I ask the sky" = "النبيذ في اليد أسأل السماء";
 "Word-by-Word Lyrics" = "كلمات متزامنة كلمة بكلمة";
 "Switches the output device to each song's sample rate; some devices ignore it" = "يبدّل جهاز الإخراج إلى معدل عيّنات كل أغنية؛ تتجاهل بعض الأجهزة ذلك";
-"Wrapped" = "ملفوف";
 "Write Timeout" = "مهلة الكتابة";
 "Write sidecar files next to source tracks" = "كتابة الملفات الجانبية بجوار مسارات المصدر";
-"Year in Review" = "السنة قيد المراجعة";
-"Year in Review · Medium" = "السنة قيد المراجعة · متوسط";
 "You're up to date" = "أنت على اطلاع دائم";
-"Your 2026\n847 hours listened" = "2026\n847 ساعة إستماع";
 "Yu Xi Tan" = "يو شي تان";
 "a11y_button_generic" = "زر";
 "a11y_close_lyrics" = "إخفاء كلمات الأغاني";
@@ -1399,7 +1394,7 @@
 "family_sharing_leave" = "ترك / حل الحزمة العائلية";
 "family_sharing_manage" = "دعوة الأعضاء / الإدارة";
 "family_sharing_private_header" = "محلي فقط";
-"family_sharing_private_history" = "تاريخ الاستماع / التقرير السنوي";
+"family_sharing_private_history" = "سجل الاستماع / إحصائيات الاستماع";
 "family_sharing_private_liked" = "الأغاني التي أعجبتني";
 "family_sharing_private_settings" = "EQ / الصوت المكاني / تفضيلات السرعة";
 "family_sharing_scope_footer" = "✓ مرئية وقابلة للتعديل من قبل العائلة. — يبقى محليًا، ولا يتم تحميله مطلقًا إلى الحزمة العائلية";
@@ -1651,7 +1646,7 @@
 "home_similar_to_format" = "شبيه %@";
 "home_source_pipeline" = "معالجة المصادر";
 "home_sources_title" = "المصادر";
-"home_stats_glimpse_format" = "هذا الأسبوع %1$d مرات التشغيل · %2$@ · %3$d أيام";
+"home_stats_glimpse_format" = "%1$d مرات تشغيل · %2$@ · %3$d أيام";
 "home_title" = "الرئيسية";
 "home_todays_pick_title" = "اختيار اليوم";
 "home_top_artists_title" = "استمع كثيرا";
@@ -2597,7 +2592,7 @@
 "onboarding_add_first_source" = "أضف مصدرك الأول";
 "onboarding_experience_devices" = "AirPlay، DLNA، Apple TV، والتشغيل داخل السيارة";
 "onboarding_experience_footer" = "قم بتنظيم مكتبتك واستمتع بها في أي مكان — استخدم فقط الميزات التي تحتاجها.";
-"onboarding_experience_insights" = "قوائم التشغيل الذكية وإحصائيات الاستماع والتقارير السنوية";
+"onboarding_experience_insights" = "قوائم تشغيل ذكية وإحصائيات الاستماع";
 "onboarding_experience_media" = "صوت بدون فقدان كلمات الأغاني ومقاطع الفيديو الموسيقية المتزامنة مع الكلمات";
 "onboarding_experience_title" = "أكثر من الاستماع على هاتفك";
 "onboarding_later" = "ربما لاحقا";
@@ -2748,7 +2743,7 @@
 "source_card_unreachable_add_route_hint" = "تم تعيين عنوان الشبكة المحلية فقط لهذا المصدر. حرّره وأضف عنوانًا عامًا لمتابعة التشغيل خارج تلك الشبكة.";
 "playlist_unreachable_notice" = "بعض الأغاني من مصدر يتعذر الوصول إليه على الشبكة الحالية. لا يمكن حاليًا تشغيل غير المنزَّل منها على هذا الجهاز.";
 "playlist_unreachable_offline_hint_format" = "شغّل «%@» ليتم تنزيل الأغاني تلقائيًا بمجرد توفر المصدر، فتعمل على أي شبكة.";
-"playback_history_note" = "يحسب عدد مرات التشغيل التي وصل تقدم تشغيلها إلى %1$d ثانية، من أحدث %2$d السجلات المحتفظ بها.";
+"playback_history_note" = "تُحتسب مرات التشغيل التي بلغت %1$d ثانية.";
 "playback_info" = "التشغيل";
 "playback_menu" = "التشغيل";
 "ios_keyboard_navigation_menu" = "التنقل";
@@ -3367,7 +3362,7 @@
 "listen_rule_local_history" = "تطبيق القاعدة على الإحصاءات والتوصيات المحلية";
 "listen_rule_local_history_info" = "عند التشغيل، لا تُسجَّل مرات التشغيل التي لم تبلغ القاعدة في أعداد التشغيل والترتيب ووقت الاستماع والتوصيات على الجهاز. عند الإيقاف، يُسجَّل كل تشغيل يبلغ 30 ثانية أو أكثر كما في السابق.";
 "listen_rule_summary_long_track_format" = "%@ أو 4 دقائق";
-"playback_history_note_rule_format" = "يحسب مرات التشغيل التي بلغت %1$@، من أحدث %2$d من السجلات المحتفظ بها.";
+"playback_history_note_rule_format" = "تُحتسب مرات التشغيل التي بلغت %1$@.";
 "scrobble_enabled" = "تفعيل تسجيل الاستماع";
 "scrobble_lastfm_advanced_hint" = "إذا كنت تريد استخدام تطبيق Last.fm الخاص بك (حصة منفصلة)، فالصق API المفتاح + السر المشترك هنا. اتركه فارغًا لاستخدام الإعدادات الافتراضية المضمنة.";
 "scrobble_lastfm_advanced_title" = "استخدم تطبيقي الخاص";
@@ -4363,7 +4358,6 @@
 "widget_preview_hours_format" = "%d ح";
 "year" = "سنة";
 "year_label" = "سنة";
-"yearly_card_closing_next_format" = "%@، هيا نستمر";
 "yearly_card_closing_thanks" = "شكرا على كل لقاء مع Primuse";
 "yearly_card_genres_plays_format" = "%d مرة تشغيل";
 "yearly_card_growth_less_format" = "%d%% أقل من العام الماضي – استمر";
@@ -4418,28 +4412,23 @@
 "yearly_personality_lovd_name" = "الأرشيف العلمي";
 "yearly_personality_lovm_description" = "يحافظ على تكرار عدد قليل من الفنانين القدامى خلال الساعات الأكثر هدوءًا.";
 "yearly_personality_lovm_name" = "مراقب مقمر";
-"yearly_report_entry_subtitle" = "شاهد ماذا حدث معك ومع الموسيقى هذا العام";
-"yearly_report_entry_title" = "عامك %d في الموسيقى";
-"yearly_report_title" = "سنة في الموسيقى";
+"yearly_report_entry_title" = "إحصائيات الاستماع لعام %d";
 "yearly_share_footer" = "تم الإنشاء بواسطة Primuse";
 "yearly_time_afternoon" = "العصر";
 "yearly_time_dawn" = "الفجر";
 "yearly_time_evening" = "المساء";
 "yearly_time_late_night" = "آخر الليل";
 "yearly_time_morning" = "الصباح";
-"yearly_wrapped_brand" = "Primuse مغلفة";
-"yearly_cover_lead_complete" = "الوقت الذي قضيته مع الموسيقى على مدار العام";
-"yearly_cover_lead_in_progress_format" = "وقتك مع الموسيقى من 1 يناير حتى %@";
 "yearly_growth_more_so_far_format" = "أكثر بنسبة %d%% من الفترة نفسها في العام الماضي";
 "yearly_growth_less_so_far_format" = "أقل بنسبة %d%% من الفترة نفسها في العام الماضي";
 "yearly_growth_same_so_far" = "تقريبًا مثل الفترة نفسها في العام الماضي";
-"yearly_chapter_first_song" = "الأغنية الأولى";
-"yearly_chapter_artists" = "فنانو العام";
-"yearly_chapter_songs" = "أغاني العام";
+"yearly_chapter_first_song" = "أول أغنية سمعتها";
+"yearly_chapter_artists" = "الفنانون الأكثر استماعًا";
+"yearly_chapter_songs" = "الأغاني الأكثر استماعًا";
 "yearly_chapter_taste" = "ذوقك";
 "yearly_chapter_time" = "متى تستمع";
 "yearly_chapter_moments" = "أبرز اللحظات";
-"yearly_chapter_month" = "شهرك الموسيقي";
+"yearly_chapter_month" = "الشهر الأطول استماعًا";
 "yearly_chapter_sources" = "من أين جاءت موسيقاك";
 "yearly_chapter_personality" = "شخصيتك الموسيقية";
 "yearly_chapter_closing" = "الختام";
@@ -4455,13 +4444,9 @@
 "yearly_time_night_share_format" = "%d%% من وقت الاستماع كان بين السادسة مساءً والسادسة صباحًا";
 "yearly_latest_night_format" = "آخر ما رافقك ليلًا: «%1$@»، %2$@";
 "yearly_moments_session_lead_format" = "في %1$@ استمعت إلى %2$d أغنية متتالية";
-"yearly_moments_streak_lead" = "أطول سلسلة لك في العام";
+"yearly_moments_streak_lead" = "أطول سلسلة أيام استمعت فيها إلى الموسيقى";
 "yearly_month_lead_format" = "استمعت في ذلك الشهر لمدة %@";
 "yearly_sources_lead_format" = "%d%% من وقت الاستماع جاء من هنا";
-"yearly_closing_in_progress_title_format" = "عام %@ لم ينتهِ بعد";
-"yearly_closing_in_progress_lead" = "كل أغنية تستمع إليها من الآن ستُضاف إلى هذا التقرير";
-"yearly_this_year_needs_more_format" = "استمع إلى %2$d أغنية أخرى ليظهر تقرير %1$@";
-"yearly_not_enough_format" = "استمع إلى %2$d أغنية أخرى في %1$@ وسيظهر عامك الموسيقي هنا";
 "yearly_source_deleted" = "محذوف";
 "yearly_source_deleted_unknown" = "مصادر موسيقى محذوفة";
 "· Yu Xi Tan" = "· يو شي تان";
@@ -6319,7 +6304,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "حالة الاستماع";
-"stats_clear_recap_message" = "سيُحذف كل سجل الاستماع على هذا الجهاز، بما في ذلك الأرشيفات السنوية، نهائيًا. لا يمكن التراجع عن ذلك.";
+"stats_clear_recap_message" = "سيُحذف سجل التشغيل بالكامل من هذا الجهاز نهائيًا. لا يمكن التراجع عن هذا الإجراء.";
 "stats_moment_busiest_day_format" = "أكثر يوم استمعت فيه هو %1$@، بإجمالي %2$@";
 "stats_moment_spoken_format" = "وأيضًا %@ من الكتب الصوتية والمحتوى المنطوق";
 "stats_moment_streak_format" = "أيام استماع متتالية: %d";
@@ -6652,7 +6637,7 @@
 "home_filter_bar_follow_sections" = "اتباع أقسام الصفحة الرئيسية مجددًا";
 "player_control_tint_white_theme_note" = "عند اختيار اللون الأبيض للسمة، تكون عناصر التحكم في المشغّل أحادية اللون دائمًا.";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "الترتيب حسب";
 "stats_top_header" = "الأكثر استماعًا";
 "stats_previous_week" = "الأسبوع الماضي";
@@ -6660,9 +6645,9 @@
 "stats_previous_year" = "العام الماضي";
 "stats_comparison_format" = "%1$@ مقابل %2$@";
 "stats_style_title" = "نمط إحصائيات الاستماع";
-"stats_style_report" = "سنة في الموسيقى";
+"stats_style_report" = "كل إحصائيات الاستماع";
 "stats_style_charts" = "الرسوم البيانية";
-"stats_style_footer" = "تعرض «سنة في الموسيقى» عامك في صفحة واحدة. وتعرض الرسوم البيانية مرات التشغيل والتقويم والترتيب أسبوعيًا أو شهريًا أو سنويًا، مع خوادم الموسيقى.";
+"stats_style_footer" = "إجمالي وقت الاستماع وعدد مرات التشغيل والفنان الأكثر استماعًا.";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "طريقة العرض";
@@ -8851,10 +8836,10 @@
 "fps_hud_render_format" = "العرض %d";
 "fps_hud_render_unavailable" = "العرض –";
 
-"yearly_artwork_title" = "رسومات سنة في الموسيقى";
+"yearly_artwork_title" = "رسومات إحصائيات الاستماع";
 "yearly_artwork_download_inline_format" = "تنزيل الرسومات (%@)";
 "yearly_artwork_remove" = "إزالة الرسومات";
-"yearly_artwork_remove_confirm" = "هل تريد إزالة رسومات سنة في الموسيقى؟";
+"yearly_artwork_remove_confirm" = "هل تريد إزالة رسومات إحصائيات الاستماع؟";
 "yearly_artwork_download_dev_build" = "لا يمكن لإصدارات التطوير تنزيل حزمة الموارد من App Store. استخدم إصدار TestFlight أو App Store.";
 
 "source_server_search_toggle" = "البحث عبر الخادم";

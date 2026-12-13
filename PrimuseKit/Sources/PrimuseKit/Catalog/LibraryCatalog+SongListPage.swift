@@ -7,6 +7,76 @@ import GRDB
 extension LibraryCatalog {
     // MARK: - 播放次数排序
 
+    /// 整库只留下行号。按 id 的先后分批问统计库，同一播放次数的行号天然已经排好。
+    public func songRowList(
+        readPlayCounts: ([String]) throws -> [String: Int],
+        ascending: Bool,
+        scope: LibrarySongScope = .visibleMusic
+    ) throws -> LibraryRowList {
+        try songRowList(readPlayCounts: readPlayCounts, ascending: ascending, scope: scope, folderRows: nil)
+    }
+
+    func songRowList(
+        readPlayCounts: ([String]) throws -> [String: Int], ascending: Bool, scope: LibrarySongScope,
+        folderRows: [Int32]?, isCancelled: () -> Bool = { false }
+    ) throws -> LibraryRowList {
+        try reader.read { db in
+            let revision = try Self.revision(in: db)
+            var (whereSQL, arguments) = try scope.whereClause(in: db)
+            var wanted: RowidBits?
+            if let folderRows {
+                guard !folderRows.isEmpty else { return LibraryRowList(rowids: [], revision: revision) }
+                if folderRows.count <= 512 {
+                    whereSQL = "s.rowid IN (\(Self.placeholders(folderRows.count)))"
+                    arguments = StatementArguments(folderRows.map(Int64.init))
+                } else {
+                    var mask = RowidBits(maximum: Int(folderRows.max() ?? 0))
+                    for rowid in folderRows { mask.insert(rowid) }
+                    wanted = mask
+                }
+            }
+            // ASCII 的字节序就是 Swift 的先后，直接走 id 索引。其他 id 要处理组合字符。
+            let unicode = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(SELECT 1 FROM song s WHERE (\(whereSQL)) AND length(s.id) != length(CAST(s.id AS BLOB)))
+                """, arguments: arguments) == true
+            let collation = unicode ? " COLLATE \(DatabaseCollation.unicodeCompare.name)" : ""
+            let cursor = try Row.fetchCursor(db, sql: """
+                SELECT s.rowid, s.id FROM song AS s WHERE \(whereSQL)
+                ORDER BY s.id\(collation) \(ascending ? "ASC" : "DESC")
+                """, arguments: arguments)
+            var buckets: [Int: ContiguousArray<Int32>] = [:]
+            var ids: [String] = []
+            var rows: [Int32] = []
+            var total = 0
+            func flush() throws {
+                guard !ids.isEmpty else { return }
+                try Task.checkCancellation()
+                let counts = try readPlayCounts(ids)
+                for (id, row) in zip(ids, rows) {
+                    buckets[counts[id, default: 0], default: []].append(row)
+                }
+                total += rows.count
+                ids.removeAll(keepingCapacity: true)
+                rows.removeAll(keepingCapacity: true)
+            }
+            while let row = try cursor.next() {
+                if isCancelled() { throw CancellationError() }
+                let rowid = try Self.rowid32(row[0])
+                if let wanted, !wanted.contains(rowid) { continue }
+                rows.append(rowid)
+                ids.append(row[1])
+                if rows.count >= 512 { try flush() }
+            }
+            try flush()
+            var rowids = ContiguousArray<Int32>()
+            rowids.reserveCapacity(total)
+            for count in buckets.keys.sorted(by: ascending ? (<) : (>)) {
+                if let bucket = buckets.removeValue(forKey: count) { rowids.append(contentsOf: bucket) }
+            }
+            return LibraryRowList(rowids: rowids, revision: revision)
+        }
+    }
+
     /// 「播放次数」排序:范围内的行按 (次数, id) 排,与 `SongListSnapshotBuilder` 的比较器逐行一致。
     ///
     /// 次数来自本机播放记录(不在目录里),由调用方给;没有的按 0。次数不同按次数(方向随排序),

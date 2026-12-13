@@ -613,6 +613,7 @@ struct ListeningStatsRankList: View {
                     )
                 }
             }
+            .opacity(song(for: item)?.isPlayable == true ? 1 : 0.5)
         }
         .id(identity)
         .padding(.top, 6)
@@ -632,6 +633,7 @@ struct ListeningStatsRankList: View {
                     candidateSongIDs: item.artworkCandidateSongIDs, isAlbum: isAlbumRanking, album: album(for: item)
                 )
             }
+            .opacity(song(for: item)?.isPlayable == true ? 1 : 0.5)
         }
     }
 

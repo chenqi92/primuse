@@ -58,10 +58,9 @@
 "ext.widget.lyrics.empty.subtitle"         = "播放带歌词的歌曲后显示";
 
 "ext.widget.stats.displayName"             = "听歌统计";
-"ext.widget.stats.description"             = "最近 30 天的播放量与最常听";
+"ext.widget.stats.description"             = "本月播放次数和最常听的歌曲。";
 "ext.widget.stats.eyebrow"                 = "本月听歌";
-"ext.widget.stats.last30Days"              = "过去 30 天";
-"ext.widget.stats.plays"                   = "首播放";
+"ext.widget.stats.plays"                   = "次播放";
 "ext.widget.stats.totalTime"               = "总时长";
 "ext.widget.stats.hoursFormat"             = "%d 小时";
 "ext.widget.stats.topThisMonth"            = "本月最常听";
@@ -71,13 +70,13 @@
 "ext.widget.sources.eyebrow"               = "音乐源";
 "ext.widget.sources.indexed"               = "首已索引";
 
-"ext.widget.wrapped.displayName"           = "年度报告";
-"ext.widget.wrapped.description"           = "你的年度听歌总结";
-"ext.widget.wrapped.headline"             = "你的 %@\n已听 %d 小时";
+"ext.widget.wrapped.displayName"           = "全部统计数据";
+"ext.widget.wrapped.description"           = "累计听歌时长、播放次数和最常听的艺人。";
+"ext.widget.wrapped.headline"             = "已听 %@\n播放 %d 次";
 "ext.widget.wrapped.topArtist"             = "最常听 · %@";
-"ext.widget.wrapped.viewReport"            = "查看年度报告";
-"ext.widget.wrapped.empty.title"           = "年度数据生成中";
-"ext.widget.wrapped.empty.subtitle"        = "多听一些歌曲后揭晓你的年度报告";
+"ext.widget.wrapped.viewReport"            = "查看全部统计数据";
+"ext.widget.wrapped.empty.title"           = "暂无听歌记录";
+"ext.widget.wrapped.empty.subtitle"        = "播放歌曲后就能看到听歌统计。";
 
 "ext.widget.recent.displayName"            = "最近播放";
 "ext.widget.recent.description"            = "把最近播放的专辑直接放到桌面上";
@@ -756,7 +755,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "此服务器不支持读取元数据所需的文件尾部范围。";
 "metadata.rangeRead.error.invalidRangeResponse" = "此服务器返回的字节范围响应无效，无法读取元数据。";
 "ext.widget.live" = "直播";
-"ext.widget.wrapped.brand" = "PRIMUSE 年度回顾";
+"ext.widget.wrapped.brand" = "Primuse · 全部统计数据";
 "audio.quality.lossless" = "无损";
 "audio.quality.standard" = "标准";
 "audio.bit_depth.padded" = "%1$@（实际 %2$@）";

@@ -136,7 +136,7 @@ final class CloudKitSyncService {
     /// 记录只活在内存里。本机自己推上去的保存回执不算 —— 以前每个回执都提前写一次
     /// 整库, 扫描收尾逐个落地几十个服务端歌单时, 一个歌单就是一份 30MB 的整库快照。
     @ObservationIgnored private var remoteLibraryMergeAwaitingDurableWrite = false
-    private var statsPayloadCache: (revision: Int, payload: StatsPayload)?
+    @ObservationIgnored var listeningTransfer = ListeningTransfer()
 
     /// Set true once the consumer calls `start()`. While false we don't propagate
     /// local changes to CloudKit.
@@ -232,8 +232,8 @@ extension CloudKitSyncService {
 
     /// Singleton ID used for the playback-history record (one per user).
     static let playbackHistoryRecordName = "primuse.playbackHistory.singleton"
-    /// Singleton ID used for full listening stats (one per user).
-    static let listeningStatsRecordName = "primuse.listeningStats.singleton"
+    /// A small rolling tail remains readable by pre-archive clients.
+    static let listeningStatsRecordName = ListeningHistorySync.singleton
     private static let systemFieldsPersistDelay: Duration = .seconds(2)
     private static let historyThrottle: Duration = .seconds(300)
 
@@ -478,18 +478,6 @@ extension CloudKitSyncService {
     }
     #endif
 
-    // MARK: - Listening stats mapping
-
-    /// CloudKit 单字段 ~1MB 上限, 留余量。听歌历史最多 5000 条, 原始 JSON 接近上限,
-    /// gzip 后约 100-200KB —— 内联压缩既稳过限又向后兼容。
-    /// 这个上限是编译期常量, 且压缩后的裁剪判定要在主 actor 之外做, 所以
-    /// 显式声明为 nonisolated —— 值本身不可变, 不需要任何隔离。
-    private nonisolated static let statsInlineLimit = 900_000
-
-    /// 「清空听歌记录」的时刻, 随统计记录同步; 早于它的条目在合并时一律丢弃。
-    /// 新字段: 发布前要把 ListeningStats 的 schema 部署到生产环境。
-    private nonisolated static let listeningStatsClearedAtField = "clearedAt"
-
     // MARK: - Song identity / cross-device resolution
 
     nonisolated static let songIdentitiesField = "songIdentities"
@@ -593,12 +581,6 @@ extension CloudKitSyncService {
         return participantSharedZoneID ?? Self.familyZoneID
     }
 
-    /// Listening-stats payload precomputed by the throttled flush, keyed by the
-    /// store revision it was built from. A miss simply encodes synchronously.
-    private struct StatsPayload: Sendable {
-        let payload: Data
-        let entryCount: Int
-    }
     var isAvailableInCurrentBuild: Bool { CloudKitRuntime.canCreateContainer }
     private var didCompleteInitialUpload: Bool {
         get { UserDefaults.standard.bool(forKey: Self.initialUploadDoneKey) }
@@ -689,6 +671,8 @@ extension CloudKitSyncService {
             // 用户可能刚好在 fetch 期间关掉同步 / 切换账号。此时这条 pass 必须
             // 停在这里,不能再把本地数据推上去。
             guard self.engine === engine, startAttemptID == attemptID else { return }
+            await prepareListeningHistory(in: engine)
+            guard self.engine === engine else { return }
             uploadDeferredRadioSnapshotIfNeeded()
             #if !os(tvOS)
             motionCoverVideos.schedulePass()
@@ -991,6 +975,7 @@ extension CloudKitSyncService {
         pendingListeningStatsFlush?.cancel()
         pendingListeningStatsFlush = nil
         listeningStatsFlushToken = nil
+        listeningTransfer = ListeningTransfer()
         pendingRadioSnapshotUpload?.cancel()
         pendingRadioSnapshotUpload = nil
         radioSnapshotToken = nil
@@ -1082,7 +1067,8 @@ extension CloudKitSyncService {
         case .playbackHistory:
             enqueueSaves(recordType: RecordType.playbackHistory, ids: [Self.playbackHistoryRecordName])
         case .listeningStats:
-            enqueueSaves(recordType: RecordType.listeningStats, ids: [Self.listeningStatsRecordName])
+            // syncNow() fetches the remote cutoff before draining pending history.
+            listeningTransfer.needsPreparation = true
         case .settings:
             scraperConfigsChanged(ids: scraperConfigStore.allConfigsIncludingDeleted.map(\.id))
             // KVS 镜像的键逐个按修订号比对: 云端新的拉下来, 本机在关着时改过的
@@ -1107,6 +1093,8 @@ extension CloudKitSyncService {
             try await engine.fetchChanges(Self.privateFetchChangesOptions)
             // 同上:stop() 之后这条 pass 既不能继续上传,也不能把 `.disabled`
             // 状态改回来。
+            guard self.engine === engine else { return }
+            await prepareListeningHistory(in: engine)
             guard self.engine === engine else { return }
             uploadDeferredRadioSnapshotIfNeeded()
             #if !os(tvOS)
@@ -1155,10 +1143,13 @@ extension CloudKitSyncService {
             }
             plog("CloudKitSync: resolved recoverable send conflicts, retrying sendChanges()")
             unresolvedRecordSaveError = nil
+            await advanceListeningHistoryIfNeeded(in: engine)
+            guard self.engine === engine else { return false }
             try await engine.sendChanges()
         }
-        if let unresolvedRecordSaveError {
-            throw CloudSyncSendError.unresolvedRecordFailure(unresolvedRecordSaveError)
+        let historyFailure = CloudSyncChannel.isEnabled(.listeningStats) ? listeningTransfer.failure : nil
+        if let failure = unresolvedRecordSaveError ?? historyFailure {
+            throw CloudSyncSendError.unresolvedRecordFailure(failure)
         }
         return engine.state.pendingRecordZoneChanges.isEmpty
     }
@@ -1885,6 +1876,10 @@ extension CloudKitSyncService {
     func listeningStatsChanged() {
         guard isStarted, !isApplyingRemote else { return }
         guard CloudSyncChannel.isEnabled(.listeningStats) else { return }
+        if let engine, PlayHistoryStore.shared.clearedAt != listeningTransfer.cutoff {
+            Task { [weak self] in await self?.prepareListeningHistory(in: engine) }
+            return
+        }
         guard pendingListeningStatsFlush == nil else { return }
 
         let token = UUID()
@@ -1897,40 +1892,11 @@ extension CloudKitSyncService {
                       currentToken: self.listeningStatsFlushToken,
                       taskToken: token
                   ) else { return }
-            // The whole history is encoded and compressed for the record. This
-            // task owns a 5-minute budget, so do it here instead of leaving it
-            // to the synchronous record build the sync engine asks for.
-            //
-            // 令牌要等这一段挂起结束之后再消费: 压缩期间如果同步被关掉再打开,
-            // 这条已经退休的任务既不能把新任务的句柄清掉, 也不能往新引擎投递。
-            await self.precomputeListeningStatsPayload()
-            guard CloudFlushGate.shouldFlush(
-                isCancelled: Task.isCancelled,
-                currentToken: self.listeningStatsFlushToken,
-                taskToken: token
-            ) else { return }
             self.listeningStatsFlushToken = nil
             self.pendingListeningStatsFlush = nil
-            self.enqueueSaves(
-                recordType: RecordType.listeningStats,
-                ids: [Self.listeningStatsRecordName]
-            )
+            guard let engine = self.engine else { return }
+            await self.prepareListeningHistory(in: engine)
         }
-    }
-
-    /// Encode the listening-stats payload off the main actor and keep it keyed
-    /// by the store revision it was built from. Anything that mutates the store
-    /// afterwards makes the entry unusable, and `populateListeningStatsRecord`
-    /// then falls back to encoding from live state.
-    private func precomputeListeningStatsPayload() async {
-        let store = PlayHistoryStore.shared
-        let revision = store.revision
-        let entries = store.entriesForSync
-        let encoded = await Task.detached(priority: .utility) {
-            Self.encodeTrimmedStatsPayload(entries)
-        }.value
-        guard let encoded, store.revision == revision else { return }
-        statsPayloadCache = (revision: revision, payload: encoded)
     }
 
     private typealias SyncIDResolution = (active: [String], deleted: [String])
@@ -2125,6 +2091,9 @@ extension CloudKitSyncService {
 
     private func isSyncableRecordID(_ recordID: CKRecord.ID) -> Bool {
         guard let metadata = recordMetadata(for: recordID) else { return true }
+        if metadata.recordType == RecordType.listeningStats {
+            return recordID.zoneID == Self.zoneID && CloudSyncChannel.isEnabled(.listeningStats)
+        }
         if metadata.recordType == RecordType.playlist,
            MirrorPlaylistIdentity.isMirrorPlaylist(metadata.localID) {
             return false
@@ -2249,9 +2218,6 @@ extension CloudKitSyncService {
         // honour the channel toggle).
         if CloudSyncChannel.isEnabled(.playbackHistory) {
             enqueueSaves(recordType: RecordType.playbackHistory, ids: [Self.playbackHistoryRecordName])
-        }
-        if CloudSyncChannel.isEnabled(.listeningStats) {
-            enqueueSaves(recordType: RecordType.listeningStats, ids: [Self.listeningStatsRecordName])
         }
     }
 
@@ -2488,12 +2454,15 @@ extension CloudKitSyncService {
     /// `.stateUpdate`:游标落盘前先把已拉到的记录落盘(游标一旦越过就不会再拉),再由 `saveCursor` 存游标。
     /// 不要整库数组;只有曲库排着要模型的突变时先占用,等它们做完再存(游标不越过没落盘的改动)。
     func receiveStateUpdate(isCurrent: @MainActor () -> Bool, saveCursor: @MainActor () -> Void) async {
+        var ready = false
         await applyingEngineEvent(needsSongModel: { self.library.hasQueuedMutations }) {
             guard isCurrent() else { return }
             guard self.retryPendingLyricCommentMerges(), self.retryPendingUserLyricsMerges() else { return }
             self.flushCoalescedRemoteWrites()
-            saveCursor()
+            ready = true
         }
+        guard ready, await flushListeningHistoryWrites(), isCurrent() else { return }
+        saveCursor()
     }
 
     /// 一批收到的记录落地要什么(P3 步骤 6 CK-b)。落地之前由 `receiveNeedsSongModel` 判占不占用模型。
@@ -2629,6 +2598,10 @@ extension CloudKitSyncService {
             }
             self.flushCoalescedRemoteWrites()
         }
+        // 多年归档分批入库，下一批解压前让本批事件释放。
+        if prepared.contains(where: { $0.0.recordType == RecordType.listeningStats }) {
+            _ = await flushListeningHistoryWrites()
+        }
     }
 
     /// 一批拉到的记录的落地计划:分好类,有别的设备的身份要认、模型又不在内存里时,先在主线程外从曲库目录读好候选。
@@ -2733,7 +2706,7 @@ extension CloudKitSyncService {
         }
     }
 
-    fileprivate func removeSystemFields(for recordID: CKRecord.ID) {
+    func removeSystemFields(for recordID: CKRecord.ID) {
         loadSystemFieldsCacheIfNeeded()
         var removed = false
         for key in [Self.systemFieldsKey(for: recordID)] + Self.legacySystemFieldsKeys(for: recordID) {
@@ -2746,7 +2719,22 @@ extension CloudKitSyncService {
         }
     }
 
+    func enqueueObsoleteHistoryPages(before cutoff: Date, in syncEngine: CKSyncEngine) {
+        loadSystemFieldsCacheIfNeeded()
+        let prefix = Self.systemFieldsKey(for: CKRecord.ID(
+            recordName: "\(RecordType.listeningStats)/", zoneID: Self.zoneID
+        ))
+        let changes = systemFieldsCache.keys.compactMap { key -> CKSyncEngine.PendingRecordZoneChange? in
+            guard key.hasPrefix(prefix) else { return nil }
+            let id = String(key.dropFirst(prefix.count))
+            guard ListeningHistorySync.isObsolete(id, clearedAt: cutoff) else { return nil }
+            return .saveRecord(recordID(recordType: RecordType.listeningStats, id: id))
+        }
+        addCoalescedRecordZoneChanges(changes, to: syncEngine)
+    }
+
     private func clearSystemFieldsCache() {
+        resetListeningHistorySync()
         pendingLyricCommentMerges.removeAll()
         // 服务器那边的状态不再可信(退出登录/换账号/zone 被删), 墓碑确认记录一并作废,
         // 下次启动全部补传。
@@ -2826,7 +2814,7 @@ extension CloudKitSyncService {
         case RecordType.playbackHistory:
             return populatePlaybackHistoryRecord(record)
         case RecordType.listeningStats:
-            return populateListeningStatsRecord(record)
+            return populateListeningStatsRecord(record, id: id)
         default:
             return false
         }
@@ -2934,8 +2922,9 @@ extension CloudKitSyncService {
             guard case .saveRecord(let recordID) = change else { return false }
             return Self.sameRecordID(recordID, record.recordID)
         }
-        if hasPendingSave, record.recordType == RecordType.listeningStats {
-            mergeFetchedListeningStats(record, decodedEntries: decodedListeningStats, syncEngine: syncEngine)
+        if record.recordType == RecordType.listeningStats {
+            guard syncEngine === engine else { return }
+            applyRemoteRecord(record, decodedListeningStats: decodedListeningStats)
             return
         }
         guard hasPendingSave,
@@ -2976,8 +2965,6 @@ extension CloudKitSyncService {
             mergePlaylistRecord(local: local, server: record)
         case RecordType.playbackHistory:
             mergePlaybackHistoryRecord(local: local, server: record)
-        case RecordType.listeningStats:
-            mergeListeningStatsRecord(local: local, server: record)
         case RecordType.musicSource:
             if sourceWinner(local: local, remote: record) == .remote {
                 applyRemoteRecord(record)
@@ -3000,33 +2987,6 @@ extension CloudKitSyncService {
         // 合并之后本地要推的内容若已与服务器相同(典型是源类型指纹重置后整份重排的
         // 那些), 推上去只会让其它设备把它再逐条收一遍, 撤掉。
         dropPendingSaveIfServerMatches(record, syncEngine: syncEngine)
-    }
-
-    /// 听歌统计有待传时的合并。本机那份就是 PlayHistoryStore 里的条目，不必先把整份历史编码压缩成记录
-    /// 再解回来；服务端那份在跳回主线程之前已经解好。合并后与服务端逐条相同才撤掉待传，也不再为了比较
-    /// 重编一遍。原来这几步（编码、两次解码、再编码）都在主线程，电视上一批就是两百多毫秒。
-    private func mergeFetchedListeningStats(
-        _ record: CKRecord,
-        decodedEntries: [PlayHistoryStore.Entry]?,
-        syncEngine: CKSyncEngine
-    ) {
-        storeSystemFields(record)
-        guard CloudSyncChannel.isEnabled(.listeningStats) else { return }
-        let serverEntries = decodedEntries ?? Self.decodeListeningStatsEntries(record) ?? []
-        let serverClearedAt = Self.decodeListeningStatsClearedAt(record)
-        let store = PlayHistoryStore.shared
-        applyRemoteEnvelope {
-            store.mergeRemoteEntries(serverEntries, remoteClearedAt: serverClearedAt)
-        }
-        if record["payload"] == nil,
-           record["payloadGz"] != nil,
-           store.clearedAt == serverClearedAt,
-           store.entriesForSync == serverEntries {
-            syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(record.recordID)])
-            return
-        }
-        // 待传的那份照常发；先在后台把载荷编好，引擎来要这一批时不必在主线程现编。
-        Task { [weak self] in await self?.precomputeListeningStatsPayload() }
     }
 
     /// 本地这条待传记录与服务器上的已逐字段相同就撤掉待传。
@@ -3216,7 +3176,10 @@ extension CloudKitSyncService {
         case RecordType.playbackHistory:
             library.clearPlaybackHistory()
         case RecordType.listeningStats:
+            guard id == Self.listeningStatsRecordName, recordID.zoneID == Self.zoneID else { return }
+            listeningTransfer.pendingWrite = UUID()
             PlayHistoryStore.shared.clearFromRemote()
+            listeningTransfer.needsPreparation = true
         default:
             break
         }
@@ -3939,92 +3902,6 @@ extension CloudKitSyncService {
         library.applyRemotePlaybackHistory(songIDs: songIDs, identities: identities)
     }
 
-    private func populateListeningStatsRecord(_ record: CKRecord) -> Bool {
-        // 最多 5000 条历史的 JSON 编码 + zlib 压缩。节流刷新会提前把这份 payload
-        // 算好, 这里只在缓存跟当前 revision 对不上时才现编。名字对 Instruments
-        // 稳定不要改。
-        let signpost = PrimuseSignposts.hitch.beginInterval("sync.statsEncode")
-        defer { PrimuseSignposts.hitch.endInterval("sync.statsEncode", signpost) }
-        let revision = PlayHistoryStore.shared.revision
-        let encoded: StatsPayload
-        if let cache = statsPayloadCache,
-           ListeningStatsPayloadCache.isUsable(cachedRevision: cache.revision, currentRevision: revision) {
-            encoded = cache.payload
-        } else {
-            guard let fresh = Self.encodeTrimmedStatsPayload(PlayHistoryStore.shared.entriesForSync) else { return false }
-            encoded = fresh
-            statsPayloadCache = (revision: revision, payload: fresh)
-        }
-        record["payloadGz"] = encoded.payload as CKRecordValue
-        // 清掉旧的未压缩字段, 避免更新既有记录时残留的超大 payload 把记录顶过 1MB。
-        record["payload"] = nil
-        record["entryCount"] = encoded.entryCount
-        record["updatedAt"] = Date()
-        // 只在真的清空过时才写这个字段: 生产环境的 schema 还没有它之前, 没清空过
-        // 的用户照常同步。
-        if let clearedAt = PlayHistoryStore.shared.clearedAt {
-            record[Self.listeningStatsClearedAtField] = clearedAt
-        }
-        return true
-    }
-
-    private nonisolated static func decodeListeningStatsClearedAt(_ record: CKRecord) -> Date? {
-        record[listeningStatsClearedAtField] as? Date
-    }
-
-    /// Pure: entries in, compressed payload out. Safe to run off the main actor,
-    /// which is what the throttled flush does before the record is ever built.
-    private nonisolated static func encodeTrimmedStatsPayload(_ entries: [PlayHistoryStore.Entry]) -> StatsPayload? {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .secondsSince1970
-        var entries = entries
-        guard var payload = encodeStatsPayload(entries, encoder: encoder) else { return nil }
-        if payload.count > statsInlineLimit {
-            // 几乎不可能(gzip 后远小于上限), 但仍兜底: 只保留最近条目再压。
-            // entries 为最新在前, prefix 即保留最近的。
-            entries = Array(entries.prefix(2000))
-            guard let trimmed = encodeStatsPayload(entries, encoder: encoder),
-                  trimmed.count <= statsInlineLimit else {
-                plog("⚠️ Listening stats payload still over limit after trim — skipping sync")
-                return nil
-            }
-            payload = trimmed
-        }
-        return StatsPayload(payload: payload, entryCount: entries.count)
-    }
-
-    private nonisolated static func encodeStatsPayload(_ entries: [PlayHistoryStore.Entry], encoder: JSONEncoder) -> Data? {
-        guard let data = try? encoder.encode(entries) else { return nil }
-        return try? (data as NSData).compressed(using: .zlib) as Data
-    }
-
-    private func applyListeningStatsRecord(_ record: CKRecord, decodedEntries: [PlayHistoryStore.Entry]? = nil) {
-        guard let entries = decodedEntries ?? Self.decodeListeningStatsEntries(record) else { return }
-        PlayHistoryStore.shared.mergeRemoteEntries(
-            entries,
-            remoteClearedAt: Self.decodeListeningStatsClearedAt(record)
-        )
-    }
-
-    /// Pure: record in, entries out. The fetch handler runs it before it hops to
-    /// the main actor; the conflict merge still calls it inline.
-    private nonisolated static func decodeListeningStatsEntries(_ record: CKRecord) -> [PlayHistoryStore.Entry]? {
-        // 解压 + 整表解码;冲突合并一次会调用两遍(本地 + 服务端)。
-        let signpost = PrimuseSignposts.hitch.beginInterval("sync.statsDecode")
-        defer { PrimuseSignposts.hitch.endInterval("sync.statsDecode", signpost) }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        if let gzField = record["payloadGz"] as? Data {
-            // CloudKit 返回的 Data 可能是非连续 backing, 先强制连续拷贝再解压。
-            let gz = Data(gzField)
-            guard let raw = try? (gz as NSData).decompressed(using: .zlib) as Data else { return nil }
-            return try? decoder.decode([PlayHistoryStore.Entry].self, from: raw)
-        }
-        // 向后兼容旧记录的未压缩 payload。
-        guard let data = record["payload"] as? Data else { return nil }
-        return try? decoder.decode([PlayHistoryStore.Entry].self, from: data)
-    }
-
     /// Build cross-device identities for a batch of locally-stored song
     /// IDs. Songs that have already been deleted locally still get a stub
     /// identity so the receiving device can attempt a fuzzy match — at
@@ -4106,10 +3983,19 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
             }
         case .fetchedRecordZoneChanges(let event):
             guard isCurrentEngine else { return }
-            let prepared = event.modifications.map { modification in
+            var prepared: [(CKRecord, [PlayHistoryStore.Entry]?)] = []
+            var pageCount = 0
+            for modification in event.modifications {
                 let record = modification.record
-                return (record, record.recordType == RecordType.listeningStats
-                    ? Self.decodeListeningStatsEntries(record) : nil)
+                let stats = record.recordType == RecordType.listeningStats
+                prepared.append((record, stats ? Self.decodeListeningStatsEntries(record) : nil))
+                // 首次拉取可能包含多年历史，分批解压、入库，避免整份常驻。
+                if stats { pageCount += 1 }
+                if pageCount == ListeningHistorySync.batchLimit {
+                    await self.receiveFetchedChanges(prepared, deletions: [], syncEngine: syncEngine)
+                    prepared.removeAll(keepingCapacity: true)
+                    pageCount = 0
+                }
             }
             // 空的一批不占用;有记录时只在只能拿整库数组做的那几类、或者模型不在内存里而这一批此刻答不了
             // (小状态落不了盘、目录答不了、身份候选读不好)时占用(CK-b,`receiveNeedsSongModel`)。
@@ -4171,6 +4057,9 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                         do { try self.lyricLineCommentsStore.acknowledgeUpload(comment) }
                         catch { plog("CloudKitSync: acknowledge lyric comment failed: \(error.localizedDescription)") }
                     }
+                    if saved.recordType == RecordType.listeningStats {
+                        self.acknowledgeListeningStats(saved, in: syncEngine)
+                    }
                     self.acknowledgeSavedSourceTombstone(saved)
                     self.acknowledgeSavedPlaylist(saved)
                 }
@@ -4179,6 +4068,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 }
                 self.flushCoalescedRemoteWrites()
             }
+            await self.advanceListeningHistoryIfNeeded(in: syncEngine)
             if !event.savedRecords.isEmpty || !event.failedRecordSaves.isEmpty || !event.deletedRecordIDs.isEmpty {
                 plog(
                     "☁️ CloudKitSync: sent saved=\(Self.recordTypeSummary(event.savedRecords.map(\.recordType))) "
@@ -4191,9 +4081,10 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
             }
         case .accountChange(let change):
             await self.handleAccountChange(change)
+        case .didFetchChanges:
+            await self.advanceListeningHistoryIfNeeded(in: syncEngine)
         case .willFetchChanges, .willFetchRecordZoneChanges,
-             .willSendChanges, .didFetchRecordZoneChanges,
-             .didFetchChanges, .didSendChanges:
+             .willSendChanges, .didFetchRecordZoneChanges, .didSendChanges:
             // Lifecycle markers — useful for debugging but no action needed.
             break
         @unknown default:
@@ -4500,7 +4391,9 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
         case RecordType.playbackHistory:
             mergePlaybackHistoryRecord(local: local, server: server)
         case RecordType.listeningStats:
-            mergeListeningStatsRecord(local: local, server: server)
+            guard syncEngine === engine else { return }
+            applyRemoteRecord(server)
+            return
         case RecordType.musicSource:
             if sourceWinner(local: local, remote: server) == .remote {
                 applyRemoteRecord(server)
@@ -4634,22 +4527,6 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 let capped = Array(merged.prefix(100))
                 library.applyRemotePlaybackHistory(songIDs: capped)
             }
-        }
-    }
-
-    @MainActor
-    private func mergeListeningStatsRecord(local: CKRecord, server: CKRecord) {
-        let localEntries = Self.decodeListeningStatsEntries(local) ?? []
-        let serverEntries = Self.decodeListeningStatsEntries(server) ?? []
-        let clearedAt = [Self.decodeListeningStatsClearedAt(local), Self.decodeListeningStatsClearedAt(server)]
-            .compactMap { $0 }
-            .max()
-
-        applyRemoteEnvelope {
-            PlayHistoryStore.shared.mergeRemoteEntries(
-                localEntries + serverEntries,
-                remoteClearedAt: clearedAt
-            )
         }
     }
 

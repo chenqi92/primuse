@@ -1,5 +1,5 @@
-import SwiftUI
 import PrimuseKit
+import SwiftUI
 
 /// 首页排行卡的「全部」：本机历史和每个服务端的播放合在一起排，每次收听只算一次。
 /// 结果就是一张和别的来源一样的榜；本机历史先有，服务端快照到了再并进来，不等网络。
@@ -10,63 +10,151 @@ enum HomeListeningMergedRanking {
         let notes: MergedListeningNotes
     }
 
-    /// 读不了曲库或被取消时返回 nil，调用方什么也不改。
+    /// 取消或读历史失败时保留已经显示的榜单。
     static func compute(
         sources: [MusicSource],
         stats: ServerListeningStatsService?,
-        reader: LibraryCatalogReader,
+        reader: LibraryCatalogReader?,
+        limit: Int,
         membership: Int,
         folders: LibraryFolderIndex?,
-        historyCandidates: [String: [String]] = [:],
         period: HomeListeningPeriod,
         category: HomeListeningCategory,
         calendar: Calendar,
         artistNameConfiguration: ArtistNameConfiguration
     ) async -> Output? {
         let gathered = await MergedListeningServers.gather(sources: sources, stats: stats, surface: .homeCard)
-        guard !Task.isCancelled,
-              let inputs = await MergedListeningServers.inputs(
-                  for: gathered.servers, resolver: CatalogRemoteIDResolver(reader: reader), membership: membership),
-              !Task.isCancelled else { return nil }
-
-        let store = PlayHistoryStore.shared
-        let entries = store.entries
-        let classification = store.classification
-        let now = Date()
-        let interval = period.interval(now: now, calendar: calendar)
-        let windowStart: Date? = period == .all
-            ? nil
-            : min(interval.start, period.previousInterval(now: now, calendar: calendar)?.start ?? interval.start)
-
-        let task = Task.detached(priority: .utility) { () async -> (ranks: [HomeListeningRank], assembly: MergedListeningAssembly)? in
-            do {
-                // 音乐记录才排名：有声书的章节不是歌。
-                let localMusic = PlayHistoryStore.musicEntries(entries, classification: classification)
-                let assembly = try MergedListeningAssembler.assemble(
-                    localMusic: localMusic, servers: inputs, windowStart: windowStart,
-                    unknownDurationFrom: interval.start
+        do {
+            let projection = try await PlayHistoryStore.shared.statistics(
+                gathered: gathered, reader: reader, membership: membership, calendar: calendar
+            )
+            let worker = Task.detached(priority: .utility) {
+                let now = Date()
+                return try Output(
+                    ranks: projection.ledger.ranks(
+                        period: period, category: category, limit: limit, now: now,
+                        calendar: calendar, configuration: artistNameConfiguration, folders: folders
+                    ),
+                    notes: projection.notes(period.interval(now: now, calendar: calendar))
                 )
-                let events = (localMusic + assembly.serverEntries).map(\.listeningEvent) + assembly.undatedEvents
-                try Task.checkCancellation()
-                let matched = try await reader.songsChunked(ids: Array(Set(events.map(\.songID))), scope: .visible)
-                let songsByID = Dictionary(matched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                try Task.checkCancellation()
-                let ranks = HomeListeningRanking.ranks(
-                    events: events, songs: songsByID, folders: folders, period: period, category: category,
-                    now: now, calendar: calendar, artistNameConfiguration: artistNameConfiguration,
-                    historyCandidates: historyCandidates
-                )
-                return (ranks, assembly)
-            } catch {
-                return nil
+            }
+            return try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            plog("Home listening ranking: \(error.localizedDescription)")
+            return nil
+        }
+    }
+}
+
+struct HomeListeningSummary: View {
+    @Environment(MusicLibrary.self) private var library
+    @Environment(SourcesStore.self) private var sourcesStore: SourcesStore?
+    @Environment(ServerListeningStatsService.self) private var serverStats: ServerListeningStatsService?
+    @AppStorage("primuse.home.listeningPeriod") private var period = HomeListeningPeriod.all
+    @State private var summary: ListeningLedger.Summary?
+    @State private var loadedPeriod: HomeListeningPeriod?
+    let homeCardSurface: Color
+
+    private struct Request: Equatable {
+        let history: PlayHistoryStore.SnapshotRevision
+        let period: HomeListeningPeriod
+        let day: Date
+        let membership: Int
+        let sources: [String]
+        let version: Int
+    }
+
+    var body: some View {
+        let sources = HomeListeningRankingSources.eligibleServerSources(in: sourcesStore?.sources ?? [])
+        let calendar = ListeningCalendar.current
+        let request = Request(
+            history: PlayHistoryStore.shared.snapshotRevision, period: period, day: calendar.startOfDay(for: Date()),
+            membership: MergedListeningServers.membershipRevision(of: library),
+            sources: sources.map { $0.id + ServerListeningStatsFingerprint.configuration(for: $0) },
+            version: serverStats?.snapshotsRevision ?? 0
+        )
+        VStack(spacing: 0) {
+            if let summary, summary.plays > 0, loadedPeriod == period {
+                statsGlimpseSection(.init(summary), range: PlayHistoryStore.Range(rawValue: period.rawValue) ?? .all)
             }
         }
-        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled, let result else { return nil }
-        var notes = MergedListeningNotes()
-        notes.statuses = gathered.statuses
-        notes.includesCountOnlyServer = result.assembly.includesCountOnlyServer
-        notes.hasUnknownDuration = result.assembly.unknownDurationPlays > 0
-        return Output(ranks: result.ranks, notes: notes)
+        .task(id: request) {
+            let gathered = await MergedListeningServers.gather(sources: sources, stats: serverStats, surface: .homeCard)
+            guard
+                let projection = try? await PlayHistoryStore.shared.statistics(
+                    gathered: gathered, reader: PlaybackCatalogAccess.reader(for: library),
+                    membership: request.membership, calendar: calendar
+                )
+            else { return }
+            let value = try? await Task.detached(priority: .utility) {
+                try projection.ledger.summary(period: request.period, calendar: calendar)
+            }.value
+            guard !Task.isCancelled else { return }
+            loadedPeriod = request.period
+            summary = value
+        }
+    }
+
+    @ViewBuilder
+    private func statsGlimpseSection(_ summary: PlayHistoryStore.Summary, range: PlayHistoryStore.Range) -> some View {
+        NavigationLink {
+            ListeningStatsScreen(initialRange: range)
+                #if os(iOS)
+            .minimalNavigationDetail()
+                #endif
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("stats_title")
+                        .font(.subheadline.weight(.semibold))
+                    Text(
+                        String(
+                            format: String(localized: "home_stats_glimpse_format"),
+                            summary.totalPlays,
+                            formattedDuration(summary.totalSec),
+                            summary.activeDays
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(homeCardSurface)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(.primary.opacity(0.06), lineWidth: 0.5)
+                    }
+            }
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.pmPressable)
+    }
+
+    /// Compact "Xh Ym" / "Ym" formatter for the stats glimpse line.
+    /// Uses DateComponentsFormatter so locale-correct strings come
+    /// out for Chinese / English without extra plumbing.
+    private func formattedDuration(_ totalSec: TimeInterval) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = totalSec >= 3600 ? [.hour, .minute] : [.minute]
+        formatter.maximumUnitCount = 2
+        return formatter.string(from: totalSec) ?? "—"
     }
 }

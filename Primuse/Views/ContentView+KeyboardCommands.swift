@@ -260,7 +260,6 @@ extension ContentView {
         let hasOtherPresentedModal = supplementaryTab != nil
             || showSleepTimerSheet
             || showInitialOnboarding
-            || autoYearlyReport != nil
             || Self.hasActiveModalPresentation(in: window)
         showsKeyboardQueue = IOSKeyboardCommandPolicy.nextKeyboardQueuePresentation(
             isCurrentlyPresented: showsKeyboardQueue,

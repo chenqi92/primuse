@@ -484,7 +484,7 @@ private struct TVFolderRescanStatusLine: View {
 /// 排行。点开的那一组歌由资料库页挂出来,从播放页回来才能重开它。
 struct TVRankingBrowser: View {
     @Environment(TVStore.self) private var store
-    @State private var period = HomeListeningPeriod.week
+    @State private var period = HomeListeningPeriod.all
     @State private var category = HomeListeningCategory.songs
     var onOpen: (TVBrowseDestination) -> Void = { _ in }
 
@@ -511,16 +511,18 @@ struct TVRankingBrowser: View {
                     ) { category = value }
                 }
             }.focusSection()
-            Text(TVDiscoveryText.string("ranking_scope")).tvFont(.caption).foregroundStyle(TVColor.textMuted)
             if ranks.isEmpty {
                 TVEmptyState(icon: "chart.bar", title: TVDiscoveryText.string("empty_ranking"), subtitle: TVDiscoveryText.string("ranking_hint"))
                     .frame(minHeight: 350)
             } else {
                 TVPagedList(ranks, alignment: .leading, spacing: 24) { offset, rank, onFocusChanged in
+                    let playable = rank.songGroups.compactMap { copies in
+                        copies.first { store.library.visibleSong(id: $0)?.isPlayable == true }
+                    }
                     TVFocusButton(radius: 14, scale: 1.02, lift: 0, action: {
                         // 同一首歌在几个源里各有一份时只列一份（库里还在的那份）。
                         onOpen(TVBrowseDestination(id: rank.id, title: rank.title,
-                                                   songIDs: rank.distinctSongIDs { store.library.visibleSong(id: $0) != nil }))
+                                                   songIDs: playable))
                     }, onFocusChanged: onFocusChanged) { focused in
                         HStack(spacing: 20) {
                             Text(String(offset + 1)).tvFont(.sectionTitle).monospacedDigit().frame(width: 50)
@@ -538,6 +540,8 @@ struct TVRankingBrowser: View {
                             Image(systemName: "chevron.right").tvFont(.caption)
                         }.padding(22).background(focused ? TVColor.surfaceStrong : TVColor.card)
                     }
+                    .disabled(playable.isEmpty)
+                    .opacity(playable.isEmpty ? 0.5 : 1)
                 }
             }
         }
@@ -546,21 +550,16 @@ struct TVRankingBrowser: View {
             let selectedPeriod = period
             let selectedCategory = category
             let folders = selectedCategory == .folders ? await store.makeFolderIndex() : nil
-            let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
-            let songsByID = await store.visibleMusicSongsByID(Set(events.map(\.songID)))
-            let artistNameConfiguration = store.library.artistNameConfiguration
-            // 记录里这台电视上找不到的歌(别的设备上播的、重装后 ID 变了):后台补认出的本机副本并进去,封面才有着落。
-            let historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
-            let result = await Task.detached(priority: .userInitiated) {
-                HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
-                                          period: selectedPeriod, category: selectedCategory,
-                                          artistNameConfiguration: artistNameConfiguration,
-                                          historyCandidates: historyCandidates)
+            let configuration = store.library.artistNameConfiguration
+            guard let ledger = try? await PlayHistoryStore.shared.historyDatabase() else { return }
+            let result = try? await Task.detached(priority: .userInitiated) {
+                try ledger.ranks(period: selectedPeriod, category: selectedCategory, limit: 200,
+                                 configuration: configuration, folders: folders)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let result else { return }
             ranks = result
         }
-        .onReceive(NotificationCenter.default.publisher(for: .primusePlaybackHistoryDidChange)) { _ in historyRevision &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in historyRevision &+= 1 }
     }
 }
 

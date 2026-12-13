@@ -431,7 +431,6 @@
 "Update Available" = "अद्यतन उपलब्ध है";
 "Use artwork palette for NowPlaying / Mini / Desktop Lyrics" = "NowPlaying / मिनी / डेस्कटॉप गीत के बोल के लिए आर्टवर्क पैलेट का उपयोग करें";
 "Valid format" = "वैध प्रारूप";
-"View Year in Review" = "समीक्षा वर्ष देखें";
 "Vintage Vinyl" = "विंटेज विनाइल";
 "Waiting for valid JSON" = "वैध JSON की प्रतीक्षा में";
 "When on, keeps existing title, artist, album, and cover" = "चालू होने पर मौजूदा शीर्षक, कलाकार, एल्बम और कवर बनाए रखता है";
@@ -444,13 +443,9 @@
 "Wine in hand, I ask the sky" = "हाथ में शराब, मैं आसमान से मांगता हूं";
 "Word-by-Word Lyrics" = "शब्द-दर-शब्द गीत के बोल";
 "Switches the output device to each song's sample rate; some devices ignore it" = "आउटपुट डिवाइस को हर गाने के सैंपल रेट पर बदलता है; कुछ डिवाइस इसे अनदेखा करते हैं";
-"Wrapped" = "लपेटा हुआ";
 "Write Timeout" = "टाइमआउट लिखें";
 "Write sidecar files next to source tracks" = "स्रोत ट्रैक के आगे साइडकार फ़ाइलें लिखें";
-"Year in Review" = "समीक्षाधीन वर्ष";
-"Year in Review · Medium" = "समीक्षाधीन वर्ष · मध्यम";
 "You're up to date" = "आप अपडेट हैं";
-"Your 2026\n847 hours listened" = "आपने 2026\n847 घंटे सुना";
 "Yu Xi Tan" = "यू शी टैन";
 "a11y_button_generic" = "बटन";
 "a11y_close_lyrics" = "गीत के बोल छिपाएँ";
@@ -1399,7 +1394,7 @@
 "family_sharing_leave" = "पारिवारिक पैक छोड़ें/विघटित करें";
 "family_sharing_manage" = "सदस्यों को आमंत्रित करें/प्रबंधित करें";
 "family_sharing_private_header" = "केवल स्थानीय";
-"family_sharing_private_history" = "सुनने का इतिहास/वार्षिक रिपोर्ट";
+"family_sharing_private_history" = "सुनने का इतिहास / सुनने के आँकड़े";
 "family_sharing_private_liked" = "पसंदीदा गाने";
 "family_sharing_private_settings" = "EQ / स्थानिक ऑडियो / गति वरीयताएँ";
 "family_sharing_scope_footer" = "✓ परिवार द्वारा दृश्यमान और संपादन योग्य; - स्थानीय रहता है, कभी भी फ़ैमिली पैक में अपलोड नहीं किया जाता";
@@ -1651,7 +1646,7 @@
 "home_similar_to_format" = "%@ के समान";
 "home_source_pipeline" = "स्रोत प्रसंस्करण";
 "home_sources_title" = "स्रोत";
-"home_stats_glimpse_format" = "इस सप्ताह %1$d प्ले · %2$@ · %3$d दिन";
+"home_stats_glimpse_format" = "%1$d प्ले · %2$@ · %3$d दिन";
 "home_title" = "होम";
 "home_todays_pick_title" = "आज की पसंद";
 "home_top_artists_title" = "बार-बार सुना गया";
@@ -2597,7 +2592,7 @@
 "onboarding_add_first_source" = "अपना पहला स्रोत जोड़ें";
 "onboarding_experience_devices" = "AirPlay, DLNA, Apple TV, और इन-कार प्लेबैक";
 "onboarding_experience_footer" = "अपनी लाइब्रेरी व्यवस्थित करें और कहीं भी इसका आनंद लें—केवल उन्हीं सुविधाओं का उपयोग करें जिनकी आपको आवश्यकता है।";
-"onboarding_experience_insights" = "स्मार्ट प्लेलिस्ट, सुनने के आंकड़े और वार्षिक रिपोर्ट";
+"onboarding_experience_insights" = "स्मार्ट प्लेलिस्ट और सुनने के आँकड़े";
 "onboarding_experience_media" = "दोषरहित ऑडियो, शब्द-समन्वयित गीत के बोल और संगीत के बोल वीडियो";
 "onboarding_experience_title" = "अपने फोन पर सुनने से कहीं अधिक";
 "onboarding_later" = "शायद बाद में";
@@ -2748,7 +2743,7 @@
 "source_card_unreachable_add_route_hint" = "इस स्रोत के लिए केवल लोकल नेटवर्क का पता सेट है। इसे संपादित करके सार्वजनिक पता जोड़ें, ताकि उस नेटवर्क से बाहर भी गाने चल सकें।";
 "playlist_unreachable_notice" = "कुछ गाने ऐसे स्रोत के हैं जिससे मौजूदा नेटवर्क पर कनेक्ट नहीं हो पा रहा। जो इस डिवाइस पर डाउनलोड नहीं हैं, वे फ़िलहाल नहीं चल सकते।";
 "playlist_unreachable_offline_hint_format" = "“%@” चालू करें। स्रोत उपलब्ध होते ही गाने अपने-आप डाउनलोड हो जाएँगे और किसी भी नेटवर्क पर चलेंगे।";
-"playback_history_note" = "उन प्ले की गणना करता है जिनकी प्लेबैक प्रगति नवीनतम %2$d बनाए गए रिकॉर्ड से %1$d सेकंड तक पहुंच गई।";
+"playback_history_note" = "%1$d सेकंड तक पहुँचे प्ले ही गिने जाते हैं।";
 "playback_info" = "प्लेबैक";
 "playback_menu" = "प्लेबैक";
 "ios_keyboard_navigation_menu" = "नेविगेशन";
@@ -3367,7 +3362,7 @@
 "listen_rule_local_history" = "स्थानीय आँकड़ों और सुझावों पर भी लागू करें";
 "listen_rule_local_history_info" = "चालू होने पर नियम पूरा न करने वाले प्ले डिवाइस की प्ले गिनती, रैंकिंग, सुनने के समय और सुझावों में दर्ज नहीं होते। बंद होने पर पहले की तरह 30 सेकंड या उससे अधिक का हर प्ले दर्ज होता है।";
 "listen_rule_summary_long_track_format" = "%@ या 4 मिनट";
-"playback_history_note_rule_format" = "नवीनतम %2$d रखे गए रिकॉर्ड में से %1$@ तक पहुँचे प्ले की गणना करता है।";
+"playback_history_note_rule_format" = "%1$@ तक पहुँचे प्ले ही गिने जाते हैं।";
 "scrobble_enabled" = "स्क्रोबल सक्षम करें";
 "scrobble_lastfm_advanced_hint" = "यदि आप अपने स्वयं के Last.fm एप्लिकेशन (अलग कोटा) का उपयोग करना चाहते हैं, तो यहां API कुंजी + साझा रहस्य पेस्ट करें। अंतर्निहित डिफ़ॉल्ट का उपयोग करने के लिए खाली छोड़ दें।";
 "scrobble_lastfm_advanced_title" = "मेरे अपने एप्लिकेशन का उपयोग करें";
@@ -4363,7 +4358,6 @@
 "widget_preview_hours_format" = "%d एच";
 "year" = "वर्ष";
 "year_label" = "वर्ष";
-"yearly_card_closing_next_format" = "%@, चलो चलते रहें";
 "yearly_card_closing_thanks" = "Primuse के साथ हर मुलाकात के लिए धन्यवाद";
 "yearly_card_genres_plays_format" = "%d प्ले";
 "yearly_card_growth_less_format" = "%d%% पिछले वर्ष से कम - जारी रखें";
@@ -4418,28 +4412,23 @@
 "yearly_personality_lovd_name" = "पुरालेख विद्वान";
 "yearly_personality_lovm_description" = "कुछ लंबे समय के कलाकारों को सबसे शांत घंटों में दोहराए रखता है।";
 "yearly_personality_lovm_name" = "चांदनी देखने वाला";
-"yearly_report_entry_subtitle" = "देखें कि इस वर्ष आपके और संगीत के साथ क्या हुआ";
-"yearly_report_entry_title" = "संगीत में आपका %d वर्ष";
-"yearly_report_title" = "संगीत में वर्ष";
+"yearly_report_entry_title" = "%d में सुनने के आँकड़े";
 "yearly_share_footer" = "Primuse द्वारा निर्मित";
 "yearly_time_afternoon" = "दोपहर";
 "yearly_time_dawn" = "भोर";
 "yearly_time_evening" = "शाम";
 "yearly_time_late_night" = "देर रात";
 "yearly_time_morning" = "सुबह";
-"yearly_wrapped_brand" = "Primuse लपेटा हुआ";
-"yearly_cover_lead_complete" = "साल भर में संगीत के साथ बिताया गया समय";
-"yearly_cover_lead_in_progress_format" = "1 जनवरी से %@ तक संगीत के साथ बिताया गया समय";
 "yearly_growth_more_so_far_format" = "पिछले साल की इसी अवधि से %d%% ज़्यादा";
 "yearly_growth_less_so_far_format" = "पिछले साल की इसी अवधि से %d%% कम";
 "yearly_growth_same_so_far" = "पिछले साल की इसी अवधि जितना ही";
-"yearly_chapter_first_song" = "पहला गाना";
-"yearly_chapter_artists" = "साल के कलाकार";
-"yearly_chapter_songs" = "साल के गाने";
+"yearly_chapter_first_song" = "पहला सुना गया गाना";
+"yearly_chapter_artists" = "सबसे ज़्यादा सुने गए कलाकार";
+"yearly_chapter_songs" = "सबसे ज़्यादा सुने गए गाने";
 "yearly_chapter_taste" = "आपकी पसंद";
 "yearly_chapter_time" = "आप कब सुनते हैं";
 "yearly_chapter_moments" = "ख़ास पल";
-"yearly_chapter_month" = "आपका संगीत महीना";
+"yearly_chapter_month" = "सबसे ज़्यादा संगीत सुनने वाला महीना";
 "yearly_chapter_sources" = "आपका संगीत कहाँ से आया";
 "yearly_chapter_personality" = "संगीत व्यक्तित्व";
 "yearly_chapter_closing" = "समापन";
@@ -4455,13 +4444,9 @@
 "yearly_time_night_share_format" = "सुनने का %d%% समय शाम 6 बजे से सुबह 6 बजे के बीच रहा";
 "yearly_latest_night_format" = "सबसे देर रात तक साथ रहा: “%1$@”, %2$@";
 "yearly_moments_session_lead_format" = "%1$@ को आपने लगातार %2$d गाने सुने";
-"yearly_moments_streak_lead" = "साल की सबसे लंबी लगातार लय";
+"yearly_moments_streak_lead" = "लगातार संगीत सुनने का आपका सबसे लंबा सिलसिला";
 "yearly_month_lead_format" = "उस महीने आपने %@ सुना";
 "yearly_sources_lead_format" = "सुनने का %d%% समय यहीं से आया";
-"yearly_closing_in_progress_title_format" = "%@ अभी जारी है";
-"yearly_closing_in_progress_lead" = "अब से सुना हर गाना इस रिपोर्ट में जुड़ता जाएगा";
-"yearly_this_year_needs_more_format" = "%1$@ की रिपोर्ट के लिए %2$d और गाने सुनें";
-"yearly_not_enough_format" = "%1$@ में %2$d और गाने सुनें, फिर आपका संगीत भरा साल यहाँ दिखेगा";
 "yearly_source_deleted" = "हटाया गया";
 "yearly_source_deleted_unknown" = "हटाए गए संगीत स्रोत";
 "· Yu Xi Tan" = "· यू शी टैन";
@@ -6319,7 +6304,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "सुनने का मूड";
-"stats_clear_recap_message" = "इस डिवाइस का पूरा सुनने का इतिहास, सालाना आर्काइव समेत, हमेशा के लिए हट जाएगा। इसे वापस नहीं लाया जा सकता।";
+"stats_clear_recap_message" = "इस डिवाइस पर चलाए गए गानों का पूरा इतिहास हमेशा के लिए मिट जाएगा। इस कार्रवाई को वापस नहीं लिया जा सकता।";
 "stats_moment_busiest_day_format" = "सबसे ज़्यादा संगीत वाला दिन %1$@ था: कुल %2$@";
 "stats_moment_spoken_format" = "साथ में %@ ऑडियोबुक और बोली गई सामग्री";
 "stats_moment_streak_format" = "लगातार %d दिन संगीत सुना";
@@ -6652,7 +6637,7 @@
 "home_filter_bar_follow_sections" = "फिर से होम सेक्शन के अनुसार दिखाएँ";
 "player_control_tint_white_theme_note" = "थीम रंग सफ़ेद होने पर प्लेयर के कंट्रोल हमेशा एकरंगे रहते हैं।";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "रैंक द्वारा";
 "stats_top_header" = "शीर्ष";
 "stats_previous_week" = "पिछले सप्ताह";
@@ -6660,9 +6645,9 @@
 "stats_previous_year" = "पिछले वर्ष";
 "stats_comparison_format" = "%1$@ बनाम %2$@";
 "stats_style_title" = "सुनने के आँकड़ों की शैली";
-"stats_style_report" = "संगीत में वर्ष";
+"stats_style_report" = "सभी आँकड़े";
 "stats_style_charts" = "चार्ट";
-"stats_style_footer" = "संगीत में वर्ष पूरे साल को एक पेज पर दिखाता है। चार्ट सप्ताह, महीने या वर्ष के हिसाब से प्ले, कैलेंडर और रैंकिंग दिखाते हैं, संगीत सर्वर समेत।";
+"stats_style_footer" = "सुनने का कुल समय, प्ले की संख्या और सबसे ज़्यादा सुने गए कलाकार।";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "दिखाने का तरीका";
@@ -8851,10 +8836,10 @@
 "fps_hud_render_format" = "रेंडर %d";
 "fps_hud_render_unavailable" = "रेंडर –";
 
-"yearly_artwork_title" = "संगीत में वर्ष चित्रण";
+"yearly_artwork_title" = "सुनने के आँकड़ों के चित्र";
 "yearly_artwork_download_inline_format" = "चित्रण डाउनलोड करें (%@)";
 "yearly_artwork_remove" = "चित्रण हटाएँ";
-"yearly_artwork_remove_confirm" = "क्या संगीत में वर्ष चित्रण हटाएँ?";
+"yearly_artwork_remove_confirm" = "सुनने के आँकड़ों के चित्र हटाएँ?";
 "yearly_artwork_download_dev_build" = "डेवलपमेंट बिल्ड App Store से संसाधन पैक डाउनलोड नहीं कर सकते। TestFlight या App Store संस्करण का उपयोग करें।";
 
 "source_server_search_toggle" = "सर्वर ऑनलाइन खोज";

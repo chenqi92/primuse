@@ -35,13 +35,11 @@ extension SmartPlaylistEngine {
         excludedSourceID: String?,
         forEachSong: (_ body: (Song) throws -> Void) throws -> Void
     ) throws -> CatalogMatchResult {
-        var matched: [MatchedSongKey] = []
-        try forEachSong { song in
-            if let excludedSourceID, song.sourceID == excludedSourceID { return }
-            guard passesEvaluation(song: song, inferenceDirectory: nil, plan: plan) else { return }
-            matched.append(matchedKey(for: song, plan: plan))
+        let kept = try catalogMatchKeys(plan: plan, excludedSourceID: excludedSourceID) { consume in
+            try withoutActuallyEscaping(consume) { visit in
+                try forEachSong { song in try visit(song, nil) }
+            }
         }
-        let kept = sortMatchedKeys(matched, plan: plan)
         return CatalogMatchResult(ids: kept.map(\.id), playableCount: kept.reduce(0) { $0 + ($1.isPlayable ? 1 : 0) })
     }
 
@@ -50,19 +48,17 @@ extension SmartPlaylistEngine {
         excludedSourceID: String?,
         catalog: LibraryCatalog
     ) throws -> [MatchedSongKey] {
-        var matched: [MatchedSongKey] = []
-        try catalog.forEachSmartPlaylistCandidate(
-            .visible,
-            excludedSourceID: excludedSourceID,
-            requiredDirectoryRules: plan.filter.requiredDirectoryRules,
-            sqlPrefilters: plan.filter.sqlPrefilters
-        ) { song, inferenceDirectory in
-            if passesEvaluation(song: song, inferenceDirectory: inferenceDirectory, plan: plan) {
-                matched.append(matchedKey(for: song, plan: plan))
+        try catalogMatchKeys(plan: plan, excludedSourceID: nil) { consume in
+            try catalog.forEachSmartPlaylistCandidate(
+                .visible,
+                excludedSourceID: excludedSourceID,
+                requiredDirectoryRules: plan.filter.requiredDirectoryRules,
+                sqlPrefilters: plan.filter.sqlPrefilters
+            ) { song, inferenceDirectory in
+                try consume(song, inferenceDirectory)
+                return true
             }
-            return true
         }
-        return sortMatchedKeys(matched, plan: plan)
     }
 
     nonisolated static func catalogMatchKeys(
@@ -71,11 +67,25 @@ extension SmartPlaylistEngine {
         forEachSong: (_ body: (Song, String?) throws -> Void) throws -> Void
     ) throws -> [MatchedSongKey] {
         var matched: [MatchedSongKey] = []
+        var batch: [(song: Song, directory: String?)] = []
+        func evaluate(_ song: Song, _ directory: String?, _ page: EvaluationPlan) {
+            guard passesEvaluation(song: song, inferenceDirectory: directory, plan: page) else { return }
+            matched.append(matchedKey(for: song, plan: page))
+        }
+        func flush() throws {
+            guard !batch.isEmpty else { return }
+            try Task.checkCancellation()
+            let page = try plan.loadingStats(for: batch.map { $0.song.id })
+            for item in batch { evaluate(item.song, item.directory, page) }
+            batch.removeAll(keepingCapacity: true)
+        }
         try forEachSong { song, inferenceDirectory in
             if let excludedSourceID, song.sourceID == excludedSourceID { return }
-            guard passesEvaluation(song: song, inferenceDirectory: inferenceDirectory, plan: plan) else { return }
-            matched.append(matchedKey(for: song, plan: plan))
+            if plan.readStats == nil { return evaluate(song, inferenceDirectory, plan) }
+            batch.append((song, inferenceDirectory))
+            if batch.count >= 256 { try flush() }
         }
+        try flush()
         return sortMatchedKeys(matched, plan: plan)
     }
 

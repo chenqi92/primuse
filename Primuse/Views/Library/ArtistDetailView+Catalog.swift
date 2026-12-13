@@ -194,6 +194,7 @@ struct ArtistAllSongsView: View {
     // crash-pattern: allow song-id-collection-property bounded downloaded song IDs of the single displayed artist
     @State private var downloadedSongIDs: Set<String> = []
     @State private var downloadedRevision: UInt64 = 0
+    @State private var songPlays = SongPlayCountPage()
     @State private var macSongAction: SongRowActionRequest?
     @State private var playbackRangeRequest: SongPlaybackRangeEditor.Request?
     @State private var tableLayout: MacSongTableLayout
@@ -232,7 +233,7 @@ struct ArtistAllSongsView: View {
         return ArtistAllSongsSorter.Request(
             songsKey: songsKey,
             sortOrder: sortOrder,
-            playCountsVersion: usesPlayCounts ? PlayHistoryStore.shared.playCountsVersion : 0,
+            playCountsVersion: usesPlayCounts ? songPlays.revision : 0,
             downloadedRevision: usesDownloaded ? downloadedRevision : 0,
             sourceSignature: usesSources ? sourcesStore.sources.map { "\($0.id)=\($0.name)" } : []
         )
@@ -410,6 +411,8 @@ struct ArtistAllSongsView: View {
         .task(id: macDownloadedProbe) {
             await refreshMacDownloadedSongIDs()
         }
+        .songPlayCounts($songPlays, for: loadedSongsKey,
+                        when: tableLayout.activeColumns.contains(.plays) || sortOrder?.criterion == .playCount) { songs }
         .task(id: macSortRequest) {
             await refreshMacSortedSongs(for: macSortRequest)
         }
@@ -481,7 +484,7 @@ struct ArtistAllSongsView: View {
         let usesDownloaded = request.sortOrder.criterion == .downloaded
         let usesSources = request.sortOrder.criterion == .source
         let values = SongListSortValues(
-            playCountsBySongID: usesPlayCounts ? PlayHistoryStore.shared.playCountsBySongID : [:],
+            playCountsBySongID: usesPlayCounts ? songPlays.counts : [:],
             downloadedSongIDs: usesDownloaded ? downloadedSongIDs : [],
             sourceNamesByID: usesSources
                 ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0.name) })
@@ -507,7 +510,7 @@ struct ArtistAllSongsView: View {
         let sourceLookup = columns.contains(.source)
             ? MacSongTableLayout.sourceDisplayLookup(for: sourcesStore.sources)
             : [:]
-        let playCounts = columns.contains(.plays) ? PlayHistoryStore.shared.playCountsBySongID : [:]
+        let playCounts = columns.contains(.plays) ? songPlays.counts : [:]
         let locateRequest: MacSongNativeLocateRequest? = {
             guard songLocation.needsScroll,
                   let request = songLocation.request,
@@ -523,7 +526,7 @@ struct ArtistAllSongsView: View {
         rowHasher.combine(sortedSongsRevision)
         rowHasher.combine(rows.count)
         if sortOrder?.criterion == .playCount {
-            rowHasher.combine(PlayHistoryStore.shared.playCountsVersion)
+            rowHasher.combine(songPlays.revision)
         }
         if sortOrder?.criterion == .downloaded {
             rowHasher.combine(downloadedRevision)
@@ -537,6 +540,7 @@ struct ArtistAllSongsView: View {
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(loadedSongsKey?.catalog)
         visualHasher.combine(PlayHistoryStore.shared.revision)
+        visualHasher.combine(songPlays.revision)
         visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
         visualHasher.combine(downloadedRevision)
 

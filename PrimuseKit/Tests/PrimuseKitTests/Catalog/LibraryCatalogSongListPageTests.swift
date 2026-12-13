@@ -55,7 +55,6 @@ struct LibraryCatalogSongListPageTests {
         let fixture = try Self.makeFixture(seed: seed, count: 700, exoticIDs: exoticIDs)
         let catalog = fixture.temporary.catalog
         let counts = Self.playCounts(for: fixture.songs, seed: seed &+ 1)
-        // iOS 的内存排序不带计数:两边都是空的,就是 id 的先后。
         for table in [counts, [:]] {
             for ascending in [true, false] {
                 let order: LibrarySongSortOrder = ascending ? .playCount : .playCountDescending
@@ -66,6 +65,14 @@ struct LibraryCatalogSongListPageTests {
                 let actual = list.rowids.map { fixture.idByRowid[$0] ?? "?" }
                 #expect(actual == expected, "seed \(seed) ascending \(ascending) counted \(table.count)")
                 #expect(list.sections.isEmpty)
+                var batches = 0
+                let paged = try catalog.songRowList(readPlayCounts: { ids in
+                    batches += 1
+                    #expect(ids.count <= 512)
+                    return table.filter { ids.contains($0.key) }
+                }, ascending: ascending, scope: .everything)
+                #expect(batches > 1)
+                #expect(paged.rowids == list.rowids)
             }
         }
 

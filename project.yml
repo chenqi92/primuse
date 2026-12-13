@@ -911,6 +911,7 @@ targets:
       - path: Primuse/Services/Library/ServerPlaylistMirror.swift
       - path: Primuse/Services/Library/LibraryFavoritesStore.swift
       - path: Primuse/Services/Library/PlayHistoryStore.swift
+      - path: Primuse/Services/Library/PlayHistoryStore+Ledger.swift
       - path: Primuse/Services/Library/PlayHistoryStore+SongResolution.swift
       - path: Primuse/Services/Library/PlayHistoryStore+SpokenWordStats.swift
       # 播放记录一批读歌再判定、主线程外排榜:PlayHistoryStore 本体直接用到。
@@ -934,6 +935,7 @@ targets:
       - path: Primuse/Services/Playlist/PlaylistEntryMatcher.swift
       - path: Primuse/Services/Library/DuplicateDetector.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+ListeningHistory.swift
       # 同步状态与账号不可用原因(从 CloudKitSyncService.swift 拆出),同步服务直接用到。
       - path: Primuse/Services/Cloud/CloudSyncStatus.swift
       # 歌单与播放记录的冲突合并(S7c),`CloudKitSyncService.swift` 用到。

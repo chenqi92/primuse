@@ -360,7 +360,8 @@ extension MusicLibrary {
             let songs = admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
             guard let sortOrder = order.songSortOrder else { return songs }
             let values = sortOrder.criterion == .playCount
-                ? SongListSortValues(playCountsBySongID: PlayHistoryStore.shared.playCountsBySongID) : .empty
+                ? SongListSortValues(playCountsBySongID: try await PlayHistoryStore.shared.lifetimeStats(for: songs.map(\.id)).mapValues(\.playCount))
+                : .empty
             return try await Self.readOffTheMain { order.arranged(songs, pinned: pinned, sortValues: values) }
         } catch {
             noteCatalogByIDReadFailure(error)

@@ -4,6 +4,35 @@ import Testing
 
 @Suite("Weighted shuffle preference")
 struct WeightedShufflePolicyTests {
+    @Test("Mapped counts preserve key boundaries and span more than the recent playback window")
+    func lifetimeCountLookup() throws {
+        let builder = try ShufflePlayCountIndex.Builder()
+        try builder.append(["": 1, "a": 2, "aa": 3, "a\u{0}": 4])
+        for start in stride(from: 0, to: 5_301, by: 512) {
+            let range = start..<min(5_301, start + 512)
+            try builder.append(Dictionary(uniqueKeysWithValues: range.map { (String(format: "id-%05d", $0), $0 + 1) }))
+        }
+        try builder.append(["星": 20, "星云": 500])
+        let index = try builder.finish()
+        #expect(index[""] == 1)
+        #expect(index["a"] == 2)
+        #expect(index["aa"] == 3)
+        #expect(index["a\u{0}"] == 4)
+        #expect(index["id-00000"] == 1)
+        #expect(index["id-05300"] == 5_301)
+        #expect(index["星云"] == 500)
+        #expect(index["星河"] == 0)
+        #expect(index["missing"] == 0)
+        var seen = 0
+        try index.forEachPage { page in
+            #expect(page.count <= 512)
+            seen += page.count
+        }
+        #expect(seen == 5_307)
+        let empty = try ShufflePlayCountIndex.Builder().finish()
+        #expect(empty["any"] == 0)
+    }
+
     /// SplitMix64: 同一个种子每次给出同一串数, 统计性用例因此可复现。
     private struct SeededGenerator: RandomNumberGenerator {
         var state: UInt64

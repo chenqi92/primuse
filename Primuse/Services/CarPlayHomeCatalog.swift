@@ -47,6 +47,7 @@ extension CarPlayHomeCatalog {
         var memberships: [String: [String]] = [:]
         var stations: [CarPlayHomeItem] = []
         var artistNames: ArtistNameConfiguration = .defaultValue
+        var ranking: [HomeListeningRank]?
         var history: [HomeListeningEvent] = []
         var historyCandidates: [String: [String]] = [:]
         /// `recentlyPlayedSongs(limit: 60)`:模型不在内存里时它自己从目录答。
@@ -160,7 +161,7 @@ extension CarPlayHomeCatalog {
         result.memberships = request.memberships
 
         let ranked = request.wantsRanking
-            ? HomeListeningRanking.ranks(events: request.history, songs: [:], folders: nil, period: .all, category: .songs)
+            ? request.ranking ?? HomeListeningRanking.ranks(events: request.history, songs: [:], folders: nil, period: .all, category: .songs)
             : []
         let rankCandidates = ranked.map { rank in
             rank.songGroups.first.map { ListeningSongIdentity.expandingCandidateIDs($0, candidates: request.historyCandidates) } ?? []

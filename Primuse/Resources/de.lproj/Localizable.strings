@@ -1373,7 +1373,7 @@
 "listen_rule_local_history" = "Auch für lokale Statistik und Empfehlungen";
 "listen_rule_local_history_info" = "Wenn an, werden zu kurz gehörte Wiedergaben nicht in lokalen Wiedergabezahlen, Ranglisten, Hörzeit und Empfehlungen erfasst. Wenn aus, wird wie bisher jede Wiedergabe ab 30 Sekunden erfasst.";
 "listen_rule_summary_long_track_format" = "%@ oder 4 Minuten";
-"playback_history_note_rule_format" = "Zählt Wiedergaben, die %1$@ erreicht haben, aus den letzten %2$d gespeicherten Einträgen.";
+"playback_history_note_rule_format" = "Zählt Wiedergaben, die %1$@ erreicht haben.";
 "scrobble_enabled" = "Scrobbeln aktivieren";
 "scrobble_send_now_playing" = "„Aktuelle Wiedergabe“ senden";
 "scrobble_overall_footer" = "Wiedergabeverlauf an Last.fm / ListenBrainz übermitteln. Gezählt wird nach „Als gehört zählen ab“.";
@@ -1616,9 +1616,7 @@
 "backfill_keep_app_alive_hint" = "Spiele einen beliebigen Titel, damit das Tag-Auslesen weiterläuft";
 "notify_backfill_complete" = "Benachrichtigen, wenn lange Aufgaben fertig sind";
 "notify_permission_denied_hint" = "Mitteilungsberechtigung verweigert. Erlaube sie unter „Einstellungen“ → „Primuse“.";
-"yearly_report_title" = "Dein Musikjahr";
-"yearly_report_entry_title" = "Dein Musikjahr %d";
-"yearly_report_entry_subtitle" = "Sieh, was dieses Jahr zwischen dir und der Musik passiert ist";
+"yearly_report_entry_title" = "Hörstatistik %d";
 "update_banner_title" = "Für Primuse ist eine neue Version verfügbar";
 "update_banner_version_format" = "Neueste Version im App Store: %@";
 "update_banner_now" = "Jetzt aktualisieren";
@@ -1637,7 +1635,7 @@
 "home_top_artists_title" = "Häufig gehört";
 "home_continue_listening" = "Weiterhören";
 "home_todays_pick_title" = "Tagesempfehlung";
-"home_stats_glimpse_format" = "Diese Woche %1$d Wiedergaben · %2$@ · %3$d Tage";
+"home_stats_glimpse_format" = "%1$d Wiedergaben · %2$@ · %3$d Tage";
 "home_section_for_you" = "Für dich";
 "home_section_album_pick" = "Album für den Moment";
 "home_section_album_pick_hint" = "Ein ganzes Album, passend zu Tageszeit, Wochentag und dem, was du zuletzt gehört hast.";
@@ -1815,7 +1813,7 @@
 "family_sharing_shared_sources" = "NAS- / Cloud- / Apple Music-Quellen";
 "family_sharing_shared_apple_mirror" = "Apple Music-Mediathek-Spiegelung";
 "family_sharing_private_liked" = "Gefällt mir";
-"family_sharing_private_history" = "Wiedergabeverlauf / Jahresrückblick";
+"family_sharing_private_history" = "Wiedergabeverlauf / Hörstatistik";
 "family_sharing_private_settings" = "EQ- / Spatial Audio- / Geschwindigkeitseinstellungen";
 "dlna_status_listening" = "Warten auf Sender";
 "dlna_status_playing_format" = "Streamen: %@";
@@ -2452,7 +2450,6 @@
 "Trusted self-signed certificates" = "Vertrauenswürdige selbstsignierte Zertifikate";
 "Type" = "Typ";
 "Unknown halls of heaven" = "Nicht weiß ich, wie es im Himmelspalast steht";
-"View Year in Review" = "Jahresrückblick anzeigen";
 "Vintage Vinyl" = "Vintage-Vinyl";
 "When on, keeps existing title, artist, album, and cover" = "Wenn aktiviert, bleiben vorhandener Titel, Künstler, Album und Cover erhalten";
 "When will the moon be bright" = "Wann erstrahlt der Mond so klar";
@@ -2461,10 +2458,7 @@
 "Wine in hand, I ask the sky" = "Den Becher in der Hand, frage ich den Himmel";
 "Word-by-Word Lyrics" = "Wortgenauer Liedtext";
 "Switches the output device to each song's sample rate; some devices ignore it" = "Stellt das Ausgabegerät auf die Abtastrate des jeweiligen Titels um; manche Geräte ignorieren das";
-"Year in Review" = "Jahresrückblick";
 "Widget Gallery" = "Widget-Galerie";
-"Year in Review · Medium" = "Jahresrückblick · Mittel";
-"Your 2026\n847 hours listened" = "Dein 2026\n847 Stunden gehört";
 "Yu Xi Tan" = "Yu Xi Tan";
 "failed" = "fehlgeschlagen";
 "iOS / macOS Shared · CloudKVS Sync" = "iOS / macOS gemeinsam · CloudKVS-Sync";
@@ -2592,7 +2586,6 @@
 "smart_mac_default_name" = "Intelligente Playlist";
 
 // MARK: - Yearly Report (extra)
-"yearly_wrapped_brand" = "Primuse Wrapped";
 "yearly_share_footer" = "Erstellt mit Primuse";
 "yearly_meta_top_songs_sub_format" = "%@ · %d Wiedergaben";
 "yearly_card_growth_more_format" = "%d %% mehr als letztes Jahr";
@@ -2603,7 +2596,6 @@
 "yearly_card_genres_plays_format" = "%d Wiedergaben";
 "yearly_card_peak_month_top_format" = "Dein meistgehörter Titel in diesem Monat: %@";
 "yearly_card_closing_thanks" = "Danke für jede Begegnung mit Primuse";
-"yearly_card_closing_next_format" = "%@, lass uns weitermachen";
 "yearly_month_1" = "Januar";
 "yearly_month_2" = "Februar";
 "yearly_month_3" = "März";
@@ -2711,7 +2703,7 @@
 "onboarding_experience_title" = "Musikgenuss über das Smartphone hinaus";
 "onboarding_experience_media" = "Lossless-Audio, wortgenaue Liedtexte und Musikvideos";
 "onboarding_experience_devices" = "AirPlay, DLNA, Apple TV und Wiedergabe im Auto";
-"onboarding_experience_insights" = "Intelligente Playlists, Hörstatistiken und Jahresberichte";
+"onboarding_experience_insights" = "Intelligente Playlists und Hörstatistiken";
 "onboarding_experience_footer" = "Von der Organisation bis zur Wiedergabe überall – nutze nur, was du brauchst.";
 "update_show_more" = "Alles anzeigen";
 "update_show_less" = "Weniger anzeigen";
@@ -2754,7 +2746,6 @@
 "Medium" = "Mittel";
 "Medium / Large" = "Mittel / Groß";
 "Small" = "Klein";
-"Wrapped" = "Jahresrückblick";
 
 // MARK: - macOS appearance material
 "material_liquid_glass" = "Liquid Glass";
@@ -3006,7 +2997,7 @@
 "playback_info" = "Wiedergabe";
 "last_played_label" = "Zuletzt gespielt";
 "no_recorded_playback" = "Keine Wiedergabe aufgezeichnet";
-"playback_history_note" = "Zählt Wiedergaben, deren Fortschritt %1$d Sekunden erreicht, aus den letzten %2$d gespeicherten Einträgen.";
+"playback_history_note" = "Zählt Wiedergaben, die %1$d Sekunden erreicht haben.";
 "library_info" = "Mediathek";
 "date_added_label" = "Hinzugefügt am";
 "last_modified_label" = "Quelldatum";
@@ -3119,18 +3110,16 @@
 "yearly_personality_lfvd_description" = "Tagsüber wenigen Künstlern, einem klassischen Stil und alten Favoriten treu.";
 "yearly_personality_lfvm_name" = "Vinyl-Nachtwächter";
 "yearly_personality_lfvm_description" = "Nachts wenigen Künstlern, einem klassischen Stil und alten Favoriten treu.";
-"yearly_cover_lead_complete" = "So viel Zeit hast du übers Jahr mit Musik verbracht";
-"yearly_cover_lead_in_progress_format" = "Deine Zeit mit Musik vom 1. Januar bis %@";
 "yearly_growth_more_so_far_format" = "%d%% mehr als im Vorjahreszeitraum";
 "yearly_growth_less_so_far_format" = "%d%% weniger als im Vorjahreszeitraum";
 "yearly_growth_same_so_far" = "Etwa so viel wie im Vorjahreszeitraum";
-"yearly_chapter_first_song" = "Erster Song";
-"yearly_chapter_artists" = "Künstler des Jahres";
-"yearly_chapter_songs" = "Songs des Jahres";
+"yearly_chapter_first_song" = "Erster gehörter Titel";
+"yearly_chapter_artists" = "Meistgehörte Interpreten";
+"yearly_chapter_songs" = "Meistgehörte Titel";
 "yearly_chapter_taste" = "Dein Geschmack";
 "yearly_chapter_time" = "Wann du hörst";
 "yearly_chapter_moments" = "Highlights";
-"yearly_chapter_month" = "Dein Musikmonat";
+"yearly_chapter_month" = "Monat mit der längsten Hörzeit";
 "yearly_chapter_sources" = "Woher deine Musik kam";
 "yearly_chapter_personality" = "Musikpersönlichkeit";
 "yearly_chapter_closing" = "Vorhang";
@@ -3146,13 +3135,9 @@
 "yearly_time_night_share_format" = "%d%% deiner Hörzeit lag zwischen 18 und 6 Uhr";
 "yearly_latest_night_format" = "Am längsten wach mit „%1$@“, %2$@";
 "yearly_moments_session_lead_format" = "Am %1$@ hast du %2$d Songs am Stück gehört";
-"yearly_moments_streak_lead" = "Deine längste Serie des Jahres";
+"yearly_moments_streak_lead" = "Deine längste Hörserie";
 "yearly_month_lead_format" = "In diesem Monat hast du %@ gehört";
 "yearly_sources_lead_format" = "%d%% deiner Hörzeit kam von hier";
-"yearly_closing_in_progress_title_format" = "%@ ist noch nicht vorbei";
-"yearly_closing_in_progress_lead" = "Jeder Song, den du ab jetzt hörst, fließt in diesen Bericht ein";
-"yearly_this_year_needs_more_format" = "Noch %2$d Songs, dann gibt es deinen Bericht für %1$@";
-"yearly_not_enough_format" = "Noch %2$d Songs in %1$@, dann entfaltet sich hier dein Musikjahr";
 "yearly_source_deleted" = "Gelöscht";
 "yearly_source_deleted_unknown" = "Gelöschte Musikquellen";
 "auth_two_factor_required" = "Eine Zwei-Schritt-Verifizierung ist erforderlich.";
@@ -6413,7 +6398,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "Hörstimmung";
-"stats_clear_recap_message" = "Der gesamte Hörverlauf auf diesem Gerät, auch die Jahresarchive, wird endgültig gelöscht. Das kann nicht rückgängig gemacht werden.";
+"stats_clear_recap_message" = "Der gesamte Wiedergabeverlauf auf diesem Gerät wird unwiderruflich gelöscht.";
 "stats_moment_busiest_day_format" = "Dein stärkster Tag war der %1$@ mit %2$@ Musik";
 "stats_moment_spoken_format" = "Dazu %@ Hörbücher und gesprochene Inhalte";
 "stats_moment_streak_format" = "%d Tage in Folge Musik gehört";
@@ -6746,7 +6731,7 @@
 "home_filter_bar_follow_sections" = "Wieder den Bereichen folgen";
 "player_control_tint_white_theme_note" = "Mit der Designfarbe „Weiß“ sind die Player-Bedienelemente immer monochrom.";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Sortieren nach";
 "stats_top_header" = "Top";
 "stats_previous_week" = "letzter Woche";
@@ -6754,9 +6739,9 @@
 "stats_previous_year" = "letztem Jahr";
 "stats_comparison_format" = "%1$@ gegenüber %2$@";
 "stats_style_title" = "Stil der Hörstatistik";
-"stats_style_report" = "Dein Musikjahr";
+"stats_style_report" = "Alle Hörstatistiken";
 "stats_style_charts" = "Diagramme";
-"stats_style_footer" = "„Dein Musikjahr“ zeigt dein Jahr auf einer Seite. Diagramme zeigen Wiedergaben, Kalender und Ranglisten nach Woche, Monat oder Jahr – auch von Musikservern.";
+"stats_style_footer" = "Deine gesamte Hörzeit, Wiedergaben und dein meistgehörter Interpret.";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "Darstellung";
@@ -8945,10 +8930,10 @@
 "fps_hud_render_format" = "Render %d";
 "fps_hud_render_unavailable" = "Render –";
 
-"yearly_artwork_title" = "Illustrationen für „Dein Musikjahr“";
+"yearly_artwork_title" = "Illustrationen zur Hörstatistik";
 "yearly_artwork_download_inline_format" = "Illustrationen laden (%@)";
 "yearly_artwork_remove" = "Illustrationen entfernen";
-"yearly_artwork_remove_confirm" = "Illustrationen für „Dein Musikjahr“ entfernen?";
+"yearly_artwork_remove_confirm" = "Illustrationen zur Hörstatistik entfernen?";
 "yearly_artwork_download_dev_build" = "Entwicklungs-Builds können das Ressourcenpaket nicht aus dem App Store laden. Verwende die TestFlight- oder App-Store-Version.";
 
 "source_server_search_toggle" = "Online-Serversuche";

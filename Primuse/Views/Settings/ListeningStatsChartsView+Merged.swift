@@ -60,9 +60,9 @@ extension ListeningStatsChartsView {
         )
     }
 
-    /// 「全部」算好的合并结果。还没算好、或条件刚变时是 nil，页面先用本机的历史画（和以前一样）。
+    /// 「全部」算好的合并结果。只展示与当前选项一致的结果。
     var mergedVisibleSnapshot: StatsSnapshot? {
-        isMerged ? merged.visibleSnapshot(for: mergedKey) : nil
+        merged.visibleSnapshot(for: mergedKey)
     }
 
     @ViewBuilder
@@ -72,7 +72,7 @@ extension ListeningStatsChartsView {
 
     var mergedDriver: MergedListeningStatsDriver {
         MergedListeningStatsDriver(
-            isActive: isMerged, model: merged, key: mergedKey,
+            isActive: true, model: merged, key: mergedKey,
             calendar: statsCalendar, sources: serverSources
         )
     }

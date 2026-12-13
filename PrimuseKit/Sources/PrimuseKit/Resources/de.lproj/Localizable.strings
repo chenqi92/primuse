@@ -61,9 +61,8 @@
 "ext.widget.lyrics.empty.subtitle"         = "Wird angezeigt, sobald du einen Titel mit Songtext abspielst";
 
 "ext.widget.stats.displayName"             = "Hörstatistik";
-"ext.widget.stats.description"             = "Deine Wiedergaben und Top-Titel der letzten 30 Tage.";
+"ext.widget.stats.description"             = "Deine Wiedergaben und dein meistgehörter Titel in diesem Monat.";
 "ext.widget.stats.eyebrow"                 = "Diesen Monat";
-"ext.widget.stats.last30Days"              = "Letzte 30 Tage";
 "ext.widget.stats.plays"                   = "Wiedergaben";
 "ext.widget.stats.totalTime"               = "Gesamtdauer";
 "ext.widget.stats.hoursFormat"             = "%d Std.";
@@ -74,13 +73,13 @@
 "ext.widget.sources.eyebrow"               = "Quellen";
 "ext.widget.sources.indexed"               = "indiziert";
 
-"ext.widget.wrapped.displayName"           = "Jahresrückblick";
-"ext.widget.wrapped.description"           = "Dein Hörjahr auf einen Blick.";
-"ext.widget.wrapped.headline"             = "Dein %@\n%d Stunden gehört";
+"ext.widget.wrapped.displayName"           = "Alle Hörstatistiken";
+"ext.widget.wrapped.description"           = "Deine gesamte Hörzeit, Wiedergaben und dein meistgehörter Interpret.";
+"ext.widget.wrapped.headline"             = "%@ gehört\n%d Wiedergaben";
 "ext.widget.wrapped.topArtist"             = "Top-Interpret · %@";
-"ext.widget.wrapped.viewReport"            = "Jahresrückblick ansehen";
-"ext.widget.wrapped.empty.title"           = "Jahresdaten werden erstellt";
-"ext.widget.wrapped.empty.subtitle"        = "Höre mehr Songs, um deinen Jahresrückblick freizuschalten";
+"ext.widget.wrapped.viewReport"            = "Alle Hörstatistiken ansehen";
+"ext.widget.wrapped.empty.title"           = "Noch kein Verlauf";
+"ext.widget.wrapped.empty.subtitle"        = "Spiele einen Titel ab, um deine Hörstatistik zu sehen.";
 
 "ext.widget.recent.displayName"            = "Zuletzt gespielt";
 "ext.widget.recent.description"            = "Lege deine zuletzt gespielten Alben direkt auf den Home-Bildschirm.";
@@ -759,7 +758,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "Dieser Server unterstützt den für Metadaten erforderlichen begrenzten Lesezugriff am Dateiende nicht.";
 "metadata.rangeRead.error.invalidRangeResponse" = "Dieser Server hat für den Metadaten-Lesezugriff eine ungültige Bytebereichs-Antwort geliefert.";
 "ext.widget.live" = "LIVE";
-"ext.widget.wrapped.brand" = "PRIMUSE WRAPPED";
+"ext.widget.wrapped.brand" = "Primuse · Alle Hörstatistiken";
 "audio.quality.lossless" = "Verlustfrei";
 "audio.quality.standard" = "Standard";
 "audio.bit_depth.padded" = "%1$@ (tatsächlich %2$@)";

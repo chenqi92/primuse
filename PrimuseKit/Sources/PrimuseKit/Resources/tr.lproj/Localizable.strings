@@ -232,7 +232,7 @@
 "source_connection_local" = "LAN";
 "ext.tv.scan.fullLibrary" = "%@ · Tam Arşiv";
 "ext.tv.settings.tip.touch.body" = "Yukarı / aşağı / sola / sağa kaydırın · seçmek için basın";
-"ext.widget.wrapped.headline" = "%@\n cihazınız %d saat boyunca dinlendi";
+"ext.widget.wrapped.headline" = "%@ dinleme\n%d çalma";
 "ext.tv.demo.lyric3" = "Eski yoldan eve doğru yürüyoruz";
 "radio.streamFormat.automatic" = "Otomatik";
 "fnmusic_connection_method" = "Bağlantı Yöntemi";
@@ -356,7 +356,7 @@
 "ext.tv.search.songs" = "Şarkılar";
 "ext.tv.playback.relayUnavailable" = "Bu kaynağın iPhone rölesine ihtiyacı var — Primuse'yi telefonunuzda, Apple TV ile aynı Wi-Fi üzerinde açık tutun";
 "ext.tv.settings.intelligence.ready" = "Anlamsal arama hazır";
-"ext.widget.wrapped.displayName" = "Yıl İncelemesi";
+"ext.widget.wrapped.displayName" = "Tüm Dinleme İstatistikleri";
 "ext.tv.scan.interrupted" = "Tarama Kesintiye Uğradı";
 "error.catalog.duplicateItem" = "Parça sayfası yinelenen bir öğe içeriyor.";
 "source_connection_public_port" = "İnternet bağlantı noktası";
@@ -397,13 +397,12 @@
 "ext.widget.lyrics.description" = "Geçerli şarkı sözlerini oynatmayla senkronize olarak gösterin.";
 "ext.tv.sources.recycleEmpty" = "Yakın zamanda silinmiş müzik kaynağı yok.";
 "ext.tv.otp.missingCredential" = "Önce bu kaynağın hesabını ve şifresini girin.";
-"ext.widget.stats.description" = "Son 30 gündeki çalmalarınız ve en çok izlenen şarkılarınız.";
+"ext.widget.stats.description" = "Bu ayki çalma sayın ve en çok dinlediğin şarkı.";
 "ext.tv.sources.form.share" = "Paylaşım Adı";
 "src.subtitle.pan123" = "123 Açık Platform OAuth";
 "src.subtitle.guangya"       = "GuangYa Açık Platform OAuth";
 "serverShare.error.unsupported" = "Bu sunucu genel medya bağlantılarını desteklemiyor veya paylaşım devre dışı.";
 "error.catalog.invalidTrackReference" = "Parça referansı geçersiz.";
-"ext.widget.stats.last30Days" = "Son 30 gün";
 "ext.tv.sources.editConnection" = "Bağlantıyı Düzenle";
 "fnmusic_access_code" = "FN Connect Erişim Kodu (Opsiyonel)";
 "ext.tv.nav.library" = "Arşiv";
@@ -418,7 +417,7 @@
 "ext.tv.sources.signInAgainBody" = "Bu Apple TV, bu bulut sürücüsü için yeni oturumu kendi başına kullanacak. Arşiviniz, taranan klasörler ve çalma geçmişi olduğu gibi kalır; iPhone ve Mac’teki oturum etkilenmez.";
 "ext.tv.test.failedPrefix" = "Bağlantı başarısız oldu · ";
 "ext.widget.stats.displayName" = "Dinleme İstatistikleri";
-"ext.widget.wrapped.empty.subtitle" = "İncelemedeki yılınızın kilidini açmak için daha fazla şarkı dinleyin";
+"ext.widget.wrapped.empty.subtitle" = "İstatistiklerini görmek için bir şarkı çal.";
 "source_connection_local_address" = "LAN Adresi";
 "ext.tv.sources.typeSongs" = "%1$@ · %2$@ şarkı";
 "ext.tv.scan.inProgress" = "Devam Ediyor";
@@ -436,7 +435,7 @@
 "ext.tv.home.shuffle" = "Karıştır";
 "ext.widget.demo.songTitle" = "Su Melodisine Giriş";
 "ext.watch.appName" = "Primuse";
-"ext.widget.wrapped.description" = "Dinlediğiniz yılın özeti.";
+"ext.widget.wrapped.description" = "Toplam dinleme süren, çalma sayın ve en çok dinlediğin sanatçı.";
 "error.fnConnect.unreachable" = "Doğrudan veya aktarmalı FN Connect yolu mevcut değil.";
 "ext.widget.lyricsPreview.empty3" = "ve burayı takip edecekler";
 "ext.tv.sources.cancel" = "İptal";
@@ -446,7 +445,7 @@
 "ext.widget.recent.empty.large" = "Yakın zamanda oynattığınız albümler Ana Ekranınızla otomatik olarak senkronize edilir";
 "error.baidu.firstFailedItem" = ": %@ (hata yok %@)";
 "ext.tv.certificate.title" = "Sunucu Sertifikası Onay Gerektiriyor";
-"ext.widget.wrapped.viewReport" = "Yılınızı incelemede görüntüleyin";
+"ext.widget.wrapped.viewReport" = "Tüm istatistikleri görüntüle";
 "send_to_tv_error_payload_encoding" = "Aktarım verisi kodlanamadı: %@";
 "ftp.encryption.none" = "Hiçbiri";
 "ext.tv.scan.metadata" = "Üst veri";
@@ -530,7 +529,7 @@
 "error.json.unsupportedType" = "%@ türünün desteklenmeyen JSON değeri";
 "ext.widget.demo.topArtist" = "Örnek sanatçı";
 "eq.preset.vocal" = "Vokal";
-"ext.widget.wrapped.brand" = "PRIMUSE SARILI";
+"ext.widget.wrapped.brand" = "Primuse · Tüm Dinleme İstatistikleri";
 "ai_recommendation_intent_familiarContinuity_detail" = "Favori sanatçılara ve tanıdık türlere yakın kalır";
 "ext.tv.search.aiFailed" = "Akıllı arama başarısız oldu; düzenli sonuçlar mevcut olmaya devam ediyor";
 "src.subtitle.upnp" = "Otomatik keşif";
@@ -705,7 +704,7 @@
 "ext.tv.search.hint" = "Klavyeyi açmak için arama alanını seçin veya sesli dikteyi kullanın";
 "error.catalog.loginMissingHTTPResponse" = "Oturum açma isteği hiçbir HTTP yanıtı döndürmedi.";
 "ext.tv.demo.lyric7" = "Her adım bir yankıya dönüşür";
-"ext.widget.wrapped.empty.title" = "Yılınızı inşa etmek";
+"ext.widget.wrapped.empty.title" = "Henüz Geçmiş Yok";
 "send_to_tv_error_invalid_response" = "Apple TV geçersiz bir ağ yanıtı döndürdü.";
 "ext.tv.sources.chooseTypeBody" = "NAS, medya sunucuları ve bulut sürücülerinin tümü doğrudan Apple TV’de eklenip taranabilir. Bulut sürücülerinde yönergeye göre telefonla kod tarayarak ya da belirteç girerek oturum açılır.";
 "ext.tv.sources.hint.fnMusic" = "Doğrudan Feiniu Music hizmeti";

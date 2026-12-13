@@ -61,9 +61,8 @@
 "ext.widget.lyrics.empty.subtitle"         = "歌詞付きの曲を再生すると表示されます";
 
 "ext.widget.stats.displayName"             = "再生統計";
-"ext.widget.stats.description"             = "過去 30 日間の再生回数とよく聴いた曲。";
+"ext.widget.stats.description"             = "今月の再生回数と最もよく聴いた曲。";
 "ext.widget.stats.eyebrow"                 = "今月の再生";
-"ext.widget.stats.last30Days"              = "過去 30 日間";
 "ext.widget.stats.plays"                   = "回再生";
 "ext.widget.stats.totalTime"               = "合計時間";
 "ext.widget.stats.hoursFormat"             = "%d時間";
@@ -74,13 +73,13 @@
 "ext.widget.sources.eyebrow"               = "音楽ソース";
 "ext.widget.sources.indexed"               = "曲をインデックス済み";
 
-"ext.widget.wrapped.displayName"           = "年間レポート";
-"ext.widget.wrapped.description"           = "あなたの 1 年間の再生をまとめて。";
-"ext.widget.wrapped.headline"             = "あなたの %@\n%d 時間再生";
+"ext.widget.wrapped.displayName"           = "すべての再生統計";
+"ext.widget.wrapped.description"           = "合計再生時間、再生回数、よく聴いたアーティスト。";
+"ext.widget.wrapped.headline"             = "合計 %@\n%d 回再生";
 "ext.widget.wrapped.topArtist"             = "よく聴いたアーティスト · %@";
-"ext.widget.wrapped.viewReport"            = "年間レポートを見る";
-"ext.widget.wrapped.empty.title"           = "年間データを作成中";
-"ext.widget.wrapped.empty.subtitle"        = "もっと曲を聴くと年間レポートが見られます";
+"ext.widget.wrapped.viewReport"            = "すべての再生統計を表示";
+"ext.widget.wrapped.empty.title"           = "再生履歴がありません";
+"ext.widget.wrapped.empty.subtitle"        = "曲を再生すると統計が表示されます。";
 
 "ext.widget.recent.displayName"            = "最近再生した項目";
 "ext.widget.recent.description"            = "最近再生したアルバムをホーム画面に直接配置できます。";
@@ -759,7 +758,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "このサーバーは、メタデータ取得に必要なファイル末尾の範囲読み取りに対応していません。";
 "metadata.rangeRead.error.invalidRangeResponse" = "このサーバーはメタデータ読み取りに対して無効なバイト範囲の応答を返しました。";
 "ext.widget.live" = "ライブ";
-"ext.widget.wrapped.brand" = "PRIMUSE WRAPPED";
+"ext.widget.wrapped.brand" = "Primuse · すべての再生統計";
 "audio.quality.lossless" = "ロスレス";
 "audio.quality.standard" = "標準";
 "audio.bit_depth.padded" = "%1$@（実際は %2$@）";

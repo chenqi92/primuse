@@ -2908,11 +2908,11 @@ extension AudioPlayerService {
 
     /// 抽歌偏好(#332)换了: 随机开着、顺序归 Primuse 管时, 这一轮按新偏好重排, 和打开随机时
     /// 一样当前这首留在原地。Apple Music 自己排随机顺序时不动, 设置里写明了不生效。
-    /// 不是完全随机时先把年归档里的次数读进来, 第一次排就按全部记录算。
+    /// 加权随机首次重排前预热本地歌曲与歌手累计次数。
     private func observeShufflePreference() {
         let observed = playbackSettings.shufflePreference
         if observed != .uniform {
-            ShufflePlayCountStore.shared.loadArchivedCountsIfNeeded()
+            ShufflePlayCountStore.shared.loadLifetimeCountsIfNeeded(library: library)
         }
         withObservationTracking {
             _ = playbackSettings.shufflePreference
@@ -2924,7 +2924,7 @@ extension AudioPlayerService {
                 let preference = self.playbackSettings.shufflePreference
                 guard preference != observed else { return }
                 if preference != .uniform {
-                    await ShufflePlayCountStore.shared.loadArchivedCountsIfNeeded()?.value
+                    await ShufflePlayCountStore.shared.loadLifetimeCountsIfNeeded(library: self.library)?.value
                 }
                 guard self.usesManagedShuffleOrder, !self.queueEntries.isEmpty else { return }
                 self.cancelPreparedQueueSuccessor()

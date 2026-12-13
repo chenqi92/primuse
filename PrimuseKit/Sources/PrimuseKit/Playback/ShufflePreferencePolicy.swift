@@ -60,24 +60,38 @@ public struct ShufflePlayCounts: Sendable {
 
     private let localCounts: [String: Int]
     private let artistTotals: [String: Int]
+    private let songIndex: ShufflePlayCountIndex?
+    private let artistExcess: ShufflePlayCountIndex?
 
     /// - Parameters:
     ///   - localCounts: 本机记录里每首歌的播放次数。
     ///   - countedSongs: 用来累计歌手次数的歌, 即本机或服务器上有过播放的那些;
     ///     同一首出现多次只算一次。
-    public init(localCounts: [String: Int], countedSongs: [ShuffleCandidate]) {
+    ///   - songIndex: 上次生成的本地次数快照。存在时 localCounts 只传入快照后有新播放的歌的最新总数。
+    ///   - artistExcess: 与快照对应的本机播放次数超出服务器的部分，已经按歌手汇总。
+    public init(
+        localCounts: [String: Int], countedSongs: [ShuffleCandidate],
+        songIndex: ShufflePlayCountIndex? = nil, artistExcess: ShufflePlayCountIndex? = nil
+    ) {
         self.localCounts = localCounts
+        self.songIndex = songIndex
+        self.artistExcess = artistExcess
         var totals: [String: Int] = [:]
         var seen = Set<String>()
         for song in countedSongs where seen.insert(song.songID).inserted {
             guard let key = song.artistKey else { continue }
-            totals[key] = Self.saturatingSum(totals[key] ?? 0, Self.songPlayCount(song, localCounts: localCounts))
+            var value = song.serverPlayCount
+            if let local = localCounts[song.songID], local > value {
+                let included = artistExcess == nil ? 0 : (songIndex?[song.songID] ?? 0)
+                value = Self.saturatingSum(value, max(0, local - max(included, value)))
+            }
+            totals[key] = Self.saturatingSum(totals[key] ?? 0, value)
         }
         self.artistTotals = totals
     }
 
     public func songPlayCount(_ candidate: ShuffleCandidate) -> Int {
-        Self.songPlayCount(candidate, localCounts: localCounts)
+        max(0, localCounts[candidate.songID] ?? songIndex?[candidate.songID] ?? 0, candidate.serverPlayCount)
     }
 
     /// 歌手的累计次数; 认不出歌手的歌用它自己的次数。
@@ -85,11 +99,7 @@ public struct ShufflePlayCounts: Sendable {
         let own = songPlayCount(candidate)
         guard let key = candidate.artistKey else { return own }
         // 这首歌不在累计名单里(刚入库、刚有服务器次数)时, 歌手至少有它这几次。
-        return max(artistTotals[key] ?? 0, own)
-    }
-
-    private static func songPlayCount(_ candidate: ShuffleCandidate, localCounts: [String: Int]) -> Int {
-        max(0, localCounts[candidate.songID] ?? 0, candidate.serverPlayCount)
+        return max(Self.saturatingSum(artistTotals[key] ?? 0, artistExcess?[key] ?? 0), own)
     }
 
     private static func saturatingSum(_ lhs: Int, _ rhs: Int) -> Int {

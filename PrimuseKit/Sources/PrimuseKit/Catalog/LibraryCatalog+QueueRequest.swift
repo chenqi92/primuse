@@ -147,18 +147,18 @@ extension LibraryCatalogVersionRead {
     /// 按 id 批量读取歌手标识字段, 供后台计算近 12 小时艺人冷却(不物化整首 `Song`)。
     public func shuffleArtistMetadata(
         forIDs ids: [String]
-    ) throws -> [String: (artistName: String?, artistID: String?)] {
+    ) throws -> [String: (artistName: String?, artistID: String?, serverPlayCount: Int)] {
         guard !ids.isEmpty else { return [:] }
         typealias Column = LibraryCatalogSongCodec.Column
         let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
         let admitted = Array(Set(ids).prefix(LibraryScale.maxMaterializedRows))
-        var result: [String: (artistName: String?, artistID: String?)] = [:]
+        var result: [String: (artistName: String?, artistID: String?, serverPlayCount: Int)] = [:]
         result.reserveCapacity(admitted.count)
         var strings: [Int: String] = [:]
         var doubles: [Int: UInt64] = [:]
         for chunk in LibraryCatalog.chunks(of: admitted, size: Self.queueRequestChunk) {
             let sql = """
-                SELECT s.id, s.artistName, s.artistID,
+                SELECT s.id, s.artistName, s.artistID, s.serverPlayCount,
                     CASE WHEN s.extra IS NOT NULL AND (instr(s.artistName, char(65533)) > 0
                              OR instr(s.artistID, char(65533)) > 0) THEN s.extra END
                 FROM song s JOIN source ON source.key = s.sourceKey
@@ -170,13 +170,13 @@ extension LibraryCatalogVersionRead {
             while let row = try rows.next() {
                 let id: String = row[0]
                 strings.removeAll(keepingCapacity: true)
-                if let blob = row.dataNoCopy(atIndex: 3) {
+                if let blob = row.dataNoCopy(atIndex: 4) {
                     var reader = ExtraReader(blob)
                     try LibraryCatalogSongCodec.decodeOverrides(&reader, strings: &strings, doubles: &doubles)
                 }
                 let artistName = strings[Column.artistName] ?? (row[1] as String?)
                 let artistID = strings[Column.artistID] ?? (row[2] as String?)
-                result[id] = (artistName, artistID)
+                result[id] = (artistName, artistID, max(0, (row[3] as Int?) ?? 0))
             }
         }
         return result

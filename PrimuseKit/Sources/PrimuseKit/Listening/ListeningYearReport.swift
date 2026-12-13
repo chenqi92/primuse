@@ -1,28 +1,7 @@
 import Foundation
 
-/// 年度报告看哪几年、和哪一段比。
+/// 整年或今年至今的回顾区间。
 public enum ListeningYearReportPolicy {
-    /// 一年至少听这么多次，报告才有东西可讲（也是判听歌人格的门槛）。
-    public static let minimumPlays = ListeningRecapBuilder.personalityMinimumPlays
-
-    public struct Years: Sendable, Equatable {
-        /// 有报告的年份，新的在前。
-        public let years: [Int]
-        /// 打开时先看的那一年。
-        public let initial: Int
-    }
-
-    /// 一月里今年还没听几首，先看去年的；否则看最近的一年。
-    public static func years(playsByYear: [Int: Int], currentYear: Int, currentMonth: Int) -> Years? {
-        let eligible = playsByYear
-            .filter { $0.key <= currentYear && $0.value >= minimumPlays }
-            .keys
-            .sorted(by: >)
-        guard let latest = eligible.first else { return nil }
-        let initial = currentMonth == 1 && eligible.contains(currentYear - 1) ? currentYear - 1 : latest
-        return Years(years: eligible, initial: initial)
-    }
-
     /// 一年的回顾区间：过完的年份是整年，今年是一月一日到现在。
     public static func interval(year: Int, now: Date, calendar: Calendar) -> DateInterval? {
         guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
@@ -47,7 +26,7 @@ public enum ListeningYearReportPolicy {
     }
 }
 
-/// 年度报告里听歌回顾之外的几个时刻：这一年的第一首、夜里最晚的一首、听得最多的月份。
+/// 听歌统计中的几个时刻：所选期间的第一首、夜里最晚的一首、听得最多的月份。
 public struct ListeningYearHighlights: Sendable, Equatable {
     public struct Play: Sendable, Equatable {
         public let songID: String
@@ -57,7 +36,7 @@ public struct ListeningYearHighlights: Sendable, Equatable {
     }
 
     public struct Month: Sendable, Equatable {
-        /// 1–12。
+        public let start: Date
         public let month: Int
         public let seconds: TimeInterval
         public let plays: Int
@@ -78,62 +57,16 @@ public struct ListeningYearHighlights: Sendable, Equatable {
     public static let nightEndHour = 5
 
     public static func build(events: [ListeningRecapEvent], interval: DateInterval, calendar: Calendar) -> ListeningYearHighlights {
-        var result = ListeningYearHighlights()
-        let scoped = events
-            .filter { interval.contains($0.playedAt) }
-            .sorted { $0.playedAt < $1.playedAt }
-        guard let first = scoped.first else { return result }
-        result.firstPlay = Play(first)
-
-        var latest: (lateness: Int, event: ListeningRecapEvent)?
-        for event in scoped {
-            guard let lateness = nightLateness(event.playedAt, calendar: calendar) else { continue }
-            // 同样晚的取最近的一次。
-            if latest.map({ lateness >= $0.lateness }) ?? true {
-                latest = (lateness, event)
-            }
+        var accumulator = ListeningReportAccumulator(calendar: calendar, referenceYear: calendar.component(.year, from: interval.start))
+        let scoped = events.filter { $0.playedAt >= interval.start && $0.playedAt < interval.end }
+        for event in scoped.sorted(by: { $0.playedAt < $1.playedAt }) {
+            accumulator.append(event)
         }
-        result.latestNight = latest.map { Play($0.event) }
-
-        var months: [Int: (seconds: TimeInterval, plays: Int)] = [:]
-        for event in scoped {
-            let month = calendar.component(.month, from: event.playedAt)
-            months[month, default: (0, 0)].seconds += event.seconds
-            months[month, default: (0, 0)].plays += 1
-        }
-        let peak = months.max { lhs, rhs in
-            if lhs.value.seconds != rhs.value.seconds { return lhs.value.seconds < rhs.value.seconds }
-            return lhs.key > rhs.key
-        }
-        if let peak, peak.value.seconds > 0 {
-            let inMonth = scoped.filter { calendar.component(.month, from: $0.playedAt) == peak.key }
-            var songs: [String: (plays: Int, seconds: TimeInterval, first: ListeningRecapEvent)] = [:]
-            for event in inMonth {
-                if let known = songs[event.songID] {
-                    songs[event.songID] = (known.plays + 1, known.seconds + event.seconds, known.first)
-                } else {
-                    songs[event.songID] = (1, event.seconds, event)
-                }
-            }
-            let top = songs.values.max { lhs, rhs in
-                if lhs.plays != rhs.plays { return lhs.plays < rhs.plays }
-                if lhs.seconds != rhs.seconds { return lhs.seconds < rhs.seconds }
-                return lhs.first.playedAt > rhs.first.playedAt
-            }
-            result.peakMonth = Month(
-                month: peak.key,
-                seconds: peak.value.seconds,
-                plays: peak.value.plays,
-                topSong: top.map { Play($0.first) },
-                topSongPlays: top?.plays ?? 0
-            )
-        }
-        return result
+        return accumulator.highlights
     }
 
     /// 夜里的钟点换算成「过了晚上九点多少秒」，凌晨接在午夜之后；不在夜里为 nil。
-    static func nightLateness(_ date: Date, calendar: Calendar) -> Int? {
-        let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
+    static func nightLateness(_ parts: DateComponents) -> Int? {
         guard let hour = parts.hour else { return nil }
         let clock = (parts.minute ?? 0) * 60 + (parts.second ?? 0)
         if hour >= nightStartHour { return (hour - nightStartHour) * 3_600 + clock }
@@ -142,7 +75,7 @@ public struct ListeningYearHighlights: Sendable, Equatable {
     }
 }
 
-private extension ListeningYearHighlights.Play {
+extension ListeningYearHighlights.Play {
     init(_ event: ListeningRecapEvent) {
         self.init(songID: event.songID, title: event.title, artist: event.artist, playedAt: event.playedAt)
     }

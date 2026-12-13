@@ -10,6 +10,7 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
     private func makeStore(_ name: String) throws -> PlayHistoryStore {
         let store = PlayHistoryStore(
             storeURL: directory.appendingPathComponent("\(name).json"),
+            temporaryLedger: true,
             defaults: try XCTUnwrap(UserDefaults(suiteName: "primuse.test.\(UUID().uuidString)")),
             localListenRule: { (ListenCountRule(percent: 50, countsAfterFourMinutes: false), false) }
         )

@@ -55,6 +55,7 @@ struct MergedListeningStatsDriver: ViewModifier {
         let isActive: Bool
         let key: MergedListeningStatsKey
         let history: PlayHistoryStore.SnapshotRevision
+        let membership: Int
         let serverSnapshots: Int
         let sources: [String]
     }
@@ -62,6 +63,7 @@ struct MergedListeningStatsDriver: ViewModifier {
     private var trigger: Trigger {
         Trigger(
             isActive: isActive, key: key, history: PlayHistoryStore.shared.snapshotRevision,
+            membership: MergedListeningServers.membershipRevision(of: library),
             serverSnapshots: stats?.snapshotsRevision ?? 0,
             sources: sources.map { $0.id + ":" + ServerListeningStatsFingerprint.configuration(for: $0) }
         )

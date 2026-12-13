@@ -5,6 +5,41 @@ import XCTest
 
 @MainActor
 final class SmartShufflePlayerTests: XCTestCase {
+    func testShuffleUsesPersistedPlaysAndAppliesNewPlaysOnlyOnce() async throws {
+        let suite = "ShuffleHistory-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let store = ShufflePlayCountStore.shared
+        defer {
+            store.resetForTesting()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true,
+                                       defaults: defaults)
+        let ledger = try await history.historyDatabase()
+        let song = makeFixtureSongs()[0]
+        let previous = (0..<3).map {
+            ListeningLedger.Play(songID: song.id, title: song.title, artist: "Solace", album: "Rainfall",
+                                 playedAt: Date(timeIntervalSince1970: Double(100 + $0)), listenedSec: 60,
+                                 sourceID: song.sourceID)
+        }
+        _ = try await Task.detached { try ledger.insert(previous) }.value
+        XCTAssertTrue(history.entries.isEmpty)
+        await store.loadLifetimeCountsIfNeeded(history: history)?.value
+        let candidate = ShuffleCandidate(songID: song.id, artistKey: nil, serverPlayCount: 0)
+        func count() -> Int { store.playCounts(library: nil, history: history).songPlayCount(candidate) }
+        XCTAssertEqual(count(), 3)
+        history.record(song: song, startedAt: Date().addingTimeInterval(-90), listenedSec: 60)
+        XCTAssertEqual(count(), 4)
+        try await history.waitForHistoryWrites()
+        XCTAssertEqual(count(), 4)
+        history.clearAll()
+        try await history.waitForHistoryWrites()
+        await store.loadLifetimeCountsIfNeeded(history: history)?.value
+        XCTAssertEqual(count(), 0)
+    }
+
     private func makeFixtureSongs() -> [Song] {
         var songs: [Song] = []
         for i in 0..<12 {

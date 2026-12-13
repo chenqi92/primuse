@@ -99,7 +99,7 @@ struct ListeningStatsScreen: View {
     private var selectedContent: some View {
         switch style {
         case .report:
-            ListeningStatsView(model: model.report)
+            ListeningStatsView(initialRange: initialRange, model: model.report)
         case .charts:
             #if os(macOS)
             ListeningStatsChartsView(initialRange: initialRange, model: model.charts)
@@ -124,49 +124,39 @@ struct ListeningStatsScreen: View {
     }
 }
 
-/// 年度报告样式的听歌统计，一章接一章从上往下铺开（见 `YearlyReportPages`）。
-/// 顶上换年份：今年是一月一日到现在，往年是整年；只露出听够了的年份。今年的报告在
-/// 音乐人格后面接「最近的状态」（最近 30 天，可由 AI 解读，很少才更新一次）。
-///
-/// 数字来自本机播放记录加上按年归档的部分（本机只留最近 5000 条）。Navidrome、Emby
-/// 等服务器自己记的播放不放在这里：本机放的歌多半也报给了服务器，加在一起就重复了。
-/// 要看服务器上的记录，换到数据图表样式（`ListeningStatsChartsView`）。
+/// 与首页和图表共享排行与总量。最近的状态固定取本机近 30 天，不随历史区间改变。
 struct ListeningStatsView: View {
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(MusicLibrary.self) private var library: MusicLibrary?
-    @State private var selectedYear: Int?
+    @Environment(ServerListeningStatsService.self) private var stats: ServerListeningStatsService?
+    @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
+    @State private var scope: ListeningReportScope
     @State private var model: Model
     @State private var statsCalendar = ListeningCalendar.current
     @State private var refreshGeneration = 0
     @State private var showClearConfirm = false
-    private let title: LocalizedStringKey
-    /// 清空记录放在页尾；一月自动弹出的报告里不放。
-    private let showsManagement: Bool
     private let store: PlayHistoryStore
 
     init(
-        initialYear: Int? = nil,
-        title: LocalizedStringKey = "stats_title",
-        showsManagement: Bool = true,
+        initialRange: PlayHistoryStore.Range? = nil,
         model: Model = Model(),
         history: PlayHistoryStore = .shared
     ) {
-        var initialYear = initialYear
+        var initialYear: Int?
         #if DEBUG
         // 截图钩子：`PRIMUSE_DEBUG_STATS_YEAR=2025` 直接打开那一年的报告。
-        if initialYear == nil, let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_STATS_YEAR"] {
+        if let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_STATS_YEAR"] {
             initialYear = Int(raw)
         }
         #endif
-        _selectedYear = State(initialValue: initialYear)
+        _scope = State(initialValue: ListeningReportScope(range: initialRange ?? .all, selectedYear: initialYear))
         _model = State(initialValue: model)
-        self.title = title
-        self.showsManagement = showsManagement
         self.store = history
     }
 
     var body: some View {
-        let snapshot = model.snapshot
+        let snapshot = model.snapshot?.scope == scope ? model.snapshot : nil
+        let trigger = refreshTrigger
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 if let snapshot {
@@ -178,9 +168,9 @@ struct ListeningStatsView: View {
                                 : nil,
                             spokenWordSeconds: snapshot.spokenWordSeconds
                         ) {
-                            yearHeader(snapshot)
+                            rangeHeader(snapshot)
                         } footer: {
-                            if showsManagement { footer }
+                            if snapshot.hasHistory { footer }
                         }
                     } else {
                         emptyReport(snapshot)
@@ -198,7 +188,7 @@ struct ListeningStatsView: View {
             .scrollIndicators(.hidden)
             #endif
             #if DEBUG
-            .task(id: snapshot?.report?.year) { await debugScroll(proxy) }
+            .task(id: snapshot?.report?.scope) { await debugScroll(proxy) }
             #endif
         }
         // iPhone Duo 竖栏：卡片和按钮停在竖栏左侧，横滑的一排铺到屏幕右缘。
@@ -212,17 +202,14 @@ struct ListeningStatsView: View {
             }
         }
         #if os(iOS)
-        .navigationTitle(title)
+        .navigationTitle("stats_title")
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
             YearlyReportArtworkService.shared.ensureAvailable()
         }
-        .task(id: refreshTrigger) {
-            await refresh(trigger: refreshTrigger)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            refreshGeneration &+= 1
+        .task(id: trigger) {
+            await refresh(trigger: trigger)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             refreshGeneration &+= 1
@@ -259,58 +246,33 @@ struct ListeningStatsView: View {
     }
     #endif
 
-    // MARK: - 换年份
-
-    @ViewBuilder
-    private func yearHeader(_ snapshot: Snapshot) -> some View {
-        VStack(spacing: 10) {
-            if let years = snapshot.years, years.years.count > 1, let shown = snapshot.report?.year {
-                let selection = Binding(get: { shown }, set: { selectedYear = $0 })
-                // 年份多到一行放不下时横着滑，否则居中。
-                RecapPillPicker(options: years.years, selection: selection, scrolls: true, centersWhenFitting: true) {
-                    Text(verbatim: String($0))
-                }
+    private func rangeHeader(_ snapshot: Snapshot) -> some View {
+        let year = statsCalendar.component(.year, from: Date())
+        let ranges = [PlayHistoryStore.Range.all, .week, .month, .year].map { ListeningReportScope(range: $0) }
+        let past = snapshot.years.filter { $0 < year }.map { ListeningReportScope(range: .year, selectedYear: $0) }
+        return VStack(spacing: 10) {
+            RecapPillPicker(options: ranges + past, selection: $scope, scrolls: true, centersWhenFitting: true) {
+                Text(verbatim: $0.label)
             }
-            if let note = thisYearNote(snapshot) {
-                Text(verbatim: note)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .accessibilityIdentifier("statistics.report.range")
+            MergedListeningNotesView(notes: snapshot.notes)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             YearlyReportArtworkInlineBanner()
         }
         .frame(maxWidth: .infinity)
     }
 
-    /// 今年还没听够、报告停在往年时，说一句还差多少。
-    private func thisYearNote(_ snapshot: Snapshot) -> String? {
-        let currentYear = statsCalendar.component(.year, from: Date())
-        guard snapshot.years?.years.contains(currentYear) != true, snapshot.playsThisYear > 0 else { return nil }
-        return String(
-            format: String(localized: "yearly_this_year_needs_more_format"),
-            String(currentYear),
-            max(1, ListeningYearReportPolicy.minimumPlays - snapshot.playsThisYear)
-        )
-    }
-
-    // MARK: - 还没有报告
-
     private func emptyReport(_ snapshot: Snapshot) -> some View {
         VStack(spacing: 14) {
+            rangeHeader(snapshot)
             YearlyArtView(art: YearlyArt(name: "decor_overview_hourglass", fallbackSymbol: "hourglass", maxWidth: 180, maxHeight: 160))
+                .padding(.top, 28)
             if snapshot.hasHistory {
-                let year = statsCalendar.component(.year, from: Date())
-                Text(verbatim: String(format: String(localized: "yearly_report_entry_title"), year))
+                Text("stats_chart_no_activity")
                     .font(.system(.title3, design: .rounded, weight: .bold))
-                Text(verbatim: String(
-                    format: String(localized: "yearly_not_enough_format"),
-                    String(year),
-                    max(1, ListeningYearReportPolicy.minimumPlays - snapshot.playsThisYear)
-                ))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                footer.padding(.top, 36)
             } else {
                 Text("stats_empty_title")
                     .font(.system(.title3, design: .rounded, weight: .bold))
@@ -319,13 +281,9 @@ struct ListeningStatsView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            YearlyReportArtworkInlineBanner()
-            if snapshot.hasHistory, showsManagement {
-                footer.padding(.top, 36)
-            }
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 56)
+        .padding(.horizontal, RecapStyle.horizontalPadding)
+        .padding(.vertical, 32)
         .frame(maxWidth: .infinity)
     }
 
@@ -350,23 +308,20 @@ struct ListeningStatsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 两种样式的「清除所有听歌记录」都走这里：本机记录、按年归档的部分和最近的状态一起清掉，
-    /// 不然换到另一种样式还能看到归档里的数字。
     @MainActor
     static func clearAllHistory() {
         PlayHistoryStore.shared.clearAll()
-        PlayHistoryArchiver.removeAll()
         ListeningMoodStore.shared.clear()
+        #if os(macOS)
+        MacWidgetDataPublisher.clearListeningStatistics()
+        #endif
     }
 
     private func clearHistory() {
         Self.clearAllHistory()
-        model.archived = nil
-        model.corpus = nil
         model.snapshot = nil
-        model.snapshotKey = nil
-        model.attribution = nil
-        model.attributionKey = nil
+        model.trigger = nil
+        scope = .init(range: .all)
         refreshGeneration &+= 1
     }
 }
@@ -374,370 +329,130 @@ struct ListeningStatsView: View {
 // MARK: - 数据
 
 extension ListeningStatsView {
-    /// 页面算好的结果。Mac 把它放在页面外面，切走再回来不用重算。
     @MainActor
     @Observable
     final class Model {
-        /// 按年归档的记录，清空前不会变，读一次留着。
-        fileprivate var archived: ArchivedHistory?
-        fileprivate var corpus: Corpus?
         var snapshot: Snapshot?
-        fileprivate var snapshotKey: SnapshotKey?
-        /// 播放记录里的音乐源各记到哪里；记录或音乐源变了才重算（可能要扫一遍曲库）。
-        fileprivate var attribution: [String: ListeningSourceAttribution.Resolution]?
-        fileprivate var attributionKey: AttributionKey?
-        /// 读曲库(归属、歌曲特征)没读成:页面给重试,不能一直转圈。
+        fileprivate var trigger: RefreshTrigger?
         var readFailed = false
 
         init() {}
     }
 
-    fileprivate struct AttributionKey: Equatable, Sendable {
-        let corpus: CorpusKey
-        let liveSources: [String]
-        let deletedSources: [String]
-        /// 曲库装载完之前按歌认源认不出东西，装载完要重算一次。
-        let libraryReady: Bool
-    }
-
-    fileprivate struct ArchivedHistory: Sendable {
-        let clearedAt: Date?
-        let entries: [PlayHistoryStore.Entry]
-    }
-
-    fileprivate struct CorpusKey: Equatable, Sendable {
-        let historyRevision: Int
-        let clearedAt: Date?
-        let classificationRevision: Int
-    }
-
-    /// 全部播放记录（本机 + 归档），音乐和有声内容分开。
-    fileprivate struct Corpus: Sendable {
-        let key: CorpusKey
-        let music: [PlayHistoryStore.Entry]
-        let spokenWord: [PlayHistoryStore.Entry]
-    }
-
-    fileprivate struct SnapshotKey: Equatable, Sendable {
-        let corpus: CorpusKey
-        let presentation: Presentation
-    }
-
-    fileprivate struct Presentation: Equatable, Sendable {
-        /// nil：还没选过，看默认的那一年。
-        let year: Int?
-        let day: Date
-        let localeIdentifier: String
-        let timeZoneIdentifier: String
-        /// 风格、年份和按歌认源都要查曲库；打开页面时曲库可能还在装载，装载完再算一遍。
-        let libraryReady: Bool
-    }
-
     fileprivate struct RefreshTrigger: Equatable {
-        let presentation: Presentation
+        let scope: ListeningReportScope
+        let day: Date
+        let calendar: Calendar
         let generation: Int
         let history: PlayHistoryStore.SnapshotRevision
+        let libraryReady: Bool
+        let libraryRevision: Int?
+        let artistConfiguration: Data?
+        let sources: [String]
+        let deleted: [String]
+        let serverRevision: Int
     }
 
     struct Snapshot: Sendable {
-        let years: ListeningYearReportPolicy.Years?
-        /// 正在看的那一年的报告；没有听够的年份时为 nil。
+        let scope: ListeningReportScope
+        let years: [Int]
         let report: YearlyReportData?
         let hasHistory: Bool
-        let playsThisYear: Int
-        /// 报告那一年听有声内容的时长。
         let spokenWordSeconds: TimeInterval
-        /// 最近 30 天，和所看的年份无关。
         let mood: ListeningMoodSignals
-        /// 最近的播放时间，新的在前。
         let recentPlayDates: [Date]
-    }
-
-    private var presentation: Presentation {
-        Presentation(
-            year: selectedYear,
-            day: statsCalendar.startOfDay(for: Date()),
-            localeIdentifier: statsCalendar.locale?.identifier ?? Locale.current.identifier,
-            timeZoneIdentifier: statsCalendar.timeZone.identifier,
-            libraryReady: library?.isReady ?? false
-        )
+        let notes: MergedListeningNotes
     }
 
     private var refreshTrigger: RefreshTrigger {
-        RefreshTrigger(presentation: presentation, generation: refreshGeneration, history: store.snapshotRevision)
+        RefreshTrigger(
+            scope: scope, day: statsCalendar.startOfDay(for: Date()), calendar: statsCalendar,
+            generation: refreshGeneration, history: store.snapshotRevision, libraryReady: library?.isReady ?? false,
+            libraryRevision: library.map { MergedListeningServers.membershipRevision(of: $0) },
+            artistConfiguration: artistNameConfigurationData,
+            sources: sourcesStore.sources.map {
+                [$0.id, $0.name, String($0.isEnabled), String($0.isDeleted), ServerListeningStatsFingerprint.configuration(for: $0)].joined(separator: ":")
+            },
+            deleted: YearlyReportAnalyzer.deletedSources(in: sourcesStore).map(\.id),
+            serverRevision: stats?.snapshotsRevision ?? 0
+        )
     }
 
     private func refresh(trigger: RefreshTrigger) async {
-        await Task.yield()
-        guard !Task.isCancelled, trigger == refreshTrigger else { return }
+        guard model.trigger != trigger || model.snapshot == nil else { return }
         model.readFailed = false
-
-        let clearedAt = store.clearedAt
-        let corpusKey = CorpusKey(
-            historyRevision: store.revision,
-            clearedAt: clearedAt,
-            classificationRevision: store.classificationRevision
-        )
-        let corpus: Corpus
-        if let cached = model.corpus, cached.key == corpusKey {
-            corpus = cached
-        } else {
-            let live = store.entries
-            let classification = store.classification
-            let cachedArchive = model.archived?.clearedAt == clearedAt ? model.archived : nil
-            let loaded = await Task.detached(priority: .userInitiated) {
-                let archived = cachedArchive ?? ArchivedHistory(
-                    clearedAt: clearedAt,
-                    entries: PlayHistoryArchiver.completeHistory(live: [], clearedAt: clearedAt)
-                )
-                let all = PlayHistoryArchiver.merged(live: live, archived: archived.entries, clearedAt: clearedAt)
-                let classification = classification.recoveringLegacyEntries(all)
-                var music: [PlayHistoryStore.Entry] = []
-                var spokenWord: [PlayHistoryStore.Entry] = []
-                for entry in all {
-                    switch classification.space(for: entry) {
-                    case .music: music.append(entry)
-                    case .spokenWord: spokenWord.append(entry)
-                    case .podcast, .radio, .ambient: break
-                    }
-                }
-                let resolvedArchive = ArchivedHistory(clearedAt: clearedAt,
-                    entries: archived.entries.map(classification.enriching))
-                return (resolvedArchive, Corpus(key: corpusKey, music: music, spokenWord: spokenWord))
-            }.value
-            guard !Task.isCancelled, trigger == refreshTrigger else { return }
-            model.archived = loaded.0
-            model.corpus = loaded.1
-            corpus = loaded.1
-        }
-
+        let calendar = trigger.calendar
+        let now = Date()
+        let scope = trigger.scope
         let live = sourcesStore.sources
         let deleted = YearlyReportAnalyzer.deletedSources(in: sourcesStore)
-        let attributionKey = AttributionKey(
-            corpus: corpusKey,
-            liveSources: live.map(\.id).sorted(),
-            deletedSources: deleted.map(\.id).sorted(),
-            libraryReady: trigger.presentation.libraryReady
-        )
-        let attribution: [String: ListeningSourceAttribution.Resolution]
-        if let cached = model.attribution, model.attributionKey == attributionKey {
-            attribution = cached
-        } else {
-            let librarySongs: [Song]
-            if let library, let catalogSongs = await Self.catalogAttributionSongs(
-                music: corpus.music, live: live, deleted: deleted, library: library
-            ) {
-                librarySongs = catalogSongs
-            } else if library != nil {
-                model.readFailed = true
-                return
-            } else {
-                librarySongs = []
-            }
-            guard !Task.isCancelled, trigger == refreshTrigger else { return }
-            attribution = await Task.detached(priority: .userInitiated) {
-                YearlyReportAnalyzer.attributeSources(music: corpus.music, live: live, deleted: deleted, librarySongs: librarySongs)
-            }.value
-            guard !Task.isCancelled, trigger == refreshTrigger else { return }
-            model.attribution = attribution
-            model.attributionKey = attributionKey
-            // 归属变了，算好的报告里音乐源那一章也要跟着换。
-            model.snapshotKey = nil
-        }
-
-        let key = SnapshotKey(corpus: corpusKey, presentation: trigger.presentation)
-        guard model.snapshotKey != key || model.snapshot == nil else { return }
-        let resolvedCandidates = if let library {
-            await PlayHistoryStore.resolveMissingSongIDs(for: corpus.music, in: library) ?? [:]
-        } else {
-            [String: [String]]()
-        }
-        guard !Task.isCancelled, trigger == refreshTrigger else { return }
-        let traits: [String: ListeningRecapSongTraits]
-        if let library, let catalogTraits = await Self.catalogSongTraits(
-            for: corpus.music, library: library, resolvedCandidates: resolvedCandidates
-        ) {
-            traits = catalogTraits
-        } else if library != nil {
-            model.readFailed = true
-            return
-        } else {
-            traits = [:]
-        }
-        guard !Task.isCancelled, trigger == refreshTrigger else { return }
-        let calendar = statsCalendar
-        let now = Date()
-        let requestedYear = trigger.presentation.year
-        var snapshot = await Task.detached(priority: .userInitiated) {
-            Self.makeSnapshot(
-                corpus: corpus, traits: traits, requestedYear: requestedYear,
-                now: now, calendar: calendar, resolvedCandidates: resolvedCandidates
+        let servers = live.filter { $0.isEnabled && !$0.isDeleted && $0.type.serverListeningStatsCapability != .unavailable }
+        do {
+            let input = try await store.reportInput(
+                range: scope.range, selectedYear: scope.selectedYear, calendar: calendar, now: now,
+                library: library, sources: servers, stats: stats,
+                artistNameConfiguration: ArtistNameConfiguration.load(from: .standard)
             )
-        }.value
-        guard !Task.isCancelled, trigger == refreshTrigger else { return }
-        if var report = snapshot.report {
-            YearlyReportAnalyzer.resolveSources(in: &report, attribution: attribution, sourcesStore: sourcesStore)
-            snapshot = snapshot.replacing(report: report)
-        }
-        model.snapshotKey = key
-        model.snapshot = snapshot
-        plog("📊 Yearly report year=\(snapshot.report.map { String($0.year) } ?? "none") plays=\(snapshot.report?.recap.totals.plays ?? 0) history=\(corpus.music.count)")
-    }
-
-    /// 曲库目录可读时(P2c)给归属投票用的那部分曲库:`attributeSources` 只看活着的源里、id 或
-    /// 「歌名 + 歌手」键被要投票的源的记录点到的歌,目录里只取这些(结果相同)。不需要投票时一首都不取。
-    /// 目录不可读或读失败时 nil,调用方照旧传整库。
-    @MainActor
-    private static func catalogAttributionSongs(
-        music: [PlayHistoryStore.Entry],
-        live: [MusicSource],
-        deleted: [MusicSource],
-        library: MusicLibrary
-    ) async -> [Song]? {
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
-        let liveIDs = Set(live.map(\.id))
-        let tombstones = Dictionary(deleted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let needsVote = Set(music.map(\.sourceID)).filter { sourceID in
-            !liveIDs.contains(sourceID)
-                && tombstones[sourceID].flatMap { ListeningSourceAttribution.connectionMatch(for: $0, among: live) } == nil
-        }
-        guard !needsVote.isEmpty else { return [] }
-        var wantedIDs = Set<String>()
-        var wantedKeys = Set<String>()
-        for entry in music where needsVote.contains(entry.sourceID) {
-            wantedIDs.insert(entry.songID)
-            wantedKeys.insert(ListeningSourceAttribution.songKey(title: entry.songTitle, artist: entry.artistName) ?? "")
-        }
-        // 闭包在读线程上跑:交给它不可变的副本。
-        let voteIDs = wantedIDs
-        let voteKeys = wantedKeys
-        do {
-            return try await reader.readCancellable { catalog, cancellation in
-                var songs: [Song] = []
-                var visited = 0
-                try catalog.forEachSong(.everything) { _, song in
-                    visited += 1
-                    if visited.isMultiple(of: 512), cancellation.isCancelled { return false }
-                    guard liveIDs.contains(song.sourceID) else { return true }
-                    if voteIDs.contains(song.id) {
-                        songs.append(song)
-                    } else if let key = ListeningSourceAttribution.songKey(title: song.title, artist: song.artistName),
-                              voteKeys.contains(key) {
-                        songs.append(song)
-                    }
-                    return true
-                }
-                try cancellation.check()
-                return songs
+            guard !Task.isCancelled, trigger == refreshTrigger else { return }
+            let task = Task.detached(priority: .userInitiated) {
+                let analysis = try YearlyReportAnalyzer.compute(
+                    input: input, scope: scope, now: now, calendar: calendar, live: live, deleted: deleted
+                )
+                try Task.checkCancellation()
+                let mood = Self.mood(from: input.recent, now: now, calendar: calendar)
+                return (analysis, mood)
             }
+            let (analysis, mood) = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard !Task.isCancelled, trigger == refreshTrigger else { return }
+            var report = analysis.report
+            if var data = report {
+                let attribution = try await YearlyReportAnalyzer.attributeSources(
+                    analysis: analysis, live: live, deleted: deleted, library: library
+                )
+                YearlyReportAnalyzer.resolveSources(in: &data, attribution: attribution, sourcesStore: sourcesStore)
+                report = data
+            }
+            guard !Task.isCancelled, trigger == refreshTrigger else { return }
+            model.trigger = trigger
+            model.snapshot = Snapshot(
+                scope: scope, years: input.years, report: report, hasHistory: input.snapshot.hasHistory,
+                spokenWordSeconds: input.snapshot.spokenWordSec, mood: mood,
+                recentPlayDates: input.recent.prefix(60).map(\.playedAt), notes: input.notes
+            )
         } catch {
-            if !(error is CancellationError) {
-                plog("📊 Listening stats: catalog attribution failed, using in-memory library: \(error.localizedDescription)")
-            }
-            return nil
+            guard !Task.isCancelled, trigger == refreshTrigger else { return }
+            model.snapshot = nil
+            model.trigger = nil
+            model.readFailed = true
+            plog("Listening statistics unavailable: \(error.localizedDescription)")
         }
     }
 
-    /// 与 `YearlyReportAnalyzer.songTraits(for:library:)` 相同(按 id 取,含停用源),只是从曲库目录取。
-    @MainActor
-    static func catalogSongTraits(
-        for entries: [PlayHistoryStore.Entry],
-        library: MusicLibrary,
-        resolvedCandidates: [String: [String]] = [:]
-    ) async -> [String: ListeningRecapSongTraits]? {
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
-        do {
-            var requestedIDs = Set(entries.map(\.songID))
-            for ids in resolvedCandidates.values {
-                if let first = ids.first { requestedIDs.insert(first) }
-            }
-            let songs = try await reader.songsChunked(ids: Array(requestedIDs), scope: .everything)
-            let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var traits: [String: ListeningRecapSongTraits] = [:]
-            for songID in Set(entries.map(\.songID)) {
-                let song = byID[songID]
-                    ?? resolvedCandidates[songID]?.lazy.compactMap { byID[$0] }.first
-                guard let song else { continue }
-                traits[songID] = ListeningRecapSongTraits(
-                    genre: song.genre, year: song.year, duration: song.duration, format: song.fileFormat
+    nonisolated private static func mood(
+        from recent: [PlayHistoryStore.Entry], now: Date, calendar: Calendar
+    ) -> ListeningMoodSignals {
+        var traits: [String: ListeningRecapSongTraits] = [:]
+        let events = recent.map { entry in
+            if traits[entry.songID] == nil, let content = entry.content {
+                traits[entry.songID] = .init(
+                    genre: content.genre, year: content.year, duration: content.duration,
+                    format: content.filePath.flatMap { AudioFormat.from(fileExtension: ($0 as NSString).pathExtension) }
                 )
             }
-            return traits
-        } catch {
-            if !(error is CancellationError) {
-                plog("📊 Listening stats: catalog traits failed, using in-memory library: \(error.localizedDescription)")
-            }
-            return nil
-        }
-    }
-
-    nonisolated private static func makeSnapshot(
-        corpus: Corpus,
-        traits: [String: ListeningRecapSongTraits],
-        requestedYear: Int?,
-        now: Date,
-        calendar: Calendar,
-        resolvedCandidates: [String: [String]] = [:]
-    ) -> Snapshot {
-        var playsByYear: [Int: Int] = [:]
-        for entry in corpus.music {
-            playsByYear[calendar.component(.year, from: entry.playedAt), default: 0] += 1
-        }
-        let currentYear = calendar.component(.year, from: now)
-        let years = ListeningYearReportPolicy.years(
-            playsByYear: playsByYear,
-            currentYear: currentYear,
-            currentMonth: calendar.component(.month, from: now)
-        )
-        let year = requestedYear.flatMap { years?.years.contains($0) == true ? $0 : nil } ?? years?.initial
-        let report = year.flatMap {
-            YearlyReportAnalyzer.compute(
-                year: $0, music: corpus.music, traits: traits, now: now, calendar: calendar,
-                resolvedCandidates: resolvedCandidates
+            return ListeningRecapEvent(
+                songID: entry.songID, title: entry.songTitle, artist: entry.artistName, album: entry.albumTitle,
+                playedAt: entry.playedAt, seconds: entry.listenedSec
             )
         }
-        let spokenWordSeconds = report.map { report in
-            corpus.spokenWord
-                .filter { report.interval.contains($0.playedAt) }
-                .reduce(0.0) { $0 + ($1.listenedSec.isFinite ? max(0, $1.listenedSec) : 0) }
-        } ?? 0
-        let events = corpus.music.map {
-            ListeningRecapEvent(
-                songID: $0.songID,
-                title: $0.songTitle,
-                artist: $0.artistName,
-                album: $0.albumTitle,
-                playedAt: $0.playedAt,
-                seconds: $0.listenedSec.isFinite ? max(0, $0.listenedSec) : 0
-            )
-        }
-        return Snapshot(
-            years: years,
-            report: report,
-            hasHistory: !corpus.music.isEmpty || !corpus.spokenWord.isEmpty,
-            playsThisYear: playsByYear[currentYear] ?? 0,
-            spokenWordSeconds: spokenWordSeconds,
-            mood: ListeningMoodSignals.make(events: events, traits: traits, now: now, calendar: calendar),
-            recentPlayDates: Array(corpus.music.map(\.playedAt).sorted(by: >).prefix(60))
-        )
+        return ListeningMoodSignals.make(events: events, traits: traits, now: now, calendar: calendar)
     }
 }
 
-private extension ListeningStatsView.Snapshot {
-    func replacing(report: YearlyReportData) -> Self {
-        Self(
-            years: years,
-            report: report,
-            hasHistory: hasHistory,
-            playsThisYear: playsThisYear,
-            spokenWordSeconds: spokenWordSeconds,
-            mood: mood,
-            recentPlayDates: recentPlayDates
-        )
-    }
-}
-
-// MARK: - 年度报告插画下载入口
+// MARK: - 听歌统计插画下载入口
 
 struct YearlyReportArtworkInlineBanner: View {
     private var service: YearlyReportArtworkService { .shared }

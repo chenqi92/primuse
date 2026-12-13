@@ -1,0 +1,167 @@
+import Foundation
+import Testing
+
+@testable import PrimuseKit
+
+struct ListeningLedgerTests {
+    private let start = Date(timeIntervalSince1970: 1_740_000_000)
+    private var calendar: Calendar {
+        ListeningCalendar.make(locale: Locale(identifier: "zh_CN"), timeZone: TimeZone(secondsFromGMT: 28800)!)
+    }
+
+    private func play(_ id: String, _ offset: Int, title: String? = nil, kind: ListeningSpace = .music)
+        -> ListeningLedger.Play
+    {
+        ListeningLedger.Play(
+            songID: id, title: title ?? "Song \(id)", artist: "Performer", album: "Spring",
+            playedAt: start.addingTimeInterval(Double(offset)), listenedSec: 90, sourceID: "disk",
+            kind: kind, duration: 180)
+    }
+
+    @Test func rankingsAndSummaryIncludeArchivedListens() throws {
+        let ledger = try ListeningLedger(path: "")
+        let older = (0..<33).map { play($0 < 11 ? "A" : "old", $0) }
+        let recent = (0..<5000).map { i in
+            play(i < 86 ? "A" : i < 178 ? "B" : "other-\(i % 95)", i + 33)
+        }
+        for offset in stride(from: 0, to: recent.count, by: 500) {
+            try ledger.insert(Array(recent[offset...].prefix(500)), calendar: calendar)
+        }
+        #expect(try ledger.insert(older + recent.prefix(20), calendar: calendar) == 33)
+        let now = start.addingTimeInterval(5200)
+        let home = try ledger.ranks(period: .all, category: .songs, limit: 5, now: now, calendar: calendar)
+        let report = try ledger.statistics(period: .all, now: now, calendar: calendar)
+        #expect(home.map(\.id) == report.songs.prefix(5).map(\.id))
+        #expect(home.first?.title == "Song A")
+        #expect(home.first?.playCount == 97)
+        #expect(report.songs.first?.playCount == 97)
+        #expect(report.summary.plays == 5033)
+        #expect(report.summary.seconds == 5033 * 90)
+        #expect(report.timeline.hourlyCounts.reduce(0, +) == 5033)
+        #expect(try ledger.summary(period: .all, now: now, calendar: calendar) == report.summary)
+        #expect(try ledger.totals(for: ["A"])["A"]?.count == 97)
+        #expect(try ledger.totals(for: ["A"], since: start.addingTimeInterval(33))["A"]?.count == 86)
+        #expect(try ledger.page(limit: 50).count == 50)
+        #expect(try ledger.dayTotals([start], calendar: calendar)[calendar.startOfDay(for: start)]?.count == 5033)
+    }
+
+    @Test func differentCopiesUseOneRankAndKeepTheirOwnUploadIdentity() throws {
+        let ledger = try ListeningLedger(path: "")
+        try ledger.insert(
+            [
+                play("b", 10, title: "Spring rain"), play("a", 10, title: "Spring rain"),
+                play("a", 11, title: "Spring rain"), play("narration", 12, kind: .spokenWord),
+            ], calendar: calendar)
+        try ledger.link(["a": ["new"]])
+        let now = start.addingTimeInterval(60)
+        let songs = try ledger.ranks(period: .all, category: .songs, limit: 10, now: now)
+        #expect(songs.count == 1)
+        #expect(songs.first?.playCount == 3)
+        #expect(songs.first?.songGroups.count == 1)
+        #expect(songs.first?.songIDs.contains("new") == true)
+        #expect(try ledger.totals(for: ["new"])["new"]?.count == 2)
+        var ids: [String] = []
+        try ledger.forEachTotalsPage { ids += $0.keys.sorted() }
+        #expect(ids == ["a", "b", "narration", "new"])
+        let report = try ledger.statistics(period: .year, now: now, calendar: calendar)
+        #expect(report.spokenWordSeconds == 90)
+        #expect(report.summary.uniqueSongs == 1)
+        #expect(report.artists.first?.playCount == 3)
+        #expect(report.albums.first?.playCount == 3)
+        var stream: [String] = []
+        try ledger.forEachMusic { stream.append($0.canonicalID) }
+        #expect(stream == ["a", "a", "a"])
+        let first = try ledger.page(limit: 3)
+        let cursor = try #require(first.last)
+        let id = cursor.songID + "-" + String(Int64(cursor.playedAt.timeIntervalSince1970))
+        let next = try ledger.page(before: (cursor.playedAt, id), limit: 3)
+        #expect(first.map(\.songID) == ["narration", "a", "b"])
+        #expect(next.map(\.songID) == ["a"])
+        try ledger.acknowledge(first.map { ($0.songID, $0.playedAt) })
+        #expect(try ledger.page(limit: 10, pendingOnly: true).count == 1)
+        try ledger.insert([play("a", 10, title: "Spring rain")], pending: false)
+        #expect(try ledger.page(limit: 10, pendingOnly: true).isEmpty)
+        try ledger.resetPending()
+        #expect(try ledger.page(limit: 10, pendingOnly: true).count == 4)
+    }
+
+    @Test func timeZoneChangesRebuildTheCalendarWithoutChangingAllTimeCounts() throws {
+        let ledger = try ListeningLedger(path: "")
+        var utc = calendar
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let night = utc.startOfDay(for: start).addingTimeInterval(23 * 3600)
+        let events = [night, night.addingTimeInterval(7200)].map {
+            ListeningLedger.Play(
+                songID: "s", title: "One", artist: "Solo", album: "", playedAt: $0,
+                listenedSec: 90, sourceID: "nas", genre: "Jazz")
+        }
+        try ledger.insert(events, calendar: utc)
+        let end = night.addingTimeInterval(7300)
+        let local = try ledger.statistics(period: .all, now: end, calendar: calendar)
+        let before = try ledger.statistics(period: .all, now: end, calendar: utc)
+        #expect(local.summary.days == 1)
+        #expect(before.summary.days == 2)
+        #expect(local.summary.plays == before.summary.plays)
+        #expect(local.timeline.hourlyCounts[7] == 1)
+        #expect(before.timeline.hourlyCounts[23] == 1)
+        let first = try #require(try ledger.page(limit: 1).first)
+        let id = first.songID + "-" + String(Int64(first.playedAt.timeIntervalSince1970))
+        let last = try #require(try ledger.page(before: (first.playedAt, id), limit: 1).first)
+        let lastID = last.songID + "-" + String(Int64(last.playedAt.timeIntervalSince1970))
+        #expect(try ledger.page(after: (last.playedAt, lastID), limit: 1).first?.playedAt == first.playedAt)
+        var highlights = ListeningYearHighlights()
+        let monthStart = try #require(utc.dateInterval(of: .month, for: night)?.start)
+        highlights.peakMonth = .init(start: monthStart, month: 2, seconds: 180, plays: 2, topSong: nil, topSongPlays: 0)
+        var recap = ListeningRecap()
+        try ledger.completeReport(
+            recap: &recap, highlights: &highlights, needsGenres: true,
+            interval: .init(start: night, end: end), calendar: utc)
+        #expect(highlights.peakMonth?.topSongPlays == 2)
+        #expect(highlights.peakMonth?.topSong?.title == "One")
+        #expect(recap.topGenres.first?.name == "Jazz")
+        #expect(recap.genreCount == 1)
+    }
+
+    @Test func aClearSurvivesAnEmptyWindowAndRepeatedImports() throws {
+        let ledger = try ListeningLedger(path: "")
+        let cutoff = start.addingTimeInterval(10)
+        try ledger.clear(before: cutoff)
+        try ledger.insert([play("a", 0), play("b", 10), play("b", 12)], progress: ("archive", "3"))
+        #expect(try ledger.checkpoint("archive") == "3")
+        #expect(try ledger.page(limit: 10).count == 2)
+        try ledger.clear(before: start.addingTimeInterval(11))
+        #expect(try ledger.totals(for: ["b"])["b"]?.count == 1)
+        try ledger.clear(before: start.addingTimeInterval(13), all: true)
+        try ledger.insert([play("b", 12)], pending: false)
+        #expect(try ledger.page(limit: 10).isEmpty)
+        #expect(try ledger.summary(period: .all).plays == 0)
+    }
+
+    @Test func serverProjectionMatchesOnceAndDoesNotInventDatesOrLocalHistory() throws {
+        let ledger = try ListeningLedger(path: "")
+        try ledger.insert([play("a", 0), play("a", 500)], calendar: calendar)
+        let events = [100, 100, 110, 550].enumerated().map { i, t in
+            ServerListeningEvent(
+                id: String(i), remoteTrackID: "a", title: "A", artist: "Performer", album: "Spring",
+                playedAt: start.addingTimeInterval(Double(t)), listenedSeconds: nil)
+        }
+        let payload = ServerListeningStatsPayload(
+            accountFingerprint: "demo", temporalDetail: .events, events: events,
+            cumulativeTracks: [
+                ServerListeningTrackAggregate(remoteTrackID: "a", title: "A", playCount: 10, lastPlayedAt: start)
+            ]
+        )
+        let index = try ServerListeningPlayIndex(events: events, songKey: { $0.remoteTrackID })
+        let projection = try ledger.merging(
+            [.init(sourceID: "test", payload: payload, plays: index, aggregateKeys: ["a"])], calendar: calendar)
+        let now = start.addingTimeInterval(1000)
+        let report = try projection.statistics(period: .all, now: now, calendar: calendar)
+        #expect(report.summary.plays == 10)
+        #expect(report.summary.seconds == 180)
+        #expect(report.timeline.hourlyCounts.reduce(0, +) == 3)
+        #expect(try projection.summary(period: .month, now: now, calendar: calendar).plays == 3)
+        #expect(try projection.hasUnknownDuration(in: DateInterval(start: start, end: now)))
+        #expect(try ledger.page(limit: 10).count == 2)
+        #expect(try ledger.page(limit: 10, pendingOnly: true).count == 2)
+    }
+}

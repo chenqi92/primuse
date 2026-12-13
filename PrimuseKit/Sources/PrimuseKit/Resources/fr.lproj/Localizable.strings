@@ -61,9 +61,8 @@
 "ext.widget.lyrics.empty.subtitle"         = "Affiché après la lecture d'un titre avec paroles";
 
 "ext.widget.stats.displayName"             = "Statistiques d'écoute";
-"ext.widget.stats.description"             = "Vos lectures et votre titre le plus écouté des 30 derniers jours.";
+"ext.widget.stats.description"             = "Vos écoutes et votre morceau le plus écouté ce mois-ci.";
 "ext.widget.stats.eyebrow"                 = "Ce mois-ci";
-"ext.widget.stats.last30Days"              = "30 derniers jours";
 "ext.widget.stats.plays"                   = "lectures";
 "ext.widget.stats.totalTime"               = "durée totale";
 "ext.widget.stats.hoursFormat"             = "%d h";
@@ -74,13 +73,13 @@
 "ext.widget.sources.eyebrow"               = "Sources";
 "ext.widget.sources.indexed"               = "indexés";
 
-"ext.widget.wrapped.displayName"           = "Rétrospective de l'année";
-"ext.widget.wrapped.description"           = "Votre année d'écoute, en résumé.";
-"ext.widget.wrapped.headline"             = "Votre %@\n%d heures écoutées";
+"ext.widget.wrapped.displayName"           = "Toutes les statistiques";
+"ext.widget.wrapped.description"           = "Votre durée totale d’écoute, vos écoutes et votre artiste préféré.";
+"ext.widget.wrapped.headline"             = "%@ d’écoute\n%d écoutes";
 "ext.widget.wrapped.topArtist"             = "Artiste favori · %@";
-"ext.widget.wrapped.viewReport"            = "Voir la rétrospective de l'année";
-"ext.widget.wrapped.empty.title"           = "Données annuelles en préparation";
-"ext.widget.wrapped.empty.subtitle"        = "Écoutez davantage de titres pour débloquer votre rétrospective";
+"ext.widget.wrapped.viewReport"            = "Voir toutes les statistiques";
+"ext.widget.wrapped.empty.title"           = "Aucun historique";
+"ext.widget.wrapped.empty.subtitle"        = "Écoutez un morceau pour voir vos statistiques.";
 
 "ext.widget.recent.displayName"            = "Écoutés récemment";
 "ext.widget.recent.description"            = "Placez vos albums écoutés récemment directement sur l'écran d'accueil.";
@@ -759,7 +758,7 @@
 "metadata.rangeRead.error.suffixUnsupported" = "Ce serveur ne permet pas la lecture limitée de la fin du fichier nécessaire aux métadonnées.";
 "metadata.rangeRead.error.invalidRangeResponse" = "Ce serveur a renvoyé une réponse de plage d’octets invalide pour la lecture des métadonnées.";
 "ext.widget.live" = "EN DIRECT";
-"ext.widget.wrapped.brand" = "PRIMUSE WRAPPED";
+"ext.widget.wrapped.brand" = "Primuse · Toutes les statistiques";
 "audio.quality.lossless" = "Sans perte";
 "audio.quality.standard" = "Standard";
 "audio.bit_depth.padded" = "%1$@ (en réalité %2$@)";

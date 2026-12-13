@@ -532,13 +532,13 @@ struct StatsWidgetView: View {
         let snap = entry.snapshot ?? ListeningStatsSnapshot(totalPlays: 0, totalSeconds: 0,
                                                             dailyCounts: [], topSongTitle: nil, topSongArtist: nil)
         let tint = WidgetDesign.brandTint
-        let counts = Array(snap.dailyCounts.suffix(30))
+        let counts = Array(snap.dailyCounts.prefix(31))
         return WidgetCanvas(padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     WidgetSectionEyebrow(text: PMString("ext.widget.stats.eyebrow"))
                     Spacer()
-                    Text(PMString("ext.widget.stats.last30Days"))
+                    Text(snap.updatedAt, format: .dateTime.year().month(.wide))
                         .font(.system(size: 9.5))
                         .foregroundStyle(WidgetDesign.tertiaryText)
                 }
@@ -560,7 +560,7 @@ struct StatsWidgetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(9), spacing: 3), count: 15), spacing: 3) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(9), spacing: 3), count: counts.count == 31 ? 16 : 15), spacing: 3) {
                             ForEach(Array(counts.enumerated()), id: \.offset) { _, value in
                                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                                     .fill(value == 0 ? Color.primary.opacity(0.10)
@@ -695,7 +695,7 @@ struct SourcesWidgetView: View {
     }
 }
 
-// MARK: - Year in review (Wrapped)
+// MARK: - All-time listening statistics
 
 struct WrappedEntry: TimelineEntry {
     let date: Date
@@ -718,8 +718,8 @@ struct WrappedProvider: TimelineProvider {
     }
 
     static let demo = WrappedSnapshot(
-        year: 2026,
-        totalHours: 847,
+        totalPlays: 12842,
+        totalSeconds: 847 * 3600,
         topArtist: PMString("ext.widget.demo.topArtist"),
         topSong: PMString("ext.widget.demo.topSong")
     )
@@ -749,7 +749,9 @@ struct WrappedWidgetView: View {
                     Text(verbatim: PMString("ext.widget.wrapped.brand"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(WidgetDesign.secondaryText)
-                    Text(PMString("ext.widget.wrapped.headline", verbatimYear(snap.year), snap.totalHours))
+                    Text(verbatim: snap.headline)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(WidgetDesign.strongText)
                         .padding(.top, 6)
@@ -787,7 +789,4 @@ struct WrappedWidgetView: View {
         }
         .containerBackground(for: .widget) { WidgetCanvasBackground() }
     }
-
-    /// Year without a grouping separator (2026, not 2,026).
-    private func verbatimYear(_ year: Int) -> String { String(year) }
 }

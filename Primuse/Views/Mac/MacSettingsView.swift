@@ -6583,7 +6583,7 @@ private struct MacSTWidgetView: View {
                 )
                 .settingsAnchor("widgets.sources")
                 MacSTWidgetChecklistRow(
-                    title: Lz("Wrapped"),
+                    title: String(localized: "stats_style_report"),
                     detail: Lz("Medium"),
                     isOn: $wrappedWidgetEnabled
                 )
@@ -6682,63 +6682,37 @@ private struct MacSTWidgetChecklistRow: View {
 
 /// Gathers macOS-side data into the App Group snapshots the widget extension
 /// reads. Playback / recent albums are already published by AudioPlayerService;
-/// this adds listening-stats, year-in-review and music-sources. All
+/// this adds recent and all-time statistics and music sources. All
 /// secondary publishing is gated by the "Push to Widget" toggle.
 @MainActor
 enum MacWidgetDataPublisher {
-    /// Full publish — call from a context that has every service (the main scene).
+    private static var reportTask: Task<Void, Never>?
+
     static func publishAll(player: AudioPlayerService, sources: SourcesStore, sourceManager: SourceManager) {
-        player.publishWidgetStateForMacWidgetSync()
-        guard WidgetSettings.syncEnabled() else {
-            LyricsSnapshot.clear()
-            ListeningStatsSnapshot.clear()
-            SourcesSnapshot.clear()
-            WrappedSnapshot.clear()
-            RecentAlbumsStore.clear()
-            WidgetCenter.shared.reloadAllTimelines()
-            return
-        }
-        if WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey) {
-            publishStats()
-        } else {
-            ListeningStatsSnapshot.clear()
-        }
-        if WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey) {
-            publishWrapped()
-        } else {
-            WrappedSnapshot.clear()
-        }
-        if WidgetSettings.widgetEnabled(PrimuseConstants.widgetSourcesEnabledKey) {
+        if WidgetSettings.syncEnabled(), WidgetSettings.widgetEnabled(PrimuseConstants.widgetSourcesEnabledKey) {
             publishSources(sources)
         } else {
             SourcesSnapshot.clear()
         }
-        if !WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey) {
-            RecentAlbumsStore.clear()
-        }
-        WidgetCenter.shared.reloadAllTimelines()
+        publishFromSettings(player: player, sourceManager: sourceManager)
     }
 
-    /// Settings-window safe subset that does not require `SourcesStore`.
-    static func publishFromSettings(
-        player: AudioPlayerService,
-        sourceManager: SourceManager
-    ) {
+    static func publishFromSettings(player: AudioPlayerService, sourceManager: SourceManager) {
         player.publishWidgetStateForMacWidgetSync()
-        if WidgetSettings.syncEnabled() {
-            if WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey) {
-                publishStats()
-            } else {
-                ListeningStatsSnapshot.clear()
-            }
-            if WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey) {
-                publishWrapped()
-            } else {
-                WrappedSnapshot.clear()
-            }
-        } else {
-            ListeningStatsSnapshot.clear()
-            WrappedSnapshot.clear()
+        reportTask?.cancel()
+        guard WidgetSettings.syncEnabled() else {
+            LyricsSnapshot.clear()
+            SourcesSnapshot.clear()
+            RecentAlbumsStore.clear()
+            clearListeningStatistics()
+            return
+        }
+        let monthly = WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey)
+        let allTime = WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey)
+        if !monthly { ListeningStatsSnapshot.clear() }
+        if !allTime { WrappedSnapshot.clear() }
+        if monthly || allTime {
+            reportTask = Task { await publishStatistics(monthly: monthly, allTime: allTime) }
         }
         if !WidgetSettings.widgetEnabled(PrimuseConstants.widgetSourcesEnabledKey) {
             SourcesSnapshot.clear()
@@ -6749,30 +6723,49 @@ enum MacWidgetDataPublisher {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    static func publishStats() {
-        let store = PlayHistoryStore.shared
-        let summary = store.summary(in: .month)
-        let daily = store.dailyPlayCounts(in: .month).map(\.count)
-        let top = store.topSongs(in: .month, limit: 1).first
-        ListeningStatsSnapshot(
-            totalPlays: summary.totalPlays,
-            totalSeconds: summary.totalSec,
-            dailyCounts: Array(daily.suffix(30)),
-            topSongTitle: top?.title,
-            topSongArtist: top?.subtitle
-        ).save()
+    static func clearListeningStatistics() {
+        reportTask?.cancel()
+        ListeningStatsSnapshot.clear()
+        WrappedSnapshot.clear()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
-    static func publishWrapped() {
-        let store = PlayHistoryStore.shared
-        let year = Calendar.current.component(.year, from: Date())
-        let summary = store.summary(in: .year)
-        WrappedSnapshot(
-            year: year,
-            totalHours: (summary.totalSec / 3600).rounded().finiteInt(),
-            topArtist: store.topArtists(in: .year, limit: 1).first?.title,
-            topSong: store.topSongs(in: .year, limit: 1).first?.title
-        ).save()
+    private static func publishStatistics(monthly: Bool, allTime: Bool) async {
+        let services = AppServices.shared
+        let servers = services.sourcesStore.sources.filter {
+            $0.isEnabled && !$0.isDeleted && $0.type.serverListeningStatsCapability != .unavailable
+        }
+        let now = Date()
+        let calendar = ListeningCalendar.current
+        for range in [PlayHistoryStore.Range.month, .all] where range == .month ? monthly : allTime {
+            guard !Task.isCancelled else { return }
+            guard let input = try? await PlayHistoryStore.shared.reportInput(
+                range: range, selectedYear: nil, calendar: calendar, now: now,
+                library: services.musicLibrary, sources: servers, stats: services.serverListeningStats,
+                artistNameConfiguration: .load(from: .standard), surface: .homeCard
+            ) else { continue }
+            guard !Task.isCancelled, WidgetSettings.syncEnabled() else { return }
+            let stats = input.snapshot
+            let total = stats.summary
+            let song = stats.topSongs.first
+            if range == .month, WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey) {
+                ListeningStatsSnapshot(
+                    totalPlays: total.totalPlays, totalSeconds: total.totalSec, dailyCounts: stats.dailyStats.map(\.count),
+                    topSongTitle: song?.title, topSongArtist: song?.subtitle, updatedAt: now
+                ).save()
+                WidgetCenter.shared.reloadTimelines(ofKind: "ListeningStatsWidget")
+            } else if range == .all, WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey) {
+                if total.totalPlays > 0 {
+                    WrappedSnapshot(
+                        totalPlays: total.totalPlays, totalSeconds: total.totalSec,
+                        topArtist: stats.topArtists.first?.title, topSong: song?.title, updatedAt: now
+                    ).save()
+                } else {
+                    WrappedSnapshot.clear()
+                }
+                WidgetCenter.shared.reloadTimelines(ofKind: "YearInReviewWidget")
+            }
+        }
     }
 
     static func publishSources(_ sources: SourcesStore) {
@@ -6810,7 +6803,7 @@ private struct MacWidgetGalleryPreview: View {
 
             macWidgetSection(Lz("Sidebar Widget"), sub: Lz("Compact info · Great for stacking in a screen corner")) {
                 MacWidgetTile(label: Lz("Recently Played · Small")) { MacWidgetRecentPreview() }
-                MacWidgetTile(label: Lz("Year in Review · Medium")) { MacWidgetWrappedPreview() }
+                MacWidgetTile(label: String(localized: "stats_style_report") + " · " + Lz("Medium")) { MacWidgetWrappedPreview() }
                 MacWidgetTile(label: Lz("Dark · Medium")) { MacWidgetNPMediumPreview(dark: true) }
             }
         }
@@ -7102,7 +7095,7 @@ private struct MacWidgetStatsPreview: View {
                     Text(Lz("This Month's Listening"))
                         .font(.system(size: 11, weight: .bold))
                     Spacer()
-                    Text(Lz("Last 30 Days"))
+                    Text(Date(), format: .dateTime.year().month(.wide))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.black.opacity(0.48))
                 }
@@ -7205,15 +7198,15 @@ private struct MacWidgetWrappedPreview: View {
             ZStack {
                 LinearGradient(colors: [PMColor.brand, Color(red: 0.16, green: 0.11, blue: 0.22), Color.black], startPoint: .topLeading, endPoint: .bottomTrailing)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(Lz("yearly_wrapped_brand"))
+                    Text(verbatim: PMString("ext.widget.wrapped.brand"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.70))
-                    Text(Lz("Your 2026\n847 hours listened"))
+                    Text(verbatim: WrappedSnapshot(totalPlays: 12842, totalSeconds: 847 * 3600, topArtist: nil, topSong: nil).headline)
                         .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.top, 6)
                     Spacer()
-                    Label(Lz("View Year in Review"), systemImage: "sparkles")
+                    Label(PMString("ext.widget.wrapped.viewReport"), systemImage: "sparkles")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.86))
                 }

@@ -414,6 +414,7 @@ extension LibraryFolderBrowserCache {
             $0.folderRevision == key.folderRevision && $0.listOrder == key.listOrder && $0.sortRevision == key.sortRevision
         } ?? false
         let sortValues = context.sortValues
+        let counts = key.listOrder?.criterion == .playCount ? LibrarySongPlayCounts(history: .shared) : nil
         let host = context.host
         let songLimit = Self.catalogSongLimit
         catalogTasks[key] = Task { @MainActor [weak self] in
@@ -427,6 +428,9 @@ extension LibraryFolderBrowserCache {
                     try LibrarySongListFolderOrder.ordered(
                         in: key.nodeID, scope: folderScope, index: index, listOrder: key.listOrder,
                         sortValues: sortValues, catalog: catalog, songLimit: songLimit,
+                        readPlayCounts: counts.map { snapshot in
+                            { ids in try snapshot.read?(ids) ?? snapshot.counts }
+                        },
                         isCancelled: { cancellation.isCancelled }
                     )
                 }

@@ -8,7 +8,7 @@ import AppKit
 
 // MARK: - 配色
 //
-// 年度报告从上往下一章接一章，每章一种底色：浅色模式下是很淡的奶油、杏、薰衣草、
+// 听歌统计从上往下一章接一章，每章一种底色：浅色模式下是很淡的奶油、杏、薰衣草、
 // 薄荷，深色模式下是同一色相的深夜色，全部取自插画里的那几种颜色。每一章的底从自己
 // 的颜色渐变到下一章的颜色，整页连成一条色带，不再是一张张拼起来的卡片。
 // 正文用系统的主 / 次文字色，两种模式下都读得清。
@@ -270,6 +270,17 @@ struct YearlyFactList: View {
     }
 }
 
+extension PlayHistoryStore.RankedItem {
+    @MainActor func reportSong(in library: MusicLibrary?) -> Song? {
+        guard let library else { return nil }
+        return artworkCandidateSongIDs.lazy.compactMap { library.unobservedVisibleSong(id: $0) }.first { $0.isPlayable }
+    }
+
+    @MainActor func reportUnavailable(in library: MusicLibrary?) -> Bool {
+        library?.isReady == true && reportSong(in: library) == nil
+    }
+}
+
 /// 一张榜：编号、封面、名字，行尾是次数与时长；名字下面一条主题色细条，长度是相对榜首的
 /// 播放占比。收起时露出几行，可以展开。
 struct YearlyRankRows: View {
@@ -283,6 +294,7 @@ struct YearlyRankRows: View {
     var collapsedCount = 4
 
     @Environment(MusicLibrary.self) private var library: MusicLibrary?
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var isExpanded = false
 
     var body: some View {
@@ -299,20 +311,25 @@ struct YearlyRankRows: View {
                     if offset > 0 {
                         Divider().padding(.leading, 53)
                     }
-                    ListeningRankRowLabel(
-                        position: firstPosition + offset,
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        playCount: item.playCount,
-                        listenedSeconds: item.totalSec,
-                        trend: nil,
-                        share: HomeListeningRankBoardPolicy.share(playCount: item.playCount, leaderPlayCount: leaderPlayCount)
-                    ) {
-                        ListeningRankArtwork(
-                            song: song(for: item), size: 42, isArtist: isArtistRanking, cornerRadius: 8,
-                            candidateSongIDs: item.songIDs
-                        )
+                    let song = item.reportSong(in: library)
+                    let unavailable = library?.isReady == true && song == nil
+                    Group {
+                        if !isArtistRanking, let player {
+                            Button {
+                                if let current = item.reportSong(in: library) {
+                                    Task { await player.play(song: current) }
+                                }
+                            } label: {
+                                row(for: item, song: song, offset: offset)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(song == nil)
+                        } else {
+                            row(for: item, song: song, offset: offset)
+                        }
                     }
+                    .saturation(unavailable ? 0 : 1)
+                    .opacity(unavailable ? 0.5 : 1)
                 }
                 if items.count > collapsedCount {
                     Divider()
@@ -341,8 +358,21 @@ struct YearlyRankRows: View {
         }
     }
 
-    private func song(for item: PlayHistoryStore.RankedItem) -> Song? {
-        item.artworkSong(in: library)
+    private func row(for item: PlayHistoryStore.RankedItem, song: Song?, offset: Int) -> some View {
+        ListeningRankRowLabel(
+            position: firstPosition + offset,
+            title: item.title,
+            subtitle: item.subtitle,
+            playCount: item.playCount,
+            listenedSeconds: item.totalSec,
+            trend: nil,
+            share: HomeListeningRankBoardPolicy.share(playCount: item.playCount, leaderPlayCount: leaderPlayCount)
+        ) {
+            ListeningRankArtwork(
+                song: song, size: 42, isArtist: isArtistRanking, cornerRadius: 8,
+                candidateSongIDs: item.artworkCandidateSongIDs
+            )
+        }
     }
 }
 
@@ -366,12 +396,14 @@ struct YearlyAlbumShelf: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(items) { item in
+                        let song = item.reportSong(in: library)
+                        let unavailable = library?.isReady == true && song == nil
                         VStack(alignment: .leading, spacing: 6) {
                             ListeningRankArtwork(
-                                song: item.artworkSong(in: library),
+                                song: song,
                                 size: Self.cover,
                                 cornerRadius: 12,
-                                candidateSongIDs: item.songIDs,
+                                candidateSongIDs: item.artworkCandidateSongIDs,
                                 isAlbum: true,
                                 album: library?.visibleAlbum(titled: item.title, artistName: item.subtitle)
                             )
@@ -385,6 +417,8 @@ struct YearlyAlbumShelf: View {
                                 .lineLimit(1)
                         }
                         .frame(width: Self.cover, alignment: .leading)
+                        .saturation(unavailable ? 0 : 1)
+                        .opacity(unavailable ? 0.5 : 1)
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -404,7 +438,7 @@ struct YearlyAlbumShelf: View {
 }
 
 /// 音乐源一行：来源插画、名字、次数，行尾是时长占比。已经删掉的源插画压淡，次数前标上「已删除」。
-/// 一年里一秒时长都没记下来时占比按次数算，`showsDurationShare` 为 false，行尾不再标「时长」。
+/// 没有听歌时长时占比按次数算，`showsDurationShare` 为 false，行尾不再标「时长」。
 struct YearlySourceRow: View {
     let share: YearlyReportData.SourceShare
     let percent: Int

@@ -9,7 +9,7 @@ extension PlayHistoryStore {
 
     var snapshotRevision: SnapshotRevision {
         _ = entries
-        return SnapshotRevision(history: revision, classification: classificationRevision)
+        return SnapshotRevision(history: revision &+ ledgerRevision, classification: classificationRevision)
     }
 
     func beginObservingPodcastStats(_ observer: UUID, now: Date = Date()) {

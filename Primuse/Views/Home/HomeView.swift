@@ -2462,7 +2462,6 @@ struct HomeView: View {
 
     fileprivate struct HomeSnapshot {
         var hasContent = false
-        var statsGlimpse: PlayHistoryStore.Summary?
         var forYouResults: [MusicDiscoveryResult] = []
         var recentSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 30 recently played songs on Home
         var heroCoverSongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 15 Home hero carousel songs
@@ -2641,8 +2640,8 @@ struct HomeView: View {
                 HomeDeferredSection { recentlyAddedSongsSection(style) }
             }
         case .stats:
-            if showStatsGlimpse, let summary = model.snapshot.statsGlimpse {
-                HomeDeferredSection { statsGlimpseSection(summary) }
+            if showStatsGlimpse {
+                HomeDeferredSection { HomeListeningSummary(homeCardSurface: homeCardSurface) }
             }
         case .musicVideos:
             if showMusicVideos, library.hasMusicVideoContent {
@@ -4426,8 +4425,6 @@ struct HomeView: View {
     ) -> HomeSnapshot {
         let snapshotStartedAt = Date()
         let recentSongs = makeRecentSongs()
-        let summary = PlayHistoryStore.shared.statisticsSummary(in: .week)
-        let topArtistHistory = PlayHistoryStore.shared.topArtists(in: .month, limit: Self.topArtistPoolLimit)
         let allPlaylists = library.playlistsForDisplay
         let likedPlaylist = allPlaylists.first { $0.id == MusicLibrary.likedSongsPlaylistID }
         let playlistTiles = homePlaylistTiles(allPlaylists)
@@ -4438,7 +4435,7 @@ struct HomeView: View {
         // 曲库目录可读时常听艺人在后台从目录取(算好后换上),这一份先沿用上次的。
         let topArtists = model.snapshot.topArtists
         if let topArtistsReader = PlaybackCatalogAccess.reader(for: library) {
-            refreshTopArtistsFromCatalog(reader: topArtistsReader, history: topArtistHistory)
+            refreshTopArtistsFromCatalog(reader: topArtistsReader)
         }
         let artistsFinishedAt = Date()
         let quickItems = makeHomeQuickItems(allPlaylists: allPlaylists)
@@ -4446,14 +4443,13 @@ struct HomeView: View {
 
         let snapshot = HomeSnapshot(
             hasContent: PlaybackSurfaceCountsModel.visibleSongCount(in: library) != 0,
-            statsGlimpse: summary.totalPlays > 0 ? summary : nil,
             forYouResults: forYouResults,
             recentSongs: recentSongs,
             heroCoverSongs: heroCoverSongs,
             recentlyAddedAlbums: recentlyAddedAlbums,
             recentlyAddedSongs: recentlyAddedSongs,
             topArtists: topArtists,
-            topArtistsHasHistory: !topArtistHistory.isEmpty,
+            topArtistsHasHistory: model.snapshot.topArtistsHasHistory,
             playlists: playlistTiles,
             quickItems: quickItems,
             likedPlaylist: likedPlaylist
@@ -4581,61 +4577,6 @@ struct HomeView: View {
     }
 
     // MARK: - Stats Glimpse
-
-    @ViewBuilder
-    private func statsGlimpseSection(_ summary: PlayHistoryStore.Summary) -> some View {
-        NavigationLink {
-            ListeningStatsScreen(initialRange: .week)
-                #if os(iOS)
-                .minimalNavigationDetail()
-                #endif
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "chart.bar.xaxis")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .frame(width: 32, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("stats_title")
-                        .font(.subheadline.weight(.semibold))
-                    Text(String(
-                        format: String(localized: "home_stats_glimpse_format"),
-                        summary.totalPlays,
-                        formattedDuration(summary.totalSec),
-                        summary.activeDays
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(homeCardSurface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(.primary.opacity(0.06), lineWidth: 0.5)
-                    }
-            }
-            .padding(.horizontal, 16)
-        }
-        .buttonStyle(.pmPressable)
-    }
-
-    /// Compact "Xh Ym" / "Ym" formatter for the stats glimpse line.
-    /// Uses DateComponentsFormatter so locale-correct strings come
-    /// out for Chinese / English without extra plumbing.
-    private func formattedDuration(_ totalSec: TimeInterval) -> String {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = totalSec >= 3600 ? [.hour, .minute] : [.minute]
-        formatter.maximumUnitCount = 2
-        return formatter.string(from: max(60, totalSec)) ?? "—"
-    }
 
     /// Soft gradient tinted background pulled from a song's cover.
     /// Falls back to ultra-thin material when the tint hasn't been
@@ -5606,12 +5547,17 @@ struct HomeView: View {
     /// history doesn't fill the row.
     /// `topArtistsForHome` 在曲库目录上算:听过的艺人按名字对上可见艺人,不够的按艺人列表的顺序补,
     /// 算好后换进首页快照。
-    private func refreshTopArtistsFromCatalog(reader: LibraryCatalogReader, history: [PlayHistoryStore.RankedItem]) {
-        let names = history.map(\.title)
+    private func refreshTopArtistsFromCatalog(reader: LibraryCatalogReader) {
         let limit = Self.topArtistPoolLimit
+        let configuration = library.artistNameConfiguration
         Task { @MainActor [model] in
             do {
+                let ledger = try await PlayHistoryStore.shared.historyDatabase()
+                let names = try await Task.detached(priority: .utility) {
+                    try ledger.ranks(period: .all, category: .artists, limit: limit, configuration: configuration).map(\.title)
+                }.value
                 let artists = try await Self.catalogTopArtists(reader: reader, historyNames: names, limit: limit)
+                model.snapshot.topArtistsHasHistory = !names.isEmpty
                 guard model.snapshot.topArtists != artists else { return }
                 model.snapshot.topArtists = artists
             } catch {

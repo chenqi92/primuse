@@ -286,7 +286,7 @@ public struct LyricsSnapshot: Codable, Sendable {
 public struct ListeningStatsSnapshot: Codable, Sendable {
     public var totalPlays: Int
     public var totalSeconds: TimeInterval
-    /// Per-day play counts for the last 30 days, oldest → newest.
+    /// Per-day play counts for the current month, oldest → newest.
     public var dailyCounts: [Int]
     public var topSongTitle: String?
     public var topSongArtist: String?
@@ -368,21 +368,31 @@ public struct SourcesSnapshot: Codable, Sendable {
     }
 }
 
-// MARK: - Year in review (Wrapped)
+// MARK: - All-time listening statistics
 
 public struct WrappedSnapshot: Codable, Sendable {
-    public var year: Int
-    public var totalHours: Int
+    public var totalPlays: Int
+    public var totalSeconds: TimeInterval
     public var topArtist: String?
     public var topSong: String?
     public var updatedAt: Date
 
-    public init(year: Int, totalHours: Int, topArtist: String?, topSong: String?, updatedAt: Date = Date()) {
-        self.year = year
-        self.totalHours = totalHours
+    public init(totalPlays: Int, totalSeconds: TimeInterval, topArtist: String?, topSong: String?, updatedAt: Date = Date()) {
+        self.totalPlays = totalPlays
+        self.totalSeconds = totalSeconds
         self.topArtist = topArtist
         self.topSong = topSong
         self.updatedAt = updatedAt
+    }
+
+    public var headline: String {
+        guard totalSeconds.isFinite, totalSeconds > 0 else {
+            return totalPlays.formatted() + " " + PMString("ext.widget.stats.plays")
+        }
+        let duration = totalSeconds < 60
+            ? Duration.seconds(totalSeconds).formatted(.units(allowed: [.seconds], width: .abbreviated))
+            : Duration.seconds(totalSeconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        return PMString("ext.widget.wrapped.headline", duration, totalPlays)
     }
 
     public static func load() -> WrappedSnapshot? {

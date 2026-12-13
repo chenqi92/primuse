@@ -431,7 +431,6 @@
 "Update Available" = "Atualização disponível";
 "Use artwork palette for NowPlaying / Mini / Desktop Lyrics" = "Usar paleta de arte para Letras NowPlaying / Mini / Desktop";
 "Valid format" = "Formato válido";
-"View Year in Review" = "Ver Revisão do Ano";
 "Vintage Vinyl" = "Vinil Vintage";
 "Waiting for valid JSON" = "Aguardando JSON válido";
 "When on, keeps existing title, artist, album, and cover" = "Quando ativado, mantém título, artista, álbum e capa existentes";
@@ -444,13 +443,9 @@
 "Wine in hand, I ask the sky" = "Vinho na mão, peço ao céu";
 "Word-by-Word Lyrics" = "Letras palavra por palavra";
 "Switches the output device to each song's sample rate; some devices ignore it" = "Muda o dispositivo de saída para a taxa de amostragem de cada música; alguns dispositivos ignoram";
-"Wrapped" = "Retrospectiva anual";
 "Write Timeout" = "Tempo limite de gravação";
 "Write sidecar files next to source tracks" = "Grave arquivos secundários próximos às faixas de origem";
-"Year in Review" = "Revisão do ano";
-"Year in Review · Medium" = "Revisão do Ano · Médio";
 "You're up to date" = "Você está atualizado";
-"Your 2026\n847 hours listened" = "Suas 2026\n847 horas ouvidas";
 "Yu Xi Tan" = "Yu Xi Tan";
 "a11y_button_generic" = "Botão";
 "a11y_close_lyrics" = "Ocultar letras";
@@ -1399,7 +1394,7 @@
 "family_sharing_leave" = "Sair/dissolver pacote familiar";
 "family_sharing_manage" = "Convidar membros/gerenciar";
 "family_sharing_private_header" = "Somente local";
-"family_sharing_private_history" = "Histórico de escuta/relatório anual";
+"family_sharing_private_history" = "Histórico de reprodução / Estatísticas de escuta";
 "family_sharing_private_liked" = "Músicas curtidas";
 "family_sharing_private_settings" = "EQ/áudio espacial/preferências de velocidade";
 "family_sharing_scope_footer" = "✓ visível e editável pela família; — permanece local, nunca carregado no pacote familiar";
@@ -1651,7 +1646,7 @@
 "home_similar_to_format" = "Semelhante a %@";
 "home_source_pipeline" = "Processamento de fontes";
 "home_sources_title" = "Origens";
-"home_stats_glimpse_format" = "Esta semana %1$d reproduções · %2$@ · %3$d dias";
+"home_stats_glimpse_format" = "%1$d reproduções · %2$@ · %3$d dias";
 "home_title" = "Início";
 "home_todays_pick_title" = "Escolha de hoje";
 "home_top_artists_title" = "Ouvido com frequência";
@@ -2597,7 +2592,7 @@
 "onboarding_add_first_source" = "Adicione sua primeira fonte";
 "onboarding_experience_devices" = "AirPlay, DLNA, Apple TV e reprodução no carro";
 "onboarding_experience_footer" = "Organize sua biblioteca e aproveite-a em qualquer lugar — use apenas os recursos necessários.";
-"onboarding_experience_insights" = "Playlists inteligentes, estatísticas de audição e relatórios anuais";
+"onboarding_experience_insights" = "Playlists inteligentes e estatísticas de escuta";
 "onboarding_experience_media" = "Áudio sem perdas, letras sincronizadas com palavras e videoclipes";
 "onboarding_experience_title" = "Mais do que ouvir no seu celular";
 "onboarding_later" = "Talvez mais tarde";
@@ -2748,7 +2743,7 @@
 "source_card_unreachable_add_route_hint" = "Esta fonte só tem um endereço de rede local. Edite-a e adicione um endereço público para continuar ouvindo fora dessa rede.";
 "playlist_unreachable_notice" = "Algumas músicas vêm de uma fonte que não pode ser acessada na rede atual. As que não foram baixadas neste dispositivo não podem tocar por enquanto.";
 "playlist_unreachable_offline_hint_format" = "Ative “%@” e as músicas serão baixadas automaticamente quando a fonte estiver acessível, para tocar em qualquer rede.";
-"playback_history_note" = "Conta reproduções cujo progresso de reprodução atingiu %1$d segundos, a partir dos últimos registros retidos %2$d.";
+"playback_history_note" = "Conta as reproduções que atingiram %1$d segundos.";
 "playback_info" = "Reprodução";
 "playback_menu" = "Reprodução";
 "ios_keyboard_navigation_menu" = "Navegação";
@@ -3367,7 +3362,7 @@
 "listen_rule_local_history" = "Aplicar às estatísticas e recomendações locais";
 "listen_rule_local_history_info" = "Ativado, reproduções que não atingem a regra ficam fora das contagens, rankings, tempo de escuta e recomendações do dispositivo. Desativado, qualquer reprodução de 30 segundos ou mais é registrada, como antes.";
 "listen_rule_summary_long_track_format" = "%@ ou 4 minutos";
-"playback_history_note_rule_format" = "Conta reproduções que atingiram %1$@, a partir dos últimos %2$d registros retidos.";
+"playback_history_note_rule_format" = "Conta as reproduções que atingiram %1$@.";
 "scrobble_enabled" = "Habilitar Scrobble";
 "scrobble_lastfm_advanced_hint" = "Se desejar usar seu próprio aplicativo Last.fm (cota separada), cole aqui a Chave API + Segredo Compartilhado. Deixe em branco para usar os padrões integrados.";
 "scrobble_lastfm_advanced_title" = "Usar meu próprio aplicativo";
@@ -4363,7 +4358,6 @@
 "widget_preview_hours_format" = "%d h";
 "year" = "Ano";
 "year_label" = "Ano";
-"yearly_card_closing_next_format" = "%@, vamos continuar";
 "yearly_card_closing_thanks" = "Obrigado por cada encontro com Primuse";
 "yearly_card_genres_plays_format" = "%d reproduções";
 "yearly_card_growth_less_format" = "%d%% menos que no ano passado — continue";
@@ -4418,28 +4412,23 @@
 "yearly_personality_lovd_name" = "Arquivo Acadêmico";
 "yearly_personality_lovm_description" = "Mantém alguns artistas de longa data em repetição nas horas mais tranquilas.";
 "yearly_personality_lovm_name" = "Observador Enluarado";
-"yearly_report_entry_subtitle" = "Veja o que aconteceu com você e a música este ano";
-"yearly_report_entry_title" = "Seu ano %d na música";
-"yearly_report_title" = "Ano na Música";
+"yearly_report_entry_title" = "Estatísticas de escuta de %d";
 "yearly_share_footer" = "Gerado por Primuse";
 "yearly_time_afternoon" = "Tarde";
 "yearly_time_dawn" = "Amanhecer";
 "yearly_time_evening" = "Noite";
 "yearly_time_late_night" = "Tarde da noite";
 "yearly_time_morning" = "Manhã";
-"yearly_wrapped_brand" = "Primuse Embrulhado";
-"yearly_cover_lead_complete" = "O tempo que você passou com a música ao longo do ano";
-"yearly_cover_lead_in_progress_format" = "Seu tempo com a música de 1º de janeiro até %@";
 "yearly_growth_more_so_far_format" = "%d%% a mais que no mesmo período do ano passado";
 "yearly_growth_less_so_far_format" = "%d%% a menos que no mesmo período do ano passado";
 "yearly_growth_same_so_far" = "Mais ou menos o mesmo que no mesmo período do ano passado";
-"yearly_chapter_first_song" = "Primeira música";
-"yearly_chapter_artists" = "Artistas do ano";
-"yearly_chapter_songs" = "Músicas do ano";
+"yearly_chapter_first_song" = "Primeira música ouvida";
+"yearly_chapter_artists" = "Artistas mais ouvidos";
+"yearly_chapter_songs" = "Músicas mais ouvidas";
 "yearly_chapter_taste" = "Seu gosto";
 "yearly_chapter_time" = "Quando você ouve";
 "yearly_chapter_moments" = "Destaques";
-"yearly_chapter_month" = "Seu mês musical";
+"yearly_chapter_month" = "Mês com mais tempo de escuta";
 "yearly_chapter_sources" = "De onde veio sua música";
 "yearly_chapter_personality" = "Personalidade musical";
 "yearly_chapter_closing" = "Fim";
@@ -4455,13 +4444,9 @@
 "yearly_time_night_share_format" = "%d%% do seu tempo de escuta foi entre 18h e 6h";
 "yearly_latest_night_format" = "Sua noite mais longa: “%1$@”, %2$@";
 "yearly_moments_session_lead_format" = "Em %1$@, você ouviu %2$d músicas seguidas";
-"yearly_moments_streak_lead" = "Sua maior sequência do ano";
+"yearly_moments_streak_lead" = "Sua maior sequência de dias ouvindo música";
 "yearly_month_lead_format" = "Nesse mês você ouviu %@";
 "yearly_sources_lead_format" = "%d%% do seu tempo de escuta veio daqui";
-"yearly_closing_in_progress_title_format" = "%@ ainda não acabou";
-"yearly_closing_in_progress_lead" = "Cada música que você ouvir daqui em diante entra neste resumo";
-"yearly_this_year_needs_more_format" = "Ouça mais %2$d músicas para ver seu resumo de %1$@";
-"yearly_not_enough_format" = "Ouça mais %2$d músicas em %1$@ e seu ano na música aparece aqui";
 "yearly_source_deleted" = "Excluída";
 "yearly_source_deleted_unknown" = "Fontes de música excluídas";
 "· Yu Xi Tan" = "· Yu Xi Tan";
@@ -6319,7 +6304,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "Momento de escuta";
-"stats_clear_recap_message" = "Todo o histórico de escuta deste dispositivo, incluindo os arquivos anuais, será apagado permanentemente. Isso não pode ser desfeito.";
+"stats_clear_recap_message" = "Todo o histórico de reprodução deste dispositivo será excluído permanentemente. Esta ação não pode ser desfeita.";
 "stats_moment_busiest_day_format" = "Seu dia com mais música foi %1$@: %2$@ no total";
 "stats_moment_spoken_format" = "Além de %@ de audiolivros e conteúdo falado";
 "stats_moment_streak_format" = "%d dias seguidos ouvindo música";
@@ -6652,7 +6637,7 @@
 "home_filter_bar_follow_sections" = "Voltar a seguir as seções do Início";
 "player_control_tint_white_theme_note" = "Com a cor de tema Branco, os controles do player são sempre monocromáticos.";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Classificar por";
 "stats_top_header" = "Mais ouvidos";
 "stats_previous_week" = "semana passada";
@@ -6660,9 +6645,9 @@
 "stats_previous_year" = "ano passado";
 "stats_comparison_format" = "%1$@ versus %2$@";
 "stats_style_title" = "Estilo das estatísticas";
-"stats_style_report" = "Ano na Música";
+"stats_style_report" = "Todas as estatísticas";
 "stats_style_charts" = "Gráficos";
-"stats_style_footer" = "Ano na Música conta seu ano em uma página. Gráficos mostra reproduções, calendário e rankings por semana, mês ou ano, incluindo seus servidores.";
+"stats_style_footer" = "Tempo total de escuta, reproduções e seu artista mais ouvido.";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "Exibição";
@@ -8851,10 +8836,10 @@
 "fps_hud_render_format" = "Render %d";
 "fps_hud_render_unavailable" = "Render –";
 
-"yearly_artwork_title" = "Ilustrações do Ano na Música";
+"yearly_artwork_title" = "Ilustrações das estatísticas";
 "yearly_artwork_download_inline_format" = "Baixar ilustrações (%@)";
 "yearly_artwork_remove" = "Remover ilustrações";
-"yearly_artwork_remove_confirm" = "Remover as ilustrações do Ano na Música?";
+"yearly_artwork_remove_confirm" = "Remover as ilustrações das estatísticas?";
 "yearly_artwork_download_dev_build" = "Builds de desenvolvimento não podem baixar o pacote de recursos da App Store. Use a versão do TestFlight ou da App Store.";
 
 "source_server_search_toggle" = "Busca online no servidor";

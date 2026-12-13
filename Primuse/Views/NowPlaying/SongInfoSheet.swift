@@ -20,9 +20,7 @@ struct SongInfoSheet: View {
     @State private var resolvedServerFilePath: String?
     private let history = PlayHistoryStore.shared
 
-    private var playbackStats: PlayHistoryStore.SongPlaybackStats {
-        history.playbackStats(forSongID: song.id)
-    }
+    @State private var playbackStats = PlayHistoryStore.SongPlaybackStats(playCount: 0, lastPlayedAt: nil)
 
     private var sourceName: String? {
         sourcesStore.source(id: catalogSong.sourceID)?.name
@@ -55,6 +53,10 @@ struct SongInfoSheet: View {
             #else
             legacyBody
             #endif
+        }
+        .task(id: SongPlayCountRequest(song.id)) {
+            guard let stats = try? await history.lifetimeStats(for: [song.id]), !Task.isCancelled else { return }
+            playbackStats = stats[song.id] ?? .init(playCount: 0, lastPlayedAt: nil)
         }
         .task(id: song.id) {
             _ = await metadataBackfill.rereadTagsForPlayback(songID: song.id, expectedSourceID: song.sourceID)
@@ -416,12 +418,10 @@ struct SongInfoSheet: View {
             let threshold = rule.countsAfterFourMinutes
                 ? String(format: String(localized: "listen_rule_summary_long_track_format"), percent)
                 : percent
-            return String(format: String(localized: "playback_history_note_rule_format"),
-                          threshold, PlayHistoryStore.maxRetainedEntries)
+            return String(format: String(localized: "playback_history_note_rule_format"), threshold)
         }
         return String(format: String(localized: "playback_history_note"),
-            Int(PlayHistoryStore.recordedThresholdSec),
-            PlayHistoryStore.maxRetainedEntries)
+            Int(PlayHistoryStore.recordedThresholdSec))
     }
 
     private var formattedFileSize: String? {

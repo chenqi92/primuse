@@ -689,6 +689,13 @@ public struct SmartPlaylistCompiledFilter: Sendable {
 
     public var isEmpty: Bool { activeGroups.isEmpty }
 
+    /// 流式匹配下一批候选曲目时复用编译好的规则树。
+    public func withPlayStatistics(counts: [String: Int], lastPlayed: [String: Date]) -> Self {
+        Self(activeGroups: activeGroups, groupCombinator: groupCombinator,
+             artistConfiguration: artistConfiguration, unknownArtistName: unknownArtistName,
+             countBySongID: counts, lastPlayedBySongID: lastPlayed)
+    }
+
     public static func compile(
         _ smart: SmartPlaylist,
         context: SmartPlaylistEvaluationContext = .init()

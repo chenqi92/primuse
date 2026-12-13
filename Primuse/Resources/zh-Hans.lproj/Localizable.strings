@@ -1139,7 +1139,7 @@
 "listen_rule_local_history" = "本机统计和推荐也按这条算";
 "listen_rule_local_history_info" = "打开后，没听够的播放不再记进本机的播放次数、排行、听歌时长和推荐；关着时照旧听满 30 秒就记。";
 "listen_rule_summary_long_track_format" = "%@ 或 4 分钟";
-"playback_history_note_rule_format" = "仅统计听够 %1$@ 的记录，基于最近保留的 %2$d 条历史。";
+"playback_history_note_rule_format" = "仅统计听够 %1$@ 的记录。";
 "scrobble_enabled" = "启用听歌记录";
 "scrobble_send_now_playing" = "上报正在播放";
 "scrobble_overall_footer" = "把听歌历史同步到 Last.fm / ListenBrainz 等服务，按「听到多少算听过」计入。";
@@ -1405,10 +1405,8 @@
 "notify_backfill_complete" = "长任务完成时通知我";
 "notify_permission_denied_hint" = "通知权限已被拒绝。请到系统「设置 → Primuse」中允许通知。";
 
-// MARK: - 年度音乐报告
-"yearly_report_title" = "年度音乐报告";
-"yearly_report_entry_title" = "%d 年度音乐报告";
-"yearly_report_entry_subtitle" = "看看今年你和音乐发生了什么";
+// MARK: - 听歌统计
+"yearly_report_entry_title" = "%d 年听歌统计";
 
 // MARK: - App Store update banner
 "update_banner_title" = "Primuse 有新版本可更新";
@@ -1431,7 +1429,7 @@
 "home_top_artists_title" = "常听艺术家";
 "home_continue_listening" = "继续听";
 "home_todays_pick_title" = "今日精选";
-"home_stats_glimpse_format" = "本周已听 %1$d 首 · %2$@ · %3$d 天";
+"home_stats_glimpse_format" = "%1$d 次播放 · %2$@ · %3$d 天";
 "home_section_for_you" = "为你推荐";
 "home_section_album_pick" = "情景推荐专辑";
 "home_section_album_pick_hint" = "按时段、星期和最近在听什么，挑一整张专辑。";
@@ -1843,7 +1841,7 @@
 "family_sharing_shared_sources" = "NAS / 云盘 / Apple Music 源配置";
 "family_sharing_shared_apple_mirror" = "Apple Music 资料库镜像";
 "family_sharing_private_liked" = "「我喜欢」";
-"family_sharing_private_history" = "听歌历史 / 年度报告";
+"family_sharing_private_history" = "播放历史 / 听歌统计";
 "family_sharing_private_settings" = "EQ / 空间音频 / 播放速度等偏好";
 "dlna_status_listening" = "等待发现";
 "dlna_status_playing_format" = "正在播放: %@";
@@ -2468,7 +2466,6 @@
 "Trusted self-signed certificates" = "信任的自签证书";
 "Type" = "类型";
 "Unknown halls of heaven" = "不知天上宫阙";
-"View Year in Review" = "查看年度报告";
 "Vintage Vinyl" = "复古黑胶";
 "When on, keeps existing title, artist, album, and cover" = "开启后保留现有标题、艺术家、专辑、封面";
 "When will the moon be bright" = "明月几时有";
@@ -2477,10 +2474,7 @@
 "Wine in hand, I ask the sky" = "把酒问青天";
 "Word-by-Word Lyrics" = "逐字歌词";
 "Switches the output device to each song's sample rate; some devices ignore it" = "把输出设备切到每首歌的采样率，部分设备会忽略";
-"Year in Review" = "年度报告";
 "Widget Gallery" = "小组件图库";
-"Year in Review · Medium" = "年度报告 · 中号";
-"Your 2026\n847 hours listened" = "你的 2026\n已听 847 小时";
 "Yu Xi Tan" = "虞兮叹";
 "failed" = "失败";
 "iOS / macOS Shared · CloudKVS Sync" = "iOS / macOS 共享 · CloudKVS 同步";
@@ -2698,7 +2692,6 @@
 "smart_mac_default_name" = "智能歌单";
 
 // MARK: - Yearly Report (extra)
-"yearly_wrapped_brand" = "Primuse Wrapped";
 "yearly_share_footer" = "由 Primuse 生成";
 "yearly_meta_top_songs_sub_format" = "%@ · %d 次播放";
 "yearly_card_growth_more_format" = "比去年多听了 %d%%";
@@ -2709,7 +2702,6 @@
 "yearly_card_genres_plays_format" = "%d 次播放";
 "yearly_card_peak_month_top_format" = "那个月最常响起的是「%@」";
 "yearly_card_closing_thanks" = "感谢你与 Primuse 的每一次相遇";
-"yearly_card_closing_next_format" = "%@，继续吧";
 "yearly_month_1" = "一月";
 "yearly_month_2" = "二月";
 "yearly_month_3" = "三月";
@@ -2817,7 +2809,7 @@
 "onboarding_experience_title" = "不只是在手机上听歌";
 "onboarding_experience_media" = "无损音频、逐字歌词与 MV";
 "onboarding_experience_devices" = "支持 AirPlay、DLNA、Apple TV 与车载播放";
-"onboarding_experience_insights" = "智能歌单、播放统计与年度报告";
+"onboarding_experience_insights" = "智能歌单和听歌统计";
 "onboarding_experience_footer" = "从整理资料库到随处播放，能力都可按需使用。";
 "update_show_more" = "查看全部";
 "update_show_less" = "收起";
@@ -2860,7 +2852,6 @@
 "Medium" = "中号";
 "Medium / Large" = "中号 / 大号";
 "Small" = "小号";
-"Wrapped" = "年度回顾";
 
 // MARK: - macOS 外观材质
 "material_liquid_glass" = "液态玻璃";
@@ -3040,7 +3031,7 @@
 "error_authentication_failed" = "认证失败。";
 "error_connection_timeout" = "连接超时。";
 
-/* macOS 与年度报告剩余本地化 */
+/* macOS 与听歌统计本地化 */
 "edit_connection_info" = "编辑连接信息";
 "custom_credentials_advanced" = "使用自定义凭证（高级）";
 "directory_cover_count_format" = "%d 张封面";
@@ -3112,7 +3103,7 @@
 "playback_info" = "播放记录";
 "last_played_label" = "最近播放";
 "no_recorded_playback" = "暂无播放记录";
-"playback_history_note" = "仅统计播放进度达到 %1$d 秒的记录，基于最近保留的 %2$d 条历史。";
+"playback_history_note" = "仅统计播放进度达到 %1$d 秒的记录。";
 "library_info" = "资料库";
 "date_added_label" = "添加日期";
 "last_modified_label" = "来源日期";
@@ -3225,18 +3216,16 @@
 "yearly_personality_lfvd_description" = "忠于少数艺术家、单一老风格和旧爱，主要在白天听。";
 "yearly_personality_lfvm_name" = "黑胶守夜人";
 "yearly_personality_lfvm_description" = "忠于少数艺术家、单一老风格和旧爱，主要在深夜听。";
-"yearly_cover_lead_complete" = "这一年，你和音乐一起度过了这么久";
-"yearly_cover_lead_in_progress_format" = "从1月1日到%@，你和音乐一起度过了这么久";
 "yearly_growth_more_so_far_format" = "比去年同期多听了 %d%%";
 "yearly_growth_less_so_far_format" = "比去年同期少听了 %d%%";
 "yearly_growth_same_so_far" = "和去年同期听得差不多";
-"yearly_chapter_first_song" = "第一首歌";
-"yearly_chapter_artists" = "年度艺人";
-"yearly_chapter_songs" = "年度歌曲";
+"yearly_chapter_first_song" = "第一首听过的歌";
+"yearly_chapter_artists" = "最常听的艺人";
+"yearly_chapter_songs" = "最常听的歌曲";
 "yearly_chapter_taste" = "你的口味";
 "yearly_chapter_time" = "听歌的时间";
 "yearly_chapter_moments" = "高光时刻";
-"yearly_chapter_month" = "你的音乐月";
+"yearly_chapter_month" = "听歌最多的月份";
 "yearly_chapter_sources" = "音乐从哪来";
 "yearly_chapter_personality" = "音乐人格";
 "yearly_chapter_closing" = "谢幕";
@@ -3244,21 +3233,17 @@
 "yearly_top_albums_title" = "最常听的专辑";
 "yearly_taste_explorer_title" = "总想听点新的";
 "yearly_taste_loyalist_title" = "喜欢的就听深";
-"yearly_taste_explorer_lead" = "这一年你把耳朵交给了更多新名字";
-"yearly_taste_loyalist_lead" = "这一年你更愿意把喜欢的声音听深";
+"yearly_taste_explorer_lead" = "你把耳朵交给了更多新名字";
+"yearly_taste_loyalist_lead" = "你更愿意把喜欢的声音听深";
 "yearly_taste_artists_format" = "听了 %1$d 位艺人，前五位占了 %2$d%% 的播放";
 "yearly_taste_genres_format" = "听过 %1$d 种风格，最常听的是%2$@";
-"yearly_discoveries_format" = "有 %d 首歌是这一年第一次听到";
+"yearly_discoveries_format" = "有 %d 首歌是第一次听到";
 "yearly_time_night_share_format" = "%d%% 的时间在傍晚六点到早上六点之间";
 "yearly_latest_night_format" = "陪你到最晚的是「%1$@」，%2$@";
 "yearly_moments_session_lead_format" = "%1$@那天，一口气连听了 %2$d 首";
-"yearly_moments_streak_lead" = "这是这一年最长的一段连续听歌";
+"yearly_moments_streak_lead" = "这是你最长的一段连续听歌";
 "yearly_month_lead_format" = "这个月一共听了 %@";
 "yearly_sources_lead_format" = "%d%% 的音乐时间来自这里";
-"yearly_closing_in_progress_title_format" = "%@ 还在继续";
-"yearly_closing_in_progress_lead" = "接下来听的每一首，都会写进这份报告";
-"yearly_this_year_needs_more_format" = "%1$@ 年再听 %2$d 首歌，就有今年的报告了";
-"yearly_not_enough_format" = "%1$@ 年再听 %2$d 首歌，年度报告就会在这里展开";
 "yearly_source_deleted" = "已删除";
 "yearly_source_deleted_unknown" = "已删除的音乐源";
 "auth_two_factor_required" = "需要两步验证。";
@@ -6506,7 +6491,7 @@
 
 // MARK: - Listening recap (听歌回顾)
 "ai_feature_listening_mood" = "听歌状态解读";
-"stats_clear_recap_message" = "本机所有播放记录（包括按年归档的部分）都会被永久删除，无法恢复。";
+"stats_clear_recap_message" = "本机的所有播放记录都会被永久删除，无法恢复。";
 "stats_moment_busiest_day_format" = "听得最多的一天是 %1$@，一共听了 %2$@";
 "stats_moment_spoken_format" = "另外还听了 %@ 的有声内容";
 "stats_moment_streak_format" = "连续 %d 天，每天都在听";
@@ -6839,7 +6824,7 @@
 "home_filter_bar_follow_sections" = "改回跟随首页区块";
 "player_control_tint_white_theme_note" = "主题色是「白色」时，播放页控件也是单色。";
 
-/* 听歌统计样式：年度报告 / 数据图表 */
+/* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "排序方式";
 "stats_top_header" = "Top 排行";
 "stats_previous_week" = "上周";
@@ -6847,9 +6832,9 @@
 "stats_previous_year" = "去年";
 "stats_comparison_format" = "%1$@ 对比%2$@";
 "stats_style_title" = "听歌统计样式";
-"stats_style_report" = "年度报告";
+"stats_style_report" = "全部统计数据";
 "stats_style_charts" = "数据图表";
-"stats_style_footer" = "年度报告把一年的听歌写成一页；数据图表按周、月、年看播放次数、日历和排行，也能看音乐服务器上的记录。";
+"stats_style_footer" = "累计听歌时长、播放次数和最常听的艺人。";
 
 /* 首页顶部切换：显示方式 */
 "home_filter_bar_label_style" = "显示方式";
@@ -9038,10 +9023,10 @@
 "fps_hud_render_format" = "渲染 %d";
 "fps_hud_render_unavailable" = "渲染 –";
 
-"yearly_artwork_title" = "年度报告插画";
+"yearly_artwork_title" = "听歌统计插画";
 "yearly_artwork_download_inline_format" = "下载插画（%@）";
 "yearly_artwork_remove" = "移除插画";
-"yearly_artwork_remove_confirm" = "移除年度报告插画？";
+"yearly_artwork_remove_confirm" = "移除听歌统计插画？";
 "yearly_artwork_download_dev_build" = "开发构建无法从 App Store 下载资源包，请使用 TestFlight 或 App Store 版本。";
 
 "source_server_search_toggle" = "服务器在线搜索";

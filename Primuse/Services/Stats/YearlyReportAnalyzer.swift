@@ -1,153 +1,155 @@
 import Foundation
 import PrimuseKit
 
-/// 年度报告的数据：一年（今年就是一月一日到现在）的听歌回顾，加上报告自己的几个时刻和音乐源。
-///
-/// 总量、高峰时段、连听、风格、人格都走 Kit 里的 `ListeningRecapBuilder`，榜单走首页排行
-/// 那一套，同一首歌、同一位艺人在哪里看到的数字都一样。
-enum YearlyReportAnalyzer {
-    /// 排行露出多少名（收起时更少）。
-    static let rankingLimit = 20
+struct ListeningReportScope: Hashable, Sendable {
+    let range: PlayHistoryStore.Range
+    let selectedYear: Int?
 
-    /// 播放记录里没有风格和年份，按 id 去曲库查（O(1)），只查记录里出现过的歌 ——
-    /// 几十万首的库不必为了一份报告整库过一遍。
-    @MainActor
-    static func songTraits(
-        for entries: [PlayHistoryStore.Entry],
-        library: MusicLibrary,
-        resolvedCandidates: [String: [String]] = [:]
-    ) -> [String: ListeningRecapSongTraits] {
-        var traits: [String: ListeningRecapSongTraits] = [:]
-        for songID in Set(entries.map(\.songID)) {
-            let song = library.song(id: songID)
-                ?? resolvedCandidates[songID]?.lazy.compactMap { library.song(id: $0) }.first
-            guard let song else { continue }
-            traits[songID] = ListeningRecapSongTraits(
-                genre: song.genre, year: song.year, duration: song.duration, format: song.fileFormat
-            )
-        }
-        return traits
+    init(range: PlayHistoryStore.Range, selectedYear: Int? = nil) {
+        self.range = selectedYear == nil ? range : .year
+        self.selectedYear = selectedYear
     }
 
-    /// - Parameter music: 全部音乐播放记录，不只这一年：「这一年第一次听到」要往前看，
-    ///   和去年同期比也要用到去年的记录。
-    /// - Returns: 这一年还没开始时为 nil。
+    var label: String {
+        if let selectedYear { return String(selectedYear) }
+        return String(localized: String.LocalizationValue(range.localizationKey))
+    }
+
+    func interval(now: Date, calendar: Calendar) -> DateInterval? {
+        if let selectedYear {
+            return ListeningYearReportPolicy.interval(year: selectedYear, now: now, calendar: calendar)
+        }
+        return ListeningCalendar.interval(component: range.calendarComponent, now: now, calendar: calendar)
+    }
+}
+
+enum YearlyReportAnalyzer {
+    struct Analysis: Sendable {
+        var report: YearlyReportData?
+        var sourceSamples: [String: [String: String]] = [:]
+    }
+
+    /// 排行和总量与图表共用。按时间顺序遍历有日期的记录；无需保存历史明细或全库歌曲。
     nonisolated static func compute(
-        year: Int,
-        music: [PlayHistoryStore.Entry],
-        traits: [String: ListeningRecapSongTraits],
+        input: ListeningReportInput,
+        scope: ListeningReportScope,
         now: Date,
         calendar: Calendar,
-        resolvedCandidates: [String: [String]] = [:]
-    ) -> YearlyReportData? {
-        guard let interval = ListeningYearReportPolicy.interval(year: year, now: now, calendar: calendar) else { return nil }
-        let events = music.map {
-            ListeningRecapEvent(
-                songID: $0.songID,
-                title: $0.songTitle,
-                artist: $0.artistName,
-                album: $0.albumTitle,
-                playedAt: $0.playedAt,
-                seconds: $0.listenedSec.isFinite ? max(0, $0.listenedSec) : 0
-            )
-        }
-        let recap = ListeningRecapBuilder.build(
-            events: events,
-            interval: interval,
-            previousInterval: ListeningYearReportPolicy.comparisonInterval(for: interval, calendar: calendar),
-            traits: traits,
-            calendar: calendar,
-            referenceYear: year
-        )
-        let scoped = music.filter { interval.contains($0.playedAt) }
-        let durations = traits.compactMapValues(\.duration)
-        let songKeys = PlayHistoryStore.songIdentityKeys(scoped, durations: durations)
-
+        live: [MusicSource],
+        deleted: [MusicSource]
+    ) throws -> Analysis {
+        var analysis = Analysis()
+        let stats = input.snapshot
+        let summary = stats.summary
+        guard summary.totalPlays > 0, let interval = scope.interval(now: now, calendar: calendar) else { return analysis }
+        let currentYear = calendar.component(.year, from: now)
+        let referenceYear = scope.selectedYear ?? currentYear
+        let previous = scope.range == .year
+            ? ListeningYearReportPolicy.comparisonInterval(for: interval, calendar: calendar) : nil
+        var previousPlays = 0
+        var previousSeconds: TimeInterval = 0
+        var accumulator = ListeningReportAccumulator(calendar: calendar, referenceYear: referenceYear)
         var sources: [String: (plays: Int, seconds: TimeInterval)] = [:]
-        for entry in scoped {
-            sources[entry.sourceID, default: (0, 0)].plays += 1
-            sources[entry.sourceID, default: (0, 0)].seconds += entry.listenedSec.isFinite ? max(0, entry.listenedSec) : 0
+        let liveIDs = Set(live.map(\.id))
+        let recognized = Set(deleted.compactMap { deleted in
+            ListeningSourceAttribution.connectionMatch(for: deleted, among: live) == nil ? nil : deleted.id
+        })
+        var sampleCount = 0
+        try input.forEachMusic { play in
+            try Task.checkCancellation()
+            let date = play.playedAt
+            if let previous, date >= previous.start, date < previous.end {
+                previousPlays += 1
+                previousSeconds += play.listenedSec
+            }
+            guard date >= interval.start, date <= now,
+                  date < interval.end || (date == now && referenceYear == currentYear) else { return }
+            let event = ListeningRecapEvent(
+                songID: play.songID, title: play.title, artist: play.artist, album: play.album,
+                playedAt: date, seconds: play.listenedSec
+            )
+            accumulator.append(event, canonicalID: play.canonicalID, traits: .init(
+                genre: play.genre, year: play.year, duration: play.duration,
+                format: play.filePath.flatMap { AudioFormat.from(fileExtension: ($0 as NSString).pathExtension) }
+            ))
+            let id = play.sourceID
+            sources[id, default: (0, 0)].plays += 1
+            sources[id, default: (0, 0)].seconds += play.listenedSec
+            if sampleCount < 1_024, !liveIDs.contains(id), !recognized.contains(id),
+               (analysis.sourceSamples[id]?.count ?? 0) < 128, analysis.sourceSamples[id]?[play.songID] == nil {
+                analysis.sourceSamples[id, default: [:]][play.songID] =
+                    ListeningSourceAttribution.songKey(title: play.title, artist: play.artist) ?? ""
+                sampleCount += 1
+            }
         }
 
-        return YearlyReportData(
-            year: year,
-            interval: interval,
-            isInProgress: ListeningYearReportPolicy.isInProgress(interval, year: year, calendar: calendar),
-            recap: recap,
-            highlights: ListeningYearHighlights.build(events: events, interval: interval, calendar: calendar),
-            songs: PlayHistoryStore.rankedItems(
-                from: scoped, category: .songs, limit: rankingLimit, songKeys: songKeys,
-                resolvedCandidates: resolvedCandidates
-            ),
-            artists: PlayHistoryStore.rankedItems(
-                from: scoped, category: .artists, limit: rankingLimit, songKeys: songKeys,
-                resolvedCandidates: resolvedCandidates
-            ),
-            albums: PlayHistoryStore.rankedItems(
-                from: scoped, category: .albums, limit: rankingLimit, songKeys: songKeys,
-                resolvedCandidates: resolvedCandidates
-            ),
-            sources: sources
-                .map { .init(sourceID: $0.key, plays: $0.value.plays, seconds: $0.value.seconds) }
-                .sorted { $0.seconds > $1.seconds }
+        var totals = ListeningRecap.Totals()
+        totals.plays = summary.totalPlays
+        totals.seconds = summary.totalSec
+        totals.activeDays = summary.activeDays
+        totals.uniqueSongs = summary.uniqueSongs
+        totals.uniqueArtists = input.uniqueArtists
+        totals.uniqueAlbums = input.uniqueAlbums
+        var recap = accumulator.recap(
+            totals: totals, topFiveArtistShare: input.topFiveArtistShare,
+            previous: previous.map { _ in .init(plays: previousPlays, seconds: previousSeconds) },
+            discoveries: input.discoveries
         )
+        var highlights = accumulator.highlights
+        try input.completeReport(&recap, &highlights, accumulator.incompleteGenres)
+        analysis.report = YearlyReportData(
+            year: referenceYear, interval: interval, isInProgress: referenceYear == currentYear,
+            recap: recap, highlights: highlights,
+            songs: stats.topSongs, artists: stats.topArtists, albums: stats.topAlbums,
+            sources: sources.map { .init(sourceID: $0.key, plays: $0.value.plays, seconds: $0.value.seconds) },
+            scope: scope
+        )
+        return analysis
     }
 
-    /// 播放记录里每个音乐源 ID 该记到哪里（见 `ListeningSourceAttribution`）。删了又重建的源
-    /// 按地址或账号认回去；没留下源信息的，拿它播过的歌名与歌手去曲库投票，要扫一遍曲库，
-    /// 所以只在有这种源时才扫，放在后台跑。
-    nonisolated static func attributeSources(
-        music: [PlayHistoryStore.Entry],
-        live: [MusicSource],
-        deleted: [MusicSource],
-        librarySongs: [Song]
-    ) -> [String: ListeningSourceAttribution.Resolution] {
-        let played = Set(music.map(\.sourceID))
-        let liveIDs = Set(live.map(\.id))
-        let tombstones = Dictionary(deleted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let needsVote = played.filter { sourceID in
-            !liveIDs.contains(sourceID)
-                && tombstones[sourceID].flatMap { ListeningSourceAttribution.connectionMatch(for: $0, among: live) } == nil
-        }
+    /// 删除后重建的源优先按连接信息认回。只有没有连接线索的源才按听过的歌曲投票。
+    @MainActor
+    static func attributeSources(
+        analysis: Analysis, live: [MusicSource], deleted: [MusicSource], library: MusicLibrary?
+    ) async throws -> [String: ListeningSourceAttribution.Resolution] {
+        let samples = analysis.sourceSamples
+        let played = Set(analysis.report?.sources.map(\.sourceID) ?? [])
         var votes: [String: String] = [:]
-        if !needsVote.isEmpty {
-            // 每个要投票的源：播过的歌（歌曲 ID → 歌名加歌手的比对键）。
-            var playedSongs: [String: [String: String]] = [:]
-            for entry in music where needsVote.contains(entry.sourceID) {
-                playedSongs[entry.sourceID, default: [:]][entry.songID] =
-                    ListeningSourceAttribution.songKey(title: entry.songTitle, artist: entry.artistName) ?? ""
-            }
-            let wantedIDs = playedSongs.values.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
-            let wantedKeys = playedSongs.values.reduce(into: Set<String>()) { $0.formUnion($1.values) }
-            // 歌还在曲库里（只是记录上的源 ID 变了）按歌曲 ID 认；源重建过、ID 全换了的按歌名加歌手认。
-            var sourceBySongID: [String: String] = [:]
-            var sourcesBySongKey: [String: Set<String>] = [:]
-            for song in librarySongs where liveIDs.contains(song.sourceID) {
-                if wantedIDs.contains(song.id) { sourceBySongID[song.id] = song.sourceID }
-                if let key = ListeningSourceAttribution.songKey(title: song.title, artist: song.artistName),
-                   wantedKeys.contains(key) {
-                    sourcesBySongKey[key, default: []].insert(song.sourceID)
-                }
-            }
-            for (sourceID, songs) in playedSongs {
-                var librarySources: [String: Set<String>] = [:]
-                for (songID, key) in songs {
-                    if let source = sourceBySongID[songID] {
-                        librarySources[songID] = [source]
-                    } else if let sources = sourcesBySongKey[key] {
-                        librarySources[songID] = sources
+        if !samples.isEmpty, !live.isEmpty, let library, let reader = P2cCatalogAccess.reader(for: library) {
+            let liveIDs = Set(live.map(\.id))
+            votes = try await reader.readCancellable { catalog, cancellation in
+                let wantedIDs = Set(samples.values.flatMap(\.keys))
+                let wantedKeys = Set(samples.values.flatMap(\.values))
+                var sourceBySongID: [String: String] = [:]
+                var sourcesBySongKey: [String: Set<String>] = [:]
+                var visited = 0
+                try catalog.forEachSong(.everything) { _, song in
+                    visited += 1
+                    if visited.isMultiple(of: 512), cancellation.isCancelled { return false }
+                    guard liveIDs.contains(song.sourceID) else { return true }
+                    if wantedIDs.contains(song.id) { sourceBySongID[song.id] = song.sourceID }
+                    if let key = ListeningSourceAttribution.songKey(title: song.title, artist: song.artistName),
+                       wantedKeys.contains(key) {
+                        sourcesBySongKey[key, default: []].insert(song.sourceID)
                     }
+                    return true
                 }
-                if let vote = ListeningSourceAttribution.songVote(played: Set(songs.keys), librarySources: librarySources) {
-                    votes[sourceID] = vote
+                try cancellation.check()
+                return samples.compactMapValues { songs in
+                    var librarySources: [String: Set<String>] = [:]
+                    for (songID, key) in songs {
+                        if let source = sourceBySongID[songID] {
+                            librarySources[songID] = [source]
+                        } else if let sources = sourcesBySongKey[key] {
+                            librarySources[songID] = sources
+                        }
+                    }
+                    return ListeningSourceAttribution.songVote(played: Set(songs.keys), librarySources: librarySources)
                 }
             }
         }
         return ListeningSourceAttribution.resolve(
-            playedSourceIDs: played,
-            live: live,
-            deleted: deleted,
-            songVotes: votes
+            playedSourceIDs: played, live: live, deleted: deleted, songVotes: votes
         )
     }
 
@@ -205,9 +207,8 @@ enum YearlyReportAnalyzer {
 // MARK: - Data model
 
 struct YearlyReportData: Sendable, Identifiable {
-    var id: Int { year }
+    var id: ListeningReportScope { scope }
     let year: Int
-    /// 今年是一月一日到现在。
     let interval: DateInterval
     let isInProgress: Bool
     let recap: ListeningRecap
@@ -216,8 +217,15 @@ struct YearlyReportData: Sendable, Identifiable {
     let artists: [PlayHistoryStore.RankedItem]
     let albums: [PlayHistoryStore.RankedItem]
     var sources: [SourceShare]
+    let scope: ListeningReportScope
 
-    var isEmpty: Bool { recap.isEmpty }
+    var title: String {
+        switch scope.range {
+        case .all: String(localized: "stats_style_report")
+        case .year: String(format: String(localized: "yearly_report_entry_title"), year)
+        case .week, .month: scope.label
+        }
+    }
 
     var personality: MusicPersonality? { recap.personality.map(MusicPersonality.init) }
 

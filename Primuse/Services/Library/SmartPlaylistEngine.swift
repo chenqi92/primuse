@@ -14,6 +14,7 @@ enum SmartPlaylistEngine {
         let history: ObjectIdentifier
         /// 只有按播放次数 / 最后播放时间筛选或排序时才读播放历史, 否则为 nil。
         let historyVersion: UInt64?
+        let historyResolution: Int?
         let includesAppleMusicLibrary: Bool
         /// 有「最近 N 天」这类相对日期规则时按分钟前进, 否则为 nil。
         let minute: Int?
@@ -47,6 +48,7 @@ enum SmartPlaylistEngine {
             artistNameConfiguration: library.artistNameConfiguration,
             history: ObjectIdentifier(history),
             historyVersion: smart.readsPlayStatistics ? history.playCountsVersion : nil,
+            historyResolution: smart.readsPlayStatistics ? history.resolutionRevision : nil,
             includesAppleMusicLibrary: includesAppleMusicLibrary,
             minute: smart.usesRelativeDates ? Int(Date().timeIntervalSince1970 / 60) : nil,
             pendingSequence: library.catalogHost?.pendingWrites.lastSequence ?? 0,
@@ -113,12 +115,24 @@ enum SmartPlaylistEngine {
 
     /// 供规则匹配与排序复用的已编译计划，只保存预解析后的递归规则树和按需播放统计。
     struct EvaluationPlan: Sendable {
-        let filter: SmartPlaylistCompiledFilter
+        var filter: SmartPlaylistCompiledFilter
         let sortField: SmartPlaylistSortField
         let sortDirection: SmartPlaylistSortDirection
         let limit: Int?
         fileprivate let artistConfiguration: ArtistNameConfiguration
-        fileprivate let stats: PlayStats?
+        fileprivate var stats: PlayStats?
+        var readStats: (@Sendable ([String]) throws -> [String: PlayHistoryStore.SongPlaybackStats])?
+
+        func loadingStats(for ids: [String]) throws -> Self {
+            guard let readStats else { return self }
+            let batch = try readStats(ids)
+            let counts = batch.mapValues(\.playCount)
+            let dates = batch.compactMapValues(\.lastPlayedAt)
+            var result = self
+            result.filter = filter.withPlayStatistics(counts: counts, lastPlayed: dates)
+            result.stats = PlayStats(countBySongID: counts, lastPlayedBySongID: dates)
+            return result
+        }
     }
 
     /// 采集规则编辑器预览所需的候选快照与编译计划，不写入 `library.smartPlaylistMatchCache`。
@@ -196,7 +210,8 @@ enum SmartPlaylistEngine {
         history: PlayHistoryStore
     ) -> EvaluationPlan {
         let allRules = smart.allRules
-        let stats = smart.readsPlayStatistics ? PlayStats(history: history) : nil
+        let reader = smart.readsPlayStatistics ? history.lifetimeStatsReader() : nil
+        let stats = smart.readsPlayStatistics && reader == nil ? PlayStats(history: history) : nil
 
         var playlistMembersByID: [String: Set<String>] = [:]
         for rule in allRules where rule.field == .isInPlaylist && playlistMembersByID[rule.value] == nil {
@@ -229,7 +244,8 @@ enum SmartPlaylistEngine {
             sortDirection: smart.sortDirection,
             limit: smart.limit,
             artistConfiguration: library.artistNameConfiguration,
-            stats: stats
+            stats: stats,
+            readStats: reader
         )
     }
 
@@ -238,6 +254,7 @@ enum SmartPlaylistEngine {
         plan: EvaluationPlan,
         finalizeRandom: Bool
     ) -> [Song] {
+        guard let plan = try? plan.loadingStats(for: plan.readStats == nil ? [] : songs.map(\.id)) else { return [] }
         let matched = plan.filter.isEmpty ? songs : songs.filter { plan.filter.matches(song: $0) }
         return sortAndLimit(matched, plan: plan, finalizeRandom: finalizeRandom)
     }
@@ -623,12 +640,14 @@ enum SmartPlaylistEngine {
 
 // MARK: - Aggregated stats
 
-/// 一次性把 PlayHistoryStore.entries 聚合成两个字典, 给规则评估和排序复用。
-/// O(n) 一次扫描, library 几千首歌 / history 几千条都 ok。
+/// 仅保存当前一批的计数与时间，规则和排序共用。
 private struct PlayStats: Sendable {
     let countBySongID: [String: Int]
     let lastPlayedBySongID: [String: Date]
+}
 
+private extension PlayStats {
+    /// 持久统计库尚未就绪时，先沿用最近播放窗口。
     @MainActor
     init(history: PlayHistoryStore) {
         var count: [String: Int] = [:]

@@ -34,16 +34,16 @@ public enum ListeningCalendar {
 }
 
 public enum HomeListeningPeriod: String, CaseIterable, Sendable {
-    case week, month, all
+    case week, month, year, all
 
     public func interval(now: Date, calendar: Calendar) -> DateInterval {
-        let component: Calendar.Component? = self == .all ? nil : (self == .week ? .weekOfYear : .month)
+        let component: Calendar.Component? = self == .all ? nil : (self == .week ? .weekOfYear : (self == .year ? .year : .month))
         return ListeningCalendar.interval(component: component, now: now, calendar: calendar)
     }
 
     public func previousInterval(now: Date, calendar: Calendar) -> DateInterval? {
         guard self != .all else { return nil }
-        let component: Calendar.Component = self == .week ? .weekOfYear : .month
+        let component: Calendar.Component = self == .week ? .weekOfYear : (self == .year ? .year : .month)
         guard let current = calendar.dateInterval(of: component, for: now),
               let previous = calendar.date(byAdding: component, value: -1, to: current.start)
         else { return nil }
@@ -128,6 +128,7 @@ public struct HomeListeningRank: Identifiable, Equatable, Sendable {
     /// 上一个周期有榜单，而这一项不在其中。上一个周期整段空白时不算 ——
     /// 否则刚开始用的人会看到满屏「新上榜」。
     public var isNewEntry = false
+    public var totalSongCount: Int? = nil
 
     /// 每首歌挑一份：同一首的几份里第一份 `isAvailable` 的；都不可用时取听得最多的那份。
     public func distinctSongIDs(preferring isAvailable: (String) -> Bool) -> [String] {
@@ -217,7 +218,7 @@ public enum HomeListeningRankBoardPolicy {
 }
 
 public enum HomeListeningRanking {
-    private struct GroupKey: Hashable {
+    struct GroupKey: Hashable {
         let category: HomeListeningCategory
         let components: [String]
 

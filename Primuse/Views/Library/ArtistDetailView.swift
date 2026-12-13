@@ -341,8 +341,8 @@ struct ArtistDetailView: View {
             orderedIDs: { selectableSongIDs },
             resolve: { library.song(id: $0) }
         )
-        .onAppear(perform: refreshListeningSnapshot)
-        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library); if !Task.isCancelled { refreshListeningSnapshot() } }
+        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library) }
+        .task(id: SongPlayCountRequest(loadedSongs.loadedKey)) { await refreshListeningSnapshot() }
         // 货架要用他唱的歌所在的专辑:等这一刻的歌读到了再算(读到时 `loadedKey` 换成这一刻的键)。
         .task(id: ArtistCatalogShelves.Request(artistID: artist.id, displayName: displayArtistName, library: library, songs: loadedSongs)) {
             guard let key = ArtistCatalogShelves.key(artistID: artist.id, displayName: displayArtistName, library: library),
@@ -352,13 +352,6 @@ struct ArtistDetailView: View {
             catalogShelves = loaded
         }
         .artistSimilarArtistsLoader(artist: artist, similarArtists: $similarArtists)
-        // 旧记录在后台补认回本机的歌以后也重算一次。
-        .onChange(of: [library.visibleSongCollectionRevision, PlayHistoryStore.shared.resolutionRevision]) { _, _ in
-            refreshListeningSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            refreshListeningSnapshot()
-        }
         #if os(iOS)
         .navigationDestination(isPresented: $showsAllSongs) {
             ArtistAllSongsView(artist: artist, initialLocationID: allSongsLocationID)
@@ -1164,21 +1157,18 @@ struct ArtistDetailView: View {
         ArtistAlbumShelfPolicy.precedes(lhs, rhs)
     }
 
-    private func refreshListeningSnapshot() {
+    private func refreshListeningSnapshot() async {
         let currentSongs = songs
-        let relevantIDs = Set(currentSongs.map(\.id))
-        guard !relevantIDs.isEmpty else {
+        guard !currentSongs.isEmpty else {
             listeningSnapshot = ArtistListeningSnapshot(revision: listeningSnapshot.revision &+ 1)
             return
         }
-
-        // 后台每发布一批这里就重算一次: 用历史里已经折好的每首播放次数, 只查本歌手的歌(连同重装、换设备后
-        // 补认回这些歌的旧记录, 同首页排行), 不再把整份播放历史逐条过一遍。
-        let allCounts = PlayHistoryStore.shared.playCountsBySongID
-        let targets = ListeningSongIdentity.historyTargets(for: relevantIDs, candidates: PlayHistoryStore.shared.resolvedHistoryCandidates)
-        var songCounts: [String: Int] = [:]
-        for (historyID, songID) in targets { if let count = allCounts[historyID] { songCounts[songID, default: 0] += count } }
-
+        let history = PlayHistoryStore.shared
+        let ids = currentSongs.map(\.id)
+        guard let stats = try? await history.lifetimeStats(for: ids), !Task.isCancelled,
+              let monthly = try? await history.lifetimeStats(for: ids, since: PlayHistoryStore.Range.month.startDate()),
+              !Task.isCancelled else { return }
+        let songCounts = stats.mapValues(\.playCount)
         let albumIDBySongID = Dictionary(
             currentSongs.compactMap { song in song.albumID.map { (song.id, $0) } },
             uniquingKeysWith: { first, _ in first }
@@ -1189,9 +1179,8 @@ struct ArtistDetailView: View {
             albumCounts[albumID, default: 0] += count
         }
 
-        let monthlyCount = PlayHistoryStore.shared.entries(in: .month).lazy.filter { targets[$0.songID] != nil }.count
         listeningSnapshot = ArtistListeningSnapshot(
-            monthlyListenCount: monthlyCount,
+            monthlyListenCount: monthly.values.reduce(0) { $0 + $1.playCount },
             playCountsBySongID: songCounts,
             playCountsByAlbumID: albumCounts,
             revision: listeningSnapshot.revision &+ 1

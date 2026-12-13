@@ -25,6 +25,7 @@ public enum LibrarySongListFolderOrder {
         sortValues: SongListSortValues = .empty,
         catalog: LibraryCatalog,
         songLimit: Int = LibraryScale.maxMaterializedRows,
+        readPlayCounts: (([String]) throws -> [String: Int])? = nil,
         isCancelled: () -> Bool = { false }
     ) throws -> LibraryFolderCatalogSongOrder.Ordered? {
         let rowids = try self.rowids(in: nodeID, scope: scope, index: index, catalog: catalog, isCancelled: isCancelled)
@@ -38,6 +39,26 @@ public enum LibrarySongListFolderOrder {
                 kept.append(rowid)
             }
             return LibraryFolderCatalogSongOrder.Ordered(ids: ids, rowids: kept)
+        }
+        if listOrder.criterion == .playCount, let readPlayCounts {
+            let ordered = try catalog.songRowList(
+                readPlayCounts: readPlayCounts, ascending: listOrder.isAscending, scope: .everything,
+                folderRows: rowids, isCancelled: isCancelled
+            ).rowids
+            var ids: [String] = []
+            var kept = ContiguousArray<Int32>()
+            for start in stride(from: 0, to: ordered.count, by: chunkSize) {
+                if isCancelled() { throw CancellationError() }
+                let chunk = ordered[start..<min(ordered.count, start + chunkSize)]
+                let page = try catalog.songIDs(atRowids: Array(chunk))
+                for (rowid, id) in zip(chunk, page) {
+                    if let id {
+                        ids.append(id)
+                        kept.append(rowid)
+                    }
+                }
+            }
+            return .init(ids: ids, rowids: kept)
         }
         let entries: [(rowid: Int32, song: Song)]
         if readsFolderColumnsOnly(listOrder) {
