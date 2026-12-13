@@ -57,6 +57,7 @@ actor ServerListeningStatsSnapshotStore {
     }
 
     func save(_ snapshot: ServerListeningStatsSnapshot) throws {
+        try Task.checkCancellation()
         guard snapshot.payload.isStructurallyValid else {
             throw ServerListeningStatsServiceError.invalidPayload
         }
@@ -97,6 +98,25 @@ actor ServerListeningStatsSnapshotStore {
 
     private var backupURL: URL {
         directoryURL.appendingPathComponent(Self.backupFileName)
+    }
+
+    private func cacheFiles() throws -> [(url: URL, bytes: Int64)] {
+        try [backupURL, primaryURL].compactMap { url in
+            guard fileManager.fileExists(atPath: url.path) else { return nil }
+            let info = try fileManager.attributesOfItem(atPath: url.path)
+            guard info[.type] as? FileAttributeType == .typeRegular,
+                  let size = info[.size] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+            return (url, size.int64Value)
+        }
+    }
+
+    func cacheBytes() throws -> Int64 {
+        try cacheFiles().reduce(0) { $0 + $1.bytes }
+    }
+
+    func clearCache() throws {
+        // Remove the recovery copy first so it cannot restore a cleared snapshot.
+        for file in try cacheFiles() { try fileManager.removeItem(at: file.url) }
     }
 
     private func readLatestEnvelope() -> (
@@ -153,6 +173,8 @@ final class ServerListeningStatsService {
     @ObservationIgnored private var sourceStatesByID: [String: SourceSnapshotState] = [:]
     @ObservationIgnored private var inFlightSourceTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastBackgroundAttemptBySourceID: [String: Date] = [:]
+    @ObservationIgnored private var cacheGeneration = 0
+    @ObservationIgnored private var clearingCache = false
     private(set) var snapshotsRevision = 0
     private(set) var isRefreshing = false
     private(set) var staleReasons: Set<ServerListeningStatsStaleReason> = []
@@ -203,6 +225,29 @@ extension ServerListeningStatsService {
 
     var isStale: Bool { !staleReasons.isEmpty }
 
+    func cacheBytes() async throws -> Int64 {
+        try await snapshotStore.cacheBytes()
+    }
+
+    func clearCache() async throws {
+        guard !clearingCache else { return }
+        clearingCache = true
+        let changed = snapshot != nil || !sourceStatesByID.isEmpty
+        defer {
+            clearingCache = false
+            if changed { snapshotsRevision &+= 1 }
+        }
+        cacheGeneration &+= 1
+        reset()
+        for task in inFlightSourceTasks.values { task.cancel() }
+        inFlightSourceTasks.removeAll()
+        lastBackgroundAttemptBySourceID.removeAll()
+        sourceStatesByID.removeAll()
+        perSourceMusicPayloadCache.removeAll()
+        await ListeningStatistics.dropCachedProjections()
+        try await snapshotStore.clearCache()
+    }
+
     func state(for source: MusicSource) -> SourceSnapshotState {
         _ = snapshotsRevision
         guard var entry = sourceStatesByID[source.id] else { return SourceSnapshotState() }
@@ -214,6 +259,7 @@ extension ServerListeningStatsService {
     }
 
     func musicPayload(for source: MusicSource) async -> ServerListeningStatsPayload? {
+        let epoch = cacheGeneration
         let current = state(for: source)
         guard let snapshot = current.snapshot, snapshot.isValid(for: source) else { return nil }
         let history = PlayHistoryStore.shared
@@ -232,6 +278,7 @@ extension ServerListeningStatsService {
         let filtered = await Task.detached(priority: .userInitiated) {
             Self.musicPayload(payload, sourceID: sourceID, classification: classification)
         }.value
+        guard epoch == cacheGeneration else { return nil }
         perSourceMusicPayloadCache[source.id] = (
             snapshotID: snapshot.id,
             fetchedAt: snapshot.fetchedAt,
@@ -244,6 +291,8 @@ extension ServerListeningStatsService {
     /// Loads the persisted snapshot from disk if not yet in memory, without starting a network request.
     @discardableResult
     func loadCachedIfNeeded(for source: MusicSource) async -> SourceSnapshotState {
+        guard !clearingCache else { return SourceSnapshotState() }
+        let epoch = cacheGeneration
         guard source.isEnabled,
               !source.isDeleted,
               source.type.serverListeningStatsCapability != .unavailable else {
@@ -265,7 +314,7 @@ extension ServerListeningStatsService {
 
         if entry.snapshot == nil {
             if let cached = await snapshotStore.load(for: source) {
-                guard !Task.isCancelled else { return state(for: source) }
+                guard !Task.isCancelled, epoch == cacheGeneration else { return state(for: source) }
                 var updated = sourceStatesByID[source.id] ?? SourceSnapshotState()
                 if updated.snapshot == nil || updated.snapshot?.isValid(for: source) == false {
                     updated.snapshot = cached.snapshot
@@ -293,7 +342,7 @@ extension ServerListeningStatsService {
     }
 
     func shouldRefreshInBackground(for source: MusicSource) -> Bool {
-        guard source.isEnabled,
+        guard !clearingCache, source.isEnabled,
               !source.isDeleted,
               source.type.serverListeningStatsCapability != .unavailable else {
             return false
@@ -319,7 +368,7 @@ extension ServerListeningStatsService {
     }
 
     func refreshSourceSnapshot(_ source: MusicSource) async {
-        guard source.isEnabled,
+        guard !clearingCache, source.isEnabled,
               !source.isDeleted,
               source.type.serverListeningStatsCapability != .unavailable else {
             return
@@ -341,14 +390,17 @@ extension ServerListeningStatsService {
         snapshotsRevision &+= 1
 
         let expectedFingerprint = ServerListeningStatsFingerprint.configuration(for: source)
+        let epoch = cacheGeneration
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, epoch == self.cacheGeneration else { return }
             defer {
-                self.inFlightSourceTasks.removeValue(forKey: source.id)
-                if var state = self.sourceStatesByID[source.id] {
-                    state.isRefreshing = false
-                    self.sourceStatesByID[source.id] = state
-                    self.snapshotsRevision &+= 1
+                if epoch == self.cacheGeneration {
+                    self.inFlightSourceTasks.removeValue(forKey: source.id)
+                    if var state = self.sourceStatesByID[source.id] {
+                        state.isRefreshing = false
+                        self.sourceStatesByID[source.id] = state
+                        self.snapshotsRevision &+= 1
+                    }
                 }
             }
             do {
@@ -389,9 +441,11 @@ extension ServerListeningStatsService {
                 }
                 self.snapshotsRevision &+= 1
             } catch is CancellationError {
+                guard epoch == self.cacheGeneration else { return }
                 self.lastBackgroundAttemptBySourceID.removeValue(forKey: source.id)
                 return
             } catch {
+                guard epoch == self.cacheGeneration else { return }
                 var failed = self.sourceStatesByID[source.id] ?? SourceSnapshotState()
                 if failed.snapshot != nil {
                     failed.staleReasons.insert(.refreshFailed)
@@ -442,6 +496,7 @@ extension ServerListeningStatsService {
     }
 
     func activate(source: MusicSource) async {
+        guard !clearingCache else { return }
         guard source.isEnabled,
               !source.isDeleted,
               source.type.serverListeningStatsCapability != .unavailable else {
@@ -473,6 +528,7 @@ extension ServerListeningStatsService {
     }
 
     func refresh(source: MusicSource) async {
+        guard !clearingCache else { return }
         guard source.isEnabled,
               !source.isDeleted,
               source.type.serverListeningStatsCapability != .unavailable else {

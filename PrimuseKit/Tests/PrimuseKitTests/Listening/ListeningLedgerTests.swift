@@ -18,6 +18,42 @@ struct ListeningLedgerTests {
             kind: kind, duration: 180)
     }
 
+    @Test func clearingCachePreservesHistorySyncAndRankingsAfterRestart() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let now = start.addingTimeInterval(1_300 * 3_600)
+        let previous: ListeningLedger.Statistics
+        do {
+            let ledger = try ListeningLedger(path: file.path)
+            #expect(try ledger.cacheBytes() == 0)
+            try ledger.clear(before: start)
+            try ledger.insert((0..<1_200).map { play("song-\($0 % 40)", $0 * 3_600) },
+                              calendar: calendar, progress: ("archive", "done"))
+            try ledger.acknowledge([("song-0", start)])
+            _ = try ledger.link(["song-0": ["new-local-id"]])
+            previous = try ledger.statistics(period: .all, now: now, calendar: calendar)
+            let cache = try ledger.cacheBytes()
+            #expect(cache > 0)
+            #expect(cache < SQLiteDiskReclaim.fileSizes(atPath: file.path).database)
+            try ledger.clearCache()
+            try ledger.clearCache()
+            #expect(try ledger.cacheBytes() == 0)
+        }
+        let reopened = try ListeningLedger(path: file.path)
+        #expect(try reopened.cacheBytes() == 0)
+        #expect(try reopened.checkpoint("archive") == "done")
+        #expect(try reopened.page(limit: 2_000).count == 1_200)
+        #expect(try reopened.page(limit: 2_000, pendingOnly: true).count == 1_199)
+        #expect(try reopened.totals(for: ["new-local-id"])["new-local-id"]?.count == 30)
+        #expect(try reopened.ranks(period: .all, category: .songs, limit: 1, now: now).first?.playCount == 30)
+        let rebuilt = try reopened.statistics(period: .all, now: now, calendar: calendar)
+        #expect(rebuilt.summary == previous.summary)
+        #expect(rebuilt.artists.map(\.playCount) == previous.artists.map(\.playCount))
+        #expect(rebuilt.timeline.hourlyCounts == previous.timeline.hourlyCounts)
+        #expect(try reopened.cacheBytes() > 0)
+        #expect(try reopened.insert([play("deleted", -60)], calendar: calendar) == 0)
+    }
+
     @Test func rankingsAndSummaryIncludeArchivedListens() throws {
         let ledger = try ListeningLedger(path: "")
         let older = (0..<33).map { play($0 < 11 ? "A" : "old", $0) }

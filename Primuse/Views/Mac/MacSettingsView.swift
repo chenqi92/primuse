@@ -527,6 +527,8 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.clearMusicVideoCache")
+                    ListeningHistoryCacheRow()
+                        .settingsAnchor("storage.clearListeningHistoryCache")
                     if quarantinedCacheBytes > 0 {
                         MacSTRow(
                             String(localized: "audio_cache_quarantine"),

@@ -1221,6 +1221,8 @@
 "source_file_cache" = "Quelldatei-Cache";
 "source_file_cache_footer" = "Der Quelldatei-Cache enthält vollständige Dateien, die zum Abspielen von Formaten wie WMA oder APE aus deinen Musikquellen geladen wurden, sowie Downloads und Cover einiger Quellen. Er zählt nicht zum Audio-Cache-Limit und wird bei Bedarf neu geladen.";
 "music_video_cache" = "Musikvideo-Cache";
+"listening_history_cache" = "Hörverlauf-Cache";
+"listening_history_cache_confirm" = "Der Hörverlauf und die Wiedergabezähler auf diesem Gerät bleiben erhalten.";
 "music_video_cache_footer" = "Der Musikvideo-Cache enthält abgespielte Musikvideos und in ein abspielbares Format umgewandelte Kopien. Beim nächsten Abspielen werden sie neu geladen.";
 "audio_cache_quarantine" = "Cache des vorherigen Kontos";
 "audio_cache_quarantine_footer" = "Der Cache des vorherigen Kontos enthält Audio, das eine Musikquelle vor dem Wechsel von Konto oder Musikordner zwischengespeichert hat. Er wird nicht mehr zum Abspielen verwendet, nach 7 Tagen automatisch geleert und kann jederzeit manuell geleert werden.";

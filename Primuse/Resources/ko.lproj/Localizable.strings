@@ -1221,6 +1221,8 @@
 "source_file_cache" = "소스 파일 캐시";
 "source_file_cache_footer" = "소스 파일 캐시에는 WMA나 APE 같은 형식을 재생하려고 음악 소스에서 통째로 내려받은 파일과 일부 소스의 다운로드 및 커버 이미지가 들어 있습니다. 오디오 캐시 한도에 포함되지 않으며 필요할 때 다시 내려받습니다.";
 "music_video_cache" = "뮤직비디오 캐시";
+"listening_history_cache" = "청취 기록 캐시";
+"listening_history_cache_confirm" = "이 기기의 청취 기록과 재생 횟수는 유지됩니다.";
 "music_video_cache_footer" = "뮤직비디오 캐시에는 재생한 뮤직비디오와 재생 가능한 형식으로 변환한 사본이 들어 있습니다. 다음에 재생할 때 다시 내려받습니다.";
 "audio_cache_quarantine" = "이전 계정의 캐시";
 "audio_cache_quarantine_footer" = "이전 계정의 캐시는 음악 소스의 계정이나 음악 폴더를 바꾸기 전에 캐시된 오디오입니다. 더 이상 재생에 쓰이지 않으며 7일 후 자동으로 삭제되고, 지금 직접 지울 수도 있습니다.";

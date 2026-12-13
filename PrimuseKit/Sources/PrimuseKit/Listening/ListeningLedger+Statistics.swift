@@ -2,6 +2,40 @@ import Foundation
 import GRDB
 
 extension ListeningLedger {
+    /// Only the hour buckets and parsed artist credits can be discarded independently.
+    /// Song groups, event IDs, migration checkpoints and sync state belong to the history.
+    public func cacheBytes() throws -> Int64 {
+        try database.read { db in
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='dbstat')") == true {
+                return try Int64.fetchOne(db, sql: """
+                    SELECT coalesce(sum(pgsize-unused),0) FROM dbstat
+                    WHERE name IN ('listenActivity','listenCredit') AND (ncell>0 OR pagetype='overflow')
+                    """) ?? 0
+            }
+            // SQLite builds without dbstat can still report the size of the cached payload.
+            return try Int64.fetchOne(db, sql: """
+                SELECT (SELECT count(*) * 25 FROM listenActivity) +
+                    (SELECT coalesce(sum(8+length(CAST(artistKey AS BLOB))+length(CAST(artist AS BLOB))),0)
+                     FROM listenCredit)
+                """) ?? 0
+        }
+    }
+
+    public func clearCache() throws {
+        try database.write { db in
+            try db.execute(sql: """
+                DELETE FROM listenActivity;
+                DELETE FROM listenCredit;
+                DELETE FROM ledgerState WHERE name IN ('zone','artistConfig')
+                """)
+        }
+        if !database.path.isEmpty {
+            try SQLiteDiskReclaim.compactIfWorthwhile(
+                on: database, path: database.path, minimumFreeBytes: 1, minimumFreeShare: 0)
+        }
+        database.releaseMemory()
+    }
+
     public struct Summary: Sendable, Equatable {
         public let plays: Int
         public let seconds: Double

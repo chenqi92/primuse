@@ -3099,8 +3099,7 @@ struct StorageManagementView: View {
                 }
 
                 storageRow(
-                    icon: "film",
-                    title: "music_video_cache",
+                    icon: "film", title: "music_video_cache",
                     size: musicVideoCacheSize,
                     isClearing: isClearingMusicVideos
                 ) {
@@ -3113,7 +3112,8 @@ struct StorageManagementView: View {
                     }
                 }
                 .settingsAnchor("storage.clearMusicVideoCache")
-
+                ListeningHistoryCacheRow()
+                    .settingsAnchor("storage.clearListeningHistoryCache")
                 if quarantinedCacheBytes > 0 {
                     storageRow(
                         icon: "archivebox",

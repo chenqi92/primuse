@@ -3932,6 +3932,8 @@
 "source_file_cache" = "Kaynak Dosya Önbelleği";
 "source_file_cache_footer" = "Kaynak dosya önbelleği, WMA veya APE gibi biçimleri çalmak için müzik kaynaklarınızdan bütünüyle indirilen dosyaları ve bazı kaynakların indirmeleriyle kapak görsellerini tutar. Ses önbelleği limitine sayılmaz ve gerektiğinde yeniden indirilir.";
 "music_video_cache" = "Müzik Videosu Önbelleği";
+"listening_history_cache" = "Dinleme geçmişi önbelleği";
+"listening_history_cache_confirm" = "Bu cihazdaki dinleme geçmişiniz ve çalma sayılarınız korunur.";
 "music_video_cache_footer" = "Müzik videosu önbelleği, oynattığınız müzik videolarını ve oynatılabilir biçime dönüştürülmüş kopyaları tutar. Bir sonraki oynatmada yeniden indirilir.";
 "audio_cache_quarantine" = "Önceki Hesabın Önbelleği";
 "audio_cache_quarantine_footer" = "Önceki hesabın önbelleği, bir müzik kaynağının hesabı veya müzik klasörü değiştirilmeden önce önbelleğe aldığı sestir. Artık çalmak için kullanılmaz; 7 gün sonra otomatik temizlenir veya şimdi temizlenebilir.";

@@ -131,6 +131,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "storage.clearImageCache", titleKey: "image_cache", iosPage: .storage, macPage: nil),
         SettingDefinition(id: "storage.clearSourceFiles", titleKey: "source_file_cache", iosPage: .storage, macPage: .storage, keywords: ["source cache", "downloaded files", "documents and data", "free up space", "音乐源", "整首下载", "文稿与数据", "占用空间", "释放空间", "清理缓存"]),
         SettingDefinition(id: "storage.clearMusicVideoCache", titleKey: "music_video_cache", iosPage: .storage, macPage: .storage, keywords: ["music video", "MV", "video cache", "音乐视频", "视频缓存", "释放空间"]),
+        SettingDefinition(id: "storage.clearListeningHistoryCache", titleKey: "listening_history_cache", iosPage: .storage, macPage: .storage, keywords: ["listening history", "play history", "statistics cache", "清理缓存", "听歌记录", "播放历史", "听歌统计"]),
         SettingDefinition(id: "storage.clearMetadata", titleKey: "cover_art_lyrics", iosPage: .storage, macPage: nil),
         SettingDefinition(id: "storage.clearMotionCovers", titleKey: "motion_cover_storage", iosPage: .storage, macPage: .storage, keywords: ["motion cover", "animated cover", "video cover", "动态封面", "视频封面", "释放空间"]),
         SettingDefinition(id: "storage.motionCoverICloudSync", titleKey: "motion_cover_icloud_sync", iosPage: .storage, macPage: .storage, keywords: ["iCloud", "sync", "motion cover", "animated cover", "video cover", "同步", "动态封面", "视频封面", "iCloud 空间"]),

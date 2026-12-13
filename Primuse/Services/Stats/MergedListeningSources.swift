@@ -110,12 +110,14 @@ actor MergedListeningPreparedCache {
     }
 
     private var generations: [String: Generation] = [:]
+    private var cacheGeneration = 0
     private(set) var buildCount = 0
 
     func prepared(
         sourceID: String, identity: String, membership: Int, payload: ServerListeningStatsPayload,
         resolver: (any ServerListeningRemoteIDResolving)?
     ) async -> MergedListeningPreparedServer? {
+        let epoch = cacheGeneration
         if let cached = generations[sourceID], cached.identity == identity,
            cached.membership == nil || cached.membership == membership {
             return cached.prepared
@@ -136,7 +138,7 @@ actor MergedListeningPreparedCache {
             if let id = content?.songID, !id.isEmpty { return id }
             return stems[remoteID] ?? "\(sourceID):\(remoteID)"
         }
-        guard !Task.isCancelled,
+        guard !Task.isCancelled, epoch == cacheGeneration,
               let plays = try? ServerListeningPlayIndex(events: payload.events, songKey: { key($0.remoteTrackID, $0.content) })
         else { return nil }
         let prepared = MergedListeningPreparedServer(
@@ -148,6 +150,7 @@ actor MergedListeningPreparedCache {
     }
 
     func dropAll() {
+        cacheGeneration &+= 1
         generations.removeAll()
     }
 }

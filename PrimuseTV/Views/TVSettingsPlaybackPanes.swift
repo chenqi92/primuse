@@ -216,6 +216,8 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
                     pageState.showsBackdropCache = true
                 }
                 .accessibilityIdentifier("tv.settings.storage.backdropCache")
+                settingDivider
+                ListeningHistoryCacheRow()
             }
         }
         .task { await backdropCache.reloadUsage() }

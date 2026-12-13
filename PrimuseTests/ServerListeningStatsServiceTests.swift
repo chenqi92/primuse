@@ -5,6 +5,55 @@ import XCTest
 
 @MainActor
 final class ServerListeningStatsServiceTests: XCTestCase {
+    func testClearListeningCacheRemovesOnlySnapshotsAndReloadsOnDemand() async throws {
+        try await withSnapshotStore { store, directory in
+            let source = makeSource()
+            let service = ServerListeningStatsService(snapshotStore: store) { _ in
+                self.makePayload(account: "a", playCount: 3)
+            }
+            await service.activate(source: source)
+            await service.refresh(source: source)
+            let payload = await service.musicPayload(for: source)
+            XCTAssertNotNil(payload)
+            let history = directory.appendingPathComponent(ListeningLedger.filename)
+            let original = Data("untouched".utf8)
+            try original.write(to: history)
+            let expected = try [ServerListeningStatsSnapshotStore.fileName, ServerListeningStatsSnapshotStore.backupFileName]
+                .reduce(0) { $0 + (try Data(contentsOf: directory.appendingPathComponent($1))).count }
+            let bytes = try await service.cacheBytes()
+            XCTAssertEqual(bytes, Int64(expected))
+            try await service.clearCache()
+            try await service.clearCache()
+            let remaining = try await service.cacheBytes()
+            let reloaded = await service.loadCachedIfNeeded(for: source)
+            XCTAssertEqual(remaining, 0)
+            XCTAssertNil(reloaded.snapshot)
+            XCTAssertNil(service.snapshot)
+            XCTAssertEqual(try Data(contentsOf: history), original)
+            await service.ensureLoaded(for: source)
+            XCTAssertEqual(service.state(for: source).snapshot?.payload.tracks.first?.playCount, 3)
+        }
+    }
+
+    func testClearedCacheIsNotRestoredByAnInFlightFetch() async throws {
+        try await withSnapshotStore { store, _ in
+            let source = makeSource()
+            let probe = FetchProbe()
+            let service = ServerListeningStatsService(snapshotStore: store) { _ in
+                probe.started = true
+                try? await Task.sleep(for: .seconds(30))
+                return self.makePayload(account: "late")
+            }
+            let fetch = Task { await service.refreshSourceSnapshot(source) }
+            while !probe.started { await Task.yield() }
+            try await service.clearCache()
+            await fetch.value
+            let bytes = try await service.cacheBytes()
+            XCTAssertEqual(bytes, 0)
+            XCTAssertEqual(service.state(for: source), .init())
+        }
+    }
+
     func testLegacyCacheWithoutContentMetadataRequiresRefresh() async throws {
         try await withSnapshotStore { store, directoryURL in
             let source = makeSource()

@@ -975,6 +975,8 @@
 "source_file_cache" = "音乐源文件缓存";
 "source_file_cache_footer" = "「音乐源文件缓存」是播放 WMA、APE 这类需要完整文件的格式时从音乐源整首下载的文件，以及部分音乐源的下载和封面。不计入音频缓存上限，清除后需要时会重新下载。";
 "music_video_cache" = "音乐视频缓存";
+"listening_history_cache" = "听歌记录缓存";
+"listening_history_cache_confirm" = "清除缓存后会保留本机的听歌记录和播放次数。";
 "music_video_cache_footer" = "「音乐视频缓存」是播放过的音乐视频，以及转换成可播放格式的副本。清除后再次播放时会重新下载。";
 "audio_cache_quarantine" = "旧账号的缓存";
 "audio_cache_quarantine_footer" = "「旧账号的缓存」是音乐源更换账号或音乐目录之前缓存的音频，已不再用于播放，7 天后会自动清除，也可随时手动清除。";

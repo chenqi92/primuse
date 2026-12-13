@@ -298,6 +298,11 @@ final class SettingsDiscoveryTests: XCTestCase {
         let all = SettingsCatalog.definitions
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
         XCTAssertTrue(SettingsCatalog.available.allSatisfy { $0.page?.available == true })
+        let historyCache = "storage.clearListeningHistoryCache"
+        XCTAssertEqual(SettingsCatalog.byID[historyCache]?.page, .storage)
+        for term in ["听歌记录", "listening history"] {
+            XCTAssertTrue(SettingsCatalog.search(term).contains { $0.id == historyCache })
+        }
         #if os(iOS)
         XCTAssertNil(SettingsCatalog.byID["keyboard.playPause"])
         XCTAssertEqual(SettingsCatalog.byID["lyrics.lockScreen"]?.page, .playback)

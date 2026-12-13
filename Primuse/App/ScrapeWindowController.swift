@@ -205,6 +205,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSHostingController(
             rootView: MacSettingsView(navigation: navigation)
                 .applyPrimuseEnvironments()
+                .environment(AppServices.shared.serverListeningStats)
                 .environment(AppServices.shared.audioCacheSync)
         )
     }

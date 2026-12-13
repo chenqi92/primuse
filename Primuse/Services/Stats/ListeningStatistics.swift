@@ -19,6 +19,11 @@ struct ListeningStatistics: Sendable {
     let statuses: [MergedListeningSourceStatus]
     let countOnly: Bool
 
+    @MainActor static func dropCachedProjections() async {
+        ListeningProjectionCache.shared.invalidate()
+        await MergedListeningPreparedCache.shared.dropAll()
+    }
+
     func notes(_ interval: DateInterval) throws -> MergedListeningNotes {
         var notes = MergedListeningNotes()
         notes.statuses = statuses
@@ -43,6 +48,12 @@ private final class ListeningProjectionCache {
     static let shared = ListeningProjectionCache()
     private var task: Task<ListeningLedger, Error>?
     private var key: Key?
+
+    func invalidate() {
+        task?.cancel()
+        task = nil
+        key = nil
+    }
 
     func projection(
         local: ListeningLedger, inputs: [MergedListeningServerInput], key: Key, calendar: Calendar

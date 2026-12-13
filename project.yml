@@ -917,6 +917,7 @@ targets:
       # 播放记录一批读歌再判定、主线程外排榜:PlayHistoryStore 本体直接用到。
       - path: Primuse/Services/Library/PlayHistoryStore+BatchedClassification.swift
       - path: Primuse/Services/Stats/PlayHistoryArchiver.swift
+      - path: Primuse/Views/Settings/ListeningHistoryCacheRow.swift
       - path: Primuse/Services/Library/ShuffleWeighting.swift
       # 情景推荐专辑:电视首页主视觉与手机、Mac 首页同一份推荐。
       - path: Primuse/Services/Library/AlbumRecommendationService.swift

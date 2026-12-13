@@ -1000,6 +1000,8 @@
 "source_file_cache" = "Pamięć podręczna plików źródeł";
 "source_file_cache_footer" = "Pamięć podręczna plików źródeł przechowuje pełne pliki pobrane ze źródeł muzyki, aby odtwarzać formaty takie jak WMA czy APE, a także pobrane pliki i okładki niektórych źródeł. Nie wlicza się do limitu pamięci podręcznej audio i w razie potrzeby jest pobierana ponownie.";
 "music_video_cache" = "Pamięć podręczna teledysków";
+"listening_history_cache" = "Pamięć podręczna historii słuchania";
+"listening_history_cache_confirm" = "Historia słuchania i liczba odtworzeń na tym urządzeniu zostaną zachowane.";
 "music_video_cache_footer" = "Pamięć podręczna teledysków przechowuje odtworzone teledyski i kopie przekonwertowane do formatu, który da się odtworzyć. Przy następnym odtworzeniu są pobierane ponownie.";
 "audio_cache_quarantine" = "Pamięć podręczna poprzedniego konta";
 "audio_cache_quarantine_footer" = "Pamięć podręczna poprzedniego konta to dźwięk zapisany przez źródło muzyki przed zmianą jego konta lub folderu z muzyką. Nie jest już używana do odtwarzania, usuwa się automatycznie po 7 dniach i można ją wyczyścić ręcznie.";

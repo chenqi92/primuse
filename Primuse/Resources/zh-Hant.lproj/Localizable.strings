@@ -935,6 +935,8 @@
 "source_file_cache" = "音樂來源檔案快取";
 "source_file_cache_footer" = "「音樂來源檔案快取」是播放 WMA、APE 這類需要完整檔案的格式時，從音樂來源整首下載的檔案，以及部分音樂來源的下載和封面。不計入音訊快取上限，清除後需要時會重新下載。";
 "music_video_cache" = "音樂影片快取";
+"listening_history_cache" = "聆聽記錄快取";
+"listening_history_cache_confirm" = "清除快取後會保留本機的聆聽記錄和播放次數。";
 "music_video_cache_footer" = "「音樂影片快取」是播放過的音樂影片，以及轉換成可播放格式的副本。清除後再次播放時會重新下載。";
 "audio_cache_quarantine" = "舊帳號的快取";
 "audio_cache_quarantine_footer" = "「舊帳號的快取」是音樂來源更換帳號或音樂資料夾之前快取的音訊，已不再用於播放，7 天後會自動清除，也可隨時手動清除。";

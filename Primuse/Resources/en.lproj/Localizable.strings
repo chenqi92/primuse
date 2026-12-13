@@ -960,6 +960,8 @@
 "source_file_cache" = "Source File Cache";
 "source_file_cache_footer" = "Source File Cache holds complete files downloaded from your music sources to play formats such as WMA or APE, plus some sources' downloads and cover images. It does not count toward the audio cache limit and is downloaded again when needed.";
 "music_video_cache" = "Music Video Cache";
+"listening_history_cache" = "Listening History Cache";
+"listening_history_cache_confirm" = "Your listening history and play counts on this device will be kept.";
 "music_video_cache_footer" = "Music Video Cache holds music videos you have played and copies converted to a playable format. They are downloaded again the next time you play them.";
 "audio_cache_quarantine" = "Previous Account Cache";
 "audio_cache_quarantine_footer" = "Previous Account Cache is audio a music source cached before you changed its account or music folder. It is no longer used for playback. It clears automatically after 7 days, or you can clear it now.";
