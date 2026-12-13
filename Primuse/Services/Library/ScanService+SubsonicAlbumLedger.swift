@@ -22,21 +22,25 @@ extension ScanService {
     func beginSubsonicAlbumLedgerWalk(
         source: MusicSource,
         connector: any ResumablePagedSongCatalogConnector,
+        generation: Int,
         stageSessionID: String,
         revision: String?
     ) async {
         guard source.type.isSubsonicFamily, let ledger = subsonicAlbumLedger else { return }
+        let sourceID = source.id
         var signatures: [String: String]?
         if let provider = connector as? any AlbumLedgerSignatureProviding {
             do {
-                signatures = try await provider.albumLedgerSignatures()
+                signatures = try await provider.albumLedgerSignatures { [weak self] in
+                    self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
+                }
             } catch {
                 if !OperationCancellationPolicy.isCancellation(error) {
                     plog("Subsonic album ledger: album listing failed source=\(source.id.prefix(8)): \(error.localizedDescription)")
                 }
             }
         }
-        let sourceID = source.id
+        guard isCurrentScan(sourceID, generation: generation), !Task.isCancelled else { return }
         let committed = syncStates[sourceID]?.catalogSyncMarker?.albumLedgerGeneration
         let serverCount = SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision)
         let listed = signatures

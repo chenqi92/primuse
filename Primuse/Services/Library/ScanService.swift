@@ -4,9 +4,7 @@ import PrimuseKit
 import os
 #if os(iOS)
 import BackgroundTasks
-#if os(iOS)
 import UIKit
-#endif
 #endif
 
 typealias ServerMirrorApplyFence = @MainActor () -> Bool
@@ -222,11 +220,11 @@ enum ScanExecutionProfilePolicy {
 protocol ScanBackgroundContinuation: AnyObject {
     var identifier: UUID { get }
     var isGranted: Bool { get }
-    func update(scannedCount: Int, totalCount: Int)
+    func update(scannedCount: Int, totalCount: Int, pagedComparisonCount: Int?)
     func updateAuxiliaryProgress(_ count: Int)
     /// 又走完了一个文件夹（里面不一定有新歌）：扫描确实在往前走。
     func noteActivity()
-    /// 要等服务器的那一步还在跑（`withContinuedProcessingHeartbeat`）：给系统记一格「还在干活」。
+    /// 准备阶段完成了一页，或仍在等服务器响应。
     func noteInFlightWork()
     func finish(scanCompleted: Bool)
 }
@@ -241,6 +239,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
     private var finished = false
     private var scannedCount: Int
     private var totalCount: Int
+    private var pagedComparisonCount: Int?
     private var auxiliaryCount = 0
     private var livenessTicks = 0
     private var lastProgressPublishedAt = Date.distantPast
@@ -256,6 +255,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         sourceName: String,
         scannedCount: Int,
         totalCount: Int,
+        pagedComparisonCount: Int?,
         started: @escaping () -> Void,
         expired: @escaping (ScanContinuedProcessingPolicy.Interruption) -> Void,
         progressTimeout: Duration = .seconds(20)
@@ -264,6 +264,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         self.sourceName = sourceName
         self.scannedCount = max(0, scannedCount)
         self.totalCount = max(0, totalCount)
+        self.pagedComparisonCount = pagedComparisonCount
         self.started = started
         self.expired = expired
         self.progressTimeout = progressTimeout
@@ -316,9 +317,12 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         }
     }
 
-    func update(scannedCount: Int, totalCount: Int) {
+    func update(scannedCount: Int, totalCount: Int, pagedComparisonCount: Int?) {
         guard !finished else { return }
-        if task != nil, scannedCount > self.scannedCount { restartProgressWatchdog() }
+        if task != nil, scannedCount > self.scannedCount || (pagedComparisonCount ?? 0) > (self.pagedComparisonCount ?? 0) {
+            restartProgressWatchdog()
+        }
+        self.pagedComparisonCount = pagedComparisonCount
         self.scannedCount = max(0, scannedCount)
         self.totalCount = max(0, totalCount)
         publishProgress(force: false)
@@ -338,7 +342,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         guard !finished, task != nil, totalCount > 0 else { return }
         livenessTicks += 1
         restartProgressWatchdog()
-        publishProgress(force: true)
+        publishProgress(force: false)
     }
 
     private func publishProgress(force: Bool) {
@@ -347,7 +351,8 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         guard force || now.timeIntervalSince(lastProgressPublishedAt) >= 1 else { return }
         lastProgressPublishedAt = now
         let units = ScanContinuedProcessingPolicy.reportedUnits(
-            scannedCount: scannedCount, totalCount: totalCount, auxiliaryCount: auxiliaryCount, livenessTicks: livenessTicks
+            scannedCount: scannedCount, totalCount: totalCount, auxiliaryCount: auxiliaryCount,
+            livenessTicks: livenessTicks, pagedComparisonCount: pagedComparisonCount
         )
         if units.completed > task.progress.completedUnitCount { restartProgressWatchdog() }
         task.progress.totalUnitCount = units.total
@@ -740,9 +745,17 @@ extension ScanService {
         /// A checkpoint may contain only an unfinished directory queue, before
         /// the scanner has discovered its first song.
         var hasPendingWork: Bool = false
+        var pagedComparisonCount: Int?
 
         var progress: Double {
             guard totalCount > 0 else { return 0 }
+            if let pagedComparisonCount {
+                let units = ScanContinuedProcessingPolicy.reportedUnits(
+                    scannedCount: scannedCount, totalCount: totalCount, auxiliaryCount: 0,
+                    livenessTicks: 0, pagedComparisonCount: pagedComparisonCount
+                )
+                return Double(units.completed) / Double(units.total)
+            }
             return Double(scannedCount) / Double(totalCount)
         }
 
@@ -1495,17 +1508,9 @@ extension ScanService {
         )
         let resumeSongs = checkpoint?.songs ?? []
         let resumesPagedCatalog = checkpoint?.subsonicCatalogState != nil
-        let resumedSnapshotProgress = checkpoint?.baiduSnapshotState.map {
-            BaiduSnapshotProgressPolicy.progress(for: $0)
-        }
-        let resumeCount = resumedSnapshotProgress?.completedCount
-            ?? checkpoint?.subsonicCatalogState?.stagedSongCount
-            ?? checkpoint?.scannedSongCount
-            ?? checkpoint?.songs.count
-            ?? 0
-        let resumeTotal = resumedSnapshotProgress?.totalCount
-            ?? checkpoint?.totalCount
-            ?? 0
+        var startingState = checkpoint.map(Self.pendingScanState) ?? ScanState(hasPendingWork: true)
+        let resumeCount = startingState.scannedCount
+        let resumeTotal = startingState.totalCount
 
         if !resumeSongs.isEmpty, !resumesPagedCatalog {
             // resume 阶段恢复 checkpoint 内容, 是部分扫描结果, 不应触发"已删除"
@@ -1541,13 +1546,9 @@ extension ScanService {
         }
 
         lastProgressFrameBySourceID[source.id] = nil
-        scanStates[source.id] = ScanState(
-            isScanning: true,
-            currentFile: String(localized: "source_diag_preparing_scan"),
-            scannedCount: resumeCount,
-            totalCount: resumeTotal,
-            hasPendingWork: true
-        )
+        startingState.isScanning = true
+        startingState.currentFile = String(localized: "source_diag_preparing_scan")
+        scanStates[source.id] = startingState
 
         // Make the scan intent durable before diagnose/login/connect can issue
         // network I/O. Existing progress for the same scope wins unchanged;
@@ -1790,6 +1791,7 @@ extension ScanService {
             sourceName: source.name,
             scannedCount: scannedCount,
             totalCount: totalCount,
+            pagedComparisonCount: scanStates[sourceID]?.pagedComparisonCount,
             started: { [weak self] in
                 // 时间已经由系统给出, 那条 ~30 秒的断言只剩下取消扫描的能力。
                 self?.endBackgroundTask(for: sourceID)
@@ -1831,19 +1833,6 @@ extension ScanService {
     private func forgetUserInitiatedScanIntent(for sourceID: String) {
         #if os(iOS)
         userInitiatedScanIntents.remove(sourceID)
-        #endif
-    }
-
-    private func updateContinuedProcessingProgress(
-        for sourceID: String,
-        scannedCount: Int,
-        totalCount: Int
-    ) {
-        #if os(iOS)
-        continuedScanSessions[sourceID]?.update(
-            scannedCount: scannedCount,
-            totalCount: totalCount
-        )
         #endif
     }
 
@@ -2447,6 +2436,9 @@ extension ScanService {
         advanceSyncStateMutationEpoch(for: sourceID, discardingState: false)
         scanStates[sourceID]?.isScanning = false
         scanStates[sourceID]?.hasPendingWork = checkpoints[sourceID] != nil
+        if let staged = checkpoints[sourceID]?.subsonicCatalogState {
+            scanStates[sourceID]?.scannedCount = staged.stagedSongCount
+        }
         let wasFolderScan = activeFolderScans.remove(sourceID) != nil
         if !automaticallyResumes {
             if !wasFolderScan { checkpoints[sourceID]?.isPausedByUser = true }
@@ -4518,9 +4510,7 @@ extension ScanService {
         defer { flushPagedPreview(sourceID: source.id, keepsBuffer: false) }
         let catalogPath = directories.first ?? "/"
         var pageSize = SubsonicCatalogPagingPolicy.pageSize
-        var pagedSeed = await withContinuedProcessingHeartbeat(sourceID: source.id) {
-            await preparePagedCatalogSeedFromCatalogOrModel(source: source, library: library, generation: generation)
-        }
+        var pagedSeed = PagedCatalogSeed(backing: .empty, songIDsByServerSongID: [:])
         let pagedFenceIsValid: () -> Bool = {
             do {
                 try self.checkScanCommitFence(
@@ -4555,7 +4545,7 @@ extension ScanService {
                 sourceID: source.id,
                 directories: directories,
                 songs: [],
-                totalCount: totalCount,
+                totalCount: Self.pagedWalkTotal(expected: totalCount, staged: snapshot.stagedSongCount, atEnd: snapshot.nextOffset == nil),
                 currentFile: currentFile,
                 directoryState: SourceScanResumeState(
                     pendingDirectories: [],
@@ -4593,13 +4583,11 @@ extension ScanService {
                 }
 
                 let initialRevision = try await connector.stableSongCatalogRevision()
-                try await enrichmentProvider?.beginCatalogEnrichment(scanID: enrichmentScanID, revision: initialRevision)
                 let preferredPageSize = try await connector.preferredSongCatalogPageSize()
                 pageSize = SubsonicCatalogPagingPolicy.resumedPageSize(
                     saved: resumeCheckpoint?.subsonicCatalogState?.pageSize,
                     preferred: preferredPageSize
                 )
-                let expectedCatalogCount = try await connector.expectedSongCatalogCount() ?? 0
                 try checkScanCommitFence(
                     sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
                     expectedScopeDirectories: directories, sourceStore: sourceStore
@@ -4612,35 +4600,31 @@ extension ScanService {
                     sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
                     expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
-                let canResume: Bool = {
-                    guard let persistedState,
-                          let storedSnapshot,
-                          initialRevision?.isEmpty == false,
-                          persistedState.schemaVersion
-                            == SubsonicCatalogResumeState.currentSchemaVersion,
-                          persistedState.pageSize == pageSize,
-                          persistedState.stageSessionID == storedSnapshot.stageSessionID,
-                          persistedState.catalogRevision == storedSnapshot.catalogRevision,
-                          storedSnapshot.scopeFingerprint == scopeFingerprint,
-                          toleratesCatalogDrift
-                            || storedSnapshot.catalogRevision == initialRevision,
-                          storedSnapshot.completedPageCount >= persistedState.completedPageCount,
-                          storedSnapshot.stagedSongCount >= persistedState.stagedSongCount,
-                          storedSnapshot.stagedItemCount >= (persistedState.stagedItemCount ?? 0),
-                          storedSnapshot.firstPageItemIDs == persistedState.firstPageItemIDs,
-                          resumeCheckpoint?.directoryState?.isUsable == true else {
-                        return false
-                    }
-                    return true
-                }()
+                let retained = Self.resumablePagedStage(
+                    storedSnapshot, checkpoint: resumeCheckpoint, source: source, scope: scopeFingerprint,
+                    pageSize: pageSize, revision: initialRevision
+                )
+                // 没有服务端修订号时，专辑缓存只在这次暂存会话内复用，不给歌曲目录伪造修订号。
+                let sessionID = retained?.stageSessionID ?? UUID().uuidString
+                let albumRevision = source.type.isSubsonicFamily && initialRevision?.isEmpty != false
+                    ? "stage:\(sessionID)" : initialRevision
+                try await enrichmentProvider?.beginCatalogEnrichment(scanID: enrichmentScanID, revision: albumRevision)
+                let expectedCatalogCount = try await connector.expectedSongCatalogCount() ?? 0
+                guard pagedFenceIsValid() else { return true }
 
                 var stageSnapshot: PagedSongCatalogStageSnapshot
-                if canResume, let storedSnapshot, toleratesCatalogDrift {
-                    if persistedState?.observedCatalogDrift == true {
+                if let storedSnapshot = retained, toleratesCatalogDrift {
+                    if persistedState?.observedCatalogDrift == true || initialRevision?.isEmpty != false {
                         catalogDriftObserved = true
                     }
+                    plog("↻ Paged scan resumed source=\(LogRedactionPolicy.digest(source.id)) staged=\(storedSnapshot.stagedSongCount) offset=\(storedSnapshot.nextOffset.map(String.init) ?? "end") versioned=\(initialRevision != nil)")
                     if storedSnapshot.catalogRevision == initialRevision {
                         stageSnapshot = storedSnapshot
+                        // 暂存页已提交、断点文件还没写完就被挂起。沿用磁盘上的位置，缺失的那页不作删除依据。
+                        if let persistedState, storedSnapshot.completedPageCount > persistedState.completedPageCount {
+                            catalogDriftObserved = true
+                            persistPagedCatalogState(stageSnapshot, totalCount: expectedCatalogCount, currentFile: "")
+                        }
                     } else {
                         catalogDriftObserved = true
                         plog("↻ \(source.name): catalogue moved since page \(storedSnapshot.completedPageCount); keeping \(storedSnapshot.stagedItemCount) staged row(s) and continuing")
@@ -4667,7 +4651,7 @@ extension ScanService {
                             currentFile: ""
                         )
                     }
-                } else if canResume, let storedSnapshot {
+                } else if let storedSnapshot = retained {
                     let verificationPage = try await connector.songCatalogPage(
                         from: catalogPath,
                         offset: 0,
@@ -4695,6 +4679,7 @@ extension ScanService {
                         scopeFingerprint: scopeFingerprint,
                         catalogRevision: initialRevision,
                         replacingStageSessionID: storedSnapshot?.stageSessionID,
+                        newStageSessionID: sessionID,
                         stagingStore: stagingStore,
                         sourceStore: sourceStore
                     )
@@ -4710,12 +4695,17 @@ extension ScanService {
                         throw PagedSongCatalogStagingError.missingStage
                     }
                     stageSnapshot = resetSnapshot
-                    // Subsonic 系从第一页走起的新会话:先记下整库专辑指纹,之后的扫描才能按专辑增量。
+                    publishPagedWalkStart(sourceID: source.id, expectedCount: expectedCatalogCount)
                     await withContinuedProcessingHeartbeat(sourceID: source.id) {
-                        await beginSubsonicAlbumLedgerWalk(source: source, connector: connector, stageSessionID: resetSnapshot.stageSessionID, revision: initialRevision)
+                        await beginSubsonicAlbumLedgerWalk(source: source, connector: connector, generation: generation, stageSessionID: resetSnapshot.stageSessionID, revision: initialRevision)
                     }
                 }
                 activeStageSessionID = stageSnapshot.stageSessionID
+                if stageSnapshot.nextOffset != nil, case .empty = pagedSeed.backing {
+                    pagedSeed = await withContinuedProcessingHeartbeat(sourceID: source.id) {
+                        await preparePagedCatalogSeedFromCatalogOrModel(source: source, library: library, generation: generation)
+                    }
+                }
 
                 var lastProgressPublishedAt = Date.distantPast
                 var terminalProbeOffset = stageSnapshot.nextOffset == nil
@@ -4881,6 +4871,7 @@ extension ScanService {
                     )
                     stageSnapshot = updatedStageSnapshot
                     await recordSubsonicAlbumLedgerPage(source: source, stageSessionID: stageSessionID, songs: page.songs)
+                    guard pagedFenceIsValid() else { return true }
                     driftReanchorsWithoutProgress = 0
                     if receivedItemCount == 0, page.songs.isEmpty, page.nextOffset == nil {
                         observedEmptyTerminalOffset = offset
@@ -4914,7 +4905,7 @@ extension ScanService {
                         sourceID: source.id,
                         scannedCount: stageSnapshot.stagedSongCount,
                         addedCount: stageSnapshot.addedSongCount,
-                        totalCount: expectedCatalogCount,
+                        totalCount: checkpoints[source.id]?.totalCount ?? expectedCatalogCount,
                         currentFile: displayFile,
                         lastPublishedAt: &lastProgressPublishedAt
                     )
@@ -4922,6 +4913,9 @@ extension ScanService {
 
                 // 页都走完了:攒着的预览先交,收尾比对与专辑补全可能还要等一阵。
                 flushPagedPreview(sourceID: source.id)
+                publishPagedComparisonProgress(
+                    stageSnapshot, comparedCount: checkpoints[source.id]?.subsonicCatalogState?.commitProgress?.comparedCount ?? 0
+                )
                 let finalRevisionBeforePage = try await connector.stableSongCatalogRevision()
                 if SubsonicCatalogPagingPolicy.needsTerminalProbe(
                     terminalOffset: terminalProbeOffset,
@@ -4996,6 +4990,7 @@ extension ScanService {
                         return true
                     }
 
+                if catalogDriftObserved { checkpoints[source.id]?.subsonicCatalogState?.observedCatalogDrift = true }
                 notePagedCatalogFinalizingProgress(sourceID: source.id, generation: generation)
                 let enrichment = try await enrichmentProvider?.finishCatalogEnrichment(scanID: enrichmentScanID) { [weak self] count in
                     await self?.updateCatalogPreparationProgress(sourceID: source.id, generation: generation, count: count)
@@ -5267,10 +5262,7 @@ extension ScanService {
                 if pagedFenceIsValid() {
                     try? await waitForCheckpointPersistence()
                     if pagedFenceIsValid() {
-                        recordScanInterruption(
-                            sourceID: source.id,
-                            scannedCount: 0
-                        )
+                        recordScanInterruption(sourceID: source.id, scannedCount: checkpoints[source.id]?.subsonicCatalogState?.stagedSongCount)
                     }
                 }
                 return true
@@ -5280,7 +5272,8 @@ extension ScanService {
                 guard pagedFenceIsValid() else { return true }
                 finishScanWithFailure(
                     source: source, error: error,
-                    message: sourceManager.scanFailureMessage(for: error, source: source), scannedCount: 0,
+                    message: sourceManager.scanFailureMessage(for: error, source: source),
+                    scannedCount: checkpoints[source.id]?.subsonicCatalogState?.stagedSongCount,
                     sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService
                 )
                 return true
@@ -5298,6 +5291,7 @@ extension ScanService {
         scopeFingerprint: String,
         catalogRevision: String?,
         replacingStageSessionID: String?,
+        newStageSessionID: String = UUID().uuidString,
         stagingStore: PagedSongCatalogStagingStore?,
         sourceStore: SourcesStore
     ) async throws -> String? {
@@ -5310,12 +5304,11 @@ extension ScanService {
         )
         var resetSessionID: String?
         if let stagingStore {
-            let nextSessionID = UUID().uuidString
-            resetSessionID = nextSessionID
+            resetSessionID = newStageSessionID
             try await Task.detached(priority: .utility) {
                 try stagingStore.reset(
                     sourceID: sourceID,
-                    stageSessionID: nextSessionID,
+                    stageSessionID: newStageSessionID,
                     ownerGeneration: generation,
                     replacingStageSessionID: replacingStageSessionID,
                     scopeFingerprint: scopeFingerprint,
@@ -6156,17 +6149,14 @@ extension ScanService {
         }
         state.totalCount = totalCount
         state.currentFile = currentFile
+        state.pagedComparisonCount = checkpoints[sourceID]?.subsonicCatalogState.map { $0.commitProgress?.comparedCount ?? 0 }
         state.failureMessage = nil
         state.reconciliationMessage = nil
         // One dictionary write produces one observation change instead of
         // publishing each ScanState field independently.
         scanStates[sourceID] = state
         lastPublishedAt = now
-        updateContinuedProcessingProgress(
-            for: sourceID,
-            scannedCount: scannedCount,
-            totalCount: totalCount
-        )
+        publishContinuedScanProgress(sourceID: sourceID, state: state)
     }
 
     func recordScanFailure(
@@ -6232,8 +6222,10 @@ extension ScanService {
         let snapshotProgress = checkpoint.baiduSnapshotState.map { BaiduSnapshotProgressPolicy.progress(for: $0) }
         return ScanState(
             isScanning: false, currentFile: checkpoint.currentFile,
-            scannedCount: snapshotProgress?.completedCount ?? checkpoint.scannedSongCount ?? checkpoint.songs.count,
-            totalCount: snapshotProgress?.totalCount ?? checkpoint.totalCount, hasPendingWork: true
+            scannedCount: snapshotProgress?.completedCount ?? checkpoint.subsonicCatalogState?.stagedSongCount
+                ?? checkpoint.scannedSongCount ?? checkpoint.songs.count,
+            totalCount: snapshotProgress?.totalCount ?? checkpoint.totalCount, hasPendingWork: true,
+            pagedComparisonCount: checkpoint.subsonicCatalogState.map { $0.commitProgress?.comparedCount ?? 0 }
         )
     }
 
@@ -6533,7 +6525,7 @@ extension ScanService {
     }
 
     @discardableResult
-    private func persistCheckpoints(force: Bool = false) -> Task<Bool, Never>? {
+    func persistCheckpoints(force: Bool = false) -> Task<Bool, Never>? {
         let now = Date()
         let interval = ScanCheckpointPersistencePolicy.interval(
             encodedByteCount: lastCheckpointEncodedByteCount,

@@ -1,6 +1,42 @@
 import Foundation
 import GRDB
 
+/// 暂存行从 0 连续编号。已比对的行里既有无需改动的行，也有已经等到曲库确认的写入。
+public struct PagedCatalogCommitProgress: Codable, Equatable, Sendable {
+    public let comparedCount: Int
+    public let changedCount: Int
+    public let catalogCursor: LibraryCatalogChangeCursor
+    private let albumDigest: SubsonicAlbumCatalogDigest?
+
+    public init(comparedCount: Int, changedCount: Int, catalogCursor: LibraryCatalogChangeCursor, albumDigest: SubsonicAlbumCatalogDigest?) {
+        self.comparedCount = comparedCount
+        self.changedCount = changedCount
+        self.catalogCursor = catalogCursor
+        self.albumDigest = albumDigest
+    }
+
+    public func matches(stagedCount: Int, albumDigest: SubsonicAlbumCatalogDigest?) -> Bool {
+        comparedCount > 0 && comparedCount <= stagedCount && (0...comparedCount).contains(changedCount)
+            && self.albumDigest == albumDigest && catalogCursor.seq >= 0 && catalogCursor.seq < Int64.max
+    }
+
+    /// 同样多的专辑也可能换过版本或艺人。每次收尾只算一次，逐张累加，不排序、不复制整份专辑表。
+    public static func digest(for enrichment: ServerCatalogEnrichment?) throws -> SubsonicAlbumCatalogDigest? {
+        guard let enrichment, !enrichment.albums.isEmpty else { return nil }
+        var builder = SubsonicAlbumCatalogDigestBuilder()
+        let scope = enrichment.hasOverlappingLibraries ? "overlapping" : "distinct"
+        for (key, album) in enrichment.albums {
+            if builder.albumCount.isMultiple(of: 500) { try Task.checkCancellation() }
+            builder.add(scope: scope, fields: [
+                key, album.artist, album.artists?.joined(separator: "\u{1E}"),
+                album.created.map { String($0.timeIntervalSinceReferenceDate.bitPattern) },
+                album.libraryID, album.releaseType, album.version
+            ])
+        }
+        return builder.digest
+    }
+}
+
 /// 分页收尾提交里的一批「有变化的行」:最多 `limit` 首,连同下一批从哪里接着读的游标。
 /// 整份暂存表不再一次读成 `[Song]`:收尾提交按这个游标一批一批读、一批一批落地。
 public struct PagedSongCatalogChangedBatch: Sendable {
@@ -100,6 +136,27 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
 }
 
 extension PagedSongCatalogStagingStore {
+    /// 取消时，已经交给曲库的一批可能在断点落盘之后才写完。只有改动全在接下来要重读的
+    /// 这一批里，才继续沿用之前确认的位置。按 orderKey 只读一批 id，不扫描整个暂存表。
+    public func nextComparisonContainsAllChanges(
+        sourceID: String, startingAt orderKey: Int, changedIDs: [String]
+    ) throws -> Bool {
+        guard !changedIDs.isEmpty else { return true }
+        guard changedIDs.count <= LibraryScale.maxMaterializedRows else { return false }
+        return try database.read { db in
+            var remaining = Set(changedIDs)
+            let rows = try String.fetchCursor(db, sql: """
+                SELECT songID FROM pagedCatalogSongs
+                WHERE sourceID = ? AND orderKey >= ? ORDER BY orderKey ASC LIMIT ?
+                """, arguments: [sourceID, orderKey, LibraryScale.maxMaterializedRows])
+            while let id = try rows.next() {
+                remaining.remove(id)
+                if remaining.isEmpty { return true }
+            }
+            return false
+        }
+    }
+
     /// 与 `delta` 同一套比对(套补全、与库里已有的行合并、不同才算改),但只往前读到攒够 `limit` 首有变化的行为止,
     /// 返回这一批和游标,调用方落地之后再要下一批。每次调用是一次短读事务,不跨主线程的等待持有。
     ///
@@ -111,6 +168,7 @@ extension PagedSongCatalogStagingStore {
         limit: Int,
         enrichment: ServerCatalogEnrichment? = nil,
         readBatchSize: Int = 500,
+        comparisonLimit: Int = .max,
         differences: PagedSongCatalogFieldDifferences? = nil,
         existingSongsByID: ([String]) throws -> [String: Song]
     ) throws -> PagedSongCatalogChangedBatch {
@@ -127,7 +185,9 @@ extension PagedSongCatalogStagingStore {
             var lastOrderKey = afterOrderKey
             var scanned = 0
             var reachedEnd = false
-            while upserts.count < safeLimit {
+            // 没有变化的几十万行也要定期交回游标，避免每次中断都重读整个前缀。
+            let maxRows = max(1, comparisonLimit)
+            while upserts.count < safeLimit, scanned < maxRows {
                 try Task.checkCancellation()
                 // 每读一段就放掉这一段留下的自动释放对象(解码暂存的 JSON、按 id 取库里那一行、合并):变化很少时一次调用要
                 // 走完整个暂存区(真机 34 万行),不放就一直攒到调用结束 —— 真机 d10 在这七十多秒里涨了约 480 MB,提交一完
@@ -139,7 +199,7 @@ extension PagedSongCatalogStagingStore {
                             SELECT orderKey, payload FROM pagedCatalogSongs
                             WHERE sourceID = ? AND orderKey > ? ORDER BY orderKey ASC LIMIT ?
                             """,
-                        arguments: [sourceID, lastOrderKey, readSize]
+                        arguments: [sourceID, lastOrderKey, min(readSize, maxRows - scanned)]
                     )
                     guard !rows.isEmpty else {
                         reachedEnd = true
@@ -176,7 +236,7 @@ extension PagedSongCatalogStagingStore {
                             upserts.append(song)
                         }
                     }
-                    if processedAll, rows.count < readSize {
+                    if processedAll, rows.count < readSize, scanned < maxRows {
                         reachedEnd = true
                         return true
                     }

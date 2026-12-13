@@ -11,15 +11,18 @@ import sys
 from pathlib import Path
 root, output, source_path = map(Path, sys.argv[1:])
 source = source_path.read_text()
-start = source.index('@MainActor\nprivate protocol ScanBackgroundContinuation')
+start = source.index('@MainActor\nprotocol ScanBackgroundContinuation')
 end = source.index('/// Manages music source scanning state and tasks.', start)
 session = '\n'.join(line for line in source[start:end].splitlines()
                     if not line.startswith(('#if', '#endif')))
 policy = (root / 'PrimuseKit/Sources/PrimuseKit/Sources/Scan/SceneTransitionScanQuiescePolicy.swift').read_text()
+paging = (root / 'PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift').read_text()
+limit = next(line for line in paging.splitlines() if 'static let maximumSongCount =' in line)
 context = (root / 'PrimuseKit/Sources/PrimuseKit/Models/SourceSyncState.swift').read_text()
 start = context.index('public enum BaiduSnapshotExecutionContext:')
 end = context.index('\n}', start) + 2
-shared = 'import Foundation\n' + context[start:end] + '\n' + policy + '\n'
+shared = ('import Foundation\n' + context[start:end] + '\n'
+          + 'enum SubsonicCatalogPagingPolicy {\n' + limit + '\n}\n' + policy + '\n')
 fixtures = (root / 'scripts/ScanContinuedProcessingSmoke.swift').read_text()
 (output / 'Smoke.swift').write_text(shared + session + '\n' + fixtures)
 (output / 'Native.swift').write_text(

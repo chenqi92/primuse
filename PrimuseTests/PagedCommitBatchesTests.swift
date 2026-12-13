@@ -24,6 +24,15 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         ScanService.continuedProcessingHeartbeatIntervalForTesting = nil
         ScanService.pagedPreviewPublishesForTesting = nil
         ConnectorScanner.dateAddedForNewRowsForTesting = nil
+        // 扫描结束时，暂存页的清理仍可能在后台占用同一临时目录。
+        await withCheckedContinuation { finished in
+            SourceCacheReclamationQueue.enqueue { finished.resume() }
+        }
+        for library in libraries {
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+        }
+        libraries = []
         try await super.tearDown()
     }
 
@@ -68,12 +77,34 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(pending, 0)
     }
 
+    func testMergedWritesCanTakeOverAMinuteWithoutAcknowledgingPartialRows() async throws {
+        let clock = FakeClock()
+        var steps = 0
+        var progress = 0
+        let outcome = try await PagedCommitAcknowledgementWait.run(
+            pendingCount: { 80_000 },
+            committedChunks: { steps / 3 },
+            onProgress: { progress += 1 },
+            mirrorHasFailed: { false },
+            waitStep: {
+                steps += 1
+                clock.advance(5)
+                return steps == 20
+            },
+            now: { clock.instant }
+        )
+        XCTAssertEqual(outcome, .acknowledged)
+        XCTAssertEqual(steps, 20, "partial writes must not release the acknowledgement fence")
+        XCTAssertEqual(progress, 6, "only a new durable chunk is progress")
+    }
+
     func testAcknowledgementWaitStopsAtOnceWhenTheMirrorFailed() async throws {
         let clock = FakeClock()
         var failed = false
         var steps = 0
         let outcome = try await PagedCommitAcknowledgementWait.run(
             pendingCount: { failed ? 0 : 50 },
+            onProgress: { XCTFail("a failed mirror clearing its queue cannot report progress") },
             mirrorHasFailed: { failed },
             waitStep: {
                 steps += 1
@@ -88,6 +119,12 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
     }
 
     // MARK: 整条路径
+
+    func testPagedTotalTracksUnderestimatesWithoutGuessingUnknownTotals() {
+        XCTAssertEqual(ScanService.pagedWalkTotal(expected: 343_210, staged: 360_000, atEnd: false), 360_000)
+        XCTAssertEqual(ScanService.pagedWalkTotal(expected: 0, staged: 360_000, atEnd: false), 0)
+        XCTAssertEqual(ScanService.pagedWalkTotal(expected: 400_000, staged: 361_668, atEnd: true), 361_668)
+    }
 
     private func makeRig(
         _ label: String, items: [EnrichingPagedServerCatalogConnector.Entry], enriches: Bool, library: MusicLibrary,
@@ -104,17 +141,19 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         let scan = ScanService(
             fileManager: ScanStateRootFileManager(root: root),
             connectorProvider: { _ in connector },
-            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
         )
         scan.serverCatalogRemovalModeHandler = { _ in .immediate }
         return (scan, store, manager)
     }
 
     private func runScan(
-        _ rig: (scan: ScanService, store: SourcesStore, manager: SourceManager), server: MusicSource, library: MusicLibrary
+        _ rig: (scan: ScanService, store: SourcesStore, manager: SourceManager), server: MusicSource, library: MusicLibrary,
+        mode: SourceSyncMode = .deep
     ) async throws {
         XCTAssertTrue(rig.scan.scanSource(
-            server, mode: .deep, sourceManager: rig.manager, library: library, sourceStore: rig.store,
+            server, mode: mode, sourceManager: rig.manager, library: library, sourceStore: rig.store,
             requestsContinuedProcessing: false
         ))
         await rig.scan.waitForActiveScansToComplete()
@@ -237,19 +276,95 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
 
         ScanService.pagedBatchedCommitThresholdForTesting = 0
         ScanService.pagedCommitBatchSizeForTesting = 3
-        ScanService.pagedCommitFailAfterBatchesForTesting = 1
+        ScanService.pagedCommitFailAfterBatchesForTesting = 2
         let rig = makeRig("s2-resume-run", items: scenario.nextItems, enriches: true, library: library, server: server)
+        var savedBeforeLastWrite: PagedCatalogCommitProgress?
+        ScanService.pagedCommitEventsForTesting = { event in
+            if event.hasPrefix("batch ") {
+                savedBeforeLastWrite = rig.scan.checkpoints[server.id]?.subsonicCatalogState?.commitProgress
+            }
+        }
         try await runScan(rig, server: server, library: library)
+        ScanService.pagedCommitEventsForTesting = nil
         let interrupted = rig.scan.scanStates[server.id]
         XCTAssertEqual(interrupted?.isScanning, false, "the scan stopped")
+        XCTAssertEqual(interrupted?.scannedCount, scenario.nextItems.count)
+        XCTAssertEqual(rig.scan.checkpoints[server.id]?.subsonicCatalogState?.commitProgress?.comparedCount, 6)
         XCTAssertEqual(interrupted?.hasPendingWork, true, "the checkpoint is kept so the scan can resume")
         // 删除还没发生:两首要删的歌和页内入库的新歌都在。
         XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, before + 2, "no removal before the last batch")
 
+        // 模拟第二批在保存断点后才写入。恢复时第二批要重看，第一批仍然可以跳过。
+        XCTAssertEqual(savedBeforeLastWrite?.comparedCount, 3)
+        rig.scan.checkpoints[server.id]?.subsonicCatalogState?.commitProgress = savedBeforeLastWrite
         ScanService.pagedCommitFailAfterBatchesForTesting = nil
-        try await runScan(rig, server: server, library: library)
+        let reads = CompareCounter()
+        ScanService.pagedCommitReadBatchSizeForTesting = 1
+        ScanService.pagedCommitCompareChunkForTesting = { _ = reads.increment() }
+        try await runScan(rig, server: server, library: library, mode: .automatic)
+        XCTAssertEqual(reads.count, scenario.nextItems.count - 3, "the confirmed prefix is not compared again")
         XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, scenario.nextItems.count, "the resumed scan converges")
         XCTAssertNil(rig.scan.scanStates[server.id]?.failureMessage)
+    }
+
+    func testUnversionedSubsonicRestartsAtTheSavedPageAndThenResumesOnlyTheRemainingCommit() async throws {
+        let scenario = try await makeScenario("unversioned")
+        let trio = try await launchTrio(scenario.storage, "unversioned")
+        let library = trio.released
+        try await waitUntilSmallStateIsWritable(library)
+        let server = scenario.server
+        let root = directory.appendingPathComponent("unversioned-rig")
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(server)
+        let connector = EnrichingPagedServerCatalogConnector(
+            sourceID: server.id, entries: scenario.nextItems, pageWidth: 5, enriches: true,
+            capsPageWidth: true, reportsRevision: false, interruptOnceAtOffset: 10
+        )
+        let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
+        func service() -> ScanService {
+            let scan = ScanService(
+                fileManager: ScanStateRootFileManager(root: root),
+                connectorProvider: { _ in connector },
+                diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) },
+                reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+            )
+            scan.serverCatalogRemovalModeHandler = { _ in .immediate }
+            return scan
+        }
+        let first = service()
+        try await runScan((first, store, manager), server: server, library: library)
+        XCTAssertEqual(first.scanStates[server.id]?.scannedCount, 10)
+        let session = try XCTUnwrap(first.checkpoints[server.id]?.subsonicCatalogState?.stageSessionID)
+        let persisted = await first.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(persisted, true)
+
+        ScanService.pagedBatchedCommitThresholdForTesting = 0
+        ScanService.pagedCommitBatchSizeForTesting = 3
+        ScanService.pagedCommitFailAfterBatchesForTesting = 2
+        let second = service()
+        XCTAssertEqual(second.scanStates[server.id]?.scannedCount, 10, "the source card survives a cold start")
+        try await runScan((second, store, manager), server: server, library: library, mode: .automatic)
+        XCTAssertEqual(second.checkpoints[server.id]?.subsonicCatalogState?.stageSessionID, session)
+        XCTAssertEqual(second.checkpoints[server.id]?.subsonicCatalogState?.commitProgress?.comparedCount, 6)
+        second.cancelScan(for: server.id, automaticallyResumes: false)
+        let paused = await second.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(paused, true)
+
+        let third = service()
+        XCTAssertEqual(third.scanStates[server.id]?.scannedCount, 12)
+        XCTAssertFalse(third.hasResumableScanWork, "explicit pause requires a tap")
+        let reads = CompareCounter()
+        ScanService.pagedCommitReadBatchSizeForTesting = 1
+        ScanService.pagedCommitCompareChunkForTesting = { _ = reads.increment() }
+        ScanService.pagedCommitFailAfterBatchesForTesting = nil
+        try await runScan((third, store, manager), server: server, library: library, mode: .automatic)
+        let offsets = await connector.requestedOffsets
+        XCTAssertEqual(offsets, [0, 5, 10, 10, 12, 0, 12, 0], "only the head and tail are probed again")
+        let revisions = await connector.albumRevisions
+        XCTAssertEqual(revisions, Array(repeating: "stage:\(session)", count: 3))
+        XCTAssertEqual(reads.count, 6)
+        XCTAssertNil(third.checkpoints[server.id])
+        XCTAssertEqual(library.songCountsBySourceID()[server.id], 14, "a resumed unversioned walk cannot confirm removals")
     }
 
     /// 轮到删除时目录答不了:「答不了」不是「没有要删的」,也不是「可以删」。一首都不删,断点留着,下一轮收完。
@@ -407,6 +522,7 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(observedFinalizingFiles.allSatisfy { !$0.isEmpty }, "empty terminal probe page must not blank currentFile")
         #if os(iOS)
         XCTAssertGreaterThan(continuation.activityCalls + continuation.auxiliaryCounts.count, 0)
+        XCTAssertEqual(continuation.comparisons.filter { $0 > 0 }, [4, 8, 10])
         #endif
         let marker = rig.scan.syncStates[server.id]?.catalogSyncMarker
         XCTAssertNotNil(marker?.catalogRevision)
@@ -472,10 +588,9 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertNil(coalescedRig.scan.pagedPreviewBuffers[server.id], "nothing is left pending after the walk")
     }
 
-    /// 按几十万首的曲库走 `makeFourChangedPagesScenario`,第四页(偏移 15)一直不回来,像翻到后面要等很久的服务器。
-    /// 返回时前三页都已暂存:第一页已经交了,第二、三页攒着。
+    /// 让指定页一直不回来。默认卡在第四页，第一页已经交了，第二、三页攒着。
     private func startWalkHeldAtThePageThatDoesNotReturn(
-        _ name: String
+        _ name: String, blockAtOffset: Int = 15, onStart: (ScanService, String) -> Void = { _, _ in }
     ) async throws -> (scan: ScanService, library: MusicLibrary, server: MusicSource, connector: EnrichingPagedServerCatalogConnector) {
         let scenario = try await makeFourChangedPagesScenario(name)
         let trio = try await launchTrio(scenario.storage, name)
@@ -489,27 +604,44 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         store.add(server)
         let connector = EnrichingPagedServerCatalogConnector(
             sourceID: server.id, entries: scenario.nextItems, pageWidth: 5, enriches: true, capsPageWidth: true,
-            blockAtOffset: 15
+            blockAtOffset: blockAtOffset
         )
         let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
         let scan = ScanService(
             fileManager: ScanStateRootFileManager(root: root),
             connectorProvider: { _ in connector },
-            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
         )
         XCTAssertTrue(scan.scanSource(
             server, mode: .deep, sourceManager: manager, library: library, sourceStore: store,
             requestsContinuedProcessing: false
         ))
+        onStart(scan, server.id)
         let deadline = ContinuousClock.now + .seconds(30)
         while await connector.blockedRequests == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
         let blockedRequests = await connector.blockedRequests
         XCTAssertEqual(blockedRequests, 1, "the walk reached the page that does not come back")
-        XCTAssertNotNil(scan.pagedPreviewBuffers[server.id], "pages two and three are held")
+        if blockAtOffset == 15 { XCTAssertNotNil(scan.pagedPreviewBuffers[server.id], "pages two and three are held") }
         return (scan, library, server, connector)
     }
+
+    #if os(iOS)
+    func testKnownTotalReachesSystemBeforeTheFirstSongPageReturns() async throws {
+        let continuation = RecordingContinuation()
+        let walk = try await startWalkHeldAtThePageThatDoesNotReturn("s2-preparation", blockAtOffset: 0) { scan, id in
+            scan.continuedScanSessions[id] = continuation
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(continuation.preparingTotal, 17)
+        XCTAssertGreaterThan(continuation.inFlightCalls, 0)
+        XCTAssertEqual(walk.scan.scanStates[walk.server.id]?.scannedCount, 0)
+        walk.scan.cancelScan(for: walk.server.id, automaticallyResumes: false)
+        await walk.scan.waitForActiveScansToComplete()
+    }
+    #endif
 
     private func assertHeldPagesLanded(_ landed: Set<String>, server: MusicSource, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(
@@ -557,7 +689,12 @@ private final class RecordingContinuation: ScanBackgroundContinuation {
     var activityCalls = 0
     var inFlightCalls = 0
     var auxiliaryCounts: [Int] = []
-    func update(scannedCount: Int, totalCount: Int) {}
+    var comparisons: [Int] = []
+    var preparingTotal: Int?
+    func update(scannedCount: Int, totalCount: Int, pagedComparisonCount: Int?) {
+        if scannedCount == 0, pagedComparisonCount == 0 { preparingTotal = totalCount }
+        if let pagedComparisonCount { comparisons.append(pagedComparisonCount) }
+    }
     func updateAuxiliaryProgress(_ count: Int) { auxiliaryCounts.append(count) }
     func noteActivity() { activityCalls += 1 }
     func noteInFlightWork() { inFlightCalls += 1 }
@@ -591,10 +728,15 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     /// 服务器自己按 `pageWidth` 截页(要 500 首也只给这么多),一轮走查就有好几页。
     private let capsPageWidth: Bool
     private(set) var blockedRequests = 0
+    private let reportsRevision: Bool
+    private var interruptOnceAtOffset: Int?
+    private(set) var requestedOffsets: [Int] = []
+    private(set) var albumRevisions: [String?] = []
 
     init(
         sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool, reportsExpectedCount: Bool = true,
-        capsPageWidth: Bool = false, blockAtOffset: Int? = nil
+        capsPageWidth: Bool = false, blockAtOffset: Int? = nil, reportsRevision: Bool = true,
+        interruptOnceAtOffset: Int? = nil
     ) {
         self.sourceID = sourceID
         self.entries = entries
@@ -603,6 +745,8 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
         self.reportsExpectedCount = reportsExpectedCount
         self.blockAtOffset = blockAtOffset
         self.capsPageWidth = capsPageWidth
+        self.reportsRevision = reportsRevision
+        self.interruptOnceAtOffset = interruptOnceAtOffset
     }
 
     func connect() async throws {}
@@ -614,7 +758,8 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
 
     func preferredSongCatalogPageSize() async throws -> Int { pageWidth }
     func stableSongCatalogRevision() async throws -> String? {
-        "rev-\(entries.map { "\($0.itemID):\($0.title)" }.joined(separator: ","))"
+        guard reportsRevision else { return nil }
+        return "rev-\(entries.map { "\($0.itemID):\($0.title)" }.joined(separator: ","))"
     }
     func expectedSongCatalogCount() async throws -> Int? { reportsExpectedCount ? entries.count : nil }
 
@@ -623,6 +768,11 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     }
 
     func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
+        requestedOffsets.append(offset)
+        if offset == interruptOnceAtOffset {
+            interruptOnceAtOffset = nil
+            throw CancellationError()
+        }
         if offset == blockAtOffset {
             blockedRequests += 1
             try await Task.sleep(for: .seconds(120))
@@ -649,7 +799,9 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
         return PagedSongCatalogPage(songs: scanned, itemIDs: slice.map(\.itemID), nextOffset: nextOffset)
     }
 
-    func beginCatalogEnrichment(scanID: UUID, revision: String?) async throws {}
+    func beginCatalogEnrichment(scanID: UUID, revision: String?) async throws {
+        albumRevisions.append(revision)
+    }
 
     func finishCatalogEnrichment(
         scanID: UUID, progress: (@Sendable (Int) async -> Void)?

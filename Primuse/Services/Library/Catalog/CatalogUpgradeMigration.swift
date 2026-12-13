@@ -119,6 +119,8 @@ struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
     var frozenReads = 0
     var unreadableSpells = 0
     var appliedOperations = 0
+    /// 写入合并后，每个成功提交的分块都计数。整批确认仍然只在最后一个分块之后发出。
+    var committedWriteChunks = 0
     var skippedOperations = 0
     var overflows = 0
     var failures = 0

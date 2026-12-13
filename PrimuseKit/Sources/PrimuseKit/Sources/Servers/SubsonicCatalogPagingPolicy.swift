@@ -20,6 +20,8 @@ public struct SubsonicCatalogResumeState: Codable, Equatable, Sendable {
     /// Set once a drift-tolerant walk re-anchored on a moved catalogue. Its
     /// result may then only add and update rows, even after a relaunch.
     public var observedCatalogDrift: Bool?
+    /// 只在暂存已经到末页、对应的曲库写入已确认后记录。旧断点从第一行比对。
+    public var commitProgress: PagedCatalogCommitProgress?
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -158,10 +160,7 @@ public enum SubsonicCatalogPagingPolicy {
         count <= maximumSongCount
     }
 
-    public static func canResume(
-        _ state: SubsonicCatalogResumeState?,
-        stagedSongCount: Int
-    ) -> Bool {
+    public static func canResume(_ state: SubsonicCatalogResumeState?, stagedSongCount: Int) -> Bool {
         state?.isUsable(stagedSongCount: stagedSongCount) == true
     }
 }

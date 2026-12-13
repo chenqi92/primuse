@@ -23,10 +23,9 @@ struct PagedBatchedCommit {
     let expectedCount: Int
 }
 
-/// 分批提交停下来时扫描报告的错误。都是可续的失败:断点与暂存页留着,不删歌、不写同步状态,下一轮从收尾那一步重来
-/// (已经落地的批是幂等的合并,重算时它们不再算「有变化」)。文字沿用 `Unable to persist the music library` 的口径。
+/// 分批提交的可恢复错误。暂存页与上次确认的比对位置留给下一轮。
 enum PagedBatchedCommitFailure {
-    /// 目录的写入 60 秒内一条也没被确认。
+    /// 目录 60 秒内没有写入新分块，也没有确认新的批次。
     static let stalled = SourceError.connectionFailed(
         "Unable to persist the music library: catalogue writes made no progress for 60 s"
     )
@@ -40,7 +39,7 @@ enum PagedBatchedCommitFailure {
     )
 }
 
-/// 等目录确认一批写入:每 5 秒问一次,只要待确认的条数还在减少就接着等,60 秒没有任何进展、或者目录报告失败就停。
+/// 等目录确认一批写入。合并后的大批次可以花几分钟才整体确认，期间以实际提交的分块判断是否仍在前进。
 /// 与时钟、条数、等待都解耦,测试里用假时钟推进。
 enum PagedCommitAcknowledgementWait {
     enum Outcome: Equatable {
@@ -53,11 +52,14 @@ enum PagedCommitAcknowledgementWait {
     static func run(
         patience: Duration = .seconds(60),
         pendingCount: () -> Int,
+        committedChunks: () -> Int = { 0 },
+        onProgress: () -> Void = {},
         mirrorHasFailed: () -> Bool,
         waitStep: () async -> Bool,
         now: () -> ContinuousClock.Instant
     ) async throws -> Outcome {
         var lowest = pendingCount()
+        var committed = committedChunks()
         var lastProgress = now()
         while true {
             try Task.checkCancellation()
@@ -65,10 +67,14 @@ enum PagedCommitAcknowledgementWait {
             if mirrorHasFailed() { return .mirrorFailed }
             if pendingCount() == 0 { return .acknowledged }
             if await waitStep() { return mirrorHasFailed() ? .mirrorFailed : .acknowledged }
+            if mirrorHasFailed() { return .mirrorFailed }
             let current = pendingCount()
-            if current < lowest {
-                lowest = current
+            let chunks = committedChunks()
+            if current < lowest || chunks > committed {
+                lowest = min(lowest, current)
+                committed = chunks
                 lastProgress = now()
+                onProgress()
             } else if now() - lastProgress >= patience {
                 return .noProgress
             }
@@ -136,6 +142,8 @@ extension ScanService {
         let outcome = try await PagedCommitAcknowledgementWait.run(
             patience: Self.pagedCommitAcknowledgementPatience,
             pendingCount: { writes.pendingCount },
+            committedChunks: { mirror.statistics.committedWriteChunks },
+            onProgress: { notePagedWorkProgress(sourceID: sourceID, generation: generation) },
             mirrorHasFailed: { !writes.answersLikeMemory || mirror.statistics.failures > failureBaseline },
             waitStep: { await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(5)) },
             now: { ContinuousClock.now }
@@ -153,8 +161,7 @@ extension ScanService {
     /// 写进目录,每批等目录确认再读下一批;全部落完、栅栏还成立,才按「库里有、暂存里没有」流式算出要删的 id 并删,
     /// 之后写同步状态、清断点、收尾维护。内存里同时只有一批歌、一份 128 位指纹的暂存索引和缺席的 id。
     ///
-    /// 任何一步停下(取消、被新一轮取代、被杀、目录不再确认写入)都是可续的:已落地的批是幂等的合并,没有删过任何歌,
-    /// 没有写过同步状态,断点与暂存页都留着,下一轮从收尾重算。
+    /// 同一份暂存和曲库才可跳过已确认的前缀。删除和同步状态始终等全部比对完成后再处理。
     func commitPagedStageInBatches(_ commit: PagedBatchedCommit, onCommitted: () -> Void) async throws {
         let source = commit.source
         let sourceID = source.id
@@ -188,10 +195,19 @@ extension ScanService {
         #else
         let readBatchSize = 500
         #endif
-        var cursor = -1
+        let albumDigest = try await Self.detachedForwardingCancellation {
+            try PagedCatalogCommitProgress.digest(for: enrichment)
+        }
+        let resumed = try await resumedCommitProgress(commit, albumDigest: albumDigest)
+        try stillCurrent()
+        var cursor = (resumed?.comparedCount ?? 0) - 1
         var batchCount = 0
         var largestBatch = 0
-        var landedRows = 0
+        var landedRows = resumed?.changedCount ?? 0
+        if let resumed {
+            plog("↻ Paged commit resumed source=\(LogRedactionPolicy.digest(sourceID)) compared=\(resumed.comparedCount) staged=\(commit.stageSnapshot.stagedSongCount)")
+        }
+        publishPagedComparisonProgress(commit.stageSnapshot, comparedCount: cursor + 1)
         while true {
             try stillCurrent()
             guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
@@ -208,7 +224,8 @@ extension ScanService {
                 try Task.checkCancellation()
                 return try stagingStore.nextChangedBatch(
                     sourceID: sourceID, afterOrderKey: after, limit: batchSize,
-                    enrichment: enrichment, readBatchSize: readBatchSize, differences: differences
+                    enrichment: enrichment, readBatchSize: readBatchSize,
+                    comparisonLimit: LibraryScale.maxMaterializedRows, differences: differences
                 ) { ids in
                     #if DEBUG
                     ScanService.pagedCommitCompareChunkForTesting?()
@@ -221,7 +238,7 @@ extension ScanService {
                     }
                     if shouldPing {
                         Task { @MainActor [weak self] in
-                            self?.notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+                            self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
                         }
                     }
                     let rows = try catalog.readingOneVersion { try $0.regroupRows(ids: ids) }.value
@@ -254,12 +271,25 @@ extension ScanService {
                 try await waitForPagedBatchAcknowledged(
                     library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
                 )
-                #if DEBUG
-                if let limit = Self.pagedCommitFailAfterBatchesForTesting, batchCount >= limit {
-                    throw PagedBatchedCommitFailure.stalled
-                }
-                #endif
             }
+            if batch.scannedRowCount > 0 {
+                let catalogCursor = try await Self.detachedForwardingCancellation { try? catalog.changeCursor() }
+                try stillCurrent()
+                if checkpoints[sourceID]?.subsonicCatalogState?.stageSessionID == commit.stageSnapshot.stageSessionID {
+                    checkpoints[sourceID]?.subsonicCatalogState?.commitProgress = catalogCursor.map {
+                        PagedCatalogCommitProgress(
+                            comparedCount: cursor + 1, changedCount: landedRows, catalogCursor: $0, albumDigest: albumDigest
+                        )
+                    }
+                    persistCheckpoints()
+                }
+                publishPagedComparisonProgress(commit.stageSnapshot, comparedCount: cursor + 1)
+            }
+            #if DEBUG
+            if let limit = Self.pagedCommitFailAfterBatchesForTesting, batchCount >= limit {
+                throw PagedBatchedCommitFailure.stalled
+            }
+            #endif
             if batch.reachedEnd { break }
             await Task.yield()
         }
@@ -348,8 +378,11 @@ extension ScanService {
         try stillCurrent()
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         let publishedIndex = syncStates[sourceID]?.index ?? SourceSyncIndex()
-        let index = try await Self.detachedForwardingCancellation {
-            try stagingStore.loadHierarchyIndex(sourceID: sourceID, reusing: publishedIndex)
+        // 大曲库解压目录索引和写入同步状态都可能超过一次后台超时，期间不能提前清除断点。
+        let index = try await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+            try await Self.detachedForwardingCancellation {
+                try stagingStore.loadHierarchyIndex(sourceID: sourceID, reusing: publishedIndex)
+            }
         }
         try stillCurrent()
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
@@ -361,27 +394,66 @@ extension ScanService {
             stageSessionID: commit.stageSnapshot.stageSessionID,
             itemCount: driftObserved ? commit.stageSnapshot.stagedItemCount : max(commit.expectedCount, commit.stageSnapshot.stagedItemCount)
         )
-        try await completeScan(
-            sourceID: sourceID,
-            generation: generation,
-            songs: [],
-            authoritativeSongIDs: nil,
-            pruneMissingSongs: !driftObserved,
-            forcesCatalogCommit: landedRows > 0 || !confirmed.isEmpty,
-            pagedCatalogExistingIDs: [],
-            pagedRemovalsAlreadyApplied: true,
-            expectedScopeFingerprint: commit.scopeFingerprint,
-            expectedScopeDirectories: commit.directories,
-            library: library,
-            sourceStore: commit.sourceStore,
-            scraperService: commit.scraperService,
-            sourceManager: commit.sourceManager,
-            syncState: candidateState,
-            source: source
-        )
+        try await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+            try await completeScan(
+                sourceID: sourceID,
+                generation: generation,
+                songs: [],
+                authoritativeSongIDs: nil,
+                pruneMissingSongs: !driftObserved,
+                forcesCatalogCommit: landedRows > 0 || !confirmed.isEmpty,
+                pagedCatalogExistingIDs: [],
+                pagedRemovalsAlreadyApplied: true,
+                expectedScopeFingerprint: commit.scopeFingerprint,
+                expectedScopeDirectories: commit.directories,
+                library: library,
+                sourceStore: commit.sourceStore,
+                scraperService: commit.scraperService,
+                sourceManager: commit.sourceManager,
+                syncState: candidateState,
+                source: source
+            )
+        }
         onCommitted()
         try stillCurrent()
         try await acknowledgeInspectedMetadata(commit)
+    }
+
+    private func resumedCommitProgress(
+        _ commit: PagedBatchedCommit, albumDigest: SubsonicAlbumCatalogDigest?
+    ) async throws -> PagedCatalogCommitProgress? {
+        let stage = commit.stageSnapshot
+        guard let saved = checkpoints[stage.sourceID]?.subsonicCatalogState,
+              let progress = saved.commitProgress, saved.stageSessionID == stage.stageSessionID,
+              saved.nextOffset == nil, saved.stagedSongCount == stage.stagedSongCount,
+              saved.catalogRevision == commit.initialRevision,
+              progress.matches(stagedCount: stage.stagedSongCount, albumDigest: albumDigest),
+              let catalog = scanCatalogLookup(commit.library)?.catalog else { return nil }
+        let store = commit.stagingStore
+        return try await Self.detachedForwardingCancellation {
+            guard let changes = try? catalog.changedSongIDs(since: progress.catalogCursor, limit: LibraryScale.maxMaterializedRows),
+                  !changes.isTruncated, try store.nextComparisonContainsAllChanges(
+                    sourceID: stage.sourceID, startingAt: progress.comparedCount, changedIDs: changes.songIDs
+                  ) else { return nil }
+            return progress
+        }
+    }
+
+    func publishPagedComparisonProgress(_ stage: PagedSongCatalogStageSnapshot, comparedCount: Int) {
+        let sourceID = stage.sourceID
+        guard var state = scanStates[sourceID], state.isScanning else { return }
+        state.scannedCount = stage.stagedSongCount
+        state.totalCount = state.scannedCount
+        state.pagedComparisonCount = comparedCount
+        state.currentFile = Self.pagedPreparationStatus(state)
+        scanStates[sourceID] = state
+        publishContinuedScanProgress(sourceID: sourceID, state: state)
+    }
+
+    private static func pagedPreparationStatus(_ state: ScanState) -> String {
+        let label = String(localized: "library_preparing")
+        guard state.pagedComparisonCount != nil, state.totalCount > 0 else { return label }
+        return label + " " + state.progress.formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down))
     }
 
     /// 这一批里有仅歌单的行被走查列出来了:不再算仅歌单(同单次提交里 `completeScan` 开头的那一步,按落地的行算)。
@@ -425,7 +497,7 @@ extension ScanService {
                 }
                 if shouldPing {
                     Task { @MainActor [weak self] in
-                        self?.notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+                        self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
                     }
                 }
                 let present = try stagingStore.stagedSongIDs(sourceID: sourceID, among: chunk)
@@ -544,7 +616,7 @@ extension ScanService {
         }
         #endif
         guard var state = scanStates[sourceID], state.isScanning else { return }
-        let preparing = String(localized: "library_preparing")
+        let preparing = Self.pagedPreparationStatus(state)
         if state.currentFile != preparing {
             state.currentFile = preparing
             scanStates[sourceID] = state

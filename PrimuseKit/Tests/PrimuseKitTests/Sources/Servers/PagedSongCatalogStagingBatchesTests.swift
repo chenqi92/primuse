@@ -95,6 +95,57 @@ struct PagedSongCatalogStagingBatchesTests {
         #expect(second.upserts.first?.id == "song-7")
     }
 
+    @Test("An unchanged prefix yields a durable cursor without losing the first later change")
+    func checkpointUnchangedRows() throws {
+        let (store, cleanup) = try Self.temporaryStore()
+        defer { cleanup() }
+        try Self.stage(store, count: 11, pageSize: 5)
+        let known = Dictionary(uniqueKeysWithValues: (0..<7).map { ("song-\($0)", Self.song($0)) })
+        let first = try store.nextChangedBatch(
+            sourceID: "source", afterOrderKey: -1, limit: 5, readBatchSize: 4, comparisonLimit: 7
+        ) { _ in known }
+        #expect(first.upserts.isEmpty && !first.reachedEnd)
+        #expect(first.scannedRowCount == 7)
+        var state = SubsonicCatalogResumeState(
+            stageSessionID: "s", catalogRevision: nil, nextOffset: nil,
+            completedPageCount: 3, stagedSongCount: 11, stagedItemCount: 11, firstPageItemIDs: ["song-0"]
+        )
+        let feed = LibraryCatalogChangeCursor(epoch: "test", seq: 9)
+        state.commitProgress = PagedCatalogCommitProgress(
+            comparedCount: first.lastOrderKey + 1, changedCount: 0, catalogCursor: feed, albumDigest: nil
+        )
+        let restored = try JSONDecoder().decode(SubsonicCatalogResumeState.self, from: JSONEncoder().encode(state))
+        let cursor = try #require(restored.commitProgress)
+        #expect(cursor.catalogCursor == feed)
+        #expect(cursor.matches(stagedCount: 11, albumDigest: nil))
+        #expect(!cursor.matches(stagedCount: 6, albumDigest: nil))
+        #expect(try store.nextComparisonContainsAllChanges(
+            sourceID: "source", startingAt: cursor.comparedCount, changedIDs: ["song-7", "song-10"]
+        ))
+        #expect(try !store.nextComparisonContainsAllChanges(
+            sourceID: "source", startingAt: cursor.comparedCount, changedIDs: ["song-6", "song-7"]
+        ))
+        let rest = try store.nextChangedBatch(
+            sourceID: "source", afterOrderKey: cursor.comparedCount - 1, limit: 5, readBatchSize: 4, comparisonLimit: 7
+        ) { _ in known }
+        #expect(rest.reachedEnd)
+        #expect(rest.upserts.map(\.id) == ["song-7", "song-8", "song-9", "song-10"])
+    }
+
+    @Test("A different set of album details with the same size invalidates the compared prefix")
+    func changedAlbumDetails() throws {
+        let album = ServerCatalogAlbumMetadata(id: "a", artist: "North", created: nil, libraryID: nil)
+        var enrichment = ServerCatalogEnrichment(albums: ["a": album])
+        let initial = try PagedCatalogCommitProgress.digest(for: enrichment)
+        let saved = PagedCatalogCommitProgress(
+            comparedCount: 2, changedCount: 1, catalogCursor: .init(epoch: "test", seq: 1), albumDigest: initial
+        )
+        #expect(saved.matches(stagedCount: 10, albumDigest: initial))
+        enrichment.albums["a"]?.artist = "South"
+        let changed = try PagedCatalogCommitProgress.digest(for: enrichment)
+        #expect(!saved.matches(stagedCount: 10, albumDigest: changed))
+    }
+
     @Test("Inspected ids stream in chunks and equal the delta's set")
     func inspectedIDsStream() throws {
         let (store, cleanup) = try Self.temporaryStore()

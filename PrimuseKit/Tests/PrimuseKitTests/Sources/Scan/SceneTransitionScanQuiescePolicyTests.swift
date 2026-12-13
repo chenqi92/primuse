@@ -211,6 +211,26 @@ struct ScanContinuedProcessingPolicyTests {
         )
     }
 
+    @Test("A full song count still leaves room for verified batches and the final commit")
+    func pagedComparisonProgress() {
+        let total = 466_695
+        let progress = [0, 2_000, 4_000, total].map { compared in
+            ScanContinuedProcessingPolicy.reportedUnits(
+                scannedCount: total, totalCount: total, auxiliaryCount: 100_000,
+                livenessTicks: 1, pagedComparisonCount: compared
+            )
+        }
+        for (before, after) in zip(progress, progress.dropFirst()) {
+            #expect(before.completed < after.completed)
+            #expect(before.total == after.total)
+            #expect(after.completed < after.total)
+        }
+        let unknown = ScanContinuedProcessingPolicy.reportedUnits(
+            scannedCount: 500, totalCount: 0, auxiliaryCount: 12, livenessTicks: 1, pagedComparisonCount: 0
+        )
+        #expect(unknown.total == 0 && unknown.completed == 0)
+    }
+
     @Test("A known total is clamped and reported as a fraction")
     func knownTotalIsClamped() {
         let units = ScanContinuedProcessingPolicy.progressUnits(scannedCount: 30, totalCount: 40)

@@ -42,5 +42,7 @@ typealias SongCatalogChangeProgress = @Sendable (_ checkedCount: Int, _ totalCou
 /// 之后的扫描就能按专辑增量(`SubsonicAlbumLedgerStore`)。
 protocol AlbumLedgerSignatureProviding: MusicSourceConnector {
     /// 整库专辑指纹(专辑 id → 指纹);服务端列不全专辑时返回 nil,这次走查留不下账本。
-    func albumLedgerSignatures() async throws -> [String: String]?
+    func albumLedgerSignatures(onPage: AlbumLedgerPageHandler?) async throws -> [String: String]?
 }
+
+typealias AlbumLedgerPageHandler = @MainActor @Sendable () -> Void

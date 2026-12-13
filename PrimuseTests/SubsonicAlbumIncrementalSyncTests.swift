@@ -37,6 +37,13 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         FakeNavidromeURLProtocol.remove(host)
     }
 
+    func testLedgerProgressCountsOnlyNonemptyPagesBeforeReadingSongs() async throws {
+        var pages = 0
+        let signatures = try await source.albumLedgerSignatures { pages += 1 }
+        XCTAssertEqual(signatures?.count, 2)
+        XCTAssertEqual(pages, 1)
+    }
+
     func testAlbumLedgerFindsAddedRemovedAndRetaggedSongs() async throws {
         var (library, marker) = try await walk(generation: "walk-1")
         XCTAssertEqual(library.count, 3)

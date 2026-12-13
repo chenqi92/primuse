@@ -128,9 +128,9 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
     }
 
     /// 完整走查开始前的整库专辑指纹,见 `AlbumLedgerSignatureProviding`。
-    func albumLedgerSignatures() async throws -> [String: String]? {
+    func albumLedgerSignatures(onPage: AlbumLedgerPageHandler? = nil) async throws -> [String: String]? {
         try await connect()
-        return try await ledgerAlbumListing()?.signatures
+        return try await ledgerAlbumListing(onPage: onPage)?.signatures
     }
 
     /// 与完整走查收尾时专辑补全用的同一份映射(`albumMetadataPage`)。
@@ -154,7 +154,7 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
     }
 
     /// 整库专辑:指纹与补全信息。服务端列不全(不认偏移、列表里没有专辑)或同一张专辑出现在两个库里时返回 nil。
-    private func ledgerAlbumListing() async throws -> LedgerAlbumListing? {
+    private func ledgerAlbumListing(onPage: AlbumLedgerPageHandler? = nil) async throws -> LedgerAlbumListing? {
         if organizesByLibrary, libraryScope == nil { try await prepareLibraryScope(refreshing: false) }
         let wide = SubsonicSearch3Policy.supportsWideAlbumSearch(isOpenSubsonic: isOpenSubsonic, serverType: serverType)
         var listing = LedgerAlbumListing()
@@ -180,6 +180,7 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
                     listing.metadata[albumID] = catalogAlbumMetadata(from: entry.summary, scope: scope)
                 }
                 offset += page.count
+                await onPage?()
             }
         }
         return listing

@@ -56,6 +56,61 @@ final class PagedPreviewBuffer {
 }
 
 extension ScanService {
+    /// 服务器的预报数可能落后于实收数量。未知总数仍等到末页再定。
+    nonisolated static func pagedWalkTotal(expected: Int, staged: Int, atEnd: Bool) -> Int {
+        if atEnd { return staged }
+        return expected > 0 ? max(expected, staged) : 0
+    }
+
+    func notePagedWorkProgress(sourceID: String, generation: Int) {
+        #if os(iOS)
+        guard isCurrentScan(sourceID, generation: generation) else { return }
+        continuedScanSessions[sourceID]?.noteInFlightWork()
+        #endif
+    }
+
+    /// 首批歌之前可能要分页读取几万张专辑。尽早交出已知总数，系统才能收到这段时间的进度。
+    func publishPagedWalkStart(sourceID: String, expectedCount: Int) {
+        guard var state = scanStates[sourceID], state.isScanning else { return }
+        state.scannedCount = 0
+        state.addedCount = 0
+        state.totalCount = max(0, expectedCount)
+        state.pagedComparisonCount = 0
+        state.currentFile = String(localized: "source_diag_preparing_scan")
+        scanStates[sourceID] = state
+        publishContinuedScanProgress(sourceID: sourceID, state: state)
+    }
+
+    func publishContinuedScanProgress(sourceID: String, state: ScanState) {
+        #if os(iOS)
+        continuedScanSessions[sourceID]?.update(
+            scannedCount: state.scannedCount, totalCount: state.totalCount, pagedComparisonCount: state.pagedComparisonCount
+        )
+        #endif
+    }
+
+    /// 没有 lastScan 的 Subsonic 仍有稳定的行 ID。只续同一来源、同一次暂存，
+    /// 这一轮按发生过漂移处理，缺席的行一律保留。
+    nonisolated static func resumablePagedStage(
+        _ snapshot: PagedSongCatalogStageSnapshot?, checkpoint: ScanCheckpoint?,
+        source: MusicSource, scope: String, pageSize: Int, revision: String?
+    ) -> PagedSongCatalogStageSnapshot? {
+        guard let snapshot, let saved = checkpoint?.subsonicCatalogState,
+              checkpoint?.directoryState?.isUsable == true,
+              saved.schemaVersion == SubsonicCatalogResumeState.currentSchemaVersion,
+              saved.pageSize == pageSize, saved.completedPageCount > 0,
+              saved.stageSessionID == snapshot.stageSessionID, !snapshot.stageSessionID.isEmpty,
+              snapshot.sourceID == source.id, snapshot.scopeFingerprint == scope,
+              saved.catalogRevision == snapshot.catalogRevision,
+              revision?.isEmpty == false || source.type.isSubsonicFamily,
+              source.type.toleratesPagedCatalogDrift || snapshot.catalogRevision == revision,
+              snapshot.completedPageCount >= saved.completedPageCount,
+              snapshot.stagedSongCount >= saved.stagedSongCount,
+              snapshot.stagedItemCount >= (saved.stagedItemCount ?? 0),
+              snapshot.firstPageItemIDs == saved.firstPageItemIDs else { return nil }
+        return snapshot
+    }
+
     /// 一页暂存好之后交来这一页有变化的行。小曲库与每轮走查的第一批照旧当场交给曲库;大曲库上攒着,
     /// 到 `PagedCatalogPreviewPublishPolicy` 说的时候(攒满一批、或隔够了这个规模的间隔)再一次交付,
     /// 用户正在滑列表时先压一会儿。

@@ -178,10 +178,20 @@ public enum ScanContinuedProcessingPolicy {
         scannedCount: Int,
         totalCount: Int,
         auxiliaryCount: Int,
-        livenessTicks: Int
+        livenessTicks: Int,
+        pagedComparisonCount: Int? = nil
     ) -> (completed: Int64, total: Int64) {
         let units = progressUnits(scannedCount: scannedCount, totalCount: totalCount)
         let extra = Int64(max(0, auxiliaryCount)) + (units.total > 0 ? Int64(max(0, livenessTicks)) : 0)
+        // 分页源每首歌要读取、再和本地曲库比对一次。最后还要提交索引和同步状态。
+        // 读到末页就交出 100% 的话，之后即使在持续写入，系统也看不到进展。
+        if let pagedComparisonCount {
+            guard totalCount > 0 else { return (0, 0) }
+            let rows = min(units.total, Int64(SubsonicCatalogPagingPolicy.maximumSongCount))
+            let read = min(units.completed, rows)
+            let compared = min(read, Int64(max(0, pagedComparisonCount)))
+            return (read + compared + extra, rows * 2 + extra + 1)
+        }
         return (units.completed + extra, units.total + extra)
     }
 

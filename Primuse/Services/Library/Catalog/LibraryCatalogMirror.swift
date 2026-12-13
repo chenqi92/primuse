@@ -947,6 +947,7 @@ extension LibraryCatalogMirror {
                 lock.withLock {
                     state.mirroredRevision = rev
                     state.statistics.appliedOperations += batch.operationCount
+                    state.statistics.committedWriteChunks += 1
                 }
                 if !summary.isEmpty {
                     let touched = deletions.isEmpty && batch.renaming.isEmpty ? Set(upserts.map(\.sourceID)) : []
@@ -956,6 +957,7 @@ extension LibraryCatalogMirror {
                 if !batch.renaming.isEmpty {
                     try pauseForIncrementalApply()
                     let summary = try catalog.apply(upserts: [], renaming: batch.renaming)
+                    lock.withLock { state.statistics.committedWriteChunks += 1 }
                     if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
                 }
                 var delStart = 0
@@ -963,6 +965,7 @@ extension LibraryCatalogMirror {
                     try pauseForIncrementalApply()
                     let end = min(deletions.count, delStart + chunkLimit)
                     let summary = try catalog.apply(upserts: [], deletingIDs: deletions[delStart..<end])
+                    lock.withLock { state.statistics.committedWriteChunks += 1 }
                     if !summary.isEmpty { events(.applied(summary, touchedSourceIDs: [])) }
                     delStart = end
                 }
@@ -972,6 +975,7 @@ extension LibraryCatalogMirror {
                     let end = min(upserts.count, upStart + chunkLimit)
                     let chunk = Array(upserts[upStart..<end])
                     let summary = try catalog.apply(upserts: chunk)
+                    lock.withLock { state.statistics.committedWriteChunks += 1 }
                     if !summary.isEmpty {
                         events(.applied(summary, touchedSourceIDs: Set(chunk.map(\.sourceID))))
                     }

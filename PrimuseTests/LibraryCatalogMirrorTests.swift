@@ -231,6 +231,8 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertEqual(try catalog.song(id: extra[1].id)?.title, "Updated x1")
         XCTAssertNil(try catalog.song(id: "song-2"))
         XCTAssertEqual(try catalog.songCount(.everything), 8)
+        XCTAssertGreaterThanOrEqual(mirror.statistics.committedWriteChunks, 3)
+        XCTAssertEqual(pending.pendingCount, 0)
 
         await mirror.releaseMemoryAndWait()
         XCTAssertEqual(mirror.statistics.memoryReleases, 1)

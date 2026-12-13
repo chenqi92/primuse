@@ -321,13 +321,10 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
     }
 
     private func makeFixture(
-        pausedPaths: Set<String>,
-        sourceType: MusicSourceType = .webdav,
-        directories: [String] = ["/Music"],
-        listings: [String: [RemoteFileItem]]? = nil
+        pausedPaths: Set<String>, sourceType: MusicSourceType = .webdav,
+        directories: [String] = ["/Music"], listings: [String: [RemoteFileItem]]? = nil
     ) throws -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SourceChangeScan-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SourceChangeScan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let source = MusicSource(
@@ -336,14 +333,18 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         )
         let connector = PausableScanConnector(pausedPaths: pausedPaths, listings: listings)
         let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { @MainActor in
+            await library.waitForCatalogMirror()
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+            await withCheckedContinuation { finished in SourceCacheReclamationQueue.enqueue { finished.resume() } }
+        }
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
         let scan = ScanService(
-            fileManager: ScanFixtureFileManager(root: root),
-            connectorProvider: { _ in connector },
-            diagnosticProvider: { source, _ in
-                SourceDiagnosticReport(source: source, startedAt: Date(), checks: [])
-            }
+            fileManager: ScanFixtureFileManager(root: root), connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
         )
         // This fixture starts in normal mode even when its XCTest host previously entered recovery.
         scan.automaticScansAllowed = { true }
@@ -533,10 +534,10 @@ final class ServerCatalogDeletionScanTests: XCTestCase {
 
         await fixture.connector.remove(["song-002"])
         try await fixture.scanOnce()
-        // 一次走查只是一票证词。
-        XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001", "song-002"])
+        // 标记不变，小量缺席仍由一次完整、未漂移的走查确认。
+        XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001"])
+        XCTAssertNil(fixture.scan.scanStates[fixture.source.id]?.reconciliationMessage)
 
-        // 服务端标记没变，但这是新的一次完整走查。
         try await fixture.scanOnce()
         XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001"])
     }
