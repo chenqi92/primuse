@@ -3887,6 +3887,7 @@
 		D23F62389359A32EB306FEA8 /* MetadataReadingText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4946DFC8246415A693E25E /* MetadataReadingText.swift */; };
 		D24383FCCFEA94CC0D9A7ECC /* DuplicateSongsView+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4420AC9DE459C38A378AB3F /* DuplicateSongsView+Catalog.swift */; };
 		D255EA0C02FF65D21E80AD84 /* ImmersiveWatercolorTheaterScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B66447535097048881AC2A /* ImmersiveWatercolorTheaterScene.swift */; };
+		D25E8264B515B54A974BD5BD /* TVNowPlayingButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BEB521E9073D2D9002CBF9 /* TVNowPlayingButtons.swift */; };
 		D270598ABF44A46C0B66685F /* LibraryHubArtistTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F106D68799B65BBE69357BA /* LibraryHubArtistTile.swift */; };
 		D2A940545ABF204436B6E79F /* KaraokeVocalReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41394BBE3A470783BD2A72B5 /* KaraokeVocalReducer.swift */; };
 		D2C82F5DDEB0A2AC13DB8759 /* CacheSync.strings in Resources */ = {isa = PBXBuildFile; fileRef = 39A4D0ED31C0B72DF438476C /* CacheSync.strings */; };
@@ -7155,6 +7156,7 @@
 		A57B6D451C75008013085647 /* ExportedFileDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportedFileDelivery.swift; sourceTree = "<group>"; };
 		A5B70DDFFBE693A36434AB1A /* ArtistHeroBackgroundResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistHeroBackgroundResolver.swift; sourceTree = "<group>"; };
 		A5BE81CEAC830E3A3AF8EF9B /* ArtistNameConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistNameConfiguration.swift; sourceTree = "<group>"; };
+		A5BEB521E9073D2D9002CBF9 /* TVNowPlayingButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVNowPlayingButtons.swift; sourceTree = "<group>"; };
 		A5C9BAC7DCEC31B638DBB2B3 /* SpokenWordBookItem+Song.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpokenWordBookItem+Song.swift"; sourceTree = "<group>"; };
 		A5E89383D82AC0E104838E0E /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/MetadataReading.strings; sourceTree = "<group>"; };
 		A5E8F7068AAFCD16926E2E91 /* LibraryCatalogReader+P2a.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalogReader+P2a.swift"; sourceTree = "<group>"; };
@@ -11981,6 +11983,7 @@
 				502B183A3660DF217593F8D3 /* TVMedleySettingsView.swift */,
 				CE493EB2E88191A7C82E267E /* TVMiniPlayer.swift */,
 				C2DC217389F58DCC76255401 /* TVNavigationStylePrompt.swift */,
+				A5BEB521E9073D2D9002CBF9 /* TVNowPlayingButtons.swift */,
 				5FBCC291DEF77EA9096556D6 /* TVNowPlayingView.swift */,
 				17D2E1F749F6B5DA908F4E77 /* TVOptionsView.swift */,
 				F323FC292F5D242EFB85FAC6 /* TVOTPEntryView.swift */,
@@ -16255,6 +16258,7 @@
 				655CBD001877D053AC832D26 /* TVMiniPlayer.swift in Sources */,
 				F3CA53A91B96FEEDB8E50482 /* TVNavigationStylePrompt.swift in Sources */,
 				4B10C2F0B84F87FEAE195437 /* TVNetworkPathRecorder.swift in Sources */,
+				D25E8264B515B54A974BD5BD /* TVNowPlayingButtons.swift in Sources */,
 				F1164AB5AA3FEF602AB3E483 /* TVNowPlayingView.swift in Sources */,
 				4C9BE94CF3095C8F4AE615C0 /* TVOTPEntryView.swift in Sources */,
 				815721DBF9C6091FB3742B5E /* TVOptionsView.swift in Sources */,
