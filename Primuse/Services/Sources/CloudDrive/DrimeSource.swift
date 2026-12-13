@@ -14,7 +14,8 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     private let helper: CloudDriveHelper
     private let session: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
-    private var entriesByID: [String: DrimeFileEntry] = [:]
+    let parentLookup: ParentLookup?
+    var entriesByID = DrimeEntryCache()
     private var sidecarContextsBySourceID: [String: SidecarContext] = [:]
     private var validatedToken: String?
     private var accountID: String?
@@ -25,10 +26,12 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     }
 
     init(sourceID: String, session: URLSession = .shared,
+         parentLookup: ParentLookup? = nil,
          tokenProvider: (@Sendable () async throws -> String)? = nil) {
         self.sourceID = sourceID
         self.helper = CloudDriveHelper(sourceID: sourceID)
         self.session = session
+        self.parentLookup = parentLookup
         self.tokenProvider = tokenProvider
     }
 
@@ -67,34 +70,18 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
         }
     }
 
-    private func fileEntries(in folderID: String?, token: String) async throws -> [DrimeFileEntry] {
-        var page = 1
-        var results: [DrimeFileEntry] = []
-
-        while true {
-            guard let url = DrimeAPIProtocol.listingURL(folderID: folderID, page: page) else {
-                throw CloudDriveError.invalidResponse
-            }
-            let (data, http) = try await authorizedRequest(url: url, accessToken: token)
-            try Self.requireHTTPStatus(data: data, http: http, permission: .fileRead)
-            let listing: DrimeFileListing
-            do {
-                listing = try DrimeAPIProtocol.decodeListing(data)
-            } catch {
-                plog("Drime listing response decoding failed: \(error)")
-                throw CloudDriveError.invalidResponse
-            }
-
-            let validEntries = listing.data.filter { !$0.id.isEmpty && !$0.name.isEmpty }
-            for entry in validEntries { entriesByID[entry.id] = entry }
-            results.append(contentsOf: validEntries)
-
-            guard listing.currentPage < listing.lastPage else { break }
-            let nextPage = listing.currentPage + 1
-            guard nextPage > page else { throw CloudDriveError.invalidResponse }
-            page = nextPage
+    func listing(in folderID: String?, page: Int, token: String) async throws -> DrimeFileListing {
+        guard let url = DrimeAPIProtocol.listingURL(folderID: folderID, page: page) else {
+            throw CloudDriveError.invalidResponse
         }
-        return results
+        let (data, http) = try await authorizedRequest(url: url, accessToken: token)
+        try Self.requireHTTPStatus(data: data, http: http, permission: .fileRead)
+        do {
+            return try DrimeAPIProtocol.decodeListing(data)
+        } catch {
+            plog("Drime listing response decoding failed: \(error)")
+            throw CloudDriveError.invalidResponse
+        }
     }
 
     func localURL(for path: String) async throws -> URL {
@@ -893,36 +880,6 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
             plog("Drime account response decoding failed: \(error)")
             throw CloudDriveError.invalidResponse
         }
-    }
-
-    private func fileEntry(for path: String, token: String) async throws -> DrimeFileEntry {
-        guard let id = DrimeAPIProtocol.normalizedEntryID(path) else {
-            throw CloudDriveError.fileNotFound(path)
-        }
-        if let entry = entriesByID[id] { return entry }
-
-        // The production service currently serves file bytes from the same
-        // `/file-entries/{id}` route documented for metadata. Resolve cold
-        // opaque IDs through the authoritative listing API instead so an app
-        // relaunch never downloads an entire source file just to discover its
-        // name and parent folder.
-        var pendingFolderIDs: [String?] = [nil]
-        var visitedFolderIDs: Set<String> = []
-        var index = 0
-
-        while index < pendingFolderIDs.count {
-            let folderID = pendingFolderIDs[index]
-            index += 1
-            if let folderID, !visitedFolderIDs.insert(folderID).inserted { continue }
-
-            let entries = try await fileEntries(in: folderID, token: token)
-            if let match = entries.first(where: { $0.id == id }) { return match }
-            pendingFolderIDs.append(contentsOf: entries.lazy
-                .filter(\.isDirectory)
-                .map { Optional($0.id) })
-        }
-
-        throw CloudDriveError.fileNotFound(path)
     }
 
     private func resolvedFileEntry(for path: String, token: String) async throws -> DrimeFileEntry {

@@ -467,31 +467,13 @@ struct CloudDriveHelper: Sendable {
             request.setValue(referer, forHTTPHeaderField: "Referer")
         }
         request.timeoutInterval = timeoutSeconds
-        let (bytes, response) = try await session.bytes(for: request)
-        let progress = TrustedHTTPTransport.DownloadProgress.observer
-        progress?(0)
+        let (data, response) = try await TrustedHTTPTransport.boundedSessionData(
+            for: request, session: session, maxBytes: Int(clamping: length), policy: .cloudRange
+        )
         guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
-        defer { bytes.task.cancel() }
         try Self.checkHTTPFailure(data: Data(), response: http)
         switch http.statusCode {
         case 206:
-            var data = Data()
-            data.reserveCapacity(Int(min(length, 4 * 1024 * 1024)))
-            // Report arriving bytes as they come: a slow source that keeps
-            // sending is still starting playback, and the reader's deadline
-            // can only tell that apart from a dead one if it hears about them.
-            let reportEvery = 16 * 1024
-            var unreported = 0
-            for try await byte in bytes {
-                if Int64(data.count) >= length { break }
-                data.append(byte)
-                unreported += 1
-                if unreported == reportEvery {
-                    progress?(unreported)
-                    unreported = 0
-                }
-            }
-            if unreported > 0 { progress?(unreported) }
             return data
         case 200:
             throw CloudDriveError.apiError(200, "Server ignored byte-range request")

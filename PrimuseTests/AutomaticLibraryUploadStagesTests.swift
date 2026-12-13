@@ -163,6 +163,51 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
 
     // MARK: - A changed library (song rows)
 
+    func testReplacingAnActiveUploadCancelsOnlyTheOldSnapshot() async throws {
+        let songs = Self.fixture(prefix: "replace")
+        let (library, storage) = try makeLaunchedTwin("replace", songs: songs)
+        let sync = try await prepareSync(for: library, storage: storage)
+        let clock = forceStages()
+        clock.left = 1_500
+        cloud.systemBehaviour = .hold
+        let now = Date()
+        _ = await sync.uploadAutomaticallyIfNeeded(now: now, trigger: "background", budget: clock.budget)
+        let old = try XCTUnwrap(sync.base.automaticTransferRecord())
+        XCTAssertTrue(AutomaticTransferWatch.shared.isWatching(old.operationID))
+        _ = library.createPlaylist(name: "New snapshot", songIDs: [songs[0].id])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("did not persist") }
+        let expected = try await expectedPayload(of: library, storage: storage)
+        resetEvents()
+        cloud.systemBehaviour = .answer(.success(()))
+        let uploaded = await sync.uploadAutomaticallyIfNeeded(
+            now: now.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 300), trigger: "background"
+        )
+        XCTAssertTrue(uploaded, "\(events())")
+        XCTAssertEqual(cloud.cancelledOperations, [old.operationID])
+        XCTAssertFalse(AutomaticTransferWatch.shared.isWatching(old.operationID))
+        XCTAssertFalse(events().contains("transfer finished: failed"))
+        XCTAssertEqual(cloud.longLivedStarts.count, 2)
+        XCTAssertEqual(cloud.uploadedPayloads, [expected])
+        XCTAssertNil(sync.base.automaticTransferRecord())
+    }
+
+    func testLateCallbackCannotFinishAnotherOperationWithTheSameTimestamp() async throws {
+        let (library, storage) = try makeLaunchedTwin("late", songs: Self.fixture(prefix: "late"))
+        let sync = try await prepareSync(for: library, storage: storage)
+        let clock = forceStages()
+        clock.left = 1_500
+        cloud.systemBehaviour = .hold
+        _ = await sync.uploadAutomaticallyIfNeeded(trigger: "background", budget: clock.budget)
+        let current = try XCTUnwrap(sync.base.automaticTransferRecord())
+        sync.base.automaticTransferDidFinish(
+            operationIDFromCompletion: "old", outcome: .failed(LongLivedUploadSaveFailure(CKError(.operationCancelled))),
+            expected: current.modifiedAt
+        )
+        XCTAssertEqual(sync.base.automaticTransferRecord(), current)
+        XCTAssertTrue(AutomaticTransferWatch.shared.isWatching(current.operationID))
+        XCTAssertFalse(events().contains("transfer finished: failed"))
+    }
+
     /// 歌曲行在两次之间变了(修订号前进):留着的导出与检查点对不上,删掉;新的导出照间隔,之后整份重来,传的是变了之后的曲库。
     func testAChangedLibraryDiscardsTheKeptStagesAndExportsAgain() async throws {
         let songs = Self.fixture(prefix: "dl7c")
@@ -457,6 +502,62 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
         // Both returns also told the upload why (a task each): wait for them while the fake is still alive.
         try await waitUntil("both cancels reached the upload") { fake.cancelReasons.count == 2 }
         withExtendedLifetime(fake) {}
+    }
+}
+
+final class LongLivedUploadOperationsTests: XCTestCase {
+    func testCancellationUsesTheOriginalCloudKitOperationWithoutReenqueuing() async throws {
+        let operations = LongLivedUploadOperations()
+        let original = CKModifyRecordsOperation()
+        let id = original.operationID
+        let results = OSAllocatedUnfairLock(initialState: [LongLivedUploadSaveOutcome]())
+        let first = await operations.operation(id, load: { original }, enqueue: { _ in }) { outcome in
+            results.withLock { $0.append(outcome) }
+        }
+        XCTAssertTrue(first === original)
+        let existing = await operations.operation(id, load: {
+            XCTFail("Already running in this process")
+            return nil
+        }, enqueue: { _ in XCTFail("Duplicate CloudKit registration") }, completion: nil)
+        let finish = try XCTUnwrap(original.modifyRecordsResultBlock)
+        existing?.cancel()
+        XCTAssertTrue(original.isCancelled)
+        finish(.failure(CKError(.operationCancelled)))
+        XCTAssertEqual(results.withLock { $0.count }, 1)
+        let afterCompletion = await operations.operation(id, load: { nil }, enqueue: { _ in
+            XCTFail("The operation no longer exists")
+        }, completion: nil)
+        XCTAssertNil(afterCompletion)
+    }
+
+    func testConcurrentReattachmentAndCancellationShareOneCloudKitRegistration() async throws {
+        let operations = LongLivedUploadOperations()
+        let original = CKModifyRecordsOperation()
+        let id = original.operationID
+        let attempts = OSAllocatedUnfairLock(initialState: (loads: 0, submissions: 0, callbacks: 0))
+        let missing = await operations.operation(id, load: { nil }, enqueue: { _ in XCTFail() }, completion: nil)
+        XCTAssertNil(missing)
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<32 {
+                group.addTask {
+                    let callback: LongLivedUploadOperations.Completion = { _ in attempts.withLock { $0.callbacks += 1 } }
+                    let operation = await operations.operation(id, load: {
+                        attempts.withLock { $0.loads += 1 }
+                        await Task.yield()
+                        return original
+                    }, enqueue: { _ in attempts.withLock { $0.submissions += 1 } }, completion: index == 0 ? nil : callback)
+                    XCTAssertTrue(operation === original)
+                    if index == 0 { operation?.cancel() }
+                }
+            }
+        }
+        XCTAssertTrue(original.isCancelled)
+        let finish = try XCTUnwrap(original.modifyRecordsResultBlock)
+        finish(.failure(CKError(.operationCancelled)))
+        let counts = attempts.withLock { $0 }
+        XCTAssertEqual(counts.loads, 1)
+        XCTAssertEqual(counts.submissions, 1)
+        XCTAssertEqual(counts.callbacks, 1)
     }
 }
 

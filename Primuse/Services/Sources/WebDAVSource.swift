@@ -49,7 +49,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// 避免每次 chunk fetch 都重新 SSL handshake。
     /// 8 路并发: 配合 CloudPlaybackSource 小文件全 prefetch 时多 chunk 并发。
     private var directorySession: URLSession?
-    private var activeDirectoryTasks: [UUID: Task<(Data, URLResponse), Error>] = [:]
+    private var activeDirectoryTasks: [UUID: (session: URLSession, task: Task<(Data, URLResponse), Error>)] = [:]
     private var rangeSession: URLSession?
     private var redirectedMediaSession: URLSession?
 
@@ -189,20 +189,19 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         connectionGeneration = UUID()
         isConnected = false
         verifiedRouteGeneration = nil
-        await directoryListingTurns?.cancelAll()
+        let turns = directoryListingTurns
         directoryListingTurns = nil
         connectTask?.cancel()
         connectTask = nil
         completeMetadataFallbackTasks.values.forEach { $0.cancel() }
         completeMetadataFallbackTasks.removeAll()
-        directorySession?.invalidateAndCancel()
-        directorySession = nil
-        for task in activeDirectoryTasks.values { task.cancel() }
-        activeDirectoryTasks.removeAll()
+        for entry in activeDirectoryTasks.values { entry.task.cancel() }
+        replaceDirectorySession(with: nil)
         rangeSession?.invalidateAndCancel()
         rangeSession = nil
         redirectedMediaSession?.invalidateAndCancel()
         redirectedMediaSession = nil
+        await turns?.cancelAll()
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
@@ -322,53 +321,36 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         return session
     }
 
+    private func makeTransportSession(manualMediaRedirects: Bool = false) -> URLSession {
+        Self.makeRangeSession(
+            host: host, port: port, useSsl: useSsl, username: username, password: password,
+            alternateTLSValidationHostname: alternateTLSValidationHostname,
+            configuration: sessionConfiguration(), manualMediaRedirects: manualMediaRedirects
+        )
+    }
+
     private func ensureTransportSessions() {
-        if directorySession == nil {
-            directorySession = Self.makeRangeSession(
-                host: host,
-                port: port,
-                useSsl: useSsl,
-                username: username,
-                password: password,
-                alternateTLSValidationHostname: alternateTLSValidationHostname,
-                configuration: sessionConfiguration()
-            )
-        }
-        if rangeSession == nil {
-            rangeSession = Self.makeRangeSession(
-                host: host,
-                port: port,
-                useSsl: useSsl,
-                username: username,
-                password: password,
-                alternateTLSValidationHostname: alternateTLSValidationHostname,
-                configuration: sessionConfiguration()
-            )
-        }
-        if redirectedMediaSession == nil {
-            redirectedMediaSession = Self.makeRangeSession(
-                host: host, port: port, useSsl: useSsl,
-                username: username, password: password,
-                alternateTLSValidationHostname: alternateTLSValidationHostname,
-                configuration: sessionConfiguration(), manualMediaRedirects: true
-            )
-        }
+        if directorySession == nil { directorySession = makeTransportSession() }
+        if rangeSession == nil { rangeSession = makeTransportSession() }
+        if redirectedMediaSession == nil { redirectedMediaSession = makeTransportSession(manualMediaRedirects: true) }
     }
 
     private func resetDirectorySession() {
         guard directorySession != nil else { return }
-        // Other directories may still own requests on this session. They finish
-        // normally; disconnect() cancels their individually tracked tasks.
-        directorySession?.finishTasksAndInvalidate()
-        directorySession = Self.makeRangeSession(
-            host: host,
-            port: port,
-            useSsl: useSsl,
-            username: username,
-            password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration()
-        )
+        replaceDirectorySession(with: makeTransportSession())
+    }
+
+    private func replaceDirectorySession(with replacement: URLSession?) {
+        let previous = directorySession
+        directorySession = replacement
+        if let previous { finishRetiredSessionIfIdle(previous) }
+    }
+
+    // 准备网关请求头和重试之间还没有 URLSessionTask，这时失效会话会让下一次 dataTask 抛出 ObjC 异常。
+    private func finishRetiredSessionIfIdle(_ session: URLSession) {
+        guard session !== directorySession,
+              !activeDirectoryTasks.values.contains(where: { $0.session === session }) else { return }
+        session.finishTasksAndInvalidate()
     }
 
     private static func cacheFileName(for path: String) -> String {
@@ -1746,19 +1728,26 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     private func directoryResponse(for request: URLRequest, generation: UUID) async throws -> (Data, URLResponse) {
-        try Task.checkCancellation()
         guard connectionGeneration == generation else { throw CancellationError() }
-        // Select after quota admission: a waiting request must not retain a
-        // session that another directory has already retired for recovery.
+        return try await withDirectorySession { session in
+            try await TrustedHTTPTransport.data(for: request, session: session, maxBytes: 16 * 1024 * 1024)
+        }
+    }
+
+    func withDirectorySession(
+        _ load: @escaping @Sendable (URLSession) async throws -> (Data, URLResponse)
+    ) async throws -> (Data, URLResponse) {
         let session = try requireTransportSession(directorySession)
         let requestID = UUID()
         let task = Task {
-            try await TrustedHTTPTransport.data(
-                for: request, session: session, maxBytes: 16 * 1024 * 1024
-            )
+            try Task.checkCancellation()
+            return try await load(session)
         }
-        activeDirectoryTasks[requestID] = task
-        defer { activeDirectoryTasks[requestID] = nil }
+        activeDirectoryTasks[requestID] = (session, task)
+        defer {
+            activeDirectoryTasks[requestID] = nil
+            finishRetiredSessionIfIdle(session)
+        }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {

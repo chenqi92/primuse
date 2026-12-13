@@ -600,10 +600,7 @@ public enum RemoteMetadataReadPolicy {
     /// in its four-byte header, so large embedded pictures can be fetched
     /// precisely instead of expanding every cover-less file to the 4 MB cap.
     /// A final padding block needs no body bytes because it cannot contain tags.
-    public static func expandedFLACReadSize(
-        fileSize: Int64,
-        currentData data: Data
-    ) -> Int? {
+    public static func expandedFLACReadSize(fileSize: Int64, currentData data: Data) -> Int? {
         switch nextFLACHeadRead(fileSize: fileSize, currentData: data) {
         case .extend(let size): return size
         case .deferredFrontPicture: return maximumHeadByteCount
@@ -617,19 +614,22 @@ public enum RemoteMetadataReadPolicy {
     }
 
     public static func nextFLACHeadRead(fileSize: Int64, currentData data: Data) -> FLACHeadRead? {
+        flacHeadReadPlan(fileSize: fileSize, currentData: data)?.read
+    }
+
+    public static func flacHeadReadPlan(
+        fileSize: Int64, currentData data: Data
+    ) -> (read: FLACHeadRead, isPicture: Bool)? {
         guard let signatureOffset = flacSignatureOffset(in: data) else { return nil }
 
-        let fileLimit = fileSize > 0
-            ? min(Int(clamping: fileSize), maximumHeadByteCount)
-            : maximumHeadByteCount
+        let fileLimit = fileSize > 0 ? min(Int(clamping: fileSize), maximumHeadByteCount) : maximumHeadByteCount
         guard fileLimit > data.count else { return nil }
-
         var cursor = signatureOffset + 4
         while true {
             guard cursor <= fileLimit else { return nil }
             guard cursor + 4 <= data.count else {
                 let requested = min(fileLimit, cursor + 4)
-                return requested > data.count ? .extend(requested) : nil
+                return requested > data.count ? (.extend(requested), false) : nil
             }
 
             let header = data[cursor]
@@ -645,14 +645,14 @@ public enum RemoteMetadataReadPolicy {
             if bodyEnd > data.count {
                 if blockType == 6, bodyEnd > maximumHeadByteCount, fileSize <= 0 || Int64(bodyEnd) <= fileSize,
                    bodyStart + 4 <= data.count, data[bodyStart..<(bodyStart + 4)].elementsEqual([0, 0, 0, 3]) {
-                    return .deferredFrontPicture(headerOffset: cursor)
+                    return (.deferredFrontPicture(headerOffset: cursor), true)
                 }
                 // Padding carries no metadata. If it is the final block, the
                 // headers already prove that there is nothing useful after it.
                 if blockType == 1, isLastBlock { return nil }
                 let nextHeaderEnd = isLastBlock ? bodyEnd : bodyEnd + 4
                 let requested = min(fileLimit, nextHeaderEnd)
-                return requested > data.count ? .extend(requested) : nil
+                return requested > data.count ? (.extend(requested), blockType == 6) : nil
             }
 
             cursor = bodyEnd

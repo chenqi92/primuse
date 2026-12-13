@@ -40,7 +40,7 @@ protocol LibrarySnapshotLongLivedUploadDatabase: LibrarySnapshotUploadDatabase {
     /// `completion` 在结果到时调用(App 活着时;进程没了,下次接上时再交)。等系统记下这个操作(最多几秒)再返回。
     func startLongLivedUploadSave(
         _ record: CKRecord, willStart: (String) throws -> Void,
-        completion: @escaping @Sendable (LongLivedUploadSaveOutcome) -> Void
+        completion: @escaping @Sendable (String, LongLivedUploadSaveOutcome) -> Void
     ) async -> String?
     /// 接上之前交给系统的那次;false:系统那边已经没有这个操作了(结果交过了、过了 24 小时、或者从没记下)。
     func reattachLongLivedUploadSave(
@@ -81,7 +81,7 @@ final class CloudKitLongLivedUploadDatabase: LibrarySnapshotLongLivedUploadDatab
 
     func startLongLivedUploadSave(
         _ record: CKRecord, willStart: (String) throws -> Void,
-        completion: @escaping @Sendable (LongLivedUploadSaveOutcome) -> Void
+        completion: @escaping @Sendable (String, LongLivedUploadSaveOutcome) -> Void
     ) async -> String? {
         let operation = CKModifyRecordsOperation(recordsToSave: [record], recordIDsToDelete: nil)
         // 只在服务器上这条记录没被别的上传改过时才存(本机另一次上传 —— 比如设置里的「立即同步」—— 先落了地,
@@ -91,55 +91,93 @@ final class CloudKitLongLivedUploadDatabase: LibrarySnapshotLongLivedUploadDatab
         let configuration = CKOperation.Configuration()
         configuration.isLongLived = true
         operation.configuration = configuration
-        Self.attach(completion, to: operation)
         let operationID = operation.operationID
         do {
             try willStart(operationID)
         } catch {
             return nil
         }
-        let persisted = OSAllocatedUnfairLock(initialState: false)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let resume: @Sendable () -> Void = {
-                let first = persisted.withLock { done -> Bool in
-                    defer { done = true }
-                    return !done
-                }
-                if first { continuation.resume() }
-            }
-            operation.longLivedOperationWasPersistedBlock = resume
-            database.add(operation)
-            Task {
-                try? await Task.sleep(for: .seconds(5))
-                resume()
-            }
+        let persisted = AsyncStream<Void>.makeStream()
+        let signal = persisted.continuation
+        operation.longLivedOperationWasPersistedBlock = { signal.finish() }
+        _ = await LongLivedUploadOperations.shared.operation(
+            operationID, load: { operation }, enqueue: { [database] in database.add($0) }
+        ) { outcome in
+            completion(operationID, outcome)
+            signal.finish()
         }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            signal.finish()
+        }
+        defer { timeout.cancel() }
+        var iterator = persisted.stream.makeAsyncIterator()
+        _ = await iterator.next()
         return operationID
     }
 
     func reattachLongLivedUploadSave(
         _ operationID: String, completion: @escaping @Sendable (LongLivedUploadSaveOutcome) -> Void
     ) async -> Bool {
-        guard let operation = await fetch(operationID) else { return false }
-        Self.attach(completion, to: operation)
-        container.add(operation)
-        return true
+        await restore(operationID, completion: completion) != nil
     }
 
     func cancelLongLivedUploadSave(_ operationID: String) async {
-        guard let operation = await fetch(operationID) else { return }
-        Self.attach({ _ in }, to: operation)
-        container.add(operation)
-        operation.cancel()
+        await restore(operationID, completion: nil)?.cancel()
     }
 
-    private func fetch(_ operationID: String) async -> CKModifyRecordsOperation? {
-        let operation: CKOperation? = await withCheckedContinuation { continuation in
-            container.fetchLongLivedOperation(withID: operationID) { operation, error in
-                continuation.resume(returning: error == nil ? operation : nil)
+    private func restore(
+        _ operationID: String, completion: (@Sendable (LongLivedUploadSaveOutcome) -> Void)?
+    ) async -> CKModifyRecordsOperation? {
+        await LongLivedUploadOperations.shared.operation(operationID, load: { [container] in
+            await withCheckedContinuation { continuation in
+                container.fetchLongLivedOperation(withID: operationID) { operation, error in
+                    continuation.resume(returning: error == nil ? operation as? CKModifyRecordsOperation : nil)
+                }
             }
+        }, enqueue: { [container] in container.add($0) }, completion: completion)
+    }
+}
+
+/// 每次自动上传都可能新建数据库适配器，但 CloudKit 在整个进程内按 ID 登记长时操作。
+/// 取消和恢复必须共用首次入队的实例，包括还在向系统取回操作的那段时间。
+final class LongLivedUploadOperations: Sendable {
+    static let shared = LongLivedUploadOperations()
+    typealias Completion = @Sendable (LongLivedUploadSaveOutcome) -> Void
+
+    private struct Entry {
+        let task: Task<CKModifyRecordsOperation?, Never>
+        var completion: Completion?
+    }
+    private let entries = OSAllocatedUnfairLock(initialState: [String: Entry]())
+
+    func operation(
+        _ id: String,
+        load: @escaping @Sendable () async -> CKModifyRecordsOperation?,
+        enqueue: @escaping @Sendable (CKModifyRecordsOperation) -> Void,
+        completion: Completion?
+    ) async -> CKModifyRecordsOperation? {
+        let task = entries.withLock { entries -> Task<CKModifyRecordsOperation?, Never> in
+            if let entry = entries[id] {
+                if entry.completion == nil { entries[id]?.completion = completion }
+                return entry.task
+            }
+            let task = Task<CKModifyRecordsOperation?, Never> { [self] in
+                guard let operation = await load() else {
+                    _ = self.entries.withLock { $0.removeValue(forKey: id) }
+                    return nil
+                }
+                Self.attach({ [weak self] outcome in
+                    let notify = self?.entries.withLock { $0.removeValue(forKey: id)?.completion }
+                    notify?(outcome)
+                }, to: operation)
+                enqueue(operation)
+                return operation
+            }
+            entries[id] = Entry(task: task, completion: completion)
+            return task
         }
-        return operation as? CKModifyRecordsOperation
+        return await task.value
     }
 
     /// 结果到时交给 `completion`:这一条记录自己的结果为准(冲突、取消从这里看)。
@@ -357,7 +395,10 @@ extension LibrarySnapshotSync {
                 if record.deviceRecordSavedAt != nil { return .success(info + " (saved earlier)") }
                 return await finishTransfer(record, outcome: await reattachAndWait(record, database: database), info: info)
             }
-            // 系统那边传着的是曲库以前的样子:取消它,换这一份。
+            // 先撤下旧记录，避免取消回调把正在替换的快照记成上传失败。
+            try? FileManager.default.removeItem(at: transferRecordURL)
+            AutomaticTransferWatch.shared.stopWatching(record.operationID)
+            AutomaticTransferWatch.shared.release(record.operationID)
             await database.cancelLongLivedUploadSave(record.operationID)
             removeTransferRecord()
         }
@@ -397,14 +438,14 @@ extension LibrarySnapshotSync {
         deviceRecord["modifiedAt"] = modifiedAt as CKRecordValue
         let watch = AutomaticTransferWatch.shared
         let startedID = await database.startLongLivedUploadSave(deviceRecord, willStart: { operationID in
-            watch.startWatching(operationID)
-            watch.reserve(operationID)
             try writeTransferRecord(AutomaticTransferRecord(
                 operationID: operationID, linkFile: linkName, stageKey: stageKey, modifiedAt: modifiedAt,
                 startedAt: Date(), bytes: bytes
             ))
-        }, completion: { [self] outcome in
-            automaticTransferDidFinish(operationIDFromCompletion: nil, outcome: outcome, expected: modifiedAt)
+            watch.startWatching(operationID)
+            watch.reserve(operationID)
+        }, completion: { [self] operationID, outcome in
+            automaticTransferDidFinish(operationIDFromCompletion: operationID, outcome: outcome, expected: modifiedAt)
         })
         guard let operationID = startedID, let record = automaticTransferRecord(), record.operationID == operationID else {
             if let startedID {
@@ -533,9 +574,11 @@ extension LibrarySnapshotSync {
     }
 
     /// 长时操作的结果到了(任何线程)。有那次上传等着就交给它;没人等:记账、记一行,收下了就接着做后面的(单例记录与凭据)。
-    func automaticTransferDidFinish(operationIDFromCompletion: String?, outcome: LongLivedUploadSaveOutcome, expected: Date) {
+    func automaticTransferDidFinish(operationIDFromCompletion: String, outcome: LongLivedUploadSaveOutcome, expected: Date) {
         guard let record = automaticTransferRecord(), record.modifiedAt == expected,
-              operationIDFromCompletion.map({ $0 == record.operationID }) ?? true else {
+              operationIDFromCompletion == record.operationID else {
+            AutomaticTransferWatch.shared.stopWatching(operationIDFromCompletion)
+            AutomaticTransferWatch.shared.release(operationIDFromCompletion)
             plog("☁️ automatic library upload: a transfer that is no longer wanted finished in the system (ignored)")
             return
         }

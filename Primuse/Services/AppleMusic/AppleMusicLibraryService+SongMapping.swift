@@ -4,6 +4,80 @@ import MusicKit
 import PrimuseKit
 
 extension AppleMusicLibraryService {
+    nonisolated struct ProjectedSong: Sendable {
+        let item: MusicKit.Song
+        let identity: AppleMusicTrackIdentity
+        let song: PrimuseKit.Song
+        let localID: UInt64?
+        let restriction: AppleMusicPlaybackRestriction?
+    }
+
+    /// 同一首歌只解一次播放参数。在后台直接填播放索引，不另存全库的身份数组。
+    @concurrent
+    nonisolated static func projectLibrary(
+        _ items: [MusicKit.Song],
+        mergingInto existing: AppleMusicTrackIdentityIndex,
+        progress: @MainActor @Sendable () -> Void,
+        project: @Sendable (MusicKit.Song) -> ProjectedSong?
+    ) async throws -> (
+        cache: [String: MusicKit.Song], index: AppleMusicTrackIdentityIndex,
+        songs: [PrimuseKit.Song], matches: [String: UInt64],
+        restrictions: [String: AppleMusicPlaybackRestriction]
+    ) {
+        var cache: [String: MusicKit.Song] = [:]
+        var index = existing
+        var songs: [PrimuseKit.Song] = []
+        var matches: [String: UInt64] = [:]
+        var restrictions: [String: AppleMusicPlaybackRestriction] = [:]
+        var cursor: Int?
+        repeat {
+            let batch = try await AppleMusicMediaLibraryGate.readBatch(items, from: cursor, projecting: project)
+            for row in batch.values {
+                cache[row.identity.itemID] = row.item
+                index.upsert(row.identity)
+                songs.append(row.song)
+                if let localID = row.localID { matches[row.song.id] = localID }
+                if let restriction = row.restriction { restrictions[row.song.id] = restriction }
+            }
+            cursor = batch.next
+            await progress()
+            try Task.checkCancellation()
+        } while cursor != nil
+        return (cache, index, songs, matches, restrictions)
+    }
+
+    nonisolated struct PlaylistTrack: Sendable {
+        let itemID: String
+        let item: MusicKit.Song
+        let songID: String
+        let playlistOnlySong: PrimuseKit.Song?
+    }
+
+    /// 资料库中已有的曲目只需取得规范 ID，避免展开一个大歌单时再读一遍所有元数据。
+    nonisolated static func projectPlaylistTrack(
+        _ track: MusicKit.Track,
+        canonical: [String: MusicKit.Song], identities: AppleMusicTrackIdentityIndex,
+        librarySongIDs: Set<String>
+    ) -> PlaylistTrack? {
+        guard case let .song(item) = track else { return nil }
+        let itemID = item.id.rawValue
+        let resolved = canonicalItem(item, canonical: canonical, identities: identities)
+        let songID = primuseSongID(forItemID: resolved.id.rawValue)
+        return PlaylistTrack(
+            itemID: itemID, item: item, songID: songID,
+            playlistOnlySong: librarySongIDs.contains(songID) ? nil : toPrimuseSong(resolved)
+        )
+    }
+
+    nonisolated static func canonicalItem(
+        _ item: MusicKit.Song,
+        canonical: [String: MusicKit.Song], identities: AppleMusicTrackIdentityIndex
+    ) -> MusicKit.Song {
+        if let exact = canonical[item.id.rawValue] { return exact }
+        guard let matched = identities.canonicalID(for: trackIdentity(item)) else { return item }
+        return canonical[matched] ?? item
+    }
+
     /// MusicKit 的 `AudioVariant` → PrimuseKit 的同名枚举。MusicKit 那个类型不是
     /// `CaseIterable` 也没有稳定 rawValue 可直接转，只能逐个对。将来 Apple 加了
     /// 新档位会落到 nil 被丢掉，不会把未知值当成有损。

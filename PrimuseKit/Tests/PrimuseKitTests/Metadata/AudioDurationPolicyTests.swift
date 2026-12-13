@@ -265,6 +265,9 @@ struct RemoteMetadataReadPolicyTests {
             fileSize: 15_000_000,
             currentData: data
         ) == pictureBodyStart + pictureLength + 4)
+        #expect(RemoteMetadataReadPolicy.flacHeadReadPlan(fileSize: 15_000_000, currentData: data)?.isPicture == true)
+        data[pictureBodyStart - 4] = 4 // VORBIS_COMMENT with the same length
+        #expect(RemoteMetadataReadPolicy.flacHeadReadPlan(fileSize: 15_000_000, currentData: data)?.isPicture == false)
     }
 
     @Test("A final FLAC padding body does not trigger useless network reads")

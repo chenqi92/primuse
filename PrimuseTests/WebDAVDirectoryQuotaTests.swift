@@ -460,6 +460,51 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         }
     }
 
+    func testDirectoryConfirmationDoesNotInvalidateARequestStillPreparingItsFirstTask() async throws {
+        let fixture = DirectoryQuotaFixture { DirectoryQuotaFixture.listing($0) }
+        let host = UUID().uuidString + ".invalid"
+        let source = makeSource(fixture, host: host)
+        try await source.connect()
+        let url = try XCTUnwrap(URL(string: "https://\(host)/Music/late/"))
+        let (data, response) = try await source.withDirectorySession { original in
+            // 此时已经选好会话，尚未创建 URLSessionTask。另一个目录因缺少文件触发独立复核。
+            _ = try await source.listFiles(at: "/empty", confirmingPreviouslyObservedPaths: ["/empty/old.flac"])
+            _ = try await source.withDirectorySession { replacement in
+                XCTAssertFalse(original === replacement)
+                var request = URLRequest(url: url)
+                request.httpMethod = "PROPFIND"
+                return try await TrustedHTTPTransport.data(for: request, session: replacement)
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "PROPFIND"
+            return try await TrustedHTTPTransport.data(for: request, session: original)
+        }
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 207)
+        XCTAssertFalse(data.isEmpty)
+        XCTAssertEqual(fixture.requests.filter { $0.url == url }.count, 2)
+    }
+
+    func testDisconnectCancelsDirectoryBeforeItsFirstTaskAndAllowsReconnect() async throws {
+        let fixture = DirectoryQuotaFixture { DirectoryQuotaFixture.listing($0) }
+        let host = UUID().uuidString + ".invalid"
+        let source = makeSource(fixture, host: host)
+        try await source.connect()
+        let url = try XCTUnwrap(URL(string: "https://\(host)/Music/late/"))
+        do {
+            _ = try await source.withDirectorySession { session in
+                await source.disconnect()
+                return try await TrustedHTTPTransport.data(for: URLRequest(url: url), session: session)
+            }
+            XCTFail("The disconnected directory must not start a request")
+        } catch {
+            XCTAssertTrue(OperationCancellationPolicy.isCancellation(error))
+        }
+        try await source.connect()
+        _ = try await source.listFiles(at: "/healthy")
+        XCTAssertEqual(fixture.requests.count, 3)
+        XCTAssertFalse(fixture.requests.contains { $0.url == url })
+    }
+
     func testDisconnectCancelsRequestsOnRetiredDirectorySessions() async throws {
         let fixture = DirectoryQuotaFixture { request in
             if request.url!.path.contains("/held") { return nil }

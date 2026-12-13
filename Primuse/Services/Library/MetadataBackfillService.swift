@@ -5779,142 +5779,10 @@ extension MetadataBackfillService {
         var awaitingNetwork: Bool = false
     }
 
-    private struct BackfillHardTimeoutError: LocalizedError, Sendable {
-        let seconds: TimeInterval
-
-        var errorDescription: String? {
-            String(
-                format: String(localized: "error_metadata_tag_read_timeout %@"),
-                String(seconds.finiteInt())
-            )
-        }
-    }
-
     struct BackfillRangeExpansionError: LocalizedError, Sendable {
         let format: String
         var errorDescription: String? {
             "\(format): \(String(localized: "relay_share_error_source_read"))"
-        }
-    }
-
-    private final class AsyncTimeoutBox<T: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private let continuation: CheckedContinuation<T, Error>
-        private var didFinish = false
-        private var workTask: Task<Void, Never>?
-        private var timeoutTask: Task<Void, Never>?
-
-        init(_ continuation: CheckedContinuation<T, Error>) {
-            self.continuation = continuation
-        }
-
-        func setTasks(workTask: Task<Void, Never>, timeoutTask: Task<Void, Never>) {
-            lock.lock()
-            if didFinish {
-                lock.unlock()
-                workTask.cancel()
-                timeoutTask.cancel()
-                return
-            }
-            self.workTask = workTask
-            self.timeoutTask = timeoutTask
-            lock.unlock()
-        }
-
-        func succeed(_ value: T) {
-            finish(.success(value))
-        }
-
-        func fail(_ error: Error) {
-            finish(.failure(error))
-        }
-
-        func cancel() {
-            finish(.failure(CancellationError()))
-        }
-
-        private func finish(_ result: Result<T, Error>) {
-            let tasks: (work: Task<Void, Never>?, timeout: Task<Void, Never>?)
-            lock.lock()
-            if didFinish {
-                lock.unlock()
-                return
-            }
-            didFinish = true
-            tasks = (workTask, timeoutTask)
-            lock.unlock()
-
-            tasks.work?.cancel()
-            tasks.timeout?.cancel()
-
-            switch result {
-            case .success(let value):
-                continuation.resume(returning: value)
-            case .failure(let error):
-                continuation.resume(throwing: error)
-            }
-        }
-    }
-
-    private final class AsyncTimeoutCancellationRelay<T: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var box: AsyncTimeoutBox<T>?
-        private var isCancelled = false
-
-        func install(_ box: AsyncTimeoutBox<T>) {
-            lock.lock()
-            if isCancelled {
-                lock.unlock()
-                box.cancel()
-                return
-            }
-            self.box = box
-            lock.unlock()
-        }
-
-        func cancel() {
-            let installed: AsyncTimeoutBox<T>?
-            lock.lock()
-            isCancelled = true
-            installed = box
-            lock.unlock()
-            installed?.cancel()
-        }
-    }
-
-    private nonisolated static func withHardTimeout<T: Sendable>(
-        seconds: TimeInterval,
-        operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        let relay = AsyncTimeoutCancellationRelay<T>()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let box = AsyncTimeoutBox<T>(continuation)
-                relay.install(box)
-                let timeoutNanoseconds = (max(0.1, seconds) * 1_000_000_000)
-                    .finiteUInt64(or: 100_000_000)
-
-                let workTask = Task {
-                    do {
-                        box.succeed(try await operation())
-                    } catch {
-                        box.fail(error)
-                    }
-                }
-
-                let timeoutTask = Task {
-                    do {
-                        try await Task.sleep(nanoseconds: timeoutNanoseconds)
-                        box.fail(BackfillHardTimeoutError(seconds: seconds))
-                    } catch {
-                        // The timeout task is cancelled when work finishes first.
-                    }
-                }
-
-                box.setTasks(workTask: workTask, timeoutTask: timeoutTask)
-            }
-        } onCancel: {
-            relay.cancel()
         }
     }
 
@@ -6138,6 +6006,7 @@ extension MetadataBackfillService {
         let song: Song
         let isExplicitReread: Bool
         let started: Date
+        let optionalDeadline: OptionalRangeDeadline
         let metadataService: MetadataService
         /// 只有整文件读取(手动重读、本地源补封面)要回主线程找下载地址。
         let sourceManager: SourceManager
@@ -6202,14 +6071,17 @@ extension MetadataBackfillService {
            artworkStore.isCoverContentEvicted(named: reference) {
             inputSong.coverArtFileName = nil
         }
+        let directFile = directFileSourceIDs().contains(sourceID)
         return TagReadRequest(
             song: inputSong,
             isExplicitReread: isExplicitReread,
             started: started,
+            optionalDeadline: OptionalRangeDeadline(directFile: directFile, explicitReread: isExplicitReread,
+                                                    songTimeout: Self.perSongTimeout),
             metadataService: metadataService,
             sourceManager: sourceManager,
             containerCodecOnly: containerCodecOnly,
-            directFile: directFileSourceIDs().contains(sourceID),
+            directFile: directFile,
             restrictsToBareRows: restrictsToBareRows(song),
             titleChecked: titleCheckedIDs.contains(song.id),
             artistChecked: artistCheckedIDs.contains(song.id),
@@ -6273,6 +6145,9 @@ extension MetadataBackfillService {
         // 不这样做(见下面读尾部前的判断和 `DeferredEmbeddedArtworkPolicy`)。
         var completeFileFallbackAllowed = isExplicitReread
         var gatewayRecovered = request.gatewayRecovered
+        var optionalRange = false
+        var optionalTimedOut = false
+        var artworkReadDeferred = false
         func fetchRange(offset: Int64, length: Int64) async throws -> Data {
             // 同一个整轨文件的上一条分轨刚读过这一段: 直接解析, 不再下载一遍。
             if let file = request.sharedRangeFile,
@@ -6289,6 +6164,7 @@ extension MetadataBackfillService {
                ) {
                 throw MetadataRangeReadError.suffixRangeUnsupported
             }
+            if optionalRange && optionalTimedOut { throw OptionalRangeTimedOut() }
             let rangeStarted = Date()
             defer {
                 tally.elapsed += Date().timeIntervalSince(rangeStarted)
@@ -6296,12 +6172,12 @@ extension MetadataBackfillService {
             }
             let data: Data
             do {
-                data = try await reader.fetch(
-                    offset: offset,
-                    length: length,
-                    intent: completeFileFallbackAllowed ? rangeReadIntent : .bulkBounded
-                )
+                let intent = completeFileFallbackAllowed ? rangeReadIntent : .bulkBounded
+                data = try await request.optionalDeadline.fetch(optional: optionalRange) {
+                    try await reader.fetch(offset: offset, length: length, intent: intent)
+                }
             } catch {
+                if error is OptionalRangeTimedOut { optionalTimedOut = true }
                 if Self.indicatesRangeUnsupported(error) { tally.rangeUnsupported = true }
                 throw error
             }
@@ -6469,6 +6345,10 @@ extension MetadataBackfillService {
             && !request.artistChecked
         var artistInspectionCompleted = !needsArtistInspection
             || metadata.artist?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        func primaryTagsReady() -> Bool {
+            !Self.metadataLooksMissing(metadata)
+                && (request.titleChecked || metadata.embeddedTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        }
         if parserExtension == "mp3" {
             let id3ByteCount = FileMetadataReader.id3TagByteCount(in: headData)
             let hasTruncatedID3 = (id3ByteCount ?? 0) > headData.count
@@ -6514,9 +6394,9 @@ extension MetadataBackfillService {
             var needsArtistExpansion = needsArtistInspection
                 && metadata.artist?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
             flacBlocks: while needsFullTagInspection || needsArtworkExpansion || needsArtistExpansion,
-                  let step = RemoteMetadataReadPolicy.nextFLACHeadRead(fileSize: song.fileSize, currentData: metadataInputData) {
+                  let plan = RemoteMetadataReadPolicy.flacHeadReadPlan(fileSize: song.fileSize, currentData: metadataInputData) {
                 let expandedByteCount: Int
-                switch step {
+                switch plan.read {
                 case .extend(let count): expandedByteCount = count
                 case .deferredFrontPicture(let headerOffset):
                     // 截到 4 MiB 仍是半张图，块后的标签也读不到。
@@ -6524,9 +6404,17 @@ extension MetadataBackfillService {
                     if !request.directFile { break flacBlocks }
                     expandedByteCount = Self.maxMetadataHeadBytes
                 }
-                let expandedHead = try await RemoteMetadataReadPolicy.extendingHead(
-                    metadataInputData, to: expandedByteCount, fetch: fetchRange
-                )
+                optionalRange = plan.isPicture && !needsArtistExpansion && primaryTagsReady()
+                defer { optionalRange = false }
+                let expandedHead: Data
+                do {
+                    expandedHead = try await RemoteMetadataReadPolicy.extendingHead(
+                        metadataInputData, to: expandedByteCount, fetch: fetchRange
+                    )
+                } catch is OptionalRangeTimedOut {
+                    artworkReadDeferred = true
+                    break flacBlocks
+                }
                 guard expandedHead.count > metadataInputData.count else {
                     throw BackfillRangeExpansionError(format: "FLAC")
                 }
@@ -6633,6 +6521,9 @@ extension MetadataBackfillService {
             || needsSecondaryArtistRange
             || needsSecondaryArtworkRange
             || needsSecondaryTagRange {
+            optionalRange = (needsMP3LyricTail || needsSecondaryArtworkRange)
+                && !needsSecondaryArtistRange && primaryTagsReady()
+            defer { optionalRange = false }
             do {
                 if tailStrategy == .isoBaseMedia {
                     var readContainerTail = false
@@ -6650,6 +6541,9 @@ extension MetadataBackfillService {
                             let foundArtist = metadata.artist?
                                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                             let foundArtwork = metadata.coverArtFileName != nil || metadata.coverArtData != nil
+                            if foundArtist { artistInspectionCompleted = true }
+                            optionalRange = needsSecondaryArtworkRange && (!needsSecondaryArtistRange || foundArtist)
+                                && primaryTagsReady()
                             if !Self.metadataLooksMissing(metadata)
                                 && (!needsSecondaryArtistRange || foundArtist)
                                 && (!needsSecondaryArtworkRange || foundArtwork) {
@@ -6764,6 +6658,8 @@ extension MetadataBackfillService {
                     if needsArtistInspection { artistInspectionCompleted = true }
                     boundedTailInspected = true
                 }
+            } catch is OptionalRangeTimedOut {
+                artworkReadDeferred = needsSecondaryArtworkRange
             } catch let error where Self.indicatesRangeUnsupported(error) {
                 // 网盘直链回 200 抛的是各自的错误, 一样算「尾部读不了」。
                 if tailUsesCompleteFileFallback {
@@ -6928,13 +6824,21 @@ extension MetadataBackfillService {
         }
 
         try Task.checkCancellation()
+        optionalRange = !Self.metadataLooksMissing(metadata)
         if !metadata.hasCompleteFileAccess {
-            if metadata.contentMetadata?.embeddedMediaTracks == nil, EmbeddedMediaTrackInventory.supports(fileExtension: parserExtension),
-               let tracks = try? await EmbeddedMediaTrackInventory.inspect(head: headData, fileSize: song.fileSize,
-                    fileExtension: parserExtension, fetch: fetchRange) {
-                var content = metadata.contentMetadata ?? SongContentMetadata()
-                content.embeddedMediaTracks = tracks
-                metadata.contentMetadata = content
+            if metadata.contentMetadata?.embeddedMediaTracks == nil, EmbeddedMediaTrackInventory.supports(fileExtension: parserExtension) {
+                let tracks: EmbeddedMediaTrackInventory?
+                if let located = isoLocated {
+                    tracks = EmbeddedMediaTrackInventory.isoBaseMedia(in: located.metadataFile)
+                } else {
+                    tracks = try? await EmbeddedMediaTrackInventory.inspect(head: headData, fileSize: song.fileSize,
+                        fileExtension: parserExtension, fetch: fetchRange)
+                }
+                if let tracks {
+                    var content = metadata.contentMetadata ?? SongContentMetadata()
+                    content.embeddedMediaTracks = tracks
+                    metadata.contentMetadata = content
+                }
             }
             let extraTags: Data?
             switch parserExtension {
@@ -6949,7 +6853,7 @@ extension MetadataBackfillService {
                 metadata.mergeLeadingTags(from: extra)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: parserExtension, head: headData,
-                metadataFile: metadataInputData, tail: inspectedTagTail, fileSize: song.fileSize, fetch: fetchRange) {
+                metadataFile: metadataInputData, tail: inspectedTagTail, fileSize: song.fileSize, knownMoov: isoLocated?.moov, fetch: fetchRange) {
                 metadata.mergeEmbeddedFields(fields)
             }
             try Task.checkCancellation()
@@ -6962,7 +6866,7 @@ extension MetadataBackfillService {
         await Self.storeEmbeddedFallbackLyrics(from: metadata, for: song)
 
         // 标签区没看全时保留播放补读资格，不能把半张图片记成没有。
-        let artworkMissAwaitsPlayback = Self.boundedArtworkMissAwaitsPlayback(
+        let artworkMissAwaitsPlayback = artworkReadDeferred || Self.boundedArtworkMissAwaitsPlayback(
             song: song,
             parserExtension: parserExtension,
             inspectedHead: metadataInputData,
@@ -7087,6 +6991,7 @@ extension MetadataBackfillService {
                 fetch: fetchRange
             )
         }
+        try Task.checkCancellation()
         let merged = mergeSong(bare: song, metadata: metadata)
         let artworkStillMissing = Self.needsEmbeddedArtworkBackfill(song)
             && (merged.coverArtFileName?.isEmpty ?? true)

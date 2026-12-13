@@ -518,13 +518,11 @@ enum FileMetadataReader {
         }
         let strategy = RemoteMetadataInspectionPolicy.tailStrategy(fileExtension: ext, isExplicitReread: true)
         if strategy == .isoBaseMedia, fileSize > 0 {
-            let tags: Data?
-            if supplied != nil { tags = head }
-            else { tags = try await ISOBaseMediaRangeReader.read(head: head, fileSize: fileSize, fetch: fetch) }
-            if let tags {
+            let located = supplied == nil ? try await ISOBaseMediaRangeReader.readLocated(head: head, fileSize: fileSize, fetch: fetch) : nil
+            if let tags = supplied ?? located?.metadataFile {
                 var metadata = await session.read(from: tags, fileExtension: ext)
                 let fields = try await mediaLyricFields(extension: ext, head: supplied == nil ? head : Data(),
-                                                        metadataFile: tags, fileSize: fileSize, fetch: fetch)
+                    metadataFile: tags, fileSize: fileSize, knownMoov: located?.moov, fetch: fetch)
                 metadata.includeLyricTracks(fields)
                 return metadata
             }
@@ -595,6 +593,7 @@ enum FileMetadataReader {
     }
 
     static func mediaLyricFields(extension ext: String, head: Data, metadataFile: Data, tail: Data? = nil, fileSize: Int64,
+                                 knownMoov: Range<Int64>? = nil,
                                  fetch: @escaping (Int64, Int64) async throws -> Data) async throws -> [EmbeddedLyricField] {
         if ["mka", "mkv", "webm", "weba"].contains(ext) {
             return try await EmbeddedMediaLyricReader.matroska(head: head, fileSize: fileSize, fetch: fetch)
@@ -604,7 +603,7 @@ enum FileMetadataReader {
         if isoBaseMediaExtensions.contains(ext) {
             fields = (try? await EmbeddedMediaLyricReader.isoTracks(metadataFile: metadataFile, fileSize: fileSize, fetch: fetch)) ?? []
         }
-        fields += (try? await additionalTagFields(extension: ext, head: head, tail: tail, fileSize: fileSize, fetch: fetch)) ?? []
+        fields += (try? await additionalTagFields(extension: ext, head: head, tail: tail, fileSize: fileSize, knownMoov: knownMoov, fetch: fetch)) ?? []
         try Task.checkCancellation()
         return fields
     }
@@ -616,12 +615,13 @@ enum FileMetadataReader {
     ])
 
     private static func additionalTagFields(extension ext: String, head: Data, tail: Data?, fileSize: Int64,
+                                            knownMoov: Range<Int64>? = nil,
                                             fetch: @escaping (Int64, Int64) async throws -> Data) async throws -> [EmbeddedLyricField] {
         if ["asf", "wma"].contains(ext) {
             return try await EmbeddedTagMetadataParser.topLevelASFXMP(head: head, fileSize: fileSize, fetch: fetch)
         }
         if isoBaseMediaExtensions.contains(ext) {
-            return try await ISOBaseMediaLyricsParser.topLevelXMP(head: head, fileSize: fileSize, fetch: fetch)
+            return try await ISOBaseMediaLyricsParser.topLevelXMP(head: head, fileSize: fileSize, knownMoov: knownMoov, fetch: fetch)
         }
         guard additionalTagExtensions.contains(ext) else { return [] }
         if let format = AudioFormat.from(fileExtension: ext), AudioChunkLyricReader.supports(format) {

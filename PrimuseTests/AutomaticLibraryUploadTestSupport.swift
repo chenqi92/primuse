@@ -273,7 +273,7 @@ final class FakeUploadDatabase: LibrarySnapshotLongLivedUploadDatabase, @uncheck
 
     func startLongLivedUploadSave(
         _ record: CKRecord, willStart: (String) throws -> Void,
-        completion: @escaping @Sendable (LongLivedUploadSaveOutcome) -> Void
+        completion: @escaping @Sendable (String, LongLivedUploadSaveOutcome) -> Void
     ) async -> String? {
         let operationID = "op-" + UUID().uuidString.lowercased()
         do {
@@ -282,7 +282,7 @@ final class FakeUploadDatabase: LibrarySnapshotLongLivedUploadDatabase, @uncheck
             return nil
         }
         let behaviour = lock.withLock { () -> SystemBehaviour in
-            operations[operationID] = SystemOperation(record: record, completion: completion)
+            operations[operationID] = SystemOperation(record: record, completion: { completion(operationID, $0) })
             _longLivedStarts.append(operationID)
             return _systemBehaviour
         }
@@ -310,10 +310,11 @@ final class FakeUploadDatabase: LibrarySnapshotLongLivedUploadDatabase, @uncheck
     }
 
     func cancelLongLivedUploadSave(_ operationID: String) async {
-        lock.withLock {
+        let cancelled = lock.withLock {
             _cancelledOperations.append(operationID)
-            _ = operations.removeValue(forKey: operationID)
+            return operations.removeValue(forKey: operationID)
         }
+        cancelled?.completion?(.failed(LongLivedUploadSaveFailure(CKError(.operationCancelled))))
     }
 
     /// 系统那边这个操作结束了(nil:最近交出去的那个)。成功时附件此刻读(硬链接还在就读得到),记录存上服务器。

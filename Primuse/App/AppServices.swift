@@ -1483,9 +1483,7 @@ final class AppServices {
                     $0.isEnabled && $0.type.supportsParallelMetadataRangeReads
                 }.map(\.id))
             },
-            sourceFileName: { [weak scanService] song in
-                scanService?.sourceFileName(for: song)
-            },
+            sourceFileName: { [weak scanService] song in scanService?.sourceFileName(for: song) },
             playbackIsActive: { player.isPlaybackActive },
             playbackIsLoadingFromSource: { sourceID in
                 player.isLoading && player.currentSong?.sourceID == sourceID
@@ -1543,6 +1541,8 @@ final class AppServices {
             serverCatalogAutoRefresh?.automaticRefreshDidStart(sourceID: sourceID)
         }
         manager.catalogScanIsActive = { [weak scanService] in scanService?.activeTasks[$0] != nil }
+        manager.drimeParentLookup = { [weak scanService] in
+            DrimeSource.indexedParent(of: $1, in: scanService?.syncStates[$0]?.index) }
         scanService.contentNeutralEditResumeHandler = { [weak scanService, weak manager, weak library, weak store, weak scraper] sourceID in
             #if os(iOS)
             guard UIApplication.shared.applicationState == .active else { return }

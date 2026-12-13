@@ -1,10 +1,14 @@
 import Foundation
+import MusicKit
 import PrimuseKit
 import XCTest
 @testable import Primuse
 
 @MainActor
 final class AppleMusicLibraryReconciliationTests: XCTestCase {
+    private typealias MusicLibrary = Primuse.MusicLibrary
+    private typealias Song = PrimuseKit.Song
+
     private let sourceID = AppleMusicLibraryService.systemSourceID
     private let mirrorID = AppleMusicLibraryService.systemPlaylistID
 
@@ -174,6 +178,96 @@ final class AppleMusicMediaLibraryGateTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(resumedOnMainThread, "Progress reporting must not move subsequent pages onto the main thread")
     }
 
+    @MainActor
+    func testLargeLazyPlaylistAdvancesPastFilteredBatchesWithoutReadingOnMain() async throws {
+        struct LazyTracks: RandomAccessCollection, Sendable {
+            let startIndex = 7
+            let endIndex = 47_276
+            subscript(index: Int) -> Int {
+                XCTAssertFalse(Thread.isMainThread, "Even subscripting a MusicKit collection may query the media library")
+                return index
+            }
+        }
+        let tracks = LazyTracks()
+        var cursor: Int?
+        var count = 0
+        var kept: [Int] = []
+        repeat {
+            let batch = try await AppleMusicMediaLibraryGate.readBatch(tracks, from: cursor) { item -> Int? in
+                XCTAssertFalse(Thread.isMainThread)
+                return item.isMultiple(of: 503) ? item : nil
+            }
+            MainActor.preconditionIsolated()
+            XCTAssertLessThanOrEqual(batch.count, AppleMusicMediaLibraryGate.batchSize)
+            count += batch.count
+            kept.append(contentsOf: batch.values)
+            cursor = batch.next
+        } while cursor != nil
+        XCTAssertEqual(count, 47_269)
+        XCTAssertEqual(kept, Array(stride(from: 503, to: tracks.endIndex, by: 503)))
+    }
+
+    private func item(_ id: String, catalogID: String) throws -> MusicKit.Song {
+        let json = """
+        {"id":"\(id)","type":"library-songs","attributes":{
+          "name":"Fixture \(id)","artistName":"Artist","albumName":"Album","durationInMillis":180000,
+          "playParams":{"id":"\(id)","kind":"song","isLibrary":true,"catalogId":"\(catalogID)"}
+        }}
+        """
+        return try JSONDecoder().decode(MusicKit.Song.self, from: Data(json.utf8))
+    }
+
+    @MainActor
+    func testLibraryProjectionReportsProgressAndResolvesPlaylistAliasesAcrossBatches() async throws {
+        let items = try (0...260).map { try item("i.\($0)", catalogID: String(10_000 + $0)) }
+        var progressCount = 0
+        let result = try await AppleMusicLibraryService.projectLibrary(
+            items, mergingInto: AppleMusicTrackIdentityIndex(), progress: { progressCount += 1 }
+        ) { item in
+            XCTAssertFalse(Thread.isMainThread)
+            return .init(item: item, identity: AppleMusicLibraryService.trackIdentity(item),
+                         song: AppleMusicLibraryService.toPrimuseSong(item), localID: nil, restriction: nil)
+        }
+        XCTAssertGreaterThan(progressCount, 1)
+        XCTAssertEqual(result.songs.map(\.filePath), items.map { $0.id.rawValue })
+        XCTAssertEqual(result.index.count, items.count)
+        let alias = try item("10260", catalogID: "10260")
+        let extra = try item("i.extra", catalogID: "90001")
+        let page = MusicItemCollection<MusicKit.Track>([.song(alias), .song(items[0]), .song(extra)])
+        let ids = Set(result.songs.map(\.id))
+        let batch = try await AppleMusicMediaLibraryGate.readBatch(page, from: nil) {
+            AppleMusicLibraryService.projectPlaylistTrack(
+                $0, canonical: result.cache, identities: result.index, librarySongIDs: ids
+            )
+        }
+        XCTAssertEqual(batch.values.map(\.songID), [
+            result.songs[260].id, result.songs[0].id, AppleMusicLibraryService.primuseSongID(forItemID: "i.extra")
+        ])
+        XCTAssertEqual(batch.values.compactMap { $0.playlistOnlySong?.filePath }, ["i.extra"])
+    }
+
+    @MainActor
+    func testCancellationAtProgressStopsProjectionBeforeAnotherBatch() async throws {
+        let first = try item("i.first", catalogID: "1")
+        let forbidden = try item("i.next", catalogID: "2")
+        let items = Array(repeating: first, count: AppleMusicMediaLibraryGate.batchSize) + [forbidden]
+        let work = Task {
+            try await AppleMusicLibraryService.projectLibrary(
+                items, mergingInto: AppleMusicTrackIdentityIndex(),
+                progress: { withUnsafeCurrentTask { $0?.cancel() } }
+            ) { item in
+                XCTAssertEqual(item.id.rawValue, "i.first")
+                return nil
+            }
+        }
+        do {
+            _ = try await work.value
+            XCTFail("Cancelled projections must not return partial snapshots")
+        } catch is CancellationError {}
+        let available = await AppleMusicMediaLibraryGate.run { true }
+        XCTAssertTrue(available)
+    }
+
     func testSyncAndArtworkReadsRemainExclusiveWhileRequestsSuspend() async throws {
         let probe = AccessProbe()
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -262,6 +356,23 @@ final class AppleMusicLibrarySyncHistoryTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         return defaults
+    }
+
+    func testInterruptedRefreshSurvivesRelaunchWithoutHidingNewChangesOrAdvancingSyncHistory() throws {
+        let defaults = try defaults()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let revision = now.addingTimeInterval(-60)
+        AppleMusicLibrarySyncAttempt(modifiedAt: revision, startedAt: now).save(to: defaults)
+        let restored = try XCTUnwrap(AppleMusicLibrarySyncAttempt.load(from: defaults))
+        XCTAssertTrue(restored.defersRefresh(modifiedAt: revision, now: now.addingTimeInterval(20)))
+        XCTAssertFalse(restored.defersRefresh(modifiedAt: revision.addingTimeInterval(1), now: now))
+        XCTAssertFalse(restored.defersRefresh(modifiedAt: revision, now: now.addingTimeInterval(-1)))
+        XCTAssertFalse(restored.defersRefresh(
+            modifiedAt: revision, now: now.addingTimeInterval(AppleMusicLibrarySyncAttempt.retryInterval)
+        ))
+        XCTAssertNil(AppleMusicLibrarySyncHistory.load(from: defaults).completedAt)
+        AppleMusicLibrarySyncAttempt.clear(in: defaults)
+        XCTAssertNil(AppleMusicLibrarySyncAttempt.load(from: defaults))
     }
 
     func testFirstSyncHasNoPreviousTimeAndSurvivesReload() throws {

@@ -57,10 +57,7 @@ final class AppleMusicLibraryService {
     /// 点了喜欢、还在等同步进曲库的 Apple Music 目录歌（MusicKit 条目 ID）。红心先亮着，行到了再写进「我喜欢」。
     private(set) var pendingLikedItemIDs: Set<String> = []
     private var syncGeneration = UUID()
-    /// 进度看门狗用的时间戳 ── 每收到一页 user library / 处理完一个歌单就续期。
-    /// 看门狗只在「连续 stallTimeout 秒没有任何进度」时才判超时, 而不是给整个 sync
-    /// 一个固定总时限。大库 (几千首 + 几十个歌单, 多次网络往返) 只要还在持续推进就
-    /// 不会被误杀; 真正卡死 (网络挂起) 才会触发, 避免大库用户陷入永久"同步超时"循环。
+    /// 网络分页和本机媒体库的分批处理都算进度。
     private var lastSyncProgressAt: Date = .distantPast
     /// in-memory cache: PrimuseKit.Song.filePath (= MusicItemID.rawValue)
     /// → MusicKit.Song. sync 时填, play 时查 — 让 player.play(primuseSong)
@@ -261,7 +258,7 @@ extension AppleMusicLibraryService {
 
     private func deviceLibraryModificationDate() async -> Date? {
         #if os(iOS)
-        return await withMediaLibraryGate {
+        return await AppleMusicMediaLibraryGate.run {
             guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
             return MPMediaLibrary.default().lastModifiedDate
         }
@@ -291,8 +288,8 @@ extension AppleMusicLibraryService {
                 invalidateAccountCaches()
                 appleMusic.clearCatalogSearchResults()
                 sync()
-            } else if let modifiedAt = await deviceLibraryModificationDate(),
-                      modifiedAt != lastSyncedDeviceLibraryModificationDate {
+            } else if syncTask == nil, let modifiedAt = await deviceLibraryModificationDate(),
+                      shouldRefreshDeviceLibrary(modifiedAt: modifiedAt) {
                 sync()
             } else if !Self.usesCompleteDeviceLibrary,
                       let message = appleMusic.libraryAccessMessage, syncTask == nil {
@@ -303,6 +300,12 @@ extension AppleMusicLibraryService {
             invalidateAccountCaches()
             state = .failed(error.localizedDescription)
         }
+    }
+
+    private func shouldRefreshDeviceLibrary(modifiedAt: Date) -> Bool {
+        guard modifiedAt != lastSyncedDeviceLibraryModificationDate else { return false }
+        let attempt = AppleMusicLibrarySyncAttempt.load(from: defaults)
+        return attempt?.defersRefresh(modifiedAt: modifiedAt, now: Date()) != true
     }
 
     private func startObservingSubscription() {
@@ -331,8 +334,10 @@ extension AppleMusicLibraryService {
                 self.deviceLibraryRefreshTask = Task { @MainActor [weak self] in
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                     guard let self else { return }
-                    // Restart an in-flight read as well: its snapshot may
-                    // predate the deletion even if it finishes afterwards.
+                    let modifiedAt = await self.deviceLibraryModificationDate()
+                    guard !Task.isCancelled else { return }
+                    if let modifiedAt, !self.shouldRefreshDeviceLibrary(modifiedAt: modifiedAt) { return }
+                    // 读取期间的真实改动（包括删除）需要让已过期的那一轮作废。
                     self.cancel()
                     self.sync()
                 }
@@ -354,15 +359,15 @@ extension AppleMusicLibraryService {
         hasLoadedLocalFileProvenance = false
         hasCompletedLibrarySnapshot = false
         lastSyncedDeviceLibraryModificationDate = nil
+        AppleMusicLibrarySyncAttempt.clear(in: defaults)
         localFileProbeTask?.cancel()
         localFileProbeTask = nil
         localFileIDsBySongID.removeAll()
-        replaceLocalFiles([])
+        localFiles.removeAll()
+        localFileMatchIndex = AppleMusicLocalFileMatchIndex()
     }
 
-    /// 启动一次完整拉取。不持有任何分页 cursor — Apple Music user library 量
-    /// 不大 (大部分用户几百到几千首), 一次性拉全。失败时 state=.failed, UI
-    /// 显示错误并允许重试。
+    /// 显式请求不受自动刷新的重试间隔限制。
     func sync() {
         // Apple Music 是用户自己添加的音乐源。源被移除后还继续拉, 拉回来的歌
         // 会因为找不到源被启动对账当成孤儿再删一次, 用户只会看到歌反复闪现。
@@ -830,9 +835,6 @@ extension AppleMusicLibraryService {
         }
     }
 
-    /// 主线程上整库读资料库条目 (同步时那几遍) 也排进 `AppleMusicMediaLibraryGate`:
-    /// 冷启动时它们正好跟列表封面的后台查询同时进行。属性读取保留在主线程;
-    /// 分页请求挂起期间也持有门, 避免后台封面查询穿入。
     private func withMediaLibraryGate<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         try await AppleMusicMediaLibraryGate.runOnMainActor(body)
     }
@@ -1359,11 +1361,7 @@ extension AppleMusicLibraryService {
     /// 不完整时再用标准化标题、歌手、专辑和时长做保守匹配。匹配不唯一时宁可
     /// 返回原 song，也不把歌词关联到另一首同名歌曲。
     func canonicalForNowPlaying(_ s: MusicKit.Song) -> MusicKit.Song {
-        if let exact = canonicalLibrarySongCache[s.id.rawValue] { return exact }
-        guard let canonicalID = canonicalLibraryTrackIdentityIndex.canonicalID(
-            for: Self.trackIdentity(s)
-        ) else { return s }
-        return canonicalLibrarySongCache[canonicalID] ?? s
+        Self.canonicalItem(s, canonical: canonicalLibrarySongCache, identities: canonicalLibraryTrackIdentityIndex)
     }
 
     /// Canonical Primuse projection used by the player and scrape actions.
@@ -1453,9 +1451,15 @@ extension AppleMusicLibraryService {
     }
 
     nonisolated static func trackIdentity(_ song: MusicKit.Song) -> AppleMusicTrackIdentity {
+        trackIdentity(song, alternateIDs: alternateMusicItemIDs(for: song))
+    }
+
+    private nonisolated static func trackIdentity(
+        _ song: MusicKit.Song, alternateIDs: Set<String>
+    ) -> AppleMusicTrackIdentity {
         AppleMusicTrackIdentity(
             itemID: song.id.rawValue,
-            alternateIDs: alternateMusicItemIDs(for: song),
+            alternateIDs: alternateIDs,
             title: song.title,
             artist: song.artistName,
             album: song.albumTitle,
@@ -1538,31 +1542,16 @@ extension AppleMusicLibraryService {
         return restrictedLibrarySongCount
     }
 
-    /// 和起播前的订阅检查同一个判断，逐首解 PlayParameters，放在后台、跟整库映射一样排队读媒体库。
-    @concurrent
-    private nonisolated static func classifyPlaybackRestrictions(
-        for musicKitSongs: [MusicKit.Song],
-        subscriptionIndependentLocalFileIDs: Set<String>,
-        downloadableCloudItemIDs: Set<String>
-    ) async -> [String: AppleMusicPlaybackRestriction] {
-        await AppleMusicMediaLibraryGate.run {
-            var restrictions: [String: AppleMusicPlaybackRestriction] = [:]
-            for song in musicKitSongs {
-                let itemID = song.id.rawValue
-                let identifiers = musicItemIdentifiers(for: song)
-                let source = resolvePlaybackSource(
-                    itemID: itemID,
-                    identifiers: identifiers,
-                    subscriptionIndependentLocalFileIDs: subscriptionIndependentLocalFileIDs
-                )
-                guard let restriction = AppleMusicPlaybackRestrictionPolicy.restriction(
-                    for: source,
-                    isDownloadableCloudItem: !identifiers.all.isDisjoint(with: downloadableCloudItemIDs)
-                ) else { continue }
-                restrictions[primuseSongID(forItemID: itemID)] = restriction
-            }
-            return restrictions
-        }
+    private nonisolated static func restriction(
+        itemID: String, identifiers: MusicItemIdentifiers,
+        localIDs: Set<String>, cloudIDs: Set<String>
+    ) -> AppleMusicPlaybackRestriction? {
+        let source = resolvePlaybackSource(
+            itemID: itemID, identifiers: identifiers, subscriptionIndependentLocalFileIDs: localIDs
+        )
+        return AppleMusicPlaybackRestrictionPolicy.restriction(
+            for: source, isDownloadableCloudItem: !identifiers.all.isDisjoint(with: cloudIDs)
+        )
     }
 
     private func applyPlaybackRestrictions(
@@ -1681,8 +1670,6 @@ extension AppleMusicLibraryService {
         return nil
     }
 
-    /// 标记同步又往前走了一步 (拉到一页 / 处理完一个歌单) ── 给看门狗续期。
-    /// 必须在 @MainActor 上调用 (本类整体 @MainActor 隔离, runSync 也是), 直接写。
     private func markSyncProgress() {
         lastSyncProgressAt = Date()
     }
@@ -1741,30 +1728,31 @@ extension AppleMusicLibraryService {
         }
         do {
             let access = try await appleMusic.refreshLibraryAccess()
+            try Task.checkCancellation()
             if lastAccess != nil, lastAccess != access { invalidateAccountCaches() }
             lastAccess = access
             plog("Apple Music library access: storefront=\(access.storefrontCountryCode ?? "unknown") catalogPlayback=\(access.canPlayCatalogContent)")
             let deviceLibraryModifiedAt = await deviceLibraryModificationDate()
-            await refreshSubscriptionIndependentLocalFileIDs()
+            try Task.checkCancellation()
+            if let modifiedAt = deviceLibraryModifiedAt {
+                AppleMusicLibrarySyncAttempt(modifiedAt: modifiedAt, startedAt: Date()).save(to: defaults)
+            }
+            try await refreshSubscriptionIndependentLocalFileIDs(generation: generation)
             let fetchResult: LibrarySongFetchResult
-            if access.syncMode(hasCompleteDeviceLibrary: Self.usesCompleteDeviceLibrary) == .authoritative {
+            let localOnly = access.syncMode(hasCompleteDeviceLibrary: Self.usesCompleteDeviceLibrary) != .authoritative
+            if !localOnly {
                 fetchResult = try await fetchLibrarySongs(acceptEmptyCloudSnapshot: access.storefrontChanged(
                     since: UserDefaults.standard.string(forKey: Self.syncedStorefrontKey)
                 ))
             } else {
-                let deviceSongs = try await fetchDeviceLibrarySongs()
-                let localSongs = await withMediaLibraryGate {
-                    deviceSongs.filter {
-                        playbackSource(for: $0) == .subscriptionIndependentUserLibrary
-                    }
-                }
                 fetchResult = LibrarySongFetchResult(
-                    songs: localSongs,
+                    songs: try await fetchDeviceLibrarySongs(),
                     fallbackWarning: appleMusic.libraryAccessMessage,
                     syncMode: access.syncMode
                 )
             }
             let latestAccess = try await appleMusic.refreshLibraryAccess()
+            try Task.checkCancellation()
             guard access.canCommit(comparedTo: latestAccess) else {
                 cancel()
                 invalidateAccountCaches()
@@ -1772,41 +1760,40 @@ extension AppleMusicLibraryService {
                 sync()
                 return
             }
-            let allMusicKitSongs = fetchResult.songs
-
-            if Task.isCancelled { return }
-            plog("🎵 Apple Music library fetched: \(allMusicKitSongs.count) songs")
-            guard syncGeneration == generation else { return }
-
-            // 把 MusicKit.Song 缓存住, play 时直接喂给 ApplicationMusicPlayer
-            // 不用走 catalog lookup。
-            // This is a full snapshot, so replace rather than append. Otherwise
-            // tracks removed from Apple Music (including the two stale local
-            // rows seen on macOS) remain playable in the in-memory queue.
-            let (fetchedSongCache, fetchedTrackIdentities) = await withMediaLibraryGate {
-                let cache = Dictionary(uniqueKeysWithValues: allMusicKitSongs.map { ($0.id.rawValue, $0) })
-                return (cache, allMusicKitSongs.map(Self.trackIdentity))
+            plog("🎵 Apple Music library fetched: \(fetchResult.songs.count) songs")
+            let authoritative = fetchResult.syncMode == .authoritative
+            let update = AppleMusicPlaybackRestrictionPolicy.update(
+                syncMode: fetchResult.syncMode, canPlayCatalogContent: access.canPlayCatalogContent
+            )
+            let localIDs = subscriptionIndependentLocalFileIDs
+            let cloudIDs = downloadableCloudItemIDs
+            let snapshot = localFileMatchSnapshot
+            let projection = try await Self.projectLibrary(
+                fetchResult.songs,
+                mergingInto: authoritative ? AppleMusicTrackIdentityIndex() : canonicalLibraryTrackIdentityIndex,
+                progress: { self.markSyncProgress(generation: generation) }
+            ) { item in
+                Self.projectSong(item, matching: snapshot, localIDs: localIDs, cloudIDs: cloudIDs,
+                                 localOnly: localOnly, classify: update == .recompute)
             }
             guard syncGeneration == generation, !Task.isCancelled else { return }
-            if fetchResult.syncMode == .authoritative {
-                songCache = fetchedSongCache
+            if authoritative {
+                songCache = projection.cache
                 songArtworkCache.removeAll(keepingCapacity: true)
                 songArtworkSnapshotGeneration &+= 1
                 songArtworkItemGenerations.removeAll(keepingCapacity: true)
-                canonicalLibrarySongCache = fetchedSongCache
-                canonicalLibraryTrackIdentityIndex.replace(with: fetchedTrackIdentities)
+                canonicalLibrarySongCache = projection.cache
             } else {
-                // A local-only fallback is incomplete. Keep any canonical
-                // cloud entries already known in this process and merely add
-                // the locally available items.
-                songCache.merge(fetchedSongCache) { _, incoming in incoming }
-                for id in fetchedSongCache.keys { invalidateSongArtwork(amID: id) }
-                canonicalLibrarySongCache.merge(fetchedSongCache) { _, incoming in incoming }
-                canonicalLibraryTrackIdentityIndex.merge(fetchedTrackIdentities)
+                // 本机副本可能不完整，不能删除云端条目。
+                songCache.merge(projection.cache) { _, incoming in incoming }
+                for id in projection.cache.keys { invalidateSongArtwork(amID: id) }
+                canonicalLibrarySongCache.merge(projection.cache) { _, incoming in incoming }
             }
+            canonicalLibraryTrackIdentityIndex = projection.index
             hasCompletedLibrarySnapshot = true
-            let songs = await applyingLocalFileDetails(to: allMusicKitSongs)
-            guard syncGeneration == generation, !Task.isCancelled else { return }
+            localFileIDsBySongID = projection.matches
+            let songs = projection.songs
+            plog("🎵 Apple Music imported files: \(localFiles.count) on device, \(projection.matches.count) matched library rows")
 
             // 用户在 Apple Music 里建的 playlists 先读完, 再跟资料库一起提交:
             // 歌单里有、资料库「歌曲」里没有的曲目要作为自己的一行进下面这次
@@ -1828,25 +1815,24 @@ extension AppleMusicLibraryService {
                 collectionOnlySongs(for: $0, librarySongIDs: librarySongIDs)
             } ?? []
             // 没订阅时放不了的行(只在云端、带版权保护)照样入库，只记下来给列表置灰、播放跳过。
-            let restrictions: [String: AppleMusicPlaybackRestriction]?
-            switch AppleMusicPlaybackRestrictionPolicy.update(
-                syncMode: fetchResult.syncMode,
-                canPlayCatalogContent: access.canPlayCatalogContent
-            ) {
-            case .recompute:
-                let playlistOnlyMusicKitSongs: [MusicKit.Song] = playlistOnlySongs.compactMap {
-                    songCache[$0.filePath]
-                }
-                restrictions = await Self.classifyPlaybackRestrictions(
-                    for: allMusicKitSongs + playlistOnlyMusicKitSongs,
-                    subscriptionIndependentLocalFileIDs: subscriptionIndependentLocalFileIDs,
-                    downloadableCloudItemIDs: downloadableCloudItemIDs
-                )
-                guard syncGeneration == generation, !Task.isCancelled else { return }
-            case .clear:
-                restrictions = [:]
-            case .keep:
-                restrictions = nil
+            var restrictions = projection.restrictions
+            if update == .recompute, !playlistOnlySongs.isEmpty {
+                let cached = songCache
+                var cursor: Int?
+                repeat {
+                    let batch = try await AppleMusicMediaLibraryGate.readBatch(playlistOnlySongs, from: cursor) {
+                        row -> (String, AppleMusicPlaybackRestriction)? in
+                        guard let item = cached[row.filePath], let reason = Self.restriction(
+                            itemID: item.id.rawValue, identifiers: Self.musicItemIdentifiers(for: item),
+                            localIDs: localIDs, cloudIDs: cloudIDs
+                        ) else { return nil }
+                        return (row.id, reason)
+                    }
+                    try Task.checkCancellation()
+                    for (id, reason) in batch.values { restrictions[id] = reason }
+                    cursor = batch.next
+                    markSyncProgress(generation: generation)
+                } while cursor != nil
             }
             if userPlaylists != nil {
                 // 先换分类输入再加歌: 加歌触发的那次重建就已经把它们留在
@@ -1877,7 +1863,7 @@ extension AppleMusicLibraryService {
             commitLibrarySongs(
                 prepared, librarySongIDs: songs.map(\.id), syncMode: fetchResult.syncMode, unchanged: unchanged, incoming: incoming
             )
-            if let restrictions {
+            if update != .keep {
                 applyPlaybackRestrictions(restrictions, librarySongIDs: librarySongIDs)
             }
 
@@ -1902,6 +1888,7 @@ extension AppleMusicLibraryService {
             let completedAt = Date()
             lastSyncAt = completedAt
             lastSyncedDeviceLibraryModificationDate = deviceLibraryModifiedAt
+            AppleMusicLibrarySyncAttempt.clear(in: defaults)
             if let warning = fetchResult.fallbackWarning {
                 state = .failed(warning)
                 plog("⚠️Apple Music library partially synced: \(songs.count) local songs preserved; \(warning)")
@@ -1977,18 +1964,21 @@ extension AppleMusicLibraryService {
     /// preflight unless the current process can re-confirm its local file.
     private func ensureLocalFileProvenanceLoaded() async {
         guard !hasLoadedLocalFileProvenance else { return }
-        await refreshSubscriptionIndependentLocalFileIDs()
+        try? await refreshSubscriptionIndependentLocalFileIDs(generation: nil)
     }
 
     // MARK: - Imported files
 
-    private func replaceLocalFiles(_ files: [AppleMusicLocalFile]) {
-        if !files.isEmpty, !hasLoadedLocalFileDetails {
-            hasLoadedLocalFileDetails = true
-            localFileDetails = localFileDetailsStore.load()
-        }
-        localFiles = Dictionary(files.map { ($0.persistentID, $0) }, uniquingKeysWith: { first, _ in first })
-        localFileMatchIndex = AppleMusicLocalFileMatchIndex(files.map(\.identity))
+    @concurrent
+    private nonisolated static func prepareLocalFiles(
+        _ files: [AppleMusicLocalFile], loadDetailsFrom store: AppleMusicLocalFileDetailsStore?
+    ) async throws -> (byID: [UInt64: AppleMusicLocalFile], index: AppleMusicLocalFileMatchIndex,
+                       details: [UInt64: AppleMusicLocalFileDetails]?) {
+        try Task.checkCancellation()
+        let byID = Dictionary(files.lazy.map { ($0.persistentID, $0) }, uniquingKeysWith: { first, _ in first })
+        try Task.checkCancellation()
+        let index = AppleMusicLocalFileMatchIndex(files.lazy.map(\.identity))
+        return (byID, index, files.isEmpty ? nil : store?.load())
     }
 
     private nonisolated struct LocalFileMatchSnapshot: Sendable {
@@ -2024,6 +2014,7 @@ extension AppleMusicLibraryService {
     private nonisolated static func matchLocalFile(
         for song: PrimuseKit.Song,
         musicKitSong: MusicKit.Song?,
+        knownIdentifiers: MusicItemIdentifiers? = nil,
         in snapshot: LocalFileMatchSnapshot
     ) -> UInt64? {
         let index = snapshot.index
@@ -2034,7 +2025,7 @@ extension AppleMusicLibraryService {
         if let persistentID = index.persistentID(forIdentifiers: [song.filePath]) {
             return persistentID
         }
-        let identifiers = musicKitSong.map { Self.musicItemIdentifiers(for: $0) }
+        let identifiers = knownIdentifiers ?? musicKitSong.map { Self.musicItemIdentifiers(for: $0) }
         if let identifiers,
            let persistentID = index.persistentID(forIdentifiers: identifiers.all) {
             return persistentID
@@ -2048,43 +2039,28 @@ extension AppleMusicLibraryService {
         )
     }
 
-    /// Maps a MusicKit snapshot to library rows, giving imported files their
-    /// real format, bit rate and sample rate instead of MusicKit's AAC guess.
-    /// Matching decodes PlayParameters per row, so it runs off the main actor.
-    /// 整遍都读资料库条目的属性, 跟封面查询一起排队 (见 `AppleMusicMediaLibraryGate`)。
-    @concurrent
-    private nonisolated static func mapSongs(
-        _ musicKitSongs: [MusicKit.Song],
-        matching snapshot: LocalFileMatchSnapshot
-    ) async -> (songs: [PrimuseKit.Song], matches: [String: UInt64]) {
-        await AppleMusicMediaLibraryGate.run {
-            var matches: [String: UInt64] = [:]
-            let songs = musicKitSongs.map { musicKitSong -> PrimuseKit.Song in
-                let song = toPrimuseSong(musicKitSong)
-                guard let persistentID = matchLocalFile(
-                    for: song,
-                    musicKitSong: musicKitSong,
-                    in: snapshot
-                ), let file = snapshot.files[persistentID] else { return song }
-                matches[song.id] = persistentID
-                let details = snapshot.details[persistentID] ?? file.libraryDetails
-                return AppleMusicLocalFileDetailsPolicy.applying(details, to: song)
-            }
-            return (songs: songs, matches: matches)
-        }
-    }
+    private nonisolated static func projectSong(
+        _ item: MusicKit.Song, matching snapshot: LocalFileMatchSnapshot,
+        localIDs: Set<String>, cloudIDs: Set<String>, localOnly: Bool, classify: Bool
+    ) -> ProjectedSong? {
+        let identifiers = musicItemIdentifiers(for: item)
+        let itemID = item.id.rawValue
+        if localOnly, resolvePlaybackSource(
+            itemID: itemID, identifiers: identifiers, subscriptionIndependentLocalFileIDs: localIDs
+        ) != .subscriptionIndependentUserLibrary { return nil }
 
-    private func applyingLocalFileDetails(to musicKitSongs: [MusicKit.Song]) async -> [PrimuseKit.Song] {
-        guard !localFileMatchIndex.isEmpty else {
-            localFileIDsBySongID.removeAll()
-            return await withMediaLibraryGate {
-                musicKitSongs.map { Self.toPrimuseSong($0) }
-            }
+        var song = toPrimuseSong(item)
+        let localID = matchLocalFile(for: song, musicKitSong: item, knownIdentifiers: identifiers, in: snapshot)
+        if let localID, let file = snapshot.files[localID] {
+            let details = snapshot.details[localID] ?? file.libraryDetails
+            song = AppleMusicLocalFileDetailsPolicy.applying(details, to: song)
         }
-        let result = await Self.mapSongs(musicKitSongs, matching: localFileMatchSnapshot)
-        localFileIDsBySongID = result.matches
-        plog("🎵 Apple Music imported files: \(localFiles.count) on device, \(result.matches.count) matched library rows")
-        return result.songs
+        return ProjectedSong(
+            item: item, identity: trackIdentity(item, alternateIDs: identifiers.all), song: song, localID: localID,
+            restriction: classify ? restriction(
+                itemID: itemID, identifiers: identifiers, localIDs: localIDs, cloudIDs: cloudIDs
+            ) : nil
+        )
     }
 
     /// Opens each matched imported file once to read its codec and audio
@@ -2144,15 +2120,38 @@ extension AppleMusicLibraryService {
         plog("🎵 Apple Music imported files: updated audio details for \(changed.count) songs")
     }
 
-    private func refreshSubscriptionIndependentLocalFileIDs() async {
+    private func refreshSubscriptionIndependentLocalFileIDs(generation: UUID?) async throws {
+        let snapshotGeneration = songArtworkSnapshotGeneration
         #if os(iOS)
-        // 整库走一遍 MPMediaQuery, 同样是读媒体库。
-        let result = await withMediaLibraryGate {
-            Self.loadSubscriptionIndependentLocalFileIDs()
+        let result = try await AppleMusicMediaLibraryGate.run {
+            try Task.checkCancellation()
+            return try await Self.loadSubscriptionIndependentLocalFileIDs {
+                if let generation { self.markSyncProgress(generation: generation) }
+            }
         }
+        #elseif os(macOS)
+        let result = await Task.detached(priority: .utility) {
+            Self.loadSubscriptionIndependentLocalFileIDs()
+        }.value
+        #endif
+        #if os(iOS) || os(macOS)
+        if let generation { markSyncProgress(generation: generation) }
+        let prepared = try await Self.prepareLocalFiles(
+            result.files, loadDetailsFrom: hasLoadedLocalFileDetails ? nil : localFileDetailsStore
+        )
+        try Task.checkCancellation()
+        guard snapshotGeneration == songArtworkSnapshotGeneration else { throw CancellationError() }
+        if let details = prepared.details, !hasLoadedLocalFileDetails {
+            hasLoadedLocalFileDetails = true
+            localFileDetails = details
+        }
+        localFiles = prepared.byID
+        localFileMatchIndex = prepared.index
         subscriptionIndependentLocalFileIDs = result.ids
+        if let generation { markSyncProgress(generation: generation) }
+        #endif
+        #if os(iOS)
         downloadableCloudItemIDs = result.downloadableCloudIDs
-        replaceLocalFiles(result.files)
         hasLoadedLocalFileProvenance = result.isAuthorized
         plog(
             "🎵 Apple Music local-file provenance: total=\(result.totalCount) "
@@ -2161,16 +2160,9 @@ extension AppleMusicLibraryService {
                 + "authorization=\(result.authorization)"
         )
         #elseif os(macOS)
-        let result = await Task.detached(priority: .utility) {
-            Self.loadSubscriptionIndependentLocalFileIDs()
-        }.value
         if let error = result.error {
-            subscriptionIndependentLocalFileIDs.removeAll()
-            replaceLocalFiles([])
             plog("⚠️Apple Music local-file provenance unavailable: \(error)")
         } else {
-            subscriptionIndependentLocalFileIDs = result.ids
-            replaceLocalFiles(result.files)
             plog("🎵 Apple Music local-file provenance: \(result.itemCount) readable non-DRM songs")
         }
         hasLoadedLocalFileProvenance = true
@@ -2181,7 +2173,10 @@ extension AppleMusicLibraryService {
     }
 
     #if os(iOS)
-    private nonisolated static func loadSubscriptionIndependentLocalFileIDs() -> (
+    @concurrent
+    private nonisolated static func loadSubscriptionIndependentLocalFileIDs(
+        progress: @MainActor @Sendable () -> Void
+    ) async throws -> (
         ids: Set<String>,
         downloadableCloudIDs: Set<String>,
         files: [AppleMusicLocalFile],
@@ -2206,8 +2201,13 @@ extension AppleMusicLibraryService {
         var cloudCount = 0
         var protectedCount = 0
         var noAssetCount = 0
-        for item in items {
-            let hasAssetURL = item.assetURL != nil
+        for (offset, item) in items.enumerated() {
+            if offset.isMultiple(of: AppleMusicMediaLibraryGate.batchSize) {
+                await progress()
+                try Task.checkCancellation()
+            }
+            let assetURL = item.assetURL
+            let hasAssetURL = assetURL != nil
             if item.isCloudItem { cloudCount += 1 }
             if item.hasProtectedAsset { protectedCount += 1 }
             if !hasAssetURL { noAssetCount += 1 }
@@ -2228,7 +2228,7 @@ extension AppleMusicLibraryService {
                 continue
             }
             eligibleCount += 1
-            if let assetURL = item.assetURL {
+            if let assetURL {
                 files.append(AppleMusicLocalFile(
                     identity: AppleMusicImportedFile(
                         persistentID: item.persistentID,
@@ -2503,7 +2503,7 @@ extension AppleMusicLibraryService {
         var playlistOnlySongIDs = Set<String>()
         for amPlaylist in allPlaylists {
             try Task.checkCancellation()
-            let result = await fetchUserPlaylistMirror(amPlaylist, librarySongIDs: librarySongIDs)
+            let result = try await fetchUserPlaylistMirror(amPlaylist, librarySongIDs: librarySongIDs)
             try Task.checkCancellation()
             markSyncProgress()   // 每处理完一个歌单 (含 .with([.tracks]) 往返) 续期
             switch result {
@@ -2642,79 +2642,75 @@ extension AppleMusicLibraryService {
     private func fetchUserPlaylistMirror(
         _ amPlaylist: MusicKit.Playlist,
         librarySongIDs: Set<String>
-    ) async -> UserPlaylistFetchResult {
-        await withMediaLibraryGate {
-            await loadUserPlaylistMirror(amPlaylist, librarySongIDs: librarySongIDs)
+    ) async throws -> UserPlaylistFetchResult {
+        let generation = syncGeneration
+        let (pid, displayName, summaryArtwork, summaryCoverReference) = try await AppleMusicMediaLibraryGate.run {
+            try Task.checkCancellation()
+            let artwork = amPlaylist.artwork
+            return (Self.userPlaylistIDPrefix + amPlaylist.id.rawValue, Self.safePlaylistName(amPlaylist.name),
+                    artwork, artwork?.url(width: 1024, height: 1024)?.absoluteString)
         }
-    }
-
-    /// 调用方持有媒体库访问门, 包括详情请求、分页与懒加载属性读取。
-    private func loadUserPlaylistMirror(
-        _ amPlaylist: MusicKit.Playlist,
-        librarySongIDs: Set<String>
-    ) async -> UserPlaylistFetchResult {
-        let pid = "\(Self.userPlaylistIDPrefix)\(amPlaylist.id.rawValue)"
-        let displayName = Self.safePlaylistName(amPlaylist.name)
-        let summaryArtwork = amPlaylist.artwork
-        if let summaryArtwork {
-            playlistArtworkCache[pid] = summaryArtwork
-        } else {
-            playlistArtworkCache[pid] = nil
-        }
-        let summaryCoverReference = summaryArtwork?
-            .url(width: 1024, height: 1024)?
-            .absoluteString
+        try Task.checkCancellation()
+        playlistArtworkCache[pid] = summaryArtwork
         do {
-            let detailed = try await amPlaylist.with([.tracks])
-            let detailedArtwork = detailed.artwork ?? summaryArtwork
-            if let detailedArtwork {
-                playlistArtworkCache[pid] = detailedArtwork
-            }
-            let coverArtReference = detailedArtwork?
-                .url(width: 1024, height: 1024)?
-                .absoluteString
-                ?? summaryCoverReference
-            var currentBatch = detailed.tracks ?? []
-            var tracks = Array(currentBatch)
-            while currentBatch.hasNextBatch {
+            let (artwork, coverArtReference, first) = try await AppleMusicMediaLibraryGate.run {
                 try Task.checkCancellation()
-                guard let next = try await currentBatch.nextBatch() else { break }
-                tracks.append(contentsOf: next)
-                currentBatch = next
-                markSyncProgress()
+                let detailed = try await amPlaylist.with([.tracks])
+                try Task.checkCancellation()
+                let artwork = detailed.artwork ?? summaryArtwork
+                let reference = artwork?.url(width: 1024, height: 1024)?.absoluteString ?? summaryCoverReference
+                return (artwork, reference, detailed.tracks ?? [])
             }
+            try Task.checkCancellation()
+            playlistArtworkCache[pid] = artwork
+            markSyncProgress(generation: generation)
+            let canonical = canonicalLibrarySongCache
+            let identities = canonicalLibraryTrackIdentityIndex
+            var page: MusicItemCollection<MusicKit.Track>? = first
+            var trackCount = 0
             var songIDs: [String] = []
             var seenSongIDs = Set<String>()
             var playlistOnlySongs: [PrimuseKit.Song] = []
-            for track in tracks {
-                guard case let .song(s) = track else { continue }
-                // 顺手填 cache: 不在资料库里的那些, 播放时也从这里取。
-                songCache[s.id.rawValue] = s
-                invalidateSongArtwork(amID: s.id.rawValue)
-                // Playlist relationships may expose catalog songs even when
-                // the same track exists as an `i.*` user-library item. Store
-                // the relationship with the canonical ID so the mirrored
-                // playlist continues to reference the persisted library row.
-                let projected = Self.toPrimuseSong(canonicalForNowPlaying(s))
-                guard seenSongIDs.insert(projected.id).inserted else { continue }
-                songIDs.append(projected.id)
-                // 资料库「歌曲」里没有的 (第三方 App 导入的歌单、关掉了「添加歌单
-                // 歌曲」, 或资料库还没收全): 跟资料库一起落一行, 只出现在歌单里。
-                if !librarySongIDs.contains(projected.id) {
-                    playlistOnlySongs.append(projected)
+            while let current = page {
+                var cursor: Int?
+                repeat {
+                    let batch = try await AppleMusicMediaLibraryGate.readBatch(current, from: cursor) { track in
+                        Self.projectPlaylistTrack(
+                            track, canonical: canonical, identities: identities, librarySongIDs: librarySongIDs
+                        )
+                    }
+                    try Task.checkCancellation()
+                    trackCount += batch.count
+                    for row in batch.values {
+                        if canonical[row.itemID] == nil {
+                            songCache[row.itemID] = row.item
+                            invalidateSongArtwork(amID: row.itemID)
+                        }
+                        guard seenSongIDs.insert(row.songID).inserted else { continue }
+                        songIDs.append(row.songID)
+                        if let song = row.playlistOnlySong { playlistOnlySongs.append(song) }
+                    }
+                    cursor = batch.next
+                    markSyncProgress(generation: generation)
+                } while cursor != nil
+                page = try await AppleMusicMediaLibraryGate.run {
+                    try Task.checkCancellation()
+                    guard current.hasNextBatch else { return nil }
+                    guard let next = try await current.nextBatch() else { throw URLError(.cannotParseResponse) }
+                    return next
                 }
             }
             plog("""
-                🎵 AM playlist '\(displayName)' tracks=\(tracks.count) songs=\(songIDs.count) \
+                🎵 AM playlist '\(displayName)' tracks=\(trackCount) songs=\(songIDs.count) \
                 in_library=\(songIDs.count - playlistOnlySongs.count) playlist_only=\(playlistOnlySongs.count)
                 """)
             // Apple Music 报告有曲目但一首歌都没有 —— 全是视频。这是"取不到",
             // 不是"歌单空了", 保留已有镜像。
-            if songIDs.isEmpty, tracks.isEmpty == false {
+            if songIDs.isEmpty, trackCount > 0 {
                 return .unresolved(
                     id: pid,
                     name: displayName,
-                    reportedTrackCount: tracks.count,
+                    reportedTrackCount: trackCount,
                     coverArtReference: coverArtReference
                 )
             }
@@ -2735,6 +2731,7 @@ extension AppleMusicLibraryService {
                 playlistOnlySongs: playlistOnlySongs
             )
         } catch {
+            try Task.checkCancellation()
             return .failed(
                 id: pid,
                 name: displayName,
@@ -2752,7 +2749,7 @@ extension AppleMusicLibraryService {
         }
     }
 
-    private static func safePlaylistName(_ name: String) -> String {
+    private nonisolated static func safePlaylistName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty
             ? String(localized: "library_folder_apple_music_unnamed_playlist")

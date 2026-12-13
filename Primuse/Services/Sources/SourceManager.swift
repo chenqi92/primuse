@@ -3799,6 +3799,7 @@ final class SourceManager {
     @ObservationIgnored var automaticOfflineDownloadRemovedHandler: ((String) -> Void)?
     /// 这个源此刻有扫描在跑(应用层接上)。自适应线路重探不碰它: 重探会换掉扫描正在用的连接, 在途请求跟着被取消。
     @ObservationIgnored var catalogScanIsActive: ((String) -> Bool)?
+    @ObservationIgnored var drimeParentLookup: DrimeSource.ParentLookup?
     // crash-pattern: allow library-array-property bounded by user-pinned offline playlist songs
     @ObservationIgnored private var automaticPlaylistPinnedSongsByID: [String: Song] = [:]
     private var backgroundAudioCacheTasks: [String: BackgroundAudioCacheTaskRecord] = [:]
@@ -4698,7 +4699,7 @@ extension SourceManager {
         case .dropbox:
             connector = DropboxSource(sourceID: source.id)
         case .drime:
-            connector = DrimeSource(sourceID: source.id)
+            connector = DrimeSource(sourceID: source.id, parentLookup: drimeParentLookup)
         case .pan115:
             connector = U115Source(sourceID: source.id)
         case .pan123:

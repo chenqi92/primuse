@@ -40,18 +40,51 @@ public enum EmbeddedMediaLyricReader {
             var samples: [Sample] = []
             var bytes = 0
             var complete = true
-            for sample in track.samples {
+            var index = 0
+            while index < track.samples.count {
                 try Task.checkCancellation()
+                let sample = track.samples[index]
+                let first = index
+                index += 1
                 guard sample.offset >= 0, sample.offset <= fileSize,
-                      sample.size <= fileSize - sample.offset,
+                      sample.size >= 0, sample.size <= fileSize - sample.offset,
                       sample.size <= LyricsRawDocumentPolicy.maximumByteCount - bytes,
                       sample.size <= budget else { complete = false; break }
-                if sample.size == 0 || (track.codec == .timedText && sample.size <= 2) { continue }
-                let data = try await fetch(sample.offset, Int64(sample.size))
-                guard data.count == sample.size else { throw ISOBaseMediaRangeReader.ReadError.incompleteRange }
-                budget -= sample.size
-                bytes += sample.size
-                samples.append(Sample(start: sample.start, end: sample.end, data: Data(data)))
+                let skipThrough = track.codec == .timedText ? 2 : 0
+                if sample.size <= skipThrough { continue }
+
+                // Only join adjacent text packets. A gap can contain audio or video.
+                let limit = min(16 * 1024, budget, LyricsRawDocumentPolicy.maximumByteCount - bytes)
+                var length = sample.size
+                while index < track.samples.count, length < limit {
+                    let next = track.samples[index]
+                    guard next.offset == sample.offset + Int64(length), next.size > skipThrough,
+                          next.size <= limit - length, next.size <= fileSize - next.offset else { break }
+                    length += next.size
+                    index += 1
+                }
+                var data = try await fetch(sample.offset, Int64(length))
+                // Some sources cap each response below the merged window. Never use more
+                // requests to fill it than the original single-packet reads would have used.
+                var remainingReads = index - first - 1
+                while !data.isEmpty, data.count < length, remainingReads > 0 {
+                    try Task.checkCancellation()
+                    let missing = length - data.count
+                    let part = try await fetch(sample.offset + Int64(data.count), Int64(missing))
+                    guard !part.isEmpty, part.count <= missing else { throw ISOBaseMediaRangeReader.ReadError.incompleteRange }
+                    data.append(part)
+                    remainingReads -= 1
+                }
+                guard data.count == length else { throw ISOBaseMediaRangeReader.ReadError.incompleteRange }
+                budget -= length
+                bytes += length
+                var cursor = data.startIndex
+                for packet in track.samples[first..<index] {
+                    try Task.checkCancellation()
+                    let payload = packet.size == length ? Data(data) : data.subdata(in: cursor..<(cursor + packet.size))
+                    samples.append(Sample(start: packet.start, end: packet.end, data: payload))
+                    cursor += packet.size
+                }
             }
             if complete, let value = document(codec: track.codec, samples: samples, offset: track.offset, timescale: track.timescale) {
                 fields.append(field(name: track.name, language: track.language, text: value))

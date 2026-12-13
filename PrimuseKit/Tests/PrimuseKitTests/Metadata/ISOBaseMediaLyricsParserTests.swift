@@ -356,6 +356,16 @@ struct ISOBaseMediaLyricsParserTests {
         }
         #expect(bytesRead < 1024)
         #expect(fields.map(\.text) == ["[00:02]Glass reeds"])
+        let movie = atom("moov", payload: Data(count: 4000))
+        let reordered = audio + movie + atom("uuid", payload: guid + packet)
+        let known = Int64(audio.count)..<Int64(audio.count + movie.count)
+        let trailing = try await ISOBaseMediaLyricsParser.topLevelXMP(
+            head: Data(audio.prefix(32)), fileSize: Int64(reordered.count), knownMoov: known
+        ) { at, length in
+            #expect(at >= known.upperBound)
+            return reordered.subdata(in: Int(at)..<Int(at + length))
+        }
+        #expect(trailing.map(\.text) == fields.map(\.text))
         #expect(ISOBaseMediaLyricsParser.payload(in: file)?.fields.map(\.text) == [original, "[00:02]Glass reeds"])
     }
 

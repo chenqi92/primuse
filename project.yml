@@ -1014,6 +1014,7 @@ targets:
       - path: Primuse/Services/Sources/ServerIdentity
       - path: Primuse/Views/Sources/ServerIdentityNoticeView.swift
       - path: Primuse/Services/Sources/TrustedHTTPTransport.swift
+      - path: Primuse/Services/Sources/TrustedHTTPTransport+BoundedData.swift
       - path: Primuse/Services/Sources/SSLTrustStore.swift
       - path: Primuse/Services/Scrobble/ScrobbleService.swift
       - path: Primuse/Services/Scrobble/ScrobbleSettings.swift

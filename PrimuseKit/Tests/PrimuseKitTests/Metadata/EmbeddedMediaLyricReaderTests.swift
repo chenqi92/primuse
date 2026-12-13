@@ -5,6 +5,64 @@ import zlib
 
 @Suite("Embedded lyric attachments and timed-text tracks")
 struct EmbeddedMediaLyricReaderTests {
+    @Test func adjacentLyricsShareOneReadAndKeepIndividualTimes() async throws {
+        let count = 100
+        var packets = Data()
+        for number in 0..<count {
+            let text = Data(String(format: "星舟%02d", number).utf8)
+            packets += integer(text.count, 2) + text
+        }
+        let track = isoTrack(number: 2, codec: "tx3g", name: "Lyrics", offset: 9000,
+                             size: packets.count / count, perChunk: count)
+        var requests = 0
+        let fields = try await EmbeddedMediaLyricReader.isoTracks(
+            metadataFile: box("moov", containerTrack(type: "soun") + track), fileSize: Int64(9000 + packets.count)
+        ) { offset, length in
+            requests += 1
+            #expect(offset == 9000)
+            #expect(length == packets.count)
+            return (Data([0]) + packets).dropFirst()
+        }
+        #expect(requests == 1)
+        var shortReads = 0
+        let limited = try await EmbeddedMediaLyricReader.isoTracks(
+            metadataFile: box("moov", containerTrack(type: "soun") + track), fileSize: Int64(9000 + packets.count)
+        ) { offset, length in
+            shortReads += 1
+            let start = Int(offset) - 9000
+            return packets[start..<(start + min(137, Int(length)))]
+        }
+        #expect(limited == fields)
+        #expect(shortReads == (packets.count + 136) / 137)
+        let cues = try #require(fields.first?.text).components(separatedBy: "\n\n").dropFirst()
+        #expect(cues.count == count)
+        func timestamp(_ n: Int) -> String {
+            let ms = n * 1250
+            return String(format: "00:%02d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000)
+        }
+        for (index, cue) in cues.enumerated() {
+            let line = String(format: "星舟%02d", index)
+            #expect(cue == "\(timestamp(index)) --> \(timestamp(index + 1))\n\(line)")
+        }
+    }
+
+    @Test func lyricReadsRespectWindowAndNeverIncludeInterleavedMedia() async throws {
+        let track = isoTrack(number: 2, codec: "tx3g", name: "Lyrics", offset: 1000, size: 8192,
+                             perChunk: 3, moreChunks: [40_000])
+        let movie = box("moov", containerTrack(type: "soun") + track)
+        var reads: [Range<Int64>] = []
+        _ = try await EmbeddedMediaLyricReader.isoTracks(metadataFile: movie, fileSize: 70_000) { offset, length in
+            reads.append(offset..<(offset + length))
+            return Data(count: Int(length))
+        }
+        #expect(reads == [1000..<17384, 17384..<25576, 40000..<56384, 56384..<64576])
+        await #expect(throws: ISOBaseMediaRangeReader.ReadError.incompleteRange) {
+            _ = try await EmbeddedMediaLyricReader.isoTracks(metadataFile: movie, fileSize: 70_000) { _, count in
+                Data(count: Int(count - 1))
+            }
+        }
+    }
+
     @Test func isoReadsOnlyLyricSamplesAndExcludesReferencedChapters() async throws {
         let sample = Data("盐花落进石阶".utf8)
         let events = integer(100, 4) + integer(2, 2) + integer(400, 4) + integer(0, 2) + integer(2, 2)
@@ -222,17 +280,20 @@ struct EmbeddedMediaLyricReaderTests {
         return box("trak", ref + box("mdia", hdlr))
     }
 
-    private func isoTrack(number: Int, codec: String, name: String, offset: Int, size: Int, xmlSize: Int? = nil, fragmented: Bool = false) -> Data {
+    private func isoTrack(number: Int, codec: String, name: String, offset: Int, size: Int, xmlSize: Int? = nil,
+                          fragmented: Bool = false, perChunk: Int = 1, moreChunks: [Int] = []) -> Data {
+        let chunks = [offset] + moreChunks
+        let count = perChunk * chunks.count
         let tkhd = box("tkhd", Data(repeating: 0, count: 12) + integer(number, 4))
         let hdlr = box("hdlr", Data(repeating: 0, count: 8) + Data("subt".utf8) + Data(repeating: 0, count: 12) + Data(name.utf8))
         let packedLanguage = (26 << 10) | (8 << 5) | 15 // zho
-        let mdhd = box("mdhd", Data(repeating: 0, count: 12) + integer(1000, 4) + integer(1250, 4) + integer(packedLanguage, 2))
+        let mdhd = box("mdhd", Data(repeating: 0, count: 12) + integer(1000, 4) + integer(1250 * count, 4) + integer(packedLanguage, 2))
         let oneEntry = integer(0, 4) + integer(1, 4)
         let stsd = box("stsd", oneEntry + box(codec, Data(repeating: 0, count: 8)))
-        let stsc = box("stsc", oneEntry + integer(1, 4) + integer(1, 4) + integer(1, 4))
-        let stsz = box("stsz", integer(0, 4) + integer(size, 4) + integer(1, 4))
-        let stts = box("stts", oneEntry + integer(1, 4) + integer(1250, 4))
-        let co64 = box("co64", oneEntry + integer(offset, 8))
+        let stsc = box("stsc", oneEntry + integer(1, 4) + integer(perChunk, 4) + integer(1, 4))
+        let stsz = box("stsz", integer(0, 4) + integer(size, 4) + integer(count, 4))
+        let stts = box("stts", oneEntry + integer(count, 4) + integer(1250, 4))
+        let co64 = box("co64", integer(0, 4) + integer(chunks.count, 4) + chunks.map { integer($0, 8) }.reduce(Data(), +))
         let subs = xmlSize.map { n in
             let entries = integer(1, 4) + integer(2, 2) + integer(n, 2) + Data(repeating: 0, count: 6)
                 + integer(size - n, 2) + Data(repeating: 0, count: 6)

@@ -149,7 +149,7 @@ public enum ISOBaseMediaLyricsParser {
     }
 
     /// A compact moov omits an Adobe UUID after mdat. Follow top-level sizes without reading the media.
-    public static func topLevelXMP(head: Data, fileSize: Int64,
+    public static func topLevelXMP(head: Data, fileSize: Int64, knownMoov: Range<Int64>? = nil,
                                    fetch: (Int64, Int64) async throws -> Data) async throws -> [EmbeddedLyricField] {
         func bytes(at offset: Int64, count: Int) async throws -> Data {
             let cached = min(count, max(0, head.count - Int(offset)))
@@ -166,6 +166,11 @@ public enum ISOBaseMediaLyricsParser {
         var fields: [EmbeddedLyricField] = []
         var offset: Int64 = 0
         while offset <= fileSize - 8 {
+            if let knownMoov, offset == knownMoov.lowerBound,
+               knownMoov.upperBound >= offset + 8, knownMoov.upperBound <= fileSize {
+                offset = knownMoov.upperBound
+                continue
+            }
             let header = try await bytes(at: offset, count: Int(min(32, fileSize - offset)))
             guard let size32 = readUInt32BE(header, at: 0), let type = readUInt32BE(header, at: 4) else { break }
             let wide = size32 == 1
