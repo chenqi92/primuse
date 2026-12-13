@@ -6472,7 +6472,7 @@
 "player_controls_surface_lyrics" = "Sözler";
 "player_controls_surface_immersive_lyrics" = "Tam Ekran Sözler";
 "player_controls_surface_effect" = "Efektler";
-"player_controls_duo_footer" = "iPhone Duo’da yan çubuk, bölünmüş görünüm ve masa modu, Kapak ve Sözler ekranlarının düğmelerini kullanır; ayrıca ayar yapmanız gerekmez.";
+"player_controls_duo_footer" = "iPhone Duo’da yan çubuk, bölünmüş görünüm ve masa modu, Kapak ve Sözler ekranlarının düğmelerini kullanır; yalnızca yan çubukta başlığın yanındaki iki yer iPhone Duo’da ayrıca ayarlanır.";
 "player_controls_lyrics_own_buttons" = "Sözler İçin Ayrı Düğmeler";
 "player_controls_lyrics_own_buttons_footer" = "Kapalıyken sözler ve kapak aynı düğmeleri kullanır. Açınca önce kapak düğmelerinin bir kopyasıyla başlar.";
 "player_controls_lyrics_preview_footer_follow" = "Düğme yerleri ve alt sıra Kapak ekranıyla aynıdır. Ayrı ayrı değiştirmek için yukarıdaki anahtarı açın. Başlığın yanındaki ek yer her zaman değiştirilebilir.";
@@ -8243,6 +8243,12 @@
 "player_hides_grabber_description" = "Oynatıcının en üstündeki küçük çubuk artık gösterilmez. Aşağı kaydırmak oynatıcıyı yine kapatır.";
 "player_bar_tool_column" = "Düğmeler yan çubukta";
 "player_bar_tool_column_description" = "Küçült, şarkı sözleri, sıra, beğen, AirPlay ve oynatıcının diğer düğmeleri sistemin yan çubuğunda yer alır. Kapatıldığında düğmeler oynatıcıya döner ve diğer iPhone’lardaki gibi dizilir. Aşağı kaydırmak oynatıcıyı yine kapatır; Arama ve Ayarlar kısayolları artık gösterilmez.";
+"player_controls_tool_column_title_setting" = "Yan Çubukta Başlığın Yanında";
+"player_controls_slot_tool_column_title_primary" = "Başlığın Yanında, Birinci";
+"player_controls_slot_tool_column_title_secondary" = "Başlığın Yanında, İkinci";
+"player_controls_tool_column_title_footer" = "Düğmeler yan çubuktayken yine de ikisini başlığın yanında tutabilirsiniz; buraya koyduklarınız yan çubukta tekrar görünmez. Kapak ekranı yataydayken ya da açıkken sağ panel kapalıysa yan çubuğa geri dönerler.";
+"player_controls_tool_column_title_off_message" = "“Düğmeler yan çubukta” kapalıyken başlığın yanında her zamanki gibi Başlığın Yanında düğmesi ve Daha Fazla bulunur; bu iki yer uygulanmaz.";
+"player_controls_tool_column_title_turn_on" = "“Düğmeler yan çubukta” Ayarını Aç";
 "home_hero_style_wall" = "Kapak duvarı";
 "immersive_flow_hint_tap_play" = "Çalmak için dokunun";
 "immersive_flow_hint_swipe_up_next" = "Sıradaki olarak çalmak için yukarı kaydırın";

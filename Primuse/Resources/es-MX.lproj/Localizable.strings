@@ -6472,7 +6472,7 @@
 "player_controls_surface_lyrics" = "Letra";
 "player_controls_surface_immersive_lyrics" = "Letra completa";
 "player_controls_surface_effect" = "Efectos";
-"player_controls_duo_footer" = "En iPhone Duo, la barra lateral, la vista dividida y el modo de mesa usan los botones de Portada y Letra, así que no hay que configurar nada más.";
+"player_controls_duo_footer" = "En iPhone Duo, la barra lateral, la vista dividida y el modo de mesa usan los botones de Portada y Letra; solo los dos junto al título con barra lateral se configuran aparte en iPhone Duo.";
 "player_controls_lyrics_own_buttons" = "Botones propios para la letra";
 "player_controls_lyrics_own_buttons_footer" = "Desactivado: la letra y la portada usan los mismos botones. Al activarlo se parte de una copia de los botones de la portada.";
 "player_controls_lyrics_preview_footer_follow" = "Los lugares de los botones y la fila inferior siguen la pantalla Portada. Activa el interruptor de arriba para cambiarlos por separado. El lugar extra junto al título siempre se puede cambiar.";
@@ -8243,6 +8243,12 @@
 "player_hides_grabber_description" = "La pequeña barra en la parte superior del reproductor ya no se muestra. Deslizar hacia abajo sigue cerrando el reproductor.";
 "player_bar_tool_column" = "Botones en la barra lateral";
 "player_bar_tool_column_description" = "Contraer, letra, cola, me gusta, AirPlay y los demás botones del reproductor se colocan en la barra lateral del sistema. Si lo desactivas, vuelven al reproductor con la misma disposición que en otros iPhone. Deslizar hacia abajo sigue cerrando el reproductor; los accesos a Buscar y Configuración ya no se muestran.";
+"player_controls_tool_column_title_setting" = "Junto al título con barra lateral";
+"player_controls_slot_tool_column_title_primary" = "Junto al título, primero";
+"player_controls_slot_tool_column_title_secondary" = "Junto al título, segundo";
+"player_controls_tool_column_title_footer" = "Con los botones en la barra lateral, aún puedes dejar dos junto al título; los que pongas aquí no se repiten en la barra lateral. En la cubierta en horizontal, o desplegado con el panel derecho cerrado, vuelven a la barra lateral.";
+"player_controls_tool_column_title_off_message" = "Con “Botones en la barra lateral” desactivado, junto al título quedan como siempre el botón de Junto al título y Más, así que estos dos no se aplican.";
+"player_controls_tool_column_title_turn_on" = "Activar “Botones en la barra lateral”";
 "home_hero_style_wall" = "Muro de portadas";
 "immersive_flow_hint_tap_play" = "Toca para reproducir";
 "immersive_flow_hint_swipe_up_next" = "Desliza hacia arriba para reproducir a continuación";

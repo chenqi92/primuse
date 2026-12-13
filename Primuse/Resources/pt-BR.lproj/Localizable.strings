@@ -6472,7 +6472,7 @@
 "player_controls_surface_lyrics" = "Letra";
 "player_controls_surface_immersive_lyrics" = "Letra em tela cheia";
 "player_controls_surface_effect" = "Efeitos";
-"player_controls_duo_footer" = "No iPhone Duo, a barra lateral, a tela dividida e o modo mesa usam os botões de Capa e Letra, então não há nada extra para configurar.";
+"player_controls_duo_footer" = "No iPhone Duo, a barra lateral, a tela dividida e o modo mesa usam os botões de Capa e Letra; só os dois ao lado do título com barra lateral são configurados à parte no iPhone Duo.";
 "player_controls_lyrics_own_buttons" = "Botões próprios para a letra";
 "player_controls_lyrics_own_buttons_footer" = "Desativado: letra e capa usam os mesmos botões. Ao ativar, começa com uma cópia dos botões da capa.";
 "player_controls_lyrics_preview_footer_follow" = "Os lugares dos botões e a fileira de baixo seguem a tela Capa. Ative a chave acima para mudá-los separadamente. O lugar extra ao lado do título pode ser trocado a qualquer momento.";
@@ -8243,6 +8243,12 @@
 "player_hides_grabber_description" = "A pequena barra no topo do player deixa de aparecer. Deslizar para baixo continua fechando o player.";
 "player_bar_tool_column" = "Botões na barra lateral";
 "player_bar_tool_column_description" = "Recolher, letra, fila, curtir, AirPlay e os outros botões do player ficam na barra lateral do sistema. Desativado, eles voltam para o player com a mesma disposição de outros iPhones. Deslizar para baixo continua fechando o player; os atalhos de Busca e Ajustes deixam de aparecer.";
+"player_controls_tool_column_title_setting" = "Ao lado do título com barra lateral";
+"player_controls_slot_tool_column_title_primary" = "Ao lado do título, primeiro";
+"player_controls_slot_tool_column_title_secondary" = "Ao lado do título, segundo";
+"player_controls_tool_column_title_footer" = "Com os botões na barra lateral, ainda dá para manter dois ao lado do título; os colocados aqui não se repetem na barra lateral. Na tela externa em paisagem, ou aberto com o painel direito fechado, eles voltam para a barra lateral.";
+"player_controls_tool_column_title_off_message" = "Com “Botões na barra lateral” desativado, o título mostra como sempre o botão Ao lado do título e Mais, então estes dois não se aplicam.";
+"player_controls_tool_column_title_turn_on" = "Ativar “Botões na barra lateral”";
 "home_hero_style_wall" = "Mural de capas";
 "immersive_flow_hint_tap_play" = "Toque para tocar";
 "immersive_flow_hint_swipe_up_next" = "Deslize para cima para tocar em seguida";

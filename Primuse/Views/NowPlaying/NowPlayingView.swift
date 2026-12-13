@@ -1883,6 +1883,7 @@ struct NowPlayingView: View {
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsPageControlStorage = ""
     @AppStorage(NowPlayingImmersiveLyricsControls.storageKey) private var immersiveLyricsControlStorage = ""
     @AppStorage(NowPlayingEffectPlayerControls.storageKey) private var effectPlayerControlStorage = ""
+    @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleControlStorage = ""
     @AppStorage(NowPlayingRadioControlLayout.storageKey) private var radioControlStorage = ""
     @AppStorage(NowPlayingTextScrollPreference.collapsesKey(for: .audiobook))
     private var audiobookTextCollapses = NowPlayingTextScrollPreference.collapsesByDefault
@@ -3515,7 +3516,8 @@ struct NowPlayingView: View {
         geo: GeometryProxy,
         safeInsets: EdgeInsets,
         occlusions: [OcclusionAvoidancePolicy.Region],
-        offersLock: Bool
+        offersLock: Bool,
+        titleActions: Set<NowPlayingControlAction>
     ) -> some View {
         // 对准摄像头中线、按遮挡区实际在哪排(「播放页样式与按钮」的预览用同一份)。
         let columnFrame = NowPlayingBarToolColumnPolicy.columnFrame(
@@ -3549,7 +3551,8 @@ struct NowPlayingView: View {
                 showsAirPlay: showsColumnAirPlay
             )
             : Int.max
-        let columnGroups = musicControlLayout.toolColumnGroups(middleLimit: middleLimit)
+        // 留在歌名旁的那几颗(「侧边竖栏时歌名旁的按钮」)不进这一列。
+        let columnGroups = musicControlLayout.toolColumnGroups(middleLimit: middleLimit, excluding: titleActions)
         let middleCount = music ? columnGroups.middle.count : (showsTextToggle ? 2 : 1)
         // 下面一组里歌名旁那一格:音乐按配置(默认心形),有声内容跟「喜欢」开关。
         let headerAction: NowPlayingControlAction? = music
@@ -3666,7 +3669,8 @@ struct NowPlayingView: View {
                         controlSurface: .toolColumn(
                             showsTransportEdges: !compactLandscapeHidesModeToggles,
                             headerOverflows: headerOverflows,
-                            middleLimit: middleLimit
+                            middleLimit: middleLimit,
+                            titleActions: titleActions
                         )
                     )
                 }
@@ -4175,12 +4179,15 @@ struct NowPlayingView: View {
     ) -> some View {
         #if os(iOS)
         if let toolColumnEdge {
+            // 歌名旁那两格只画在竖版播放器的歌名那一行;手机横屏骨架里没有这一行,它们照旧排在这一列。
+            let drawsTitleRow = arrangement != nil || !usesCompactLandscapeSkeleton
             barToolColumn(
                 edge: toolColumnEdge,
                 geo: geo,
                 safeInsets: safeInsets,
                 occlusions: occlusions,
-                offersLock: arrangement == nil && usesCompactLandscapeSkeleton
+                offersLock: arrangement == nil && usesCompactLandscapeSkeleton,
+                titleActions: drawsTitleRow ? Set(toolColumnTitleActions) : []
             )
             .transition(.opacity)
         }
@@ -8238,7 +8245,7 @@ struct NowPlayingView: View {
         let headerLayout = explicitThumbnailPlacement != nil ? lyricsModeControlLayout : musicControlLayout
         let headerExtra = lyricsHeaderExtraAction(
             onSurface: usesToolColumn
-                ? .toolColumn(showsTransportEdges: true, headerOverflows: false)
+                ? .toolColumn(showsTransportEdges: true, headerOverflows: false, titleActions: Set(toolColumnTitleActions))
                 : .portrait,
             controlLayout: headerLayout
         )
@@ -8276,7 +8283,10 @@ struct NowPlayingView: View {
                         .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
                 }
 
-                if !usesToolColumn {
+                if usesToolColumn {
+                    toolColumnTitleButtons
+                        .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                } else {
                     let spokenControls = usesSpokenWordTransport
                         ? spokenWordControlLayout.resolved(in: spokenWordPortraitControlContext())
                         : nil
@@ -11565,6 +11575,9 @@ struct NowPlayingView: View {
                     }
                     if inlineActions {
                         makeMoreMenu(controlSurface: controlSurface)
+                    } else {
+                        // 按钮排进竖栏那一列时,「侧边竖栏时歌名旁的按钮」那两格留在这里。
+                        toolColumnTitleButtons
                     }
                 }
                 .fixedSize()
@@ -11968,6 +11981,22 @@ struct NowPlayingView: View {
         if action == .karaoke {
             lyricsKaraokeButton
         } else {
+            controlButton(action, style: .header)
+        }
+    }
+
+    /// 按钮排进 iPhone Duo 竖栏那一列时留在歌名旁的那几颗,从前往后(「侧边竖栏时歌名旁的按钮」,默认空着)。
+    /// 有声内容与环境音没有;不能手动转屏的画布上的横竖屏切换、没配评论源时的评论不放。
+    private var toolColumnTitleActions: [NowPlayingControlAction] {
+        guard !toolColumnTitleControlStorage.isEmpty, !usesSpokenWordTransport, !player.currentItemIsAmbient else { return [] }
+        return NowPlayingControlLayoutCache.toolColumnTitleControls(for: toolColumnTitleControlStorage)
+            .orderedActions(in: musicControlLayout)
+            .filter { ($0 != .orientation || orientationControlAvailable) && ($0 != .comments || commentControlAvailable) }
+    }
+
+    /// 歌名那一行里的这几颗,和歌名旁那一格同一种样子。
+    private var toolColumnTitleButtons: some View {
+        ForEach(toolColumnTitleActions, id: \.self) { action in
             controlButton(action, style: .header)
         }
     }

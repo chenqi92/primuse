@@ -59,6 +59,8 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
     case immersive(NowPlayingImmersiveLyricsSlot)
     case effect(NowPlayingEffectPlayerSlot)
     case spoken(SpokenWordPlayerKind, SpokenWordControlSlot)
+    /// iPhone Duo 按钮排进侧边竖栏时歌名旁那两格。
+    case toolColumnTitle(NowPlayingToolColumnTitleSlot)
 
     var id: String {
         switch self {
@@ -68,6 +70,7 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
         case .immersive(let slot): "immersive.\(slot.rawValue)"
         case .effect(let slot): "effect.\(slot.rawValue)"
         case .spoken(let kind, let slot): "\(kind.rawValue).\(slot.rawValue)"
+        case .toolColumnTitle(let slot): "toolColumnTitle.\(slot.rawValue)"
         }
     }
 
@@ -78,6 +81,7 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
         case .immersive(let slot): slot.editorTitleKey
         case .effect(let slot): slot.editorTitleKey
         case .spoken(_, let slot): slot.editorTitleKey
+        case .toolColumnTitle(let slot): slot.editorTitleKey
         }
     }
 }
@@ -559,6 +563,7 @@ struct MusicPortraitPreviewScreen: View {
     private static let previewActivityID = UUID()
     @AppStorage(NowPlayingControlLayout.musicStorageKey) private var storage = ""
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
+    @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleStorage = ""
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.showsArtworkLyricsKey)
@@ -928,14 +933,16 @@ struct MusicPortraitPreviewScreen: View {
                     .foregroundStyle(appearance.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                // 竖栏里排着那一列时歌名旁那一格与「更多」都在那一列里。
-                if !context.canvas.usesToolColumn {
-                    HStack(spacing: 4) {
+                // 竖栏里排着那一列时歌名旁那一格与「更多」都在那一列里,这里只留「侧边竖栏时歌名旁」那两格。
+                HStack(spacing: 4) {
+                    if context.canvas.usesToolColumn {
+                        toolColumnTitleSlots
+                    } else {
                         slot(.slot(.header), style: .header)
                         moreButton
                     }
-                    .fixedSize()
                 }
+                .fixedSize()
             }
             Text(verbatim: subtitle)
                 .font(.body)
@@ -964,7 +971,9 @@ struct MusicPortraitPreviewScreen: View {
             PreviewSlotCell(target: .lyricsExtra, context: context) {
                 actionFace(extra, style: .header, target: .lyricsExtra)
             }
-            if !context.canvas.usesToolColumn {
+            if context.canvas.usesToolColumn {
+                toolColumnTitleSlots
+            } else {
                 slot(.slot(.header), style: .header)
                 moreButton
             }
@@ -973,6 +982,21 @@ struct MusicPortraitPreviewScreen: View {
 
     private var headerButtonStyle: NowPlayingHeaderButtonStyle {
         PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue)
+    }
+
+    /// 「侧边竖栏时歌名旁的按钮」两格(排法同 `NowPlayingView.toolColumnTitleButtons`):空着的不占位,
+    /// 编辑时(或正在给它挑按钮时)才画出虚线框。
+    @ViewBuilder
+    private var toolColumnTitleSlots: some View {
+        let actions = NowPlayingToolColumnTitleControls.decode(toolColumnTitleStorage).actions(in: layout)
+        ForEach(NowPlayingToolColumnTitleSlot.allCases) { slot in
+            let target = NowPlayingPreviewSlot.toolColumnTitle(slot)
+            if actions[slot] != nil || context.showsPlaceholder(for: target) {
+                PreviewSlotCell(target: target, context: context) {
+                    actionFace(actions[slot], style: .header, target: target)
+                }
+            }
+        }
     }
 
     private var moreButton: some View {

@@ -6472,7 +6472,7 @@
 "player_controls_surface_lyrics" = "เนื้อเพลง";
 "player_controls_surface_immersive_lyrics" = "เนื้อเพลงเต็มจอ";
 "player_controls_surface_effect" = "เอฟเฟ็กต์";
-"player_controls_duo_footer" = "บน iPhone Duo แถบด้านข้าง มุมมองแบ่งจอ และโหมดตั้งโต๊ะใช้ปุ่มจากหน้าปกและหน้าเนื้อเพลง จึงไม่ต้องตั้งค่าเพิ่ม";
+"player_controls_duo_footer" = "บน iPhone Duo แถบด้านข้าง มุมมองแบ่งจอ และโหมดตั้งโต๊ะใช้ปุ่มจากหน้าปกและหน้าเนื้อเพลง มีเพียงสองช่องข้างชื่อเพลงเมื่อใช้แถบด้านข้างที่ตั้งค่าแยกบน iPhone Duo";
 "player_controls_lyrics_own_buttons" = "ตั้งปุ่มของหน้าเนื้อเพลงแยก";
 "player_controls_lyrics_own_buttons_footer" = "เมื่อปิด หน้าเนื้อเพลงและหน้าปกใช้ปุ่มชุดเดียวกัน เมื่อเปิดจะเริ่มจากสำเนาปุ่มของหน้าปก";
 "player_controls_lyrics_preview_footer_follow" = "ตำแหน่งปุ่มและแถวล่างสุดเหมือนหน้าปก เปิดสวิตช์ด้านบนเพื่อเปลี่ยนแยก ส่วนช่องที่เพิ่มข้างชื่อเพลงเปลี่ยนได้ตลอด";
@@ -8243,6 +8243,12 @@
 "player_hides_grabber_description" = "แถบเล็ก ๆ ด้านบนสุดของเครื่องเล่นจะไม่แสดงอีก ปัดลงยังปิดเครื่องเล่นได้เหมือนเดิม";
 "player_bar_tool_column" = "ปุ่มบนแถบด้านข้าง";
 "player_bar_tool_column_description" = "ปุ่มย่อ เนื้อเพลง คิว ถูกใจ AirPlay และปุ่มอื่น ๆ ของเครื่องเล่นจะอยู่บนแถบด้านข้างของระบบ เมื่อปิด ปุ่มจะกลับไปอยู่ในเครื่องเล่นและจัดวางเหมือน iPhone ทั่วไป ปัดลงยังปิดเครื่องเล่นได้เหมือนเดิม และจะไม่แสดงทางลัดค้นหากับการตั้งค่า";
+"player_controls_tool_column_title_setting" = "ข้างชื่อเพลงเมื่อใช้แถบด้านข้าง";
+"player_controls_slot_tool_column_title_primary" = "ข้างชื่อเพลง ช่องแรก";
+"player_controls_slot_tool_column_title_secondary" = "ข้างชื่อเพลง ช่องที่สอง";
+"player_controls_tool_column_title_footer" = "เมื่อวางปุ่มบนแถบด้านข้าง ยังเก็บไว้ข้างชื่อเพลงได้สองปุ่ม ปุ่มที่วางตรงนี้จะไม่แสดงซ้ำบนแถบด้านข้าง เมื่อใช้จอนอกแนวนอน หรือกางจอแล้วปิดแผงด้านขวา ปุ่มเหล่านี้จะกลับไปอยู่บนแถบด้านข้าง";
+"player_controls_tool_column_title_off_message" = "เมื่อปิด “ปุ่มบนแถบด้านข้าง” ข้างชื่อเพลงจะเป็นปุ่ม “ข้างชื่อเพลง” และ “เพิ่มเติม” ตามปกติ สองช่องนี้จึงไม่มีผล";
+"player_controls_tool_column_title_turn_on" = "เปิด “ปุ่มบนแถบด้านข้าง”";
 "home_hero_style_wall" = "ผนังภาพปก";
 "immersive_flow_hint_tap_play" = "แตะเพื่อเล่น";
 "immersive_flow_hint_swipe_up_next" = "ปัดขึ้นเพื่อเล่นถัดไป";

@@ -6330,7 +6330,7 @@
 "player_controls_surface_lyrics" = "Lyrics";
 "player_controls_surface_immersive_lyrics" = "Full Lyrics";
 "player_controls_surface_effect" = "Effects";
-"player_controls_duo_footer" = "On iPhone Duo, the side bar, split view and tabletop layouts use the Artwork and Lyrics buttons, so there’s nothing extra to set up.";
+"player_controls_duo_footer" = "On iPhone Duo, the side bar, split view and tabletop layouts use the Artwork and Lyrics buttons; only the two next to the title in the side bar layout are set separately on iPhone Duo.";
 "player_controls_lyrics_own_buttons" = "Separate Buttons for Lyrics";
 "player_controls_lyrics_own_buttons_footer" = "When off, lyrics and artwork share one set of buttons. Turning it on starts from a copy of the Artwork buttons.";
 "player_controls_lyrics_preview_footer_follow" = "The button spots and the bottom row match the Artwork screen. Turn on the switch above to change them separately. The extra spot next to the title can always be changed.";
@@ -8101,6 +8101,12 @@
 "player_hides_grabber_description" = "The small bar at the top of the player is no longer shown. Swiping down still closes the player.";
 "player_bar_tool_column" = "Buttons in Side Bar";
 "player_bar_tool_column_description" = "Collapse, lyrics, queue, like, AirPlay and the other player buttons sit in the system side bar. Turn this off to put them back in the player, laid out as on other iPhones. Swiping down still closes the player; the Search and Settings shortcuts are no longer shown.";
+"player_controls_tool_column_title_setting" = "Next to Title in Side Bar Layout";
+"player_controls_slot_tool_column_title_primary" = "Next to Title, First";
+"player_controls_slot_tool_column_title_secondary" = "Next to Title, Second";
+"player_controls_tool_column_title_footer" = "With the buttons in the side bar, you can still keep two next to the title; buttons placed here aren’t repeated in the side bar. On the cover screen in landscape, or unfolded with the right pane closed, they go back to the side bar.";
+"player_controls_tool_column_title_off_message" = "With “Buttons in Side Bar” off, the title keeps its usual Next to Title button and More, so these two don’t apply.";
+"player_controls_tool_column_title_turn_on" = "Turn On “Buttons in Side Bar”";
 "home_hero_style_wall" = "Cover Wall";
 "immersive_flow_hint_tap_play" = "Tap to play";
 "immersive_flow_hint_swipe_up_next" = "Swipe up to play next";

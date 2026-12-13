@@ -289,7 +289,13 @@ public enum NowPlayingControlSurface: Equatable, Sendable {
     case wideLandscape
     /// iPhone Duo 竖栏那一列:中间一组放底栏除 AirPlay 外的按钮(高度不够时只放前 `middleLimit` 颗),
     /// 下面一组是歌名旁那一格、AirPlay(页面上摆着它时)、全屏效果、锁和更多。高度不够时歌名旁那一格会收进「更多」。
-    case toolColumn(showsTransportEdges: Bool, headerOverflows: Bool, middleLimit: Int = .max)
+    /// `titleActions` 是留在歌名旁的那几颗(`NowPlayingToolColumnTitleControls`),竖栏里不再重复。
+    case toolColumn(
+        showsTransportEdges: Bool,
+        headerOverflows: Bool,
+        middleLimit: Int = .max,
+        titleActions: Set<NowPlayingControlAction> = []
+    )
     /// 全屏歌词:顶上那排只有歌名旁那一格跟配置走(原来的心形位置),底座只有播放键。
     /// 别的按钮这里本来就不出现,不往「更多」里补。
     case immersiveLyrics
@@ -302,7 +308,7 @@ public enum NowPlayingControlSurface: Equatable, Sendable {
         switch self {
         case .portrait, .wideLandscape, .portraitLyrics: true
         case .compactLandscape(let shows, _): shows
-        case .toolColumn(let shows, _, _): shows
+        case .toolColumn(let shows, _, _, _): shows
         case .immersiveLyrics, .configuredImmersiveLyrics: false
         }
     }
@@ -764,12 +770,16 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
     }
 
     /// iPhone Duo 竖栏那一列:中间一组(底栏里除 AirPlay 外的按钮,最多 `middleLimit` 颗)、下面一组里歌名旁那一格,
-    /// 以及下面一组要不要放 AirPlay(它在底栏或歌名旁摆着时放在下面一组的固定位置)。
+    /// 以及下面一组要不要放 AirPlay(它在底栏或歌名旁摆着时放在下面一组的固定位置)。留在歌名旁的
+    /// (`titleActions`)不进这一列,中间一组先去掉它们再数颗数。
     public func toolColumnGroups(
-        middleLimit: Int = .max
+        middleLimit: Int = .max,
+        excluding titleActions: Set<NowPlayingControlAction> = []
     ) -> (middle: [NowPlayingControlAction], header: NowPlayingControlAction?, airPlay: Bool) {
-        let middle = Array(bar.filter { $0 != .airPlay }.prefix(max(0, middleLimit)))
-        let header = actions[.header].flatMap { $0 == .airPlay || $0 == .fullScreen ? nil : $0 }
+        let middle = Array(bar.filter { $0 != .airPlay && !titleActions.contains($0) }.prefix(max(0, middleLimit)))
+        let header = actions[.header].flatMap {
+            $0 == .airPlay || $0 == .fullScreen || titleActions.contains($0) ? nil : $0
+        }
         return (middle, header, placedActions.contains(.airPlay))
     }
 
@@ -795,9 +805,10 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
         case .wideLandscape:
             visible.formUnion(wideLandscapeBar())
             if let header = actions[.header] { visible.insert(header) }
-        case .toolColumn(_, let headerOverflows, let middleLimit):
-            let groups = toolColumnGroups(middleLimit: middleLimit)
+        case .toolColumn(_, let headerOverflows, let middleLimit, let titleActions):
+            let groups = toolColumnGroups(middleLimit: middleLimit, excluding: titleActions)
             visible.formUnion(groups.middle)
+            visible.formUnion(titleActions)
             if let header = groups.header, !headerOverflows { visible.insert(header) }
             if groups.airPlay { visible.insert(.airPlay) }
         case .immersiveLyrics:

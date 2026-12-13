@@ -6566,7 +6566,7 @@
 "player_controls_surface_lyrics" = "가사";
 "player_controls_surface_immersive_lyrics" = "전체 화면 가사";
 "player_controls_surface_effect" = "효과";
-"player_controls_duo_footer" = "iPhone Duo의 사이드바, 분할 보기, 테이블탑 화면은 아트워크와 가사 화면의 버튼을 그대로 사용하므로 따로 설정할 필요가 없습니다.";
+"player_controls_duo_footer" = "iPhone Duo의 사이드바, 분할 보기, 테이블탑 화면은 아트워크와 가사 화면의 버튼을 그대로 사용합니다. 사이드바일 때 제목 옆 두 칸만 iPhone Duo에서 따로 설정합니다.";
 "player_controls_lyrics_own_buttons" = "가사 화면 버튼 따로 설정";
 "player_controls_lyrics_own_buttons_footer" = "끄면 가사와 아트워크 화면이 같은 버튼을 사용합니다. 켜면 아트워크 버튼을 복사해 시작합니다.";
 "player_controls_lyrics_preview_footer_follow" = "버튼 위치와 아래 줄은 아트워크 화면과 같습니다. 위의 스위치를 켜야 따로 바꿀 수 있습니다. 제목 옆에 추가된 자리는 언제든 바꿀 수 있습니다.";
@@ -8337,6 +8337,12 @@
 "player_hides_grabber_description" = "재생 화면 맨 위의 작은 막대를 표시하지 않습니다. 아래로 쓸어내리면 그대로 닫힙니다.";
 "player_bar_tool_column" = "버튼을 사이드바에 배치";
 "player_bar_tool_column_description" = "재생 화면의 접기, 가사, 대기열, 좋아요, AirPlay 등 버튼을 시스템 사이드바에 놓습니다. 끄면 버튼이 재생 화면으로 돌아와 다른 iPhone과 같은 배치가 됩니다. 아래로 쓸어내리면 그대로 닫히며, 검색과 설정 바로가기는 표시되지 않습니다.";
+"player_controls_tool_column_title_setting" = "사이드바일 때 제목 옆";
+"player_controls_slot_tool_column_title_primary" = "제목 옆 첫 번째";
+"player_controls_slot_tool_column_title_secondary" = "제목 옆 두 번째";
+"player_controls_tool_column_title_footer" = "버튼을 사이드바에 배치해도 제목 옆에 두 개를 남길 수 있습니다. 여기에 둔 버튼은 사이드바에 다시 나오지 않습니다. 커버 화면 가로나 펼친 화면에서 오른쪽 패널을 닫으면 사이드바로 돌아갑니다.";
+"player_controls_tool_column_title_off_message" = "‘버튼을 사이드바에 배치’가 꺼져 있으면 제목 옆에는 평소처럼 ‘제목 옆’ 버튼과 ‘더 보기’가 있어 이 두 칸은 적용되지 않습니다.";
+"player_controls_tool_column_title_turn_on" = "‘버튼을 사이드바에 배치’ 켜기";
 "home_hero_style_wall" = "커버 월";
 "immersive_flow_hint_tap_play" = "탭하여 재생";
 "immersive_flow_hint_swipe_up_next" = "위로 쓸어 올려 다음에 재생";

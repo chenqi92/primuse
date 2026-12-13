@@ -88,4 +88,13 @@ enum NowPlayingControlLayoutCache {
         spokenWord[kind] = (storage, layout)
         return layout
     }
+
+    private static var toolColumnTitle: (storage: String, controls: NowPlayingToolColumnTitleControls)?
+
+    static func toolColumnTitleControls(for storage: String) -> NowPlayingToolColumnTitleControls {
+        if let toolColumnTitle, toolColumnTitle.storage == storage { return toolColumnTitle.controls }
+        let controls = NowPlayingToolColumnTitleControls.decode(storage)
+        toolColumnTitle = (storage, controls)
+        return controls
+    }
 }

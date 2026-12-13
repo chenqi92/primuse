@@ -79,6 +79,7 @@ struct NowPlayingControlsEditorView: View {
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
     @AppStorage(NowPlayingImmersiveLyricsControls.storageKey) private var immersiveStorage = ""
     @AppStorage(NowPlayingEffectPlayerControls.storageKey) private var effectStorage = ""
+    @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleStorage = ""
     @AppStorage(NowPlayingRadioControlLayout.storageKey) private var radioStorage = ""
     @AppStorage(SpokenWordControlLayout.storageKey(for: .audiobook)) private var audiobookStorage = ""
     @AppStorage(SpokenWordControlLayout.storageKey(for: .podcast)) private var podcastStorage = ""
@@ -240,7 +241,7 @@ struct NowPlayingControlsEditorView: View {
             NowPlayingActualSizePreview(surface: previewSurfaceBinding, surfaces: switchableSurfaces)
         }
         .onChange(of: focusedAnchor, initial: true) { _, anchor in
-            if anchor == "appearance.activityStatus" {
+            if anchor == "appearance.activityStatus" || anchor == "appearance.playerToolColumnTitleButtons" {
                 page = .music
                 surface = .cover
             } else if let anchor, Self.globalAnchors.contains(anchor) {
@@ -356,6 +357,9 @@ struct NowPlayingControlsEditorView: View {
                 Text("player_style_preview_pip_hint")
             }
 
+            // iPhone Duo:按钮排进侧边竖栏时歌名旁还能另放的两格(只在有竖栏的设备上列出来)。
+            NowPlayingToolColumnTitleSection { editing = .toolColumnTitle($0) }
+
             // 歌名下面那一行只写艺人还是「艺人 · 专辑」(#338、#101)。
             Section {
                 Toggle(isOn: $showsAlbumInSubtitle) {
@@ -417,12 +421,14 @@ struct NowPlayingControlsEditorView: View {
             Section {
                 Button("player_controls_reset") {
                     storage = layout.resettingActions().encoded()
+                    toolColumnTitleStorage = ""
                     playButtonStyleRawValue = NowPlayingPlayButtonStyle.filledCircle.rawValue
                     skipButtonStyleRawValue = NowPlayingSkipButtonStyle.standard.rawValue
                     headerButtonStyleRawValue = NowPlayingHeaderButtonStyle.plain.rawValue
                 }
                 .disabled(
                     layout.buttonsAreDefault
+                        && toolColumnTitleStorage.isEmpty
                         && playButtonStyleBinding.wrappedValue == .filledCircle
                         && skipButtonStyleBinding.wrappedValue == .standard
                         && PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue) == .plain
@@ -1039,6 +1045,7 @@ private struct NowPlayingSlotPickerSheet: View {
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
     @AppStorage(NowPlayingImmersiveLyricsControls.storageKey) private var immersiveStorage = ""
     @AppStorage(NowPlayingEffectPlayerControls.storageKey) private var effectStorage = ""
+    @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleStorage = ""
     @AppStorage(SpokenWordControlLayout.storageKey(for: .audiobook)) private var audiobookStorage = ""
     @AppStorage(SpokenWordControlLayout.storageKey(for: .podcast)) private var podcastStorage = ""
 
@@ -1113,6 +1120,23 @@ private struct NowPlayingSlotPickerSheet: View {
                 effectStorage = controls.placing(choice.pickedAction, in: slot).encoded()
                 onDone()
             }
+        case .toolColumnTitle(let slot):
+            let controls = NowPlayingToolColumnTitleControls.decode(toolColumnTitleStorage)
+            NowPlayingSlotChoicePicker(
+                title: slot.editorTitleKey,
+                choices: NowPlayingControlsEditorView.choices(allowing: NowPlayingToolColumnTitleControls.allows, followsHeader: true),
+                current: controls.choice(in: slot),
+                followedHeader: NowPlayingToolColumnTitleControls.followedHeaderAction(layout.action(in: .header)),
+                swapTitle: { choice in
+                    guard choice != .empty else { return nil }
+                    return NowPlayingToolColumnTitleSlot.allCases
+                        .first { $0 != slot && controls.choice(in: $0) == choice }?.editorTitleKey
+                },
+                footer: "player_controls_picker_footer"
+            ) { choice in
+                toolColumnTitleStorage = controls.placing(choice, in: slot).encoded()
+                onDone()
+            }
         case .spoken(let kind, let slot):
             let layout = SpokenWordControlLayout.decode(
                 kind == .audiobook ? audiobookStorage : podcastStorage,
@@ -1133,7 +1157,7 @@ private struct NowPlayingSlotPickerSheet: View {
 
 /// 能换按钮的一格占一行:左边此刻放的按钮图标,中间这一格的名字,右边按钮名字;点了挑按钮,
 /// 浮动预览里圈出这一格。`badge` 是图标右下角的小标(跟歌名旁的链子、自动的魔杖)。
-private struct SlotChoiceRow: View {
+struct SlotChoiceRow: View {
     let title: LocalizedStringKey
     let symbol: String?
     let value: LocalizedStringKey?

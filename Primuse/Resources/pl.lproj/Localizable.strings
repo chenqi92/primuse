@@ -6472,7 +6472,7 @@
 "player_controls_surface_lyrics" = "Tekst";
 "player_controls_surface_immersive_lyrics" = "Tekst na pełnym ekranie";
 "player_controls_surface_effect" = "Efekty";
-"player_controls_duo_footer" = "Na iPhonie Duo pasek boczny, widok dzielony i tryb stołowy używają przycisków z ekranów Okładka i Tekst, więc nie trzeba nic dodatkowo ustawiać.";
+"player_controls_duo_footer" = "Na iPhonie Duo pasek boczny, widok dzielony i tryb stołowy używają przycisków z ekranów Okładka i Tekst; tylko dwa miejsca obok tytułu przy pasku bocznym ustawia się osobno na iPhonie Duo.";
 "player_controls_lyrics_own_buttons" = "Osobne przyciski dla tekstu";
 "player_controls_lyrics_own_buttons_footer" = "Wyłączone: tekst i okładka mają wspólne przyciski. Po włączeniu zaczynasz od kopii przycisków okładki.";
 "player_controls_lyrics_preview_footer_follow" = "Miejsca przycisków i dolny rząd odpowiadają ekranowi Okładka. Włącz przełącznik powyżej, aby zmieniać je osobno. Dodatkowe miejsce obok tytułu można zmienić zawsze.";
@@ -8243,6 +8243,12 @@
 "player_hides_grabber_description" = "Mały pasek u góry odtwarzacza nie będzie widoczny. Przesunięcie w dół nadal zamyka odtwarzacz.";
 "player_bar_tool_column" = "Przyciski na pasku bocznym";
 "player_bar_tool_column_description" = "Zwijanie, tekst, kolejka, polubienie, AirPlay i pozostałe przyciski odtwarzacza są na systemowym pasku bocznym. Po wyłączeniu wracają do odtwarzacza i są ułożone jak na innych iPhone’ach. Przesunięcie w dół nadal zamyka odtwarzacz; skróty Szukaj i Ustawienia nie są wyświetlane.";
+"player_controls_tool_column_title_setting" = "Obok tytułu przy pasku bocznym";
+"player_controls_slot_tool_column_title_primary" = "Obok tytułu, pierwsze";
+"player_controls_slot_tool_column_title_secondary" = "Obok tytułu, drugie";
+"player_controls_tool_column_title_footer" = "Gdy przyciski są na pasku bocznym, dwa nadal mogą zostać obok tytułu; umieszczone tutaj nie powtarzają się na pasku. Na ekranie zewnętrznym w poziomie lub po rozłożeniu z zamkniętym prawym panelem wracają na pasek boczny.";
+"player_controls_tool_column_title_off_message" = "Gdy „Przyciski na pasku bocznym” są wyłączone, obok tytułu jest jak zwykle przycisk „Obok tytułu” i „Więcej”, więc te dwa miejsca nie działają.";
+"player_controls_tool_column_title_turn_on" = "Włącz „Przyciski na pasku bocznym”";
 "home_hero_style_wall" = "Ściana okładek";
 "immersive_flow_hint_tap_play" = "Stuknij, aby odtworzyć";
 "immersive_flow_hint_swipe_up_next" = "Przesuń w górę, aby odtworzyć jako następny";

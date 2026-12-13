@@ -776,6 +776,8 @@ final class InterfaceLayoutSync {
         NowPlayingLyricsPageControls.storageKey,
         NowPlayingImmersiveLyricsControls.storageKey,
         NowPlayingEffectPlayerControls.storageKey,
+        // iPhone Duo 按钮排进侧边竖栏时歌名旁那两格。
+        NowPlayingToolColumnTitleControls.storageKey,
         NowPlayingRadioControlLayout.storageKey,
         SpokenWordControlLayout.storageKey(for: .audiobook),
         SpokenWordControlLayout.storageKey(for: .podcast),

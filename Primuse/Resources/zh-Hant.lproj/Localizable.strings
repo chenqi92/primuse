@@ -6543,7 +6543,7 @@
 "player_controls_surface_lyrics" = "歌詞";
 "player_controls_surface_immersive_lyrics" = "全螢幕歌詞";
 "player_controls_surface_effect" = "全螢幕效果";
-"player_controls_duo_footer" = "iPhone Duo 的側邊直欄、展開分欄和桌面半摺沿用封面與歌詞介面的按鈕，不用另外設定。";
+"player_controls_duo_footer" = "iPhone Duo 的側邊直欄、展開分欄和桌面半摺沿用封面與歌詞介面的按鈕，只有側邊直欄時歌名旁那兩格在 iPhone Duo 上單獨設定。";
 "player_controls_lyrics_own_buttons" = "單獨設定歌詞介面的按鈕";
 "player_controls_lyrics_own_buttons_footer" = "關閉時看歌詞和看封面用同一組按鈕。打開後先從封面那一組抄一份，再按需要改。";
 "player_controls_lyrics_preview_footer_follow" = "按鈕位置和最下面那一排都和封面介面一樣，打開上面的開關才能單獨換。頂上歌名旁多出來的那一格隨時可以換。";
@@ -8314,6 +8314,12 @@
 "player_hides_grabber_description" = "播放頁最上面那根小橫條不再顯示，往下拉照樣能收起播放頁。";
 "player_bar_tool_column" = "按鈕放在側邊直欄";
 "player_bar_tool_column_description" = "播放頁的收起、歌詞、佇列、喜歡、投放等按鈕排進系統的側邊直欄。關掉後這些按鈕回到播放頁裡，和一般 iPhone 一樣，往下拉照樣能收起播放頁；搜尋、設定這兩個捷徑不再顯示。";
+"player_controls_tool_column_title_setting" = "側邊直欄時歌名旁的按鈕";
+"player_controls_slot_tool_column_title_primary" = "歌名旁第一格";
+"player_controls_slot_tool_column_title_secondary" = "歌名旁第二格";
+"player_controls_tool_column_title_footer" = "按鈕排進側邊直欄時，歌名旁還能另放兩顆，放在這裡的直欄裡不再重複。外螢幕橫向、內螢幕收起右欄時它們回到直欄裡。";
+"player_controls_tool_column_title_off_message" = "「按鈕放在側邊直欄」關著時，歌名旁照常是「歌名旁」那一格和「更多」，這兩格不起作用。";
+"player_controls_tool_column_title_turn_on" = "打開「按鈕放在側邊直欄」";
 "home_hero_style_wall" = "封面牆";
 "immersive_flow_hint_tap_play" = "輕點播放";
 "immersive_flow_hint_swipe_up_next" = "上拉排到下一首";

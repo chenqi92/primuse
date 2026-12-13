@@ -31,7 +31,8 @@ struct NowPlayingPreviewComposition: View {
                         context: context,
                         surface: surface,
                         side: side,
-                        offersLock: layout.composition == .landscapeSkeleton
+                        offersLock: layout.composition == .landscapeSkeleton,
+                        drawsTitleRow: layout.composition != .landscapeSkeleton
                     )
                 }
             }
@@ -224,12 +225,15 @@ private struct PreviewToolColumn: View {
     let side: NowPlayingBarToolColumnPolicy.Side
     /// 手机横屏骨架的锁也排在这一列。
     let offersLock: Bool
+    /// 歌名那一行画着「侧边竖栏时歌名旁」那两格(竖版播放器;手机横屏骨架没有),那几颗不进这一列。
+    let drawsTitleRow: Bool
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(NowPlayingControlLayout.musicStorageKey) private var storage = ""
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
+    @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleStorage = ""
 
     private var appearance: NowPlayingAppearance {
         NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
@@ -306,7 +310,10 @@ private struct PreviewToolColumn: View {
             navigationCount: Self.navigationSymbols.count,
             showsAirPlay: showsAirPlay
         )
-        let columnGroups = layout.toolColumnGroups(middleLimit: middleLimit)
+        let titleActions = drawsTitleRow
+            ? Set(NowPlayingToolColumnTitleControls.decode(toolColumnTitleStorage).actions(in: layout).values)
+            : []
+        let columnGroups = layout.toolColumnGroups(middleLimit: middleLimit, excluding: titleActions)
         var middle = columnGroups.middle.map { action in
             PreviewToolColumnItem(
                 kind: .action(action),
