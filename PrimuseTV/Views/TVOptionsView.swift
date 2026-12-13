@@ -511,7 +511,7 @@ struct TVFullscreenEffectPicker: View {
         GeometryReader { _ in
             let columns = Array(repeating: GridItem(.flexible(), spacing: 18), count: 4)
             ZStack {
-                Color.black.opacity(0.92).ignoresSafeArea()
+                LinearGradient(stops: [.init(color: .black, location: 0.17), .init(color: .black.opacity(0.92), location: 0.26)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
 
                 VStack(alignment: .leading, spacing: 22) {
                     HStack(alignment: .top, spacing: 18) {
