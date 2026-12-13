@@ -5577,6 +5577,8 @@
 "karaoke_ai_preparing" = "准备中…";
 "karaoke_ai_clear_cache_format" = "清除 AI 分离缓存（%@）";
 "karaoke_ai_remove_model" = "删除 AI 模型";
+"karaoke_ai_update_model" = "更新 AI 模型";
+"karaoke_ai_check_update" = "检查模型更新";
 "karaoke_ai_word_timing" = "逐字时间由 AI 推断";
 "karaoke_tv_unsupported" = "这首歌的格式在 Apple TV 上无法降低人声。";
 "karaoke_tv_scan_title" = "用 iPhone 当麦克风";

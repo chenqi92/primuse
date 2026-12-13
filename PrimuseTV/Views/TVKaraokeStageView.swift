@@ -316,6 +316,25 @@ struct TVKaraokeStageContent: View {
                             .foregroundStyle(TVColor.textMuted)
                     }
                 }
+                if session.separation.modelState == .ready {
+                    TVFocusButton(radius: 18, scale: 1.05, lift: 4, action: {
+                        if session.separation.hasModelUpdate {
+                            session.separation.updateModel()
+                        } else {
+                            session.separation.checkAndApplyModelUpdate()
+                        }
+                    }) { _ in
+                        Text(String(localized: session.separation.hasModelUpdate
+                            ? "karaoke_ai_update_model"
+                            : "karaoke_ai_check_update"))
+                            .tvFont(.button)
+                            .padding(.horizontal, 24)
+                            .frame(height: 60)
+                    }
+                }
+            }
+            .task {
+                _ = await session.separation.checkForModelUpdate()
             }
         }
     }

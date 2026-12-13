@@ -36,20 +36,35 @@ actor KaraokeVocalSeparator {
         }
     }
 
-    private let model: MLModel
+    private enum Backend {
+        case demucs(MLModel)
+        case harmonyMask(KaraokeHarmonyMaskSeparator)
+    }
+
+    private let backend: Backend
     private let layout = KaraokeDemucsLayout.standard
     private let spectrogram = KaraokeDemucsSpectrogram()
 
     /// `modelURL` may point at a compiled `.mlmodelc` or a source
-    /// `.mlpackage`, which is compiled first. `computeUnits` is `.cpuAndGPU`
-    /// or `.cpuOnly`, never the Neural Engine (see above).
+    /// `.mlpackage`, which is compiled first. Automatically dispatches
+    /// `PrimuseKaraokeHarmony` (`HarmonyConformerUNet`) vs `HTDemucsVocals`.
     init(modelURL: URL, computeUnits: MLComputeUnits = .cpuAndGPU) throws {
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = computeUnits
         let compiledURL = modelURL.pathExtension == "mlmodelc"
             ? modelURL
             : try MLModel.compileModel(at: modelURL)
-        model = try MLModel(contentsOf: compiledURL, configuration: configuration)
+        let baseName = modelURL.deletingPathExtension().lastPathComponent
+        if baseName == "PrimuseKaraokeHarmony" {
+            backend = .harmonyMask(try KaraokeHarmonyMaskSeparator(modelURL: compiledURL, computeUnits: computeUnits))
+        } else {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = computeUnits
+            let loaded = try MLModel(contentsOf: compiledURL, configuration: configuration)
+            if loaded.modelDescription.outputDescriptionsByName["mask"] != nil {
+                backend = .harmonyMask(try KaraokeHarmonyMaskSeparator(modelURL: compiledURL, computeUnits: computeUnits))
+            } else {
+                backend = .demucs(loaded)
+            }
+        }
     }
 
     /// The vocal stem of a 44.1 kHz stereo song. `progress` receives the
@@ -178,53 +193,63 @@ actor KaraokeVocalSeparator {
         return Stem(left: left, right: right)
     }
 
-    /// One model call: vocals for a full-length segment window.
+    /// One model call: lead vocals for a full-length segment window.
     private func predict(left: [Float], right: [Float]) throws -> Prediction {
         let startedAt = Date()
-        let length = layout.segmentLength
-        let bins = layout.bins
-        let frames = layout.frames(forLength: length)
-
-        let spectrum = spectrogram.forward(left: left, right: right)
-        let spec = try MLMultiArray(shape: [1, 4, NSNumber(value: bins), NSNumber(value: frames)], dataType: .float32)
-        spectrum.withUnsafeBufferPointer { source in
-            spec.dataPointer.assumingMemoryBound(to: Float.self)
-                .update(from: source.baseAddress!, count: source.count)
-        }
-        let mix = try MLMultiArray(shape: [1, 2, NSNumber(value: length)], dataType: .float32)
-        let mixPointer = mix.dataPointer.assumingMemoryBound(to: Float.self)
-        left.withUnsafeBufferPointer { mixPointer.update(from: $0.baseAddress!, count: length) }
-        right.withUnsafeBufferPointer { (mixPointer + length).update(from: $0.baseAddress!, count: length) }
-
-        let input = try MLDictionaryFeatureProvider(dictionary: [
-            "spec": MLFeatureValue(multiArray: spec),
-            "mix": MLFeatureValue(multiArray: mix),
-        ])
-        let modelStartedAt = Date()
-        let output = try model.prediction(from: input)
-        let inverseStartedAt = Date()
-        guard let vocalSpec = output.featureValue(for: "vocals_spec")?.multiArrayValue,
-              let vocalWave = output.featureValue(for: "vocals_wave")?.multiArrayValue,
-              vocalSpec.count == 4 * bins * frames,
-              vocalWave.count == 2 * length else {
-            throw SeparationError.unexpectedOutput
-        }
-        let frequencyBranch = spectrogram.inverse(spectrum: Self.floats(vocalSpec), length: length)
-        let timeBranch = Self.floats(vocalWave)
-        var outLeft = frequencyBranch.left
-        var outRight = frequencyBranch.right
-        for i in 0..<length {
-            outLeft[i] += timeBranch[i]
-            outRight[i] += timeBranch[length + i]
-        }
-        return Prediction(
-            stem: Stem(left: outLeft, right: outRight),
-            timing: PredictionTiming(
-                forwardSeconds: modelStartedAt.timeIntervalSince(startedAt),
-                modelSeconds: inverseStartedAt.timeIntervalSince(modelStartedAt),
-                inverseSeconds: Date().timeIntervalSince(inverseStartedAt)
+        switch backend {
+        case .harmonyMask(let separator):
+            let result = try separator.separate(left: left, right: right)
+            let elapsed = Date().timeIntervalSince(startedAt)
+            return Prediction(
+                stem: Stem(left: result.leadVocals.left, right: result.leadVocals.right),
+                timing: PredictionTiming(forwardSeconds: 0, modelSeconds: elapsed, inverseSeconds: 0)
             )
-        )
+        case .demucs(let model):
+            let length = layout.segmentLength
+            let bins = layout.bins
+            let frames = layout.frames(forLength: length)
+
+            let spectrum = spectrogram.forward(left: left, right: right)
+            let spec = try MLMultiArray(shape: [1, 4, NSNumber(value: bins), NSNumber(value: frames)], dataType: .float32)
+            spectrum.withUnsafeBufferPointer { source in
+                spec.dataPointer.assumingMemoryBound(to: Float.self)
+                    .update(from: source.baseAddress!, count: source.count)
+            }
+            let mix = try MLMultiArray(shape: [1, 2, NSNumber(value: length)], dataType: .float32)
+            let mixPointer = mix.dataPointer.assumingMemoryBound(to: Float.self)
+            left.withUnsafeBufferPointer { mixPointer.update(from: $0.baseAddress!, count: length) }
+            right.withUnsafeBufferPointer { (mixPointer + length).update(from: $0.baseAddress!, count: length) }
+
+            let input = try MLDictionaryFeatureProvider(dictionary: [
+                "spec": MLFeatureValue(multiArray: spec),
+                "mix": MLFeatureValue(multiArray: mix),
+            ])
+            let modelStartedAt = Date()
+            let output = try model.prediction(from: input)
+            let inverseStartedAt = Date()
+            guard let vocalSpec = output.featureValue(for: "vocals_spec")?.multiArrayValue,
+                  let vocalWave = output.featureValue(for: "vocals_wave")?.multiArrayValue,
+                  vocalSpec.count == 4 * bins * frames,
+                  vocalWave.count == 2 * length else {
+                throw SeparationError.unexpectedOutput
+            }
+            let frequencyBranch = spectrogram.inverse(spectrum: Self.floats(vocalSpec), length: length)
+            let timeBranch = Self.floats(vocalWave)
+            var outLeft = frequencyBranch.left
+            var outRight = frequencyBranch.right
+            for i in 0..<length {
+                outLeft[i] += timeBranch[i]
+                outRight[i] += timeBranch[length + i]
+            }
+            return Prediction(
+                stem: Stem(left: outLeft, right: outRight),
+                timing: PredictionTiming(
+                    forwardSeconds: modelStartedAt.timeIntervalSince(startedAt),
+                    modelSeconds: inverseStartedAt.timeIntervalSince(modelStartedAt),
+                    inverseSeconds: Date().timeIntervalSince(inverseStartedAt)
+                )
+            )
+        }
     }
 
     /// Contiguous values of an output array as Float. The converted model

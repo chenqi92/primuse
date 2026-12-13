@@ -264,6 +264,26 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         XCTAssertTrue(result.right.allSatisfy(\.isFinite))
     }
 
+    func testHarmonyAssetPackMetadataAndStagedHarmonySeparator() async throws {
+        XCTAssertEqual(KaraokeVocalModel.harmonyAssetPackID, "KaraokeHarmonyModel")
+        XCTAssertEqual(KaraokeVocalModel.harmonyModelDirectory, "PrimuseKaraokeHarmony.mlmodelc")
+        XCTAssertEqual(KaraokeVocalModel.assetPackID, "KaraokeVocalModel")
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let stagedHarmony = repoRoot.appendingPathComponent("build/DeveloperWorkflow/models/PrimuseKaraokeHarmony/PrimuseKaraokeHarmony.mlpackage")
+        guard FileManager.default.fileExists(atPath: stagedHarmony.path) else {
+            throw XCTSkip("Staged PrimuseKaraokeHarmony.mlpackage not present on disk")
+        }
+        let separator = try KaraokeVocalSeparator(modelURL: stagedHarmony, computeUnits: .cpuOnly)
+        let silence = [Float](repeating: 0, count: 22_050)
+        let stem = try await separator.separateVocals(left: silence, right: silence, songID: "harmony-smoke")
+        XCTAssertEqual(stem.left.count, 22_050)
+        XCTAssertEqual(stem.right.count, 22_050)
+        XCTAssertTrue(stem.left.allSatisfy(\.isFinite))
+    }
+
     func testModelAudioReaderTreatsAudioFileEOFAsEndOfStream() throws {
         let source = try fixture(rate: 44_100, frames: 10_000)
         defer { try? FileManager.default.removeItem(at: source) }

@@ -5485,6 +5485,8 @@
 "karaoke_ai_preparing" = "準備中…";
 "karaoke_ai_clear_cache_format" = "分離済みの曲を削除（%@）";
 "karaoke_ai_remove_model" = "AIモデルを削除";
+"karaoke_ai_update_model" = "AIモデルを更新";
+"karaoke_ai_check_update" = "モデルのアップデートを確認";
 "karaoke_ai_word_timing" = "単語のタイミングはAIによる推定";
 "karaoke_tv_unsupported" = "この曲の形式ではApple TVでボーカルを下げられません。";
 "karaoke_tv_scan_title" = "iPhoneをマイクにする";

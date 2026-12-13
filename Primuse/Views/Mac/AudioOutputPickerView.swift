@@ -425,7 +425,9 @@ struct MacSingAlongPanel: View {
                     .foregroundStyle(PMColor.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if KaraokeSingAlongText.offersEffectsOutput(singAlong.phase) || KaraokeSingAlongText.canRetry(singAlong.phase) {
+            if KaraokeSingAlongText.offersEffectsOutput(singAlong.phase)
+                || KaraokeSingAlongText.canRetry(singAlong.phase)
+                || KaraokeSeparationService.shared.modelState == .ready {
                 HStack(spacing: 8) {
                     if KaraokeSingAlongText.offersEffectsOutput(singAlong.phase) {
                         Button("karaoke_use_effects_output") {
@@ -435,9 +437,24 @@ struct MacSingAlongPanel: View {
                     if KaraokeSingAlongText.canRetry(singAlong.phase) {
                         Button("karaoke_ai_retry") { singAlong.retry() }
                     }
+                    if KaraokeSeparationService.shared.modelState == .ready {
+                        if KaraokeSeparationService.shared.hasModelUpdate {
+                            Button("karaoke_ai_update_model") {
+                                KaraokeSeparationService.shared.updateModel()
+                            }
+                        } else {
+                            Button("karaoke_ai_check_update") {
+                                KaraokeSeparationService.shared.checkAndApplyModelUpdate()
+                            }
+                            .disabled(KaraokeSeparationService.shared.isCheckingModelUpdate)
+                        }
+                    }
                 }
                 .buttonStyle(.macSheet)
             }
+        }
+        .task {
+            _ = await KaraokeSeparationService.shared.checkForModelUpdate()
         }
         .padding(14)
         .frame(width: 280, alignment: .leading)

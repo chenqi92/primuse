@@ -5484,6 +5484,8 @@
 "karaoke_ai_preparing" = "Wird vorbereitet …";
 "karaoke_ai_clear_cache_format" = "Getrennte Titel löschen (%@)";
 "karaoke_ai_remove_model" = "KI-Modell entfernen";
+"karaoke_ai_update_model" = "KI-Modell aktualisieren";
+"karaoke_ai_check_update" = "Nach Modell-Update suchen";
 "karaoke_ai_word_timing" = "Worttiming von KI geschätzt";
 "karaoke_tv_unsupported" = "Bei diesem Format lässt sich der Gesang auf Apple TV nicht absenken.";
 "karaoke_tv_scan_title" = "Mit dem iPhone singen";

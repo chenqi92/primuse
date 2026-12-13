@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "Hazırlanıyor…";
 "karaoke_ai_clear_cache_format" = "Ayrılmış şarkıları temizle (%@)";
 "karaoke_ai_remove_model" = "Yapay zekâ modelini kaldır";
+"karaoke_ai_update_model" = "Yapay zekâ modelini güncelle";
+"karaoke_ai_check_update" = "Model güncellemesini denetle";
 "karaoke_ai_word_timing" = "Kelime zamanlaması yapay zekâ tahmini";
 "karaoke_tv_unsupported" = "Bu şarkının biçiminde Apple TV’de vokal kısılamaz.";
 "karaoke_tv_scan_title" = "iPhone ile söyle";

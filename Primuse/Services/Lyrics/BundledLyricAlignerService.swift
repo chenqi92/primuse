@@ -288,7 +288,7 @@ actor BundledLyricAlignerService {
     static let shared = BundledLyricAlignerService()
 
     nonisolated static let modelResourceName = "PrimuseLyricAligner"
-    nonisolated static let modelVersion = "neural-20261204.13"
+    nonisolated static let modelVersion = "neural-20261213.18"
 
     private static let idleUnloadSeconds: UInt64 = 120
     private static let guardKeys = WordLyricsCoreMLGuardKeys(

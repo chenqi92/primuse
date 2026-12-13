@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "Preparando…";
 "karaoke_ai_clear_cache_format" = "Limpar músicas separadas (%@)";
 "karaoke_ai_remove_model" = "Remover modelo de IA";
+"karaoke_ai_update_model" = "Atualizar modelo de IA";
+"karaoke_ai_check_update" = "Verificar atualização do modelo";
 "karaoke_ai_word_timing" = "Tempo de cada palavra estimado por IA";
 "karaoke_tv_unsupported" = "O formato desta música não permite baixar a voz na Apple TV.";
 "karaoke_tv_scan_title" = "Cante com o iPhone";

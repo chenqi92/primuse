@@ -5253,6 +5253,8 @@
 "karaoke_ai_preparing" = "Preparing…";
 "karaoke_ai_clear_cache_format" = "Clear Separated Songs (%@)";
 "karaoke_ai_remove_model" = "Remove AI Model";
+"karaoke_ai_update_model" = "Update AI Model";
+"karaoke_ai_check_update" = "Check for Model Update";
 "karaoke_ai_word_timing" = "Word timing estimated by AI";
 "karaoke_tv_unsupported" = "Vocals can’t be reduced for this song’s format on Apple TV.";
 "karaoke_tv_scan_title" = "Sing with your iPhone";

@@ -120,7 +120,7 @@ struct PolyphonicG2PCoreMLPredictorTests {
         #expect(applied?.background?.first?.manualTranslation?.text == "（轻声回响）")
     }
 
-    @Test("Compiles and executes real exported PrimusePolyphonicG2P CoreML model when staged locally")
+    @Test("Compiles and executes bundled PrimusePolyphonicG2P CoreML v2 model from Primuse/Resources")
     func realExportedCoreMLPolyphonicDisambiguation() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Lyrics
@@ -128,19 +128,17 @@ struct PolyphonicG2PCoreMLPredictorTests {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // PrimuseKit
             .deletingLastPathComponent() // repo root
-        let stageDir = repoRoot.appendingPathComponent("build/DeveloperWorkflow/models/PrimusePolyphonicG2P", isDirectory: true)
-        let modelURL = stageDir.appendingPathComponent("PrimusePolyphonicG2P.mlpackage")
-        let vocabURL = stageDir.appendingPathComponent("vocab.json")
-        guard FileManager.default.fileExists(atPath: modelURL.path),
-              FileManager.default.fileExists(atPath: vocabURL.path) else {
-            return
-        }
+        let resourcesDir = repoRoot.appendingPathComponent("Primuse/Resources", isDirectory: true)
+        let modelURL = resourcesDir.appendingPathComponent("PrimusePolyphonicG2P.mlpackage")
+        let vocabURL = resourcesDir.appendingPathComponent("PrimusePolyphonicG2P.vocab.json")
+        #expect(FileManager.default.fileExists(atPath: modelURL.path))
+        #expect(FileManager.default.fileExists(atPath: vocabURL.path))
 
         let predictor = try PolyphonicG2PCoreMLPredictor(
             location: .init(modelURL: modelURL, vocabularyURL: vocabURL)
         )
 
-        // Context 1: "长大" (zhǎng) vs "长街" / "漫长" (cháng)
+        // Context 1: "长大" (zhǎng) vs "漫长" (cháng)
         let growPred = try #require(predictor.predict("我们慢慢长大在海风里"))
         let longPred = try #require(predictor.predict("漫长黑夜里独自等待"))
         let growIdx = Array("我们慢慢长大在海风里").firstIndex(of: "长")!
@@ -148,13 +146,21 @@ struct PolyphonicG2PCoreMLPredictorTests {
         #expect(growPred.toneMarkedReadings[growIdx] == "zhǎng")
         #expect(longPred.toneMarkedReadings[longIdx] == "cháng")
 
-        // Context 2: "快乐" (lè) vs "音乐" / "奏乐" (yuè)
+        // Context 2: "快乐" (lè) vs "音乐" (yuè)
         let happyPred = try #require(predictor.predict("祝你今夜简单快乐"))
         let musicPred = try #require(predictor.predict("晚风吹动古老音乐"))
         let happyIdx = Array("祝你今夜简单快乐").firstIndex(of: "乐")!
         let musicIdx = Array("晚风吹动古老音乐").firstIndex(of: "乐")!
         #expect(happyPred.toneMarkedReadings[happyIdx] == "lè")
         #expect(musicPred.toneMarkedReadings[musicIdx] == "yuè")
+
+        // Context 3: Heteronymic & single-character traps ("流成行" vs "一路同行", "睡着了")
+        let rowPred = try #require(predictor.predict("擦干眼泪流成行"))
+        let walkPred = try #require(predictor.predict("并肩一路同行到远方"))
+        let sleepPred = try #require(predictor.predict("靠在窗边不知不觉睡着了"))
+        #expect(rowPred.toneMarkedReadings[Array("擦干眼泪流成行").firstIndex(of: "行")!] == "háng")
+        #expect(walkPred.toneMarkedReadings[Array("并肩一路同行到远方").firstIndex(of: "行")!] == "xíng")
+        #expect(sleepPred.toneMarkedReadings[Array("靠在窗边不知不觉睡着了").firstIndex(of: "着")!] == "zháo")
 
         // Context 3: Trailing parenthetical backing vocal span ("B-BG" / "I-BG")
         let bgPred = try #require(predictor.predict("灯塔照亮归航 (轻声呼唤)"))

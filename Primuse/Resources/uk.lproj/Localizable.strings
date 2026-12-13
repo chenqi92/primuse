@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "Підготовка…";
 "karaoke_ai_clear_cache_format" = "Очистити розділені пісні (%@)";
 "karaoke_ai_remove_model" = "Видалити модель ШІ";
+"karaoke_ai_update_model" = "Оновити модель ШІ";
+"karaoke_ai_check_update" = "Перевірити оновлення моделі";
 "karaoke_ai_word_timing" = "Розбивку за словами оцінено ШІ";
 "karaoke_tv_unsupported" = "Для формату цієї пісні не можна приглушити вокал на Apple TV.";
 "karaoke_tv_scan_title" = "Співайте з iPhone";

@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "กำลังเตรียม…";
 "karaoke_ai_clear_cache_format" = "ล้างเพลงที่แยกแล้ว (%@)";
 "karaoke_ai_remove_model" = "ลบโมเดล AI";
+"karaoke_ai_update_model" = "อัปเดตโมเดล AI";
+"karaoke_ai_check_update" = "ตรวจสอบการอัปเดตโมเดล";
 "karaoke_ai_word_timing" = "จังหวะคำประมาณโดย AI";
 "karaoke_tv_unsupported" = "รูปแบบของเพลงนี้ลดเสียงร้องบน Apple TV ไม่ได้";
 "karaoke_tv_scan_title" = "ร้องด้วย iPhone";

@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "Przygotowywanie…";
 "karaoke_ai_clear_cache_format" = "Wyczyść rozdzielone utwory (%@)";
 "karaoke_ai_remove_model" = "Usuń model AI";
+"karaoke_ai_update_model" = "Aktualizuj model AI";
+"karaoke_ai_check_update" = "Sprawdź aktualizację modelu";
 "karaoke_ai_word_timing" = "Czas słów oszacowany przez AI";
 "karaoke_tv_unsupported" = "Format tego utworu nie pozwala ściszyć wokalu na Apple TV.";
 "karaoke_tv_scan_title" = "Śpiewaj z iPhone’em";

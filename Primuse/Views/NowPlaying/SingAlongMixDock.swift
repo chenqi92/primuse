@@ -25,6 +25,11 @@ struct SingAlongMixDock: View {
                     session.setEnabled(false)
                 }
             )
+            .task(id: dock.expanded) {
+                if dock.expanded {
+                    _ = await KaraokeSeparationService.shared.checkForModelUpdate()
+                }
+            }
         }
     }
 
@@ -212,8 +217,20 @@ struct SingAlongDockPanel: View {
             case .unsupportedSong:
                 Text("karaoke_ai_unsupported_short")
             case .none:
-                Text(verbatim: KaraokeSingAlongText.summary(phase, mix: mix, showsProgress: true))
-                    .monospacedDigit()
+                if KaraokeSeparationService.shared.modelState == .ready && KaraokeSeparationService.shared.hasModelUpdate {
+                    Button {
+                        KaraokeSeparationService.shared.updateModel()
+                    } label: {
+                        Label(String(localized: "karaoke_ai_update_model"), systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.white.opacity(0.12), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(verbatim: KaraokeSingAlongText.summary(phase, mix: mix, showsProgress: true))
+                        .monospacedDigit()
+                }
             }
         }
         .font(.footnote.weight(.medium))

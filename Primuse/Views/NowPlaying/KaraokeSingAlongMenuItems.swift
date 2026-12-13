@@ -88,6 +88,19 @@ struct SingAlongMenuButton: View {
                 if KaraokeSingAlongText.canRetry(session.phase) {
                     Button("karaoke_ai_retry", action: session.retry)
                 }
+                if KaraokeSeparationService.shared.modelState == .ready {
+                    Divider()
+                    if KaraokeSeparationService.shared.hasModelUpdate {
+                        Button("karaoke_ai_update_model") {
+                            KaraokeSeparationService.shared.updateModel()
+                        }
+                    } else {
+                        Button("karaoke_ai_check_update") {
+                            KaraokeSeparationService.shared.checkAndApplyModelUpdate()
+                        }
+                        .disabled(KaraokeSeparationService.shared.isCheckingModelUpdate)
+                    }
+                }
             } label: {
                 Label("sing_along_title", systemImage: KaraokeSingAlongText.symbol)
             }

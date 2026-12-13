@@ -5390,6 +5390,8 @@
 "karaoke_ai_preparing" = "جارٍ التحضير…";
 "karaoke_ai_clear_cache_format" = "مسح الأغاني المفصولة (%@)";
 "karaoke_ai_remove_model" = "إزالة نموذج الذكاء الاصطناعي";
+"karaoke_ai_update_model" = "تحديث نموذج الذكاء الاصطناعي";
+"karaoke_ai_check_update" = "التحقق من تحديث النموذج";
 "karaoke_ai_word_timing" = "توقيت الكلمات مقدّر بالذكاء الاصطناعي";
 "karaoke_tv_unsupported" = "لا يمكن خفض صوت المغني لصيغة هذه الأغنية على Apple TV.";
 "karaoke_tv_scan_title" = "غنِّ باستخدام iPhone";

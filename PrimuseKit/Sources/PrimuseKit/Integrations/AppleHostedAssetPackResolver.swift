@@ -31,11 +31,13 @@ public enum AppleHostedAssetPackResolver {
 
     /// 找到资源包并等它下到本机,进度转给 `progress`。查找和下载一起计时:系统报失败、长时间没有进展、
     /// 被取消时不再干等,见 `AssetPackDownloadWatch`。
+    @discardableResult
     public static func ensureLocalAvailability(
         ofAssetPackWithID id: String,
         manager: AssetPackManager,
+        requireLatestVersion: Bool = false,
         progress: @escaping @Sendable (Double) -> Void
-    ) async throws {
+    ) async throws -> Int {
         // 先订阅再开始下,开头那几条进展不会漏掉。
         let events = AsyncStream<AssetPackDownloadEvent> { continuation in
             let relay = Task {
@@ -46,11 +48,73 @@ public enum AppleHostedAssetPackResolver {
             }
             continuation.onTermination = { _ in relay.cancel() }
         }
+        let versionBox = LockIsolatedInt(0)
         try await AssetPackDownloadWatch.run(events: events, progress: progress) {
+            if requireLatestVersion {
+                _ = try? await manager.checkForUpdates()
+            }
             let pack = try await AppleHostedAssetPackResolver.assetPack(withID: id, manager: manager)
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            versionBox.set(pack.version)
+            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: requireLatestVersion)
         }
+        return versionBox.get()
     }
+
+    /// 刷新云端资源包清单并判断分离模型是否有新版本（含从旧包迁移到新包，或同 ID 资源包版本递增）。
+    public static func hasCloudUpdate(
+        primaryID: String,
+        fallbackID: String,
+        installedPrimaryVersion: Int,
+        installedFallbackVersion: Int,
+        manager: AssetPackManager
+    ) async -> (hasUpdate: Bool, currentPrimaryVersion: Int?, currentFallbackVersion: Int?) {
+        let diff = try? await manager.checkForUpdates()
+        let primaryPack = try? await manager.assetPack(withID: primaryID)
+        let fallbackPack = try? await manager.assetPack(withID: fallbackID)
+
+        let hasUpdate = evaluateCloudUpdate(
+            primaryID: primaryID,
+            fallbackID: fallbackID,
+            primaryCloudVersion: primaryPack?.version,
+            fallbackCloudVersion: fallbackPack?.version,
+            primaryLocallyAvailable: manager.assetPackIsAvailableLocally(withID: primaryID),
+            updatingIDs: diff?.updatingIDs ?? [],
+            installedPrimaryVersion: installedPrimaryVersion,
+            installedFallbackVersion: installedFallbackVersion
+        )
+        return (hasUpdate, primaryPack?.version, fallbackPack?.version)
+    }
+
+    static func evaluateCloudUpdate(
+        primaryID: String,
+        fallbackID: String,
+        primaryCloudVersion: Int?,
+        fallbackCloudVersion: Int?,
+        primaryLocallyAvailable: Bool,
+        updatingIDs: Set<String>,
+        installedPrimaryVersion: Int,
+        installedFallbackVersion: Int
+    ) -> Bool {
+        if let primaryCloudVersion {
+            if !primaryLocallyAvailable { return true }
+            if updatingIDs.contains(primaryID) { return true }
+            if installedPrimaryVersion > 0, primaryCloudVersion > installedPrimaryVersion { return true }
+            return false
+        }
+        if let fallbackCloudVersion {
+            if updatingIDs.contains(fallbackID) { return true }
+            if installedFallbackVersion > 0, fallbackCloudVersion > installedFallbackVersion { return true }
+        }
+        return false
+    }
+}
+
+private final class LockIsolatedInt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int
+    init(_ initial: Int) { self.value = initial }
+    func set(_ newValue: Int) { lock.lock(); value = newValue; lock.unlock() }
+    func get() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 @available(iOS 26.4, macOS 26.4, tvOS 26.4, *)
