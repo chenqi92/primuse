@@ -27,6 +27,41 @@ final class PlayerQueuePresentationTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testMiniPlayerClearanceIgnoresPageRecessionDuringRelayout() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        let tabs = UITabBarController()
+        let tab = UIViewController()
+        tabs.viewControllers = [tab]
+        window.rootViewController = root
+        root.addChild(tabs)
+        tabs.view.frame = root.view.bounds
+        root.view.addSubview(tabs.view)
+        tabs.didMove(toParent: root)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        let bar = tabs.tabBar
+        let atRest = bar.convert(bar.bounds, to: window).minY
+        let expected = window.bounds.maxY - window.safeAreaInsets.bottom - atRest
+        XCTAssertGreaterThan(expected, 0)
+        root.view.layer.sublayerTransform = CATransform3DMakeScale(0.925, 0.925, 1)
+        XCTAssertLessThan(bar.convert(bar.bounds, to: window).minY, atRest - 10)
+
+        let reserve = BottomSafeAreaReserve.ReserveController(container: .tabChild)
+        let measured = expectation(description: "tab bar measured during a pull")
+        measured.assertForOverFulfill = false
+        reserve.onTabBarClearanceChange = { value in
+            XCTAssertEqual(value, expected, accuracy: 0.5)
+            measured.fulfill()
+        }
+        tab.addChild(reserve)
+        tab.view.addSubview(reserve.view)
+        reserve.didMove(toParent: tab)
+        await fulfillment(of: [measured], timeout: 1)
+    }
+
     func testFullWidthSheetStageKeepsHostedViewFullSizeAndTracksFlickVelocity() {
         let container = CGSize(width: 390, height: 844)
         let fullBar = CGRect(x: 0, y: 705, width: 390, height: 56)
@@ -68,7 +103,7 @@ final class PlayerQueuePresentationTests: XCTestCase {
         let artwork = NowPlayingCardArtworkStageView(frame: CGRect(origin: .zero, size: container))
         page.addSubview(artwork)
         artwork.installContentView(UIView(), renderSize: 512)
-        artwork.updatePose(rect: cover, cornerRadius: 12, shadow: .init(), renderSize: 512,
+        artwork.updatePose(rect: cover, cornerRadius: 12, shadow: .init(opacity: 0.6), renderSize: 512,
                            placement: .cover, artworkAppearsPlaying: true,
                            containerSize: container, reduceMotion: false)
         stage.installHostedView(page)
@@ -82,6 +117,36 @@ final class PlayerQueuePresentationTests: XCTestCase {
         motion.attach(stageView: stage)
         motion.setProgress(1)
         XCTAssertFalse(artwork.isInOverlayFlight)
+
+        let grabber = UIView()
+        stage.registerGrabber(grabber)
+        let pull = CGSize(width: 0, height: 480)
+        motion.setOffset(pull)
+        XCTAssertTrue(artwork.isInOverlayFlight)
+        XCTAssertEqual(artwork.moverView.frame.width, 125.1, accuracy: 0.5)
+        XCTAssertEqual(artwork.moverView.center.y + pull.height, 589.7, accuracy: 0.5)
+        XCTAssertLessThan(artwork.moverView.frame.maxY + pull.height, container.height)
+        XCTAssertLessThan(artwork.shadowContainerView.alpha, 0.2)
+        let held = artwork.moverView.frame
+        motion.setProgress(0.9999)
+        XCTAssertEqual(artwork.moverView.frame.midY, held.midY, accuracy: 0.1)
+        XCTAssertEqual(artwork.moverView.frame.width, held.width, accuracy: 0.1)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 670))
+        XCTAssertEqual(grabber.alpha, 0, accuracy: 0.001)
+        XCTAssertEqual(artwork.shadowContainerView.alpha, 0, accuracy: 0.001)
+        XCTAssertEqual(artwork.moverView.frame.width, thumbnail.width, accuracy: 0.1)
+        motion.setOffset(pull)
+        XCTAssertEqual(artwork.moverView.frame, held)
+        motion.setOffset(.zero)
+        XCTAssertFalse(artwork.isInOverlayFlight)
+        XCTAssertEqual(grabber.alpha, 1)
+        XCTAssertEqual(artwork.shadowContainerView.alpha, 0.6, accuracy: 0.001)
+        XCTAssertEqual(artwork.moverView.frame, cover)
+        motion.setOffset(CGSize(width: 115, height: 0))
+        XCTAssertFalse(artwork.isInOverlayFlight)
+        XCTAssertEqual(artwork.moverView.frame, cover)
+        motion.setOffset(.zero)
 
         // Halfway: the cover sits halfway between the thumbnail and its slot on screen, while the card has risen halfway.
         motion.setProgress(0.5)
@@ -103,6 +168,23 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(artwork.moverView.frame.minY, paused.minY, accuracy: 0.5)
         XCTAssertEqual(artwork.moverView.frame.width, paused.width, accuracy: 0.5)
         motion.stop()
+    }
+    func testCardShadowStaysClearBehindTheCoverAndFallsDownwards() async throws {
+        let spec = LyricsArtworkShadow(opacity: 1, radius: 8, y: 5)
+        let result = await LyricsCoverShadowSpriteCache.cardShadow(side: 96, cornerRadius: 6, shadow: spec, scale: 2)
+        let image = try XCTUnwrap(result)
+        let padding = Int(LyricsCoverShadowSpriteCache.padding(for: spec) * 2)
+        let side = 96 * 2 + padding * 2
+        XCTAssertEqual(image.width, side)
+        XCTAssertEqual(image.height, side)
+        let pixels = try XCTUnwrap(image.dataProvider?.data)
+        let bytes = try XCTUnwrap(CFDataGetBytePtr(pixels))
+        func alpha(_ row: Int) -> UInt8 { bytes[row * image.bytesPerRow + side / 2 * 4 + 3] }
+        XCTAssertEqual(alpha(side / 2), 0)
+        XCTAssertGreaterThan(alpha(side - padding + 2), alpha(padding - 3))
+        XCTAssertTrue(LyricsCoverShadowSpriteCache.cachedImage(
+            side: 96, cornerRadius: 6, shadow: spec, scale: 2
+        ) === image)
     }
     #endif
 }

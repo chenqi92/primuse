@@ -143,6 +143,47 @@ enum LyricsCoverShadowSpriteCache {
         .compositingGroup())
         renderer.scale = scale
         guard let image = renderer.cgImage else { return nil }
+        return store(image, for: key)
+    }
+
+    #if os(iOS)
+    /// 卡片的黑色阴影形状固定。后台一次性画好空心贴图，主线程只负责缓存和交付。
+    static func cardShadow(side: CGFloat, cornerRadius: CGFloat, shadow: LyricsArtworkShadow, scale: CGFloat) async -> CGImage? {
+        let key = key(side: side, cornerRadius: cornerRadius, shadow: shadow, scale: scale)
+        if let image = images[key] { return image }
+        let padding = padding(for: shadow)
+        let blur = shadow.radius * 2 * scale
+        let drop = shadow.y * scale
+        let image = await Task.detached(priority: .utility) { () -> CGImage? in
+            let pixels = Int(ceil((side + 2 * padding) * scale))
+            guard let context = CGContext(
+                data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            let rect = CGRect(x: padding, y: padding, width: side, height: side)
+            let path = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+            context.scaleBy(x: scale, y: scale)
+            context.saveGState()
+            let black = CGColor(gray: 0, alpha: 1)
+            context.setFillColor(black)
+            context.setShadow(offset: CGSize(width: 0, height: -drop), blur: blur, color: black)
+            context.addPath(path)
+            context.fillPath()
+            context.restoreGState()
+            context.setBlendMode(.clear)
+            let radius = max(0, cornerRadius - 1)
+            context.addPath(CGPath(roundedRect: rect.insetBy(dx: 1, dy: 1),
+                                   cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+            return context.makeImage()
+        }.value
+        guard !Task.isCancelled, let image else { return nil }
+        return store(image, for: key)
+    }
+    #endif
+
+    private static func store(_ image: CGImage, for key: Key) -> CGImage {
+        if let cached = images[key] { return cached }
         images[key] = image
         recent.append(key)
         while recent.count > capacity {

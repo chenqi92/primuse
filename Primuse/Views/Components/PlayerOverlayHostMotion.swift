@@ -33,6 +33,13 @@ final class PlayerOverlayMorphStageView: UIView {
     var miniArtworkCornerRadius: CGFloat = 6
     private weak var flightArtwork: NowPlayingCardArtworkStageView?
     private var flightAttempted = false
+    private let grabbers = NSHashTable<UIView>.weakObjects()
+    private var grabberOpacity: CGFloat = 1
+
+    func registerGrabber(_ view: UIView) {
+        grabbers.add(view)
+        view.alpha = grabberOpacity
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -203,7 +210,11 @@ final class PlayerOverlayMorphStageView: UIView {
         }
 
         applyRecession(geometry, progress: progress, offset: offset, size: resolvedSize, isIdle: isIdle)
-        applyArtworkFlight(geometry, progress: progress, offset: offset)
+        if geometry.grabberOpacity != grabberOpacity {
+            grabberOpacity = geometry.grabberOpacity
+            for grabber in grabbers.allObjects { grabber.alpha = grabberOpacity }
+        }
+        applyArtworkFlight(geometry)
 
         CATransaction.commit()
     }
@@ -334,8 +345,8 @@ extension PlayerOverlayMorphStageView {
         }
     }()
 
-    fileprivate func applyArtworkFlight(_ geometry: PlayerOverlayMorphGeometry, progress: CGFloat, offset: CGSize) {
-        let inFlight = geometry.isFullWidthSheet && progress > 0.0001 && progress < 0.9999
+    fileprivate func applyArtworkFlight(_ geometry: PlayerOverlayMorphGeometry) {
+        let inFlight = geometry.isFullWidthSheet && geometry.sheetExpansion > 0 && geometry.sheetExpansion < 1
         guard inFlight else {
             endArtworkFlight()
             flightAttempted = false
@@ -352,26 +363,16 @@ extension PlayerOverlayMorphStageView {
             return
         }
         let destination = artwork.convert(rest.rect, to: content)
-        let frame = PlayerOverlayMorphGeometry.artworkFlightFrame(
-            progress: progress,
-            source: miniArtworkFrame,
-            destination: destination,
-            offset: offset
-        )
-        // 容器坐标换回卡片里的页面坐标：卡片只平移（全宽那套不缩放；向上越界的拉伸按顶边换算）。
-        let stretch = max(geometry.transform.d, 0.01)
-        let pageFrame = CGRect(
-            x: frame.minX - geometry.transform.tx,
-            y: (frame.minY - geometry.transform.ty) / stretch,
-            width: frame.width,
-            height: frame.height
-        )
+        let frame = geometry.artworkFlightFrame(source: miniArtworkFrame, destination: destination)
+        // 向上越界拉伸、横向划走时展开比例为 1，封面留在原位随整页移动。
+        let pageFrame = frame.offsetBy(dx: -geometry.transform.tx, dy: -geometry.transform.ty)
         let radius = PlayerOverlayMorphGeometry.artworkFlightCornerRadius(
-            progress: progress,
+            progress: geometry.artworkProgress,
             source: miniArtworkCornerRadius,
             destination: rest.cornerRadius
         )
-        artwork.applyOverlayFlight(rect: content.convert(pageFrame, to: artwork), cornerRadius: radius)
+        artwork.applyOverlayFlight(rect: content.convert(pageFrame, to: artwork),
+                                   cornerRadius: radius, emphasis: geometry.artworkEmphasis)
     }
 
     private func beginArtworkFlight() {
@@ -436,10 +437,12 @@ extension NowPlayingCardArtworkStageView {
     }
 
     /// `rect` 在本视图坐标里，`cornerRadius` 是屏幕上的圆角。都是图层属性，柔光那一圈也只改圆角与边宽。
-    func applyOverlayFlight(rect: CGRect, cornerRadius: CGFloat) {
+    func applyOverlayFlight(rect: CGRect, cornerRadius: CGFloat, emphasis: CGFloat) {
         guard isInOverlayFlight, var pose = lastPose, rect.width > 0.5 else { return }
         pose.rect = rect
         pose.cornerRadius = cornerRadius
+        pose.shadowOpacity *= Double(emphasis)
+        pose.cardEmphasis *= emphasis
         applyPose(pose)
     }
 
@@ -479,7 +482,7 @@ final class PlayerOverlayMotion {
     private var link: CADisplayLink?
     private var lastFrameTime: CFTimeInterval?
     #if DEBUG
-    private var linkStats: (start: CFTimeInterval, frames: Int)?
+    private var linkStats: (start: CFTimeInterval, frames: Int, first: CFTimeInterval, longest: CFTimeInterval)?
     #endif
 
     func attach(stageView: PlayerOverlayMorphStageView) {
@@ -676,10 +679,15 @@ final class PlayerOverlayMotion {
 
     fileprivate func advance(_ link: CADisplayLink) {
         let time = link.targetTimestamp
-        lastFrameTime = time
         #if DEBUG
-        if let stats = linkStats { linkStats = (stats.start, stats.frames + 1) }
+        if var stats = linkStats {
+            if let lastFrameTime { stats.longest = max(stats.longest, time - lastFrameTime) }
+            if stats.frames == 0 { stats.first = CACurrentMediaTime() - stats.start }
+            stats.frames += 1
+            linkStats = stats
+        }
         #endif
+        lastFrameTime = time
         var completions: [@MainActor () -> Void] = []
         if var run = progressRun {
             if run.startTime == nil { run.startTime = link.timestamp }
@@ -720,7 +728,7 @@ final class PlayerOverlayMotion {
         link.add(to: .main, forMode: .common)
         self.link = link
         #if DEBUG
-        linkStats = (CACurrentMediaTime(), 0)
+        linkStats = (CACurrentMediaTime(), 0, 0, 0)
         #endif
     }
 
@@ -734,8 +742,8 @@ final class PlayerOverlayMotion {
             let elapsed = CACurrentMediaTime() - stats.start
             if elapsed > 0.1 {
                 plog(String(
-                    format: "🩺 player motion %.0f fps (%d frames / %.2fs)",
-                    Double(stats.frames) / elapsed, stats.frames, elapsed
+                    format: "🩺 player motion %.0f fps (%d frames / %.2fs) first %.1fms max gap %.1fms",
+                    Double(stats.frames) / elapsed, stats.frames, elapsed, stats.first * 1000, stats.longest * 1000
                 ))
             }
         }

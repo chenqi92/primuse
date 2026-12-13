@@ -195,28 +195,43 @@ struct PlayerOverlayMorphGeometryTests {
         let thumbnail = CGRect(x: 16, y: fullBar.midY - 15, width: 30, height: 30)
         let artwork = CGRect(x: 31, y: 120, width: 328, height: 328)
 
-        let start = PlayerOverlayMorphGeometry.artworkFlightFrame(progress: 0, source: thumbnail, destination: artwork, offset: .zero)
-        #expect(start == thumbnail)
-        let end = PlayerOverlayMorphGeometry.artworkFlightFrame(progress: 1, source: thumbnail, destination: artwork, offset: .zero)
-        #expect(end == artwork)
-        let fromDrag = PlayerOverlayMorphGeometry.artworkFlightFrame(
-            progress: 1, source: thumbnail, destination: artwork, offset: CGSize(width: 0, height: 180)
-        )
-        #expect(fromDrag == artwork.offsetBy(dx: 0, dy: 180))
-        let half = PlayerOverlayMorphGeometry.artworkFlightFrame(progress: 0.5, source: thumbnail, destination: artwork, offset: .zero)
+        func sheet(_ t: CGFloat, drag: CGFloat = 0) -> PlayerOverlayMorphGeometry {
+            PlayerOverlayMorphGeometry(progress: t, offset: CGSize(width: 0, height: drag),
+                                       capsule: fullBar, container: container)
+        }
+        #expect(sheet(0).artworkFlightFrame(source: thumbnail, destination: artwork) == thumbnail)
+        #expect(sheet(1).artworkFlightFrame(source: thumbnail, destination: artwork) == artwork)
+        let half = sheet(0.5).artworkFlightFrame(source: thumbnail, destination: artwork)
         #expect(abs(half.width - (thumbnail.width + artwork.width) / 2) < 0.001)
         #expect(PlayerOverlayMorphGeometry.artworkFlightCornerRadius(progress: 0, source: 6, destination: 14) == 6)
         #expect(PlayerOverlayMorphGeometry.artworkFlightCornerRadius(progress: 1, source: 6, destination: 14) == 14)
 
-        for offset in [CGSize.zero, CGSize(width: 0, height: 180)] {
-            for step in 1...40 {
-                let p = CGFloat(step) / 40
-                let card = PlayerOverlayMorphGeometry(progress: p, offset: offset, capsule: fullBar, container: container)
-                let flight = PlayerOverlayMorphGeometry.artworkFlightFrame(
-                    progress: p, source: thumbnail, destination: artwork, offset: offset
-                )
+        let handoff = sheet(0.05)
+        #expect(handoff.artworkFlightFrame(source: thumbnail, destination: artwork) == thumbnail)
+        #expect(handoff.grabberOpacity == 0 && handoff.artworkEmphasis == 0)
+        #expect(sheet(1).grabberOpacity == 1 && sheet(1).artworkEmphasis == 1)
+        #expect(geometry(progress: 0.05).grabberOpacity == 1)
+        #expect(sheet(1, drag: 64).grabberOpacity == 1)
+        #expect(sheet(1, drag: 320).grabberOpacity == 0)
+        #expect(sheet(0.5).grabberOpacity == 0)
+        let beyondBar = sheet(1, drag: 780)
+        #expect(beyondBar.transform.ty == fullBar.minY && beyondBar.cardOpacity == 0)
+        #expect(beyondBar.recessionScale == 1 && beyondBar.backdropOpacity == 0)
+
+        for drag: CGFloat in [0, 64, 180, 480, 650, 705, 780] {
+            var previous = thumbnail
+            for step in 1...100 {
+                let card = sheet(CGFloat(step) / 100, drag: drag)
+                let flight = card.artworkFlightFrame(source: thumbnail, destination: artwork)
+                let sameHeight = sheet(1 - card.transform.ty / fullBar.minY)
+                    .artworkFlightFrame(source: thumbnail, destination: artwork)
+                #expect(abs(sameHeight.width - flight.width) < 0.001)
+                #expect(abs(sameHeight.midY - flight.midY) < 0.001)
                 #expect(flight.minY >= card.transform.ty - 0.001)
-                #expect(flight.maxY <= card.transform.ty + container.height + 0.001)
+                #expect(flight.maxY <= container.height)
+                #expect(flight.midY <= previous.midY + 0.001)
+                #expect(flight.width >= previous.width)
+                previous = flight
             }
         }
     }

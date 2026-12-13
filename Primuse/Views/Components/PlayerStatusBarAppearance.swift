@@ -760,6 +760,18 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
 /// 展开时大封面直接是清楚的图（见 `CachedArtworkView.prewarm`，只读本机已存的封面）。
 /// Apple Music 的歌封面由 MusicKit 自己加载，不在这里备。换歌后稍等一会儿再做，不跟起播抢资源。
 struct NowPlayingArtworkPrewarmer: View {
+    /// 初次点击时解析播放页的泛型类型会占住主线程。只在后台解析一次，不构造视图或挂载播放页。
+    private static let preparePlayerType = Task.detached(priority: .utility) {
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
+        let type = ObjectIdentifier(NowPlayingView.Body.self)
+        #if DEBUG
+        pdiag(String(format: "player body metadata %.1fms", (CACurrentMediaTime() - start) * 1000))
+        #endif
+        return type
+    }
+
     var isActive = true
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.displayScale) private var displayScale
@@ -783,6 +795,17 @@ struct NowPlayingArtworkPrewarmer: View {
                 for delay in [600, 3_000] {
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled else { return }
+                    if delay == 600, let bar = NowPlayingCapsuleGeometry.shared.frameInWindow(), bar.minX <= 2 {
+                        _ = Self.preparePlayerType
+                        let side = NowPlayingView.artworkRenderSize
+                        let ratio = side / 320
+                        _ = await LyricsCoverShadowSpriteCache.cardShadow(
+                            side: side, cornerRadius: 12 * ratio,
+                            shadow: LyricsArtworkShadow(opacity: 1, radius: 20 * ratio, y: 8 * ratio),
+                            scale: LyricsCoverShadowSpriteCache.renderScale(for: displayScale)
+                        )
+                        guard !Task.isCancelled else { return }
+                    }
                     if await CachedArtworkView.prewarm(
                         songID: song.id,
                         coverRef: song.coverArtFileName,

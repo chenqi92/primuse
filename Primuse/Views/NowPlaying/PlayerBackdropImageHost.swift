@@ -219,9 +219,7 @@ struct FullBleedTopChrome: View {
             .modifier(NowPlayingPullFade(motion: pullMotion))
 
             if drawsGrabber {
-                Capsule()
-                    .fill(Self.grabberFill(appearance))
-                    .frame(width: 48, height: 5)
+                PlayerSheetGrabber(color: Self.grabberFill(appearance))
                     .shadow(color: .black.opacity(appearance.isLight ? 0 : 0.16), radius: 1.5)
                     .playerGrabberVisibility()
                     .padding(.top, topSafeArea + 6)
@@ -235,6 +233,58 @@ struct FullBleedTopChrome: View {
 }
 
 // MARK: - Grabber
+
+struct PlayerSheetGrabber: View {
+    let color: Color
+
+    var body: some View {
+        Group {
+            #if os(iOS)
+            if #available(iOS 26.1, *), !LegacyBottomChromeDebug.isForced {
+                Capsule().fill(color)
+            } else {
+                SheetIndicator(color: color)
+            }
+            #else
+            Capsule().fill(color)
+            #endif
+        }
+        .frame(width: 48, height: 5)
+    }
+}
+
+#if os(iOS)
+/// 把手由所在的卡片逐帧淡出，外层仍负责用户偏好和点击区域。
+private struct SheetIndicator: UIViewRepresentable {
+    let color: Color
+
+    final class Indicator: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var parent = superview
+            while let view = parent {
+                if let stage = view as? PlayerOverlayMorphStageView {
+                    stage.registerGrabber(self)
+                    return
+                }
+                parent = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Indicator {
+        let view = Indicator()
+        view.isUserInteractionEnabled = false
+        view.layer.cornerRadius = 2.5
+        return view
+    }
+
+    func updateUIView(_ view: Indicator, context: Context) {
+        view.backgroundColor = UIColor(cgColor: color.resolve(in: context.environment).cgColor)
+    }
+}
+#endif
 
 /// 播放页顶上那根下拉把手按「隐藏顶部把手」画不画：只画成透明、照旧占位，版面、下拉收起和点按都不变。
 /// 偏好只在这一层读，拨开关时不牵动整页。

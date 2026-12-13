@@ -1030,11 +1030,12 @@ final class NowPlayingCardArtworkStageView: UIView {
         let safeSize = max(renderSize, 1)
         let renderScale = LyricsCoverShadowSpriteCache.renderScale(for: displayScale)
         if let shadowKey, shadowKey.renderSize == safeSize, shadowKey.scale == renderScale,
-           shadowImageView.image != nil {
+           shadowTask != nil || shadowImageView.image != nil {
             return
         }
         shadowKey = (safeSize, renderScale)
         shadowTask?.cancel()
+        shadowTask = nil
         let shadowScale = safeSize / 320
         let cornerRadius = 12 * shadowScale
         let spec = LyricsArtworkShadow(opacity: 1, radius: 20 * shadowScale, y: 8 * shadowScale)
@@ -1051,11 +1052,12 @@ final class NowPlayingCardArtworkStageView: UIView {
             shadowImageView.alpha = 0
         }
         shadowTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, let self else { return }
-            guard let image = LyricsCoverShadowSpriteCache.image(
+            let image = await LyricsCoverShadowSpriteCache.cardShadow(
                 side: safeSize, cornerRadius: cornerRadius, shadow: spec, scale: renderScale
-            ) else { return }
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.shadowTask = nil
+            guard let image else { self.shadowKey = nil; return }
             UIView.performWithoutAnimation {
                 self.shadowImageView.image = UIImage(cgImage: image, scale: renderScale, orientation: .up)
             }
@@ -5583,9 +5585,7 @@ struct NowPlayingView: View {
                     .frame(maxHeight: isPhoneCanvas ? geo.size.width : min(geo.size.width, geo.size.height * 0.55))
                     .layoutPriority(1)
             } else {
-                Capsule()
-                    .fill(appearance.tertiary)
-                    .frame(width: 48, height: 5)
+                PlayerSheetGrabber(color: appearance.tertiary)
                     .playerGrabberVisibility()
                     .padding(.top, topSafeArea + 6)
             }
@@ -7635,9 +7635,7 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func wideLeftPane(geo: GeometryProxy, halfWidth: CGFloat, leadingInset: CGFloat, artSize: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Capsule()
-                .fill(appearance.tertiary)
-                .frame(width: 48, height: 5)
+            PlayerSheetGrabber(color: appearance.tertiary)
                 .playerGrabberVisibility()
                 .padding(.top, topSafeArea + 6)
                 .padding(.bottom, 10)
@@ -8026,9 +8024,7 @@ struct NowPlayingView: View {
         VStack(spacing: 0) {
                     // 下拉把手(尺寸同系统)。全屏封面画在版面底下，这根一直压在封面上，按封面上那根的分量画(#338)。
                     if retainsCompactLyricsMiddle || !showLyrics || !isLyricsImmersive {
-                        Capsule()
-                            .fill(fullScreenArtwork ? FullBleedTopChrome.grabberFill(appearance) : appearance.tertiary)
-                            .frame(width: 48, height: 5)
+                        PlayerSheetGrabber(color: fullScreenArtwork ? FullBleedTopChrome.grabberFill(appearance) : appearance.tertiary)
                             .playerGrabberVisibility()
                             .frame(maxWidth: .infinity)
                             .frame(height: 5)
@@ -8794,9 +8790,7 @@ struct NowPlayingView: View {
 
     private func audiobookGrabber(style: AudiobookPlayerStyle) -> some View {
         Button { onMinimize?() } label: {
-            Capsule()
-                .fill(style.tertiary)
-                .frame(width: 48, height: 5)
+            PlayerSheetGrabber(color: style.tertiary)
                 .playerGrabberVisibility()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 6)

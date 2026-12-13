@@ -271,15 +271,17 @@ struct BottomSafeAreaReserve: UIViewControllerRepresentable {
                   let tabChild = target,
                   let tabBarController = tabChild.parent as? UITabBarController,
                   tabBarController.selectedViewController === tabChild,
+                  let tabRoot = tabBarController.viewIfLoaded,
                   let window = view.window else { return }
             let tabBar = tabBarController.tabBar
             guard !tabBar.isHidden, tabBar.alpha > 0.01, tabBar.bounds.height > 0 else { return }
-            let tabBarFrame = tabBar.convert(tabBar.bounds, to: window)
+            // 播放页拉起时标签页父层在缩放，窗口坐标会把这段临时位移算进底栏的永久留白。
+            let tabBarFrame = tabBar.convert(tabBar.bounds, to: tabRoot)
             let clearance: CGFloat
-            if tabBarFrame.maxY <= window.bounds.midY {
+            if tabBarFrame.maxY <= tabRoot.bounds.midY {
                 clearance = 0
             } else {
-                clearance = max(0, (window.bounds.maxY - window.safeAreaInsets.bottom) - tabBarFrame.minY)
+                clearance = max(0, tabRoot.bounds.maxY - window.safeAreaInsets.bottom - tabBarFrame.minY)
             }
             if let last = lastReportedClearance, abs(last - clearance) <= 0.5 { return }
             lastReportedClearance = clearance
