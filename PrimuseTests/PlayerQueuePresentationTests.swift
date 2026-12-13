@@ -120,11 +120,17 @@ final class PlayerQueuePresentationTests: XCTestCase {
 
         let grabber = UIView()
         stage.registerGrabber(grabber)
+        motion.setOffset(CGSize(width: 0, height: 100))
+        XCTAssertEqual(artwork.moverView.center.y, cover.midY, accuracy: 0.5)
+        XCTAssertEqual(artwork.moverView.center.x, cover.midX, accuracy: 0.5)
+        XCTAssertGreaterThan(artwork.moverView.frame.width, cover.width * 0.95)
+
         let pull = CGSize(width: 0, height: 480)
         motion.setOffset(pull)
         XCTAssertTrue(artwork.isInOverlayFlight)
-        XCTAssertEqual(artwork.moverView.frame.width, 125.1, accuracy: 0.5)
-        XCTAssertEqual(artwork.moverView.center.y + pull.height, 589.7, accuracy: 0.5)
+        XCTAssertLessThan(artwork.moverView.frame.width, cover.width / 2)
+        XCTAssertGreaterThan(artwork.moverView.center.x, thumbnail.midX)
+        XCTAssertLessThan(artwork.moverView.center.y + pull.height, thumbnail.midY)
         XCTAssertLessThan(artwork.moverView.frame.maxY + pull.height, container.height)
         XCTAssertLessThan(artwork.shadowContainerView.alpha, 0.2)
         let held = artwork.moverView.frame
@@ -169,6 +175,30 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(artwork.moverView.frame.width, paused.width, accuracy: 0.5)
         motion.stop()
     }
+
+    func testOnlyCompletedDismissalLiftsTheFullWidthBar() async {
+        let signal = NowPlayingCollapseSignal.shared
+        let strip = signal.stripRevision
+        let thumbnail = signal.revision
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = CGSize(width: 390, height: 844)
+        motion.capsule = CGRect(x: 0, y: 705, width: 390, height: 56)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 150))
+        motion.animateFullWidthSheetDismissal(spring: .init(duration: 0.36, bounce: 0))
+        motion.stop()
+        XCTAssertEqual(signal.stripRevision, strip)
+
+        let landed = expectation(description: "full-width bar receives the cover")
+        motion.animateFullWidthSheetDismissal(spring: .init(duration: 0.36, bounce: 0)) {
+            landed.fulfill()
+        }
+        await fulfillment(of: [landed], timeout: 3)
+        motion.stop()
+        XCTAssertEqual(signal.stripRevision, strip + 1)
+        XCTAssertEqual(signal.revision, thumbnail)
+    }
+
     func testCardShadowStaysClearBehindTheCoverAndFallsDownwards() async throws {
         let spec = LyricsArtworkShadow(opacity: 1, radius: 8, y: 5)
         let result = await LyricsCoverShadowSpriteCache.cardShadow(side: 96, cornerRadius: 6, shadow: spec, scale: 2)

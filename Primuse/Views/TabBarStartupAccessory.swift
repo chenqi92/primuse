@@ -90,6 +90,7 @@ struct NowPlayingAccessory: View {
 struct LegacyNowPlayingAccessory: View {
     var onTap: () -> Void
     var forcesLegacyStrip = LegacyBottomChromeDebug.isForced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pmHeightClass) private var heightClass
     @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
 
@@ -134,9 +135,24 @@ struct LegacyNowPlayingAccessory: View {
     }
 
     private var legacyStrip: some View {
-        MiniPlayerView(onTap: onTap)
+        let height = contentHeight + heightClass.value(12, compact: 6)
+        let shouldLift = !reduceMotion
+        return MiniPlayerView(onTap: onTap)
             .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial)
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: NowPlayingCollapseSignal.shared.stripRevision) { bar, value in
+                let lift = shouldLift ? value : 0
+                bar.offset(y: -lift)
+                    .background {
+                        Rectangle().fill(.ultraThinMaterial)
+                            .scaleEffect(x: 1, y: 1 + lift / height, anchor: .bottom)
+                    }
+            } keyframes: { _ in
+                KeyframeTrack {
+                    CubicKeyframe(4, duration: 0.09)
+                    SpringKeyframe(0, duration: 0.32, spring: .snappy(duration: 0.27))
+                }
+            }
+            // 探针留在静止位置，回弹中再次点开时仍从同一个底栏起步。
             .background(NowPlayingCapsuleProbe())
     }
 }

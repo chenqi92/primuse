@@ -49,6 +49,63 @@ final class FullscreenOrientationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["player.orientation.toggle"].exists)
     }
 
+    func testLegacyPlayerPullAndReopen() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_DEBUG_LEGACY_CHROME"] = "1"
+        app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
+        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "home"
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.launch.backgroundLaunchRepairDone", "NO",
+            "-primuse.navigation.mode.v1", "standard", "-primuse.player.artworkStyle", "card",
+            "-primuse.playback.autoplayOnLaunch", "NO"
+        ]
+        app.launch()
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
+        try XCTSkipUnless(mini.waitForExistence(timeout: 15), "Requires a restored music session")
+        let frame = mini.frame
+        let originalTap = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.10))
+        func pull(_ points: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
+            start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: points)),
+                        withVelocity: velocity, thenHoldForDuration: hold)
+        }
+        // 播放页收起后仍会常驻，底栏恢复可点才能确认手势已经完成。
+        func checkBar(covered: Bool) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let tappable = mini.exists && mini.isHittable
+                if covered { return !tappable && app.buttons["nowPlaying.more"].firstMatch.exists }
+                return tappable && abs(mini.frame.midY - frame.midY) <= 1
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+        }
+        func open() {
+            originalTap.tap()
+            checkBar(covered: true)
+        }
+        XCTAssertTrue(mini.isHittable)
+        open()
+        pull(64, velocity: .slow, hold: 0.3)
+        checkBar(covered: true)
+
+        let gestures: [(CGFloat, XCUIGestureVelocity, TimeInterval)] = [
+            (180, .slow, 0.25), (140, .fast, 0), (app.frame.height * 0.85, .fast, 0.12)
+        ]
+        for (distance, velocity, hold) in gestures {
+            pull(distance, velocity: velocity, hold: hold)
+            checkBar(covered: false)
+            open()
+        }
+        pull(200, velocity: .fast, hold: 0)
+        checkBar(covered: false)
+    }
+
     private func orientationApp() -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

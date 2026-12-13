@@ -139,7 +139,9 @@ struct PlayerOverlayMorphGeometryTests {
             #expect(sample.roundsTopCornersOnly)
             #expect(sample.cornerRadius <= 12.001)
             #expect(sample.recessionScale < previous.recessionScale)
-            #expect(sample.recessionScale >= 0.92)
+            #expect(sample.recessionScale >= 0.88)
+            #expect(sample.recessionCornerRadius >= previous.recessionCornerRadius)
+            #expect(sample.recessionCornerRadius <= 40)
             #expect(sample.recessionTopInset >= previous.recessionTopInset)
             if p >= 0.2 {
                 #expect(sample.backgroundOpacity == 1)
@@ -159,7 +161,9 @@ struct PlayerOverlayMorphGeometryTests {
         let dragOffset = CGSize(width: 0, height: 180)
         let dragged = PlayerOverlayMorphGeometry(progress: 1, offset: dragOffset, capsule: fullBar, container: container)
         #expect(dragged.backgroundOpacity == 1)
-        #expect(dragged.recessionScale < 1)
+        #expect(dragged.recessionScale < 0.93)
+        #expect(dragged.recessionCornerRadius >= 30)
+        #expect(dragged.recessionTopInset > 10)
         var last = dragged
         for progress in stride(from: 0.999, through: 0.05, by: -0.005) {
             let current = PlayerOverlayMorphGeometry(progress: progress, offset: dragOffset, capsule: fullBar, container: container)
@@ -187,6 +191,55 @@ struct PlayerOverlayMorphGeometryTests {
         #expect(leadingSwipe.cornerRadius >= 35)
         let fartherSwipe = PlayerOverlayMorphGeometry(progress: 1, offset: CGSize(width: 300, height: 0), capsule: fullBar, container: container)
         #expect(fartherSwipe.backdropOpacity < leadingSwipe.backdropOpacity)
+    }
+
+    @Test("Pulls track the finger vertically before turning toward the leading thumbnail on release",
+          arguments: [false, true])
+    func pullThenRelease(rightToLeft: Bool) {
+        let bar = CGRect(x: 0, y: 705, width: 390, height: 56)
+        let thumbnail = CGRect(x: rightToLeft ? 344 : 16, y: 718, width: 30, height: 30)
+        let artwork = CGRect(x: 31, y: 120, width: 328, height: 328)
+        func frame(_ drag: CGFloat, _ progress: CGFloat = 1) -> CGRect {
+            PlayerOverlayMorphGeometry(progress: progress, offset: CGSize(width: 0, height: drag),
+                                       capsule: bar, container: container)
+                .artworkFlightFrame(source: thumbnail, destination: artwork)
+        }
+        for distance: CGFloat in [15, 64, 100, 180, 64, 0] {
+            let held = frame(distance)
+            #expect(abs(held.midY - artwork.midY - distance) < 0.01)
+            #expect(abs(held.midX - artwork.midX) < 0.01)
+            #expect(held.width >= artwork.width * 0.95 && held.width <= artwork.width)
+        }
+        let release = frame(180)
+        let next = frame(180, 0.999)
+        #expect(abs(next.midX - release.midX) < 0.01)
+        #expect(abs(next.midY - release.midY - (bar.minY - 180) * 0.001) < 0.05)
+        let halfway = frame(180, 0.5)
+        #expect(abs(halfway.midX - thumbnail.midX) < abs(release.midX - thumbnail.midX))
+        #expect(halfway.midY > release.midY && halfway.midY < thumbnail.midY)
+        #expect(halfway.width < release.width && halfway.width > thumbnail.width)
+        #expect(frame(180, 0.05) == thumbnail)
+        #expect(frame(780) == thumbnail)
+    }
+
+    @Test("Dragging past the bottom never reverses or clips the cover")
+    func deepDrag() {
+        let bar = CGRect(x: 0, y: 705, width: 390, height: 56)
+        let thumbnail = CGRect(x: 16, y: 718, width: 30, height: 30)
+        let artwork = CGRect(x: 31, y: 120, width: 328, height: 328)
+        var last = artwork
+        for distance in stride(from: 0, through: 780, by: 2) {
+            let geometry = PlayerOverlayMorphGeometry(
+                progress: 1, offset: CGSize(width: 0, height: distance), capsule: bar, container: container
+            )
+            let frame = geometry.artworkFlightFrame(source: thumbnail, destination: artwork)
+            #expect(frame.midY >= last.midY && frame.midY <= last.midY + 2.001)
+            #expect(frame.midX <= last.midX && frame.midX >= last.midX - 2)
+            #expect(frame.width <= last.width && frame.width >= last.width - 3)
+            #expect(frame.minY >= geometry.transform.ty && frame.maxY <= container.height)
+            last = frame
+        }
+        #expect(last == thumbnail)
     }
 
     @Test("The artwork flies from the mini-player thumbnail to the player artwork and stays inside the rising card")
@@ -223,10 +276,8 @@ struct PlayerOverlayMorphGeometryTests {
             for step in 1...100 {
                 let card = sheet(CGFloat(step) / 100, drag: drag)
                 let flight = card.artworkFlightFrame(source: thumbnail, destination: artwork)
-                let sameHeight = sheet(1 - card.transform.ty / fullBar.minY)
-                    .artworkFlightFrame(source: thumbnail, destination: artwork)
-                #expect(abs(sameHeight.width - flight.width) < 0.001)
-                #expect(abs(sameHeight.midY - flight.midY) < 0.001)
+                #expect(flight.midX >= previous.midX - 0.001)
+                #expect(flight.minX >= 0 && flight.maxX <= container.width)
                 #expect(flight.minY >= card.transform.ty - 0.001)
                 #expect(flight.maxY <= container.height)
                 #expect(flight.midY <= previous.midY + 0.001)

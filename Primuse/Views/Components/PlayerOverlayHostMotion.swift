@@ -331,17 +331,21 @@ extension PlayerOverlayMorphStageView {
         return nil
     }
 
-    /// 左上角那一块：黑底挖去四分之一圆（右下为圆心），按当前圆角缩放摆上去；右上角左右翻转用同一张。
+    /// 上角的黑色补片在两端与直边平滑衔接，右上角镜像复用。
     fileprivate static let recessionCornerImage: UIImage = {
-        let side: CGFloat = 24
+        let side: CGFloat = 40
         let format = UIGraphicsImageRendererFormat.preferred()
         format.opaque = false
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
             let cg = context.cgContext
             cg.setFillColor(UIColor.black.cgColor)
-            cg.addRect(CGRect(x: 0, y: 0, width: side, height: side))
-            cg.addEllipse(in: CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
-            cg.fillPath(using: .evenOdd)
+            cg.move(to: .zero)
+            cg.addLine(to: CGPoint(x: side, y: 0))
+            cg.addCurve(to: CGPoint(x: 0, y: side),
+                        control1: CGPoint(x: side * 0.30, y: 0),
+                        control2: CGPoint(x: 0, y: side * 0.30))
+            cg.closePath()
+            cg.fillPath()
         }
     }()
 
@@ -607,7 +611,10 @@ final class PlayerOverlayMotion {
             initialVelocity: initialVelocity,
             // 临界阻尼的尾巴很长：落到迷你条顶边、卡片只剩一点点透明度时就收尾交给真的迷你条。
             isCompleteAt: { $0 <= 0.01 },
-            completion: completion
+            completion: {
+                NowPlayingCollapseSignal.shared.landed(onFullWidthBar: true)
+                completion?()
+            }
         )
     }
 

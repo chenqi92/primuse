@@ -50,11 +50,16 @@ struct MiniPlayerView: View {
 final class NowPlayingCollapseSignal {
     static let shared = NowPlayingCollapseSignal()
     private(set) var revision: UInt = 0
+    private(set) var stripRevision: UInt = 0
 
     private init() {}
 
-    func landed() {
-        revision &+= 1
+    func landed(onFullWidthBar: Bool = false) {
+        if onFullWidthBar {
+            stripRevision &+= 1
+        } else {
+            revision &+= 1
+        }
     }
 }
 
