@@ -32,8 +32,23 @@ public struct AppleMusicStartFailureSkipPolicy: Equatable, Sendable {
     public static let window: TimeInterval = 180
 
     private var recentSkipTimes: [TimeInterval] = []
+    private var rejectedEntries: [UUID] = []
 
     public init() {}
+
+    /// Keep a rejected occurrence out of the next native queue installation.
+    /// Re-selecting the row explicitly retries it without mutating the user's playlist.
+    public func excludes(_ entryID: UUID) -> Bool { rejectedEntries.contains(entryID) }
+
+    public mutating func retry(_ entryID: UUID) {
+        rejectedEntries.removeAll { $0 == entryID }
+    }
+
+    public mutating func reject(_ entryID: UUID) {
+        retry(entryID)
+        if rejectedEntries.count == Self.maximumSkips { rejectedEntries.removeFirst() }
+        rejectedEntries.append(entryID)
+    }
 
     /// `uptime` is a monotonic clock reading in seconds.
     public mutating func shouldSkip(failureStopsSource: Bool, at uptime: TimeInterval) -> Bool {

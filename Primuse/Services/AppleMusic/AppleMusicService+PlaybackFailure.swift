@@ -5,25 +5,7 @@ import PrimuseKit
 /// How a MusicKit start, queue edit or resume that failed is reported, and
 /// what happens when the system player lost the queue Primuse installed.
 extension AppleMusicService {
-    enum QueueStartFailure: Error {
-        case preparing(any Error)
-        case playing(any Error)
-
-        var underlyingError: any Error {
-            switch self {
-            case .preparing(let error), .playing(let error): error
-            }
-        }
-
-        var failedWhilePlaying: Bool {
-            if case .playing = self { return true }
-            return false
-        }
-
-        var stage: String {
-            failedWhilePlaying ? "play" : "prepare"
-        }
-    }
+    typealias QueueStartFailure = AppleMusicQueueRecoveryPolicy.StartFailure
 
     func userFacingPlaybackFailure(
         _ error: any Error,

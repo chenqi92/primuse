@@ -1192,11 +1192,9 @@ extension AppleMusicLibraryService {
         return await catalogMusicKitSong(forItemID: song.filePath)
     }
 
-    /// 同上,按 MusicKit 条目 ID(Primuse 歌曲的 `filePath`)取。
     func catalogMusicKitSong(forItemID itemID: String) async -> MusicKit.Song? {
-        do {
-            return try await loadCatalogMusicKitSong(forItemID: itemID)
-        } catch {
+        do { return try await loadCatalogMusicKitSong(forItemID: itemID) }
+        catch {
             plog("⚠️Apple Music catalog lookup failed for \(itemID): \(error.localizedDescription)")
             return nil
         }
@@ -1212,18 +1210,19 @@ extension AppleMusicLibraryService {
         } else {
             guard let librarySong = await musicKitSong(amID: itemID) else { return nil }
             let identifiers = await withMediaLibraryGate { Self.musicItemIdentifiers(for: librarySong) }
-            guard let found = identifiers.explicitCatalogIDs.sorted().first(where: Self.isCatalogItemID) else {
-                return nil
-            }
+            guard let found = identifiers.explicitCatalogIDs.sorted().first(where: Self.isCatalogItemID) else { return nil }
             catalogID = found
         }
-        var request = MusicCatalogResourceRequest<MusicKit.Song>(
-            matching: \.id, equalTo: MusicItemID(rawValue: catalogID)
-        )
+        var request = MusicCatalogResourceRequest<MusicKit.Song>(matching: \.id, equalTo: MusicItemID(rawValue: catalogID))
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, watchOS 26.4, *) {
             request.options = [.findEquivalents]
         }
         return try await request.response().items.first
+    }
+
+    nonisolated static func playbackCatalogID(for song: MusicKit.Song) -> String? {
+        AppleMusicQueueRecoveryPolicy.catalogID(
+            for: song.id.rawValue, explicitIDs: musicItemIdentifiers(for: song).explicitCatalogIDs)
     }
 
     /// 资料库里这几首 Apple Music 歌的身份,用来和目录曲目对上。缓存里有 MusicKit 条目就带上

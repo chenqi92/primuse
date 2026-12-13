@@ -128,7 +128,10 @@ final class AppleMusicService {
     @ObservationIgnored private var installedManagedQueue = AppleMusicQueueInstallationCache()
     @ObservationIgnored private var managedQueueUpdateID: UUID?
     @ObservationIgnored private var lastObservedEntryID: String?
+    @ObservationIgnored private var returnPosition = AppleMusicReturnPositionPolicy()
     @ObservationIgnored private var recoveredWithSingleItem = false
+    @ObservationIgnored private var catalogSubstituteFor: MusicKit.Song?
+    @ObservationIgnored private(set) var rejectedLibraryItemRequestID: UUID?
     /// repeat / shuffle 状态投影 ── 映射成 PrimuseKit.RepeatMode 让 NowPlayingView
     /// 的循环按钮 / 随机按钮可以直接读 + 写。
     private(set) var repeatModeMirror: PrimuseKit.RepeatMode = .off
@@ -432,8 +435,7 @@ extension AppleMusicService {
 
     private func startPreparedQueue(
         songs: [MusicKit.Song],
-        startingAt starting: MusicKit.Song,
-        startingIndex: Int? = nil,
+        startingIndex index: Int,
         queueEntryIDs: [UUID]? = nil,
         commandGeneration: UInt64,
         requestID: UUID
@@ -445,7 +447,6 @@ extension AppleMusicService {
             throw CancellationError()
         }
         systemStartRequestID = requestID
-        let index = startingIndex ?? songs.firstIndex(where: { $0.id == starting.id }) ?? 0
         let entries = songs.map { MusicPlayer.Queue.Entry($0) }
         setManagedQueueProjection(songs: songs, entryIDs: queueEntryIDs, entries: entries)
         let installationID = installedManagedQueue.begin()
@@ -505,88 +506,46 @@ extension AppleMusicService {
         }
     }
 
-    /// Keep the normal queue when possible. A delayed single-item retry gives
-    /// the system player time to recover and isolates unresolved queue entries.
-    private func startPreparedQueueWithSingleItemFallback(
-        songs: [MusicKit.Song],
-        startingAt starting: MusicKit.Song,
-        startingIndex: Int? = nil,
-        queueEntryIDs: [UUID]? = nil,
-        commandGeneration: UInt64,
-        requestID: UUID
+    private func startLibraryQueue(
+        songs: [MusicKit.Song], index: Int, entryIDs: [UUID]?, source: AppleMusicPlaybackSource,
+        commandGeneration: UInt64, requestID: UUID, requestCanContinue: () -> Bool
     ) async throws {
-        do {
-            try await startPreparedQueue(
-                songs: songs,
-                startingAt: starting,
-                startingIndex: startingIndex,
-                queueEntryIDs: queueEntryIDs,
-                commandGeneration: commandGeneration,
-                requestID: requestID
-            )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let failure as QueueStartFailure {
-            let nsError = failure.underlyingError as NSError
-            if AppleMusicQueueRecoveryPolicy.shouldTreatAsStarted(
-                errorDomain: nsError.domain,
-                errorCode: nsError.code,
-                failedWhilePlaying: failure.failedWhilePlaying
-            ) {
-                plog("Apple Music play reported MP error 2 after play(); keeping the active playback projection")
-                return
-            }
-
-            guard AppleMusicQueueRecoveryPolicy.shouldRetryWithStartingItemOnly(
-                errorDomain: nsError.domain,
-                queueItemCount: songs.count
-            ) else {
-                throw failure
-            }
-            guard isPlaybackRequestPending(requestID),
-                  playbackCommandGeneration == commandGeneration,
-                  !wasPausedByUser,
-                  !Task.isCancelled else {
-                throw CancellationError()
-            }
-
-            plog(
-                "Apple Music \(failure.stage) failed for \(songs.count)-item queue "
-                    + "(domain=\(nsError.domain), code=\(nsError.code)); retrying selected item after delay"
-            )
-            ApplicationMusicPlayer.shared.stop()
-            try await Task.sleep(for: AppleMusicQueueRecoveryPolicy.retryDelay)
-            guard isPlaybackRequestPending(requestID),
-                  playbackCommandGeneration == commandGeneration,
-                  !wasPausedByUser,
-                  !Task.isCancelled else {
-                throw CancellationError()
-            }
-            recoveredWithSingleItem = songs.count > 1
-            let selectedIndex = startingIndex ?? songs.firstIndex(where: { $0.id == starting.id }) ?? 0
-            do {
-                try await startPreparedQueue(
-                    songs: [starting],
-                    startingAt: starting,
-                    queueEntryIDs: queueEntryIDs.map { [$0[selectedIndex]] },
-                    commandGeneration: commandGeneration,
-                    requestID: requestID
+        let result = try await AppleMusicQueueRecoveryPolicy.startWithRecovery(
+            items: songs, index: index, entryIDs: entryIDs, source: source,
+            canContinue: {
+                self.isPlaybackRequestPending(requestID) && self.playbackCommandGeneration == commandGeneration
+                    && !self.wasPausedByUser
+            },
+            start: { items, selected, ids in
+                guard requestCanContinue() else { throw URLError(.cancelled) }
+                try await self.startPreparedQueue(
+                    songs: items, startingIndex: selected, queueEntryIDs: ids,
+                    commandGeneration: commandGeneration, requestID: requestID
                 )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let retryFailure as QueueStartFailure {
-                let retryError = retryFailure.underlyingError as NSError
-                if AppleMusicQueueRecoveryPolicy.shouldTreatAsStarted(
-                    errorDomain: retryError.domain,
-                    errorCode: retryError.code,
-                    failedWhilePlaying: retryFailure.failedWhilePlaying
-                ) {
-                    plog("Apple Music single-item play reported MP error 2 after play(); keeping playback")
-                    return
-                }
-                throw retryFailure
+            },
+            beforeRetry: { failure in
+                let ns = failure.underlyingError as NSError
+                plog("Apple Music \(failure.stage) failed for \(songs.count)-item queue "
+                    + "(domain=\(ns.domain), code=\(ns.code)); retrying selected item after delay")
+                ApplicationMusicPlayer.shared.stop()
+                try await Task.sleep(for: AppleMusicQueueRecoveryPolicy.retryDelay)
+            },
+            catalogItem: { song in
+                guard let id = await AppleMusicMediaLibraryGate.run({
+                    AppleMusicLibraryService.playbackCatalogID(for: song)
+                }) else { return nil }
+                try Task.checkCancellation()
+                guard self.isPlaybackStartAuthorized(requestID) else { throw CancellationError() }
+                guard requestCanContinue() else { throw URLError(.cancelled) }
+                let request = MusicCatalogResourceRequest<MusicKit.Song>(matching: \.id, equalTo: MusicItemID(rawValue: id))
+                let item = try await request.response().items.first
+                guard let item, item.id.rawValue == id, item.playParameters != nil else { return nil }
+                plog("Apple Music retrying the selected library item by its catalog ID")
+                return item
             }
-        }
+        )
+        recoveredWithSingleItem = result == .catalogItem || (result == .singleItem && songs.count > 1)
+        catalogSubstituteFor = result == .catalogItem ? songs[index] : nil
     }
 
      /// 把整段 queue 推给 ApplicationMusicPlayer ── 让用户点资料库里某首歌时
@@ -648,13 +607,9 @@ extension AppleMusicService {
          resetPlaybackEndObservation()
          observePlaybackStatusIfNeeded(requestID: requestID)
          do {
-             try await startPreparedQueueWithSingleItemFallback(
-                songs: songs,
-                startingAt: starting,
-                startingIndex: safeIndex,
-                queueEntryIDs: queueEntryIDs,
-                commandGeneration: commandGeneration,
-                requestID: requestID
+             try await startLibraryQueue(
+                songs: songs, index: safeIndex, entryIDs: queueEntryIDs, source: source,
+                commandGeneration: commandGeneration, requestID: requestID, requestCanContinue: requestCanContinue
              )
              guard isPlaybackRequestPending(requestID),
                    playbackCommandGeneration == commandGeneration,
@@ -695,6 +650,9 @@ extension AppleMusicService {
                  return
              }
              logQueueStartFailure(error, context: "library queue")
+             if let failure = error as? QueueStartFailure, case .rejectedLibraryItem = failure {
+                 rejectedLibraryItemRequestID = requestID
+             }
              let failure = userFacingPlaybackFailure(
                 error,
                 catalogPlaybackWasVerified: AppleMusicSubscriptionGatePolicy.requiresCatalogCapability(for: source)
@@ -852,11 +810,9 @@ extension AppleMusicService {
         resetPlaybackEndObservation()
         observePlaybackStatusIfNeeded(requestID: requestID)
         do {
-            try await startPreparedQueueWithSingleItemFallback(
-                songs: [song],
-                startingAt: song,
-                commandGeneration: commandGeneration,
-                requestID: requestID
+            try await startLibraryQueue(
+                songs: [song], index: 0, entryIDs: nil, source: .catalog,
+                commandGeneration: commandGeneration, requestID: requestID, requestCanContinue: { true }
             )
             guard isPlaybackRequestPending(requestID),
                   playbackCommandGeneration == commandGeneration,
@@ -900,13 +856,24 @@ extension AppleMusicService {
     }
 #endif
 
+    private func playbackPositionForRestore(_ requestID: UUID) -> TimeInterval {
+        if managedQueueUpdateID != nil || queueRebuildPolicy.lostQueueRequestID == requestID {
+            return currentPlaybackTime
+        }
+        if let id = nowPlayingQueueEntryID, returnPosition.isCorrecting(id, at: ProcessInfo.processInfo.systemUptime) {
+            return currentPlaybackTime
+        }
+        return ApplicationMusicPlayer.shared.playbackTime
+    }
+
     /// Explicit commands stay idempotent when Lock Screen sends Play or Pause
     /// after MusicKit's state changed independently of Primuse's last mirror.
     @discardableResult
     func pauseAppleMusic() -> Bool {
         guard let requestID = activePlaybackRequestID else { return false }
+        let playbackTime = playbackPositionForRestore(requestID)
+        returnPosition = .init()
         playbackCommandGeneration &+= 1
-        let playbackTime = ApplicationMusicPlayer.shared.playbackTime
         if playbackTime.isFinite, playbackTime >= 0 {
             currentPlaybackTime = playbackTime
         }
@@ -966,7 +933,7 @@ extension AppleMusicService {
         isPlaybackInterrupted = false
         lastPlaybackError = nil
         observePlaybackStatusIfNeeded(requestID: requestID)
-        let resumeTime = ApplicationMusicPlayer.shared.playbackTime
+        let resumeTime = playbackPositionForRestore(requestID)
         Task { @MainActor [weak self] in
             guard let self,
                   self.isPlaybackRequestActive(requestID),
@@ -1058,7 +1025,10 @@ extension AppleMusicService {
         installedManagedQueue.reset()
         managedQueueUpdateID = nil
         lastObservedEntryID = nil
+        returnPosition = .init()
         recoveredWithSingleItem = false
+        catalogSubstituteFor = nil
+        rejectedLibraryItemRequestID = nil
         isAppleMusicPlaying = false
         currentPlaybackTime = 0
         currentDuration = 0
@@ -1095,12 +1065,35 @@ extension AppleMusicService {
                !Task.isCancelled else { return }
          let player = ApplicationMusicPlayer.shared
          let status = player.state.playbackStatus
-         let playbackTime = player.playbackTime
          let nowPlaying = status == .playing
+         // A failed replacement can expose another library copy until Play
+         // reinstalls the lost queue. Keep the selected row and its position.
+         if !nowPlaying, queueRebuildPolicy.lostQueueRequestID == requestID {
+             isAppleMusicPlaying = false
+             return
+         }
          refreshManagedQueueEntryIDs()
          let currentEntry = player.queue.currentEntry
+         let entryID = currentEntry.flatMap { managedQueueEntryIDs[$0.id] }
+         var playbackTime = player.playbackTime
+         if nowPlaying || status == .paused, !isPlaybackInterrupted, !wasPausedByUser, let entryID {
+             let uptime = ProcessInfo.processInfo.systemUptime
+             let crossfade = playbackSettings.outputMode == .effects && playbackSettings.crossfadeEnabled
+                ? playbackSettings.crossfadeDuration : 0
+             if returnPosition.observe(entryID: entryID, time: playbackTime, at: uptime,
+                                       crossfade: crossfade, isPlaying: nowPlaying) {
+                 guard player.queue.currentEntry?.id == currentEntry?.id else { return }
+                 plog("Apple Music restarting returning queue entry at zero, previous time=\(playbackTime)")
+                 player.playbackTime = 0
+                 playbackTime = 0
+             } else if returnPosition.isCorrecting(entryID, at: uptime) {
+                 playbackTime = 0
+             }
+         }
          let rawSong: MusicKit.Song? = {
              guard status != .stopped, let currentEntry else { return nil }
+             // A catalog fallback still represents the selected library row, even with duplicate recordings.
+             if let catalogSubstituteFor, player.queue.entries.count == 1 { return catalogSubstituteFor }
              if let song = Self.song(in: currentEntry) { return song }
              // A resolved local-file entry may have title/subtitle but no item.
              // Use the song belonging to this verified queue occurrence.
@@ -1124,7 +1117,6 @@ extension AppleMusicService {
              furthestObservedPlaybackTime = 0
              nearEndStallSampleCount = 0
          }
-         let entryID = currentEntry.flatMap { managedQueueEntryIDs[$0.id] }
          if nowPlayingQueueEntryID != entryID { nowPlayingQueueEntryID = entryID }
 
          // Refresh duration before evaluating the end state. MusicKit can
@@ -1271,6 +1263,7 @@ extension AppleMusicService {
      /// 跳到指定时间 ── 直接赋值 playbackTime。系统 player 0.2s 内响应,
      /// AudioPlayerService.seek 调过来不需要 await。
      func seekAppleMusic(to time: TimeInterval) {
+         returnPosition = .init()
          ApplicationMusicPlayer.shared.playbackTime = max(0, time)
          currentPlaybackTime = max(0, time)
      }
@@ -1281,6 +1274,7 @@ extension AppleMusicService {
      /// ApplicationMusicPlayer itself interrupts Primuse's dormant local
      /// AVAudioSession during a normal local-to-DRM queue transition.
      func markPlaybackInterrupted() {
+         returnPosition = .init()
          playbackCommandGeneration &+= 1
          isPlaybackInterrupted = true
          nearEndStallSampleCount = 0
@@ -1328,7 +1322,10 @@ extension AppleMusicService {
          installedManagedQueue.reset()
          managedQueueUpdateID = nil
          lastObservedEntryID = nil
+         returnPosition = .init()
          recoveredWithSingleItem = false
+         catalogSubstituteFor = nil
+         rejectedLibraryItemRequestID = nil
          isAppleMusicPlaying = false
          currentPlaybackTime = 0
          currentDuration = 0
@@ -1530,8 +1527,7 @@ extension AppleMusicService {
          let updateID = UUID()
          let commandGeneration = playbackCommandGeneration
          let wasPlaying = isAppleMusicPlaying
-         let nativePosition = managedQueueUpdateID == nil
-             ? ApplicationMusicPlayer.shared.playbackTime : currentPlaybackTime
+         let nativePosition = playbackPositionForRestore(requestID)
          currentPlaybackTime = nativePosition.isFinite ? max(0, nativePosition) : 0
          managedQueueUpdateID = updateID
          defer {

@@ -185,27 +185,38 @@ extension AudioPlayerService {
         await performTrackEnd(trigger: "apple-music-end")
     }
 
-    /// 托管队列里一首 Apple Music 歌起不来(查不到、MusicKit 报错、15 秒没起播)
-    /// 时像本地歌一样跳到下一首, 不让整条混排队列停在这首。授权、订阅这类换哪首
-    /// 都一样的失败, 以及单曲循环、已到队尾, 仍停在这首并显示原因。
+    /// 单曲循环只在单独准备资料库曲目及目录回退都失败后让行一次，保留下一首的循环模式。
     func skipAfterAppleMusicStartFailure(
         requestID: UUID,
         ticket: PlaybackAdvanceTicket
     ) async {
         let appleMusic = AppServices.shared.appleMusic
         let intended = interruptionResumePolicy.playbackIsIntended
+        let rejected = appleMusic.rejectedLibraryItemRequestID == requestID
         guard isPrimuseManagingAppleMusicQueue,
               playID == requestID,
               activeAppleMusicRequestID == requestID,
               case .failed = appleMusic.playbackPhase(for: requestID),
-              repeatMode != .one,
-              nextSongInQueue() != nil,
+              repeatMode != .one || rejected,
+              currentTrackEndStop == nil, sleepStopAfterSongID != currentSong?.id,
+              queueEntries.indices.contains(currentIndex),
+              let failed = currentSong,
+              queueEntries[currentIndex].song.id == failed.id,
               playbackAdvancePolicy.decision(
                 for: ticket,
                 currentItemID: currentSong?.id,
                 playbackIsIntended: intended,
                 transportIsActive: intended
               ) == .accepted else { return }
+        let successor = upcomingQueueTraversalTargets(
+            maximumCount: AppleMusicStartFailureSkipPolicy.maximumSkips + 1, respectsRepeatOne: false
+        ).first { target in
+            let entry = queueEntries[target.queueIndex]
+            return !appleMusicStartFailureSkips.excludes(entry.id)
+                && entry.song.id != failed.id
+                && (entry.song.sourceID != failed.sourceID || entry.song.filePath != failed.filePath)
+        }
+        guard let successor else { return }
         guard appleMusicStartFailureSkips.shouldSkip(
             failureStopsSource: appleMusic.failureStopsSource(requestID),
             at: ProcessInfo.processInfo.systemUptime
@@ -220,11 +231,9 @@ extension AudioPlayerService {
             transportIsActive: intended
         ) == .accepted else { return }
         plog("Apple Music start failed; skipping to the next song request=\(requestID.uuidString.prefix(8))")
-        await next(
-            isAutomaticAdvance: true,
-            caller: "auto-failure:apple-music-start",
-            callerLine: 0
-        )
+        if rejected { appleMusicStartFailureSkips.reject(queueEntries[currentIndex].id) }
+        applyQueueTraversalTarget(successor)
+        await play(song: queueEntries[currentIndex].song, caller: "auto-failure:apple-music-start")
     }
 
     private func performTrackEnd(trigger: String) async {

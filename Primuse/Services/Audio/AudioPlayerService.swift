@@ -5752,9 +5752,7 @@ extension AudioPlayerService {
         updateNowPlayingArtworkIfNeeded()
         updatePlaybackState()
 
-        // Native CarPlay/lock-screen commands are handled by MusicKit itself.
-        // It needs the actual compatible traversal, while Primuse keeps the
-        // complete queue and maps native transitions back to its slot UUIDs.
+        // MusicKit handles lock-screen and CarPlay commands using Primuse queue occurrences.
         let selectedQueueEntryMatches = queueEntries.indices.contains(currentIndex)
             && (
                 queueEntries[currentIndex].song.id == song.id
@@ -5764,6 +5762,7 @@ extension AudioPlayerService {
             selectedQueueEntryMatches: selectedQueueEntryMatches
         )
         if isPrimuseManagingAppleMusicQueue {
+            appleMusicStartFailureSkips.retry(queueEntries[currentIndex].id)
             appleMusic.prepareForPrimuseManagedQueue()
         } else {
             appleMusic.setAppleMusicShuffle(shuffleEnabled)
@@ -5853,7 +5852,8 @@ extension AudioPlayerService {
             return .init(entries: [queueEntries[currentIndex]], startIndex: 0, repeatMode: .off)
         }
         let traversal = (usesManagedShuffleOrder ? shuffledIndices : Array(queueEntries.indices))
-            .filter { queueEntries.indices.contains($0) && isSongAvailableForNewPlayback(queueEntries[$0].song) }
+            .filter { queueEntries.indices.contains($0) && !appleMusicStartFailureSkips.excludes(queueEntries[$0].id)
+                && isSongAvailableForNewPlayback(queueEntries[$0].song) }
         var indices = PlaybackQueueSegmentPolicy.indices(traversal: traversal, currentIndex: currentIndex) {
             playsThroughMusicKit(queueEntries[$0].song)
         }
