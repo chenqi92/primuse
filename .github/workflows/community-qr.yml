@@ -2,7 +2,7 @@ name: 同步微信群二维码
 
 on:
   schedule:
-    - cron: '17 1,13 * * *'
+    - cron: '17 1,5,9,13,17,21 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -35,7 +35,7 @@ jobs:
       - name: 验证二维码更新与失败保护
         run: python3 -m unittest discover -s .github/scripts -p 'test_update_community_qr.py'
 
-      - name: 检查最新群二维码
+      - name: 从 Palveni 官网检查最新群二维码
         run: |
           for attempt in 1 2 3; do
             if python3 .github/scripts/update_community_qr.py; then

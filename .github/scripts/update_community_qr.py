@@ -5,26 +5,29 @@ import argparse
 import hashlib
 from pathlib import Path
 import re
+import subprocess
 import sys
-from urllib.request import Request, urlopen
 
 
-SOURCE_URL = "https://g2.al/palveni"
+SOURCE_URL = "https://palveni.com/api/public/community/wechat-qr"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 QR_IMAGE = re.compile(r'<img\b[^>]*\balt="Palveni 微信群聊二维码"[^>]*>')
 IMAGE_SOURCE = re.compile(r'(?<![\w-])src="[^"]*"')
 
 
 def fetch_image():
-    request = Request(SOURCE_URL, headers={
-        "Cache-Control": "no-cache",
-        "User-Agent": "Primuse-community-qr-sync/1.0",
-    })
-    with urlopen(request, timeout=30) as response:
-        if response.status != 200:
-            raise ValueError("二维码接口未返回完整图片")
-        content_type = response.headers.get_content_type()
-        image = response.read(MAX_IMAGE_BYTES + 1)
+    result = subprocess.run([
+        "curl", "--disable", "--silent", "--show-error", "--proto", "=https",
+        "--max-time", "30", "--max-filesize", str(MAX_IMAGE_BYTES),
+        "--header", "Cache-Control: no-cache",
+        "--write-out", r"\n%{http_code}\n%{content_type}", SOURCE_URL,
+    ], stdout=subprocess.PIPE)
+    if result.returncode:
+        raise ValueError(f"从 Palveni 下载微信群二维码失败（curl {result.returncode}）")
+    image, status, mime = result.stdout.rsplit(b"\n", 2)
+    if status != b"200":
+        raise ValueError(f"Palveni 微信群二维码接口返回 HTTP {int(status)}")
+    content_type = mime.split(b";", 1)[0].strip().lower()
 
     if not image or len(image) > MAX_IMAGE_BYTES:
         raise ValueError("二维码图片为空或超过 2 MiB")
@@ -33,8 +36,8 @@ def fetch_image():
            and image.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"))
     jpeg = (len(image) >= 32 and image.startswith(b"\xff\xd8\xff")
             and image.endswith(b"\xff\xd9"))
-    if not ((content_type == "image/png" and png)
-            or (content_type == "image/jpeg" and jpeg)):
+    if not ((content_type == b"image/png" and png)
+            or (content_type == b"image/jpeg" and jpeg)):
         raise ValueError("二维码接口未返回 PNG/JPEG 图片，保留现有 README")
     return image
 

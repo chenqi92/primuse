@@ -268,8 +268,8 @@ Apple TV 客户端可以浏览整座曲库、直接连接多种音乐源，并�
 欢迎微信扫码加入 **Palveni** 群聊，交流使用体验、反馈问题与建议。点击图片可查看最新群二维码。
 
 <p align="center">
-  <a href="https://g2.al/palveni">
-    <img src="https://g2.al/palveni?v=ba971d397bde265bf274a5f3900fffcd14e38a97c8cb056ad105be45af512714" width="320" alt="Palveni 微信群聊二维码"/>
+  <a href="https://palveni.com/api/public/community/wechat-qr">
+    <img src="https://palveni.com/api/public/community/wechat-qr?v=45b61aca74b578c82505c6c48a0eef6c80c14908ad44d1d91cc3762a058052eb" width="320" alt="Palveni 微信群聊二维码"/>
   </a>
 </p>
 

@@ -1,10 +1,9 @@
 import base64
-from email.message import Message
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
-from urllib.error import URLError
+from unittest.mock import patch
 
 import update_community_qr as sync
 
@@ -28,7 +27,7 @@ JPEG = base64.b64decode(
 README = '''# Primuse
 <a href="https://g2.al/palveni"><img src="https://example.com/badge.png" alt="公测"/></a>
 <p align="center">
-  <a href="https://g2.al/palveni">
+  <a href="https://palveni.com/api/public/community/wechat-qr">
     <img src="https://g2.al/palveni" width="320" alt="Palveni 微信群聊二维码"/>
   </a>
 </p>
@@ -43,14 +42,8 @@ class CommunityQRTests(unittest.TestCase):
         self.readme = Path(self.temp.name) / "README.md"
         self.readme.write_text(README, encoding="utf-8")
 
-    def response(self, body=PNG, content_type="image/png", status=200):
-        response = MagicMock()
-        response.status = status
-        response.headers = Message()
-        response.headers["Content-Type"] = content_type
-        response.read.return_value = body
-        response.__enter__.return_value = response
-        return response
+    def response(self, body=PNG, content_type="image/png", status=200, returncode=0):
+        return CompletedProcess(["curl"], returncode, body + f"\n{status}\n{content_type}".encode())
 
     def test_only_qr_source_changes_and_identical_image_does_not_write(self):
         self.assertTrue(sync.update_readme(self.readme, PNG))
@@ -61,7 +54,8 @@ class CommunityQRTests(unittest.TestCase):
         )
         self.assertIn('src="https://example.com/badge.png"', updated)
         self.assertIn('href="https://g2.al/palveni"', updated)
-        self.assertIn('src="https://g2.al/palveni?v=', updated)
+        self.assertIn('href="https://palveni.com/api/public/community/wechat-qr"', updated)
+        self.assertIn('src="https://palveni.com/api/public/community/wechat-qr?v=', updated)
         with patch.object(Path, "write_text") as write:
             self.assertFalse(sync.update_readme(self.readme, PNG))
         write.assert_not_called()
@@ -82,17 +76,17 @@ class CommunityQRTests(unittest.TestCase):
                     sync.update_readme(self.readme, PNG)
                 self.assertEqual(self.readme.read_text(encoding="utf-8"), content)
 
-    def test_fetch_accepts_png_and_requests_revalidation(self):
-        response = self.response()
-        with patch.object(sync, "urlopen", return_value=response) as opener:
+    def test_fetch_uses_the_public_site_and_preserves_binary_content(self):
+        response = self.response(content_type="image/png; charset=binary")
+        with patch.object(sync.subprocess, "run", return_value=response) as run:
             self.assertEqual(sync.fetch_image(), PNG)
-        request = opener.call_args.args[0]
-        self.assertEqual(request.full_url, sync.SOURCE_URL)
-        self.assertEqual(request.get_header("Cache-control"), "no-cache")
-        response.read.assert_called_once_with(sync.MAX_IMAGE_BYTES + 1)
+        args = run.call_args.args[0]
+        self.assertIn("https://palveni.com/api/public/community/wechat-qr", args)
+        self.assertIn("Cache-Control: no-cache", args)
+        self.assertNotIn("--location", args)
 
     def test_fetch_accepts_jpeg(self):
-        with patch.object(sync, "urlopen", return_value=self.response(JPEG, "image/jpeg")):
+        with patch.object(sync.subprocess, "run", return_value=self.response(JPEG, "image/jpeg")):
             self.assertEqual(sync.fetch_image(), JPEG)
 
     def test_failed_or_invalid_download_preserves_existing_version(self):
@@ -105,15 +99,20 @@ class CommunityQRTests(unittest.TestCase):
             self.response(PNG[:-12], "image/png"),
             self.response(b"x" * (sync.MAX_IMAGE_BYTES + 1)),
             self.response(status=206),
+            self.response(status=302),
+            self.response(b"<html>Blocked</html>", "text/html", status=403),
+            self.response(status=409),
+            self.response(returncode=28),
+            self.response(returncode=63),
         ]
         for response in responses:
             with self.subTest(response=response), \
-                    patch.object(sync, "urlopen", return_value=response), \
+                    patch.object(sync.subprocess, "run", return_value=response), \
                     patch("sys.argv", ["sync", "--readme", str(self.readme)]), \
                     patch("sys.stderr"):
                 self.assertEqual(sync.main(), 1)
                 self.assertEqual(self.readme.read_bytes(), before)
-        with patch.object(sync, "urlopen", side_effect=URLError("unavailable")), \
+        with patch.object(sync.subprocess, "run", side_effect=OSError("unavailable")), \
                 patch("sys.argv", ["sync", "--readme", str(self.readme)]), \
                 patch("sys.stderr"):
             self.assertEqual(sync.main(), 1)
