@@ -7519,6 +7519,10 @@
 "playlist_unhide" = "다시 표시";
 "playlist_hidden_title" = "숨긴 재생 목록";
 "playlist_hidden_empty" = "숨긴 재생 목록 없음";
+"playlist_hidden_auth_reason" = "숨긴 재생 목록을 보려면 본인 확인을 진행하세요.";
+"playlist_hidden_locked_title" = "숨긴 재생 목록 잠김";
+"playlist_hidden_locked_desc" = "숨긴 재생 목록을 보려면 본인 확인을 진행하세요.";
+"playlist_hidden_unlock" = "잠금 해제";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "디스크 위치";

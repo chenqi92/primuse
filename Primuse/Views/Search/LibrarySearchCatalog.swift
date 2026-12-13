@@ -402,6 +402,18 @@ struct SearchCollectionDetailView: View {
                                detail: result.detail)
         }
         #endif
+        .playlistHiddenProtection(reference: hiddenReference, onMacInlineBack: onMacInlineBack)
+    }
+
+    private var hiddenReference: String? {
+        switch result.target {
+        case .playlist(let id):
+            MusicLibrary.isSystemPlaylist(id) ? nil : PlaylistGrouping.reference(id: id)
+        case .smartPlaylist(let id):
+            PlaylistGrouping.reference(id: id, smart: true)
+        case .folder:
+            nil
+        }
     }
 
     private var locateCurrentButton: some View {

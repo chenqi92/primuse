@@ -7520,6 +7520,10 @@
 "playlist_unhide" = "再表示";
 "playlist_hidden_title" = "非表示のプレイリスト";
 "playlist_hidden_empty" = "非表示のプレイリストはありません";
+"playlist_hidden_auth_reason" = "非表示のプレイリストを表示するには本人確認を行ってください。";
+"playlist_hidden_locked_title" = "非表示のプレイリストはロックされています";
+"playlist_hidden_locked_desc" = "非表示のプレイリストを表示するには本人確認を行ってください。";
+"playlist_hidden_unlock" = "ロック解除";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "ディスクの位置";

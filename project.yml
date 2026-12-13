@@ -349,6 +349,7 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSFaceIDUsageDescription: "Primuse uses Face ID to unlock hidden playlists."
         NSLocalNetworkUsageDescription: "Primuse 需要访问本地网络，以发现并连接您的 NAS、媒体服务器、其他音乐源及附近的 Primuse 设备。"
         NSBonjourServices:
           - "_primuse-xfer._tcp"

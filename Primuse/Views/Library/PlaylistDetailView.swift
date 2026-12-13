@@ -617,6 +617,10 @@ struct PlaylistDetailView: View {
             isViewVisible = false
             songOrderDraft = nil
         }
+        .playlistHiddenProtection(
+            reference: MusicLibrary.isSystemPlaylist(playlist.id) ? nil : PlaylistGrouping.reference(id: playlist.id),
+            onMacInlineBack: onMacInlineBack
+        )
     }
 
     private var inlineSongReordering: some View {

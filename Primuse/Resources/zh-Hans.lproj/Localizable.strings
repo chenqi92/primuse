@@ -7612,6 +7612,10 @@
 "playlist_unhide" = "取消隐藏";
 "playlist_hidden_title" = "已隐藏的歌单";
 "playlist_hidden_empty" = "没有隐藏的歌单";
+"playlist_hidden_auth_reason" = "请验证身份以查看已隐藏的歌单。";
+"playlist_hidden_locked_title" = "已隐藏的歌单已锁定";
+"playlist_hidden_locked_desc" = "请验证身份以查看已隐藏的歌单。";
+"playlist_hidden_unlock" = "解锁";
 
 "fullscreen_effect_compact_disc" = "光盘";
 "immersive_disc_position" = "盘面位置";

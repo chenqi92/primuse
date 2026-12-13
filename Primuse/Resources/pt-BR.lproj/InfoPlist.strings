@@ -5,3 +5,4 @@
 "NSSiriUsageDescription" = "Permite iniciar a reprodução e controlar o Primuse com comandos de voz da Siri.";
 "NSMicrophoneUsageDescription" = "O Primuse usa o microfone no modo karaokê para pontuar seu canto, deixar você se ouvir nos fones e gravar sua apresentação neste dispositivo. Você também pode optar por enviar sua voz do iPhone para a Apple TV.";
 "NSSpeechRecognitionUsageDescription" = "O Primuse usa o reconhecimento de fala no dispositivo para criar transcrições de episódios de podcast e audiolivros. O áudio fica neste dispositivo.";
+"NSFaceIDUsageDescription" = "O Primuse usa o Face ID para desbloquear playlists ocultas.";

@@ -7425,6 +7425,10 @@
 "playlist_unhide" = "إظهار";
 "playlist_hidden_title" = "قوائم التشغيل المخفية";
 "playlist_hidden_empty" = "لا توجد قوائم تشغيل مخفية";
+"playlist_hidden_auth_reason" = "تحقق من هويتك لعرض قوائم التشغيل المخفية.";
+"playlist_hidden_locked_title" = "قوائم التشغيل المخفية مقفلة";
+"playlist_hidden_locked_desc" = "تحقق من هويتك لعرض قوائم التشغيل المخفية.";
+"playlist_hidden_unlock" = "فتح القفل";
 
 "fullscreen_effect_compact_disc" = "قرص مضغوط";
 "immersive_disc_position" = "موضع القرص";

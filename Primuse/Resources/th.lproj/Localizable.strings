@@ -7425,6 +7425,10 @@
 "playlist_unhide" = "เลิกซ่อน";
 "playlist_hidden_title" = "เพลย์ลิสต์ที่ซ่อนอยู่";
 "playlist_hidden_empty" = "ไม่มีเพลย์ลิสต์ที่ซ่อนอยู่";
+"playlist_hidden_auth_reason" = "ยืนยันตัวตนของคุณเพื่อดูเพลย์ลิสต์ที่ซ่อนอยู่";
+"playlist_hidden_locked_title" = "เพลย์ลิสต์ที่ซ่อนอยู่ถูกล็อกไว้";
+"playlist_hidden_locked_desc" = "ยืนยันตัวตนของคุณเพื่อดูเพลย์ลิสต์ที่ซ่อนอยู่";
+"playlist_hidden_unlock" = "ปลดล็อก";
 
 "fullscreen_effect_compact_disc" = "แผ่นซีดี";
 "immersive_disc_position" = "ตำแหน่งแผ่นดิสก์";

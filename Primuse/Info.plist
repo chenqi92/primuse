@@ -137,6 +137,8 @@
 		<string>_http._tcp.</string>
 		<string>_https._tcp.</string>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Primuse uses Face ID to unlock hidden playlists.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Primuse 需要访问本地网络，以发现并连接您的 NAS、媒体服务器、其他音乐源及附近的 Primuse 设备。</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -7519,6 +7519,10 @@
 "playlist_unhide" = "Einblenden";
 "playlist_hidden_title" = "Ausgeblendete Wiedergabelisten";
 "playlist_hidden_empty" = "Keine ausgeblendeten Wiedergabelisten";
+"playlist_hidden_auth_reason" = "Identität bestätigen, um ausgeblendete Playlists anzuzeigen.";
+"playlist_hidden_locked_title" = "Ausgeblendete Playlists gesperrt";
+"playlist_hidden_locked_desc" = "Identität bestätigen, um ausgeblendete Playlists anzuzeigen.";
+"playlist_hidden_unlock" = "Entsperren";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disc-Position";

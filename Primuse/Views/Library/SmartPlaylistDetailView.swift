@@ -185,10 +185,10 @@ struct SmartPlaylistDetailView: View {
                 NotificationCenter.default.post(name: .primuseSelectPlaylists, object: nil)
             }
             .macSongActionHost(macSongAction)
-            .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert))
+            .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
+            .playlistHiddenProtection(reference: PlaylistGrouping.reference(id: smartPlaylistID, smart: true), onMacInlineBack: onMacInlineBack))
         #else
-        return AnyView(
-            legacyBody(matched)
+        return AnyView(legacyBody(matched)
                 .task(id: matchTaskID) { await loadCatalogMatch() }
                 .songLocationReader(songLocation, revision: shownRows(matched).map(\.id))
                 .onDisappear { songLocation.cancel() }
@@ -203,7 +203,7 @@ struct SmartPlaylistDetailView: View {
                     )
                 }
                 .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
-        )
+                .playlistHiddenProtection(reference: PlaylistGrouping.reference(id: smartPlaylistID, smart: true), onMacInlineBack: onMacInlineBack))
         #endif
     }
 

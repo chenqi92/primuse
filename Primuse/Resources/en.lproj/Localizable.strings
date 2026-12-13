@@ -7283,6 +7283,10 @@
 "playlist_unhide" = "Unhide";
 "playlist_hidden_title" = "Hidden Playlists";
 "playlist_hidden_empty" = "No Hidden Playlists";
+"playlist_hidden_auth_reason" = "Verify your identity to view hidden playlists.";
+"playlist_hidden_locked_title" = "Hidden Playlists Locked";
+"playlist_hidden_locked_desc" = "Verify your identity to view hidden playlists.";
+"playlist_hidden_unlock" = "Unlock";
 
 "fullscreen_effect_compact_disc" = "Compact Disc";
 "immersive_disc_position" = "Disc Position";

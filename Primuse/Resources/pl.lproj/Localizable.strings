@@ -7425,6 +7425,10 @@
 "playlist_unhide" = "Pokaż";
 "playlist_hidden_title" = "Ukryte playlisty";
 "playlist_hidden_empty" = "Brak ukrytych playlist";
+"playlist_hidden_auth_reason" = "Potwierdź swoją tożsamość, aby wyświetlić ukryte playlisty.";
+"playlist_hidden_locked_title" = "Ukryte playlisty zablokowane";
+"playlist_hidden_locked_desc" = "Potwierdź swoją tożsamość, aby wyświetlić ukryte playlisty.";
+"playlist_hidden_unlock" = "Odblokuj";
 
 "fullscreen_effect_compact_disc" = "Płyta CD";
 "immersive_disc_position" = "Pozycja płyty";

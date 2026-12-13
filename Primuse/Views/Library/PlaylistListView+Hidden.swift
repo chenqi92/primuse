@@ -1,5 +1,8 @@
 import SwiftUI
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// 歌单页的「隐藏」(#589)。藏起来的歌单、智能歌单与分组不在主列表里列,主列表最下面一行「已隐藏的歌单」点进去是
 /// 同一个 `PlaylistListView`,只列藏起来的那些(怎么分见 `PlaylistVisibility.pageSections`):iPhone / iPad 推进一页,
@@ -76,7 +79,11 @@ extension PlaylistListView {
     private func hiddenPlaylistsLabel(_ count: Int) -> some View {
         HStack(spacing: 8) {
             Label("playlist_hidden_title", systemImage: "eye.slash")
+                .foregroundStyle(.primary)
             Spacer(minLength: 8)
+            Image(systemName: "lock.fill")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             Text(verbatim: count.formatted())
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -84,20 +91,38 @@ extension PlaylistListView {
         .accessibilityElement(children: .combine)
     }
 
-    /// iPhone / iPad 主列表最下面那一节:点进去推出「已隐藏的歌单」。Mac 的那一行见 `macHiddenPlaylistsRow`。
+    private func openHiddenPlaylists() {
+        Task { @MainActor in
+            if await PlaylistHiddenState.shared.authenticateHiddenAccess() {
+                #if os(iOS)
+                showsHiddenNavigation = true
+                #elseif os(macOS)
+                findText = ""
+                showsHiddenInPlace = true
+                #endif
+            }
+        }
+    }
+
+    /// iPhone / iPad 主列表最下面那一节:验证设备主人身份(Face ID / Touch ID / 密码)后再推进「已隐藏的歌单」。Mac 的那一行见 `macHiddenPlaylistsRow`。
     @ViewBuilder
     var hiddenPlaylistsSection: some View {
         #if os(iOS)
         let count = showsHiddenPlaylistsEntry ? hiddenEntryCount : 0
         if count > 0 {
             Section {
-                NavigationLink {
-                    PlaylistListView(showsHiddenPlaylists: true)
-                        .navigationTitle("playlist_hidden_title")
-                        .minimalNavigationDetail()
+                Button {
+                    openHiddenPlaylists()
                 } label: {
-                    hiddenPlaylistsLabel(count)
+                    HStack(spacing: 8) {
+                        hiddenPlaylistsLabel(count)
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .foregroundStyle(.primary)
                 .accessibilityIdentifier("playlists.hidden")
             }
         }
@@ -124,14 +149,13 @@ extension PlaylistListView {
         }
     }
 
-    /// Mac 歌单页最下面那一行:点一下在同一页里切到「已隐藏的歌单」。
+    /// Mac 歌单页最下面那一行:验证设备主人身份后在同一页里切到「已隐藏的歌单」。
     @ViewBuilder
     var macHiddenPlaylistsRow: some View {
         let count = showsHiddenPlaylistsEntry ? hiddenEntryCount : 0
         if count > 0 {
             Button {
-                findText = ""
-                showsHiddenInPlace = true
+                openHiddenPlaylists()
             } label: {
                 HStack(spacing: 8) {
                     hiddenPlaylistsLabel(count)
@@ -171,4 +195,208 @@ extension PlaylistListView {
         }
     }
     #endif
+}
+
+private struct PlaylistHiddenScopeModifier: ViewModifier {
+    let isHiddenScope: Bool
+    @Binding var showsHiddenNavigation: Bool
+    @Binding var showsHiddenInPlace: Bool
+    let onMacBack: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var didAutoPrompt = false
+
+    func body(content: Content) -> some View {
+        if isHiddenScope {
+            let state = PlaylistHiddenState.shared
+            let isUnlocked = state.isHiddenAccessUnlocked
+            let showsPrivacyShield = !isUnlocked || (scenePhase != .active && !state.isAuthenticatingHiddenAccess)
+            ZStack {
+                if isUnlocked {
+                    content
+                }
+                if showsPrivacyShield {
+                    PlaylistHiddenLockedView(
+                        showsUnlockButton: !isUnlocked,
+                        onUnlock: unlock,
+                        onMacInlineBack: onMacBack
+                    )
+                }
+            }
+            .onAppear {
+                if !isUnlocked, scenePhase == .active, !didAutoPrompt {
+                    didAutoPrompt = true
+                    unlock()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    didAutoPrompt = false
+                    PlaylistHiddenState.shared.lockHiddenAccess()
+                } else if phase == .active, !isUnlocked, !didAutoPrompt {
+                    didAutoPrompt = true
+                    unlock()
+                }
+            }
+            .onChange(of: state.isHiddenAccessUnlocked) { _, unlocked in
+                if unlocked { didAutoPrompt = false }
+            }
+        } else {
+            content
+                .onAppear {
+                    PlaylistHiddenState.shared.lockHiddenAccess()
+                }
+                #if os(iOS)
+                .navigationDestination(isPresented: $showsHiddenNavigation) {
+                    PlaylistListView(showsHiddenPlaylists: true)
+                        .navigationTitle("playlist_hidden_title")
+                        .minimalNavigationDetail()
+                }
+                .onChange(of: showsHiddenNavigation) { _, isShown in
+                    if !isShown { PlaylistHiddenState.shared.lockHiddenAccess() }
+                }
+                #elseif os(macOS)
+                .onChange(of: showsHiddenInPlace) { _, isShown in
+                    if !isShown { PlaylistHiddenState.shared.lockHiddenAccess() }
+                }
+                #endif
+        }
+    }
+
+    private func unlock() {
+        Task { @MainActor in
+            _ = await PlaylistHiddenState.shared.authenticateHiddenAccess()
+        }
+    }
+}
+
+private struct PlaylistHiddenProtectionModifier: ViewModifier {
+    let reference: String?
+    var onMacInlineBack: (() -> Void)? = nil
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isLocallyUnlocked = false
+    @State private var didAutoPrompt = false
+
+    private var isProtected: Bool {
+        guard let reference else { return false }
+        return PlaylistHiddenState.shared.isHidden(reference)
+    }
+
+    private var isUnlocked: Bool {
+        !isProtected || PlaylistHiddenState.shared.isHiddenAccessUnlocked || isLocallyUnlocked
+    }
+
+    private var showsPrivacyShield: Bool {
+        isProtected && (!isUnlocked || (scenePhase != .active && !PlaylistHiddenState.shared.isAuthenticatingHiddenAccess))
+    }
+
+    func body(content: Content) -> some View {
+        ZStack {
+            if isUnlocked {
+                content
+            }
+            if showsPrivacyShield {
+                PlaylistHiddenLockedView(
+                    showsUnlockButton: !isUnlocked,
+                    onUnlock: unlock,
+                    onMacInlineBack: onMacInlineBack
+                )
+            }
+        }
+        .onAppear {
+            if isProtected, !isUnlocked, scenePhase == .active, !didAutoPrompt {
+                didAutoPrompt = true
+                unlock()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                isLocallyUnlocked = false
+                didAutoPrompt = false
+                PlaylistHiddenState.shared.lockHiddenAccess()
+            } else if phase == .active, isProtected, !isUnlocked, !didAutoPrompt {
+                didAutoPrompt = true
+                unlock()
+            }
+        }
+        .onChange(of: isProtected) { _, protected in
+            if !protected {
+                isLocallyUnlocked = false
+                didAutoPrompt = false
+            }
+        }
+    }
+
+    private func unlock() {
+        Task { @MainActor in
+            if await PlaylistHiddenState.shared.authenticateHiddenDetail() {
+                isLocallyUnlocked = true
+            }
+        }
+    }
+}
+
+private struct PlaylistHiddenLockedView: View {
+    let showsUnlockButton: Bool
+    let onUnlock: () -> Void
+    var onMacInlineBack: (() -> Void)? = nil
+
+    var body: some View {
+        ZStack {
+            #if os(macOS)
+            PMColor.bg.ignoresSafeArea()
+            if let onMacInlineBack {
+                VStack(spacing: 0) {
+                    HStack {
+                        Spacer()
+                        MacNavigationBackButton(
+                            accessibilityIdentifier: "playlists.hidden.locked.back",
+                            action: onMacInlineBack
+                        )
+                    }
+                    .padding(.horizontal, 36)
+                    .padding(.top, 32)
+                    Spacer()
+                }
+            }
+            #else
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            #endif
+            ContentUnavailableView {
+                Label("playlist_hidden_locked_title", systemImage: "lock.fill")
+            } description: {
+                Text("playlist_hidden_locked_desc")
+            } actions: {
+                if showsUnlockButton {
+                    Button("playlist_hidden_unlock", action: onUnlock)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("playlists.hidden.unlock")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        #if os(iOS)
+        .navigationTitle("playlist_hidden_title")
+        .minimalNavigationDetail()
+        #endif
+    }
+}
+
+extension View {
+    func playlistHiddenScope(
+        isHiddenScope: Bool,
+        showsHiddenNavigation: Binding<Bool>,
+        showsHiddenInPlace: Binding<Bool>,
+        onMacBack: @escaping () -> Void
+    ) -> some View {
+        modifier(PlaylistHiddenScopeModifier(
+            isHiddenScope: isHiddenScope,
+            showsHiddenNavigation: showsHiddenNavigation,
+            showsHiddenInPlace: showsHiddenInPlace,
+            onMacBack: onMacBack
+        ))
+    }
+
+    func playlistHiddenProtection(reference: String?, onMacInlineBack: (() -> Void)? = nil) -> some View {
+        modifier(PlaylistHiddenProtectionModifier(reference: reference, onMacInlineBack: onMacInlineBack))
+    }
 }

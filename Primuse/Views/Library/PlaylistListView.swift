@@ -33,6 +33,7 @@ struct PlaylistListView: View {
     /// 「已隐藏的歌单」那一页(`PlaylistListView+Hidden`):iPhone / iPad 推进来的那一页,Mac 在同一页里切过去。
     var showsHiddenPlaylists = false
     @State var showsHiddenInPlace = false
+    @State var showsHiddenNavigation = false
     @State private var playlistOrderDraft: [String] = []
     @State private var initialPlaylistOrder: [String] = []
     @AppStorage(PlaylistGrouping.storageKey) private var groupingRawValue = ""
@@ -244,9 +245,9 @@ struct PlaylistListView: View {
         .task(id: offlineFilterTaskKey) {
             await refreshOfflinePlaylistIDs()
         }
-        .onDisappear {
-            if isOrderingPlaylists { finishPlaylistOrder(save: false) }
-        }
+        .onDisappear { if isOrderingPlaylists { finishPlaylistOrder(save: false) } }
+        .playlistHiddenScope(isHiddenScope: isHiddenScope, showsHiddenNavigation: $showsHiddenNavigation,
+                             showsHiddenInPlace: $showsHiddenInPlace) { findText = ""; showsHiddenInPlace = false }
     }
 
     /// 有能写歌单的音乐服务器时才给「同步歌单」的入口。
@@ -683,9 +684,7 @@ struct PlaylistListView: View {
             }
             Section {
                 ForEach(ordered(visiblePlaylists)) { playlist in
-                    playlistRow(playlist)
-                        .tag(playlist.id)
-
+                    playlistRow(playlist).tag(playlist.id)
                 }
             }
         }

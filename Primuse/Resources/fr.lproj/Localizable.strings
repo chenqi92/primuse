@@ -7519,6 +7519,10 @@
 "playlist_unhide" = "Réafficher";
 "playlist_hidden_title" = "Playlists masquées";
 "playlist_hidden_empty" = "Aucune playlist masquée";
+"playlist_hidden_auth_reason" = "Vérifiez votre identité pour afficher les playlists masquées.";
+"playlist_hidden_locked_title" = "Playlists masquées verrouillées";
+"playlist_hidden_locked_desc" = "Vérifiez votre identité pour afficher les playlists masquées.";
+"playlist_hidden_unlock" = "Déverrouiller";
 
 "fullscreen_effect_compact_disc" = "Disque compact";
 "immersive_disc_position" = "Position du disque";
