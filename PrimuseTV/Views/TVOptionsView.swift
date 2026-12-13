@@ -10,6 +10,8 @@ struct TVOptionsView: View {
     /// 给了就显示「前往」一组:选了之后收起本层,由播放页升起货架的对应一栏。
     var onGoTo: ((TVPlayerShelfTab) -> Void)? = nil
     @State private var showKaraoke = false
+    /// 打开时焦点落在第一栏的第一项(喜欢这类键挪到播放页底部以后,系统自己挑的会落到中间那栏)。
+    @FocusState private var focusedActionID: String?
     /// 播放页底部的评论横幅,只存本机。
     @AppStorage(SongCommentTickerPolicy.bannerEnabledKey)
     private var showsCommentTicker = SongCommentTickerPolicy.bannerEnabledByDefault
@@ -331,6 +333,7 @@ struct TVOptionsView: View {
                         }
                         .padding(20)
                     }
+                    .defaultFocus($focusedActionID, sections.first?.actions.first?.id)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(48)
@@ -382,7 +385,8 @@ struct TVOptionsView: View {
 
     private func actionTile(_ a: Action) -> some View {
         // 不 dismiss:执行后菜单保留,用户能看到状态变化(喜欢/睡眠定时切换);按返回键关闭。
-        TVFocusButton(radius: 16, scale: 1.05, lift: 4, action: { a.run() }) { focused in
+        TVFocusButton(radius: 16, scale: 1.05, lift: 4, action: { a.run() },
+                      focusBinding: $focusedActionID, focusID: a.id) { focused in
             VStack(spacing: 14) {
                 Image(systemName: a.icon).font(.system(size: 40, weight: .regular))
                     .foregroundStyle(focused ? TVColor.onBrand : (a.on ? TVColor.brand : TVColor.text))
