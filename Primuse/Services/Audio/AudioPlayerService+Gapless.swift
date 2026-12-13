@@ -321,6 +321,10 @@ extension AudioPlayerService {
         handoff.activate()
         audioEngine.timelineOrigin = transitionTimelineStart(for: activatedSong)
         isPlaying = audioEngine.play()
+        if !isPlaying, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+            restartAfterFailedSampleRateHandoff(handoff, completedTransition: completedTransition)
+            return
+        }
         plog("🎧 Sample-rate handoff to \(handoff.format.sampleRate) Hz for '\(activatedSong.title)' took \(startedAt.duration(to: .now))")
 
         finishSuccessorActivation(

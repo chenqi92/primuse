@@ -1755,6 +1755,11 @@ extension AudioPlayerService {
                     return
                 }
                 let didStartPlayback = shouldStartPlaying ? audioEngine.play() : false
+                if shouldStartPlaying, !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                    await gate.drain()
+                    handleCoreAudioDirectFallback(targetTime: targetTime)
+                    return
+                }
 
                 isLoading = false
                 if didStartPlayback {

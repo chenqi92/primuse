@@ -36,6 +36,7 @@ struct MacExclusiveOutputSettingsRows: View {
                 .controlSize(.small)
             }
         }
+        MacDirectHALOutputRows(isHighFidelity: store.outputMode == .highFidelity)
     }
 }
 #endif

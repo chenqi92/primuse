@@ -82,7 +82,7 @@ final class EqualizerService {
 
 extension EqualizerService {
     var calibrationAvailable: Bool {
-        isEnabled && !HighFidelityOutputPolicy.isEqualizerBypassed(
+        isEnabled && !audioEngine.isDirectHALActive && !HighFidelityOutputPolicy.isEqualizerBypassed(
             outputModeIsHighFidelity: outputMode == .highFidelity,
             isDSDCarrier: audioEngine.usesDSDCarrier,
             directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported,

@@ -8,14 +8,22 @@ public enum DirectPCMOutputSampleRatePolicy {
     public static let minimumSampleRate = 8_000.0
     public static let maximumSampleRate = 384_000.0
     public static let matchTolerance = 1.0
+    #if os(macOS)
+    public static let platformMaximumSampleRate = CoreAudioDirectOutputPolicy.maximumDoPSampleRate
+    public static let platformMaximumPCMSampleRate = CoreAudioDirectOutputPolicy.maximumPCMSampleRate
+    #else
+    public static let platformMaximumSampleRate = maximumSampleRate
+    public static let platformMaximumPCMSampleRate = maximumSampleRate
+    #endif
 
     public static func resolvedSampleRate(
         requestedSourceSampleRate: Double?,
-        actualHardwareSampleRate: Double
+        actualHardwareSampleRate: Double,
+        maximumSampleRate: Double = DirectPCMOutputSampleRatePolicy.maximumSampleRate
     ) -> Double? {
-        guard isValid(actualHardwareSampleRate) else { return nil }
+        guard isValid(actualHardwareSampleRate, maximum: maximumSampleRate) else { return nil }
         guard let requestedSourceSampleRate,
-              isValid(requestedSourceSampleRate) else {
+              isValid(requestedSourceSampleRate, maximum: maximumSampleRate) else {
             return actualHardwareSampleRate
         }
         return abs(requestedSourceSampleRate - actualHardwareSampleRate) < matchTolerance
@@ -25,10 +33,11 @@ public enum DirectPCMOutputSampleRatePolicy {
 
     public static func hardwareMatches(
         requestedSampleRate: Double,
-        actualHardwareSampleRate: Double
+        actualHardwareSampleRate: Double,
+        maximumSampleRate: Double = DirectPCMOutputSampleRatePolicy.maximumSampleRate
     ) -> Bool {
-        isValid(requestedSampleRate)
-            && isValid(actualHardwareSampleRate)
+        isValid(requestedSampleRate, maximum: maximumSampleRate)
+            && isValid(actualHardwareSampleRate, maximum: maximumSampleRate)
             && abs(requestedSampleRate - actualHardwareSampleRate) < matchTolerance
     }
 
@@ -42,16 +51,18 @@ public enum DirectPCMOutputSampleRatePolicy {
         currentHardwareSampleRate: Double,
         propertyIsSettable: Bool,
         requestedRateIsSupported: Bool?,
-        isSystemManagedWirelessOutput: Bool
+        isSystemManagedWirelessOutput: Bool,
+        maximumSampleRate: Double = DirectPCMOutputSampleRatePolicy.maximumSampleRate
     ) -> Bool {
         !isSystemManagedWirelessOutput
             && propertyIsSettable
             && requestedRateIsSupported != false
-            && isValid(requestedSampleRate)
-            && isValid(currentHardwareSampleRate)
+            && isValid(requestedSampleRate, maximum: maximumSampleRate)
+            && isValid(currentHardwareSampleRate, maximum: maximumSampleRate)
             && !hardwareMatches(
                 requestedSampleRate: requestedSampleRate,
-                actualHardwareSampleRate: currentHardwareSampleRate
+                actualHardwareSampleRate: currentHardwareSampleRate,
+                maximumSampleRate: maximumSampleRate
             )
     }
 
@@ -79,19 +90,20 @@ public enum DirectPCMOutputSampleRatePolicy {
         bufferSampleRate: Double,
         bufferChannelCount: UInt32,
         graphSampleRate: Double,
-        graphChannelCount: UInt32
+        graphChannelCount: UInt32,
+        maximumSampleRate: Double = DirectPCMOutputSampleRatePolicy.maximumSampleRate
     ) -> Bool {
-        isValid(bufferSampleRate)
-            && isValid(graphSampleRate)
+        isValid(bufferSampleRate, maximum: maximumSampleRate)
+            && isValid(graphSampleRate, maximum: maximumSampleRate)
             && abs(bufferSampleRate - graphSampleRate) < matchTolerance
             && bufferChannelCount > 0
             && bufferChannelCount == graphChannelCount
     }
 
-    private static func isValid(_ sampleRate: Double) -> Bool {
+    private static func isValid(_ sampleRate: Double, maximum: Double = DirectPCMOutputSampleRatePolicy.maximumSampleRate) -> Bool {
         sampleRate.isFinite
             && sampleRate >= minimumSampleRate
-            && sampleRate <= maximumSampleRate
+            && sampleRate <= maximum
     }
 }
 

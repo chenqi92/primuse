@@ -112,6 +112,9 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var matchSampleRateWithinAlbum: Bool = false
     /// Mac 高保真直通时独占输出设备(Core Audio hog mode), 设备物理位深跟随歌曲。
     var exclusiveOutputEnabled: Bool = false
+    /// Mac 高保真直通下显式启用原生 Core Audio Direct HAL 输出后端(默认关)，
+    /// 用于非混音整数模式、768 kHz PCM 与 DSD256/512 DoP，绕过 EQ 与回放增益。
+    var coreAudioDirectHALEnabled: Bool = false
     /// Existing High-Fidelity Direct installs stay bit-perfect until the user opts into 64-bit EQ/ReplayGain.
     var highFidelityDirectDSPOptIn: Bool = true
     /// Existing macOS installs that enabled Exclusive Output keep it scoped to High-Fidelity Direct until opted in.
@@ -216,6 +219,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchOutputSampleRate = try c.decodeIfPresent(Bool.self, forKey: .matchOutputSampleRate) ?? false
         matchSampleRateWithinAlbum = try c.decodeIfPresent(Bool.self, forKey: .matchSampleRateWithinAlbum) ?? false
         exclusiveOutputEnabled = try c.decodeIfPresent(Bool.self, forKey: .exclusiveOutputEnabled) ?? false
+        coreAudioDirectHALEnabled = try c.decodeIfPresent(Bool.self, forKey: .coreAudioDirectHALEnabled) ?? false
         highFidelityDirectDSPOptIn = try c.decodeIfPresent(Bool.self, forKey: .highFidelityDirectDSPOptIn) ?? true
         exclusiveOutputInEffectsOptIn = try c.decodeIfPresent(Bool.self, forKey: .exclusiveOutputInEffectsOptIn) ?? true
         mixesWithOtherAudio = try c.decodeIfPresent(Bool.self, forKey: .mixesWithOtherAudio) ?? false
@@ -289,6 +293,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchOutputSampleRate: Bool = false,
         matchSampleRateWithinAlbum: Bool = false,
         exclusiveOutputEnabled: Bool = false,
+        coreAudioDirectHALEnabled: Bool = false,
         highFidelityDirectDSPOptIn: Bool = true,
         exclusiveOutputInEffectsOptIn: Bool = true,
         mixesWithOtherAudio: Bool = false,
@@ -360,6 +365,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.matchOutputSampleRate = matchOutputSampleRate
         self.matchSampleRateWithinAlbum = matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = exclusiveOutputEnabled
+        self.coreAudioDirectHALEnabled = coreAudioDirectHALEnabled
         self.highFidelityDirectDSPOptIn = highFidelityDirectDSPOptIn
         self.exclusiveOutputInEffectsOptIn = exclusiveOutputInEffectsOptIn
         self.mixesWithOtherAudio = mixesWithOtherAudio
@@ -399,6 +405,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         .init("matchSampleRateWithinAlbum", \.matchSampleRateWithinAlbum),
         // 独占的是接在这台 Mac 上的 DAC。
         .init("exclusiveOutputEnabled", \.exclusiveOutputEnabled),
+        // Core Audio Direct HAL 后端取决于接在这台 Mac 上的 DAC 驱动兼容性。
+        .init("coreAudioDirectHALEnabled", \.coreAudioDirectHALEnabled),
         .init("highFidelityDirectDSPOptIn", \.highFidelityDirectDSPOptIn),
         .init("exclusiveOutputInEffectsOptIn", \.exclusiveOutputInEffectsOptIn),
         // 提前准备几首是本机内存与网络预算的取舍。
@@ -597,6 +605,7 @@ final class PlaybackSettingsStore {
     var matchOutputSampleRate: Bool { didSet { persist() } }
     var matchSampleRateWithinAlbum: Bool { didSet { persist() } }
     var exclusiveOutputEnabled: Bool { didSet { persist() } }
+    var coreAudioDirectHALEnabled: Bool { didSet { persist() } }
     var highFidelityDirectDSPOptIn: Bool { didSet { persist() } }
     var exclusiveOutputInEffectsOptIn: Bool { didSet { persist() } }
     var mixesWithOtherAudio: Bool { didSet { persist() } }
@@ -686,6 +695,7 @@ final class PlaybackSettingsStore {
         self.matchOutputSampleRate = s.matchOutputSampleRate
         self.matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = s.exclusiveOutputEnabled
+        self.coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
         self.highFidelityDirectDSPOptIn = s.highFidelityDirectDSPOptIn
         self.exclusiveOutputInEffectsOptIn = s.exclusiveOutputInEffectsOptIn
         self.mixesWithOtherAudio = s.mixesWithOtherAudio
@@ -824,6 +834,7 @@ extension PlaybackSettingsStore {
         matchOutputSampleRate = s.matchOutputSampleRate
         matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         exclusiveOutputEnabled = s.exclusiveOutputEnabled
+        coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
         highFidelityDirectDSPOptIn = s.highFidelityDirectDSPOptIn
         exclusiveOutputInEffectsOptIn = s.exclusiveOutputInEffectsOptIn
         mixesWithOtherAudio = s.mixesWithOtherAudio
@@ -906,6 +917,7 @@ extension PlaybackSettingsStore {
             matchOutputSampleRate: matchOutputSampleRate,
             matchSampleRateWithinAlbum: matchSampleRateWithinAlbum,
             exclusiveOutputEnabled: exclusiveOutputEnabled,
+            coreAudioDirectHALEnabled: coreAudioDirectHALEnabled,
             highFidelityDirectDSPOptIn: highFidelityDirectDSPOptIn,
             exclusiveOutputInEffectsOptIn: exclusiveOutputInEffectsOptIn,
             mixesWithOtherAudio: mixesWithOtherAudio,

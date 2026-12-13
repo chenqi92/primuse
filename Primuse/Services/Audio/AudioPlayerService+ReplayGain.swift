@@ -184,16 +184,34 @@ extension AudioPlayerService {
     func matchExclusiveOutputBitDepth(
         sourceBitDepth: Int?,
         carriesDSD: Bool,
+        isDSDCarrier: Bool,
         preservesProcessingHeadroom: Bool = false,
+        graphMode: AudioOutputMode,
+        directSourceFormat: AVAudioFormat?,
+        wantsAirPlaySampleBuffer: Bool,
+        hasDirectDSPProcessing: Bool,
         expectedPlayID: UUID
     ) async throws {
         #if os(macOS)
+        let preferNonMixable = audioEngine.shouldUseCoreAudioDirectBackend(
+            outputMode: graphMode,
+            isDSDCarrier: isDSDCarrier,
+            directSourceFormat: directSourceFormat,
+            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            hasDirectDSPProcessing: hasDirectDSPProcessing
+        )
+        if !preferNonMixable, audioEngine.exclusiveOutputController.hasNonMixableOverride {
+            audioEngine.exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: false)
+        }
         guard let targetBitDepth = PhysicalOutputBitDepthPolicy.targetBitDepth(
             sourceBitDepth: sourceBitDepth,
             carriesDSD: carriesDSD,
             preservesProcessingHeadroom: preservesProcessingHeadroom
         ) else { return }
-        await audioEngine.matchExclusiveOutputBitDepth(targetBitDepth)
+        await audioEngine.matchExclusiveOutputBitDepth(
+            targetBitDepth,
+            preferNonMixable: preferNonMixable
+        )
         try Task.checkCancellation()
         guard playID == expectedPlayID else { throw CancellationError() }
         #endif
@@ -223,6 +241,7 @@ extension AudioPlayerService {
                 directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported,
                 highFidelityDirectDSPAllowed: playbackSettings.highFidelityDirectDSPOptIn
             )
+                && !audioEngine.isDirectHALActive
                 && !isSystemMediaPlaybackActive
                 && !isAppleMusicMode && !isLiveRadio && !isCastingMode
                 && currentSong.map(ReplayGainAnalysisService.supports) == true,

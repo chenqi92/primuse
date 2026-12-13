@@ -159,7 +159,7 @@ extension AudioPlayerService {
     }
 
     func lacksRealtimeVisualizerFeed(missingSongID: String?) -> Bool {
-        if isLiveRadio || isCastingMode || isMusicVideoPlaybackActive { return true }
+        if isLiveRadio || isCastingMode || isMusicVideoPlaybackActive || audioEngine.isDirectHALActive { return true }
         if isAppleMusicMode || isSystemAudioPlaybackActive {
             guard localVisualizerAssetURL != nil else { return true }
         }
