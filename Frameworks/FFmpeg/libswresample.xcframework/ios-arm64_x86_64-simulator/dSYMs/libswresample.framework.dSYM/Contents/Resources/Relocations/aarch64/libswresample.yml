@@ -1,5 +1,0 @@
----
-triple:          'arm64-apple-darwin'
-binary-path:     '/Users/cq/primuse-verify/ffmpeg-video-build/work/frameworks/ios-simulator-universal/libswresample.framework/libswresample'
-relocations:     []
-...

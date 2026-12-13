@@ -357,17 +357,17 @@ package_xcframeworks() {
     create_dsym tvos-arm64 "${library}"
     create_dsym tvos-simulator-universal "${library}"
 
+    # Keep simulator symbols under BUILD_ROOT for local debugging. Only
+    # distribution slices need their dSYMs copied into the XCFramework.
     xcodebuild -create-xcframework \
       -framework "${BUILD_ROOT}/frameworks/ios-arm64/${library}.framework" \
       -debug-symbols "${BUILD_ROOT}/dSYMs/ios-arm64/${library}.framework.dSYM" \
       -framework "${BUILD_ROOT}/frameworks/ios-simulator-universal/${library}.framework" \
-      -debug-symbols "${BUILD_ROOT}/dSYMs/ios-simulator-universal/${library}.framework.dSYM" \
       -framework "${BUILD_ROOT}/frameworks/macos-universal/${library}.framework" \
       -debug-symbols "${BUILD_ROOT}/dSYMs/macos-universal/${library}.framework.dSYM" \
       -framework "${BUILD_ROOT}/frameworks/tvos-arm64/${library}.framework" \
       -debug-symbols "${BUILD_ROOT}/dSYMs/tvos-arm64/${library}.framework.dSYM" \
       -framework "${BUILD_ROOT}/frameworks/tvos-simulator-universal/${library}.framework" \
-      -debug-symbols "${BUILD_ROOT}/dSYMs/tvos-simulator-universal/${library}.framework.dSYM" \
       -output "${OUTPUT_DIR}/${library}.xcframework"
   done
 }

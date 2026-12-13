@@ -1,5 +1,0 @@
----
-triple:          'x86_64-apple-darwin'
-binary-path:     '/Users/cq/primuse-verify/ffmpeg-video-build/work/frameworks/ios-simulator-universal/libavcodec.framework/libavcodec'
-relocations:     []
-...
