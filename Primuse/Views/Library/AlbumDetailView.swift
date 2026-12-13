@@ -163,6 +163,15 @@ struct AlbumDetailView: View {
         appleMusicCompletion?.catalogOnlySongIDs.contains(song.id) == true
     }
 
+    /// 补上的那几首借封面的那一首:资料库里这张专辑挑来当封面的歌(iPhone 上就是头图、底色那首)。没补上歌时不挑。
+    private var completionArtworkSong: Song? {
+        guard appleMusicCompletion?.catalogOnlySongIDs.isEmpty == false else { return nil }
+        #if os(iOS)
+        if let catalogArtworkSong { return catalogArtworkSong }
+        #endif
+        return MusicLibrary.preferredArtworkSong(among: songs)
+    }
+
     /// 曲库里一首都没有、按 Apple Music 或服务器目录现拼的专辑。
     /// 收藏、评价、简介、改封面、刮削这些按曲库专辑记账的入口都不出现。
     private var isCatalogAlbum: Bool {
@@ -846,6 +855,7 @@ struct AlbumDetailView: View {
             discs.map { $0.songs.count }.max() ?? 1,
             discs.flatMap(\.songs).compactMap { AlbumTrackOrder.trackNumber(for: $0) }.max() ?? 1
         )
+        let libraryArtworkSong = completionArtworkSong
         return LazyVStack(spacing: 0) {
             ForEach(discs) { disc in
                 if showsDiscHeaders {
@@ -863,7 +873,10 @@ struct AlbumDetailView: View {
                     let trackNumber = AlbumTrackOrder.displayNumber(for: song, indexInDisc: index)
                     Group {
                         if isCatalogOnly(song) {
-                            catalogTrackRow(song, trackNumber: trackNumber, largestTrackNumber: largestTrackNumber)
+                            catalogTrackRow(
+                                song, trackNumber: trackNumber, largestTrackNumber: largestTrackNumber,
+                                libraryArtworkSong: libraryArtworkSong
+                            )
                         } else {
                             SongRowView(
                                 song: song,
@@ -908,68 +921,40 @@ struct AlbumDetailView: View {
         .libraryDetailSection(tint: tint, cornerRadius: 20)
     }
 
-    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的一首。点了照样从这首起整张接着播;
-    /// 编辑标签、删除、加进歌单这些整理曲库的操作对它没有对象,所以只有播放,没有菜单。
-    /// 封面和字色压淡一档,再标上出处(Apple Music 或那个音乐源),一眼分得出哪几首还不在资料库里。
-    private func catalogTrackRow(_ song: Song, trackNumber: Int, largestTrackNumber: Int) -> some View {
-        let style = songRowStyle
-        let isCurrent = player.currentSong?.id == song.id
+    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的一首。行和资料库那几首是同一个组件:封面借同专辑那首,
+    /// 歌手、时长和出处(Apple Music 或那个音乐源,写在多音乐源时来源标的位置)跟它们排在一样的地方。
+    /// 点了照样从这首起整张接着播;整理曲库的操作对它没有对象,菜单只有入队和复制歌名(`SongRowView+CatalogOnly.swift`)。
+    private func catalogTrackRow(
+        _ song: Song, trackNumber: Int, largestTrackNumber: Int, libraryArtworkSong: Song?
+    ) -> some View {
         let origin = CatalogTrackOrigin.of(song, source: sourcesStore.source(id: song.sourceID))
-        return HStack(spacing: style.artworkSpacing) {
-            if showsTrackArtwork {
-                CachedArtworkView(
-                    coverRef: song.coverArtFileName,
-                    songID: song.id,
-                    size: style.artworkSize,
-                    cornerRadius: style.artworkCornerRadius,
-                    sourceID: song.sourceID,
-                    filePath: song.filePath,
-                    fileFormat: song.fileFormat
-                )
-                .frame(width: style.artworkSize, height: style.artworkSize)
-                .opacity(0.7)
-            }
-
-            VStack(alignment: .leading, spacing: style.textSpacing) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    SongRowTrackNumber(number: trackNumber, largestNumber: largestTrackNumber)
-                    Text(song.title)
-                        .font(style.titleFont)
-                        .lineLimit(1)
-                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
-                    SongContentRatingBadge(song: song)
-                }
-
-                HStack(spacing: 4) {
-                    Image(systemName: origin.symbolName)
-                    if !origin.name.isEmpty {
-                        Text(verbatim: origin.name)
-                    }
-                    if let artist = library.artistDisplayName(for: song) {
-                        Text(verbatim: "·")
-                        Text(verbatim: artist)
-                    }
-                    if song.duration > 0 {
-                        Text(verbatim: "·")
-                        Text(verbatim: song.duration.formattedDuration)
-                            .monospacedDigit()
-                    }
-                }
-                .font(style.subtitleFont)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-        }
+        return SongRowView(
+            song: song,
+            isPlaying: player.currentSong?.id == song.id,
+            showAlbum: false,
+            showsArtwork: showsTrackArtwork,
+            trackNumber: trackNumber,
+            largestTrackNumber: largestTrackNumber,
+            context: SongRowView.RowContext(
+                sourceName: origin.name.isEmpty ? nil : origin.name,
+                sourceIconName: origin.symbolName,
+                detailsState: .ready,
+                canDeleteSourceFile: false
+            )
+        )
+        .catalogOnly(CatalogOnlySongRowPresentation(
+            artworkSong: AlbumCompletionDisplayPolicy.artworkSong(for: song, libraryArtworkSong: libraryArtworkSong)
+        ))
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
+        // 行的朗读只有序号、歌名、歌手;出处另外读出来,听得出这一首还不在资料库里。
+        .accessibilityValue(Text(verbatim: origin.name))
         .onTapGesture {
+            // 多选时点行是勾选,这一首选不上,也不去放它。
+            guard !selection.isActive else { return }
             playSong(song)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
     #endif
 
@@ -1244,6 +1229,7 @@ struct AlbumDetailView: View {
         let sourcesByID = columns.contains(.source)
             ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
             : [:]
+        let libraryArtworkSong = completionArtworkSong
         return MacSongTableWindowedContainer(
             layout: tableLayout, ordinalWidth: ordinalWidth, showsArtwork: showsTrackArtwork,
             isSelectionActive: selection.isActive, viewportWidth: viewportWidth, viewportHeight: viewportHeight,
@@ -1259,7 +1245,8 @@ struct AlbumDetailView: View {
                 let trackRow = macTrackRow(
                     song, index: indexInDisc, nextSongID: nextSongID, ordinalWidth: ordinalWidth,
                     rowWidth: rowWidth, rowHeight: row.height, columns: columns, columnWidths: columnWidths,
-                    playCount: playCounts[song.id, default: 0], source: sourcesByID[song.sourceID]
+                    playCount: playCounts[song.id, default: 0], source: sourcesByID[song.sourceID],
+                    libraryArtworkSong: libraryArtworkSong
                 )
                 if isCatalogOnly(song) {
                     trackRow.songLocationRow(song.id).contextMenu { macCatalogTrackMenu(for: song) }
@@ -1406,11 +1393,12 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的那几首压淡一档,格式那一列换成出处标记。
+    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的那几首和资料库那几首一个样子:封面借同专辑那首,
+    /// 格式、时长各列照常;歌名后面标出处(Apple Music 或那个音乐源)。
     private func macTrackRow(
         _ song: Song, index: Int, nextSongID: String?, ordinalWidth: CGFloat,
         rowWidth: CGFloat, rowHeight: CGFloat, columns: [MacSongsColumn],
-        columnWidths: [MacSongsColumn: CGFloat], playCount: Int, source: MusicSource?
+        columnWidths: [MacSongsColumn: CGFloat], playCount: Int, source: MusicSource?, libraryArtworkSong: Song?
     ) -> some View {
         let isCurrent = player.currentSong?.id == song.id
         let catalogOnly = isCatalogOnly(song)
@@ -1421,14 +1409,16 @@ struct AlbumDetailView: View {
             cells: MacSongTableRowCells(
                 song: song, isEmphasized: isCurrent, isCatalogOnly: catalogOnly,
                 catalogOrigin: catalogOnly ? CatalogTrackOrigin.of(song, source: source ?? sourcesStore.source(id: song.sourceID)) : nil,
+                artworkSong: catalogOnly
+                    ? AlbumCompletionDisplayPolicy.artworkSong(for: song, libraryArtworkSong: libraryArtworkSong) : nil,
                 showsArtwork: showsTrackArtwork, enablesMetadataLinks: tableLayout.enablesMetadataLinks,
                 isSelectionActive: selection.isActive, liked: !catalogOnly && library.isLiked(songID: song.id),
                 disliked: !catalogOnly && library.isDisliked(songID: song.id), plays: playCount, artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
                 sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
                 sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
                 nextSongID: nextSongID, currentAlbumID: album.id, columns: columns, columnWidths: columnWidths
-            ), playButtonAction: catalogOnly ? nil : { playSong(song) }
-        ) { if catalogOnly { playSong(song) } else { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { orderedSongIDs }) { playSong(song) } } }
+            ), playButtonAction: { playSong(song) }
+        ) { if catalogOnly { if !selection.isActive { playSong(song) } } else { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { orderedSongIDs }) { playSong(song) } } }
     }
     #endif
 

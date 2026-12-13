@@ -475,8 +475,10 @@ struct MacSongTableRowCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
     var isCatalogOnly = false
-    /// 资料库外补上的行标在格式那一列的出处;没给时按 Apple Music 目录曲处理。
+    /// 资料库外补上的行在歌名后面标的出处;没给时按 Apple Music 目录曲处理。
     var catalogOrigin: CatalogTrackOrigin? = nil
+    /// 资料库外补上的行画谁的封面(`AlbumCompletionDisplayPolicy.artworkSong`);nil 时画自己的。
+    var artworkSong: Song? = nil
     var showsArtwork = true
     var enablesMetadataLinks = false
     var isSelectionActive = false
@@ -496,16 +498,17 @@ struct MacSongTableRowCells: View, Equatable {
     var body: some View {
         HStack(spacing: MacSongTableLayout.spacing) {
             if showsArtwork {
+                let artwork = artworkSong ?? song
                 CachedArtworkView(
-                    coverRef: song.coverArtFileName,
-                    songID: song.id,
+                    coverRef: artwork.coverArtFileName,
+                    songID: artwork.id,
                     size: 28,
                     cornerRadius: 4,
-                    sourceID: song.sourceID,
-                    filePath: song.filePath,
-                    fileFormat: song.fileFormat
+                    sourceID: artwork.sourceID,
+                    filePath: artwork.filePath,
+                    fileFormat: artwork.fileFormat
                 )
-                .opacity(isCatalogOnly ? 0.7 : (disliked ? DislikedSongsPlaylistPolicy.dimmedRowOpacity : 1))
+                .opacity(disliked ? DislikedSongsPlaylistPolicy.dimmedRowOpacity : 1)
                 .frame(width: MacSongTableLayout.artworkWidth, alignment: .leading)
             }
 
@@ -523,7 +526,7 @@ struct MacSongTableRowCells: View, Equatable {
             HStack(spacing: 5) {
                 Text(verbatim: song.title)
                     .font(.system(size: 12.5, weight: isEmphasized ? .semibold : .medium))
-                    .foregroundStyle(isEmphasized ? PMColor.brand : (disliked ? PMColor.textFaint : (isCatalogOnly ? PMColor.textMuted : PMColor.text)))
+                    .foregroundStyle(isEmphasized ? PMColor.brand : (disliked ? PMColor.textFaint : PMColor.text))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 SongContentRatingBadge(song: song)
@@ -536,6 +539,13 @@ struct MacSongTableRowCells: View, Equatable {
                         .font(.system(size: 9.5))
                         .foregroundStyle(PMColor.textFaint)
                         .accessibilityLabel(Text("song_disliked_badge"))
+                } else if isCatalogOnly {
+                    let origin = catalogOrigin ?? .appleMusic
+                    Image(systemName: origin.symbolName)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(PMColor.textFaint)
+                        .pmScrollingHelp(Text(verbatim: origin.name))
+                        .accessibilityLabel(Text(verbatim: origin.name))
                 }
                 if let nextSongID {
                     MacSongTableShuffleLinkGlyph(songID: song.id, nextSongID: nextSongID)
@@ -555,26 +565,13 @@ struct MacSongTableRowCells: View, Equatable {
                 enablesLinks: enablesMetadataLinks && !isSelectionActive
             )
         case .format:
-            if isCatalogOnly {
-                let origin = catalogOrigin ?? .appleMusic
-                Label {
-                    Text(verbatim: origin.name)
-                } icon: {
-                    Image(systemName: origin.symbolName)
-                }
-                .labelStyle(.iconOnly)
-                .font(.system(size: 11))
-                .foregroundStyle(PMColor.textFaint)
-                .pmScrollingHelp(Text(verbatim: origin.name))
-            } else {
-                HStack(spacing: 5) {
-                    PMFormatPill.forFormat(song.codecFormat.displayName)
-                    if let sampleRate = song.formattedSampleRate, !sampleRate.isEmpty {
-                        Text(verbatim: sampleRate)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(PMColor.textFaint)
-                            .lineLimit(1)
-                    }
+            HStack(spacing: 5) {
+                PMFormatPill.forFormat(song.codecFormat.displayName)
+                if let sampleRate = song.formattedSampleRate, !sampleRate.isEmpty {
+                    Text(verbatim: sampleRate)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(PMColor.textFaint)
+                        .lineLimit(1)
                 }
             }
         case .liked:
@@ -612,10 +609,19 @@ struct MacSongTableRowCells: View, Equatable {
                 .foregroundStyle(PMColor.textFaint)
                 .lineLimit(1)
         case .dateAdded:
-            Text(song.dateAdded, style: .date)
-                .font(.system(size: 11))
-                .foregroundStyle(PMColor.textMuted)
-                .lineLimit(1)
+            // 资料库外补上的那首没加进过资料库:服务器给了入库日期就写它(资料库里服务器的歌也是这个日期),
+            // 没给时写「—」,不拿现取的那一刻充数。
+            if let added = isCatalogOnly ? song.serverDateAdded : song.dateAdded {
+                Text(added, style: .date)
+                    .font(.system(size: 11))
+                    .foregroundStyle(PMColor.textMuted)
+                    .lineLimit(1)
+            } else {
+                Text(verbatim: "—")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PMColor.textFaint)
+                    .lineLimit(1)
+            }
         case .bitRate:
             Text(verbatim: song.formattedBitRate ?? "—")
                 .font(.system(size: 11.5, design: .monospaced))

@@ -83,6 +83,8 @@ struct SongRowView: View {
     /// Resolved by the parent so rows do not individually observe every
     /// backfill state mutation.
     var detailsState: SongDetailsState = .ready
+    /// 专辑补全补上、资料库里没有的那一首(`SongRowView+CatalogOnly.swift`)。
+    var catalogOnlyPresentation: CatalogOnlySongRowPresentation?
 
     @State private var showScrapeOptions = false
     @State private var showNoScraperSourceAlert = false
@@ -446,12 +448,12 @@ struct SongRowView: View {
                 // Cover art with playing overlay
                 ZStack {
                     CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
+                        coverRef: artworkSource.coverArtFileName,
+                        songID: artworkSource.id,
                         size: style.artworkSize, cornerRadius: style.artworkCornerRadius,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat
+                        sourceID: artworkSource.sourceID,
+                        filePath: artworkSource.filePath,
+                        fileFormat: artworkSource.fileFormat
                     )
 
                     if isPlaying {
@@ -766,7 +768,6 @@ struct SongRowView: View {
         }
     }
 
-
     /// iPhone 上多选中长按不再弹单曲菜单；Mac 的右键菜单在选择态下照旧可用。
     private var hidesContextMenuDuringSelection: Bool {
         #if os(iOS)
@@ -846,7 +847,7 @@ struct SongRowView: View {
     }
 
     @ViewBuilder
-    private func songActionMenuContent(
+    func librarySongActionMenuContent(
         entryPoint: SingleSongScrapeEntryPoint,
         offline: OfflineAudioCacheSnapshot
     ) -> some View {
@@ -1152,7 +1153,6 @@ struct SongRowView: View {
 
     // 翻页队列 = 同源同目录的歌，按文件名排。整理标签基本都是一个文件夹一个
     // 文件夹地过，跨目录翻页反而乱。取法见 `SongTagEditorQueue`(TagEditorView+Queue.swift)。
-
 
     /// 音乐服务器上的歌再确认一次（服务器上的所有用户和客户端都会失去它），文件来源直接删。
     private func confirmDeleteSong(_ song: Song) {
