@@ -60,7 +60,8 @@ extension View {
 ///
 /// 从上到下:搜索(固定在最上面,不看「顶栏菜单」里的显隐)、tvOS 26 上正在播放时的一行、
 /// 按「顶栏菜单」排的各页(电台、有声按有没有内容)、设置。tvOS 27 起「正在播放」改成侧栏底部的卡片
-/// (`TVSidebarNowPlayingFooter`)。系统的 `TabView` 换页不拆旧页:访问过的页一直留着。
+/// (`TVSidebarNowPlayingFooter`);侧栏收起时每页右上角另有一枚(`TVSidebarNowPlayingPillOverlay`)。
+/// 系统的 `TabView` 换页不拆旧页:访问过的页一直留着。
 @available(tvOS 26.0, *)
 struct TVSidebarShell<Page: View, Settings: View>: View {
     /// 搜索、设置以外此刻该出现的页,顺序即显示顺序。
@@ -77,7 +78,7 @@ struct TVSidebarShell<Page: View, Settings: View>: View {
         let nowPlayingTitle: String? = showsNowPlayingRow && store.hasNowPlaying ? store.nowPlaying.title : nil
         TabView(selection: Binding(get: { selection }, set: select)) {
             Tab(value: TVSidebarSelection.page(.search), role: .search) {
-                page(.search)
+                page(.search).modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer))
             }
             .accessibilityIdentifier(TVSidebarShellIdentifier.make(TVTabBarItem.search.rawValue))
             if let nowPlayingTitle {
@@ -90,14 +91,14 @@ struct TVSidebarShell<Page: View, Settings: View>: View {
             }
             ForEach(pages, id: \.self) { item in
                 Tab(value: TVSidebarSelection.page(item)) {
-                    page(item)
+                    page(item).modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer))
                 } label: {
                     Label(item.tvTitle, systemImage: item.tvIcon)
                 }
                 .accessibilityIdentifier(TVSidebarShellIdentifier.make(item.rawValue))
             }
             Tab(value: TVSidebarSelection.settings) {
-                settings()
+                settings().modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer))
             } label: {
                 Label(String(localized: "settings_title"), systemImage: "gearshape")
             }

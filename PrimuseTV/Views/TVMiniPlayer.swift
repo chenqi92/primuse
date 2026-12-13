@@ -204,6 +204,93 @@ struct TVSidebarNowPlayingCard: View {
     }
 }
 
+/// 系统侧栏收起时,每一页右上角的「正在播放」:和左上角系统那枚标签对称,样子同经典顶栏页签末尾那一项
+/// (律动条 + 字)。挂在页面内容里,对焦点和返回键来说就是页面的一部分(返回照旧展开侧栏);侧栏拿到焦点
+/// (展开)时藏起来,那时底部有卡片。没在放时不画;停播时的退场同 `TVMiniPlayerSlot`。
+struct TVSidebarNowPlayingPillOverlay: ViewModifier {
+    var action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            Color.clear
+                .overlay(alignment: .topTrailing) {
+                    TVSidebarNowPlayingPill(action: action)
+                        .padding(.top, 44)
+                        .padding(.trailing, 56)
+                }
+                .ignoresSafeArea()
+        }
+    }
+}
+
+private struct TVSidebarNowPlayingPill: View {
+    var action: () -> Void
+    @Environment(TVStore.self) private var store
+    @FocusState private var focused: Bool
+    @State private var isShown = false
+    @State private var isRetiring = false
+
+    var body: some View {
+        let hidden = isRetiring || TVSidebarFocusState.shared.isSidebarFocused
+        ZStack {
+            // 没在放时也留一个零尺寸的视图,下面的 onChange 才有地方挂。
+            Color.clear.frame(width: 0, height: 0)
+            if isShown {
+                Button(action: action) {
+                    HStack(spacing: 12) {
+                        TVNowPlayingBars(
+                            isPlaying: store.isPlaying,
+                            color: focused ? TVColor.onFocusFill : TVColor.brand,
+                            barWidth: 4,
+                            height: 18
+                        )
+                        Text(PMString("ext.tv.nav.nowPlaying"))
+                            .tvFont(.rowTitle, weight: .semibold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
+                    .padding(.horizontal, 26).padding(.vertical, 12)
+                    .background(focused ? AnyShapeStyle(TVColor.focusFill) : AnyShapeStyle(TVColor.surfaceStrong), in: Capsule())
+                    .tvFocusRing(focused, capsule: true, scale: 1.06, lift: 0)
+                }
+                .buttonStyle(TVBareButtonStyle())
+                .focusEffectDisabled()
+                .focused($focused)
+                .disabled(hidden)
+                .opacity(hidden ? 0 : 1)
+                .animation(.easeInOut(duration: 0.2), value: hidden)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", store.nowPlaying.title)))
+                .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
+                .accessibilityIdentifier("tv.sidebarNowPlayingPill")
+            }
+        }
+        .onChange(of: store.hasNowPlaying, initial: true) { _, playing in
+            update(playing)
+        }
+    }
+
+    private func update(_ playing: Bool) {
+        if playing {
+            isRetiring = false
+            isShown = true
+            return
+        }
+        guard isShown, !isRetiring else { return }
+        isRetiring = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard isRetiring, !store.hasNowPlaying else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                isShown = false
+                isRetiring = false
+            }
+        }
+    }
+}
+
 /// tvOS 27 起把「正在播放」卡片放进侧栏底部;tvOS 26 由侧栏里的一行代替(见 `TVSidebarShell`)。
 struct TVSidebarNowPlayingFooter: ViewModifier {
     var action: () -> Void
