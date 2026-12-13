@@ -895,7 +895,9 @@ extension PlayHistoryStore {
         guard let loaded = try? decoder.decode([Entry].self, from: data) else { return }
         // 按 playedAt 降序保证插入端不变
         let cutoff = clearedAt ?? .distantPast
-        entries = Array(loaded.filter { $0.playedAt >= cutoff }.sorted { $0.playedAt > $1.playedAt }.prefix(Self.maxRetainedEntries))
+        entries = Array(loaded.filter {
+            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate
+        }.sorted { $0.playedAt > $1.playedAt }.prefix(Self.maxRetainedEntries))
     }
 
     func scheduleSave() {

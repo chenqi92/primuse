@@ -69,8 +69,9 @@ public enum ListeningHistorySync {
         var seen = Set<String>()
         let currentMonth = month(now)
         let tailIDs = Set(tail.prefix(tailLimit).map(\.id))
+        let cutoff = (clearedAt ?? .distantPast).timeIntervalSinceReferenceDate
         let usable = pending.prefix(pageLimit * batchLimit).filter {
-            $0.playedAt >= (clearedAt ?? .distantPast) && seen.insert($0.id).inserted
+            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff && seen.insert($0.id).inserted
         }
         var remaining = usable[...]
         var result: [Page<Event>] = []

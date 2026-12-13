@@ -20,6 +20,21 @@ struct ListeningYearReportTests {
         )
     }
 
+    @Test func yearIncludesOpeningMidnightButExcludesNextYear() {
+        let start = Self.date(2025, 1, 1, 0)
+        let end = Self.date(2026, 1, 1, 0)
+        let events = [
+            Self.event("before", at: start.addingTimeInterval(-0.25)),
+            Self.event("opening", at: start),
+            Self.event("next", at: end, seconds: 600)
+        ]
+        let highlights = ListeningYearHighlights.build(
+            events: events, interval: DateInterval(start: start, end: end), calendar: Self.calendar
+        )
+        #expect(highlights.firstPlay?.songID == "opening")
+        #expect(highlights.peakMonth?.topSong?.songID == "opening")
+    }
+
     @Test func onePlayShowsTheRecapWithoutAProfile() {
         var accumulator = ListeningReportAccumulator(calendar: Self.calendar, referenceYear: 2026)
         let first = Self.event("first", at: Self.date(2024, 8, 10))

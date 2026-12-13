@@ -128,7 +128,7 @@ extension PlayHistoryStore {
         var end = now
         let selection: Range = selectedYear == nil ? range : .year
         if let selectedYear, let next = calendar.date(from: DateComponents(year: selectedYear + 1, month: 1, day: 1)),
-            next <= now
+            next.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
         {
             end = Date(timeIntervalSince1970: next.timeIntervalSince1970.nextDown)
         }

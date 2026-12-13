@@ -58,7 +58,10 @@ public struct ListeningYearHighlights: Sendable, Equatable {
 
     public static func build(events: [ListeningRecapEvent], interval: DateInterval, calendar: Calendar) -> ListeningYearHighlights {
         var accumulator = ListeningReportAccumulator(calendar: calendar, referenceYear: calendar.component(.year, from: interval.start))
-        let scoped = events.filter { $0.playedAt >= interval.start && $0.playedAt < interval.end }
+        let scoped = events.filter {
+            $0.playedAt.timeIntervalSinceReferenceDate >= interval.start.timeIntervalSinceReferenceDate
+                && $0.playedAt < interval.end
+        }
         for event in scoped.sorted(by: { $0.playedAt < $1.playedAt }) {
             accumulator.append(event)
         }

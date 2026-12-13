@@ -58,11 +58,13 @@ enum YearlyReportAnalyzer {
         try input.forEachMusic { play in
             try Task.checkCancellation()
             let date = play.playedAt
-            if let previous, date >= previous.start, date < previous.end {
+            let timestamp = date.timeIntervalSinceReferenceDate
+            if let previous, timestamp >= previous.start.timeIntervalSinceReferenceDate, date < previous.end {
                 previousPlays += 1
                 previousSeconds += play.listenedSec
             }
-            guard date >= interval.start, date <= now,
+            guard timestamp >= interval.start.timeIntervalSinceReferenceDate,
+                  timestamp <= now.timeIntervalSinceReferenceDate,
                   date < interval.end || (date == now && referenceYear == currentYear) else { return }
             let event = ListeningRecapEvent(
                 songID: play.songID, title: play.title, artist: play.artist, album: play.album,
