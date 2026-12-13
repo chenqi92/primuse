@@ -201,7 +201,7 @@ actor KaraokeVocalSeparator {
             let result = try separator.separate(left: left, right: right)
             let elapsed = Date().timeIntervalSince(startedAt)
             return Prediction(
-                stem: Stem(left: result.leadVocals.left, right: result.leadVocals.right),
+                stem: Stem(left: result.leadVocal.left, right: result.leadVocal.right),
                 timing: PredictionTiming(forwardSeconds: 0, modelSeconds: elapsed, inverseSeconds: 0)
             )
         case .demucs(let model):
