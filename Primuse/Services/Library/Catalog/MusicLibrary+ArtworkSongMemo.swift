@@ -30,6 +30,18 @@ final class ArtworkSongResolutionMemo {
 
     var entryCount: Int { entries.count }
 
+    /// 冷缓存也只在后台借歌。读完后再核对这张卡片的令牌，避免切源前的结果写回新一代缓存。
+    func songOffTheMain(for key: MusicLibrary.ArtworkLookupKey, library: MusicLibrary) async -> Song? {
+        let revision = library.artworkLookupToken(for: key).revision
+        if generation == library.songMutationGenerationForMaintenance, libraryIdentity == ObjectIdentifier(library),
+           let entry = entries[key], entry.revision == revision { return entry.song }
+        guard let rows = await library.artworkOwnerSongs(key), !Task.isCancelled,
+              library.artworkLookupToken(for: key).revision == revision else { return nil }
+        return song(for: key, revision: revision, generation: library.songMutationGenerationForMaintenance, library: library) {
+            MusicLibrary.preferredArtworkSong(among: rows)
+        }
+    }
+
     func song(
         for key: MusicLibrary.ArtworkLookupKey,
         revision: Int,

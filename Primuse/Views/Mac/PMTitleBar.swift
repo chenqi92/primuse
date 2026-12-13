@@ -450,10 +450,10 @@ struct MacFavoritesPopover: View {
     }
 
     var body: some View {
-        let likedSongs = library.playlistSongs(MusicLibrary.likedSongsPlaylistID)
+        let likedCount = library.playlistCountForDisplay(MusicLibrary.likedSongsPlaylistID)
         let entries = self.entries
         VStack(alignment: .leading, spacing: 0) {
-            likedRow(likedSongs)
+            likedRow(likedCount)
                 .padding(14)
             Rectangle()
                 .fill(PMColor.divider)
@@ -500,7 +500,7 @@ struct MacFavoritesPopover: View {
         .frame(width: 4 * Self.tileSize + 3 * 12 + 28)
     }
 
-    private func likedRow(_ songs: [Song]) -> some View {
+    private func likedRow(_ count: Int) -> some View {
         HStack(spacing: 10) {
             Button {
                 onNavigate(.liked)
@@ -512,12 +512,12 @@ struct MacFavoritesPopover: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(PMColor.text)
                         // 只有一首时用单数那句; 其余照旧走 `album_pick_tracks %lld`, 语序和量词各语言自己定。
-                        if songs.count == 1 {
+                        if count == 1 {
                             Text("song_count_singular")
                                 .font(.system(size: 11))
                                 .foregroundStyle(PMColor.textFaint)
                         } else {
-                            Text("album_pick_tracks \(songs.count)")
+                            Text("album_pick_tracks \(count)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(PMColor.textFaint)
                         }
@@ -529,13 +529,13 @@ struct MacFavoritesPopover: View {
             .buttonStyle(.plain)
 
             PMRoundBtn(icon: "play.fill", size: 30, iconSize: 11, style: .accent, help: "play_all") {
-                play(songs, shuffled: false)
+                play(shuffled: false)
             }
-            .disabled(songs.isEmpty)
+            .disabled(count == 0)
             PMRoundBtn(icon: "shuffle", size: 30, iconSize: 11, style: .glass, help: "shuffle_all") {
-                play(songs, shuffled: true)
+                play(shuffled: true)
             }
-            .disabled(songs.isEmpty)
+            .disabled(count == 0)
         }
     }
 
@@ -573,6 +573,14 @@ struct MacFavoritesPopover: View {
         case .book(let favorite):
             onDismiss()
             NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: favorite.book.id)
+        }
+    }
+
+    private func play(shuffled: Bool) {
+        Task {
+            guard let songs = await library.playlistSongsOffTheMain(MusicLibrary.likedSongsPlaylistID, order: .playlist),
+                  !Task.isCancelled else { return }
+            play(songs, shuffled: shuffled)
         }
     }
 

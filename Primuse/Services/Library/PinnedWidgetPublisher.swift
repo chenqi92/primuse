@@ -123,11 +123,10 @@ final class PinnedWidgetPublisher {
             return
         }
         guard library.isUsable else { return }
-        if library.catalogHost != nil {
-            _ = await FavoriteCollectionStore.shared.catalogLikes.fresh(library: library, favorites: .shared)
-            guard !Task.isCancelled, library.isUsable else { return }
-        }
-        guard let resolved = resolvedItems(library: library) else { return }
+        guard let playlists = await library.playlistsOffTheMain(),
+              await FavoriteCollectionStore.shared.answersMembershipForReordering(library: library),
+              !Task.isCancelled, library.isUsable,
+              let resolved = resolvedItems(library: library, playlists: playlists) else { return }
         let scope = WidgetSettings.sharedDataScope()
         var items: [PinnedWidgetSnapshot.Item] = []
         var keptCovers: Set<String> = []
@@ -164,34 +163,39 @@ final class PinnedWidgetPublisher {
     }
 
     /// 收藏顺序里此刻在资料库里的前几项；目录此刻答不了时为 nil。
-    private func resolvedItems(library: MusicLibrary) -> [Resolved]? {
+    private func resolvedItems(library: MusicLibrary, playlists: [Playlist]) -> [Resolved]? {
         let store = FavoriteCollectionStore.shared
         let references = store.references(library: library)
-        guard store.answersAlbumsAndArtists(library: library) else { return nil }
-        let playlists = library.playlists
+        let membership = store.membership(library: library)
+        guard membership.isComplete else { return nil }
         var resolved: [Resolved] = []
         for pin in references where pin.kind != .folder {
-            guard let present = LibraryHubPins.exists(pin, library: library, playlists: playlists, folderIndex: nil) else {
+            guard let present = LibraryHubPins.exists(
+                pin, library: library, playlists: playlists, folderIndex: nil, membership: membership
+            ) else {
                 return nil
             }
-            guard present, let entry = resolve(pin, library: library, playlists: playlists) else { continue }
+            guard present, let entry = resolve(pin, library: library, playlists: playlists, membership: membership) else { continue }
             resolved.append(entry)
             if resolved.count == PinnedWidgetPolicy.itemLimit { break }
         }
         return resolved
     }
 
-    private func resolve(_ pin: QuickAccessPinReference, library: MusicLibrary, playlists: [Playlist]) -> Resolved? {
+    private func resolve(
+        _ pin: QuickAccessPinReference, library: MusicLibrary, playlists: [Playlist],
+        membership: FavoriteCollectionStore.Membership
+    ) -> Resolved? {
         let overrides = String(library.artworkOverrideRevision)
         func item(_ kind: PinnedWidgetSnapshot.Kind, _ title: String) -> PinnedWidgetSnapshot.Item {
             PinnedWidgetSnapshot.Item(id: pin.id, kind: kind, itemID: pin.itemID, title: title)
         }
         switch pin.kind {
         case .album:
-            guard let album = library.visibleAlbum(id: pin.itemID) else { return nil }
+            guard let album = membership.albums[pin.itemID] else { return nil }
             return Resolved(item: item(.album, album.title), cover: .album(album), coverIdentity: overrides)
         case .artist:
-            guard let artist = library.favoriteArtist(id: pin.itemID) else { return nil }
+            guard let artist = membership.artists[pin.itemID] else { return nil }
             return Resolved(item: item(.artist, artist.name), cover: .artist(artist), coverIdentity: overrides)
         case .playlist:
             if pin.itemID == MusicLibrary.likedSongsPlaylistID {

@@ -326,6 +326,31 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "released")
     }
 
+    func testDetailListsReadTracksOutsideTheMainThread() async throws {
+        let prefix = "carplay-detail"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
+        await assertShadowMatches(library, prefix)
+        let album = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Hits Collection" })
+        let artist = try XCTUnwrap(library.visibleAlbumArtists.first { $0.name == "Various Artists" })
+        let expected = library.artistSongs(artist.id).filter { !library.nonMusicSongIDs.contains($0.id) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }.map(\.id)
+        let tracks = library.albumSongs(album.id).map(\.id)
+        XCTAssertFalse(expected.isEmpty)
+        XCTAssertFalse(tracks.isEmpty)
+        let lists = CarPlayCatalogLists()
+        XCTAssertNil(lists.artistSongs(artist.id, in: library))
+        XCTAssertNil(lists.albumSongs(album.id, in: library))
+        try await waitUntil("album and album-only artist") {
+            lists.artistSongs(artist.id, in: library)?.map(\.id) == expected
+                && lists.albumSongs(album.id, in: library)?.map(\.id) == tracks
+        }
+        await library.updateDisabledSourceIDsInBackground([Self.sourceA, Self.sourceB])
+        await library.waitForCatalogMirror()
+        try await waitUntil("disabled sources disappear from mounted templates") {
+            lists.artistSongs(artist.id, in: library)?.isEmpty == true && lists.albumSongs(album.id, in: library)?.isEmpty == true
+        }
+    }
+
     /// 车机的「我喜欢」照手机歌单页选的排序列:没选过时最近喜欢的在前,置顶的在最前;改成歌单顺序、按标题时跟着换,
     /// 与歌单页对同一份歌排出的先后相同。模型放掉之后从目录答,先后不变。
     func testCarPlayLikedSongsFollowThePhonePlaylistOrder() async throws {

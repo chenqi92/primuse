@@ -210,82 +210,92 @@ extension LibraryCatalog {
     /// 「专辑艺术家」列表里的一位,与 `albumArtistIndexForReference()` 里这个 id 的那一项相同(不在列表里时 nil):
     /// 同是可见曲目艺人时是那位曲目艺人、专辑数换成署名给他的可见专辑数;只当过专辑艺人的(「群星」)
     /// 名字取专辑墙上第一张署名给他、带名字的专辑上的写法,歌曲数是这些专辑的可见歌曲数之和。
-    /// 署名按 `AlbumArtistCreditPolicy.resolvedCredits` 现算(与参照实现同一条规则),候选专辑是专辑艺人就是他的、
-    /// 存着的署名里有他的,以及名字里带「 • 」的(那一支要看各段是不是可见曲目艺人),结果与这几张专辑同阶。
     public func visibleAlbumArtist(id: String) throws -> Artist? {
         try reader.read { db in
-            guard let credited = try albumArtistCredits(id: id, in: db) else { return nil }
-            var albumCount = 0
-            var songCount = 0
-            var albumOnlyName: String?
-            for (album, name) in credited.albums {
-                albumCount += 1
-                songCount += album.songCount
-                if albumOnlyName == nil, let name { albumOnlyName = name }
-            }
-            guard albumCount > 0 else { return nil }
-            if var shared = credited.trackArtist {
-                shared.albumCount = albumCount
-                return shared
-            }
-            guard let albumOnlyName else { return nil }
-            return Artist(id: id, name: albumOnlyName, albumCount: albumCount, songCount: songCount)
+            try albumArtistCredits(id: id, in: db) { _ in }
         }
     }
 
-    /// 只当过专辑艺人的这一位(「群星」)名下的可见专辑 id,专辑墙的先后 —— 同 `AlbumArtistIndex.albumIDsByAlbumOnlyArtistID`
-    /// 里这个 id 的那一项(同一条署名规则);这位同时是可见曲目艺人、或者没有一张带名字的署名时为空。
+    /// 只当过专辑艺人的这一位名下的可见专辑,同专辑墙的先后。
     public func albumOnlyArtistAlbumIDs(id: String) throws -> [String] {
         try reader.read { db in
-            guard let credited = try albumArtistCredits(id: id, in: db), credited.trackArtist == nil,
-                  credited.albums.contains(where: { $0.name != nil }) else { return [] }
-            return credited.albums.map { $0.album.id }
+            var ids: [String] = []
+            let artist = try albumArtistCredits(id: id, in: db, albumOnly: true) { ids.append($0) }
+            return artist == nil ? [] : ids
         }
     }
 
-    /// 署名给这位艺人的可见专辑(专辑墙的先后,连同署名上的写法),以及他是不是可见曲目艺人(是的话那一位)。
-    /// 署名按 `AlbumArtistCreditPolicy.resolvedCredits` 现算(与参照实现同一条规则),候选专辑是专辑艺人就是他的、
-    /// 存着的署名里有他的,以及名字里带「 • 」的(那一支要看各段是不是可见曲目艺人)。目录里没有这个 id 时 nil。
+    /// 仅按署名找专辑时,不必像艺人详情页那样遍历专辑墙去匹配参与曲目和显示名。
+    public func creditedAlbumIDs(artistID: String) throws -> Set<String> {
+        try reader.read { db in
+            var ids = Set<String>()
+            _ = try albumArtistCredits(id: artistID, in: db) { ids.insert($0) }
+            return ids
+        }
+    }
+
+    /// 静态拆分和原生多值都已写入 albumArtistCredit。只有可见曲目艺人才可能因整名优先、
+    /// 或「 • 」各段都是已知曲目艺人而多出署名。仅专辑艺人和已停用源里的艺人只需查署名索引。
     private func albumArtistCredits(
-        id: String, in db: Database
-    ) throws -> (albums: [(album: Album, name: String?)], trackArtist: Artist?)? {
+        id: String, in db: Database, albumOnly: Bool = false, visit: (String) -> Void
+    ) throws -> Artist? {
         guard let ref = try Int64.fetchOne(db, sql: "SELECT ref FROM artistRef WHERE id = ?", arguments: [id]) else {
             return nil
         }
         let splits = try Self.visibleSplitsLibrary(in: db)
+        let shared = try Self.visibleTrackArtist(id: id, splits: splits, in: db)
+        if albumOnly, shared != nil { return nil }
+        let extra = shared == nil ? "" : """
+            UNION ALL SELECT key FROM album WHERE artistRef = ?1
+            UNION ALL SELECT key FROM album WHERE \(LibraryCatalogSchema.bulletArtistTerm)
+            """
         let albumFilter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
-        let keys = try Int64.fetchAll(db, sql: """
+        // 先按主键取候选再排序,不为保持墙序沿标题索引遍历整张专辑表。IN 同时去掉重复的候选。
+        let keys = try Int64.fetchCursor(db, sql: """
             SELECT key FROM album
-            WHERE (artistRef = ?1 OR key IN (SELECT albumKey FROM albumArtistCredit WHERE artistRef = ?1)
-                   OR artistName LIKE '% • %')\(albumFilter)
-            ORDER BY \(Self.albumWallOrder(db))
+            WHERE key IN (SELECT albumKey FROM albumArtistCredit WHERE artistRef = ?1
+                          \(extra))\(albumFilter)
+            ORDER BY +\(Self.albumWallOrder(db))
             """, arguments: [ref])
-        let albums = try Self.fetchAlbums(keys: try keys.map(Self.rowid32), splits: splits, in: db)
-        var trackArtists: [String: Artist?] = [:]
-        func trackArtist(_ artistID: String) throws -> Artist? {
-            if let known = trackArtists[artistID] { return known }
-            let artist = try Self.visibleTrackArtist(id: artistID, splits: splits, in: db)
-            trackArtists[artistID] = .some(artist)
-            return artist
-        }
         let configuration = groupingConfiguration.artistNames.normalized()
-        var credited: [(album: Album, name: String?)] = []
-        var lookupError: Error?
-        for album in albums {
-            let credits = AlbumArtistCreditPolicy.resolvedCredits(
-                for: album,
-                configuration: configuration,
-                isKnownTrackArtist: { candidate in
-                    do { return try trackArtist(candidate) != nil } catch { lookupError = error; return false }
-                },
-                knownTrackArtistName: { candidate in (try? trackArtist(candidate))?.name },
-                artistID: { LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey($0)) }
-            )
-            if let lookupError { throw lookupError }
-            guard let credit = credits.first(where: { $0.id == id }) else { continue }
-            credited.append((album, credit.name))
+        var albumCount = 0, songCount = 0
+        var firstName: String?
+        while true {
+            var batch: [Int32] = []
+            while batch.count < 500, let key = try keys.next() { batch.append(try Self.rowid32(key)) }
+            guard !batch.isEmpty else { break }
+            var trackArtists: [String: Artist?] = [id: shared]
+            func trackArtist(_ candidate: String) throws -> Artist? {
+                if let known = trackArtists[candidate] { return known }
+                let artist = try Self.visibleTrackArtist(id: candidate, splits: splits, in: db)
+                trackArtists[candidate] = .some(artist)
+                return artist
+            }
+            var lookupError: Error?
+            for album in try Self.fetchAlbums(keys: batch, splits: splits, in: db) {
+                let credits = AlbumArtistCreditPolicy.resolvedCredits(
+                    for: album, configuration: configuration,
+                    isKnownTrackArtist: { candidate in
+                        do { return try trackArtist(candidate) != nil } catch { lookupError = error; return false }
+                    },
+                    knownTrackArtistName: { candidate in (try? trackArtist(candidate))?.name },
+                    artistID: { LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey($0)) }
+                )
+                if let lookupError { throw lookupError }
+                guard let credit = credits.first(where: { $0.id == id }) else { continue }
+                visit(album.id)
+                albumCount += 1
+                songCount += album.songCount
+                if firstName == nil { firstName = credit.name }
+            }
         }
-        return (credited, try trackArtist(id))
+        guard albumCount > 0 else { return nil }
+        if var shared {
+            shared.albumCount = albumCount
+            return shared
+        }
+        guard let firstName else { return nil }
+        return Artist(id: id, name: firstName, albumCount: albumCount, songCount: songCount)
     }
 
     // MARK: - Release categories

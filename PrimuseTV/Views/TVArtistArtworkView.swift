@@ -168,6 +168,49 @@ struct TVDeferredMenuContent<Content: View>: View {
     }
 }
 
+/// 卡片只观察自己的封面令牌。换卡片、换源或目录恢复可读时重新加载。
+struct TVArtworkOwner {
+    let id: String
+    let artist: PrimuseKit.Artist?
+    let song: Song?
+
+    struct Request: Equatable {
+        let key: MusicLibrary.ArtworkLookupKey
+        let revision: Int
+        let readable: Bool
+    }
+}
+
+extension View {
+    @MainActor
+    func tvArtworkOwner(
+        _ key: MusicLibrary.ArtworkLookupKey?, in library: MusicLibrary, into result: Binding<TVArtworkOwner?>
+    ) -> some View {
+        let request = key.map {
+            TVArtworkOwner.Request(key: $0, revision: library.artworkLookupToken(for: $0).revision,
+                                   readable: library.artworkCatalogIsReadable)
+        }
+        return task(id: request) {
+            guard let request else { return }
+            let id: String
+            let artist: PrimuseKit.Artist?
+            switch request.key {
+            case .album(let albumID):
+                guard !albumID.isEmpty else { return }
+                id = albumID
+                artist = nil
+            case .artist(let artistID):
+                id = artistID
+                artist = await library.visibleArtistOffTheMain(artistID)
+            }
+            guard !Task.isCancelled else { return }
+            let song = await ArtworkSongResolutionMemo.shared.songOffTheMain(for: request.key, library: library)
+            guard !Task.isCancelled, request.revision == library.artworkLookupToken(for: request.key).revision else { return }
+            result.wrappedValue = TVArtworkOwner(id: id, artist: artist, song: song)
+        }
+    }
+}
+
 struct TVArtistArtworkView: View {
     @Environment(TVStore.self) private var store
     let artist: TVArtist
@@ -175,10 +218,11 @@ struct TVArtistArtworkView: View {
     var presentationRole: ArtworkPresentationRole = .staticFirstFrame
     @State private var image: UIImage?
     @State private var cacheRevision = 0
+    @State private var loaded: TVArtworkOwner?
 
     /// 只随这个艺人自己的封面字段失效, 扫描入库时别的艺人变化不牵动这一格。
     private var reference: String? {
-        let current = store.library.scopedVisibleArtist(id: artist.id)
+        let current = (loaded?.id == artist.id ? loaded?.artist : nil)
             ?? PrimuseKit.Artist(id: artist.id, name: artist.name)
         return SubsonicArtistArtworkRequest.contextualReference(artist: current, song: fallbackSong)
     }
@@ -187,7 +231,7 @@ struct TVArtistArtworkView: View {
     }
     /// 没有专属头像、或头像读不到时用这首歌的封面,与 iPhone、Mac 的艺人卡片一致。
     /// 只当专辑艺人出现的艺人(群星这类)也由它兜底。
-    private var fallbackSong: Song? { store.library.memoizedScopedPreferredArtworkSong(forArtistID: artist.id) }
+    private var fallbackSong: Song? { loaded?.id == artist.id ? loaded?.song : nil }
     private var maxPixelSize: Int { max(256, Int((size * 2).rounded(.up))) }
     private var cacheVersionTag: String {
         var songIDs: [String] = []
@@ -205,7 +249,7 @@ struct TVArtistArtworkView: View {
         return "artist:\(artist.id)#\(reference ?? "")#\(fallback)#\(resolution)#\(store.library.artworkOverrideRevision)"
             + "#v\(cacheVersionTag)#\(SubsonicArtistArtworkRequest.refreshToken(reference: reference))@\(maxPixelSize)"
     }
-    private var taskIdentity: String { "\(decodedCacheKey)#\(cacheRevision)" }
+    private var taskIdentity: String { "\(decodedCacheKey)#\(cacheRevision)#\(loaded?.id == artist.id)" }
 
     var body: some View {
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedCacheKey)
@@ -222,7 +266,9 @@ struct TVArtistArtworkView: View {
             }
         }
         .frame(width: size, height: size).clipShape(Circle())
+        .tvArtworkOwner(.artist(artist.id), in: store.library, into: $loaded)
         .task(id: taskIdentity) {
+            guard loaded?.id == artist.id else { image = nil; return }
             let requestIdentity = taskIdentity
             let cacheKey = decodedCacheKey
             if let cached = TVDecodedArtworkCache.shared.image(forKey: cacheKey) {
@@ -324,7 +370,7 @@ struct TVArtistArtworkView: View {
             }
         }
         // Apple 目录里的照片只给有 Apple Music 歌曲的歌手，现取、不存盘。
-        if store.library.artistHasAppleMusicSongs(artist.id),
+        if await store.library.artistHasAppleMusicSongsOffTheMain(artist.id),
            let data = await ArtworkFetchService.shared.fetchArtistImage(
             artistName: artist.name, artistID: artist.id, isAppleMusicArtist: true
            ) { return data }

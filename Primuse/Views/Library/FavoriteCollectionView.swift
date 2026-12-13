@@ -37,7 +37,7 @@ struct FavoriteBook {
 @MainActor
 enum FavoriteCollectionResolver {
     static func likedSongsPlaylist(in library: MusicLibrary) -> Playlist {
-        library.playlists.first(where: { $0.id == MusicLibrary.likedSongsPlaylistID })
+        library.playlistsForDisplay.first(where: { $0.id == MusicLibrary.likedSongsPlaylistID })
             ?? Playlist(
                 id: MusicLibrary.likedSongsPlaylistID,
                 name: String(localized: "playlist_liked_name")
@@ -48,26 +48,29 @@ enum FavoriteCollectionResolver {
     static func entries(
         for pins: [QuickAccessPinReference],
         library: MusicLibrary,
-        folderIndex: LibraryFolderIndex?
+        folderIndex: LibraryFolderIndex?,
+        store: FavoriteCollectionStore = .shared
     ) -> [FavoriteCollectionEntry] {
-        pins.compactMap { entry(for: $0, library: library, folderIndex: folderIndex) }
+        let membership = store.membership(library: library)
+        return pins.compactMap { entry(for: $0, library: library, folderIndex: folderIndex, membership: membership) }
     }
 
     static func entry(
         for pin: QuickAccessPinReference,
         library: MusicLibrary,
-        folderIndex: LibraryFolderIndex?
+        folderIndex: LibraryFolderIndex?,
+        membership: FavoriteCollectionStore.Membership
     ) -> FavoriteCollectionEntry? {
         switch pin.kind {
         case .album:
-            return library.visibleAlbum(id: pin.itemID).map(FavoriteCollectionEntry.album)
+            return membership.albums[pin.itemID].map(FavoriteCollectionEntry.album)
         case .artist:
-            return library.favoriteArtist(id: pin.itemID).map(FavoriteCollectionEntry.artist)
+            return membership.artists[pin.itemID].map(FavoriteCollectionEntry.artist)
         case .playlist:
             if pin.itemID == MusicLibrary.likedSongsPlaylistID {
                 return .playlist(likedSongsPlaylist(in: library))
             }
-            return library.playlists.first(where: { $0.id == pin.itemID }).map(FavoriteCollectionEntry.playlist)
+            return library.playlistsForDisplay.first(where: { $0.id == pin.itemID }).map(FavoriteCollectionEntry.playlist)
         case .folder:
             guard let id = pin.folderNodeID, let node = folderIndex?.node(withID: id) else { return nil }
             return .folder(node)
@@ -114,7 +117,7 @@ enum FavoriteCollectionResolver {
         case .artist(let artist):
             LibraryCountText.formattedAlbums(artist.albumCount)
         case .playlist(let playlist):
-            LibraryCountText.formattedSongs(library.songCount(forPlaylist: playlist.id))
+            LibraryCountText.formattedSongs(library.playlistCountForDisplay(playlist.id))
         case .folder(let node):
             LibraryCountText.formattedSongs(node.descendantSongCount)
         case .book(let favorite):
@@ -626,6 +629,7 @@ struct FavoriteCollectionEditor: View {
             pinsRawValue,
             folderPinsRawValue,
             String(LibraryFavoritesStore.shared.revision),
+            String(store.catalogLikes.answer?.generation ?? 0),
             String(library.searchRevision),
         ].joined(separator: "\u{1F}")
     }
@@ -634,11 +638,10 @@ struct FavoriteCollectionEditor: View {
 
     /// 顺序与 `pins` 严格一致，`onMove` 的下标才对得上。
     private var rows: [FavoriteCollectionEditorRow] {
-        pins.map { pin in
+        let membership = store.membership(library: library)
+        return pins.map { pin in
             guard let entry = FavoriteCollectionResolver.entry(
-                for: pin,
-                library: library,
-                folderIndex: folderModel.index
+                for: pin, library: library, folderIndex: folderModel.index, membership: membership
             ) else {
                 return FavoriteCollectionEditorRow(pin: pin, entry: nil, matchesQuery: false)
             }
@@ -796,17 +799,12 @@ struct FavoriteCollectionEditor: View {
         guard fromTheCatalog else { isBuilding = true; return }
         let query = searchText
         let currentPins = selection.pins
-        let liked = FavoriteCollectionResolver.likedSongsPlaylist(in: library)
-        let playlistsSnapshot = [liked] + library.playlists.filter {
-            $0.id != MusicLibrary.likedSongsPlaylistID
-        }
-        var songCounts: [String: Int] = [:]
-        songCounts.reserveCapacity(playlistsSnapshot.count)
-        for playlist in playlistsSnapshot {
-            songCounts[playlist.id] = library.songCount(forPlaylist: playlist.id)
-        }
-
         isBuilding = true
+        guard let listed = await library.playlistsOffTheMain(), !Task.isCancelled else { return }
+        let liked = FavoriteCollectionResolver.likedSongsPlaylist(in: library)
+        let playlistsSnapshot = [liked] + listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
+        guard let songCounts = await library.songCountsOffTheMain(forPlaylists: playlistsSnapshot.map(\.id)),
+              !Task.isCancelled else { return }
         let built = await Task.detached(priority: .userInitiated) {
             buildFavoriteCollectionEditorContent(
                 pins: currentPins,
@@ -823,11 +821,10 @@ struct FavoriteCollectionEditor: View {
     }
 
     private func playlistSubtitle(_ playlist: Playlist) -> String {
-        // 后台那一轮还没落地时(刚收藏了一个新歌单)直接现算一次, 不显示 0。
         String(
             format: String(localized: "carplay_playlist_song_count_format"),
             content.playlistSongCounts[playlist.id]
-                ?? library.songCount(forPlaylist: playlist.id)
+                ?? library.playlistCountForDisplay(playlist.id)
         )
     }
 
@@ -860,7 +857,7 @@ struct FavoriteCollectionEditor: View {
     }
 
     private func albumCandidate(_ album: Album) -> some View {
-        pinButton(QuickAccessPinReference(kind: .album, itemID: album.id)) {
+        pinButton(QuickAccessPinReference(kind: .album, itemID: album.id), collect: { store.collect(album) }) {
             AlbumArtworkView(album: album, size: 42, cornerRadius: 7)
         } title: {
             Text(album.displayTitle)
@@ -870,7 +867,7 @@ struct FavoriteCollectionEditor: View {
     }
 
     private func artistCandidate(_ artist: Artist) -> some View {
-        pinButton(QuickAccessPinReference(kind: .artist, itemID: artist.id)) {
+        pinButton(QuickAccessPinReference(kind: .artist, itemID: artist.id), collect: { store.collect(artist) }) {
             ArtistArtworkView(artist: artist, size: 42, cornerRadius: 21)
         } title: {
             Text(artist.name)
@@ -890,6 +887,7 @@ struct FavoriteCollectionEditor: View {
 
     private func pinButton<Artwork: View, Title: View, Subtitle: View>(
         _ pin: QuickAccessPinReference,
+        collect: (() -> Void)? = nil,
         @ViewBuilder artwork: () -> Artwork,
         @ViewBuilder title: () -> Title,
         @ViewBuilder subtitle: () -> Subtitle
@@ -897,7 +895,8 @@ struct FavoriteCollectionEditor: View {
         let isSelected = selection.identifiers.contains(pin)
 
         return Button {
-            store.setCollected(!isSelected, pin, library: library)
+            if !isSelected, let collect { collect() }
+            else { store.setCollected(!isSelected, pin, library: library) }
         } label: {
             HStack(spacing: 12) {
                 artwork()

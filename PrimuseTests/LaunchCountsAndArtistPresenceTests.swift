@@ -128,7 +128,11 @@ final class LaunchCountsAndArtistPresenceTests: IncomingRowsTwinTestCase {
             let listed = library.artistSongs(artist.id).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
             let answersFromTheCatalog = catalog.artistSourcePresenceForTesting(artist.id)
             LibraryCatalog.mainThreadPooledStatementsForTesting = []
-            XCTAssertEqual(library.artistMayHaveAppleMusicSongs(artist.id), listed, artist.name)
+            let exact = await library.artistHasAppleMusicSongsOffTheMain(artist.id)
+            XCTAssertEqual(exact, listed, artist.name)
+            XCTAssertEqual(LibraryCatalog.mainThreadPooledStatementsForTesting ?? [], [], "editor read \(artist.name) synchronously")
+            let estimated = await library.artistHasAppleMusicSongsOffTheMain(artist.id, allowCatalogEstimate: true)
+            XCTAssertEqual(estimated, listed, artist.name)
             if answersFromTheCatalog {
                 XCTAssertEqual(LibraryCatalog.mainThreadPooledStatementsForTesting ?? [], [], "\(artist.name) was listed")
             }

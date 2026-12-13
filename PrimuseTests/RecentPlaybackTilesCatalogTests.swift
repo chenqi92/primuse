@@ -3,9 +3,7 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// 首页「最近播放」的「全部」页在主线程外读出的条目(`RecentPlaybackTiles.pageTiles`),前面几张与首页那一块在 body 里
-/// 同步读出的(`sectionTiles`)逐张相同:同一份排法、同一份口径(停用源里的、不在了的条目跳过),只看歌曲时也一样;
-/// 整页比那一块往前看得多。专辑与艺人一次在主线程外读(`visibleCollectionsOffTheMain`),与逐个同步读的相同。
+/// 首页最近播放和全部页分别按各自的历史窗口读取，停用与丢失的条目都跳过。
 @MainActor
 final class RecentPlaybackTilesCatalogTests: LibraryReadyCatalogFixture {
     func testPageTilesReadOffTheMainMatchTheSectionTiles() async throws {
@@ -41,9 +39,10 @@ final class RecentPlaybackTilesCatalogTests: LibraryReadyCatalogFixture {
 
         for songsOnly in [false, true] {
             let step = "songsOnly=\(songsOnly)"
-            let section = RecentPlaybackTiles.sectionTiles(
-                songsOnly: songsOnly, limit: 6, library: library, player: player, history: history, recorded: recorded
+            let preview = await RecentPlaybackTiles.pageTiles(
+                songsOnly: songsOnly, library: library, player: player, sectionLimit: 6, history: history, recorded: recorded
             )
+            let section = try XCTUnwrap(preview)
             let read = await RecentPlaybackTiles.pageTiles(
                 songsOnly: songsOnly, library: library, player: player, history: history, recorded: recorded
             )

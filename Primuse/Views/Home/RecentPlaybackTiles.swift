@@ -40,8 +40,7 @@ struct RecentPlaybackTile: Identifiable, Hashable, Sendable {
 
 /// 首页「最近播放」那一块与「全部」页共用的取条目办法,排法本身是 `RecentPlaybackHistory.merging(recorded:heard:songsOnly:limit:)`:
 /// 听歌记录里认得出、能放的音乐(连同它的专辑)与明确入口记下的(`RecentPlaybackStore`)排在一起,再按 id 换成卡片。
-/// 两处只是读法不同:那一块照旧在 body 里按 id 读(`sectionTiles`);「全部」页在 `.task` 里读,
-/// 歌、专辑、艺人都在主线程外一次读完(`pageTiles`)。
+/// 两处都在主线程外按批读，首页只取较短的历史窗口。
 @MainActor
 enum RecentPlaybackTiles {
     /// 按 id 换成卡片内容的几样。
@@ -93,39 +92,13 @@ enum RecentPlaybackTiles {
     }
 }
 
-// MARK: - 首页那一块
-
 extension RecentPlaybackTiles {
-    /// 首页那一块:听歌记录看最近 `sectionHistoryWindow` 条,排好的至多 `RecentPlaybackHistory.limit` 条,
-    /// 在 body 里按 id 读(那一块原有的读法,条数小)。`history`、`recorded` 只有测试换。
-    static func sectionTiles(
-        songsOnly: Bool, limit: Int, library: MusicLibrary, player: AudioPlayerService,
-        history: PlayHistoryStore = .shared, recorded: [RecentPlaybackItem] = RecentPlaybackStore.shared.items
-    ) -> [RecentPlaybackTile] {
-        let heardSongs = heard(history.entries.prefix(RecentPlaybackHistory.sectionHistoryWindow), player: player) {
-            history.resolvedSong(for: $0, in: library)
-        }
-        let items = RecentPlaybackHistory.merging(
-            recorded: recorded, heard: heardSongs, songsOnly: songsOnly, limit: RecentPlaybackHistory.limit
-        )
-        let playlists = Dictionary(library.playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return tiles(items, limit: limit, player: player, lookup: Lookup(
-            song: { library.visibleSong(id: $0) },
-            album: { library.visibleAlbum(id: $0) },
-            artist: { library.visibleArtist(id: $0) ?? library.visibleAlbumArtist(id: $0) },
-            playlist: { playlists[$0] },
-            smartPlaylist: { id in library.smartPlaylists.first { $0.id == id } }
-        ))
-    }
-}
-
-// MARK: - 「全部」页
-
-extension RecentPlaybackTiles {
-    /// 「全部」页什么时候重读:切了类型,最近播放(明确入口、听歌记录、补认出的对应、分类)变了,曲库或歌单变了,
+    /// 两处什么时候重读:切了类型,最近播放(明确入口、听歌记录、补认出的对应、分类)变了,曲库或歌单变了,
     /// 离线模式开关或离线状态变了。在 body 里取,登记的观察就是这些。
     struct PageKey: Equatable, Sendable {
         let songsOnly: Bool
+        let sectionLimit: Int?
+        let isUsable: Bool
         let recorded: [RecentPlaybackItem]
         let history: UInt64
         let resolution: Int
@@ -140,18 +113,20 @@ extension RecentPlaybackTiles {
         let offlineRevision: Int
     }
 
-    static func pageKey(songsOnly: Bool, library: MusicLibrary, sourceManager: SourceManager) -> PageKey {
+    static func pageKey(
+        songsOnly: Bool, library: MusicLibrary, sourceManager: SourceManager, sectionLimit: Int? = nil
+    ) -> PageKey {
         let history = PlayHistoryStore.shared
         let revisions = library.catalogHost?.revisions
         let offline = sourceManager.isGlobalOfflineMode
         return PageKey(
-            songsOnly: songsOnly,
+            songsOnly: songsOnly, sectionLimit: sectionLimit, isUsable: library.isUsable,
             recorded: RecentPlaybackStore.shared.items,
             history: history.playCountsVersion,
             resolution: history.resolutionRevision,
             classification: history.classificationRevision,
             songs: library.visibleSongsVersion,
-            catalog: revisions.map { [$0.songs, $0.membership, $0.everything] },
+            catalog: revisions.map { [$0.songs, $0.membership, $0.albums, $0.artists, $0.everything] },
             isReadable: revisions?.isReadable == true,
             playlists: library.playlistCollectionRevision,
             isOfflineModeActive: offline,
@@ -163,10 +138,11 @@ extension RecentPlaybackTiles {
     /// 歌单各在主线程外一次读完,主线程上只排序、对表;body 不按 id 读曲库(视图 body 同步读目录会被看门狗杀,
     /// 见 `CatalogSongsReader`)。nil:曲库目录此刻答不了。`history`、`recorded` 只有测试换。
     static func pageTiles(
-        songsOnly: Bool, library: MusicLibrary, player: AudioPlayerService,
+        songsOnly: Bool, library: MusicLibrary, player: AudioPlayerService, sectionLimit: Int? = nil,
         history: PlayHistoryStore = .shared, recorded: [RecentPlaybackItem] = RecentPlaybackStore.shared.items
     ) async -> [RecentPlaybackTile]? {
-        let entries = Array(history.entries.prefix(RecentPlaybackHistory.pageHistoryWindow))
+        let window = sectionLimit == nil ? RecentPlaybackHistory.pageHistoryWindow : RecentPlaybackHistory.sectionHistoryWindow
+        let entries = Array(history.entries.prefix(window))
         let candidates = history.resolvedHistoryCandidates
         var songIDs: [String] = []
         var seen = Set<String>()
@@ -184,15 +160,15 @@ extension RecentPlaybackTiles {
         // 多排一截:明确入口记下的有可能已经换不出来(删了、停用了),截掉之后仍凑得满一页。
         let items = RecentPlaybackHistory.merging(
             recorded: recorded, heard: heardSongs, songsOnly: songsOnly,
-            limit: RecentPlaybackHistory.pageLimit + RecentPlaybackHistory.limit
+            limit: (sectionLimit == nil ? RecentPlaybackHistory.pageLimit : 0) + RecentPlaybackHistory.limit
         )
         let albumIDs = items.filter { $0.kind == .album }.map(\.entityID)
         let artistIDs = items.filter { $0.kind == .artist }.map(\.entityID)
-        guard let collections = await library.visibleCollectionsOffTheMain(albumIDs: albumIDs, artistIDs: artistIDs),
+        guard !Task.isCancelled, let collections = await library.visibleCollectionsOffTheMain(albumIDs: albumIDs, artistIDs: artistIDs),
               let listed = await library.playlistsOffTheMain() else { return nil }
         let playlists = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let smartPlaylists = library.smartPlaylists
-        return tiles(items, limit: RecentPlaybackHistory.pageLimit, player: player, lookup: Lookup(
+        return tiles(items, limit: sectionLimit ?? RecentPlaybackHistory.pageLimit, player: player, lookup: Lookup(
             song: { songs[$0] },
             album: { collections.albums[$0] },
             artist: { collections.artists[$0] },

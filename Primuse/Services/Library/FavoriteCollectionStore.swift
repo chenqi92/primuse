@@ -28,11 +28,10 @@ final class FavoriteCollectionStore {
     /// 拖动排序会连着写好几次，停一下再推。
     private static let cloudPushDelay: Duration = .seconds(1)
 
-    /// 专辑、艺人、目录的成员资格，按资料库与两本账的版本记住。合一次要把整库专辑过一遍，
-    /// 而资料库页、首页、收藏页在一次刷新里都会来要。
-    private struct Membership {
-        var albumIDs: Set<String> = []
-        var artistIDs: Set<String> = []
+    /// 只索引已收藏的条目。列表、卡片和小组件复用同一批后台查到的模型，避免刷新时逐项回查目录。
+    struct Membership {
+        var albums: [String: Album] = [:]
+        var artists: [String: Artist] = [:]
         var folderIDs: Set<LibraryFolderNodeID> = []
         /// 收藏着的专辑、艺人（最近收藏的在前）与目录（置顶顺序），用来补上还没排进顺序的。
         var collected: [QuickAccessPinReference] = []
@@ -65,6 +64,7 @@ final class FavoriteCollectionStore {
     /// 这一批里有这台设备上点的（不是 iCloud、服务端带来的）。
     private var pendingLikeChangesIncludeLocal = false
     private var likeChangeTask: Task<Void, Never>?
+    private var orderLookup: Task<Void, Never>?
     // deinit 不在主 actor 上，只在那里读一次。
     nonisolated(unsafe) private var observer: NSObjectProtocol?
 
@@ -270,14 +270,14 @@ final class FavoriteCollectionStore {
 
     private func isCollected(_ pin: QuickAccessPinReference, in membership: Membership) -> Bool {
         switch pin.kind {
-        case .album: membership.albumIDs.contains(pin.itemID)
-        case .artist: membership.artistIDs.contains(pin.itemID)
+        case .album: membership.albums[pin.itemID] != nil
+        case .artist: membership.artists[pin.itemID] != nil
         case .playlist, .book: true
         case .folder: pin.folderNodeID.map { membership.folderIDs.contains($0) } ?? false
         }
     }
 
-    private func membership(library: MusicLibrary) -> Membership {
+    func membership(library: MusicLibrary) -> Membership {
         let folders = folderRawValue
         if library.catalogHost != nil {
             guard library.isUsable else {
@@ -290,14 +290,17 @@ final class FavoriteCollectionStore {
                 membershipCache = (key, value)
                 return value
             }
-            let liked = catalogLikes.current(library: library, favorites: favorites)
+            let current = catalogLikes.current(library: library, favorites: favorites)
+            let liked = current ?? catalogLikes.answer.flatMap { $0.key.library == ObjectIdentifier(library) ? $0 : nil }
+            // 切源或改收藏时上一份可以暂时展示，不能据此改写顺序。
+            let complete = current?.key.disabledSources == library.disabledSourceIDs && current?.key.favoritesRevision == favorites.revision
             let key = MembershipKey(
-                favoritesRevision: favorites.revision, libraryRevision: -1, albumCount: -1, artistCount: -1,
+                favoritesRevision: favorites.revision, libraryRevision: complete ? -1 : -3, albumCount: -1, artistCount: -1,
                 folders: folders, catalogGeneration: liked?.generation ?? 0
             )
             if let membershipCache, membershipCache.key == key { return membershipCache.value }
             let value = makeMembership(
-                albums: liked?.albums ?? [], artists: liked?.artists ?? [], folders: folders, isComplete: liked != nil
+                albums: liked?.albums ?? [], artists: liked?.artists ?? [], folders: folders, isComplete: complete
             )
             membershipCache = (key, value)
             return value
@@ -343,8 +346,8 @@ final class FavoriteCollectionStore {
         let folderIDs = Self.collectedFolderIDs(in: folders)
 
         return Membership(
-            albumIDs: Set(albums.map(\.id)),
-            artistIDs: Set(artists.map(\.id)),
+            albums: Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            artists: Dictionary(artists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
             folderIDs: Set(folderIDs),
             collected: liked + folderIDs.map(QuickAccessPinReference.folder),
             isComplete: isComplete
@@ -353,26 +356,34 @@ final class FavoriteCollectionStore {
 
     // MARK: - Editing
 
-    /// 收藏。专辑与艺人记进喜欢的账本（顺序由账本的改动通知来排），歌单、目录与有声书直接排到最前。
-    func collect(_ pin: QuickAccessPinReference, library: MusicLibrary) {
-        userEdit { performCollect(pin, library: library) }
+    func collect(_ album: Album) {
+        userEdit { favorites.setLiked(true, album: album) }
     }
 
-    private func performCollect(_ pin: QuickAccessPinReference, library: MusicLibrary) {
+    func collect(_ artist: Artist) {
+        userEdit { favorites.setLiked(true, artistNamed: artist.name) }
+    }
+
+    /// 收藏。专辑与艺人记进喜欢的账本（顺序由账本的改动通知来排），歌单、目录与有声书直接排到最前。
+    func collect(_ pin: QuickAccessPinReference, library: MusicLibrary) {
         switch pin.kind {
-        case .album:
-            if let album = library.visibleAlbum(id: pin.itemID) { favorites.setLiked(true, album: album) }
-        case .artist:
-            if let artist = library.favoriteArtist(id: pin.itemID) { favorites.setLiked(true, artistNamed: artist.name) }
+        case .album, .artist:
+            Task { [weak self] in
+                guard let items = await Membership.resolve([pin], library: library) else { return }
+                if let album = items.albums[pin.itemID] { self?.collect(album) }
+                if let artist = items.artists[pin.itemID] { self?.collect(artist) }
+            }
         case .playlist, .book:
-            moveToFront([pin], library: library)
+            userEdit { moveToFront([pin], library: library) }
         case .folder:
             guard let id = pin.folderNodeID else { return }
-            var folders = collectedFolderIDs
-            folders.removeAll { $0 == id }
-            folders.insert(id, at: 0)
-            defaults.set(HomeFolderPinStorage.encode(folders), forKey: HomeFolderPinStorage.key)
-            moveToFront([pin], library: library)
+            userEdit {
+                var folders = collectedFolderIDs
+                folders.removeAll { $0 == id }
+                folders.insert(id, at: 0)
+                defaults.set(HomeFolderPinStorage.encode(folders), forKey: HomeFolderPinStorage.key)
+                moveToFront([pin], library: library)
+            }
         }
     }
 
@@ -389,9 +400,9 @@ final class FavoriteCollectionStore {
     private func performUncollect(_ pin: QuickAccessPinReference, library: MusicLibrary) {
         switch pin.kind {
         case .album:
-            if let album = library.visibleAlbum(id: pin.itemID) { favorites.setLiked(false, album: album) }
+            if let album = membership(library: library).albums[pin.itemID] { favorites.setLiked(false, album: album) }
         case .artist:
-            if let artist = library.favoriteArtist(id: pin.itemID) { favorites.setLiked(false, artistNamed: artist.name) }
+            if let artist = membership(library: library).artists[pin.itemID] { favorites.setLiked(false, artistNamed: artist.name) }
         case .playlist, .book:
             break
         case .folder:
@@ -478,7 +489,7 @@ final class FavoriteCollectionStore {
     }
 
     /// `answered`:歌曲模型不在内存里时从曲库目录对出来的、包含这一批的那一份(U8b)。
-    private func followLikeChanges(answered: FavoriteCatalogLikes.Answer? = nil) {
+    private func followLikeChanges(answered: FavoriteCatalogLikes.Answer? = nil, previous: Membership? = nil) {
         let changed = pendingLikeChanges
         pendingLikeChanges = []
         var added: Set<String> = []
@@ -497,7 +508,8 @@ final class FavoriteCollectionStore {
         guard let library, !added.isEmpty || !removed.isEmpty else { return }
         let likedAlbums: [Album]
         let likedArtists: [Artist]
-        if let answered, answered.key.favoritesRevision == favorites.revision {
+        if let answered, answered.key.favoritesRevision == favorites.revision,
+           answered.key.disabledSources == library.disabledSourceIDs {
             likedAlbums = answered.albums
             likedArtists = answered.artists
         } else if library.catalogHost == nil, library.isReady {
@@ -514,7 +526,7 @@ final class FavoriteCollectionStore {
         var pins = storedPins
         if !removed.isEmpty {
             pins.removeAll { pin in
-                guard let key = favoriteKey(for: pin, library: library) else { return false }
+                guard let key = favoriteKey(for: pin, in: previous ?? membership(library: library)) else { return false }
                 return removed.contains(key)
             }
         }
@@ -549,18 +561,25 @@ final class FavoriteCollectionStore {
                 library.onReady { [weak self] in self?.followLikeChanges() }
                 return
             }
+            var previous: Membership?
+            if self.pendingLikeChanges.contains(where: { self.likedSnapshot.contains($0) && self.favorites.entry(id: $0)?.isActive != true }) {
+                // 已取消的不会出现在新的喜欢里，只查顺序中不在新一份里的项。
+                let current = self.membership(library: library)
+                let missing = self.storedPins.filter { !self.isCollected($0, in: current) }
+                previous = await Membership.resolve(missing, library: library)
+            }
             if asUserEdit {
-                self.userEdit { self.followLikeChanges(answered: answer) }
+                self.userEdit { self.followLikeChanges(answered: answer, previous: previous) }
             } else {
-                self.followLikeChanges(answered: answer)
+                self.followLikeChanges(answered: answer, previous: previous)
             }
         }
     }
 
-    private func favoriteKey(for pin: QuickAccessPinReference, library: MusicLibrary) -> String? {
+    private func favoriteKey(for pin: QuickAccessPinReference, in items: Membership) -> String? {
         switch pin.kind {
-        case .album: library.visibleAlbum(id: pin.itemID).map(favorites.favoriteID(for:))
-        case .artist: library.favoriteArtist(id: pin.itemID).map(favorites.favoriteID(for:))
+        case .album: items.albums[pin.itemID].map(favorites.favoriteID(for:))
+        case .artist: items.artists[pin.itemID].map(favorites.favoriteID(for:))
         case .playlist, .folder, .book: nil
         }
     }
@@ -571,7 +590,7 @@ final class FavoriteCollectionStore {
     /// 迁移把原来快捷收藏里的专辑 / 艺人点上喜欢（它们从此和详情页的心是同一件事），
     /// 再把原来就喜欢的专辑、艺人和已置顶的目录接在原有顺序后面，原来排好的位置不动。
     /// 资料库还是空的（首次安装、源都没连上）时先不做，下次启动再来。
-    private func migrateIfNeeded() {
+    private func migrateIfNeeded(visible: Membership = Membership()) {
         guard !defaults.bool(forKey: Self.migrationKey),
               let library,
               library.isReady || library.isUsable,
@@ -582,11 +601,11 @@ final class FavoriteCollectionStore {
         for pin in legacy {
             switch pin.kind {
             case .album:
-                guard let album = library.visibleAlbum(id: pin.itemID), !favorites.isLiked(album) else { continue }
+                guard let album = visible.albums[pin.itemID], !favorites.isLiked(album) else { continue }
                 favorites.setLiked(true, album: album)
                 migrated += 1
             case .artist:
-                guard let artist = library.favoriteArtist(id: pin.itemID),
+                guard let artist = visible.artists[pin.itemID],
                       !favorites.isLiked(artistNamed: artist.name) else { continue }
                 favorites.setLiked(true, artistNamed: artist.name)
                 migrated += 1
@@ -610,8 +629,9 @@ final class FavoriteCollectionStore {
               let reader = await library.catalogReaderCaughtUp(),
               let visibleSongCount = try? await reader.read({ try $0.songCount(.visible) }),
               visibleSongCount > 0 else { return }
-        _ = await catalogLikes.fresh(library: library, favorites: favorites)
-        migrateIfNeeded()
+        guard let visible = await Membership.resolve(storedPins, library: library),
+              await catalogLikes.fresh(library: library, favorites: favorites) != nil else { return }
+        migrateIfNeeded(visible: visible)
     }
 
     // MARK: - iCloud
@@ -681,7 +701,7 @@ final class FavoriteCollectionStore {
     }
 
     /// 把这台设备上的改动记进同步状态，稍后推上去。`orderEdited` 为真时这时的顺序算这台设备排的。
-    private func recordLocalChanges(orderEdited: Bool) {
+    private func recordLocalChanges(orderEdited: Bool, visible: Membership? = nil) {
         guard let state = syncState, !isApplyingCloudCopy else { return }
         let snapshot = localSnapshot()
         // 新收藏的书是不是只在这台设备上答不了(歌曲模型不在内存里):这一轮不记、不推,免得把只在本机的书
@@ -690,11 +710,35 @@ final class FavoriteCollectionStore {
             retryWithBooksAnsweredOutsideTheModel { [weak self] in self?.recordLocalChanges(orderEdited: false) }
             return
         }
+        var order = snapshot.order
+        if orderEdited, let previous = state.order?.ids, let library {
+            let present = Set(order)
+            let missing = previous.compactMap { id -> QuickAccessPinReference? in
+                guard !present.contains(id), let pin = QuickAccessPinReference(id: id),
+                      pin.kind == .artist || pin.kind == .album else { return nil }
+                return pin
+            }
+            if !missing.isEmpty, visible == nil {
+                orderLookup?.cancel()
+                orderLookup = Task { [weak self] in
+                    let items = await Membership.resolve(missing, library: library)
+                    guard !Task.isCancelled, let self, self.localSnapshot().order == snapshot.order,
+                          self.syncState?.order?.ids == previous else { return }
+                    // 目录暂时不可读时保留别的设备上的位置。
+                    self.recordLocalChanges(orderEdited: true, visible: items ?? Membership())
+                }
+                return
+            }
+            if let visible {
+                let unseen = missing.filter { !isCollected($0, in: visible) }.map(\.id)
+                order = FavoriteCollectionSyncPolicy.reinserting(unseen, from: previous, into: order)
+            }
+        }
         let next = FavoriteCollectionSyncPolicy.recording(
             state,
             collected: snapshot.collected,
             localOnly: localOnly,
-            order: orderEdited ? orderForRecording(snapshot.order, previous: state.order?.ids) : nil,
+            order: orderEdited ? order : nil,
             folderOrder: orderEdited ? snapshot.folderOrder : nil,
             now: Date().timeIntervalSince1970
         )
@@ -702,22 +746,6 @@ final class FavoriteCollectionStore {
         syncState = next
         persistSyncState()
         scheduleCloudPush()
-    }
-
-    /// 这台设备排的顺序。别的设备收藏了、这台的曲库里没有的专辑与艺人不在显示顺序里，照它们在上一份
-    /// 顺序里的位置留着，不然这边一排序，它们在别的设备上就被挤到最前。
-    private func orderForRecording(_ order: [String], previous: [String]?) -> [String] {
-        guard let previous, let library else { return order }
-        let present = Set(order)
-        let unseen = previous.filter { id in
-            guard !present.contains(id), let pin = QuickAccessPinReference(id: id) else { return false }
-            switch pin.kind {
-            case .album: return library.visibleAlbum(id: pin.itemID) == nil
-            case .artist: return library.favoriteArtist(id: pin.itemID) == nil
-            case .playlist, .book, .folder: return false
-            }
-        }
-        return FavoriteCollectionSyncPolicy.reinserting(unseen, from: previous, into: order)
     }
 
     /// 只在这台设备上有意义的收藏：本机音乐源上的目录、整本都在本机音乐源上的书（别的设备没有这个源，
@@ -864,10 +892,23 @@ final class FavoriteCollectionStore {
     }
 }
 
-extension MusicLibrary {
-    /// 收藏里的艺人。只当过专辑艺人的人（「群星」）不在全部艺术家里，再去专辑艺术家里找。
-    func favoriteArtist(id: String) -> Artist? {
-        visibleArtist(id: id) ?? visibleAlbumArtist(id: id)
+extension FavoriteCollectionStore.Membership {
+    /// 只有旧版迁移、取消喜欢或合并另一台设备的顺序时才需要问未收藏的项。
+    /// 收藏顺序没有条数上限，按批读取，不能截到第一批。
+    @MainActor
+    static func resolve(_ pins: [QuickAccessPinReference], library: MusicLibrary) async -> Self? {
+        var result = Self()
+        let disabled = library.disabledSourceIDs
+        let page = LibraryScale.maxMaterializedRows
+        for start in stride(from: 0, to: pins.count, by: page) {
+            let batch = pins[start..<min(start + page, pins.count)]
+            guard !Task.isCancelled, let models = await library.visibleCollectionsOffTheMain(
+                albumIDs: batch.filter { $0.kind == .album }.map(\.itemID),
+                artistIDs: batch.filter { $0.kind == .artist }.map(\.itemID)
+            ), !Task.isCancelled, disabled == library.disabledSourceIDs else { return nil }
+            result.albums.merge(models.albums, uniquingKeysWith: { first, _ in first })
+            result.artists.merge(models.artists, uniquingKeysWith: { first, _ in first })
+        }
+        return result
     }
-
 }

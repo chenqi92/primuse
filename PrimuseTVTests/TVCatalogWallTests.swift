@@ -152,14 +152,24 @@ final class TVCatalogWallTests: XCTestCase {
         let artist = try XCTUnwrap(artists.dropFirst(120).first)
         let context = TVPlayerShelfContext(albumID: album.id, artistIDs: [artist.id])
 
+        let albumItems = await context.items(for: .albums, store: store)
+        let artistItems = await context.items(for: .artists, store: store)
         XCTAssertEqual(
-            context.items(for: .albums, store: store).map(\.id),
+            albumItems.map(\.id),
             ["a#\(album.id)"] + albums.prefix(119).map { "a#\($0.id)" }
         )
         XCTAssertEqual(
-            context.items(for: .artists, store: store).map(\.id),
+            artistItems.map(\.id),
             ["r#\(artist.id)"] + artists.prefix(119).map { "r#\($0.id)" }
         )
+        let expected = fixture.library.artistSongs(artist.id)
+        let rows = await store.artistSongsOffTheMain(artist.id)
+        let songs = try XCTUnwrap(rows)
+        XCTAssertEqual(songs.map(\.id), expected.map(\.id))
+        let artistAlbums = await context.items(for: .artistAlbums, store: store)
+        XCTAssertEqual(artistAlbums.map(\.id), expected.compactMap(\.albumID).map { "a#\($0)" })
+        let shelves = await store.artistAlbumShelves(for: artist, songs: songs)
+        XCTAssertEqual(shelves?.albumCount, 1)
         await fixture.library.stopCatalogMirror()
     }
 
@@ -500,6 +510,8 @@ final class TVCatalogWallTests: XCTestCase {
         #if DEBUG
         let before = memo.resolutionCount
         #endif
+        let coldAlbum = await memo.songOffTheMain(for: .album(albumID), library: library)
+        let coldArtist = await memo.songOffTheMain(for: .artist(artistID), library: library)
         let albumReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forAlbumID: albumID) }
         let artistReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forArtistID: artistID) }
         #if DEBUG
@@ -513,6 +525,8 @@ final class TVCatalogWallTests: XCTestCase {
         let expectedAlbum = library.scopedPreferredArtworkSong(forAlbumID: albumID)
         let expectedArtist = library.scopedPreferredArtworkSong(forArtistID: artistID)
         XCTAssertNotNil(expectedAlbum)
+        XCTAssertEqual(coldAlbum?.id, expectedAlbum?.id)
+        XCTAssertEqual(coldArtist?.id, expectedArtist?.id)
         XCTAssertTrue(albumReads.allSatisfy { $0?.id == expectedAlbum?.id && $0?.coverArtFileName == expectedAlbum?.coverArtFileName })
         XCTAssertTrue(artistReads.allSatisfy { $0?.id == expectedArtist?.id && $0?.coverArtFileName == expectedArtist?.coverArtFileName })
         await library.stopCatalogMirror()

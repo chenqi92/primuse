@@ -1999,9 +1999,9 @@ struct HomeView: View {
                 spokenShelfSection = .all
             }
         }
-        .onChange(of: LibraryFavoritesStore.shared.revision) { _, _ in
-            // 收藏的专辑 / 艺人记在喜欢的账本里，详情页点一下心就该在首页收藏区出现。
-            refreshHomeSnapshot()
+        .onChange(of: [FavoriteCollectionStore.shared.catalogLikes.current(library: library, favorites: .shared)?.generation,
+                       library.playlistDisplay.revision]) { _, _ in
+            updateHomeFavorites()
         }
         .onChange(of: showsExternalAlbums) { _, _ in
             model.snapshot.recentlyAddedAlbums = []
@@ -4428,14 +4428,9 @@ struct HomeView: View {
         let recentSongs = makeRecentSongs()
         let summary = PlayHistoryStore.shared.statisticsSummary(in: .week)
         let topArtistHistory = PlayHistoryStore.shared.topArtists(in: .month, limit: Self.topArtistPoolLimit)
-        let allPlaylists = library.playlists
-        let likedPlaylist = allPlaylists.first {
-            $0.id == MusicLibrary.likedSongsPlaylistID
-        }
-        // 歌单区块不列歌单页里藏起来的(#589);收藏的照样在快速访问里。
-        let regularPlaylists = PlaylistHiddenState.shared.visible(allPlaylists.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
-            .sorted { $0.updatedAt > $1.updatedAt }
-        let playlistTiles = regularPlaylists.prefix(Self.playlistPoolLimit).map(makeHomePlaylistTile)
+        let allPlaylists = library.playlistsForDisplay
+        let likedPlaylist = allPlaylists.first { $0.id == MusicLibrary.likedSongsPlaylistID }
+        let playlistTiles = homePlaylistTiles(allPlaylists)
         let baseFinishedAt = Date()
 
         let heroFinishedAt = Date()
@@ -4480,28 +4475,33 @@ struct HomeView: View {
         return snapshot
     }
 
+    private func updateHomeFavorites() {
+        let listed = library.playlistsForDisplay
+        model.snapshot.playlists = homePlaylistTiles(listed)
+        model.snapshot.likedPlaylist = listed.first { $0.id == MusicLibrary.likedSongsPlaylistID }
+        model.snapshot.quickItems = makeHomeQuickItems(allPlaylists: listed)
+    }
+
+    private func homePlaylistTiles(_ listed: [Playlist]) -> [HomePlaylistTile] {
+        PlaylistHiddenState.shared.visible(listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
+            .sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.playlistPoolLimit).map(makeHomePlaylistTile)
+    }
+
     private func makeHomePlaylistTile(_ playlist: Playlist) -> HomePlaylistTile {
-        HomePlaylistTile(
-            playlist: playlist,
-            songCount: library.songCount(forPlaylist: playlist.id)
-        )
+        HomePlaylistTile(playlist: playlist, songCount: library.playlistCountForDisplay(playlist.id))
     }
 
     /// 首页收藏区：收藏的顺序，目录除外（首页有自己的「目录」区块）。有声书和收藏页里一样摆进来，
     /// 只是这里先记下书的 id，见 `HomeQuickItem.book`。
-    private func makeHomeQuickItems(
-        allPlaylists: [Playlist]
-    ) -> [HomeQuickItem] {
-        let playlistsByID = Dictionary(
-            allPlaylists.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return FavoriteCollectionStore.shared.references(library: library).compactMap { pin in
+    private func makeHomeQuickItems(allPlaylists: [Playlist]) -> [HomeQuickItem] {
+        let playlistsByID = Dictionary(allPlaylists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let store = FavoriteCollectionStore.shared, membership = store.membership(library: library)
+        return store.references(library: library).compactMap { pin in
             switch pin.kind {
             case .album:
-                return library.visibleAlbum(id: pin.itemID).map(HomeQuickItem.album)
+                return membership.albums[pin.itemID].map(HomeQuickItem.album)
             case .artist:
-                return library.favoriteArtist(id: pin.itemID).map(HomeQuickItem.artist)
+                return membership.artists[pin.itemID].map(HomeQuickItem.artist)
             case .playlist:
                 if pin.itemID == MusicLibrary.likedSongsPlaylistID {
                     return .liked(
@@ -4512,9 +4512,7 @@ struct HomeView: View {
                             )
                     )
                 }
-                return playlistsByID[pin.itemID]
-                    .map(makeHomePlaylistTile)
-                    .map(HomeQuickItem.playlist)
+                return playlistsByID[pin.itemID].map(makeHomePlaylistTile).map(HomeQuickItem.playlist)
             case .book:
                 return .book(id: pin.itemID)
             case .folder:

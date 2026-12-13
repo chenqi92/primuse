@@ -628,11 +628,13 @@ extension TVStore {
 
     // MARK: - Artist Detail Shelves & Album Track Lookups
 
-    func songs(forArtistID id: String) -> [TVSong] {
+    func artistSongsOffTheMain(_ id: String) async -> [TVSong]? {
+        let revision = libraryContentRevision
+        guard let rows = await library.artistSongsOffTheMain(id),
+              !Task.isCancelled, revision == libraryContentRevision else { return nil }
         let nonMusicIDs = library.nonMusicSongIDs
-        return library.artistSongs(id).compactMap {
-            nonMusicIDs.contains($0.id) ? nil : song($0.id)
-        }
+        let mapper = songMapper
+        return rows.compactMap { nonMusicIDs.contains($0.id) ? nil : mapper.map($0) }
     }
 
     func artistAlbumShelvesKey(for artist: TVArtist) -> TVArtistAlbumShelvesKey {
@@ -654,7 +656,7 @@ extension TVStore {
         return cache.shelves
     }
 
-    func artistAlbumShelves(for artist: TVArtist) async -> TVArtistAlbumShelves? {
+    func artistAlbumShelves(for artist: TVArtist, songs: [TVSong]) async -> TVArtistAlbumShelves? {
         let key = artistAlbumShelvesKey(for: artist)
         if let cache = artistAlbumShelvesCache, cache.key == key { return cache.shelves }
         let manualSnapshot = AlbumReleaseCategoryStore.shared.snapshot
@@ -666,38 +668,19 @@ extension TVStore {
             manual = resolved
         }
         guard !Task.isCancelled, key == artistAlbumShelvesKey(for: artist) else { return nil }
-        let nonMusicIDs = library.nonMusicSongIDs
-        var songAlbumIDs = Set<String>()
-        for song in library.artistSongs(artist.id) where !nonMusicIDs.contains(song.id) {
-            if let albumID = song.albumID { songAlbumIDs.insert(albumID) }
-        }
+        let songAlbumIDs = Set(songs.lazy.map(\.albumID).filter { !$0.isEmpty })
         let trimmedName = artist.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = trimmedName.isEmpty ? String(localized: "unknown_artist") : trimmedName
         let artistID = artist.id
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let candidates: (albums: [Album], creditedAlbumIDs: Set<String>)
-        let automaticByAlbumID: [String: Set<AlbumReleaseCategory>]?
-        if let host = library.catalogHost,
-           let fetched = try? await host.reader.read({ [songAlbumIDs] in
-               let cand = try $0.artistAlbumShelfCandidates(
-                   artistID: artistID, displayName: displayName, songAlbumIDs: songAlbumIDs
-               )
-               let auto = try $0.albumReleaseCategories(albumIDs: cand.albums.map(\.id))
-               return (cand, auto)
-           }) {
-            candidates = fetched.0
-            automaticByAlbumID = fetched.1
-        } else if let catalog = caughtUpCatalog,
-                  let fetched = try? catalog.artistAlbumShelfCandidates(
-                      artistID: artistID, displayName: displayName, songAlbumIDs: songAlbumIDs
-                  ) {
-            candidates = fetched
-            automaticByAlbumID = try? catalog.albumReleaseCategories(albumIDs: fetched.albums.map(\.id))
-        } else {
-            let albums = library.catalogAlbums()
-            candidates = (albums, library.albumIDs(creditedToArtist: artistID))
-            automaticByAlbumID = try? caughtUpCatalog?.albumReleaseCategories(albumIDs: albums.map(\.id))
-        }
+        guard let catalog = caughtUpCatalog else { return nil }
+        let reader = readableCatalogReader ?? LibraryCatalogReader(catalog: { catalog })
+        guard let (candidates, automaticByAlbumID) = try? await reader.read({ catalog in
+            let result = try catalog.artistAlbumShelfCandidates(
+                artistID: artistID, displayName: displayName, songAlbumIDs: songAlbumIDs
+            )
+            return (result, try? catalog.albumReleaseCategories(albumIDs: result.albums.map(\.id)))
+        }), !Task.isCancelled, key == artistAlbumShelvesKey(for: artist) else { return nil }
         let worker = Task.detached(priority: .userInitiated) {
             let partition = ArtistAlbumShelfPolicy.partition(
                 albums: candidates.albums,

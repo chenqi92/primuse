@@ -132,7 +132,7 @@ extension MusicLibrary {
         }
     }
 
-    private func isLocalPodcastOutsideTheModel(
+    func isLocalPodcastOutsideTheModel(
         _ song: Song, genreVerdicts: inout [String: ListeningContentKind]
     ) -> Bool {
         guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil,

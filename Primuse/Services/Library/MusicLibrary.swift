@@ -3357,6 +3357,7 @@ final class MusicLibrary {
     private(set) var libraryInsightRevision: Int = 0
     var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
     @ObservationIgnored var playlistListingMemo = PlaylistListingMemo()
+    @ObservationIgnored let playlistDisplay = PlaylistDisplay()
     // crash-pattern: allow song-id-collection-property 停用源隐藏的歌单 id 缓存(规模为歌单数)
     @ObservationIgnored var disabledSourcePlaylistCache: (
         sources: Set<String>,
@@ -7498,16 +7499,7 @@ extension MusicLibrary {
     func albumIDs(creditedToArtist artistID: String) -> Set<String> {
         _ = albumArtistCreditsRevision
         guard let catalog = catalogHost?.mirror.readableCatalog else { return [] }
-        let name = visibleArtist(id: artistID)?.name ?? visibleAlbumArtist(id: artistID)?.name ?? ""
-        if let candidates = try? catalog.artistAlbumShelfCandidates(
-            artistID: artistID, displayName: name, songAlbumIDs: []
-        ) {
-            return candidates.creditedAlbumIDs
-        }
-        if let only = try? catalog.albumOnlyArtistAlbumIDs(id: artistID) {
-            return Set(only)
-        }
-        return []
+        return (try? catalog.creditedAlbumIDs(artistID: artistID)) ?? []
     }
 
     func songIDs(forGenre genreID: String) -> [String] {
@@ -7660,8 +7652,8 @@ extension MusicLibrary {
     /// 「喜欢的单集」(`likedLocalPodcastSongs()`),也不跟着「播放我喜欢」播。
     /// 置顶的歌排在最前面(#412):列表、播放、电视与车机都按这个顺序。成员表本身不动,
     /// 取消置顶的歌回到原位;要成员原顺序的地方(同步、重排)读 `rawSongIDs`。
-    func playlistMemberIDs(_ playlistID: String) -> [String] {
-        let ids = playlistUnpinnedMemberIDs(playlistID)
+    func playlistMemberIDs(_ playlistID: String, excludingPodcasts: Set<String>? = nil) -> [String] {
+        let ids = playlistUnpinnedMemberIDs(playlistID, excludingPodcasts: excludingPodcasts)
         let pinned = pinnedSongIDs(forPlaylist: playlistID)
         guard !pinned.isEmpty else { return ids }
         if let cached = pinnedFirstMemberIDs[playlistID],
@@ -7678,12 +7670,12 @@ extension MusicLibrary {
         return ordered
     }
 
-    private func playlistUnpinnedMemberIDs(_ playlistID: String) -> [String] {
+    private func playlistUnpinnedMemberIDs(_ playlistID: String, excludingPodcasts: Set<String>?) -> [String] {
         let ids = playlistSongIDs[playlistID] ?? []
         if let excluded = mirrorSongExclusions[playlistID] { return ids.filter { !excluded.contains($0) } }
         guard playlistID == Self.likedSongsPlaylistID else { return ids }
         _ = localPodcastContentRevision
-        guard let podcastIDs = likedPodcastIDsOutsideTheModel(), !podcastIDs.isEmpty else { return ids }
+        guard let podcastIDs = excludingPodcasts ?? likedPodcastIDsOutsideTheModel(), !podcastIDs.isEmpty else { return ids }
         return LikedSongsPodcastSplitPolicy.music(ids) { podcastIDs.contains($0) }
     }
 

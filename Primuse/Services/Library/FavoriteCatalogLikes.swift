@@ -23,6 +23,7 @@ extension FavoriteCatalogLikes {
     struct Key: Equatable {
         let library: ObjectIdentifier
         let favoritesRevision: Int
+        let disabledSources: Set<String>
         let albums: UInt64
         let artists: UInt64
         let everything: UInt64
@@ -43,7 +44,8 @@ extension FavoriteCatalogLikes {
         guard library.isUsable, let revisions = library.catalogHost?.revisions,
               revisions.isReadable else { return nil }
         return Key(
-            library: ObjectIdentifier(library), favoritesRevision: favorites.revision, albums: revisions.albums,
+            library: ObjectIdentifier(library), favoritesRevision: favorites.revision,
+            disabledSources: library.disabledSourceIDs, albums: revisions.albums,
             artists: revisions.artists, everything: revisions.everything
         )
     }
@@ -66,16 +68,16 @@ extension FavoriteCatalogLikes {
             if let answer, answer.key == key { return answer }
             if requestedKey != key { refresh(key, library: library, favorites: favorites) }
             await task?.value
-            if let answer, answer.key == key { return answer }
-            // 读失败(这个键不再重读):不再等。
-            if requestedKey == key, task == nil { return nil }
+            guard !Task.isCancelled, let current = Self.key(library: library, favorites: favorites) else { return nil }
+            if let answer, answer.key == current { return answer }
+            if current == key, task == nil { return nil }
         }
         return nil
     }
 
     /// 同一时刻只读一份:上一份还在读时只记下要的键,读完按那时最新的键再读,不另起一份排在后面。曲库一批批提交
     /// (大曲库扫描入库一两秒一批)时键每批都变,以前每批各起一份整表读,在连接池前排成一长串,把别处的读也压住。
-    /// 每读完一份都先交出来(键是读的那一刻的),与此刻对不上的照旧由 `current` 再排期。
+    /// 切源或改收藏时丢掉在途的旧答案；扫描连续写入时仍可展示中间结果。
     private func refresh(_ key: Key, library: MusicLibrary, favorites: LibraryFavoritesStore) {
         requestedKey = key
         guard task == nil else { return }
@@ -93,14 +95,19 @@ extension FavoriteCatalogLikes {
                     unknown: String(localized: "unknown_artist")
                 )
                 guard let self else { return }
-                if let read {
+                guard self.requestedKey?.library == reading.library,
+                      let current = Self.key(library: library, favorites: favorites) else {
+                    self.requestedKey = nil
+                    break
+                }
+                if reading.disabledSources != current.disabledSources || reading.favoritesRevision != current.favoritesRevision {
+                    self.requestedKey = current
+                } else if let read {
                     self.generation &+= 1
                     self.answer = Answer(key: reading, albums: read.albums, artists: read.artists, generation: self.generation)
                 }
-                guard let next = self.requestedKey, next != reading else { break }
-                // 换了曲库:这一轮拿的是上一个曲库,交给下一次 `current` 重新排期。
-                guard next.library == reading.library else {
-                    self.requestedKey = nil
+                guard let next = self.requestedKey, next != reading else {
+                    if read == nil { self.requestedKey = nil }
                     break
                 }
                 reading = next

@@ -76,6 +76,8 @@ enum CarPlayCatalogList: Hashable, Sendable {
     case ambient(limit: Int)
     case spokenWordShelf(SpokenWordCollection)
     case folderSongs(LibraryFolderNodeID)
+    case albumSongs(String)
+    case artistSongs(String)
     case playlistSongs(String)
     case smartPlaylistSongs(String)
 }
@@ -178,6 +180,25 @@ extension CarPlayCatalogLists {
         return songs(.folderSongs(nodeID), in: library,
                      revisions: { [indexRevision, $0.songs, $0.membership, $0.everything] }) { reader in
             .songs(try await CarPlayFolderLibrary.catalogSongs(in: nodeID, scope: .direct, index: index, reader: reader))
+        }
+    }
+
+    func albumSongs(_ id: String, in library: MusicLibrary) -> [Song]? {
+        let visible = UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision)
+        return songs(.albumSongs(id), in: library, revisions: { [$0.songs, $0.albums, $0.everything, visible] }) { _ in
+            guard let rows = await library.albumSongsOffTheMain(id) else { throw LibraryCatalogReaderError.unavailable }
+            return .songs(rows)
+        }
+    }
+
+    func artistSongs(_ id: String, in library: MusicLibrary) -> [Song]? {
+        let visible = UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision)
+        let credits = library.albumArtistCreditsRevision
+        return songs(.artistSongs(id), in: library, revisions: { [$0.songs, $0.artists, $0.albums, $0.everything, visible, credits] }) { _ in
+            guard let rows = await library.artistSongsOffTheMain(id) else { throw LibraryCatalogReaderError.unavailable }
+            let nonMusic = await library.nonMusicSongIDs
+            return .songs(rows.filter { !nonMusic.contains($0.id) }
+                .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending })
         }
     }
 
@@ -303,7 +324,7 @@ extension CarPlayCatalogLists {
     private func rememberRecent(_ list: CarPlayCatalogList) {
         switch list {
         case .folderSongs: folderLists = recent(folderLists, adding: list, keeping: Self.rememberedFolderLevels)
-        case .playlistSongs, .smartPlaylistSongs:
+        case .playlistSongs, .smartPlaylistSongs, .albumSongs, .artistSongs:
             playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
         default: break
         }

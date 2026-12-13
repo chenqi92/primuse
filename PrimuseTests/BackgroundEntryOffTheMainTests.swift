@@ -184,6 +184,24 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(counts[MusicLibrary.likedSongsPlaylistID], 2)
         XCTAssertEqual(counts[empty.id], 0)
 
+        forgetCachedCounts(library)
+        let display = try await memberReads(library) {
+            for _ in 0..<3 {
+                _ = library.playlistsForDisplay
+                for id in ids { _ = library.playlistCountForDisplay(id) }
+            }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while ContinuousClock.now < deadline,
+                  library.disabledSourcePlaylistCache == nil || ids.contains(where: { library.knownSongCount(forPlaylist: $0) == nil }) {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return library.playlistsForDisplay.map(\.id)
+        }
+        XCTAssertEqual(display.value, listed.value?.map(\.id))
+        XCTAssertFalse(display.onMain.isEmpty)
+        XCTAssertFalse(display.onMain.contains(true))
+        for id in ids { XCTAssertEqual(library.knownSongCount(forPlaylist: id), counts[id]) }
+
         // Songs removed on this device: the rows are read off the main thread, the identities are checked on it.
         try library.removeSongsFromThisDevice([try XCTUnwrap(songs.first { $0.id == inA[0] })])
         forgetCachedCounts(library)

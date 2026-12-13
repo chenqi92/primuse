@@ -93,10 +93,11 @@ struct TVPlayerShelfContext: Equatable {
         return context
     }
 
-    /// 哪几栏有内容。只做 O(1) 的判断,整库列表等真的切到那一栏再建。
+    /// 喜欢的歌曲可能都来自已停用的源，只在后台确认第一首。
     @MainActor
-    func availableTabs(store: TVStore) -> [TVPlayerShelfTab] {
-        TVPlayerShelfTab.allCases.filter { tab in
+    func availableTabs(store: TVStore) async -> [TVPlayerShelfTab] {
+        let liked = await store.library.playlistSongsOffTheMain(MusicLibrary.likedSongsPlaylistID, order: .playlist, limit: 1)
+        return TVPlayerShelfTab.allCases.filter { tab in
             switch tab {
             case .upNext: return !store.queueUpNextIDs.isEmpty
             case .thisAlbum: return !albumID.isEmpty
@@ -105,14 +106,14 @@ struct TVPlayerShelfContext: Equatable {
             case .albums: return store.visibleAlbumCount > 0
             case .artists: return store.visibleArtistCount > 0
             case .recent: return !store.recentlyPlayed.isEmpty
-            case .liked: return !store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID, limit: 1).isEmpty
+            case .liked: return liked?.isEmpty == false
             }
         }
     }
 
     /// 一栏的卡片。专辑和艺术家最多取前 120 项，当前项在范围外时按 ID 单独取出并放在最前。
     @MainActor
-    func items(for tab: TVPlayerShelfTab, store: TVStore) -> [TVPlayerShelfItem] {
+    func items(for tab: TVPlayerShelfTab, store: TVStore) async -> [TVPlayerShelfItem] {
         switch tab {
         case .upNext:
             var occurrences: [String: Int] = [:]
@@ -130,11 +131,12 @@ struct TVPlayerShelfContext: Equatable {
             var seen = Set<String>()
             var albums: [TVAlbum] = []
             for artistID in artistIDs.sorted() {
-                for song in store.songs(forArtistID: artistID) {
-                    guard seen.insert(song.albumID).inserted,
-                          let album = store.album(song.albumID) else { continue }
-                    albums.append(album)
-                }
+                guard let rows = await store.artistSongsOffTheMain(artistID) else { return [] }
+                let ids = rows.map(\.albumID).filter { !$0.isEmpty && seen.insert($0).inserted }
+                guard let read = await store.library.visibleCollectionsOffTheMain(albumIDs: ids, artistIDs: []),
+                      !Task.isCancelled else { return [] }
+                let mapper = store.albumMapper
+                albums.append(contentsOf: ids.compactMap { read.albums[$0].map(mapper.map) })
             }
             albums.sort { lhs, rhs in
                 if (lhs.id == albumID) != (rhs.id == albumID) { return lhs.id == albumID }
@@ -162,8 +164,10 @@ struct TVPlayerShelfContext: Equatable {
             return store.recentlyPlayed.map(TVPlayerShelfItem.song)
         case .liked:
             let mapper = store.songMapper
-            return store.library.playlistSongs(MusicLibrary.likedSongsPlaylistID, limit: Self.collectionLimit)
-                .map { TVPlayerShelfItem.song(mapper.map($0)) }
+            let rows = await store.library.playlistSongsOffTheMain(
+                MusicLibrary.likedSongsPlaylistID, order: .playlist, limit: Self.collectionLimit
+            )
+            return (rows ?? []).map { TVPlayerShelfItem.song(mapper.map($0)) }
         }
     }
 
@@ -262,11 +266,15 @@ struct TVPlayerShelf: View, @MainActor Equatable {
             let previousItem = focusedItemID
             let previousIndex = previousItem.flatMap { id in itemsByTab[tab]?.firstIndex { $0.id == id } }
             let heldFocus = previousItem != nil || focusedTabID != nil
-            context = TVPlayerShelfContext.current(store: store)
-            availableTabs = context.availableTabs(store: store)
+            let next = TVPlayerShelfContext.current(store: store)
+            let tabs = await next.availableTabs(store: store)
+            guard !Task.isCancelled else { return }
+            context = next
+            availableTabs = tabs
             itemsByTab = [:]
             if !availableTabs.contains(tab), let first = availableTabs.first { tab = first }
-            loadItems(for: tab)
+            await loadItems(for: tab)
+            guard !Task.isCancelled else { return }
             guard !hasLoaded else {
                 guard heldFocus else { return }
                 await catchFocusAfterSongChange(
@@ -279,9 +287,9 @@ struct TVPlayerShelf: View, @MainActor Equatable {
             await Task.yield()
             focusedItemID = itemsByTab[tab]?.first?.id
         }
-        .onChange(of: tab) { _, newTab in
+        .task(id: tab) {
             renderedCount = TVLongListPagingPolicy.pageSize
-            loadItems(for: newTab)
+            if !availableTabs.isEmpty { await loadItems(for: tab) }
         }
         .onChange(of: focusedItemID) { _, _ in onInteraction() }
         .onChange(of: isEnabled, initial: true) { _, enabled in acceptsFocus = enabled }
@@ -317,9 +325,12 @@ struct TVPlayerShelf: View, @MainActor Equatable {
         }
     }
 
-    private func loadItems(for tab: TVPlayerShelfTab) {
+    private func loadItems(for tab: TVPlayerShelfTab) async {
         guard itemsByTab[tab] == nil else { return }
-        itemsByTab[tab] = context.items(for: tab, store: store)
+        let requested = context
+        let items = await requested.items(for: tab, store: store)
+        guard !Task.isCancelled, requested == context else { return }
+        itemsByTab[tab] = items
     }
 
     // MARK: 分栏
@@ -466,8 +477,10 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     ) -> some View {
         let isCurrent = context.artistIDs.contains(artist.id)
         return TVFocusButton(ring: false, action: {
-            let ids = store.songs(forArtistID: artist.id).map(\.id)
-            if store.playResolvedQueue(songIDs: ids, shuffled: store.shuffleEnabled) { onClose(true) }
+            Task {
+                guard let rows = await store.artistSongsOffTheMain(artist.id) else { return }
+                if store.playResolvedQueue(songIDs: rows.map(\.id), shuffled: store.shuffleEnabled) { onClose(true) }
+            }
         }, onFocusChanged: onFocusChanged, focusBinding: $focusedItemID, focusID: id) { focused in
             VStack(alignment: .leading, spacing: 0) {
                 TVArtistArtworkView(artist: artist, size: cardWidth)

@@ -92,7 +92,23 @@ struct AlbumDetailView: View {
 
     var songs: [Song] { loadedSongs.songs(for: .album(album.id)) } // 主线程外读好的那份,body 里不读目录
 
-    private var albumArtists: [Artist] { library.linkedArtists(for: album) }
+    @State private var loadedArtists: (albumID: String, artists: [Artist])?
+    private var albumArtists: [Artist] {
+        guard let loadedArtists, loadedArtists.albumID == album.id else { return [] }
+        return loadedArtists.artists
+    }
+
+    private struct ArtistLinksKey: Equatable {
+        let album: Album
+        let configuration: ArtistNameConfiguration
+        let revisions: [UInt64]?
+    }
+    private var artistLinksKey: ArtistLinksKey {
+        ArtistLinksKey(
+            album: album, configuration: library.artistNameConfiguration,
+            revisions: (library.catalogHost?.revisions).map { [$0.artists, $0.albums, $0.membership, $0.everything] }
+        )
+    }
 
     private var albumArtist: Artist? { albumArtists.first }
 
@@ -325,6 +341,11 @@ struct AlbumDetailView: View {
         }
         .sheet(item: $serverMediaShareTarget) { target in
             ServerMediaShareSheet(target: target)
+        }
+        .task(id: artistLinksKey) {
+            if let artists = await library.untilTheCatalogAnswers({ await library.linkedArtistsOffTheMain(for: album) }) {
+                loadedArtists = (album.id, artists)
+            }
         }
         .task(id: CatalogSongGroup.album(album.id).readKey(library: library)) { await loadedSongs.load(.album(album.id), library: library) }
         .task(id: songs.map(\.id)) {
@@ -1578,92 +1599,6 @@ private struct AlbumArtistLinkFlow: Layout {
         }
         if !current.indices.isEmpty { rows.append(current) }
         return rows
-    }
-}
-
-extension MusicLibrary {
-    /// 专辑署名对应的全部可跳转艺人，顺序与专辑署名一致。
-    /// 结构化多专辑艺人（OpenSubsonic `artists` / `albumArtists`）与用户分隔符优先；
-    /// 尚未重扫的旧库或展示拼接串（如 `A • B`、`A & B`、`A · B`）仅在拆出的名字命中库内真实艺人时逐个链接，
-    /// 合辑的「群星 / Various Artists」等单艺人兜底回退到专辑艺人索引。
-    func linkedArtists(for album: Album) -> [Artist] {
-        func lookupByID(_ id: String) -> Artist? {
-            visibleArtist(id: id) ?? visibleAlbumArtist(id: id)
-        }
-        func lookupByName(_ name: String) -> Artist? {
-            let id = Self.hashID(ArtistIdentityPolicy.groupingKey(name))
-            return lookupByID(id) ?? visibleArtist(named: name)
-        }
-
-        let credits = AlbumArtistCreditPolicy.resolvedCredits(
-            for: album,
-            configuration: artistNameConfiguration,
-            isKnownTrackArtist: { visibleArtist(id: $0) != nil },
-            knownTrackArtistName: { visibleArtist(id: $0)?.name },
-            artistID: { Self.hashID(ArtistIdentityPolicy.groupingKey($0)) }
-        )
-
-        var resolved: [Artist] = []
-        var seen = Set<String>()
-        func append(_ artist: Artist) {
-            if seen.insert(artist.id).inserted {
-                resolved.append(artist)
-            }
-        }
-
-        if credits.count > 1 {
-            for credit in credits {
-                if let artist = lookupByID(credit.id) ?? credit.name.flatMap(lookupByName) {
-                    append(artist)
-                }
-            }
-            if !resolved.isEmpty { return resolved }
-        }
-
-        if let id = album.artistID, let artist = visibleArtist(id: id) {
-            return [artist]
-        }
-
-        if let raw = album.artistName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            let parsedNames = ArtistNameParser.names(
-                rawName: raw,
-                sourceNames: album.sourceArtistNames,
-                configuration: artistNameConfiguration
-            )
-            if parsedNames.count > 1 {
-                for name in parsedNames {
-                    if let artist = lookupByName(name) { append(artist) }
-                }
-                if !resolved.isEmpty { return resolved }
-            }
-
-            let fallbackPieces = ArtistLinkResolutionPolicy.fallbackPieces(of: raw)
-            if fallbackPieces.count > 1 {
-                for piece in fallbackPieces {
-                    let id = Self.hashID(ArtistIdentityPolicy.groupingKey(piece))
-                    if let artist = visibleArtist(id: id) ?? visibleArtist(named: piece) {
-                        append(artist)
-                    }
-                }
-                if resolved.count > 1 { return resolved }
-                resolved.removeAll(keepingCapacity: true)
-                seen.removeAll(keepingCapacity: true)
-            }
-
-            if let artist = lookupByName(raw) {
-                return [artist]
-            }
-        }
-
-        if let id = album.artistID, let artist = visibleAlbumArtist(id: id) {
-            return [artist]
-        }
-        return []
-    }
-
-    /// 专辑署名优先，合辑的「群星」等只存在于专辑艺人索引中。
-    func linkedArtist(for album: Album) -> Artist? {
-        linkedArtists(for: album).first
     }
 }
 

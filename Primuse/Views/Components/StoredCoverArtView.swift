@@ -314,7 +314,6 @@ struct PlaylistArtworkView: View {
     @State private var artworkWatch: PlaylistArtworkWatch?
 
     private var currentPlaylist: PrimuseKit.Playlist { library.playlist(id: playlist.id) ?? playlist }
-    private var songs: [PrimuseKit.Song] { library.playlistSongs(playlist.id) }
     private var overrideOwner: LibraryArtworkOwner { LibraryArtworkOwner(kind: .playlist, id: playlist.id) }
 
     private var loadRevisionIdentity: String {
@@ -336,7 +335,7 @@ struct PlaylistArtworkView: View {
         .task(id: loadRevisionIdentity) {
             let identity = loadRevisionIdentity
             let playlistSnapshot = currentPlaylist
-            let currentSongs = songs
+            guard let currentSongs = await library.playlistSongsOffTheMain(playlist.id, order: .playlist), !Task.isCancelled else { return }
             let memberIDs = library.rawSongIDs(forPlaylist: playlist.id)
             let (currentPlan, fullWatch) = await Task.detached(priority: .userInitiated) {
                 let plan = PlaylistArtworkResolutionPolicy.makePlan(playlist: playlistSnapshot, songs: currentSongs)
@@ -939,10 +938,10 @@ struct ArtistArtworkView: View {
     /// 借的那首与读不出封面后换的那首(S3,`ArtworkSongCatalogMemo`):`.task` 异步问来,`body` 里不读目录。
     @State private var catalogSongs = ArtworkTileSongs()
 
-    /// 只随这个艺人自己的封面字段失效; `visibleArtist(id:)` 读整份艺人数组,
-    /// 扫描每入库一批, 屏幕上的艺人卡片就要全部重算一遍。
+    @State private var catalogArtist: PrimuseKit.Artist?
     private var currentArtist: PrimuseKit.Artist {
-        library.scopedVisibleArtist(id: artist.id) ?? artist
+        if let catalogArtist, catalogArtist.id == artist.id { return catalogArtist }
+        return artist
     }
 
     /// 没有专属头像时借的那首歌; 它的封面在本机读不出来就换这个艺人的另一首。
@@ -1001,6 +1000,9 @@ struct ArtistArtworkView: View {
         }
         .task(id: songQuestion) {
             let question = songQuestion
+            let updated = await library.visibleArtistOffTheMain(artist.id)
+            guard !Task.isCancelled else { return }
+            catalogArtist = updated
             guard let songs = await ArtworkSongCatalogMemo.shared.tileSongs(
                 answering: question, keeping: catalogSongs, library: library
             ) else { return }
@@ -1124,6 +1126,7 @@ struct LibraryArtworkEditorSheet: View {
     @State private var artworkAvailability: [String: Bool] = [:]
     @State private var isProcessing = false
     @State private var appleMusicAuthorized = MusicAuthorization.currentStatus == .authorized
+    @State private var appleMusicArtistID: String?
     @Environment(\.scenePhase) private var scenePhase
     @State private var errorMessage: String?
     @State private var isFileImporterPresented = false
@@ -1159,6 +1162,11 @@ struct LibraryArtworkEditorSheet: View {
             #endif
         }
         .onAppear { appleMusicAuthorized = MusicAuthorization.currentStatus == .authorized }
+        .task(id: "\(owner.id)#\(appleMusicAuthorized)#\(library.visibleSongCollectionRevision)#\(library.artworkCatalogIsReadable)") {
+            guard owner.kind == .artist, appleMusicAuthorized else { appleMusicArtistID = nil; return }
+            let hasSongs = await library.artistHasAppleMusicSongsOffTheMain(owner.id)
+            if !Task.isCancelled { appleMusicArtistID = hasSongs ? owner.id : nil }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { appleMusicAuthorized = MusicAuthorization.currentStatus == .authorized }
         }
@@ -1189,7 +1197,7 @@ struct LibraryArtworkEditorSheet: View {
                         )
                     }
 
-                    if owner.kind == .artist, appleMusicAuthorized, library.artistHasAppleMusicSongs(owner.id) {
+                    if owner.kind == .artist, appleMusicAuthorized, appleMusicArtistID == owner.id {
                         appleMusicArtworkButton
                     }
                     uploadControl
@@ -1366,7 +1374,7 @@ struct LibraryArtworkEditorSheet: View {
                             choice: .automatic
                         )
 
-                        if owner.kind == .artist, appleMusicAuthorized, library.artistHasAppleMusicSongs(owner.id) {
+                        if owner.kind == .artist, appleMusicAuthorized, appleMusicArtistID == owner.id {
                             appleMusicArtworkButton
                         }
 
@@ -1847,16 +1855,13 @@ struct LibraryArtworkEditorSheet: View {
 
     private func fetchAppleMusicArtistArtwork() {
         guard owner.kind == .artist, !isProcessing else { return }
-        guard let artistName = library.scopedVisibleArtist(id: owner.id)?.name else {
-            errorMessage = String(localized: "artwork_artist_apple_music_unavailable")
-            return
-        }
         isProcessing = true
         Task {
             defer { isProcessing = false }
-            guard await ArtworkFetchService.shared.fetchArtistImage(
+            guard let artistName = await library.visibleArtistOffTheMain(owner.id)?.name,
+                  await ArtworkFetchService.shared.fetchArtistImage(
                 artistName: artistName, artistID: owner.id,
-                isAppleMusicArtist: library.artistHasAppleMusicSongs(owner.id), forceRefresh: true
+                isAppleMusicArtist: await library.artistHasAppleMusicSongsOffTheMain(owner.id), forceRefresh: true
             ) != nil else {
                 errorMessage = String(localized: "artwork_artist_apple_music_unavailable")
                 return

@@ -1498,13 +1498,13 @@ extension CarPlaySceneDelegate {
     }
 
     private func pushAlbumDetail(_ album: Album) {
-        let template = CPListTemplate(title: album.displayTitle, sections: [albumDetailSection(albumID: album.id)])
+        let template = CPListTemplate(title: album.displayTitle, sections: albumDetailSections(albumID: album.id))
         template.userInfo = DetailContext.album(album.id)
         safePush(template, label: "AlbumDetail")
     }
 
     private func pushArtistDetail(_ artist: Artist) {
-        let template = CPListTemplate(title: artist.name, sections: [artistDetailSection(artistID: artist.id)])
+        let template = CPListTemplate(title: artist.name, sections: artistDetailSections(artistID: artist.id))
         template.userInfo = DetailContext.artist(artist.id)
         safePush(template, label: "ArtistDetail")
     }
@@ -1530,26 +1530,24 @@ extension CarPlaySceneDelegate {
         return [CPListSection(items: collectionPlaybackItems(songs, donating: .playlist(id: playlistID)) + items)]
     }
 
-    private func albumDetailSection(albumID: String) -> CPListSection {
-        let songs = AppServices.shared.musicLibrary.albumSongs(albumID)
+    private func albumDetailSections(albumID: String) -> [CPListSection] {
+        guard let songs = CarPlayCatalogLists.shared.albumSongs(albumID, in: AppServices.shared.musicLibrary) else {
+            return CarPlayArtistLists.preparingSections
+        }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
             songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
         }
-        return CPListSection(items: collectionPlaybackItems(songs, donating: .album(id: albumID)) + items)
+        return [CPListSection(items: collectionPlaybackItems(songs, donating: .album(id: albumID)) + items)]
     }
 
-    private func artistDetailSection(artistID: String) -> CPListSection {
-        // An artist who also records 相声 or reads books: the music lists
-        // hold the music, and the books have their own list.
-        let library = AppServices.shared.musicLibrary
-        let nonMusicIDs = library.nonMusicSongIDs
-        let songs = library.artistSongs(artistID)
-            .filter { !nonMusicIDs.contains($0.id) }
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    private func artistDetailSections(artistID: String) -> [CPListSection] {
+        guard let songs = CarPlayCatalogLists.shared.artistSongs(artistID, in: AppServices.shared.musicLibrary) else {
+            return CarPlayArtistLists.preparingSections
+        }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
             songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
         }
-        return CPListSection(items: collectionPlaybackItems(songs) + items)
+        return [CPListSection(items: collectionPlaybackItems(songs) + items)]
     }
 
     func collectionPlaybackItems(
@@ -1593,8 +1591,8 @@ extension CarPlaySceneDelegate {
         guard let context = listTemplate.userInfo as? DetailContext else { return }
         cancelArtworkTasks()
         switch context {
-        case .album(let id): listTemplate.updateSections([albumDetailSection(albumID: id)])
-        case .artist(let id): listTemplate.updateSections([artistDetailSection(artistID: id)])
+        case .album(let id): listTemplate.updateSections(albumDetailSections(albumID: id))
+        case .artist(let id): listTemplate.updateSections(artistDetailSections(artistID: id))
         case .playlist(let id): listTemplate.updateSections(playlistDetailSections(playlistID: id))
         case .smartPlaylist(let id): listTemplate.updateSections(smartPlaylistDetailSections(smartID: id))
         case .browse(let context): listTemplate.updateSections(browseSections(context))
@@ -2878,7 +2876,7 @@ extension CarPlaySceneDelegate {
             guard let content = tab.content else { return }
             switch content.kind {
             case .playlist: template.updateSections(playlistDetailSections(playlistID: content.targetID))
-            case .album: template.updateSections([albumDetailSection(albumID: content.targetID)])
+            case .album: template.updateSections(albumDetailSections(albumID: content.targetID))
             case .folder:
                 if case .folder(let id) = template.userInfo as? DetailContext { updateFolderTemplate(template, nodeID: id) }
                 else { updateFolderTemplate(template, nodeID: content.folderID) }

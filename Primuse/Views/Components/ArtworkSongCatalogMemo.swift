@@ -356,15 +356,14 @@ extension QuickAccessArtworkItem {
         case .album:
             return QuickAccessArtworkPolicy.usesCollage(style: style, isSingleAlbum: true)
         case .artist(let artist):
-            let live = library.scopedVisibleArtist(id: artist.id) ?? artist
             return QuickAccessArtworkPolicy.usesCollage(
                 style: style, isSingleAlbum: false, hasManualArtworkOverride: hasManual,
-                artistAlbumCount: live.albumCount, songCount: live.songCount > 0 ? live.songCount : nil
+                artistAlbumCount: artist.albumCount, songCount: artist.songCount > 0 ? artist.songCount : nil
             )
         case .playlist(let playlist):
             return QuickAccessArtworkPolicy.usesCollage(
                 style: style, isSingleAlbum: false, hasManualArtworkOverride: hasManual,
-                songCount: library.songCount(forPlaylist: playlist.id)
+                songCount: library.playlistCountForDisplay(playlist.id)
             )
         }
     }

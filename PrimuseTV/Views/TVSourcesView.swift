@@ -1662,7 +1662,7 @@ struct TVMetadataMaintenanceView: View {
                 artistArtworkProgress = PMString("batch_scrape_artwork_progress_format", index + 1, candidates.count)
                 let data = await ArtworkFetchService.shared.fetchArtistImage(
                     artistName: artist.name, artistID: artist.id,
-                    isAppleMusicArtist: store.library.artistHasAppleMusicSongs(artist.id)
+                    isAppleMusicArtist: await store.library.artistHasAppleMusicSongsOffTheMain(artist.id)
                 )
                 guard !Task.isCancelled else { return }
                 if data != nil {

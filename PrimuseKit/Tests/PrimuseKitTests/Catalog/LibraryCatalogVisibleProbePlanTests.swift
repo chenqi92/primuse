@@ -85,6 +85,8 @@ struct LibraryCatalogVisibleProbePlanTests {
             (sql.contains("albumSourceStat") || sql.contains("artistSourceStat")) && lookupShapes.contains { sql.contains($0) }
         })
         #expect(probing.count >= 6, "each lookup ran its own statement")
+        let creditQueries = probing.filter { $0.contains("FROM albumArtistCredit WHERE artistRef") }
+        #expect(!creditQueries.isEmpty)
         // 对照:旧写法在同一个目录上的计划确实是整表扫,这条测试拦得住改回去的写法。
         let old = "SELECT key FROM album WHERE id = NULL AND key IN (SELECT albumKey FROM albumSourceStat"
             + " WHERE kind = 0 AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL)))"
@@ -99,10 +101,47 @@ struct LibraryCatalogVisibleProbePlanTests {
                 try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(unbound)").map { row -> String in row["detail"] }
             }
             let description = plan.joined(separator: " | ")
+            if creditQueries.contains(sql) {
+                #expect(plan.contains { $0.contains("albumArtistCredit_artist") }, "\(description)")
+                #expect(plan.contains { $0.hasPrefix("SEARCH album USING INTEGER PRIMARY KEY") }, "\(description)")
+                #expect(!plan.contains { $0.hasPrefix("SCAN album ") && !$0.contains("album_bullet") }, "\(description)")
+            }
             #expect(
                 !plan.contains { $0.hasPrefix("SCAN albumSourceStat") || $0.hasPrefix("SCAN artistSourceStat") },
                 "scans a statistics table: \(description)"
             )
+        }
+    }
+
+    @Test("A source switch changes whole-name and split credits, including before background indexes are ready")
+    func switchedArtistCredits() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        func song(_ id: String, _ singer: String, _ owner: String, _ source: String, _ names: [String]? = nil) -> Song {
+            Song(id: id, title: id, albumTitle: "Record \(id)", artistName: singer, albumArtistName: owner,
+                 trackNumber: 1, discNumber: 1, duration: 90, fileFormat: .flac,
+                 filePath: "/\(source)/\(id).flac", sourceID: source, sourceAlbumArtistNames: names)
+        }
+        try catalog.apply(upserts: [
+            song("1", "Ada", "Various Artists", "A"), song("2", "Bea", "Bea", "B"),
+            song("3", "Cora", "Ada • Bea", "A"), song("4", "Cora", "Dara • Eli", "A", ["Dara", "Eli"]),
+        ])
+        try catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX album_artistRef; DROP INDEX album_bullet")
+        }
+        var ids = Set<String>()
+        for enabled in [true, false, true, false] {
+            try catalog.setSourceEnabled(enabled, sourceID: "B")
+            let index = try catalog.albumArtistIndexForReference()
+            ids.formUnion(index.artists.map(\.id))
+            #expect(ids.count >= 4)
+            for id in ids {
+                let expected = index.artists.first { $0.id == id }
+                #expect(try catalog.visibleAlbumArtist(id: id) == expected)
+                #expect(try catalog.creditedAlbumIDs(artistID: id) == (index.albumIDsByArtistID[id] ?? []))
+                #expect(try catalog.albumOnlyArtistAlbumIDs(id: id) == (index.albumIDsByAlbumOnlyArtistID[id] ?? []))
+            }
+            if !enabled { #expect(try catalog.buildPendingSortIndexes()) }
         }
     }
 }

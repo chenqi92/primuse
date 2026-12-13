@@ -805,7 +805,7 @@ struct LibraryView: View {
     }
 
     private var regularPlaylists: [Playlist] {
-        library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
+        library.playlistsForDisplay.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
     }
     /// 入口的数量与封面拼图不算藏起来的歌单(#589);收藏区照常认全部。
     private var listedPlaylistCount: Int { PlaylistHiddenState.shared.visible(regularPlaylists).count + PlaylistHiddenState.shared.visible(library.smartPlaylists).count }
@@ -857,7 +857,7 @@ struct LibraryView: View {
         !FavoriteCollectionStore.collectedFolderIDs(in: folderPinsRawValue).isEmpty
     }
     private var likedPlaylist: Playlist {
-        library.playlists.first(where: { $0.id == MusicLibrary.likedSongsPlaylistID })
+        library.playlistsForDisplay.first(where: { $0.id == MusicLibrary.likedSongsPlaylistID })
             ?? Playlist(
                 id: MusicLibrary.likedSongsPlaylistID,
                 name: String(localized: "playlist_liked_name")
@@ -1259,8 +1259,8 @@ struct LibraryView: View {
             .padding(.bottom, 32)
         }
         .pmExtendsUnderVerticalBar()
-        .onChange(of: visiblePins?.map(\.id), initial: true) { _, ids in
-            if ids != nil { lastVisiblePins = visiblePins }
+        .onChange(of: visiblePins, initial: true) { _, pins in
+            if let pins { lastVisiblePins = pins }
         }
         .background {
             if (library.isReady || library.readableCatalogReader != nil) && hasFolderFavorites {
@@ -1533,7 +1533,7 @@ struct LibraryView: View {
     private func pinnedItemCard(_ pin: LibraryPinReference) -> some View {
         switch pin.kind {
         case .album:
-            if let album = library.visibleAlbum(id: pin.itemID) {
+            if let album = FavoriteCollectionStore.shared.membership(library: library).albums[pin.itemID] {
                 NavigationLink(value: album) {
                     quickAccessLabel(
                         title: album.displayTitle,
@@ -1548,7 +1548,7 @@ struct LibraryView: View {
                 .contextMenu { favoriteMenu(.album(album)) }
             }
         case .artist:
-            if let artist = library.favoriteArtist(id: pin.itemID) {
+            if let artist = FavoriteCollectionStore.shared.membership(library: library).artists[pin.itemID] {
                 NavigationLink(value: artist) {
                     quickAccessLabel(
                         title: artist.name,
@@ -1568,7 +1568,7 @@ struct LibraryView: View {
                     quickAccessLabel(
                         title: String(localized: "sidebar_liked_songs"),
                         subtitle: countText(
-                            library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID),
+                            library.playlistCountForDisplay(MusicLibrary.likedSongsPlaylistID),
                             unitKey: "songs_count"
                         )
                     ) { size in
@@ -1584,7 +1584,7 @@ struct LibraryView: View {
                     quickAccessLabel(
                         title: playlist.name,
                         subtitle: countText(
-                            library.songCount(forPlaylist: playlist.id),
+                            library.playlistCountForDisplay(playlist.id),
                             unitKey: "songs_count"
                         )
                     ) { size in

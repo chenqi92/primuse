@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -8,6 +9,58 @@ import XCTest
 /// 真放掉之后与这次启动根本没装模型两种状态下,从曲库目录答出的与模型在内存里时相同;不装模型、不读整库数组。
 @MainActor
 final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
+    private nonisolated static func onMain() -> Bool { Thread.isMainThread }
+
+    func testChangingSourcesAndRedrawingFavoritesWithColdCachesRunsNoMainThreadQueries() async throws {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, _ in
+            if Self.onMain() { reads.withLock { $0 += 1 } }
+        })
+        defer { LibraryCatalog.setSlowStatementLog(nil) }
+        let prefix = "cold-favorites"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let suite = "favorites-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let album = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Hits Collection" })
+        let only = try XCTUnwrap(library.visibleAlbumArtists.first { $0.name == "Various Artists" })
+        let track = try XCTUnwrap(library.visibleArtist(named: "Solo 1"))
+        let likes = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("cold-likes.json"))
+        likes.setLiked(true, album: album)
+        likes.setLiked(true, artistNamed: only.name)
+        likes.setLiked(true, artistNamed: track.name)
+        let store = FavoriteCollectionStore(defaults: defaults, favorites: likes)
+        let pins: [QuickAccessPinReference] = [
+            .init(kind: .artist, itemID: only.id), .init(kind: .album, itemID: album.id),
+            .init(kind: .artist, itemID: track.id)
+        ]
+        defaults.set(LibraryPinStorage.encode(pins), forKey: LibraryPinStorage.defaultsKey)
+        XCTAssertNil(LibraryHubPins.visible(library: library, playlists: [], folderIndex: nil, store: store))
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.readableCatalog)
+        reads.withLock { $0 = 0 }
+        XCTAssertNotNil(try catalog.visibleAlbumArtist(id: only.id))
+        XCTAssertGreaterThan(reads.withLock { $0 }, 0, "a synchronous lookup would be detected")
+        for hidden in [false, true, false] {
+            await library.updateDisabledSourceIDsInBackground(hidden ? [Self.sourceA, Self.sourceB] : [Self.sourceB])
+            await library.waitForCatalogMirror()
+            let answer = await store.catalogLikes.fresh(library: library, favorites: likes)
+            XCTAssertNotNil(answer)
+            let expected = hidden ? [] : pins
+            library.catalogCollectionLookups = CatalogCollectionLookups()
+            reads.withLock { $0 = 0 }
+            for _ in 0..<3 {
+                let shelf = LibraryHubPins.visible(library: library, playlists: [], folderIndex: nil, store: store)
+                XCTAssertEqual(shelf, expected)
+                let entries = FavoriteCollectionResolver.entries(
+                    for: pins, library: library, folderIndex: nil, store: store
+                )
+                XCTAssertEqual(entries.map(\.pin), expected)
+            }
+            XCTAssertEqual(reads.withLock { $0 }, 0, "building the shelf and the full list must not wait for a reader")
+        }
+    }
+
     private struct Favorites {
         let likes: LibraryFavoritesStore
         let defaults: UserDefaults
@@ -169,7 +222,9 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(shelf, expectedShelf, "released: same members, same order")
         // 目录索引还没建好时(有目录收藏)答不了,不当成目录不在。
         XCTAssertNil(LibraryHubPins.visible(library: library, playlists: playlists(library), folderIndex: nil, store: setup.store))
-        XCTAssertNil(LibraryHubPins.exists(.folder(folder), library: library, playlists: [], folderIndex: nil))
+        XCTAssertNil(LibraryHubPins.exists(
+            .folder(folder), library: library, playlists: [], folderIndex: nil, membership: .init()
+        ))
         XCTAssertEqual(try catalogAlbumArtistSelections(library, pinnedAlbum: pinnedAlbum, pinnedArtists: pinnedArtists),
                        expectedArtwork, "released: album-artist faces (Q2) from the catalog")
         try await waitUntil("released: album-artist count") { AlbumArtistCatalogCount.current(in: library) == expectedAlbumArtists }

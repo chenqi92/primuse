@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 首页「最近播放」:歌、专辑、歌单、艺人按最近放过的先后排在一起,只看歌曲时只排歌(`HomeRecentlyPlayedFilter`);
 /// 条目的取法与「全部」页同一份(`RecentPlaybackTiles`)。标题右边接一个入口(`trailing`):iPhone、iPad 是首页导航栈里的
-/// 「全部」,Mac 是首页换页。`body` 在 HomeOfflinePlayable.swift:离线模式下先滤掉放不了的单曲。
+/// 「全部」,Mac 是首页换页。离线模式下先滤掉放不了的单曲。
 struct RecentPlaybackSection<Trailing: View>: View {
     var style: HomeSectionLayoutStyle = .grid
     /// 左右留白。Mac 首页外层已经留了边，传 0 和别的区块对齐（同 `StartListeningShelf`）。
@@ -17,16 +17,43 @@ struct RecentPlaybackSection<Trailing: View>: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 
-    var tiles: [RecentPlaybackTile] {
-        if !library.isUsable { // 下面都按 id 取,模型不在内存里时由曲库目录作答;启动时还不可用才摆启动那一份
-            return startupSongs.prefix(limit).filter {
-                $0.isPlayable && !library.disabledSourceIDs.contains($0.sourceID)
-            }.map { RecentPlaybackTile(id: "song:\($0.id)", content: .song($0), playedAt: nil) }
+    @Environment(SourceManager.self) private var sourceManager
+    @State private var loaded: (key: RecentPlaybackTiles.PageKey, tiles: [RecentPlaybackTile])?
+
+    var body: some View {
+        let key = RecentPlaybackTiles.pageKey(
+            songsOnly: songsOnly, library: library, sourceManager: sourceManager, sectionLimit: limit
+        )
+        VStack(spacing: 0) {
+            HomeOfflinePlayable(tiles, song: \.song) { shown in
+                if !shown.isEmpty { section(shown) }
+            }
         }
-        return RecentPlaybackTiles.sectionTiles(songsOnly: songsOnly, limit: limit, library: library, player: player)
+        .task(id: key) {
+            guard key.isUsable, key != loaded?.key else { return }
+            if loaded?.key.songsOnly == key.songsOnly {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let tiles = await library.untilTheCatalogAnswers({
+                await RecentPlaybackTiles.pageTiles(
+                    songsOnly: key.songsOnly, library: library, player: player, sectionLimit: key.sectionLimit
+                )
+            }) else { return }
+            loaded = (key, tiles)
+        }
     }
 
-    /// 这些卡片排成一块(`body` 在 HomeOfflinePlayable.swift:离线模式下先滤掉放不了的单曲)。
+    private var tiles: [RecentPlaybackTile] {
+        if library.isUsable, let loaded, loaded.key.songsOnly == songsOnly {
+            return Array(loaded.tiles.filter {
+                $0.song.map { !library.disabledSourceIDs.contains($0.sourceID) } ?? true
+            }.prefix(limit))
+        }
+        return startupSongs.prefix(limit).filter {
+            $0.isPlayable && !library.disabledSourceIDs.contains($0.sourceID)
+        }.map { RecentPlaybackTile(id: "song:\($0.id)", content: .song($0), playedAt: nil) }
+    }
+
     /// 卡片用 `LazyItemCell`:Mac 首页把这一块放在 `LazyVStack` 里,异步渲染帧会在别的线程上现建格子。
     func section(_ tiles: [RecentPlaybackTile]) -> some View {
         VStack(alignment: .leading, spacing: 10) {

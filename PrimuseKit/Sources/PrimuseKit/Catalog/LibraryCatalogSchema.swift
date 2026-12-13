@@ -464,10 +464,21 @@ enum LibraryCatalogSchema {
         sql: "CREATE INDEX IF NOT EXISTS artist_nameKey ON artist(nameKey)"
     )
 
+    /// album_owner 只含在曲目中也有署名的专辑。整名是已知曲目艺人时还要找其余专辑,
+    /// 以及旧库里可能按「 • 」拆给这位艺人的少数专辑。
+    static let bulletArtistTerm = "instr(artistName, ' • ') > 0"
+    static let albumArtistIndex = (
+        name: "album_artistRef", sql: "CREATE INDEX IF NOT EXISTS album_artistRef ON album(artistRef)"
+    )
+    static let bulletArtistIndex = (
+        name: "album_bullet", sql: "CREATE INDEX IF NOT EXISTS album_bullet ON album(key) WHERE \(bulletArtistTerm)"
+    )
+
     /// 「普通的后台索引」:没有本地化比较,不验证、不隔离、不重验;旧目录打开时不建(要整表扫一遍),
     /// 记成待建,由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前对应的查询照旧答,结果一样。
     static let plainBackgroundIndexes: [(name: String, sql: String)] = [
         musicVideoIndex, sourceFlagsIndex, kindRowidIndex, albumTitleKeyIndex, artistNameKeyIndex,
+        albumArtistIndex, bulletArtistIndex,
     ]
     static let plainBackgroundIndexNames: Set<String> = Set(plainBackgroundIndexes.map(\.name))
 

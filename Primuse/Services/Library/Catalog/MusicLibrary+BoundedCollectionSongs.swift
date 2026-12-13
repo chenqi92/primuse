@@ -75,6 +75,61 @@ extension MusicLibrary {
         }
     }
 
+    /// 「我喜欢」的成员还要剔除播客。缓存失效后连这一步也在后台查，待写入或改名的行再按当前分类判断。
+    func playlistMemberIDsOffTheMain(_ id: String) async -> [String]? {
+        guard id == Self.likedSongsPlaylistID else { return playlistMemberIDs(id) }
+        guard let host = catalogHost, let lookup = lookupOutsideTheModel, !host.mirror.readsAreFrozen else {
+            return playlistMemberIDs(id, excludingPodcasts: [])
+        }
+        let revision = (host.mirror.mirroredStoreRevision ?? host.revisions.catalogRevision)
+            &+ Int64(bitPattern: localPodcastContentRevision)
+        let membership = playlistMembershipRevision
+        let canCache = lookup.pendingWrites.pendingCount == 0 && queuedSongFieldEdits.isEmpty && preparingDisabledSourceIDs == nil
+        if canCache, let memo = likedPodcastIDsOutsideTheModelMemo,
+           memo.catalog == revision, memo.membership == membership {
+            return playlistMemberIDs(id, excludingPodcasts: memo.ids)
+        }
+        let liked = rawSongIDs(forPlaylist: id)
+        var podcasts = Set<String>()
+        var verdicts: [String: ListeningContentKind] = [:]
+        let page = LibraryScale.maxMaterializedRows
+        do {
+            for start in stride(from: 0, to: liked.count, by: page) {
+                guard !Task.isCancelled else { return nil }
+                let batch = Array(liked[start..<min(start + page, liked.count)])
+                let edited = Set(batch.filter { queuedSongFieldEdits[$0] != nil })
+                let (stored, changed) = try await Self.readOffTheMain {
+                    let pending = lookup.pendingWrites.lookups(batch)
+                    var direct: [String] = [], overlay: [String] = []
+                    for (offset, id) in batch.enumerated() {
+                        if !edited.contains(id), case .unknown = pending?[offset] ?? .unknown {
+                            direct.append(id)
+                        } else {
+                            overlay.append(id)
+                        }
+                    }
+                    return (try lookup.catalog.songIDsAtPoint(direct, kinds: [.podcast]), try lookup.songs(ids: overlay))
+                }
+                podcasts.formUnion(stored)
+                for row in changed {
+                    if let song = withQueuedFieldEdits(row), isLocalPodcastOutsideTheModel(song, genreVerdicts: &verdicts) {
+                        podcasts.insert(song.id)
+                    }
+                }
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+        guard !Task.isCancelled, membership == playlistMembershipRevision else { return nil }
+        if canCache, deviceLocalExcludedSongIdentities.isEmpty, lookup.pendingWrites.pendingCount == 0,
+           queuedSongFieldEdits.isEmpty, preparingDisabledSourceIDs == nil,
+           revision == (host.mirror.mirroredStoreRevision ?? host.revisions.catalogRevision) &+ Int64(bitPattern: localPodcastContentRevision) {
+            likedPodcastIDsOutsideTheModelMemo = (revision, membership, podcasts)
+        }
+        return playlistMemberIDs(id, excludingPodcasts: podcasts)
+    }
+
     /// 收藏多图拼图抽样艺人的可见歌曲:在主线程外按跨度抽样至多 `limit` 首,跨越名下不同专辑,
     /// 避免为挑 4 张封面把几千首整批反序列化与主线程过滤。nil:目录此刻答不了。
     func collageCandidateSongsOffTheMain(forArtist artistID: String, limit: Int = 128) async -> [Song]? {
@@ -118,7 +173,7 @@ extension MusicLibrary {
     /// 收藏多图拼图抽样歌单的可见歌曲:成员超过 `limit` 首时按跨度抽样并在主线程外按 id 读取。nil:目录此刻答不了。
     func collageCandidateSongsOffTheMain(forPlaylist playlistID: String, limit: Int = 128) async -> [Song]? {
         guard limit > 0 else { return [] }
-        let members = playlistMemberIDs(playlistID)
+        guard let members = await playlistMemberIDsOffTheMain(playlistID) else { return nil }
         guard !members.isEmpty else { return [] }
         let cap = min(limit, LibraryScale.maxMaterializedRows)
         let sampled = QuickAccessArtworkPolicy.sampledIndices(count: members.count, limit: cap).map { members[$0] }
@@ -136,6 +191,22 @@ extension MusicLibrary {
             let album = try await Self.readOffTheMain { try catalog.visibleAlbum(id: id) }
             if catalogCollectionAlbumRevision(host) == revision { catalogCollectionLookups.remember(album: album, id: id) }
             return album
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    func visibleArtistOffTheMain(_ id: String) async -> Artist? {
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        let revision = catalogCollectionArtistRevision(host)
+        if let cached = catalogCollectionLookups.artist(id, revision: revision) { return cached }
+        do {
+            let artist = try await Self.readOffTheMain { try catalog.visibleArtist(id: id) }
+            guard !Task.isCancelled, catalogCollectionArtistRevision(host) == revision else { return nil }
+            catalogCollectionLookups.remember(artist: artist, id: id)
+            return artist
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -276,7 +347,7 @@ extension MusicLibrary {
         _ playlistID: String, order: PlaylistDisplayOrder, limit: Int = LibraryScale.maxMaterializedRows
     ) async -> [Song]? {
         guard limit > 0 else { return [] }
-        let members = playlistMemberIDs(playlistID)
+        guard let members = await playlistMemberIDsOffTheMain(playlistID) else { return nil }
         guard !members.isEmpty else { return [] }
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
         let pinned = pinnedSongIDs(forPlaylist: playlistID)
@@ -642,5 +713,130 @@ extension MusicLibrary {
         guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return false }
         observeCatalogSongs()
         return (try? catalog.containsSongs(.source(sourceID, includesDisabled: true))) ?? false
+    }
+}
+
+extension MusicLibrary {
+    /// 整张专辑的跳转目标一起在后台解析。目录暂不可读时留给调用方重试。
+    func linkedArtistsOffTheMain(for album: Album) async -> [Artist]? {
+        guard catalogHost != nil else { return [] }
+        guard let reader = readableCatalogReader else { return nil }
+        let configuration = artistNameConfiguration
+        do {
+            return try await reader.read { catalog in
+                var failure: Error?
+                func lookup(_ body: () throws -> Artist?) -> Artist? {
+                    do { return try body() } catch { failure = error; return nil }
+                }
+                let result = Self.resolveAlbumLinks(
+                    album, configuration: configuration,
+                    trackArtist: { id in lookup { try catalog.visibleArtist(id: id) } },
+                    albumArtist: { id in lookup { try catalog.visibleAlbumArtist(id: id) } },
+                    artistNamed: { name in lookup {
+                        try catalog.visibleArtistCandidates(named: name).first {
+                            $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+                        }
+                    } }
+                )
+                if let failure { throw failure }
+                return result
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    #if DEBUG
+    func linkedArtists(for album: Album) -> [Artist] {
+        Self.resolveAlbumLinks(
+            album, configuration: artistNameConfiguration, trackArtist: visibleArtist(id:),
+            albumArtist: visibleAlbumArtist(id:), artistNamed: visibleArtist(named:)
+        )
+    }
+
+    func linkedArtist(for album: Album) -> Artist? { linkedArtists(for: album).first }
+    #endif
+
+    /// 专辑署名对应的全部可跳转艺人，顺序与专辑署名一致。
+    /// 结构化多专辑艺人（OpenSubsonic `artists` / `albumArtists`）与用户分隔符优先；
+    /// 尚未重扫的旧库或展示拼接串（如 `A • B`、`A & B`、`A · B`）仅在拆出的名字命中库内真实艺人时逐个链接，
+    /// 合辑的「群星 / Various Artists」等单艺人兜底回退到专辑艺人索引。
+    private nonisolated static func resolveAlbumLinks(
+        _ album: Album, configuration artistNameConfiguration: ArtistNameConfiguration,
+        trackArtist: (String) -> Artist?, albumArtist: (String) -> Artist?, artistNamed: (String) -> Artist?
+    ) -> [Artist] {
+        func lookupByID(_ id: String) -> Artist? {
+            trackArtist(id) ?? albumArtist(id)
+        }
+        func lookupByName(_ name: String) -> Artist? {
+            let id = Self.hashID(ArtistIdentityPolicy.groupingKey(name))
+            return lookupByID(id) ?? artistNamed(name)
+        }
+
+        let credits = AlbumArtistCreditPolicy.resolvedCredits(
+            for: album,
+            configuration: artistNameConfiguration,
+            isKnownTrackArtist: { trackArtist($0) != nil },
+            knownTrackArtistName: { trackArtist($0)?.name },
+            artistID: { Self.hashID(ArtistIdentityPolicy.groupingKey($0)) }
+        )
+
+        var resolved: [Artist] = []
+        var seen = Set<String>()
+        func append(_ artist: Artist) {
+            if seen.insert(artist.id).inserted {
+                resolved.append(artist)
+            }
+        }
+
+        if credits.count > 1 {
+            for credit in credits {
+                if let artist = lookupByID(credit.id) ?? credit.name.flatMap(lookupByName) {
+                    append(artist)
+                }
+            }
+            if !resolved.isEmpty { return resolved }
+        }
+
+        if let id = album.artistID, let artist = trackArtist(id) {
+            return [artist]
+        }
+
+        if let raw = album.artistName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let parsedNames = ArtistNameParser.names(
+                rawName: raw,
+                sourceNames: album.sourceArtistNames,
+                configuration: artistNameConfiguration
+            )
+            if parsedNames.count > 1 {
+                for name in parsedNames {
+                    if let artist = lookupByName(name) { append(artist) }
+                }
+                if !resolved.isEmpty { return resolved }
+            }
+
+            let fallbackPieces = ArtistLinkResolutionPolicy.fallbackPieces(of: raw)
+            if fallbackPieces.count > 1 {
+                for piece in fallbackPieces {
+                    let id = Self.hashID(ArtistIdentityPolicy.groupingKey(piece))
+                    if let artist = trackArtist(id) ?? artistNamed(piece) {
+                        append(artist)
+                    }
+                }
+                if resolved.count > 1 { return resolved }
+                resolved.removeAll(keepingCapacity: true)
+                seen.removeAll(keepingCapacity: true)
+            }
+
+            if let artist = lookupByName(raw) {
+                return [artist]
+            }
+        }
+
+        if let id = album.artistID, let artist = albumArtist(id) {
+            return [artist]
+        }
+        return []
     }
 }

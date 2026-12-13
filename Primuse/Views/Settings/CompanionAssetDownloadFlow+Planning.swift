@@ -9,9 +9,9 @@ extension CompanionAssetDownloadFlow {
         self.sourceManager = sourceManager
         foundNothingToDownload = false
         cancelledPlanning = false
-        let playlists = library.playlists
         planningTask = Task {
-            guard var pager = CatalogSongPager(library: library, scope: .visible),
+            guard let playlists = await library.playlistsOffTheMain(),
+                  var pager = CatalogSongPager(library: library, scope: .visible),
                   var artistPager = CatalogArtistPager(library: library, albumArtists: false),
                   var albumArtistPager = CatalogArtistPager(library: library, albumArtists: true) else {
                 MusicLibrary.reportWholeCollectionReadFailure("companion asset plan: the catalog cannot answer")
@@ -24,14 +24,12 @@ extension CompanionAssetDownloadFlow {
                 while let batch = kind == 0 ? artistPager.next() : albumArtistPager.next() {
                     var candidates = [Artist]()
                     candidates.reserveCapacity(batch.count)
-                    for (index, artist) in batch.enumerated() {
-                        if index.isMultiple(of: 64) {
-                            await Task.yield()
-                            guard !Task.isCancelled else { return }
-                        }
+                    for artist in batch {
+                        guard !Task.isCancelled else { return }
+                        guard let rows = await library.artworkOwnerSongs(.artist(artist.id)) else { planningTask = nil; return }
                         var candidate = artist
                         candidate.thumbnailPath = SubsonicArtistArtworkRequest.contextualReference(
-                            artist: artist, song: library.preferredArtworkSong(forArtistID: artist.id)
+                            artist: artist, song: MusicLibrary.preferredArtworkSong(among: rows)
                         )
                         candidates.append(candidate)
                     }

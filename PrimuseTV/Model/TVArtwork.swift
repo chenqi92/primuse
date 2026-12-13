@@ -1157,13 +1157,11 @@ struct TVArtworkView: View {
     var coverKey: String          // 缓存键(专辑 id)
     private var requestedSongID: String? = nil
     private var requestedCoverRef: String? = nil
+    @State private var albumSong: TVArtworkOwner?
 
     private var sourceArtworkSong: Song? {
-        if let requestedSongID, !requestedSongID.isEmpty {
-            return store.playableSong(id: requestedSongID)
-        }
-        // 只随这张专辑自己的首选封面失效, 扫描入库时整墙格子不跟着重算。
-        return store.library.memoizedScopedPreferredArtworkSong(forAlbumID: coverKey)
+        if let id = requestedSongID, !id.isEmpty { return store.playableSong(id: id) }
+        return albumSong?.id == coverKey ? albumSong?.song : nil
     }
 
     private var songID: String? { requestedSongID ?? sourceArtworkSong?.id }
@@ -1394,6 +1392,7 @@ struct TVArtworkView: View {
         .frame(width: size, height: h)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
+        .tvArtworkOwner(requestedSongID?.isEmpty == false ? nil : .album(coverKey), in: store.library, into: $albumSong)
         .task(id: currentTaskIdentity) {
             let taskIdentity = currentTaskIdentity
             let identity = currentIdentity

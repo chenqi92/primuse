@@ -355,9 +355,10 @@ extension SystemActivityRouter {
         let library = AppServices.shared.musicLibrary
         await library.whenUsable()
         let link: LibraryDeepLink? = switch kind {
-        case .album: library.visibleAlbum(id: id).map(LibraryDeepLink.album)
-        case .artist: library.favoriteArtist(id: id).map(LibraryDeepLink.artist)
-        case .playlist: library.playlists.first(where: { $0.id == id }).map(LibraryDeepLink.playlist)
+        case .album: await library.visibleAlbumOffTheMain(id).map(LibraryDeepLink.album)
+        case .artist:
+            await library.visibleCollectionsOffTheMain(albumIDs: [], artistIDs: [id])?.artists[id].map(LibraryDeepLink.artist)
+        case .playlist: await library.playlistsOffTheMain()?.first(where: { $0.id == id }).map(LibraryDeepLink.playlist)
         case .likedSongs: .playlist(FavoriteCollectionResolver.likedSongsPlaylist(in: library))
         case .book: .section(.spokenWord)
         }

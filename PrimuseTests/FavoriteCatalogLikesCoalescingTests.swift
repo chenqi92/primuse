@@ -12,6 +12,28 @@ final class FavoriteCatalogLikesCoalescingTests: LibraryReadyCatalogFixture {
         try await super.tearDown()
     }
 
+    func testSourceSwitchDropsTheInFlightAnswer() async throws {
+        let (_, library) = try await launchWithoutTheSongModel("likes-disabled")
+        let likes = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("likes-disabled.json"))
+        likes.setLiked(true, artistNamed: "Various Artists")
+        let catalogLikes = FavoriteCatalogLikes()
+        var held: CheckedContinuation<Void, Never>?
+        var started = 0
+        FavoriteCatalogLikes.readWillStartForTesting = {
+            started += 1
+            if started == 1 { await withCheckedContinuation { held = $0 } }
+        }
+        XCTAssertNil(catalogLikes.current(library: library, favorites: likes))
+        try await waitUntil("reading") { held != nil }
+        await library.updateDisabledSourceIDsInBackground([Self.sourceA, Self.sourceB])
+        await library.waitForCatalogMirror()
+        held?.resume()
+        let answer = await catalogLikes.fresh(library: library, favorites: likes)
+        XCTAssertEqual(answer?.key, FavoriteCatalogLikes.key(library: library, favorites: likes))
+        XCTAssertEqual(answer?.artists, [])
+        XCTAssertEqual(answer?.generation, 1, "only the answer for the new sources was published")
+    }
+
     func testCatalogWritesDuringAReadDoNotStackFurtherReads() async throws {
         let (_, library) = try await launchWithoutTheSongModel("likes-coalesce")
         let likes = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("likes-coalesce-likes.json"))

@@ -107,7 +107,10 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
         let before = try await releaseForReal(library)
         for artist in expected { try await assertCatalogArtist(artist, in: library, "released") }
         XCTAssertEqual(albums.map { library.songs(forAlbum: $0.id).map(\.id) }, albumSongs, "released: album songs")
-        XCTAssertEqual(albums.map { library.linkedArtists(for: $0).map(\.id) }, links, "released: artist links")
+        for (album, ids) in zip(albums, links) {
+            let linked = await library.linkedArtistsOffTheMain(for: album)
+            XCTAssertEqual(linked?.map(\.id), ids, "released: artist links")
+        }
         var catalogCovers: [String?] = []
         for album in albums {
             catalogCovers.append(await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)?.id)

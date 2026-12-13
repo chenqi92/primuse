@@ -1027,10 +1027,10 @@ struct TVArtistDetailView: View {
     /// 右栏一千一百多点宽:一排放得下五张整卡,第六张露出一截,看得出还能往右翻。
     private static let albumCardWidth: CGFloat = 200
 
-    private var songs: [TVSong] { store.songs(forArtistID: artist.id) }
+    @State private var loadedSongs: (artistID: String, songs: [TVSong])?
+    private var songs: [TVSong] { loadedSongs?.artistID == artist.id ? loadedSongs?.songs ?? [] : [] }
 
     var body: some View {
-        // 一次算好:歌曲数、列表、播放全部三处都要用,别让同一次刷新反复扫这个艺人。
         let artistSongIDs = songs.map(\.id)
         ZStack {
             TVAmbientBackdrop(tint: artist.tint, tint2: artist.tint2, strength: 0.55)
@@ -1090,7 +1090,9 @@ struct TVArtistDetailView: View {
                         }
                         TVEyebrow(text: PMString("ext.tv.search.songs"))
                             .padding(.bottom, 6)
-                        if artistSongIDs.isEmpty {
+                        if loadedSongs?.artistID != artist.id {
+                            ProgressView().frame(minHeight: 360)
+                        } else if artistSongIDs.isEmpty {
                             TVEmptyState(
                                 icon: "music.note",
                                 title: PMString("ext.tv.search.noMatch")
@@ -1125,9 +1127,10 @@ struct TVArtistDetailView: View {
         .onAppear {
             if albumShelves == nil { albumShelves = store.cachedArtistAlbumShelves(for: artist) }
         }
-        // 曲库、署名、专辑分类变了就重分;分好之前沿用上一份,不先把几排拿掉。
         .task(id: store.artistAlbumShelvesKey(for: artist)) {
-            guard let shelves = await store.artistAlbumShelves(for: artist), !Task.isCancelled else { return }
+            guard let rows = await store.library.untilTheCatalogAnswers({ await store.artistSongsOffTheMain(artist.id) }) else { return }
+            loadedSongs = (artist.id, rows)
+            guard let shelves = await store.artistAlbumShelves(for: artist, songs: rows), !Task.isCancelled else { return }
             if shelves != albumShelves { albumShelves = shelves }
         }
         .background { introAddition.presentation(for: insightIdentity, details: insightDetails) }
@@ -1228,10 +1231,7 @@ struct TVArtistDetailView: View {
     }
 
     private func play(shuffled: Bool) {
-        guard store.playResolvedQueue(songIDs: songs.map(\.id), shuffled: shuffled) else {
-            return
-        }
-        finishPlayback()
+        if store.playResolvedQueue(songIDs: songs.map(\.id), shuffled: shuffled) { finishPlayback() }
     }
 
     /// 在这一页开始播放了(歌曲行、全部 / 随机、串烧、专辑卡片的长按菜单、叠在上面的专辑页):

@@ -362,6 +362,9 @@ final class MusicLibraryLikedLocalPodcastTests: XCTestCase {
         let liked = MusicLibrary.likedSongsPlaylistID
         library.ensurePlaylist(id: liked, name: "Liked")
         library.add(songIDs: ["music-1", "episode-1", "music-2", "episode-2"], toPlaylist: liked)
+        library.likedPodcastIDsOutsideTheModelMemo = nil
+        let members = await library.playlistMemberIDsOffTheMain(liked)
+        XCTAssertEqual(members, ["music-1", "music-2"])
 
         XCTAssertEqual(library.songs(forPlaylist: liked).map(\.id), ["music-1", "music-2"])
         XCTAssertEqual(library.songIDs(forPlaylist: liked), ["music-1", "music-2"])
@@ -381,11 +384,8 @@ final class MusicLibraryLikedLocalPodcastTests: XCTestCase {
         XCTAssertEqual(library.likedLocalPodcastSongs().map(\.id), ["episode-2"])
         XCTAssertEqual(library.songCount(forPlaylist: liked), 2)
 
-        guard case .success = await library.persistNowAndWait() else {
-            return XCTFail("The isolated library should persist")
-        }
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("The isolated library should persist") }
     }
-
     private func makeSong(_ id: String, genre: String? = nil) -> Song {
         Song(
             id: id,

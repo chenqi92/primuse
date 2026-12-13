@@ -2130,9 +2130,9 @@ struct CachedArtworkView: View {
         // Catalog artist photos have a separate namespace from old scrapes
         // and source portraits, so neither can mask a newly available photo.
         if let artistID, let artistName {
-            let isAppleMusicArtist = await MainActor.run {
-                AppServices.shared.musicLibrary.artistMayHaveAppleMusicSongs(artistID)
-            }
+            let isAppleMusicArtist = await AppServices.shared.musicLibrary.artistHasAppleMusicSongsOffTheMain(
+                artistID, allowCatalogEstimate: true
+            )
             if let data = await ArtworkFetchService.shared.fetchArtistImage(
                 artistName: artistName, artistID: artistID, isAppleMusicArtist: isAppleMusicArtist),
                let image = finalize(data: data, bucket: bucket, cacheKey: cacheKey) { return image }

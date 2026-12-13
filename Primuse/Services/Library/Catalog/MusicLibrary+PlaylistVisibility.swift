@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import os
 import PrimuseKit
 
@@ -126,7 +127,7 @@ extension MusicLibrary {
                 counts[id] = cached.count
                 continue
             }
-            let members = playlistMemberIDs(id)
+            guard let members = await playlistMemberIDsOffTheMain(id) else { return nil }
             if members.isEmpty {
                 counts[id] = recordPlaylistVisibleSummary(id, visible: [], key: key).count
             } else {
@@ -282,5 +283,66 @@ extension MusicLibrary {
         } onCancel: {
             cancelled.withLock { $0 = true }
         }
+    }
+}
+
+/// 界面只用歌单列表和首数的缓存。缺的在下一轮合并读取，停用源或扫描后不让绘制等目录连接。
+@MainActor
+@Observable
+final class PlaylistDisplay {
+    private(set) var revision: UInt64 = 0
+    @ObservationIgnored private var requestingList = false
+    @ObservationIgnored private var pendingCounts: Set<String> = []
+    @ObservationIgnored private var readingCounts = false
+}
+
+extension PlaylistDisplay {
+    func requestList(in library: MusicLibrary) {
+        guard !requestingList else { return }
+        requestingList = true
+        Task { [weak library] in
+            defer { requestingList = false }
+            guard let library, await library.playlistsOffTheMain() != nil else { return }
+            revision &+= 1
+        }
+    }
+
+    func requestCount(_ id: String, in library: MusicLibrary) {
+        pendingCounts.insert(id)
+        guard !readingCounts else { return }
+        readingCounts = true
+        Task { [weak library] in
+            defer { readingCounts = false }
+            while let library, !pendingCounts.isEmpty {
+                let ids = Array(pendingCounts)
+                pendingCounts.removeAll()
+                let key = library.playlistVisibleSummaryKey
+                _ = await library.songCountsOffTheMain(forPlaylists: ids)
+                if key != library.playlistVisibleSummaryKey || ids.contains(where: { library.knownSongCount(forPlaylist: $0) != nil }) {
+                    revision &+= 1
+                }
+            }
+        }
+    }
+}
+
+extension MusicLibrary {
+    var playlistsForDisplay: [Playlist] {
+        guard !disabledSourceIDs.isEmpty else { return listedPlaylists(hidingBySource: []) }
+        if let hidden = cachedPlaylistIDsHiddenByDisabledSources() { return listedPlaylists(hidingBySource: hidden) }
+        _ = playlistDisplay.revision
+        _ = catalogHost?.revisions.isReadable
+        if lookupOutsideTheModel != nil { playlistDisplay.requestList(in: self) }
+        return listedPlaylists(hidingBySource: disabledSourcePlaylistCache?.ids ?? [])
+    }
+
+    func playlistCountForDisplay(_ id: String) -> Int {
+        _ = visibleSongCollectionRevision
+        _ = playlistSongIDs
+        if let count = knownSongCount(forPlaylist: id) { return count }
+        _ = playlistDisplay.revision
+        _ = catalogHost?.revisions.isReadable
+        if lookupOutsideTheModel != nil { playlistDisplay.requestCount(id, in: self) }
+        return playlistVisibleSummaries[id]?.count ?? 0
     }
 }
