@@ -383,6 +383,58 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
         try assertRule(.init(field: .isFavorite, op: .notEquals, value: "false"), expected: ["a", "c"])
     }
 
+    @Test("Several moods in one tag each match an is / is not rule, in memory and through the catalog")
+    func multiValueMoodsMatchEachMood() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let moods: [(id: String, mood: String?)] = [
+            ("joined", "Happy; Calm"), ("wide", "平静；Happy"), ("tight", "Dreamy;Calm"),
+            ("single", " happy "), ("phrase", "Calm Night"), ("none", nil),
+        ]
+        let songs = moods.map { entry -> Song in
+            var song = Song(
+                id: entry.id, title: entry.id, fileFormat: .mp3,
+                filePath: "/Music/\(entry.id).mp3", sourceID: "nas"
+            )
+            song.mood = entry.mood
+            return song
+        }
+        try catalog.apply(upserts: songs)
+
+        func assertRule(_ op: SmartPlaylistOperator, _ value: String, expected: [String]) throws {
+            let smart = SmartPlaylist(
+                name: "Mood", ruleGroups: [SmartPlaylistRuleGroup(rules: [.init(field: .mood, op: op, value: value)])]
+            )
+            let filter = SmartPlaylistCompiledFilter.compile(smart)
+            #expect(songs.filter { filter.matches(song: $0) }.map(\.id) == expected)
+            #expect(try catalog.matchingSmartPlaylistSongIDs(smart) == expected)
+        }
+
+        try assertRule(.equals, "Happy", expected: ["joined", "wide", "single"])
+        try assertRule(.equals, "calm", expected: ["joined", "tight"])
+        try assertRule(.equals, "平静", expected: ["wide"])
+        try assertRule(.notEquals, "happy", expected: ["tight", "phrase", "none"])
+        try assertRule(.contains, "calm", expected: ["joined", "tight", "phrase"])
+        try assertRule(.notContains, "calm", expected: ["wide", "single", "none"])
+        try assertRule(.equals, "", expected: ["none"])
+    }
+
+    @Test("Moods split at semicolons and the user's genre separators, without the genre slash convention")
+    func moodNamesFollowTheGenreSeparators() {
+        #expect(MoodTagValues.browseNames(in: nil).isEmpty)
+        #expect(MoodTagValues.browseNames(in: " ; ").isEmpty)
+        #expect(MoodTagValues.browseNames(in: "Happy; Calm；happy\0Dreamy") == ["Happy", "Calm", "Dreamy"])
+
+        // ID3 标签里流派的斜杠按惯例拆，情绪不套这个惯例，只跟着用户打开的符号拆。
+        var song = Song(id: "id3", title: "id3", fileFormat: .mp3, filePath: "/Music/id3.mp3", sourceID: "nas")
+        song.mood = "Calm/Dreamy, Warm"
+        #expect(MoodTagValues.browseNames(for: song)
+            == GenreTagValues.names(in: song.mood, alsoSplitting: GenreSplitPreference.current))
+        if GenreSplitPreference.current.isEmpty {
+            #expect(MoodTagValues.browseNames(for: song) == ["Calm/Dreamy, Warm"])
+        }
+    }
+
     @Test("Multilayer nested rule tree evaluates (Genre == Rock OR Genre == Metal) AND NOT (Mood contains Sad OR BPM < 90) without false SQL prefiltering")
     func multilayerNestedRuleTreeAndPrefilterSafety() throws {
         let temporary = try TemporaryCatalog()

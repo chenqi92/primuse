@@ -356,6 +356,16 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(ScreenIdleHoldMode.outsideImmersiveStorageKey))
     }
 
+    /// 智能歌单里的情绪跟着流派拆分的符号拆，搜「情绪」（各语言的叫法）也能找到流派拆分。
+    func testMoodSearchFindsTheGenreSplittingSettings() {
+        let id = "artists.genreSeparators"
+        XCTAssertTrue(SettingsCatalog.byID[id]?.keywords.contains("tag_editor_mood") == true)
+        let localizedMood = Bundle.main.localizedString(forKey: "tag_editor_mood", value: nil, table: nil)
+        for query in ["mood", localizedMood] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+    }
+
     func testSearchIncludesFunctionalAliasesAndHidesUnavailableIntelligence() {
         XCTAssertEqual(SettingsCatalog.search("锁屏没歌词").first?.id, "lyrics.lockScreen")
         let dataSavingResults = Set(SettingsCatalog.search("省流量").map(\.id))

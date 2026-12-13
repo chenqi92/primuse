@@ -26,7 +26,7 @@ public struct GenreSeparatorOptions: OptionSet, Hashable, Sendable {
 }
 
 /// 用户选的拆分符号。只影响浏览（流派列表、智能歌单、语音点播、标签编辑里的候选），
-/// 不改文件里的标签，关掉就恢复原样。
+/// 智能歌单里的情绪也跟着拆（见 `MoodTagValues`）。不改文件里的标签，关掉就恢复原样。
 public enum GenreSplitPreference {
     public static let storageKey = "primuse.genre.extraSeparators.v1"
 
@@ -267,6 +267,19 @@ public enum GenreTagValues {
             return value
         }
         return names(in: value).first
+    }
+}
+
+/// 情绪标签和流派一样是多值字段：ID3 的 TMOO、Vorbis 和 MP4 的 MOOD 有多个值时，读进来用分号连起来。
+/// 智能歌单比较时按分号拆开，再按用户在流派拆分里打开的符号拆，「情绪是 A」才能命中「A; B」。
+/// 流派名的斜杠惯例和保护表只管流派，不用在情绪上。只影响比较，不改文件里的标签。
+public enum MoodTagValues {
+    public static func browseNames(in value: String?) -> [String] {
+        GenreTagValues.names(in: value, alsoSplitting: GenreSplitPreference.current)
+    }
+
+    public static func browseNames(for song: Song) -> [String] {
+        browseNames(in: song.mood)
     }
 }
 

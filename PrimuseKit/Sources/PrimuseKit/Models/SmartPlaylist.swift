@@ -860,7 +860,7 @@ public struct SmartPlaylistCompiledFilter: Sendable {
         case .albumArtist: return Self.compareString(song.albumArtistName ?? "", rule)
         case .composer: return Self.compareString(song.composer ?? "", rule)
         case .genre: return Self.compareStrings(GenreTagValues.browseNames(for: song), rule)
-        case .mood: return Self.compareString(song.mood ?? "", rule)
+        case .mood: return Self.compareStrings(MoodTagValues.browseNames(for: song), rule)
         case .language: return Self.compareString(song.language ?? "", rule)
         case .comment: return Self.compareString(song.comment ?? "", rule)
         case .fileFormat:

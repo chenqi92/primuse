@@ -7612,7 +7612,7 @@
 "lyrics_comment_save_failed" = "Couldn’t access your comments. Please try again.";
 
 "genre_split_title" = "Genre Splitting";
-"genre_split_footer" = "By default, genres are split at semicolons. In MP3 and other ID3 tags, slashes are customarily treated as separators too, while names that contain a slash themselves, such as “R&B/Soul” and “Hip-Hop/Rap”, stay whole. Turn on slash splitting to split at every slash. This only affects browsing; tags in your files are not changed.";
+"genre_split_footer" = "By default, genres are split at semicolons. In MP3 and other ID3 tags, slashes are customarily treated as separators too, while names that contain a slash themselves, such as “R&B/Soul” and “Hip-Hop/Rap”, stay whole. Turn on slash splitting to split at every slash. Moods in smart playlists are split at semicolons too, and at the symbols you turn on here. This only affects browsing; tags in your files are not changed.";
 "genre_split_slash" = "Split Genres at Slashes";
 "genre_split_comma" = "Split Genres at Commas";
 "genre_split_bar" = "Split Genres at Vertical Bars and Backslashes";

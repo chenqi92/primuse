@@ -7821,7 +7821,7 @@
 "lyrics_comment_save_failed" = "暫時無法存取評論，請重試。";
 
 "genre_split_title" = "類型拆分";
-"genre_split_footer" = "類型預設按分號拆開。MP3 這類 ID3 標籤裡的斜線依慣例也當作分隔，「R&B/Soul」「Hip-Hop/Rap」這類本身帶斜線的類型名稱保持完整。開啟按斜線拆分後，所有斜線都會拆開。只影響瀏覽，不會更動檔案裡的標籤。";
+"genre_split_footer" = "類型預設按分號拆開。MP3 這類 ID3 標籤裡的斜線依慣例也當作分隔，「R&B/Soul」「Hip-Hop/Rap」這類本身帶斜線的類型名稱保持完整。開啟按斜線拆分後，所有斜線都會拆開。智慧歌單裡的情緒同樣按分號拆開，也按這裡開啟的符號拆。只影響瀏覽，不會更動檔案裡的標籤。";
 "genre_split_slash" = "按斜線拆分類型";
 "genre_split_comma" = "按逗號和頓號拆分類型";
 "genre_split_bar" = "按直線和反斜線拆分類型";

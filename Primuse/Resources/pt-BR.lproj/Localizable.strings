@@ -7750,7 +7750,7 @@
 "lyrics_comment_save_failed" = "Não foi possível acessar seus comentários. Tente novamente.";
 
 "genre_split_title" = "Divisão de gêneros";
-"genre_split_footer" = "Por padrão, os gêneros são divididos nos pontos e vírgulas. Nas etiquetas ID3, como as de MP3, as barras também são tratadas como separadores, como de costume, mas nomes que já têm uma barra, como “R&B/Soul” e “Hip-Hop/Rap”, ficam inteiros. Ative a divisão por barras para dividir em todas. Afeta apenas a navegação; as etiquetas dos seus arquivos não são alteradas.";
+"genre_split_footer" = "Por padrão, os gêneros são divididos nos pontos e vírgulas. Nas etiquetas ID3, como as de MP3, as barras também são tratadas como separadores, como de costume, mas nomes que já têm uma barra, como “R&B/Soul” e “Hip-Hop/Rap”, ficam inteiros. Ative a divisão por barras para dividir em todas. Os climas nas playlists inteligentes também são divididos nos pontos e vírgulas e nos símbolos que você ativar aqui. Afeta apenas a navegação; as etiquetas dos seus arquivos não são alteradas.";
 "genre_split_slash" = "Dividir gêneros nas barras";
 "genre_split_comma" = "Dividir gêneros nas vírgulas";
 "genre_split_bar" = "Dividir gêneros nas barras verticais e invertidas";
