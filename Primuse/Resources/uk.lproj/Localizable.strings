@@ -7432,6 +7432,10 @@
 "playlist_unhide" = "Показати";
 "playlist_hidden_title" = "Приховані плейлисти";
 "playlist_hidden_empty" = "Немає прихованих плейлистів";
+"playlist_hidden_auth_reason" = "Підтвердьте особу, щоб переглянути приховані плейлисти.";
+"playlist_hidden_locked_title" = "Приховані плейлисти заблоковано";
+"playlist_hidden_locked_desc" = "Підтвердьте особу, щоб переглянути приховані плейлисти.";
+"playlist_hidden_unlock" = "Розблокувати";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положення диска";

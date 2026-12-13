@@ -7432,6 +7432,10 @@
 "playlist_unhide" = "Показать";
 "playlist_hidden_title" = "Скрытые плейлисты";
 "playlist_hidden_empty" = "Нет скрытых плейлистов";
+"playlist_hidden_auth_reason" = "Подтвердите личность, чтобы просмотреть скрытые плейлисты.";
+"playlist_hidden_locked_title" = "Скрытые плейлисты заблокированы";
+"playlist_hidden_locked_desc" = "Подтвердите личность, чтобы просмотреть скрытые плейлисты.";
+"playlist_hidden_unlock" = "Разблокировать";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положение диска";

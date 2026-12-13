@@ -5,3 +5,4 @@
 "NSMotionUsageDescription" = "Primuse, başınızı hareket ettirdiğinizde Uzamsal Ses'in konumunu korumak için kulaklık hareketini kullanır.";
 "NSMicrophoneUsageDescription" = "Primuse, karaoke modunda şarkını puanlamak, sesini kulaklıkta duymanı sağlamak ve performansını bu cihaza kaydetmek için mikrofonu kullanır. Dilerseniz sesinizi iPhone’dan Apple TV’ye de gönderebilirsiniz.";
 "NSSpeechRecognitionUsageDescription" = "Primuse, podcast bölümleri ve sesli kitaplar için metin oluşturmak üzere cihaz üzerinde konuşma tanımayı kullanır. Ses bu cihazdan çıkmaz.";
+"NSFaceIDUsageDescription" = "Primuse, gizli çalma listelerinin kilidini açmak için Face ID kullanır.";

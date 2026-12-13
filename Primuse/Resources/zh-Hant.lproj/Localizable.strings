@@ -7503,6 +7503,10 @@
 "playlist_unhide" = "取消隱藏";
 "playlist_hidden_title" = "已隱藏的播放清單";
 "playlist_hidden_empty" = "沒有隱藏的播放清單";
+"playlist_hidden_auth_reason" = "請驗證身分以檢視已隱藏的播放清單。";
+"playlist_hidden_locked_title" = "已隱藏的播放清單已鎖定";
+"playlist_hidden_locked_desc" = "請驗證身分以檢視已隱藏的播放清單。";
+"playlist_hidden_unlock" = "解鎖";
 
 "fullscreen_effect_compact_disc" = "光碟";
 "immersive_disc_position" = "盤面位置";

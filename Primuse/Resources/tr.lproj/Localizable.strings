@@ -7432,6 +7432,10 @@
 "playlist_unhide" = "Göster";
 "playlist_hidden_title" = "Gizli Çalma Listeleri";
 "playlist_hidden_empty" = "Gizli çalma listesi yok";
+"playlist_hidden_auth_reason" = "Gizli çalma listelerini görüntülemek için kimliğinizi doğrulayın.";
+"playlist_hidden_locked_title" = "Gizli Çalma Listeleri Kilitli";
+"playlist_hidden_locked_desc" = "Gizli çalma listelerini görüntülemek için kimliğinizi doğrulayın.";
+"playlist_hidden_unlock" = "Kilidi Aç";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disk Konumu";

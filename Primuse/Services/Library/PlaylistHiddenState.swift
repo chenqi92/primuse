@@ -1,11 +1,18 @@
 import Foundation
 import Observation
 import PrimuseKit
+#if canImport(LocalAuthentication) && (os(iOS) || os(macOS))
+import LocalAuthentication
+#endif
+#if os(iOS)
+import UIKit
+#endif
 
 /// 歌单页「隐藏」(#589)此刻的状态,整个 App 共用一份:藏起来的引用(`PlaylistVisibility`),以及判断「所在分组藏没藏」
 /// 要用的分组(`PlaylistGrouping`,歌单页自己用 `@AppStorage` 读写)。两样都存在 UserDefaults,随 iCloud 键值同步、
 /// 设置备份与扫码直传一起走(`InterfaceLayoutSync`)。分组的键带点号,侧栏、首页拿 `@AppStorage` 读它会去听整个
 /// UserDefaults 的变更通知(#344);这里只听一次,值真变了才通知读过它的视图。车机建列表时也从这里读。电视暂不读。
+/// 查看隐藏歌单和隐藏分组前通过系统设备验证(Face ID / Touch ID / 密码)解锁,切到后台后自动重新锁定。
 @MainActor
 @Observable
 final class PlaylistHiddenState {
@@ -13,13 +20,21 @@ final class PlaylistHiddenState {
     private(set) var grouping: PlaylistGrouping
     /// 上面两样每变一次加一:首页、车机拿它当重建歌单列表的信号。
     private(set) var revision = 0
+    private(set) var isHiddenAccessUnlocked = false
+    private(set) var isAuthenticatingHiddenAccess = false
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let evaluateHiddenAccess: @Sendable (String) async -> Bool
     @ObservationIgnored private var visibilityRawValue: String
     @ObservationIgnored private var groupingRawValue: String
     @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var backgroundObserver: NSObjectProtocol?
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        evaluateHiddenAccess: @escaping @Sendable (String) async -> Bool = PlaylistHiddenState.evaluateDeviceOwnerAuthentication
+    ) {
         self.defaults = defaults
+        self.evaluateHiddenAccess = evaluateHiddenAccess
         visibilityRawValue = defaults.string(forKey: PlaylistVisibility.storageKey) ?? ""
         groupingRawValue = defaults.string(forKey: PlaylistGrouping.storageKey) ?? ""
         visibility = PlaylistVisibility.decode(visibilityRawValue)
@@ -34,15 +49,79 @@ final class PlaylistHiddenState {
                 Task { @MainActor in self?.reload() }
             }
         }
+        #if os(iOS)
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lockHiddenAccess() }
+        }
+        #endif
     }
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     }
 }
 
 extension PlaylistHiddenState {
     static let shared = PlaylistHiddenState()
+
+    /// 打开「已隐藏的歌单」前用系统 Face ID / Touch ID / 密码核验设备主人身份。
+    func authenticateHiddenAccess(reason: String = String(localized: "playlist_hidden_auth_reason")) async -> Bool {
+        if isHiddenAccessUnlocked { return true }
+        guard !isAuthenticatingHiddenAccess else { return false }
+        isAuthenticatingHiddenAccess = true
+        defer { isAuthenticatingHiddenAccess = false }
+        let authenticated = await evaluateHiddenAccess(reason)
+        if authenticated {
+            isHiddenAccessUnlocked = true
+        }
+        return authenticated
+    }
+
+    /// 从搜索、收藏或深链直接打开某张藏起来的歌单时单独核验,不把整页「已隐藏的歌单」一起解锁。
+    func authenticateHiddenDetail(reason: String = String(localized: "playlist_hidden_auth_reason")) async -> Bool {
+        if isHiddenAccessUnlocked { return true }
+        guard !isAuthenticatingHiddenAccess else { return false }
+        isAuthenticatingHiddenAccess = true
+        defer { isAuthenticatingHiddenAccess = false }
+        return await evaluateHiddenAccess(reason)
+    }
+
+    func lockHiddenAccess() {
+        isHiddenAccessUnlocked = false
+    }
+
+    #if canImport(LocalAuthentication) && (os(iOS) || os(macOS))
+    nonisolated static func evaluateDeviceOwnerAuthentication(reason: String) async -> Bool {
+        let context = LAContext()
+        var policyError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) else {
+            return isPasscodeNotSetError(policyError)
+        }
+        let authenticated = await withCheckedContinuation { continuation in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
+                if success || isPasscodeNotSetError(error as NSError?) {
+                    continuation.resume(returning: true)
+                } else {
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+        withExtendedLifetime(context) {}
+        return authenticated
+    }
+
+    private nonisolated static func isPasscodeNotSetError(_ error: NSError?) -> Bool {
+        guard let error, error.domain == LAError.errorDomain else { return false }
+        return error.code == LAError.Code.passcodeNotSet.rawValue
+    }
+    #else
+    nonisolated static func evaluateDeviceOwnerAuthentication(reason: String) async -> Bool {
+        true
+    }
+    #endif
 
     /// 这张歌单(或智能歌单)此刻列不列:本身藏起来、或所在的分组藏起来时不列。
     func isHidden(_ reference: String) -> Bool {

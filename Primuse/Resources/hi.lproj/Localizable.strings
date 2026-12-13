@@ -7432,6 +7432,10 @@
 "playlist_unhide" = "दिखाएँ";
 "playlist_hidden_title" = "छिपी हुई प्लेलिस्ट";
 "playlist_hidden_empty" = "कोई छिपी हुई प्लेलिस्ट नहीं";
+"playlist_hidden_auth_reason" = "छिपी हुई प्लेलिस्ट देखने के लिए अपनी पहचान सत्यापित करें।";
+"playlist_hidden_locked_title" = "छिपी हुई प्लेलिस्ट लॉक हैं";
+"playlist_hidden_locked_desc" = "छिपी हुई प्लेलिस्ट देखने के लिए अपनी पहचान सत्यापित करें।";
+"playlist_hidden_unlock" = "अनलॉक करें";
 
 "fullscreen_effect_compact_disc" = "सीडी";
 "immersive_disc_position" = "डिस्क की स्थिति";

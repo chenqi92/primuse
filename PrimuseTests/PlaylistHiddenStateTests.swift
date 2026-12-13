@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -117,5 +118,89 @@ final class PlaylistHiddenStateTests: XCTestCase {
         let state = PlaylistHiddenState(defaults: defaults)
         state.setHidden(true, ["playlist:a"])
         XCTAssertEqual(state.visibility.hiddenReferences, ["group:from-another-device", "playlist:a"])
+    }
+
+    func testHiddenAccessStartsLockedRequiresVerificationAndLocksAgain() async {
+        let shouldApprove = OSAllocatedUnfairLock(initialState: false)
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let state = PlaylistHiddenState(defaults: defaults) { reason in
+            calls.withLock { $0.append(reason) }
+            return shouldApprove.withLock { $0 }
+        }
+
+        XCTAssertFalse(state.isHiddenAccessUnlocked)
+        XCTAssertFalse(state.isAuthenticatingHiddenAccess)
+
+        let denied = await state.authenticateHiddenAccess(reason: "verify-1")
+        XCTAssertFalse(denied)
+        XCTAssertFalse(state.isHiddenAccessUnlocked)
+        XCTAssertEqual(calls.withLock { $0 }, ["verify-1"])
+
+        shouldApprove.withLock { $0 = true }
+        let approved = await state.authenticateHiddenAccess(reason: "verify-2")
+        XCTAssertTrue(approved)
+        XCTAssertTrue(state.isHiddenAccessUnlocked)
+        XCTAssertFalse(state.isAuthenticatingHiddenAccess)
+        XCTAssertEqual(calls.withLock { $0 }, ["verify-1", "verify-2"])
+
+        let alreadyUnlocked = await state.authenticateHiddenAccess(reason: "verify-3")
+        XCTAssertTrue(alreadyUnlocked)
+        XCTAssertEqual(calls.withLock { $0.count }, 2)
+
+        state.lockHiddenAccess()
+        XCTAssertFalse(state.isHiddenAccessUnlocked)
+
+        let reauthenticated = await state.authenticateHiddenAccess(reason: "verify-4")
+        XCTAssertTrue(reauthenticated)
+        XCTAssertTrue(state.isHiddenAccessUnlocked)
+        XCTAssertEqual(calls.withLock { $0.count }, 3)
+    }
+
+    func testHiddenDetailVerificationDoesNotUnlockHiddenListGlobally() async {
+        let callCount = OSAllocatedUnfairLock(initialState: 0)
+        let state = PlaylistHiddenState(defaults: defaults) { _ in
+            callCount.withLock { $0 += 1 }
+            return true
+        }
+
+        let detailApproved = await state.authenticateHiddenDetail(reason: "detail")
+        XCTAssertTrue(detailApproved)
+        XCTAssertFalse(state.isHiddenAccessUnlocked)
+        XCTAssertEqual(callCount.withLock { $0 }, 1)
+
+        let listApproved = await state.authenticateHiddenAccess(reason: "list")
+        XCTAssertTrue(listApproved)
+        XCTAssertTrue(state.isHiddenAccessUnlocked)
+        XCTAssertEqual(callCount.withLock { $0 }, 2)
+
+        let skippedWhenListUnlocked = await state.authenticateHiddenDetail(reason: "detail-2")
+        XCTAssertTrue(skippedWhenListUnlocked)
+        XCTAssertEqual(callCount.withLock { $0 }, 2)
+    }
+
+    func testConcurrentHiddenAuthenticationRequestsAreDeduplicated() async {
+        let callCount = OSAllocatedUnfairLock(initialState: 0)
+        let pendingContinuation = OSAllocatedUnfairLock<CheckedContinuation<Bool, Never>?>(initialState: nil)
+        let state = PlaylistHiddenState(defaults: defaults) { _ in
+            callCount.withLock { $0 += 1 }
+            return await withCheckedContinuation { continuation in
+                pendingContinuation.withLock { $0 = continuation }
+            }
+        }
+
+        let firstTask = Task { @MainActor in
+            await state.authenticateHiddenAccess(reason: "first")
+        }
+        await eventually { state.isAuthenticatingHiddenAccess && pendingContinuation.withLock { $0 != nil } }
+
+        let secondResult = await state.authenticateHiddenAccess(reason: "second")
+        XCTAssertFalse(secondResult)
+        XCTAssertEqual(callCount.withLock { $0 }, 1)
+
+        pendingContinuation.withLock { $0?.resume(returning: true); $0 = nil }
+        let firstResult = await firstTask.value
+        XCTAssertTrue(firstResult)
+        XCTAssertTrue(state.isHiddenAccessUnlocked)
+        XCTAssertFalse(state.isAuthenticatingHiddenAccess)
     }
 }

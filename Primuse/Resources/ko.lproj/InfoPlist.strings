@@ -10,3 +10,4 @@
 "NSMotionUsageDescription" = "Primuse는 헤드폰 모션 데이터를 사용하여 머리를 움직일 때 공간 음향의 위치를 안정적으로 유지합니다.";
 "NSMicrophoneUsageDescription" = "Primuse는 노래방 모드에서 마이크를 사용해 노래를 채점하고, 헤드폰으로 내 목소리를 들려주며, 이 기기에 노래를 녹음합니다. 원하는 경우 iPhone에서 Apple TV로 노랫소리를 보낼 수도 있습니다.";
 "NSSpeechRecognitionUsageDescription" = "Primuse는 기기 내 음성 인식으로 팟캐스트 에피소드와 오디오북의 텍스트를 만듭니다. 오디오는 이 기기 밖으로 나가지 않습니다.";
+"NSFaceIDUsageDescription" = "Primuse는 숨긴 재생 목록을 잠금 해제하기 위해 Face ID를 사용합니다.";

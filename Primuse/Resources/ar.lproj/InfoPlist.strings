@@ -5,3 +5,4 @@
 "NSSiriUsageDescription" = "يُستخدم لبدء التشغيل والتحكم في Primuse بالأوامر الصوتية عبر Siri.";
 "NSMicrophoneUsageDescription" = "يستخدم Primuse الميكروفون في وضع الكاريوكي لتقييم غنائك وإسماعك صوتك في سماعات الرأس وتسجيل أدائك على هذا الجهاز. يمكنك أيضًا اختيار إرسال غنائك من iPhone إلى Apple TV.";
 "NSSpeechRecognitionUsageDescription" = "يستخدم Primuse التعرّف على الكلام على الجهاز لإنشاء نصوص حلقات البودكاست والكتب الصوتية، ويبقى الصوت على هذا الجهاز.";
+"NSFaceIDUsageDescription" = "يستخدم Primuse ميزة Face ID لفتح قوائم التشغيل المخفية.";
