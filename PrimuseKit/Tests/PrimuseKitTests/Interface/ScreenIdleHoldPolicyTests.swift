@@ -9,22 +9,26 @@ struct ScreenIdleHoldPolicyTests {
         _ mode: ScreenIdleHoldMode,
         isAppActive: Bool = true,
         isImmersivePlayerShown: Bool = true,
+        appliesOutsideImmersive: Bool = false,
         isPlaying: Bool = true,
         playbackStoppedAt: Date? = nil,
         requiresCharging: Bool = false,
         isCharging: Bool = false,
         lastInteractionAt: Date? = nil,
+        limitsStaticPages: Bool = false,
         minuteLength: TimeInterval = 60
     ) -> ScreenIdleHoldContext {
         ScreenIdleHoldContext(
             mode: mode,
             isAppActive: isAppActive,
             isImmersivePlayerShown: isImmersivePlayerShown,
+            appliesOutsideImmersive: appliesOutsideImmersive,
             isPlaying: isPlaying,
             playbackStoppedAt: playbackStoppedAt,
             requiresCharging: requiresCharging,
             isCharging: isCharging,
             lastInteractionAt: lastInteractionAt ?? start,
+            limitsStaticPages: limitsStaticPages,
             minuteLength: minuteLength
         )
     }
@@ -40,6 +44,8 @@ struct ScreenIdleHoldPolicyTests {
         }
         #expect(ScreenIdleHoldMode.defaultValue == .system)
         #expect(!ScreenIdleHoldMode.storageKey.contains("."))
+        #expect(!ScreenIdleHoldMode.outsideImmersiveStorageKey.contains("."))
+        #expect(!ScreenIdleHoldMode.outsideImmersiveByDefault)
     }
 
     @Test func extensionsAreOrderedAndOnlyTheDelayModesHaveADuration() {
@@ -171,6 +177,94 @@ struct ScreenIdleHoldPolicyTests {
         // 沉浸画面上照样要正在播放、App 在前台。
         #expect(!ScreenIdleHoldPolicy.decide(context(.always, isAppActive: false), now: start).holds)
         #expect(!ScreenIdleHoldPolicy.decide(context(.always, isPlaying: false), now: start).holds)
+    }
+
+    // MARK: - 非全屏时也常亮
+
+    @Test func theOutsideToggleAppliesEachModeAwayFromTheImmersivePlayer() {
+        let always = ScreenIdleHoldPolicy.decide(
+            context(.always, isImmersivePlayerShown: false, appliesOutsideImmersive: true),
+            now: start.addingTimeInterval(8 * 3600)
+        )
+        // 别的界面一直常亮也不限时；全屏画面自己的休憩时钟只看沉浸画面。
+        #expect(always == ScreenIdleHoldDecision(holds: true, reevaluateAt: nil))
+
+        let ten = context(.extend10, isImmersivePlayerShown: false, appliesOutsideImmersive: true)
+        let early = ScreenIdleHoldPolicy.decide(ten, now: start.addingTimeInterval(9 * 60))
+        #expect(early == ScreenIdleHoldDecision(holds: true, reevaluateAt: start.addingTimeInterval(10 * 60)))
+        #expect(!ScreenIdleHoldPolicy.decide(ten, now: start.addingTimeInterval(10 * 60)).holds)
+
+        // 跟随系统不因为这个开关而拿；在沉浸画面上照旧保留全屏画面。
+        let system = context(.system, isImmersivePlayerShown: false, appliesOutsideImmersive: true)
+        #expect(ScreenIdleHoldPolicy.decide(system, now: start) == .released)
+        let inside = ScreenIdleHoldPolicy.decide(context(.always, appliesOutsideImmersive: true), now: start)
+        #expect(inside.keepsImmersivePresentationAwake)
+    }
+
+    @Test func theOutsideToggleStillNeedsPlaybackForegroundAndCharging() {
+        func outside(_ mode: ScreenIdleHoldMode = .always) -> ScreenIdleHoldContext {
+            context(mode, isImmersivePlayerShown: false, appliesOutsideImmersive: true)
+        }
+        var background = outside()
+        background.isAppActive = false
+        #expect(ScreenIdleHoldPolicy.decide(background, now: start) == .released)
+
+        var battery = outside()
+        battery.requiresCharging = true
+        #expect(ScreenIdleHoldPolicy.decide(battery, now: start) == .released)
+        battery.isCharging = true
+        #expect(ScreenIdleHoldPolicy.decide(battery, now: start).holds)
+
+        let pausedAt = start.addingTimeInterval(60)
+        var paused = outside()
+        paused.isPlaying = false
+        paused.playbackStoppedAt = pausedAt
+        #expect(ScreenIdleHoldPolicy.decide(paused, now: pausedAt.addingTimeInterval(3)).holds)
+        #expect(ScreenIdleHoldPolicy.decide(
+            paused,
+            now: pausedAt.addingTimeInterval(ScreenIdleHoldPolicy.pauseGrace)
+        ) == .released)
+    }
+
+    // MARK: - 电视静止页面
+
+    @Test func theTVAsksForThePlayerAfterAStaticPageRestsWithAlwaysOn() {
+        let tv = context(.always, isImmersivePlayerShown: false, appliesOutsideImmersive: true, limitsStaticPages: true)
+        let rest = start.addingTimeInterval(ScreenIdleHoldPolicy.staticPageRestMinutes * 60)
+        #expect(ScreenIdleHoldPolicy.playerSurfaceRequestTime(for: tv) == rest)
+
+        // 转不过去时再拿一小会儿就放手，交给系统屏保。
+        let releaseAt = rest.addingTimeInterval(ScreenIdleHoldPolicy.staticPageReleaseGrace)
+        let waiting = ScreenIdleHoldPolicy.decide(tv, now: rest)
+        #expect(waiting == ScreenIdleHoldDecision(holds: true, reevaluateAt: releaseAt))
+        #expect(ScreenIdleHoldPolicy.decide(tv, now: releaseAt) == .released)
+
+        // 播放页盖上来以后就是沉浸画面：不再请、也不限时。
+        var onPlayer = tv
+        onPlayer.isImmersivePlayerShown = true
+        #expect(ScreenIdleHoldPolicy.playerSurfaceRequestTime(for: onPlayer) == nil)
+        #expect(ScreenIdleHoldPolicy.decide(onPlayer, now: releaseAt.addingTimeInterval(3600)).holds)
+    }
+
+    @Test func onlyTheTVsAlwaysOnOutsideThePlayerAsksForIt() {
+        func asks(_ change: (inout ScreenIdleHoldContext) -> Void) -> Bool {
+            var tv = context(.always, isImmersivePlayerShown: false, appliesOutsideImmersive: true, limitsStaticPages: true)
+            change(&tv)
+            return ScreenIdleHoldPolicy.playerSurfaceRequestTime(for: tv) != nil
+        }
+        #expect(asks { _ in })
+        #expect(!asks { $0.mode = .extend60 })
+        #expect(!asks { $0.appliesOutsideImmersive = false })
+        #expect(!asks { $0.limitsStaticPages = false })
+        #expect(!asks { $0.isAppActive = false })
+        #expect(!asks { $0.isPlaying = false })
+
+        // 延时档在电视静止页面上照所选时长，不受静止页面的上限影响。
+        let hour = context(.extend60, isImmersivePlayerShown: false, appliesOutsideImmersive: true, limitsStaticPages: true)
+        #expect(ScreenIdleHoldPolicy.decide(hour, now: start.addingTimeInterval(59 * 60)).holds)
+        // iPhone、iPad、Mac 的一直常亮在别的界面上不限时。
+        let phone = context(.always, isImmersivePlayerShown: false, appliesOutsideImmersive: true)
+        #expect(ScreenIdleHoldPolicy.decide(phone, now: start.addingTimeInterval(8 * 3600)).holds)
     }
 
     @Test func leavingTheImmersivePlayerDuringThePauseGraceLetsGoAtOnce() {

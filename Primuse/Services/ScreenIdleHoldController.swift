@@ -66,9 +66,10 @@ enum ScreenWakeLeases {
 }
 
 /// 播放时屏幕常亮（`ScreenIdleHoldMode`）：三端同一份判定（`ScreenIdleHoldPolicy`），这里只管收集输入、
-/// 拿放租约和到点重算。只在沉浸（全屏）播放画面显示着、正在播放且 App 在前台时拿；延时档无操作满时长后放手；
-/// 暂停、离开沉浸画面后回到系统规则。沉浸画面由各处视图报上来（`screenIdleImmersiveSurface(_:)`；
-/// Mac 是全屏播放页）。设置只存在这台设备上（不登记 iCloud 键值同步）。
+/// 拿放租约和到点重算。在沉浸（全屏）播放画面上、正在播放且 App 在前台时拿；开着「非全屏时也常亮」时
+/// 别的界面也拿。延时档无操作满时长后放手；暂停、离开沉浸画面（没开非全屏时）后回到系统规则。
+/// 沉浸画面由各处视图报上来（`screenIdleImmersiveSurface(_:)`；Mac 是全屏播放页）。
+/// 设置只存在这台设备上（不登记 iCloud 键值同步）。
 @MainActor
 @Observable
 final class ScreenIdleHoldController {
@@ -78,6 +79,7 @@ final class ScreenIdleHoldController {
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var readsIsPlaying: @MainActor @Sendable () -> Bool = { false }
     @ObservationIgnored private var mode = ScreenIdleHoldMode.defaultValue
+    @ObservationIgnored private var appliesOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @ObservationIgnored private var requiresCharging = false
     @ObservationIgnored private var isCharging = false
     @ObservationIgnored private var isAppActive = false
@@ -92,6 +94,10 @@ final class ScreenIdleHoldController {
     @ObservationIgnored private var holdsForFullscreenPage = false
     @ObservationIgnored private var reevaluation: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// 电视：非全屏也一直常亮、静止页面停够了，由它把播放页盖上来（`start(isPlaying:opensPlayerSurface:)`）。
+    @ObservationIgnored private var opensPlayerSurface: (@MainActor @Sendable () -> Void)?
+    /// 上次为哪一次操作之后的静止请过播放页：同一段静止只请一次。
+    @ObservationIgnored private var lastPlayerSurfaceRequestFor: Date?
 
     private init() {}
 }
@@ -106,10 +112,15 @@ extension ScreenIdleHoldController {
     private static let macResumePollInterval: TimeInterval = 15
     #endif
 
-    /// 启动时调一次。`isPlaying` 在观察里读，播放状态一变就重算。
-    func start(isPlaying: @escaping @MainActor @Sendable () -> Bool) {
+    /// 启动时调一次。`isPlaying` 在观察里读，播放状态一变就重算。`opensPlayerSurface` 只有电视给：
+    /// 非全屏也一直常亮时，静止页面停够了请播放页盖上来，盖不上就由判定到点放手交给系统屏保。
+    func start(
+        isPlaying: @escaping @MainActor @Sendable () -> Bool,
+        opensPlayerSurface: (@MainActor @Sendable () -> Void)? = nil
+    ) {
         guard !isStarted else { return }
         isStarted = true
+        self.opensPlayerSurface = opensPlayerSurface
         if Self.debugFakesPlayback {
             readsIsPlaying = { true }
         } else {
@@ -123,7 +134,7 @@ extension ScreenIdleHoldController {
         evaluate()
     }
 
-    /// 设置页改了档位或「仅在充电时」。改设置本身也算一次操作。
+    /// 设置页改了档位、「非全屏时也常亮」或「仅在充电时」。改设置本身也算一次操作。
     func settingsDidChange() {
         loadSettings()
         lastInteractionAt = Date()
@@ -168,15 +179,22 @@ extension ScreenIdleHoldController {
         #if os(macOS)
         lastInteraction = max(lastInteraction, Self.systemLastInputAt(now: now))
         #endif
+        #if os(tvOS)
+        let limitsStaticPages = true
+        #else
+        let limitsStaticPages = false
+        #endif
         return ScreenIdleHoldContext(
             mode: mode,
             isAppActive: isAppActive,
             isImmersivePlayerShown: isImmersivePlayerShown,
+            appliesOutsideImmersive: appliesOutsideImmersive,
             isPlaying: isPlaying,
             playbackStoppedAt: playbackStoppedAt,
             requiresCharging: requiresCharging,
             isCharging: isCharging,
             lastInteractionAt: lastInteraction,
+            limitsStaticPages: limitsStaticPages,
             minuteLength: minuteLength
         )
     }
@@ -203,6 +221,17 @@ extension ScreenIdleHoldController {
         )
         var deadlines = [playback.reevaluateAt, fullscreenPage.reevaluateAt].compactMap { $0 }
 
+        if let requestAt = ScreenIdleHoldPolicy.playerSurfaceRequestTime(for: context) {
+            if now < requestAt {
+                deadlines.append(requestAt)
+            } else if lastPlayerSurfaceRequestFor != context.lastInteractionAt, let opensPlayerSurface {
+                lastPlayerSurfaceRequestFor = context.lastInteractionAt
+                plog("screen idle: static page for \(Int(now.timeIntervalSince(context.lastInteractionAt)))s, asking for the player")
+                // 不在判定当中改界面：播放页盖上来以后由它报的沉浸画面再触发一次判定。
+                Task { @MainActor in opensPlayerSurface() }
+            }
+        }
+
         // 是不是只因为没人操作才没拿：有人一碰就要马上重新拿。
         var fresh = context
         fresh.lastInteractionAt = now
@@ -217,7 +246,7 @@ extension ScreenIdleHoldController {
         if playback.holds != holdsForPlayback || fullscreenPage.holds != holdsForFullscreenPage {
             let idleSeconds = Int(now.timeIntervalSince(context.lastInteractionAt))
             let nextSeconds = deadlines.min().map { Int($0.timeIntervalSince(now)) } ?? -1
-            plog("screen idle mode=\(mode.rawValue) active=\(isAppActive) immersive=\(context.isImmersivePlayerShown) playing=\(isPlaying) idle=\(idleSeconds)s playbackHold=\(playback.holds) fullscreenHold=\(fullscreenPage.holds) next=\(nextSeconds)s")
+            plog("screen idle mode=\(mode.rawValue) outside=\(appliesOutsideImmersive) active=\(isAppActive) immersive=\(context.isImmersivePlayerShown) playing=\(isPlaying) idle=\(idleSeconds)s playbackHold=\(playback.holds) fullscreenHold=\(fullscreenPage.holds) next=\(nextSeconds)s")
         }
         holdsForPlayback = playback.holds
         holdsForFullscreenPage = fullscreenPage.holds
@@ -239,6 +268,9 @@ extension ScreenIdleHoldController {
     private func loadSettings() {
         let defaults = UserDefaults.standard
         mode = ScreenIdleHoldMode(storedValue: defaults.string(forKey: ScreenIdleHoldMode.storageKey))
+        appliesOutsideImmersive = defaults.object(forKey: ScreenIdleHoldMode.outsideImmersiveStorageKey) == nil
+            ? ScreenIdleHoldMode.outsideImmersiveByDefault
+            : defaults.bool(forKey: ScreenIdleHoldMode.outsideImmersiveStorageKey)
         #if os(iOS)
         requiresCharging = defaults.object(forKey: PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey) == nil
             ? PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault
@@ -382,7 +414,8 @@ extension ScreenIdleHoldController {
 
     /// `batteryState` 只在开着电量监测时才是真值：只在「仅在充电时」这条规则用得上的时候开。
     private func refreshBatteryMonitoring() {
-        let wantsMonitoring = mode.holdsWhilePlaying && requiresCharging && isAppActive && isImmersivePlayerShown
+        let wantsMonitoring = mode.holdsWhilePlaying && requiresCharging && isAppActive
+            && (isImmersivePlayerShown || appliesOutsideImmersive)
         let device = UIDevice.current
         if device.isBatteryMonitoringEnabled != wantsMonitoring {
             device.isBatteryMonitoringEnabled = wantsMonitoring
@@ -486,7 +519,7 @@ struct ScreenIdleImmersiveSurfaceModifier: ViewModifier {
 }
 
 extension View {
-    /// 这块画面是沉浸（全屏）播放画面：播放时屏幕常亮只在它显示着时起作用。
+    /// 这块画面是沉浸（全屏）播放画面：播放时屏幕常亮默认只在它显示着时起作用（「非全屏时也常亮」另说）。
     func screenIdleImmersiveSurface(_ isShown: Bool = true) -> some View {
         modifier(ScreenIdleImmersiveSurfaceModifier(isShown: isShown))
     }

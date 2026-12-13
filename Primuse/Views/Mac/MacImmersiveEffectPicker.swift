@@ -21,9 +21,11 @@ struct MacImmersiveEffectPicker: View {
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
-    /// 播放时屏幕常亮只在全屏画面上起作用，就地在面板底部改：只存在这台 Mac 上，不随 iCloud 同步。
+    /// 播放时屏幕常亮默认只在全屏画面上起作用，就地在面板底部改：只存在这台 Mac 上，不随 iCloud 同步。
     @AppStorage(ScreenIdleHoldMode.storageKey)
     private var screenIdleModeRawValue = ScreenIdleHoldMode.defaultValue.rawValue
+    @AppStorage(ScreenIdleHoldMode.outsideImmersiveStorageKey)
+    private var screenIdleOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @State private var hoveredID: String?
     @State private var showsScreenIdlePopover = false
 
@@ -34,6 +36,9 @@ struct MacImmersiveEffectPicker: View {
             content
             separator
             screenIdleRow
+            if screenIdleMode.holdsWhilePlaying {
+                screenIdleOutsideImmersiveRow
+            }
         }
         .frame(width: Self.panelWidth)
         .frame(maxHeight: Self.panelMaxHeight)
@@ -204,6 +209,40 @@ struct MacImmersiveEffectPicker: View {
         }
         .padding(.horizontal, Self.contentInset)
         .padding(.vertical, 10)
+    }
+
+    /// 选了常亮档才出现的第二行「非全屏时也常亮」：字比上一行轻一级，文字和上一行的标题对齐，右边一个小开关。
+    private var screenIdleOutsideImmersiveRow: some View {
+        HStack(spacing: 10) {
+            Text("screen_idle_outside_immersive_title")
+                .font(.system(size: 11))
+                .foregroundStyle(ImmersiveStagePalette.text.opacity(0.72))
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            Toggle(isOn: Binding(
+                get: { screenIdleOutsideImmersive },
+                set: { value in
+                    screenIdleOutsideImmersive = value
+                    ScreenIdleHoldController.shared.settingsDidChange()
+                }
+            )) {
+                Text("screen_idle_outside_immersive_title")
+            }
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(palette.primary)
+            .help(Text("screen_idle_outside_immersive_subtitle"))
+            .accessibilityHint(Text("screen_idle_outside_immersive_subtitle"))
+            .accessibilityIdentifier("immersive.screenIdleOutsideImmersive")
+        }
+        // 上一行的太阳图标 11 点宽、隔 6 点才是标题。
+        .padding(.leading, Self.contentInset + 17)
+        .padding(.trailing, Self.contentInset)
+        .padding(.top, -2)
+        .padding(.bottom, 10)
+        .pmAppearFade(.contentAppear)
     }
 
     // MARK: - 内容

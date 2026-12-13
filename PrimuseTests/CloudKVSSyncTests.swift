@@ -174,6 +174,7 @@ final class CloudKVSSyncTests: XCTestCase {
             PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey,
             // 播放时屏幕常亮各设备各自存。
             ScreenIdleHoldMode.storageKey,
+            ScreenIdleHoldMode.outsideImmersiveStorageKey,
             PlayerAppearancePreferences.entersFullscreenInLandscapeKey,
             ImmersiveLyricsMotionSettings.storageKey,
             ImmersiveFrameRateMode.storageKey,

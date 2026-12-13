@@ -328,20 +328,32 @@ final class SettingsDiscoveryTests: XCTestCase {
     }
 
     /// 播放时屏幕常亮只在全屏画面上起作用，从播放设置挪到了全屏效果那一页；id 不变，快捷指令照旧能开关。
+    /// 「非全屏时也常亮」跟着一起搜得到、能开关，也随设置备份走。
+    @MainActor
     func testKeepScreenAwakeIsFoundWithTheFullscreenSettings() {
         let id = "player.keepScreenAwake"
+        let outsideID = "player.keepScreenAwakeOutsideImmersive"
         #if os(iOS)
         XCTAssertEqual(SettingsCatalog.byID[id]?.page, .fullscreen)
         XCTAssertEqual(SettingsCatalog.byID["player.keepScreenAwakeChargingOnly"]?.page, .fullscreen)
         XCTAssertEqual(SettingsCatalog.byID["player.keepScreenAwakeChargingOnly"]?.anchorID, id)
+        XCTAssertEqual(SettingsCatalog.byID[outsideID]?.page, .fullscreen)
         #elseif os(macOS)
         XCTAssertEqual(SettingsCatalog.byID[id]?.page, .appearance)
         XCTAssertNil(SettingsCatalog.byID["player.keepScreenAwakeChargingOnly"])
+        XCTAssertEqual(SettingsCatalog.byID[outsideID]?.page, .appearance)
         #endif
+        // 「非全屏时也常亮」跟在档位那一行下面，搜到后落到同一处。
+        XCTAssertEqual(SettingsCatalog.byID[outsideID]?.anchorID, id)
         for query in ["常亮", "屏保", "沉浸", "keep screen on", "screensaver"] {
             XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
         }
+        for query in ["非全屏", "不休眠", "outside full screen"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == outsideID }, query)
+        }
         XCTAssertTrue(SettingsActionService.toggleIDs.contains(id))
+        XCTAssertTrue(SettingsActionService.toggleIDs.contains(outsideID))
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(ScreenIdleHoldMode.outsideImmersiveStorageKey))
     }
 
     func testSearchIncludesFunctionalAliasesAndHidesUnavailableIntelligence() {

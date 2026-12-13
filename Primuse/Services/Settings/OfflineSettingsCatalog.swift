@@ -38,7 +38,7 @@ enum OfflineSettingsCatalog {
         AIRecommendationRefreshInterval.storageKey, AIRecommendationUnit.storageKey,
         PlaybackSessionRestoreLifecycle.launchAutoplayKey, PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey, MedleyDataUsagePolicy.promptDisabledKey,
         PlayerAppearancePreferences.opensNowPlayingOnPlayKey, PlayerAppearancePreferences.musicVideoStartsFullScreenKey,
-        ScreenIdleHoldMode.storageKey,
+        ScreenIdleHoldMode.storageKey, ScreenIdleHoldMode.outsideImmersiveStorageKey,
         AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey,
         AppleMusicFeatureSettings.catalogSearchEnabledKey, AppleMusicFeatureSettings.syncUserLibraryKey,
         ServerSearchFeatureSettings.enabledKey, ServerSearchFeatureSettings.sourceOverridesKey,

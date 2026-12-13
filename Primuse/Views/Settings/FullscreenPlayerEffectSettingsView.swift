@@ -29,6 +29,8 @@ struct FullscreenPlayerEffectSettingsView: View {
     /// 播放时屏幕常亮：只在全屏画面上起作用，所以放在这一页。只存在这台设备上，不随 iCloud 同步。
     @AppStorage(ScreenIdleHoldMode.storageKey)
     private var screenIdleModeRawValue = ScreenIdleHoldMode.defaultValue.rawValue
+    @AppStorage(ScreenIdleHoldMode.outsideImmersiveStorageKey)
+    private var screenIdleOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @AppStorage(PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey)
     private var screenWakeRequiresCharging = PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault
 
@@ -341,6 +343,16 @@ struct FullscreenPlayerEffectSettingsView: View {
         )
     }
 
+    private var screenIdleOutsideImmersiveSelection: Binding<Bool> {
+        Binding(
+            get: { screenIdleOutsideImmersive },
+            set: { value in
+                screenIdleOutsideImmersive = value
+                ScreenIdleHoldController.shared.settingsDidChange()
+            }
+        )
+    }
+
     private var screenWakeChargingSelection: Binding<Bool> {
         Binding(
             get: { screenWakeRequiresCharging },
@@ -351,8 +363,8 @@ struct FullscreenPlayerEffectSettingsView: View {
         )
     }
 
-    /// 播放时屏幕常亮：跟随系统、延长几分钟或一直常亮，只在全屏画面上起作用。
-    /// 和自动换效果同一种卡片；拿着常亮时下面再给一行「仅在充电时」。
+    /// 播放时屏幕常亮：跟随系统、延长几分钟或一直常亮，默认只在全屏画面上起作用。
+    /// 和自动换效果同一种卡片；选了常亮档时下面再给「非全屏时也常亮」和「仅在充电时」两行。
     private var screenIdleCard: some View {
         let holds = ScreenIdleHoldMode(storedValue: screenIdleModeRawValue).holdsWhilePlaying
         return VStack(alignment: .leading, spacing: 12) {
@@ -374,6 +386,15 @@ struct FullscreenPlayerEffectSettingsView: View {
                 .accessibilityIdentifier("screenIdleModePicker")
             }
             if holds {
+                Divider()
+                Toggle(isOn: screenIdleOutsideImmersiveSelection) {
+                    Text("screen_idle_outside_immersive_title")
+                        .font(.system(size: 15))
+                }
+                .tint(previewPalette.primary)
+                .accessibilityIdentifier("screenIdleOutsideImmersiveToggle")
+                .accessibilityHint(Text("screen_idle_outside_immersive_subtitle"))
+                .pmAppearFade(.contentAppear)
                 Divider()
                 Toggle(isOn: screenWakeChargingSelection) {
                     Text("player_keep_screen_awake_charging_only_title")

@@ -71,9 +71,13 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         // CKSyncEngine 靠 CloudKit 的静默推送才知道该去拉取。不注册就只剩启动时
         // 那一次和设置页的手动同步 —— 与 iOS / macOS 端注册的理由完全相同。
         application.registerForRemoteNotifications()
-        // 播放时屏幕常亮(各设备各自存):播放状态一变就重算要不要挡住屏保。
+        // 播放时屏幕常亮(各设备各自存):播放状态一变就重算要不要挡住屏保。非全屏也一直常亮时,
+        // 静止页面停够了把播放页盖上来(动态画面);窗口上已经弹着别的页面、弹窗就不硬盖,到点交给系统屏保。
         let store = self.store
-        ScreenIdleHoldController.shared.start { store.isPlaying }
+        ScreenIdleHoldController.shared.start(isPlaying: { store.isPlaying }) {
+            guard store.hasNowPlaying, !TVNavigationStylePromptGate.windowHasPresentation else { return }
+            TVPlayerPresentationCenter.shared.present()
+        }
         startMemoryPressureMonitoring()
         TVPlaylistVisibilityWarmer.shared.start(store: store)
         radioCatalogObserver = NotificationCenter.default.addObserver(

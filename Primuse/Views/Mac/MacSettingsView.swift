@@ -7624,9 +7624,6 @@ private struct MacSTThemeView: View {
     private var immersiveRotationScopeRawValue = ImmersiveEffectRotationScope.defaultValue.rawValue
     @AppStorage(ImmersiveKineticScenePreference.storageKey)
     private var kineticSceneRawValue = ImmersiveKineticScenePreference.automaticValue
-    /// 播放时屏幕常亮：只在全屏画面上起作用，所以和全屏效果放在一起。只存在这台 Mac 上，不随 iCloud 同步。
-    @AppStorage(ScreenIdleHoldMode.storageKey)
-    private var screenIdleModeRawValue = ScreenIdleHoldMode.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(WordLyricsDiscoveryPreferences.showsActivityKey)
@@ -7895,26 +7892,8 @@ private struct MacSTThemeView: View {
                     }
                     .pmAppearFade(.contentAppear)
                 }
-                MacSTRow(
-                    String(localized: "screen_idle_title"),
-                    help: String(localized: "screen_idle_info_mac")
-                ) {
-                    MacSTPicker(
-                        selection: Binding(
-                            get: { ScreenIdleHoldMode(storedValue: screenIdleModeRawValue) },
-                            set: { mode in
-                                screenIdleModeRawValue = mode.rawValue
-                                ScreenIdleHoldController.shared.settingsDidChange()
-                            }
-                        ),
-                        options: ScreenIdleHoldMode.allCases.map {
-                            ($0, String(localized: String.LocalizationValue($0.titleKey)))
-                        },
-                        width: 160
-                    )
-                }
-                .settingsAnchor("player.keepScreenAwake")
-                .accessibilityIdentifier("screenIdleModePicker")
+                // 播放时屏幕常亮默认只在全屏画面上起作用，所以和全屏效果放在一起。
+                MacScreenIdleSettingsRows()
                 MacSTRow(
                     String(localized: "kinetic_scene_title"),
                     hint: String(localized: "kinetic_scene_subtitle")

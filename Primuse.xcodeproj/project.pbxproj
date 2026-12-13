@@ -486,6 +486,7 @@
 		1A1C7C4F1F0C1B7F7809335A /* StreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4430B0204E343AF011F490F1 /* StreamResolver.swift */; };
 		1A2150318588F9991A698267 /* libavutil.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 97F67F7EA254BBF6D2BA74A0 /* libavutil.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		1A21CCE0B8669EAE338BAEDD /* ListeningScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F330EA3F66C9198B0F86BB8 /* ListeningScene.swift */; };
+		1A32899C7B6FBBE967DFA0D2 /* MacScreenIdleSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F845D9091C3BB28DFCF82D91 /* MacScreenIdleSettingsRows.swift */; };
 		1A420C720DED0EC940460666 /* SongSelectionCatalogPrune.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B601FAABF70C3419BDC3F3E /* SongSelectionCatalogPrune.swift */; };
 		1A4DB363ED130EA8AE51C760 /* TVSourceScanner+ServerSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37DB6218B8908387858CCB85 /* TVSourceScanner+ServerSearch.swift */; };
 		1A642B40CE8A5FAD734DBF3A /* MascotLoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170D4E64FF1F811D43FA3D74 /* MascotLoadingView.swift */; };
@@ -2538,6 +2539,7 @@
 		86A07EF4CED5BB79ED890765 /* TVPlaybackPrefetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B5098C0B68845BCD185C89B /* TVPlaybackPrefetch.swift */; };
 		86A9A3DD1087EEF56D3C6955 /* brand-baidupan.png in Resources */ = {isa = PBXBuildFile; fileRef = F837F8EC60D56D625B985D40 /* brand-baidupan.png */; };
 		86AA26C64AE2790C752F4645 /* AIRequestQuotaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059B8717F4BD77194FDB5F80 /* AIRequestQuotaTests.swift */; };
+		86B462B6D0A0B4D1C871F37B /* MacScreenIdleSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F845D9091C3BB28DFCF82D91 /* MacScreenIdleSettingsRows.swift */; };
 		86E8C6BB304347462D250493 /* TVRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A838C1C1D523CAD6E766726A /* TVRoot.swift */; };
 		8707F59804A9275124710AE7 /* MusicHapticsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746F73CE042CF8A0E64B013E /* MusicHapticsSettingsView.swift */; };
 		871406A4DE70C818EEEF6A3C /* SearchResultLayoutEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234C5E25758071CA1B4DEE7D /* SearchResultLayoutEditor.swift */; };
@@ -8206,6 +8208,7 @@
 		F83786B9EA063AD9AA4D76EC /* WatchSeekDialDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSeekDialDrag.swift; sourceTree = "<group>"; };
 		F837F8EC60D56D625B985D40 /* brand-baidupan.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-baidupan.png"; sourceTree = "<group>"; };
 		F845ACAEAB047249A14588F7 /* AIStreamingIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIStreamingIntegrationTests.swift; sourceTree = "<group>"; };
+		F845D9091C3BB28DFCF82D91 /* MacScreenIdleSettingsRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacScreenIdleSettingsRows.swift; sourceTree = "<group>"; };
 		F84DDEEA63B35DE2D4C260D7 /* TVSettingsSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsSubpages.swift; sourceTree = "<group>"; };
 		F855798DF69A9D2170EF0511 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		F859D65D17DA3BE84B7F6717 /* HomeFolderCoverPrewarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFolderCoverPrewarm.swift; sourceTree = "<group>"; };
@@ -10252,6 +10255,7 @@
 				CF1F59E05FD764211336C02D /* MacRadioStationsView.swift */,
 				5E69979FA51D0C58356D861A /* MacRadioVoiceControlSettingsRow.swift */,
 				FFCB474474519BE89590D828 /* MacRoute.swift */,
+				F845D9091C3BB28DFCF82D91 /* MacScreenIdleSettingsRows.swift */,
 				C45DBC29426E786513B5CFA0 /* MacSettingsView.swift */,
 				44E1821E17DE1BCE8FE0D124 /* MacSheetChrome.swift */,
 				EBB01F11731477FA9B7F27D0 /* MacSidebar.swift */,
@@ -15382,6 +15386,7 @@
 				433E966DEA605413C5CFDBB6 /* MacRadioStationsView.swift in Sources */,
 				9B25909991163E41C17C5806 /* MacRadioVoiceControlSettingsRow.swift in Sources */,
 				4D2711DD289A920BBAFB66F3 /* MacRoute.swift in Sources */,
+				1A32899C7B6FBBE967DFA0D2 /* MacScreenIdleSettingsRows.swift in Sources */,
 				983084B9EA621EC0D7E43351 /* MacSettingsView.swift in Sources */,
 				50D24B19D991BA5385594054 /* MacSheetChrome.swift in Sources */,
 				75E15015A39C26CB480FCCBA /* MacSidebar.swift in Sources */,
@@ -17155,6 +17160,7 @@
 				ED5685157FF3ACC9ACA8421D /* MacRadioStationsView.swift in Sources */,
 				15123C77C6F36EF508F3582E /* MacRadioVoiceControlSettingsRow.swift in Sources */,
 				02096085711DF2575F35A3C5 /* MacRoute.swift in Sources */,
+				86B462B6D0A0B4D1C871F37B /* MacScreenIdleSettingsRows.swift in Sources */,
 				C563EE8F814D118AC050F7C0 /* MacSettingsView.swift in Sources */,
 				F494BFA08A05DF291DB31DDB /* MacSheetChrome.swift in Sources */,
 				E52F27E3149107BA3772CBB7 /* MacSidebar.swift in Sources */,

@@ -38,7 +38,8 @@ struct SettingsActionService {
         "appearance.volumeBar", "appearance.playerAlbumInSubtitle", "player.hidesGrabber",
         "appearance.artworkLyrics", "appearance.playerProgressGlow", "appearance.playerProgressArtworkColors",
         "appearance.replayGainBadge", "player.tapArtworkOpensLyrics", "library.showRowNumbers",
-        "player.keepScreenAwake", "player.keepScreenAwakeChargingOnly", "player.pinMiniPlayer",
+        "player.keepScreenAwake", "player.keepScreenAwakeOutsideImmersive", "player.keepScreenAwakeChargingOnly",
+        "player.pinMiniPlayer",
         "playback.spokenWordSmartRewind", "playback.spokenWordSmartSpeed", "playback.spokenWordVoiceBoost",
         "playback.musicHaptics"
     ]
@@ -208,6 +209,7 @@ struct SettingsActionService {
         case "player.keepScreenAwake": ScreenIdleHoldMode(storedValue: defaults.string(forKey: ScreenIdleHoldMode.storageKey)).holdsWhilePlaying
         case "player.tapArtworkOpensLyrics": preference(PlayerAppearancePreferences.tapArtworkOpensLyricsKey, fallback: PlayerAppearancePreferences.tapArtworkOpensLyricsByDefault)
         case "player.keepScreenAwakeChargingOnly": preference(PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey, fallback: PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault)
+        case "player.keepScreenAwakeOutsideImmersive": preference(ScreenIdleHoldMode.outsideImmersiveStorageKey, fallback: ScreenIdleHoldMode.outsideImmersiveByDefault)
         default: nil
         }
     }
@@ -292,6 +294,13 @@ struct SettingsActionService {
         case "player.tapArtworkOpensLyrics": defaults.set(enabled, forKey: PlayerAppearancePreferences.tapArtworkOpensLyricsKey)
         case "player.keepScreenAwakeChargingOnly":
             defaults.set(enabled, forKey: PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey)
+            ScreenIdleHoldController.shared.settingsDidChange()
+        case "player.keepScreenAwakeOutsideImmersive":
+            // 打开时档位还是跟随系统的话一并改成一直常亮，不然开了也不起作用；关掉只关它自己，档位不动。
+            defaults.set(enabled, forKey: ScreenIdleHoldMode.outsideImmersiveStorageKey)
+            if enabled, !ScreenIdleHoldMode(storedValue: defaults.string(forKey: ScreenIdleHoldMode.storageKey)).holdsWhilePlaying {
+                defaults.set(ScreenIdleHoldMode.always.rawValue, forKey: ScreenIdleHoldMode.storageKey)
+            }
             ScreenIdleHoldController.shared.settingsDidChange()
         default: throw SettingsActionError.unavailable(SettingsStrings.text("Open this setting in the app to make changes."))
         }

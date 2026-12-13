@@ -72,9 +72,11 @@ private struct TVImmersiveStylePickerContent: View {
     private var rotationScopeRawValue = ImmersiveEffectRotationScope.defaultValue.rawValue
     @AppStorage(ImmersiveKineticScenePreference.storageKey)
     private var kineticSceneRawValue = ImmersiveKineticScenePreference.automaticValue
-    /// 播放时屏幕常亮只在全屏播放画面上起作用，所以收在这里。只存在这台电视上，不随 iCloud 同步。
+    /// 播放时屏幕常亮默认只在全屏播放画面上起作用，所以收在这里。只存在这台电视上，不随 iCloud 同步。
     @AppStorage(ScreenIdleHoldMode.storageKey)
     private var screenIdleModeRawValue = ScreenIdleHoldMode.defaultValue.rawValue
+    @AppStorage(ScreenIdleHoldMode.outsideImmersiveStorageKey)
+    private var screenIdleOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 按到 60 帧时先弹说明，确认了才换。
     @State private var pendingHighRefresh: ImmersiveFrameRateMode? = nil
@@ -188,7 +190,12 @@ private struct TVImmersiveStylePickerContent: View {
     }
 
     private var visibleChips: [TVImmersiveStyleChip] {
-        TVImmersiveStyleChip.visible(previewed: preview.previewed, focused: focusedEffect, rotation: rotationMode)
+        TVImmersiveStyleChip.visible(
+            previewed: preview.previewed,
+            focused: focusedEffect,
+            rotation: rotationMode,
+            screenIdle: screenIdleMode
+        )
     }
 
     /// 焦点在一种上停稳了，预览窗换成它（`TVImmersiveStylePreviewSchedule`）。焦点一挪开这次等待就取消，
@@ -549,6 +556,20 @@ private struct TVImmersiveStylePickerContent: View {
                 screenIdleModeRawValue = modes[(index + 1) % modes.count].rawValue
                 ScreenIdleHoldController.shared.settingsDidChange()
             }
+        case .screenIdleOutsideImmersive:
+            // 选了常亮档才出现：别的页面播放时也挡住屏保。一直常亮时静止页面怎么防烧屏写在圈问号里。
+            return TVImmersiveStyleChipContent(
+                title: String(localized: "screen_idle_outside_immersive_title"),
+                symbol: "square.grid.2x2",
+                value: nil,
+                isOn: screenIdleOutsideImmersive,
+                isHighlighted: screenIdleOutsideImmersive,
+                detail: String(localized: "screen_idle_outside_immersive_subtitle"),
+                identifier: "tv.immersive.screenIdleOutsideImmersive"
+            ) {
+                screenIdleOutsideImmersive.toggle()
+                ScreenIdleHoldController.shared.settingsDidChange()
+            }
         }
     }
 
@@ -670,18 +691,22 @@ enum TVImmersiveStyleChip: String, CaseIterable, Identifiable, Sendable {
     case rotationScope
     case lyricsMotion
     case screenIdle
+    /// 非全屏时也常亮：只在播放时屏幕常亮选了常亮档时出现，紧跟在它后面。
+    case screenIdleOutsideImmersive
 
     var id: Self { self }
 
     static func visible(
         previewed: FullscreenPlayerEffect,
         focused: FullscreenPlayerEffect?,
-        rotation: ImmersiveEffectRotationMode
+        rotation: ImmersiveEffectRotationMode,
+        screenIdle: ScreenIdleHoldMode
     ) -> [TVImmersiveStyleChip] {
         allCases.filter { chip in
             switch chip {
             case .kineticScene: previewed == .kineticLyrics || focused == .kineticLyrics
             case .rotationScope: rotation.isEnabled
+            case .screenIdleOutsideImmersive: screenIdle.holdsWhilePlaying
             case .frameRate, .motionIntensity, .rotation, .lyricsMotion, .screenIdle: true
             }
         }

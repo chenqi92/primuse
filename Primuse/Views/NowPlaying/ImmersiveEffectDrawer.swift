@@ -32,9 +32,11 @@ struct ImmersiveEffectDrawer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
-    /// 播放时屏幕常亮只在全屏画面上起作用，就地在这里改：只存在这台设备上，不随 iCloud 同步。
+    /// 播放时屏幕常亮默认只在全屏画面上起作用，就地在这里改：只存在这台设备上，不随 iCloud 同步。
     @AppStorage(ScreenIdleHoldMode.storageKey)
     private var screenIdleModeRawValue = ScreenIdleHoldMode.defaultValue.rawValue
+    @AppStorage(ScreenIdleHoldMode.outsideImmersiveStorageKey)
+    private var screenIdleOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @AppStorage(PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey)
     private var screenWakeRequiresCharging = PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault
     /// 停在转轮正中的那一格（三遍连着数，见 `ImmersiveEffectWheelLoop`）。
@@ -299,6 +301,13 @@ struct ImmersiveEffectDrawer: View {
             .pickerStyle(.inline)
             if screenIdleMode.holdsWhilePlaying {
                 Section {
+                    Toggle("screen_idle_outside_immersive_title", isOn: Binding(
+                        get: { screenIdleOutsideImmersive },
+                        set: { value in
+                            screenIdleOutsideImmersive = value
+                            ScreenIdleHoldController.shared.settingsDidChange()
+                        }
+                    ))
                     Toggle("player_keep_screen_awake_charging_only_title", isOn: Binding(
                         get: { screenWakeRequiresCharging },
                         set: { value in

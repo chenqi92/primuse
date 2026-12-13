@@ -68,23 +68,31 @@ final class TVImmersiveStylePickerTests: XCTestCase {
     }
 
     /// 右上角那排：动态歌词背景只在背后预览或焦点是动态歌词时出现，排在最左边；轮换范围只在开着自动换效果时
-    /// 出现，紧跟在自动换效果后面。预览原生时歌词换句过渡那颗挂提示。
-    func testChipsFollowPreviewFocusAndRotation() {
+    /// 出现，紧跟在自动换效果后面；「非全屏时也常亮」只在屏幕常亮选了常亮档时出现，排在最后。
+    /// 预览原生时歌词换句过渡那颗挂提示。
+    func testChipsFollowPreviewFocusRotationAndScreenIdle() {
         XCTAssertEqual(
-            TVImmersiveStyleChip.visible(previewed: .radialPulse, focused: nil, rotation: .off),
+            TVImmersiveStyleChip.visible(previewed: .radialPulse, focused: nil, rotation: .off, screenIdle: .system),
             [.frameRate, .motionIntensity, .rotation, .lyricsMotion, .screenIdle]
         )
         XCTAssertEqual(
-            TVImmersiveStyleChip.visible(previewed: .radialPulse, focused: .auroraVeil, rotation: .perSong),
+            TVImmersiveStyleChip.visible(
+                previewed: .radialPulse, focused: .auroraVeil, rotation: .perSong, screenIdle: .system
+            ),
             [.frameRate, .motionIntensity, .rotation, .rotationScope, .lyricsMotion, .screenIdle]
         )
         XCTAssertEqual(
-            TVImmersiveStyleChip.visible(previewed: .kineticLyrics, focused: .native, rotation: .off),
-            [.kineticScene, .frameRate, .motionIntensity, .rotation, .lyricsMotion, .screenIdle]
+            TVImmersiveStyleChip.visible(previewed: .kineticLyrics, focused: .native, rotation: .off, screenIdle: .always),
+            [.kineticScene, .frameRate, .motionIntensity, .rotation, .lyricsMotion, .screenIdle, .screenIdleOutsideImmersive]
         )
         XCTAssertEqual(
-            TVImmersiveStyleChip.visible(previewed: .native, focused: .kineticLyrics, rotation: .minutes5),
-            [.kineticScene, .frameRate, .motionIntensity, .rotation, .rotationScope, .lyricsMotion, .screenIdle]
+            TVImmersiveStyleChip.visible(
+                previewed: .native, focused: .kineticLyrics, rotation: .minutes5, screenIdle: .extend15
+            ),
+            [
+                .kineticScene, .frameRate, .motionIntensity, .rotation, .rotationScope, .lyricsMotion,
+                .screenIdle, .screenIdleOutsideImmersive,
+            ]
         )
         XCTAssertTrue(TVImmersiveStyleChip.showsLyricsMotionNativeNote(previewed: .native))
         XCTAssertFalse(TVImmersiveStyleChip.showsLyricsMotionNativeNote(previewed: .kineticLyrics))
