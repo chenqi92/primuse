@@ -113,6 +113,9 @@ struct TVHomeView: View {
                                        .init(color: .black, location: 0.16)],
                                startPoint: .top, endPoint: .bottom)
             }
+            // 几层铺满全屏的光晕、渐变连同蒙版合成一张图：系统侧栏展开、收起时内容区每一帧都整个重画，
+            // 不合成就每帧都把它们重算一遍、再离屏套一次蒙版。
+            .modifier(TVHomeFlattened())
             .ignoresSafeArea(edges: [.horizontal, .bottom])
             .allowsHitTesting(false)
 

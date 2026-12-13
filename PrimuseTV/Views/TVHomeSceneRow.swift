@@ -109,7 +109,12 @@ struct TVHomeSceneRow: View {
             .padding(.leading, Self.hingeWidth + 16)
             .padding(.trailing, 16)
             .frame(width: Self.caseSize.width, height: Self.caseSize.height, alignment: .topLeading)
-            .background { TVSceneJewelCase(focused: focused, tint: reflectionTint, covers: covers) }
+            .background {
+                // 盒子(封面纸、圆角裁切、反光、投影)先合成一张图再贴:系统侧栏展开、收起时内容区每一帧都整个重画,
+                // 不合成的话五个盒子每帧都要重新裁圆角、算投影,首页跟着连掉十几帧。四周留出投影的位置,影子不被裁掉。
+                TVSceneJewelCase(focused: focused, tint: reflectionTint, covers: covers)
+                    .modifier(TVHomeFlattened(room: Self.shadowRoom))
+            }
             // 不用通用的粗描边焦点:盒子本身的框变亮、浮起一点,反光就够认出来。
             .scaleEffect(focused && !reduceMotion ? 1.05 : 1)
             .offset(y: focused && !reduceMotion ? -4 : 0)
@@ -152,6 +157,8 @@ struct TVHomeSceneRow: View {
     static let hingeWidth: CGFloat = 12
     /// 封面纸四周露出的透明塑料边。
     static let rimWidth: CGFloat = 5
+    /// 盒子合成图四周给投影留的边(聚焦时投影半径 18、往下 12)。
+    static let shadowRoom: CGFloat = 40
 }
 
 /// 卡片上的字色:压在封面纸上用白字,空盒子跟系统外观。
@@ -419,6 +426,16 @@ private struct TVSceneCover: View {
             size: width,
             height: height
         )
+    }
+}
+
+/// 首页静止不动、却很费画的部分(场景盒子、整块背景)合成一张图再贴(`drawingGroup`),四周留 `room` 给投影。
+/// 里面不能有 UIKit 视图(动态封面的视频层之类),合成图里画不出来。
+struct TVHomeFlattened: ViewModifier {
+    var room: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.padding(room).drawingGroup().padding(-room)
     }
 }
 #endif

@@ -679,16 +679,10 @@ struct TVAmbientBackdrop: View {
                     let w = geo.size.width
                     let h = geo.size.height
                     ZStack {
-                        Circle()
-                            .fill(primary)
-                            .frame(width: w * 1.1, height: w * 1.1)
-                            .blur(radius: 220)
+                        TVAmbientGlow(color: primary, diameter: w * 1.1, softness: 220)
                             .opacity((colorScheme == .dark ? 0.82 : 0.42) * s)
                             .offset(x: -w * 0.18, y: -h * 0.28)
-                        Circle()
-                            .fill(secondary)
-                            .frame(width: w * 0.95, height: w * 0.95)
-                            .blur(radius: 240)
+                        TVAmbientGlow(color: secondary, diameter: w * 0.95, softness: 240)
                             .opacity((colorScheme == .dark ? 0.72 : 0.34) * s)
                             .offset(x: w * 0.28, y: h * 0.30)
                     }
@@ -733,6 +727,36 @@ struct TVAmbientBackdrop: View {
             }
         }
         return [primary, secondary, primary, secondary, primary, secondary, primary, secondary, primary]
+    }
+}
+
+/// 一团柔和的色光:样子同「实心圆再加半径 `softness` 的高斯模糊」,用径向渐变画——中心实色,圆的边缘
+/// 按高斯模糊的形状淡出。以前是真模糊(半径 220、240,比屏幕还大的两层),平时不动不费事,可系统侧栏的玻璃
+/// 一展开、收起就要逐帧把后面的内容重画再模糊,4K 下首页每次连掉十几帧;渐变不用离屏模糊,也不多占显存。
+private struct TVAmbientGlow: View {
+    let color: Color
+    let diameter: CGFloat
+    let softness: CGFloat
+
+    var body: some View {
+        let radius = diameter / 2
+        let outer = radius + softness
+        // 边缘离圆周 ±softness 的范围里,按正态分布的累积曲线取几档(σ 约为 softness 的一半)。
+        RadialGradient(
+            stops: [
+                .init(color: color, location: 0),
+                .init(color: color.opacity(0.98), location: (radius - softness) / outer),
+                .init(color: color.opacity(0.84), location: (radius - softness / 2) / outer),
+                .init(color: color.opacity(0.5), location: radius / outer),
+                .init(color: color.opacity(0.16), location: (radius + softness / 2) / outer),
+                .init(color: color.opacity(0), location: 1),
+            ],
+            center: .center,
+            startRadius: 0,
+            endRadius: outer
+        )
+        .frame(width: outer * 2, height: outer * 2)
+        .allowsHitTesting(false)
     }
 }
 
