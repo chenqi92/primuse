@@ -399,7 +399,7 @@ struct MacPlaybackRatePanel: View {
     }
 }
 
-/// 「更多」里伴唱的第二层(#377):开关、原唱留多少,以及此刻为什么还是原唱。选一档原唱音量也就打开了伴唱。
+/// Mac 伴唱面板的两路音量和当前播放状态。
 struct MacSingAlongPanel: View {
     let player: AudioPlayerService
 
@@ -415,25 +415,9 @@ struct MacSingAlongPanel: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("sing_along_level_title")
-                    .font(.caption)
-                    .foregroundStyle(PMColor.textMuted)
-                // 和弹框里的分段选择同一种(不用系统的蓝色分段控件)。
-                MacSheetSegmentedControl(
-                    selection: Binding(
-                        get: { singAlong.level },
-                        set: { level in
-                            singAlong.setLevel(level)
-                            singAlong.setEnabled(true)
-                        }
-                    ),
-                    segments: KaraokeSingAlongLevel.allCases.map {
-                        .init(value: $0, title: KaraokeSingAlongText.levelTitle($0))
-                    },
-                    fillsWidth: true
-                )
-                .accessibilityLabel(Text("sing_along_level_title"))
+            if singAlong.isEnabled {
+                SingAlongMixDials(mix: singAlong.mix, onChange: singAlong.setMix)
+                    .frame(maxWidth: .infinity)
             }
             ForEach(KaraokeSingAlongText.notes(singAlong), id: \.self) { note in
                 Text(verbatim: note)

@@ -115,8 +115,17 @@ final class KaraokeStemTrack: @unchecked Sendable {
     let frames: Int
     let sampleRate: Double
     let samples: UnsafeMutablePointer<Int16>
+    let preview: KaraokeStemFile.Preview?
+    let firstFrame: Int
 
-    init(sampleRate: Double, frameCapacity: Int, fill: (UnsafeMutableBufferPointer<Int16>) throws -> Int) throws {
+    init(
+        sampleRate: Double, frameCapacity: Int, preview: KaraokeStemFile.Preview? = nil,
+        fill: (UnsafeMutableBufferPointer<Int16>) throws -> Int
+    ) throws {
+        self.preview = preview
+        firstFrame = preview.map {
+            Int((Double($0.range.lowerBound) * sampleRate / KaraokeDemucsLayout.standard.sampleRate).rounded())
+        } ?? 0
         guard frameCapacity >= 0, frameCapacity <= Int.max / 2 else { throw CocoaError(.fileReadCorruptFile) }
         let storage = UnsafeMutablePointer<Int16>.allocate(capacity: max(1, frameCapacity * 2))
         do {
@@ -133,6 +142,8 @@ final class KaraokeStemTrack: @unchecked Sendable {
 
     init(left: [Float], right: [Float], sampleRate: Double) {
         precondition(left.count == right.count)
+        preview = nil
+        firstFrame = 0
         frames = left.count
         self.sampleRate = sampleRate
         samples = .allocate(capacity: max(1, frames * 2))
@@ -160,6 +171,7 @@ final class KaraokeStemTrack: @unchecked Sendable {
 final class KaraokeRenderControl: Sendable {
     private let activeFlag = Atomic<Bool>(false)
     private let reductionBits = Atomic<UInt32>(Float(1).bitPattern)
+    private let backingBits = Atomic<UInt32>(Float(1).bitPattern)
     private let stemScaleBits = Atomic<UInt32>(Float(1).bitPattern)
     private let stemFadeBits = Atomic<UInt32>(Float(0).bitPattern)
     private let capturesVocalFlag = Atomic<Bool>(false)
@@ -167,14 +179,14 @@ final class KaraokeRenderControl: Sendable {
     private let effectivelyMonoFlag = Atomic<Bool>(false)
     private let processingFlag = Atomic<Bool>(false)
     private let discontinuityFlag = Atomic<Bool>(false)
-    // Stem subtraction. The track pointer and length are published
-    // separately; a zero length disables it, so the pointer is always read
-    // after a non-zero length. Old tracks stay alive on the main actor for a
-    // second after a swap, far longer than any render cycle.
+    // The render thread must never pair the new buffer with the old bounds.
+    // An odd revision means a swap is in progress. Never spin on this thread.
+    private let revision = Atomic<Int>(0)
+    private let previewOrigin = Atomic<Int>(-1)
     private let stemAddress = Atomic<UInt>(0)
     private let stemFrames = Atomic<Int>(0)
-    /// Advances on every discontinuity and stem swap; a lock is only valid
-    /// for the epoch it was computed in.
+    /// Aligned windows of one song share an epoch. Seeks and track changes
+    /// invalidate all offsets from the previous timeline.
     private let inputEpoch = Atomic<Int>(0)
     private let lockEpoch = Atomic<Int>(-1)
     private let lockDelta = Atomic<Int>(0)
@@ -193,6 +205,11 @@ final class KaraokeRenderControl: Sendable {
             }
             activeFlag.store(newValue, ordering: .relaxed)
         }
+    }
+
+    var backingGain: Float {
+        get { Float(bitPattern: backingBits.load(ordering: .relaxed)) }
+        set { backingBits.store(min(1, max(0, newValue)).bitPattern, ordering: .relaxed) }
     }
 
     /// 0 keeps the vocal, 1 removes it.
@@ -256,17 +273,18 @@ final class KaraokeRenderControl: Sendable {
     // MARK: Stem
 
     /// Main actor: installs (or with nil removes) the stem to subtract.
-    func installStem(_ track: KaraokeStemTrack?) {
-        stemFrames.store(0, ordering: .releasing)
-        inputEpoch.add(1, ordering: .releasing)
-        guard let track else {
-            stemAddress.store(0, ordering: .releasing)
-            return
+    func installStem(_ track: KaraokeStemTrack?, keepingAlignment: Bool = false) {
+        if track != nil {
+            inputRing.prepareStorage()
+            vocalRing.prepareStorage()
         }
-        inputRing.prepareStorage()
-        vocalRing.prepareStorage()
-        stemAddress.store(UInt(bitPattern: track.samples), ordering: .releasing)
-        stemFrames.store(track.frames, ordering: .releasing)
+        revision.add(1, ordering: .sequentiallyConsistent)
+        if !keepingAlignment || track == nil { inputEpoch.add(1, ordering: .releasing) }
+        if track == nil { backingGain = 1 }
+        previewOrigin.store(track?.preview == nil ? -1 : track?.firstFrame ?? -1, ordering: .releasing)
+        stemAddress.store(track.map { UInt(bitPattern: $0.samples) } ?? 0, ordering: .releasing)
+        stemFrames.store(track?.frames ?? 0, ordering: .releasing)
+        revision.add(1, ordering: .sequentiallyConsistent)
     }
 
     var currentEpoch: Int { inputEpoch.load(ordering: .acquiring) }
@@ -292,9 +310,15 @@ final class KaraokeRenderControl: Sendable {
         var samples: UnsafePointer<Int16>
         var frames: Int
         var delta: Int?
+        var isPreview: Bool
     }
 
     func renderStem() -> RenderStem? {
+        let stamp = revision.load(ordering: .sequentiallyConsistent)
+        // If a swap spans this render block the input ring will miss its
+        // frames. Invalidate the old offset rather than applying it late.
+        guard stamp & 1 == 0 else { advanceEpoch(); return nil }
+        let origin = previewOrigin.load(ordering: .acquiring)
         let frames = stemFrames.load(ordering: .acquiring)
         guard frames > 0,
               let pointer = UnsafePointer<Int16>(bitPattern: stemAddress.load(ordering: .acquiring)) else {
@@ -302,7 +326,11 @@ final class KaraokeRenderControl: Sendable {
         }
         let epoch = inputEpoch.load(ordering: .acquiring)
         let delta = lockEpoch.load(ordering: .acquiring) == epoch ? lockDelta.load(ordering: .relaxed) : nil
-        return RenderStem(samples: pointer, frames: frames, delta: delta)
+        guard stamp == revision.load(ordering: .sequentiallyConsistent) else {
+            advanceEpoch()
+            return nil
+        }
+        return RenderStem(samples: pointer, frames: frames, delta: delta.map { $0 - max(0, origin) }, isPreview: origin >= 0)
     }
 
     fileprivate func advanceEpoch() {
@@ -365,6 +393,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
         let capacity: Int
         /// Last applied stem gain, ramped per block.
         var stemGain: Float = 0
+        var backingGain: Float = 1
 
         init(
             reducer: KaraokeVocalReducer?,
@@ -506,20 +535,24 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                     resources.mono[i] = (left[i] + right[i]) * 0.5
                 }
                 control.inputRing.write(resources.mono, count: frames)
-                let requested: Float = stem.delta == nil ? 0 : control.reduction * control.stemScale
                 let from = resources.stemGain
-                var target = requested
+                let backingFrom = resources.backingGain
+                let backing = stem.delta == nil ? 1 : control.backingGain
+                // B * mix + (V - B) * vocal. The stage always uses B = 1.
+                let requested: Float = stem.delta == nil ? 0 : (control.reduction - (1 - backing)) * control.stemScale
                 let fade = control.stemFadeDuration
-                if fade > 0, resources.sampleRate > 0 {
-                    // 每块最多走这么多,整段 0→1 用 `fade` 秒。
-                    let maxStep = Float(Double(frames) / (Double(fade) * resources.sampleRate))
-                    target = from + min(max(requested - from, -maxStep), maxStep)
-                }
+                let limit: Float = fade > 0 ? Float(Double(frames) / (Double(fade) * resources.sampleRate)) : .infinity
+                let target = from + min(max(requested - from, -limit), limit)
+                let backingTarget = backingFrom + min(max(backing - backingFrom, -limit), limit)
                 resources.stemGain = target
+                resources.backingGain = backingTarget
                 let captures = control.capturesVocal
-                if let delta = stem.delta, from > 0 || target > 0 || captures {
+                if let delta = stem.delta, frames > 0,
+                   from != 0 || target != 0 || backingFrom != 1 || backingTarget != 1 || captures {
                     let scale: Float = 1 / 32_767
                     let step = (target - from) / Float(frames)
+                    let backingStep = (backingTarget - backingFrom) / Float(frames)
+                    let edge = stem.isPreview ? Float(1 / (resources.sampleRate * 0.04)) : 0
                     for i in 0..<frames {
                         let index = startIndex + i + delta
                         guard index >= 0, index < stem.frames else {
@@ -528,9 +561,12 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                         }
                         let stemLeft = Float(stem.samples[2 * index]) * scale
                         let stemRight = Float(stem.samples[2 * index + 1]) * scale
-                        let gain = from + step * Float(i)
-                        left[i] -= gain * stemLeft
-                        right[i] -= gain * stemRight
+                        // Return gently to the original if a thermal hold drains the preview.
+                        let wet = stem.isPreview ? min(1, Float(min(index, stem.frames - 1 - index)) * edge) : 1
+                        let gain = (from + step * Float(i)) * wet
+                        let mix = 1 + (backingFrom - 1 + backingStep * Float(i)) * wet
+                        left[i] = mix * left[i] - gain * stemLeft
+                        right[i] = mix * right[i] - gain * stemRight
                         resources.vocal[i] = (stemLeft + stemRight) * 0.5
                     }
                     // The separated vocal is the cleanest melody reference.
@@ -559,6 +595,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 return noErr
             }
             resources.stemGain = 0
+            resources.backingGain = 1
 
             let active = control.isActive
             if !active, reducer.phase == .bypassed {

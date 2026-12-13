@@ -1301,7 +1301,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         let singAlong = KaraokeSingAlong.shared
         return submenuRow(
             id: "singAlong", symbol: KaraokeSingAlongText.symbol, title: "sing_along_title",
-            value: KaraokeSingAlongText.summary(singAlong.phase, level: singAlong.level, showsProgress: true),
+            value: KaraokeSingAlongText.summary(singAlong.phase, mix: singAlong.mix, showsProgress: true),
             unavailableReason: KaraokeSingAlongText.unavailableReason(singAlong.phase)
         ) { MacSingAlongPanel(player: player) }
     }

@@ -1,59 +1,105 @@
 import PrimuseKit
 import SwiftUI
 
-/// 伴唱(#377)子菜单里的几项:开关、原唱留多少,以及此刻为什么还是原唱(高保真直通给一键切到音效输出,
-/// 失败了给重试)。「更多」里的「伴唱」子菜单和播放页上那颗伴唱键长按弹出的菜单(#595)共用这一份。
-/// 选一档原唱音量也就打开了伴唱。
-struct KaraokeSingAlongMenuItems: View {
-    @Environment(AudioPlayerService.self) private var player
+/// 每个播放页自己管理面板，避免从一个窗口打开另一个窗口的混音器。
+@Observable @MainActor
+final class SingAlongDockPresentation {
+    private(set) var expanded = false
+    private(set) var opening = 0
+}
 
-    private var singAlong: KaraokeSingAlong { .shared }
+extension SingAlongDockPresentation {
+    func present() {
+        opening += 1
+        expanded = true
+    }
+
+    func dismiss() {
+        expanded = false
+    }
+
+    func openMixer(for player: AudioPlayerService) {
+        let session = KaraokeSingAlong.shared
+        present()
+        if Self.action(enabled: session.isEnabled, model: session.modelStatus,
+                       availability: KaraokeSingAlong.availability(of: player), phase: session.phase) == .enable {
+            session.setEnabled(true)
+        }
+    }
+
+    enum Action: Equatable {
+        case none
+        case enable
+        case download
+        case retry
+        case effectsOutput
+        case unavailable(KaraokeSingAlongAvailability)
+        case unsupportedSong
+    }
+
+    static func action(
+        enabled: Bool, model: KaraokeSingAlongModelStatus,
+        availability: KaraokeSingAlongAvailability, phase: KaraokeSingAlongPhase
+    ) -> Action {
+        switch KaraokeSingAlongPolicy.controlTap(isEnabled: enabled, model: model, availability: availability) {
+        case .confirmModelDownload: return .download
+        case .explain(.highFidelityOutput): return .effectsOutput
+        case .explain(let reason): return .unavailable(reason)
+        case .toggle:
+            if !enabled { return .enable }
+            if model == .failed || KaraokeSingAlongText.canRetry(phase) { return .retry }
+            if phase == .songUnsupported { return .unsupportedSong }
+            return .none
+        }
+    }
+}
+
+struct SingAlongMenuButton: View {
+    @Environment(AudioPlayerService.self) private var player
+    let dock: SingAlongDockPresentation
 
     var body: some View {
-        let phase = singAlong.menuPhase
-        Toggle(isOn: Binding(
-            get: { singAlong.isEnabled },
-            set: { singAlong.setEnabled($0) }
-        )) {
-            Label(String(localized: "sing_along_title"), systemImage: KaraokeSingAlongText.symbol)
-        }
-        Picker(selection: Binding(
-            get: { singAlong.level },
-            set: { level in
-                singAlong.setLevel(level)
-                singAlong.setEnabled(true)
-            }
-        )) {
-            ForEach(KaraokeSingAlongLevel.allCases, id: \.self) { level in
-                Text(verbatim: KaraokeSingAlongText.levelTitle(level)).tag(level)
-            }
-        } label: {
-            Text("sing_along_level_title")
-        }
-        .pickerStyle(.inline)
-        let notes = KaraokeSingAlongText.notes(singAlong)
-        let offersEffectsOutput = KaraokeSingAlongText.offersEffectsOutput(phase)
-        let canRetry = KaraokeSingAlongText.canRetry(phase)
-        if !notes.isEmpty || offersEffectsOutput || canRetry {
-            Section {
-                ForEach(notes, id: \.self) { note in
-                    Text(verbatim: note)
-                }
-                if offersEffectsOutput {
-                    Button {
-                        player.playbackSettings.outputMode = .effects
-                    } label: {
-                        Label(String(localized: "karaoke_use_effects_output"), systemImage: "slider.horizontal.3")
+        if !player.isLiveRadio, !player.currentItemIsAmbient {
+            let session = KaraokeSingAlong.shared
+            #if os(iOS)
+            Button {
+                dock.openMixer(for: player)
+            } label: {
+                Label {
+                    Text("sing_along_title")
+                    if session.isEnabled {
+                        Text(verbatim: KaraokeSingAlongText.summary(session.menuPhase, mix: session.mix, showsProgress: false))
                     }
-                }
-                if canRetry {
-                    Button {
-                        singAlong.retry()
-                    } label: {
-                        Label(String(localized: "karaoke_ai_retry"), systemImage: "arrow.clockwise")
-                    }
+                } icon: {
+                    Image(systemName: KaraokeSingAlongText.symbol)
                 }
             }
+            .menuActionDismissBehavior(.enabled)
+            .accessibilityIdentifier("nowPlaying.more.singAlong")
+            #else
+            Menu {
+                Toggle(isOn: Binding(snapshot: session.isEnabled, set: session.setEnabled)) {
+                    Text("sing_along_title")
+                }
+                ForEach(KaraokeSingAlongText.notes(session), id: \.self) { note in Text(verbatim: note) }
+                if KaraokeSingAlongText.offersEffectsOutput(session.phase) {
+                    Button("karaoke_use_effects_output") { player.playbackSettings.outputMode = .effects }
+                }
+                if KaraokeSingAlongText.canRetry(session.phase) {
+                    Button("karaoke_ai_retry", action: session.retry)
+                }
+            } label: {
+                Label("sing_along_title", systemImage: KaraokeSingAlongText.symbol)
+            }
+            #endif
         }
+    }
+}
+
+extension KaraokeSingAlongText {
+    static func mixTitle(_ mix: KaraokeSingAlongMix) -> String {
+        let vocal = String(localized: "karaoke_vocals") + " " + mix.vocal.formatted(.percent.precision(.fractionLength(0)))
+        let backing = String(localized: "karaoke_export_part_instrumental") + " " + mix.backing.formatted(.percent.precision(.fractionLength(0)))
+        return vocal + " · " + backing
     }
 }

@@ -1980,6 +1980,7 @@ struct NowPlayingView: View {
     /// 电台的「刚播过」:这个台上听到过的曲目标题。
     @State private var radioDetailStationID: String?
     @State private var showKaraoke = false
+    @State private var singAlongDock = SingAlongDockPresentation()
     @State private var deletionTarget: SongFileDeletionRequest?
     @State private var cueRemovalTarget: Song?
     /// 从音乐服务器删歌的第二次确认。
@@ -4947,10 +4948,10 @@ struct NowPlayingView: View {
                     .zIndex(100)
                 }
 
-                // 全屏播放器自带一份抽屉，这里只服务播放页本身的两个入口。
+                if !isPlayerDormant, !isCompactLandscapeLocked, !showKaraoke, !showsImmersiveEffectPicker, !showsLyricsTimingRuler {
+                    SingAlongMixDock(size: geo.size, insets: safeInsets, dock: singAlongDock, fullscreen: isFullscreenPlayerPresented).zIndex(101)
+                }
                 if showsImmersiveEffectPicker, !isFullscreenPlayerPresented {
-                    // 抽屉之外点一下就收起 —— 全屏里这件事是舞台的点击处理做的，
-                    // 普通模式底下没有那一层。
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { showsImmersiveEffectPicker = false }
@@ -4965,8 +4966,7 @@ struct NowPlayingView: View {
                         .zIndex(61)
                 }
 
-                // 「歌词时间」刻度尺、有声内容的「文字稿时间」:浮在底部,歌词、文字稿留在上面看得见,
-                // 挪的时候能对着声音看。
+                // 时间刻度尺浮在底部，调节时保留歌词或文字稿。
                 if showsLyricsTimingRuler, let song = player.currentSong {
                     NowPlayingTimingPanel(song: song, appearance: appearance, rawLines: lyrics, rawLinesSongID: lyricsSongID) {
                         showsLyricsTimingRuler = false
@@ -10585,7 +10585,7 @@ struct NowPlayingView: View {
         let removalSong = librarySong ?? player.currentSong
         let isSegment = removalSong.map(SourceFileDeletionPolicy.isFileSegment) == true
         let snapshot = NowPlayingMoreMenuSnapshot(
-            hiddenMenuItems: menuSuppressed.contains(.singAlong) ? menuHidden.union([NowPlayingMenuItem.singAlong]) : menuHidden,
+            hiddenMenuItems: menuHidden,
             songID: player.currentSong?.id,
             isSpokenWord: isSpokenWord,
             isPodcastEpisode: isPodcastEpisode,
@@ -10831,10 +10831,9 @@ struct NowPlayingView: View {
                     Task { await player.playMedley(songs) }
                 }
             },
-            onContinueMedleySongInFull: {
-                Task { await player.continueCurrentMedleySongInFull() }
-            },
+            onContinueMedleySongInFull: { Task { await player.continueCurrentMedleySongInFull() } },
             onStartKaraoke: { showKaraoke = true },
+            singAlongDock: singAlongDock,
             onRemoveCueTrack: { cueRemovalTarget = librarySong },
             onDelete: {
                 guard let removalSong else { return }
@@ -12122,7 +12121,7 @@ struct NowPlayingView: View {
                 onDislikeUnavailable: { controlNotice = unavailableNotice(for: .dislike) }
             ) { controlLabel(controlFace(.likeDislike), style: style) })
         } else if action == .singAlong {
-            return AnyView(NowPlayingSingAlongControl(style: style) { controlLabel($0, style: style) })
+            return AnyView(NowPlayingSingAlongControl(style: style, dock: singAlongDock) { controlLabel($0, style: style) })
         } else if action == .abRepeat {
             return AnyView(abRepeatControl(style: style))
         } else if action == .playbackSpeed, unavailableNotice(for: .playbackSpeed) == nil {
@@ -16692,6 +16691,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let onStartMedley: () -> Void
     let onContinueMedleySongInFull: () -> Void
     let onStartKaraoke: () -> Void
+    let singAlongDock: SingAlongDockPresentation
     let onRemoveCueTrack: () -> Void
     let onDelete: () -> Void
 
@@ -17005,7 +17005,6 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            // 伴唱(#377)Apple Music 时也给:点开写明为什么只能放原唱。子菜单自己读伴唱的状态。
             let showsSingAlong = snapshot.hasSong && !snapshot.isSpokenWord && snapshot.shows(.singAlong)
             if snapshot.canStartKaraoke || showsSingAlong {
                 Section {
@@ -17015,7 +17014,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                         }
                     }
                     if showsSingAlong {
-                        KaraokeSingAlongMenu()
+                        SingAlongMenuButton(dock: singAlongDock)
                     }
                 }
             }

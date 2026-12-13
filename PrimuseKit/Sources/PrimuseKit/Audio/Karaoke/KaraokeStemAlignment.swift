@@ -227,7 +227,8 @@ public enum KaraokeStemFile {
 
         private var handle: FileHandle?
         private let expectedFrames: Int
-        public private(set) var writtenFrames = 0
+        private var written = IndexSet()
+        public var writtenFrames: Int { written.count }
 
         public init(url: URL, sampleRate: Double, frames: Int) throws {
             guard sampleRate.isFinite, sampleRate.rounded() > 0,
@@ -248,10 +249,16 @@ public enum KaraokeStemFile {
         }
 
         public func append(left: [Float], right: [Float]) throws {
+            try write(left: left, right: right, at: writtenFrames)
+        }
+
+        public func write(left: [Float], right: [Float], at start: Int) throws {
             guard let handle else { throw Failure.alreadyFinished }
-            guard left.count == right.count, left.count <= expectedFrames - writtenFrames else {
+            guard start >= 0, left.count == right.count, left.count <= expectedFrames - start,
+                  !written.intersects(integersIn: start..<(start + left.count)) else {
                 throw Failure.invalidFrameCount
             }
+            try handle.seek(toOffset: UInt64(headerSize + start * 4))
             let capacity = min(left.count, 8_192)
             var samples = [Int16](repeating: 0, count: capacity * 2)
             var offset = 0
@@ -266,7 +273,7 @@ public enum KaraokeStemFile {
                 }
                 offset += count
             }
-            writtenFrames += left.count
+            written.insert(integersIn: start..<(start + left.count))
         }
 
         public func finish() throws {
@@ -275,6 +282,47 @@ public enum KaraokeStemFile {
             try handle.synchronize()
             try handle.close()
             self.handle = nil
+        }
+    }
+
+    /// Only the producer knows which parts of the sparse file contain audio.
+    /// Hand the reader a bounded, immutable interval after its last write.
+    public struct InProgress: Sendable {
+        public let url: URL
+        private var written = IndexSet()
+
+        public init(url: URL) { self.url = url }
+
+        public mutating func publish(_ range: Range<Int>) {
+            written.insert(integersIn: range)
+        }
+
+        public func window(at frame: Int) -> Preview? {
+            guard let available = written.rangeView.first(where: { $0.contains(frame) }) else { return nil }
+            let rate = Int(KaraokeDemucsLayout.standard.sampleRate)
+            // Start on a whole second or a stride boundary to preserve the
+            // resampler's phase across adjacent previews and the final track.
+            let start = max(available.lowerBound, (frame / rate - 1) * rate)
+            let end = min(available.upperBound, start + 16 * rate)
+            return Preview(url: url, range: start..<end)
+        }
+    }
+
+    public struct Preview: Sendable, Equatable {
+        public let url: URL
+        public let range: Range<Int>
+
+        public func read() throws -> Data {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: UInt64(headerSize + range.lowerBound * 4))
+            let bytes = range.count * 4
+            guard let samples = try handle.read(upToCount: bytes), samples.count == bytes else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            var data = encodedHeader(sampleRate: KaraokeDemucsLayout.standard.sampleRate, frames: range.count)
+            data.append(samples)
+            return data
         }
     }
 

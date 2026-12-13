@@ -43,3 +43,37 @@ extension KaraokeSingAlongPolicy {
         return .toggle
     }
 }
+
+/// The backing track is the mix minus the aligned vocal. Both faders are
+/// independent amplitudes; equal values must leave the original balance intact.
+public struct KaraokeSingAlongMix: Equatable, Sendable {
+    public let vocal: Double
+    public let backing: Double
+
+    public init(vocal: Double, backing: Double) {
+        self.vocal = vocal.isFinite ? min(1, max(0, vocal)) : 0
+        self.backing = backing.isFinite ? min(1, max(0, backing)) : 1
+    }
+
+    public init(preset: KaraokeSingAlongLevel) {
+        self.init(vocal: preset.vocalGain, backing: 1)
+    }
+
+    public init(stored: [Double]?, legacy: String?) {
+        if let stored, stored.count == 2, stored.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
+            self.init(vocal: stored[0], backing: stored[1])
+        } else {
+            self.init(preset: legacy == nil ? .instrumental : KaraokeSingAlongLevel(stored: legacy))
+        }
+    }
+
+    public var stored: [Double] { [vocal, backing] }
+
+    public var preset: KaraokeSingAlongLevel? {
+        KaraokeSingAlongLevel.allCases.first { self == Self(preset: $0) }
+    }
+
+    public static func adjustedGain(from start: Double, drag: Double) -> Double {
+        min(100, max(0, (100 * (start + drag / 160)).rounded())) / 100
+    }
+}

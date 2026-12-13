@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreML
 import PrimuseKit
 import XCTest
@@ -136,6 +137,111 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         }
     }
 
+    func testPartialStemTargetsLiveFramesAtBothGraphRatesAndPromotesWithoutUnlocking() async throws {
+        let stride = 257_985 // 5.85 s at 44.1 kHz
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try KaraokeStemFile.Writer(url: url, sampleRate: 44_100, frames: stride * 2)
+        let chunk = (0..<stride).map { index -> Float in
+            let t = Double(index) / 44_100
+            return Float(0.4 * sin(2 * Double.pi * (210 + 75 * t) * t))
+        }
+        try writer.write(left: chunk, right: chunk, at: stride)
+        var live = KaraokeStemFile.InProgress(url: url)
+        live.publish(stride..<(stride * 2))
+        let window = try XCTUnwrap(live.window(at: stride + 1_000))
+        let song = Song(id: UUID().uuidString, title: "River Steps", fileFormat: .wav,
+                        filePath: url.path, sourceID: "karaoke-preview-test")
+        let service = KaraokeSeparationService.shared
+        let destination = KaraokeSeparationService.stemURL(for: song)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        var tracks: [KaraokeStemTrack] = []
+        for rate in [44_100.0, 48_000.0] {
+            let loaded = await service.loadStem(for: song, graphSampleRate: rate, preview: window)
+            let track = try XCTUnwrap(loaded)
+            XCTAssertEqual(track.firstFrame, Int((rate * 5.85).rounded()))
+            let excerpt = track.monoExcerpt(24_000..<(24_000 + 8_192))
+            let result = await KaraokeStemAlignmentResult.compute(
+                track: track, live: excerpt, windowLength: excerpt.count,
+                predictedIndex: track.firstFrame + 25_000, radius: 4_000
+            )
+            XCTAssertEqual(result?.match.stemIndex, track.firstFrame + 24_000)
+            XCTAssertEqual(try XCTUnwrap(result?.gain), 1, accuracy: 0.001)
+            tracks.append(track)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        try writer.write(left: chunk, right: chunk, at: 0)
+        try writer.finish()
+        try FileManager.default.moveItem(at: url, to: destination)
+        let stale = await service.loadStem(for: song, graphSampleRate: 44_100, preview: window)
+        XCTAssertNil(stale)
+        for track in tracks {
+            let loaded = await service.loadStem(for: song, graphSampleRate: track.sampleRate)
+            let full = try XCTUnwrap(loaded)
+            let control = KaraokeRenderControl()
+            control.installStem(track)
+            let epoch = control.currentEpoch
+            control.publishLock(delta: track.firstFrame + 200, epoch: epoch)
+            XCTAssertEqual(control.renderStem()?.delta, 200)
+            for frame in [1_024, 88_888, 204_800] {
+                XCTAssertEqual(Int(full.samples[2 * (track.firstFrame + frame)]),
+                               Int(track.samples[2 * frame]), accuracy: 2)
+            }
+            control.installStem(full, keepingAlignment: true)
+            XCTAssertEqual(control.currentEpoch, epoch)
+            XCTAssertEqual(control.renderStem()?.delta, track.firstFrame + 200)
+            control.installStem(nil)
+            XCTAssertFalse(control.isStemLocked)
+        }
+    }
+
+    func testIndependentVocalAndBackingGainsInAudioUnit() throws {
+        let control = KaraokeRenderControl()
+        let samples = [Float](repeating: 0.25, count: 8_192)
+        let track = KaraokeStemTrack(left: samples, right: samples, sampleRate: 44_100)
+        defer { withExtendedLifetime(track) { control.installStem(nil) } }
+        control.installStem(track)
+        let unit = try KaraokeVocalReducerUnit(componentDescription: KaraokeVocalReducerUnit.componentDescription)
+        unit.control = control
+        try unit.allocateRenderResources()
+        defer { unit.deallocateRenderResources() }
+        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: unit.outputBusses[0].format, frameCapacity: 128))
+        output.frameLength = 128
+        let render = unit.internalRenderBlock
+        func renderMix(_ vocal: Float, _ backing: Float) throws -> Float {
+            control.reduction = 1 - vocal
+            control.backingGain = backing
+            var flags = AudioUnitRenderActionFlags()
+            var time = AudioTimeStamp()
+            for _ in 0..<2 {
+                let status = render(&flags, &time, 128, 0, output.mutableAudioBufferList, nil) { _, _, frames, _, buffers in
+                    for channel in UnsafeMutableAudioBufferListPointer(buffers) {
+                        let samples = channel.mData!.assumingMemoryBound(to: Float.self)
+                        for i in 0..<Int(frames) { samples[i] = 0.75 }
+                    }
+                    return noErr
+                }
+                XCTAssertEqual(status, noErr)
+            }
+            return try XCTUnwrap(output.floatChannelData)[0][64]
+        }
+        XCTAssertEqual(try renderMix(0, 0), 0.75, accuracy: 0.0001, "unlocked playback stays dry")
+        control.publishLock(delta: 0, epoch: control.currentEpoch)
+        XCTAssertEqual(try renderMix(0, 1), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(try renderMix(1, 0), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(try renderMix(0.8, 0.2), 0.3, accuracy: 0.0001)
+        XCTAssertEqual(try renderMix(0, 0), 0, accuracy: 0.0001)
+        XCTAssertEqual(try renderMix(1, 1), 0.75, accuracy: 0.0001)
+        control.stemScale = 0.5
+        XCTAssertEqual(try renderMix(0, 1), 0.625, accuracy: 0.0001)
+        control.markDiscontinuity()
+        XCTAssertEqual(try renderMix(1, 0), 0.75, accuracy: 0.0001, "seek invalidates the previous vocal position")
+        XCTAssertFalse(control.isStemLocked)
+        control.installStem(nil)
+        XCTAssertEqual(control.backingGain, 1)
+    }
+
     func testConfiguredRealModelCompletesStreamingPipeline() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let modelPath = environment["PRIMUSE_TEST_KARAOKE_MODEL"],
@@ -186,6 +292,14 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         let samples = try readAudio(destination)
         XCTAssertEqual(samples.left, samples.right)
         XCTAssertGreaterThan(samples.left.map(abs).max() ?? 0, 0.1)
+    }
+
+    func testDecoderFallbackNeverRetriesCancellationLimitsOrDiskFailures() {
+        XCTAssertTrue(KaraokeSeparationService.canRetryDecoding(KaraokeSeparationError.unreadableAudio))
+        XCTAssertTrue(KaraokeSeparationService.canRetryDecoding(NSError(domain: NSOSStatusErrorDomain, code: -50)))
+        XCTAssertFalse(KaraokeSeparationService.canRetryDecoding(CancellationError()))
+        XCTAssertFalse(KaraokeSeparationService.canRetryDecoding(KaraokeSeparationError.tooLong))
+        XCTAssertFalse(KaraokeSeparationService.canRetryDecoding(CocoaError(.fileWriteOutOfSpace)))
     }
 
     func testFFmpegFallbackRejectsUnreadableInput() async throws {

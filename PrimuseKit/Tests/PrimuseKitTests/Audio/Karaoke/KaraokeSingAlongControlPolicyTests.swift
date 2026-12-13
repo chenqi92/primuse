@@ -68,4 +68,22 @@ struct KaraokeSingAlongControlPolicyTests {
         #expect(tap(enabled: true, model: .unsupportedSystem) == .explain(.unsupportedSystem))
         #expect(tap(model: .unsupportedSystem, availability: .appleMusic) == .explain(.unsupportedSystem))
     }
+
+    @Test("Mix controls restore independent gains and preserve existing presets")
+    func mix() {
+        typealias Mix = KaraokeSingAlongMix
+        #expect(Mix(stored: nil, legacy: nil).preset == .instrumental)
+        for preset in KaraokeSingAlongLevel.allCases {
+            let migrated = Mix(stored: nil, legacy: preset.rawValue)
+            #expect(migrated.preset == preset)
+            #expect(migrated.backing == 1)
+        }
+        let custom = Mix(vocal: 0.67, backing: 0.42)
+        #expect(custom.preset == nil)
+        #expect(Mix(stored: custom.stored, legacy: "faint") == custom)
+        #expect(Mix(stored: [.nan, 1], legacy: "soft").preset == .soft)
+        #expect(Mix.adjustedGain(from: 0.75, drag: 100) == 1)
+        #expect(Mix.adjustedGain(from: 0.5, drag: -40) == 0.25)
+        #expect(Mix.adjustedGain(from: 0.1, drag: -80) == 0)
+    }
 }

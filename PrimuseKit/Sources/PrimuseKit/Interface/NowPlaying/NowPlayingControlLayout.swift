@@ -63,10 +63,11 @@ public enum NowPlayingControlAction: String, CaseIterable, Codable, Hashable, Id
     public var duplicatesMenuItem: Bool {
         switch self {
         case .dislike, .sleepTimer, .equalizer, .playbackSpeed, .karaoke,
-             .fullScreen, .addToPlaylist, .share, .cast, .comments, .songRadio, .singAlong:
+             .fullScreen, .addToPlaylist, .share, .cast, .comments, .songRadio:
             true
         // 合成的那一颗不顶替「更多」里的「不喜欢」:那一项标完会切到下一首,这一颗不切。
-        case .like, .likeDislike, .lyrics, .airPlay, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .queueBookmark,
+        // 伴唱键负责开关，「更多」里的伴唱负责调音，两种入口可以同时保留。
+        case .singAlong, .like, .likeDislike, .lyrics, .airPlay, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .queueBookmark,
              .orientation:
             false
         }

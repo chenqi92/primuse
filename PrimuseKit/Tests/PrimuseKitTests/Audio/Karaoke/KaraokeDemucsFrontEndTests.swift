@@ -111,6 +111,59 @@ struct KaraokeDemucsFrontEndTests {
         #expect(accumulator.bufferedFrameCount == 0)
     }
 
+    @Test("Starting in the chorus and seeking twice preserves the sequential overlap mix and cache")
+    func seekDuringSeparation() throws {
+        let input = (0..<523).map { Float(sin(Double($0) * 0.37)) }
+        let plan = KaraokeSeparationPlan(totalLength: input.count, layout: Self.tiny)
+        func output(_ index: Int) -> [Float] {
+            plan.window(plan.segments[index], of: input).enumerated().map {
+                $0.element * 0.5 + Float(index + $0.offset) * 0.001
+            }
+        }
+        var original = KaraokeSeparationAccumulator(plan: plan)
+        for (index, segment) in plan.segments.enumerated() {
+            original.add(segment, left: output(index), right: output(index).map(-))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try KaraokeStemFile.Writer(url: url, sampleRate: 44_100, frames: input.count)
+        var progress = KaraokeStemFile.InProgress(url: url)
+        var cursor = KaraokeSeparationCursor(plan: plan)
+        var stream = KaraokeStreamingSeparationAccumulator(plan: plan)
+        var order: [Int] = []
+        let positions = [207, 209, 520, 4]
+        var next = 0
+        while let step = cursor.next(preferredFrame: positions.dropFirst(order.count).first) {
+            order.append(step.index)
+            if next != step.context.lowerBound {
+                stream = KaraokeStreamingSeparationAccumulator(plan: plan, startingAt: step.context.lowerBound)
+            }
+            for index in step.context.lowerBound...step.index {
+                let segment = plan.segments[index]
+                let chunk = stream.add(segment, left: output(index), right: output(index).map(-))
+                next = index + 1
+                guard index == step.index else { continue }
+                try writer.write(left: chunk.left, right: chunk.right, at: segment.offset)
+                progress.publish(segment.offset..<(segment.offset + chunk.left.count))
+                if order.count == 1 {
+                    #expect(progress.window(at: 0) == nil)
+                    let preview = try #require(progress.window(at: 207))
+                    #expect(preview.range == 180..<225)
+                    #expect(try preview.read() == KaraokeStemFile.encode(left: chunk.left, right: chunk.right, sampleRate: 44_100))
+                    #expect(throws: KaraokeStemFile.Writer.Failure.invalidFrameCount) {
+                        try writer.write(left: [0], right: [0], at: 207)
+                    }
+                    #expect(throws: KaraokeStemFile.Writer.Failure.invalidFrameCount) { try writer.finish() }
+                }
+            }
+        }
+        #expect(Array(order.prefix(4)) == [4, 5, 11, 0])
+        #expect(order.sorted() == Array(plan.segments.indices))
+        try writer.finish()
+        let result = original.finish()
+        #expect(try Data(contentsOf: url) == KaraokeStemFile.encode(left: result.left, right: result.right, sampleRate: 44_100))
+    }
+
     @Test("Streaming output preserves overlap and short tails with bounded storage")
     func streamingBoundaries() {
         for overlap in [0.0, 0.25, 0.5, 0.9] {

@@ -97,7 +97,8 @@ actor KaraokeVocalSeparator {
         outputURL: URL,
         songID: String,
         progress: @Sendable (Double) -> Void,
-        hold: @Sendable () async throws -> Void
+        hold: @Sendable () async throws -> Void,
+        playback: @MainActor @Sendable (Range<Int>?) -> Int? = { _ in nil }
     ) async throws {
         let input = try AVAudioFile(forReading: file.url)
         let plan = KaraokeSeparationPlan(totalLength: file.frames, layout: layout)
@@ -107,30 +108,43 @@ actor KaraokeVocalSeparator {
         let logID = String(songID.prefix(8))
         var workSeconds: TimeInterval = 0
         var waitSeconds: TimeInterval = 0
-        for (index, segment) in plan.segments.enumerated() {
-            try Task.checkCancellation()
-            let waitStartedAt = Date()
-            try await hold()
-            waitSeconds += Date().timeIntervalSince(waitStartedAt)
-            try Task.checkCancellation()
-            let segmentStartedAt = Date()
-            let completed = try autoreleasepool {
-                let window = try Self.readWindow(from: input, segment: segment, totalLength: file.frames, layout: layout)
-                let output = try predict(left: window.left, right: window.right)
+        var cursor = KaraokeSeparationCursor(plan: plan)
+        var preferredFrame = await playback(nil)
+        var nextIndex = 0
+        var finished = 0
+        while let step = cursor.next(preferredFrame: preferredFrame) {
+            if nextIndex != step.context.lowerBound {
+                accumulator = KaraokeStreamingSeparationAccumulator(plan: plan, startingAt: step.context.lowerBound)
+            }
+            for index in step.context.lowerBound...step.index {
                 try Task.checkCancellation()
-                return (
-                    samples: accumulator.add(segment, left: output.stem.left, right: output.stem.right),
-                    timing: output.timing
-                )
+                let waitStartedAt = Date()
+                try await hold()
+                waitSeconds += Date().timeIntervalSince(waitStartedAt)
+                try Task.checkCancellation()
+                let segment = plan.segments[index]
+                let segmentStartedAt = Date()
+                let completed = try autoreleasepool {
+                    let window = try Self.readWindow(from: input, segment: segment, totalLength: file.frames, layout: layout)
+                    let output = try predict(left: window.left, right: window.right)
+                    try Task.checkCancellation()
+                    return (
+                        samples: accumulator.add(segment, left: output.stem.left, right: output.stem.right),
+                        timing: output.timing
+                    )
+                }
+                nextIndex = index + 1
+                workSeconds += Date().timeIntervalSince(segmentStartedAt)
+                guard index == step.index else { continue }
+                try writer.write(left: completed.samples.left, right: completed.samples.right, at: segment.offset)
+                finished += 1
+                if finished == 1 || finished.isMultiple(of: 10) || finished == plan.segments.count {
+                    plog("🎤 Karaoke: \(logID) segment=\(finished)/\(plan.segments.count) offset=\(segment.offset) \(completed.timing.summary) work=\(String(format: "%.2f", workSeconds))s wait=\(String(format: "%.2f", waitSeconds))s elapsed=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s")
+                }
+                progress(Double(finished) / Double(plan.segments.count))
+                preferredFrame = await playback(segment.offset..<(segment.offset + completed.samples.left.count))
+                await Task.yield()
             }
-            try writer.append(left: completed.samples.left, right: completed.samples.right)
-            let seconds = Date().timeIntervalSince(segmentStartedAt)
-            workSeconds += seconds
-            if index == 0 || (index + 1).isMultiple(of: 10) || index + 1 == plan.segments.count {
-                plog("🎤 Karaoke: \(logID) segment=\(index + 1)/\(plan.segments.count) seconds=\(String(format: "%.2f", seconds)) \(completed.timing.summary) work=\(String(format: "%.2f", workSeconds))s wait=\(String(format: "%.2f", waitSeconds))s elapsed=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s")
-            }
-            progress(Double(index + 1) / Double(plan.segments.count))
-            await Task.yield()
         }
         try Task.checkCancellation()
         try writer.finish()

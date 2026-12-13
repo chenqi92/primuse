@@ -1913,18 +1913,10 @@ struct KaraokeResultView: View {
 enum KaraokeSingAlongText {
     static let symbol = "waveform.badge.minus"
 
-    static func levelTitle(_ level: KaraokeSingAlongLevel) -> String {
-        switch level {
-        case .instrumental: String(localized: "sing_along_level_instrumental")
-        case .faint: String(localized: "sing_along_level_faint")
-        case .soft: String(localized: "sing_along_level_soft")
-        }
-    }
-
-    /// 菜单那一行的第二行:起作用时是原唱留多少,没起作用时是在准备什么、为什么不行。
+    /// 伴唱生效时显示两路音量，准备中或不可用时显示当前状态。
     static func summary(
         _ phase: KaraokeSingAlongPhase,
-        level: KaraokeSingAlongLevel,
+        mix: KaraokeSingAlongMix,
         showsProgress: Bool
     ) -> String {
         switch phase {
@@ -1933,9 +1925,9 @@ enum KaraokeSingAlongText {
         case .yieldingToKaraoke:
             return String(localized: "karaoke_title")
         case .idle, .aligning, .active:
-            return levelTitle(level)
+            return mixTitle(mix)
         case .unavailable(let reason):
-            return shortReason(reason) ?? levelTitle(level)
+            return shortReason(reason) ?? mixTitle(mix)
         case .downloadingModel(let fraction):
             let title = String(localized: "karaoke_ai_downloading")
             return showsProgress ? progressText(title, fraction) : title
@@ -2029,33 +2021,5 @@ enum KaraokeSingAlongText {
 
     private static func progressText(_ title: String, _ fraction: Double) -> String {
         "\(title) \(min(1, max(0, fraction)).formatted(.percent.precision(.fractionLength(0))))"
-    }
-}
-
-/// 播放页「更多」里的「伴唱」(#377):一层子菜单,开关、原唱留多少,以及此刻为什么还是原唱。
-/// 选一档原唱音量也就打开了伴唱。子菜单里点了不收起,能连着改。
-struct KaraokeSingAlongMenu: View {
-    @Environment(AudioPlayerService.self) private var player
-
-    private var singAlong: KaraokeSingAlong { .shared }
-
-    var body: some View {
-        // 电台、环境声没有「这首歌」可换。
-        if !player.isLiveRadio, !player.currentItemIsAmbient {
-            let phase = singAlong.menuPhase
-            Menu {
-                KaraokeSingAlongMenuItems()
-            } label: {
-                Label {
-                    Text("sing_along_title")
-                    Text(verbatim: KaraokeSingAlongText.summary(phase, level: singAlong.level, showsProgress: false))
-                } icon: {
-                    Image(systemName: KaraokeSingAlongText.symbol)
-                }
-            }
-            #if os(iOS)
-            .menuActionDismissBehavior(.disabled)
-            #endif
-        }
     }
 }

@@ -269,6 +269,8 @@ final class KaraokeSeparationService {
     @ObservationIgnored private var jobs: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var jobIDs: [String: UUID] = [:]
     @ObservationIgnored private let preparationGate = KaraokePreparationGate()
+    // Only the job holding the preparation gate can write a partial file.
+    @ObservationIgnored private var liveStem: (songID: String, file: KaraokeStemFile.InProgress)?
     @ObservationIgnored private var downloadTask: Task<Void, Never>?
     @ObservationIgnored private var onsetCache: [String: [KaraokeOnset]] = [:]
     @ObservationIgnored private var separatorIdleUnloadTask: Task<Void, Never>?
@@ -485,21 +487,25 @@ extension KaraokeSeparationService {
                     self.scheduleIdleSeparatorUnloadIfNeeded()
                 }
             }
+            var stage = "queue"
             do {
                 try await self.preparationGate.acquire(jobID)
                 defer { self.preparationGate.release(jobID) }
                 try Task.checkCancellation()
                 plog("🎤 Karaoke: \(logID) stage=queue ready elapsed=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s")
+                stage = "model"
                 let modelStartedAt = Date()
                 plog("🎤 Karaoke: \(logID) stage=model begin")
                 try await self.holdWhileUnavailable(song.id)
                 let separator = try await self.loadSeparator()
                 plog("🎤 Karaoke: \(logID) stage=model ready elapsed=\(String(format: "%.2f", Date().timeIntervalSince(modelStartedAt)))s")
                 try Task.checkCancellation()
+                stage = "audio"
                 let audioStartedAt = Date()
                 plog("🎤 Karaoke: \(logID) stage=audio begin")
                 let file = try await audioFile()
                 plog("🎤 Karaoke: \(logID) stage=audio ready elapsed=\(String(format: "%.2f", Date().timeIntervalSince(audioStartedAt)))s ownership=\(file.removeAfterDecoding ? "temporary" : "borrowed")")
+                stage = "decode"
                 let decodeStartedAt = Date()
                 plog("🎤 Karaoke: \(logID) stage=decode begin")
                 let audio = try await Self.decodeModelAudioFile(
@@ -511,12 +517,17 @@ extension KaraokeSeparationService {
                 guard self.jobIDs[song.id] == jobID else { throw CancellationError() }
                 self.songStates[song.id] = .separating(0)
                 let songID = song.id
+                stage = "inference"
                 let inferenceStartedAt = Date()
                 plog("🎤 Karaoke: \(logID) stage=inference begin")
                 try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let temporaryStem = destination.deletingLastPathComponent()
                     .appendingPathComponent("\(jobID.uuidString).partial")
-                defer { try? FileManager.default.removeItem(at: temporaryStem) }
+                self.liveStem = (songID, .init(url: temporaryStem))
+                defer {
+                    if self.liveStem?.file.url == temporaryStem { self.liveStem = nil }
+                    try? FileManager.default.removeItem(at: temporaryStem)
+                }
                 try await separator.separateVocals(
                     file: audio, outputURL: temporaryStem, songID: songID,
                     progress: { fraction in
@@ -528,11 +539,21 @@ extension KaraokeSeparationService {
                     },
                     hold: { [weak self] in
                         try await self?.holdWhileUnavailable(songID)
+                    },
+                    playback: { [weak self] range in
+                        #if !os(tvOS)
+                        guard let self, self.jobIDs[songID] == jobID else { return nil }
+                        if let range { self.liveStem?.file.publish(range) }
+                        return KaraokeSingAlong.shared.playbackFrame(for: songID)
+                        #else
+                        return nil
+                        #endif
                     }
                 )
                 plog("🎤 Karaoke: \(logID) stage=inference ready elapsed=\(String(format: "%.2f", Date().timeIntervalSince(inferenceStartedAt)))s")
                 try Task.checkCancellation()
                 guard self.jobIDs[song.id] == jobID else { throw CancellationError() }
+                stage = "write"
                 let writeStartedAt = Date()
                 if FileManager.default.fileExists(atPath: destination.path) {
                     _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporaryStem)
@@ -549,7 +570,7 @@ extension KaraokeSeparationService {
                 case is CancellationError:
                     self.songStates[song.id] = nil
                 case KaraokeSeparationError.unreadableAudio, KaraokeSeparationError.tooLong:
-                    plog("⚠️ Karaoke: \(logID) unsupported reason=\(error) format=\(song.fileFormat.rawValue) duration=\(Int(song.duration))s")
+                    plog("⚠️ Karaoke: \(logID) unsupported stage=\(stage) reason=\(error) format=\(song.fileFormat.rawValue) duration=\(Int(song.duration))s")
                     self.songStates[song.id] = .unsupported
                 case KaraokeSeparationError.modelIncomplete:
                     self.songStates[song.id] = nil
@@ -558,7 +579,7 @@ extension KaraokeSeparationService {
                     self.modelState = .failed
                 default:
                     let nsError = error as NSError
-                    plog("⚠️ Karaoke: separation failed for \(logID) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
+                    plog("⚠️ Karaoke: separation failed for \(logID) stage=\(stage) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
                     self.songFailureReasons[song.id] = error.localizedDescription
                     self.songStates[song.id] = .failed
                 }
@@ -603,18 +624,28 @@ extension KaraokeSeparationService {
         onsetCache[song.id] = nil
     }
 
-    /// The cached stem resampled to the playback graph's rate.
     #if !os(tvOS)
-    func loadStem(for song: Song, graphSampleRate: Double) async -> KaraokeStemTrack? {
+    func preview(for songID: String, at frame: Int) -> KaraokeStemFile.Preview? {
+        guard liveStem?.songID == songID else { return nil }
+        return liveStem?.file.window(at: frame)
+    }
+
+    /// Read a complete track or a published interval at the playback graph's rate.
+    func loadStem(
+        for song: Song, graphSampleRate: Double, preview: KaraokeStemFile.Preview? = nil
+    ) async -> KaraokeStemTrack? {
         let url = Self.stemURL(for: song)
         let task = Task.detached(priority: .userInitiated) { () -> KaraokeStemTrack? in
             do {
                 // 记下最近用过:缓存超上限时从最久没用的删起(`trimCache`)。
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-                let reader = try KaraokeStemPCMReader(url: url)
+                if preview == nil {
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+                }
+                try Task.checkCancellation()
+                let reader = try KaraokeStemPCMReader(url: url, preview: preview)
                 guard graphSampleRate.isFinite, graphSampleRate > 0 else { return nil }
                 let capacity = Int(ceil(Double(reader.frames) * graphSampleRate / reader.sampleRate)) + 4096
-                return try KaraokeStemTrack(sampleRate: graphSampleRate, frameCapacity: capacity) { storage in
+                return try KaraokeStemTrack(sampleRate: graphSampleRate, frameCapacity: capacity, preview: preview) { storage in
                     var offset = 0
                     return try Self.readStemPCM(reader, sampleRate: graphSampleRate) { left, right, count in
                         guard offset + count <= capacity else { throw KaraokeSeparationError.unreadableAudio }
@@ -789,6 +820,7 @@ extension KaraokeSeparationService {
         for job in jobs.values { job.cancel() }
         jobs.removeAll()
         jobIDs.removeAll()
+        liveStem = nil
         songStates.removeAll()
         songFailureReasons.removeAll()
         holdReasons.removeAll()
@@ -848,8 +880,8 @@ private final class KaraokeStemPCMReader: @unchecked Sendable {
     private let buffer: AVAudioPCMBuffer
     private var offset = 0
 
-    init(url: URL) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+    init(url: URL, preview: KaraokeStemFile.Preview? = nil) throws {
+        let data = try preview?.read() ?? Data(contentsOf: url, options: .mappedIfSafe)
         guard let header = KaraokeStemFile.header(of: data), header.sampleRate > 0,
               let format = AVAudioFormat(standardFormatWithSampleRate: header.sampleRate, channels: 2),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {

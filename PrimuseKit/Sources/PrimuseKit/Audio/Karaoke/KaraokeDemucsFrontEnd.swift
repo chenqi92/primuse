@@ -421,8 +421,10 @@ public struct KaraokeStreamingSeparationAccumulator: Sendable {
     private var head = 0
     private var nextSegmentIndex = 0
 
-    public init(plan: KaraokeSeparationPlan) {
+    public init(plan: KaraokeSeparationPlan, startingAt index: Int = 0) {
+        precondition((0...plan.segments.count).contains(index))
         self.plan = plan
+        nextSegmentIndex = index
         let capacity = min(plan.totalLength, plan.layout.segmentLength)
         left = [Float](repeating: 0, count: capacity)
         right = left
@@ -465,5 +467,44 @@ public struct KaraokeStreamingSeparationAccumulator: Sendable {
         head = (head + count) % capacity
         bufferedFrameCount = segment.offset + segment.length - nextOffset
         return (completedLeft, completedRight)
+    }
+}
+
+/// Each job emits a disjoint stride. After a seek, replay only the overlapping
+/// context needed for that stride to match a sequential separation exactly.
+public struct KaraokeSeparationCursor: Sendable {
+    public struct Step: Sendable {
+        public let context: Range<Int>
+        public let index: Int
+    }
+
+    private let plan: KaraokeSeparationPlan
+    private var pending: IndexSet
+    private var nextIndex = 0
+
+    public init(plan: KaraokeSeparationPlan) {
+        self.plan = plan
+        pending = IndexSet(integersIn: plan.segments.indices)
+    }
+
+    public mutating func next(preferredFrame: Int?) -> Step? {
+        guard let first = pending.first else { return nil }
+        let segments = plan.segments
+        let index: Int
+        if let frame = preferredFrame, (0..<plan.totalLength).contains(frame),
+           let current = segments.lastIndex(where: { $0.offset <= frame }) {
+            index = pending.integerGreaterThanOrEqualTo(current) ?? first
+        } else {
+            index = pending.contains(nextIndex) ? nextIndex : first
+        }
+        var start = index
+        if index != nextIndex {
+            while start > 0, segments[start - 1].offset + segments[start - 1].length > segments[index].offset {
+                start -= 1
+            }
+        }
+        pending.remove(index)
+        nextIndex = index + 1
+        return Step(context: start..<index, index: index)
     }
 }

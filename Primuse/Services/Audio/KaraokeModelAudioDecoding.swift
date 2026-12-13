@@ -51,81 +51,36 @@ extension KaraokeSeparationService {
             var completed = false
             defer { if !completed { try? FileManager.default.removeItem(at: destination) } }
             try Task.checkCancellation()
-            guard let opened = openForDecoding(file) else {
-                #if os(tvOS)
-                throw KaraokeSeparationError.unreadableAudio
-                #else
-                // 系统解码器打不开的格式(APE、DSD、WavPack、WMA、Opus……):照播放时的兜底解码器读。
-                let written = try await decodeWithFFmpeg(url: file.url, start: start, end: end, to: destination)
-                completed = true
-                return KaraokeModelAudioFile(url: destination, frames: written)
-                #endif
-            }
-            defer {
-                if let repairedCopy = opened.repairedCopy { try? FileManager.default.removeItem(at: repairedCopy) }
-            }
-            let sourceFile = opened.audioFile
-            let rate = sourceFile.processingFormat.sampleRate
-            let firstFrame = AVAudioFramePosition(((start ?? 0) * rate).rounded())
-            let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? sourceFile.length
-            let frames = max(0, min(sourceFile.length, lastFrame) - firstFrame)
-            guard firstFrame >= 0, frames > 0 else { throw KaraokeSeparationError.unreadableAudio }
-            guard Double(frames) / rate <= maximumDuration else { throw KaraokeSeparationError.tooLong }
-            sourceFile.framePosition = firstFrame
-            let reader = try KaraokeModelAudioReader(file: sourceFile, remaining: frames)
-            guard let targetFormat = AVAudioFormat(standardFormatWithSampleRate: modelSampleRate, channels: 2) else {
-                throw KaraokeSeparationError.unreadableAudio
-            }
-            let outputFile = try AVAudioFile(forWriting: destination, settings: targetFormat.settings)
-            var written = 0
-            if abs(rate - modelSampleRate) < 0.5 {
-                while let buffer = try reader.read(frames: 8192) {
+            if let opened = openForDecoding(file) {
+                defer {
+                    if let repairedCopy = opened.repairedCopy { try? FileManager.default.removeItem(at: repairedCopy) }
+                }
+                do {
+                    let frames = try decodeNative(opened.audioFile, start: start, end: end, to: destination)
+                    completed = true
+                    return KaraokeModelAudioFile(url: destination, frames: frames)
+                } catch let failure as ModelAudioWriteFailure {
+                    throw failure.underlying
+                } catch {
+                    #if os(tvOS)
+                    throw error
+                    #else
                     try Task.checkCancellation()
-                    try outputFile.write(from: buffer)
-                    written += Int(buffer.frameLength)
-                }
-            } else {
-                guard let converter = AVAudioConverter(from: reader.stereoFormat, to: targetFormat),
-                      let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 8192) else {
-                    throw KaraokeSeparationError.unreadableAudio
-                }
-                var emptyPasses = 0
-                while true {
-                    try Task.checkCancellation()
-                    output.frameLength = 0
-                    var conversionError: NSError?
-                    let status = converter.convert(to: output, error: &conversionError) { count, inputStatus in
-                        do {
-                            guard let buffer = try reader.read(frames: count) else {
-                                inputStatus.pointee = .endOfStream
-                                return nil
-                            }
-                            inputStatus.pointee = .haveData
-                            return buffer
-                        } catch {
-                            reader.failure = error
-                            inputStatus.pointee = .endOfStream
-                            return nil
-                        }
-                    }
-                    if let failure = reader.failure { throw failure }
-                    if let conversionError { throw conversionError }
-                    guard status != .error else { throw KaraokeSeparationError.unreadableAudio }
-                    if output.frameLength > 0 {
-                        try outputFile.write(from: output)
-                        written += Int(output.frameLength)
-                        emptyPasses = 0
-                    } else {
-                        emptyPasses += 1
-                    }
-                    if status == .endOfStream { break }
-                    guard emptyPasses < 3 else { throw KaraokeSeparationError.unreadableAudio }
+                    guard canRetryDecoding(error) else { throw error }
+                    // Some containers open successfully but fail on the first packet or seek.
+                    // The native writer has closed. Never combine its partial PCM with a retry.
+                    plog("🎤 Karaoke: native decode failed, retrying .\(file.url.pathExtension) with FFmpeg code=\((error as NSError).code)")
+                    #endif
                 }
             }
+            #if os(tvOS)
+            throw KaraokeSeparationError.unreadableAudio
+            #else
             try Task.checkCancellation()
-            guard written > 0 else { throw KaraokeSeparationError.unreadableAudio }
+            let written = try await decodeWithFFmpeg(url: file.url, start: start, end: end, to: destination)
             completed = true
             return KaraokeModelAudioFile(url: destination, frames: written)
+            #endif
         }
         do {
             let result = try await withTaskCancellationHandler {
@@ -137,6 +92,91 @@ extension KaraokeSeparationService {
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
+    }
+
+    #if !os(tvOS)
+    nonisolated static func canRetryDecoding(_ error: Error) -> Bool {
+        if case KaraokeSeparationError.unreadableAudio = error { return true }
+        let domain = (error as NSError).domain
+        return domain == NSOSStatusErrorDomain || domain == AVFoundationErrorDomain
+    }
+    #endif
+
+    // AVAudioFile uses the same error domain for the input and the temporary
+    // file. Switching decoders cannot recover a failed write.
+    private struct ModelAudioWriteFailure: Error {
+        let underlying: Error
+    }
+
+    private nonisolated static func writingModelAudio<T>(_ write: () throws -> T) throws -> T {
+        do { return try write() }
+        catch { throw ModelAudioWriteFailure(underlying: error) }
+    }
+
+    private nonisolated static func decodeNative(
+        _ sourceFile: AVAudioFile, start: TimeInterval?, end: TimeInterval?, to destination: URL
+    ) throws -> Int {
+        let rate = sourceFile.processingFormat.sampleRate
+        guard rate.isFinite, rate > 0 else { throw KaraokeSeparationError.unreadableAudio }
+        let firstFrame = AVAudioFramePosition(((start ?? 0) * rate).rounded())
+        let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? sourceFile.length
+        let frames = max(0, min(sourceFile.length, lastFrame) - firstFrame)
+        guard firstFrame >= 0, frames > 0 else { throw KaraokeSeparationError.unreadableAudio }
+        guard Double(frames) / rate <= maximumDuration else { throw KaraokeSeparationError.tooLong }
+        sourceFile.framePosition = firstFrame
+        let reader = try KaraokeModelAudioReader(file: sourceFile, remaining: frames)
+        guard let targetFormat = AVAudioFormat(standardFormatWithSampleRate: modelSampleRate, channels: 2) else {
+            throw KaraokeSeparationError.unreadableAudio
+        }
+        let outputFile = try writingModelAudio { try AVAudioFile(forWriting: destination, settings: targetFormat.settings) }
+        var written = 0
+        if abs(rate - modelSampleRate) < 0.5 {
+            while let buffer = try reader.read(frames: 8192) {
+                try Task.checkCancellation()
+                try writingModelAudio { try outputFile.write(from: buffer) }
+                written += Int(buffer.frameLength)
+            }
+        } else {
+            guard let converter = AVAudioConverter(from: reader.stereoFormat, to: targetFormat),
+                  let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 8192) else {
+                throw KaraokeSeparationError.unreadableAudio
+            }
+            var emptyPasses = 0
+            while true {
+                try Task.checkCancellation()
+                output.frameLength = 0
+                var conversionError: NSError?
+                let status = converter.convert(to: output, error: &conversionError) { count, inputStatus in
+                    do {
+                        guard let buffer = try reader.read(frames: count) else {
+                            inputStatus.pointee = .endOfStream
+                            return nil
+                        }
+                        inputStatus.pointee = .haveData
+                        return buffer
+                    } catch {
+                        reader.failure = error
+                        inputStatus.pointee = .endOfStream
+                        return nil
+                    }
+                }
+                if let failure = reader.failure { throw failure }
+                if let conversionError { throw conversionError }
+                guard status != .error else { throw KaraokeSeparationError.unreadableAudio }
+                if output.frameLength > 0 {
+                    try writingModelAudio { try outputFile.write(from: output) }
+                    written += Int(output.frameLength)
+                    emptyPasses = 0
+                } else {
+                    emptyPasses += 1
+                }
+                if status == .endOfStream { break }
+                guard emptyPasses < 3 else { throw KaraokeSeparationError.unreadableAudio }
+            }
+        }
+        try Task.checkCancellation()
+        guard written > 0 else { throw KaraokeSeparationError.unreadableAudio }
+        return written
     }
 
     /// Full-buffer access remains for stem export; separation reads the prepared file by segment.
