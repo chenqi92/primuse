@@ -71,11 +71,10 @@ public struct KaraokeLyricsSnapshot: Equatable, Sendable {
         let windows = KaraokeLineWindowPolicy.windows(in: lines)
         let byIndex = Dictionary(uniqueKeysWithValues: windows.map { ($0.lineIndex, $0) })
         var inferred = false
+        let hasExplicitVoice = lines.contains { $0.voice != .primary }
         self.lines = lines.enumerated().map { index, line in
             guard let window = byIndex[index] else { return line }
-            if let overlay, let syllables = overlay.syllables(for: line) {
-                var timed = line
-                timed.syllables = syllables
+            if let overlay, let timed = overlay.applying(to: line, preservesExplicitVoice: hasExplicitVoice) {
                 inferred = inferred || overlay.tier.isAudioBacked
                 return timed
             }
@@ -413,16 +412,23 @@ public enum SimulatedWordLyricsPolicy {
         var displayed = lines
         var isSimulated = false
         var appliedTier: WordTimingTier?
+        let hasExplicitVoice = lines.contains { $0.voice != .primary }
         for window in windows(in: lines, enabled: enabled, isSpokenWord: isSpokenWord) {
             let line = lines[window.lineIndex]
-            if let overlay, let aligned = overlay.syllables(for: line) {
-                var timed = line
-                timed.syllables = aligned
+            if let overlay, let timed = overlay.applying(to: line, preservesExplicitVoice: hasExplicitVoice) {
                 displayed[window.lineIndex] = timed
                 isSimulated = true
                 appliedTier = max(appliedTier ?? overlay.tier, overlay.tier)
             } else {
-                let timed = KaraokeSweepPolicy.sweepLine(line, window: window)
+                var timed = KaraokeSweepPolicy.sweepLine(line, window: window)
+                if (timed.romanizationSyllables?.isEmpty ?? true),
+                   let syls = timed.syllables,
+                   let projected = LyricAcousticStructureInference.projectRomanizationSyllables(
+                       romanization: timed.romanization,
+                       onto: syls
+                   ) {
+                    timed.romanizationSyllables = projected
+                }
                 displayed[window.lineIndex] = timed
                 if timed.isWordLevel {
                     isSimulated = true

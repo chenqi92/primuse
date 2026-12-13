@@ -1,0 +1,668 @@
+{
+  "keywords": {
+    "receiver": ["AV", "receiver", "功放", "功擴"],
+    "amplifier": ["stereo", "amplifier", "功放", "擴音機"],
+    "bar": ["soundbar", "回音壁", "条形音箱", "條形音箱", "声霸", "聲霸"],
+    "cinema": ["home", "theater", "theatre", "家庭影院", "家庭劇院"],
+    "wireless": ["wireless", "无线音箱", "無線喇叭"],
+    "bookshelf": ["bookshelf", "书架箱", "書架喇叭"],
+    "floor": ["floorstanding", "tower", "落地箱", "落地喇叭"],
+    "television": ["TV", "电视", "電視"],
+    "custom": []
+  },
+  "brands": [
+    {
+      "brand": "Denon",
+      "aliases": ["天龙", "天龍", "tianlong"],
+      "sources": [
+        "https://www.denon.com/online-manuals.html",
+        "https://www.denon.com/zh-cn/category/x-series-av-receivers/",
+        "https://www.denon.com/en-us/category/av-receivers/"
+      ],
+      "families": [
+        {
+          "kind": "receiver",
+          "models": [
+            "AVR-X3800H",
+            "AVC-X3800H",
+            "AVR-X4800H",
+            "AVC-X4800H",
+            "AVR-X2800H",
+            "AVR-X1800H",
+            "AVR-X6800H",
+            "AVC-X6800H",
+            "AVR-X3900H",
+            "AVR-X2900H",
+            "AVR-X3700H",
+            "AVC-X3700H",
+            "AVR-X4700H",
+            "AVC-X4700H",
+            "AVR-X6700H",
+            "AVC-X6700H",
+            "AVR-X2700H",
+            "AVR-X1700H",
+            "AVR-X1600H",
+            "AVR-X2600H",
+            "AVR-X3600H",
+            "AVR-X4500H",
+            "AVC-X6500H",
+            "AVR-X1500H",
+            "AVR-X2500H",
+            "AVR-X3500H",
+            "AVR-X1400H",
+            "AVR-X2400H",
+            "AVR-X3400H",
+            "AVR-X4400H",
+            "AVR-X6400H",
+            "AVR-X1300W",
+            "AVR-X2300W",
+            "AVR-X3300W",
+            "AVR-X4300H",
+            "AVR-X6300H",
+            "AVR-X1200W",
+            "AVR-X2200W",
+            "AVR-X3200W",
+            "AVR-X4200W",
+            "AVR-X6200W",
+            "AVR-X1100W",
+            "AVR-X2100W",
+            "AVR-X3100W",
+            "AVR-X4100W",
+            "AVR-X5200W",
+            "AVR-X7200WA",
+            "AVR-X8500H",
+            "AVC-X8500H",
+            "AVR-X8500HA",
+            "AVC-X8500HA",
+            "AVR-A1H",
+            "AVC-A1H",
+            "AVR-A10H",
+            "AVC-A10H",
+            "AVR-A110",
+            "AVC-A110",
+            "AVR-S980H",
+            "AVR-S970H",
+            "AVR-S960H",
+            "AVR-S950H",
+            "AVR-S770H",
+            "AVR-S760H",
+            "AVR-S750H",
+            "AVR-S670H",
+            "AVR-S660H",
+            "AVR-S650H",
+            "AVR-X580BT",
+            "AVR-X550BT",
+            "AVR-X540BT",
+            "AVR-X520BT",
+            "AVR-X250BT",
+            "DRA-900H",
+            "DRA-800H"
+          ]
+        },
+        {
+          "kind": "bar",
+          "models": [
+            "Home Sound Bar 550",
+            "DHT-S517",
+            "DHT-S218",
+            "DHT-S217",
+            "DHT-S216",
+            "DHT-S316",
+            "DHT-S416",
+            "DHT-S716H"
+          ]
+        },
+        {
+          "kind": "wireless",
+          "models": [
+            "Home 150",
+            "Home 250",
+            "Home 350",
+            "Home 200",
+            "Home 400",
+            "Home 600",
+            "HEOS 1",
+            "HEOS 3",
+            "HEOS 5",
+            "HEOS 7"
+          ]
+        },
+        {
+          "kind": "amplifier",
+          "models": [
+            "Home Amp",
+            "PMA-900HNE",
+            "PMA-600NE",
+            "PMA-1700NE",
+            "PMA-1600NE",
+            "PMA-3000NE",
+            "PMA-2500NE",
+            "PMA-A110",
+            "PMA-50",
+            "HEOS Amp",
+            "HEOS Amp HS2",
+            "RCD-M41",
+            "RCD-M40",
+            "CEOL N12DAB",
+            "CEOL N11DAB",
+            "CEOL N10",
+            "CEOL N9"
+          ]
+        }
+      ],
+      "names": {
+        "Home Sound Bar 550": "Home 550"
+      }
+    },
+    {
+      "brand": "Sony",
+      "aliases": ["索尼", "suoni"],
+      "sources": [
+        "https://www.sony.com/electronics/support/articles/00345716",
+        "https://www.sony.com/electronics/support/articles/00285416",
+        "https://www.sony.com/electronics/support/articles/00149845",
+        "https://www.sony.com/electronics/support/articles/00352200",
+        "https://www.sony.com/electronics/support/speakers-wired-speakers",
+        "https://www.sony.com/electronics/support/audio-components-receivers-amplifiers"
+      ],
+      "families": [
+        {
+          "kind": "bar",
+          "models": [
+            "HT-A7000",
+            "HT-A5000",
+            "HT-A3000",
+            "HT-A9000",
+            "HT-A8000",
+            "HT-A7100",
+            "HT-B600",
+            "HT-B500",
+            "HT-S2000",
+            "HT-S400",
+            "HT-G700",
+            "HT-X8500",
+            "HT-Z9F",
+            "HT-ZF9",
+            "HT-S350",
+            "HT-S100F",
+            "HT-S200F",
+            "HT-ST5000",
+            "HT-NT5",
+            "HT-NT3",
+            "HT-ST7",
+            "HT-ST9",
+            "HT-MT300",
+            "HT-MT500",
+            "HT-X9000F",
+            "HT-XF9000",
+            "HT-SF150",
+            "HT-SF200"
+          ]
+        },
+        {
+          "kind": "cinema",
+          "models": [
+            "HT-A9M2",
+            "HT-A9",
+            "HT-A8",
+            "HT-S60",
+            "HT-S40R",
+            "HT-S20R",
+            "HT-S500RF",
+            "HT-S700RF",
+            "HT-RT3",
+            "HT-RT4",
+            "HT-RT5",
+            "HT-AX7"
+          ]
+        },
+        {
+          "kind": "receiver",
+          "models": [
+            "STR-AN1000",
+            "TA-AN1000",
+            "STR-DH790",
+            "STR-DH590",
+            "STR-DN1080",
+            "STR-AZ1000ES",
+            "STR-AZ3000ES",
+            "STR-AZ5000ES",
+            "STR-AZ7000ES",
+            "STR-DH550",
+            "STR-DH750",
+            "STR-DH520",
+            "STR-DH190"
+          ]
+        },
+        {
+          "kind": "bookshelf",
+          "models": [
+            "SS-CS5",
+            "SS-CS5M2"
+          ]
+        },
+        {
+          "kind": "floor",
+          "models": [
+            "SS-CS3",
+            "SS-CS3M2",
+            "SS-F6000",
+            "SS-F5000",
+            "SS-AR1",
+            "SS-AR2"
+          ]
+        },
+        {
+          "kind": "wireless",
+          "models": [
+            "SRS-RA3000",
+            "SRS-RA5000",
+            "SRS-ULT10",
+            "SRS-ULT30",
+            "SRS-ULT50",
+            "SRS-ULT70",
+            "SRS-ULT1000",
+            "SRS-ULT900",
+            "SRS-ULT900AC",
+            "SRS-XB100",
+            "SRS-XB13",
+            "SRS-XB23",
+            "SRS-XB33",
+            "SRS-XB43",
+            "SRS-XE200",
+            "SRS-XE300",
+            "SRS-XG300",
+            "SRS-XG500",
+            "SRS-XP500",
+            "SRS-XP700",
+            "SRS-XV500",
+            "SRS-XV800",
+            "SRS-XV900"
+          ]
+        }
+      ],
+      "names": {
+        "HT-A9000": "BRAVIA Theatre Bar 9",
+        "HT-A8000": "BRAVIA Theatre Bar 8",
+        "HT-A7100": "BRAVIA Theatre Bar 7",
+        "HT-B600": "BRAVIA Theatre Bar 6",
+        "HT-B500": "BRAVIA Theatre Bar 5",
+        "HT-A9M2": "BRAVIA Theatre Quad",
+        "HT-A8": "BRAVIA Theatre Trio",
+        "HT-S60": "BRAVIA Theatre System 6",
+        "SRS-ULT10": "ULT FIELD 1",
+        "SRS-ULT30": "ULT FIELD 3",
+        "SRS-ULT50": "ULT FIELD 5",
+        "SRS-ULT70": "ULT FIELD 7",
+        "SRS-ULT1000": "ULT TOWER 10",
+        "SRS-ULT900": "ULT TOWER 9",
+        "SRS-ULT900AC": "ULT TOWER 9AC"
+      }
+    },
+    {
+      "brand": "Apple",
+      "aliases": ["苹果", "蘋果", "pingguo"],
+      "sources": [
+        "https://support.apple.com/en-us/101609"
+      ],
+      "families": [
+        {
+          "kind": "wireless",
+          "models": [
+            "HomePod mini",
+            "HomePod 2",
+            "HomePod 1"
+          ]
+        }
+      ],
+      "names": {
+        "HomePod 2": "HomePod 2nd generation",
+        "HomePod 1": "HomePod 1st generation"
+      }
+    },
+    {
+      "brand": "Bose",
+      "aliases": ["博士", "boshi"],
+      "sources": [
+        "https://www.bose.com/p/home-theater/bose-tv-speaker/TVSPKR-SOUNDBAR.html"
+      ],
+      "families": [
+        {
+          "kind": "bar",
+          "models": [
+            "Smart Ultra Soundbar",
+            "Smart Soundbar 900",
+            "Smart Soundbar 600",
+            "Smart Soundbar 300",
+            "Soundbar 700",
+            "Soundbar 500",
+            "TV Speaker"
+          ]
+        },
+        {
+          "kind": "wireless",
+          "models": [
+            "Home Speaker 500",
+            "Home Speaker 300"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Sonos",
+      "aliases": ["搜诺思", "搜諾思", "suonuosi"],
+      "sources": [
+        "https://www.sonos.com/en-gb/support/by-product"
+      ],
+      "families": [
+        {
+          "kind": "bar",
+          "models": [
+            "Arc Ultra",
+            "Arc",
+            "Beam (Gen 2)",
+            "Beam (Gen 1)",
+            "Ray",
+            "Playbar",
+            "Playbase"
+          ]
+        },
+        {
+          "kind": "wireless",
+          "models": [
+            "Era 300",
+            "Era 100",
+            "Five",
+            "One",
+            "One SL",
+            "Move 2",
+            "Move",
+            "Roam 2",
+            "Roam",
+            "Roam SL"
+          ]
+        },
+        {
+          "kind": "amplifier",
+          "models": [
+            "Amp"
+          ]
+        }
+      ],
+      "names": {
+        "Beam (Gen 2)": "Beam 2",
+        "Beam (Gen 1)": "Beam 1"
+      }
+    },
+    {
+      "brand": "Marantz",
+      "aliases": ["马兰士", "馬蘭士", "malanshi"],
+      "sources": [
+        "https://www.marantz.com/en/support/online-manuals.html"
+      ],
+      "families": [
+        {
+          "kind": "receiver",
+          "models": [
+            "CINEMA 30",
+            "CINEMA 40",
+            "CINEMA 50",
+            "CINEMA 60",
+            "CINEMA 70s",
+            "NR1200",
+            "NR1510",
+            "NR1711",
+            "NR1710",
+            "NR1609",
+            "SR5015",
+            "SR5014",
+            "SR5013",
+            "SR6015",
+            "SR6014",
+            "SR6013",
+            "SR7015",
+            "SR7013",
+            "SR8015",
+            "SR8012"
+          ]
+        },
+        {
+          "kind": "amplifier",
+          "models": [
+            "MODEL 10",
+            "MODEL 30",
+            "MODEL 40n",
+            "MODEL 50",
+            "MODEL 60n",
+            "MODEL M1",
+            "MODEL M4"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Yamaha",
+      "aliases": ["雅马哈", "雅馬哈"],
+      "sources": [
+        "https://usa.yamaha.com/audio/home-audio/products/av-receivers-amps/",
+        "https://usa.yamaha.com/audio/home-audio/products/sound-bar/"
+      ],
+      "families": [
+        {
+          "kind": "receiver",
+          "models": [
+            "RX-A8A",
+            "RX-A6A",
+            "RX-A4A",
+            "RX-A2A",
+            "RX-V6A",
+            "RX-V4A",
+            "RX-V385",
+            "TSR-700",
+            "TSR-400"
+          ]
+        },
+        {
+          "kind": "bar",
+          "models": [
+            "SR-X90A",
+            "SR-X50A",
+            "SR-X40A",
+            "SR-B40A",
+            "SR-B30A",
+            "SR-B20A",
+            "SR-C30A",
+            "SR-C20A",
+            "YAS-209",
+            "YAS-109"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Onkyo",
+      "aliases": ["安桥", "安橋", "anqiao"],
+      "sources": [
+        "https://onkyo.com/receivers/av-receivers"
+      ],
+      "families": [
+        {
+          "kind": "receiver",
+          "models": [
+            "TX-RZ70",
+            "TX-RZ50",
+            "TX-RZ30",
+            "TX-NR7100",
+            "TX-NR6100",
+            "TX-NR5100",
+            "TX-NR696",
+            "TX-SR3100",
+            "TX-SR494",
+            "TX-SR393"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Samsung",
+      "aliases": ["三星", "sanxing"],
+      "sources": [
+        "https://www.samsung.com/ae/support/tv-audio-video/enhance-your-tvs-sound-experience-with-q-symphony/"
+      ],
+      "families": [
+        {
+          "kind": "bar",
+          "models": [
+            "HW-Q990D",
+            "HW-Q930D",
+            "HW-Q800D",
+            "HW-Q700D",
+            "HW-Q990C",
+            "HW-Q930C",
+            "HW-Q800C",
+            "HW-Q700C",
+            "HW-Q600C",
+            "HW-Q990B",
+            "HW-Q930B",
+            "HW-Q800B",
+            "HW-Q700B",
+            "HW-Q600B",
+            "HW-Q950A",
+            "HW-Q900A",
+            "HW-Q700A",
+            "HW-Q600A",
+            "HW-Q950T",
+            "HW-Q800T"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "JBL",
+      "aliases": ["杰宝", "傑寶"],
+      "sources": [
+        "https://uk.jbl.com/speakers/soundbar/"
+      ],
+      "families": [
+        {
+          "kind": "bar",
+          "models": [
+            "Bar 1300MK2",
+            "Bar 1000MK2",
+            "Bar 800MK2",
+            "Bar 500MK2",
+            "Bar 300MK2"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "KEF",
+      "aliases": [],
+      "sources": [
+        "https://us.kef.com/collections/hifi-speakers",
+        "https://us.kef.com/collections/wireless-hifi-speakers"
+      ],
+      "families": [
+        {
+          "kind": "bookshelf",
+          "models": [
+            "LS50 Meta",
+            "R3 Meta",
+            "Q Concerto Meta",
+            "Q3 Meta",
+            "Q1 Meta"
+          ]
+        },
+        {
+          "kind": "floor",
+          "models": [
+            "R11 Meta",
+            "R7 Meta",
+            "Q11 Meta",
+            "Q7 Meta"
+          ]
+        },
+        {
+          "kind": "wireless",
+          "models": [
+            "LS50 Wireless II",
+            "LS60 Wireless",
+            "LSX II",
+            "LSX II LT"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Bowers & Wilkins",
+      "aliases": ["B&W", "BW", "宝华韦健", "寶華韋健", "baohua"],
+      "sources": [
+        "https://www.bowerswilkins.com/en/product/loudspeakers/603-s3/FP43877.html"
+      ],
+      "families": [
+        {
+          "kind": "bookshelf",
+          "models": [
+            "606 S3",
+            "607 S3"
+          ]
+        },
+        {
+          "kind": "floor",
+          "models": [
+            "603 S3",
+            "702 S3",
+            "703 S3",
+            "704 S3"
+          ]
+        }
+      ],
+      "names": {}
+    },
+    {
+      "brand": "Edifier",
+      "aliases": ["漫步者", "manbuzhe"],
+      "sources": [
+        "https://www.edifier.com/us/product-category/bookshelf-speakers"
+      ],
+      "families": [
+        {
+          "kind": "bookshelf",
+          "models": [
+            "S3000MKII",
+            "S2000MKIII",
+            "S1000MKII",
+            "S1000W",
+            "S880DB MKII",
+            "S880DB",
+            "R2850DB",
+            "R2750DB",
+            "R2000DB",
+            "R1855DB",
+            "R1850DB",
+            "R1700BTs",
+            "R1700BT",
+            "R1380DB",
+            "R1280DBs",
+            "R1280DB",
+            "R1280Ts",
+            "R1280T",
+            "R1080BT",
+            "R1010BT",
+            "R980T",
+            "R33BT"
+          ]
+        }
+      ],
+      "names": {}
+    }
+  ]
+}

@@ -462,7 +462,6 @@ struct TVAlbumCard: View {
     var captionStyle: TVAlbumCardCaptionStyle = .standard
     @Environment(TVStore.self) private var store
 
-    /// closed:平时;ready:盒子里面刚建好、盖子还合着;open:盖子掀开、盘滑出来。
     private enum CasePhase { case closed, ready, open }
 
     var body: some View {
@@ -484,7 +483,7 @@ struct TVAlbumCard: View {
                     .overlay {
                         Color.black.opacity(casePhase == .open ? TVJewelCaseMotion.lidShade : 0)
                     }
-                    .tvCardFocus(focused, radius: TVRadius.cover)
+                    .modifier(TVAlbumLidFrame(style: captionStyle, focused: focused))
                     // 封面就是盒盖:铰链在左边,掀开时右沿朝人转过来,露出底下的盒子和盘。
                     .rotation3DEffect(
                         .degrees(casePhase == .open ? TVJewelCaseMotion.lidAngle : 0),
@@ -507,6 +506,7 @@ struct TVAlbumCard: View {
                                    style: captionStyle, width: width)
             }
             .frame(width: width, alignment: .leading)
+            .modifier(TVAlbumCardFrame(style: captionStyle, focused: focused))
         }
         .contextMenu {
             TVDeferredMenuContent {

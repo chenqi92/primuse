@@ -32,7 +32,7 @@ final class TVLibraryWallMetricsTests: XCTestCase {
     func testWallCaptionFollowsCoverTitleSetting() {
         XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .onFocus), .onFocus)
         XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .always), .singleLine)
-        XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .resolved("")), .onFocus)
+        XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .resolved("")), .singleLine)
     }
 
     func testSwitchingCategoryForgetsOnlyThatWallsCard() {

@@ -580,7 +580,7 @@ struct TVLibraryView: View {
                     focusExitToken: gridFocusExitToken
                 ) { index, album, focusChanged in
                     TVAlbumCard(album: album, width: cell,
-                                subtitleOverride: album.year > 0 ? "\(album.artist) · \(album.year)" : album.artist,
+                                subtitleOverride: captionStyle != .singleLine && album.year > 0 ? "\(album.artist) · \(album.year)" : album.artist,
                                 action: openPlayer,
                                 onFocusChanged: { focused in
                                     focusChanged(focused)

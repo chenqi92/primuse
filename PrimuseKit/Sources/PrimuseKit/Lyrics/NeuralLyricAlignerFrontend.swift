@@ -43,17 +43,29 @@ public enum NeuralLyricAlignerFrontend {
         public let onsetProbabilities: [Float]
         /// Per-frame probability of active singing (`1 - p_silence`), in `0...1`.
         public let vocalActivityProbabilities: [Float]
+        /// Optional v2 per-frame syllable/phrase release probability (`class 3`), in `0...1`.
+        public let releaseProbabilities: [Float]?
+        /// Optional v2 row-major `[frameCount * 8]` cross-lingual articulatory-phoneme posteriors.
+        public let phonemeProbabilities: [Float]?
+        /// Optional v2 row-major `[voiceFrameCount * 18]` (40 ms hop) singer embedding + duet/backing roles.
+        public let voiceFeatures: [Float]?
 
         public var frameCount: Int { onsetProbabilities.count }
 
         public init(
             frameDuration: TimeInterval = NeuralLyricAlignerFrontend.frameDuration,
             onsetProbabilities: [Float],
-            vocalActivityProbabilities: [Float]
+            vocalActivityProbabilities: [Float],
+            releaseProbabilities: [Float]? = nil,
+            phonemeProbabilities: [Float]? = nil,
+            voiceFeatures: [Float]? = nil
         ) {
             self.frameDuration = frameDuration
             self.onsetProbabilities = onsetProbabilities
             self.vocalActivityProbabilities = vocalActivityProbabilities
+            self.releaseProbabilities = releaseProbabilities
+            self.phonemeProbabilities = phonemeProbabilities
+            self.voiceFeatures = voiceFeatures
         }
     }
 
@@ -97,27 +109,63 @@ public enum NeuralLyricAlignerFrontend {
         return (totalFrames, windows)
     }
 
-    /// Accumulates overlapping 3-class frame probabilities `[silence, onset, vocal]`
-    /// into full-track onset and vocal-activity curves using edge-tapered weights.
+    /// Accumulates overlapping 3-class or 4-class frame probabilities plus optional v2 phoneme
+    /// and voice-role heads into full-track curves using edge-tapered weights.
     public struct OverlapAccumulator: Sendable {
         public let totalFrames: Int
+        public let totalVoiceFrames: Int
         private var onsetWeighted: [Float]
         private var vocalWeighted: [Float]
+        private var releaseWeighted: [Float]
+        private var hasRelease = false
+        private var phonemeWeighted: [Float]
+        private var hasPhonemes = false
         private var weightSum: [Float]
+        private var voiceWeighted: [Float]
+        private var voiceWeightSum: [Float]
+        private var hasVoiceFeatures = false
 
         public init(totalFrames: Int) {
-            self.totalFrames = max(0, totalFrames)
-            self.onsetWeighted = [Float](repeating: 0, count: self.totalFrames)
-            self.vocalWeighted = [Float](repeating: 0, count: self.totalFrames)
-            self.weightSum = [Float](repeating: 0, count: self.totalFrames)
+            let frames = max(0, totalFrames)
+            let vFrames = (frames + 3) / 4
+            self.totalFrames = frames
+            self.totalVoiceFrames = vFrames
+            self.onsetWeighted = [Float](repeating: 0, count: frames)
+            self.vocalWeighted = [Float](repeating: 0, count: frames)
+            self.releaseWeighted = []
+            self.phonemeWeighted = []
+            self.weightSum = [Float](repeating: 0, count: frames)
+            self.voiceWeighted = []
+            self.voiceWeightSum = []
         }
 
-        /// Adds one window's `[framesPerWindow * 3]` row-major softmax probabilities
-        /// `(p_silence, p_onset, p_vocal)` for `slice`.
+        /// Adds one window's `[framesPerWindow * 3]` row-major softmax probabilities `(p_silence, p_onset, p_vocal)`.
         public mutating func addWindow(slice: WindowSlice, frameProbs3: [Float]) {
-            guard slice.validFrames > 0, frameProbs3.count >= slice.validFrames * 3 else { return }
+            addWindow(slice: slice, frameProbs: frameProbs3, classCount: 3)
+        }
+
+        /// Adds one window's 3-class or 4-class frame probabilities and optional v2 phoneme/voice tensors.
+        public mutating func addWindow(
+            slice: WindowSlice,
+            frameProbs: [Float],
+            classCount: Int,
+            phonemeProbs8: [Float]? = nil,
+            voiceFeatures18: [Float]? = nil
+        ) {
+            guard slice.validFrames > 0, classCount >= 3, frameProbs.count >= slice.validFrames * classCount else { return }
             let ramp = Float(edgeRampFrames)
             let lastFrameIdx = framesPerWindow - 1
+            if classCount >= 4 && releaseWeighted.isEmpty {
+                releaseWeighted = [Float](repeating: 0, count: totalFrames)
+                hasRelease = true
+            }
+            let phDim = LyricAcousticStructureInference.phonemeClassCount
+            if let phonemeProbs8, phonemeProbs8.count >= slice.validFrames * phDim {
+                if phonemeWeighted.isEmpty {
+                    phonemeWeighted = [Float](repeating: 0, count: totalFrames * phDim)
+                    hasPhonemes = true
+                }
+            }
 
             for local in 0..<slice.validFrames {
                 let globalFrame = slice.startFrame + local
@@ -132,31 +180,109 @@ public enum NeuralLyricAlignerFrontend {
                     weight = min(weight, 0.1 + 0.9 * (Float(distFromEnd) / ramp))
                 }
 
-                let base = local * 3
-                let pSilence = min(1.0, max(0.0, frameProbs3[base]))
-                let pOnset = min(1.0, max(0.0, frameProbs3[base + 1]))
+                let base = local * classCount
+                let pSilence = min(1.0, max(0.0, frameProbs[base]))
+                let pOnset = min(1.0, max(0.0, frameProbs[base + 1]))
                 let pVocalActivity = min(1.0, max(0.0, 1.0 - pSilence))
 
                 onsetWeighted[globalFrame] += pOnset * weight
                 vocalWeighted[globalFrame] += pVocalActivity * weight
+                if classCount >= 4 {
+                    let pRel = min(1.0, max(0.0, frameProbs[base + 3]))
+                    releaseWeighted[globalFrame] += pRel * weight
+                }
+                if hasPhonemes, let phonemeProbs8, phonemeProbs8.count >= (local + 1) * phDim {
+                    let srcBase = local * phDim
+                    let dstBase = globalFrame * phDim
+                    for c in 0..<phDim {
+                        phonemeWeighted[dstBase + c] += min(1.0, max(0.0, phonemeProbs8[srcBase + c])) * weight
+                    }
+                }
                 weightSum[globalFrame] += weight
+            }
+
+            let vfDim = LyricAcousticStructureInference.voiceFeatureDim
+            let validVf = (slice.validFrames + 3) / 4
+            if let voiceFeatures18, validVf > 0, voiceFeatures18.count >= validVf * vfDim {
+                if voiceWeighted.isEmpty {
+                    voiceWeighted = [Float](repeating: 0, count: totalVoiceFrames * vfDim)
+                    voiceWeightSum = [Float](repeating: 0, count: totalVoiceFrames)
+                    hasVoiceFeatures = true
+                }
+                let startVf = slice.startFrame / 4
+                let edgeVf = max(1, edgeRampFrames / 4)
+                let maxVf = framesPerWindow / 4
+                for lv in 0..<validVf {
+                    let gv = startVf + lv
+                    guard gv < totalVoiceFrames else { break }
+                    var vw: Float = 1.0
+                    if !slice.isFirst && lv < edgeVf {
+                        vw = min(vw, 0.1 + 0.9 * (Float(lv) / Float(edgeVf)))
+                    }
+                    if !slice.isLast && lv >= maxVf - edgeVf {
+                        vw = min(vw, 0.1 + 0.9 * (Float((maxVf - 1) - lv) / Float(edgeVf)))
+                    }
+                    let sb = lv * vfDim
+                    let db = gv * vfDim
+                    for d in 0..<vfDim {
+                        voiceWeighted[db + d] += voiceFeatures18[sb + d] * vw
+                    }
+                    voiceWeightSum[gv] += vw
+                }
             }
         }
 
         public func finalize() -> TrackPredictions {
             var onsets = [Float](repeating: 0, count: totalFrames)
             var vocal = [Float](repeating: 0, count: totalFrames)
+            var release: [Float]? = hasRelease ? [Float](repeating: 0, count: totalFrames) : nil
+            let phDim = LyricAcousticStructureInference.phonemeClassCount
+            var phonemes: [Float]? = hasPhonemes ? [Float](repeating: 0, count: totalFrames * phDim) : nil
+
             for i in 0..<totalFrames {
                 let w = weightSum[i]
                 if w > 0 {
                     onsets[i] = onsetWeighted[i] / w
                     vocal[i] = vocalWeighted[i] / w
+                    if hasRelease { release![i] = releaseWeighted[i] / w }
+                    if hasPhonemes {
+                        let b = i * phDim
+                        for c in 0..<phDim { phonemes![b + c] = phonemeWeighted[b + c] / w }
+                    }
                 }
             }
+
+            let vfDim = LyricAcousticStructureInference.voiceFeatureDim
+            let spkDim = LyricAcousticStructureInference.speakerEmbeddingDim
+            var voiceOut: [Float]? = hasVoiceFeatures ? [Float](repeating: 0, count: totalVoiceFrames * vfDim) : nil
+            if hasVoiceFeatures {
+                for gv in 0..<totalVoiceFrames {
+                    let vw = voiceWeightSum[gv]
+                    guard vw > 0 else { continue }
+                    let b = gv * vfDim
+                    var norm2: Float = 0
+                    for d in 0..<spkDim {
+                        let v = voiceWeighted[b + d] / vw
+                        voiceOut![b + d] = v
+                        norm2 += v * v
+                    }
+                    if norm2 > 1e-8 {
+                        let inv = 1.0 / sqrt(norm2)
+                        for d in 0..<spkDim { voiceOut![b + d] *= inv }
+                    }
+                    for d in spkDim..<vfDim {
+                        voiceOut![b + d] = min(1.0, max(0.0, voiceWeighted[b + d] / vw))
+                    }
+                }
+            }
+
             return TrackPredictions(
                 frameDuration: NeuralLyricAlignerFrontend.frameDuration,
                 onsetProbabilities: onsets,
-                vocalActivityProbabilities: vocal
+                vocalActivityProbabilities: vocal,
+                releaseProbabilities: release,
+                phonemeProbabilities: phonemes,
+                voiceFeatures: voiceOut
             )
         }
     }
@@ -484,17 +610,26 @@ public enum NeuralLyricAlignerFrontend {
     public static func alignBufferedLines(
         lines: [LyricLine],
         profile: VocalAcousticProfile,
+        predictions: TrackPredictions? = nil,
         tier: WordTimingTier = .audioDSP,
         coveredDuration: TimeInterval? = nil,
         isTruncatedPrefix: Bool = false
     ) -> WordLyricsTimingOverlay {
+        let windows = KaraokeLineWindowPolicy.windows(in: lines)
         guard isTruncatedPrefix else {
-            return AudioWordTimingAligner.align(lines: lines, profile: profile, tier: tier)
+            let base = AudioWordTimingAligner.align(lines: lines, profile: profile, tier: tier)
+            return LyricAcousticStructureInference.enrich(
+                overlay: base,
+                lines: lines,
+                windows: windows,
+                profile: profile,
+                predictions: predictions
+            )
         }
         let rawCovered = coveredDuration ?? (Double(profile.frameCount) * profile.frameDuration)
         let safeLimit = max(0, rawCovered - 0.12)
-        let windows = KaraokeLineWindowPolicy.windows(in: lines)
         var byID: [String: [LyricSyllable]] = [:]
+        var coveredWindows: [KaraokeLineWindow] = []
         byID.reserveCapacity(windows.count)
 
         for window in windows {
@@ -511,15 +646,23 @@ public enum NeuralLyricAlignerFrontend {
                     hasExplicitEnd: false
                 )
                 : window
+            coveredWindows.append(clampedWindow)
             if let timed = AudioWordTimingAligner.alignLine(line, window: clampedWindow, profile: profile)?.syllables {
                 byID[line.id] = timed
             }
         }
-        return WordLyricsTimingOverlay(
+        let partial = WordLyricsTimingOverlay(
             tier: tier,
             lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
             syllablesByLineID: byID,
             isPartial: true
+        )
+        return LyricAcousticStructureInference.enrich(
+            overlay: partial,
+            lines: lines,
+            windows: coveredWindows,
+            profile: profile,
+            predictions: predictions
         )
     }
 

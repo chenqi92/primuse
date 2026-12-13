@@ -409,6 +409,7 @@ private struct TVFocusRingModifier: ViewModifier {
     let scale: CGFloat
     let lift: CGFloat
     let prominent: Bool
+    var clips = true
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -420,8 +421,9 @@ private struct TVFocusRingModifier: ViewModifier {
     }
 
     private func ring<S: InsettableShape>(_ content: Content, shape: S) -> some View {
-        content
-            .clipShape(shape)
+        Group {
+            if clips { content.clipShape(shape) } else { content }
+        }
             .overlay {
                 shape.strokeBorder(accent, lineWidth: focused ? (prominent ? 4 : 3) : 0)
             }
@@ -464,7 +466,7 @@ extension View {
     }
 
     /// 封面卡片的焦点,见 `TVFocusEmphasis`。
-    func tvCardFocus(_ focused: Bool, radius: CGFloat) -> some View {
+    func tvCardFocus(_ focused: Bool, radius: CGFloat, clips: Bool = true) -> some View {
         modifier(TVFocusRingModifier(
             focused: focused,
             radius: radius,
@@ -472,7 +474,7 @@ extension View {
             accent: TVColor.focusRing,
             scale: TVFocusEmphasis.cardScale,
             lift: TVFocusEmphasis.cardLift,
-            prominent: true
+            prominent: true, clips: clips
         ))
     }
 
@@ -510,9 +512,13 @@ enum TVScrollEdgeFade {
 /// 焦点视觉完全由各 label 根据 @FocusState 自定义。tvOS 的 `.plain` 仍会画系统
 /// 平台层,所以这里用空实现彻底去掉。
 struct TVBareButtonStyle: ButtonStyle {
+    @Environment(\.tvHasPhysicalKeys) private var physical
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(physical && configuration.isPressed && !reduceMotion ? 0.94 : 1)
     }
 }
 

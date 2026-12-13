@@ -8,7 +8,7 @@ enum TVAlbumCardCaptionStyle {
     case standard
     /// 封面下标题、艺人各一行:资料库专辑墙选了「始终显示」。
     case singleLine
-    /// 封面下不写字,焦点落在哪张就在那张封面底部浮出:资料库专辑墙默认的「聚焦时显示」。
+    /// 封面下不写字,焦点落在哪张就在那张封面底部浮出:资料库专辑墙的「聚焦时显示」。
     case onFocus
 
     /// 资料库专辑墙(含年份墙)按「封面文字」的设置用哪一种。
@@ -69,18 +69,63 @@ struct TVAlbumCardCaption: View {
     let width: CGFloat
 
     var body: some View {
-        if style != .onFocus {
+        if style == .singleLine {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .tvFont(size: 24, weight: .semibold, relativeTo: .headline)
+                    .lineLimit(1, reservesSpace: true)
+                    .truncationMode(.middle)
+                Text(subtitle)
+                    .tvFont(size: 21, relativeTo: .caption)
+                    .lineLimit(1, reservesSpace: true)
+                    .foregroundStyle(.white.opacity(0.76))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 13).padding(.vertical, 8)
+            .frame(width: width, alignment: .leading)
+            .background(Color(white: 0.105))
+            .clipShape(.rect(bottomLeadingRadius: TVRadius.cover, bottomTrailingRadius: TVRadius.cover))
+        } else if style == .standard {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
                     .tvFont(.cardTitle)
                     .foregroundStyle(TVColor.text)
-                    .lineLimit(style == .singleLine ? 1 : 2, reservesSpace: true)
+                    .lineLimit(2, reservesSpace: true)
                 Text(subtitle)
                     .tvFont(.caption)
                     .foregroundStyle(TVColor.textFaint).lineLimit(1)
             }
             .padding(.top, 12).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
+        }
+    }
+}
+
+struct TVAlbumLidFrame: ViewModifier {
+    let style: TVAlbumCardCaptionStyle
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        if style == .singleLine {
+            content.clipShape(.rect(topLeadingRadius: TVRadius.cover, topTrailingRadius: TVRadius.cover))
+        } else {
+            content.tvCardFocus(focused, radius: TVRadius.cover)
+        }
+    }
+}
+
+struct TVAlbumCardFrame: ViewModifier {
+    let style: TVAlbumCardCaptionStyle
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        if style == .singleLine {
+            let shape = RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous)
+            content
+                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                .tvCardFocus(focused, radius: TVRadius.cover, clips: false)
+        } else {
+            content
         }
     }
 }

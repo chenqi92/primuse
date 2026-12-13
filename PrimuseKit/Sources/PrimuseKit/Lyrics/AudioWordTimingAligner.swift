@@ -180,7 +180,12 @@ public struct VocalAcousticProfile: Sendable {
 
         let slice = Array(voiceEnergyDB[searchStart...searchEnd]).sorted()
         let peakDB = slice[min(slice.count - 1, Int(Double(slice.count) * 0.90))]
-        let lineFloorDB = max(noiseFloorDB + 6.0, peakDB - 18.0)
+        let isNeural = (fftSize == 0)
+        let lineFloorDB = max(noiseFloorDB + 6.0, peakDB - (isNeural ? 24.0 : 18.0))
+        // Neural profiles map pVocalActivity [0,1] linearly to [-45,0] dB, so p=0.25 sits at -33.75 dB.
+        let tailFloorDB = isNeural
+            ? max(noiseFloorDB + 9.5, peakDB - 33.0)
+            : max(noiseFloorDB + 6.0, peakDB - 18.0)
         guard peakDB > noiseFloorDB + 5.0 else {
             return ActiveRegion(start: window.start, end: window.end, peakDB: peakDB, silenceGaps: [])
         }
@@ -195,10 +200,7 @@ public struct VocalAcousticProfile: Sendable {
         for f in searchStart...min(searchEnd, latestStartFrame) {
             if voiceEnergyDB[f] >= lineFloorDB {
                 run += 1
-                if run >= minVoicedRun {
-                    activeStartFrame = f - run + 1
-                    break
-                }
+                if run >= minVoicedRun { activeStartFrame = f - run + 1; break }
             } else {
                 run = 0
             }
@@ -209,7 +211,7 @@ public struct VocalAcousticProfile: Sendable {
         let earliestEndFrame = min(searchEnd, activeStartFrame + max(minEndRun, Int((0.18 / frameDuration).rounded())))
         run = 0
         for f in stride(from: searchEnd, through: earliestEndFrame, by: -1) {
-            if voiceEnergyDB[f] >= lineFloorDB {
+            if voiceEnergyDB[f] >= tailFloorDB {
                 run += 1
                 if run >= minEndRun {
                     activeEndFrame = min(searchEnd, f + run - 1 + Int((0.05 / frameDuration).rounded()))
@@ -221,7 +223,14 @@ public struct VocalAcousticProfile: Sendable {
         }
 
         let activeStart = max(window.start - 0.18, min(window.end - 0.12, time(for: activeStartFrame)))
-        let activeEnd = max(activeStart + 0.15, min(window.end, time(for: activeEndFrame)))
+        var activeEnd = max(activeStart + 0.15, min(window.end, time(for: activeEndFrame)))
+        if let lastOnset = onsets.last(where: { $0.time >= window.start - 0.15 && $0.time <= window.end - 0.06 && $0.strength >= 0.42 })?.time {
+            if isNeural && (window.hasExplicitEnd || rawSpan < 4.0) {
+                activeEnd = max(activeEnd, min(window.end, lastOnset + 0.28))
+            } else if !window.hasExplicitEnd && rawSpan >= 4.0 {
+                activeEnd = min(activeEnd, max(activeStart + 0.45, lastOnset + 1.35))
+            }
+        }
 
         // Detect internal silence islands >= 160 ms (clause breaks / breaths).
         let minSilenceFrames = max(8, Int((0.16 / frameDuration).rounded()))
@@ -252,7 +261,11 @@ public struct VocalAcousticProfile: Sendable {
         let fLimit = frameIndex(for: limit)
         guard fLimit > fStart + 4 else { return limit }
 
-        let dropThreshold = max(noiseFloorDB + 5.0, linePeakDB - 16.0)
+        let isNeural = (fftSize == 0)
+        let headEnd = min(fLimit, fStart + max(4, Int((0.35 / frameDuration).rounded())))
+        let localPeakDB = voiceEnergyDB[fStart...headEnd].max() ?? linePeakDB
+        let refPeakDB = min(linePeakDB, max(noiseFloorDB + 8.0, localPeakDB))
+        let dropThreshold = max(noiseFloorDB + (isNeural ? 8.5 : 5.0), refPeakDB - (isNeural ? 18.0 : 15.0))
         let sustainSilence = max(5, Int((0.08 / frameDuration).rounded()))
         var quietRun = 0
         for f in fStart...fLimit {
@@ -723,48 +736,35 @@ public enum AudioWordTimingAligner {
             }
         }
         return WordLyricsTimingOverlay(
-            tier: tier,
-            lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
-            syllablesByLineID: byID,
-            isPartial: false
+            tier: tier, lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
+            syllablesByLineID: byID, isPartial: false
         )
     }
 
     /// Aligns a single line using the full acoustic profile (VAD + multi-feature onsets).
-    public static func alignLine(
-        _ line: LyricLine,
-        window: KaraokeLineWindow,
-        profile: VocalAcousticProfile
-    ) -> LyricLine? {
+    public static func alignLine(_ line: LyricLine, window: KaraokeLineWindow, profile: VocalAcousticProfile) -> LyricLine? {
         guard line.syllables?.isEmpty ?? true else { return nil }
         let units = WordTimingUnitSplitter.units(of: line.text)
         guard !units.isEmpty else { return nil }
 
         let region = profile.activeRegion(for: window)
-        let lineOnsets = sliceOnsets(profile.onsets, in: (region.start - 0.12)...(region.end - 0.03))
+        // Leave 80 ms before a tight line handover so the final syllable completes its sweep cleanly.
+        let effectiveEnd = (window.end - region.start >= 0.55 && region.end > window.end - 0.08)
+            ? max(region.start + 0.22, window.end - 0.08) : region.end
+        let lineOnsets = sliceOnsets(profile.onsets, in: (region.start - 0.12)...max(region.start, region.end - 0.03))
         let starts = solveStartTimes(
-            units: units,
-            activeStart: region.start,
-            activeEnd: region.end,
-            silenceGaps: region.silenceGaps,
-            onsets: lineOnsets
+            units: units, activeStart: region.start, activeEnd: effectiveEnd,
+            silenceGaps: region.silenceGaps, onsets: lineOnsets
         )
 
         var syllables: [LyricSyllable] = []
         syllables.reserveCapacity(units.count)
         for (index, unit) in units.enumerated() {
             let start = starts[index]
-            let nextStart = index + 1 < starts.count
-                ? starts[index + 1]
-                : max(region.end, start + 0.10)
+            let nextStart = index + 1 < starts.count ? starts[index + 1] : max(effectiveEnd, start + 0.10)
             let rawEnd = profile.vocalEnd(startingAt: start, limit: nextStart, linePeakDB: region.peakDB)
             let end = max(start + 0.02, min(nextStart, rawEnd))
-            syllables.append(LyricSyllable(
-                text: unit.text,
-                start: start,
-                end: end,
-                endTiming: .explicit
-            ))
+            syllables.append(LyricSyllable(text: unit.text, start: start, end: end, endTiming: .explicit))
         }
         var result = line
         result.syllables = syllables
@@ -772,11 +772,7 @@ public enum AudioWordTimingAligner {
     }
 
     /// Aligns a single line when only external `SingingOnset`s are available (without full energy profile).
-    public static func alignLine(
-        _ line: LyricLine,
-        window: KaraokeLineWindow,
-        onsets: [SingingOnset]
-    ) -> LyricLine? {
+    public static func alignLine(_ line: LyricLine, window: KaraokeLineWindow, onsets: [SingingOnset]) -> LyricLine? {
         guard line.syllables?.isEmpty ?? true else { return nil }
         let units = WordTimingUnitSplitter.units(of: line.text)
         guard !units.isEmpty else { return nil }
@@ -784,25 +780,17 @@ public enum AudioWordTimingAligner {
         let span = max(0.2, (window.end - window.start) * (window.hasExplicitEnd ? 0.96 : 0.92))
         let lineEnd = window.start + span
         let lineOnsets = sliceOnsets(onsets, in: (window.start - 0.18)...(lineEnd - 0.03))
-        guard !lineOnsets.isEmpty else {
-            return ProsodySweepAligner.sweepLine(line, window: window)
-        }
+        guard !lineOnsets.isEmpty else { return ProsodySweepAligner.sweepLine(line, window: window) }
 
         // Infer compact active bounds from the detected onsets when no energy profile is passed.
         let firstOnset = lineOnsets.first!.time
         let lastOnset = lineOnsets.last!.time
         let activeStart = (firstOnset >= window.start - 0.18 && firstOnset <= window.start + min(1.0, span * 0.35))
-            ? firstOnset
-            : window.start
+            ? firstOnset : window.start
         let avgStep = max(0.15, (lastOnset - activeStart) / Double(max(1, units.count - 1)))
         let activeEnd = min(lineEnd, max(activeStart + 0.2, lastOnset + min(0.8, avgStep * 1.15)))
-
         let starts = solveStartTimes(
-            units: units,
-            activeStart: activeStart,
-            activeEnd: activeEnd,
-            silenceGaps: [],
-            onsets: lineOnsets
+            units: units, activeStart: activeStart, activeEnd: activeEnd, silenceGaps: [], onsets: lineOnsets
         )
 
         var syllables: [LyricSyllable] = []
@@ -810,12 +798,7 @@ public enum AudioWordTimingAligner {
         for (index, unit) in units.enumerated() {
             let start = starts[index]
             let next = index + 1 < starts.count ? starts[index + 1] : max(activeEnd, start + 0.08)
-            syllables.append(LyricSyllable(
-                text: unit.text,
-                start: start,
-                end: max(start + 0.02, next),
-                endTiming: .inferred
-            ))
+            syllables.append(LyricSyllable(text: unit.text, start: start, end: max(start + 0.02, next), endTiming: .inferred))
         }
         var result = line
         result.syllables = syllables
@@ -911,10 +894,18 @@ public enum AudioWordTimingAligner {
         // DP table: beams[k][j] stores up to `beamWidth` best paths ending at unit k, candidate j.
         var beams = [[[BeamState]]](repeating: [], count: count)
 
-        // Initialise unit 0: mild anchor near activeStart + onset reward.
+        // Initialise unit 0: anchor near verified vocal entry `activeStart` and penalise abandoning early singing.
         beams[0] = options[0].map { cand in
-            let unary = cand.isOnset ? -1.25 * min(1.0, cand.strength) : 0.90
-            let startPenalty = 1.40 * abs(cand.time - activeStart) / max(0.35, min(activeSpan, 1.5))
+            let isVocalEntryAnchor = !cand.isOnset && abs(cand.time - activeStart) < 0.03
+            let unary = cand.isOnset ? -1.25 * min(1.0, cand.strength) : (isVocalEntryAnchor ? -0.20 : 0.90)
+            let delta = cand.time - activeStart
+            let startPenalty: Double
+            if delta > 0.14 {
+                startPenalty = 0.45 + 3.80 * (delta - 0.14) / max(0.35, min(activeSpan, 1.25))
+                    + 1.50 * skippedOnsetWeight(between: activeStart - 0.03, and: cand.time)
+            } else {
+                startPenalty = 1.40 * abs(delta) / max(0.35, min(activeSpan, 1.5))
+            }
             return [BeamState(cost: unary + startPenalty, prevCandidate: -1, prevBeam: -1, rate: baseRate)]
         }
 
@@ -933,14 +924,14 @@ public enum AudioWordTimingAligner {
                 // while allowing long held final notes (拖音) with minimal penalty.
                 let finalTailCost: Double
                 if k == count - 1 {
-                    let tailDur = max(0.05, activeEnd - curr.time)
-                    let expTail = max(0.12, units[k].syllableWeight * baseRate)
+                    let tailDur = max(0.03, activeEnd - curr.time)
+                    let expTail = max(0.14, units[k].syllableWeight * baseRate)
+                    let minTail = min(activeSpan * 0.30, max(0.20, 0.50 * expTail))
                     let ratio = log(tailDur / expTail)
-                    let baseTail = ratio < 0
-                        ? 0.70 * huber(ratio, delta: 0.65)
-                        : 0.14 * huber(ratio, delta: 1.2)
+                    let baseTail = ratio < 0 ? 0.85 * huber(ratio, delta: 0.65) : 0.14 * huber(ratio, delta: 1.2)
+                    let crushPenalty = tailDur < minTail ? 2.60 * ((minTail - tailDur) / max(0.05, minTail)) : 0
                     // Also penalise leaving strong sung onsets unallocated after the last unit.
-                    finalTailCost = baseTail + 1.15 * skippedOnsetWeight(between: curr.time, and: activeEnd)
+                    finalTailCost = baseTail + crushPenalty + 1.15 * skippedOnsetWeight(between: curr.time, and: activeEnd)
                 } else {
                     finalTailCost = 0
                 }

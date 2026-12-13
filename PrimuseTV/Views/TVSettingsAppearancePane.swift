@@ -17,6 +17,8 @@ struct TVSettingsAppearancePane: View, TVSettingsRowBuilding {
     private var ambientStrength = AppThemePreferences.defaultAmbientStrength
     @AppStorage(LikeSymbolStyle.storageKey) private var likeSymbolStyle = LikeSymbolStyle.defaultValue
     @AppStorage(MissingArtworkStyle.storageKey) private var missingArtworkStyle = MissingArtworkStyle.standard.rawValue
+    @AppStorage(TVTransportStyle.storageKey) private var transportStyle = TVTransportStyle.glass
+    @State private var showsTransportStyles = false
     @State private var showsDefaultArtworkPicker = false
 
     private static let ambientChoices: [(value: Double, key: String)] = [
@@ -47,6 +49,10 @@ struct TVSettingsAppearancePane: View, TVSettingsRowBuilding {
             settingDivider
             ambientIntensityRow
             settingDivider
+            navRow("playpause", String(localized: "keyboard_shortcuts_playback_section"), transportStyle.title) {
+                showsTransportStyles = true
+            }
+            settingDivider
             navRow("app", String(localized: "app_icon"),
                    AppIconService.shared.availableOptions.first {
                        $0.id == AppIconService.shared.currentIconID
@@ -70,6 +76,7 @@ struct TVSettingsAppearancePane: View, TVSettingsRowBuilding {
                 showsDefaultArtworkPicker = true
             }
         }
+        .modifier(TVTransportStylePicker(showing: $showsTransportStyles))
         .confirmationDialog(PMString("default_artwork_title"), isPresented: $showsDefaultArtworkPicker, titleVisibility: .visible) {
             ForEach(MissingArtworkStyle.allCases, id: \.self) { style in
                 Button(PMString(style.localizationKey)) {

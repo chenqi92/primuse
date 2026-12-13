@@ -3,19 +3,14 @@ import ImageIO
 import SwiftUI
 import PrimuseKit
 
-/// tvOS 歌单 — 4 列磁贴网格(对应 tvos.jsx 的 TVPlaylistsArtboard)。
-struct TVPlaylistsView: View {
+struct TVPrivatePlaylistsView: View {
     @Environment(TVStore.self) private var store
-    var focusRequest = 0
+    @Environment(\.dismiss) private var dismiss
+    @State private var appleSelection: AppleMusicPlaylistHit?
     var openPlayer: () -> Void = {}
-    /// 新建、重命名歌单的面板开着:顶栏停掉播放快捷键,关掉后焦点由这一页自己放回。
-    var onModalPresentationChanged: (Bool) -> Void = { _ in }
-
     @State private var filter = 0
     @State private var appleMusic = TVAppleMusicCatalog()
     @AppStorage(PlaylistListOrder.storageKey) private var orderRawValue = PlaylistListOrder.custom.rawValue
-    /// 设置里的「评分与评论」:关着时电视上不显示星级,按星级聚合的卡片也不出。
-    @AppStorage(LibraryReviewPreferences.enabledKey) private var ratingsEnabled = false
     /// 「不喜欢的歌」在歌单页列不列(长按卡片可以藏,设置里再打开)。
     @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
     private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
@@ -30,11 +25,7 @@ struct TVPlaylistsView: View {
         let stored = store.playlists(ordered: order)
             .filter { filter == 0 || (filter == 2 ? $0.kind == .smart : $0.kind != .smart) }
             .filter { $0.kind != .disliked || showsDislikedPlaylist }
-        // 「5 星」「4 星以上」「3 星以上」排在「我喜欢」后面(看板 PRIM-36);它们是自动聚合的,
-        // 和智能歌单归在一起,只看普通歌单时不出现。
-        let rated = ratingsEnabled && filter != 1 ? store.ratingPlaylists : []
-        let likedCount = stored.prefix { $0.kind == .liked || $0.kind == .disliked }.count
-        let playlists = Array(stored.prefix(likedCount)) + rated + Array(stored.dropFirst(likedCount))
+        let playlists = stored.filter { $0.kind != .liked }
         ZStack {
             TVColor.bg.ignoresSafeArea()
             GeometryReader { geo in
@@ -43,8 +34,8 @@ struct TVPlaylistsView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 30) {
                         VStack(alignment: .leading, spacing: 6) {
-                            TVEyebrow(text: PMString("ext.tv.playlists.eyebrow"))
-                            Text(PMString("ext.tv.playlists.title", stored.count))
+                            TVEyebrow(text: PMString("ext.tv.playlists.collection"))
+                            Text(PMString("ext.tv.playlists.title", playlists.count))
                                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
                         }
                         HStack(spacing: 16) {
@@ -81,8 +72,7 @@ struct TVPlaylistsView: View {
                                     TVPlaylistCard(
                                         playlist: p,
                                         width: cell,
-                                        action: openPlayer,
-                                        onModalPresentationChanged: onModalPresentationChanged
+                                        action: openPlayer
                                     )
                                 }
                             }
@@ -95,20 +85,14 @@ struct TVPlaylistsView: View {
                 }
             }
         }
-        .task(id: focusRequest) {
-            guard focusRequest > 0 else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            focusedFilter = filter
+        .onExitCommand { dismiss() }
+        .tvFullScreenCover(item: $appleSelection) { playlist in
+            TVApplePlaylistDetail(playlist: playlist, openPlayer: openPlayer)
         }
         .task { await appleMusic.loadPlaylists() }
         .tvFullScreenCover(isPresented: $showsCreate) {
             TVPlaylistNameView(mode: .create)
                 .environment(store)
-        }
-        .onChange(of: showsCreate) { _, shows in onModalPresentationChanged(shows) }
-        .onDisappear {
-            if showsCreate { onModalPresentationChanged(false) }
         }
     }
 
@@ -187,7 +171,7 @@ struct TVPlaylistsView: View {
         }
     }
 
-    /// Apple Music 上的歌单单独成段:它们不进本机曲库,按下去由系统播放器整条播放,
+    /// Apple Music 上的歌单单独成段:它们不进本机曲库,由系统播放器接管点播,
     /// 与本地歌单的编辑、智能规则无关,混进同一个网格只会让人以为能改。
     @ViewBuilder
     private func appleMusicSection(cell: CGFloat) -> some View {
@@ -221,8 +205,7 @@ struct TVPlaylistsView: View {
                                 glyph: "music.note.list",
                                 width: cell,
                                 action: {
-                                    store.playAppleMusicPlaylist(playlist)
-                                    openPlayer()
+                                    appleSelection = playlist
                                 }
                             )
                         }
@@ -259,21 +242,23 @@ extension PlaylistListOrder {
     }
 }
 
-/// 歌单磁贴 — 智能歌单右上角标、我喜欢的整块爱心覆层。
+/// 我的私藏。长按管理歌单，按下进入曲目详情。
 struct TVPlaylistCard: View {
     @Environment(TVStore.self) private var store
     let playlist: TVPlaylist
     @State private var pendingMedleyIDs: [String]?
+    @State private var showsDetail = false
     @State private var showsRename = false
     @State private var showsDescription = false
     var width: CGFloat = 300
+    var compact = false
     var action: () -> Void = {}
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
-        let h = width * 0.8
+        let h = compact ? width * 0.68 : width * 0.8
         TVFocusButton(ring: false,
-                      action: { playTapped() }) { focused in
+                      action: { showsDetail = true }) { focused in
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     TVPlaylistArtworkView(playlist: playlist, size: width, height: h)
@@ -293,26 +278,7 @@ struct TVPlaylistCard: View {
                         }
                         .padding(12)
                     }
-                    if playlist.kind == .rated {
-                        VStack {
-                            HStack {
-                                Spacer()
-                                Image(systemName: "star.fill").font(.system(size: 20))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(.black.opacity(0.5), in: Capsule())
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .accessibilityHidden(true)
-                    }
-                    if playlist.kind == .liked {
-                        LinearGradient(colors: [TVColor.brand.opacity(0.8), .clear],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 64))
-                            .foregroundStyle(.white.opacity(0.92))
-                    } else if playlist.kind == .disliked {
+                    if playlist.kind == .disliked {
                         LinearGradient(colors: [Color.gray.opacity(0.75), .clear],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                         Image(systemName: "hand.thumbsdown.fill").font(.system(size: 64))
@@ -323,7 +289,7 @@ struct TVPlaylistCard: View {
                 .tvCardFocus(focused, radius: TVRadius.cover)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(playlist.name).tvFont(.cardTitle)
-                        .foregroundStyle(TVColor.text).lineLimit(2, reservesSpace: true)
+                        .foregroundStyle(TVColor.text).lineLimit(compact ? 1 : 2, reservesSpace: true)
                     Text(PMString("ext.tv.songsCount", playlist.count)).tvFont(.caption)
                         .foregroundStyle(TVColor.textFaint)
                 }
@@ -356,6 +322,10 @@ struct TVPlaylistCard: View {
                 }
             }
         }
+        .tvFullScreenCover(isPresented: $showsDetail) {
+            TVPlaylistDetailView(playlist: playlist, openPlayer: action)
+        }
+        .onChange(of: showsDetail) { _, shows in onModalPresentationChanged(shows) }
         .tvFullScreenCover(isPresented: $showsRename) {
             TVPlaylistNameView(mode: .rename(playlist))
                 .environment(store)
@@ -367,18 +337,13 @@ struct TVPlaylistCard: View {
         .onChange(of: showsDescription) { _, shows in onModalPresentationChanged(shows) }
         .onChange(of: showsRename) { _, shows in onModalPresentationChanged(shows) }
         .onDisappear {
-            if showsRename || showsDescription { onModalPresentationChanged(false) }
+            if showsRename || showsDescription || showsDetail { onModalPresentationChanged(false) }
         }
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, onStarted: action))
         .accessibilityLabel(Text(playlist.name))
         .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
     }
 
-    /// 点击歌单卡片播放歌单自身的求值结果，包括普通、喜欢与智能歌单。
-    private func playTapped() {
-        guard store.play(playlist: playlist) else { return }
-        action()
-    }
 }
 
 /// 电视上新建、重命名歌单(看板 PRIM-35),和电台改名同一套面板。取消或名字是空的不建、不改,
@@ -468,7 +433,7 @@ struct TVPlaylistNameView: View {
 
 /// tvOS consumes the same deterministic PrimuseKit plan as the phone and Mac,
 /// but resolves each entry with its target-specific cache/client loader.
-private struct TVPlaylistArtworkView: View {
+struct TVPlaylistArtworkView: View {
     @Environment(TVStore.self) private var store
     let playlist: TVPlaylist
     let size: CGFloat

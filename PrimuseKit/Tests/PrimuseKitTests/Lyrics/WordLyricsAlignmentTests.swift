@@ -349,4 +349,65 @@ struct WordLyricsAlignmentTests {
         #expect(karaoke.lines[0].syllables == customSyllables)
         #expect(nowPlaying.lines[1].syllables == karaoke.lines[1].syllables)
     }
+
+    @Test("Soft phrase-ending syllable is preserved and resists mid-line transient crushing before tight handover")
+    func softFinalSyllableResistsTruncationAndTransientCrushing() throws {
+        // 2.2 s tight window [1.0, 3.2] immediately followed by next line at 3.2 s (deactivation at 3.10 s).
+        // Mid-line peak is loud (0.96), plus a false instrumental transient at 2.15 s, while the real 4th
+        // character onset is at 2.55 s with softer vocal tail (0.36 -> -28.8 dB, below peak - 18 dB).
+        let totalFrames = 400
+        var onsetProbs = [Float](repeating: 0.01, count: totalFrames)
+        var vocalProbs = [Float](repeating: 0.02, count: totalFrames)
+        for f in 100..<245 { vocalProbs[f] = 0.96 }
+        for f in 245..<302 { vocalProbs[f] = 0.36 } // softer tail syllable!
+        for (of, amp) in [(102, Float(0.88)), (148, Float(0.85)), (192, Float(0.86)), (215, Float(0.52)), (255, Float(0.76))] {
+            onsetProbs[of - 1] = amp * 0.5
+            onsetProbs[of] = amp
+            onsetProbs[of + 1] = amp * 0.5
+        }
+
+        let profile = NeuralLyricAlignerFrontend.makeVocalProfile(
+            from: .init(onsetProbabilities: onsetProbs, vocalActivityProbabilities: vocalProbs)
+        )
+        let line = LyricLine(id: "tail1", timestamp: 1.0, text: "星河入梦", isSynchronized: true)
+        let window = KaraokeLineWindow(lineIndex: 0, lineID: "tail1", voice: .primary, start: 1.0, end: 3.2, hasExplicitEnd: false)
+        let aligned = try #require(AudioWordTimingAligner.alignLine(line, window: window, profile: profile))
+        let syllables = try #require(aligned.syllables)
+        #expect(syllables.count == 4)
+
+        let finalSyllable = try #require(syllables.last)
+        // Must lock onto the soft 2.55 s onset (not chopped earlier, and not crushed into [3.08, 3.12]).
+        #expect(abs(finalSyllable.start - 2.55) <= 0.08, "Unexpected final start: \(finalSyllable.start)")
+        // Must leave enough room to complete sweep before 3.12 s handover.
+        #expect(finalSyllable.start <= 2.92)
+        #expect(finalSyllable.end <= 3.12)
+        #expect(finalSyllable.end >= 2.85)
+    }
+
+    @Test("Un-ended final line with instrumental outro bleed clamps near the last vocal onset")
+    func unendedFinalLineClampsInstrumentalOutroBleed() throws {
+        // 8.0 s inferred final-line window [10.0, 18.0]: 4 syllables sung in [10.1, 11.8], followed by
+        // moderate instrumental bleed (vocalProb = 0.38) continuing until 17.5 s without vocal onsets.
+        let totalFrames = 1_850
+        var onsetProbs = [Float](repeating: 0.01, count: totalFrames)
+        var vocalProbs = [Float](repeating: 0.02, count: totalFrames)
+        for f in 1005..<1210 { vocalProbs[f] = 0.92 }
+        for f in 1210..<1750 { vocalProbs[f] = 0.38 }
+        for of in [1010, 1055, 1105, 1160] {
+            onsetProbs[of - 1] = 0.42
+            onsetProbs[of] = 0.86
+            onsetProbs[of + 1] = 0.42
+        }
+
+        let profile = NeuralLyricAlignerFrontend.makeVocalProfile(
+            from: .init(onsetProbabilities: onsetProbs, vocalActivityProbabilities: vocalProbs)
+        )
+        let line = LyricLine(id: "outro", timestamp: 10.0, text: "灯火渐远", isSynchronized: true)
+        let window = KaraokeLineWindow(lineIndex: 0, lineID: "outro", voice: .primary, start: 10.0, end: 18.0, hasExplicitEnd: false)
+        let aligned = try #require(AudioWordTimingAligner.alignLine(line, window: window, profile: profile))
+        let syllables = try #require(aligned.syllables)
+        let finalSyllable = try #require(syllables.last)
+        #expect(abs(finalSyllable.start - 11.60) <= 0.08, "Outro bleed dragged final start: \(finalSyllable.start)")
+        #expect(finalSyllable.end <= 13.10, "Outro bleed dragged final end across 8s window: \(finalSyllable.end)")
+    }
 }

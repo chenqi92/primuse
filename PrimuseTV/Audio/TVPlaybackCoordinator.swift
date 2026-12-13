@@ -1021,7 +1021,7 @@ final class TVPlaybackCoordinator {
     enum AppleMusicCollection: Equatable {
         case album(id: String, startTrackID: String? = nil)
         case artistTopSongs(id: String)
-        case libraryPlaylist(id: String)
+        case libraryPlaylist(id: String, trackID: String? = nil, shuffled: Bool = false)
     }
 
     func playAppleMusicCollection(
@@ -1047,8 +1047,8 @@ final class TVPlaybackCoordinator {
                 case .artistTopSongs(let id):
                     return try await player.playArtistTopSongs(id: id, autoPlay: autoPlay,
                                                                canContinue: { self.isCurrent(requestID, store: store) })
-                case .libraryPlaylist(let id):
-                    return try await player.playLibraryPlaylist(id: id, autoPlay: autoPlay,
+                case .libraryPlaylist(let id, let trackID, let shuffled):
+                    return try await player.playLibraryPlaylist(id: id, startID: trackID, shuffled: shuffled, autoPlay: autoPlay,
                                                                 canContinue: { self.isCurrent(requestID, store: store) })
                 }
             },

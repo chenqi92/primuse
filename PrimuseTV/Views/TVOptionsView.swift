@@ -9,6 +9,9 @@ struct TVOptionsView: View {
     @Environment(\.dismiss) private var dismiss
     /// 给了就显示「前往」一组:选了之后收起本层,由播放页升起货架的对应一栏。
     var onGoTo: ((TVPlayerShelfTab) -> Void)? = nil
+    @AppStorage(TVTransportStyle.storageKey) private var transportStyle = TVTransportStyle.glass
+    @State private var showsTransportStyles = false
+    @State private var showsDSP = false
     @State private var showKaraoke = false
     /// 打开时焦点落在第一栏的第一项(喜欢这类键挪到播放页底部以后,系统自己挑的会落到中间那栏)。
     @FocusState private var focusedActionID: String?
@@ -34,7 +37,7 @@ struct TVOptionsView: View {
     @State private var albumScrapeTarget: TVSongMatchTarget?
     @State private var playbackRangeTarget: TVSongMatchTarget?
 
-    private struct Action: Identifiable {
+    struct Action: Identifiable {
         let id: String
         let icon: String
         let label: String
@@ -48,8 +51,6 @@ struct TVOptionsView: View {
         let actions: [Action]
     }
 
-    // 仅保留已真实接通的动作(其余如「加入歌单/相似歌曲/AirPlay 输出」需额外基建,
-    // 暂不放占位假按钮)。
     /// 按选单里的先后找下一种装着的;现在这种是从手机同步来、电视上没有的,也从它的位置往后找。
     /// 手机或 Mac 上导入的字体电视上没有、画的是系统字体,按一下换成系统字体,再往后轮。
     private static func nextLyricsFont(after current: PlayerTextFont, in installed: [PlayerTextFont]) -> PlayerTextFont {
@@ -165,6 +166,18 @@ struct TVOptionsView: View {
         }
 
         var playback: [Action] = []
+        if !store.isLiveRadio && !store.currentItemIsSpokenWord {
+            playback.append(.init(
+                id: "transportStyle", icon: "playpause",
+                label: String(localized: "keyboard_shortcuts_playback_section") + " · " + transportStyle.title,
+                run: { showsTransportStyles = true }
+            ))
+            if store.engine.supportsDSP {
+                playback.append(.init(id: "dsp", icon: "slider.horizontal.3",
+                                      label: String(localized: "audio_effects") + " · DSP",
+                                      on: TVSoundSettings.shared.profile.enabled, run: { showsDSP = true }))
+            }
+        }
         if !store.isLiveRadio {
             let thickness = PlayerTrackThickness.resolved(progressThicknessRawValue)
             playback.append(.init(
@@ -325,7 +338,7 @@ struct TVOptionsView: View {
                                 VStack(alignment: .leading, spacing: 16) {
                                     TVEyebrow(text: section.title)
                                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 22)], spacing: 22) {
-                                        ForEach(section.actions) { actionTile($0) }
+                                        ForEach(section.actions) { TVPlayerOptionButton(action: $0, focusBinding: $focusedActionID) }
                                     }
                                 }
                                 .focusSection()
@@ -368,6 +381,8 @@ struct TVOptionsView: View {
             }
             #endif
         }
+        .modifier(TVTransportStylePicker(showing: $showsTransportStyles))
+        .tvFullScreenCover(isPresented: $showsDSP) { TVSoundView() }
         .tvFullScreenCover(isPresented: $showKaraoke) {
             TVKaraokeStageView()
         }
@@ -381,27 +396,6 @@ struct TVOptionsView: View {
         .tvFullScreenCover(item: $playbackRangeTarget) { target in
             TVPlaybackRangeEditorView(songID: target.id).environment(store)
         }
-    }
-
-    private func actionTile(_ a: Action) -> some View {
-        // 不 dismiss:执行后菜单保留,用户能看到状态变化(喜欢/睡眠定时切换);按返回键关闭。
-        TVFocusButton(radius: 16, scale: 1.05, lift: 4, action: { a.run() },
-                      focusBinding: $focusedActionID, focusID: a.id) { focused in
-            VStack(spacing: 14) {
-                Image(systemName: a.icon).font(.system(size: 40, weight: .regular))
-                    .foregroundStyle(focused ? TVColor.onBrand : (a.on ? TVColor.brand : TVColor.text))
-                Text(a.label).tvFont(.caption, weight: focused ? .bold : .medium)
-                    .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
-                    .lineLimit(3).multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 10)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 164)
-            .background(focused ? AnyShapeStyle(TVColor.brand) : AnyShapeStyle(TVColor.surfaceStrong))
-        }
-        .accessibilityIdentifier("tv.options.\(a.id)")
-        .accessibilityAddTraits(a.on ? [.isButton, .isSelected] : .isButton)
     }
 }
 

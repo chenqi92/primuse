@@ -776,14 +776,14 @@ extension WordLyricsAlignmentService {
             }
 
             // 3. Decode to 16 kHz mono vocal & extract neural/DSP acoustic profile off the main actor.
-            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, usedNeuralModel: Bool)? =
+            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, predictions: NeuralLyricAlignerFrontend.TrackPredictions?, usedNeuralModel: Bool)? =
                 await Task.detached(priority: .utility) {
                     guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted,
                           let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile),
                           !Task.isCancelled,
                           WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return nil }
-                    let analysis = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: audio.samples, sampleRate: audio.sampleRate)
-                    return (audio, analysis.profile, analysis.usedNeuralModel)
+                    let analysis = await BundledLyricAlignerService.shared.analyzeTrack(samples: audio.samples, sampleRate: audio.sampleRate)
+                    return (audio, analysis.profile, analysis.predictions, analysis.usedNeuralModel)
                 }.value
             guard !Task.isCancelled, WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted, let prepared else {
                 if !WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
@@ -796,7 +796,7 @@ extension WordLyricsAlignmentService {
             let covered = Double(prepared.audio.samples.count) / prepared.audio.sampleRate
             let isPrefix = prepared.audio.isTruncatedPrefix
             let dspOverlay = await Task.detached(priority: .utility) {
-                NeuralLyricAlignerFrontend.alignBufferedLines(lines: lines, profile: prepared.profile, tier: dspTier, coveredDuration: covered, isTruncatedPrefix: isPrefix)
+                NeuralLyricAlignerFrontend.alignBufferedLines(lines: lines, profile: prepared.profile, predictions: prepared.predictions, tier: dspTier, coveredDuration: covered, isTruncatedPrefix: isPrefix)
             }.value
             guard !Task.isCancelled else { return }
 
@@ -946,12 +946,11 @@ extension WordLyricsAlignmentService {
                 }
 
                 let isLast = chunkIndex == plan.chunks.count - 1
-                let overlay = WordLyricsTimingOverlay(
-                    tier: ctcTier,
-                    lyricsFingerprint: fingerprint,
-                    syllablesByLineID: accumulated,
-                    isPartial: !isLast
-                )
+                var overlay = baseOverlay
+                overlay.tier = ctcTier
+                overlay.lyricsFingerprint = fingerprint
+                overlay.syllablesByLineID = accumulated
+                overlay.isPartial = !isLast
                 self.storeOverlay(overlay, for: key)
 
                 if isLast {

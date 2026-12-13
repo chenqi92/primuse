@@ -6,6 +6,7 @@ import PrimuseKit
 struct TVSettingsPlaybackPane: View, TVSettingsRowBuilding {
     let pageState: TVSettingsPageState
     @Environment(TVStore.self) private var store
+    @State private var showsDSP = false
     @State private var replayGain = TVReplayGainSettings.shared
     @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
     private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
@@ -87,6 +88,13 @@ struct TVSettingsPlaybackPane: View, TVSettingsRowBuilding {
                 }
             }
             TVSettingsSection {
+                let sound = TVSoundSettings.shared
+                navRow("slider.horizontal.3", String(localized: "audio_effects") + " · DSP",
+                       sound.profile.enabled ? sound.presetName : String(localized: "eq_menu_off")) {
+                    showsDSP = true
+                }
+                .accessibilityIdentifier("tv.settings.dsp")
+                settingDivider
                 toggleRow(
                     "waveform",
                     String(localized: "replay_gain"),
@@ -122,6 +130,7 @@ struct TVSettingsPlaybackPane: View, TVSettingsRowBuilding {
                 )
             }
         }
+        .tvFullScreenCover(isPresented: $showsDSP) { TVSoundView() }
     }
 
     private var shufflePreference: ShufflePreference {

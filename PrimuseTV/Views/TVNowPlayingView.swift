@@ -682,23 +682,8 @@ struct TVNowPlayingView: View {
             interactionClock.touch()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(primary
-                                 ? (immersiveDark ? Color(hex: "#1f1c19") : TVColor.onBrand)
-                                 : (immersiveDark ? Color.white : TVColor.text))
-                .frame(width: size, height: size)
-                .background(primary
-                            ? AnyShapeStyle(immersiveDark ? Color.white : TVColor.brand)
-                            : AnyShapeStyle(immersiveDark ? Color.white.opacity(0.14) : TVColor.surfaceStrong),
-                            in: Circle())
-                .tvFocusRing(
-                    focused,
-                    radius: size / 2,
-                    accent: immersiveDark ? Color.white : TVColor.focusRing,
-                    scale: 1.14,
-                    lift: 8
-                )
+            TVTransportKeyFace(icon: icon, size: size, primary: primary,
+                               immersiveDark: immersiveDark, focused: focused)
         }
         .buttonStyle(TVBareButtonStyle())
         .focused($focusedTransport, equals: target)
@@ -1332,12 +1317,10 @@ struct TVNowPlayingView: View {
         let isSpokenWord = store.currentItemIsSpokenWord
         let likedSongID = isSpokenWord ? nil : store.currentSongID
         let liked = likedSongID.map(store.isLiked) ?? false
-        return HStack(spacing: 16) {
-            // 沉浸展示里居中;左栏里和上面的封面、歌名一样靠左(听书的传输键也是靠左)。
-            if immersiveDark {
-                Spacer()
-            }
-            // 喜欢是最常按的一颗,放在传输键这一行,不再藏在「更多」里。
+        let showsComments = commentServerStore.hasEnabledServers && !store.isLiveRadio && likedSongID != nil
+        let hasLike = likedSongID != nil || store.appleMusicNowPlayingLikeTarget != nil
+        let keys = 7 + [hasLike, store.canPlayMusicVideo, likedSongID != nil, showsComments, supportsShelf].filter { $0 }.count
+        return TVTransportPanel(count: keys, immersive: immersiveDark) {
             if let likedSongID {
                 TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: liked), size: 56, active: liked,
                            immersiveDark: immersiveDark,
@@ -1409,7 +1392,7 @@ struct TVNowPlayingView: View {
                 let translation = TVLyricsTranslationController.shared
                 // 缺翻译包、智能翻译没用上时键上加个小圆点:歌词上方那行字选不中,得让人知道按这里。
                 let needsAttention = translation.needsAttention(forSongID: store.currentSongID)
-                TVRoundBtn(icon: translationOn ? "character.bubble.fill" : "character.bubble", size: 56,
+                TVRoundBtn(icon: "globe", size: 56,
                            active: translationOn,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: String(localized: "lyrics_translation_title"),
@@ -1432,7 +1415,7 @@ struct TVNowPlayingView: View {
                         : ""))
                     .accessibilityIdentifier("tv.nowPlaying.lyricsTranslation")
             }
-            if commentServerStore.hasEnabledServers, !isSpokenWord, !store.isLiveRadio, store.currentSongID != nil {
+            if showsComments {
                 TVRoundBtn(icon: "bubble.left.and.text.bubble.right", size: 56,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: String(localized: "comments_view_action"),
@@ -1456,7 +1439,6 @@ struct TVNowPlayingView: View {
             TVRoundBtn(icon: "ellipsis", size: 56, immersiveDark: immersiveDark,
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.more.rawValue,
                        onInteraction: rowInteraction(.more)) { showOptions = true }
-            Spacer()
         }
     }
 

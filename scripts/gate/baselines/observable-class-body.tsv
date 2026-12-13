@@ -48,7 +48,6 @@ Primuse/Services/Sources/NetworkDiscoveryService.swift	NetworkDiscoveryService	9
 Primuse/Services/Sources/SSLTrustStore.swift	AppAlertCoordinator	10
 Primuse/Services/Sources/SourceManager.swift	OfflineAudioSnapshotEntry	1
 Primuse/Services/Stats/ListeningMoodStore.swift	ListeningMoodStore	9
-Primuse/Services/Stats/YearlyReportArtworkService.swift	YearlyReportArtworkService	8
 Primuse/Services/ThemeColorSettings.swift	ThemeColorSettings	16
 Primuse/Services/Watch/WatchFileTransferService.swift	WatchFileTransferService	12
 Primuse/Views/Components/BatchSelection/SongSelectionModel.swift	SongSelectionGroupMembership	1
@@ -88,8 +87,6 @@ Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	SpokenWordTranscriptDi
 Primuse/Views/Podcast/PodcastDiscoverView.swift	PodcastDirectorySearch	3
 Primuse/Views/Podcast/PodcastLibraryView.swift	PodcastNavigationModel	2
 Primuse/Views/Podcast/PodcastLibraryView.swift	PodcastShowOrganizer	14
-Primuse/Views/Settings/ListeningHistoryView.swift	ListeningHistoryView.Model	3
-Primuse/Views/Settings/ListeningStatsChartsView.swift	ListeningStatsChartsView.Model	1
 Primuse/Views/Settings/LyricsTranslationSettingsView.swift	LyricsTranscriptionSettingsEditorModel	8
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsNavigation	3
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsSearchHistory	4

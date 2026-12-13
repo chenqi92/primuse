@@ -26,7 +26,7 @@ public enum WordTimingTier: Int, Codable, Comparable, Hashable, Sendable {
 /// from source lyrics so editing, export and native word-timed documents stay untouched.
 public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     /// Bumped whenever the unified alignment algorithm changes incompatibly.
-    public static let currentEngineVersion = "word-align-v2"
+    public static let currentEngineVersion = "word-align-v3"
 
     public var tier: WordTimingTier
     public var engineVersion: String
@@ -34,19 +34,58 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     public var syllablesByLineID: [String: [LyricSyllable]]
     /// True while only a priority window around the current playhead has finished.
     public var isPartial: Bool
+    /// Optional TTML-equivalent inferred singer roles (`.primary` / `.secondary` / `.group`).
+    public var voiceByLineID: [String: LyricVoice]
+    /// Optional acoustic vocal-end timestamps enabling 4 s TTML interlude markers on plain LRC.
+    public var endTimeByLineID: [String: TimeInterval]
+    /// Optional split inline parenthetical backing-vocal sub-lines (`x-bg`).
+    public var backgroundByLineID: [String: [LyricLine]]
+    /// Trimmed lead display text when a trailing parenthetical backing vocal or duet speaker prefix was stripped.
+    public var leadTextByLineID: [String: String]
+    /// Trimmed lead manual translation when a trailing parenthetical bilingual translation moved onto `backgroundByLineID`.
+    public var leadTranslationByLineID: [String: String]
 
     public init(
         tier: WordTimingTier,
         engineVersion: String = Self.currentEngineVersion,
         lyricsFingerprint: String,
         syllablesByLineID: [String: [LyricSyllable]],
-        isPartial: Bool = false
+        isPartial: Bool = false,
+        voiceByLineID: [String: LyricVoice] = [:],
+        endTimeByLineID: [String: TimeInterval] = [:],
+        backgroundByLineID: [String: [LyricLine]] = [:],
+        leadTextByLineID: [String: String] = [:],
+        leadTranslationByLineID: [String: String] = [:]
     ) {
         self.tier = tier
         self.engineVersion = engineVersion
         self.lyricsFingerprint = lyricsFingerprint
         self.syllablesByLineID = syllablesByLineID
         self.isPartial = isPartial
+        self.voiceByLineID = voiceByLineID
+        self.endTimeByLineID = endTimeByLineID
+        self.backgroundByLineID = backgroundByLineID
+        self.leadTextByLineID = leadTextByLineID
+        self.leadTranslationByLineID = leadTranslationByLineID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tier, engineVersion, lyricsFingerprint, syllablesByLineID, isPartial
+        case voiceByLineID, endTimeByLineID, backgroundByLineID, leadTextByLineID, leadTranslationByLineID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tier = try c.decode(WordTimingTier.self, forKey: .tier)
+        engineVersion = try c.decode(String.self, forKey: .engineVersion)
+        lyricsFingerprint = try c.decode(String.self, forKey: .lyricsFingerprint)
+        syllablesByLineID = try c.decode([String: [LyricSyllable]].self, forKey: .syllablesByLineID)
+        isPartial = try c.decodeIfPresent(Bool.self, forKey: .isPartial) ?? false
+        voiceByLineID = try c.decodeIfPresent([String: LyricVoice].self, forKey: .voiceByLineID) ?? [:]
+        endTimeByLineID = try c.decodeIfPresent([String: TimeInterval].self, forKey: .endTimeByLineID) ?? [:]
+        backgroundByLineID = try c.decodeIfPresent([String: [LyricLine]].self, forKey: .backgroundByLineID) ?? [:]
+        leadTextByLineID = try c.decodeIfPresent([String: String].self, forKey: .leadTextByLineID) ?? [:]
+        leadTranslationByLineID = try c.decodeIfPresent([String: String].self, forKey: .leadTranslationByLineID) ?? [:]
     }
 
     /// Deterministic FNV-1a 64-bit fingerprint over synchronized non-empty lines so
@@ -87,15 +126,28 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     public func merging(_ newer: WordLyricsTimingOverlay) -> WordLyricsTimingOverlay {
         guard newer.lyricsFingerprint == lyricsFingerprint else { return newer }
         var combined = syllablesByLineID
-        for (lineID, syllables) in newer.syllablesByLineID {
-            combined[lineID] = syllables
-        }
+        for (lineID, syllables) in newer.syllablesByLineID { combined[lineID] = syllables }
+        var voices = voiceByLineID
+        for (k, v) in newer.voiceByLineID { voices[k] = v }
+        var ends = endTimeByLineID
+        for (k, v) in newer.endTimeByLineID { ends[k] = v }
+        var bgs = backgroundByLineID
+        for (k, v) in newer.backgroundByLineID { bgs[k] = v }
+        var leads = leadTextByLineID
+        for (k, v) in newer.leadTextByLineID { leads[k] = v }
+        var leadTrans = leadTranslationByLineID
+        for (k, v) in newer.leadTranslationByLineID { leadTrans[k] = v }
         return WordLyricsTimingOverlay(
             tier: max(tier, newer.tier),
             engineVersion: newer.engineVersion,
             lyricsFingerprint: lyricsFingerprint,
             syllablesByLineID: combined,
-            isPartial: newer.isPartial
+            isPartial: newer.isPartial,
+            voiceByLineID: voices,
+            endTimeByLineID: ends,
+            backgroundByLineID: bgs,
+            leadTextByLineID: leads,
+            leadTranslationByLineID: leadTrans
         )
     }
 
@@ -104,11 +156,44 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     public func syllables(for line: LyricLine) -> [LyricSyllable]? {
         guard line.syllables?.isEmpty ?? true,
               let aligned = syllablesByLineID[line.id],
-              !aligned.isEmpty,
-              aligned.map(\.text).joined() == line.text else {
+              !aligned.isEmpty else {
             return nil
         }
+        let expectedText = leadTextByLineID[line.id] ?? line.text
+        guard aligned.map(\.text).joined() == expectedText else { return nil }
         return aligned
+    }
+
+    /// Applies aligned syllables plus TTML-equivalent inferred voice role, release end timestamp,
+    /// inline backing-vocal sub-lines (with split bilingual translation), and syllable-timed romanization to `line`.
+    public func applying(to line: LyricLine, preservesExplicitVoice: Bool = false) -> LyricLine? {
+        guard let aligned = syllables(for: line) else { return nil }
+        var timed = line
+        if let leadText = leadTextByLineID[line.id] {
+            timed.text = leadText
+        }
+        if let bgs = backgroundByLineID[line.id], (timed.background?.isEmpty ?? true) {
+            timed.background = bgs
+        }
+        if let leadTrans = leadTranslationByLineID[line.id], var manual = timed.manualTranslation {
+            manual.text = leadTrans
+            timed.manualTranslation = manual
+        }
+        timed.syllables = aligned
+        if timed.endTime == nil, let inferredEnd = endTimeByLineID[line.id], inferredEnd > timed.timestamp {
+            timed.endTimestamp = inferredEnd
+        }
+        if !preservesExplicitVoice, timed.voice == .primary, let inferredVoice = voiceByLineID[line.id] {
+            timed.voice = inferredVoice
+        }
+        if (timed.romanizationSyllables?.isEmpty ?? true),
+           let projected = LyricAcousticStructureInference.projectRomanizationSyllables(
+               romanization: timed.romanization,
+               onto: aligned
+           ) {
+            timed.romanizationSyllables = projected
+        }
+        return timed
     }
 }
 

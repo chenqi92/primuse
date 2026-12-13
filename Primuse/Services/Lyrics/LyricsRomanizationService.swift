@@ -11,8 +11,10 @@ import Security
 /// 其他文字用系统的拉丁转写。
 enum LocalLyricsRomanizer {
     static let engineID = "local"
-    /// 本机算法改了就加一，旧缓存自然失效。
-    static let engineVersion = "1"
+    /// 本机算法改了就加一，旧缓存自然失效；检测到多音字神经模型落盘时自动切换缓存版本。
+    static var engineVersion: String {
+        PolyphonicG2PCoreMLPredictor.shared.isAvailable ? "2-g2p" : "1"
+    }
 
     /// 返回原文 → 罗马音；转不出来或和原文一样的行不在里面。
     nonisolated static func romanize(_ texts: [String], languageCode: String) -> [String: String] {
@@ -78,17 +80,67 @@ enum LocalLyricsRomanizer {
     }
 
     private nonisolated static func chinesePieces(_ text: String, localeIdentifier: String) -> [PinyinWordAssembler.Piece] {
-        tokens(text, localeIdentifier: localeIdentifier).map { token in
+        let neuralOverrides = PolyphonicG2PCoreMLPredictor.shared.predict(text)?.toneMarkedReadings ?? [:]
+        var charCursor = 0
+        return tokens(text, localeIdentifier: localeIdentifier).map { token in
             switch token {
             case .gap(let gap):
+                charCursor += gap.count
                 return .gap(gap)
             case .word(let surface, let reading):
+                let wordStart = charCursor
+                charCursor += surface.count
                 let fallback = reading == nil && LyricRomanizationScriptPolicy.needsRomanization(surface)
                     ? surface.applyingTransform(.mandarinToLatin, reverse: false)
                     : nil
-                return .word(surface: surface, reading: reading ?? fallback)
+                var resolved = reading ?? fallback
+                if !neuralOverrides.isEmpty, let baseReading = resolved {
+                    resolved = applyingPolyphonicOverrides(
+                        neuralOverrides,
+                        to: baseReading,
+                        surface: surface,
+                        wordStartOffset: wordStart
+                    )
+                }
+                return .word(surface: surface, reading: resolved)
             }
         }
+    }
+
+    private nonisolated static func applyingPolyphonicOverrides(
+        _ overrides: [Int: String],
+        to baseReading: String,
+        surface: String,
+        wordStartOffset: Int
+    ) -> String {
+        let chars = Array(surface)
+        var syllables = baseReading.split(whereSeparator: \.isWhitespace).map(String.init)
+        if syllables.count != chars.count {
+            let splitJoined = syllables.flatMap { LyricAcousticStructureInference.splitJoinedToneMarkedPinyin($0) }
+            if splitJoined.count == chars.count {
+                syllables = splitJoined
+            }
+        }
+        guard syllables.count == chars.count else {
+            if chars.count == 1, let rep = overrides[wordStartOffset] {
+                return rep
+            }
+            return baseReading
+        }
+        guard LyricAcousticStructureInference.shouldAllowContextualPinyinOverride(
+            characterCount: chars.count,
+            baseSyllables: syllables
+        ) else {
+            return baseReading
+        }
+        var changed = false
+        for i in chars.indices {
+            if let rep = overrides[wordStartOffset + i] {
+                syllables[i] = rep
+                changed = true
+            }
+        }
+        return changed ? syllables.joined(separator: " ") : baseReading
     }
 
     private enum Token {

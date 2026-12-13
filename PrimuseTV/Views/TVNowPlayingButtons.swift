@@ -16,10 +16,7 @@ struct TVRoundBtn: View {
     var action: () -> Void = {}
 
     var body: some View {
-        TVFocusButton(radius: size / 2,
-                      accent: immersiveDark ? Color.white : TVColor.focusRing,
-                      scale: 1.14,
-                      lift: 8,
+        TVFocusButton(ring: false,
                       action: {
                           onInteraction()
                           action()
@@ -28,17 +25,9 @@ struct TVRoundBtn: View {
                           if focused { onInteraction() }
                       },
                       focusBinding: focusBinding,
-                      focusID: focusID) { _ in
-            Image(systemName: icon)
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(primary
-                                 ? (immersiveDark ? Color(hex: "#1f1c19") : TVColor.onBrand)
-                                 : (active ? TVColor.brand : (immersiveDark ? Color.white : TVColor.text)))
-                .frame(width: size, height: size)
-                .background(primary
-                            ? AnyShapeStyle(immersiveDark ? Color.white : TVColor.brand)
-                            : AnyShapeStyle(immersiveDark ? Color.white.opacity(0.14) : TVColor.surfaceStrong),
-                            in: Circle())
+                      focusID: focusID) { focused in
+            TVTransportKeyFace(icon: icon, size: size, primary: primary, active: active,
+                               immersiveDark: immersiveDark, focused: focused)
         }
         .accessibilityLabel(Text(accessibilityLabel ?? Self.defaultAccessibilityLabel(for: icon)))
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
@@ -202,6 +191,32 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             )
         }
         Button(PMString("more"), systemImage: "ellipsis.circle", action: onShowMore)
+    }
+}
+
+struct TVPlayerOptionButton: View {
+    let action: TVOptionsView.Action
+    let focusBinding: FocusState<String?>.Binding
+
+    var body: some View {
+        // 不 dismiss:执行后菜单保留,用户能看到状态变化(喜欢/睡眠定时切换);按返回键关闭。
+        TVFocusButton(radius: 16, scale: 1.05, lift: 4, action: { action.run() },
+                      focusBinding: focusBinding, focusID: action.id) { focused in
+            VStack(spacing: 14) {
+                Image(systemName: action.icon).font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(focused ? TVColor.onBrand : (action.on ? TVColor.brand : TVColor.text))
+                Text(action.label).tvFont(.caption, weight: focused ? .bold : .medium)
+                    .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
+                    .lineLimit(3).multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 10)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 164)
+            .background(focused ? AnyShapeStyle(TVColor.brand) : AnyShapeStyle(TVColor.surfaceStrong))
+        }
+        .accessibilityIdentifier("tv.options.\(action.id)")
+        .accessibilityAddTraits(action.on ? [.isButton, .isSelected] : .isButton)
     }
 }
 #endif

@@ -223,6 +223,7 @@ final class TVAudioEngine {
         self.makePlayer = makePlayer
         self.player = makePlayer()
         player.automaticallyWaitsToMinimizeStalling = true
+        observeDSP()
         if managesSystemPlayback {
             TVNetworkPathRecorder.start()
             setupAudioSessionObservers()
@@ -347,6 +348,23 @@ extension TVAudioEngine {
     }
     /// 能不能变速:AVPlayer 用自带的变速,SFB / FFmpeg 解码的文件经 `TVSFBEngine` 里的变速单元;
     /// 直播与外部驱动(AirPlay 接管)按 1× 播。
+    var supportsDSP: Bool { !isExternallyDriven && !isVideoMode && !isLiveStream && !usingLivePCM }
+    private var needsDSP: Bool { supportsDSP && TVSoundSettings.shared.profile.enabled }
+
+    private func observeDSP() {
+        withObservationTracking {
+            _ = TVSoundSettings.shared.profile.enabled
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.observeDSP()
+                guard self.needsDSP, !self.usingSFB, !self.currentItemHasTap,
+                      let item = self.player.currentItem, let id = self.activeItemID else { return }
+                self.installAVPlayerSpectrumTap(on: item, expectedItemID: id)
+            }
+        }
+    }
+
     var supportsPlaybackRate: Bool { !isExternallyDriven && !isLiveStream && !usingLivePCM }
     private var effectivePlaybackRate: Double {
         guard supportsPlaybackRate else { return 1 }
@@ -1174,7 +1192,7 @@ extension TVAudioEngine {
         if reusingCurrentItem, currentItemHasTap {
             applyAVPlayerMixVolume()
             if spectrumAnalysisEnabled { startSpectrumPolling() }
-        } else if spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || carriesSpectrumTap {
+        } else if spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || needsDSP || carriesSpectrumTap {
             installAVPlayerSpectrumTap(on: item, expectedItemID: observedItemID, carriesOver: carriesSpectrumTap)
         } else {
             isKaraokeTapInstalled = false
@@ -1570,7 +1588,7 @@ extension TVAudioEngine {
 
     /// 停掉分析和轮询,频谱归零;取样节点和管线的格式都留着(`reset()` 会清掉格式,节点不会再配置一次)。
     private func stopSpectrumAnalysis() {
-        if !replayGainEnabled && !karaokeTapWanted {
+        if !replayGainEnabled && !karaokeTapWanted && !needsDSP {
             spectrumSetupTask?.cancel()
             spectrumSetupTask = nil
         }
@@ -1591,7 +1609,7 @@ extension TVAudioEngine {
         karaokeTapWanted = enabled
         if enabled {
             installCurrentKaraokeTap()
-        } else if !spectrumAnalysisEnabled && !replayGainEnabled {
+        } else if !spectrumAnalysisEnabled && !replayGainEnabled && !needsDSP {
             clearSpectrumSource()
         }
     }
@@ -1616,14 +1634,14 @@ extension TVAudioEngine {
         }
     }
 
-    /// AVPlayer 解码后的公共处理节点:按开关应用 ReplayGain、伴奏处理及频谱取样。
+    /// AVPlayer 解码后的公共处理节点:按开关应用 ReplayGain、伴奏、音效及频谱取样。
     /// - Parameter carriesOver: 上一首开过频谱分析,这一首起播时先挂上节点(此刻还没在出声)。
     private func installAVPlayerSpectrumTap(
         on item: AVPlayerItem,
         expectedItemID: ObjectIdentifier,
         carriesOver: Bool = false
     ) {
-        guard spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || carriesOver else { return }
+        guard spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || needsDSP || carriesOver else { return }
         spectrumSetupTask?.cancel()
         spectrumSetupTask = Task { [weak self, weak item] in
             guard let item else { return }
@@ -1634,11 +1652,11 @@ extension TVAudioEngine {
                 }
                 guard !Task.isCancelled,
                       let self,
-                      self.spectrumAnalysisEnabled || self.karaokeTapWanted || self.replayGainEnabled || carriesOver,
+                      self.spectrumAnalysisEnabled || self.karaokeTapWanted || self.replayGainEnabled || self.needsDSP || carriesOver,
                       self.activeItemID == expectedItemID,
                       let track = tracks.first,
                       let tap = TVAudioProcessingTapFactory.make(context: TVAudioTapContext(
-                          pipeline: self.spectrumPipeline,
+                          pipeline: self.spectrumPipeline, includeDSP: self.supportsDSP,
                           karaoke: TVKaraokeTapRenderer(processor: self.karaokeProcessor),
                           replayGain: TVReplayGainRenderer(control: self.replayGainControl)
                       )) else {
@@ -2288,7 +2306,10 @@ extension TVAudioEngine {
             queue: .main
         ) { [weak self] note in
             let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            MainActor.assumeIsolated { self?.handleAudioRouteChange(rawReason: rawReason) }
+            MainActor.assumeIsolated {
+                TVSoundSettings.shared.refreshOutput()
+                self?.handleAudioRouteChange(rawReason: rawReason)
+            }
         })
     }
 
@@ -2604,13 +2625,13 @@ private final class TVLiveMetadataReceiver: NSObject, AVPlayerItemMetadataOutput
 }
 
 /// 轮询任务自己持有的读取进度：匀速档的游标与「省电」档上次分析到的位置。
-private struct TVSpectrumPlayoutState {
+struct TVSpectrumPlayoutState {
     var cursor = SpectrumPlayoutCursor()
     var analyzedWritten: Int64 = 0
 }
 
 /// 音频回调只把第一个声道整批写进采样环；FFT 始终在后台轮询任务执行。
-private final class TVRealtimeSpectrumPipeline: @unchecked Sendable {
+final class TVRealtimeSpectrumPipeline: @unchecked Sendable {
     let windowSize: Int
 
     private let ring = SpectrumSampleRing()
@@ -2728,87 +2749,6 @@ private enum TVMixerSpectrumTap {
         return PrimuseInstallNodeTap(node, 0, bufferSize, format, { buffer, _ in
             pipeline.fill(from: buffer)
         }, &error)
-    }
-}
-
-/// What one AVPlayer tap feeds: the spectrum pipeline always reads, the
-/// karaoke renderer may rewrite the audio first. The tap owns it: retained
-/// at creation, released in the tap's `finalize`.
-private final class TVAudioTapContext: @unchecked Sendable {
-    let pipeline: TVRealtimeSpectrumPipeline
-    let karaoke: TVKaraokeTapRenderer
-    let replayGain: TVReplayGainRenderer
-
-    init(pipeline: TVRealtimeSpectrumPipeline, karaoke: TVKaraokeTapRenderer, replayGain: TVReplayGainRenderer) {
-        self.pipeline = pipeline
-        self.karaoke = karaoke
-        self.replayGain = replayGain
-    }
-}
-
-private enum TVAudioProcessingTapFactory {
-    static func make(context: TVAudioTapContext) -> MTAudioProcessingTap? {
-        var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: Unmanaged.passRetained(context).toOpaque(),
-            init: { _, clientInfo, storageOut in
-                storageOut.pointee = clientInfo
-            },
-            finalize: { tap in
-                Unmanaged<TVAudioTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
-            },
-            prepare: { tap, maxFrames, processingFormat in
-                let context = Unmanaged<TVAudioTapContext>
-                    .fromOpaque(MTAudioProcessingTapGetStorage(tap))
-                    .takeUnretainedValue()
-                context.pipeline.configure(format: processingFormat.pointee)
-                context.replayGain.configure(processingFormat.pointee)
-                context.karaoke.configure(format: processingFormat.pointee, maxFrames: Int(maxFrames))
-            },
-            unprepare: { tap in
-                Unmanaged<TVAudioTapContext>
-                    .fromOpaque(MTAudioProcessingTapGetStorage(tap))
-                    .takeUnretainedValue()
-                    .karaoke.unprepare()
-            },
-            process: { tap, frameCount, _, bufferList, frameCountOut, flagsOut in
-                var timeRange = CMTimeRange()
-                let status = MTAudioProcessingTapGetSourceAudio(
-                    tap,
-                    frameCount,
-                    bufferList,
-                    flagsOut,
-                    &timeRange,
-                    frameCountOut
-                )
-                guard status == noErr, frameCountOut.pointee > 0 else { return }
-                let context = Unmanaged<TVAudioTapContext>
-                    .fromOpaque(MTAudioProcessingTapGetStorage(tap))
-                    .takeUnretainedValue()
-                let start = timeRange.start
-                context.replayGain.process(bufferList, frames: Int(frameCountOut.pointee))
-                context.karaoke.process(
-                    bufferList: bufferList,
-                    frameCount: Int(frameCountOut.pointee),
-                    startOfStream: flagsOut.pointee & kMTAudioProcessingTapFlag_StartOfStream != 0,
-                    sourceTime: start.isValid && start.isNumeric ? start.seconds : nil
-                )
-                context.pipeline.fill(from: bufferList, frameCount: frameCountOut.pointee)
-            }
-        )
-        var tap: MTAudioProcessingTap?
-        let status = MTAudioProcessingTapCreate(
-            kCFAllocatorDefault,
-            &callbacks,
-            kMTAudioProcessingTapCreationFlag_PostEffects,
-            &tap
-        )
-        guard status == noErr, let tap else {
-            // No tap means no finalize: balance the retain here.
-            Unmanaged<TVAudioTapContext>.fromOpaque(callbacks.clientInfo!).release()
-            return nil
-        }
-        return tap
     }
 }
 

@@ -334,17 +334,27 @@ actor BundledLyricAlignerService {
         completedFirstPrediction = false
     }
 
+    /// Extracts a neural `VocalAcousticProfile` plus optional multi-task `TrackPredictions`,
+    /// transparently falling back to pure DSP if the bundled model is unavailable or fails.
+    func analyzeTrack(
+        samples: [Float],
+        sampleRate: Double
+    ) async -> (profile: VocalAcousticProfile, predictions: NeuralLyricAlignerFrontend.TrackPredictions?, usedNeuralModel: Bool) {
+        if let predictions = await predictTrack(samples: samples, sampleRate: sampleRate) {
+            return (NeuralLyricAlignerFrontend.makeVocalProfile(from: predictions), predictions, true)
+        }
+        let fallback = VocalAcousticProfile.analyze(samples: samples, sampleRate: sampleRate)
+        return (fallback, nil, false)
+    }
+
     /// Extracts a neural `VocalAcousticProfile`, transparently falling back to pure DSP
     /// if the bundled model is unavailable, unsupported, or fails to run.
     func analyzeVocalProfile(
         samples: [Float],
         sampleRate: Double
     ) async -> (profile: VocalAcousticProfile, usedNeuralModel: Bool) {
-        if let predictions = await predictTrack(samples: samples, sampleRate: sampleRate) {
-            return (NeuralLyricAlignerFrontend.makeVocalProfile(from: predictions), true)
-        }
-        let fallback = VocalAcousticProfile.analyze(samples: samples, sampleRate: sampleRate)
-        return (fallback, false)
+        let out = await analyzeTrack(samples: samples, sampleRate: sampleRate)
+        return (out.profile, out.usedNeuralModel)
     }
 
     /// Extracts a neural vocal-activity envelope for whole-song LRC offset estimation,
@@ -397,7 +407,9 @@ actor BundledLyricAlignerService {
             var melScratch = melIsContiguous
                 ? []
                 : [Float](repeating: 0, count: NeuralLyricAlignerFrontend.melBins * NeuralLyricAlignerFrontend.framesPerWindow)
-            var frameProbsScratch = [Float](repeating: 0, count: NeuralLyricAlignerFrontend.framesPerWindow * 3)
+            var frameProbsScratch = [Float](repeating: 0, count: NeuralLyricAlignerFrontend.framesPerWindow * 4)
+            var phonemeScratch = [Float](repeating: 0, count: NeuralLyricAlignerFrontend.framesPerWindow * LyricAcousticStructureInference.phonemeClassCount)
+            var voiceScratch = [Float](repeating: 0, count: (NeuralLyricAlignerFrontend.framesPerWindow / 4) * LyricAcousticStructureInference.voiceFeatureDim)
             var accumulator = NeuralLyricAlignerFrontend.OverlapAccumulator(totalFrames: totalFrames)
 
             for (index, slice) in windows.enumerated() {
@@ -420,6 +432,9 @@ actor BundledLyricAlignerService {
                         }
                     }
                 }
+                var decodedClassCount = 3
+                var hasPhonemeOut = false
+                var hasVoiceOut = false
                 do {
                     let activeModel = model
                     try autoreleasepool {
@@ -429,14 +444,14 @@ actor BundledLyricAlignerService {
                         let output = try WordLyricsAlignmentRuntimeGate.shared.performCoreMLPrediction {
                             try activeModel.prediction(from: provider)
                         }
-                        guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
-                            ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
-                            throw BundledModelError.unexpectedOutput
-                        }
-                        try Self.copyFrameProbs(
-                            from: probsArray,
+                        decodedClassCount = try Self.decodeWindowOutputs(
+                            output: output,
                             validFrames: slice.validFrames,
-                            into: &frameProbsScratch
+                            frameProbs: &frameProbsScratch,
+                            phonemeProbs: &phonemeScratch,
+                            hasPhonemes: &hasPhonemeOut,
+                            voiceFeatures: &voiceScratch,
+                            hasVoice: &hasVoiceOut
                         )
                     }
                     if !completedFirstPrediction {
@@ -467,14 +482,14 @@ actor BundledLyricAlignerService {
                                 let output = try WordLyricsAlignmentRuntimeGate.shared.performCoreMLPrediction {
                                     try cpuModel.prediction(from: provider)
                                 }
-                                guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
-                                    ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
-                                    throw BundledModelError.unexpectedOutput
-                                }
-                                try Self.copyFrameProbs(
-                                    from: probsArray,
+                                decodedClassCount = try Self.decodeWindowOutputs(
+                                    output: output,
                                     validFrames: slice.validFrames,
-                                    into: &frameProbsScratch
+                                    frameProbs: &frameProbsScratch,
+                                    phonemeProbs: &phonemeScratch,
+                                    hasPhonemes: &hasPhonemeOut,
+                                    voiceFeatures: &voiceScratch,
+                                    hasVoice: &hasVoiceOut
                                 )
                             }
                             completedFirstPrediction = true
@@ -487,7 +502,13 @@ actor BundledLyricAlignerService {
                             throw error
                         }
                     }
-                accumulator.addWindow(slice: slice, frameProbs3: frameProbsScratch)
+                accumulator.addWindow(
+                    slice: slice,
+                    frameProbs: frameProbsScratch,
+                    classCount: decodedClassCount,
+                    phonemeProbs8: hasPhonemeOut ? phonemeScratch : nil,
+                    voiceFeatures18: hasVoiceOut ? voiceScratch : nil
+                )
             }
 
             try Task.checkCancellation()
@@ -563,62 +584,97 @@ actor BundledLyricAlignerService {
         }
     }
 
-    private static func copyFrameProbs(
-        from array: MLMultiArray,
+    private static func decodeWindowOutputs(
+        output: MLFeatureProvider,
         validFrames: Int,
+        frameProbs: inout [Float],
+        phonemeProbs: inout [Float],
+        hasPhonemes: inout Bool,
+        voiceFeatures: inout [Float],
+        hasVoice: inout Bool
+    ) throws -> Int {
+        guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
+            ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
+            throw BundledModelError.unexpectedOutput
+        }
+        let clsCount = try copy2D(from: probsArray, validRows: validFrames, maxCols: 4, minCols: 3, into: &frameProbs)
+        if let phArray = output.featureValue(for: "phoneme_probs")?.multiArrayValue,
+           (try? copy2D(
+               from: phArray,
+               validRows: validFrames,
+               maxCols: LyricAcousticStructureInference.phonemeClassCount,
+               minCols: LyricAcousticStructureInference.phonemeClassCount,
+               into: &phonemeProbs
+           )) != nil {
+            hasPhonemes = true
+        } else {
+            hasPhonemes = false
+        }
+        let validVf = (validFrames + 3) / 4
+        if let vfArray = output.featureValue(for: "voice_features")?.multiArrayValue,
+           validVf > 0,
+           (try? copy2D(
+               from: vfArray,
+               validRows: validVf,
+               maxCols: LyricAcousticStructureInference.voiceFeatureDim,
+               minCols: LyricAcousticStructureInference.voiceFeatureDim,
+               into: &voiceFeatures
+           )) != nil {
+            hasVoice = true
+        } else {
+            hasVoice = false
+        }
+        return clsCount
+    }
+
+    private static func copy2D(
+        from array: MLMultiArray,
+        validRows: Int,
+        maxCols: Int,
+        minCols: Int,
         into destination: inout [Float]
-    ) throws {
+    ) throws -> Int {
         let dims = array.shape.map(\.intValue)
         let strides = array.strides.map(\.intValue)
-        let frameCount: Int
-        let classCount: Int
-        let frameStride: Int
-        let classStride: Int
+        let rowCount: Int
+        let colCount: Int
+        let rowStride: Int
+        let colStride: Int
         if dims.count == 3 {
-            frameCount = dims[1]
-            classCount = dims[2]
-            frameStride = strides[1]
-            classStride = strides[2]
+            rowCount = dims[1]; colCount = dims[2]; rowStride = strides[1]; colStride = strides[2]
         } else if dims.count == 2 {
-            frameCount = dims[0]
-            classCount = dims[1]
-            frameStride = strides[0]
-            classStride = strides[1]
+            rowCount = dims[0]; colCount = dims[1]; rowStride = strides[0]; colStride = strides[1]
         } else {
             throw BundledModelError.unexpectedOutput
         }
-        guard classCount >= 3, frameCount >= validFrames else {
-            throw BundledModelError.unexpectedOutput
-        }
+        guard colCount >= minCols, rowCount >= validRows else { throw BundledModelError.unexpectedOutput }
+        let cols = min(colCount, maxCols)
 
         switch array.dataType {
         case .float32:
             let base = array.dataPointer.assumingMemoryBound(to: Float.self)
-            for f in 0..<validFrames {
-                let row = f * frameStride
-                let dst = f * 3
-                destination[dst] = base[row]
-                destination[dst + 1] = base[row + classStride]
-                destination[dst + 2] = base[row + 2 * classStride]
+            for r in 0..<validRows {
+                let row = r * rowStride
+                let dst = r * cols
+                for c in 0..<cols { destination[dst + c] = base[row + c * colStride] }
             }
         case .float16:
             let base = array.dataPointer.assumingMemoryBound(to: UInt16.self)
-            for f in 0..<validFrames {
-                let row = f * frameStride
-                let dst = f * 3
-                destination[dst] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row])
-                destination[dst + 1] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row + classStride])
-                destination[dst + 2] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row + 2 * classStride])
+            for r in 0..<validRows {
+                let row = r * rowStride
+                let dst = r * cols
+                for c in 0..<cols { destination[dst + c] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row + c * colStride]) }
             }
         default:
-            for f in 0..<validFrames {
-                let dst = f * 3
-                for c in 0..<3 {
-                    let idx = dims.count == 3 ? [0, f, c] : [f, c]
+            for r in 0..<validRows {
+                let dst = r * cols
+                for c in 0..<cols {
+                    let idx = dims.count == 3 ? [0, r, c] : [r, c]
                     destination[dst + c] = array[idx.map(NSNumber.init)].floatValue
                 }
             }
         }
+        return cols
     }
 }
 

@@ -33,7 +33,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
 
     /// 把变速单元插进 `sourceNode → mainMixerNode` 这一段(SFBAudioEngine 允许改动的唯一一段)。
     /// 之后源格式变化时,SFBAudioEngine 会经代理的 `reconfigureProcessingGraph` 回来问该接到哪个节点。
-    private func insertTimePitch(into player: AudioPlayer) -> PlaybackTimePitchProcessor {
+    private func insertTimePitch(into player: AudioPlayer, dsp: AVAudioUnitEffect) -> PlaybackTimePitchProcessor {
         let unit = PlaybackTimePitchProcessor()
         let gainUnit = AVAudioUnitEQ(numberOfBands: 1)
         gainUnit.bands[0].bypass = true
@@ -46,6 +46,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             if let timeDomain = unit.timeDomainNode { engine.attach(timeDomain) }
             engine.attach(unit.spectralNode)
             engine.attach(gainUnit)
+            engine.attach(dsp)
             engine.disconnectNodeOutput(source)
             // crash-pattern: allow avaudioengine-connect 格式取自源节点刚接到主混音的输出格式, SFBAudioEngine 已接过一次
             engine.connect(source, to: unit.inputNode, format: format)
@@ -56,7 +57,9 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             // crash-pattern: allow avaudioengine-connect 同上, 变速单元按同一格式接回主混音
             engine.connect(unit.spectralNode, to: gainUnit, format: format)
             // crash-pattern: allow avaudioengine-connect 沿用 SFB 源节点已验证的处理格式。
-            engine.connect(gainUnit, to: engine.mainMixerNode, format: format)
+            engine.connect(gainUnit, to: dsp, format: format)
+            // crash-pattern: allow avaudioengine-connect DSP 以增益节点的同一格式原位处理。
+            engine.connect(dsp, to: engine.mainMixerNode, format: format)
         }
         return unit
     }
@@ -95,8 +98,9 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         nextGeneration &+= 1
         let generation = nextGeneration
         let player = AudioPlayer()
-        let unit = insertTimePitch(into: player)
-        let proxy = DelegateProxy(owner: self, generation: generation, timePitch: unit, gainUnit: replayGainUnit!)
+        let dsp = TVDSPAudioUnit.makeNode()
+        let unit = insertTimePitch(into: player, dsp: dsp)
+        let proxy = DelegateProxy(owner: self, generation: generation, timePitch: unit, gainUnit: replayGainUnit!, dsp: dsp)
         player.delegate = proxy
         self.player = player
         timePitch = unit
@@ -204,12 +208,14 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         let generation: Generation
         let timePitch: PlaybackTimePitchProcessor
         let gainUnit: AVAudioUnitEQ
+        let dsp: AVAudioUnitEffect
 
-        init(owner: TVSFBEngine, generation: Generation, timePitch: PlaybackTimePitchProcessor, gainUnit: AVAudioUnitEQ) {
+        init(owner: TVSFBEngine, generation: Generation, timePitch: PlaybackTimePitchProcessor, gainUnit: AVAudioUnitEQ, dsp: AVAudioUnitEffect) {
             self.owner = owner
             self.generation = generation
             self.timePitch = timePitch
             self.gainUnit = gainUnit
+            self.dsp = dsp
         }
 
         /// 源格式变了(换了解码器、采样率或声道数):变速单元照旧接在源节点后面,
@@ -224,6 +230,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             }
             engine.disconnectNodeOutput(timePitch.spectralNode)
             engine.disconnectNodeOutput(gainUnit)
+            engine.disconnectNodeOutput(dsp)
             if let timeDomain = timePitch.timeDomainNode {
                 // crash-pattern: allow avaudioengine-connect 格式来自 SFB 的重建回调。
                 engine.connect(timeDomain, to: timePitch.spectralNode, format: format)
@@ -231,7 +238,9 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             // crash-pattern: allow avaudioengine-connect 格式是 SFBAudioEngine 换源后交来的处理链格式。
             engine.connect(timePitch.spectralNode, to: gainUnit, format: format)
             // crash-pattern: allow avaudioengine-connect 沿用 SFB 重建回调提供的有效格式。
-            engine.connect(gainUnit, to: engine.mainMixerNode, format: format)
+            engine.connect(gainUnit, to: dsp, format: format)
+            // crash-pattern: allow avaudioengine-connect DSP 以增益节点的同一格式原位处理。
+            engine.connect(dsp, to: engine.mainMixerNode, format: format)
             return timePitch.inputNode
         }
 

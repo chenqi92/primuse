@@ -1,5 +1,68 @@
-#if os(iOS) || os(macOS)
+#if os(iOS) || os(macOS) || os(tvOS)
 import Foundation
+
+#if os(tvOS)
+/// The TV target still runs on tvOS 17, before Synchronization.Atomic.
+/// Never wait for the producer on the render thread. A missed update stays pending.
+public final class EQRenderMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var configuration = EQRenderConfiguration.flat
+    private var pending = false
+    private var resetRequested = false
+    private var target = 1.0
+    private var lastGain = 1.0
+
+    public init() {}
+
+    public func publish(_ configuration: EQRenderConfiguration) {
+        precondition(configuration.filters.count <= ParametricEQ.maximumFilters)
+        lock.withLock {
+            self.configuration = configuration
+            pending = true
+        }
+    }
+
+    public func setProgramGain(_ gain: Double) {
+        lock.withLock { target = gain.isFinite ? max(0, gain) : 1 }
+    }
+
+    public var programGain: Double { lock.withLock { target } }
+
+    public func requestReset() { lock.withLock { resetRequested = true } }
+
+    fileprivate func takeReset() -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        defer { resetRequested = false }
+        return resetRequested
+    }
+
+    fileprivate func loadProgramGain() -> Double {
+        if lock.try() {
+            lastGain = target
+            lock.unlock()
+        }
+        return lastGain
+    }
+
+    fileprivate func consume(into chain: EQFilterChain, includeCurrent: Bool = false) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard pending || includeCurrent else { return false }
+        pending = false
+        configuration.filters.withUnsafeBufferPointer { filters in
+            if let pointer = filters.baseAddress {
+                chain.configure(coefficients: pointer, count: filters.count, gain: configuration.linearGain)
+            } else {
+                chain.count = 0
+                chain.gain = configuration.linearGain
+                chain.reset()
+            }
+        }
+        return true
+    }
+}
+#else
 import Synchronization
 
 /// Single control-thread producer and single audio-thread consumer. Three fixed slots transfer
@@ -56,6 +119,8 @@ public final class EQRenderMailbox: @unchecked Sendable {
         return true
     }
 }
+
+#endif
 
 private final class EQFilterChain {
     struct State { var z1 = 0.0; var z2 = 0.0 }
@@ -127,9 +192,9 @@ public final class EQRealtimeProcessor {
         gainRampFrames = max(1, Int(sampleRate * 0.01))
     }
 
-    public func beginBlock() {
+    public func beginBlock(reset: Bool = false) {
         let targetGain = mailbox.loadProgramGain()
-        if mailbox.takeReset() {
+        if mailbox.takeReset() || reset {
             active.reset()
             incoming.reset()
             currentProgramGain = targetGain

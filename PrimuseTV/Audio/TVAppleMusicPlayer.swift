@@ -94,34 +94,47 @@ final class TVAppleMusicPlayer {
     }
 
     /// 播放用户自己的 Apple Music 歌单。
-    func playLibraryPlaylist(id: String, autoPlay: Bool, canContinue: () -> Bool) async throws -> TimeInterval {
-        guard let tracks = try await Self.libraryPlaylistSongs(id: id) else {
+    func playLibraryPlaylist(id: String, startID: String? = nil, shuffled: Bool = false, autoPlay: Bool, canContinue: () -> Bool) async throws -> TimeInterval {
+        guard let tracks = try await Self.libraryPlaylistSongs(id: id, map: { $0 }) else {
             throw StartFailure.itemNotFound
         }
         try checkCurrent(canContinue)
-        return try await playSongs(tracks, autoPlay: autoPlay, canContinue: canContinue)
+        let ordered = shuffled ? tracks.shuffled() : tracks
+        let index = startID.flatMap { selected in ordered.firstIndex { $0.id.rawValue == selected } }
+        guard startID == nil || index != nil else { throw StartFailure.itemNotFound }
+        return try await playSongs(ordered, startIndex: index ?? 0, autoPlay: autoPlay, canContinue: canContinue)
     }
 
-    /// 资料库请求从创建起就可能同步等 iTunesCloud，放在主线程会卡住整个界面：
-    /// 查歌单和翻页取曲目都在后台做，主线程只接结果。资料库里没有这个歌单时返回 nil。
+    struct PlaylistRow: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let artist: String
+    }
+
+    nonisolated static func libraryPlaylistRows(id: String) async throws -> [PlaylistRow]? {
+        try await libraryPlaylistSongs(id: id) {
+            PlaylistRow(id: $0.id.rawValue, title: $0.title, artist: $0.artistName)
+        }
+    }
+
+    /// 逐页读，详情页只保留展示字段。用户明确点播时再构造 MusicKit 队列。
     @concurrent
-    nonisolated private static func libraryPlaylistSongs(id: String) async throws -> [MusicKit.Song]? {
+    nonisolated private static func libraryPlaylistSongs<Row: Sendable>(
+        id: String, map: @Sendable (MusicKit.Song) -> Row
+    ) async throws -> [Row]? {
         var request = MusicLibraryRequest<MusicKit.Playlist>()
         request.filter(matching: \.id, equalTo: MusicItemID(rawValue: id))
         request.limit = 1
         guard let playlist = try await request.response().items.first else { return nil }
         guard var batch = try await playlist.with([.tracks]).tracks else { return [] }
-        var collected = Array(batch)
-        while batch.hasNextBatch {
+        var collected: [Row] = []
+        while true {
             try Task.checkCancellation()
-            guard let next = try await batch.nextBatch() else { break }
-            collected.append(contentsOf: next)
+            for case .song(let song) in batch { collected.append(map(song)) }
+            guard batch.hasNextBatch, let next = try await batch.nextBatch() else { break }
             batch = next
         }
-        return collected.compactMap { track in
-            if case .song(let song) = track { return song }
-            return nil
-        }
+        return collected
     }
 
     /// 同上：按资料库 id 查一首歌，也在后台创建和执行请求。

@@ -83,6 +83,9 @@ struct KaraokeLineView: View {
     /// 超过该时间后，这一行已经让位给下一行；即使外层 active index 还没刷新，
     /// 也不要继续在旧行上扫光或弹动。
     let deactivationTime: TimeInterval?
+    /// 外层以整行透明度渐隐（如 iOS/tvOS `dimmedByAmbient`）时，到达让位时刻后保持已完成扫光填充，
+    /// 避免在切换成静态文本前先跳回未唱暗色再闪白。
+    let holdsCompletedFillOnDeactivation: Bool
     /// 这一行自己的书写方向。body 里十几处要用;每次现算都要从头扫一遍字符属性,
     /// 文字稿上千行一起重画时就成了热点,建视图时算一次。
     private let resolvedWritingDirection: LyricWritingDirection
@@ -111,6 +114,7 @@ struct KaraokeLineView: View {
         isolatesAnimatedProgressFromLayout: Bool = false,
         minimumProgressInterval: TimeInterval? = nil,
         deactivationTime: TimeInterval? = nil,
+        holdsCompletedFillOnDeactivation: Bool = false,
         glowsSungSyllables: Bool = false,
         wavesSyllables: Bool = false
     ) {
@@ -129,6 +133,7 @@ struct KaraokeLineView: View {
         self.isolatesAnimatedProgressFromLayout = isolatesAnimatedProgressFromLayout
         self.minimumProgressInterval = minimumProgressInterval
         self.deactivationTime = deactivationTime
+        self.holdsCompletedFillOnDeactivation = holdsCompletedFillOnDeactivation
         self.glowsSungSyllables = glowsSungSyllables
         self.wavesSyllables = wavesSyllables
         self.resolvedWritingDirection = LyricWritingDirectionPolicy.resolvePresentationDirection(
@@ -162,6 +167,7 @@ struct KaraokeLineView: View {
         isolatesAnimatedProgressFromLayout: Bool = false,
         minimumProgressInterval: TimeInterval? = nil,
         deactivationTime: TimeInterval? = nil,
+        holdsCompletedFillOnDeactivation: Bool = false,
         glowsSungSyllables: Bool = false,
         wavesSyllables: Bool = false
     ) {
@@ -182,6 +188,7 @@ struct KaraokeLineView: View {
             isolatesAnimatedProgressFromLayout: isolatesAnimatedProgressFromLayout,
             minimumProgressInterval: minimumProgressInterval,
             deactivationTime: deactivationTime,
+            holdsCompletedFillOnDeactivation: holdsCompletedFillOnDeactivation,
             glowsSungSyllables: glowsSungSyllables,
             wavesSyllables: wavesSyllables
         )
@@ -306,7 +313,11 @@ struct KaraokeLineView: View {
     @ViewBuilder
     private func renderLineRespectingDeactivation(at now: TimeInterval) -> some View {
         if let deactivationTime, now >= deactivationTime {
-            renderInactiveLine()
+            if holdsCompletedFillOnDeactivation {
+                renderLine(at: deactivationTime)
+            } else {
+                renderInactiveLine()
+            }
         } else {
             renderLine(at: now)
         }
@@ -514,13 +525,19 @@ struct KaraokeLineView: View {
     ) -> some View {
         let isRTL = lyricLayoutDirection == .rightToLeft
         return Canvas { context, size in
-            guard deactivationTime.map({ now < $0 }) ?? true else { return }
+            let effectiveNow: TimeInterval
+            if let deactivationTime, now >= deactivationTime {
+                guard holdsCompletedFillOnDeactivation else { return }
+                effectiveNow = deactivationTime
+            } else {
+                effectiveNow = now
+            }
 
             let resolvedSymbols = syllables.indices.map { index in
                 context.resolveSymbol(id: index)
             }
             let placements = isolatedPlacements(resolvedSymbols, size: size, bleed: bleed)
-            let lifts = isolatedWaveLifts(syllables, at: now)
+            let lifts = isolatedWaveLifts(syllables, at: effectiveNow)
 
             for placement in placements {
                 let index = placement.itemIndex
@@ -531,7 +548,7 @@ struct KaraokeLineView: View {
                 let progress = computeSweepProgress(
                     syl: syllables[index],
                     nextSyllableStart: nextStart,
-                    now: now
+                    now: effectiveNow
                 )
                 guard progress > 0 else { continue }
 
@@ -747,7 +764,13 @@ struct KaraokeLineView: View {
             for: syl,
             nextSyllableStart: nextSyllableStart
         )
-        let transitionEnd = syl.start + dur
+        var transitionEnd = syl.start + dur
+        if holdsCompletedFillOnDeactivation,
+           let deactivationTime,
+           transitionStart < deactivationTime,
+           transitionEnd > deactivationTime {
+            transitionEnd = max(transitionStart + 0.05, deactivationTime)
+        }
         if now <= transitionStart { return 0 }
         if now >= transitionEnd { return 1 }
         let raw = (now - transitionStart) / (transitionEnd - transitionStart)

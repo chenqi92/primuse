@@ -1965,14 +1965,18 @@ extension TVStore {
     }
     /// 歌单页按排序方式摆好的歌单:「我喜欢」在最前、智能歌单在最后,中间的普通歌单
     /// 和手机歌单页同一套 `PlaylistListOrder`;自定义顺序就是 `playlists`。
-    func playlists(ordered order: PlaylistListOrder) -> [TVPlaylist] {
-        guard order != .custom else { return playlists }
+    func playlists(ordered order: PlaylistListOrder, previewLimit: Int? = nil) -> [TVPlaylist] {
         let normal = normalPlaylists
+        let includeSmart = previewLimit.map { limit in
+            normal.lazy.filter { $0.kind == .normal }.prefix(max(0, limit)).count < limit
+        } ?? true
+        let smart = includeSmart ? smartPlaylists : []
+        guard order != .custom else { return normal + smart }
         let byID = Dictionary(normal.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let sorted = order.sorted(library.playlists.filter { byID[$0.id]?.kind == .normal }) {
             byID[$0]?.count ?? 0
         }
-        return normal.filter { $0.kind == .liked || $0.kind == .disliked } + sorted.compactMap { byID[$0.id] } + smartPlaylists
+        return normal.filter { $0.kind == .liked || $0.kind == .disliked } + sorted.compactMap { byID[$0.id] } + smart
     }
     /// 与 `playlists.count` 相同(两份缓存都是逐条映射),但不触发智能歌单的整库匹配:
     /// 设置页只显示个数,却会随每次播放记录变化重绘。
@@ -2465,7 +2469,7 @@ extension TVStore {
         for review in library.allLibraryReviews where review.subject.kind == .song && !review.isDeleted {
             guard let rating = LibraryReviewPreferences.normalizedRating(review.rating),
                   rating >= lowest,
-                  library.song(id: review.subject.entityID) != nil else { continue }
+                  library.visibleSong(id: review.subject.entityID) != nil else { continue }
             rated.append((review.subject.entityID, rating, review.ratingVersion))
         }
         // 星多的在前,同样几星的最近打的在前。
@@ -7265,16 +7269,7 @@ extension TVStore {
     /// (而非退化为封面所属专辑或整库)。智能歌单使用与其他端相同的规则引擎。
     @discardableResult
     func play(playlist: TVPlaylist) -> Bool {
-        let ids: [String]
-        if playlist.kind == .smart {
-            _ = smartPlaylists
-            ids = smartPlaylistMatchedSongIDs(for: playlist.id)
-        } else if playlist.kind == .rated {
-            _ = ratingPlaylists
-            ids = ratingPlaylistSongIDs[playlist.id] ?? []
-        } else {
-            ids = library.playlistSongs(playlist.id).map(\.id)
-        }
+        let ids = playlistTrackIDs(playlist)
         return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
     }
 
@@ -8624,9 +8619,9 @@ extension TVStore {
     }
 
     /// 播放用户自己的 Apple Music 歌单。
-    func playAppleMusicPlaylist(_ playlist: AppleMusicPlaylistHit) {
+    func playAppleMusicPlaylist(_ playlist: AppleMusicPlaylistHit, startingAt trackID: String? = nil, shuffled: Bool = false) {
         startAppleMusicCollection(
-            .libraryPlaylist(id: playlist.id),
+            .libraryPlaylist(id: playlist.id, trackID: trackID, shuffled: shuffled),
             songID: Self.appleMusicCatalogSongID("playlist." + playlist.id),
             title: playlist.name,
             artist: playlist.curatorName,
@@ -9204,6 +9199,10 @@ extension TVStore {
     }
 
     func medleyPlaylistSongIDs(_ playlist: TVPlaylist) -> [String] {
+        playlistTrackIDs(playlist)
+    }
+
+    func playlistTrackIDs(_ playlist: TVPlaylist) -> [String] {
         if playlist.kind == .smart {
             _ = smartPlaylists
             return smartPlaylistMatchedSongIDs(for: playlist.id)
@@ -9212,7 +9211,7 @@ extension TVStore {
             _ = ratingPlaylists
             return ratingPlaylistSongIDs[playlist.id] ?? []
         }
-        return library.playlistSongs(playlist.id).map(\.id)
+        return library.playlistSongIDs(visibleMembersOf: playlist.id) ?? []
     }
 
     func setMedleySegmentSeconds(_ seconds: Int) {
