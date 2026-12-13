@@ -15,8 +15,10 @@ DerivedData/
 .swiftpm/
 
 # Local tooling
-# scripts/ 下的本地工具默认不入库；架构关卡、钩子和安装器入库（新加的文件不用 -f）
+# scripts/ 下的本地工具默认忽略，以下共享工具例外
 /scripts/*
+!/scripts/autoeq/
+!/scripts/smoke/
 !/scripts/gate/
 !/scripts/git-hooks/
 !/scripts/install-git-hooks.sh

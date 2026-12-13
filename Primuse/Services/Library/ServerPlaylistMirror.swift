@@ -104,7 +104,7 @@ enum ServerPlaylistMirror {
             plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog prepare deferred: queued writes not committed")
             return PreparedSnapshot(entries: [], indexedTrackCount: 0, isMatched: false)
         }
-        if let reader = P2cCatalogAccess.reader(for: library) {
+        if let reader = LibraryCatalogAccess.reader(for: library) {
             do {
                 return try await prepareFromCatalog(
                     snapshot: snapshot, sourceID: sourceID, sourceType: sourceType, reader: reader
@@ -187,7 +187,7 @@ enum ServerPlaylistMirror {
         }
     }
 
-    /// 曲库目录可读时(P2c):对照只查这个源里歌单引用到的 id(只读身份投影),跨源按标题找的候选
+    /// 曲库目录可读时:对照只查这个源里歌单引用到的 id(只读身份投影),跨源按标题找的候选
     /// 只取同歌名主体的可见歌 —— `PlaylistEntryMatcher(songs:matching:)` 本来就只看这些,结果相同。
     private static func prepareFromCatalog(
         snapshot: ServerPlaylistSnapshot,
@@ -586,7 +586,7 @@ enum ServerPlaylistMirror {
         let sourceType = source.type
         // 等不到也照读: 对不上时调用方按「服务器上变了」处理, 不会照着它重写。
         _ = await library.catalogHost?.catchUpWithQueuedWrites()
-        if let reader = P2cCatalogAccess.reader(for: library) {
+        if let reader = LibraryCatalogAccess.reader(for: library) {
             do {
                 let index = try await reader.serverItemIndex(
                     sourceID: sourceID, wanting: referencedItemIDs(in: [serverPlaylist])
@@ -619,7 +619,7 @@ enum ServerPlaylistMirror {
     /// 目录等到上限还没写完时不建(给 nil): 对着缺歌的目录逐张落地会把成员换成占位, 交给收尾那次对照。
     fileprivate static func catalogServerItemIndex(sourceID: String, library: MusicLibrary) async -> [String: String]? {
         if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return nil }
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
+        guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
         do {
             return try await reader.serverItemIndex(sourceID: sourceID, wanting: nil)
         } catch is CancellationError {

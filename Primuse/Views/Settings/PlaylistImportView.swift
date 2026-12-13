@@ -74,7 +74,7 @@ struct PlaylistImportView: View {
     @State private var csvDocument = PlaylistImportCSVDocument()
     @State private var manualMatchEntry: PlaylistImporter.ImportEntry?
     @State private var manualMatchQuery = ""
-    /// 曲库目录可读时手动匹配的结果从目录查(P2c);nil 表示还没查过。
+    /// 曲库目录可读时手动匹配的结果从目录查;nil 表示还没查过。
     @State private var manualMatchCatalogResults: [Song]? // crash-pattern: allow library-array-property bounded up to 40 manual match candidate songs from catalog
     /// 目录读失败后这张单子改回内存路径。
     @State private var manualMatchCatalogFailed = false
@@ -1422,7 +1422,7 @@ struct PlaylistImportView: View {
         // 匹配池用 visibleSongs(排除停用源), 与歌单展示 / 手动匹配口径一致 ——
         // 命中停用源的歌写进歌单后 songs(forPlaylist:) 也看不到。
         let keyCache = library.playlistEntryMatchKeyCache
-        guard let reader = P2cCatalogAccess.reader(for: library),
+        guard let reader = LibraryCatalogAccess.reader(for: library),
               let raw = try await Self.parseAndMatchFromCatalog(
                   data: data, ext: fileExtension, fileName: name, reader: reader, keyCache: keyCache
               ) else {
@@ -1592,7 +1592,7 @@ struct PlaylistImportView: View {
         return RawImportResult(suggestedName: parsed.suggestedName, kindMarker: parsed.kindMarker, matches: matches)
     }
 
-    // MARK: Catalog matching (P2c)
+    // MARK: Catalog matching
 
     /// 文件里的条目会去查的键: song.id、文件名(连同按它对时要核对的歌名/歌手)、歌名(连同歌手)。
     /// 走目录时只把命中这些键、且核对得上的歌取出来建 `MatchIndex`:每个条目能挑中的歌
@@ -2010,7 +2010,7 @@ struct PlaylistImportView: View {
         _ load: @Sendable () async throws -> ExternalPlaylist
     ) async throws -> PreparedImport {
         let keyCache = library.playlistEntryMatchKeyCache
-        let catalogReader = P2cCatalogAccess.reader(for: library)
+        let catalogReader = LibraryCatalogAccess.reader(for: library)
         let playlist = try await load()
         guard let catalogReader,
               let rows = try await Self.matchExternalFromCatalog(
@@ -2076,7 +2076,7 @@ struct PlaylistImportView: View {
         let suggested: Song?
     }
 
-    /// 外部歌单走目录对曲库(P2c):文件名候选只取核对得上的歌,规则匹配的候选只取同歌名主体的歌,
+    /// 外部歌单走目录对曲库:文件名候选只取核对得上的歌,规则匹配的候选只取同歌名主体的歌,
     /// 两份都与拿整库建的索引给出同样的结果。目录读失败返回 nil,调用方改走内存快照。
     nonisolated private static func matchExternalFromCatalog(
         _ tracks: [ExternalPlaylistTrack],
@@ -2248,7 +2248,7 @@ struct PlaylistImportView: View {
     /// 与 `manualMatchResults` 的内存算法相同:空查询取库内顺序前 40 首可见歌;否则按库内顺序
     /// 取前 40 首「歌名 歌手 专辑」折叠后含查询词的可见歌。
     private func refreshManualMatchFromCatalog() async {
-        guard let reader = P2cCatalogAccess.reader(for: library) else {
+        guard let reader = LibraryCatalogAccess.reader(for: library) else {
             manualMatchCatalogResults = nil
             return
         }

@@ -169,6 +169,7 @@ def check_file_size(ctx):
     spec = ctx.config.rule("file-size")
     limit = int(spec.get("max_lines", 1000))
     baseline = ctx.baseline("file-size")
+    previous = ctx.baseline("file-size", ctx.base_tree) if ctx.base_tree else None
     current = {}
     findings = []
     for path in ctx.swift_files():
@@ -190,6 +191,18 @@ def check_file_size(ctx):
                 "文件 %s 行，基线 %s 行，大文件只许变短" % (thousands(lines), thousands(allowed)),
                 "新增的代码放进新的文件（同类型的扩展按职责另起 `类型+职责.swift`），或者先从这个文件拆出一部分",
                 case="growth"))
+        elif previous and lines > limit:
+            # 基线可能还没随上次拆分收紧。已按流程放宽的额度由 baseline-integrity 审核。
+            old_key = core.remap_key(baseline, (path,), ctx.renames)
+            if allowed <= previous.entries.get(old_key, 0):
+                before = line_count(ctx.base_tree.read(old_key[0]))
+                ceiling = max(before, limit)
+                if lines > ceiling:
+                    findings.append(ctx.finding(
+                        "file-size", path, ceiling + 1,
+                        "文件 %s 行，上个版本 %s 行，大文件只许变短" % (thousands(lines), thousands(before)),
+                        "按职责把新增代码拆到单独的文件，旧基线未收紧的行数不能复用",
+                        case="growth"))
     ctx.counts["file-size"] = current
     ctx.note_tighten("file-size", baseline, current)
     return findings

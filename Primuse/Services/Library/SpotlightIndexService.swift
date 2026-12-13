@@ -104,7 +104,7 @@ final class SpotlightIndexService {
         let playlists: [PlaylistSummary]
         let artistNameConfiguration: ArtistNameConfiguration
         var showsArtwork = true
-        /// 曲库目录路径(P2c):`songs` 已经是选好的那批(先最近放过和喜欢的,再最新加入的),
+        /// 曲库目录路径:`songs` 已经是选好的那批(先最近放过和喜欢的,再最新加入的),
         /// 前 `catalogPriorityCount` 首是优先的;`catalogVisibleSongCount` 是可见歌曲总数。
         /// 内存路径下两者为 nil,`songs` 是整份可见歌曲。
         var catalogPriorityCount: Int?
@@ -697,7 +697,7 @@ final class SpotlightIndexService {
         }
     }
 
-    /// 曲库目录可读时(P2c)收录的歌从目录选(`selectingCatalogSongs`);专辑、艺人在歌曲模型在内存里时用它的整库数组
+    /// 曲库目录可读时收录的歌从目录选(`selectingCatalogSongs`);专辑、艺人在歌曲模型在内存里时用它的整库数组
     /// (与曲库共用存储,不另拷一份),不在时才从目录按键分页取(`selectingCatalogGroups`,P3 步骤 6c);歌单照旧读
     /// 小状态。目录不可读或读失败时就是 `makeLibrarySnapshot`(只在歌曲模型在内存里时)。
     ///
@@ -711,7 +711,7 @@ final class SpotlightIndexService {
     private static func librarySnapshotPreferringCatalog(of library: MusicLibrary) async -> LibrarySnapshot? {
         guard library.isUsable else { return nil }
         let reader: LibraryCatalogReader?
-        if let active = P2cCatalogAccess.reader(for: library) {
+        if let active = LibraryCatalogAccess.reader(for: library) {
             reader = active
         } else {
             reader = await library.catalogReaderCaughtUp()
@@ -730,7 +730,7 @@ final class SpotlightIndexService {
     }
 
     /// 选歌规则见 `LibraryCatalogReader.spotlightSongSelection`(与 `indexedSongs(of:)` 同一挑法)。
-    /// 选歌放在 `LibraryCatalogReader+P2c.swift`,这个文件只碰这一个入口(Spotlight 冒烟测试单独编译本文件)。
+    /// 选歌放在 `LibraryCatalogReader+SongLookup.swift`,这个文件只碰这一个入口(Spotlight 冒烟测试单独编译本文件)。
     private nonisolated static func selectingCatalogSongs(
         _ base: LibrarySnapshot,
         reader: LibraryCatalogReader
@@ -815,7 +815,7 @@ final class SpotlightIndexService {
 
     static func preparedRecordsForTesting(library: MusicLibrary, catalogGroups: Bool) async -> [String: String]? {
         _ = catalogGroups
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
+        guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
         do {
             guard let base = await librarySnapshot(of: library) else { return nil }
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
@@ -900,8 +900,8 @@ final class SpotlightIndexService {
     private func prepareSynchronizationSnapshot() -> Task<PreparedSnapshot?, Never>? {
         guard !isSynchronizationSuspended, Self.canPerformIndexing,
               let library, library.isUsable else { return nil }
-        guard P2cCatalogAccess.reader(for: library) != nil else { return nil }
-        // 曲库目录可读(P2c):要收录的歌在后台从目录选,不拍整份可见歌曲。
+        guard LibraryCatalogAccess.reader(for: library) != nil else { return nil }
+        // 曲库目录可读:要收录的歌在后台从目录选,不拍整份可见歌曲。
         return Task.detached(priority: .background) { [weak self] in
             guard !Task.isCancelled,
                   let snapshot = await self?.librarySnapshotPreferringCatalog(library: library),

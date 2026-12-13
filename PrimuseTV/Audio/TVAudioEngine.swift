@@ -17,32 +17,6 @@ private enum TVSpectrumConfiguration {
     static let smoothingReferenceInterval: TimeInterval = 0.04
 }
 
-enum TVPlaybackInput: CaseIterable, Equatable, Sendable {
-    case direction, focusChanged, menu, modalDismissed, systemPlay, systemPause, systemToggle
-}
-
-enum TVPlaybackRoutingAction: Equatable, Sendable {
-    case none, resume, pause, toggle
-}
-
-enum TVPlaybackCommandOwner: Equatable, Sendable {
-    case swiftUIForeground, mediaRemoteCommandCenter
-}
-
-enum TVPlaybackCommandRoutingPolicy {
-    static let foregroundOwner: TVPlaybackCommandOwner = .swiftUIForeground
-    static let externalOwner: TVPlaybackCommandOwner = .mediaRemoteCommandCenter
-
-    static func action(for input: TVPlaybackInput) -> TVPlaybackRoutingAction {
-        switch input {
-        case .systemPlay: return .resume
-        case .systemPause: return .pause
-        case .systemToggle: return .toggle
-        case .direction, .focusChanged, .menu, .modalDismissed: return .none
-        }
-    }
-}
-
 /// tvOS 真实音频播放引擎 —— AVPlayer + AVAudioSession + Now Playing Info / 遥控中心。
 /// 只播纯 https 流(由 PrimuseKit 的 StreamResolver 解析得到的 URL)。
 @MainActor
@@ -2928,39 +2902,6 @@ private final class TVSpectrumFFTAnalyzer: @unchecked Sendable {
         // Force one tiny 32-float output copy. Every FFT work buffer above is
         // retained and reused; the audio callback never participates in COW.
         return temporallySmoothed.withUnsafeBufferPointer { Array($0) }
-    }
-}
-/// How a network failure reads on the TV, shared by the engine and the
-/// playback coordinator so both say the same thing.
-enum TVRemoteFailureText {
-    static func message(for failure: RemoteReadFailure) -> String {
-        switch failure {
-        case .noConnection: PMString("ext.tv.playback.noConnection")
-        case .tooSlow: PMString("ext.tv.playback.tooSlow")
-        }
-    }
-
-    /// A transport error that means the source could not be reached: no
-    /// network, a dropped or refused connection, or a request that never got
-    /// an answer. Looks through AVFoundation's wrapping to the URL error.
-    static func failure(for error: Error?) -> RemoteReadFailure? {
-        guard let error else { return nil }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain {
-            switch nsError.code {
-            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
-                 NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
-                 NSURLErrorDNSLookupFailed, NSURLErrorDataNotAllowed,
-                 NSURLErrorTimedOut, NSURLErrorInternationalRoamingOff:
-                return .noConnection
-            default:
-                break
-            }
-        }
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
-            return failure(for: underlying)
-        }
-        return nil
     }
 }
 

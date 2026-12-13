@@ -207,7 +207,7 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
         ))
         let (library, _) = try makeLaunchedTwin("history-cap", songs: songs)
         await library.waitForCatalogMirror()
-        XCTAssertNotNil(P2cCatalogAccess.reader(for: library))
+        XCTAssertNotNil(LibraryCatalogAccess.reader(for: library))
         let playedAt = Date(timeIntervalSince1970: 1_795_700_000)
         let entries = [
             PlayHistoryStore.Entry(

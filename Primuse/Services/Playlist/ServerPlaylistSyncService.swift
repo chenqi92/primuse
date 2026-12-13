@@ -319,7 +319,7 @@ enum ServerPlaylistCopyService {
         let keyCache = library.playlistEntryMatchKeyCache
         var candidates: [Song]? = nil
         let reader: LibraryCatalogReader?
-        if let active = P2cCatalogAccess.reader(for: library) {
+        if let active = LibraryCatalogAccess.reader(for: library) {
             reader = active
         } else {
             reader = await library.catalogReaderCaughtUp()
@@ -333,7 +333,7 @@ enum ServerPlaylistCopyService {
         }.value
     }
 
-    /// 曲库目录可读时(P2c):目标源里只取与这些条目同歌名主体的可见歌。匹配器只在同歌名主体的桶里找,
+    /// 曲库目录可读时:目标源里只取与这些条目同歌名主体的可见歌。匹配器只在同歌名主体的桶里找,
     /// 拿这份候选建的匹配器与拿整个目标源建的给出同样的结果。读失败时 nil,调用方改走内存。
     private static func catalogTargetCandidates(
         _ inputs: [Input], targetID: String, reader: LibraryCatalogReader
@@ -506,7 +506,7 @@ extension ServerFavoriteLibraryManaging {
 extension MusicLibrary: ServerFavoriteLibraryManaging {
     var isLibraryLoaded: Bool { isReady }
     var reconcilesFavoritesWithoutTheSongModel: Bool {
-        appliesSmallStateWithoutTheModel && P2cCatalogAccess.reader(for: self) != nil
+        appliesSmallStateWithoutTheModel && LibraryCatalogAccess.reader(for: self) != nil
     }
 }
 
@@ -866,7 +866,7 @@ final class ServerFavoriteSyncService {
         }
         if let musicLibrary = library as? MusicLibrary {
             let reader: LibraryCatalogReader?
-            if let active = P2cCatalogAccess.reader(for: musicLibrary) {
+            if let active = LibraryCatalogAccess.reader(for: musicLibrary) {
                 reader = active
             } else {
                 reader = await musicLibrary.catalogReaderCaughtUp()

@@ -21,7 +21,7 @@ Project paths, thresholds and severities live in `scripts/gate/gate.config.json`
 
 ## The rules in brief
 
-1. **File size.** A new Swift file stays at or below the limit (1,000 lines); a new file above it is an error. A file already above it is in the baseline and may only get shorter; growth is reported with the severity the config gives it (`severity_growth`, a warning while a planned migration still grows those files). Treat a growth warning as something to fix, not as permission.
+1. **File size.** A new Swift file stays at or below 1,000 lines. The gate rejects growth above that limit relative to the baseline or the version being compared, including across renames. Tighten the baseline after a split.
 2. **`@Observable` class bodies** hold only instance stored properties, designated initializers and `deinit` (plus what Swift forbids in extensions: `override`, `required init`). Methods, computed properties, nested types, type aliases, static properties and convenience initializers go into an `extension` right after the class in the same file. Each body member costs macro-expansion time in every compile job that uses the class.
 3. **No library-sized collections in memory.** No new whole-library arrays, dictionaries or id sets as stored properties; read through the catalog interfaces (by id, by page, counts, streaming). SQL for the catalog tables lives only in the catalog directory. Bounded exceptions carry a same-line comment with the bound and the reason, in the format the finding shows.
 4. **Layering.** The core Swift package imports no UI framework (SwiftUI, UIKit, AppKit). Dependencies point down: UI → services → core package.

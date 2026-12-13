@@ -149,8 +149,8 @@ enum LibraryBackupService {
             try LibraryUserDataBackup.decode(data)
         }.value
 
-        // 曲库目录可读时(P2c)按 id 查目录、按标题只取同歌名主体的候选;读失败时照旧走内存。
-        let catalogReader = P2cCatalogAccess.reader(for: library)
+        // 曲库目录可读时按 id 查目录、按标题只取同歌名主体的候选;读失败时照旧走内存。
+        let catalogReader = LibraryCatalogAccess.reader(for: library)
         var catalogIDs: Set<String>?
         if let catalogReader {
             do {

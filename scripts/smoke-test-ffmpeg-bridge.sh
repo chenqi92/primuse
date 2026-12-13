@@ -15,9 +15,10 @@ trap cleanup EXIT
 "$FFMPEG_BIN" -hide_banner -loglevel error \
   -f lavfi -i "sine=frequency=997:duration=1.5:sample_rate=48000" \
   -ac 2 -c:a dca -strict -2 "$SMOKE_DIR/tone.dts"
-"$FFMPEG_BIN" -hide_banner -loglevel error \
+# FFmpeg 8.1 on Apple silicon can crash in the optimized multichannel DTS encoder.
+"$FFMPEG_BIN" -hide_banner -loglevel error -cpuflags 0 \
   -f lavfi -i "aevalsrc=0|0|sin(2*PI*997*t)|0|0|0:s=48000:d=1.5:c=5.1(side)" \
-  -c:a dca -strict -2 "$SMOKE_DIR/tone-5.1-center-only.dts"
+  -threads 1 -c:a dca -strict -2 "$SMOKE_DIR/tone-5.1-center-only.dts"
 "$FFMPEG_BIN" -hide_banner -loglevel error \
   -i "$SMOKE_DIR/tone.dts" -c:a copy -f wav "$SMOKE_DIR/tone-dts.wav"
 "$FFMPEG_BIN" -hide_banner -loglevel error \
@@ -118,11 +119,11 @@ for library in libavutil libswresample libavcodec libavformat; do
 done
 
 xcrun clang -fobjc-arc \
-  -framework Foundation -framework AVFoundation \
+  -framework Foundation -framework AVFoundation -framework AudioToolbox \
   -F "$RUNTIME_DIR" \
   -framework libavformat -framework libavcodec -framework libswresample -framework libavutil \
   -Wl,-rpath,"$RUNTIME_DIR" \
-  "$ROOT_DIR/scripts/FFmpegBridgeSmoke.m" \
+  "$ROOT_DIR/scripts/smoke/FFmpegBridgeSmoke.m" \
   "$ROOT_DIR/Primuse/Services/Audio/FFmpegDecoderBridge.m" \
   -o "$SMOKE_DIR/ffmpeg-bridge-smoke"
 
@@ -131,18 +132,27 @@ xcrun clang -fobjc-arc -c \
   "$ROOT_DIR/Primuse/Services/Audio/FFmpegDecoderBridge.m" \
   -o "$SMOKE_DIR/FFmpegDecoderBridge.o"
 
-xcrun swiftc -parse-as-library \
-  -import-objc-header "$ROOT_DIR/scripts/FFmpegWorkerTimeoutSmoke-Bridging.h" \
+KIT="$ROOT_DIR/PrimuseKit"
+kit_build=(xcrun swift build --package-path "$KIT" --disable-automatic-resolution --jobs 4)
+"${kit_build[@]}" --product PrimuseKit
+KIT_BIN="$("${kit_build[@]}" --show-bin-path)"
+
+xcrun swiftc -parse-as-library -I "$KIT_BIN" -L "$KIT_BIN" -lPrimuseKit \
+  -I "$KIT/.build/checkouts/GRDB.swift/Sources/GRDBSQLite" \
+  -import-objc-header "$ROOT_DIR/scripts/smoke/FFmpegWorkerTimeoutSmoke-Bridging.h" \
   -module-cache-path "$SMOKE_DIR/ModuleCache" \
   -F "$RUNTIME_DIR" \
-  -framework AVFoundation -framework Foundation \
+  -framework AVFoundation -framework Foundation -framework AudioToolbox \
   -framework libavformat -framework libavcodec -framework libswresample -framework libavutil \
   -Xlinker -rpath -Xlinker "$RUNTIME_DIR" \
   "$ROOT_DIR/Primuse/Services/Audio/AudioDecoderProtocol.swift" \
+  "$ROOT_DIR/Primuse/Utilities/Extensions/AVAudioConverter+PlaybackResampling.swift" \
   "$ROOT_DIR/Primuse/Services/Audio/FFmpegAudioDecoder.swift" \
-  "$ROOT_DIR/scripts/FFmpegWorkerTimeoutSmoke.swift" \
+  "$ROOT_DIR/scripts/smoke/FFmpegWorkerTimeoutSmoke.swift" \
   "$SMOKE_DIR/FFmpegDecoderBridge.o" \
   -o "$SMOKE_DIR/ffmpeg-worker-timeout-smoke"
+
+if [[ "${SMOKE_BUILD_ONLY:-0}" == 1 ]]; then exit 0; fi
 
 mkfifo "$SMOKE_DIR/stalled.dts"
 mkfifo "$SMOKE_DIR/cancelled.dts"

@@ -347,7 +347,7 @@ def foreach_helpers(text):
 # 只查产品代码,测试目录不查。
 
 # PrimuseKit/ScaleGate/Tests/ 是单独成包的曲库目录规模门(Release 单跑),同样是测试代码。
-TEST_PREFIXES = ("PrimuseTests/", "PrimuseTVTests/", "PrimuseMacTests/", "CarPlayEditorUITests/",
+TEST_PREFIXES = ("PrimuseTests/", "PrimuseTVTests/", "PrimuseMacTests/", "PrimuseUITests/",
                  "PrimuseKit/Tests/", "PrimuseKit/ScaleGate/Tests/")
 CATALOG_PREFIX = "PrimuseKit/Sources/PrimuseKit/Catalog/"
 BASELINE_PATH = os.path.join(ROOT, "scripts", "library-scale-baseline.tsv")

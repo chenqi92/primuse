@@ -17,7 +17,7 @@ struct BatchSongSelection: Identifiable {
 extension BatchSongSelection {
     @MainActor
     static func wholeLibraryForTidy(_ library: MusicLibrary) async -> BatchSongSelection? {
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
+        guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
         let year = Calendar.current.component(.year, from: Date())
         let limit = LibraryScale.maxMaterializedRows
         return try? await reader.read { catalog -> BatchSongSelection in

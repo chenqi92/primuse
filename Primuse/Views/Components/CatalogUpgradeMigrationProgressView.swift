@@ -125,7 +125,7 @@ enum CatalogSidecarDeletion {
             return false
         }
         library.catalogHost?.flushAuthoritativeWritesSync()
-        guard let reader = P2cCatalogAccess.reader(for: library) else { return false }
+        guard let reader = LibraryCatalogAccess.reader(for: library) else { return false }
         let targetID = song.id
         let targetSourceID = song.sourceID
         let targetFilePath = song.filePath

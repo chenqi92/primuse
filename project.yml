@@ -64,15 +64,15 @@ packages:
     from: "0.29.0"
 
 schemes:
-  CarPlayEditorUI:
+  PrimuseUI:
     build:
       targets:
         Primuse: all
-        CarPlayEditorUITests: [test]
+        PrimuseUITests: [test]
     test:
       config: Debug
       targets:
-        - CarPlayEditorUITests
+        - PrimuseUITests
   Primuse:
     build:
       targets:
@@ -464,11 +464,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.mactests
         GENERATE_INFOPLIST_FILE: YES
 
-  CarPlayEditorUITests:
+  PrimuseUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: CarPlayEditorUITests
+      - path: PrimuseUITests
     dependencies:
       - target: Primuse
     settings:

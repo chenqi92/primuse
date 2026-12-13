@@ -528,7 +528,7 @@ private struct SearchLibraryRevisionObserver: View {
             .onChange(of: library.searchRevision) { _, _ in onRevisionChange() }
             .onChange(of: library.lyricsSearchRevision) { _, _ in onRevisionChange() }
             .onChange(of: library.isReady) { _, _ in onRevisionChange() }
-            // 歌曲从曲库目录回查时(P2c):目录变得可读、目录跟上增删之后再查一遍。
+            // 歌曲从曲库目录回查时:目录变得可读、目录跟上增删之后再查一遍。
             .onChange(of: library.catalogHost?.revisions.isReadable) { _, _ in onRevisionChange() }
             .onChange(of: library.catalogHost?.revisions.membership) { _, _ in onRevisionChange() }
             .onChange(of: startupSources) { _, _ in
@@ -4580,7 +4580,7 @@ struct SearchView: View {
         #else
         let startupSourceIDs: Set<String>? = nil
         #endif
-        let catalogReader = startupSourceIDs == nil ? P2cCatalogAccess.reader(for: library) : nil
+        let catalogReader = startupSourceIDs == nil ? LibraryCatalogAccess.reader(for: library) : nil
         let scopeSnapshot = scope
         let memorySnapshot: LibrarySearchSongSnapshot? = catalogReader == nil
             ? library.searchSongSnapshot(musicOnly: !scopedSearch, startupSourceIDs: startupSourceIDs)
@@ -4902,8 +4902,8 @@ struct SearchView: View {
         workCoordinator.semanticMatchGeneration &+= 1
         let matchGeneration = workCoordinator.semanticMatchGeneration
         let concepts = AISemanticLibraryAggregationPolicy.concepts(from: plan)
-        // 曲库目录可读时每个概念各取一份目录快照(P2c),不拿整库;兜底的逐首搜索才取内存里的。
-        let catalogReader = P2cCatalogAccess.reader(for: library)
+        // 曲库目录可读时每个概念各取一份目录快照,不拿整库;兜底的逐首搜索才取内存里的。
+        let catalogReader = LibraryCatalogAccess.reader(for: library)
         let memorySnapshot: LibrarySearchSongSnapshot? = catalogReader == nil ? library.searchSongSnapshot() : nil
         let sourceTypes = memorySnapshot?.sourceTypes ?? library.searchSources?.typesByID ?? [:]
         let albumsSnapshot: [PrimuseKit.Album] = []

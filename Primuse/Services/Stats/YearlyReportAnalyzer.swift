@@ -115,7 +115,7 @@ enum YearlyReportAnalyzer {
         let samples = analysis.sourceSamples
         let played = Set(analysis.report?.sources.map(\.sourceID) ?? [])
         var votes: [String: String] = [:]
-        if !samples.isEmpty, !live.isEmpty, let library, let reader = P2cCatalogAccess.reader(for: library) {
+        if !samples.isEmpty, !live.isEmpty, let library, let reader = LibraryCatalogAccess.reader(for: library) {
             let liveIDs = Set(live.map(\.id))
             votes = try await reader.readCancellable { catalog, cancellation in
                 let wantedIDs = Set(samples.values.flatMap(\.keys))

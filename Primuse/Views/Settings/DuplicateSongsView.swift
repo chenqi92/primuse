@@ -1079,7 +1079,7 @@ struct DuplicateSongsView: View {
         }
         // 主线程只负责拍 snapshot, 分组、折叠、排序都到后台跑(10k+ 库在主线程要 1-3s)。
         var catalogDetected: [DuplicateGroup]?
-        if let reader = P2cCatalogAccess.reader(for: library) {
+        if let reader = LibraryCatalogAccess.reader(for: library) {
             do {
                 catalogDetected = try await DuplicateCatalogScan.detect(reader: reader)
             } catch is CancellationError {

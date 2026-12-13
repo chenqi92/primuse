@@ -123,14 +123,14 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
     /// 全部命中种类,以及关掉元数据与模糊命中(专辑块开着时照样要搜元数据)。
     static let songMatchKinds: [Set<LibrarySearchMatchKind>] = [LibrarySearchMatchKind.all, [.path, .lyrics]]
 
-    /// 搜索页全局搜索的那几步(`SearchView.performSearch`):目录给歌曲快照(P2c),`LibrarySearchIndex` 搜歌、带出专辑
+    /// 搜索页全局搜索的那几步(`SearchView.performSearch`):目录给歌曲快照,`LibrarySearchIndex` 搜歌、带出专辑
     /// (先摆出来的那一行),再交给专辑、艺人的命中(先字面、再加拼音;歌名带出的专辑接在后面)。模型在内存里时交整份
     /// 数组、`scope` 为 nil;不在时交空数组与目录范围。
     private func songMatchedAlbums(
         _ library: MusicLibrary, index: LibrarySearchIndex, albums: [Album], artists: [Artist],
         scope: SearchCollectionCatalogScope?
     ) async throws -> [String: [String]] {
-        let reader = try XCTUnwrap(P2cCatalogAccess.reader(for: library))
+        let reader = try XCTUnwrap(LibraryCatalogAccess.reader(for: library))
         let collections = LibraryCatalogSearchIndex()
         var result: [String: [String]] = [:]
         for query in Self.songMatchQueries {
@@ -189,7 +189,7 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertNil(SearchCollectionCatalogScope(reader: scope.reader, catalog: scope.catalog, albums: false, artists: true,
                                                   revision: 0).albumsByID, "no albums wanted: no lookup")
         // C1 之前:模型不在内存里时交空数组、没有按 id 的读法,歌名带出的专辑一张都没有。
-        let reader = try XCTUnwrap(P2cCatalogAccess.reader(for: library))
+        let reader = try XCTUnwrap(LibraryCatalogAccess.reader(for: library))
         let snapshot = try await LibrarySearchCatalogSnapshot.make(reader: reader, query: "comp", matchKinds: LibrarySearchMatchKind.all,
                                                                     wantsAlbums: false, songLimit: 120, sourceTypes: [:])
         let old = await index.search(query: "comp", snapshot: snapshot, albums: [], metadataRevisionKey: "c1-old")

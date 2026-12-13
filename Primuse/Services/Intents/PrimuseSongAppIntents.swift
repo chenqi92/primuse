@@ -256,8 +256,8 @@ struct PrimuseLibrarySongQuery: EntityStringQuery {
     static func playableSongs(forIdentifiers identifiers: [String], in library: MusicLibrary) async -> [Song] {
         guard await library.whenUsable(timeout: .seconds(8)) else { return [] }
         var resolved: [Song]?
-        if let reader = P2cCatalogAccess.reader(for: library) {
-            // 曲库目录可读时按 id 从目录取(P2c),保持请求的顺序。
+        if let reader = LibraryCatalogAccess.reader(for: library) {
+            // 曲库目录可读时按 id 从目录取,保持请求的顺序。
             do {
                 let fromCatalog = try await reader.songsChunked(ids: identifiers, scope: .visible)
                 // 目录跟写内存有一小段滞后:目录里还没有的(刚加进来的歌)再问内存模型。

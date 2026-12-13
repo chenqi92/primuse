@@ -40,7 +40,7 @@ extension PlayHistoryStore {
         guard library.isUsable || library.isReady else { return nil }
         let disabledSourceIDs = library.disabledSourceIDs
         let reader: LibraryCatalogReader?
-        if let active = P2cCatalogAccess.reader(for: library) {
+        if let active = LibraryCatalogAccess.reader(for: library) {
             reader = active
         } else {
             reader = await library.catalogReaderCaughtUp()

@@ -17,9 +17,7 @@ def sample_config(real):
     data["swift"]["exclude"] = ["Vendor/**"]
     data["test_prefixes"] = ["AppTests/", "Kit/Tests/"]
     r = data["rules"]
-    r["file-size"].update({"severity_new_file": "error", "severity_growth": "warn", "max_lines": 5,
-                           "baseline": "gate/file-size.tsv"})
-    r["file-size"].pop("severity", None)
+    r["file-size"].update({"max_lines": 5, "baseline": "gate/file-size.tsv"})
     r["observable-class-body"]["baseline"] = "gate/observable.tsv"
     r["library-scale"]["baseline"] = "gate/library-scale.tsv"
     r["layering"].update({"roots": [KIT_SRC + "/"], "baseline": "gate/layering.tsv"})
@@ -79,8 +77,18 @@ def test_file_size(t):
     t.expect("file-size", "新文件超过上限（按 severity_new_file 报错误）", dict(base, **{"App/New.swift": lines(6)}), 1,
              contains="不在基线里", severity="error")
     t.expect("file-size", "新文件刚好在上限", dict(base, **{"App/New.swift": lines(5)}), 0)
-    t.expect("file-size", "基线里的文件变长（按 severity_growth 报警告）", dict(base, **{"App/Big.swift": lines(9)}), 1,
-             contains="基线 8 行", severity="warn")
+    t.expect("file-size", "超过已有基线", dict(base, **{"App/Big.swift": lines(9)}), 1,
+             contains="基线 8 行", severity="error")
+    for mode in ("staged", "range"):
+        for before, after, count in [(7, 8, 1), (7, 7, 0), (7, 6, 0), (4, 5, 0), (4, 6, 1)]:
+            t.expect("file-size", "%s 基线未收紧 %d → %d" % (mode, before, after),
+                     dict(base, **{"App/Big.swift": lines(after)}), count,
+                     base=dict(base, **{"App/Big.swift": lines(before)}), mode=mode,
+                     changes=[core.Change("M", "App/Big.swift")], severity="error" if count else None)
+    t.expect("file-size", "改名不能重新用掉已经减少的行数",
+             {"gate/file-size.tsv": "App/Moved.swift\t8\n", "App/Moved.swift": lines(8)}, 1,
+             base=dict(base, **{"App/Big.swift": lines(6)}), mode="range", severity="error",
+             changes=[core.Change("R", "App/Moved.swift", "App/Big.swift")])
     ctx = t.expect("file-size", "基线里的文件变短", dict(base, **{"App/Big.swift": lines(7)}), 0)
     t.check("file-size", "变短后提示收紧", any(item[0] == "file-size" and item[3] == 7 for item in ctx.tighten))
     t.expect("file-size", "排除的目录不查", dict(base, **{"Vendor/Lib.swift": lines(50)}), 0)
