@@ -110,7 +110,8 @@ final class TVSiriVocabularyRefresher {
     }
 
     /// 听书进度(位置与听完)按目录分书要的样子交过去,同 iPhone 的 `SpokenWordBookProgressIndex.storedProgress`。
-    private static func progress(
+    /// Top Shelf 读在听的书也用它。
+    static func progress(
         positions: [String: SpokenWordStore.StoredPosition], finishedAt: [String: Date]
     ) -> [String: SpokenWordBookProgressIndex.Progress] {
         var result = positions.mapValues {

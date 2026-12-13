@@ -97,14 +97,136 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         history.mergeRemoteEntries([entry(music), entry(book), entry(podcast)])
         history.refreshClassification(library: library)
         XCTAssertEqual(history.musicEntries.map(\.songID), [music.id])
+        // 判定套回记录是在主线程外读好歌以后:等它落地,记录里才有内容(源删了以后靠它认)。
+        await history.waitForClassification()
         library.updateDisabledSourceIDs(["nas"])
         history.refreshClassification(library: library)
         XCTAssertTrue(library.spokenWordSongIDs.isEmpty)
         XCTAssertEqual(history.musicEntries.map(\.songID), [music.id])
+        await history.waitForClassification()
         await library.removeSongsForSource("nas")
         history.refreshClassification(library: library)
+        await history.waitForClassification()
         history.flush()
         XCTAssertEqual(makeHistory().musicEntries.map(\.songID), [music.id])
+    }
+
+    /// 一批记录的歌先一起读好再判定,与逐条按 id 读的答案相同(在曲库里的、不在的、同一首记了几次);
+    /// 主线程外排的一年榜、挑出的音乐记录与当场算的相同。
+    func testBatchedSongLookupMatchesPerEntryLookupAndOffMainRankingMatches() async throws {
+        let music = song("batch-music", source: "music-source")
+        let book = song("batch-book", genre: "Audiobook")
+        let podcast = song("batch-podcast", genre: "Podcast")
+        let library = try await library([music, book, podcast])
+        let elsewhere = PlayHistoryStore.Entry(songID: "other-device-song", songTitle: "Elsewhere", artistName: "Someone",
+                                               albumTitle: "Away", playedAt: now.addingTimeInterval(-30), listenedSec: 120,
+                                               sourceID: "nas")
+        history.mergeRemoteEntries([entry(music), entry(music, offset: 120), entry(book), entry(podcast), elsewhere])
+        history.refreshClassification(library: library)
+        await history.waitForClassificationRecovery()
+        let entries = history.entries
+        XCTAssertEqual(entries.count, 5)
+        let context = history.classification
+        XCTAssertNil(context.resolvedSongs)
+        let batched = context.resolvingSongs(for: entries)
+        XCTAssertEqual(batched.resolvedSongs?.count, 4, "one row per distinct song, the absent one included")
+        let absent: Song?? = .some(nil)
+        XCTAssertEqual(batched.resolvedSongs?[elsewhere.songID], absent)
+        for entry in entries {
+            XCTAssertEqual(batched.space(for: entry), context.space(for: entry), entry.songID)
+            XCTAssertEqual(batched.enriching(entry), context.enriching(entry), entry.songID)
+        }
+        XCTAssertEqual(PlayHistoryStore.musicEntries(entries, classification: context),
+                       entries.filter { context.space(for: $0) == .music })
+        XCTAssertEqual(Set(history.musicEntries.map(\.songID)), [music.id, elsewhere.songID])
+        let ranked = await history.topSongsOffTheMain(in: .year, limit: 36)
+        XCTAssertEqual(ranked, history.topSongs(in: .year, limit: 36))
+        XCTAssertEqual(ranked.first?.id, music.id)
+        let offMain = await history.musicEntriesOffTheMain()
+        XCTAssertEqual(offMain, history.musicEntries)
+    }
+
+    /// 判定依据变了的那一轮在主线程外读歌、回到主线程才套回:当场不改记录,套回的与当场一批读好再逐条判定的相同。
+    /// 读的途中记录变了、判定依据变了,读好的那一份都不套(记录不动);一轮在读时来了新的播放,照此刻的记录再读一遍套上。
+    func testClassificationReadsOffTheMainMatchesTheSynchronousPassAndDropsAStaleRead() async throws {
+        let music = song("pass-music", source: "music-source")
+        let book = song("pass-book", genre: "Audiobook")
+        let podcast = song("pass-podcast", genre: "Podcast")
+        let library = try await library([music, book, podcast])
+        history.mergeRemoteEntries([entry(music), entry(book, offset: 90), entry(podcast, offset: 120)])
+        let unclassified = history.entries
+        XCTAssertEqual(unclassified.map(\.songID), [music.id, book.id, podcast.id])
+        XCTAssertTrue(unclassified.allSatisfy { $0.content == nil })
+
+        history.refreshClassification(library: library)
+        XCTAssertEqual(history.entries, unclassified, "the songs are read off the main thread: nothing is applied on the spot")
+        XCTAssertNotNil(history.classificationPass)
+        await history.waitForClassification()
+        XCTAssertNil(history.classificationPass)
+        let context = history.classification
+        XCTAssertEqual(history.entries, unclassified.map(context.resolvingSongs(for: unclassified).enriching))
+        XCTAssertEqual(history.entries.map { $0.content?.kind }, [.music, .spokenWord, .podcast])
+
+        // 读的途中多了一次播放:读好的那一份不套。
+        let stale = await history.readClassificationPass(history.classification)
+        history.record(song: song("pass-new", source: "music-source"), startedAt: now, listenedSec: 120)
+        let recorded = history.entries
+        XCTAssertFalse(history.applyClassificationPass(stale), "the history changed during the read")
+        XCTAssertEqual(history.entries, recorded)
+
+        // 读的途中判定依据变了:读好的那一份不套,由新的那一轮套。
+        let outdated = await history.readClassificationPass(history.classification)
+        spoken.setKind(.music, forSongIDs: [book.id])
+        history.refreshClassification()
+        XCTAssertFalse(history.applyClassificationPass(outdated), "the classification changed during the read")
+        XCTAssertEqual(history.entries.first { $0.songID == book.id }?.content?.kind, .spokenWord)
+        await history.waitForClassification()
+        XCTAssertEqual(history.entries.first { $0.songID == book.id }?.content?.kind, .music)
+        let corrected = history.classification
+        XCTAssertEqual(history.entries, recorded.map(corrected.resolvingSongs(for: recorded).enriching))
+
+        // 一轮正在读时来了新的播放:那一份不套,照此刻的记录(含新的那条)再读一遍套上。
+        spoken.setKind(.podcast, forSongIDs: [music.id])
+        history.refreshClassification()
+        await Task.yield()
+        history.record(song: song("pass-later", source: "music-source"), startedAt: now.addingTimeInterval(1), listenedSec: 120)
+        let latestEntries = history.entries
+        XCTAssertEqual(latestEntries.count, 5)
+        await history.waitForClassification()
+        let latest = history.classification
+        XCTAssertEqual(history.entries, latestEntries.map(latest.resolvingSongs(for: latestEntries).enriching))
+        XCTAssertEqual(history.entries.first { $0.songID == music.id }?.content?.kind, .podcast)
+    }
+
+    /// 主线程外那一轮一段一段地读:各段连着、不重不漏,每段不少于一段的量、不到两倍;一段一段读到的与一整批读的相同。
+    func testSlicedSongReadMatchesTheBatchedRead() async throws {
+        typealias Classification = PlayHistoryStore.Classification
+        XCTAssertEqual(Classification.readSlices(count: 0, size: 900), [])
+        XCTAssertEqual(Classification.readSlices(count: 899, size: 900), [0..<899])
+        XCTAssertEqual(Classification.readSlices(count: 1799, size: 900), [0..<1799])
+        XCTAssertEqual(Classification.readSlices(count: 1800, size: 900), [0..<900, 900..<1800])
+        for count in [1, 900, 901, 2500, 4999, 5000] {
+            let slices = Classification.readSlices(count: count, size: 900)
+            XCTAssertEqual(slices.first?.lowerBound, 0)
+            XCTAssertEqual(slices.last?.upperBound, count)
+            XCTAssertTrue(zip(slices, slices.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+            XCTAssertTrue(slices.allSatisfy { $0.count >= min(count, 900) && $0.count < 1800 }, "\(count)")
+        }
+
+        let songs = (0..<7).map { song("slice-\($0)", genre: $0 == 3 ? "Audiobook" : nil) }
+        let library = try await library(songs)
+        let elsewhere = PlayHistoryStore.Entry(songID: "slice-elsewhere", songTitle: "Elsewhere", artistName: "Someone",
+                                               albumTitle: "Away", playedAt: now, listenedSec: 120, sourceID: "nas")
+        let entries = songs.map { entry($0) } + [entry(songs[0], offset: 300), elsewhere]
+        let context = PlayHistoryStore.Classification(library: library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
+        let batched = context.resolvingSongs(for: entries)
+        let sliced = context.resolvingSongsInSlices(for: entries, sliceSize: 2)
+        XCTAssertEqual(sliced.resolvedSongs?.count, 8)
+        XCTAssertEqual(sliced.resolvedSongs, batched.resolvedSongs)
+        for entry in entries {
+            XCTAssertEqual(sliced.enriching(entry), batched.enriching(entry), entry.songID)
+        }
+        XCTAssertEqual(context.resolvingSongsInSlices(for: entries).resolvedSongs, batched.resolvedSongs)
     }
 
     func testLegacyIdentityRecoveryDoesNotGuessFromTitleAlone() async throws {

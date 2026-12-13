@@ -21,8 +21,10 @@ final class TVCatalogLookups {
     @ObservationIgnored private var albumRecency: [String] = []
     /// 每个答案一个观察令牌:一个答案落地只重绘读了它的视图。
     @ObservationIgnored private var tokens: [Key: LookupToken] = [:]
-    /// 上一版目录上的答案(只留喜欢的、最后几张专辑这类整库答案):新一版的同一个请求还在路上时先显示它。
+    /// 上一版目录上的答案(只留喜欢的专辑、艺人这类整库答案):新一版的同一个请求还在路上时先显示它。
     @ObservationIgnored private var previous: [Key: Entry] = [:]
+    /// 曲库里有没有有声内容、本机播客(顶栏「有声」页签、播客页):两项一起读、按修订记,见 `TVLibraryContentPresence`。
+    @ObservationIgnored let contentPresence = TVLibraryContentPresence()
 
     init(library: MusicLibrary) {
         self.library = library
@@ -36,7 +38,6 @@ extension TVCatalogLookups {
         case totalMusicDuration
         case songCountsBySource
         case albumSongIDs(String)
-        case lastAlbums(Int)
         case likedAlbums
         case likedArtists
     }
@@ -97,11 +98,6 @@ extension TVCatalogLookups {
         return ids
     }
 
-    /// 专辑墙顺序里的最后 `count` 张可见专辑。
-    func lastAlbums(_ count: Int) -> [Album]? {
-        value(.lastAlbums(count)) { try await $0.lastAlbums(count: count) }
-    }
-
     /// 喜欢的专辑(最近喜欢的在前)。`favoritesRevision` 变了就重查。
     func likedAlbums(favoritesRevision: Int, likedOrder: @autoclosure () -> [String: Int]) -> [Album]? {
         let unknown = String(localized: "unknown_artist")
@@ -130,6 +126,17 @@ extension TVCatalogLookups {
               inFlight[key]?.generation == host.revisions.songs,
               let old = entries[key] ?? previous[key], old.tag == tag else { return nil }
         return old.value as? T
+    }
+
+    /// 这个答案在这一版目录上的请求正在读(还没落地)。读不了、失败过、没排过时是 false。
+    func isReading(_ key: Key) -> Bool {
+        guard let host = library?.catalogHost, host.revisions.isReadable else { return false }
+        return inFlight[key]?.generation == host.revisions.songs
+    }
+
+    /// 手上最近的那一份答案:这一版的,或上一版目录上留着的;不看标签(喜欢的刚变、新的一份还在读时先给它)。
+    func lastAnswer<T: Sendable>(_ key: Key) -> T? {
+        (entries[key] ?? previous[key])?.value as? T
     }
 
     /// 退到后台、内存告警:放掉所有答案(下次读时重查)。
@@ -223,7 +230,7 @@ extension TVCatalogLookups {
 private extension TVCatalogLookups.Key {
     var keepsPreviousAnswer: Bool {
         switch self {
-        case .lastAlbums, .likedAlbums, .likedArtists: true
+        case .likedAlbums, .likedArtists: true
         default: false
         }
     }
@@ -235,7 +242,6 @@ private extension TVCatalogLookups.Key {
         case .totalMusicDuration: "totalMusicDuration"
         case .songCountsBySource: "songCountsBySource"
         case .albumSongIDs: "albumSongIDs"
-        case .lastAlbums: "lastAlbums"
         case .likedAlbums: "likedAlbums"
         case .likedArtists: "likedArtists"
         }

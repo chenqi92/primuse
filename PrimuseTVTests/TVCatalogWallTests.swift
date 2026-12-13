@@ -694,34 +694,56 @@ extension TVCatalogWallTests {
         await fixture.library.stopCatalogMirror()
     }
 
-    /// 「最近添加」:第一次同步读,之后异步读到的 id 与同步读一样、按令牌记下。
+    /// 首页一排专辑落到这一版目录上的答案(在主线程外读,等它落地)。
+    private func landedRow(
+        _ row: TVHomeAlbumRow, library: MusicLibrary, includingExternalSongs: Bool = false
+    ) async throws -> TVHomeAlbumRow.Answer {
+        let host = try XCTUnwrap(library.catalogHost)
+        for _ in 0..<500 {
+            if case .answered(let answer) = row.lookup(library: library, includingExternalSongs: includingExternalSongs),
+               answer.token.songs == host.revisions.songs, answer.token.includesExternal == includingExternalSongs {
+                return answer
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("the home row never landed")
+        throw CancellationError()
+    }
+
+    /// 「最近添加」:冷启动第一份也在主线程外读(没到之前是「在读」,不同步读),读到的与同步读的一样;
+    /// 目录变了先给上一份,新的落地再换。
     func testRecentlyAddedAsyncAnswerMatchesTheSynchronousRead() async throws {
         let fixture = try await makeFixture()
         defer { fixture.cleanup() }
         let library = fixture.library
-        let cache = TVRecentlyAddedAlbums()
+        let row = TVHomeAlbumRow(.recentlyAdded)
+        XCTAssertEqual(row.lookup(library: library), .pending, "cold start: no synchronous read")
+        let first = try await landedRow(row, library: library)
         let synchronous = library.recentlyAddedAlbums(limit: 12, includingExternalSongs: false).map(\.id)
         XCTAssertFalse(synchronous.isEmpty)
-        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), synchronous, "cold start: the synchronous read")
+        XCTAssertEqual(first.albums.map(\.id), synchronous)
 
         let added = Song(id: "tv-wall-newest", title: "Newest", albumTitle: "Newest album", artistName: "New",
                          albumArtistName: "New", trackNumber: 1, duration: 100, fileFormat: .flac,
                          filePath: "/New/1.flac", sourceID: "tv-wall-source", dateAdded: Date().addingTimeInterval(86_400))
-        library.addSongs([added], affectedSourceIDs: ["tv-wall-source"])
+        library.addSongs([added], affectedSourceIDs: ["tv-wall-source"], pruneMissingSongs: false)
         await library.waitForPendingIndex()
         await library.waitForCatalogMirror()
         let fresh = library.recentlyAddedAlbums(limit: 12, includingExternalSongs: false).map(\.id)
         XCTAssertNotEqual(fresh, synchronous)
-        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), synchronous, "the last answer until the new one lands")
-        await cache.refresh(library: library, includingExternalSongs: false)
-        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), fresh)
+        guard case .answered(let stale) = row.lookup(library: library) else {
+            return XCTFail("a catalog change keeps the last answer instead of going back to reading")
+        }
+        XCTAssertEqual(stale.albums.map(\.id), synchronous, "the last answer until the new one lands")
+        let landed = try await landedRow(row, library: library)
+        XCTAssertEqual(landed.albums.map(\.id), fresh)
         await library.stopCatalogMirror()
     }
 
     func testLookupsGiveNoPreviousAnswerOnAColdStart() async throws {
         let fixture = try await makeFixture()
         defer { fixture.cleanup() }
-        let answer: [Album]? = fixture.store.catalogLookups.answerWhileRefreshing(.lastAlbums(6))
+        let answer: [Album]? = fixture.store.catalogLookups.answerWhileRefreshing(.likedAlbums)
         XCTAssertNil(answer, "nothing was answered yet: the caller keeps its synchronous read")
         await fixture.library.stopCatalogMirror()
     }
@@ -742,7 +764,10 @@ extension TVCatalogWallTests {
         let second = await store.recommendationCandidates(limit: 8)
         XCTAssertEqual(second.map(\.id), first.map(\.id))
 
+        // 首页「最近添加」在主线程外读:落地以后与同步读的一样。
+        _ = try await landedRow(store.homeLibrarySummaryCache.recentlyAddedRow, library: fixture.library)
         let homeAdded = store.recentlyAddedAlbumsForHome(includingExternalSongs: false)
+        XCTAssertFalse(homeAdded.isEmpty)
         XCTAssertEqual(homeAdded.map(\.id), store.recentlyAddedAlbums(includingExternalSongs: false).map(\.id))
 
         await fixture.library.stopCatalogMirror()

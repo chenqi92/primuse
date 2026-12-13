@@ -1306,8 +1306,10 @@ final class TVStore {
     @ObservationIgnored private var spokenWordBookCache = SpokenWordCurrentBookCache()
     /// 「有声」页的书架与播客页里本机节目,各一份后台分好的书(见 `TVSpokenWordShelfModel`)。
     @ObservationIgnored private let spokenWordBookShelf = TVSpokenWordShelfModel()
-    @ObservationIgnored private let topShelfBookShelf = TVSpokenWordShelfModel()
     @ObservationIgnored private let localPodcastShelf = TVSpokenWordShelfModel()
+    /// Top Shelf 上次读到的书与专辑、首页的曲库概况:都在主线程外从目录读,见各自的类型。
+    @ObservationIgnored let topShelfLibraryCache = TVTopShelfLibraryCache()
+    @ObservationIgnored let homeLibrarySummaryCache = TVHomeLibrarySummary()
     /// 下一条从这里开始而不是记住的位置:目录里点了另一条里的书签。
     @ObservationIgnored private var pendingSpokenWordStartOverride: (songID: String, position: Double)?
 
@@ -3872,23 +3874,12 @@ extension TVStore {
             podcastStore.loadIfNeeded()
             return
         }
-        await topShelfBookShelf.refresh(songs: library.catalogSpokenWordSongs(), inputs: .init(
-            libraryRevision: library.spokenWordContentRevision,
-            storeRevision: SpokenWordStore.shared.revision
-        ))
+        // 在听的书(含封面那一章)与最近添加的专辑在主线程外从目录读,见 `topShelfLibraryContent`。
+        let shelf = await topShelfLibraryContent(currentBookID: currentSpokenWordBookID)
         guard !Task.isCancelled else { return }
-        let currentBookID = currentSpokenWordBookID
-        let listeningBooks = topShelfBookShelf.books
-            .filter { ($0.isInProgress || $0.id == currentBookID) && !SpokenWordStore.shared.isArchived(bookID: $0.id) }
-            .sorted {
-                if ($0.id == currentBookID) != ($1.id == currentBookID) { return $0.id == currentBookID }
-                let lhs = $0.lastListenedAt ?? .distantPast
-                let rhs = $1.lastListenedAt ?? .distantPast
-                return lhs == rhs ? $0.id < $1.id : lhs > rhs
-            }
-            .prefix(8)
+        let listeningBooks = shelf.books
         let books: [TopShelfPublisher.Draft] = listeningBooks.map { book in
-            let cover = library.song(id: book.resumeItemID ?? book.items.first?.id ?? "")
+            let cover = shelf.covers[book.id]
             return .init(
                 id: "book:" + book.id, title: book.title, subtitle: book.author ?? "",
                 artist: "", album: "", coverKey: "", songID: cover?.id,
@@ -3897,7 +3888,7 @@ extension TVStore {
                 playbackProgress: (book.fractionComplete * 100).rounded(.down) / 100
             )
         }
-        let podcasts = topShelfPodcastDrafts()
+        let podcasts = topShelfPodcastDrafts(podcastShows: await localPodcastShowIDsOffTheMain())
         let recent: [TopShelfPublisher.Draft] = recentlyPlayed.prefix(8).map { s in
             let alb = albumOf(s)
             return .init(id: s.id, title: s.title, subtitle: s.artist, artist: s.artist,
@@ -3915,9 +3906,7 @@ extension TVStore {
             .init(station: station,
                   playURL: Self.topShelfLink(host: "radio", key: "id", station.id))
         }
-        let added = recentlyAddedAlbums
-        let albumList = added.isEmpty ? Array(albums.prefix(12)) : added
-        let lib: [TopShelfPublisher.Draft] = albumList.prefix(12).map { a in
+        let lib: [TopShelfPublisher.Draft] = shelf.albums.prefix(TVTopShelfBooks.albumLimit).map(albumMapper.map).map { a in
             .init(id: a.id, title: a.title, subtitle: a.artist, artist: a.artist,
                   album: a.title, coverKey: a.id, songID: nil, coverRef: nil,
                   playURL: Self.topShelfLink(host: "album", key: "id", a.id))
@@ -3958,7 +3947,7 @@ extension TVStore {
         return currentItemIsSpokenWord ? "books" : "recent"
     }
 
-    func topShelfPodcastDrafts() -> [TopShelfPublisher.PodcastDraft] {
+    func topShelfPodcastDrafts(podcastShows known: [String: String]? = nil) -> [TopShelfPublisher.PodcastDraft] {
         let progress = SpokenWordStore.shared
         func fraction(_ stored: SpokenWordStore.StoredPosition?, duration: Double?) -> Double? {
             let length = (stored?.duration).flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? duration ?? 0
@@ -3991,8 +3980,8 @@ extension TVStore {
                          playbackProgress: fraction(stored, duration: entry.episode.duration), lastListenedAt: stored?.updatedAt,
                          playURL: link.string ?? Self.topShelfLink(host: "podcast", key: "id", entry.episode.id))
         }
-        // 节目归属整份读一次(每读一次要查一遍目录),不在判断每个有进度的单集时重读。
-        var podcastShows: [String: String]?
+        // 节目归属整份读一次,不在判断每个有进度的单集时重读;发布时由调用方在主线程外读好传进来(`known`)。
+        var podcastShows = known
         func canResumeLibraryEpisode(_ id: String) -> Bool {
             if podcastShows == nil { podcastShows = library.localPodcastBookIDs }
             guard let showID = podcastShows?[id], !progress.isArchived(bookID: showID),

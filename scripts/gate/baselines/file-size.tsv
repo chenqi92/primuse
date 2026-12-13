@@ -201,9 +201,9 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	1988
 PrimuseTV/Audio/TVAudioEngine.swift	2954
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
-PrimuseTV/Model/TVArtwork.swift	2074
+PrimuseTV/Model/TVArtwork.swift	2070
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
-PrimuseTV/Model/TVStore.swift	10144
+PrimuseTV/Model/TVStore.swift	10133
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1061
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3503
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035

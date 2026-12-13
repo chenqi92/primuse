@@ -205,7 +205,6 @@ extension AlbumRecommendationService {
         // 曲库目录可读时候选表、播放记录对应的专辑、推荐专辑的曲目顺序和喜欢的专辑 / 艺人都在目录上取
         // (同交整库数组的结果),不先取整库音乐;读失败时这一轮照旧走内存。
         let catalogReader = library.catalogHost.flatMap { $0.revisions.isReadable ? $0.reader : nil }
-        let history = PlayHistoryStore.shared.musicEntries
         let favorites = LibraryFavoritesStore.shared
         let likedAlbumOrder = favorites.hasLikedAlbums ? Self.likedOrder(favorites, .album) : [:]
         let likedArtistOrder = favorites.hasLikedArtists ? Self.likedOrder(favorites, .artist) : [:]
@@ -218,6 +217,8 @@ extension AlbumRecommendationService {
         let releaseCountAtStart = indexReleaseCount
 
         refreshTask = Task { @MainActor [weak self, weak library] in
+            // 播放记录按内容判定要一批读歌,在主线程外做(冷启动时在主线程上要卡两三百毫秒)。
+            let history = await PlayHistoryStore.shared.musicEntriesOffTheMain()
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: RefreshResult??

@@ -3639,10 +3639,12 @@ enum AIRecommendationContextBuilder {
         albumCandidates: [AIRecommendationAlbumCandidate] = [],
         followsTimeOfDay: Bool = true,
         history: PlayHistoryStore = .shared,
+        topSongs: [PlayHistoryStore.RankedItem]? = nil,
         now: Date = Date()
     ) -> AIRecommendationRequest? {
         let albums = unit.includesAlbums ? albumCandidates : []
-        let topSongs = history.topSongs(in: .year, limit: 36)
+        // 调用方在主线程外排好的一年榜(`topSongsOffTheMain`);没给时照旧当场排。
+        let topSongs = topSongs ?? history.topSongs(in: .year, limit: 36)
         let limit = min(max(0, candidateLimit), AIRecommendationRequest.maximumCandidates)
         var wanted = Set(topSongs.map(\.id))
         var metadataByID: [String: Song] = [:]
@@ -3657,8 +3659,7 @@ enum AIRecommendationContextBuilder {
         }
         guard hasCandidate || !albums.isEmpty else { return nil }
         var preferenceArtistCounts: [String: Int] = [:]
-        let preferences = Array(topSongs.compactMap {
-            item -> AIRecommendationPreference? in
+        let preferences = Array(topSongs.compactMap { item -> AIRecommendationPreference? in
             let artist = metadataByID[item.id]?.artistName ?? item.subtitle
             let normalizedArtist = artist
                 .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
@@ -3675,12 +3676,7 @@ enum AIRecommendationContextBuilder {
             )
         }.prefix(12))
         let recommendationCandidates = selected.map { song in
-            let durationSeconds: Int
-            if song.duration.isFinite {
-                durationSeconds = Int(max(0, min(song.duration, 86_400)).rounded())
-            } else {
-                durationSeconds = 0
-            }
+            let durationSeconds = song.duration.isFinite ? Int(max(0, min(song.duration, 86_400)).rounded()) : 0
             return AIRecommendationCandidate(
                 songID: song.id,
                 title: song.title,
@@ -3859,6 +3855,9 @@ final class AIRecommendationViewModel {
             }
             return false
         }
+        // 一年的收听榜在主线程外排好再问(几千条记录逐条判定、合并同一首歌);排的途中被新的一次取代或取消就到此为止。
+        let topSongs = await PlayHistoryStore.shared.topSongsOffTheMain(in: .year, limit: 36)
+        guard operationGeneration == generation, !Task.isCancelled else { if operationGeneration == generation { isStreaming = false }; return false }
         guard let request = AIRecommendationContextBuilder.request(
             scene: scene,
             intent: intent,
@@ -3868,7 +3867,8 @@ final class AIRecommendationViewModel {
             candidateLimit: candidateLimit,
             unit: unit,
             albumCandidates: albumCandidates,
-            followsTimeOfDay: followsTimeOfDay
+            followsTimeOfDay: followsTimeOfDay,
+            topSongs: topSongs
         ) else {
             isStreaming = false
             if !appending {

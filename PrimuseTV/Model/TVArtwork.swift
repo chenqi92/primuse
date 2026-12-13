@@ -1502,7 +1502,7 @@ struct TVArtworkView: View {
                     return
                 }
                 // 借来兜底的那首读不出封面时换专辑里另一首有封面的歌,
-                // 不让一首歌拖累整张专辑(与 iPhone、Mac 的专辑卡片一致)。
+                // 不让一首歌拖累整张专辑(与 iPhone、Mac 的专辑卡片一致)。整张专辑的行在主线程外读(`TVAlbumArtworkSongs`)。
                 if requestedSongID == nil, !coverKey.isEmpty, let preferred = sourceArtworkSong {
                     var attempts = ArtworkFallbackAttempts()
                     attempts.recordFailure(
@@ -1510,13 +1510,9 @@ struct TVArtworkView: View {
                         reference: preferred.coverArtFileName,
                         identity: preferred.id
                     )
-                    while attempts.canTryAnother,
-                          activeIdentity == identity, !Task.isCancelled,
-                          let alternate = store.library.scopedAlternateArtworkSong(
-                            forAlbumID: coverKey,
-                            excludingSongIDs: attempts.songIDs,
-                            excludingReferences: attempts.references
-                          ) {
+                    while attempts.canTryAnother, activeIdentity == identity, !Task.isCancelled,
+                          let alternate = await TVAlbumArtworkSongs.alternate(forAlbumID: coverKey, after: attempts, in: store.library),
+                          activeIdentity == identity, !Task.isCancelled {
                         let alternateAnimationKey = songAnimationDiskKey(for: alternate)
                         if let data = await store.songArtworkData(
                             songID: alternate.id,

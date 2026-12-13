@@ -91,8 +91,9 @@ struct TVHomeView: View {
     }
 
     var body: some View {
-        // 封面故事的所有值每次求值只算一遍(`TVHomeHeroSnapshot`)。
-        let snap = TVHomeHeroSnapshot.make(store: store)
+        // 封面故事的所有值每次求值只算一遍(`TVHomeHeroSnapshot`);曲库有没有、几首几张都在里面,
+        // 取主线程外读好的那一份,body 里不读目录。
+        let snap = TVHomeHeroSnapshot.current(store: store)
         ZStack {
             ZStack {
                 TVAmbientBackdrop(tint: snap.hero.tint, tint2: snap.hero.tint2, strength: 0.7)
@@ -119,10 +120,10 @@ struct TVHomeView: View {
             .ignoresSafeArea(edges: [.horizontal, .bottom])
             .allowsHitTesting(false)
 
-            if !store.hasRealLibrary && (!store.library.isReady || store.isPreparingLibraryContent) {
+            if !snap.hasRealLibrary && (snap.isLoading || !store.library.isReady || store.isPreparingLibraryContent) {
                 ProgressView(String(localized: "library_quick_access_loading"))
                     .tvFont(.caption)
-            } else if !store.hasRealLibrary && store.radioStations.isEmpty {
+            } else if !snap.hasRealLibrary && store.radioStations.isEmpty {
                 TVEmptyState(
                     icon: "music.note.house",
                     title: PMString("ext.tv.home.empty"),
@@ -140,7 +141,7 @@ struct TVHomeView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 30) {
                     // 只有电台、iCloud 里又确实还没有曲库:说清楚要去 iPhone / Mac 上传(连不上之类会自己重试的不提示)。
-                    if !store.hasRealLibrary && store.cloudSnapshotNeedsUpload {
+                    if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
                         Label(PMString("ext.tv.home.snapshotMissing"), systemImage: "icloud.and.arrow.up")
                             .tvFont(.caption)
                             .foregroundStyle(TVColor.textMuted)
@@ -185,13 +186,6 @@ struct TVHomeView: View {
             }
         }
         #endif
-        .task(id: RecentlyAddedKey(external: showsExternalAlbums, token: TVRecentlyAddedAlbums.token(of: store.library))) {
-            // 最近添加的排法要扫整张歌曲表:在主线程外读,答案按目录令牌记下。
-            // 扫描入库时令牌一批一变:等它停一下再读,不让一批一次的整表扫描叠在一起占住读连接。
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            await TVRecentlyAddedAlbums.shared.refresh(library: store.library, includingExternalSongs: showsExternalAlbums)
-        }
         .task(id: store.libraryBrowseRevision) {
             AlbumRecommendationService.shared.refresh(library: store.library)
             // 居家场景的点亮;场景那一排还没点亮时是空的,挂在它自己身上的任务不会跑。
@@ -226,11 +220,6 @@ struct TVHomeView: View {
         }
     }
 
-    private struct RecentlyAddedKey: Hashable {
-        let external: Bool
-        let token: UInt64?
-    }
-
     private var homeSections: TVHomeSectionConfiguration { .decode(homeSectionsRawValue) }
 
     /// 首页的一排。此刻没内容的排什么也不画(不占间距)。
@@ -238,9 +227,9 @@ struct TVHomeView: View {
     private func homeSection(_ section: TVHomeSection, snap: TVHomeHeroSnapshot) -> some View {
         switch section {
         case .albumPick:
-            if store.hasRealLibrary { heroZone(snap) }
+            if snap.hasRealLibrary { heroZone(snap) }
         case .homeScenes:
-            if store.hasRealLibrary {
+            if snap.hasRealLibrary {
                 TVHomeSceneRow(
                     focusBinding: $focusedCardID,
                     cardID: { cardID("scene", $0.rawValue) },
@@ -252,15 +241,19 @@ struct TVHomeView: View {
             if intelligence.shouldShowRemoteRecommendations,
                !recommendationCandidates.isEmpty {
                 intelligentRecommendationSection
-            } else if !store.recommended.isEmpty {
-                TVRow(label: PMString("ext.tv.home.madeForYou"), rule: true) {
-                    ForEach(Array(store.recommended.enumerated()), id: \.offset) { _, album in
-                        albumCard(album, row: "made")
+            } else {
+                // 主线程外读好的那一份(`TVHomeAlbumRow`),一次求值只取一遍;冷启动第一份到之前这一排不画。
+                let recommended = store.recommended
+                if !recommended.isEmpty {
+                    TVRow(label: PMString("ext.tv.home.madeForYou"), rule: true) {
+                        ForEach(Array(recommended.enumerated()), id: \.offset) { _, album in
+                            albumCard(album, row: "made")
+                        }
                     }
                 }
             }
         case .recentlyPlayed:
-            if store.hasRealLibrary {
+            if snap.hasRealLibrary {
                 // 这一排画出来才读,一次求值只读一遍;在这里读,最近播放变了这一排自己会重画。
                 let recentlyPlayed = store.recentlyPlayed
                 if !recentlyPlayed.isEmpty {
@@ -280,7 +273,7 @@ struct TVHomeView: View {
                 }
             }
         case .likedAlbums:
-            if store.hasRealLibrary {
+            if snap.hasRealLibrary {
                 let likedAlbums = store.likedAlbums
                 if !likedAlbums.isEmpty {
                     TVRow(label: String(localized: "library_liked_albums_title"), rule: true) {
@@ -291,10 +284,11 @@ struct TVHomeView: View {
                 }
             }
         case .recentlyAdded:
-            if store.visibleAlbumCount > 0 {
+            if snap.albumCount > 0 {
                 TVRow(label: PMString("ext.tv.home.recentlyAdded"), rule: true,
                       showsExternalAlbums: $showsExternalAlbums) {
                     recentlyAddedPlayCard
+                    // 专辑在主线程外读(`TVHomeAlbumRow`,按目录修订与「显示外部专辑」),第一份到之前只有播放卡片。
                     ForEach(store.recentlyAddedAlbumsForHome(includingExternalSongs: showsExternalAlbums)) { album in
                         albumCard(album, row: "added")
                     }

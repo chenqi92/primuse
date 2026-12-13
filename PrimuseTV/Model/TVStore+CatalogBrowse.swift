@@ -55,22 +55,14 @@ extension TVStore {
         return 0
     }
 
+    /// 有没有可见的本机播客单集、可见的有声内容(顶栏「有声」页签、播客页):主线程外按目录修订读好的那一份,
+    /// 第一份读到之前是上次记下的(见 `TVLibraryContentPresence`)。body 里读,不读目录。
     var hasLocalPodcastSongs: Bool {
-        if let count = catalogLookups.songCount(LibrarySongScope(kinds: [.podcast])) { return count > 0 }
-        if let catalog = caughtUpCatalog,
-           let has = try? catalog.containsSongs(LibrarySongScope(kinds: [.podcast])) {
-            return has
-        }
-        return !library.catalogLocalPodcastSongs(limit: 1).isEmpty
+        catalogLookups.contentPresence.flags(library: library, defaults: defaults).hasLocalPodcasts
     }
 
     var hasSpokenWordSongs: Bool {
-        if let count = catalogLookups.songCount(LibrarySongScope(kinds: [.spokenWord])) { return count > 0 }
-        if let catalog = caughtUpCatalog,
-           let has = try? catalog.containsSongs(LibrarySongScope(kinds: [.spokenWord])) {
-            return has
-        }
-        return !library.catalogSpokenWordSongs(limit: 1).isEmpty
+        catalogLookups.contentPresence.flags(library: library, defaults: defaults).hasSpokenWord
     }
 
     var hasRealLibrary: Bool {
@@ -350,8 +342,9 @@ extension TVStore {
         }
     }
 
-    private func likedLibraryAlbums() -> [Album] {
-        let favorites = LibraryFavoritesStore.shared
+    /// 资料库「只看喜欢」的专辑墙(`prepareAlbumBrowseLayout(.liked)`,排墙要整份)与首页那一排读不了时用:
+    /// 答案还在路上、也没有上一版时同步读。
+    func likedLibraryAlbums(_ favorites: LibraryFavoritesStore = .shared) -> [Album] {
         let favoritesRevision = favorites.revision
         if let albums = catalogLookups.likedAlbums(
             favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .album)
@@ -362,12 +355,16 @@ extension TVStore {
         if let albums: [Album] = catalogLookups.answerWhileRefreshing(.likedAlbums, tag: favoritesRevision) {
             return albums
         }
-        if let cache = likedAlbumsCache, cache.library == libraryContentRevision, cache.favorites == favoritesRevision {
-            return cache.albums
-        }
+        if let albums = cachedLikedAlbums(favoritesRevision) { return albums }
         let albums = favorites.likedAlbums(in: library.catalogAlbums())
         likedAlbumsCache = (libraryContentRevision, favoritesRevision, albums)
         return albums
+    }
+
+    func cachedLikedAlbums(_ favoritesRevision: Int) -> [Album]? {
+        guard let cache = likedAlbumsCache, cache.library == libraryContentRevision,
+              cache.favorites == favoritesRevision else { return nil }
+        return cache.albums
     }
 
     private func likedLibraryArtists(_ mode: ArtistBrowseMode) -> [Artist] {
@@ -387,16 +384,11 @@ extension TVStore {
         return artists
     }
 
-    private static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {
+    static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {
         Dictionary(
             favorites.ledger.active(kind).enumerated().map { ($0.element.id, $0.offset) },
             uniquingKeysWith: { first, _ in first }
         )
-    }
-
-    var likedAlbums: [TVAlbum] {
-        _ = libraryContentRevision
-        return likedLibraryAlbums().prefix(24).map { albumMapper.map($0) }
     }
 
     func likedArtistBrowseLayout(_ mode: ArtistBrowseMode) -> TVBrowseLayout<TVArtistMapper> {
@@ -728,18 +720,12 @@ extension TVStore {
         return shelves
     }
 
+    /// 首页「为你推荐」:专辑墙顺序里的最后 6 张,主线程外读好的那一份(`TVHomeAlbumRow`,连同卡片借封面的那首);
+    /// 新的一版在读时先给上一份,冷启动第一份到之前是空的(这一排先不画),不为它在主线程上给整库专辑排序。
     var recommended: [TVAlbum] {
         _ = libraryContentRevision
         _ = albumArtworkPaletteRevision
-        if let albums = catalogLookups.lastAlbums(6) { return albums.map(albumMapper.map) }
-        // 新答案还在路上时先给上一版的,不为它同步读整库的专辑键(没有上一版的冷启动照旧读)。
-        if let albums: [Album] = catalogLookups.answerWhileRefreshing(.lastAlbums(6)) { return albums.map(albumMapper.map) }
-        if let catalog = caughtUpCatalog,
-           let keys = try? catalog.albumKeys(visibleOnly: true).keys, !keys.isEmpty,
-           let tail = try? catalog.albums(keys: Array(keys.suffix(6)), visibleCounts: true) {
-            return tail.map(albumMapper.map)
-        }
-        return []
+        return homeLibrarySummaryCache.recommendedRow.albums(library: library).map(albumMapper.map)
     }
 
     // MARK: - Chunked Catalog Search (Zero Whole-Library Materialization)

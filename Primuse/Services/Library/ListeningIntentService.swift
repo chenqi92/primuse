@@ -250,13 +250,14 @@ extension ListeningIntentService {
         // 在主线程上取好快照,遍历交给后台。曲库目录可读时在目录上逐首算(同交整库数组的结果),
         // 不先取整库音乐;读失败时这一轮照旧交内存里的数组。
         let catalogReader = Self.catalogHost(for: library)?.reader
-        let entries = PlayHistoryStore.shared.musicEntries
         let intents = countedIntents
         let curatedIntents = isAICurationEnabled ? curatedForCurrentLanguage?.intents ?? [] : []
         let computesPersonal = Self.computesPersonalIntents
         let releaseGeneration = profileReleaseGeneration
         let startedAt = ProcessInfo.processInfo.systemUptime
         refreshTask = Task { @MainActor [weak self, weak library] in
+            // 播放记录按内容判定要一批读歌,在主线程外做(冷启动时在主线程上要卡两三百毫秒)。
+            let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: LightingResult??
@@ -719,7 +720,7 @@ extension ListeningIntentService {
         case .builtIn, .scene, .personal:
             guard intent.rule != nil else { return [] }
             // 按规则替人挑歌,不挑不喜欢的歌(#193)。
-            let entries = PlayHistoryStore.shared.musicEntries
+            let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
             let now = Date()
             let reader: LibraryCatalogReader?
             if let host = Self.catalogHost(for: library) {
@@ -751,7 +752,7 @@ extension ListeningIntentService {
             let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
             return (Array(ids.prefix(Self.songListLimit)), ids.count)
         case .builtIn, .scene, .personal:
-            let entries = PlayHistoryStore.shared.musicEntries
+            let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
             let now = Date()
             let limit = Self.songListLimit
             let reader: LibraryCatalogReader?

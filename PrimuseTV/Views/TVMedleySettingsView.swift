@@ -215,7 +215,8 @@ extension TVStore {
                 eligibleSourceIDs.insert(source.id)
             }
         }
-        guard !eligibleSourceIDs.isEmpty, musicSongCount > 0 else { return nil }
+        // 首数还在主线程外读时不挡:下面那一轮主线程外的检查本来就要找到一首可见的音乐才给 true,没有音乐也是 false。
+        guard !eligibleSourceIDs.isEmpty, knownMusicSongCount != 0 else { return nil }
         let key = TVLibraryMedleyEligibilityState.Key(
             storeID: ObjectIdentifier(self),
             contentRevision: libraryContentRevision,
@@ -259,6 +260,19 @@ extension TVStore {
         _ = canPlayLibraryMedley
         await TVLibraryMedleyEligibilityState.shared.waitForPendingCheck(for: ObjectIdentifier(self))
         return canPlayLibraryMedley
+    }
+
+    /// 可见音乐的首数,只用主线程外读好的:目录计数(`presence`)、首页曲库概况里同一版目录上的那一份、计数模型;
+    /// 目录可读、都还没读好时是 nil,不在主线程上数目录(冷启动时数一遍要几百毫秒)。目录读不了时照旧(`musicSongCount`)。
+    var knownMusicSongCount: Int? {
+        _ = libraryContentRevision
+        guard let host = library.catalogHost, host.revisions.isReadable else { return musicSongCount }
+        if let presence = catalogLookups.presence() { return presence.musicSongCount }
+        if let summary = homeLibrarySummaryCache.answer,
+           summary.token == TVHomeLibrarySummary.Token(host: ObjectIdentifier(host), songs: host.revisions.songs) {
+            return summary.musicSongCount
+        }
+        return LibraryCountsModel.musicSongCount(in: library)
     }
 }
 #endif

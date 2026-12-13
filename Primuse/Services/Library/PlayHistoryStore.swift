@@ -45,6 +45,8 @@ final class PlayHistoryStore {
     @ObservationIgnored private var classificationObserver: NSObjectProtocol?
     @ObservationIgnored private var archiveClassificationTask: Task<Void, Never>?
     @ObservationIgnored private var classificationRecoveryTask: Task<Void, Never>?
+    /// 判定依据变了的那一轮:记录里的歌在主线程外读,读好了回主线程套回(`reclassifyEntries(with:)`)。
+    @ObservationIgnored var classificationPass: Task<Void, Never>?
     // crash-pattern: allow song-id-collection-property 仅存历史窗口内按原 ID 找不到的歌曲映射，上界为 maxRetainedEntries (5000)
     @ObservationIgnored private var resolvedSongIDsByHistoryID: [String: [String]] = [:]
     /// 在 `songResolutionBasis` 下已经认过的历史歌曲 ID(在曲库里的与找不到的都算),上界为 maxRetainedEntries (5000)。
@@ -184,13 +186,15 @@ extension PlayHistoryStore {
         /// 曲库此刻认成环境音的歌;记录里没有内容、曲库里也找不到时按它认。
         var legacyAmbientIDs: Set<String> = []
         var recoveredContent: [String: Content] = [:]
+        /// 一批记录里的歌按 id 一起读好的那一行(`resolvingSongs(for:)`),至多物化上限那么多首,只活在一次判定里。
+        var resolvedSongs: [String: Song?]?
 
         func space(for entry: Entry) -> ListeningSpace {
             let identity = ListeningHistorySpacePolicy.space(
                 songID: entry.songID, sourceID: entry.sourceID, spokenWordSongIDs: []
             )
             if identity != .music { return identity }
-            if let song = try? library?.song(id: entry.songID) {
+            if let song = librarySong(id: entry.songID) {
                 return space(inputs.kind(of: song))
             }
             if let kind = inputs.overrides[entry.songID] { return space(kind) }
@@ -208,7 +212,7 @@ extension PlayHistoryStore {
         func enriching(_ entry: Entry) -> Entry {
             var entry = entry
             let kind = space(for: entry)
-            if let song = try? library?.song(id: entry.songID) {
+            if let song = librarySong(id: entry.songID) {
                 let songDuration: TimeInterval? = song.duration.isFinite && song.duration > 0
                     ? song.duration : entry.content?.duration
                 entry.content = Content(kind: kind, filePath: song.filePath,
@@ -231,7 +235,7 @@ extension PlayHistoryStore {
                 guard fields.allSatisfy({ !$0.isEmpty }), !PlaceholderArtistPolicy.isPlaceholder(fields[1]) else { return nil }
                 return fields
             }
-            let unresolved = entries.filter { $0.content == nil && (try? library?.song(id: $0.songID)) == nil }
+            let unresolved = entries.filter { $0.content == nil && librarySong(id: $0.songID) == nil }
             let wanted = Set(unresolved.compactMap { key(title: $0.songTitle, artist: $0.artistName, album: $0.albumTitle) })
             guard !wanted.isEmpty, let library else { return self }
             let wantedTitles = Set(wanted.map { $0[0] })
@@ -358,27 +362,23 @@ extension PlayHistoryStore {
                 PlayHistoryArchiver.scheduleClassificationRefresh(context)
             }
         }
-        let enriched = entries.map(context.enriching)
-        if enriched != entries {
-            replaceEntries(enriched)
-            scheduleSave()
-            notifyChanged()
-        }
-        scheduleLegacyClassificationRecovery(context)
+        // 记录里的歌在主线程外一批读好,回到主线程才逐条判定、套回(启动时在主线程上读几千首要卡零点几秒)。
+        reclassifyEntries(with: context)
     }
 
-    private func scheduleLegacyClassificationRecovery(_ context: Classification) {
+    func scheduleLegacyClassificationRecovery(_ context: Classification) {
         classificationRecoveryTask?.cancel()
         let snapshot = entries
         let generation = classificationRevision
         guard context.library != nil,
-              snapshot.contains(where: { $0.content == nil && (try? context.library?.song(id: $0.songID)) == nil }) else {
+              snapshot.contains(where: { $0.content == nil && context.librarySong(id: $0.songID) == nil }) else {
             classificationRecoveryTask = nil
             return
         }
         classificationRecoveryTask = Task { [weak self] in
+            // 认完后在主线程上套回记录:套之前在这里重新一批读好,套的时候不再逐条点查。
             let worker = Task.detached(priority: .utility) {
-                context.recoveringLegacyEntries(snapshot)
+                context.recoveringLegacyEntries(snapshot).resolvingSongs(for: snapshot)
             }
             let resolved = await withTaskCancellationHandler {
                 await worker.value
@@ -399,6 +399,7 @@ extension PlayHistoryStore {
     }
 
     func waitForClassificationRecovery() async {
+        await waitForClassification()
         await classificationRecoveryTask?.value
     }
 
@@ -466,7 +467,7 @@ extension PlayHistoryStore {
     /// 订阅播客的单集和电台不在曲库里，靠记录自己的 ID 认出来，同样不算音乐。
     nonisolated static func musicEntries(_ entries: [Entry], excluding spokenWordSongIDs: Set<String> = [],
                                         classification: Classification? = nil) -> [Entry] {
-        let context = classification ?? Classification(legacySpokenWordIDs: spokenWordSongIDs)
+        let context = (classification ?? Classification(legacySpokenWordIDs: spokenWordSongIDs)).resolvingSongs(for: entries)
         return entries.filter { context.space(for: $0) == .music }
     }
 
@@ -601,7 +602,7 @@ extension PlayHistoryStore {
             survivingLocal.map { ($0.id, $0) },
             uniquingKeysWith: { lhs, rhs in lhs.playedAt.timeIntervalSinceReferenceDate >= rhs.playedAt.timeIntervalSinceReferenceDate ? lhs : rhs }
         )
-        let context = classification
+        let context = classification.resolvingSongs(for: survivingRemote)
         for var entry in survivingRemote {
             let localContent = mergedByID[entry.id]?.content
             if var remoteContent = entry.content {
@@ -891,7 +892,7 @@ extension PlayHistoryStore {
         scheduleMissingSongResolution()
     }
 
-    private func replaceEntries(_ replacement: [Entry]) {
+    func replaceEntries(_ replacement: [Entry]) {
         entries = replacement
         invalidatePodcastListeningTotals()
     }
@@ -905,7 +906,7 @@ extension PlayHistoryStore {
         entries = loaded.sorted { $0.playedAt > $1.playedAt }
     }
 
-    private func scheduleSave() {
+    func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(for: .seconds(2))
@@ -923,7 +924,7 @@ extension PlayHistoryStore {
 
     /// `origin` 让 CloudKit 的观察者分得清这是本机播放还是远端并进来的, 后者
     /// 不能再当成本机改动传回云端。
-    private func notifyChanged(origin: String = "local") {
+    func notifyChanged(origin: String = "local") {
         revision &+= 1
         NotificationCenter.default.post(
             name: .primuseListeningStatsDidChange,
