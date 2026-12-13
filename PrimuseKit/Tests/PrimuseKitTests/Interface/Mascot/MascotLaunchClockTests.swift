@@ -26,14 +26,14 @@ struct MascotLaunchClockTests {
         #expect(abs(clock.elapsed - 1) < 1e-9)
     }
 
-    @Test("A main-thread stall counts as one capped step, so the drop is never skipped")
+    @Test("A main-thread stall counts as one capped step, so the sound wave is never skipped")
     func capsStalls() {
         var clock = MascotLaunchClock()
         clock.tick(at: 5, isActive: true)
-        // 主线程卡了半秒才画下一帧：只算一帧的封顶时长，掉落（0.45 秒）还在半空。
+        // 主线程卡了半秒才画下一帧：只算一帧的封顶时长，声波还在淡入。
         let afterStall = clock.tick(at: 5.5, isActive: true)
         #expect(afterStall == MascotLaunchClock.defaultMaximumStep)
-        #expect(afterStall < MascotLaunchChoreography.dropDuration)
+        #expect(afterStall < 0.2)
         // 时间倒退（换了时钟源之类）不往回走。
         #expect(clock.tick(at: 5.4, isActive: true) == afterStall)
     }

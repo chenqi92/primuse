@@ -11,11 +11,11 @@ import Foundation
 /// - 静止样式（系统开了「减弱动态效果」）只把静止的形象停 `stillHold` 秒再淡出，不等首屏。
 public struct MascotLaunchSequence: Equatable, Sendable {
     public struct Timing: Equatable, Sendable {
-        /// 入场：掉落、落地压扁回弹、名字淡入。
+        /// 入场：声波弯成音符，字标淡入。
         public var entrance: TimeInterval
         /// 从开始算起最迟这时开始退场。
         public var maximumWait: TimeInterval
-        /// 退场：往上一跳，再开唱片光圈。
+        /// 字标与背景一起淡出。
         public var exit: TimeInterval
         /// 静止样式停留多久。
         public var stillHold: TimeInterval
@@ -31,11 +31,10 @@ public struct MascotLaunchSequence: Equatable, Sendable {
             self.stillFade = stillFade
         }
 
-        /// Primuse：0.8 秒入场，最多等 2.5 秒，退场 0.18 秒跳起 + 0.55 秒光圈。
         public static let primuse = Timing(
-            entrance: MascotLaunchChoreography.entranceDuration,
+            entrance: 1.28,
             maximumWait: 2.5,
-            exit: MascotLaunchChoreography.exitDuration,
+            exit: 0.25,
             stillHold: 0.3,
             stillFade: 0.25
         )
@@ -126,7 +125,8 @@ public struct MascotLaunchSequence: Equatable, Sendable {
 
     /// 这一段退场多长。
     public var exitDuration: TimeInterval {
-        style == .still ? timing.stillFade : timing.exit
+        if exitReason == .tapped { return 0.16 }
+        return style == .still ? timing.stillFade : timing.exit
     }
 
     /// 首屏准备好了。入场还没播完时先记着，入场结束再退场。

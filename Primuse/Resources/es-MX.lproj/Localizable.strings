@@ -8909,7 +8909,7 @@
 /* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
 "icon_mascot" = "Mono";
 "mascot_animations_title" = "Animaciones de inicio y carga";
-"mascot_animations_footer" = "El pequeño mono aparece al abrir Primuse y te acompaña mientras cargan las páginas. Desactívalo para entrar directo a la app y ver los indicadores de carga estándar. Con Reducir movimiento activado, el mono se queda quieto.";
+"mascot_animations_footer" = "Al iniciar, las ondas sonoras forman el logotipo de Primuse. El mono te acompaña mientras se cargan las páginas.";
 "mascot_animations_footer_mac" = "El pequeño mono te acompaña mientras cargan las páginas. Desactívalo para ver los indicadores de carga estándar. Con Reducir movimiento activado, el mono se queda quieto.";
 "mascot_launch_label" = "Iniciando Primuse";
 "mascot_loading_label" = "Cargando";

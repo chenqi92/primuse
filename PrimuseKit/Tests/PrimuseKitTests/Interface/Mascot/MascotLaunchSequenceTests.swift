@@ -30,7 +30,7 @@ struct MascotLaunchSequenceTests {
         sequence.markReady(at: 100.2)
         #expect(sequence.phase == .entering)
         #expect(sequence.nextDeadline == 100 + timing.entrance)
-        sequence.advance(to: 100.9)
+        sequence.advance(to: 100 + timing.entrance)
         #expect(sequence.phase == .exiting(.ready))
         #expect(sequence.exitStartedAt == 100 + timing.entrance)
         sequence.advance(to: 100 + timing.entrance + timing.exit)
@@ -41,7 +41,7 @@ struct MascotLaunchSequenceTests {
     @Test("Not ready after the entrance: idle until ready, then exit at once")
     func waitsForReady() {
         var sequence = MascotLaunchSequence(style: .animated, startedAt: 0)
-        sequence.advance(to: 1)
+        sequence.advance(to: timing.entrance)
         #expect(sequence.phase == .waiting)
         #expect(sequence.nextDeadline == timing.maximumWait)
         sequence.markReady(at: 1.6)
@@ -77,7 +77,7 @@ struct MascotLaunchSequenceTests {
         #expect(entering.isFinished)
 
         var waiting = MascotLaunchSequence(style: .animated, startedAt: 0)
-        waiting.advance(to: 1.2)
+        waiting.advance(to: timing.entrance)
         waiting.tap(at: 1.3)
         #expect(waiting.phase == .exiting(.tapped))
         let exitStart = waiting.exitStartedAt
@@ -96,7 +96,7 @@ struct MascotLaunchSequenceTests {
         #expect(sequence.isFinished)
     }
 
-    @Test("Reduce Motion: the still mascot stays 0.3 seconds, then fades without waiting for ready")
+    @Test("Reduce Motion: the static mark stays 0.3 seconds, then fades without waiting for ready")
     func stillStyle() {
         var sequence = MascotLaunchSequence(style: .still, startedAt: 0)
         #expect(sequence.nextDeadline == timing.stillHold)
@@ -116,15 +116,15 @@ struct MascotLaunchSequenceTests {
     @Test("A frame can be drawn ahead of the timer without changing the stored state")
     func advancedCopy() {
         let sequence = MascotLaunchSequence(style: .animated, startedAt: 0)
-        let ahead = sequence.advanced(to: 3)
+        let ahead = sequence.advanced(to: 2.6)
         #expect(ahead.phase == .exiting(.timedOut))
         #expect(sequence.phase == .entering)
     }
 
-    @Test("The opening is about 0.8 seconds in and 0.73 seconds out")
+    @Test("The note forms and fades within the existing launch budget")
     func timingMatchesTheSpec() {
-        #expect(timing.entrance == 0.8)
+        #expect(timing.entrance == 1.28)
         #expect(timing.maximumWait == 2.5)
-        #expect(abs(timing.exit - 0.73) < 0.0001)
+        #expect(timing.entrance + timing.exit <= 1.53)
     }
 }

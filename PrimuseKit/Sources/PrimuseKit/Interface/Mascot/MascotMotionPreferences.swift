@@ -13,10 +13,10 @@ public enum MascotIconPolicy {
     }
 }
 
-/// 「萌宠动画」开关：萌宠模式里的细项，冷启动的小猴开场和整页加载的小猴都由它一起管。
+/// 「萌宠动画」开关：萌宠模式里的细项，冷启动的声波开场和整页加载的小猴都由它一起管。
 ///
 /// 只在选了萌宠图标时露出来；选了以后默认打开，可以单独关掉。关掉后启动直接进主界面，加载回到系统的转圈。
-/// 系统开了「减弱动态效果」时不播开场，加载只留静止的小猴做轻微的透明度呼吸（见 `MascotMotionMode`）。
+/// 系统开了「减弱动态效果」时开场只显示静态标志，加载只留静止的小猴做轻微的透明度呼吸（见 `MascotMotionMode`）。
 public enum MascotMotionPreferences {
     /// 键名不带点号：带点号的键收不到 UserDefaults 的变更通知，别处改了 `@AppStorage` 跟不上。
     public static let storageKey = "mascotAnimationsEnabled"
@@ -36,7 +36,7 @@ public enum MascotMotionPreferences {
 public enum MascotMotionMode: Equatable, Sendable {
     /// 没选萌宠图标，或者用户关了开关：和改动前完全一样，启动直接进主界面，加载用系统样式。
     case off
-    /// 系统开了「减弱动态效果」：不播开场，加载只显示静止的形象。
+    /// 系统开了「减弱动态效果」：开场只显示静态标志，加载只显示静止的形象。
     case still
     /// 完整动画。
     case animated

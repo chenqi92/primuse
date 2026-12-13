@@ -3,7 +3,7 @@ import PrimuseKit
 import UIKit
 import UserNotifications
 
-/// 决定这一次进程要不要播冷启动的小猴开场，并在播放中途收到「直接进某一页」的请求时通知它收掉。
+/// 决定这一次进程要不要播冷启动的声波开场，并在播放中途收到「直接进某一页」的请求时通知它收掉。
 ///
 /// 只有选了「萌宠」图标（`MascotIconSelection`）且「萌宠动画」开着才播；刚选中图标时不补放，下次冷启动才播。
 /// - 场景连接时（`PrimuseAppDelegate` 配场景那一刻）记下这次是不是由深链接、快捷菜单、Spotlight、
@@ -68,7 +68,7 @@ extension MascotLaunchGate {
         return debugOverride != "skip"
     }
 
-    /// 调试构建的录屏开关 `PRIMUSE_DEBUG_MASCOT_LAUNCH`：`hold` 不等首屏（看满待机循环和 2.5 秒超时），
+    /// 调试构建的录屏开关 `PRIMUSE_DEBUG_MASCOT_LAUNCH`：`hold` 不等首屏（查看 2.5 秒超时），
     /// `still` 按「减弱动态效果」播，`skip` 不播。正式版恒为 nil。
     static var debugOverride: String? {
         #if DEBUG

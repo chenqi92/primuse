@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 只在场景活跃、真的画得出帧时一帧一帧往前走，一帧最多算 `maximumStep` 秒：
 /// 系统从启动图换到 App 之前、启动时主线程忙得画不出帧的那几百毫秒都不算，
-/// 小猴不会一露面就已经落地坐好，掉落和落地压扁总能看全。代价是主线程很忙时开场整体变慢一点。
+/// 避免启动时卡顿直接跳过声波。
 public struct MascotLaunchClock: Equatable, Sendable {
     /// 一帧最多往前走这么多秒（约 20 帧每秒的一帧）。
     public static let defaultMaximumStep: TimeInterval = 1.0 / 20

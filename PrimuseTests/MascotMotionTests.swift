@@ -1,6 +1,7 @@
 #if os(iOS)
 import PrimuseKit
 import UIKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -8,6 +9,25 @@ import XCTest
 /// 判断规则本身（图标、开关、减弱动态效果、开场状态机、每一帧、延迟显示）在 PrimuseKit 的单测里。
 @MainActor
 final class MascotMotionTests: XCTestCase {
+    func testLaunchArtworkMovesThenHoldsInBothAppearances() throws {
+        func frame(_ progress: Double, dark: Bool) throws -> Data {
+            let scene = MusicLaunchView(progress: progress, dark: dark).frame(width: 320, height: 568)
+            return try XCTUnwrap(ImageRenderer(content: scene).uiImage?.pngData())
+        }
+        for dark in [false, true] {
+            let start = try frame(0.2, dark: dark)
+            let middle = try frame(0.54, dark: dark)
+            let mark = try frame(1, dark: dark)
+            let hold = try frame(1.6, dark: dark)
+            XCTAssertNotEqual(start, middle)
+            XCTAssertNotEqual(middle, mark)
+            XCTAssertEqual(mark, hold)
+        }
+        let day = try frame(1, dark: false)
+        let night = try frame(1, dark: true)
+        XCTAssertNotEqual(day, night)
+    }
+
     func testMascotIsANewAlternateIconAndThePrimaryIconIsUnchanged() throws {
         let suite = "MascotMotionTests.icons.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
