@@ -7530,6 +7530,9 @@
 "playlist_hidden_locked_title" = "Playlists masquées verrouillées";
 "playlist_hidden_locked_desc" = "Vérifiez votre identité pour afficher les playlists masquées.";
 "playlist_hidden_unlock" = "Déverrouiller";
+"playlist_hidden_require_auth" = "Verrouiller les playlists masquées";
+"playlist_hidden_require_auth_description" = "Lorsque cette option est activée, l’ouverture des playlists et groupes masqués nécessite Face ID, Touch ID, ou votre code ou mot de passe. S’applique uniquement à cet appareil.";
+"playlist_hidden_auth_disable_reason" = "Vérifiez votre identité pour désactiver le verrouillage des playlists masquées.";
 
 "fullscreen_effect_compact_disc" = "Disque compact";
 "immersive_disc_position" = "Position du disque";

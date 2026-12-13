@@ -7530,6 +7530,9 @@
 "playlist_hidden_locked_title" = "숨긴 재생 목록 잠김";
 "playlist_hidden_locked_desc" = "숨긴 재생 목록을 보려면 본인 확인을 진행하세요.";
 "playlist_hidden_unlock" = "잠금 해제";
+"playlist_hidden_require_auth" = "숨긴 재생 목록 잠그기";
+"playlist_hidden_require_auth_description" = "켜면 숨긴 재생 목록과 그룹을 열 때 Face ID, Touch ID 또는 암호로 본인 확인을 해야 합니다. 이 기기에만 적용됩니다.";
+"playlist_hidden_auth_disable_reason" = "숨긴 재생 목록 잠금을 끄려면 본인 확인을 진행하세요.";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "디스크 위치";

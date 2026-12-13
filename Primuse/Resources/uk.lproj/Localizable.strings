@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "Приховані плейлисти заблоковано";
 "playlist_hidden_locked_desc" = "Підтвердьте особу, щоб переглянути приховані плейлисти.";
 "playlist_hidden_unlock" = "Розблокувати";
+"playlist_hidden_require_auth" = "Блокувати приховані плейлисти";
+"playlist_hidden_require_auth_description" = "Якщо ввімкнено, для відкриття прихованих плейлистів і груп потрібен Face ID, Touch ID, код-пароль або пароль. Діє лише на цьому пристрої.";
+"playlist_hidden_auth_disable_reason" = "Підтвердьте особу, щоб вимкнути блокування прихованих плейлистів.";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положення диска";

@@ -2398,7 +2398,7 @@ struct LibraryView: View {
                   let artist = library.visibleArtist(id: itemID) {
             path.append(artist)
         } else if let itemID = identifier(in: persistedPageID, after: "playlist:") {
-            if !PlaylistHiddenState.shared.isHidden(PlaylistGrouping.reference(id: itemID)), let playlist = library.playlists.first(where: { $0.id == itemID }) {
+            if !PlaylistHiddenState.shared.isProtected(PlaylistGrouping.reference(id: itemID)), let playlist = library.playlists.first(where: { $0.id == itemID }) {
                 path.append(playlist)
             } else if itemID == MusicLibrary.likedSongsPlaylistID {
                 path.append(likedPlaylist)

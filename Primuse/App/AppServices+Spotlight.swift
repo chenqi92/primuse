@@ -39,6 +39,8 @@ extension AppServices {
         withObservationTracking {
             _ = library.spotlightIndexRevision
             _ = library.playlistCollectionRevision
+            // 藏起 / 取消隐藏歌单(#589):藏起来的不进 Spotlight。
+            _ = PlaylistHiddenState.shared.revision
         // self 必须写进外层捕获列表:内层 Task 单独写 [weak self] 只管住了 Task,
         // 外层这个 onChange 闭包仍然隐式强引用 self,等于观察链把 AppServices 钉住。
         } onChange: { [weak self, weak library, weak index] in

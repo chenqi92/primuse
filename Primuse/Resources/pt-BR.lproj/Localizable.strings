@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "Playlists ocultas bloqueadas";
 "playlist_hidden_locked_desc" = "Confirme sua identidade para ver as playlists ocultas.";
 "playlist_hidden_unlock" = "Desbloquear";
+"playlist_hidden_require_auth" = "Bloquear playlists ocultas";
+"playlist_hidden_require_auth_description" = "Quando ativado, abrir playlists e grupos ocultos exige Face ID, Touch ID, ou seu código ou senha. Vale apenas para este dispositivo.";
+"playlist_hidden_auth_disable_reason" = "Confirme sua identidade para desativar o bloqueio das playlists ocultas.";
 
 "fullscreen_effect_compact_disc" = "Disco compacto";
 "immersive_disc_position" = "Posição do disco";

@@ -7530,6 +7530,9 @@
 "playlist_hidden_locked_title" = "Ausgeblendete Playlists gesperrt";
 "playlist_hidden_locked_desc" = "Identität bestätigen, um ausgeblendete Playlists anzuzeigen.";
 "playlist_hidden_unlock" = "Entsperren";
+"playlist_hidden_require_auth" = "Ausgeblendete Playlists sperren";
+"playlist_hidden_require_auth_description" = "Wenn aktiviert, ist zum Öffnen ausgeblendeter Playlists und Gruppen Face ID, Touch ID oder dein Code bzw. Passwort nötig. Gilt nur für dieses Gerät.";
+"playlist_hidden_auth_disable_reason" = "Identität bestätigen, um die Sperre für ausgeblendete Playlists auszuschalten.";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disc-Position";

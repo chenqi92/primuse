@@ -81,9 +81,11 @@ extension PlaylistListView {
             Label("playlist_hidden_title", systemImage: "eye.slash")
                 .foregroundStyle(.primary)
             Spacer(minLength: 8)
-            Image(systemName: "lock.fill")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if PlaylistHiddenState.shared.requiresAuthentication {
+                Image(systemName: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             Text(verbatim: count.formatted())
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -208,8 +210,9 @@ private struct PlaylistHiddenScopeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if isHiddenScope {
             let state = PlaylistHiddenState.shared
-            let isUnlocked = state.isHiddenAccessUnlocked
-            let showsPrivacyShield = !isUnlocked || (scenePhase != .active && !state.isAuthenticatingHiddenAccess)
+            let isUnlocked = state.hiddenContentAccessible
+            let showsPrivacyShield = !isUnlocked
+                || (state.requiresAuthentication && scenePhase != .active && !state.isAuthenticatingHiddenAccess)
             ZStack {
                 if isUnlocked {
                     content
@@ -278,7 +281,7 @@ private struct PlaylistHiddenProtectionModifier: ViewModifier {
 
     private var isProtected: Bool {
         guard let reference else { return false }
-        return PlaylistHiddenState.shared.isHidden(reference)
+        return PlaylistHiddenState.shared.isProtected(reference)
     }
 
     private var isUnlocked: Bool {
@@ -319,10 +322,9 @@ private struct PlaylistHiddenProtectionModifier: ViewModifier {
             }
         }
         .onChange(of: isProtected) { _, protected in
-            if !protected {
-                isLocallyUnlocked = false
-                didAutoPrompt = false
-            }
+            // 正看着的这张刚被藏起来(Mac 侧栏右键、别的设备同步过来)或刚打开验证:这一页先不锁,离开或切到后台再锁。
+            isLocallyUnlocked = protected && scenePhase == .active
+            if !protected { didAutoPrompt = false }
         }
     }
 

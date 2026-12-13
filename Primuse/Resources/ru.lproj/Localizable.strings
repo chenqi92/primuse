@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "Скрытые плейлисты заблокированы";
 "playlist_hidden_locked_desc" = "Подтвердите личность, чтобы просмотреть скрытые плейлисты.";
 "playlist_hidden_unlock" = "Разблокировать";
+"playlist_hidden_require_auth" = "Блокировать скрытые плейлисты";
+"playlist_hidden_require_auth_description" = "Если включено, для открытия скрытых плейлистов и групп нужен Face ID, Touch ID, код-пароль или пароль. Действует только на этом устройстве.";
+"playlist_hidden_auth_disable_reason" = "Подтвердите личность, чтобы отключить блокировку скрытых плейлистов.";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положение диска";

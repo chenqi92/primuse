@@ -8394,14 +8394,13 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.marksComments")
                 MacLibraryIconSettingsRows()
-                MacSTRow(
-                    String(localized: "library_default_flat_view")
-                ) {
+                MacSTRow(String(localized: "library_default_flat_view")) {
                     MacSTToggle(isOn: defaultFlatBrowseBinding)
                         .accessibilityHint(Text("library_default_flat_view_description"))
                 }
                 .settingsAnchor("library.flatBrowse")
                 MacSongListSettingsRows()
+                MacHiddenPlaylistLockSettingsRow()
                 MacAmbientSoundSettingsRows()
             }
 

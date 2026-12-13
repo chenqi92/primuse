@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "เพลย์ลิสต์ที่ซ่อนอยู่ถูกล็อกไว้";
 "playlist_hidden_locked_desc" = "ยืนยันตัวตนของคุณเพื่อดูเพลย์ลิสต์ที่ซ่อนอยู่";
 "playlist_hidden_unlock" = "ปลดล็อก";
+"playlist_hidden_require_auth" = "ล็อกเพลย์ลิสต์ที่ซ่อนอยู่";
+"playlist_hidden_require_auth_description" = "เมื่อเปิดใช้ การเปิดเพลย์ลิสต์และกลุ่มที่ซ่อนอยู่ต้องใช้ Face ID, Touch ID, รหัส หรือรหัสผ่าน ใช้กับอุปกรณ์นี้เท่านั้น";
+"playlist_hidden_auth_disable_reason" = "ยืนยันตัวตนของคุณเพื่อปิดการล็อกเพลย์ลิสต์ที่ซ่อนอยู่";
 
 "fullscreen_effect_compact_disc" = "แผ่นซีดี";
 "immersive_disc_position" = "ตำแหน่งแผ่นดิสก์";

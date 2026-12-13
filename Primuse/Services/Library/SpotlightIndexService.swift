@@ -793,7 +793,7 @@ final class SpotlightIndexService {
     /// 歌单名单与可见歌数要按 id 读目录,在主线程外读(DL9:以前在主线程上逐张数,37 万首的真机上退到后台时主线程被卡
     /// 5.7 秒、随后进程被结束)。nil:被取消。
     private static func librarySnapshot(of library: MusicLibrary) async -> LibrarySnapshot? {
-        guard let playlists = await library.playlistsOffTheMain(),
+        guard let playlists = await library.spotlightPlaylistsOffTheMain(),
               let counts = await library.songCountsOffTheMain(forPlaylists: playlists.map(\.id)) else { return nil }
         let playlistSummaries = playlists.map { PlaylistSummary(id: $0.id, name: $0.name, songCount: counts[$0.id] ?? 0) }
         let prioritySongIDs = library.recentPlaybackSongIDsForSync

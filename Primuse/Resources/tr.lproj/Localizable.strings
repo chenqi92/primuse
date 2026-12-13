@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "Gizli Çalma Listeleri Kilitli";
 "playlist_hidden_locked_desc" = "Gizli çalma listelerini görüntülemek için kimliğinizi doğrulayın.";
 "playlist_hidden_unlock" = "Kilidi Aç";
+"playlist_hidden_require_auth" = "Gizli Çalma Listelerini Kilitle";
+"playlist_hidden_require_auth_description" = "Açık olduğunda gizli çalma listelerini ve grupları açmak için Face ID, Touch ID veya parola gerekir. Yalnızca bu aygıtta geçerlidir.";
+"playlist_hidden_auth_disable_reason" = "Gizli çalma listelerinin kilidini kapatmak için kimliğinizi doğrulayın.";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disk Konumu";

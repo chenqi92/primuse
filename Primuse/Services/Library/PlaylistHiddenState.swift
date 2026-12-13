@@ -12,7 +12,8 @@ import UIKit
 /// 要用的分组(`PlaylistGrouping`,歌单页自己用 `@AppStorage` 读写)。两样都存在 UserDefaults,随 iCloud 键值同步、
 /// 设置备份与扫码直传一起走(`InterfaceLayoutSync`)。分组的键带点号,侧栏、首页拿 `@AppStorage` 读它会去听整个
 /// UserDefaults 的变更通知(#344);这里只听一次,值真变了才通知读过它的视图。车机建列表时也从这里读。电视暂不读。
-/// 查看隐藏歌单和隐藏分组前通过系统设备验证(Face ID / Touch ID / 密码)解锁,切到后台后自动重新锁定。
+/// 查看隐藏歌单和隐藏分组前通过系统设备验证(Face ID / Touch ID / 密码)解锁,切到后台后自动重新锁定;
+/// 设置里可以关掉这一步(`requiresAuthentication`,只存在这台设备上)。藏起来的歌单也不进 App 内搜索和系统 Spotlight。
 @MainActor
 @Observable
 final class PlaylistHiddenState {
@@ -22,6 +23,8 @@ final class PlaylistHiddenState {
     private(set) var revision = 0
     private(set) var isHiddenAccessUnlocked = false
     private(set) var isAuthenticatingHiddenAccess = false
+    /// 查看藏起来的歌单前要不要先验证。只存在这台设备上(不随 iCloud、设置备份走),默认要。
+    private(set) var requiresAuthentication: Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let evaluateHiddenAccess: @Sendable (String) async -> Bool
     @ObservationIgnored private var visibilityRawValue: String
@@ -39,6 +42,7 @@ final class PlaylistHiddenState {
         groupingRawValue = defaults.string(forKey: PlaylistGrouping.storageKey) ?? ""
         visibility = PlaylistVisibility.decode(visibilityRawValue)
         grouping = PlaylistGrouping.decode(groupingRawValue)
+        requiresAuthentication = defaults.object(forKey: Self.requiresAuthenticationKey) as? Bool ?? true
         observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
@@ -66,10 +70,38 @@ final class PlaylistHiddenState {
 
 extension PlaylistHiddenState {
     static let shared = PlaylistHiddenState()
+    static let requiresAuthenticationKey = "primuse.playlists.hiddenRequiresAuthentication"
+
+    /// 藏起来的歌单此刻看得见:不用验证,或这一次已经解开。
+    var hiddenContentAccessible: Bool {
+        !requiresAuthentication || isHiddenAccessUnlocked
+    }
+
+    /// 这张歌单打开前要不要先验证:要验证,且它本身或所在分组藏着。
+    func isProtected(_ reference: String) -> Bool {
+        requiresAuthentication && isHidden(reference)
+    }
+
+    /// 设置里的开关。打开马上生效(已经解开的这一次也锁上);关掉之前先验证一次本人,
+    /// 免得拿到解锁手机的人顺手关掉。返回值:改成了没有。
+    func setRequiresAuthentication(_ enabled: Bool) async -> Bool {
+        guard enabled != requiresAuthentication else { return true }
+        if !enabled {
+            guard !isAuthenticatingHiddenAccess else { return false }
+            isAuthenticatingHiddenAccess = true
+            let authenticated = await evaluateHiddenAccess(String(localized: "playlist_hidden_auth_disable_reason"))
+            isAuthenticatingHiddenAccess = false
+            guard authenticated else { return false }
+        }
+        requiresAuthentication = enabled
+        isHiddenAccessUnlocked = false
+        defaults.set(enabled, forKey: Self.requiresAuthenticationKey)
+        return true
+    }
 
     /// 打开「已隐藏的歌单」前用系统 Face ID / Touch ID / 密码核验设备主人身份。
     func authenticateHiddenAccess(reason: String = String(localized: "playlist_hidden_auth_reason")) async -> Bool {
-        if isHiddenAccessUnlocked { return true }
+        if hiddenContentAccessible { return true }
         guard !isAuthenticatingHiddenAccess else { return false }
         isAuthenticatingHiddenAccess = true
         defer { isAuthenticatingHiddenAccess = false }
@@ -82,7 +114,7 @@ extension PlaylistHiddenState {
 
     /// 从搜索、收藏或深链直接打开某张藏起来的歌单时单独核验,不把整页「已隐藏的歌单」一起解锁。
     func authenticateHiddenDetail(reason: String = String(localized: "playlist_hidden_auth_reason")) async -> Bool {
-        if isHiddenAccessUnlocked { return true }
+        if hiddenContentAccessible { return true }
         guard !isAuthenticatingHiddenAccess else { return false }
         isAuthenticatingHiddenAccess = true
         defer { isAuthenticatingHiddenAccess = false }
@@ -182,5 +214,13 @@ extension PlaylistHiddenState {
             }
         }
         if changed { revision += 1 }
+    }
+}
+
+extension MusicLibrary {
+    /// 收进系统 Spotlight 的歌单:藏起来的不收(#589),取消隐藏后下一轮收录再加回来。nil:被取消。
+    func spotlightPlaylistsOffTheMain() async -> [Playlist]? {
+        guard let playlists = await playlistsOffTheMain() else { return nil }
+        return PlaylistHiddenState.shared.visible(playlists)
     }
 }

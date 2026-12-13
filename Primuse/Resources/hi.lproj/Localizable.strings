@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "छिपी हुई प्लेलिस्ट लॉक हैं";
 "playlist_hidden_locked_desc" = "छिपी हुई प्लेलिस्ट देखने के लिए अपनी पहचान सत्यापित करें।";
 "playlist_hidden_unlock" = "अनलॉक करें";
+"playlist_hidden_require_auth" = "छिपी हुई प्लेलिस्ट लॉक करें";
+"playlist_hidden_require_auth_description" = "चालू होने पर छिपी हुई प्लेलिस्ट और समूह खोलने के लिए Face ID, Touch ID, पासकोड या पासवर्ड ज़रूरी होगा। यह सिर्फ़ इसी डिवाइस पर लागू होता है।";
+"playlist_hidden_auth_disable_reason" = "छिपी हुई प्लेलिस्ट का लॉक बंद करने के लिए अपनी पहचान सत्यापित करें।";
 
 "fullscreen_effect_compact_disc" = "सीडी";
 "immersive_disc_position" = "डिस्क की स्थिति";

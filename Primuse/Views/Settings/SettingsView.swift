@@ -1084,9 +1084,8 @@ private struct LibraryDisplaySettingsView: View {
                 }
                 .settingsAnchor("library.playlistCoverTint")
             }
-            #endif
+            HiddenPlaylistLockSettingsSection()
 
-            #if os(iOS)
             // 资料库分类图标的样式,和「喜欢」画成心形还是五角星。
             LibraryIconSettingsSections()
             #endif

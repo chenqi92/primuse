@@ -7623,6 +7623,9 @@
 "playlist_hidden_locked_title" = "已隐藏的歌单已锁定";
 "playlist_hidden_locked_desc" = "请验证身份以查看已隐藏的歌单。";
 "playlist_hidden_unlock" = "解锁";
+"playlist_hidden_require_auth" = "锁定已隐藏的歌单";
+"playlist_hidden_require_auth_description" = "打开后，查看已隐藏的歌单和分组要先用面容 ID、触控 ID 或密码验证。只对这台设备生效。";
+"playlist_hidden_auth_disable_reason" = "请验证身份以关闭已隐藏歌单的锁定。";
 
 "fullscreen_effect_compact_disc" = "光盘";
 "immersive_disc_position" = "盘面位置";

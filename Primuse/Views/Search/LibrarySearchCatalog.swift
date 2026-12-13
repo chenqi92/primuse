@@ -213,7 +213,8 @@ enum SearchPlaylistMembershipLookup {
         let songs = Array(matches.lazy.filter { $0.matchKind == .metadata }.map(\.song)
             .prefix(SearchPlaylistMembershipPolicy.maximumSongs))
         guard enabled, !songs.isEmpty else { return [] }
-        let playlists = library.playlists.filter { !$0.isDeleted }
+        // 藏起来的歌单(#589)不在搜索结果里列。
+        let playlists = PlaylistHiddenState.shared.visible(library.playlists).filter { !$0.isDeleted }
         let members = library.playlistSongIDs
         let candidates = playlists.compactMap { playlist -> SearchPlaylistMembershipPolicy.Candidate? in
             guard let ids = members[playlist.id], !ids.isEmpty else { return nil }

@@ -7436,6 +7436,9 @@
 "playlist_hidden_locked_title" = "Ukryte playlisty zablokowane";
 "playlist_hidden_locked_desc" = "Potwierdź swoją tożsamość, aby wyświetlić ukryte playlisty.";
 "playlist_hidden_unlock" = "Odblokuj";
+"playlist_hidden_require_auth" = "Blokuj ukryte playlisty";
+"playlist_hidden_require_auth_description" = "Gdy włączone, otwarcie ukrytych playlist i grup wymaga Face ID, Touch ID albo kodu lub hasła. Dotyczy tylko tego urządzenia.";
+"playlist_hidden_auth_disable_reason" = "Potwierdź swoją tożsamość, aby wyłączyć blokadę ukrytych playlist.";
 
 "fullscreen_effect_compact_disc" = "Płyta CD";
 "immersive_disc_position" = "Pozycja płyty";

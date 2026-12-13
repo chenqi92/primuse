@@ -5046,8 +5046,8 @@ struct SearchView: View {
 
     private func searchCollections(queries: [String]) async -> [SearchCollectionResult] {
         guard scope == nil, !queries.isEmpty else { return [] }
-        let playlists = resultLayout.shows(.playlists) ? library.playlists : []
-        let smartPlaylists = resultLayout.shows(.playlists) ? library.smartPlaylists : []
+        let playlists = resultLayout.shows(.playlists) ? PlaylistHiddenState.shared.visible(library.playlists) : []
+        let smartPlaylists = resultLayout.shows(.playlists) ? PlaylistHiddenState.shared.visible(library.smartPlaylists) : []
         let index = resultLayout.shows(.folders) ? await searchFolderIndex() : nil
         let worker = Task.detached(priority: .utility) { () -> [SearchCollectionResult] in
             var hits: [SearchCollectionResult] = []

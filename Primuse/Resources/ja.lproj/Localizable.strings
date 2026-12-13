@@ -7531,6 +7531,9 @@
 "playlist_hidden_locked_title" = "非表示のプレイリストはロックされています";
 "playlist_hidden_locked_desc" = "非表示のプレイリストを表示するには本人確認を行ってください。";
 "playlist_hidden_unlock" = "ロック解除";
+"playlist_hidden_require_auth" = "非表示のプレイリストをロック";
+"playlist_hidden_require_auth_description" = "オンにすると、非表示のプレイリストやグループを開くときに Face ID、Touch ID、またはパスコードやパスワードによる本人確認が必要になります。このデバイスにのみ適用されます。";
+"playlist_hidden_auth_disable_reason" = "非表示のプレイリストのロックをオフにするには本人確認を行ってください。";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "ディスクの位置";

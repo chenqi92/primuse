@@ -203,4 +203,48 @@ final class PlaylistHiddenStateTests: XCTestCase {
         XCTAssertTrue(state.isHiddenAccessUnlocked)
         XCTAssertFalse(state.isAuthenticatingHiddenAccess)
     }
+
+    /// 设置里的「锁定已隐藏的歌单」:默认打开;关掉前要验证本人,没过不改;关着时查看不再验证;
+    /// 打开不用验证并马上锁上;存在这台设备自己的键里。
+    func testTurningOffTheLockNeedsVerificationAndTurningItOnLocksAgain() async {
+        let approve = OSAllocatedUnfairLock(initialState: false)
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let state = PlaylistHiddenState(defaults: defaults) { _ in
+            calls.withLock { $0 += 1 }
+            return approve.withLock { $0 }
+        }
+        XCTAssertTrue(state.requiresAuthentication)
+        state.setHidden(true, ["playlist:a"])
+        XCTAssertTrue(state.isProtected("playlist:a"))
+        XCTAssertFalse(state.isProtected("playlist:b"))
+
+        let denied = await state.setRequiresAuthentication(false)
+        XCTAssertFalse(denied)
+        XCTAssertTrue(state.requiresAuthentication)
+        XCTAssertFalse(state.isAuthenticatingHiddenAccess)
+        XCTAssertNil(defaults.object(forKey: PlaylistHiddenState.requiresAuthenticationKey))
+
+        approve.withLock { $0 = true }
+        let turnedOff = await state.setRequiresAuthentication(false)
+        XCTAssertTrue(turnedOff)
+        XCTAssertFalse(state.requiresAuthentication)
+        XCTAssertTrue(state.hiddenContentAccessible)
+        XCTAssertFalse(state.isProtected("playlist:a"))
+        XCTAssertEqual(defaults.object(forKey: PlaylistHiddenState.requiresAuthenticationKey) as? Bool, false)
+        XCTAssertEqual(calls.withLock { $0 }, 2)
+
+        let opened = await state.authenticateHiddenAccess(reason: "list")
+        let openedDetail = await state.authenticateHiddenDetail(reason: "detail")
+        XCTAssertTrue(opened)
+        XCTAssertTrue(openedDetail)
+        XCTAssertEqual(calls.withLock { $0 }, 2)
+        XCTAssertFalse(PlaylistHiddenState(defaults: defaults) { _ in true }.requiresAuthentication)
+
+        let turnedOn = await state.setRequiresAuthentication(true)
+        XCTAssertTrue(turnedOn)
+        XCTAssertTrue(state.requiresAuthentication)
+        XCTAssertFalse(state.hiddenContentAccessible)
+        XCTAssertTrue(state.isProtected("playlist:a"))
+        XCTAssertEqual(calls.withLock { $0 }, 2)
+    }
 }
