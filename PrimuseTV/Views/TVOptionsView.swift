@@ -114,18 +114,19 @@ struct TVOptionsView: View {
                               run: { showsCommentTicker.toggle() }))
         }
         // 歌词翻译原来是播放页底部的一颗键:缺翻译包、智能翻译没用上时同样带个小圆点。
+        var lyrics: [Action] = []
         if store.currentSongID != nil, !isSpokenWord, !store.isLiveRadio {
             let translation = TVLyricsTranslationController.shared
             let attention = translation.needsAttention(forSongID: store.currentSongID)
                 ? (translation.intelligentIssue?.explanation ?? translation.activity.statusText ?? "") : nil
-            song.append(.init(id: "translation", icon: "translate", label: String(localized: "lyrics_translation_title"),
+            lyrics.append(.init(id: "translation", icon: "translate", label: String(localized: "lyrics_translation_title"),
                               on: LyricsTranslationSettingsStore.shared.isEnabled, attention: attention,
                               run: { showTranslation = true }))
         }
-        // 歌词字号:按一下换下一档,和睡眠定时一样就地循环。
+        // 歌词的字重、字号、字体:按一下换下一档,和睡眠定时一样就地循环。和翻译一起放在「歌词」一栏,不混在「这首歌」里。
         if !isSpokenWord, !store.isLiveRadio {
             let weight = PlayerLyricsWeight.resolved(lyricsWeightRawValue)
-            song.append(.init(
+            lyrics.append(.init(
                 id: "lyricsWeight", icon: "bold",
                 label: String(localized: "lyrics_weight") + " · " + NSLocalizedString(weight.titleKey, comment: ""),
                 run: {
@@ -134,12 +135,12 @@ struct TVOptionsView: View {
                 }
             ))
             let level = TVLyricsFontLevel.resolved(lyricsFontLevelRawValue)
-            song.append(.init(
+            lyrics.append(.init(
                 id: "lyricsFontSize", icon: "textformat.size",
                 label: String(format: String(localized: "tv_lyrics_font_size_format"), level.title),
                 run: { lyricsFontLevelRawValue = level.next.rawValue }
             ))
-            song.append(.init(
+            lyrics.append(.init(
                 id: "lyricsFontLanguage", icon: "character.bubble",
                 label: String(localized: "lyrics_font_language") + " · " + (fontLanguage?.title ?? String(localized: "lyrics_font_default")),
                 run: {
@@ -151,7 +152,7 @@ struct TVOptionsView: View {
             let preferences = LyricsLanguageFontPreferences(rawValue: languageFontsRawValue)
             let selected: String? = fontLanguage == nil ? lyricsFontRawValue : preferences[fontLanguage!]
             let font = PlayerTextFont(rawValue: selected ?? lyricsFontRawValue) ?? .system
-            song.append(.init(
+            lyrics.append(.init(
                 id: "lyricsFont", icon: "textformat",
                 label: String(format: String(localized: "tv_lyrics_font_format"),
                               selected == nil ? String(localized: "lyrics_font_follow_default") : font.localizedTitle),
@@ -297,6 +298,7 @@ struct TVOptionsView: View {
 
         return [
             OptionSection(id: "song", title: PMString("ext.tv.options.section.song"), actions: song),
+            OptionSection(id: "lyrics", title: String(localized: "lyrics_title"), actions: lyrics),
             OptionSection(id: "playback", title: PMString("ext.tv.options.section.playback"), actions: playback),
             OptionSection(id: "goTo", title: PMString("ext.tv.options.section.goTo"), actions: goTo),
         ].filter { !$0.actions.isEmpty }
@@ -595,8 +597,7 @@ struct TVFullscreenEffectPicker: View {
                                     .id(collection)
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 14)
+                            .padding(14)
                         }
                         .onAppear {
                             // 当前效果排在下面几排时还没建出来,直接设焦点会落空,焦点只能留在
@@ -610,8 +611,7 @@ struct TVFullscreenEffectPicker: View {
                         }
                     }
                 }
-                .padding(.horizontal, 70)
-                .padding(.vertical, 46)
+                .padding(.horizontal, 70).padding(.vertical, 46)
             }
         }
         .focusSection()
