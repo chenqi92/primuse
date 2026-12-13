@@ -209,17 +209,38 @@ struct TVSidebarNowPlayingCard: View {
 /// (展开)时藏起来,那时底部有卡片。没在放时不画;停播时的退场同 `TVMiniPlayerSlot`。
 struct TVSidebarNowPlayingPillOverlay: ViewModifier {
     var action: () -> Void
+    /// 胶囊正下方没有可选的东西时(首页:主视觉右边是封面),按上原本只会进侧栏。打开后胶囊左边多一条看不见的
+    /// 焦点区,从页面中间、右边按上就到胶囊;最左边那一截留给系统侧栏的标签。只给首页开:别的页面顶上有一排键,
+    /// 从下面按上该先到那排键。
+    var reachesFromBelow = false
+
+    /// 留给左上角系统侧栏标签的那一截(标签约 230 点宽)。
+    private static let sidebarLabelColumn: CGFloat = 400
 
     func body(content: Content) -> some View {
         content.overlay {
             Color.clear
                 .overlay(alignment: .topTrailing) {
-                    TVSidebarNowPlayingPill(action: action)
-                        .padding(.top, 44)
-                        .padding(.trailing, 56)
+                    if reachesFromBelow {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            pill
+                        }
+                        // 先划焦点区再让出左边那一截:让出的那截不算在焦点区里,最左边按上照旧进侧栏。
+                        .focusSection()
+                        .padding(.leading, Self.sidebarLabelColumn)
+                    } else {
+                        pill
+                    }
                 }
                 .ignoresSafeArea()
         }
+    }
+
+    private var pill: some View {
+        TVSidebarNowPlayingPill(action: action)
+            .padding(.top, 44)
+            .padding(.trailing, 56)
     }
 }
 

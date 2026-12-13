@@ -91,7 +91,7 @@ struct TVSidebarShell<Page: View, Settings: View>: View {
             }
             ForEach(pages, id: \.self) { item in
                 Tab(value: TVSidebarSelection.page(item)) {
-                    page(item).modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer))
+                    page(item).modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer, reachesFromBelow: item == .home))
                 } label: {
                     Label(item.tvTitle, systemImage: item.tvIcon)
                 }

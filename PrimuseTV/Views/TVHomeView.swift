@@ -645,6 +645,8 @@ struct TVHomeView: View {
                     .shadow(color: .black.opacity(0.5), radius: 36, y: 18)
             }
             .padding(.top, 34)
+            // 连右边的封面一起划成一个焦点区:侧栏模式下从右上角的「正在播放」按下,回到这排键上,不越过封面跳到场景卡片。
+            .focusSection()
         }
         .frame(minHeight: 420)
         .padding(.bottom, 10)
