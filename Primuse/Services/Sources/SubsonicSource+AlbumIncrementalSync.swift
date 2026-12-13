@@ -12,7 +12,7 @@ import PrimuseKit
 ///    专辑指纹看不出来的改动,在那里看得见;用不了就跳过;
 /// 4. 账本里的歌数对不上服务端报的歌数(有指纹与变化源都没看出来的改动)时,交回完整走查。
 /// 服务端逐张确认过的删除直接进删除对账(`SongCatalogChanges.verifiedDeletedSongIDs`),不用再等一次完整走查。
-extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureProviding {
+extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureProviding, PreviewCatalogEnrichmentProviding {
     /// 服务端正在扫描时最多等这么久,再交回完整走查(它会接着等)。
     static let ledgerServerScanWait: TimeInterval = 10 * 60
 
@@ -128,9 +128,23 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
     }
 
     /// 完整走查开始前的整库专辑指纹,见 `AlbumLedgerSignatureProviding`。
+    /// 这一步已完整遍历整库专辑并构造出 `ServerCatalogAlbumMetadata`，直接复用于本轮走查的专辑补全，
+    /// 避免歌曲分页时重复拉取整库专辑以及收尾提交时因补全差异把整库歌曲重写第二遍。
     func albumLedgerSignatures(onPage: AlbumLedgerPageHandler? = nil) async throws -> [String: String]? {
         try await connect()
-        return try await ledgerAlbumListing(onPage: onPage)?.signatures
+        guard let listing = try await ledgerAlbumListing(onPage: onPage) else { return nil }
+        if catalogScanID != nil, albumMetadataTask == nil {
+            catalogAlbums = listing.metadata
+            overlappingAlbumLibraries = false
+            seededAlbumMetadataPreparationID = catalogPreparationID
+            albumMetadataTask = Task {}
+        }
+        return listing.signatures
+    }
+
+    func readyCatalogEnrichment(scanID: UUID) async -> ServerCatalogEnrichment? {
+        guard catalogScanID == scanID, seededAlbumMetadataPreparationID == catalogPreparationID else { return nil }
+        return ServerCatalogEnrichment(albums: catalogAlbums, hasOverlappingLibraries: overlappingAlbumLibraries)
     }
 
     /// 与完整走查收尾时专辑补全用的同一份映射(`albumMetadataPage`)。

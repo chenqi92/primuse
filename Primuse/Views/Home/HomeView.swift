@@ -88,11 +88,12 @@ struct PersistedHomeAlbumTile: Codable, Sendable {
 /// 这两页里的专辑、艺术家、歌单卡片是 `NavigationLink(value:)`,要走首页导航栈的 path;
 /// 「全部」本身若是闭包式链接,SwiftUI 会把 path 里的详情页排在它下面 —— 点卡片没反应、
 /// 返回才露出详情,点几次就压几层。所以「全部」也只能用 value 式链接进 path。
-private enum HomeLibraryPage: Hashable {
+enum HomeLibraryPage: Hashable {
     case recentAlbum(String)
     case recentlyAddedAlbums
     case recentlyAddedSongs
     case recentlyPlayed
+    case playlists
     case quickAccess
     case musicVideos
 }
@@ -1826,7 +1827,7 @@ struct HomeView: View {
     /// iPhone(iPhone Duo 内屏竖握)还要画布真有内屏那么宽:展开的那一刻尺寸等级已经变成常规,
     /// 量出来的尺寸可能还是外屏的,这一帧照外屏的样子排,不先闪一下 iPad 的大卡片单栏。
     /// 还没量到尺寸(刚出现)时照旧按尺寸等级。
-    private var usesPadMetrics: Bool {
+    var usesPadMetrics: Bool {
         let canvasWidth = homeCanvas.width
         return sizeClass == .regular && !heightClass.isCompact && !usesTwoColumnHome
             && (!isPhoneIdiom || canvasWidth <= 0 || canvasWidth >= Self.phonePadMetricsMinimumWidth)
@@ -2176,6 +2177,16 @@ struct HomeView: View {
                         #if os(iOS)
                         .minimalNavigationDetail()
                         #endif
+                case .playlists:
+                    libraryPageWhenReady {
+                        PlaylistListView()
+                            .environment(\.libraryStackRegistersCollectionDetails, true)
+                    }
+                    #if os(iOS)
+                    .navigationTitle(Text("tab_playlists"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .minimalNavigationDetail()
+                    #endif
                 case .quickAccess:
                     FavoriteCollectionView()
                         .navigationTitle(Text("library_quick_access"))
@@ -2344,7 +2355,7 @@ struct HomeView: View {
     @MainActor
     @Observable
     final class Model: ObservableObject {
-        fileprivate var snapshot = HomeSnapshot()
+        var snapshot = HomeSnapshot()
         @ObservationIgnored fileprivate var startupScope: StartupScope?
         @ObservationIgnored fileprivate var startupPrewarm: Task<Void, Never>?
         var isPrepared = false
@@ -2433,14 +2444,14 @@ struct HomeView: View {
         var firstCoveredSong: Song?
     }
 
-    fileprivate struct HomePlaylistTile: Identifiable {
+    struct HomePlaylistTile: Identifiable {
         let playlist: Playlist
         let songCount: Int
 
         var id: String { playlist.id }
     }
 
-    fileprivate enum HomeQuickItem: Identifiable {
+    enum HomeQuickItem: Identifiable {
         case liked(Playlist)
         case album(Album)
         case artist(Artist)
@@ -2460,7 +2471,7 @@ struct HomeView: View {
         }
     }
 
-    fileprivate struct HomeSnapshot {
+    struct HomeSnapshot {
         var hasContent = false
         var forYouResults: [MusicDiscoveryResult] = []
         var recentSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 30 recently played songs on Home
@@ -2676,11 +2687,11 @@ struct HomeView: View {
     nonisolated static let recentlyAddedAlbumPoolLimit = 24
     /// 「最近添加的歌曲」最多摆 30 首(条目数上限),播放键排进队列的也是这些。
     nonisolated static let recentlyAddedSongPoolLimit = 30
-    nonisolated static let playlistPoolLimit = 20
+    nonisolated static let playlistPoolLimit = 30
     nonisolated static let topArtistPoolLimit = 20
 
     /// 用户没设过条目数时,沿用各排布原本按尺寸类给的默认值。
-    private func sectionItemCount(_ section: HomeSectionKind, _ fallback: Int) -> Int {
+    func sectionItemCount(_ section: HomeSectionKind, _ fallback: Int) -> Int {
         homeLayout.itemCount(for: section) ?? fallback
     }
 
@@ -4478,7 +4489,7 @@ struct HomeView: View {
         model.snapshot.quickItems = makeHomeQuickItems(allPlaylists: listed)
     }
 
-    private func homePlaylistTiles(_ listed: [Playlist]) -> [HomePlaylistTile] {
+    func homePlaylistTiles(_ listed: [Playlist]) -> [HomePlaylistTile] {
         PlaylistHiddenState.shared.visible(listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
             .sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.playlistPoolLimit).map(makeHomePlaylistTile)
     }
@@ -5112,136 +5123,6 @@ struct HomeView: View {
         .frame(width: size, height: size)
     }
 
-    // MARK: - Playlists
-
-    @ViewBuilder
-    private func playlistsSection(_ style: HomeSectionLayoutStyle) -> some View {
-        let tiles = model.snapshot.playlists
-        let cardWidth = coverCardWidth(for: .playlists)
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("home_section_playlists")
-                .font(.title3.weight(.bold))
-                .padding(.horizontal, 20)
-
-            switch style {
-            case .carousel:
-                let shownTiles = tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 16 : 12))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHGrid(rows: carouselRows(.playlists, height: Self.coverCardHeight(width: cardWidth), itemCount: shownTiles.count), spacing: 14) {
-                        ForEach(shownTiles) { tile in
-                            NavigationLink(value: tile.playlist) {
-                                playlistCard(tile, width: cardWidth)
-                            }
-                            .buttonStyle(.pmPressable)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .pmStopsAtVerticalBar()
-            case .grid:
-                // 歌单封面是固定尺寸视图,撑不满自适应列宽,所以列宽直接按卡片宽
-                // 来定 —— 否则窄屏两列会在卡片之间裂开一道空隙。
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 16, alignment: .top)],
-                    spacing: 20
-                ) {
-                    ForEach(tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 12 : 6))) { tile in
-                        NavigationLink(value: tile.playlist) {
-                            playlistCard(tile, width: cardWidth)
-                        }
-                        .buttonStyle(.pmPressable)
-                    }
-                }
-                .padding(.horizontal, 20)
-                // iPhone Duo 竖栏:最右一列封面伸进竖栏,系统的玻璃胶囊浮在上面。
-                .pmCoversExtendUnderVerticalBar()
-            case .list:
-                VStack(spacing: 0) {
-                    let displayed = Array(tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 5 : 4)))
-                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, tile in
-                        NavigationLink(value: tile.playlist) {
-                            playlistListRow(tile)
-                        }
-                        .buttonStyle(.plain)
-
-                        if index < displayed.count - 1 {
-                            Divider()
-                                .padding(.leading, 66)
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-        }
-    }
-
-    /// 横排与网格共用一张卡,宽度固定 —— 否则 LazyHStack 会按内容自适应,
-    /// 长短不一的歌单名把这一行撑得参差不齐。
-    private func playlistCard(_ tile: HomePlaylistTile, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            homePlaylistArtwork(tile, size: width, cornerRadius: HomeCoverCardMetrics.cornerRadius)
-                .mediaZoomSource(.playlist, id: tile.playlist.id, shape: .roundedRect(HomeCoverCardMetrics.cornerRadius))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tile.playlist.name)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                Text("\(tile.songCount) " + String(localized: "songs_count"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func homePlaylistArtwork(
-        _ tile: HomePlaylistTile,
-        size: CGFloat,
-        cornerRadius: CGFloat
-    ) -> some View {
-        PlaylistArtworkView(
-            playlist: tile.playlist,
-            size: size,
-            cornerRadius: cornerRadius
-        )
-    }
-
-    private func playlistListRow(_ tile: HomePlaylistTile) -> some View {
-        let playlist = tile.playlist
-        return HStack(spacing: 12) {
-            homePlaylistArtwork(tile, size: 54, cornerRadius: 9)
-                .mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(9))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(playlist.name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(
-                    "\(tile.songCount) "
-                        + String(localized: "songs_count")
-                        + " · "
-                        + playlist.updatedAt.formatted(.relative(presentation: .named))
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-    }
-
     // MARK: - For You
 
     /// 本地每日推荐快照(与资料库推荐页同源)。智能服务可用时由 `HomeForYouSection`
@@ -5300,7 +5181,7 @@ struct HomeView: View {
     /// 这块封面卡的边长,取值见 `HomeCoverCardMetrics`。经环境下发给接着听、书、播客、电台、文件夹几个区块,
     /// 专辑、歌单两块在这里直接用。大小相同的几块,封面照样对得齐。
     /// 一次排好几块时把解好的 `layout` 传进来,不必每块都重新解一遍存档。
-    private func coverCardWidth(for section: HomeSectionKind, in layout: HomeSectionLayoutConfiguration? = nil) -> CGFloat {
+    func coverCardWidth(for section: HomeSectionKind, in layout: HomeSectionLayoutConfiguration? = nil) -> CGFloat {
         HomeCoverCardMetrics.width(
             usesPadMetrics: usesPadMetrics,
             isCompactHeight: heightClass.isCompact,
@@ -5309,13 +5190,13 @@ struct HomeView: View {
     }
 
     /// 封面 + 两行说明文字。多行横排要用 LazyHGrid,而它要求行高固定。
-    private static func coverCardHeight(width: CGFloat) -> CGFloat { width + 42 }
+    static func coverCardHeight(width: CGFloat) -> CGFloat { width + 42 }
 
     /// 横排的行数由用户配置,1 行时等价于原来的 LazyHStack。
     /// 手机横屏只渲染一行 —— 存档里的行数不动,设置页仍显示用户选的值。
     /// 条目比行数少时只排条目那么多行:横排按列从上往下填,多出来的行是空的,
     /// 「继续听」只有一首时下面会白空一整行。
-    private func carouselRows(
+    func carouselRows(
         _ section: HomeSectionKind,
         height: CGFloat,
         spacing: CGFloat = 14,
@@ -5429,7 +5310,7 @@ struct HomeView: View {
         }
     }
 
-    private func homeViewAllLink(_ page: HomeLibraryPage, id: String) -> some View {
+    func homeViewAllLink(_ page: HomeLibraryPage, id: String) -> some View {
         NavigationLink(value: page) {
             HomeSectionViewAllLabel()
         }

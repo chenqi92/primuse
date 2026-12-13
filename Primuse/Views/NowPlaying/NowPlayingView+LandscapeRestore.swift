@@ -1,0 +1,207 @@
+import PrimuseKit
+import SwiftUI
+
+/// 播放页背景最底下那层纯色。转屏的前半程，系统转的窗口还是旧方向的大小，新版面没铺到的那一大块只露出这一层
+/// （色场、封面和按钮都不在那里），中性的浅灰或近黑看着像一侧黑了一会。横竖一翻就换成背景的大致颜色，转完再
+/// 淡回去；平时它压在背景下面，换了看不出来。得是这一层本身换色：在它上面另盖一层同样大小的颜色，转屏时露出来的
+/// 仍是它。
+struct NowPlayingRotationTintedBase: View {
+    let base: Color
+    /// 转屏时换上的颜色：背景的大致颜色。
+    let rotationFill: Color
+
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isLandscape: Bool?
+    @State private var showsRotationFill = false
+    @State private var settleTask: Task<Void, Never>?
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        (showsRotationFill ? rotationFill : base)
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > proxy.size.height
+            } action: { landscape in
+                guard scenePhase == .active else { return }
+                defer { isLandscape = landscape }
+                guard let previous = isLandscape, previous != landscape else { return }
+                // 尺寸是在系统转屏的动画里变的，这时换色会被一起做成整段转屏那么长的渐变，转完才换到位。
+                // 放到下一轮主队列，出了那段动画，一下子换过去。
+                DispatchQueue.main.async { beginRotationFill() }
+            }
+            .onDisappear { settleTask?.cancel() }
+        #else
+        base
+        #endif
+    }
+
+    #if os(iOS)
+    private func beginRotationFill() {
+        #if DEBUG
+        // 取证录屏对照用：`PRIMUSE_DEBUG_ROTATION_FILL=0` 照旧露出中性底色。
+        if ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_ROTATION_FILL"] == "0" { return }
+        #endif
+        settleTask?.cancel()
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { showsRotationFill = true }
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.3)) { showsRotationFill = false }
+        }
+    }
+    #endif
+}
+
+#if os(iOS)
+struct NowPlayingLandscapeFullscreenObserver: View {
+    private struct ObservedInput: Equatable {
+        let isSceneActive: Bool
+        let layoutMode: NowPlayingPlayerLayoutMode
+    }
+
+    let layoutMode: NowPlayingPlayerLayoutMode
+    let isSceneActive: Bool
+    let isPlayerDormant: Bool
+    let enteredFullscreenForLandscape: Bool
+    let onAction: (NowPlayingLandscapeFullscreenAction) -> Void
+
+    @State private var tracker = NowPlayingLandscapeFullscreenTracker()
+    @State private var settleTask: Task<Void, Never>?
+
+    private var observedInput: ObservedInput {
+        ObservedInput(isSceneActive: isSceneActive, layoutMode: layoutMode)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                tracker.observeInitial(isSceneActive: isSceneActive, mode: layoutMode)
+            }
+            .onChange(of: isPlayerDormant) { _, dormant in
+                settleTask?.cancel()
+                settleTask = nil
+                if dormant {
+                    tracker.reset()
+                } else {
+                    tracker.observeInitial(isSceneActive: isSceneActive, mode: layoutMode)
+                }
+            }
+            .onChange(of: observedInput) { _, next in
+                let now = ProcessInfo.processInfo.systemUptime
+                let action = tracker.update(
+                    isSceneActive: next.isSceneActive,
+                    mode: next.layoutMode,
+                    enteredFullscreenForLandscape: enteredFullscreenForLandscape,
+                    now: now
+                )
+                if action != .none {
+                    onAction(action)
+                }
+                rescheduleSettle(now: now)
+            }
+            .onDisappear {
+                settleTask?.cancel()
+                settleTask = nil
+            }
+    }
+
+    private func rescheduleSettle(now: TimeInterval) {
+        settleTask?.cancel()
+        guard let delay = tracker.nextSettleDelay(now: now) else {
+            settleTask = nil
+            return
+        }
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            let currentNow = ProcessInfo.processInfo.systemUptime
+            let action = tracker.settleIfNeeded(
+                currentMode: layoutMode,
+                enteredFullscreenForLandscape: enteredFullscreenForLandscape,
+                now: currentNow
+            )
+            if action != .none {
+                onAction(action)
+            }
+            rescheduleSettle(now: currentNow)
+        }
+    }
+}
+#endif
+
+extension NowPlayingView {
+    func applyLandscapeFullscreenAction(_ action: NowPlayingLandscapeFullscreenAction) {
+        guard isPhoneCanvas else { return }
+        switch action {
+        case .none:
+            return
+        case .enterFullscreen:
+            guard entersFullscreenInLandscape,
+                  !isFullscreenPlayerPresented, !isLyricsImmersive, !showKaraoke,
+                  player.currentSong != nil,
+                  !player.isMusicVideoPlaybackActive, !player.isLiveRadio, !usesSpokenWordTransport,
+                  isPresentationSettled, isPresentationActive, !surfaceMotion.isDismissing,
+                  !hasBlockingNowPlayingPresentation
+            else { return }
+            lyricsVisibleBeforeLandscapeFullscreen = showLyrics
+            #if os(iOS)
+            if !presentCarouselLandscapeFullscreen() { presentImmersiveLyrics() }
+            #else
+            presentImmersiveLyrics()
+            #endif
+            enteredFullscreenForLandscape = true
+        case .exitLandscapeFullscreen:
+            guard enteredFullscreenForLandscape else { return }
+            enteredFullscreenForLandscape = false
+            #if os(iOS)
+            dismissCarouselLandscapeFullscreen()
+            #endif
+            if isFullscreenPlayerPresented {
+                dismissFullscreenPlayer()
+            } else if isLyricsImmersive {
+                dismissImmersiveLyrics()
+                if !lyricsVisibleBeforeLandscapeFullscreen { setStandardLyricsVisible(false) }
+            }
+        }
+    }
+
+    #if os(iOS)
+    /// 打开了「转横屏自动进全屏」、停在转轮某一面上时,转横屏去那一面的全屏。停在播放器上返回 false,照原来的走。
+    func presentCarouselLandscapeFullscreen() -> Bool {
+        guard usesPlayerCarousel else { return false }
+        let page = carouselState.currentOrSuspendedPage
+        guard page != .player,
+              let destination = NowPlayingCarouselFullscreenPolicy.landscapeDestination(
+                for: page,
+                entersFullscreenInLandscape: entersFullscreenInLandscape,
+                karaokeAvailable: carouselCardSettings.visibleCards(on: .stage, in: carouselCardContext).contains(.karaoke),
+                hasAlbum: currentAlbum != nil,
+                hasArtist: currentArtist != nil && onOpenArtist != nil
+              ) else { return false }
+        carouselState.landscapeDestination = destination
+        presentCarouselFullscreen(from: page)
+        carouselState.restoresFaceAfterImmersiveLyrics = false
+        return true
+    }
+
+    /// 转回竖屏:收起转横屏时开的卡拉 OK 全屏。全屏效果与全屏歌词由原来那段收;转轮能转了就回到那一面。
+    func dismissCarouselLandscapeFullscreen() {
+        guard let destination = carouselState.landscapeDestination else { return }
+        carouselState.landscapeDestination = nil
+        if destination == .karaokeStage { showKaraoke = false }
+    }
+
+    /// 从某一面进的原生全屏歌词退出了:收起歌词,转轮就能转回那一面。
+    func restoreCarouselAfterImmersiveLyrics() {
+        guard carouselState.restoresFaceAfterImmersiveLyrics else { return }
+        carouselState.restoresFaceAfterImmersiveLyrics = false
+        if showLyrics { setStandardLyricsVisible(false) }
+    }
+    #endif
+}

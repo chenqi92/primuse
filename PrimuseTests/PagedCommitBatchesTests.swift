@@ -679,6 +679,49 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         walk.scan.cancelScan(for: walk.server.id, automaticallyResumes: false)
         await walk.scan.waitForActiveScansToComplete()
     }
+
+    func testInitialLargeCatalogCoalescesFromEmptyLibraryAndSkipsRedundantFinalRewriteWhenPreviewEnriched() async throws {
+        let (library, _) = try makeLaunchedTwin("s2-initial-fast", songs: [])
+        let before = try await releaseForReal(library)
+        _ = before
+        try await waitUntilSmallStateIsWritable(library)
+        let server = MusicSource(id: "fast-nav", name: "Navidrome", type: .navidrome, host: "https://nav.example.com", username: "u")
+        let entries: [EnrichingPagedServerCatalogConnector.Entry] = (0..<12).map {
+            .init(itemID: "tr-\($0)", title: "Song \($0)", album: "Album \($0 / 4)", artist: "Artist \($0 / 6)")
+        }
+        let root = directory.appendingPathComponent("s2-initial-fast-rig", isDirectory: true)
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(server)
+        let connector = PreviewEnrichingPagedServerCatalogConnector(
+            base: EnrichingPagedServerCatalogConnector(
+                sourceID: server.id, entries: entries, pageWidth: 5, enriches: true,
+                capsPageWidth: true, expectedCountOverride: 200_000
+            )
+        )
+        let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
+        let scan = ScanService(
+            fileManager: ScanStateRootFileManager(root: root),
+            connectorProvider: { _ in connector },
+            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, stage in stage.reclaimDiskLoggingSizes() }
+        )
+
+        var published: [Int] = []
+        ScanService.pagedPreviewPublishesForTesting = { published.append($0.count) }
+        ScanService.pagedBatchedCommitThresholdForTesting = 0
+        ScanService.pagedCommitBatchSizeForTesting = 4
+        var commitEvents: [String] = []
+        ScanService.pagedCommitEventsForTesting = { commitEvents.append($0) }
+
+        try await runScan((scan, store, manager), server: server, library: library)
+
+        XCTAssertEqual(published, [5, 7], "first page lands at once; remaining pages coalesce even when local library started empty")
+        XCTAssertEqual(commitEvents, ["final"], "preview-enriched rows match the final enriched delta and need zero second-pass rewrites")
+        XCTAssertEqual(library.songCountsBySourceID()[server.id], 12)
+        let firstSong = try XCTUnwrap(library.visibleSong(id: "\(server.id)-tr-0"))
+        XCTAssertEqual(firstSong.serverLibraryID, "lib-1")
+        XCTAssertEqual(firstSong.serverAlbumDateAdded, Date(timeIntervalSince1970: 1_650_000_000))
+    }
 }
 
 #if os(iOS)
@@ -723,6 +766,7 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     private let pageWidth: Int
     private let enriches: Bool
     private let reportsExpectedCount: Bool
+    private let expectedCountOverride: Int?
     /// 这个偏移的页一直不回来(直到请求被取消)。
     private let blockAtOffset: Int?
     /// 服务器自己按 `pageWidth` 截页(要 500 首也只给这么多),一轮走查就有好几页。
@@ -736,13 +780,14 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     init(
         sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool, reportsExpectedCount: Bool = true,
         capsPageWidth: Bool = false, blockAtOffset: Int? = nil, reportsRevision: Bool = true,
-        interruptOnceAtOffset: Int? = nil
+        interruptOnceAtOffset: Int? = nil, expectedCountOverride: Int? = nil
     ) {
         self.sourceID = sourceID
         self.entries = entries
         self.pageWidth = pageWidth
         self.enriches = enriches
         self.reportsExpectedCount = reportsExpectedCount
+        self.expectedCountOverride = expectedCountOverride
         self.blockAtOffset = blockAtOffset
         self.capsPageWidth = capsPageWidth
         self.reportsRevision = reportsRevision
@@ -761,7 +806,10 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
         guard reportsRevision else { return nil }
         return "rev-\(entries.map { "\($0.itemID):\($0.title)" }.joined(separator: ","))"
     }
-    func expectedSongCatalogCount() async throws -> Int? { reportsExpectedCount ? entries.count : nil }
+    func expectedSongCatalogCount() async throws -> Int? {
+        guard reportsExpectedCount else { return nil }
+        return expectedCountOverride ?? entries.count
+    }
 
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
         try await songCatalogPage(from: path, offset: offset, pageSize: pageWidth)
@@ -807,6 +855,10 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
         scanID: UUID, progress: (@Sendable (Int) async -> Void)?
     ) async throws -> ServerCatalogEnrichment? {
         guard enriches else { return nil }
+        return makeEnrichment()
+    }
+
+    func makeEnrichment() -> ServerCatalogEnrichment {
         var albums: [String: ServerCatalogAlbumMetadata] = [:]
         for entry in entries {
             albums["al-\(entry.album)"] = ServerCatalogAlbumMetadata(
@@ -818,4 +870,44 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     }
 
     func endCatalogEnrichment(scanID: UUID) async {}
+}
+
+private actor PreviewEnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, PreviewCatalogEnrichmentProviding {
+    private let base: EnrichingPagedServerCatalogConnector
+    nonisolated let sourceID: String
+
+    init(base: EnrichingPagedServerCatalogConnector) {
+        self.base = base
+        self.sourceID = base.sourceID
+    }
+
+    func connect() async throws { try await base.connect() }
+    func disconnect() async { await base.disconnect() }
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { try await base.listFiles(at: path) }
+    func localURL(for path: String) async throws -> URL { try await base.localURL(for: path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { try await base.streamData(for: path) }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { try await base.scanAudioFiles(from: path) }
+    func preferredSongCatalogPageSize() async throws -> Int { try await base.preferredSongCatalogPageSize() }
+    func stableSongCatalogRevision() async throws -> String? { try await base.stableSongCatalogRevision() }
+    func expectedSongCatalogCount() async throws -> Int? { try await base.expectedSongCatalogCount() }
+    func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
+        try await base.songCatalogPage(from: path, offset: offset)
+    }
+    func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
+        try await base.songCatalogPage(from: path, offset: offset, pageSize: pageSize)
+    }
+    func beginCatalogEnrichment(scanID: UUID, revision: String?) async throws {
+        try await base.beginCatalogEnrichment(scanID: scanID, revision: revision)
+    }
+    func readyCatalogEnrichment(scanID: UUID) async -> ServerCatalogEnrichment? {
+        await base.makeEnrichment()
+    }
+    func finishCatalogEnrichment(
+        scanID: UUID, progress: (@Sendable (Int) async -> Void)?
+    ) async throws -> ServerCatalogEnrichment? {
+        try await base.finishCatalogEnrichment(scanID: scanID, progress: progress)
+    }
+    func endCatalogEnrichment(scanID: UUID) async {
+        await base.endCatalogEnrichment(scanID: scanID)
+    }
 }

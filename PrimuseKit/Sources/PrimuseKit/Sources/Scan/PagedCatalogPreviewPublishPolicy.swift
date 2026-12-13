@@ -12,6 +12,17 @@ public enum PagedCatalogPreviewPublishPolicy {
     /// 攒着的行到这么多就交付:与收尾提交每批的行数相同,主线程上一次合并的时长有上限。
     public static let maximumPendingRows = LibraryScale.importBatchSize
 
+    /// 决定预览交付节奏的有效曲库规模:首次导入 20 万首曲库时曲库当前行数为 0,
+    /// 若只看起始行数会退化成每页都交付一次。结合当前曲库行数、服务端已知总数与已暂存歌数,
+    /// 第一批仍立即交付(`hasPublished == false`),后续小页按大曲库合并成批交付。
+    public static func effectiveLibrarySongCount(
+        currentLibrarySongs: Int,
+        expectedCatalogSongs: Int = 0,
+        stagedSongs: Int = 0
+    ) -> Int {
+        max(0, max(currentLibrarySongs, max(expectedCatalogSongs, stagedSongs)))
+    }
+
     /// 攒着的这些现在该不该交付。
     /// - Parameters:
     ///   - pendingRows: 攒着没交付的行数。

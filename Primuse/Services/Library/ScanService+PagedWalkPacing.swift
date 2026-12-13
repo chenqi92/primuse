@@ -10,8 +10,8 @@ final class PagedPreviewBuffer {
     let generation: Int
     let scopeFingerprint: String
     let directories: [String]
-    /// 走查开始时曲库一共多少首(决定攒多久,见 `PagedCatalogPreviewPublishPolicy`)。
-    let librarySongCount: Int
+    /// 决定攒多久的有效曲库规模(随暂存与入库增长更新,见 `PagedCatalogPreviewPublishPolicy`)。
+    var librarySongCount: Int
     weak var library: MusicLibrary?
     weak var sourceStore: SourcesStore?
     // crash-pattern: allow library-array-property 至多两批(到 PagedCatalogPreviewPublishPolicy.maximumPendingRows 就交付,加上刚到的一页),交付即清空
@@ -111,21 +111,77 @@ extension ScanService {
         return snapshot
     }
 
+    func deliverPagedPreviewPage(
+        pageSongs: [ConnectorScannedSong],
+        pageExistingByID: [String: Song],
+        enrichmentProvider: (any ServerCatalogEnrichingConnector)?,
+        enrichmentScanID: UUID,
+        source: MusicSource,
+        generation: Int,
+        scopeFingerprint: String,
+        directories: [String],
+        expectedCatalogCount: Int,
+        stagedSongCount: Int,
+        library: MusicLibrary,
+        sourceStore: SourcesStore
+    ) async throws {
+        let previewEnrichment = await (enrichmentProvider as? any PreviewCatalogEnrichmentProviding)?
+            .readyCatalogEnrichment(scanID: enrichmentScanID)
+        let previewPageSongs = pageSongs.map { scannedSong -> Song in
+            var incoming = previewEnrichment?.applying(to: scannedSong.song) ?? scannedSong.song
+            if let existing = pageExistingByID[incoming.id] {
+                incoming = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: incoming)
+            }
+            return incoming
+        }
+        let changedPageSongs = await filterChangedPagedPreviewSongs(
+            previewPageSongs,
+            library: library,
+            carriesAlbumEnrichment: previewEnrichment == nil && source.type.isSubsonicFamily
+        )
+        try checkScanCommitFence(
+            sourceID: source.id,
+            generation: generation,
+            expectedScopeFingerprint: scopeFingerprint,
+            expectedScopeDirectories: directories,
+            sourceStore: sourceStore
+        )
+        publishPagedPreview(
+            changedPageSongs,
+            sourceID: source.id,
+            generation: generation,
+            scopeFingerprint: scopeFingerprint,
+            directories: directories,
+            sourceName: source.name,
+            expectedCatalogCount: expectedCatalogCount,
+            stagedSongCount: stagedSongCount,
+            library: library,
+            sourceStore: sourceStore
+        )
+    }
+
     /// 一页暂存好之后交来这一页有变化的行。小曲库与每轮走查的第一批照旧当场交给曲库;大曲库上攒着,
     /// 到 `PagedCatalogPreviewPublishPolicy` 说的时候(攒满一批、或隔够了这个规模的间隔)再一次交付,
     /// 用户正在滑列表时先压一会儿。
     func publishPagedPreview(
         _ songs: [Song], sourceID: String, generation: Int, scopeFingerprint: String, directories: [String],
-        sourceName: String, library: MusicLibrary, sourceStore: SourcesStore
+        sourceName: String, expectedCatalogCount: Int = 0, stagedSongCount: Int = 0,
+        library: MusicLibrary, sourceStore: SourcesStore
     ) {
+        let effectiveSongCount = PagedCatalogPreviewPublishPolicy.effectiveLibrarySongCount(
+            currentLibrarySongs: Self.pagedPreviewLibrarySongCount(library),
+            expectedCatalogSongs: expectedCatalogCount,
+            stagedSongs: stagedSongCount
+        )
         let buffer: PagedPreviewBuffer
         if let current = pagedPreviewBuffers[sourceID], current.generation == generation {
+            current.librarySongCount = max(current.librarySongCount, effectiveSongCount)
             buffer = current
         } else {
             guard !songs.isEmpty else { return }
             buffer = PagedPreviewBuffer(
                 generation: generation, scopeFingerprint: scopeFingerprint, directories: directories,
-                librarySongCount: Self.pagedPreviewLibrarySongCount(library), library: library, sourceStore: sourceStore
+                librarySongCount: effectiveSongCount, library: library, sourceStore: sourceStore
             )
             pagedPreviewBuffers[sourceID] = buffer
         }

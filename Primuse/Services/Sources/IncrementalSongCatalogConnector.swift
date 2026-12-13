@@ -46,3 +46,8 @@ protocol AlbumLedgerSignatureProviding: MusicSourceConnector {
 }
 
 typealias AlbumLedgerPageHandler = @MainActor @Sendable () -> Void
+
+/// 完整走查开始前已经拿到整库专辑补全信息的连接器，可在分页预览阶段直接套用补全，避免收尾提交把整库重写第二遍。
+protocol PreviewCatalogEnrichmentProviding: ServerCatalogEnrichingConnector {
+    func readyCatalogEnrichment(scanID: UUID) async -> ServerCatalogEnrichment?
+}

@@ -204,6 +204,22 @@ struct HomeSectionLayoutTests {
         #expect(legacy.columns.isEmpty)
         #expect(legacy.coverSizes.isEmpty)
     }
+
+    @Test("首页歌单支持列表、横排和网格，条目数最多可调至三十个")
+    func playlistsLayoutAndItemCountBounds() {
+        #expect(HomeSectionLayoutPolicy.supportedStyles(for: .playlists) == [.list, .carousel, .grid])
+        #expect(HomeSectionLayoutPolicy.defaultStyle(for: .playlists) == .list)
+        #expect(HomeSectionLayoutPolicy.rowsRange(for: .playlists, style: .carousel) == 1...3)
+        #expect(HomeSectionLayoutPolicy.rowsRange(for: .playlists, style: .list) == nil)
+        #expect(HomeSectionLayoutPolicy.itemCountRange(for: .playlists) == 3...30)
+        #expect(HomeSectionLayoutPolicy.defaultItemCount(for: .playlists) == 4)
+
+        var configuration = HomeSectionLayoutConfiguration()
+        configuration.setItemCount(50, for: .playlists)
+        #expect(configuration.itemCount(for: .playlists) == 30)
+        configuration.setItemCount(1, for: .playlists)
+        #expect(configuration.itemCount(for: .playlists) == 3)
+    }
 }
 
 @Suite("Home quick access carousel")

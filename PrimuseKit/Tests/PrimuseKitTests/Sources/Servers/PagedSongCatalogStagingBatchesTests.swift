@@ -204,6 +204,19 @@ struct PagedSongCatalogStagingBatchesTests {
         #expect(differences.changedBeforeEnrichmentCount == 0)
         #expect(differences.changedAfterEnrichmentCount == staged.count)
         #expect(differences.summary().contains("serverAlbumDateAdded"))
+
+        // 若预览阶段已直接写入补全后的歌曲，收尾比对不再产生重复重写。
+        var alreadyEnriched: [String: Song] = [:]
+        for song in staged { alreadyEnriched[song.id] = enrichment.applying(to: song) }
+        let noRewrite = try store.nextChangedBatch(
+            sourceID: "source", afterOrderKey: -1, limit: 100, enrichment: enrichment,
+            existingSongsByID: { ids in
+                Dictionary(uniqueKeysWithValues: ids.compactMap { id in alreadyEnriched[id].map { (id, $0) } })
+            }
+        )
+        #expect(noRewrite.upserts.isEmpty)
+        #expect(noRewrite.scannedRowCount == staged.count)
+        #expect(noRewrite.reachedEnd)
     }
 
     @Test("The deletion plan over a missing set equals the plan over two whole sets")

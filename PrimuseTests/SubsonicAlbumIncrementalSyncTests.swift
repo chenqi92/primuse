@@ -44,6 +44,28 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         XCTAssertEqual(pages, 1)
     }
 
+    func testFullWalkReusesLedgerAlbumListingWithoutDuplicateAlbumPagination() async throws {
+        let scanID = UUID()
+        let revision = try await source.stableSongCatalogRevision()
+        try await source.beginCatalogEnrichment(scanID: scanID, revision: revision)
+        let signatures = try await source.albumLedgerSignatures()
+        XCTAssertEqual(signatures?.count, 2)
+        XCTAssertEqual(server.albumListRequests, 1)
+
+        let ready = await source.readyCatalogEnrichment(scanID: scanID)
+        XCTAssertEqual(ready?.albums.count, 2)
+
+        let page = try await source.songCatalogPage(from: "/", offset: 0)
+        XCTAssertEqual(page.songs.count, 3)
+        let finished = try await source.finishCatalogEnrichment(scanID: scanID, progress: nil)
+        await source.endCatalogEnrichment(scanID: scanID)
+
+        XCTAssertEqual(finished?.albums, ready?.albums)
+        XCTAssertEqual(server.albumListRequests, 1, "song walk must not re-fetch the entire album catalog a second time")
+        let trailing = await source.readyCatalogEnrichment(scanID: scanID)
+        XCTAssertNil(trailing)
+    }
+
     func testAlbumLedgerFindsAddedRemovedAndRetaggedSongs() async throws {
         var (library, marker) = try await walk(generation: "walk-1")
         XCTAssertEqual(library.count, 3)
@@ -191,8 +213,10 @@ final class FakeNavidrome: @unchecked Sendable {
     private var clock = Date(timeIntervalSince1970: 1_780_000_000)
     private var _nativeEnabled = true
     private var _getAlbumCalls: [String] = []
+    private var _albumListRequests = 0
     /// 服务端的时钟:每次改动往前走一分钟;完整走查时取它当水位。
     var now: Date { lock.withLock { clock } }
+    var albumListRequests: Int { lock.withLock { _albumListRequests } }
 
     var nativeEnabled: Bool {
         get { lock.withLock { _nativeEnabled } }
@@ -276,7 +300,10 @@ final class FakeNavidrome: @unchecked Sendable {
     }
 
     func albumList() -> [String: Any] {
-        lock.withLock { ["searchResult3": ["album": albumOrder.filter(albumIsPresent).map(album)]] }
+        lock.withLock {
+            _albumListRequests += 1
+            return ["searchResult3": ["album": albumOrder.filter(albumIsPresent).map(album)]]
+        }
     }
 
     func songList(offset: Int) -> [String: Any] {

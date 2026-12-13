@@ -165,7 +165,6 @@ public enum SubsonicCatalogPagingPolicy {
     }
 }
 
-
 public enum PagedSongCatalogStagingError: Error, Sendable, Equatable {
     case missingStage
     case scopeChanged
@@ -218,7 +217,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
         try migrate()
     }
 
-    private static func encodedPayload<T: Encodable>(_ value: T, encoder: JSONEncoder) throws -> Data {
+    static func encodedPayload<T: Encodable>(_ value: T, encoder: JSONEncoder) throws -> Data {
         let json = try encoder.encode(value)
         guard json.count >= 256 else { return json }
         let compressed = try (json as NSData).compressed(using: .zlib) as Data
@@ -498,7 +497,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
         // staged Subsonic mtime must round-trip exactly or every later delta
         // misclassifies the stable file as replaced and drops local metadata.
         let encoder = JSONEncoder()
-        let encodedSongs = try songs.map { ($0.id, try Self.encodedPayload($0, encoder: encoder)) }
+        let encodedSongs = try Self.encodeSongPayloads(songs)
         let hierarchyByKey = Dictionary(hierarchyItems.map { ($0.stableKey, $0) },
                                        uniquingKeysWith: { _, last in last })
         encoder.outputFormatting = .sortedKeys
@@ -705,7 +704,6 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
         existingSongsByID: ([String]) throws -> [String: Song]
     ) throws -> PagedSongCatalogStageDelta {
         let safeBatchSize = max(1, min(batchSize, 1_000))
-        let decoder = JSONDecoder()
         return try database.read { db in
             guard try Self.snapshot(sourceID: sourceID, in: db) != nil else {
                 throw PagedSongCatalogStagingError.missingStage
@@ -727,14 +725,7 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
                         arguments: [sourceID, lastOrderKey, safeBatchSize]
                     )
                     guard !rows.isEmpty else { return false }
-                    var decoded: [(orderKey: Int, song: Song, inspected: Bool)] = []
-                    decoded.reserveCapacity(rows.count)
-                    for row in rows {
-                        try Task.checkCancellation()
-                        var song = try Self.decodedPayload(Song.self, from: row["payload"], decoder: decoder)
-                        if let enrichment { song = enrichment.applying(to: song) }
-                        decoded.append((row["orderKey"], song, row["metadataInspected"]))
-                    }
+                    let decoded = try Self.decodeStagedSongRows(rows, enrichment: enrichment)
                     let existingMap = try existingSongsByID(decoded.map(\.song.id))
                     for entry in decoded {
                         var song = entry.song

@@ -2447,7 +2447,7 @@ private struct RoutedMusicSourceConnector: RoutedConnectorProxy, OpenListSTRMRes
     }
 }
 
-private actor RoutedCatalogEnrichmentContext {
+actor RoutedCatalogEnrichmentContext {
     private var current: (id: UUID, revision: String?)?
     func set(scanID: UUID, revision: String?) { current = (scanID, revision) }
     func clear(scanID: UUID) { if current?.id == scanID { current = nil } }
@@ -2541,7 +2541,7 @@ struct RoutedSubsonicConnector: RoutedConnectorProxy, NetworkAdaptiveTranscoding
         }
     }
 
-    private let enrichmentContext = RoutedCatalogEnrichmentContext()
+    let enrichmentContext = RoutedCatalogEnrichmentContext()
     let sourceID: String
     let routing: SourceConnectionRouter
     let routedSupportsSidecarWriting: Bool

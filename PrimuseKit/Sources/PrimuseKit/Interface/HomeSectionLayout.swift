@@ -171,7 +171,7 @@ public enum HomeSectionLayoutPolicy {
     public static func itemCountRange(for section: HomeSectionKind) -> ClosedRange<Int>? {
         switch section {
         case .continueListening: 4...24
-        case .playlists: 3...20
+        case .playlists: 3...30
         case .topArtists: 4...20
         case .recentlyAdded: 4...24
         case .recentlyAddedSongs: 4...30

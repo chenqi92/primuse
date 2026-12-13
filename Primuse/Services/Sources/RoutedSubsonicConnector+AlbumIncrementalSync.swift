@@ -2,7 +2,7 @@ import Foundation
 import PrimuseKit
 
 /// 多线路的 Subsonic 源经代理转发;增量一整轮在同一条线路上做完。
-extension RoutedSubsonicConnector: IncrementalSongCatalogConnector, AlbumLedgerSignatureProviding {
+extension RoutedSubsonicConnector: IncrementalSongCatalogConnector, AlbumLedgerSignatureProviding, PreviewCatalogEnrichmentProviding {
     func songCatalogChanges(
         since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?
     ) async throws -> SongCatalogChanges {
@@ -25,8 +25,16 @@ extension RoutedSubsonicConnector: IncrementalSongCatalogConnector, AlbumLedgerS
 
     func albumLedgerSignatures(onPage: AlbumLedgerPageHandler? = nil) async throws -> [String: String]? {
         try await routing.withRead { connector in
+            try await enrichmentContext.prepare(connector)
             guard let provider = connector as? any AlbumLedgerSignatureProviding else { return nil }
             return try await provider.albumLedgerSignatures(onPage: onPage)
+        }
+    }
+
+    func readyCatalogEnrichment(scanID: UUID) async -> ServerCatalogEnrichment? {
+        try? await routing.withRead { connector in
+            try await enrichmentContext.prepare(connector)
+            return await (connector as? any PreviewCatalogEnrichmentProviding)?.readyCatalogEnrichment(scanID: scanID)
         }
     }
 }

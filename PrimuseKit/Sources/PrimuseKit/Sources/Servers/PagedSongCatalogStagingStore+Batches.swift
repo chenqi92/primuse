@@ -136,6 +136,61 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
 }
 
 extension PagedSongCatalogStagingStore {
+    static func encodeSongPayloads(_ songs: [Song]) throws -> [(String, Data)] {
+        guard !songs.isEmpty else { return [] }
+        if songs.count < 64 {
+            let encoder = JSONEncoder()
+            return try songs.map { ($0.id, try Self.encodedPayload($0, encoder: encoder)) }
+        }
+        let results = ParallelSlots<Result<(String, Data), Error>>.map(count: songs.count, minimumSlice: 64) { range, out in
+            let encoder = JSONEncoder()
+            for index in range {
+                let song = songs[index]
+                out.set(index, Result { (song.id, try Self.encodedPayload(song, encoder: encoder)) })
+            }
+        }
+        return try results.map { try $0.get() }
+    }
+
+    static func decodeSongPayloads(_ rows: [Row]) throws -> [(orderKey: Int, staged: Song)] {
+        guard !rows.isEmpty else { return [] }
+        try Task.checkCancellation()
+        let inputs: [(orderKey: Int, payload: Data)] = rows.map { ($0["orderKey"], $0["payload"]) }
+        if inputs.count < 64 {
+            let decoder = JSONDecoder()
+            return try inputs.map { input in
+                try Task.checkCancellation()
+                return (input.orderKey, try Self.decodedPayload(Song.self, from: input.payload, decoder: decoder))
+            }
+        }
+        let results = ParallelSlots<Result<(orderKey: Int, staged: Song), Error>>.map(
+            count: inputs.count,
+            minimumSlice: 64
+        ) { range, out in
+            let decoder = JSONDecoder()
+            for index in range {
+                let input = inputs[index]
+                out.set(index, Result {
+                    (input.orderKey, try Self.decodedPayload(Song.self, from: input.payload, decoder: decoder))
+                })
+            }
+        }
+        try Task.checkCancellation()
+        return try results.map { try $0.get() }
+    }
+
+    static func decodeStagedSongRows(
+        _ rows: [Row],
+        enrichment: ServerCatalogEnrichment?
+    ) throws -> [(orderKey: Int, song: Song, inspected: Bool)] {
+        let inspectedFlags: [Bool] = rows.map { $0["metadataInspected"] }
+        let decoded = try decodeSongPayloads(rows)
+        return zip(decoded, inspectedFlags).map { entry, inspected in
+            let song = enrichment?.applying(to: entry.staged) ?? entry.staged
+            return (entry.orderKey, song, inspected)
+        }
+    }
+
     /// 取消时，已经交给曲库的一批可能在断点落盘之后才写完。只有改动全在接下来要重读的
     /// 这一批里，才继续沿用之前确认的位置。按 orderKey 只读一批 id，不扫描整个暂存表。
     public func nextComparisonContainsAllChanges(
@@ -174,7 +229,6 @@ extension PagedSongCatalogStagingStore {
     ) throws -> PagedSongCatalogChangedBatch {
         let safeLimit = max(1, limit)
         let readSize = max(1, min(readBatchSize, 1_000))
-        let decoder = JSONDecoder()
         return try database.read { db in
             guard try Self.snapshot(sourceID: sourceID, in: db) != nil else {
                 throw PagedSongCatalogStagingError.missingStage
@@ -205,12 +259,7 @@ extension PagedSongCatalogStagingStore {
                         reachedEnd = true
                         return true
                     }
-                    var decoded: [(orderKey: Int, staged: Song)] = []
-                    decoded.reserveCapacity(rows.count)
-                    for row in rows {
-                        try Task.checkCancellation()
-                        decoded.append((row["orderKey"], try Self.decodedPayload(Song.self, from: row["payload"], decoder: decoder)))
-                    }
+                    let decoded = try Self.decodeSongPayloads(rows)
                     let existingMap = try existingSongsByID(decoded.map(\.staged.id))
                     var processedAll = true
                     for entry in decoded {

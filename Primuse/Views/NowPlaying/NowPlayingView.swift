@@ -390,58 +390,6 @@ private struct NowPlayingGlassActionButton: View {
     }
 }
 
-/// 播放页背景最底下那层纯色。转屏的前半程，系统转的窗口还是旧方向的大小，新版面没铺到的那一大块只露出这一层
-/// （色场、封面和按钮都不在那里），中性的浅灰或近黑看着像一侧黑了一会。横竖一翻就换成背景的大致颜色，转完再
-/// 淡回去；平时它压在背景下面，换了看不出来。得是这一层本身换色：在它上面另盖一层同样大小的颜色，转屏时露出来的
-/// 仍是它。
-struct NowPlayingRotationTintedBase: View {
-    let base: Color
-    /// 转屏时换上的颜色：背景的大致颜色。
-    let rotationFill: Color
-
-    #if os(iOS)
-    @State private var isLandscape: Bool?
-    @State private var showsRotationFill = false
-    @State private var settleTask: Task<Void, Never>?
-    #endif
-
-    var body: some View {
-        #if os(iOS)
-        (showsRotationFill ? rotationFill : base)
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.size.width > proxy.size.height
-            } action: { landscape in
-                defer { isLandscape = landscape }
-                guard let previous = isLandscape, previous != landscape else { return }
-                // 尺寸是在系统转屏的动画里变的，这时换色会被一起做成整段转屏那么长的渐变，转完才换到位。
-                // 放到下一轮主队列，出了那段动画，一下子换过去。
-                DispatchQueue.main.async { beginRotationFill() }
-            }
-            .onDisappear { settleTask?.cancel() }
-        #else
-        base
-        #endif
-    }
-
-    #if os(iOS)
-    private func beginRotationFill() {
-        #if DEBUG
-        // 取证录屏对照用：`PRIMUSE_DEBUG_ROTATION_FILL=0` 照旧露出中性底色。
-        if ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_ROTATION_FILL"] == "0" { return }
-        #endif
-        settleTask?.cancel()
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { showsRotationFill = true }
-        settleTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(550))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { showsRotationFill = false }
-        }
-    }
-    #endif
-}
-
 /// A single low-frequency color field shared by the standard iOS and macOS
 /// players. The artwork palette remains visible when motion is unavailable;
 /// only the decorative timeline is suspended.
@@ -1713,7 +1661,7 @@ struct NowPlayingView: View {
     @State private var contentsRequestedTab: SpokenWordContentsView.Tab?
     @State private var bookmarkFeedbackToken = 0
     @State private var resolvedSongLinks = NowPlayingResolvedSongLinks()
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(SongBatchRemovalService.self) private var batchRemoval
     @Environment(MusicLibrary.self) private var library
     @Environment(MusicScraperService.self) private var scraperService
@@ -1822,7 +1770,7 @@ struct NowPlayingView: View {
     @State private var presentedPodcastSheet: PodcastPlayerSheetTarget?
     #endif
     @State private var lyricsPresentation = NowPlayingLyricsPresentation()
-    private var showLyrics: Bool {
+    var showLyrics: Bool {
         get { lyricsPresentation.isVisible }
         nonmutating set {
             guard lyricsPresentation.isVisible != newValue else { return }
@@ -1838,7 +1786,7 @@ struct NowPlayingView: View {
     /// 普通引用：拖动时每一帧都写，不能引起重绘。
     @State private var minimizeDragActivity = NowPlayingMinimizeDragActivity()
     @State private var ownSurfaceMotion = NowPlayingSurfaceMotion()
-    @State private var isLyricsImmersive = false
+    @State var isLyricsImmersive = false
     /// 竖屏歌词里拖动歌词后收起了底部控件（歌词铺满，顶上的小封面与歌名还在）。
     /// 与全屏歌词互斥：那一套会重建歌词视图，拖到一半切过去会打断滚动。
     @State private var isLyricsChromeCollapsed = false
@@ -1857,7 +1805,7 @@ struct NowPlayingView: View {
     @Environment(\.pmDebugSuppressesVerticalBar) private var debugSuppressesVerticalBar
     @Environment(\.pmDebugViewportSafeArea) private var debugViewportSafeArea
     #endif
-    @State private var isFullscreenPlayerPresented = false
+    @State var isFullscreenPlayerPresented = false
     @State private var immersiveControlsState = ImmersiveControlsState.inactive
     @State private var immersiveControlsAutoHideTask: Task<Void, Never>?
     @State private var showsImmersiveEffectPicker = false
@@ -1979,7 +1927,7 @@ struct NowPlayingView: View {
     @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded medley confirmation queue songs
     /// 电台的「刚播过」:这个台上听到过的曲目标题。
     @State private var radioDetailStationID: String?
-    @State private var showKaraoke = false
+    @State var showKaraoke = false
     @State private var singAlongDock = SingAlongDockPresentation()
     @State private var deletionTarget: SongFileDeletionRequest?
     @State private var cueRemovalTarget: Song?
@@ -2007,7 +1955,7 @@ struct NowPlayingView: View {
     /// 设置里逐张关掉的卡片。
     @AppStorage(NowPlayingCarouselCardSettings.storageKey) private var carouselCardStorage = ""
     /// 转轮停在哪一页。整页只读它的 `settledPage`(换页时才变),拖动中逐帧的位移只有转轮自己读。
-    @State private var carouselState = NowPlayingCarouselState()
+    @State var carouselState = NowPlayingCarouselState()
     #endif
     @State private var fullScreenMusicVideoPlayer: AVPlayer?
     @Environment(ThemeService.self) private var theme
@@ -2075,7 +2023,7 @@ struct NowPlayingView: View {
             || showNoScraperSourceAlert
     }
 
-    private var hasBlockingNowPlayingPresentation: Bool {
+    var hasBlockingNowPlayingPresentation: Bool {
         showQueue || hasArtworkBlockingPresentation
     }
 
@@ -2099,7 +2047,7 @@ struct NowPlayingView: View {
     /// 拖动整页、收进迷你条途中要停的动画只在各自那一层读它（背景、歌词顶上的大封面）：
     /// 原先拖动状态放在这一页的 `@State` 里、参与上面的判断，手指一动、一松手整页版面
     /// 都要重建一遍，正好落在下拉的第一帧上（#322）。
-    private var surfaceMotion: NowPlayingSurfaceMotion {
+    var surfaceMotion: NowPlayingSurfaceMotion {
         surfaceMotionFromHost ?? ownSurfaceMotion
     }
 
@@ -2235,15 +2183,15 @@ struct NowPlayingView: View {
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.entersFullscreenInLandscapeKey)
-    private var entersFullscreenInLandscape = PlayerAppearancePreferences.entersFullscreenInLandscapeByDefault
+    var entersFullscreenInLandscape = PlayerAppearancePreferences.entersFullscreenInLandscapeByDefault
     @AppStorage(PlayerAppearancePreferences.followsDeviceOrientationKey)
     private var followsDeviceOrientation = PlayerAppearancePreferences.followsDeviceOrientationByDefault
     /// 这次全屏是转横屏带进去的：转回竖屏时只退出这一种，自己点进去的全屏不动。
-    @State private var enteredFullscreenForLandscape = false
+    @State var enteredFullscreenForLandscape = false
     @AppStorage(PlayerAppearancePreferences.immersiveShowsArtworkKey)
     private var immersiveShowsArtwork = PlayerAppearancePreferences.immersiveShowsArtworkByDefault
     /// 转横屏进全屏前歌词页开没开着；原生全屏歌词退出后照原样恢复。
-    @State private var lyricsVisibleBeforeLandscapeFullscreen = false
+    @State var lyricsVisibleBeforeLandscapeFullscreen = false
 
     private var fullscreenPlayerEffect: FullscreenPlayerEffect {
         FullscreenPlayerEffect(rawValue: fullscreenPlayerEffectRawValue) ?? .defaultValue
@@ -2297,7 +2245,7 @@ struct NowPlayingView: View {
         return resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.artists : []
     }
 
-    private var currentArtist: Artist? {
+    var currentArtist: Artist? {
         currentArtists.first
     }
 
@@ -2306,7 +2254,7 @@ struct NowPlayingView: View {
         return library.artistDisplayName(for: song) ?? ""
     }
 
-    private var currentAlbum: Album? {
+    var currentAlbum: Album? {
         guard let song = player.currentSong else { return nil }
         let linked = library.catalogHost == nil
             ? library.linkedAlbum(for: song)
@@ -2523,7 +2471,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func presentImmersiveLyrics() {
+    func presentImmersiveLyrics() {
         // 环境音没有歌词可铺:直接进全屏效果,那边很快就落到带时钟的休憩层。
         if fullscreenPlayerEffect == .native, !player.currentItemIsAmbient {
             withAnimation(.easeInOut(duration: 0.3)) {
@@ -2560,44 +2508,7 @@ struct NowPlayingView: View {
         }
     }
 
-    /// 手机转横屏时进入全屏、转回竖屏时退出(#191)。只认竖 → 横这一次旋转本身：横屏里退出
-    /// 全屏后普通播放页会重新装上，若在它出现时判断，就会又被拉回全屏。
-    private func handleLandscapeFullscreenRotation(
-        from oldMode: NowPlayingPlayerLayoutMode,
-        to newMode: NowPlayingPlayerLayoutMode
-    ) {
-        guard isPhoneCanvas else { return }
-        if oldMode == .portrait, newMode == .compactLandscape {
-            guard entersFullscreenInLandscape,
-                  !isFullscreenPlayerPresented, !isLyricsImmersive, !showKaraoke,
-                  player.currentSong != nil,
-                  !player.isMusicVideoPlaybackActive, !player.isLiveRadio, !usesSpokenWordTransport,
-                  isPresentationSettled, isPresentationActive, !surfaceMotion.isDismissing,
-                  !hasBlockingNowPlayingPresentation
-            else { return }
-            lyricsVisibleBeforeLandscapeFullscreen = showLyrics
-            #if os(iOS)
-            // 停在转轮的某一面上时去那一面自己的全屏(见 `presentCarouselLandscapeFullscreen`)。
-            if !presentCarouselLandscapeFullscreen() { presentImmersiveLyrics() }
-            #else
-            presentImmersiveLyrics()
-            #endif
-            enteredFullscreenForLandscape = true
-        } else if newMode == .portrait, enteredFullscreenForLandscape {
-            enteredFullscreenForLandscape = false
-            #if os(iOS)
-            dismissCarouselLandscapeFullscreen()
-            #endif
-            if isFullscreenPlayerPresented {
-                dismissFullscreenPlayer()
-            } else if isLyricsImmersive {
-                dismissImmersiveLyrics()
-                if !lyricsVisibleBeforeLandscapeFullscreen { setStandardLyricsVisible(false) }
-            }
-        }
-    }
-
-    private func dismissFullscreenPlayer() {
+    func dismissFullscreenPlayer() {
         guard isFullscreenPlayerPresented else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -2741,7 +2652,7 @@ struct NowPlayingView: View {
     }
     #endif
 
-    private func dismissImmersiveLyrics() {
+    func dismissImmersiveLyrics() {
         immersiveControlsAutoHideTask?.cancel()
         withAnimation(.easeInOut(duration: 0.3)) {
             isLyricsImmersive = false
@@ -2749,7 +2660,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func setStandardLyricsVisible(_ isVisible: Bool) {
+    func setStandardLyricsVisible(_ isVisible: Bool) {
         // 能分栏的画布(内屏横握)上歌词在右栏:点封面打开右栏的歌词,而不是在播放器里换成歌词。
         if isVisible, isPlayerSplit {
             selectSidePane(showsQueue: false)
@@ -3902,7 +3813,7 @@ struct NowPlayingView: View {
     }
 
     /// iPhone（含 iPhone Duo 的内外屏）。取证页在框里模拟内屏时由环境值给出。
-    private var isPhoneCanvas: Bool {
+    var isPhoneCanvas: Bool {
         #if os(iOS)
         isPhoneIdiomEnvironment || UIDevice.current.userInterfaceIdiom == .phone
         #else
@@ -4226,7 +4137,7 @@ struct NowPlayingView: View {
     // MARK: 转轮
 
     /// 设置里打开了转轮、而且至少排了一页。只在 iPhone / iPad 上有;它变了整页结构才换(只在设置里改)。
-    private var usesPlayerCarousel: Bool {
+    var usesPlayerCarousel: Bool {
         #if os(iOS)
         carouselEnabled && !carouselConfiguration.isEmpty
         #else
@@ -4300,12 +4211,12 @@ struct NowPlayingView: View {
         }
     }
 
-    private var carouselCardSettings: NowPlayingCarouselCardSettings {
+    var carouselCardSettings: NowPlayingCarouselCardSettings {
         .decode(carouselCardStorage)
     }
 
     /// 卡片能不能用要看的播放状态:Apple Music 曲目、投放中各少几张卡(和「更多」菜单的取舍一致)。
-    private var carouselCardContext: NowPlayingCarouselCardContext {
+    var carouselCardContext: NowPlayingCarouselCardContext {
         NowPlayingCarouselCardContext(
             isAppleMusic: player.isAppleMusicMode,
             isCasting: player.castingRenderer != nil,
@@ -4430,7 +4341,7 @@ struct NowPlayingView: View {
 
     /// 从某一面进全屏。调音、接下来临时指定的效果只给这一次全屏,不改所选效果;全屏收起后普通播放页重新装上,
     /// 转轮还停在原来那一面。
-    private func presentCarouselFullscreen(from page: NowPlayingCarouselPage) {
+    func presentCarouselFullscreen(from page: NowPlayingCarouselPage) {
         switch carouselFullscreenDestination(for: page) {
         case .playerDefault, .selectedEffect:
             presentCarouselSelectedEffect(from: page)
@@ -4503,39 +4414,6 @@ struct NowPlayingView: View {
                 }
             }
         )
-    }
-
-    /// 打开了「转横屏自动进全屏」、停在转轮某一面上时,转横屏去那一面的全屏。停在播放器上返回 false,照原来的走。
-    private func presentCarouselLandscapeFullscreen() -> Bool {
-        guard usesPlayerCarousel else { return false }
-        let page = carouselState.currentOrSuspendedPage
-        guard page != .player,
-              let destination = NowPlayingCarouselFullscreenPolicy.landscapeDestination(
-                for: page,
-                entersFullscreenInLandscape: entersFullscreenInLandscape,
-                karaokeAvailable: carouselCardSettings.visibleCards(on: .stage, in: carouselCardContext).contains(.karaoke),
-                hasAlbum: currentAlbum != nil,
-                hasArtist: currentArtist != nil && onOpenArtist != nil
-              ) else { return false }
-        carouselState.landscapeDestination = destination
-        presentCarouselFullscreen(from: page)
-        // 转回竖屏由 `handleLandscapeFullscreenRotation` 收起歌词,这里不再另外收一次。
-        carouselState.restoresFaceAfterImmersiveLyrics = false
-        return true
-    }
-
-    /// 转回竖屏:收起转横屏时开的卡拉 OK 全屏。全屏效果与全屏歌词由原来那段收;转轮能转了就回到那一面。
-    private func dismissCarouselLandscapeFullscreen() {
-        guard let destination = carouselState.landscapeDestination else { return }
-        carouselState.landscapeDestination = nil
-        if destination == .karaokeStage { showKaraoke = false }
-    }
-
-    /// 从某一面进的原生全屏歌词退出了:收起歌词,转轮就能转回那一面。
-    private func restoreCarouselAfterImmersiveLyrics() {
-        guard carouselState.restoresFaceAfterImmersiveLyrics else { return }
-        carouselState.restoresFaceAfterImmersiveLyrics = false
-        if showLyrics { setStandardLyricsVisible(false) }
     }
     #endif
 
@@ -4656,24 +4534,21 @@ struct NowPlayingView: View {
                     }
                 }
 
-                // 转横屏自动进全屏(#191，默认关)。挂在常驻的零尺寸视图上：进了全屏普通播放页会被
-                // 卸载，转回竖屏这件事也得有人接着看。
-                Color.clear
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .onChange(of: playerLayoutMode) { oldMode, newMode in
-                        handleLandscapeFullscreenRotation(from: oldMode, to: newMode)
-                    }
-                    .onChange(of: isFullscreenPlayerPresented) { _, isPresented in
-                        if !isPresented, !isLyricsImmersive { enteredFullscreenForLandscape = false }
-                    }
-                    .onChange(of: isLyricsImmersive) { _, isImmersive in
-                        if !isImmersive, !isFullscreenPlayerPresented { enteredFullscreenForLandscape = false }
-                        if !isImmersive { restoreCarouselAfterImmersiveLyrics() }
-                    }
-                    // 全屏效果选「原生」时进的是这里的全屏歌词，也是沉浸画面：播放时屏幕常亮在这时起作用。
-                    .screenIdleImmersiveSurface(isLyricsImmersive && !isPlayerDormant)
+                NowPlayingLandscapeFullscreenObserver(
+                    layoutMode: playerLayoutMode,
+                    isSceneActive: scenePhase == .active,
+                    isPlayerDormant: isPlayerDormant,
+                    enteredFullscreenForLandscape: enteredFullscreenForLandscape,
+                    onAction: { applyLandscapeFullscreenAction($0) }
+                )
+                .onChange(of: isFullscreenPlayerPresented) { _, isPresented in
+                    if !isPresented, !isLyricsImmersive { enteredFullscreenForLandscape = false }
+                }
+                .onChange(of: isLyricsImmersive) { _, isImmersive in
+                    if !isImmersive, !isFullscreenPlayerPresented { enteredFullscreenForLandscape = false }
+                    if !isImmersive { restoreCarouselAfterImmersiveLyrics() }
+                }
+                .screenIdleImmersiveSurface(isLyricsImmersive && !isPlayerDormant)
 
                 // 右上角的横竖屏切换键与「跟随手机方向转屏」：播放页醒着时按住手动选的方向，收起时交还
                 // (见 `PlayerOrientationControl`)。
@@ -7094,7 +6969,7 @@ struct NowPlayingView: View {
         return SpokenTranscriptGenerationMenuItem(titleKey: "transcript_generation_action", detail: nil)
     }
 
-    private var usesSpokenWordTransport: Bool {
+    var usesSpokenWordTransport: Bool {
         player.currentItemIsSpokenWord && !player.isLiveRadio
     }
 
@@ -18726,10 +18601,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
             if lazyRowFloor != nil { lowerLazyRowFloor(toCover: index) }
         }
         .onChange(of: songID) { _, _ in
-            // 换歌后先等待新歌首句时间戳，再恢复高亮与自动滚动。
-            currentLineIndex = -1
-            concurrentRows = nil
-            activeInterlude = nil
+            // 换歌后若当前已加载歌词属于上一首，等待淡出并替换歌词时再清空高亮行，防止尾字在淡出途中跳白闪亮。
+            if isLoadedCurrentSong {
+                currentLineIndex = -1
+                concurrentRows = nil
+                activeInterlude = nil
+            }
             lastLyricRowTapAt = .distantPast
             lastSurfaceLongPressAt = .distantPast
             resetLyricsInteraction()
@@ -18737,6 +18614,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
             scrollRestoreState.invalidate()
             cascadeOffset = 0
             cascadeTracker.lastCascadeAt = .distantPast
+        }
+        .onChange(of: commentSongID) { previous, current in
+            guard previous != current else { return }
+            currentLineIndex = -1
+            concurrentRows = nil
+            activeInterlude = nil
         }
         .contentShape(Rectangle())
         .onLongPressGesture(
@@ -20021,7 +19904,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
                             textAlignment: rowAlignment.textAlignment,
                             dimmedByAmbient: dimmedByAmbient,
                             timelineTime: timelineTime,
-                            deactivationTime: bg.endTime
+                            deactivationTime: bg.endTime,
+                            isBackground: true
                         )
                             .opacity(0.7)
                             .contentShape(Rectangle())
@@ -20133,7 +20017,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                isActive: isActive,
                dimmedByAmbient: dimmedByAmbient
            ) {
-            let usesLiveTimeline = visualActivityPolicy.shouldRunWordTimeline
+            let usesLiveTimeline = isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
             let fixedPlaybackTime = usesLiveTimeline
                 ? timelineTime
                 : (timelineTime ?? visualPlaybackTime)
@@ -20154,6 +20038,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 isolatesAnimatedProgressFromLayout: true,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
+                holdsCompletedFillOnDeactivation: dimmedByAmbient && !isBackground,
                 glowsSungSyllables: false
             )
         } else {
@@ -20176,7 +20061,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         textAlignment: TextAlignment,
         dimmedByAmbient: Bool = false,
         timelineTime: TimeInterval? = nil,
-        deactivationTime: TimeInterval? = nil
+        deactivationTime: TimeInterval? = nil,
+        isBackground: Bool = false
     ) -> some View {
         if line.isWordLevel, highlightsWords {
             let animatesWords = shouldRenderWordTimeline(
@@ -20186,6 +20072,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 dimmedByAmbient: dimmedByAmbient
             )
             let usesLiveTimeline = animatesWords
+                && isLoadedCurrentSong
                 && visualActivityPolicy.shouldRunWordTimeline
             let fixedPlaybackTime = usesLiveTimeline
                 ? timelineTime
@@ -20217,12 +20104,13 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 fixedTime: fixedPlaybackTime,
                 isPlaybackActive: usesLiveTimeline,
                 isAnimationEnabled: animatesWords,
-                animatesSyllableBounce: visualActivityPolicy.shouldRunWordTimeline,
+                animatesSyllableBounce: isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline,
                 // 文字稿一句动辄几十个词,逐帧重排整句(还要逐字上浮)手机会发烫、换句掉帧:
                 // 正在念的那句只让扫光那层遮罩跟着时钟走(同 Mac),每秒刷 30 次,念书用不着更细。
                 isolatesAnimatedProgressFromLayout: isSpokenWordTranscript,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
+                holdsCompletedFillOnDeactivation: dimmedByAmbient && !isBackground,
                 glowsSungSyllables: syllableEffects.glows && !appearance.isLight,
                 wavesSyllables: syllableEffects.waves && !isSpokenWordTranscript
             )
@@ -20395,10 +20283,13 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// Active rows render larger without changing their measured layout.
     /// LyricRowLayoutPolicy reserves this scale horizontally to prevent overflow.
     private static let lyricsActiveVisualScale: CGFloat = 1.08
+    private var isLoadedCurrentSong: Bool { commentSongID == nil || commentSongID == songID }
+
     @discardableResult
     private func updateCurrentLine(
         disableAnimations: Bool = false
     ) -> LyricsScrollTarget? {
+        guard isLoadedCurrentSong else { return nil }
         guard hasSynchronizedLyrics else {
             if currentLineIndex != -1 { currentLineIndex = -1 }
             if concurrentRows != nil { concurrentRows = nil }
@@ -20406,9 +20297,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             return nil
         }
         let time = player.interpolatedTime()
-        if !visualActivityPolicy.shouldRunWordTimeline {
-            visualPlaybackTime = time
-        }
+        visualPlaybackTime = time
         let lookahead = hasWordLevelLyrics
             ? Self.wordLevelLineLookahead
             : Self.lineLevelLookahead

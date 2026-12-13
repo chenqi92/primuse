@@ -50,4 +50,28 @@ struct PagedCatalogPreviewPublishPolicyTests {
         #expect(PagedCatalogPreviewPublishPolicy.coalescingLibrarySongCount
             == LibraryPublishTimingPolicy.largeLibrarySongCount)
     }
+
+    @Test("An initial scan of a large server coalesces after the first immediate page even when the local library starts empty")
+    func initialLargeScanCoalescesAfterFirstPage() {
+        let initialKnownLarge = PagedCatalogPreviewPublishPolicy.effectiveLibrarySongCount(
+            currentLibrarySongs: 0,
+            expectedCatalogSongs: 200_000,
+            stagedSongs: 500
+        )
+        #expect(initialKnownLarge == 200_000)
+        // 第一页立刻展示，不让新加的大曲库一直空白。
+        #expect(due(pending: 500, published: false, since: 0, library: initialKnownLarge))
+        // 后续 500 首小页不再每页触发整库写事务，而是攒到 2,000 首或到达时间间隔再交付。
+        #expect(!due(pending: 500, published: true, since: 1, library: initialKnownLarge))
+        #expect(due(pending: PagedCatalogPreviewPublishPolicy.maximumPendingRows, published: true, since: 1, library: initialKnownLarge))
+
+        // 服务端没给预报总数时，一旦已暂存或已入库歌数跨过大曲库阈值也自动开始合并。
+        let grownWithoutExpected = PagedCatalogPreviewPublishPolicy.effectiveLibrarySongCount(
+            currentLibrarySongs: 4_000,
+            expectedCatalogSongs: 0,
+            stagedSongs: 12_000
+        )
+        #expect(grownWithoutExpected == 12_000)
+        #expect(!due(pending: 500, published: true, since: 1, library: grownWithoutExpected))
+    }
 }

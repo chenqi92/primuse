@@ -41,8 +41,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private let mediaSession: URLSession
     private var mediaTransportGeneration: UInt64 = 0
     private var resolvedMediaCacheURLs: [String: URL] = [:]
-    /// 这台服务器拒绝过 `download`(管理员关了下载)。连接器存活期间整首原文件直接走
-    /// `stream?format=raw`, 不再每首先撞一次拒绝。
+    /// 这台服务器拒绝过 `download`(管理员关了下载),连接器存活期间整首原文件直接走 `stream?format=raw`。
     private var downloadEndpointRejected = false
     private let cacheDirectory: URL
     private let mirrorsStarredSongsAsPlaylist: Bool
@@ -50,8 +49,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var isConnected = false
     /// Route generation on which the session was last proven.
     private var verifiedRouteGeneration: UInt64?
-    /// 服务端类型与 OpenSubsonic 能力 —— 从 ping 响应读。决定歌词走 OpenSubsonic
-    /// `getLyricsBySongId`(Navidrome/Gonic)还是老 `getLyrics`(Airsonic 等非 OpenSubsonic)。
+    /// 服务端类型与 OpenSubsonic 能力(从 ping 响应读),决定歌词接口走 `getLyricsBySongId` 还是 `getLyrics`。
     var serverType: String?
     var isOpenSubsonic = false
     /// Navidrome 网页接口的会话(管理员管用户用)。只在内存里,连接器换掉就没了。
@@ -72,14 +70,15 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var observedLibraries: [ServerLibraryDescriptor]?
     private let albumCatalogStore: SubsonicAlbumCatalogStore?
     let albumLedgerStore: SubsonicAlbumLedgerStore?
-    private var catalogScanID: UUID?
+    var catalogScanID: UUID?
     private var catalogRevision: String?
-    private var catalogPreparationID = UUID()
-    private var albumMetadataTask: Task<Void, Error>?
+    var catalogPreparationID = UUID()
+    var seededAlbumMetadataPreparationID: UUID?
+    var albumMetadataTask: Task<Void, Error>?
     private var albumMetadataProgress: (@Sendable (Int) async -> Void)?
     var catalogAlbums: [String: ServerCatalogAlbumMetadata] = [:]
     private var provisionalAlbumArtists: [String: String] = [:]
-    private var overlappingAlbumLibraries = false
+    var overlappingAlbumLibraries = false
     private var legacyAlbumSearchScopes = Set<String>()
     private var usesLegacyAlbumWalk = false
     private var prefetchedSongPage: (path: String, offset: Int, size: Int, task: Task<[SubsonicChild], Error>)?

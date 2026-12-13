@@ -4830,15 +4830,8 @@ extension ScanService {
                         expectedScopeFingerprint: scopeFingerprint,
                         expectedScopeDirectories: directories, sourceStore: sourceStore
                     )
-                    let stagedPageSongs = pageSongs.map { scannedSong -> Song in
-                        var incoming = scannedSong.song
-                        if let existing = pageExistingByID[incoming.id] {
-                            incoming = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: incoming)
-                        }
-                        return incoming
-                    }
                     let hierarchyItems = pageSongs.flatMap(\.providerHierarchyItems)
-                    let addedOnPage = stagedPageSongs.reduce(into: 0) { count, song in
+                    let addedOnPage = catalogPageSongs.reduce(into: 0) { count, song in
                         if !pagedSeed.contains(song.id) { count += 1 }
                     }
                     let stageSessionID = stageSnapshot.stageSessionID
@@ -4886,20 +4879,12 @@ extension ScanService {
                     persistPagedCatalogState(
                         stageSnapshot, totalCount: expectedCatalogCount, currentFile: displayFile
                     )
-                    // The page is durable and has passed duplicate/offset
-                    // validation. Publish it as merge-only observation; only
-                    // the terminal staged snapshot may reconcile hierarchy or
-                    // remove rows.
-                    let changedPageSongs = await filterChangedPagedPreviewSongs(stagedPageSongs, library: library, carriesAlbumEnrichment: source.type.isSubsonicFamily)
-                    try checkScanCommitFence(
-                        sourceID: source.id, generation: generation,
-                        expectedScopeFingerprint: scopeFingerprint,
-                        expectedScopeDirectories: directories, sourceStore: sourceStore
-                    )
-                    // 大曲库上攒着、隔一阵再一次交(`PagedCatalogPreviewPublishPolicy`),小曲库照旧每页交。
-                    publishPagedPreview(
-                        changedPageSongs, sourceID: source.id, generation: generation, scopeFingerprint: scopeFingerprint,
-                        directories: directories, sourceName: source.name, library: library, sourceStore: sourceStore
+                    try await deliverPagedPreviewPage(
+                        pageSongs: pageSongs, pageExistingByID: pageExistingByID,
+                        enrichmentProvider: enrichmentProvider, enrichmentScanID: enrichmentScanID,
+                        source: source, generation: generation, scopeFingerprint: scopeFingerprint,
+                        directories: directories, expectedCatalogCount: expectedCatalogCount,
+                        stagedSongCount: stageSnapshot.stagedSongCount, library: library, sourceStore: sourceStore
                     )
                     publishScanProgress(
                         sourceID: source.id,

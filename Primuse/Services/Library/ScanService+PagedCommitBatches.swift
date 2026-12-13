@@ -191,9 +191,9 @@ extension ScanService {
         #endif
         let batchSize = Self.pagedCommitBatchSize
         #if DEBUG
-        let readBatchSize = Self.pagedCommitReadBatchSizeForTesting ?? 500
+        let readBatchSize = Self.pagedCommitReadBatchSizeForTesting ?? 1_000
         #else
-        let readBatchSize = 500
+        let readBatchSize = 1_000
         #endif
         let albumDigest = try await Self.detachedForwardingCancellation {
             try PagedCatalogCommitProgress.digest(for: enrichment)
