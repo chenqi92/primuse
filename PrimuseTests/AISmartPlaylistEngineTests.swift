@@ -132,6 +132,38 @@ final class AISmartPlaylistEngineTests: XCTestCase {
         XCTAssertEqual(matches.map(\.id), [second.id, first.id])
     }
 
+    /// 本机文件的 id 每台设备都不同:对方记下的是读标签前的标题、不知道时长,只有路径对得上;同一路径在别的源上的那首不算。
+    func testAIPlaylistFindsADeviceLocalFileByPathAfterItsIDChanged() async throws {
+        let storageDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrimuseAISmartPlaylistTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: storageDirectory) }
+
+        let library = MusicLibrary(storageDirectory: storageDirectory)
+        let elsewhere = Song(id: "nas-copy", title: "take", artistName: "Artist", duration: 180,
+                             fileFormat: .flac, filePath: "/Imported/take.flac", sourceID: "nas-source")
+        let local = Song(id: "local-take", title: "Tagged Take", artistName: "Artist", duration: 181,
+                         fileFormat: .flac, filePath: "/Imported/take.flac", sourceID: "local-source")
+        library.addSongs([elsewhere, local], affectedSourceIDs: ["nas-source", "local-source"])
+        for _ in 0..<100 where library.visibleSongs.count != 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        library.deviceLocalSourceIDsProvider = { ["local-source"] }
+
+        let playlist = SmartPlaylist(
+            name: "Generated",
+            kind: .ai,
+            aiConfiguration: AISmartPlaylistConfiguration(selections: [
+                AISmartPlaylistSelection(identity: SongIdentity(
+                    songID: "sender-id", title: "take", artistName: nil, duration: 0,
+                    cloudAccountID: nil, filePath: "/Imported/take.flac"
+                )),
+            ])
+        )
+
+        XCTAssertEqual(SmartPlaylistEngine.match(playlist, in: library, history: .shared).map(\.id), [local.id])
+    }
+
     func testRecommendationPayloadCapsSongsAndFindsHistoryBeyondTheCap() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

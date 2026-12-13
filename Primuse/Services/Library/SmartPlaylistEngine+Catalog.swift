@@ -132,12 +132,13 @@ extension SmartPlaylistEngine {
                ?? library.catalogHost?.mirror.caughtUpCatalog {
             let wantedPaths = Set(unresolved.map(\.filePath).filter { !$0.isEmpty })
             let wantedTitles = Set(unresolved.map(\.title).filter { !$0.isEmpty })
+            // 只读路径或标题对得上的那几行(目录按索引找),不再把整个可见曲库逐首解码一遍;先后与那一遍相同(库内顺序)。
+            let catalogCandidates = try? catalog.identityCandidateSongs(.visible, paths: wantedPaths, titles: wantedTitles)
             var pathCandidates: [String: [Song]] = [:]
             var titleCandidates: [String: [Song]] = [:]
-            try? catalog.forEachSong(.visible) { _, song in
+            for song in catalogCandidates?.songs ?? [] {
                 if wantedPaths.contains(song.filePath) { pathCandidates[song.filePath, default: []].append(song) }
                 if wantedTitles.contains(song.title) { titleCandidates[song.title, default: []].append(song) }
-                return true
             }
             let localSources = library.deviceLocalSourceIDsProvider?() ?? []
             for idx in unresolvedIndices {
@@ -167,8 +168,11 @@ extension SmartPlaylistEngine {
                     byIndex[idx] = hit
                 }
             }
-            AIIdentityResolutionMemo.store(memoKey, in: library, found: Dictionary(uniqueKeysWithValues: unresolvedIndices.enumerated()
-                .compactMap { offset, idx in byIndex[idx].map { (offset, $0.id) } }))
+            // 目录这一下没读出来的不记:下次再找,不把「没找到」一直留到曲库变了。
+            if catalogCandidates != nil {
+                AIIdentityResolutionMemo.store(memoKey, in: library, found: Dictionary(uniqueKeysWithValues: unresolvedIndices.enumerated()
+                    .compactMap { offset, idx in byIndex[idx].map { (offset, $0.id) } }))
+            }
         }
         var seen = Set<String>()
         return identities.indices.compactMap { idx in
@@ -264,8 +268,8 @@ extension SmartPlaylistEngine {
     }
 }
 
-/// AI 歌单里按 id 对不上的那几首(重扫后 id 变了),按路径、标题在整个可见曲库里逐首解码找过一遍的结果。
-/// 电视歌单页每听一首歌后都会重建智能歌单、再问一遍:同一个曲库、目录和歌曲都没变时直接用上次找到的 id,不再整库扫。
+/// AI 歌单里按 id 对不上的那几首(重扫后 id 变了),按路径、标题在可见曲库里找过一遍的结果(`identityCandidateSongs`)。
+/// 电视歌单页每听一首歌后都会重建智能歌单、再问一遍:同一个曲库、目录和歌曲都没变时直接用上次找到的 id,不再去目录里找。
 @MainActor
 private enum AIIdentityResolutionMemo {
     struct Key: Hashable {
