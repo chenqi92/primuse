@@ -655,8 +655,8 @@ struct ImmersiveEffectPreview: View {
     }
 }
 
-/// 设置页预览、效果抽屉缩略图与调试取证页共用的演示舞台：同一套演示曲目、
-/// 歌词与占位封面（传了正在听的歌就换上它的歌名与封面），只有视口度量和控件占位由调用方决定。
+/// 设置页预览、效果抽屉缩略图、电视风格选择器背后的整屏预览与调试取证页共用的演示舞台：同一套演示曲目、
+/// 歌词与占位封面（传了正在听的歌就换上它的歌名与封面），只有视口度量、控件占位与帧率由调用方决定。
 #if DEBUG
 /// 取证用的演示时钟：从 `PRIMUSE_EVIDENCE_TIME`（秒，默认 0）起，按 `PRIMUSE_EVIDENCE_CLOCK` 倍速走（默认 0 停着；
 /// 0.1 是十倍慢动作，0.3 秒的甩镜拉成 3 秒，连拍几张就能拍到半路）。
@@ -694,10 +694,6 @@ enum ImmersiveDemoStage {
         0.36, 0.52, 0.68, 0.44, 0.73, 0.58, 0.39, 0.63,
         0.47, 0.34, 0.51, 0.41, 0.29, 0.38, 0.24, 0.17,
     ]
-
-    static var lyrics: [ImmersiveStageLyric] {
-        lyrics(sungFraction: nil, at: 0)
-    }
 
     /// `sungFraction` 不为 nil 时当前句按字配上时间，`time` 时刻正好唱到这句的这个比例，
     /// 用来在取证页看逐字浪尖；设置页预览不传，整句保持亮着。
@@ -799,11 +795,13 @@ enum ImmersiveDemoStage {
         palette: ImmersiveArtworkPalette,
         levels: [CGFloat],
         levelsProvider: (@MainActor () -> [CGFloat])? = nil,
+        scheduledLevelsProvider: (@MainActor () -> [CGFloat])? = nil,
         elapsed: TimeInterval,
         animates: Bool,
         controlsInset: CGFloat = 0,
         isResting: Bool = false,
         sungFraction: Double? = nil,
+        frameRate: ImmersiveFrameRateMode = .defaultValue,
         motionIntensity: ImmersiveMotionIntensity = .defaultValue,
         song: ImmersivePreviewSong? = nil
     ) -> some View {
@@ -825,6 +823,7 @@ enum ImmersiveDemoStage {
             nextLyric: ImmersiveDemoContent.lyrics[2],
             levels: levels,
             levelsProvider: levelsProvider,
+            scheduledLevelsProvider: scheduledLevelsProvider,
             galleryArtworkCount: 8,
             galleryArtwork: { index, side in
                 AnyView(
@@ -861,6 +860,7 @@ enum ImmersiveDemoStage {
             },
             reduceMotion: !showsLyricMotion,
             lyricsMotionEnabled: showsLyricMotion,
+            frameRate: frameRate,
             motionIntensity: motionIntensity,
             lyricInterlude: false,
             lyricsPlaceholder: ImmersiveDemoContent.lyrics[1],
@@ -1119,7 +1119,8 @@ private struct ImmersiveEvidenceChromeOverlay: View {
 }
 #endif
 
-private struct ImmersiveNativeEffectPreview: View {
+/// 原生全屏的示意，按 960×540 画：设置页卡片缩小着用，电视风格选择器背后整块放大铺满。
+struct ImmersiveNativeEffectPreview: View {
     var isAnimating: Bool
     var palette: ImmersiveArtworkPalette
     var song: ImmersivePreviewSong?
@@ -2173,7 +2174,6 @@ struct ImmersiveDiscPositionActions: View {
         }
     }
 }
-
 
 struct ImmersiveDiscMenu: View {
     @Binding var style: ImmersiveDiscStyle
