@@ -11,7 +11,7 @@ struct HomeFreeformBlockEditorSheet: View {
     @Environment(MusicLibrary.self) private var library
 
     private enum SourceTab: String, CaseIterable, Identifiable {
-        case presets
+        case suggestions
         case categories
         case customRules
         case curated
@@ -21,7 +21,7 @@ struct HomeFreeformBlockEditorSheet: View {
         var titleKey: String { "home_freeform_tab_" + rawValue }
     }
 
-    @State private var sourceTab: SourceTab = .presets
+    @State private var sourceTab: SourceTab = .suggestions
     @State private var draftTitle: String = ""
     @State private var draftSubtitle: String = ""
     @State private var draftTintHex: String? = nil
@@ -35,9 +35,7 @@ struct HomeFreeformBlockEditorSheet: View {
     @State private var tapBehavior: HomeFreeformTapBehavior = .automatic
     @State private var showsHeader: Bool = true
 
-    @State private var selectedSource: HomeFreeformBlockSource = HomeFreeformPreset.mandopop.makeBlock(
-        localizedTitle: { _ in "" }
-    ).source
+    @State private var selectedSource: HomeFreeformBlockSource = .dynamicFeed(.recentlyAddedSongs)
     @State private var ruleCombinator: SmartPlaylistCombinator = .or
     @State private var customRules: [SmartPlaylistRule] = [
         SmartPlaylistRule(field: .language, op: .contains, value: "")
@@ -47,6 +45,7 @@ struct HomeFreeformBlockEditorSheet: View {
     // 异步加载的曲库真实分类维度
     @State private var genres: [LibraryGenre] = []
     @State private var dimensions = LibraryFreeformDimensionsSnapshot()
+    @State private var suggestions: [HomeFreeformLibrarySuggestion] = []
     // crash-pattern: allow library-array-property bounded top 80 artists for picker selection
     @State private var artists: [Artist] = []
     @State private var ruleMatchCount: Int? = nil
@@ -196,16 +195,7 @@ struct HomeFreeformBlockEditorSheet: View {
                     syncCustomRuleSource()
                 case .curated:
                     if curatedEntries.isEmpty {
-                        curatedEntries = [HomeFreeformPreset.mandopop, .cantopop].map { sub in
-                            HomeFreeformCuratedEntry(
-                                kind: .presetRule,
-                                targetID: sub.rawValue,
-                                title: HomeFreeformText.presetTitle(sub),
-                                tintHex: sub.tintHex,
-                                symbolName: sub.icon,
-                                ruleGroup: sub.ruleGroup
-                            )
-                        }
+                        curatedEntries = suggestions.prefix(2).map { $0.curatedEntry() }
                     }
                     selectedSource = .curatedGroup(entries: curatedEntries)
                     ensureSupportedStyle(for: selectedSource)
@@ -219,8 +209,8 @@ struct HomeFreeformBlockEditorSheet: View {
     @ViewBuilder
     private var sourceDetailSection: some View {
         switch sourceTab {
-        case .presets:
-            presetsSection
+        case .suggestions:
+            suggestionsSection
         case .categories:
             categoriesSection
         case .customRules:
@@ -232,39 +222,34 @@ struct HomeFreeformBlockEditorSheet: View {
         }
     }
 
-    // MARK: - 2a. 一键分类模板
+    // MARK: - 2a. 曲库推荐(按曲库里真实有的语种、流派、年代)与常用筛选
 
-    private var presetsSection: some View {
+    /// 不依赖曲库分类的两条通用筛选;「国语流行」这类写死的分类模板不再列出。
+    private static let commonPresets: [HomeFreeformPreset] = [.lossless, .favorites]
+
+    private var suggestionsSection: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 8)], spacing: 8) {
-                ForEach(HomeFreeformPreset.allCases) { preset in
-                    let isSelected = isPresetSelected(preset)
-                    let tint = Color(freeformHex: preset.tintHex) ?? .accentColor
-                    Button {
-                        applyPreset(preset)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: preset.icon)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(isSelected ? .white : tint)
-                            Text(HomeFreeformText.presetTitle(preset))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(isSelected ? .white : .primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 9)
-                        .background(
-                            isSelected ? tint : tint.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
+            if suggestions.isEmpty {
+                Text(HomeFreeformText.string("home_freeform_suggestions_empty"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                HomeFreeformSourceTileGrid(tiles: suggestions.enumerated().map { position, suggestion in
+                    HomeFreeformSourceTile(id: "suggestion.\(position)", title: suggestion.title, icon: suggestion.icon,
+                                           tintHex: suggestion.tintHex, isSelected: isSuggestionSelected(suggestion)) {
+                        applySuggestion(suggestion)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.freeform.editorSheet.preset.\(preset.rawValue)")
-                }
+                })
             }
-            .padding(.vertical, 4)
+            Text(HomeFreeformText.string("home_freeform_common_filters"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HomeFreeformSourceTileGrid(tiles: Self.commonPresets.map { preset in
+                HomeFreeformSourceTile(id: "preset.\(preset.rawValue)", title: HomeFreeformText.presetTitle(preset), icon: preset.icon,
+                                       tintHex: preset.tintHex, isSelected: isPresetSelected(preset)) {
+                    applyPreset(preset)
+                }
+            })
         }
     }
 
@@ -539,8 +524,14 @@ struct HomeFreeformBlockEditorSheet: View {
             }
 
             Menu {
-                Section(HomeFreeformText.string("home_freeform_tab_presets")) {
-                    ForEach(HomeFreeformPreset.allCases.filter { $0 != .chineseHub }) { preset in
+                Section(HomeFreeformText.string("home_freeform_tab_suggestions")) {
+                    ForEach(suggestions.filter { $0.kind != .genre }) { suggestion in
+                        Button(suggestion.title) {
+                            curatedEntries.append(suggestion.curatedEntry())
+                            selectedSource = .curatedGroup(entries: curatedEntries)
+                        }
+                    }
+                    ForEach(Self.commonPresets) { preset in
                         Button {
                             curatedEntries.append(HomeFreeformCuratedEntry(
                                 kind: .presetRule,
@@ -791,13 +782,25 @@ struct HomeFreeformBlockEditorSheet: View {
         }
     }
 
-    private func isPresetSelected(_ preset: HomeFreeformPreset) -> Bool {
-        if preset == .chineseHub {
-            if case .curatedGroup = selectedSource, draftTitle == HomeFreeformText.presetTitle(.chineseHub) {
-                return true
-            }
+    private func isSuggestionSelected(_ suggestion: HomeFreeformLibrarySuggestion) -> Bool {
+        switch selectedSource {
+        case .tagValue(let field, let value, _):
+            return value == suggestion.value && (field == .language ? suggestion.kind == .language : field == .decade && suggestion.kind == .decade)
+        case .genre(let id, _, _):
+            return suggestion.kind == .genre && id == suggestion.targetID
+        default:
             return false
         }
+    }
+
+    private func applySuggestion(_ suggestion: HomeFreeformLibrarySuggestion) {
+        selectedSource = suggestion.source(granularity: granularity)
+        draftTitle = suggestion.title
+        draftTintHex = suggestion.tintHex
+        ensureSupportedStyle(for: selectedSource)
+    }
+
+    private func isPresetSelected(_ preset: HomeFreeformPreset) -> Bool {
         if case .customRule(_, _, let presetID) = selectedSource {
             return presetID == preset.rawValue
         }
@@ -873,10 +876,7 @@ struct HomeFreeformBlockEditorSheet: View {
     }
 
     private func hydrateInitialState() {
-        guard let block = initialBlock else {
-            applyPreset(.mandopop)
-            return
-        }
+        guard let block = initialBlock else { return }
         draftTitle = block.title
         draftSubtitle = block.subtitle
         draftTintHex = block.tintHex
@@ -893,8 +893,9 @@ struct HomeFreeformBlockEditorSheet: View {
         switch block.source {
         case .customRule(let group, let g, let presetID):
             granularity = g
-            if presetID != nil {
-                sourceTab = .presets
+            // 常用筛选回到推荐页选中它;旧版写死的分类模板按规则打开,能看到也能改它匹配的条件。
+            if let presetID, Self.commonPresets.contains(where: { $0.rawValue == presetID }) {
+                sourceTab = .suggestions
             } else {
                 sourceTab = .customRules
                 ruleCombinator = group.combinator
@@ -923,6 +924,14 @@ struct HomeFreeformBlockEditorSheet: View {
         if let reader = PlaybackCatalogAccess.reader(for: library) {
             if let snap = try? await reader.read({ try $0.freeformDimensionsSnapshot(limitPerDimension: 36) }) {
                 dimensions = snap
+            }
+            suggestions = HomeFreeformLibrarySuggestionPolicy.suggestions(
+                languages: dimensions.languages, genres: genres, decades: dimensions.decades, limit: 16
+            )
+            // 新建区块还没挑来源时先选上曲库里最大的那一类。
+            if initialBlock == nil, sourceTab == .suggestions, case .dynamicFeed(.recentlyAddedSongs) = selectedSource,
+               let first = suggestions.first {
+                applySuggestion(first)
             }
             if let loadedArtists = try? await reader.read({ catalog -> [Artist] in
                 let keys = try catalog.artistKeysByStandardName(limit: 60).keys

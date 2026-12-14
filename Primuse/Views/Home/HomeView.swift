@@ -141,119 +141,6 @@ private struct HomeDeferredSection<Content: View>: View {
     }
 }
 
-/// 首页区块的单栏排布:从上往下排、贴前沿,和两栏排布同一条规则——没内容(量出来零高度)的区块
-/// 不占位置,也不占区块间距。有的区块没内容时还留着一个看不见的零高度视图(挂着
-/// `navigationDestination(item:)` 的空分支就是;情景推荐专辑没挑出专辑时正是这样),
-/// `VStackLayout` 照样给它留一份间距,上一块下面就平白多空出一截。
-private struct HomeSingleColumnSectionsLayout: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
-        let sizes = subviews
-            .map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
-            .filter { $0.height > 0 }
-        let height = sizes.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(sizes.count - 1, 0))
-        return CGSize(width: width ?? sizes.map(\.width).max() ?? 0, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        var placedAny = false
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            guard size.height > 0 else {
-                // 没内容的区块放在左上角、按零尺寸摆,和两栏排布一样。
-                subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: .zero)
-                continue
-            }
-            if placedAny { y += spacing }
-            subview.place(
-                at: CGPoint(x: bounds.minX, y: y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: bounds.width, height: size.height)
-            )
-            y += size.height
-            placedAny = true
-        }
-    }
-}
-
-/// 首页区块的两栏排布(iPhone Duo 内屏横握):有内容的区块按量出来的高度分进左右两栏,
-/// 头两块一左一右,之后尽量让两栏底部齐平(`WideCanvasColumnsPolicy.homeColumns`),
-/// 不会因为一栏全是矮的横排、另一栏有大网格而在底下空出半屏。两栏各占一半宽度、各自从上往下排,
-/// 区块贴各栏的前沿。
-/// 单栏时首页用的是同间距的 `HomeSingleColumnSectionsLayout`,两者经 `AnyLayout` 互换,区块的视图身份不变。
-private struct HomeTwoColumnSectionsLayout: Layout {
-    var spacing: CGFloat
-
-    private struct Placement {
-        var index: Int
-        var origin: CGPoint
-        var size: CGSize
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let columnWidth = columnWidth(for: proposal.width, subviews: subviews)
-        let placements = placements(columnWidth: columnWidth, subviews: subviews)
-        let height = placements.map { $0.origin.y + $0.size.height }.max() ?? 0
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? columnWidth * 2
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let columnWidth = columnWidth(for: bounds.width, subviews: subviews)
-        let placed = placements(columnWidth: columnWidth, subviews: subviews)
-        var placedIndices = Set<Int>()
-        for placement in placed {
-            placedIndices.insert(placement.index)
-            subviews[placement.index].place(
-                at: CGPoint(x: bounds.minX + placement.origin.x, y: bounds.minY + placement.origin.y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: columnWidth, height: placement.size.height)
-            )
-        }
-        // 没内容(量出来零高度)的区块不占位置,放在左上角、按零尺寸摆。
-        for index in subviews.indices where !placedIndices.contains(index) {
-            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: .zero)
-        }
-    }
-
-    /// 每栏的宽度:整行的一半。没给宽度时(求理想尺寸)取各区块理想宽度里最宽的。
-    private func columnWidth(for width: CGFloat?, subviews: Subviews) -> CGFloat {
-        if let width, width.isFinite {
-            return max(0, width / 2)
-        }
-        return subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-    }
-
-    private func placements(columnWidth: CGFloat, subviews: Subviews) -> [Placement] {
-        let proposal = ProposedViewSize(width: columnWidth, height: nil)
-        let visible: [(index: Int, size: CGSize)] = subviews.indices.compactMap { index in
-            let size = subviews[index].sizeThatFits(proposal)
-            return size.height > 0 ? (index, size) : nil
-        }
-        let columns = WideCanvasColumnsPolicy.homeColumns(
-            heights: visible.map { Double($0.size.height) },
-            spacing: Double(spacing)
-        )
-        var result: [Placement] = []
-        for (column, members) in [columns.leading, columns.trailing].enumerated() {
-            var y: CGFloat = 0
-            for member in members {
-                let item = visible[member]
-                result.append(Placement(
-                    index: item.index,
-                    origin: CGPoint(x: CGFloat(column) * columnWidth, y: y),
-                    size: item.size
-                ))
-                y += item.size.height + spacing
-            }
-        }
-        return result
-    }
-}
-
 /// 冷启动第一次从骨架(或空白)换成内容时,各区块自上而下错峰入场:每块淡入、上浮几个点,
 /// 一块比一块晚几十毫秒。整个进程只放这一次:之后刷新、换筛选、从设置里打开首页编辑器
 /// 重建出来的区块都直接到位。
@@ -514,26 +401,6 @@ private struct HomeLoadingSkeletonSection: View {
         RoundedRectangle(cornerRadius: height / 2.5, style: .continuous)
             .fill(Self.lineFill)
             .frame(width: width, height: height)
-    }
-}
-
-/// 首页排版拖动时显示的提示胶囊。
-///
-/// 预览在自己的视图图里渲染,这里只用文字和字形,不读任何环境对象。
-private struct HomeSectionDragPreview: View {
-    let title: LocalizedStringKey
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal")
-                .font(.footnote.weight(.semibold))
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
     }
 }
 
@@ -1599,6 +1466,8 @@ struct HomeView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     /// iPhone 才在宽画布(Duo 内屏横握)上把区块排成两栏,iPad 保持原样。
     @Environment(\.pmIsPhoneIdiom) private var isPhoneIdiom
+    @AppStorage(HomeWideArrangement.storageKey) private var wideArrangement: HomeWideArrangement = .automatic
+    @AppStorage(HomeWideSpanOverrides.storageKey) private var wideSpansRawValue = ""
     /// 首页滚动区的尺寸,决定要不要排成两栏。
     @State private var homeCanvasSize: CGSize = .zero
     /// 折叠屏上根视图写入的窗口尺寸(与尺寸等级同一次更新);其它设备为 nil。
@@ -1755,6 +1624,12 @@ struct HomeView: View {
             width: Double(canvas.width),
             height: Double(canvas.height)
         )
+    }
+
+    /// 宽画布(iPad 横屏、Duo 内屏横握)按 `HomeWideBandsLayout` 排:横排占整行,列表、网格两两并排(可在「自定义」里改)。
+    private var usesWideHome: Bool {
+        !editorMode && HomeWideArrangementPolicy.usesWideArrangement(isRegularWidth: sizeClass == .regular,
+            isCompactHeight: heightClass.isCompact, width: Double(homeCanvas.width), height: Double(homeCanvas.height))
     }
 
     private var homeScrollContent: some View {
@@ -2463,6 +2338,7 @@ struct HomeView: View {
                         usesWideMetrics: usesPadMetrics,
                         isCompactHeight: heightClass.isCompact,
                         horizontalInset: 20,
+                        allowsWideArrangement: usesWideHome,
                         cardSurface: homeCardSurface,
                         onOpenSlice: { pushedFreeformRoute = .slice($0) },
                         onOpenBuiltin: { pushedFreeformRoute = .builtin($0) },
@@ -2503,15 +2379,17 @@ struct HomeView: View {
         let sectionLayout = homeLayout
         let sectionOrder = homeSectionOrder
         let revealsEntrance = !editorMode && HomeColdStartEntrance.isRevealing
-        let layout = twoColumns
-            ? AnyLayout(HomeTwoColumnSectionsLayout(spacing: 24))
+        let wideSpans = usesWideHome ? HomeWideSpanOverrides.decode(wideSpansRawValue) : nil
+        let layout = wideSpans != nil
+            ? AnyLayout(HomeWideBandsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
         // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
         let face = activeHomeFilter?.rawValue ?? "overview"
         return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
             face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
             canvasWidth: homeCanvas.width, isEnabled: !editorMode
-        )) { section in
+        ), wideSpan: { section in wideSpans.map { HomeWideArrangementPolicy.isFullSpan(section,
+            style: sectionLayout.style(for: section), overrides: $0, arrangement: wideArrangement) } }) { section in
             homeSectionRow(section, books: books)
                 // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
                 .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
@@ -2529,8 +2407,8 @@ struct HomeView: View {
         .transformEnvironment(\.pmVerticalBarOverlap) { overlap in
             if twoColumns { overlap = 0 }
         }
-        // iPhone Duo 开合、内屏转屏时单栏 ⇄ 两栏:各区块从原位置滑到新位置。
-        .pmLayoutSwitchAnimation(twoColumns)
+        // iPhone Duo 开合、转屏时单栏 ⇄ 宽画布:各区块从原位置滑到新位置。
+        .pmLayoutSwitchAnimation(wideSpans != nil)
     }
 
     /// 分区本身经 `HomeDeferredSection` 推迟构造，别直接内联回来（见那个类型的说明）；
@@ -2772,27 +2650,6 @@ struct HomeView: View {
         homeSectionLayoutRawValue = configuration.encoded()
     }
 
-    private func moveSection(_ section: HomeSectionKind, by offset: Int) {
-        var order = homeSectionOrder
-        guard let from = order.firstIndex(of: section) else { return }
-        let to = from + offset
-        guard order.indices.contains(to) else { return }
-        order.swapAt(from, to)
-        homeSectionOrderRawValue = HomeSectionConfiguration.encode(order)
-    }
-
-    /// 把 `moved` 放到 `target` 原来的位置上。拖放只给得到「落在谁身上」,具体是
-    /// 插到前面还是后面由两者当前的先后决定,这样上拖下拖都落在手指所指那一块。
-    private func moveSection(_ moved: HomeSectionKind, onto target: HomeSectionKind) {
-        guard moved != target else { return }
-        var order = homeSectionOrder
-        guard let from = order.firstIndex(of: moved),
-              let to = order.firstIndex(of: target) else { return }
-        order.remove(at: from)
-        order.insert(moved, at: to)
-        homeSectionOrderRawValue = HomeSectionConfiguration.encode(order)
-    }
-
     /// 编辑态里一块的外框:一层底色加虚线描边,隐藏的块整体压暗。
     private func editorBlockFrame<Content: View>(
         visible: Bool,
@@ -2952,25 +2809,8 @@ struct HomeView: View {
                         .allowsHitTesting(false)
                 }
             }
-            // 拖动会把内容搬进独立的预览宿主,那里拿不到本页注入的环境对象,
-            // 区块里读 MusicLibrary / HomeDiscoveryModel 之类的子视图会当场闪退。
-            // 给一个只有区块名字的轻量预览,整块内容就不会在那个宿主里重新渲染。
-            .draggable(section.rawValue) {
-                HomeSectionDragPreview(title: section.title)
-            }
-            .dropDestination(for: String.self) { items, _ in
-                guard let raw = items.first, let moved = HomeSectionKind(rawValue: raw) else { return false }
-                pmWithAnimation(.list) { moveSection(moved, onto: section) }
-                return true
-            }
-            .contextMenu {
-                Button {
-                    pmWithAnimation(.list) { moveSection(section, by: -1) }
-                } label: { Label("home_edit_move_up", systemImage: "arrow.up") }
-                Button {
-                    pmWithAnimation(.list) { moveSection(section, by: 1) }
-                } label: { Label("home_edit_move_down", systemImage: "arrow.down") }
-            }
+            // 长按打开「调整顺序」面板(整块拖着满页跑太难对准,面板里一屏看完整页的先后)。
+            .homeArrangeOnLongPress(id: section.rawValue)
         } else {
             homeSectionContent(section, books: books)
         }
@@ -3869,7 +3709,7 @@ struct HomeView: View {
             placeholders.contains($0) || ($0 == .startListening && hasResume) || ($0 == .continueSpaces && hasSavedQueue)
         }
         let layout = usesTwoColumnHome
-            ? AnyLayout(HomeTwoColumnSectionsLayout(spacing: 24))
+            ? AnyLayout(HomeWideBandsLayout(spacing: 24, unmarkedIsFull: false))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: 24))
         return VStack(alignment: .leading, spacing: 24) {
             if showHero {

@@ -171,9 +171,13 @@ extension HomeFaceStagingSession {
 }
 
 /// 首页各区块的排布外层：照 `layout` 排，每块套一层，先占位的先画同高度的空白。
+///
+/// `wideSpan` 给出每块在宽画布上占整行(true)还是半栏(false),nil 是不标。标记打在每块这一层
+/// (排布容器的直接子视图)上:打在区块内容里的话,隔着外面这层套子和量尺寸的修饰符,排布容器读不到。
 struct HomeStagedSections<Row: View>: View {
     let layout: AnyLayout
     let sections: [HomeSectionKind]
+    let wideSpan: (HomeSectionKind) -> Bool?
     @ViewBuilder let row: (HomeSectionKind) -> Row
     @State private var session: HomeFaceStagingSession
 
@@ -181,10 +185,12 @@ struct HomeStagedSections<Row: View>: View {
         layout: AnyLayout,
         sections: [HomeSectionKind],
         staging: HomeFaceStaging.Context,
+        wideSpan: @escaping (HomeSectionKind) -> Bool? = { _ in nil },
         @ViewBuilder row: @escaping (HomeSectionKind) -> Row
     ) {
         self.layout = layout
         self.sections = sections
+        self.wideSpan = wideSpan
         self.row = row
         // 只在这一面第一次建出来时用到；之后首页重画传进来的新值被 SwiftUI 丢掉，这一面一直用最初那一份。
         _session = State(initialValue: HomeFaceStagingSession(context: staging, sections: sections))
@@ -196,6 +202,7 @@ struct HomeStagedSections<Row: View>: View {
                 HomeStagedSectionSlot(section: section, session: session) {
                     row(section)
                 }
+                .layoutValue(key: HomeWideSpanLayoutKey.self, value: wideSpan(section))
             }
         }
         .task { await session.buildDeferredSections() }

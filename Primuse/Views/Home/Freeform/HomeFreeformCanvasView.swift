@@ -11,6 +11,13 @@ struct HomeFreeformCanvasView: View {
     var usesWideMetrics: Bool = false
     var isCompactHeight: Bool = false
     var horizontalInset: CGFloat = 20
+    /// 宿主说这一刻可以按宽画布排(iOS 首页是 iPad 横屏、Duo 横握);画布自己还要够宽才排。
+    /// Mac 的首页窗口只看画布宽度,默认就允许。
+    #if os(macOS)
+    var allowsWideArrangement = true
+    #else
+    var allowsWideArrangement = false
+    #endif
     var cardSurface: Color
     var onOpenSlice: (HomeFreeformSliceDestination) -> Void
     var onOpenBuiltin: (HomeFreeformBuiltinDestination) -> Void = { _ in }
@@ -27,108 +34,65 @@ struct HomeFreeformCanvasView: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(RadioStationsStore.self) private var radioStore
     @State private var discoveryFallback = HomeDiscoveryModel()
+    @State private var canvasWidth: CGFloat = 0
 
     private var visibleBlocks: [HomeFreeformBlock] {
         editorMode ? scheme.blocks : scheme.blocks.filter(\.isVisible)
     }
 
+    /// Mac 的区块不带左右留白,两栏之间要留一道缝;iOS 各区块自己有留白。
+    private var columnSpacing: CGFloat { horizontalInset > 0 ? 0 : 24 }
+
+    /// 按宽画布排:横排占整行,列表、网格两两并排(`HomeWideBandsLayout`)。编辑态始终单栏。
+    private var usesWideArrangement: Bool {
+        !editorMode && allowsWideArrangement && Double(canvasWidth) >= HomeWideArrangementPolicy.minimumWidth
+    }
+
     var body: some View {
+        let wide = usesWideArrangement
+        let layout = wide
+            ? AnyLayout(HomeWideBandsLayout(spacing: 24, columnSpacing: columnSpacing))
+            : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
+        // 半栏够宽(iPad 横屏约 600 点)时仍按宽尺寸取卡片大小,窄了(Mac 小窗口)按手机的取。
+        let halfIsWide = (canvasWidth - columnSpacing) / 2 >= 540
         VStack(alignment: .leading, spacing: editorMode ? 12 : 24) {
             if editorMode {
-                editorTopControls
+                HomeFreeformEditorTopControls(
+                    horizontalInset: horizontalInset,
+                    canAddBlock: scheme.blocks.count < HomeFreeformPolicy.maximumBlocksPerScheme,
+                    onAddBlock: { onRequestAddBlock?() },
+                    onAddSuggestion: { suggestion in
+                        let block = suggestion.makeBlock(style: HomeFreeformPolicy.defaultStyle(for: suggestion.source()))
+                        pmWithAnimation(.list) { mutateScheme { $0.addBlock(block) } }
+                    }
+                )
             }
 
             if visibleBlocks.isEmpty {
                 emptyCanvasView
             } else {
-                ForEach(visibleBlocks) { block in
-                    blockRow(block)
+                layout {
+                    ForEach(visibleBlocks) { block in
+                        let isFull = !wide || HomeWideArrangementPolicy.isFullSpan(block, arrangement: scheme.wideArrangement)
+                        blockRow(block, usesWideMetrics: usesWideMetrics && (isFull || halfIsWide))
+                            .homeWideSpan(isFull: isFull)
+                    }
                 }
+                .pmLayoutSwitchAnimation(wide)
             }
 
             if editorMode, !visibleBlocks.isEmpty {
                 addBlockFooterCard
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { canvasWidth = $0 }
         .accessibilityIdentifier("home.freeform.canvas")
     }
-
-    private static let quickPresets: [HomeFreeformPreset] = [
-        .mandopop, .cantopop, .chineseHub, .nineties, .lossless
-    ]
 
     private func mutateScheme(_ transform: (inout HomeFreeformScheme) -> Void) {
         var updated = scheme
         transform(&updated)
         onUpdateScheme?(updated)
-    }
-
-    // MARK: - 编辑态顶部快捷栏
-
-    private var editorTopControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Button {
-                    onRequestAddBlock?()
-                } label: {
-                    Label(HomeFreeformText.string("home_freeform_add_block"), systemImage: "plus")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .accessibilityIdentifier("home.freeform.addBlock")
-
-                Spacer(minLength: 8)
-
-                #if os(iOS)
-                Menu {
-                    Toggle(
-                        HomeFreeformText.string("home_freeform_show_space_bar"),
-                        isOn: Binding(
-                            get: { scheme.showsSpaceFilterBar },
-                            set: { val in mutateScheme { $0.showsSpaceFilterBar = val } }
-                        )
-                    )
-                    Toggle(
-                        HomeFreeformText.string("home_freeform_show_classic_hero"),
-                        isOn: Binding(
-                            get: { scheme.showsClassicHero },
-                            set: { val in mutateScheme { $0.showsClassicHero = val } }
-                        )
-                    )
-                } label: {
-                    Label(HomeFreeformText.string("home_freeform_page_chrome"), systemImage: "rectangle.topthird.inset.filled")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                #endif
-            }
-            .padding(.horizontal, horizontalInset)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Self.quickPresets) { preset in
-                        Button {
-                            let block = preset.makeBlock(localizedTitle: HomeFreeformText.presetTitle)
-                            pmWithAnimation(.list) {
-                                mutateScheme { $0.addBlock(block) }
-                            }
-                        } label: {
-                            Label(HomeFreeformText.presetTitle(preset), systemImage: "plus.circle.fill")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .accessibilityIdentifier("home.freeform.quickPreset.\(preset.rawValue)")
-                    }
-                }
-                .padding(.horizontal, horizontalInset)
-            }
-        }
     }
 
     private var emptyCanvasView: some View {
@@ -183,7 +147,7 @@ struct HomeFreeformCanvasView: View {
     // MARK: - 单个区块包装
 
     @ViewBuilder
-    private func blockRow(_ block: HomeFreeformBlock) -> some View {
+    private func blockRow(_ block: HomeFreeformBlock, usesWideMetrics: Bool) -> some View {
         let blockView = HomeFreeformBlockSectionView(
             block: block,
             snapshot: snapshot,
@@ -211,20 +175,8 @@ struct HomeFreeformCanvasView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .draggable(block.id) {
-                Text(HomeFreeformDataResolver.defaultTitle(for: block))
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-            }
-            .dropDestination(for: String.self) { items, _ in
-                guard let movedID = items.first, movedID != block.id else { return false }
-                pmWithAnimation(.list) {
-                    mutateScheme { $0.moveBlock(id: movedID, onto: block.id) }
-                }
-                return true
-            }
+            // 长按打开「调整顺序」面板,整页的先后一屏看完。
+            .homeArrangeOnLongPress(id: block.id)
         } else {
             blockView
         }

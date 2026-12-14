@@ -440,14 +440,12 @@ private struct FreeformToolbarPreviewHarness: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    HomeFreeformSchemeMenuButton(
-                        workspaceRawValue: $rawWorkspace,
-                        onRequestCreateScheme: { _ in },
-                        onRequestRenameScheme: { _ in },
-                        onRequestDeleteScheme: { _ in }
-                    )
+                    HomeFreeformSchemeMenuButton(workspaceRawValue: $rawWorkspace)
                     Button {} label: {
-                        Image(systemName: "plus")
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    Button {} label: {
+                        Image(systemName: "slider.horizontal.3")
                     }
                 }
             }

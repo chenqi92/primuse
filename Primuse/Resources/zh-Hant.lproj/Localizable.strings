@@ -1422,7 +1422,7 @@
 "home_settings_sections_label" = "顯示的區塊";
 "home_settings_restore_default_order" = "恢復預設順序";
 "interface_editor_unavailable" = "先開啟一次首頁，再回來編輯。";
-"home_editor_hint" = "拖動區塊可調整順序。用按鈕切換排布、加減項目數或隱藏該區塊。";
+"home_editor_hint" = "長按區塊或點右上角的 ↑↓ 調整順序。用按鈕切換排布、加減項目數或隱藏該區塊。";
 "home_edit_move_up" = "上移";
 "home_edit_move_down" = "下移";
 "home_settings_restore_all" = "恢復預設版面";

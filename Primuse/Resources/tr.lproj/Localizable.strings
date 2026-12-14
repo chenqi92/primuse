@@ -730,7 +730,7 @@
 "home_settings_sections_label" = "Görünen bloklar";
 "home_settings_restore_default_order" = "Varsayılan sırayı geri yükle";
 "interface_editor_unavailable" = "Ana ekranı bir kez açın, sonra düzenlemek için geri dönün.";
-"home_editor_hint" = "Sıralamayı değiştirmek için bir bloğu sürükleyin. Düğmelerle düzenini, öğe sayısını değiştirin veya gizleyin.";
+"home_editor_hint" = "Sıralamak için bir bloğa uzun basın veya üstteki ↑↓ düğmesine dokunun. Düğmelerle düzenini, öğe sayısını değiştirin veya gizleyin.";
 "home_edit_move_up" = "Yukarı taşı";
 "home_edit_move_down" = "Aşağı taşı";
 "home_settings_restore_all" = "Varsayılan düzeni geri yükle";

@@ -1708,7 +1708,7 @@
 "home_settings_sections_label" = "Blocs affichés";
 "home_settings_restore_default_order" = "Rétablir l’ordre par défaut";
 "interface_editor_unavailable" = "Ouvrez l’accueil une fois, puis revenez pour le modifier.";
-"home_editor_hint" = "Faites glisser un bloc pour le réordonner. Les boutons changent sa disposition, son nombre d’éléments ou le masquent.";
+"home_editor_hint" = "Appuyez longuement sur un bloc ou touchez ↑↓ en haut pour le réordonner. Les boutons changent sa disposition, son nombre d’éléments ou le masquent.";
 "home_edit_move_up" = "Déplacer vers le haut";
 "home_edit_move_down" = "Déplacer vers le bas";
 "home_settings_restore_all" = "Rétablir la disposition par défaut";

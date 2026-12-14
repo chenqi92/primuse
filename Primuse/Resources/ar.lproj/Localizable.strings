@@ -1636,7 +1636,7 @@
 "home_settings_sections_label" = "الكتل الظاهرة";
 "home_settings_restore_default_order" = "استعادة الترتيب الافتراضي";
 "interface_editor_unavailable" = "افتح الشاشة الرئيسية مرة واحدة ثم عد لتحريرها.";
-"home_editor_hint" = "اسحب كتلة لإعادة ترتيبها. استخدم الأزرار لتغيير تخطيطها أو عدد عناصرها أو إخفائها.";
+"home_editor_hint" = "اضغط مطولًا على كتلة أو اضغط ↑↓ في الأعلى لإعادة ترتيبها. استخدم الأزرار لتغيير تخطيطها أو عدد عناصرها أو إخفائها.";
 "home_edit_move_up" = "تحريك لأعلى";
 "home_edit_move_down" = "تحريك لأسفل";
 "home_settings_restore_all" = "استعادة التخطيط الافتراضي";

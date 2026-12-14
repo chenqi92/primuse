@@ -433,6 +433,8 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
     public var sortOrder: HomeFreeformSortOrder
     public var tapBehavior: HomeFreeformTapBehavior
     public var source: HomeFreeformBlockSource
+    /// 宽画布(iPad 横屏、iPhone Duo 横握)上占整行还是半栏;自动时跟着方案的 `wideArrangement`。
+    public var wideSpan: HomeWideSpan
 
     public init(
         id: String = UUID().uuidString,
@@ -449,6 +451,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         coverSize: HomeCoverSize = .large,
         sortOrder: HomeFreeformSortOrder = .recentlyAdded,
         tapBehavior: HomeFreeformTapBehavior = .automatic,
+        wideSpan: HomeWideSpan = .automatic,
         source: HomeFreeformBlockSource
     ) {
         self.id = id
@@ -466,12 +469,13 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         self.coverSize = coverSize
         self.sortOrder = sortOrder
         self.tapBehavior = tapBehavior
+        self.wideSpan = wideSpan
         self.source = source
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, iconName, tintHex, isVisible, showsHeader
-        case displayStyle, itemLimit, rowCount, columnCount, coverSize, sortOrder, tapBehavior, source
+        case displayStyle, itemLimit, rowCount, columnCount, coverSize, sortOrder, tapBehavior, source, wideSpan
     }
 
     public init(from decoder: Decoder) throws {
@@ -494,6 +498,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
             coverSize: (try? container.decode(HomeCoverSize.self, forKey: .coverSize)) ?? .large,
             sortOrder: (try? container.decode(HomeFreeformSortOrder.self, forKey: .sortOrder)) ?? .recentlyAdded,
             tapBehavior: (try? container.decode(HomeFreeformTapBehavior.self, forKey: .tapBehavior)) ?? .automatic,
+            wideSpan: (try? container.decode(HomeWideSpan.self, forKey: .wideSpan)) ?? .automatic,
             source: source
         )
     }
@@ -507,6 +512,8 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
     public var showsSpaceFilterBar: Bool
     /// 默认隐藏原首页顶部欢迎轮播,可按需开启。
     public var showsClassicHero: Bool
+    /// 宽画布(iPad 横屏、iPhone Duo 横握、Mac 宽窗口)上区块怎么排。
+    public var wideArrangement: HomeWideArrangement
     public var blocks: [HomeFreeformBlock]
 
     public init(
@@ -514,17 +521,19 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
         name: String,
         showsSpaceFilterBar: Bool = false,
         showsClassicHero: Bool = false,
+        wideArrangement: HomeWideArrangement = .automatic,
         blocks: [HomeFreeformBlock] = []
     ) {
         self.id = id
         self.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         self.showsSpaceFilterBar = showsSpaceFilterBar
         self.showsClassicHero = showsClassicHero
+        self.wideArrangement = wideArrangement
         self.blocks = Array(blocks.prefix(HomeFreeformPolicy.maximumBlocksPerScheme))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, showsSpaceFilterBar, showsClassicHero, blocks
+        case id, name, showsSpaceFilterBar, showsClassicHero, wideArrangement, blocks
     }
 
     public init(from decoder: Decoder) throws {
@@ -534,6 +543,7 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
             name: (try? container.decode(String.self, forKey: .name)) ?? "",
             showsSpaceFilterBar: (try? container.decode(Bool.self, forKey: .showsSpaceFilterBar)) ?? false,
             showsClassicHero: (try? container.decode(Bool.self, forKey: .showsClassicHero)) ?? false,
+            wideArrangement: (try? container.decode(HomeWideArrangement.self, forKey: .wideArrangement)) ?? .automatic,
             blocks: (try? container.decode([HomeFreeformBlock].self, forKey: .blocks)) ?? []
         )
     }

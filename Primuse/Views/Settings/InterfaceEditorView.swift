@@ -6,6 +6,9 @@ import PrimuseKit
 ///
 /// 用的是环境里那份首页模型，不是新建一个 —— 编辑时看到的必须就是用户首页的
 /// 真实内容和真实快照，另起一份会显示出不一样的东西。
+///
+/// 右上角三样：方案切换（默认首页与各套自由排版按名字切换）、调整顺序、自定义（当前方案的设置与新建方案）。
+/// 长按编辑页里的任意区块也会打开调整顺序面板，并定位到那一块。
 struct HomeInterfaceEditor: View {
     // 可选取值：环境里没有首页模型时（理论上不会发生，设置页就挂在首页那棵树
     // 下面）宁可给一句提示，也不要因为强制解包直接崩在设置里。
@@ -16,8 +19,8 @@ struct HomeInterfaceEditor: View {
     @AppStorage(HomeCoverSize.legacyStorageKey) private var legacyCoverSize: HomeCoverSize = .large
     @AppStorage(HomeHeroStyle.storageKey) private var heroStyle: HomeHeroStyle = .carousel
     @AppStorage(HomeFreeformWorkspace.storageKey) private var freeformRawValue = ""
-    @State private var showsRestoreConfirm = false
-    @State private var schemeDialogs = HomeFreeformSchemeDialogState()
+    @State private var showsCustomizeSheet = false
+    @State private var arrangeRequest: HomeArrangeSheetRequest?
     @State private var showsAddBlockSheet = false
     @State private var editingBlock: HomeFreeformBlock?
     @State private var spokenWordBooks = SpokenWordBooksModel()
@@ -41,64 +44,42 @@ struct HomeInterfaceEditor: View {
                 )
             }
         }
+        .environment(\.homeArrangeRequest, { id in
+            arrangeRequest = HomeArrangeSheetRequest(focusedID: id)
+        })
         .navigationTitle("interface_editor_home")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                HomeFreeformSchemeMenuButton(
-                    workspaceRawValue: $freeformRawValue,
-                    onRequestCreateScheme: { usesStarter in
-                        schemeDialogs.beginCreate(
-                            usesStarter: usesStarter,
-                            existingCount: freeformWorkspace.schemes.count
-                        )
-                    },
-                    onRequestRenameScheme: { schemeDialogs.beginRename($0) },
-                    onRequestDeleteScheme: { schemeDialogs.beginDelete($0) }
-                )
+                HomeFreeformSchemeMenuButton(workspaceRawValue: $freeformRawValue)
 
-                if workspace.activeFreeformScheme != nil {
-                    Button {
-                        showsAddBlockSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityIdentifier("interfaceEditor.home.addFreeformBlock")
-                } else {
-                    Button(role: .destructive) {
-                        showsRestoreConfirm = true
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                    }
-                    .accessibilityLabel(Text("home_settings_restore_all"))
-                    .accessibilityIdentifier("interfaceEditor.home.restore")
-                    // 挂在工具栏的按钮上，弹框从按钮长出来。
-                    .confirmationDialog(
-                        "home_settings_restore_all",
-                        isPresented: $showsRestoreConfirm,
-                        titleVisibility: .visible
-                    ) {
-                        Button("home_settings_restore_all", role: .destructive) {
-                            sectionOrderRawValue = HomeSectionConfiguration.encode(
-                                HomeSectionConfiguration.defaultOrder
-                            )
-                            sectionLayoutRawValue = ""
-                            // 各块的封面大小在上面那份布局里;老版本的全局大小也放回「大」,否则没单独调过的块还跟着它。
-                            legacyCoverSize = .large
-                            heroStyle = .carousel
-                            // 关掉的区块重新显示,收藏里拿掉的「我喜欢」放回来:只恢复顺序和样式的话,
-                            // 删过东西的人点了这里什么也看不出变化。
-                            HomeView.restoreDefaultSectionVisibility()
-                            FavoriteCollectionStore.shared.restoreDefaultEntries(library: library)
-                        }
-                        Button("cancel", role: .cancel) {}
-                    } message: {
-                        Text("home_settings_restore_all_message")
-                    }
+                Button {
+                    arrangeRequest = HomeArrangeSheetRequest(focusedID: nil)
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
                 }
+                .accessibilityLabel(Text(HomeFreeformText.string("home_arrange_title")))
+                .accessibilityIdentifier("interfaceEditor.home.arrange")
+
+                Button {
+                    showsCustomizeSheet = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .accessibilityLabel(Text(HomeFreeformText.string("home_freeform_customize")))
+                .accessibilityIdentifier("interfaceEditor.home.customize")
             }
         }
-        .modifier(HomeFreeformSchemeDialogsModifier(dialogs: schemeDialogs, workspaceRawValue: $freeformRawValue))
+        .sheet(isPresented: $showsCustomizeSheet) {
+            HomeLayoutSchemeSettingsSheet(onRestoreClassicDefaults: restoreClassicDefaults)
+        }
+        .sheet(item: $arrangeRequest) { request in
+            if workspace.isFreeformActive {
+                HomeFreeformArrangeSheet(focusedID: request.focusedID)
+            } else {
+                HomeClassicArrangeSheet(focusedID: request.focusedID)
+            }
+        }
         .sheet(isPresented: $showsAddBlockSheet) {
             HomeFreeformBlockEditorSheet(initialBlock: nil) { newBlock in
                 mutateActiveScheme { $0.addBlock(newBlock) }
@@ -135,11 +116,30 @@ struct HomeInterfaceEditor: View {
         .spokenWordBooksRefresh(model: spokenWordBooks)
     }
 
+    /// 默认首页的「恢复默认」：顺序、各块样式、封面大小、主视觉样式、显隐开关和收藏里的「我喜欢」都放回来。
+    private func restoreClassicDefaults() {
+        sectionOrderRawValue = HomeSectionConfiguration.encode(HomeSectionConfiguration.defaultOrder)
+        sectionLayoutRawValue = ""
+        // 各块的封面大小在上面那份布局里;老版本的全局大小也放回「大」,否则没单独调过的块还跟着它。
+        legacyCoverSize = .large
+        heroStyle = .carousel
+        // 关掉的区块重新显示,收藏里拿掉的「我喜欢」放回来:只恢复顺序和样式的话,
+        // 删过东西的人点了这里什么也看不出变化。
+        HomeView.restoreDefaultSectionVisibility()
+        FavoriteCollectionStore.shared.restoreDefaultEntries(library: library)
+    }
+
     private func mutateActiveScheme(_ mutation: (inout HomeFreeformScheme) -> Void) {
         var next = HomeFreeformWorkspace.decode(freeformRawValue)
         next.updateActiveScheme(mutation)
         freeformRawValue = next.encoded()
     }
+}
+
+/// 打开一次「调整顺序」面板;`focusedID` 是长按的那一块,从按钮打开时为 nil。
+struct HomeArrangeSheetRequest: Identifiable {
+    let id = UUID()
+    let focusedID: String?
 }
 #endif
 

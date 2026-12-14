@@ -714,6 +714,9 @@ final class InterfaceLayoutSync {
         HomeSectionLayoutConfiguration.storageKey,
         HomeFilterBarConfiguration.storageKey,
         HomeFilterBarConfiguration.showsLibrarySectionsKey,
+        // 宽画布(iPad 横屏、Duo 横握)上默认首页怎么排、各块占整行还是半栏(自由排版的随方案走)。
+        HomeWideArrangement.storageKey,
+        HomeWideSpanOverrides.storageKey,
         // 极简模式顶栏几格的顺序与开关(「顶部切换」,外观设置与首页编辑里改)
         MinimalTopTabConfiguration.storageKey,
         HomeSubtabPresentation.pullDownKey,

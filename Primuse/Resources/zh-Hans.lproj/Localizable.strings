@@ -1502,7 +1502,7 @@
 "home_settings_sections_label" = "显示的区块";
 "home_settings_restore_default_order" = "恢复默认顺序";
 "interface_editor_unavailable" = "先打开一次首页，再回来编辑。";
-"home_editor_hint" = "拖动区块可调整顺序。用按钮切换排布、加减条目数或隐藏该块。";
+"home_editor_hint" = "长按区块或点右上角的 ↑↓ 调整顺序。用按钮切换排布、加减条目数或隐藏该块。";
 "home_edit_move_up" = "上移";
 "home_edit_move_down" = "下移";
 "home_settings_restore_all" = "恢复默认布局";

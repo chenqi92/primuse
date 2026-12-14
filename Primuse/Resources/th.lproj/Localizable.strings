@@ -1636,7 +1636,7 @@
 "home_settings_sections_label" = "บล็อกที่แสดง";
 "home_settings_restore_default_order" = "คืนค่าลำดับเริ่มต้น";
 "interface_editor_unavailable" = "เปิดหน้าแรกหนึ่งครั้ง แล้วกลับมาแก้ไข";
-"home_editor_hint" = "ลากบล็อกเพื่อจัดลำดับใหม่ ใช้ปุ่มเพื่อเปลี่ยนเลย์เอาต์ จำนวนรายการ หรือซ่อนบล็อก";
+"home_editor_hint" = "แตะค้างที่บล็อกหรือแตะ ↑↓ ด้านบนเพื่อจัดลำดับใหม่ ใช้ปุ่มเพื่อเปลี่ยนเลย์เอาต์ จำนวนรายการ หรือซ่อนบล็อก";
 "home_edit_move_up" = "ย้ายขึ้น";
 "home_edit_move_down" = "ย้ายลง";
 "home_settings_restore_all" = "คืนค่าเลย์เอาต์เริ่มต้น";

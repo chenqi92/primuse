@@ -1636,7 +1636,7 @@
 "home_settings_sections_label" = "Bloques visibles";
 "home_settings_restore_default_order" = "Restablecer el orden predeterminado";
 "interface_editor_unavailable" = "Abre Inicio una vez y vuelve para editarlo.";
-"home_editor_hint" = "Arrastra un bloque para reordenarlo. Con los botones cambias su diseño, su número de elementos o lo ocultas.";
+"home_editor_hint" = "Mantén presionado un bloque o toca ↑↓ arriba para reordenarlo. Con los botones cambias su diseño, su número de elementos o lo ocultas.";
 "home_edit_move_up" = "Mover arriba";
 "home_edit_move_down" = "Mover abajo";
 "home_settings_restore_all" = "Restablecer el diseño predeterminado";

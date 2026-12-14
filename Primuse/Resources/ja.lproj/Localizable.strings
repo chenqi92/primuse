@@ -1709,7 +1709,7 @@
 "home_settings_sections_label" = "表示するブロック";
 "home_settings_restore_default_order" = "既定の並び順に戻す";
 "interface_editor_unavailable" = "一度ホームを開いてから戻って編集してください。";
-"home_editor_hint" = "ブロックをドラッグすると並べ替えられます。ボタンでレイアウトや表示数の変更、非表示ができます。";
+"home_editor_hint" = "ブロックを長押しするか上部の ↑↓ で並べ替えられます。ボタンでレイアウトや表示数の変更、非表示ができます。";
 "home_edit_move_up" = "上へ移動";
 "home_edit_move_down" = "下へ移動";
 "home_settings_restore_all" = "レイアウトを既定に戻す";

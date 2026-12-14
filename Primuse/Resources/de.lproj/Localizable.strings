@@ -1708,7 +1708,7 @@
 "home_settings_sections_label" = "Sichtbare Blöcke";
 "home_settings_restore_default_order" = "Standardreihenfolge wiederherstellen";
 "interface_editor_unavailable" = "Öffne einmal den Startbildschirm und komm dann zum Bearbeiten zurück.";
-"home_editor_hint" = "Ziehe einen Block, um ihn umzusortieren. Über die Tasten änderst du Anordnung und Anzahl oder blendest ihn aus.";
+"home_editor_hint" = "Drücke lange auf einen Block oder tippe oben auf ↑↓, um umzusortieren. Über die Tasten änderst du Anordnung und Anzahl oder blendest ihn aus.";
 "home_edit_move_up" = "Nach oben";
 "home_edit_move_down" = "Nach unten";
 "home_settings_restore_all" = "Standardanordnung wiederherstellen";

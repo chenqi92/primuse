@@ -3,13 +3,11 @@ import PrimuseKit
 import SwiftUI
 
 /// macOS「设置 › 外观 › 首页」的布局方案切换行与自由区块管理组。
+///
+/// 切换菜单只列「默认首页」和各套方案的名字;新建、改名、复制、删除方案和每套方案自己的设置在「自定义」面板里。
 struct MacHomeFreeformModeRow: View {
     @AppStorage(HomeFreeformWorkspace.storageKey) private var workspaceRawValue = ""
-    @State private var dialogs = HomeFreeformSchemeDialogState()
-
-    private var workspace: HomeFreeformWorkspace {
-        HomeFreeformWorkspace.decode(workspaceRawValue)
-    }
+    @State private var showsCustomizeSheet = false
 
     var body: some View {
         MacSTGroup {
@@ -17,18 +15,23 @@ struct MacHomeFreeformModeRow: View {
                 HomeFreeformText.string("home_freeform_layout_scheme_label"),
                 divider: false
             ) {
-                HomeFreeformSchemeMenuButton(
-                    workspaceRawValue: $workspaceRawValue,
-                    onRequestCreateScheme: { usesStarter in
-                        dialogs.beginCreate(usesStarter: usesStarter, existingCount: workspace.schemes.count)
-                    },
-                    onRequestRenameScheme: { dialogs.beginRename($0) },
-                    onRequestDeleteScheme: { dialogs.beginDelete($0) }
-                )
+                HStack(spacing: 8) {
+                    HomeFreeformSchemeMenuButton(workspaceRawValue: $workspaceRawValue)
+                    MacSTButton(
+                        title: HomeFreeformText.string("home_freeform_customize"),
+                        systemImage: "slider.horizontal.3"
+                    ) {
+                        showsCustomizeSheet = true
+                    }
+                    .accessibilityIdentifier("interfaceEditor.home.customize")
+                }
             }
             .settingsAnchor("home.freeformMode")
         }
-        .modifier(HomeFreeformSchemeDialogsModifier(dialogs: dialogs, workspaceRawValue: $workspaceRawValue))
+        .sheet(isPresented: $showsCustomizeSheet) {
+            // Mac 的默认首页在设置别处恢复默认,这里不再放一份。
+            HomeLayoutSchemeSettingsSheet(onRestoreClassicDefaults: nil)
+        }
     }
 }
 
@@ -84,6 +87,24 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                                 }
                                 .frame(width: 112)
                             }
+
+                            // 窗口够宽时这一块占整行还是半栏;跟随方案时按方案的宽屏排布。
+                            Menu {
+                                Picker(HomeFreeformText.string("home_wide_span_label"), selection: Binding(
+                                    get: { block.wideSpan },
+                                    set: { span in mutateScheme { $0.updateBlock(id: block.id) { $0.wideSpan = span } } }
+                                )) {
+                                    ForEach(HomeWideSpan.allCases) { span in
+                                        Text(HomeFreeformText.string(span.titleKey)).tag(span)
+                                    }
+                                }
+                                .pickerStyle(.inline)
+                            } label: {
+                                Image(systemName: block.wideSpan.icon)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .help(HomeFreeformText.string("home_wide_span_label"))
 
                             Button {
                                 editingBlock = block

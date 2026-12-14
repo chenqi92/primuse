@@ -23,20 +23,25 @@ final class HomeFreeformUITests: XCTestCase {
             self.restoreClassicHomeAndCleanSchemes(app, candidateNames: createdSchemeNames)
         }
 
-        // 1. 进入「设置 › 外观 › 首页」，校验右上角布局切换胶囊与恢复按钮并存且不重叠、不挤压标题
+        // 1. 进入「设置 › 外观 › 首页」，校验右上角方案切换胶囊、调整顺序、自定义三颗按钮并存且不重叠、不挤压标题
         app.launchEnvironment["PRIMUSE_OPEN_SETTINGS"] = "home.order"
         app.launch()
 
         let switcher = app.buttons["interfaceEditor.home.layoutSwitcher"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 45), "设置 › 外观 › 首页右上角必须显示布局方案切换菜单")
-        let restore = app.buttons["interfaceEditor.home.restore"]
-        XCTAssertTrue(restore.waitForExistence(timeout: 10), "默认首页模式下必须保留恢复默认按钮")
+        let customize = app.buttons["interfaceEditor.home.customize"]
+        let arrange = app.buttons["interfaceEditor.home.arrange"]
+        XCTAssertTrue(customize.waitForExistence(timeout: 10), "右上角必须提供自定义按钮")
+        XCTAssertTrue(arrange.waitForExistence(timeout: 10), "右上角必须提供调整顺序按钮")
         XCTAssertTrue(switcher.isHittable)
-        XCTAssertTrue(restore.isHittable)
-        XCTAssertFalse(
-            switcher.frame.intersects(restore.frame),
-            "右上角方案胶囊与恢复按钮不得重叠: switcher=\(switcher.frame), restore=\(restore.frame)"
-        )
+        XCTAssertTrue(customize.isHittable)
+        XCTAssertTrue(arrange.isHittable)
+        for (name, other) in [("customize", customize), ("arrange", arrange)] {
+            XCTAssertFalse(
+                switcher.frame.intersects(other.frame),
+                "右上角方案胶囊与\(name)按钮不得重叠: switcher=\(switcher.frame), \(name)=\(other.frame)"
+            )
+        }
         XCTAssertLessThanOrEqual(
             switcher.frame.maxX,
             app.frame.maxX,
@@ -52,32 +57,30 @@ final class HomeFreeformUITests: XCTestCase {
         }
         attach(app, "01-settings-home-classic-toolbar")
 
-        // 2. 从右上角新建示例自由排版方案（覆盖块状/小卡片/横向列表/列表/横向封面 5 种默认区块）
-        switcher.tap()
-        let newStarter = firstExistingButton(
-            in: app,
-            identifiers: ["home.freeform.menu.newStarter", "新建示例自由排版…"],
-            timeout: 8
-        )
-        XCTAssertTrue(newStarter.exists, "方案菜单中必须提供新建示例自由排版入口")
+        // 默认首页的调整顺序面板：一屏列出显示中的区块，完成后关闭
+        arrange.tap()
+        let arrangeDone = app.buttons["home.arrange.done"]
+        XCTAssertTrue(arrangeDone.waitForExistence(timeout: 8), "调整顺序面板必须弹出")
+        attach(app, "01b-classic-arrange-sheet")
+        arrangeDone.tap()
+        XCTAssertTrue(arrangeDone.waitForNonExistence(timeout: 8))
+
+        // 2. 在「自定义」里按曲库生成示例方案（区块来自曲库里真实有的语种、流派、年代）
+        customize.tap()
+        let newStarter = app.buttons["home.scheme.newStarter"]
+        XCTAssertTrue(newStarter.waitForExistence(timeout: 8), "自定义面板中必须提供按曲库生成方案的入口")
         newStarter.tap()
-
-        let createButton = firstExistingButton(
-            in: app,
-            identifiers: ["创建方案"],
-            timeout: 8
-        )
-        XCTAssertTrue(createButton.exists, "新建方案弹窗必须显示创建方案按钮")
-        if let field = app.alerts.textFields.firstMatch.exists ? app.alerts.textFields.firstMatch : nil {
-            let currentText = (field.value as? String) ?? ""
-            if !currentText.isEmpty {
-                createdSchemeNames.append(currentText)
-            }
+        let schemeName = app.textFields["home.scheme.name"]
+        XCTAssertTrue(schemeName.waitForExistence(timeout: 15), "生成方案后自定义面板应切到该方案的设置")
+        let createdName = (schemeName.value as? String) ?? ""
+        if !createdName.isEmpty {
+            createdSchemeNames.append(createdName)
         }
-        createButton.tap()
+        attach(app, "02a-customize-sheet-new-scheme")
+        app.buttons["home.scheme.done"].tap()
 
-        let addBlockToolbar = app.buttons["interfaceEditor.home.addFreeformBlock"]
-        XCTAssertTrue(addBlockToolbar.waitForExistence(timeout: 10), "切换到自由排版后右上角应切换为添加区块按钮")
+        let addBlock = app.buttons["home.freeform.addBlock"]
+        XCTAssertTrue(addBlock.waitForExistence(timeout: 10), "切换到自由排版后编辑页顶部应显示添加区块按钮")
         let editorCanvas = app.descendants(matching: .any)["home.freeform.canvas"].firstMatch
         XCTAssertTrue(editorCanvas.waitForExistence(timeout: 10), "编辑态画布必须立即渲染")
         let activeLabel = switcher.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +90,7 @@ final class HomeFreeformUITests: XCTestCase {
         attach(app, "02-settings-freeform-starter-editor")
 
         // 3. 打开添加区块面板，核对全部 8 种展示样式示意图直选，并补齐其余 3 种样式（封面拼贴 / 焦点大卡 / 封面网格）
-        addBlockToolbar.tap()
+        addBlock.tap()
         let saveSheetButton = app.buttons["home.freeform.editorSheet.save"]
         XCTAssertTrue(saveSheetButton.waitForExistence(timeout: 10), "添加区块面板必须显示保存按钮")
 
@@ -96,20 +99,20 @@ final class HomeFreeformUITests: XCTestCase {
             XCTAssertTrue(styleBtn.waitForExistence(timeout: 5), "缺少展示样式直选按钮: \(styleID)")
         }
 
-        let ninetiesPreset = app.buttons["home.freeform.editorSheet.preset.nineties"]
-        if ninetiesPreset.waitForExistence(timeout: 5) && ninetiesPreset.isHittable {
-            ninetiesPreset.tap()
+        let firstSuggestion = app.buttons["home.freeform.editorSheet.suggestion.0"]
+        if firstSuggestion.waitForExistence(timeout: 5) && firstSuggestion.isHittable {
+            firstSuggestion.tap()
         }
         app.buttons["home.freeform.editorSheet.style.collageCard"].tap()
         attach(app, "03-block-editor-sheet-8-styles")
         saveSheetButton.tap()
         XCTAssertTrue(saveSheetButton.waitForNonExistence(timeout: 8))
 
-        // 再添加「无损高解析 -> 焦点大卡」与「摇滚与独立 -> 封面网格」，让 8 种卡片形态同屏齐聚
-        for (presetID, styleID) in [("lossless", "heroBanner"), ("rock", "coverGrid")] {
-            addBlockToolbar.tap()
+        // 再添加「无损高解析 -> 焦点大卡」与曲库第二类 -> 封面网格，让 8 种卡片形态同屏齐聚
+        for (tileID, styleID) in [("preset.lossless", "heroBanner"), ("suggestion.1", "coverGrid")] {
+            addBlock.tap()
             XCTAssertTrue(saveSheetButton.waitForExistence(timeout: 8))
-            let presetBtn = app.buttons["home.freeform.editorSheet.preset.\(presetID)"]
+            let presetBtn = app.buttons["home.freeform.editorSheet.\(tileID)"]
             if presetBtn.waitForExistence(timeout: 5) {
                 if !presetBtn.isHittable { app.swipeUp() }
                 if presetBtn.isHittable { presetBtn.tap() }
@@ -132,7 +135,7 @@ final class HomeFreeformUITests: XCTestCase {
 
         let homeCanvas = app.descendants(matching: .any)["home.freeform.canvas"].firstMatch
         XCTAssertTrue(homeCanvas.waitForExistence(timeout: 45), "真实首页必须渲染自由排版画布")
-        XCTAssertFalse(app.buttons["interfaceEditor.home.restore"].exists, "当前应处于真实首页而非设置编辑器")
+        XCTAssertFalse(app.buttons["interfaceEditor.home.customize"].exists, "当前应处于真实首页而非设置编辑器")
 
         let cardItems = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.freeform.item."))
         let resolveStart = Date()
@@ -175,7 +178,7 @@ final class HomeFreeformUITests: XCTestCase {
         XCTAssertTrue(switcher.waitForExistence(timeout: 30))
         deleteActiveSchemeIfNeeded(app, switcher: switcher)
         XCTAssertTrue(
-            app.buttons["interfaceEditor.home.restore"].waitForExistence(timeout: 10),
+            editorCanvas.waitForNonExistence(timeout: 10),
             "删除唯一下属方案或切回默认首页后必须回到默认首页编辑态"
         )
         attach(app, "08-settings-restored-classic")
@@ -216,22 +219,27 @@ final class HomeFreeformUITests: XCTestCase {
         return app.buttons[identifiers[0]].firstMatch
     }
 
+    private func isFreeformEditor(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any)["home.freeform.canvas"].firstMatch.exists
+    }
+
     private func deleteActiveSchemeIfNeeded(_ app: XCUIApplication, switcher: XCUIElement) {
-        guard !app.buttons["interfaceEditor.home.restore"].exists else { return }
-        switcher.tap()
-        let deleteMenuBtn = firstExistingButton(
-            in: app,
-            identifiers: ["home.freeform.menu.deleteActive", "删除当前方案"],
-            timeout: 5
-        )
-        if deleteMenuBtn.exists {
-            deleteMenuBtn.tap()
-            let confirmDelete = firstExistingButton(in: app, identifiers: ["删除"], timeout: 5)
+        guard isFreeformEditor(app) else { return }
+        let customize = app.buttons["interfaceEditor.home.customize"]
+        guard customize.waitForExistence(timeout: 5) else { return }
+        customize.tap()
+        let deleteButton = app.buttons["home.scheme.deleteActive"]
+        if deleteButton.waitForExistence(timeout: 5) {
+            if !deleteButton.isHittable { app.swipeUp() }
+            deleteButton.tap()
+            let confirmDelete = firstExistingButton(in: app, identifiers: ["home.scheme.confirmDelete", "删除"], timeout: 5)
             if confirmDelete.exists {
                 confirmDelete.tap()
             }
         }
-        if !app.buttons["interfaceEditor.home.restore"].waitForExistence(timeout: 4) {
+        let done = app.buttons["home.scheme.done"]
+        if done.waitForExistence(timeout: 3) { done.tap() }
+        if isFreeformEditor(app) {
             switcher.tap()
             let classicBtn = firstExistingButton(
                 in: app,
@@ -253,9 +261,7 @@ final class HomeFreeformUITests: XCTestCase {
         let switcher = app.buttons["interfaceEditor.home.layoutSwitcher"]
         if switcher.waitForExistence(timeout: 30) {
             // 如果当前仍停留在新建方案上，先删除它
-            if !app.buttons["interfaceEditor.home.restore"].exists {
-                deleteActiveSchemeIfNeeded(app, switcher: switcher)
-            }
+            deleteActiveSchemeIfNeeded(app, switcher: switcher)
             // 再检查菜单里是否还有残留的测试方案名称
             for name in candidateNames where !name.isEmpty && name != "默认首页" {
                 if switcher.exists && switcher.isHittable {
@@ -263,7 +269,7 @@ final class HomeFreeformUITests: XCTestCase {
                     let leftover = app.buttons[name].firstMatch
                     if leftover.waitForExistence(timeout: 1.5) {
                         leftover.tap()
-                        _ = app.buttons["interfaceEditor.home.addFreeformBlock"].waitForExistence(timeout: 4)
+                        _ = app.buttons["home.freeform.addBlock"].waitForExistence(timeout: 4)
                         deleteActiveSchemeIfNeeded(app, switcher: switcher)
                     } else {
                         // 收起菜单

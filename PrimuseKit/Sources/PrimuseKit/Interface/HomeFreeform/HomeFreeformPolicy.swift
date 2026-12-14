@@ -467,6 +467,7 @@ public extension HomeFreeformWorkspace {
         blocks: [HomeFreeformBlock] = [],
         showsSpaceFilterBar: Bool = false,
         showsClassicHero: Bool = false,
+        wideArrangement: HomeWideArrangement = .automatic,
         activate: Bool = true
     ) -> HomeFreeformScheme {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -474,6 +475,7 @@ public extension HomeFreeformWorkspace {
             name: trimmed.isEmpty ? "Freeform" : trimmed,
             showsSpaceFilterBar: showsSpaceFilterBar,
             showsClassicHero: showsClassicHero,
+            wideArrangement: wideArrangement,
             blocks: blocks
         )
         if schemes.count >= HomeFreeformPolicy.maximumSchemeCount {
@@ -499,6 +501,7 @@ public extension HomeFreeformWorkspace {
             blocks: clonedBlocks,
             showsSpaceFilterBar: original.showsSpaceFilterBar,
             showsClassicHero: original.showsClassicHero,
+            wideArrangement: original.wideArrangement,
             activate: activate
         )
     }
@@ -579,6 +582,16 @@ public extension HomeFreeformScheme {
               let to = blocks.firstIndex(where: { $0.id == targetID }) else { return }
         let item = blocks.remove(at: from)
         blocks.insert(item, at: to)
+    }
+
+    /// 「调整顺序」面板:显示中的区块按 `visibleIDs` 重排,隐藏的区块留在原来的位置上。
+    mutating func reorderVisibleBlocks(_ visibleIDs: [String]) {
+        let order = blocks.map(\.id)
+        let visibility = Dictionary(blocks.map { ($0.id, $0.isVisible) }, uniquingKeysWith: { first, _ in first })
+        let next = HomeArrangeOrderPolicy.reorderingVisible(order, visibleOrder: visibleIDs) { visibility[$0] ?? false }
+        guard next != order else { return }
+        let byID = Dictionary(blocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        blocks = next.compactMap { byID[$0] }
     }
 
     mutating func moveBlock(id: String, by offset: Int) {
