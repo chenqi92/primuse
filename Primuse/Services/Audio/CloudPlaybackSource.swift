@@ -188,7 +188,11 @@ enum CloudPlaybackSource {
         guard totalLength > 0,
               url.scheme == "http" || url.scheme == "https" else { return nil }
 
-        let fetcher = HTTPRangeFetcher(url: url, totalLength: totalLength)
+        let fetcher = HTTPRangeFetcher(
+            url: url,
+            totalLength: totalLength,
+            allowsCredentialFreeDLNAMediaCleartext: song.sourceID == AudioPlayerService.dlnaSourceID
+        )
         let fetch: @Sendable (Int64, Int64, RangeFetchPriority) async throws -> Data = { off, len, _ in
             try await fetcher.fetch(offset: off, length: len)
         }
@@ -232,6 +236,10 @@ enum CloudPlaybackSource {
         guard isCurrentStreamEpoch(sourceID: sourceID, epoch: streamEpoch) else {
             return nil
         }
+        let effectivePrefetch = PlaybackResourcePriorityController.effectiveStreamPrefetchAhead(
+            base: prefetchAhead,
+            totalLengthBytes: totalLength
+        )
         let partialURL = URL(fileURLWithPath: cacheURL.path + ".partial")
         let markerURL = URL(fileURLWithPath: partialURL.path + prewarmMarkerSuffix)
 
@@ -299,7 +307,7 @@ enum CloudPlaybackSource {
                     initialRanges: initialRanges,
                     persistOnComplete: persistOnComplete,
                     cacheRelativePath: cacheRelativePath,
-                    prefetchAhead: prefetchAhead,
+                    prefetchAhead: effectivePrefetch,
                     allowsTrailingFill: allowsTrailingFill,
                     connectorFetch: connectorFetch,
                     sequentialFetch: sequentialFetch,
@@ -1368,106 +1376,6 @@ private final class FetchProgress: @unchecked Sendable {
     }
 }
 
-final class HTTPRangeFetcher: @unchecked Sendable {
-    private let url: URL
-    private let totalLength: Int64
-
-    /// One session for every direct HTTP playback source and queue seed, so
-    /// the next song reuses the connection (and TLS session) the current one
-    /// already opened instead of handshaking again at each track change.
-    /// Sessions pool connections per host; each fetch is cancelled with its
-    /// Task, and closing a playback session cancels its fetch Tasks.
-    private static let sharedSession: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 600
-        config.httpMaximumConnectionsPerHost = 6
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        return URLSession(
-            configuration: config,
-            delegate: MediaHTTPRedirectSessionDelegate(trust: SmartSSLDelegate()),
-            delegateQueue: nil
-        )
-    }()
-
-    private let session: URLSession
-
-    init(url: URL, totalLength: Int64, session: URLSession? = nil) {
-        self.url = url
-        self.totalLength = totalLength
-        self.session = session ?? Self.sharedSession
-    }
-
-    func fetch(offset: Int64, length: Int64) async throws -> Data {
-        guard let rangeHeader = SafeByteRange.httpHeader(offset: offset, length: length) else {
-            return Data()
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue(rangeHeader, forHTTPHeaderField: "Range")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        // The cleartext socket client treats this as the limit for the whole
-        // read, so a slow but steady source would be cut off at a minute. The
-        // reader's own deadline (`RangeFetchDeadline`) ends a stalled read.
-        request.timeoutInterval = TrustedHTTPTransport.requiresPlainSocket(for: url)
-            ? RangeFetchDeadline.defaultTotalLimit
-            : 60
-
-        let wholeResourceLimit = Int(clamping: totalLength)
-        let maxBytes = wholeResourceLimit > Int.max - 64 * 1_024
-            ? Int.max
-            : max(PlainHTTPClient.defaultMaxBytes, wholeResourceLimit + 64 * 1_024)
-        let (data, response) = try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
-            for: request,
-            session: session,
-            load: { request, session in
-                try await TrustedHTTPTransport.dataWithoutRedirects(
-                    for: request, session: session, maxBytes: maxBytes
-                )
-            },
-            discard: { _ in }
-        )
-        guard let http = response as? HTTPURLResponse else {
-            throw AudioDecoderError.decodingFailed("Invalid HTTP range response")
-        }
-        if http.statusCode == 416, offset >= totalLength { return Data() }
-        guard (200...299).contains(http.statusCode) else {
-            throw RemoteMediaHTTPError(
-                service: "HTTP media", statusCode: http.statusCode,
-                retryAfter: RemoteMediaHTTPError.retryDelay(from: http)
-            )
-        }
-        if httpMediaResponseLooksLikeErrorBody(http, data: data) {
-            throw AudioDecoderError.decodingFailed("HTTP server returned a non-audio response")
-        }
-
-        switch http.statusCode {
-        case 206:
-            guard HTTPByteRangeResponsePolicy.validatedTotalLength(
-                contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
-                bodyLength: data.count,
-                requestedOffset: offset,
-                requestedLength: length
-            ) == totalLength else {
-                throw AudioDecoderError.decodingFailed("Invalid HTTP Content-Range response")
-            }
-            return data
-        case 200 where offset == 0 && Int64(data.count) == totalLength:
-            // Server ignored Range. Returning the full body lets the cache
-            // complete in one pass, matching the old full-download behavior
-            // without corrupting non-zero offsets. The known catalogue length
-            // must match so an HTML/login body can never become cached audio.
-            return data
-        case 200:
-            throw AudioDecoderError.decodingFailed("HTTP server ignored Range")
-        default:
-            throw AudioDecoderError.decodingFailed("Invalid HTTP range response")
-        }
-    }
-}
 
 /// Per-source mutable state. Held by the fetch block via the closure
 /// capture; lives as long as the InputSource itself.

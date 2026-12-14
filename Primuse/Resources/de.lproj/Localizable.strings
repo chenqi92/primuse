@@ -9076,3 +9076,8 @@
 "notice_icloud_full_next" = "Gib in den Systemeinstellungen iCloud-Speicher frei oder wähle einen größeren Tarif. Sonst ist nichts nötig; der Sync startet von selbst wieder.";
 "notice_subtitle_library" = "Mediathek";
 "notice_subtitle_icloud" = "iCloud-Sync";
+"prewarm_queue_head_info" = "Lädt kommende Titel der Warteschlange im Voraus in den Cache, um sofortige Titelwechsel zu ermöglichen.";
+"playback_priority_mode_title" = "Wiedergabe-Prioritätsmodus";
+"playback_priority_mode_info" = "Hält während der aktiven Wiedergabe eine latenzarme Systemplanung aufrecht und drosselt Hintergrundaufgaben wie Lautheitsanalyse, Titelstrukturanalyse und Empfehlungsaktualisierungen bis zur Pause.";
+"memory_playback_buffer_title" = "Vollständiger RAM-Titelpuffer";
+"memory_playback_buffer_info" = "Lädt lokale oder zwischengespeicherte Audiodateien bis 256 MB vor der Dekodierung vollständig in den Arbeitsspeicher und vergrößert das Streaming-Vorlesefenster. Wechselt bei Speicherdruck automatisch zurück.";

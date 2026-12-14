@@ -102,7 +102,7 @@ extension DLNARendererService {
 
         let song = makeDLNASong(from: enriched, fileSize: knownSize)
         player.syncDLNAReceiverToneFilter(forDLNA: true)
-        await player.play(song: song, from: playbackURL)
+        await player.playDLNARendererTrack(song, from: playbackURL)
         let started = player.currentSong?.id == song.id && (player.isPlaying || player.isLoading)
         if started {
             retainActivePrebufferedURIs()

@@ -138,6 +138,8 @@ final class DLNARendererService {
     var isOpenHomeSessionActive = false
     @ObservationIgnored var nextPrebufferTask: Task<Void, Never>?
     @ObservationIgnored var artworkFallbackTask: Task<Void, Never>?
+    @ObservationIgnored var trackEndHandoffGraceTask: Task<Void, Never>?
+    var isInTrackEndHandoffGrace = false
 
     private var advertisement = DLNARendererAdvertisement()
 
@@ -186,6 +188,7 @@ final class DLNARendererService {
         ssdpRetryTask?.cancel()
         nextPrebufferTask?.cancel()
         artworkFallbackTask?.cancel()
+        trackEndHandoffGraceTask?.cancel()
         #if os(iOS)
         if let ssdpForegroundObserver { NotificationCenter.default.removeObserver(ssdpForegroundObserver) }
         #endif
@@ -347,18 +350,6 @@ extension DLNARendererService {
         syncKeepAliveState()
     }
 
-    /// 根据 (DLNA running, keepAlive 开关, 真歌是否在播, 是否正向外投送) 调度
-    /// AudioEngine 的 silence keepAlive。向外投送时远端设备已经接管播放,本机
-    /// 不应再用静音音流占用 audio session。
-    private func syncKeepAliveState() {
-        let receiverKeepAlive = isRunning && keepAliveInBackground && !player.isPlaying && !player.isCastingMode
-        if receiverKeepAlive || player.shouldMaintainCastingKeepAlive {
-            player.audioEngine.startSilenceKeepAlive()
-        } else {
-            player.audioEngine.stopSilenceKeepAlive()
-        }
-    }
-
     func start() {
         guard !isRunning else { return }
         advertisement = DLNARendererAdvertisement()
@@ -439,6 +430,7 @@ extension DLNARendererService {
                 playTransportItem(next)
             } else if !player.isPlaying {
                 statusText = String(localized: "dlna_status_listening")
+                beginTrackEndHandoffGraceIfNeeded()
             }
         }
         // 真歌 play/pause 或投送状态变了,重新评估要不要开静音保活。
@@ -479,6 +471,8 @@ extension DLNARendererService {
         transportPlaybackTask?.cancel(); transportPlaybackTask = nil
         nextPrebufferTask?.cancel(); nextPrebufferTask = nil
         artworkFallbackTask?.cancel(); artworkFallbackTask = nil
+        trackEndHandoffGraceTask?.cancel(); trackEndHandoffGraceTask = nil
+        isInTrackEndHandoffGrace = false
         isOpenHomeSessionActive = false
         player.syncDLNAReceiverToneFilter(forDLNA: false)
         DLNARendererPrebufferStore.shared.clearAll()
@@ -1999,6 +1993,7 @@ extension DLNARendererService {
         case "Stop":
             transportPlaybackTask?.cancel(); transportPlaybackTask = nil
             player.stop()
+            cancelTrackEndHandoffGrace(deactivateSessionIfIdle: true)
             markController(controllerID, isCasting: false)
             statusText = String(localized: "dlna_status_listening")
             notifyAllSubscribers()
@@ -2129,6 +2124,7 @@ extension DLNARendererService {
     }
 
     func playTransportItem(_ item: TransportItem) {
+        cancelTrackEndHandoffGrace(deactivateSessionIfIdle: false)
         currentTransportItem = item
         statusText = String(localized: "radio_buffering")
         transportPlaybackTask?.cancel()
@@ -2164,6 +2160,7 @@ extension DLNARendererService {
         if player.currentSong != nil || player.isPlaying || player.isLoading {
             player.stop()
         }
+        cancelTrackEndHandoffGrace(deactivateSessionIfIdle: true)
         markController(controllerID, isCasting: false)
         statusText = String(localized: "dlna_status_listening")
         notifyAllSubscribers()
@@ -2284,60 +2281,6 @@ extension DLNARendererService {
         if connectedDevices.count > Self.maxConnectedDevices {
             connectedDevices.removeLast(connectedDevices.count - Self.maxConnectedDevices)
         }
-    }
-
-    private func controllerName(from userAgent: String?, address: String) -> String {
-        guard let userAgent else { return address }
-        let cleaned = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return address }
-
-        let lower = cleaned.lowercased()
-        let knownClients: [(needle: String, name: String)] = [
-            ("kazoo", "Linn Kazoo"),
-            ("lumin", "LUMIN"),
-            ("mconnect", "mconnect"),
-            ("symfonium", "Symfonium"),
-            ("audirvana", "Audirvāna"),
-            ("roon", "Roon"),
-            ("jriver", "JRiver"),
-            ("vlc", "VLC"),
-            ("plex", "Plex"),
-            ("hi-fi cast", "Hi-Fi Cast"),
-            ("hificast", "Hi-Fi Cast"),
-            ("bubbleupnp", "BubbleUPnP"),
-            ("audio station", "Audio Station"),
-            ("audiostation", "Audio Station"),
-            ("synology", "Synology Audio Station"),
-            ("foobar", "foobar2000"),
-            ("kodi", "Kodi"),
-            ("windows", "Windows DLNA")
-        ]
-        if let matched = knownClients.first(where: { lower.contains($0.needle) }) {
-            return matched.name
-        }
-
-        let token = cleaned
-            .split { char in char == " " || char == "(" || char == ";" }
-            .first
-            .map(String.init)?
-            .split(separator: "/")
-            .first
-            .map(String.init)?
-            .trimmingCharacters(in: .punctuationCharacters)
-        if let token, token.count > 1, token.lowercased() != "upnp" {
-            return token
-        }
-        return address
-    }
-
-    private func controllerDetail(from userAgent: String?, name: String) -> String? {
-        guard let userAgent else { return nil }
-        let cleaned = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, cleaned != name else { return nil }
-        if cleaned.count > 64 {
-            return String(cleaned.prefix(61)) + "..."
-        }
-        return cleaned
     }
 
     private func remoteHost(_ connection: NWConnection) -> String {

@@ -104,18 +104,20 @@ nonisolated final class DLNARendererPrebufferStore: Sendable {
         let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
         defer { session.invalidateAndCancel() }
 
-        if let ranged = try await probeRange(url: url, session: session) {
-            return ranged
+        return try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(initialURL: url) {
+            if let ranged = try await probeRange(url: url, session: session) {
+                return ranged
+            }
+            if let head = try await probeHead(url: url, session: session) {
+                return head
+            }
+            return ProbeResult(
+                fileSize: 0,
+                supportsRange: false,
+                detail: "no range/length response; using progressive fallback",
+                audioInfo: nil
+            )
         }
-        if let head = try await probeHead(url: url, session: session) {
-            return head
-        }
-        return ProbeResult(
-            fileSize: 0,
-            supportsRange: false,
-            detail: "no range/length response; using progressive fallback",
-            audioInfo: nil
-        )
     }
 
     // MARK: - Bounded Complete Prebuffer
@@ -147,10 +149,14 @@ nonisolated final class DLNARendererPrebufferStore: Sendable {
         request.httpMethod = "GET"
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
-        let (downloadedURL, response) = try await TrustedHTTPTransport.mediaDownload(
-            for: request,
-            session: session
-        )
+        let (downloadedURL, response) = try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(
+            initialURL: url
+        ) {
+            try await TrustedHTTPTransport.mediaDownload(
+                for: request,
+                session: session
+            )
+        }
         defer { try? FileManager.default.removeItem(at: downloadedURL) }
         try Task.checkCancellation()
 

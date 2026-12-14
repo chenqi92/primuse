@@ -9053,3 +9053,8 @@
 "notice_icloud_full_next" = "在系統設定裡清理 iCloud 空間或升級儲存方案。不用做別的，同步會自己恢復。";
 "notice_subtitle_library" = "資料庫";
 "notice_subtitle_icloud" = "iCloud 同步";
+"prewarm_queue_head_info" = "播放時提前在背景預熱並快取佇列後續幾首歌曲的音訊資料，提升切歌回應速度。";
+"playback_priority_mode_title" = "播放優先排程";
+"playback_priority_mode_info" = "開啟後，正在播放音訊時保持低延遲系統排程，並讓響度測算、曲目結構分析與推薦重新整理等背景重任務主動讓路，暫停後自動恢復。";
+"memory_playback_buffer_title" = "整軌記憶體播放";
+"memory_playback_buffer_info" = "開啟後，對不超過 256 MB 的本機或已快取音訊整首載入記憶體解碼，並擴大線上串流預讀視窗以減少磁碟與網路抖動；收到系統記憶體警告時自動回退。";

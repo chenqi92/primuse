@@ -144,8 +144,9 @@ final class SSLTrustStore {
     /// Dynamic routes such as FN Connect can reveal their public HTTP endpoint
     /// only after discovery. They use this global queue so the same explicit
     /// warning still applies before the first cleartext request is sent.
-    private var pendingInsecureHTTPTrustRequest: InsecureHTTPTrustRequest?
-    private var waitingInsecureHTTPTrustRequests: [InsecureHTTPTrustRequest] = []
+    var pendingInsecureHTTPTrustRequest: InsecureHTTPTrustRequest?
+    var waitingInsecureHTTPTrustRequests: [InsecureHTTPTrustRequest] = []
+    @ObservationIgnored var insecureHTTPGraceTask: Task<Void, Never>?
 
     private init() {
         loadFromDefaults()
@@ -176,7 +177,7 @@ extension SSLTrustStore {
         case certificateChanged
     }
 
-    private struct TrustWaiter {
+    struct TrustWaiter {
         let id: UUID
         let continuation: CheckedContinuation<Bool, Never>
     }
@@ -207,7 +208,7 @@ extension SSLTrustStore {
         }
     }
 
-    private struct InsecureHTTPTrustRequest: Identifiable {
+    struct InsecureHTTPTrustRequest: Identifiable {
         let id = UUID()
         let endpoint: String
         var waiters: [TrustWaiter]
@@ -240,6 +241,7 @@ extension SSLTrustStore {
 
     static var allowsInteractiveTrustPrompts: Bool {
         #if DEBUG
+        if let override = interactiveTrustPromptsOverrideForTesting { return override }
         // Hosted unit tests must fail closed instead of asking the person
         // using the Mac to authorize a synthetic endpoint.
         return NSClassFromString("XCTestCase") == nil
@@ -381,6 +383,7 @@ extension SSLTrustStore {
                 }
                 let waiter = TrustWaiter(id: waiterID, continuation: continuation)
                 if pendingInsecureHTTPTrustRequest?.endpoint == normalized {
+                    cancelInsecureHTTPGraceTimer()
                     pendingInsecureHTTPTrustRequest?.waiters.append(waiter)
                     return
                 }
@@ -397,6 +400,11 @@ extension SSLTrustStore {
                 if pendingInsecureHTTPTrustRequest == nil {
                     pendingInsecureHTTPTrustRequest = request
                     AppAlertCoordinator.shared.enqueue(.transport(request.id))
+                } else if let stale = pendingInsecureHTTPTrustRequest, stale.waiters.isEmpty {
+                    cancelInsecureHTTPGraceTimer()
+                    pendingInsecureHTTPTrustRequest = request
+                    AppAlertCoordinator.shared.cancel(.transport(stale.id))
+                    AppAlertCoordinator.shared.enqueue(.transport(request.id))
                 } else {
                     waitingInsecureHTTPTrustRequests.append(request)
                 }
@@ -409,6 +417,7 @@ extension SSLTrustStore {
     }
 
     func resolveInsecureHTTPTrustRequest(approved: Bool) {
+        cancelInsecureHTTPGraceTimer()
         guard let request = pendingInsecureHTTPTrustRequest else { return }
         if approved {
             allowInsecureHTTP(domain: request.endpoint)
@@ -430,7 +439,20 @@ extension SSLTrustStore {
         if var request = pendingInsecureHTTPTrustRequest,
            let waiterIndex = request.waiters.firstIndex(where: { $0.id == id }) {
             let waiter = request.waiters.remove(at: waiterIndex)
-            if request.waiters.isEmpty {
+            let isPresented = waitingInsecureHTTPTrustRequests.isEmpty
+                && Self.allowsInteractiveTrustPrompts
+            switch InsecureHTTPPromptGracePolicy.dispositionOnWaiterCancelled(
+                remainingWaiterCount: request.waiters.count,
+                isCurrentlyPresented: isPresented,
+                graceDuration: Self.insecureHTTPPromptGraceDuration
+            ) {
+            case .keepActiveWithRemainingWaiters:
+                pendingInsecureHTTPTrustRequest = request
+            case .holdPresentedForGracePeriod(let graceSeconds):
+                pendingInsecureHTTPTrustRequest = request
+                scheduleInsecureHTTPGraceExpiry(for: request.id, after: graceSeconds)
+            case .dismissImmediately:
+                cancelInsecureHTTPGraceTimer()
                 let nextRequest = waitingInsecureHTTPTrustRequests.isEmpty
                     ? nil
                     : waitingInsecureHTTPTrustRequests.removeFirst()
@@ -439,8 +461,6 @@ extension SSLTrustStore {
                 if let nextRequest {
                     AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
                 }
-            } else {
-                pendingInsecureHTTPTrustRequest = request
             }
             waiter.continuation.resume(returning: false)
             return
@@ -1133,84 +1153,6 @@ final class SmartSSLDelegate: NSObject, URLSessionTaskDelegate, Sendable {
 
 }
 
-#if os(iOS) || os(tvOS)
-/// Presents the transport prompt from the top-most view controller so a sheet,
-/// full-screen cover or hidden tab can never swallow it. A SwiftUI `.alert` is
-/// bound to one view and fails silently whenever that view's hosting controller
-/// is already presenting something else; the URLSession challenge behind the
-/// prompt would then wait forever and playback would look stuck loading.
-///
-/// tvOS needs this just as much as iOS: 添加音乐源的选目录页、扫描页、验证码页
-/// 都是 `fullScreenCover`,挂在根视图上的 SwiftUI alert 在它们之上根本不会出现,
-/// 自签证书的 NAS 于是只会报一句「TLS 错误导致安全连接失败」。
-@MainActor
-private final class IOSTransportPromptPresenter {
-    private(set) var promptID: UUID?
-    private weak var controller: UIAlertController?
-
-    /// Returns false when no view controller can present right now.
-    func present(
-        _ prompt: SSLTrustStore.TransportPrompt,
-        title: String,
-        message: String,
-        confirmTitle: String,
-        cancelTitle: String,
-        resolve: @escaping @MainActor @Sendable (UUID, Bool) -> Void
-    ) -> Bool {
-        if promptID == prompt.id, controller != nil { return true }
-        guard let presenter = Self.topMostViewController() else { return false }
-        let requestID = prompt.id
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in
-            Task { @MainActor in resolve(requestID, false) }
-        })
-        alert.addAction(UIAlertAction(title: confirmTitle, style: .destructive) { _ in
-            Task { @MainActor in resolve(requestID, true) }
-        })
-        presenter.present(alert, animated: true)
-        promptID = requestID
-        controller = alert
-        plog("🔐 Certificate trust prompt presented natively id=\(requestID.uuidString.prefix(8))")
-        return true
-    }
-
-    func dismissIfStale(activePromptID: UUID?) {
-        guard let promptID, promptID != activePromptID else { return }
-        dismiss()
-    }
-
-    func dismiss() {
-        controller?.dismiss(animated: true)
-        controller = nil
-        promptID = nil
-    }
-
-    private static func topMostViewController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let orderedScenes = scenes.sorted { lhs, rhs in
-            (lhs.activationState == .foregroundActive ? 0 : 1)
-                < (rhs.activationState == .foregroundActive ? 0 : 1)
-        }
-        var window: UIWindow?
-        for scene in orderedScenes {
-            if let candidate = scene.keyWindow
-                ?? scene.windows.first(where: \.isKeyWindow)
-                ?? scene.windows.first {
-                window = candidate
-                break
-            }
-        }
-        guard var top = window?.rootViewController else { return nil }
-        while let presented = top.presentedViewController {
-            top = presented
-        }
-        guard !top.isBeingDismissed, !top.isBeingPresented, top.viewIfLoaded?.window != nil else {
-            return nil
-        }
-        return top
-    }
-}
-#endif
 
 private struct TransportTrustAlertsModifier: ViewModifier {
     @State private var presenterID = UUID()

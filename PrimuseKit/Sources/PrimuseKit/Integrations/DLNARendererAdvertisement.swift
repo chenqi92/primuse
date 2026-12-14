@@ -486,6 +486,42 @@ public enum DLNARendererURIRequest: Sendable, Equatable {
 
 /// Primuse 作为 UPnP/DLNA MediaRenderer（DMR）时的传输状态机与元数据解析策略。
 public enum DLNARendererTransportPolicy {
+    /// DLNA 接收曲目自然播完时的收尾策略：隔离本机列表循环、随机续播与单首停止点，
+    /// 保证无预装下一首时向 UPnP 控制点汇报 `STOPPED` 以触发远端自动切下一首。
+    public enum DLNATrackEndAction: Equatable, Sendable {
+        case advanceToPreparedUpcoming
+        case replayCurrent
+        case stopAndReportToController
+    }
+
+    public static let handoffKeepAliveGraceSeconds: TimeInterval = 15
+
+    public static func trackEndAction(
+        hasPrebufferedUpcomingDLNATrack: Bool,
+        repeatMode: RepeatMode
+    ) -> DLNATrackEndAction {
+        if hasPrebufferedUpcomingDLNATrack {
+            return .advanceToPreparedUpcoming
+        }
+        if repeatMode == .one {
+            return .replayCurrent
+        }
+        return .stopAndReportToController
+    }
+
+    public static func shouldMaintainReceiverKeepAlive(
+        isRunning: Bool,
+        keepAliveInBackground: Bool,
+        isInTrackEndHandoffGrace: Bool,
+        isPlaying: Bool,
+        isCastingOutward: Bool
+    ) -> Bool {
+        isRunning
+            && (keepAliveInBackground || isInTrackEndHandoffGrace)
+            && !isPlaying
+            && !isCastingOutward
+    }
+
     /// 计算对外汇报的 `CurrentTransportState`。
     ///
     /// 单曲自然播完时 `AudioPlayerService.stopAtTrackEnd()` 会保留 `currentSong` 以维持本机播放栏，

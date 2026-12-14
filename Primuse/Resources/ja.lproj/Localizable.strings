@@ -9077,3 +9077,8 @@
 "notice_icloud_full_next" = "システム設定で iCloud の容量を空けるか、ストレージプランをアップグレードしてください。ほかに操作は不要で、同期は自動で再開します。";
 "notice_subtitle_library" = "ライブラリ";
 "notice_subtitle_icloud" = "iCloud 同期";
+"prewarm_queue_head_info" = "再生中にキュー内の次の数曲をバックグラウンドで先読み・キャッシュし、曲送りの応答速度を高めます。";
+"playback_priority_mode_title" = "再生優先スケジューリング";
+"playback_priority_mode_info" = "有効にすると、再生中は低遅延のシステムスケジューリングを維持し、ラウドネス解析・楽曲構造解析・おすすめ更新などのバックグラウンド処理を自動的に抑制し、一時停止後に再開します。";
+"memory_playback_buffer_title" = "フルトラックメモリ再生";
+"memory_playback_buffer_info" = "有効にすると、256 MB 以下のローカルまたはキャッシュ済み音源を丸ごと RAM に読み込んでデコードし、ストリーミングの先読み幅も拡大してディスクや通信の揺らぎを抑えます。メモリ不足時は自動的に通常再生へ戻ります。";

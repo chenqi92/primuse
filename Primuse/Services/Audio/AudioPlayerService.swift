@@ -1959,7 +1959,7 @@ extension AudioPlayerService {
     static let decodedBufferRecoveryCooldown: TimeInterval = 8
     static let firstBufferTimeoutSeconds = 35
     private static let remoteFallbackFirstBufferTimeoutSeconds = 60
-    static let dlnaSourceID = "dlna"
+    nonisolated static let dlnaSourceID = "dlna"
 
     private static let authorizedResumeVerificationAttemptLimit = 6
 
@@ -8328,39 +8328,6 @@ extension AudioPlayerService {
         }
         if nativeDecoder.canDecode(url: url) { return false }
         return await ffmpegCanDecodeOffMain(url)
-    }
-
-    func probeRemoteWAVPayload(
-        for song: Song,
-        playbackURL: URL
-    ) async -> RemoteWAVPlaybackPolicy.ProbeOutcome {
-        do {
-            let prefix: Data
-            if song.sourceID == "dlna" {
-                prefix = try await SourceManager.fetchRemoteMetadataRange(
-                    url: playbackURL,
-                    offset: 0,
-                    length: 256 * 1024,
-                    intent: .bulkBounded
-                )
-            } else {
-                guard let manager = sourceManager else { return .unavailable }
-                if let seeded = await manager.prewarmedBytes(for: song, offset: 0, length: 256 * 1024) {
-                    prefix = seeded
-                } else {
-                    prefix = try await manager.fetchMetadataRange(
-                        for: song,
-                        offset: 0,
-                        length: 256 * 1024
-                    )
-                }
-            }
-            guard !prefix.isEmpty else { return .unavailable }
-            return FFmpegAudioDecoder.dataContainsDTSSync(prefix) ? .dts : .pcm
-        } catch {
-            plog("Remote WAV content probe unavailable: \(error.localizedDescription)")
-            return .unavailable
-        }
     }
 
     func ffmpegCanDecodeOffMain(_ url: URL) async -> Bool {

@@ -8982,3 +8982,8 @@
 "notice_icloud_full_next" = "Zwolnij miejsce w iCloud lub zmień plan w ustawieniach systemu. Nic więcej nie trzeba; synchronizacja wznowi się sama.";
 "notice_subtitle_library" = "Biblioteka";
 "notice_subtitle_icloud" = "Synchronizacja iCloud";
+"prewarm_queue_head_info" = "Wstępnie ładuje i buforuje kolejne utwory w kolejce, aby przełączanie ścieżek było natychmiastowe.";
+"playback_priority_mode_title" = "Priorytet odtwarzania dźwięku";
+"playback_priority_mode_info" = "Utrzymuje niskie opóźnienia harmonogramu systemu podczas odtwarzania i ogranicza w tle analizę głośności, struktury utworów oraz odświeżanie rekomendacji aż do wstrzymania.";
+"memory_playback_buffer_title" = "Bufor całego utworu w pamięci RAM";
+"memory_playback_buffer_info" = "Wczytuje lokalne lub zbuforowane pliki audio do 256 MB w całości do pamięci RAM przed dekodowaniem i zwiększa wyprzedzenie odczytu strumienia. Automatycznie wraca do dysku przy braku pamięci.";

@@ -246,6 +246,24 @@ extension AudioPlayerService {
         }
         // A-B 的 B 就在曲尾:回到 A,不管循环方式。
         if restartABRepeatAtTrackEndIfNeeded() { return }
+        if let song = currentSong, song.sourceID == Self.dlnaSourceID {
+            let hasUpcomingDLNA = queueEntries.indices.contains(currentIndex + 1)
+                && queueEntries[currentIndex + 1].song.sourceID == Self.dlnaSourceID
+            switch DLNARendererTransportPolicy.trackEndAction(
+                hasPrebufferedUpcomingDLNATrack: hasUpcomingDLNA,
+                repeatMode: repeatMode
+            ) {
+            case .advanceToPreparedUpcoming:
+                if !(await next(isAutomaticAdvance: true, caller: "auto:\(trigger)", callerLine: 0)) {
+                    stopAtTrackEnd()
+                }
+            case .replayCurrent:
+                await play(song: song)
+            case .stopAndReportToController:
+                stopAtTrackEnd()
+            }
+            return
+        }
         // 有声书单章循环:回到本章起点(多文件书回文件头/片头后,带章节标记的最后一章回该章起点)。
         if await restartSpokenWordChapterRepeatAtTrackEndIfNeeded() { return }
         // 「单曲播一遍」停在这首上,用不着先把队列续长。
@@ -276,7 +294,9 @@ extension AudioPlayerService {
                 stopAtTrackEnd()
             }
         case .all:
-            await next(isAutomaticAdvance: true, caller: "auto:\(trigger)", callerLine: 0)
+            if !(await next(isAutomaticAdvance: true, caller: "auto:\(trigger)", callerLine: 0)) {
+                stopAtTrackEnd()
+            }
         case .off:
             // Under shuffle, currentIndex is the queue index of the
             // currently-playing song, not the shufflePosition — so

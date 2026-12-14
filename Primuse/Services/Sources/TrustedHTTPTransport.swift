@@ -20,6 +20,31 @@ enum TrustedHTTPTransportError: LocalizedError, Equatable {
 /// for public hosts the user explicitly approved. Local HTTP and all HTTPS
 /// requests remain on URLSession.
 enum TrustedHTTPTransport {
+    @TaskLocal private static var allowsCredentialFreeDLNAMediaCleartext = false
+    @TaskLocal private static var initialDLNAMediaWasPublicHost = false
+
+    /// 仅供 DLNA 接收端无凭据外部音频流探测与拉流使用，免弹交互式明文 HTTP 账号泄露警告，保留凭据隔离与公网重定向内网防护。
+    static func withCredentialFreeDLNAMediaAccess<T>(
+        initialURL: URL,
+        isolation: isolated (any Actor)? = #isolation,
+        operation: () async throws -> T
+    ) async rethrows -> T {
+        let initialPublic = requiresPlainSocket(for: initialURL)
+            || (initialURL.scheme?.lowercased() == "https"
+                && initialURL.host.map { !InsecureHTTPHostPolicy.isLocalNetworkHost($0) } == true)
+        return try await $allowsCredentialFreeDLNAMediaCleartext.withValue(
+            true,
+            operation: {
+                try await $initialDLNAMediaWasPublicHost.withValue(
+                    initialPublic,
+                    operation: operation,
+                    isolation: isolation
+                )
+            },
+            isolation: isolation
+        )
+    }
+
     static func makeMediaSession(
         configuration: URLSessionConfiguration = .ephemeral,
         trust: SmartSSLDelegate = SmartSSLDelegate()
@@ -79,8 +104,9 @@ enum TrustedHTTPTransport {
         let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         let maxBytes = SpeculativeRangeRead.effectiveLimit(maxBytes)
         guard let url = request.url else { throw URLError(.badURL) }
+        try validateDLNAMediaCleartextDestinationIfNeeded(url: url, request: request)
         if requiresPlainSocket(for: url) {
-            _ = try await trustedPublicHTTPHost(for: url)
+            _ = try await trustedPublicHTTPHost(for: url, request: request)
             return try await PlainHTTPClient.data(for: request, maxBytes: maxBytes)
         }
         return try await sessionDataWithFnConnectGateway(for: request, session: session, maxBytes: maxBytes)
@@ -157,8 +183,9 @@ enum TrustedHTTPTransport {
         try Task.checkCancellation()
         let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         guard let url = request.url else { throw URLError(.badURL) }
+        try validateDLNAMediaCleartextDestinationIfNeeded(url: url, request: request)
         if requiresPlainSocket(for: url) {
-            _ = try await trustedPublicHTTPHost(for: url)
+            _ = try await trustedPublicHTTPHost(for: url, request: request)
             return try await PlainHTTPClient.download(
                 for: request,
                 maximumRangedBodyBytes: maximumRangedBodyBytes,
@@ -211,7 +238,7 @@ enum TrustedHTTPTransport {
                 maxBytes: maxBytes
             )
         }
-        let host = try await trustedPublicHTTPHost(for: url)
+        let host = try await trustedPublicHTTPHost(for: url, request: request)
         plog("⚠️ Trusted cleartext HTTP request host=\(host) method=\(request.httpMethod ?? "GET")")
         let result = try await PlainHTTPClient.data(for: request, maxBytes: maxBytes)
         guard let response = result.1 as? HTTPURLResponse,
@@ -282,7 +309,7 @@ enum TrustedHTTPTransport {
                 wholeResponsePrefixLimit: wholeResponsePrefixLimit
             )
         }
-        let host = try await trustedPublicHTTPHost(for: url)
+        let host = try await trustedPublicHTTPHost(for: url, request: request)
         plog("⚠️ Trusted cleartext HTTP download host=\(host)")
         let result = try await PlainHTTPClient.download(
             for: request,
@@ -489,9 +516,37 @@ enum TrustedHTTPTransport {
         )
     }
 
-    private static func trustedPublicHTTPHost(for url: URL) async throws -> String {
+    private static func validateDLNAMediaCleartextDestinationIfNeeded(
+        url: URL,
+        request: URLRequest
+    ) throws {
+        guard allowsCredentialFreeDLNAMediaCleartext else { return }
+        let headers = Array((request.allHTTPHeaderFields ?? [:]).keys)
+        guard DLNAMediaCleartextPolicy.allowsUnpromptedCleartextMediaRequest(
+            url: url,
+            headerNames: headers,
+            initialWasPublicHost: initialDLNAMediaWasPublicHost
+        ) else {
+            throw URLError(.noPermissionsToReadFile)
+        }
+    }
+
+    private static func trustedPublicHTTPHost(
+        for url: URL,
+        request: URLRequest? = nil
+    ) async throws -> String {
         guard let endpoint = trustTarget(for: url) else {
             throw URLError(.badURL)
+        }
+        if allowsCredentialFreeDLNAMediaCleartext {
+            let headers = Array((request?.allHTTPHeaderFields ?? [:]).keys)
+            if DLNAMediaCleartextPolicy.allowsUnpromptedCleartextMediaRequest(
+                url: url,
+                headerNames: headers,
+                initialWasPublicHost: initialDLNAMediaWasPublicHost
+            ) {
+                return endpoint
+            }
         }
         if SSLTrustStore.allowsInsecureHTTPHostSync(domain: endpoint) {
             await SSLTrustStore.shared.migrateLegacyInsecureHTTPTrustIfNeeded(
@@ -720,7 +775,7 @@ extension TrustedHTTPTransport {
         guard let url = request.url, url.scheme?.lowercased() == "http",
               let host = url.host, let rawPort = UInt16(exactly: url.port ?? 80),
               let port = NWEndpoint.Port(rawValue: rawPort) else { throw URLError(.badURL) }
-        if requiresPlainSocket(for: url) { plog("⚠️ Trusted cleartext HTTP stream host=\(try await trustedPublicHTTPHost(for: url))") }
+        if requiresPlainSocket(for: url) { plog("⚠️ Trusted cleartext HTTP stream host=\(try await trustedPublicHTTPHost(for: url, request: request))") }
         let endpoint = NetworkEndpointIdentity(url: url)?.key ?? "\(host):\(rawPort)"
         let permit = try await HTTPEndpointConnectionGate.shared.acquire(endpoint: endpoint, lane: .media)
         defer { permit.release() }

@@ -37,6 +37,8 @@ struct AudioCacheLimitPolicyTests {
             5_368_709_120,
             10_737_418_240,
             21_474_836_480,
+            53_687_091_200,
+            107_374_182_400,
         ])
     }
 
@@ -51,6 +53,8 @@ struct AudioCacheLimitPolicyTests {
             5_368_709_120,
             10_737_418_240,
             21_474_836_480,
+            53_687_091_200,
+            107_374_182_400,
         ])
         #expect(AudioCacheLimitPolicy.options(
             including: AudioCacheLimitPolicy.defaultBytes

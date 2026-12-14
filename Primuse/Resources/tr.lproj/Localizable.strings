@@ -8982,3 +8982,8 @@
 "notice_icloud_full_next" = "Sistem Ayarları’nda iCloud’da yer açın ya da planınızı yükseltin. Başka bir şey gerekmez; eşzamanlama kendiliğinden sürer.";
 "notice_subtitle_library" = "Arşiv";
 "notice_subtitle_icloud" = "iCloud eşzamanlama";
+"prewarm_queue_head_info" = "Anında parça geçişi için sıradaki yaklaşan parçaları önceden yükler ve önbelleğe alır.";
+"playback_priority_mode_title" = "Çalma Öncelikli Zamanlama";
+"playback_priority_mode_info" = "Aktif çalma sırasında düşük gecikmeli sistem zamanlamasını korur ve ses yüksekliği analizi, parça yapısı taraması ile öneri yenilemelerini duraklatmaya kadar yavaşlatır.";
+"memory_playback_buffer_title" = "Tam Parça RAM Belleği";
+"memory_playback_buffer_info" = "256 MB’a kadar yerel veya önbellekteki ses dosyalarını çözmeden önce tamamen RAM’e yükler ve akış ön okuma penceresini genişletir. Bellek baskısında otomatik olarak diske döner.";

@@ -297,13 +297,18 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                         allowDecodeAndDiscardFallback: true
                     ) {
                         if self.isDSD(url) {
+                            let memInput = PlaybackResourcePriorityController.shouldLoadLocalFileIntoMemory(url: url)
+                                ? (try? InputSource(for: url, flags: .loadFilesInMemory))
+                                : nil
                             switch dsdMode {
                             case .dop:
+                                if let memInput { return try SFBAudioEngine.DoPDecoder(inputSource: memInput) }
                                 return try SFBAudioEngine.DoPDecoder(url: url)
                             case .automatic, .pcm:
                                 // SFBAudioEngine's native converter deliberately
                                 // supports DSD64. Higher-rate DSD falls back to the
                                 // FFmpeg PCM path in AudioPlayerService.
+                                if let memInput { return try SFBAudioEngine.DSDPCMDecoder(inputSource: memInput) }
                                 return try SFBAudioEngine.DSDPCMDecoder(url: url)
                             }
                         }
@@ -328,7 +333,13 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
     private static let coreAudioPreferredExtensions: Set<String> = ["mp1", "mp2", "mp3", "au", "snd"]
 
     private static func makeSafeDecoder(url: URL) throws -> SFBAudioEngine.AudioDecoder {
-        let input = try InputSource(for: url)
+        let input: InputSource
+        if PlaybackResourcePriorityController.shouldLoadLocalFileIntoMemory(url: url),
+           let memoryLoaded = try? InputSource(for: url, flags: .loadFilesInMemory) {
+            input = memoryLoaded
+        } else {
+            input = try InputSource(for: url)
+        }
         return try makeSafeDecoder(inputSource: input, usesCoreAudio: prefersCoreAudio(for: input))
     }
 

@@ -2,6 +2,69 @@ import Foundation
 import PrimuseKit
 
 extension AudioPlayerService {
+    /// 启动 DLNA 接收曲目时安装独立的单曲队列，避免本机遗留播放队列污染曲终汇报或使无缝下一首预装落空。
+    func playDLNARendererTrack(_ song: Song, from playbackURL: URL) async {
+        prepareRecentMusicQueueForDirectPlayback(song)
+        invalidatePreparedQueueSuccessor()
+        setQueueContinuation(nil)
+        queueStopAfterEntryID = nil
+        queueEntries = [QueueEntry(song: song)]
+        currentIndex = 0
+        shuffledIndices = [0]
+        shufflePosition = 0
+        pendingNextShuffleIndices = nil
+        plannedSuccessorEntryID = nil
+        remembersMusicQueue = false
+        await play(song: song, from: playbackURL)
+    }
+
+    /// DLNA 接收曲终交接或静音保活生效时暂不立即停用 `AVAudioSession`，由接收端宽限期统一收尾。
+    func deactivateAudioSessionAtTrackEndIfAppropriate() {
+        if currentSong?.sourceID == Self.dlnaSourceID
+            || shouldMaintainCastingKeepAlive
+            || audioEngine.isSilenceKeepAliveActive {
+            return
+        }
+        AudioSessionManager.shared.deactivate()
+    }
+
+    func probeRemoteWAVPayload(
+        for song: Song,
+        playbackURL: URL
+    ) async -> RemoteWAVPlaybackPolicy.ProbeOutcome {
+        do {
+            let prefix: Data
+            if song.sourceID == Self.dlnaSourceID {
+                prefix = try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(
+                    initialURL: playbackURL
+                ) {
+                    try await SourceManager.fetchRemoteMetadataRange(
+                        url: playbackURL,
+                        offset: 0,
+                        length: 256 * 1024,
+                        intent: .bulkBounded
+                    )
+                }
+            } else {
+                guard let manager = sourceManager else { return .unavailable }
+                if let seeded = await manager.prewarmedBytes(for: song, offset: 0, length: 256 * 1024) {
+                    prefix = seeded
+                } else {
+                    prefix = try await manager.fetchMetadataRange(
+                        for: song,
+                        offset: 0,
+                        length: 256 * 1024
+                    )
+                }
+            }
+            guard !prefix.isEmpty else { return .unavailable }
+            return FFmpegAudioDecoder.dataContainsDTSSync(prefix) ? .dts : .pcm
+        } catch {
+            plog("Remote WAV content probe unavailable: \(error.localizedDescription)")
+            return .unavailable
+        }
+    }
+
     /// 将 DLNA 接收端预装的下一首（`SetNextAVTransportURI` 或 OpenHome 后续曲目）同步到播放队列尾部，
     /// 使当前曲目解码完成前即可进入原生 Gapless / SampleRateHandoff 无缝衔接管线。
     func syncDLNARendererUpcomingQueue(_ upcoming: [Song]) {

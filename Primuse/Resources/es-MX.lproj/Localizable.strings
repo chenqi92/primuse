@@ -8982,3 +8982,8 @@
 "notice_icloud_full_next" = "Libera espacio de iCloud o mejora tu plan en la Configuración del sistema. No hace falta nada más; la sincronización se reanuda sola.";
 "notice_subtitle_library" = "Biblioteca";
 "notice_subtitle_icloud" = "Sincronización de iCloud";
+"prewarm_queue_head_info" = "Precarga y almacena en caché por adelantado las siguientes pistas de la cola para cambiar de canción al instante.";
+"playback_priority_mode_title" = "Prioridad de reproducción";
+"playback_priority_mode_info" = "Mantiene una planificación de baja latencia durante la reproducción activa y reduce tareas en segundo plano como el análisis de sonoridad, estructura y recomendaciones hasta que pauses la música.";
+"memory_playback_buffer_title" = "Búfer de pista completa en RAM";
+"memory_playback_buffer_info" = "Carga por completo en memoria RAM los archivos locales o en caché de hasta 256 MB antes de decodificar y amplía la lectura anticipada en streaming. Vuelve automáticamente al disco si falta memoria.";

@@ -9169,3 +9169,8 @@
 "notice_icloud_full_next" = "在系统设置里清理 iCloud 空间或升级存储方案。不用做别的，同步会自己恢复。";
 "notice_subtitle_library" = "资料库";
 "notice_subtitle_icloud" = "iCloud 同步";
+"prewarm_queue_head_info" = "播放时提前在后台预热并缓存队列后续几首歌曲的音频数据，提升切歌响应速度。";
+"playback_priority_mode_title" = "播放优先调度";
+"playback_priority_mode_info" = "开启后，正在播放音频时保持低延迟系统调度，并让响度测算、曲目结构分析与推荐刷新等后台重任务主动让路，暂停后自动恢复。";
+"memory_playback_buffer_title" = "整轨内存播放";
+"memory_playback_buffer_info" = "开启后，对不超过 256 MB 的本机或已缓存音频整首载入内存解码，并扩大在线流预读窗口以减少磁盘与网络抖动；收到系统内存告警时自动回退。";

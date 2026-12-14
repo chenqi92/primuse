@@ -11,6 +11,8 @@ public enum AudioCacheLimitPolicy {
         5 * bytesPerGiB,
         10 * bytesPerGiB,
         20 * bytesPerGiB,
+        50 * bytesPerGiB,
+        100 * bytesPerGiB,
     ]
 
     /// Keeps a legacy or cross-device custom limit visible until the user

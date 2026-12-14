@@ -68,8 +68,9 @@ final class SongScriptWorkBudget: @unchecked Sendable {
         }
         if cancelled { throw CancellationError() }
         let work = ProcessInfo.processInfo.systemUptime - workStarted
-        if work >= 0.005, dutyCycle < 1 {
-            let deadline = ProcessInfo.processInfo.systemUptime + work * (1 / dutyCycle - 1)
+        let effectiveDuty = PlaybackResourcePriorityController.effectiveBackgroundDutyCycle(base: dutyCycle)
+        if work >= 0.005, effectiveDuty < 1 {
+            let deadline = ProcessInfo.processInfo.systemUptime + work * (1 / effectiveDuty - 1)
             while !cancelled {
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
                 if remaining <= 0 { break }

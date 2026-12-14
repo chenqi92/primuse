@@ -122,7 +122,8 @@ final class ReplayGainAnalysisBudget: @unchecked Sendable {
     func pace() throws {
         let work = ProcessInfo.processInfo.systemUptime - workStarted
         guard work >= 0.005 else { return try check() }
-        let deadline = ProcessInfo.processInfo.systemUptime + work * (1 / Self.dutyCycle - 1)
+        let effectiveDuty = PlaybackResourcePriorityController.effectiveBackgroundDutyCycle(base: Self.dutyCycle)
+        let deadline = ProcessInfo.processInfo.systemUptime + work * (1 / effectiveDuty - 1)
         lock.lock()
         defer { lock.unlock() }
         while !cancelled {

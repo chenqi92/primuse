@@ -9076,3 +9076,8 @@
 "notice_icloud_full_next" = "Libérez de l’espace iCloud ou passez à une offre supérieure dans les Réglages du système. Rien d’autre à faire : la synchro reprend toute seule.";
 "notice_subtitle_library" = "Bibliothèque";
 "notice_subtitle_icloud" = "Synchro iCloud";
+"prewarm_queue_head_info" = "Précharge et met en cache à l’avance les prochains titres de la file d’attente pour un changement de piste instantané.";
+"playback_priority_mode_title" = "Priorité à la lecture audio";
+"playback_priority_mode_info" = "Maintient un ordonnancement système à faible latence pendant la lecture active et ralentit l’analyse de sonie, de structure et l’actualisation des recommandations en arrière-plan jusqu’à la pause.";
+"memory_playback_buffer_title" = "Tampon mémoire piste complète";
+"memory_playback_buffer_info" = "Charge intégralement en RAM les fichiers audio locaux ou en cache jusqu’à 256 Mo avant le décodage et élargit la prélecture réseau. Revient automatiquement au flux disque en cas de pression mémoire.";

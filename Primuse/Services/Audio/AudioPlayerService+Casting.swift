@@ -743,7 +743,7 @@ extension AudioPlayerService {
         // 这样用户从锁屏点 play 也能直接重放当前曲。
         updateNowPlayingInfo()
         updatePlaybackState()
-        AudioSessionManager.shared.deactivate()
+        deactivateAudioSessionAtTrackEndIfAppropriate()
         plog("⏹️ stopAtTrackEnd() currentSong preserved=\(currentSong?.title ?? "nil")")
     }
 

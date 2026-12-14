@@ -607,10 +607,8 @@ extension AudioPlayerService {
     }
 
     func updatePlaybackState(flushPlaybackSessionImmediately: Bool = false) {
-        persistPlaybackSession(
-            clearWhenEmpty: currentSong == nil,
-            flushImmediately: flushPlaybackSessionImmediately
-        )
+        PlaybackResourcePriorityController.shared.updateActivePlayback(isPlaying: isPlaying)
+        persistPlaybackSession(clearWhenEmpty: currentSong == nil, flushImmediately: flushPlaybackSessionImmediately)
         #if os(macOS)
         if widgetLyricsPublisher == nil, let sourceManager {
             widgetLyricsPublisher = MacWidgetLyricsPublisher(

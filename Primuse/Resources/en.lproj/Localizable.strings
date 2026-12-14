@@ -8844,3 +8844,8 @@
 "notice_icloud_full_next" = "Free up iCloud storage or upgrade your plan in System Settings. Nothing else is needed; sync resumes by itself.";
 "notice_subtitle_library" = "Library";
 "notice_subtitle_icloud" = "iCloud Sync";
+"prewarm_queue_head_info" = "Preloads and caches upcoming tracks in the queue ahead of time for instant track transitions.";
+"playback_priority_mode_title" = "Playback Priority Scheduling";
+"playback_priority_mode_info" = "Maintains low-latency system scheduling during active playback and throttles background loudness analysis, track structure scanning, and recommendation refreshes until playback pauses.";
+"memory_playback_buffer_title" = "Full-Track Memory Buffer";
+"memory_playback_buffer_info" = "Loads local or cached audio files up to 256 MB entirely into RAM before decoding and expands stream read-ahead windows to minimize disk and network jitter. Automatically falls back under system memory pressure.";

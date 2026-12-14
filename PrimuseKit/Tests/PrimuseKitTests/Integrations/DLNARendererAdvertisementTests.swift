@@ -300,4 +300,43 @@ struct DLNARendererTransportPolicyTests {
             ) == "DSD (DSF) · DSD64"
         )
     }
+
+    @Test("DLNA track-end isolation reports STOPPED under Repeat All while preserving Repeat One and upcoming gapless")
+    func trackEndIsolationAndHandoffKeepAlive() {
+        #expect(DLNARendererTransportPolicy.trackEndAction(
+            hasPrebufferedUpcomingDLNATrack: true,
+            repeatMode: .all
+        ) == .advanceToPreparedUpcoming)
+
+        #expect(DLNARendererTransportPolicy.trackEndAction(
+            hasPrebufferedUpcomingDLNATrack: false,
+            repeatMode: .one
+        ) == .replayCurrent)
+
+        // Critical regression: local Repeat All must NOT trap DLNA receiver in non-STOPPED state.
+        #expect(DLNARendererTransportPolicy.trackEndAction(
+            hasPrebufferedUpcomingDLNATrack: false,
+            repeatMode: .all
+        ) == .stopAndReportToController)
+
+        #expect(DLNARendererTransportPolicy.trackEndAction(
+            hasPrebufferedUpcomingDLNATrack: false,
+            repeatMode: .off
+        ) == .stopAndReportToController)
+
+        #expect(DLNARendererTransportPolicy.shouldMaintainReceiverKeepAlive(
+            isRunning: true,
+            keepAliveInBackground: false,
+            isInTrackEndHandoffGrace: true,
+            isPlaying: false,
+            isCastingOutward: false
+        ))
+        #expect(!DLNARendererTransportPolicy.shouldMaintainReceiverKeepAlive(
+            isRunning: true,
+            keepAliveInBackground: false,
+            isInTrackEndHandoffGrace: false,
+            isPlaying: false,
+            isCastingOutward: false
+        ))
+    }
 }

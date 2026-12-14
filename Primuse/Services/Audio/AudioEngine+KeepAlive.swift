@@ -11,6 +11,10 @@ extension AudioEngine {
     ///
     /// 振幅用 1/32768 (-90 dB FS, 已经在 16-bit 量化噪声以下), 用户听不到。
     /// 用交替正负避免全 0 buffer 被 iOS 静音检测当成"没在播"。
+    var isSilenceKeepAliveActive: Bool {
+        keepAlivePlayerNode != nil
+    }
+
     func startSilenceKeepAlive() {
         #if os(macOS)
         // macOS does not suspend non-playing processes, so spinning a silent
@@ -18,6 +22,7 @@ extension AudioEngine {
         return
         #else
         guard keepAlivePlayerNode == nil else { return }
+        _ = AudioSessionManager.shared.activatePlaybackSession()
         let keepAliveEngine: AVAudioEngine
         let mainMixer: AVAudioMixerNode
         if outputMode == .effects {

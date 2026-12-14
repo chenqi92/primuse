@@ -29,7 +29,8 @@ struct SettingsActionService {
         "playback.spatialAudio", "playback.headTracking", "lyrics.lockScreen", "playback.lockScreenLike",
         "playback.mixWithOthers", "playback.appVolume", "playback.autoplayOnLaunch", "playback.rememberPositionOnLaunch",
         "playback.opensNowPlayingOnPlay", "playback.musicVideoStartsFullScreen", "playback.smartNudges",
-        "storage.audioCacheEnabled", "effects.chain", "effects.reverb", "effects.compressor",
+        "storage.audioCacheEnabled", "playback.priorityMode", "playback.memoryBuffer",
+        "effects.chain", "effects.reverb", "effects.compressor",
         "lyrics.exploreWordTiming", "appearance.activityStatus", "lyrics.translationEnabled",
         "lyrics.bundledTranslation", "lyrics.romanizationAutoGenerate", "lyrics.simulatedWordTiming",
         "lyrics.tapToSeek", "lyrics.browseTimeline", "lyrics.blurInactive", "lyrics.interludeDots",
@@ -177,6 +178,8 @@ struct SettingsActionService {
         case "lyrics.lockScreen": playback.lockScreenLyricsEnabled
         case "playback.lockScreenLike": playback.lockScreenShowsLike
         case "storage.audioCacheEnabled": playback.audioCacheEnabled
+        case "playback.priorityMode": preference(PlaybackResourcePriorityPolicy.playbackPriorityEnabledKey, fallback: false)
+        case "playback.memoryBuffer": preference(PlaybackResourcePriorityPolicy.memoryPlaybackEnabledKey, fallback: false)
         case "effects.chain": playback.effectChainEnabled
         case "effects.reverb": playback.reverbEnabled
         case "effects.compressor": playback.compressorEnabled
@@ -252,6 +255,12 @@ struct SettingsActionService {
         case "lyrics.lockScreen": playback.lockScreenLyricsEnabled = enabled
         case "playback.lockScreenLike": playback.lockScreenShowsLike = enabled
         case "storage.audioCacheEnabled": playback.audioCacheEnabled = enabled
+        case "playback.priorityMode":
+            defaults.set(enabled, forKey: PlaybackResourcePriorityPolicy.playbackPriorityEnabledKey)
+            if defaults === UserDefaults.standard { PlaybackResourcePriorityController.shared.setPlaybackPriorityEnabled(enabled) }
+        case "playback.memoryBuffer":
+            defaults.set(enabled, forKey: PlaybackResourcePriorityPolicy.memoryPlaybackEnabledKey)
+            if defaults === UserDefaults.standard { PlaybackResourcePriorityController.shared.setMemoryPlaybackEnabled(enabled) }
         case "effects.chain", "effects.reverb", "effects.compressor":
             try setAudioEffect(enabled, for: id)
         case "lyrics.translationEnabled": LyricsTranslationSettingsStore.shared.isEnabled = enabled

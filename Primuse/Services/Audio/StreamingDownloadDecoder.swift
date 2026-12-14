@@ -113,14 +113,20 @@ final class StreamingDownloadDecoder: Sendable {
         let observer: (@Sendable (Int) -> Void)? = sourceID.map { id in
             { @Sendable (_: Int) in CloudPlaybackSource.noteTransferSucceeded(sourceID: id) }
         }
-        return try await TrustedHTTPTransport.DownloadProgress.$observer.withValue(observer) {
-            try await TrustedHTTPTransport.mediaDownload(
-                for: request,
-                session: session,
-                maximumRangedBodyBytes: maximumDownloadBytes,
-                wholeResponsePrefixLimit: nil
-            )
+        let load: () async throws -> (URL, URLResponse) = {
+            try await TrustedHTTPTransport.DownloadProgress.$observer.withValue(observer) {
+                try await TrustedHTTPTransport.mediaDownload(
+                    for: request,
+                    session: session,
+                    maximumRangedBodyBytes: maximumDownloadBytes,
+                    wholeResponsePrefixLimit: nil
+                )
+            }
         }
+        if sourceID == AudioPlayerService.dlnaSourceID {
+            return try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(initialURL: url, operation: load)
+        }
+        return try await load()
     }
 
     /// Downloads and decodes a remote URL (progressively for MP3/AAC/Opus when allowed).
@@ -578,41 +584,48 @@ final class StreamingDownloadDecoder: Sendable {
                 do {
                     if TrustedHTTPTransport.requiresPlainSocket(for: url) {
                         let timeout = min(6 * 60 * 60, max(600, request.timeoutInterval))
-                        try await TrustedHTTPTransport.streamCleartextBody(
-                            for: request,
-                            timeout: timeout,
-                            maximumBodyBytes: maximumBytes,
-                            onResponse: { http in
-                                if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
-                                _ = try validatedDownloadResponse(http)
-                                if let maximumBytes, http.expectedContentLength > Int64(maximumBytes) { throw URLError(.dataLengthExceedsMaximum) }
-                                let contentType = http.value(forHTTPHeaderField: "Content-Type")
-                                try verifyTranscodeStreamPrefixOrThrow(
-                                    contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
-                                )
-                                transfer.responseArrived(contentType: contentType)
-                                if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
-                            },
-                            onChunk: { chunk in
-                                if !prefixVerified {
-                                    let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
-                                    if needed > 0 { sniffBuffer.append(contentsOf: chunk.prefix(needed)) }
-                                    if sniffBuffer.count >= 16 {
-                                        try verifyTranscodeStreamPrefixOrThrow(
-                                            contentType: transfer.snapshot().contentType,
-                                            leadingBytes: sniffBuffer,
-                                            expectedFormat: expectedTranscodeFormat
-                                        )
-                                        prefixVerified = true
+                        let runStream = {
+                            try await TrustedHTTPTransport.streamCleartextBody(
+                                for: request,
+                                timeout: timeout,
+                                maximumBodyBytes: maximumBytes,
+                                onResponse: { http in
+                                    if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
+                                    _ = try validatedDownloadResponse(http)
+                                    if let maximumBytes, http.expectedContentLength > Int64(maximumBytes) { throw URLError(.dataLengthExceedsMaximum) }
+                                    let contentType = http.value(forHTTPHeaderField: "Content-Type")
+                                    try verifyTranscodeStreamPrefixOrThrow(
+                                        contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
+                                    )
+                                    transfer.responseArrived(contentType: contentType)
+                                    if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+                                },
+                                onChunk: { chunk in
+                                    if !prefixVerified {
+                                        let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
+                                        if needed > 0 { sniffBuffer.append(contentsOf: chunk.prefix(needed)) }
+                                        if sniffBuffer.count >= 16 {
+                                            try verifyTranscodeStreamPrefixOrThrow(
+                                                contentType: transfer.snapshot().contentType,
+                                                leadingBytes: sniffBuffer,
+                                                expectedFormat: expectedTranscodeFormat
+                                            )
+                                            prefixVerified = true
+                                        }
                                     }
+                                    writtenLock.lock(); written += chunk.count; writtenLock.unlock()
+                                    try writer.write(contentsOf: chunk)
+                                    transfer.appended(chunk.count)
+                                    if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+                                    signal.yield()
                                 }
-                                writtenLock.lock(); written += chunk.count; writtenLock.unlock()
-                                try writer.write(contentsOf: chunk)
-                                transfer.appended(chunk.count)
-                                if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
-                                signal.yield()
-                            }
-                        )
+                            )
+                        }
+                        if sourceID == AudioPlayerService.dlnaSourceID {
+                            try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(initialURL: url, operation: runStream)
+                        } else {
+                            try await runStream()
+                        }
                     } else {
                         let (bytes, response) = try await session.bytes(for: SourceCustomHeaderStore.shared.normalizing(request))
                         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
