@@ -72,7 +72,10 @@ struct SimulatedWordLyricsPolicyTests {
         let result = SimulatedWordLyricsPolicy.presentation(of: source, enabled: true)
         #expect(result.lines[0] == credit)
         var restored = result.lines[1]
+        // 推算出逐字时间时注音也按字摊开（每个字一段拼音），去掉这两样后别的都是原来的。
+        #expect(restored.romanizationSyllables?.map(\.text).joined() == "qing chen de wei feng")
         restored.syllables = nil
+        restored.romanizationSyllables = nil
         #expect(restored == source[1])
     }
 
