@@ -29,9 +29,11 @@ struct NowPlayingCarouselSettingsView: View {
             }
 
             Section {
-                Toggle("player_carousel_enabled", isOn: $isEnabled.pmAnimated())
-            } footer: {
-                Text("player_carousel_footer")
+                Toggle(isOn: $isEnabled.pmAnimated()) {
+                    SettingsInfoLabel("player_carousel_enabled") {
+                        Text("player_carousel_footer")
+                    }
+                }
             }
 
             sideSection(.leading)
@@ -71,9 +73,11 @@ struct NowPlayingCarouselSettingsView: View {
             }
 
             Section {
-                Toggle("player_carousel_now_playing_strip", isOn: $showsNowPlayingStrip)
-            } footer: {
-                Text("player_carousel_now_playing_strip_footer")
+                Toggle(isOn: $showsNowPlayingStrip) {
+                    SettingsInfoLabel("player_carousel_now_playing_strip") {
+                        Text("player_carousel_now_playing_strip_footer")
+                    }
+                }
             }
 
             // 歌词那一面不分卡片,没有这一节。
@@ -151,9 +155,9 @@ struct NowPlayingCarouselSettingsView: View {
                 update { configuration in removing.forEach { configuration.remove($0) } }
             }
         } header: {
-            Text(side == .leading ? LocalizedStringKey("player_carousel_leading") : LocalizedStringKey("player_carousel_trailing"))
-        } footer: {
-            Text("player_carousel_order_hint \(NowPlayingCarouselConfiguration.maximumPanelsPerSide)")
+            SettingsInfoHeader(side == .leading ? LocalizedStringKey("player_carousel_leading") : LocalizedStringKey("player_carousel_trailing")) {
+                Text("player_carousel_order_hint \(NowPlayingCarouselConfiguration.maximumPanelsPerSide)")
+            }
         }
     }
 
@@ -178,12 +182,16 @@ struct NowPlayingCarouselSettingsView: View {
                 }
             }
         } header: {
-            Text("player_carousel_cards_header \(panel.localizedTitle)")
-        } footer: {
             if panel == .sound {
-                Text("player_carousel_cards_sound_footer")
+                SettingsInfoHeader(verbatim: String(localized: "player_carousel_cards_header \(panel.localizedTitle)")) {
+                    Text("player_carousel_cards_sound_footer")
+                }
             } else if panel == .stage {
-                Text("player_carousel_cards_stage_footer")
+                SettingsInfoHeader(verbatim: String(localized: "player_carousel_cards_header \(panel.localizedTitle)")) {
+                    Text("player_carousel_cards_stage_footer")
+                }
+            } else {
+                Text("player_carousel_cards_header \(panel.localizedTitle)")
             }
         }
     }

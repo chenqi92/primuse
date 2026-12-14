@@ -25,10 +25,16 @@ struct SettingsInfoButton<Message: View>: View {
         // 放在列表行里也只认图标本身,不把整行变成按钮、不抢开关和选择器的点击。
         .buttonStyle(.borderless)
         .accessibilityLabel(Text("settings_info_button"))
+        #if os(tvOS)
+        .alert("settings_info_button", isPresented: $isPresented) {
+            Button("done", role: .cancel) {}
+        } message: { message }
+        #else
         .popover(isPresented: $isPresented) {
             SettingsInfoBubble { message }
                 .presentationCompactAdaptation(.popover)
         }
+        #endif
         #if DEBUG
         .task {
             guard SettingsInfoDebugAutomation.claimAutoOpen() else { return }

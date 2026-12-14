@@ -320,8 +320,10 @@ struct LyricsTranslationSkippedLanguagesView: View {
                 ), id: \.self) { code in
                     languageRow(code)
                 }
-            } footer: {
-                Text("lyrics_translation_skipped_languages_footer")
+            } header: {
+                SettingsInfoHeader("lyrics_translation_skipped_languages") {
+                    Text("lyrics_translation_skipped_languages_footer")
+                }
             }
         }
         .navigationTitle("lyrics_translation_skipped_languages")
@@ -641,15 +643,17 @@ struct GoogleLyricsTranscriptionSettingsView: View {
                                     .foregroundStyle(.orange)
                             }
                         }
-                    } else {
-                        Text("lyrics_transcription_google_footer")
                     }
                 }
 
                 if !editor.usesBuiltIn {
                     Section {
-                        LabeledContent("lyrics_transcription_provider") {
+                        LabeledContent {
                             Text(verbatim: "Google")
+                        } label: {
+                            SettingsInfoLabel("lyrics_transcription_provider") {
+                                Text("lyrics_transcription_google_footer")
+                            }
                         }
                         LabeledContent("lyrics_transcription_service_address") {
                             Text(verbatim: "generativelanguage.googleapis.com")
@@ -708,13 +712,12 @@ struct GoogleLyricsTranscriptionSettingsView: View {
                 Section {
                     Toggle("lyrics_transcription_enabled", isOn: $editor.isEnabled)
                     .settingsAnchor("lyrics.transcriptionEnabled")
-                    Toggle(
-                        "lyrics_transcription_audio_consent",
-                        isOn: $editor.hasExplicitAudioUploadConsent
-                    )
+                    Toggle(isOn: $editor.hasExplicitAudioUploadConsent) {
+                        SettingsInfoLabel("lyrics_transcription_audio_consent") {
+                            Text("lyrics_transcription_consent_footer")
+                        }
+                    }
                     .settingsAnchor("lyrics.transcriptionConsent")
-                } footer: {
-                    Text("lyrics_transcription_consent_footer")
                 }
 
                 Section {
@@ -857,9 +860,9 @@ struct AliyunSpeechTranscriptionSettingsSection: View {
 
             statusView
         } header: {
-            Text("aliyun_speech_section")
-        } footer: {
-            Text("aliyun_speech_footer")
+            SettingsInfoHeader("aliyun_speech_section") {
+                Text("aliyun_speech_footer")
+            }
         }
         .task {
             guard !didLoad else { return }

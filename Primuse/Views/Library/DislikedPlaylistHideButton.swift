@@ -22,6 +22,10 @@ struct DislikedPlaylistShowToggle: View {
     private var showsInPlaylistList = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
 
     var body: some View {
-        Toggle("disliked_playlist_show_in_list", isOn: $showsInPlaylistList)
+        Toggle(isOn: $showsInPlaylistList) {
+            SettingsInfoLabel("disliked_playlist_show_in_list") {
+                Text("disliked_playlist_show_in_list_footer")
+            }
+        }
     }
 }

@@ -99,7 +99,7 @@ private struct NowPlayingMenuItemsForm: View {
 
     var body: some View {
         Form {
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            ForEach(Array(groups.enumerated()), id: \.offset) { offset, group in
                 Section {
                     ForEach(group.1.filter(\.isOfferedInEditor)) { item in
                         Toggle(isOn: Binding(
@@ -115,15 +115,17 @@ private struct NowPlayingMenuItemsForm: View {
                         }
                     }
                 } header: {
-                    Text(group.0)
+                    if offset == 0 {
+                        SettingsInfoHeader(group.0) { Text(footerKey) }
+                    } else {
+                        Text(group.0)
+                    }
                 }
             }
 
             Section {
                 Button("player_menu_items_show_all", action: showAll)
                     .disabled(hiddenCount == 0)
-            } footer: {
-                Text(footerKey)
             }
         }
         .navigationTitle("player_menu_items_title")

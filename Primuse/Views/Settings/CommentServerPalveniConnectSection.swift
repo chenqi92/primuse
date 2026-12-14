@@ -22,7 +22,11 @@ struct CommentServerPalveniConnectSection: View {
                     boundSummary(binding)
                 }
                 if binding != nil {
-                    Toggle("palveni_connect_source_use_https", isOn: usesTLS)
+                    Toggle(isOn: usesTLS) {
+                        SettingsInfoLabel("palveni_connect_source_use_https") {
+                            Text("comments_server_connect_https_footer")
+                        }
+                    }
                 }
             } else if let binding {
                 boundSummary(binding)
@@ -35,13 +39,8 @@ struct CommentServerPalveniConnectSection: View {
                 Button("palveni_connect_source_remove", role: .destructive) { self.binding = nil }
             }
         } header: {
-            Text("palveni_connect_title")
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
+            SettingsInfoHeader("palveni_connect_title") {
                 Text("comments_server_connect_footer")
-                if binding?.usesTLS == true {
-                    Text("comments_server_connect_https_footer")
-                }
             }
         }
     }

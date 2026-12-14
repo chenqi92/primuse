@@ -13,8 +13,7 @@ struct MacLyricsSyllableEffectRows: View {
     var body: some View {
         MacSTRow(
             String(localized: "player_lyrics_syllable_glow"),
-            hint: String(localized: "player_lyrics_syllable_glow_description"),
-            hintLineLimit: 3
+            help: String(localized: "player_lyrics_syllable_glow_description")
         ) {
             MacSTToggle(isOn: $glows)
                 .accessibilityLabel(Text("player_lyrics_syllable_glow"))
@@ -23,8 +22,7 @@ struct MacLyricsSyllableEffectRows: View {
         .settingsAnchor("lyrics.syllableGlow")
         MacSTRow(
             String(localized: "player_lyrics_syllable_wave"),
-            hint: String(localized: "player_lyrics_syllable_wave_description"),
-            hintLineLimit: 3
+            help: String(localized: "player_lyrics_syllable_wave_description")
         ) {
             MacSTToggle(isOn: $waves)
                 .accessibilityLabel(Text("player_lyrics_syllable_wave"))

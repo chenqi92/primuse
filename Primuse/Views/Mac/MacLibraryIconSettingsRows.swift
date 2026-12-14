@@ -19,7 +19,7 @@ struct MacLibraryIconSettingsRows: View {
         .settingsAnchor("library.quickAccessCoverStyle")
         MacSTRow(
             String(localized: "like_symbol_style_title"),
-            hint: String(localized: "like_symbol_style_description")
+            help: String(localized: "like_symbol_style_description")
         ) {
             MacSTPicker(
                 selection: $likeSymbolStyle,

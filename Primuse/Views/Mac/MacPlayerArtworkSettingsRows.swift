@@ -22,8 +22,7 @@ struct MacPlayerArtworkSettingsRows: View {
         .settingsAnchor("appearance.defaultArtwork")
         MacSTRow(
             String(localized: "player_artwork_card_look_title"),
-            hint: String(localized: "player_artwork_card_look_description"),
-            hintLineLimit: 4
+            help: String(localized: "player_artwork_card_look_description")
         ) {
             MacSTPicker(
                 selection: Binding(
@@ -37,8 +36,7 @@ struct MacPlayerArtworkSettingsRows: View {
         .settingsAnchor("appearance.playerArtworkCardLook")
         MacSTRow(
             String(localized: "player_artwork_card_float"),
-            hint: String(localized: "player_artwork_card_float_description"),
-            hintLineLimit: 3
+            help: String(localized: "player_artwork_card_float_description")
         ) {
             MacSTToggle(isOn: $cardFloats)
                 .disabled(NowPlayingArtworkCardLook(storedValue: cardLookRawValue) != .soft)

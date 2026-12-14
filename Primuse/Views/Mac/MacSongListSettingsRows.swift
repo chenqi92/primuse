@@ -13,7 +13,7 @@ struct MacSongListSettingsRows: View {
     var body: some View {
         MacSTRow(
             String(localized: "song_row_click_title"),
-            hint: String(localized: "song_row_click_hint")
+            help: String(localized: "song_row_click_hint")
         ) {
             MacSTPicker(
                 selection: $songRowClick,

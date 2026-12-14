@@ -32,12 +32,18 @@ struct PalveniConnectSourceBindingSection: View {
     #if os(macOS)
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("palveni_connect_title")
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(PMColor.textFaint)
-                .padding(.horizontal, 4)
+            HStack(spacing: 6) {
+                Text("palveni_connect_title")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.8)
+                    .textCase(.uppercase)
+                    .foregroundStyle(PMColor.textFaint)
+                SettingsInfoButton {
+                    Text(footerKey)
+                    if offersTLS { Text("palveni_connect_source_https_footer") }
+                }
+            }
+            .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 0) {
                 if service.isSignedIn {
                     nodeRows
@@ -62,10 +68,6 @@ struct PalveniConnectSourceBindingSection: View {
                     }
                 } else {
                     macNote("palveni_connect_source_sign_in_hint")
-                }
-                macNote(footerKey)
-                if offersTLS, binding != nil {
-                    macNote("palveni_connect_source_https_footer")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,7 +109,11 @@ struct PalveniConnectSourceBindingSection: View {
                     boundSummary(binding)
                 }
                 if binding != nil, offersTLS {
-                    Toggle("palveni_connect_source_use_https", isOn: usesTLS)
+                    Toggle(isOn: usesTLS) {
+                        SettingsInfoLabel("palveni_connect_source_use_https") {
+                            Text("palveni_connect_source_https_footer")
+                        }
+                    }
                 }
                 Button("palveni_connect_source_show_all") { showsPicker = true }
                     .sheet(isPresented: $showsPicker) { picker }
@@ -123,13 +129,8 @@ struct PalveniConnectSourceBindingSection: View {
                 Button("palveni_connect_source_remove", role: .destructive) { self.binding = nil }
             }
         } header: {
-            Text("palveni_connect_title")
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
+            SettingsInfoHeader("palveni_connect_title") {
                 Text(footerKey)
-                if offersTLS, binding != nil {
-                    Text("palveni_connect_source_https_footer")
-                }
             }
         }
     }
@@ -406,11 +407,11 @@ struct PalveniConnectServicePicker: View {
             Section {
                 Toggle("palveni_connect_source_show_all", isOn: $showsAllServices)
                 if offersTLS, selection != nil {
-                    Toggle("palveni_connect_source_use_https", isOn: $usesTLS)
-                }
-            } footer: {
-                if offersTLS {
-                    Text("palveni_connect_source_https_footer")
+                    Toggle(isOn: $usesTLS) {
+                        SettingsInfoLabel("palveni_connect_source_use_https") {
+                            Text("palveni_connect_source_https_footer")
+                        }
+                    }
                 }
             }
         }

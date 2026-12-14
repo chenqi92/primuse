@@ -113,14 +113,18 @@ struct GoogleDrivePersonalClientSheet: View {
 
             Section {
                 credentialFields
-            } footer: {
-                Text("gdrive_personal_other_devices")
+            } header: {
+                SettingsInfoHeader("gdrive_personal_client_id") {
+                    Text("gdrive_personal_other_devices")
+                }
             }
 
             Section {
-                Toggle("gdrive_personal_allow_writing", isOn: $allowsWriting)
-            } footer: {
-                Text("gdrive_personal_allow_writing_footer")
+                Toggle(isOn: $allowsWriting) {
+                    SettingsInfoLabel("gdrive_personal_allow_writing") {
+                        Text("gdrive_personal_allow_writing_footer")
+                    }
+                }
             }
 
             Section {

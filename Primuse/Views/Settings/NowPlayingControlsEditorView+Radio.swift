@@ -48,9 +48,9 @@ struct RadioControlsSections: View {
                 storage = layout.movingItems(fromOffsets: from, toOffset: to).encoded()
             }
         } header: {
-            Text("player_controls_radio_items_header")
-        } footer: {
-            Text("player_controls_radio_items_footer")
+            SettingsInfoHeader("player_controls_radio_items_header") {
+                Text("player_controls_radio_items_footer")
+            }
         }
 
         Section {
@@ -58,10 +58,14 @@ struct RadioControlsSections: View {
                 get: { layout.showsVolumeBar },
                 set: { storage = layout.settingShowsVolumeBar($0).encoded() }
             )) {
-                Label("player_volume_bar", systemImage: "speaker.wave.2")
+                Label {
+                    SettingsInfoLabel("player_volume_bar") {
+                        Text("player_controls_radio_volume_footer")
+                    }
+                } icon: {
+                    Image(systemName: "speaker.wave.2")
+                }
             }
-        } footer: {
-            Text("player_controls_radio_volume_footer")
         }
 
         Section {

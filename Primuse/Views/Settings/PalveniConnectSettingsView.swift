@@ -215,9 +215,9 @@ struct PalveniConnectSettingsView: View {
                     Text(verbatim: serverError).font(.footnote).foregroundStyle(.red)
                 }
             } header: {
-                Text("palveni_connect_server_section")
-            } footer: {
-                Text("palveni_connect_server_footer")
+                SettingsInfoHeader("palveni_connect_server_section") {
+                    Text("palveni_connect_server_footer")
+                }
             }
 
             if service.isConfigured {
@@ -278,10 +278,12 @@ struct PalveniConnectSettingsView: View {
                 Text(verbatim: error).font(.footnote).foregroundStyle(.red)
             }
         } header: {
-            Text("palveni_connect_account_section")
-        } footer: {
             if service.isSignedIn {
-                Text(verbatim: signedInAccountFooter)
+                SettingsInfoHeader("palveni_connect_account_section") {
+                    Text(verbatim: signedInAccountFooter)
+                }
+            } else {
+                Text("palveni_connect_account_section")
             }
         }
     }
@@ -366,9 +368,9 @@ struct PalveniConnectSettingsView: View {
             Button("palveni_connect_add_node_action", action: approveNode)
                 .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
         } header: {
-            Text("palveni_connect_add_node_section")
-        } footer: {
-            Text("palveni_connect_add_node_footer")
+            SettingsInfoHeader("palveni_connect_add_node_section") {
+                Text("palveni_connect_add_node_footer")
+            }
         }
     }
 
@@ -378,9 +380,9 @@ struct PalveniConnectSettingsView: View {
                 .submitLabel(.done)
                 .onSubmit { Task { await service.setDeviceName(deviceNameText) } }
         } header: {
-            Text("palveni_connect_device_section")
-        } footer: {
-            Text("palveni_connect_device_footer")
+            SettingsInfoHeader("palveni_connect_device_section") {
+                Text("palveni_connect_device_footer")
+            }
         }
     }
 
@@ -394,8 +396,10 @@ struct PalveniConnectSettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-        } footer: {
-            Text("palveni_connect_consent_row_footer")
+        } header: {
+            SettingsInfoHeader("palveni_connect_consent_row") {
+                Text("palveni_connect_consent_row_footer")
+            }
         }
     }
     #endif
@@ -405,15 +409,9 @@ struct PalveniConnectSettingsView: View {
     #if os(macOS)
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("palveni_connect_mac_subtitle")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 16)
-
             MacSTSection(
                 String(localized: "palveni_connect_server_section"),
-                hint: String(localized: "palveni_connect_server_footer")
+                help: String(localized: "palveni_connect_server_footer")
             ) {
                 MacSTGroup {
                     MacSTRow(String(localized: "palveni_connect_server_address"), divider: false) {
@@ -448,7 +446,7 @@ struct PalveniConnectSettingsView: View {
                 }
                 MacSTSection(
                     String(localized: "palveni_connect_device_section"),
-                    hint: String(localized: "palveni_connect_device_footer")
+                    help: String(localized: "palveni_connect_device_footer")
                 ) {
                     MacSTGroup {
                         MacSTRow(String(localized: "palveni_connect_device_name"), divider: false) {
@@ -460,7 +458,10 @@ struct PalveniConnectSettingsView: View {
                     }
                 }
                 if showsConsentReview {
-                    MacSTSection(hint: String(localized: "palveni_connect_consent_row_footer")) {
+                    MacSTSection(
+                        String(localized: "palveni_connect_consent_row"),
+                        help: String(localized: "palveni_connect_consent_row_footer")
+                    ) {
                         MacSTGroup {
                             MacSTRow(String(localized: "palveni_connect_consent_row"), divider: false) {
                                 HStack(spacing: 8) {
@@ -477,7 +478,7 @@ struct PalveniConnectSettingsView: View {
     }
 
     private var macAccountSection: some View {
-        MacSTSection(String(localized: "palveni_connect_account_section"), hint: signedInAccountFooter) {
+        MacSTSection(String(localized: "palveni_connect_account_section"), help: signedInAccountFooter) {
             MacSTGroup {
                 if let name = service.username {
                     MacSTRow(String(localized: "palveni_connect_account"), divider: false) {
@@ -568,7 +569,7 @@ struct PalveniConnectSettingsView: View {
     private var macAddNodeSection: some View {
         MacSTSection(
             String(localized: "palveni_connect_add_node_section"),
-            hint: String(localized: "palveni_connect_add_node_footer")
+            help: String(localized: "palveni_connect_add_node_footer")
         ) {
             MacSTGroup {
                 // 加入密钥在前(推荐),代码在后。空列表上面已经有生成密钥这一颗按钮了。

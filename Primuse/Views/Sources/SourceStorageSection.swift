@@ -109,9 +109,9 @@ struct SourceStorageSection: View {
                 .padding(.vertical, 6)
             }
         } header: {
-            Text("source_storage_title")
-        } footer: {
-            Text("source_storage_footer")
+            SettingsInfoHeader("source_storage_title") {
+                Text("source_storage_footer")
+            }
         }
     }
 

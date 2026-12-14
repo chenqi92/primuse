@@ -31,8 +31,6 @@ struct SiriSettingsView: View {
                 @unknown default:
                     statusRow
                 }
-            } footer: {
-                Text(usageDescription)
             }
 
             Section {
@@ -70,7 +68,13 @@ struct SiriSettingsView: View {
 
     private var statusRow: some View {
         HStack {
-            Label("Siri", systemImage: "waveform")
+            Label {
+                SettingsInfoLabel(verbatim: "Siri") {
+                    Text(verbatim: usageDescription)
+                }
+            } icon: {
+                Image(systemName: "waveform")
+            }
             Spacer()
             Image(systemName: statusImage)
                 .foregroundStyle(statusColor)

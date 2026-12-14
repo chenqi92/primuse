@@ -41,8 +41,6 @@ struct DislikedSongsView: View {
                         openInPlaylists()
                     }
                 }
-            } footer: {
-                Text("disliked_playlist_show_in_list_footer")
             }
             if !songs.isEmpty {
                 Section {
@@ -56,8 +54,10 @@ struct DislikedSongsView: View {
                             library.setDisliked(songID: song.id, isDisliked: false)
                         }
                     }
-                } footer: {
-                    Text("disliked_songs_footer")
+                } header: {
+                    SettingsInfoHeader("playlist_disliked_name") {
+                        Text("disliked_songs_footer")
+                    }
                 }
             } else {
                 // 上面有开关那一节,空态放进列表里,不再盖在整页上。
@@ -171,11 +171,15 @@ struct DislikedSongsSettingsSection: View {
                     Text(verbatim: "\(library.dislikedSongs.count)")
                         .monospacedDigit()
                 } label: {
-                    Label("playlist_disliked_name", systemImage: "hand.thumbsdown")
+                    Label {
+                        SettingsInfoLabel("playlist_disliked_name") {
+                            Text("disliked_songs_footer")
+                        }
+                    } icon: {
+                        Image(systemName: "hand.thumbsdown")
+                    }
                 }
             }
-        } footer: {
-            Text("disliked_songs_footer")
         }
     }
 }
@@ -193,8 +197,7 @@ struct MacDislikedSongsSettings: View {
             MacSTGroup {
                 MacSTRow(
                     String(localized: "playlist_disliked_name"),
-                    hint: String(localized: "disliked_songs_footer"),
-                    hintLineLimit: 3
+                    help: String(localized: "disliked_songs_footer")
                 ) {
                     Text(verbatim: "\(library.dislikedSongs.count)")
                         .foregroundStyle(.secondary)
@@ -205,8 +208,7 @@ struct MacDislikedSongsSettings: View {
                 }
                 MacSTRow(
                     String(localized: "disliked_playlist_show_in_list"),
-                    hint: String(localized: "disliked_playlist_show_in_list_footer"),
-                    hintLineLimit: 3,
+                    help: String(localized: "disliked_playlist_show_in_list_footer"),
                     divider: false
                 ) {
                     MacSTToggle(isOn: $showsInPlaylistList)

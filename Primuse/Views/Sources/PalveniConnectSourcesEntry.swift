@@ -45,21 +45,20 @@ struct PalveniConnectSourcesSection: View {
                             )
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("palveni_connect_sources_header")
-                                .font(.body.weight(.medium))
+                            SettingsInfoLabel("palveni_connect_sources_header") {
+                                Text("palveni_connect_sources_footer")
+                                Link(destination: PalveniConnectSourcesEntry.repositoryURL) {
+                                    Label("palveni_connect_open_source", systemImage: "chevron.left.forwardslash.chevron.right")
+                                }
+                            }
+                            .font(.body.weight(.medium))
                             Text(verbatim: String(localized: "palveni_connect_title") + " · " + PalveniConnectSourcesEntry.status)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .accessibilityElement(children: .combine)
                 }
                 .accessibilityIdentifier("sources.palveniConnect")
-                Link(destination: PalveniConnectSourcesEntry.repositoryURL) {
-                    Label("palveni_connect_open_source", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-            } footer: {
-                Text("palveni_connect_sources_footer")
             }
         }
         #endif
@@ -82,21 +81,20 @@ struct MacPalveniConnectSourcesCard: View {
                     .frame(width: 34, height: 34)
                     .background(PMColor.divider, in: .rect(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Text("palveni_connect_title")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(PMColor.text)
+                        SettingsInfoButton {
+                            Text("palveni_connect_sources_footer")
+                            Link("palveni_connect_open_source", destination: PalveniConnectSourcesEntry.repositoryURL)
+                        }
                         Text(verbatim: PalveniConnectSourcesEntry.status)
                             .font(.system(size: 12))
                             .foregroundStyle(PMColor.textMuted)
                     }
-                    Text("palveni_connect_sources_footer")
-                        .font(.system(size: 12))
-                        .foregroundStyle(PMColor.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 12) {
                         Button("palveni_connect_manage") { showsSettings = true }
-                        Link("palveni_connect_open_source", destination: PalveniConnectSourcesEntry.repositoryURL)
                     }
                     .padding(.top, 2)
                 }

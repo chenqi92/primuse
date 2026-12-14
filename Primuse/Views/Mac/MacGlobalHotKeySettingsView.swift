@@ -12,12 +12,12 @@ struct MacSTGlobalHotKeysSection: View {
     var body: some View {
         MacSTSection(
             String(localized: "global_hotkeys_section_title"),
-            hint: String(localized: "global_hotkeys_section_hint")
+            help: String(localized: "global_hotkeys_section_hint")
         ) {
             MacSTGroup {
                 MacSTRow(
                     String(localized: "global_hotkeys_enable_title"),
-                    hint: String(localized: "global_hotkeys_enable_subtitle"),
+                    help: String(localized: "global_hotkeys_enable_subtitle"),
                     divider: false
                 ) {
                     MacSTToggle(isOn: Binding(

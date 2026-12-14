@@ -195,9 +195,13 @@ struct DiagnosticReportsView: View {
                 }
             }
         } header: {
-            Text(verbatim: "\(title) · \(items.count.formatted())")
-        } footer: {
-            if !items.isEmpty { Text("diagnostics_footer") }
+            if items.isEmpty {
+                Text(verbatim: "\(title) · \(items.count.formatted())")
+            } else {
+                SettingsInfoHeader(verbatim: "\(title) · \(items.count.formatted())") {
+                    Text("diagnostics_footer")
+                }
+            }
         }
     }
 
@@ -205,12 +209,17 @@ struct DiagnosticReportsView: View {
     /// 这里只留一行不可点的份数和去向。发给作者时照旧随诊断报告附上,「清空」也连它一起删。
     private var metricSummarySection: some View {
         Section {
-            Text(String(
-                format: String(localized: "diagnostics_metric_summary_format"),
-                metricReports.count
-            ))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            LabeledContent {
+                Text(verbatim: metricReports.count.formatted())
+                    .monospacedDigit()
+            } label: {
+                SettingsInfoLabel("diagnostics_metric_reports") {
+                    Text(String(
+                        format: String(localized: "diagnostics_metric_summary_format"),
+                        metricReports.count
+                    ))
+                }
+            }
         }
     }
 
@@ -278,7 +287,9 @@ struct DiagnosticReportsView: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("diagnostics_mode_toggle")
+                    SettingsInfoLabel("diagnostics_mode_toggle") {
+                        Text("diagnostics_mode_footer")
+                    }
                     if let expiry = diagnosticModeExpiry {
                         Text(String(
                             format: String(localized: "diagnostics_mode_until_format"),
@@ -292,8 +303,6 @@ struct DiagnosticReportsView: View {
             .settingsAnchor("diagnostics.detailedLogging")
         } header: {
             Text("diagnostics_mode_title")
-        } footer: {
-            Text("diagnostics_mode_footer")
         }
     }
 
@@ -752,13 +761,15 @@ private struct DiagnosticFeedbackView: View {
                 .disabled(isLoadingImages)
             }
         } header: {
-            Text("diagnostics_feedback_images")
+            SettingsInfoHeader("diagnostics_feedback_images") {
+                Text(String(
+                    format: String(localized: "diagnostics_feedback_images_footer %lld"),
+                    DiagnosticFeedbackImage.maximumCount
+                ))
+            }
         } footer: {
             if let imageNotice {
                 Text(imageNotice).foregroundStyle(.orange)
-            } else {
-                Text(String(format: String(localized: "diagnostics_feedback_images_footer %lld"),
-                            DiagnosticFeedbackImage.maximumCount))
             }
         }
     }

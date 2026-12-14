@@ -68,10 +68,12 @@ struct CarPlayModuleInspector: View {
                         }
                     }
                 } header: {
-                    Text("carplay_content_layout")
-                } footer: {
-                    if block.style != .list {
-                        Text("carplay_layout_car_width_hint")
+                    if block.style == .list {
+                        Text("carplay_content_layout")
+                    } else {
+                        SettingsInfoHeader("carplay_content_layout") {
+                            Text("carplay_layout_car_width_hint")
+                        }
                     }
                 }
                 .settingsAnchor("carplay.style")

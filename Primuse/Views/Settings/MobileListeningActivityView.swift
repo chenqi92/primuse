@@ -82,8 +82,10 @@ struct MobileListeningActivityView: View {
                         Section {
                             monthGrid(date: month, model: model, maximum: maximum)
                             dayDetail(model: model)
-                        } footer: {
-                            Text("stats_heatmap_footer")
+                        } header: {
+                            SettingsInfoHeader("stats_heatmap_title") {
+                                Text("stats_heatmap_footer")
+                            }
                         }
                     }
                     .navigationTitle(month.formatted(.dateTime.year().month(.wide)))

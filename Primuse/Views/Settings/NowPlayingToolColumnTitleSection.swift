@@ -22,9 +22,9 @@ struct NowPlayingToolColumnTitleSection: View {
                     .settingsAnchor("appearance.playerToolColumnTitleButtons")
                 row(.secondary)
             } header: {
-                Text("player_controls_tool_column_title_setting")
-            } footer: {
-                Text("player_controls_tool_column_title_footer")
+                SettingsInfoHeader("player_controls_tool_column_title_setting") {
+                    Text("player_controls_tool_column_title_footer")
+                }
             }
             .alert(Text("player_bar_tool_column"), isPresented: $showsColumnOffNote) {
                 Button("player_controls_tool_column_title_turn_on") { toolColumnEnabled = true }

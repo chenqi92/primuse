@@ -28,7 +28,7 @@ struct MacSTKeyboardShortcutsView: View {
     var body: some View {
         MacSTSection(
             String(localized: "keyboard_shortcuts_recorder_title"),
-            hint: String(localized: "keyboard_shortcuts_recorder_hint")
+            help: String(localized: "keyboard_shortcuts_recorder_hint")
         ) {
             shortcutRecorder
         }

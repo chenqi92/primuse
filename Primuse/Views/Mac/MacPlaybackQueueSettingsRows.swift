@@ -9,16 +9,14 @@ struct MacPlaybackQueueSettingsRows: View {
     var body: some View {
         MacSTRow(
             String(localized: "previous_restarts_current_song"),
-            hint: String(localized: "previous_restarts_current_song_footer"),
-            hintLineLimit: 3
+            help: String(localized: "previous_restarts_current_song_footer")
         ) {
             MacSTToggle(isOn: $settings.previousRestartsCurrentSong)
         }
         .settingsAnchor("playback.previousRestarts")
         MacSTRow(
             String(localized: "queue_keep_order"),
-            hint: String(localized: "queue_keep_order_footer"),
-            hintLineLimit: 3
+            help: String(localized: "queue_keep_order_footer")
         ) {
             MacSTToggle(isOn: $settings.queueKeepsOrder)
         }

@@ -233,20 +233,19 @@ struct ThemeColorSections: View {
             }
 
             Section {
-                modeRow(
-                    .automatic,
-                    title: "theme_color_mode_auto",
-                    hint: "theme_color_mode_auto_hint",
-                    icon: "photo.on.rectangle.angled"
-                )
-                modeRow(
-                    .fixed,
-                    title: "theme_color_mode_fixed",
-                    hint: "theme_color_mode_fixed_hint",
-                    icon: "paintpalette"
-                )
+                modeRow(.automatic, title: "theme_color_mode_auto", hint: "theme_color_mode_auto_hint", icon: "photo.on.rectangle.angled")
+                modeRow(.fixed, title: "theme_color_mode_fixed", hint: "theme_color_mode_fixed_hint", icon: "paintpalette")
             } header: {
-                Text("theme_color_mode")
+                SettingsInfoHeader("theme_color_mode") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("theme_color_mode_auto").fontWeight(.semibold)
+                        Text("theme_color_mode_auto_hint").foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("theme_color_mode_fixed").fontWeight(.semibold)
+                        Text("theme_color_mode_fixed_hint").foregroundStyle(.secondary)
+                    }
+                }
             }
             .settingsAnchor("appearance.themeMode")
 
@@ -263,20 +262,15 @@ struct ThemeColorSections: View {
                 }
                 .padding(.vertical, 8)
             } header: {
-                Text("theme_color_palette")
+                SettingsInfoHeader("theme_color_palette") {
+                    Text("theme_color_player_monochrome_hint")
+                }
             } footer: {
-                // 只想让播放页控件变白的人,不必为此把整个 App 换成白色。
                 Button {
                     SettingsNavigation.shared.open("appearance.playerControlTint")
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("theme_color_player_monochrome_hint")
-                            .foregroundStyle(.secondary)
-                        Text("theme_color_player_monochrome_link")
-                            .foregroundStyle(.tint)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Text("theme_color_player_monochrome_link")
+                        .foregroundStyle(.tint)
                 }
                 .buttonStyle(.plain)
             }
@@ -301,9 +295,7 @@ struct ThemeColorSections: View {
                 }
                 .settingsAnchor("appearance.hex")
             } header: {
-                Text("theme_color_custom")
-            } footer: {
-                Text("theme_color_picker_footer")
+                SettingsInfoHeader("theme_color_custom") { Text("theme_color_picker_footer") }
             }
             .settingsAnchor("appearance.hue")
 
@@ -317,6 +309,7 @@ struct ThemeColorSections: View {
                     Label {
                         SettingsInfoLabel("backdrop_color_player_title") {
                             Text("backdrop_color_player_description")
+                            Text("theme_color_player_backdrop_moved_hint")
                         }
                     } icon: {
                         Image(systemName: "photo.on.rectangle.angled")
@@ -330,18 +323,11 @@ struct ThemeColorSections: View {
                     .settingsAnchor("appearance.customAmbientColor")
                 }
             } footer: {
-                // 背景的样式和浓淡挪到了「设置 › 播放器」,和播放页的其它外观放在一起(#69)。
                 Button {
                     SettingsNavigation.shared.open("appearance.playerBackdrop")
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("theme_color_player_backdrop_moved_hint")
-                            .foregroundStyle(.secondary)
-                        Text("theme_color_player_backdrop_moved_link")
-                            .foregroundStyle(.tint)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Text("theme_color_player_backdrop_moved_link")
+                        .foregroundStyle(.tint)
                 }
                 .buttonStyle(.plain)
             }
@@ -391,14 +377,8 @@ struct ThemeColorSections: View {
                     .foregroundStyle(themeService.uiAccentColor)
                     .frame(width: 26)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .foregroundStyle(.primary)
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(title)
+                    .foregroundStyle(.primary)
 
                 Spacer()
 
@@ -413,6 +393,7 @@ struct ThemeColorSections: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(settings.mode == mode ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(Text(hint))
     }
 
     @AppStorage(AppThemePreferences.customAmbientEnabledKey)
@@ -804,13 +785,9 @@ struct ListeningSpaceColorSections: View {
                 }
             }
         } header: {
-            Text(includesMusic
-                 ? LocalizedStringKey("listening_space_colors_all_title")
-                 : LocalizedStringKey("listening_space_colors_title"))
-        } footer: {
-            Text(includesMusic
-                 ? LocalizedStringKey("listening_space_colors_all_footer")
-                 : LocalizedStringKey("listening_space_colors_footer"))
+            SettingsInfoHeader(includesMusic ? LocalizedStringKey("listening_space_colors_all_title") : LocalizedStringKey("listening_space_colors_title")) {
+                Text(includesMusic ? LocalizedStringKey("listening_space_colors_all_footer") : LocalizedStringKey("listening_space_colors_footer"))
+            }
         }
         .settingsAnchor("appearance.listeningSpaceColors")
     }
@@ -887,7 +864,24 @@ struct ListeningSpaceColorSettingsView: View {
                     icon: "paintpalette"
                 )
             } header: {
-                Text("listening_space_tint_source")
+                SettingsInfoHeader("listening_space_tint_source") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("listening_space_tint_standard").fontWeight(.semibold)
+                        Text("listening_space_tint_standard_hint").foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("listening_space_tint_theme").fontWeight(.semibold)
+                        Text("listening_space_tint_theme_hint").foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("listening_space_tint_artwork").fontWeight(.semibold)
+                        Text("listening_space_tint_artwork_hint").foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("listening_space_tint_fixed").fontWeight(.semibold)
+                        Text("listening_space_tint_fixed_hint").foregroundStyle(.secondary)
+                    }
+                }
             }
 
             Section {
@@ -922,9 +916,7 @@ struct ListeningSpaceColorSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("theme_color_custom")
-            } footer: {
-                Text("theme_color_picker_footer")
+                SettingsInfoHeader("theme_color_custom") { Text("theme_color_picker_footer") }
             }
         }
         .navigationTitle(space.titleKey)
@@ -973,14 +965,8 @@ struct ListeningSpaceColorSettingsView: View {
                     .foregroundStyle(themeService.uiAccentColor)
                     .frame(width: 26)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.sourceTitle(target))
-                        .foregroundStyle(.primary)
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(Self.sourceTitle(target))
+                    .foregroundStyle(.primary)
 
                 Spacer()
 
@@ -995,6 +981,7 @@ struct ListeningSpaceColorSettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(Text(hint))
     }
 
     /// 两个固定颜色色值不同也算同一种来源(打勾看的是「固定颜色」这一行)。
@@ -1055,11 +1042,11 @@ struct AppTabVisibilityEditor: View {
                 }
                 if offersSearchTabJoining {
                     Section {
-                        Toggle("navigation_tabs_join_search", isOn: $joinsSearchTab)
-                            .disabled(!configuration.isVisible(.search))
-                            .accessibilityIdentifier("navigation.joinSearchTab")
-                    } footer: {
-                        Text("navigation_tabs_join_search_footer")
+                        Toggle(isOn: $joinsSearchTab) {
+                            SettingsInfoLabel("navigation_tabs_join_search") { Text("navigation_tabs_join_search_footer") }
+                        }
+                        .disabled(!configuration.isVisible(.search))
+                        .accessibilityIdentifier("navigation.joinSearchTab")
                     }
                 }
             }

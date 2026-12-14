@@ -499,11 +499,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.audioCacheLimit")
-                    MacSTRow(
-                        String(localized: "source_file_cache"),
-                        hint: String(localized: "source_file_cache_footer"),
-                        hintLineLimit: 4
-                    ) {
+                    MacSTRow(String(localized: "source_file_cache"), help: String(localized: "source_file_cache_footer")) {
                         cacheSizeLabel(sourceFileCacheBytes)
                         MacSTButton(title: String(localized: "clear_cache")) {
                             Task {
@@ -513,11 +509,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.clearSourceFiles")
-                    MacSTRow(
-                        String(localized: "music_video_cache"),
-                        hint: String(localized: "music_video_cache_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "music_video_cache"), help: String(localized: "music_video_cache_footer")) {
                         cacheSizeLabel(musicVideoCacheBytes)
                         MacSTButton(title: String(localized: "clear_cache")) {
                             Task {
@@ -527,14 +519,10 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.clearMusicVideoCache")
-                    ListeningHistoryCacheRow()
-                        .settingsAnchor("storage.clearListeningHistoryCache")
+                    KaraokeStorageRows()
+                    ListeningHistoryCacheRow().settingsAnchor("storage.clearListeningHistoryCache")
                     if quarantinedCacheBytes > 0 {
-                        MacSTRow(
-                            String(localized: "audio_cache_quarantine"),
-                            hint: String(localized: "audio_cache_quarantine_footer"),
-                            hintLineLimit: 4
-                        ) {
+                        MacSTRow(String(localized: "audio_cache_quarantine"), help: String(localized: "audio_cache_quarantine_footer")) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
                                 Task {
@@ -549,12 +537,7 @@ private struct MacSTStorageView: View {
 
             MacSTSection(String(localized: "offline_downloads")) {
                 MacSTGroup {
-                    MacSTRow(
-                        String(localized: "offline_mode_title"),
-                        hint: String(localized: "offline_mode_desc"),
-                        hintLineLimit: 2,
-                        divider: false
-                    ) {
+                    MacSTRow(String(localized: "offline_mode_title"), help: String(localized: "offline_mode_desc"), divider: false) {
                         MacSTToggle(
                             isOn: Binding(
                                 get: { sourceManager.isGlobalOfflineMode },
@@ -563,11 +546,7 @@ private struct MacSTStorageView: View {
                         )
                     }
                     .settingsAnchor("storage.offlineMode")
-                    MacSTRow(
-                        String(localized: "offline_downloads"),
-                        hint: String(localized: "offline_downloads_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "offline_downloads"), help: String(localized: "offline_downloads_footer")) {
                         Text(verbatim: offlineDownloadsSummary)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -576,11 +555,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.offlineDownloads")
-                    MacSTRow(
-                        String(localized: "offline_download_quality"),
-                        hint: String(localized: "offline_download_quality_desc"),
-                        hintLineLimit: 4
-                    ) {
+                    MacSTRow(String(localized: "offline_download_quality"), help: String(localized: "offline_download_quality_desc")) {
                         MacSTPicker(
                             selection: $settings.offlineDownloadQuality,
                             options: StreamQualityPreference.allCases.map { ($0, $0.displayName) },
@@ -618,12 +593,7 @@ private struct MacSTStorageView: View {
 
             MacSTSection(String(localized: "persistent_data")) {
                 MacSTGroup {
-                    MacSTRow(
-                        String(localized: "artwork_store_limit"),
-                        hint: String(localized: "artwork_store_limit_footer"),
-                        hintLineLimit: 3,
-                        divider: false
-                    ) {
+                    MacSTRow(String(localized: "artwork_store_limit"), help: String(localized: "artwork_store_limit_footer"), divider: false) {
                         MacSTPicker(
                             selection: Binding(
                                 get: { Int64(artworkStoreLimit) },
@@ -635,11 +605,7 @@ private struct MacSTStorageView: View {
                         )
                     }
                     .settingsAnchor("storage.artworkLimit")
-                    MacSTRow(
-                        String(localized: "motion_cover_storage"),
-                        hint: String(localized: "motion_cover_storage_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "motion_cover_storage"), help: String(localized: "motion_cover_storage_footer")) {
                         cacheSizeLabel(motionCoverBytes)
                         MacSTButton(title: String(localized: "motion_cover_storage_clear_confirm")) {
                             showsMotionCoverClearConfirm = true
@@ -801,11 +767,13 @@ private struct MacSettingsScroll<Content: View>: View {
 struct MacSTSection<Content: View>: View {
     let title: String?
     let hint: String?
+    let help: String?
     private let content: Content
 
-    init(_ title: String? = nil, hint: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String? = nil, hint: String? = nil, help: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.hint = hint
+        self.help = help
         self.content = content()
     }
 
@@ -814,14 +782,20 @@ struct MacSTSection<Content: View>: View {
             if let title {
                 let visibleTitle = PMTextWithoutDesignCodes(title)
                 if !visibleTitle.isEmpty {
-                    Text(verbatim: visibleTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(PMColor.textFaint)
-                        .textCase(.uppercase)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
-                        .padding(.bottom, -2)
+                    HStack(spacing: 6) {
+                        Text(verbatim: visibleTitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundStyle(PMColor.textFaint)
+                            .textCase(.uppercase)
+                        if let help {
+                            let visibleHelp = PMTextWithoutDesignCodes(help)
+                            if !visibleHelp.isEmpty { SettingsInfoButton { Text(verbatim: visibleHelp) } }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, -2)
                 }
             }
 
@@ -941,7 +915,8 @@ struct MacSTRow<Content: View>: View {
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)
                     if let help {
-                        SettingsInfoButton { Text(verbatim: help) }
+                        let visibleHelp = PMTextWithoutDesignCodes(help)
+                        if !visibleHelp.isEmpty { SettingsInfoButton { Text(verbatim: visibleHelp) } }
                     }
                 }
             }
@@ -1266,8 +1241,8 @@ private struct MacBaiduTranslateSections: View {
             }
             MacSTSection(
                 String(localized: "baidu_translate_credentials_section"),
-                hint: (saveFailed ? String(localized: "baidu_translate_save_failed") + "\n" : "")
-                    + String(localized: "baidu_translate_credentials_footer")
+                hint: saveFailed ? String(localized: "baidu_translate_save_failed") : nil,
+                help: String(localized: "baidu_translate_credentials_footer")
             ) {
                 MacSTGroup {
                     MacSTRow(String(localized: "baidu_translate_app_id"), divider: false) {
@@ -1473,15 +1448,10 @@ private struct MacLyricsRomanizationSection: View {
     var body: some View {
         MacSTSection(
             String(localized: "lyrics_romanization_section"),
-            hint: String(localized: "lyrics_romanization_display_only_footer")
+            help: String(localized: "lyrics_romanization_display_only_footer")
         ) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "lyrics_romanization_display"),
-                    hint: String(localized: "lyrics_romanization_display_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "lyrics_romanization_display"), help: String(localized: "lyrics_romanization_display_footer"), divider: false) {
                     MacSTPicker(
                         selection: $settings.displayMode,
                         options: LyricRomanizationDisplayMode.allCases.map { ($0, $0.localizedTitle) },
@@ -1489,22 +1459,14 @@ private struct MacLyricsRomanizationSection: View {
                     )
                 }
                 .settingsAnchor("lyrics.romanizationDisplay")
-                MacSTRow(
-                    String(localized: "lyrics_romanization_auto_generate"),
-                    hint: String(localized: "lyrics_romanization_auto_generate_footer"),
-                    hintLineLimit: 3
-                ) {
+                MacSTRow(String(localized: "lyrics_romanization_auto_generate"), help: String(localized: "lyrics_romanization_auto_generate_footer")) {
                     MacSTToggle(isOn: Binding(snapshot: settings.isAutoGenerationEnabled) { enabled in
                         pmWithAnimation(.list) { settings.isAutoGenerationEnabled = enabled }
                     })
                 }
                 .settingsAnchor("lyrics.romanizationAutoGenerate")
                 if settings.isAutoGenerationEnabled {
-                    MacSTRow(
-                        String(localized: "lyrics_romanization_languages"),
-                        hint: String(localized: "lyrics_romanization_languages_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "lyrics_romanization_languages"), help: String(localized: "lyrics_romanization_languages_footer")) {
                         MacAIChoiceMenu(title: settings.enabledLanguagesSummary, width: 220) {
                             ForEach(LyricRomanizationLanguage.allCases, id: \.self) { language in
                                 let isEnabled = settings.isLanguageEnabled(language)
@@ -1518,11 +1480,7 @@ private struct MacLyricsRomanizationSection: View {
                     }
                     .pmSlideTransition(edge: .top, motion: .list)
                     .settingsAnchor("lyrics.romanizationLanguages")
-                    MacSTRow(
-                        String(localized: "lyrics_romanization_method"),
-                        hint: String(localized: "lyrics_romanization_method_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "lyrics_romanization_method"), help: String(localized: "lyrics_romanization_method_footer")) {
                         MacSTPicker(
                             selection: displayedMethod,
                             options: offeredMethods.map { ($0, $0.localizedTitle) },
@@ -1590,8 +1548,7 @@ private struct MacLibraryBackupGroup: View {
         MacSTGroup {
             MacSTRow(
                 String(localized: "library_backup_section"),
-                hint: String(localized: "library_backup_footer"),
-                hintLineLimit: 4,
+                help: String(localized: "library_backup_footer"),
                 divider: false
             ) {
                 HStack(spacing: 8) {
@@ -1609,8 +1566,7 @@ private struct MacLibraryBackupGroup: View {
             if library.carriedSongMarksCount > 0 {
                 MacSTRow(
                     String(format: String(localized: "library_backup_waiting_format"), library.carriedSongMarksCount),
-                    hint: String(localized: "library_backup_waiting_description"),
-                    hintLineLimit: 3
+                    help: String(localized: "library_backup_waiting_description")
                 ) {
                     MacSTButton(title: String(localized: "library_backup_waiting_clear"), destructive: true) {
                         confirmsDiscardingWaitingMarks = true
@@ -1941,7 +1897,7 @@ private struct MacSTIntelligenceView: View {
     private var automaticFeatureSection: some View {
         MacSTSection(
             String(localized: "ai_capability_section"),
-            hint: String(localized: "ai_settings_lyrics_translation_footer")
+            help: String(localized: "ai_settings_lyrics_translation_footer")
         ) {
             MacSTGroup {
                 MacSTRow(String(localized: "ai_enable_semantic_search"), divider: false) {
@@ -1957,7 +1913,7 @@ private struct MacSTIntelligenceView: View {
                 .settingsAnchor("intelligence.recommendations")
                 MacSTRow(
                     String(localized: "ai_recommendation_unit"),
-                    hint: String(localized: "ai_recommendation_unit_footer")
+                    help: String(localized: "ai_recommendation_unit_footer")
                 ) {
                     MacSTPicker(
                         selection: $recommendationUnitRawValue,
@@ -1970,7 +1926,7 @@ private struct MacSTIntelligenceView: View {
                 .settingsAnchor("intelligence.recommendationUnit")
                 MacSTRow(
                     String(localized: "ai_recommendation_refresh_interval"),
-                    hint: String(localized: "ai_recommendation_refresh_footer")
+                    help: String(localized: "ai_recommendation_refresh_footer")
                 ) {
                     MacSTPicker(
                         selection: $recommendationRefreshRawValue,
@@ -2058,7 +2014,7 @@ private struct MacSTIntelligenceView: View {
     private var onDemandFeatureSection: some View {
         MacSTSection(
             String(localized: "ai_features_on_demand_section"),
-            hint: String(localized: "ai_features_on_demand_footer")
+            help: String(localized: "ai_features_on_demand_footer")
         ) {
             MacSTGroup {
                 routeRow(.tagCleanup, title: AIFeature.tagCleanup.localizedTitle, divider: false)
@@ -2513,7 +2469,7 @@ private struct MacSTIntelligenceView: View {
 
             MacSTSection(
                 String(localized: "ai_models_section"),
-                hint: String(localized: "ai_models_routing_footer")
+                help: String(localized: "ai_models_routing_footer")
             ) {
                 MacSTGroup {
                     MacSTRow(String(localized: "ai_default_model"), divider: false) {
@@ -2617,7 +2573,7 @@ private struct MacSTIntelligenceView: View {
 
             MacSTSection(
                 String(localized: "ai_service_manage_section"),
-                hint: String(localized: "ai_fallback_footer")
+                help: String(localized: "ai_fallback_footer")
             ) {
                 MacSTGroup {
                     MacSTRow(String(localized: "ai_provider_enabled"), divider: false) {
@@ -2686,7 +2642,7 @@ private struct MacSTIntelligenceView: View {
                     }
                     MacSTRow(
                         String(localized: "ai_save_status"),
-                        hint: String(localized: "ai_key_sync_footer"),
+                        help: String(localized: "ai_key_sync_footer"),
                         divider: false
                     ) {
                         Label(actionStatusText, systemImage: actionStatusIcon)
@@ -2956,7 +2912,7 @@ private struct MacSpokenWordListeningAidRows: View {
 
     var body: some View {
         @Bindable var s = store
-        MacSTRow(String(localized: "spoken_word_smart_speed"), hint: String(localized: "spoken_word_smart_speed_desc"), hintLineLimit: 3) {
+        MacSTRow(String(localized: "spoken_word_smart_speed"), help: String(localized: "spoken_word_smart_speed_desc")) {
             MacSTToggle(isOn: $s.spokenWordSmartSpeedEnabled)
         }
         .settingsAnchor("playback.spokenWordSmartSpeed")
@@ -2968,7 +2924,7 @@ private struct MacSpokenWordListeningAidRows: View {
                 Text(verbatim: SpokenWordSmartSpeedSavings.shared.formattedTotal).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        MacSTRow(String(localized: "spoken_word_voice_boost"), hint: String(localized: "spoken_word_voice_boost_desc"), hintLineLimit: 3) {
+        MacSTRow(String(localized: "spoken_word_voice_boost"), help: String(localized: "spoken_word_voice_boost_desc")) {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
@@ -3026,7 +2982,7 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.opensNowPlayingOnPlay")
                 MacSTRow(String(localized: "music_video_starts_full_screen"),
-                         hint: String(localized: "music_video_starts_full_screen_hint")) {
+                         help: String(localized: "music_video_starts_full_screen_hint")) {
                     MacSTToggle(isOn: $musicVideoStartsFullScreen)
                         .accessibilityIdentifier("playback.musicVideoStartsFullScreen")
                 }
@@ -3048,12 +3004,12 @@ private struct MacSTPlaybackView: View {
                         Button(String(localized: "enable")) { store.confirmHighFidelityDirectDSP() }.buttonStyle(.borderedProminent).controlSize(.small)
                     }
                 }
-                MacSTRow(Lz("DSD Playback"), hint: Lz("DoP requires a compatible USB DAC")) {
+                MacSTRow(Lz("DSD Playback"), help: Lz("DoP requires a compatible USB DAC")) {
                     MacSTPicker(selection: $s.dsdPlaybackMode,
                                 options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.dsdMode")
-                MacSTRow(Lz("Match Hardware Sample Rate"), hint: Lz("Switches the output device to each song's sample rate; some devices ignore it")) {
+                MacSTRow(Lz("Match Hardware Sample Rate"), help: Lz("Switches the output device to each song's sample rate; some devices ignore it")) {
                     MacSTToggle(isOn: Binding(
                         snapshot: isHighFidelity || s.matchOutputSampleRate,
                         set: { store.matchOutputSampleRate = $0 }
@@ -3097,7 +3053,7 @@ private struct MacSTPlaybackView: View {
                     .settingsAnchor("playback.speed")
                     .disabled(isHighFidelity)
                     // 升降调(#332):和速度同一个变调节点,高保真直通下显示原调、不能改。
-                    MacSTRow(String(localized: "karaoke_key"), hint: String(localized: "playback_pitch_desc")) {
+                    MacSTRow(String(localized: "karaoke_key"), help: String(localized: "playback_pitch_desc")) {
                         MacSTPicker(
                             selection: Binding(
                                 get: { isHighFidelity ? 0 : s.pitchSemitones },
@@ -3163,7 +3119,7 @@ private struct MacSTPlaybackView: View {
                         Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
                 }
-                MacSTRow(String(localized: "streaming_quality_wifi"), hint: String(localized: "streaming_quality_desc")) {
+                MacSTRow(String(localized: "streaming_quality_wifi"), help: String(localized: "streaming_quality_desc")) {
                     MacSTPicker(selection: $s.wifiStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
                 }
                 .settingsAnchor("playback.wifiStreamQuality")
@@ -3178,10 +3134,9 @@ private struct MacSTPlaybackView: View {
             }
         }
 
-        MacSTSection(String(localized: "spoken_word_settings_section")) {
+        MacSTSection(String(localized: "spoken_word_settings_section"), help: String(localized: "spoken_word_settings_footer")) {
             MacSTGroup {
-                MacSTRow(String(localized: "spoken_word_playback_rate"),
-                         hint: String(localized: "spoken_word_settings_footer"), hintLineLimit: 3, divider: false) {
+                MacSTRow(String(localized: "spoken_word_playback_rate"), divider: false) {
                     MacSTPicker(selection: $s.spokenWordPlaybackRate,
                                 options: SpokenWordPlaybackRatePolicy.presets.map { ($0, SpokenWordPlaybackRatePolicy.label(for: $0)) }, width: 120)
                 }
@@ -3203,11 +3158,7 @@ private struct MacSTPlaybackView: View {
                     MacSTPicker(selection: $s.spokenWordSkipForwardSeconds,
                                 options: SpokenWordSkipPolicy.allowedIntervals.map { ($0, String(format: String(localized: "seconds_value_format"), $0)) }, width: 120)
                 }
-                MacSTRow(
-                    String(localized: "spoken_word_smart_rewind"),
-                    hint: String(localized: "spoken_word_smart_rewind_desc"),
-                    hintLineLimit: 3
-                ) {
+                MacSTRow(String(localized: "spoken_word_smart_rewind"), help: String(localized: "spoken_word_smart_rewind_desc")) {
                     MacSTToggle(isOn: $s.spokenWordSmartRewindEnabled)
                 }
                 .settingsAnchor("playback.spokenWordSmartRewind")
@@ -3226,14 +3177,9 @@ private struct MacSTPlaybackView: View {
             }
         }
 
-        MacSTSection(String(localized: "medley_title")) {
+        MacSTSection(String(localized: "medley_title"), help: String(localized: "medley_settings_footer")) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "medley_segment_length"),
-                    hint: String(localized: "medley_settings_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "medley_segment_length"), divider: false) {
                     MacSTPicker(
                         selection: $s.medleySegmentChoice,
                         options: MedleySegmentPolicy.segmentChoices.map {
@@ -3246,18 +3192,10 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.medley")
                 MacMedleyListeningRecordRow()
-                MacSTRow(
-                    String(localized: "medley_prefers_playback_range"),
-                    hint: String(localized: "medley_prefers_playback_range_hint"),
-                    hintLineLimit: 2
-                ) {
+                MacSTRow(String(localized: "medley_prefers_playback_range"), help: String(localized: "medley_prefers_playback_range_hint")) {
                     MacSTToggle(isOn: $s.medleyPrefersPlaybackRange)
                 }
-                MacSTRow(
-                    String(localized: "medley_data_prompt_toggle"),
-                    hint: String(localized: "medley_data_prompt_hint"),
-                    hintLineLimit: 2
-                ) {
+                MacSTRow(String(localized: "medley_data_prompt_toggle"), help: String(localized: "medley_data_prompt_hint")) {
                     MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
             }
@@ -3269,21 +3207,14 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Transitions & Gapless")) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "auto_continue_similar"),
-                    hint: String(localized: "auto_continue_similar_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "auto_continue_similar"), help: String(localized: "auto_continue_similar_footer"), divider: false) {
                     MacSTToggle(isOn: $s.autoContinueSimilarEnabled)
                 }
                 .settingsAnchor("playback.autoContinueSimilar")
                 // 随机播放先抽谁(#332)。「更多」菜单里随机播放下面也能换。
                 MacSTRow(
                     String(localized: "shuffle_preference_title"),
-                    hint: String(localized: "shuffle_preference_footer")
-                        + " " + String(localized: "shuffle_preference_apple_music_note"),
-                    hintLineLimit: 6
+                    help: String(localized: "shuffle_preference_footer") + " " + String(localized: "shuffle_preference_apple_music_note")
                 ) {
                     MacSTPicker(
                         selection: $s.shufflePreference,
@@ -3300,21 +3231,12 @@ private struct MacSTPlaybackView: View {
                 .disabled(s.outputMode == .highFidelity)
                 // 只有音效模式会在同一张专辑里先重采样保持连续；高保真直通总是切换。
                 if s.gaplessEnabled, s.outputMode == .effects, s.matchOutputSampleRate {
-                    MacSTRow(
-                        String(localized: "output_sr_matching_within_album"),
-                        hint: String(localized: "output_sr_matching_within_album_footer"),
-                        hintLineLimit: 5
-                    ) {
+                    MacSTRow(String(localized: "output_sr_matching_within_album"), help: String(localized: "output_sr_matching_within_album_footer")) {
                         MacSTToggle(isOn: $s.matchSampleRateWithinAlbum)
                     }
                     .settingsAnchor("playback.matchSampleRateWithinAlbum")
                 }
-                // 三句话的说明在英文等语言下要占四五行, 默认的两行会把后半截截掉。
-                MacSTRow(
-                    String(localized: "crossfade"),
-                    hint: String(localized: "crossfade_footer"),
-                    hintLineLimit: 5
-                ) {
+                MacSTRow(String(localized: "crossfade"), help: String(localized: "crossfade_footer")) {
                     MacSTToggle(isOn: $s.crossfadeEnabled.pmAnimated())
                         .accessibilityHint(Text(verbatim: Lz("Mutually exclusive with Gapless")))
                 }
@@ -3397,6 +3319,7 @@ private struct MacSTPlaybackView: View {
                     .settingsAnchor("playback.prewarmQueue")
                     .pmSlideTransition(edge: .top)
                 }
+                MacAudioPrioritySettingsRows()
             }
         }
     }
@@ -3463,7 +3386,7 @@ private struct MacSTEqualizerView: View {
                     )
                 }
                 .settingsAnchor("equalizer.preset")
-                MacSTRow(Lz("Preset"), hint: Lz("Click to switch · Drag the slider below to make it custom"), block: true) {
+                MacSTRow(Lz("Preset"), help: Lz("Click to switch · Drag the slider below to make it custom"), block: true) {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 92), spacing: 6, alignment: .leading)],
                         alignment: .leading,
@@ -3499,7 +3422,7 @@ private struct MacSTEqualizerView: View {
             }
         }
 
-        MacSTSection(String(localized: "eq_device_section_title"), hint: String(localized: "eq_device_section_hint")) {
+        MacSTSection(String(localized: "eq_device_section_title"), help: String(localized: "eq_device_section_hint")) {
             MacSTGroup {
                 if let device = eq.currentOutputDevice {
                     deviceRow(device, presetID: eq.currentDeviceDisplayPresetID, isCurrent: true, divider: false)
@@ -3717,7 +3640,7 @@ private struct MacSTEffectsView: View {
 
         MacSTSection(Lz("Effects Chain")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable Effects Chain"), hint: Lz("Master bypass"), divider: false) {
+                MacSTRow(Lz("Enable Effects Chain"), divider: false) {
                     MacSTToggle(isOn: $fx.effectChainEnabled)
                 }
                 .settingsAnchor("effects.chain")
@@ -3911,10 +3834,7 @@ private struct MacSTArtistNameView: View {
                 }
             }
 
-            MacSTSection(
-                String(localized: "artist_name_settings_preview"),
-                hint: String(localized: "artist_name_settings_intro")
-            ) {
+            MacSTSection(String(localized: "artist_name_settings_preview"), help: String(localized: "artist_name_settings_intro")) {
                 MacSTGroup {
                     MacSTRow(previewExample, divider: false) {
                         MacSTInfoText(text: preview, color: PMColor.brand)
@@ -3922,10 +3842,7 @@ private struct MacSTArtistNameView: View {
                 }
             }
 
-            MacSTSection(
-                String(localized: "artist_name_settings_separators"),
-                hint: String(localized: "artist_name_settings_separators_footer")
-            ) {
+            MacSTSection(String(localized: "artist_name_settings_separators"), help: String(localized: "artist_name_settings_separators_footer")) {
                 MacSTGroup {
                     MacSTRow("", divider: false, block: true) {
                         LazyVGrid(
@@ -3959,10 +3876,7 @@ private struct MacSTArtistNameView: View {
             }
             .settingsAnchor("artists.separators")
 
-            MacSTSection(
-                String(localized: "artist_name_settings_protected_names"),
-                hint: String(localized: "artist_name_settings_protected_footer")
-            ) {
+            MacSTSection(String(localized: "artist_name_settings_protected_names"), help: String(localized: "artist_name_settings_protected_footer")) {
                 MacSTGroup {
                     MacSTRow("", divider: false, block: true) {
                         if store.configuration.protectedNames.isEmpty {
@@ -4000,10 +3914,7 @@ private struct MacSTArtistNameView: View {
             }
             .settingsAnchor("artists.protectedNames")
 
-            MacSTSection(
-                String(localized: "artist_name_settings_display_separator"),
-                hint: String(localized: "artist_name_settings_display_footer")
-            ) {
+            MacSTSection(String(localized: "artist_name_settings_display_separator"), help: String(localized: "artist_name_settings_display_footer")) {
                 MacSTGroup {
                     MacSTRow(
                         String(localized: "artist_name_settings_display_separator"),
@@ -4049,7 +3960,7 @@ private struct MacSTArtistNameView: View {
                 }
             }
 
-            MacSTSection(String(localized: "genre_split_title"), hint: String(localized: "genre_split_footer")) {
+            MacSTSection(String(localized: "genre_split_title"), help: String(localized: "genre_split_footer")) {
                 MacSTGroup {
                     toggleRow("genre_split_slash", divider: false, isOn: $genreSeparatorsRaw.genreSeparator(.slash))
                     toggleRow("genre_split_comma", isOn: $genreSeparatorsRaw.genreSeparator(.comma))
@@ -4142,15 +4053,8 @@ private struct MacSTScrapingView: View {
     @State private var scrapeResultReport: BatchScrapeResultReport?
     @Environment(AudioPlayerService.self) private var player
 
-    /// 写回那一节底下的说明：写到哪儿，再加一句这几项只管自动刮削和批量刮削（和 iPhone 设置同一句）。
-    private var sidecarSectionHint: String {
-        let target: String = Lz("Write sidecar files next to source tracks")
-        let scope: String = String(localized: "scrape_entry_writeback_scope")
-        return target + "\n" + scope
-    }
-
     var body: some View {
-        MacSTSection(Lz("Scraping Sources"), hint: Lz("META-01 · Drag to Reorder · Higher Items Take Priority")) {
+        MacSTSection(Lz("Scraping Sources"), help: Lz("META-01 · Drag to Reorder · Higher Items Take Priority")) {
             VStack(spacing: 4) {
                 ForEach(Array(scraperSettings.sources.enumerated()), id: \.element.id) { index, source in
                     MacScraperSourceRow(
@@ -4192,7 +4096,7 @@ private struct MacSTScrapingView: View {
 
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
-                MacSTRow(Lz("Auto-Fetch Online Lyrics"), hint: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
+                MacSTRow(Lz("Auto-Fetch Online Lyrics"), help: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
                     MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
@@ -4208,14 +4112,13 @@ private struct MacSTScrapingView: View {
             }
         }
 
-        // 底下那句说清「封面写回」「歌词写回」「写入超时」只管自动刮削和批量刮削，和 iPhone 设置同一句。
-        MacSTSection(Lz("Sidecar Write-Back"), hint: sidecarSectionHint) {
+        MacSTSection(String(localized: "scrape_entry_writeback_header"), help: String(localized: "scrape_entry_writeback_scope")) {
             MacSTGroup {
                 MacSTRow(Lz("Cover Write-Back"), hint: Lz("<Song Name>-cover.jpg"), divider: false) {
                     MacSTToggle(isOn: $sidecarCoverWriteEnabled)
                 }
                 .settingsAnchor("scraping.writeCover")
-                MacSTRow(Lz("cover_embed_copy_title"), hint: Lz("cover_embed_copy_hint")) {
+                MacSTRow(Lz("cover_embed_copy_title"), help: String(localized: "cover_embed_copy_footer")) {
                     MacSTPicker(
                         selection: coverEmbeddingSelection,
                         options: CoverEmbeddingMode.allCases.map { ($0, $0.settingsTitle) },
@@ -4227,7 +4130,7 @@ private struct MacSTScrapingView: View {
                     MacSTToggle(isOn: $sidecarLyricsWriteEnabled)
                 }
                 .settingsAnchor("scraping.writeLyrics")
-                MacSTRow(Lz("lyrics_embed_copy_title"), hint: Lz("lyrics_embed_copy_hint")) {
+                MacSTRow(Lz("lyrics_embed_copy_title"), help: String(localized: "lyrics_embed_copy_footer")) {
                     MacSTPicker(
                         selection: lyricsEmbeddingSelection,
                         options: LyricsEmbeddingMode.allCases.map { ($0, $0.settingsTitle) },
@@ -4235,7 +4138,7 @@ private struct MacSTScrapingView: View {
                     )
                 }
                 .settingsAnchor("scraping.embedLyrics")
-                MacSTRow(Lz("Write Timeout"), hint: Lz("Network sidecar write timeout")) {
+                MacSTRow(Lz("Write Timeout")) {
                     MacSTSlider(
                         value: $sidecarWriteTimeout,
                         in: 5...120,
@@ -4243,19 +4146,11 @@ private struct MacSTScrapingView: View {
                     )
                 }
                 .settingsAnchor("scraping.writeTimeout")
-                MacSTRow(
-                    Lz("library_insight_writeback_files"),
-                    hint: Lz("library_insight_writeback_footer"),
-                    hintLineLimit: 3
-                ) {
+                MacSTRow(Lz("library_insight_writeback_files"), help: Lz("library_insight_writeback_footer")) {
                     MacSTToggle(isOn: $insightFileWriteEnabled)
                 }
                 .settingsAnchor("scraping.insightWriteback")
-                MacSTRow(
-                    Lz("library_insight_writeback_comment"),
-                    hint: Lz("library_insight_writeback_comment_confirm_message"),
-                    hintLineLimit: 3
-                ) {
+                MacSTRow(Lz("library_insight_writeback_comment"), help: Lz("library_insight_writeback_comment_confirm_message")) {
                     MacSTToggle(isOn: Binding(
                         snapshot: insightCommentEnabled,
                         set: { newValue in
@@ -4344,7 +4239,7 @@ private struct MacSTScrapingView: View {
                     }
                     .batchScrapeResultSheet($scrapeResultReport)
                 }
-                MacSTRow(String(localized: "tag_tidy_library_action"), hint: String(localized: "tag_tidy_library_footer")) {
+                MacSTRow(String(localized: "tag_tidy_library_action"), help: String(localized: "tag_tidy_library_footer")) {
                     MacSTButton(title: String(localized: "tag_tidy_library_button"), systemImage: "wand.and.sparkles") {
                         Task { libraryTidySongs = await .wholeLibraryForTidy(library) }
                     }
@@ -4355,7 +4250,7 @@ private struct MacSTScrapingView: View {
                 if pendingWritebacks > 0 {
                     MacSTRow(
                         "\(String(localized: "pending_writeback_title")) (\(pendingWritebacks))",
-                        hint: String(localized: "pending_writeback_footer")
+                        help: String(localized: "pending_writeback_footer")
                     ) {
                         MacSTButton(title: String(localized: "open"), systemImage: "list.bullet") {
                             showsPendingWritebacks = true
@@ -5793,11 +5688,7 @@ private struct MacSTLyricsView: View {
                         MacSTToggle(isOn: $exploresWordLyrics)
                     }
                     .settingsAnchor("lyrics.exploreWordTiming")
-                    MacSTRow(
-                        String(localized: "embedded_lyrics_variant_priority"),
-                        hint: String(localized: "embedded_lyrics_variant_priority_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "embedded_lyrics_variant_priority"), help: String(localized: "embedded_lyrics_variant_priority_footer")) {
                         MacSTPicker(
                             selection: $embeddedVariantPriority,
                             options: EmbeddedLyricsVariantPriority.allCases.map { ($0, $0.settingsTitle) }
@@ -5819,11 +5710,7 @@ private struct MacSTLyricsView: View {
                         ))
                     }
                     .settingsAnchor("lyrics.translationEnabled")
-                    MacSTRow(
-                        String(localized: "lyrics_bundled_translation_shown"),
-                        hint: String(localized: "lyrics_bundled_translation_shown_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "lyrics_bundled_translation_shown"), help: String(localized: "lyrics_bundled_translation_shown_footer")) {
                         MacSTToggle(isOn: Binding(
                             snapshot: settings.showsBundledTranslations,
                             set: { settings.showsBundledTranslations = $0 }
@@ -5849,11 +5736,7 @@ private struct MacSTLyricsView: View {
                         MacBaiduTranslateStatusRow()
                             .settingsAnchor("lyrics.baiduTranslate")
                     }
-                    MacSTRow(
-                        String(localized: "lyrics_translation_spoken_word_timing"),
-                        hint: String(localized: "lyrics_translation_spoken_word_timing_footer"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "lyrics_translation_spoken_word_timing"), help: String(localized: "lyrics_translation_spoken_word_timing_footer")) {
                         MacSTPicker(
                             selection: Binding(
                                 snapshot: settings.spokenWordTranslationTiming.rawValue,
@@ -5884,10 +5767,7 @@ private struct MacSTLyricsView: View {
                                 }
                         )
                     }
-                    MacSTRow(
-                        String(localized: "lyrics_translation_skipped_languages"),
-                        hint: String(localized: "lyrics_translation_skipped_languages_footer")
-                    ) {
+                    MacSTRow(String(localized: "lyrics_translation_skipped_languages"), help: String(localized: "lyrics_translation_skipped_languages_footer")) {
                         MacAIChoiceMenu(
                             title: languageCatalog.skippedLanguagesSummary(
                                 settings.skippedSourceLanguageCodes,
@@ -5940,10 +5820,7 @@ private struct MacSTLyricsView: View {
             // 罗马音紧跟在翻译后面:都是原文下面的那一行。
             MacLyricsRomanizationSection()
 
-            MacSTSection(
-                String(localized: "lyrics_audio_tools_section"),
-                hint: String(localized: "lyrics_audio_tools_footer")
-            ) {
+            MacSTSection(String(localized: "lyrics_audio_tools_section"), help: String(localized: "lyrics_audio_tools_footer")) {
                 MacSTGroup {
                     MacSTRow(
                         String(localized: "lyrics_transcription_settings_title"),
@@ -6049,21 +5926,13 @@ private struct MacSTLyricsView: View {
                         }
                         .task { await WordLyricsAlignmentService.shared.refreshAvailability() }
                     }
-                    MacSTRow(
-                        String(localized: "player_lyrics_source_badge"),
-                        hint: String(localized: "player_lyrics_source_badge_description"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "player_lyrics_source_badge"), help: String(localized: "player_lyrics_source_badge_description")) {
                         MacSTToggle(isOn: $showsLyricsSource)
                             .accessibilityLabel(Text("player_lyrics_source_badge"))
                             .accessibilityHint(Text("player_lyrics_source_badge_description"))
                     }
                     .settingsAnchor("lyrics.sourceBadge")
-                    MacSTRow(
-                        String(localized: "player_lyrics_interlude_dots"),
-                        hint: String(localized: "player_lyrics_interlude_dots_description"),
-                        hintLineLimit: 3
-                    ) {
+                    MacSTRow(String(localized: "player_lyrics_interlude_dots"), help: String(localized: "player_lyrics_interlude_dots_description")) {
                         MacSTToggle(isOn: $showsLyricsInterlude)
                             .accessibilityLabel(Text("player_lyrics_interlude_dots"))
                             .accessibilityHint(Text("player_lyrics_interlude_dots_description"))
@@ -6075,11 +5944,7 @@ private struct MacSTLyricsView: View {
                     }
                     .settingsAnchor("lyrics.interludeDots")
                     if showsLyricsInterlude {
-                        MacSTRow(
-                            String(localized: "player_lyrics_interlude_always"),
-                            hint: String(localized: "player_lyrics_interlude_always_description"),
-                            hintLineLimit: 3
-                        ) {
+                        MacSTRow(String(localized: "player_lyrics_interlude_always"), help: String(localized: "player_lyrics_interlude_always_description")) {
                             MacSTToggle(isOn: $showsLyricsInterludeAlways)
                                 .accessibilityLabel(Text("player_lyrics_interlude_always"))
                                 .accessibilityHint(Text("player_lyrics_interlude_always_description"))
@@ -6087,7 +5952,7 @@ private struct MacSTLyricsView: View {
                     }
                     MacSTRow(
                         String(localized: "menu_bar_lyrics"),
-                        hint: String(localized: "menu_bar_lyrics_description")
+                        help: String(localized: "menu_bar_lyrics_description")
                     ) {
                         MacSTToggle(isOn: $menuBarLyricsEnabled)
                     }
@@ -6099,7 +5964,7 @@ private struct MacSTLyricsView: View {
                     .settingsAnchor("lyrics.desktopClickThrough")
                     MacSTRow(
                         String(localized: "desktop_lyrics_island"),
-                        hint: String(localized: "desktop_lyrics_island_description")
+                        help: String(localized: "desktop_lyrics_island_description")
                     ) {
                         MacSTToggle(isOn: Binding(
                             snapshot: desktopLyricsIsland,
@@ -6131,7 +5996,7 @@ private struct MacSTLyricsView: View {
                     .settingsAnchor("lyrics.islandCompactMenuBar")
                     MacSTRow(
                         String(localized: "desktop_lyrics_island_system_status"),
-                        hint: String(localized: "desktop_lyrics_island_system_status_description")
+                        help: String(localized: "desktop_lyrics_island_system_status_description")
                     ) {
                         MacSTToggle(isOn: $islandShowsSystemStatus)
                             .accessibilityLabel(Text("desktop_lyrics_island_system_status"))
@@ -6438,7 +6303,7 @@ private struct MacSTAppleMusicView: View {
         case .notDetermined: return Lz("Authorize on the right to connect your subscription")
         case .denied:        return Lz("Go to System Settings → Privacy to re-enable")
         case .restricted:    return Lz("Restricted by Screen Time or MDM")
-        case .authorized:    return appleMusic.libraryAccessMessage ?? Lz("MusicKit Connected")
+        case .authorized:    return appleMusic.libraryAccessMessage ?? Lz("Connected")
         }
     }
 
@@ -6506,16 +6371,15 @@ private struct MacSTWidgetView: View {
     private var wrappedWidgetEnabled = true
 
     var body: some View {
-        MacSTSection(Lz("Widgets"),
-                     hint: String(localized: "desktop_widget_sync_footer")) {
+        MacSTSection(Lz("Widgets"), help: String(localized: "desktop_widget_sync_footer")) {
             MacSTGroup {
                 MacSTRow(String(localized: "desktop_widget_sync_enabled"),
-                         hint: String(localized: "desktop_widget_sync_privacy_footer"),
+                         help: String(localized: "desktop_widget_sync_privacy_footer"),
                          divider: false) {
                     MacSTToggle(isOn: $widgetSyncEnabled)
                 }
                 .settingsAnchor("widgets.enabled")
-                MacSTRow(Lz("Refresh Frequency"), hint: Lz("Higher frequency updates sooner but uses more energy")) {
+                MacSTRow(Lz("Refresh Frequency"), help: Lz("Higher frequency updates sooner but uses more energy")) {
                     MacSTPicker(
                         selection: $refreshMode,
                         options: WidgetRefreshMode.allCases.map { ($0, $0.label) },
@@ -6593,8 +6457,7 @@ private struct MacSTWidgetView: View {
             }
         }
 
-        MacSTSection(Lz("Widget Gallery"),
-                     hint: Lz("Small 155×155 · Medium 342×155 · Large 342×342 · Matches design ST-07 sizes")) {
+        MacSTSection(Lz("Widget Gallery")) {
             MacWidgetGalleryPreview()
         }
         .onChange(of: refreshMode) { _, _ in
@@ -7317,9 +7180,7 @@ private struct MacSTCloudView: View {
 
         MacSTSection(String(localized: "icloud_sync_title")) {
             MacSTGroup {
-                MacSTRow(String(localized: "icloud_sync_enabled"),
-                         hint: String(localized: "icloud_sync_footer"),
-                         divider: false) {
+                MacSTRow(String(localized: "icloud_sync_enabled"), help: String(localized: "icloud_sync_footer"), divider: false) {
                     MacSTToggle(isOn: Binding(
                         snapshot: enabled,
                         set: { newValue in
@@ -7364,7 +7225,7 @@ private struct MacSTCloudView: View {
 
         MacSTSection(
             String(localized: "synced_items"),
-            hint: String(localized: "synced_items_footer") + "\n" + String(localized: "icloud_sync_settings_channel_footer")
+            help: String(localized: "synced_items_footer") + "\n" + String(localized: "icloud_sync_settings_channel_footer")
                 + "\n" + String(localized: "icloud_sync_sources_per_device_footer")
                 + "\n" + String(localized: "icloud_sync_scan_results_footer")
         ) {
@@ -7600,6 +7461,7 @@ private struct MacSTThemeView: View {
     @AppStorage(MacHomeSectionLayout.showsOverviewKey) private var showOverviewOnHome = true
     @AppStorage(MacHomeSectionLayout.showsPipelineKey) private var showPipelineOnHome = true
     @AppStorage(MacHomeSectionLayout.showsBooksKey) private var showBooksOnHome = true
+    @AppStorage(HomeFreeformWorkspace.storageKey) private var homeFreeformRawValue = ""
     /// 首页区块排序列表一行的实际高度, 拖动手柄按它换算「挪了几行」。
     @State private var homeSectionRowHeight: CGFloat = 40
     @AppStorage(LibrarySongBrowseModePreference.storageKey)
@@ -7781,7 +7643,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("appearance.scheme")
                 MacSTRow(String(localized: "fullscreen_effect_settings_title"),
-                         hint: Lz("Shown when the player window goes full screen"),
+                         help: Lz("Shown when the player window goes full screen"),
                          divider: false,
                          block: true) {
                     MacFullscreenEffectGallery(
@@ -7793,10 +7655,7 @@ private struct MacSTThemeView: View {
                     )
                 }
                 .settingsAnchor("appearance.fullscreenEffect")
-                MacSTRow(
-                    String(localized: "immersive_frame_rate_title"),
-                    hint: String(localized: "immersive_frame_rate_subtitle")
-                ) {
+                MacSTRow(String(localized: "immersive_frame_rate_title"), help: String(localized: "immersive_frame_rate_subtitle")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { ImmersiveFrameRateMode(storedValue: immersiveFrameRateRawValue).rawValue },
@@ -7839,10 +7698,7 @@ private struct MacSTThemeView: View {
                 } message: { _ in
                     Text(verbatim: ImmersiveFrameRateMode.highRefreshExplanation)
                 }
-                MacSTRow(
-                    String(localized: "immersive_motion_intensity_title"),
-                    hint: String(localized: "immersive_motion_intensity_subtitle")
-                ) {
+                MacSTRow(String(localized: "immersive_motion_intensity_title"), help: String(localized: "immersive_motion_intensity_subtitle")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { ImmersiveMotionIntensity(storedValue: immersiveMotionIntensityRawValue).rawValue },
@@ -7865,10 +7721,7 @@ private struct MacSTThemeView: View {
                     }
                     .pmAppearFade(.contentAppear)
                 }
-                MacSTRow(
-                    String(localized: "immersive_effect_rotation_title"),
-                    hint: String(localized: "immersive_effect_rotation_subtitle")
-                ) {
+                MacSTRow(String(localized: "immersive_effect_rotation_title"), help: String(localized: "immersive_effect_rotation_subtitle")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { ImmersiveEffectRotationMode(storedValue: immersiveRotationModeRawValue).rawValue },
@@ -7894,10 +7747,7 @@ private struct MacSTThemeView: View {
                 }
                 // 播放时屏幕常亮默认只在全屏画面上起作用，所以和全屏效果放在一起。
                 MacScreenIdleSettingsRows()
-                MacSTRow(
-                    String(localized: "kinetic_scene_title"),
-                    hint: String(localized: "kinetic_scene_subtitle")
-                ) {
+                MacSTRow(String(localized: "kinetic_scene_title"), help: String(localized: "kinetic_scene_subtitle")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { ImmersiveKineticScenePreference.normalized(kineticSceneRawValue) },
@@ -7928,11 +7778,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("appearance.animatedArtworkUnmeteredOnly")
                 if LockScreenMotionArtworkPublisher.isSupportedBySystem {
-                    MacSTRow(
-                        String(localized: "player_lock_screen_animated_artwork"),
-                        hint: String(localized: "player_lock_screen_animated_artwork_description"),
-                        hintLineLimit: 4
-                    ) {
+                    MacSTRow(String(localized: "player_lock_screen_animated_artwork"), help: String(localized: "player_lock_screen_animated_artwork_description")) {
                         MacSTToggle(isOn: $lockScreenAnimatedArtwork)
                             .disabled(!animatedArtworkEnabled)
                     }
@@ -7958,7 +7804,7 @@ private struct MacSTThemeView: View {
                 .settingsAnchor("appearance.playerAlbumInSubtitle")
                 MacSTRow(
                     String(localized: "player_audio_info_title"),
-                    hint: String(localized: "player_audio_info_mac_hint")
+                    help: String(localized: "player_audio_info_mac_hint")
                 ) {
                     MacSTPicker(
                         selection: Binding(
@@ -7977,10 +7823,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("appearance.replayGainBadge")
                 MacRadioVoiceControlSettingsRow()
-                MacSTRow(
-                    String(localized: "player_progress_style_title"),
-                    hint: String(localized: "player_progress_style_footer")
-                ) {
+                MacSTRow(String(localized: "player_progress_style_title"), help: String(localized: "player_progress_style_footer")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { PlayerAppearancePreferences.progressStyle(rawValue: progressStyleRawValue) },
@@ -8001,24 +7844,15 @@ private struct MacSTThemeView: View {
                                 options: PlayerTrackThickness.allCases.map { ($0.rawValue, $0.titleKey) }, width: 180)
                 }
                 .settingsAnchor("appearance.playerVolumeThickness")
-                MacSTRow(
-                    String(localized: "player_progress_glow"),
-                    hint: String(localized: "player_progress_glow_description")
-                ) {
+                MacSTRow(String(localized: "player_progress_glow"), help: String(localized: "player_progress_glow_description")) {
                     MacSTToggle(isOn: $progressGlows)
                 }
                 .settingsAnchor("appearance.playerProgressGlow")
-                MacSTRow(
-                    String(localized: "player_progress_artwork_colors"),
-                    hint: String(localized: "player_progress_artwork_colors_description")
-                ) {
+                MacSTRow(String(localized: "player_progress_artwork_colors"), help: String(localized: "player_progress_artwork_colors_description")) {
                     MacSTToggle(isOn: $progressUsesArtworkColors)
                 }
                 .settingsAnchor("appearance.playerProgressArtworkColors")
-                MacSTRow(
-                    String(localized: "player_progress_motion_title"),
-                    hint: String(localized: "player_progress_motion_description")
-                ) {
+                MacSTRow(String(localized: "player_progress_motion_title"), help: String(localized: "player_progress_motion_description")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { PlayerAppearancePreferences.progressMotion(rawValue: progressMotionRawValue) },
@@ -8054,7 +7888,7 @@ private struct MacSTThemeView: View {
 
             MacSTGroup {
                 MacSTRow(Lz("Detect macOS version automatically at launch"),
-                         hint: String(localized: "material_auto_desc"),
+                         help: String(localized: "material_auto_desc"),
                          divider: false) {
                     MacSTToggle(isOn: $preferences.autoDetectMaterial)
                 }
@@ -8118,8 +7952,7 @@ private struct MacSTThemeView: View {
         .settingsAnchor("appearance.palette")
 
         // 电台、有声书、播客各自的颜色(#283):默认、跟随主题色、跟随封面,或色板里的一个颜色。
-        MacSTSection(String(localized: "listening_space_colors_title"),
-                     hint: String(localized: "listening_space_colors_footer")) {
+        MacSTSection(String(localized: "listening_space_colors_title"), help: String(localized: "listening_space_colors_footer")) {
             MacSTGroup {
                 ForEach(Array(ListeningSpaceTintPreferences.customizableSpaces.enumerated()), id: \.element) { index, space in
                     MacSTRow(space.title, divider: index > 0) {
@@ -8147,8 +7980,7 @@ private struct MacSTThemeView: View {
         .settingsAnchor("appearance.listeningSpaceColors")
 
         // 桌面小组件的配色(#320): 取自封面, 或单色(只有封面带颜色)。
-        MacSTSection(String(localized: "Widgets"),
-                     hint: String(localized: "widget_color_style_footer")) {
+        MacSTSection(String(localized: "Widgets"), help: String(localized: "widget_color_style_footer")) {
             MacSTGroup {
                 MacSTRow(String(localized: "widget_color_style_title"), divider: false) {
                     MacSTPicker(
@@ -8166,11 +7998,7 @@ private struct MacSTThemeView: View {
         MacSTSection(PMString("ext.tv.settings.coverColor")) {
             MacSTGroup {
                 // 播放页、迷你播放器、桌面歌词的背景:取封面、用主题色,或者自己挑的颜色。
-                MacSTRow(
-                    String(localized: "backdrop_color_player_title"),
-                    hint: String(localized: "backdrop_color_player_description"),
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "backdrop_color_player_title"), help: String(localized: "backdrop_color_player_description"), divider: false) {
                     MacSTPicker(
                         selection: Binding(
                             get: { ambientColorChoice },
@@ -8195,10 +8023,7 @@ private struct MacSTThemeView: View {
                     .settingsAnchor("appearance.customAmbientColor")
                 }
                 // 专辑、艺人、风格页头部的底图:封面虚化,或者自己挑的颜色。
-                MacSTRow(
-                    String(localized: "backdrop_color_detail_title"),
-                    hint: String(localized: "backdrop_color_detail_description")
-                ) {
+                MacSTRow(String(localized: "backdrop_color_detail_title"), help: String(localized: "backdrop_color_detail_description")) {
                     MacSTPicker(
                         selection: Binding(
                             get: { BackdropColorSource(rawValue: detailTintSourceRawValue) ?? .defaultValue },
@@ -8235,8 +8060,7 @@ private struct MacSTThemeView: View {
 
         MacPlayerBackdropSettingsSection()
 
-        MacSTSection(String(localized: "app_icon"),
-                     hint: String(localized: "app_icon_style_hint")) {
+        MacSTSection(String(localized: "app_icon"), help: String(localized: "app_icon_style_hint")) {
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
                 spacing: 16
@@ -8263,11 +8087,16 @@ private struct MacSTThemeView: View {
         MacMascotMotionSettingsSection()
 
         MacSTSection(String(localized: "home_settings_title")) {
+            MacHomeFreeformModeRow()
+
+            if HomeFreeformWorkspace.decode(homeFreeformRawValue).isFreeformActive {
+                MacHomeFreeformBlocksSettingsGroup()
+            } else {
             // 主卡固定在最上面:情景推荐专辑(今晚听),不参与下方区块排序。
             MacSTGroup {
                 MacSTRow(
                     String(localized: "home_section_album_pick"),
-                    hint: String(localized: "home_section_album_pick_hint"),
+                    help: String(localized: "home_section_album_pick_hint"),
                     divider: false
                 ) {
                     MacSTToggle(isOn: $showAlbumPickOnHome)
@@ -8343,23 +8172,21 @@ private struct MacSTThemeView: View {
                 .pmAppearFade(.contentAppear)
             }
             if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
+            }
         }
 
         MacSTSection(String(localized: "library_display_settings_title")) {
             MacSTGroup {
                 MacSTRow(
                     String(localized: "library_review_feature_title"),
-                    hint: String(localized: "library_review_feature_description"),
+                    help: String(localized: "library_review_feature_description"),
                     divider: false
                 ) {
                     MacSTToggle(isOn: $ratingsAndCommentsEnabled)
                 }
                 .settingsAnchor("library.ratingsAndComments")
                 MacCommentServicesSettingsRow()
-                MacSTRow(
-                    String(localized: "library_marks_write"),
-                    hint: String(localized: "library_marks_footer")
-                ) {
+                MacSTRow(String(localized: "library_marks_write"), help: String(localized: "library_marks_footer")) {
                     MacSTToggle(isOn: $marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksWriteback")
@@ -8659,8 +8486,7 @@ private struct MacPlayerBackdropSettingsSection: View {
 
     var body: some View {
         let settings = store.settings
-        MacSTSection(String(localized: "player_backdrop_title"),
-                     hint: String(localized: "player_backdrop_footer")) {
+        MacSTSection(String(localized: "player_backdrop_title"), help: String(localized: "player_backdrop_footer")) {
             MacSTGroup {
                 MacSTRow(String(localized: "player_backdrop_title"),
                          hint: PlayerBackdropSettingsText.hint(settings.source),
@@ -9105,7 +8931,7 @@ private struct MacSTDeletedView: View {
             let playlists = library.recentlyDeletedPlaylists
             if !playlists.isEmpty {
                 MacSTSection("recently_deleted_playlists",
-                             hint: Lz("ST-09 · Recoverable Within 7 Days")) {
+                             help: Lz("ST-09 · Recoverable Within 7 Days")) {
                     MacSTGroup {
                         ForEach(Array(playlists.enumerated()), id: \.element.id) { index, p in
                             MacDeletedRealRow(
@@ -9156,7 +8982,7 @@ private struct MacSTDeletedView: View {
             let hiddenMirrors = library.hiddenMirrorPlaylists
             if !hiddenMirrors.isEmpty {
                 MacSTSection("hidden_source_playlists",
-                             hint: String(localized: "hidden_source_playlists_desc")) {
+                             help: String(localized: "hidden_source_playlists_desc")) {
                     MacSTGroup {
                         ForEach(Array(hiddenMirrors.enumerated()), id: \.element.id) { index, suppression in
                             MacDeletedRealRow(
@@ -9184,7 +9010,7 @@ private struct MacSTDeletedView: View {
                     locallyRemovedSourceIDs.contains($0.id)
                 }
                 MacSTSection("local_removals_title",
-                             hint: String(localized: "local_removals_footer")) {
+                             help: String(localized: "local_removals_footer")) {
                     MacSTGroup {
                         ForEach(Array(affected.enumerated()), id: \.element.id) { index, source in
                             MacDeletedRealRow(
@@ -9211,7 +9037,7 @@ private struct MacSTDeletedView: View {
             let sources = sourcesStore.recentlyDeletedSources
             if !sources.isEmpty {
                 MacSTSection("recently_deleted_sources",
-                             hint: Lz("ST-09 · Includes Connection Credentials")) {
+                             help: Lz("ST-09 · Includes Connection Credentials")) {
                     MacSTGroup {
                         ForEach(Array(sources.enumerated()), id: \.element.id) { index, s in
                             let isDeleting = sourcesStore.permanentDeletionInProgressIDs.contains(s.id)
@@ -9238,7 +9064,7 @@ private struct MacSTDeletedView: View {
             let configs = ScraperConfigStore.shared.recentlyDeletedConfigs
             if !configs.isEmpty {
                 MacSTSection("recently_deleted_scraper_configs",
-                             hint: Lz("ST-09 · Custom Metadata Scraping Sources")) {
+                             help: Lz("ST-09 · Custom Metadata Scraping Sources")) {
                     MacSTGroup {
                         ForEach(Array(configs.enumerated()), id: \.element.id) { index, c in
                             MacDeletedRealRow(
@@ -10082,14 +9908,9 @@ private struct MacDiagnosticsWindowView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: Lz("Diagnostics"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                    Text(verbatim: Lz("MetricKit + crash logs"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(PMColor.textMuted)
-                }
+                Text(verbatim: Lz("Diagnostics"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
                 Spacer()
                 MacSTButton(title: String(localized: "diagnostics_title"), systemImage: "doc.text") {
                     showReportManager = true
@@ -10322,8 +10143,8 @@ private struct MacDiagnosticsWindowView: View {
                         format: String(localized: "diagnostics_mode_until_format"),
                         $0.formatted(date: .abbreviated, time: .shortened)
                     )
-                } ?? String(localized: "diagnostics_mode_footer"),
-                hintLineLimit: 4,
+                },
+                help: String(localized: "diagnostics_mode_footer"),
                 divider: false
             ) {
                 MacSTToggle(isOn: Binding(
@@ -10804,12 +10625,7 @@ private struct MacSmartNudgeSettings: View {
         @Bindable var center = SmartNudgeCenter.shared
         MacSTSection(String(localized: "smart_nudge_section")) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "smart_nudge_enabled"),
-                    hint: String(localized: "smart_nudge_footer"),
-                    hintLineLimit: 4,
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "smart_nudge_enabled"), help: String(localized: "smart_nudge_footer"), divider: false) {
                     MacSTToggle(isOn: $center.isEnabled)
                 }
                 .settingsAnchor("playback.smartNudges")

@@ -53,14 +53,12 @@ struct BaiduTranslateSettingsSections: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
+            Link(destination: Self.developerConsoleURL) {
+                Label("baidu_translate_open_console", systemImage: "arrow.up.right.square")
+            }
         } header: {
-            Text("baidu_translate_credentials_section")
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
+            SettingsInfoHeader("baidu_translate_credentials_section") {
                 Text("baidu_translate_credentials_footer")
-                Link(destination: Self.developerConsoleURL) {
-                    Text(verbatim: "fanyi-api.baidu.com")
-                }
             }
         }
 

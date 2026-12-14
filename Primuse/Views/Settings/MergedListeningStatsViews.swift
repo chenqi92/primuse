@@ -30,11 +30,17 @@ struct MergedListeningNotesView: View {
                 .font(.footnote)
             }
         }
-        if notes.includesCountOnlyServer {
-            Text("stats_merged_note_counts_only").font(.footnote)
-        }
-        if notes.hasUnknownDuration {
-            Text("stats_merged_note_duration").font(.footnote)
+        if notes.includesCountOnlyServer || notes.hasUnknownDuration {
+            SettingsInfoLabel("stats_title") {
+                if notes.includesCountOnlyServer {
+                    Text("stats_merged_note_counts_only")
+                }
+                if notes.hasUnknownDuration {
+                    Text("stats_merged_note_duration")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
     }
 }

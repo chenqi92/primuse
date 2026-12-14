@@ -138,12 +138,14 @@ struct FrameRateHUDSettingsSection: View {
 
     private var toggleSection: some View {
         Section {
-            Toggle("fps_hud_toggle", isOn: $enabled)
-                .settingsAnchor("diagnostics.frameRateHUD")
+            Toggle(isOn: $enabled) {
+                SettingsInfoLabel("fps_hud_toggle") {
+                    Text("fps_hud_footer")
+                }
+            }
+            .settingsAnchor("diagnostics.frameRateHUD")
         } header: {
             Text("fps_hud_title")
-        } footer: {
-            Text("fps_hud_footer")
         }
         .onChange(of: enabled) { _, _ in FrameRateHUDWindow.refresh() }
     }

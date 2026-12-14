@@ -18,14 +18,13 @@ enum SiriSpokenAppNames {
 
 struct SiriSpokenNamesView: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("siri_spoken_names_title")
-                .font(.headline)
+        LabeledContent {
             Text(verbatim: SiriSpokenAppNames.current().joined(separator: " · "))
                 .textSelection(.enabled)
-            Text("siri_spoken_names_detail")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        } label: {
+            SettingsInfoLabel("siri_spoken_names_title") {
+                Text("siri_spoken_names_detail")
+            }
         }
         .settingsAnchor("siri.spokenNames")
     }
@@ -86,15 +85,15 @@ struct SpotlightIndexStatusRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if offersBuildNow(status) {
-                Button("spotlight_index_build_now") {
-                    service.synchronizeNow(library: library)
+                HStack(spacing: 6) {
+                    Button("spotlight_index_build_now") {
+                        service.synchronizeNow(library: library)
+                    }
+                    .buttonStyle(.borderless)
+                    #if os(iOS)
+                    SettingsInfoButton { Text("spotlight_index_build_now_footer") }
+                    #endif
                 }
-                .buttonStyle(.borderless)
-                #if os(iOS)
-                Text("spotlight_index_build_now_footer")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                #endif
             }
         }
         .task { service.refreshStatus(library: library) }
@@ -160,15 +159,14 @@ struct SiriCustomPhraseGuideView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("siri_custom_phrase_title")
-                .font(.headline)
-            step(1, "siri_custom_phrase_step_create")
-            step(2, "siri_custom_phrase_step_action")
-            step(3, "siri_custom_phrase_step_name")
-            Text("siri_custom_phrase_footer")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        HStack {
+            SettingsInfoLabel("siri_custom_phrase_title") {
+                step(1, "siri_custom_phrase_step_create")
+                step(2, "siri_custom_phrase_step_action")
+                step(3, "siri_custom_phrase_step_name")
+                Text("siri_custom_phrase_footer")
+            }
+            Spacer(minLength: 12)
             Button {
                 if let url = URL(string: "shortcuts://create-shortcut") {
                     openURL(url)

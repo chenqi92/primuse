@@ -515,9 +515,7 @@ struct LyricsAppearanceSections: View {
                 lyricsColorOptionRow(mode)
             }
         } header: {
-            Text("player_current_lyric_color")
-        } footer: {
-            Text("player_current_lyric_color_description")
+            SettingsInfoHeader("player_current_lyric_color") { Text("player_current_lyric_color_description") }
         }
 
         Section {
@@ -716,32 +714,14 @@ private struct PlayerAppearanceSettingsView: View {
                 NavigationLink {
                     NowPlayingControlsEditorView()
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("player_style_editor_title")
-                            Text("player_style_editor_subtitle")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "rectangle.bottomthird.inset.filled")
-                    }
+                    Label("player_style_editor_title", systemImage: "rectangle.bottomthird.inset.filled")
                 }
                 .settingsAnchor("appearance.playerControls")
                 // 转轮也是在改播放页长什么样,和样式与按钮放在一起。
                 NavigationLink {
                     NowPlayingCarouselSettingsView()
                 } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("player_carousel_title")
-                            Text("player_carousel_subtitle")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "rotate.3d")
-                    }
+                    Label("player_carousel_title", systemImage: "rotate.3d")
                 }
                 .settingsAnchor("player.carousel")
             }
@@ -1182,11 +1162,14 @@ private struct LibraryDisplaySettingsView: View {
             }
             .disabled(backupFlow.isWorking)
             if library.carriedSongMarksCount > 0 {
-                HStack {
+                HStack(spacing: 6) {
                     Text(verbatim: String(
                         format: String(localized: "library_backup_waiting_format"),
                         library.carriedSongMarksCount
                     ))
+                    SettingsInfoButton {
+                        Text("library_backup_waiting_description")
+                    }
                     Spacer()
                     Button("library_backup_waiting_clear", role: .destructive) {
                         confirmsDiscardingWaitingMarks = true
@@ -1198,10 +1181,6 @@ private struct LibraryDisplaySettingsView: View {
         } header: {
             SettingsInfoHeader("library_backup_section") {
                 Text("library_backup_footer")
-            }
-        } footer: {
-            if library.carriedSongMarksCount > 0 {
-                Text("library_backup_waiting_description")
             }
         }
         .settingsAnchor("library.backup")
@@ -1744,9 +1723,7 @@ struct MetadataScrapingView: View {
                 }
                 .settingsAnchor("scraping.writeTimeout")
             } header: {
-                Text("scrape_entry_writeback_header")
-            } footer: {
-                Text("scrape_entry_writeback_scope")
+                SettingsInfoHeader("scrape_entry_writeback_header") { Text("scrape_entry_writeback_scope") }
             }
 
             Section {
@@ -2071,8 +2048,10 @@ struct MetadataScrapingView: View {
                         } label: {
                             Label("scraper_import_file_button", systemImage: "folder")
                         }
-                    } footer: {
-                        Text("scraper_import_auto_footer")
+                    } header: {
+                        SettingsInfoHeader("import_scraper_source") {
+                            Text("scraper_import_auto_footer")
+                        }
                     }
                     // 输入区与预览区互斥, 当成对分支处理: 旧的一侧直接消失、
                     // 新的一侧淡入, 不让两段同时排在 Form 里。
@@ -3042,6 +3021,8 @@ struct StorageManagementView: View {
                 }
                 .settingsAnchor("storage.audioCacheLimit")
 
+                IOSAudioCacheAndPriorityRows(settings: settings)
+
                 storageRow(
                     icon: "waveform",
                     title: "audio_cache",
@@ -3112,8 +3093,8 @@ struct StorageManagementView: View {
                     }
                 }
                 .settingsAnchor("storage.clearMusicVideoCache")
-                ListeningHistoryCacheRow()
-                    .settingsAnchor("storage.clearListeningHistoryCache")
+                KaraokeStorageRows()
+                ListeningHistoryCacheRow().settingsAnchor("storage.clearListeningHistoryCache")
                 if quarantinedCacheBytes > 0 {
                     storageRow(
                         icon: "archivebox",
@@ -3974,49 +3955,46 @@ struct FamilySharingSettingsView: View {
                         .foregroundStyle(.red)
                         .pmFadeTransition(motion: .control)
                 }
-            } footer: {
+            } header: {
                 if !familyEnabled {
-                    Text("family_sharing_footer").font(.footnote)
+                    SettingsInfoHeader("family_sharing_title") {
+                        Text("family_sharing_footer")
+                    }
                 }
             }
             .settingsAnchor("family.create")
 
             // 解散 ── 独立 Section, 物理上跟"邀请家人"分开避免 SwiftUI Form
             // 多 Button 同 Section 时点击 highlight 串味。
-            if familyEnabled {
-                Section {
-                    Button(role: .destructive) {
-                        Task { await disable() }
-                    } label: {
-                        Label("family_sharing_leave", systemImage: "person.crop.circle.badge.xmark")
+                if familyEnabled {
+                    Section {
+                        Button(role: .destructive) {
+                            Task { await disable() }
+                        } label: {
+                            Label("family_sharing_leave", systemImage: "person.crop.circle.badge.xmark")
+                        }
+                        .settingsAnchor("family.leave")
+                        .disabled(isBusy)
                     }
-                    .settingsAnchor("family.leave")
-                    .disabled(isBusy)
-                } footer: {
-                    Text("family_sharing_footer").font(.footnote)
+                    .pmFadeTransition(motion: .control)
                 }
-                .pmFadeTransition(motion: .control)
-            }
 
-            Section {
-                row("family_sharing_shared_playlists", systemImage: "checkmark")
-                row("family_sharing_shared_smart", systemImage: "checkmark")
-                row("family_sharing_shared_sources", systemImage: "checkmark")
-                row("family_sharing_shared_apple_mirror", systemImage: "checkmark")
-            } header: {
-                Text("family_sharing_shared_header")
-            }
+                Section {
+                    row("family_sharing_shared_playlists", systemImage: "checkmark")
+                    row("family_sharing_shared_smart", systemImage: "checkmark")
+                    row("family_sharing_shared_sources", systemImage: "checkmark")
+                    row("family_sharing_shared_apple_mirror", systemImage: "checkmark")
+                } header: {
+                    SettingsInfoHeader("family_sharing_shared_header") { Text("family_sharing_footer") }
+                }
 
-            Section {
-                row("family_sharing_private_liked", value: "—")
-                row("family_sharing_private_history", value: "—")
-                row("family_sharing_private_settings", value: "—")
-            } header: {
-                Text("family_sharing_private_header")
-            } footer: {
-                Text("family_sharing_scope_footer")
-                    .font(.footnote)
-            }
+                Section {
+                    row("family_sharing_private_liked", value: "—")
+                    row("family_sharing_private_history", value: "—")
+                    row("family_sharing_private_settings", value: "—")
+                } header: {
+                    SettingsInfoHeader("family_sharing_private_header") { Text("family_sharing_scope_footer") }
+                }
         }
         .navigationTitle("family_sharing_title")
         .navigationBarTitleDisplayMode(.inline)

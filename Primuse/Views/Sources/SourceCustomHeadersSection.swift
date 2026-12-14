@@ -111,9 +111,9 @@ struct SourceCustomHeadersSection: View {
                         }
                     }
                 } header: {
-                    Text("custom_headers_title")
-                } footer: {
-                    Text("custom_headers_footer")
+                    SettingsInfoHeader("custom_headers_title") {
+                        Text("custom_headers_footer")
+                    }
                 }
             }
         }
@@ -134,12 +134,17 @@ struct SourceCustomHeadersMacSection: View {
         Group {
             if isEnabled {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("custom_headers_title")
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.8)
-                        .textCase(.uppercase)
-                        .foregroundStyle(PMColor.textFaint)
-                        .padding(.horizontal, 4)
+                    HStack(spacing: 6) {
+                        Text("custom_headers_title")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .textCase(.uppercase)
+                            .foregroundStyle(PMColor.textFaint)
+                        SettingsInfoButton {
+                            Text("custom_headers_footer")
+                        }
+                    }
+                    .padding(.horizontal, 4)
                     VStack(alignment: .leading, spacing: 0) {
                         if draft.isUnreadable {
                             Text("custom_headers_unreadable")
@@ -164,11 +169,6 @@ struct SourceCustomHeadersMacSection: View {
                                 .padding(.vertical, 10)
                             }
                         }
-                        Text("custom_headers_footer")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(PMColor.textFaint)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .pmCard(cornerRadius: 10, overOpaqueBackground: true)

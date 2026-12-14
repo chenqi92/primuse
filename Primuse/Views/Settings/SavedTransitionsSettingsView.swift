@@ -16,7 +16,7 @@ struct SavedTransitionsSettingsRow: View {
 
     var body: some View {
         #if os(macOS)
-        MacSTRow(String(localized: "saved_transitions"), hint: String(localized: "saved_transitions_footer"), hintLineLimit: 3) {
+        MacSTRow(String(localized: "saved_transitions"), help: String(localized: "saved_transitions_footer")) {
             Text(verbatim: countText)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -60,7 +60,6 @@ struct SavedTransitionsList: View {
         VStack(spacing: 0) {
             MacSheetHeader(
                 Text("saved_transitions"),
-                subtitle: Text("saved_transitions_footer"),
                 systemImage: SavedTransitionEditor.symbol,
                 onClose: { dismiss() }
             )
@@ -70,8 +69,8 @@ struct SavedTransitionsList: View {
                     MacSTGroup {
                         MacSTRow(
                             String(localized: "saved_transitions_in_shuffle"),
-                            hint: String(localized: "saved_transitions_in_shuffle_footer"),
-                            hintLineLimit: 4
+                            help: String(localized: "saved_transitions_in_shuffle_footer"),
+                            divider: false
                         ) {
                             MacSTToggle(isOn: $settings.shuffleFollowsSavedTransitions)
                         }
@@ -106,9 +105,11 @@ struct SavedTransitionsList: View {
                 Section { crossfadeOffNote }
             }
             Section {
-                Toggle("saved_transitions_in_shuffle", isOn: $settings.shuffleFollowsSavedTransitions)
-            } footer: {
-                Text("saved_transitions_in_shuffle_footer")
+                Toggle(isOn: $settings.shuffleFollowsSavedTransitions) {
+                    SettingsInfoLabel("saved_transitions_in_shuffle") {
+                        Text("saved_transitions_in_shuffle_footer")
+                    }
+                }
             }
             Section {
                 if records.isEmpty { emptyNote }
@@ -124,8 +125,10 @@ struct SavedTransitionsList: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { deleteButton(record) }
                     .contextMenu { deleteButton(record) }
                 }
-            } footer: {
-                Text("saved_transitions_footer")
+            } header: {
+                SettingsInfoHeader("saved_transitions") {
+                    Text("saved_transitions_footer")
+                }
             }
         }
         .navigationTitle(Text("saved_transitions"))

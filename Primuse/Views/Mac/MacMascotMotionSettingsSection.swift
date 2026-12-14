@@ -10,10 +10,13 @@ struct MacMascotMotionSettingsSection: View {
 
     var body: some View {
         if MascotIconSelection.isSelected {
-            MacSTSection(String(localized: "mascot_animations_title"),
-                         hint: String(localized: "mascot_animations_footer_mac")) {
+            MacSTSection(String(localized: "mascot_animations_title")) {
                 MacSTGroup {
-                    MacSTRow(String(localized: "mascot_animations_title"), divider: false) {
+                    MacSTRow(
+                        String(localized: "mascot_animations_title"),
+                        help: String(localized: "mascot_animations_footer_mac"),
+                        divider: false
+                    ) {
                         MacSTToggle(isOn: $isEnabled)
                     }
                     .accessibilityIdentifier("appearance.mascotAnimations")

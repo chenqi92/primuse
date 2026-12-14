@@ -223,8 +223,8 @@ struct DuplicateSongsView: View {
                                 }
                                 .settingsAnchor("duplicates.showAll")
                             }
-                        } footer: {
-                            Text("dup_show_all_hint")
+                        } header: {
+                            SettingsInfoHeader("dup_groups_count") { Text("dup_show_all_hint") }
                         }
                     }
                 }

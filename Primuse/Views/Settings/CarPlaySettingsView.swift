@@ -291,12 +291,15 @@ struct CarPlaySettingsView: View {
                             }
                             .accessibilityIdentifier("carplay.topAudioInfoStyle")
                         }
-                    } footer: {
-                        // 三种写法各是什么样,拿一首 24bit/96kHz 的 FLAC 举例(无损写「无损」,有损写格式)。
+                    } header: {
                         if model.configuration.topRightAction == .audioInfo {
-                            Text(verbatim: CarPlayTopRightAudioInfoStyle.allCases.map { style in
-                                CarPlayAudioInfoExampleText.labeled(NSLocalizedString(style.titleKey, comment: ""), style.example)
-                            }.joined(separator: "\n"))
+                            SettingsInfoHeader("carplay_top_action") {
+                                Text(verbatim: CarPlayTopRightAudioInfoStyle.allCases.map { style in
+                                    CarPlayAudioInfoExampleText.labeled(NSLocalizedString(style.titleKey, comment: ""), style.example)
+                                }.joined(separator: "\n"))
+                            }
+                        } else {
+                            Text("carplay_top_action")
                         }
                     }
                     Section {
@@ -321,8 +324,10 @@ struct CarPlaySettingsView: View {
                             Text("carplay_now_playing").tag(true)
                         }
                         .settingsAnchor("carplay.afterPlay")
-                    } footer: {
-                        Text("carplay_lyrics_source_note")
+                    } header: {
+                        SettingsInfoHeader("carplay_player_style") {
+                            Text("carplay_lyrics_source_note")
+                        }
                     }
                 }
                 .environment(\.editMode, .constant(.active))
@@ -502,9 +507,13 @@ struct CarPlayNowPlayingButtonsEditor: View {
                 .accessibilityIdentifier("carplay.addButton")
             }
         } header: {
-            Text("player_controls_bar_title")
+            SettingsInfoHeader("player_controls_bar_title") {
+                Text("carplay_buttons_footer")
+            }
         } footer: {
-            Text(LocalizedStringKey(focused ? "carplay_buttons_focus_footer" : "carplay_buttons_footer"))
+            if focused {
+                Text("carplay_buttons_focus_footer")
+            }
         }
     }
 

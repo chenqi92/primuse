@@ -279,9 +279,9 @@ struct PalveniConnectSignInSections: View {
                 }
                 if !errorBelowPassword { errorRow }
             } header: {
-                Text("palveni_connect_account_section")
-            } footer: {
-                Text(verbatim: note)
+                SettingsInfoHeader("palveni_connect_account_section") {
+                    Text(verbatim: note)
+                }
             }
         }
         if options.collapsesPassword {
@@ -293,18 +293,20 @@ struct PalveniConnectSignInSections: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-            } footer: {
+            } header: {
                 if showsPasswordSignIn {
-                    Text("palveni_connect_sign_in_password_footer")
+                    SettingsInfoHeader("palveni_connect_account_section") {
+                        Text("palveni_connect_sign_in_password_footer")
+                    }
                 }
             }
         } else {
             Section {
                 passwordRows(showsError: errorBelowPassword)
             } header: {
-                Text("palveni_connect_account_section")
-            } footer: {
-                Text(verbatim: note)
+                SettingsInfoHeader("palveni_connect_account_section") {
+                    Text(verbatim: note)
+                }
             }
         }
     }
@@ -397,7 +399,7 @@ struct MacPalveniConnectSignInSections: View {
 
     var body: some View {
         let errorBelowPassword = options.showsErrorBelowPassword(lastMethod: lastMethod)
-        MacSTSection(String(localized: "palveni_connect_account_section"), hint: note) {
+        MacSTSection(String(localized: "palveni_connect_account_section"), help: note) {
             MacSTGroup {
                 if options.offersOneTapSignIn {
                     MacSTRow(
@@ -421,7 +423,10 @@ struct MacPalveniConnectSignInSections: View {
             }
         }
         if options.collapsesPassword {
-            MacSTSection(hint: showsPasswordSignIn ? String(localized: "palveni_connect_sign_in_password_footer") : nil) {
+            MacSTSection(
+                showsPasswordSignIn ? String(localized: "palveni_connect_account_section") : nil,
+                help: showsPasswordSignIn ? String(localized: "palveni_connect_sign_in_password_footer") : nil
+            ) {
                 MacSTGroup {
                     Button {
                         showsPasswordSignIn.toggle()

@@ -496,14 +496,15 @@ struct PlaylistImportView: View {
 
     private var macLinkIntro: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("playlist_import_link_desc")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("playlist_import_link_batch_hint")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textFaint)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Text("playlist_import_mode_link")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
+                SettingsInfoButton {
+                    Text("playlist_import_link_desc")
+                    Text("playlist_import_link_batch_hint")
+                }
+            }
             TextField("playlist_import_link_placeholder", text: $linkText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -534,11 +535,11 @@ struct PlaylistImportView: View {
 
     private var macTextIntro: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("playlist_import_text_desc")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Text("playlist_import_mode_text")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
+                SettingsInfoButton { Text("playlist_import_text_desc") }
                 Spacer()
                 Picker("playlist_import_text_order", selection: $listOrder) {
                     Text("playlist_import_text_order_title_first").tag(ExternalPlaylistTextParser.Order.titleFirst)
@@ -614,17 +615,15 @@ struct PlaylistImportView: View {
             Image(systemName: "doc.badge.plus")
                 .font(.system(size: 46, weight: .regular))
                 .foregroundStyle(PMColor.brand)
-            Text("playlist_import_mac_intro_title")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-            Text("playlist_import_mac_intro_desc")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-                .multilineTextAlignment(.center)
-            Text("playlist_import_file_batch_hint")
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.textFaint)
-                .multilineTextAlignment(.center)
+            HStack(spacing: 6) {
+                Text("playlist_import_mac_intro_title")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
+                SettingsInfoButton {
+                    Text("playlist_import_mac_intro_desc")
+                    Text("playlist_import_file_batch_hint")
+                }
+            }
 
             HStack(spacing: 8) {
                 macFormatPill("M3U8")
@@ -1030,15 +1029,13 @@ struct PlaylistImportView: View {
                 Image(systemName: "tray.and.arrow.down")
                     .font(.system(size: 48))
                     .foregroundStyle(Color.accentColor)
-                Text("playlist_import_intro_title").font(.headline)
-                Text("playlist_import_intro_desc")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Text("playlist_import_file_batch_hint")
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 6) {
+                    Text("playlist_import_intro_title").font(.headline)
+                    SettingsInfoButton {
+                        Text("playlist_import_intro_desc")
+                        Text("playlist_import_file_batch_hint")
+                    }
+                }
                 if isParsing {
                     ProgressView { Text("scanning") }
                         .padding(.top, 8)
@@ -1102,8 +1099,8 @@ struct PlaylistImportView: View {
                         .disabled(linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
+        } header: {
+            SettingsInfoHeader("playlist_import_mode_link") {
                 Text("playlist_import_link_desc")
                 Text("playlist_import_link_batch_hint")
             }
@@ -1140,8 +1137,10 @@ struct PlaylistImportView: View {
                         .disabled(listText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-        } footer: {
-            Text("playlist_import_text_desc")
+        } header: {
+            SettingsInfoHeader("playlist_import_mode_text") {
+                Text("playlist_import_text_desc")
+            }
         }
     }
 

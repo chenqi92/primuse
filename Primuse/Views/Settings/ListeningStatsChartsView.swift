@@ -388,10 +388,11 @@ struct ListeningStatsChartsView: View {
         let calendar = statsCalendar
         let timeline = snapshot.timeline
         return VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("stats_calendar_title")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(PMColor.text)
+                SettingsInfoButton { Text("stats_calendar_hint") }
                 Spacer()
                 Text(LocalizedStringKey(range.localizationKey))
                     .font(.system(size: 11, weight: .medium))
@@ -419,9 +420,7 @@ struct ListeningStatsChartsView: View {
             }
             MacHeatmapGrid(snapshot: snapshot.heatmap, brand: PMColor.brand)
             HStack {
-                Text("stats_calendar_hint")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textMuted)
+                Spacer()
                 macHeatmapLegend
             }
         }
@@ -982,8 +981,8 @@ struct ListeningStatsChartsView: View {
                     Text("stats_clear_action")
                 }
             }
-        } footer: {
-            Text("stats_recap_privacy_footer")
+        } header: {
+            SettingsInfoHeader("stats_title") { Text("stats_recap_privacy_footer") }
         }
     }
 
@@ -1059,9 +1058,7 @@ private extension ListeningStatsChartsView {
             )
             .padding(.vertical, 4)
         } header: {
-            Text("stats_heatmap_title")
-        } footer: {
-            Text("stats_heatmap_footer")
+            SettingsInfoHeader("stats_heatmap_title") { Text("stats_heatmap_footer") }
         }
     }
 

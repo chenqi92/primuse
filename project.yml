@@ -1095,6 +1095,7 @@ targets:
       - path: Primuse/Views/NowPlaying/SpokenChapterGenerationSheet.swift
       - path: Primuse/Utilities/KeychainService.swift
       - path: Primuse/Views/Settings/AISettingsView.swift
+      - path: Primuse/Views/Settings/SettingsInfoButton.swift
       - path: Primuse/Views/Settings/ScrapeRulesEditor.swift
       - path: Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift
       - path: Primuse/Views/Settings/BuiltInAIConsentSheet.swift

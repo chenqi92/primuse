@@ -385,7 +385,7 @@
 "scrape_accuracy_notice" = "自動刮取結果可能不準確。如資訊不符，請使用手動搜尋並配合歌曲時長選擇。";
 "scrape_review_no_parts_message" = "元資料、封面、歌詞至少開啟一項再搜尋。";
 "scrape_review_rules_skip_message" = "要刮取的幾項在刮削規則裡都設成了「跳過」，自動刮取不會去找。可以用手動搜尋自己挑，或到刮削規則裡修改。";
-"scrape_review_rules_scope_footer" = "「僅補齊缺少欄位」和這些規則只用於批次刮取和背景自動補全。單曲刮取時，設成「跳過」的項目仍會列出、可以手動選，只是不會預先勾選；播放時自動取得歌詞和「取得更多歌詞」也不受影響。";
+"scrape_review_rules_scope_footer" = "僅作用於批次刮削與背景自動補齊；單曲手動刮削與播放時取詞不受影響。";
 "scrape_review_lyrics_refreshing" = "正在依所選資訊找歌詞…";
 "scrape_song_failed" = "目前歌曲的中繼資料重新整理失敗。";
 "scrape_tally_cover_line_format" = "封面：%@";
@@ -636,8 +636,8 @@
 "reread_song_tags_in_progress" = "正在讀取檔案標籤";
 "reread_song_tags_completed" = "已重新讀取檔案標籤。";
 "reread_song_tags_completed_embedded" = "已讀取標準內嵌標籤。";
-"reread_song_tags_completed_sidecar" = "未發現優先級更高的內嵌值；已使用經過驗證的旁車中繼資料。";
-"reread_song_tags_completed_filename" = "未發現可用的內嵌或旁車識別標籤；已依檔名規則補全演出者或標題。";
+"reread_song_tags_completed_sidecar" = "已從同目錄中繼資料檔案讀取標籤。";
+"reread_song_tags_completed_filename" = "未找到內嵌標籤，已依檔名辨識演出者與標題。";
 "reread_song_tags_completed_technical" = "未發現可用的描述標籤；已讀取檔案的技術資訊。";
 "reread_song_tags_completed_no_metadata" = "已檢查此格式支援的標籤位置；檔案本身不含可用中繼資料。";
 "reread_song_tags_unsupported" = "此來源不提供原始檔案標籤讀取。";
@@ -747,7 +747,7 @@
 "import_scraper_source" = "匯入刮削來源";
 "import_scraper_footer" = "透過 JSON 設定或 URL 匯入自訂刮削來源，可提供中繼資料、封面和歌詞。請確保所匯入的資料來源合法合規，本 App 不對第三方來源的內容承擔責任。";
 "scrape_entry_writeback_header" = "刮削後寫回音樂來源";
-"scrape_entry_writeback_scope" = "「封面寫回」「歌詞寫回」「寫入逾時」只管自動刮削之後要不要寫回音樂來源、最多等多久：播放頁「暫無歌詞」裡的「刮取資料」，以及整個資料庫、專輯、播放清單和多選的批次刮削。在刮削結果頁手動點「儲存」的，一律按「歌詞儲存到」「封面儲存到」寫入。";
+"scrape_entry_writeback_scope" = "僅作用於自動刮削與批次刮削；單曲手動儲存時依上方的儲存位置寫入。";
 "scrape_entry_tv_lyrics_only_note" = "目前只開著歌詞來源，這次只找歌詞。要一併補上標籤和封面，請先到刮削來源設定再開一個來源。";
 "scraper_lyrics_server_name" = "歌詞 API 服務";
 "scraper_lyrics_server_desc" = "依序向你自行設定的歌詞介面請求歌詞";
@@ -1112,7 +1112,7 @@
 "scrobble_lastfm_default_footer" = "點擊連接後會在 App 內開啟 Last.fm。登入並點 Allow 後, 輕點 Done 返回 Primuse, App 會自動完成連接。";
 "scrobble_lastfm_open_login" = "先登入 Last.fm";
 "scrobble_lastfm_advanced_title" = "使用我自己的 application";
-"scrobble_lastfm_advanced_hint" = "想用自己註冊的 Last.fm application (獨立配額) 在這裡貼 API Key + Shared Secret, 留空就用 App 內建的。";
+"scrobble_lastfm_advanced_hint" = "如需使用自己的 Last.fm API 金鑰，在此填寫 API Key 與 Shared Secret；留空則使用內建金鑰。";
 "scrobble_lastfm_err_title" = "Last.fm 錯誤";
 "scrobble_lastfm_err_missing_creds" = "請先填寫 API Key 和 API Secret。";
 "scrobble_lastfm_err_token_format" = "拿不到 token: %@";
@@ -1178,7 +1178,7 @@
 "dup_title" = "重複歌曲";
 "dup_scanning" = "掃描中...";
 "dup_none_title" = "未發現重複歌曲";
-"dup_none_desc" = "library 裡同一首歌只有一個版本,無需清理。";
+"dup_none_desc" = "曲庫中沒有重複歌曲。";
 "dup_groups_count" = "重複分組";
 "dup_redundant_count" = "可刪除冗餘";
 "dup_summary_footer" = "按標題 + 演出者 + 時長±1s 分組,標記最高音質版本為推薦保留。清理重複項只刪冗餘音訊；同名歌詞/封面仍被保留版本使用時不會刪除。";
@@ -1783,7 +1783,7 @@
 "diagnostics_mode_title" = "診斷模式";
 "diagnostics_mode_toggle" = "記錄詳細日誌";
 "diagnostics_mode_until_format" = "開啟中，%@ 自動關閉";
-"diagnostics_mode_footer" = "遇到問題時開啟，接下來 24 小時會多記一些排查用的資訊（例如封面讀不出來的原因），到時自動關閉。日誌只存在本機，傳送給作者時勾選「日誌」才會附上；密碼、權杖等憑證不會寫進日誌。";
+"diagnostics_mode_footer" = "開啟後記錄 24 小時詳細日誌並自動關閉。日誌僅儲存在本機，傳送時勾選「日誌」才會附上，不含密碼或權杖。";
 "tv_diagnostics_upload_checking" = "正在確認上傳服務…";
 "tv_diagnostics_upload_another" = "再傳一份";
 "tv_diagnostics_how_title" = "如何回報問題";
@@ -1977,7 +1977,7 @@
 "notify_scrape_done_body_with_failures" = "中繼資料補齊完成，共 %d 首，其中 %d 首失敗。";
 "open_keychain_settings" = "開啟鑰匙圈設定";
 "dup_show_all_format" = "顯示其餘 %d 組";
-"dup_show_all_hint" = "為了不卡頓算繪，先只顯示前 100 組。建議先用上面的「一鍵清理」處理掉明顯多餘的版本。";
+"dup_show_all_hint" = "目前僅顯示前 100 組，可先用「一鍵清理」批次處理。";
 "full_screen_player" = "全螢幕播放";
 "fullscreen_effect_settings_title" = "全螢幕效果";
 "fullscreen_effect_exit" = "退出全螢幕效果";
@@ -3033,8 +3033,8 @@
 "scrape_writeback_cover" = "主封面圖片";
 "scrape_writeback_lyrics" = "同步歌詞";
 "scrape_writeback_media_server_hint" = "透過伺服器 API 寫回；Emby/Plex 歌詞不支援 API 時會保留在本機快取。";
-"scrape_writeback_sidecar" = "Sidecar 寫回";
-"scrape_writeback_sidecar_hint" = "寫入來源目錄旁路檔案 · 30 秒逾時 · 背景工作";
+"scrape_writeback_sidecar" = "寫回音樂源目錄";
+"scrape_writeback_sidecar_hint" = "在音訊檔案旁儲存同名封面與歌詞檔案";
 "scrape_writeback_local" = "僅儲存在本機";
 "scrape_writeback_local_hint" = "儲存在本機資料庫與快取；不會寫回來源伺服器。";
 "scrape_lyrics_preview" = "預覽歌詞";
@@ -4145,7 +4145,7 @@
 "lyrics_romanization_google_not_configured" = "未設定";
 "lyrics_romanization_google_not_configured_detail" = "尚未匯入服務帳號金鑰。";
 "lyrics_romanization_google_key_section" = "服務帳號金鑰";
-"lyrics_romanization_google_key_footer" = "Cloud Translation 的羅馬音介面只接受服務帳號，不能使用 API 金鑰。在 Google Cloud 中啟用 Cloud Translation API，建立一個具有「Cloud Translation API 使用者」角色的服務帳號，下載它的 JSON 金鑰並匯入這裡。金鑰儲存在鑰匙圈中，這裡只顯示服務帳號和專案。韓語、中文一律由本機產生。";
+"lyrics_romanization_google_key_footer" = "匯入已啟用 Cloud Translation API 的 Google Cloud 服務帳號 JSON 金鑰（儲存在鑰匙圈中）。韓語、中文一律由本機產生。";
 "lyrics_romanization_google_service_account" = "服務帳號";
 "lyrics_romanization_google_project" = "專案";
 "lyrics_romanization_google_import_file" = "匯入 JSON 金鑰檔案";
@@ -8704,8 +8704,8 @@
 "palveni_connect_ticket_rate_limited" = "請求太頻繁，請過一分鐘再試。";
 "palveni_connect_ticket_account_blocked" = "這個帳號已被停用，無法開啟遠端存取。";
 "palveni_connect_ticket_server_format" = "Primuse 的服務無法提供登入票證（%@），請稍後再試。";
-"palveni_connect_ticket_no_store_receipt" = "這個版本的 App 沒有 App Store 購買憑證（從 Xcode 安裝的開發版就是這樣），無法關聯 Apple 帳號，不能開啟遠端存取。";
-"palveni_connect_ticket_receipt_rejected" = "這個版本 App 的 App Store 購買憑證沒有通過 Primuse 服務的驗證（開發版、尚未登記的測試版都會這樣），無法關聯 Apple 帳號，不能開啟遠端存取。請使用 App Store 或 TestFlight 上的版本。";
+"palveni_connect_ticket_no_store_receipt" = "目前安裝套件缺少 App Store 憑證，無法開啟遠端存取。請使用 App Store 或 TestFlight 版本。";
+"palveni_connect_ticket_receipt_rejected" = "未能驗證 App Store 憑證，無法開啟遠端存取。請使用 App Store 或 TestFlight 版本。";
 "palveni_connect_ticket_apple_link_cancelled" = "關聯 Apple 帳號時取消了 App Store 登入。";
 "palveni_connect_ticket_store_receipt_unavailable" = "這次無法從 App Store 取得這個 App 的購買憑證，無法關聯 Apple 帳號，暫時不能開啟遠端存取。請確認已登入 App Store 後再試。";
 "palveni_connect_ticket_apple_link_failed_format" = "無法關聯 Apple 帳號（%@），請確認已登入 App Store 後再試一次。";
@@ -8914,7 +8914,7 @@
 
 "fps_hud_title" = "影格率浮層";
 "fps_hud_toggle" = "顯示影格率浮層";
-"fps_hud_footer" = "在螢幕上浮出一個小視窗：大字是最近一秒真正出了幾格新畫面（螢幕更新率減去沒趕上的更新）；下面是最近兩秒每一格新畫面在螢幕上停了多久；再下面是最近 10 秒兩邊各沒趕上幾次更新——「主執行緒」是 App 交晚了或主執行緒被佔住，「算繪」是系統合成畫面時沒趕上（模糊、陰影、遮罩這類太重的圖層）——以及最近一秒停得最久的一格。按住可以拖到別處。開啟期間每 10 秒在日誌裡記一行摘要，在螢幕上停了 100 毫秒以上的影格會立即記一行，傳送給作者時勾選「日誌」就會附上。開啟時螢幕保持最高更新率，會多耗一點電。";
+"fps_hud_footer" = "顯示即時影格率與掉幀統計，可按住拖曳位置。開啟期間螢幕保持最高更新率。";
 "fps_hud_worst_format" = "最長 %d ms";
 "fps_hud_main_format" = "主執行緒 %d";
 "fps_hud_render_format" = "算繪 %d";

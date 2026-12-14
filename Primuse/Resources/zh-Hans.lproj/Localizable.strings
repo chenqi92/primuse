@@ -396,7 +396,7 @@
 "scrape_accuracy_notice" = "自动刮削结果可能不准确。如信息不符，请使用手动搜索并结合歌曲时长选择。";
 "scrape_review_no_parts_message" = "元数据、封面、歌词至少打开一项再搜索。";
 "scrape_review_rules_skip_message" = "要刮的几项在刮削规则里都设成了「跳过」，自动刮削不会去找。可以用手动搜索自己挑，或者去刮削规则里改。";
-"scrape_review_rules_scope_footer" = "「仅补全缺失字段」和这些规则只管批量刮削和后台自动补全。单曲刮削时，设成「跳过」的项照样能搜到、能手动选，只是不会预先勾上；播放时自动取歌词和「获取更多歌词」也不受影响。";
+"scrape_review_rules_scope_footer" = "仅作用于批量刮削和后台自动补全；单曲手动刮削与播放时取词不受影响。";
 "scrape_review_lyrics_refreshing" = "正在按所选信息找歌词…";
 "scrape_song_failed" = "当前歌曲元数据刷新失败。";
 "scrape_tally_cover_line_format" = "封面：%@";
@@ -647,8 +647,8 @@
 "reread_song_tags_in_progress" = "正在读取文件标签";
 "reread_song_tags_completed" = "已重新读取文件标签。";
 "reread_song_tags_completed_embedded" = "已读取标准内嵌标签。";
-"reread_song_tags_completed_sidecar" = "未发现优先级更高的内嵌值；已使用经过验证的旁车元数据。";
-"reread_song_tags_completed_filename" = "未发现可用的内嵌或旁车身份标签；已按文件名规则补全艺术家或标题。";
+"reread_song_tags_completed_sidecar" = "已从同目录元数据文件读取标签。";
+"reread_song_tags_completed_filename" = "未找到文件内标签，已按文件名识别歌手与标题。";
 "reread_song_tags_completed_technical" = "未发现可用的描述标签；已读取文件的技术信息。";
 "reread_song_tags_completed_no_metadata" = "已检查该格式支持的标签位置；文件本身不含可用元数据。";
 "reread_song_tags_unsupported" = "此来源不提供原始文件标签读取。";
@@ -771,7 +771,7 @@
 "import_scraper_source" = "导入刮削源";
 "import_scraper_footer" = "通过 JSON 配置或 URL 导入自定义刮削源，可提供元数据、封面和歌词。请确保所导入的数据源合法合规，本应用不对第三方源的内容承担责任。";
 "scrape_entry_writeback_header" = "刮削后写回音乐源";
-"scrape_entry_writeback_scope" = "「封面写回」「歌词写回」「写入超时」只管自动刮削之后写不写回音乐源、最多等多久：播放页「暂无歌词」里的「刮削数据」，以及整库、专辑、歌单和多选的批量刮削。在刮削结果页手动点「保存」的，总是按「歌词保存到」「封面保存到」写入。";
+"scrape_entry_writeback_scope" = "仅作用于自动刮削与批量刮削；单曲手动保存时按上方的保存位置写入。";
 "scrape_entry_tv_lyrics_only_note" = "现在只开着歌词源，这次只找歌词。要一起补标签和封面，先去刮削源设置里再开一个源。";
 "scraper_lyrics_server_name" = "歌词 API 服务";
 "scraper_lyrics_server_desc" = "向你自己配置的歌词接口按顺序请求歌词";
@@ -1165,7 +1165,7 @@
 "scrobble_lastfm_default_footer" = "点击连接后会在应用内打开 Last.fm。登录并点 Allow 后, 轻点 Done 返回 Primuse, 应用会自动完成连接。";
 "scrobble_lastfm_open_login" = "先登录 Last.fm";
 "scrobble_lastfm_advanced_title" = "使用我自己的 application";
-"scrobble_lastfm_advanced_hint" = "想用自己注册的 Last.fm application (独立配额) 在这里粘 API Key + Shared Secret, 留空就用 app 内置的。";
+"scrobble_lastfm_advanced_hint" = "如需使用自己的 Last.fm API 密钥，在此填写 API Key 与 Shared Secret；留空则使用内置密钥。";
 "scrobble_lastfm_err_title" = "Last.fm 错误";
 "scrobble_lastfm_err_missing_creds" = "请先填写 API Key 和 API Secret。";
 "scrobble_lastfm_err_token_format" = "拿不到 token: %@";
@@ -1238,7 +1238,7 @@
 "dup_title" = "重复歌曲";
 "dup_scanning" = "扫描中...";
 "dup_none_title" = "未发现重复歌曲";
-"dup_none_desc" = "library 里同首歌只有一个版本,无需清理。";
+"dup_none_desc" = "曲库中没有重复歌曲。";
 "dup_groups_count" = "重复分组";
 "dup_redundant_count" = "可删除冗余";
 "dup_summary_footer" = "按标题 + 艺术家 + 时长±1s 分组,标记最高音质版本为推荐保留。清理重复项只删冗余音频；同名歌词/封面仍被保留版本使用时不会删除。";
@@ -1864,7 +1864,7 @@
 "diagnostics_mode_title" = "诊断模式";
 "diagnostics_mode_toggle" = "记录详细日志";
 "diagnostics_mode_until_format" = "开启中，%@ 自动关闭";
-"diagnostics_mode_footer" = "遇到问题时打开，接下来 24 小时会多记一些排查用的信息（比如封面读不出来的原因），到时自动关闭。日志只存在本机，发送给作者时勾选「日志」才会带上；密码、令牌等凭据不会写进日志。";
+"diagnostics_mode_footer" = "开启后记录 24 小时详细日志并自动关闭。日志仅保存在本机，发送时勾选「日志」才会附上，不含密码或令牌。";
 "tv_diagnostics_upload_checking" = "正在确认上传服务…";
 "tv_diagnostics_upload_another" = "再传一份";
 "tv_diagnostics_how_title" = "怎么反馈问题";
@@ -2080,7 +2080,7 @@
 
 // MARK: - Duplicate Songs view
 "dup_show_all_format" = "显示其余 %d 组";
-"dup_show_all_hint" = "为了不卡渲染，先只展示前 100 组。建议先用上面的「一键清理」处理掉明显多余的版本。";
+"dup_show_all_hint" = "当前仅显示前 100 组，可先用「一键清理」批量处理。";
 
 // MARK: - More macOS i18n gaps round 2
 "full_screen_player" = "全屏播放";
@@ -3149,8 +3149,8 @@
 "scrape_writeback_cover" = "主封面图片";
 "scrape_writeback_lyrics" = "同步歌词";
 "scrape_writeback_media_server_hint" = "通过服务器 API 写回；Emby/Plex 歌词不支持 API 时保留在本地缓存。";
-"scrape_writeback_sidecar" = "Sidecar 回写";
-"scrape_writeback_sidecar_hint" = "写入到源目录旁路文件 · 30 秒超时 · 后台任务";
+"scrape_writeback_sidecar" = "写回音乐源目录";
+"scrape_writeback_sidecar_hint" = "在音频文件旁保存同名封面与歌词文件";
 "scrape_writeback_local" = "仅本地保存";
 "scrape_writeback_local_hint" = "保存在本机资料库与缓存；不会写回源服务器。";
 "scrape_lyrics_preview" = "预览歌词";
@@ -4261,7 +4261,7 @@
 "lyrics_romanization_google_not_configured" = "未设置";
 "lyrics_romanization_google_not_configured_detail" = "还没有导入服务账号密钥。";
 "lyrics_romanization_google_key_section" = "服务账号密钥";
-"lyrics_romanization_google_key_footer" = "Cloud Translation 的罗马音接口只认服务账号，不能用 API 密钥。在 Google Cloud 里启用 Cloud Translation API，新建一个带「Cloud Translation API 用户」角色的服务账号，下载它的 JSON 密钥导入到这里。密钥存在钥匙串里，这里只显示服务账号和项目。韩语、中文始终用本机生成。";
+"lyrics_romanization_google_key_footer" = "导入已启用 Cloud Translation API 的 Google Cloud 服务账号 JSON 密钥（保存在钥匙串中）。韩语、中文始终由本机生成。";
 "lyrics_romanization_google_service_account" = "服务账号";
 "lyrics_romanization_google_project" = "项目";
 "lyrics_romanization_google_import_file" = "导入 JSON 密钥文件";
@@ -8820,8 +8820,8 @@
 "palveni_connect_ticket_rate_limited" = "请求太频繁，请过一分钟再试。";
 "palveni_connect_ticket_account_blocked" = "这个账号已被停用，不能开启远程访问。";
 "palveni_connect_ticket_server_format" = "Primuse 的服务没能给出登录票据（%@），请稍后再试。";
-"palveni_connect_ticket_no_store_receipt" = "这个版本的 App 没有 App Store 购买凭证（从 Xcode 安装的开发版就是这样），关联不了 Apple 账户，不能开启远程访问。";
-"palveni_connect_ticket_receipt_rejected" = "这个版本的 App 的 App Store 购买凭证没有通过 Primuse 服务的验证（开发版、还没登记的测试版都会这样），关联不了 Apple 账户，不能开启远程访问。请用 App Store 或 TestFlight 上的版本。";
+"palveni_connect_ticket_no_store_receipt" = "当前安装包缺少 App Store 凭证，无法开启远程访问。请使用 App Store 或 TestFlight 版本。";
+"palveni_connect_ticket_receipt_rejected" = "未能验证 App Store 凭证，无法开启远程访问。请使用 App Store 或 TestFlight 版本。";
 "palveni_connect_ticket_apple_link_cancelled" = "关联 Apple 账户时取消了 App Store 登录。";
 "palveni_connect_ticket_store_receipt_unavailable" = "这次没能从 App Store 取得这个 App 的购买凭证，关联不了 Apple 账户，暂时不能开启远程访问。请确认已登录 App Store 后再试。";
 "palveni_connect_ticket_apple_link_failed_format" = "没能关联 Apple 账户（%@），请确认已登录 App Store 后再试。";
@@ -9030,7 +9030,7 @@
 
 "fps_hud_title" = "帧率浮层";
 "fps_hud_toggle" = "显示帧率浮层";
-"fps_hud_footer" = "在屏幕上浮一块小窗：大字是最近一秒真正出了几帧新画面（屏幕刷新率减去没赶上的刷新）；下面是最近两秒每一帧新画面在屏幕上停了多久；再下面是最近 10 秒两边各没赶上几次刷新——「主线程」是 App 交晚了或主线程被占住，「渲染」是系统合成画面时没赶上（模糊、阴影、遮罩这类太重的图层）——以及最近一秒停得最久的一帧。按住可以拖到别处。打开期间每 10 秒在日志里记一行汇总，在屏幕上停了 100 毫秒以上的帧当场记一行，发送给作者时勾选「日志」就会带上。打开时屏幕保持最高刷新率，会多耗一点电。";
+"fps_hud_footer" = "显示实时帧率与掉帧统计，可按住拖动位置。开启期间屏幕保持最高刷新率。";
 "fps_hud_worst_format" = "最长 %d ms";
 "fps_hud_main_format" = "主线程 %d";
 "fps_hud_render_format" = "渲染 %d";

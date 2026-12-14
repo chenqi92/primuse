@@ -12,13 +12,17 @@ struct MascotMotionSettingsSection: View {
         if MascotIconSelection.isSelected {
             Section {
                 Toggle(isOn: $isEnabled) {
-                    Label("mascot_animations_title", systemImage: "sparkles")
+                    Label {
+                        SettingsInfoLabel("mascot_animations_title") {
+                            Text("mascot_animations_footer")
+                        }
+                    } icon: {
+                        Image(systemName: "sparkles")
+                    }
                 }
                 // 主题色选了「白色」时开关圆钮要换色，外观代理只作用于新建的开关。
                 .id(ThemeColorSettings.shared.isWhiteTheme)
                 .accessibilityIdentifier("appearance.mascotAnimations")
-            } footer: {
-                Text("mascot_animations_footer")
             }
         }
     }

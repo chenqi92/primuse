@@ -34,7 +34,7 @@ struct MacScreenIdleSettingsRows: View {
         if ScreenIdleHoldMode(storedValue: modeRawValue).holdsWhilePlaying {
             MacSTRow(
                 String(localized: "screen_idle_outside_immersive_title"),
-                hint: String(localized: "screen_idle_outside_immersive_subtitle")
+                help: String(localized: "screen_idle_outside_immersive_subtitle")
             ) {
                 MacSTToggle(isOn: Binding(
                     get: { outsideImmersive },

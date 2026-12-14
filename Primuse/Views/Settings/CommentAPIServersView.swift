@@ -120,9 +120,9 @@ struct CommentAPIServersView: View {
                         Label("player_carousel_title", systemImage: "rotate.3d")
                     }
                 } header: {
-                    Text("comments_player_placement_header")
-                } footer: {
-                    Text("comments_player_placement_footer")
+                    SettingsInfoHeader("comments_player_placement_header") {
+                        Text("comments_player_placement_footer")
+                    }
                 }
             }
             #endif
@@ -210,17 +210,14 @@ struct CommentAPIServersView: View {
     #if os(macOS)
     private var macBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("comments_server_protocol_footer")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 6) {
                     Label(String(localized: "comments_server_list"), systemImage: "bubble.left.and.text.bubble.right")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PMColor.text)
+                    SettingsInfoButton {
+                        Text("comments_server_protocol_footer")
+                    }
                     Spacer()
                     Button {
                         editorTarget = CommentAPIServerEditorTarget(server: nil)
@@ -517,13 +514,13 @@ private struct CommentAPIServerEditorSheet: View {
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
             } header: {
-                Text("comments_server_address")
+                SettingsInfoHeader("comments_server_address") {
+                    Text("comments_server_address_hint")
+                }
             } footer: {
                 if showsInvalidAddress {
                     Text("comments_server_invalid_address")
                         .foregroundStyle(.red)
-                } else {
-                    Text("comments_server_address_hint")
                 }
             }
 
@@ -534,17 +531,9 @@ private struct CommentAPIServerEditorSheet: View {
                     #endif
                     .autocorrectionDisabled()
             } header: {
-                #if os(macOS)
-                Text("comments_server_auth")
-                #else
                 SettingsInfoHeader("comments_server_auth") {
                     Text("comments_server_auth_footer")
                 }
-                #endif
-            } footer: {
-                #if os(macOS)
-                Text("comments_server_auth_footer")
-                #endif
             }
 
             CommentServerPalveniConnectSection(binding: $palveniConnect, address: address)

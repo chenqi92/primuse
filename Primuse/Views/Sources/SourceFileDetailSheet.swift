@@ -176,8 +176,8 @@ struct SourceFileDetailSheet: View {
     private var actionSection: some View {
         Section {
             HStack(spacing: 10) {
-                SourceFileActionButton(title: "play", systemImage: "play.fill", isEnabled: displayedSong != nil) {
-                    if displayedSong != nil { play() } else { explainNotInLibrary() }
+                SourceFileActionButton(title: "play", systemImage: "play.fill", isEnabled: true) {
+                    play()
                 }
                 SourceFileActionButton(title: "tag_editor_menu", systemImage: "tag", isEnabled: displayedSong != nil) {
                     if displayedSong != nil { showsTagEditor = true } else { explainNotInLibrary() }
@@ -289,8 +289,8 @@ struct SourceFileDetailSheet: View {
     }
 
     private func play() {
-        guard let song = displayedSong else { return }
-        let start = folderQueue.firstIndex { $0.id == song.id }
+        let song = displayedSong ?? SourceFileBrowserPolicy.makeUnindexedSong(for: file, sourceID: source.id)
+        let start = folderQueue.firstIndex { $0.id == song.id || $0.filePath == song.filePath }
         let queue = start == nil ? [song] : folderQueue
         Task { await player.play(queue: queue, startingAt: start ?? 0, startsAtChosenSong: true) }
     }

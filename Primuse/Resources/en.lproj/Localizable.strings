@@ -396,7 +396,7 @@
 "scrape_accuracy_notice" = "Automatic results may be inaccurate. If they do not match, use Manual Search and compare track durations.";
 "scrape_review_no_parts_message" = "Turn on at least one of Metadata, Cover, or Lyrics, then search.";
 "scrape_review_rules_skip_message" = "Everything you chose is set to Skip in Scraping Rules, so Auto Scrape won't look for it. Use Manual Search to pick results yourself, or change the rules.";
-"scrape_review_rules_scope_footer" = "Only Fill Missing Fields and these rules apply only to batch scraping and background auto-fill. When you scrape a single song, fields set to Skip still appear and can be picked by hand; they just aren't preselected. Fetching lyrics during playback and Fetch More Lyrics aren't affected either.";
+"scrape_review_rules_scope_footer" = "Applies only to batch scraping and background auto-fill. Single-song scraping and automatic lyrics lookup are unaffected.";
 "scrape_review_lyrics_refreshing" = "Finding lyrics for your picks…";
 "scrape_song_failed" = "Unable to refresh metadata for this song.";
 "scrape_tally_cover_line_format" = "Cover: %@";
@@ -647,8 +647,8 @@
 "reread_song_tags_in_progress" = "Reading file tags…";
 "reread_song_tags_completed" = "File tags were read again.";
 "reread_song_tags_completed_embedded" = "Standard embedded tags were read.";
-"reread_song_tags_completed_sidecar" = "No higher-priority embedded value was found; verified sidecar metadata was used.";
-"reread_song_tags_completed_filename" = "No usable embedded or sidecar identity tag was found; the artist or title was inferred from the filename.";
+"reread_song_tags_completed_sidecar" = "Loaded tags from the companion metadata file.";
+"reread_song_tags_completed_filename" = "No embedded tags found; inferred artist and title from the filename.";
 "reread_song_tags_completed_technical" = "No usable descriptive tags were found; technical file properties were read.";
 "reread_song_tags_completed_no_metadata" = "Supported tag locations were inspected; the file itself contains no usable metadata.";
 "reread_song_tags_unsupported" = "This source does not expose the original file tags.";
@@ -771,7 +771,7 @@
 "import_scraper_source" = "Import Scraper Source";
 "import_scraper_footer" = "Import a custom scraper source via JSON config or URL. You are responsible for ensuring imported sources comply with applicable terms and copyright laws.";
 "scrape_entry_writeback_header" = "Write Back After Scraping";
-"scrape_entry_writeback_scope" = "“Cover Write-Back”, “Lyrics Write-Back” and “Write Timeout” only apply after automatic scraping: “Scrape Metadata” on the player’s empty lyrics page, and batch scraping of the library, an album, a playlist or selected songs. Tapping “Save” on the scrape results page always writes according to “Save Lyrics To” and “Save Artwork To”.";
+"scrape_entry_writeback_scope" = "Applies to automatic and batch scraping. Manual saves use the lyrics and artwork save destinations above.";
 "scrape_entry_tv_lyrics_only_note" = "Only a lyrics source is on, so this search looks for lyrics only. To fill in tags and artwork too, turn on another source in scraper settings.";
 "scraper_lyrics_server_name" = "Lyrics API Server";
 "scraper_lyrics_server_desc" = "Requests lyrics, in order, from lyrics APIs you configure";
@@ -1151,7 +1151,7 @@
 "scrobble_lastfm_default_footer" = "Connect opens Last.fm inside Primuse. Sign in, tap Allow, then tap Done to return; Primuse will finish the connection automatically.";
 "scrobble_lastfm_open_login" = "Sign In to Last.fm";
 "scrobble_lastfm_advanced_title" = "Use my own application";
-"scrobble_lastfm_advanced_hint" = "If you want to use your own Last.fm application (separate quota), paste the API Key + Shared Secret here. Leave empty to use the built-in defaults.";
+"scrobble_lastfm_advanced_hint" = "To use your own Last.fm API credentials, enter your API Key and Shared Secret here. Leave empty to use the built-in key.";
 "scrobble_lastfm_err_title" = "Last.fm Error";
 "scrobble_lastfm_err_missing_creds" = "Please fill in both API Key and API Secret first.";
 "scrobble_lastfm_err_token_format" = "Couldn't get token: %@";
@@ -1848,7 +1848,7 @@
 "diagnostics_mode_title" = "Diagnostic Mode";
 "diagnostics_mode_toggle" = "Record Detailed Logs";
 "diagnostics_mode_until_format" = "On until %@";
-"diagnostics_mode_footer" = "Turn this on when something goes wrong. For the next 24 hours the app records extra troubleshooting details, such as why a cover can't load, then turns it off by itself. Logs stay on this device and are only included when you tick “Logs” while sending to the author; passwords, tokens and other credentials are never written.";
+"diagnostics_mode_footer" = "Records detailed logs for 24 hours, then turns off automatically. Logs stay on this device, are only sent if you select “Logs”, and exclude passwords or tokens.";
 "tv_diagnostics_upload_checking" = "Checking the upload service…";
 "tv_diagnostics_upload_another" = "Upload Another";
 "tv_diagnostics_how_title" = "How to Report a Problem";
@@ -2064,7 +2064,7 @@
 
 // MARK: - Duplicate Songs view
 "dup_show_all_format" = "Show remaining %d groups";
-"dup_show_all_hint" = "Showing the first 100 groups to keep the UI responsive. Use “Clean all” above to handle obvious duplicates first.";
+"dup_show_all_hint" = "Showing the first 100 groups. Use “Clean all” above to batch-clean duplicates first.";
 
 // MARK: - More macOS i18n gaps round 2
 "full_screen_player" = "Full screen";
@@ -2865,8 +2865,8 @@
 "scrape_writeback_cover" = "Primary Cover Art";
 "scrape_writeback_lyrics" = "Synced Lyrics";
 "scrape_writeback_media_server_hint" = "Writes through the server API; when Emby/Plex cannot update lyrics through its API, they remain in the local cache.";
-"scrape_writeback_sidecar" = "Sidecar Writeback";
-"scrape_writeback_sidecar_hint" = "Writes sidecar files next to the source · 30s timeout · background task";
+"scrape_writeback_sidecar" = "Save Alongside Audio Files";
+"scrape_writeback_sidecar_hint" = "Saves matching cover and lyrics files next to the audio file";
 "scrape_writeback_local" = "Save Locally Only";
 "scrape_writeback_local_hint" = "Saves to the local library and cache without writing back to the source server.";
 "scrape_lyrics_preview" = "Lyrics Preview";
@@ -3935,7 +3935,7 @@
 "lyrics_romanization_google_not_configured" = "Not Set Up";
 "lyrics_romanization_google_not_configured_detail" = "No service account key has been imported yet.";
 "lyrics_romanization_google_key_section" = "Service Account Key";
-"lyrics_romanization_google_key_footer" = "Romanization in Cloud Translation accepts only a service account, not an API key. In Google Cloud, enable the Cloud Translation API, create a service account with the “Cloud Translation API User” role, and download its JSON key. The key is stored in the Keychain; only the account and project are shown here. Korean and Chinese are always romanized on this device.";
+"lyrics_romanization_google_key_footer" = "Import a Google Cloud service account JSON key with Cloud Translation API enabled (stored in Keychain). Korean and Chinese are always romanized on device.";
 "lyrics_romanization_google_service_account" = "Service Account";
 "lyrics_romanization_google_project" = "Project";
 "lyrics_romanization_google_import_file" = "Import JSON Key File";
@@ -8495,8 +8495,8 @@
 "palveni_connect_ticket_rate_limited" = "Too many requests. Wait a minute and try again.";
 "palveni_connect_ticket_account_blocked" = "This account has been disabled, so remote access can’t be turned on.";
 "palveni_connect_ticket_server_format" = "The Primuse service couldn’t issue a sign-in ticket (%@). Try again later.";
-"palveni_connect_ticket_no_store_receipt" = "This version of the app has no App Store purchase record (development builds installed from Xcode don’t), so it can’t link your Apple Account or turn on remote access.";
-"palveni_connect_ticket_receipt_rejected" = "The Primuse service didn’t accept this version’s App Store purchase record (development builds and unregistered test builds aren’t accepted), so your Apple Account can’t be linked and remote access can’t be turned on. Use the App Store or TestFlight version.";
+"palveni_connect_ticket_no_store_receipt" = "This build has no App Store receipt, so remote access is unavailable. Use the App Store or TestFlight version.";
+"palveni_connect_ticket_receipt_rejected" = "Could not verify the App Store receipt for remote access. Use the App Store or TestFlight version.";
 "palveni_connect_ticket_apple_link_cancelled" = "App Store sign-in was canceled while linking your Apple Account.";
 "palveni_connect_ticket_store_receipt_unavailable" = "Couldn’t get this app’s purchase record from the App Store, so your Apple Account can’t be linked and remote access can’t be turned on right now. Make sure you’re signed in to the App Store and try again.";
 "palveni_connect_ticket_apple_link_failed_format" = "Couldn’t link your Apple Account (%@). Make sure you’re signed in to the App Store, then try again.";
@@ -8705,7 +8705,7 @@
 
 "fps_hud_title" = "Frame Rate Overlay";
 "fps_hud_toggle" = "Show Frame Rate Overlay";
-"fps_hud_footer" = "Shows a small floating panel. The big number is how many new frames actually reached the screen in the last second (the refresh rate minus the refreshes that were missed); below it, how long each new frame stayed on screen over the last two seconds, then how many refreshes were missed in the last 10 seconds on each side — “Main” when the app handed a frame in late or its main thread was busy, “Render” when the system could not composite the frame in time (heavy blur, shadows or masks) — and the longest frame in the last second. Drag it to move it. While it is on, a summary is written to the log every 10 seconds and every frame that stays on screen for 100 ms or longer is logged right away; tick “Logs” when sending to the author to include them. The screen stays at its highest refresh rate while the overlay is on, which uses a little more battery.";
+"fps_hud_footer" = "Shows a draggable live frame-rate and frame-drop overlay. Keeps the display at maximum refresh rate while enabled.";
 "fps_hud_worst_format" = "Max %d ms";
 "fps_hud_main_format" = "Main %d";
 "fps_hud_render_format" = "Render %d";

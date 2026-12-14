@@ -5,35 +5,15 @@ struct SettingsShortcutsHelpView: View {
     private let showsDirectlyEditableSettings = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(SettingsStrings.text("Use Siri to open settings, or combine setting actions in Shortcuts."))
-                .foregroundStyle(.secondary)
-            help("Open Setting", "Open a setting by name. No preference is changed.", icon: "arrow.up.forward.app")
-            help("Get Setting", "Read the current value and any restrictions.", icon: "info.circle")
-            help("Set Setting", "Choose a setting and an explicit on or off value.", icon: "switch.2")
-            help("Set Audio Output Mode", "Choose High Fidelity or audio effects. Playback Speed is also available in Shortcuts.", icon: "waveform")
-
-            if showsDirectlyEditableSettings {
-                DisclosureGroup(SettingsStrings.text("Settings you can change")) {
-                    ForEach(SettingsCatalog.available.filter { SettingsActionService.toggleIDs.contains($0.id) }) { item in
-                        Button {
-                            SettingsNavigation.shared.open(item.id)
-                        } label: {
-                            HStack {
-                                Text(verbatim: item.title)
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+        HStack {
+            SettingsInfoLabel(verbatim: SettingsStrings.text("Use Siri to open settings, or combine setting actions in Shortcuts.")) {
+                help("Open Setting", "Open a setting by name. No preference is changed.", icon: "arrow.up.forward.app")
+                help("Get Setting", "Read the current value and any restrictions.", icon: "info.circle")
+                help("Set Setting", "Choose a setting and an explicit on or off value.", icon: "switch.2")
+                help("Set Audio Output Mode", "Choose High Fidelity or audio effects. Playback Speed is also available in Shortcuts.", icon: "waveform")
+                Text(SettingsStrings.text("Account authorization, sharing, deletion, and bulk changes are completed in the app with their existing confirmations."))
             }
-            Text(SettingsStrings.text("Account authorization, sharing, deletion, and bulk changes are completed in the app with their existing confirmations."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
             #if os(macOS)
             Link(SettingsStrings.text("Open Shortcuts"), destination: URL(string: "shortcuts://")!)
             #endif

@@ -170,10 +170,6 @@ struct ScrobbleSettingsView: View {
     /// 底下一行说明 Token 存在哪、最近上报了几条。
     private var macBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("scrobble_mac_subtitle")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-
             // 计入规则也管服务器回传，不随「启用听歌记录」藏起来。
             macRulesCard
 
@@ -256,6 +252,7 @@ struct ScrobbleSettingsView: View {
                 title: "ListenBrainz",
                 subtitle: listenBrainzDraft.matchesSavedCredentials && listenBrainzValid == true ? String(localized: "scrobble_mac_token_saved") : String(localized: "scrobble_mac_user_token_login"),
                 tint: PMColor.brand,
+                help: String(localized: "scrobble_lb_server_footer"),
                 isOn: providerToggleBinding(.listenBrainz)
             )
 
@@ -321,11 +318,6 @@ struct ScrobbleSettingsView: View {
                             }
                         }
                     }
-
-                    Text("scrobble_lb_server_footer")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PMColor.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -345,6 +337,7 @@ struct ScrobbleSettingsView: View {
                 title: "Last.fm",
                 subtitle: lastFmSubtitle,
                 tint: PMColor.bad,
+                help: String(localized: "scrobble_lastfm_advanced_hint"),
                 isOn: providerToggleBinding(.lastFm)
             )
 
@@ -406,9 +399,6 @@ struct ScrobbleSettingsView: View {
 
                     DisclosureGroup(isExpanded: $showLastFmAdvanced) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("scrobble_lastfm_advanced_hint")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(PMColor.textFaint)
                             macSecretField("api_key", text: $lastFmAPIKey)
                                 .onChange(of: lastFmAPIKey) { _, newVal in
                                     saveLastFmAPIKey(newVal)
@@ -577,6 +567,7 @@ struct ScrobbleSettingsView: View {
                                    title: String,
                                    subtitle: String,
                                    tint: Color,
+                                   help: String? = nil,
                                    isOn: Binding<Bool>) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
@@ -585,9 +576,14 @@ struct ScrobbleSettingsView: View {
                 .frame(width: 28, height: 28)
                 .background(tint.opacity(0.14), in: .rect(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
+                HStack(spacing: 5) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(PMColor.text)
+                    if let help {
+                        SettingsInfoButton { Text(verbatim: help) }
+                    }
+                }
                 Text(subtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(PMColor.textFaint)
@@ -741,15 +737,11 @@ struct ScrobbleSettingsView: View {
                 }
             }
         } header: {
-            Text("scrobble_provider_section")
-        } footer: {
-            if settings.enabledProviders.contains(.listenBrainz) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if listenBrainzDraft.baseURL == ListenBrainzServerAddress.officialURL {
-                        Text("scrobble_lb_footer")
-                    }
-                    Text("scrobble_lb_server_footer")
+            SettingsInfoHeader("scrobble_provider_section") {
+                if listenBrainzDraft.baseURL == ListenBrainzServerAddress.officialURL {
+                    Text("scrobble_lb_footer")
                 }
+                Text("scrobble_lb_server_footer")
             }
         }
     }
@@ -845,9 +837,6 @@ struct ScrobbleSettingsView: View {
 
                     DisclosureGroup(isExpanded: $showLastFmAdvanced) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("scrobble_lastfm_advanced_hint")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                             RevealableSecureField(title: "scrobble_lastfm_api_key_placeholder", text: $lastFmAPIKey)
                                 .textContentType(.password)
                                 .onChange(of: lastFmAPIKey) { _, newVal in
@@ -872,10 +861,9 @@ struct ScrobbleSettingsView: View {
                 }
             }
         } header: {
-            Text("Last.fm")
-        } footer: {
-            if settings.enabledProviders.contains(.lastFm), !lastFmConnected {
+            SettingsInfoHeader("Last.fm") {
                 Text("scrobble_lastfm_default_footer")
+                Text("scrobble_lastfm_advanced_hint")
             }
         }
     }

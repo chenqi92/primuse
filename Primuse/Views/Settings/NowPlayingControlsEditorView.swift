@@ -352,9 +352,8 @@ struct NowPlayingControlsEditorView: View {
             } header: {
                 SettingsInfoHeader("player_controls_slots_title") {
                     Text("player_controls_slots_info")
+                    Text("player_style_preview_pip_hint")
                 }
-            } footer: {
-                Text("player_style_preview_pip_hint")
             }
 
             // iPhone Duo:按钮排进侧边竖栏时歌名旁还能另放的两格(只在有竖栏的设备上列出来)。
@@ -412,9 +411,7 @@ struct NowPlayingControlsEditorView: View {
                 }
                 .onMove { storage = layout.movingStatusItems(fromOffsets: $0, toOffset: $1).encoded() }
             } header: {
-                Text("player_controls_status_header")
-            } footer: {
-                Text("player_controls_status_footer")
+                SettingsInfoHeader("player_controls_status_header") { Text("player_controls_status_footer") }
             }
             .environment(\.editMode, .constant(.active))
 
@@ -433,8 +430,6 @@ struct NowPlayingControlsEditorView: View {
                         && skipButtonStyleBinding.wrappedValue == .standard
                         && PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue) == .plain
                 )
-            } footer: {
-                Text("player_controls_duo_footer")
             }
     }
 
@@ -545,12 +540,12 @@ struct NowPlayingControlsEditorView: View {
     private var lyricsSections: some View {
         let controls = lyricsControls
         Section {
-            Toggle("player_controls_lyrics_own_buttons", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { controls.usesOwnButtons },
                 set: { lyricsStorage = controls.settingUsesOwnButtons($0, cover: layout).encoded() }
-            ))
-        } footer: {
-            Text("player_controls_lyrics_own_buttons_footer")
+            )) {
+                SettingsInfoLabel("player_controls_lyrics_own_buttons") { Text("player_controls_lyrics_own_buttons_footer") }
+            }
         }
 
         Section {
@@ -569,11 +564,11 @@ struct NowPlayingControlsEditorView: View {
                 ) { editing = .lyrics(.slot(slot)) }
             }
         } header: {
-            Text("player_controls_slots_title")
-        } footer: {
-            Text(controls.usesOwnButtons
-                ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
-                : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
+            SettingsInfoHeader("player_controls_slots_title") {
+                Text(controls.usesOwnButtons
+                    ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
+                    : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
+            }
         }
 
         NowPlayingBarSection(
@@ -586,22 +581,22 @@ struct NowPlayingControlsEditorView: View {
         )
 
         Section {
-            Toggle("player_controls_lyrics_collapse", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { controls.collapsesControlsOnScroll },
                 set: { lyricsStorage = controls.settingCollapsesControlsOnScroll($0).encoded() }
-            ))
-        } footer: {
-            Text("player_controls_lyrics_collapse_footer")
+            )) {
+                SettingsInfoLabel("player_controls_lyrics_collapse") { Text("player_controls_lyrics_collapse_footer") }
+            }
         }
 
         // 和上滑收起各管各的,只开这一个也收。
         Section {
-            Toggle("player_controls_lyrics_autohide", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { controls.autoHidesControls },
                 set: { lyricsStorage = controls.settingAutoHidesControls($0).encoded() }
-            ))
-        } footer: {
-            Text("player_controls_lyrics_autohide_footer")
+            )) {
+                SettingsInfoLabel("player_controls_lyrics_autohide") { Text("player_controls_lyrics_autohide_footer") }
+            }
         }
 
         Section {
@@ -621,9 +616,7 @@ struct NowPlayingControlsEditorView: View {
                 immersiveRow(slot)
             }
         } header: {
-            Text("player_controls_slots_title")
-        } footer: {
-            Text("player_controls_immersive_footer")
+            SettingsInfoHeader("player_controls_slots_title") { Text("player_controls_immersive_footer") }
         }
 
         Section {
@@ -664,9 +657,7 @@ struct NowPlayingControlsEditorView: View {
                 ) { editing = .effect(slot) }
             }
         } header: {
-            Text("player_controls_slots_title")
-        } footer: {
-            Text("player_controls_effect_footer")
+            SettingsInfoHeader("player_controls_slots_title") { Text("player_controls_effect_footer") }
         }
 
         Section {
@@ -1238,9 +1229,9 @@ private struct NowPlayingBarSection: View {
                 .disabled(bar.count >= capacity)
             }
         } header: {
-            Text("player_controls_bar_header \(bar.count) \(capacity)")
-        } footer: {
-            Text("player_controls_bar_footer \(capacity)")
+            SettingsInfoHeader(verbatim: String(localized: "player_controls_bar_header \(bar.count) \(capacity)")) {
+                Text("player_controls_bar_footer \(capacity)")
+            }
         }
     }
 }
@@ -1600,9 +1591,7 @@ private struct SpokenWordControlsSections: View {
                 ) { editing = .spoken(kind, slot) }
             }
         } header: {
-            Text("player_controls_slots_title")
-        } footer: {
-            Text("player_controls_spoken_slot_footer")
+            SettingsInfoHeader("player_controls_slots_title") { Text("player_controls_spoken_slot_footer") }
         }
 
         // 这台设备一排放得下几块(和音乐底栏同一个上限):开满了,关着的那几块先不能开。
@@ -1637,9 +1626,9 @@ private struct SpokenWordControlsSections: View {
                 Label("player_controls_tile_label_style", systemImage: "textformat.abc")
             }
         } header: {
-            Text("player_controls_tiles_header \(layout.visibleTiles().count) \(capacity)")
-        } footer: {
-            Text("player_controls_tiles_footer \(capacity)")
+            SettingsInfoHeader(verbatim: String(localized: "player_controls_tiles_header \(layout.visibleTiles().count) \(capacity)")) {
+                Text("player_controls_tiles_footer \(capacity)")
+            }
         }
 
         Section {
@@ -1669,9 +1658,7 @@ private struct SpokenWordControlsSections: View {
                 Label("player_controls_spoken_chapters", systemImage: "arrow.left.and.right")
             }
         } header: {
-            Text("player_controls_spoken_buttons_header")
-        } footer: {
-            Text("player_controls_spoken_buttons_footer")
+            SettingsInfoHeader("player_controls_spoken_buttons_header") { Text("player_controls_spoken_buttons_footer") }
         }
 
         // 只有有声书的专版最底下写音乐源(播客页没有那一行)。
@@ -1681,10 +1668,10 @@ private struct SpokenWordControlsSections: View {
                     get: { layout.showsSource },
                     set: { storage = layout.settingShowsSource($0).encoded() }
                 )) {
-                    Label("player_controls_spoken_source", systemImage: "externaldrive")
+                    Label {
+                        SettingsInfoLabel("player_controls_spoken_source") { Text("player_controls_spoken_source_footer") }
+                    } icon: { Image(systemName: "externaldrive") }
                 }
-            } footer: {
-                Text("player_controls_spoken_source_footer")
             }
         }
 
@@ -1705,10 +1692,10 @@ private struct SpokenWordControlsSections: View {
 
         Section {
             Toggle(isOn: $collapsesOnScroll) {
-                Label("player_controls_text_collapse", systemImage: "rectangle.compress.vertical")
+                Label {
+                    SettingsInfoLabel("player_controls_text_collapse") { Text("player_controls_text_collapse_footer") }
+                } icon: { Image(systemName: "rectangle.compress.vertical") }
             }
-        } footer: {
-            Text("player_controls_text_collapse_footer")
         }
 
         Section {
@@ -1742,8 +1729,10 @@ private struct SpokenWordSlotPicker: View {
                     ForEach(choices, id: \.self) { choice in
                         row(choice)
                     }
-                } footer: {
-                    Text("player_controls_spoken_slot_picker_footer")
+                } header: {
+                    SettingsInfoHeader(slot.editorTitleKey) {
+                        Text("player_controls_spoken_slot_picker_footer")
+                    }
                 }
             }
             .navigationTitle(Text(slot.editorTitleKey))
@@ -1845,10 +1834,12 @@ private struct NowPlayingControlPicker: View {
                     }) { action in
                         row(action)
                     }
-                } footer: {
-                    Text(isAppending
-                        ? LocalizedStringKey("player_controls_bar_add_footer")
-                        : LocalizedStringKey("player_controls_picker_footer"))
+                } header: {
+                    SettingsInfoHeader(isAppending ? LocalizedStringKey("player_controls_bar_add") : position.editorTitleKey) {
+                        Text(isAppending
+                            ? LocalizedStringKey("player_controls_bar_add_footer")
+                            : LocalizedStringKey("player_controls_picker_footer"))
+                    }
                 }
             }
             .navigationTitle(Text(isAppending ? LocalizedStringKey("player_controls_bar_add") : position.editorTitleKey))
@@ -1936,8 +1927,10 @@ private struct NowPlayingSlotChoicePicker: View {
                     ForEach(choices, id: \.self) { choice in
                         row(choice)
                     }
-                } footer: {
-                    Text(footer)
+                } header: {
+                    SettingsInfoHeader(title) {
+                        Text(footer)
+                    }
                 }
             }
             .navigationTitle(Text(title))
@@ -2414,9 +2407,7 @@ private struct NowPlayingStylePresetSection: View {
                 }
             }
         } header: {
-            Text("player_style_presets_title")
-        } footer: {
-            Text("player_style_presets_footer")
+            SettingsInfoHeader("player_style_presets_title") { Text("player_style_presets_footer") }
         }
         .alert(
             Text("player_style_preset_confirm_title \(pendingPreset.map { String(localized: String.LocalizationValue($0.titleKey)) } ?? "")"),

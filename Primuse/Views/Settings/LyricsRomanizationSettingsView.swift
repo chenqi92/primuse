@@ -80,9 +80,9 @@ struct LyricsRomanizationSettingsSection: View {
                 }
             }
         } header: {
-            Text("lyrics_romanization_section")
-        } footer: {
-            Text("lyrics_romanization_display_only_footer")
+            SettingsInfoHeader("lyrics_romanization_section") {
+                Text("lyrics_romanization_display_only_footer")
+            }
         }
     }
 
@@ -130,8 +130,10 @@ struct LyricsRomanizationLanguagesView: View {
                         }
                     }
                 }
-            } footer: {
-                Text("lyrics_romanization_languages_footer")
+            } header: {
+                SettingsInfoHeader("lyrics_romanization_languages") {
+                    Text("lyrics_romanization_languages_footer")
+                }
             }
         }
         .navigationTitle("lyrics_romanization_languages")
@@ -228,9 +230,9 @@ struct LyricsRomanizationGoogleSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("lyrics_romanization_google_key_section")
-            } footer: {
-                Text("lyrics_romanization_google_key_footer")
+                SettingsInfoHeader("lyrics_romanization_google_key_section") {
+                    Text("lyrics_romanization_google_key_footer")
+                }
             }
 
             Section {
@@ -258,7 +260,13 @@ struct LyricsRomanizationGoogleSettingsView: View {
                         runTest()
                     } label: {
                         HStack {
-                            Label("lyrics_romanization_google_test", systemImage: "play.circle")
+                            Label {
+                                SettingsInfoLabel("lyrics_romanization_google_test") {
+                                    Text("lyrics_romanization_google_test_footer")
+                                }
+                            } icon: {
+                                Image(systemName: "play.circle")
+                            }
                             if isTesting {
                                 Spacer()
                                 ProgressView()
@@ -282,8 +290,6 @@ struct LyricsRomanizationGoogleSettingsView: View {
                             }
                         }
                     }
-                } footer: {
-                    Text("lyrics_romanization_google_test_footer")
                 }
 
                 Section {
@@ -380,8 +386,10 @@ struct LyricsRomanizationGoogleSettingsView: View {
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
-                } footer: {
-                    Text("lyrics_romanization_google_paste_footer")
+                } header: {
+                    SettingsInfoHeader("lyrics_romanization_google_paste") {
+                        Text("lyrics_romanization_google_paste_footer")
+                    }
                 }
             }
             #if os(macOS)
