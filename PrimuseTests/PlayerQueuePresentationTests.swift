@@ -176,6 +176,156 @@ final class PlayerQueuePresentationTests: XCTestCase {
         motion.stop()
     }
 
+    func testGlassCapsuleUsesLiveThumbnailAndRestoresArtworkAfterCancellation() throws {
+        let size = CGSize(width: 390, height: 844)
+        let stage = PlayerOverlayMorphStageView(frame: CGRect(origin: .zero, size: size))
+        let page = UIView(frame: stage.bounds)
+        let artwork = NowPlayingCardArtworkStageView(frame: page.bounds)
+        let cover = CGRect(x: 31, y: 120, width: 328, height: 328)
+        page.addSubview(artwork)
+        artwork.installContentView(UIView(), renderSize: 512)
+        artwork.updatePose(rect: cover, cornerRadius: 12, shadow: .init(opacity: 0.6), renderSize: 512,
+                           placement: .cover, artworkAppearsPlaying: true, containerSize: size, reduceMotion: false)
+        stage.installHostedView(page)
+        stage.layoutIfNeeded()
+        let motion = PlayerOverlayMotion()
+        let bar = CGRect(x: 78, y: 754, width: 234, height: 48)
+        let thumbnail = CGRect(x: 268, y: 762, width: 32, height: 32)
+        motion.containerSize = size
+        motion.capsule = bar
+        motion.miniArtworkFrame = thumbnail
+        motion.attach(stageView: stage)
+        defer { motion.stop() }
+
+        func visibleCover() -> CGRect { artwork.moverView.convert(artwork.moverView.bounds, to: stage) }
+        motion.setProgress(0.05)
+        XCTAssertTrue(artwork.isInOverlayFlight)
+        XCTAssertEqual(page.alpha, 0)
+        XCTAssertFalse(artwork.moverView.isDescendant(of: page))
+        XCTAssertEqual(visibleCover().midX, thumbnail.midX, accuracy: 0.1)
+        XCTAssertEqual(visibleCover().midY, thumbnail.midY, accuracy: 0.1)
+        XCTAssertEqual(visibleCover().width, thumbnail.width, accuracy: 0.1)
+        motion.setProgress(0.5)
+        let midway = visibleCover()
+        XCTAssertGreaterThan(midway.width, thumbnail.width)
+        XCTAssertLessThan(midway.width, cover.width)
+        motion.setProgress(1)
+        XCTAssertTrue(artwork.moverView.superview === artwork)
+        XCTAssertEqual(visibleCover(), cover)
+        motion.setOffset(CGSize(width: 0, height: 120))
+        XCTAssertEqual(visibleCover().midY, cover.midY + 120, accuracy: 0.1)
+        XCTAssertLessThan(visibleCover().width, cover.width)
+        motion.setOffset(.zero)
+        XCTAssertFalse(artwork.isInOverlayFlight)
+        XCTAssertEqual(visibleCover(), cover)
+        motion.setProgress(0.35)
+        motion.stop()
+        XCTAssertTrue(artwork.moverView.superview === artwork)
+        XCTAssertFalse(artwork.isInOverlayFlight)
+        XCTAssertEqual(artwork.moverView.frame, cover)
+    }
+
+    @available(iOS 26.0, *)
+    func testGlassAnchorFollowsInlineSwitchAndRejectsHiddenThumbnails() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let geometry = NowPlayingCapsuleGeometry.shared
+        let bar = UIView(frame: CGRect(x: 16, y: 694, width: 358, height: 56))
+        let original = UIView(frame: CGRect(x: 32, y: 707, width: 30, height: 30))
+        let inline = UIView(frame: CGRect(x: 268, y: 762, width: 32, height: 32))
+        for view in [bar, original, inline] { root.view.addSubview(view) }
+        geometry.register(bar)
+        geometry.register(original, artworkCornerRadius: 6)
+        geometry.register(inline, artworkCornerRadius: 6)
+        XCTAssertEqual(geometry.placement(in: window)?.artwork, original.frame)
+        bar.frame = CGRect(x: 78, y: 754, width: 234, height: 48)
+        XCTAssertEqual(geometry.placement(in: window)?.artwork, inline.frame)
+        inline.isHidden = true
+        XCTAssertEqual(geometry.placement(in: window)?.artwork, .zero)
+        inline.isHidden = false
+        let motion = PlayerOverlayMotion()
+        let stage = PlayerOverlayMorphStageView(frame: root.view.bounds)
+        root.view.addSubview(stage)
+        motion.containerSize = stage.bounds.size
+        motion.attach(stageView: stage)
+        XCTAssertEqual(motion.updateMiniPlayerPlacement(isRightToLeft: true, reduceMotion: true), bar.frame)
+        XCTAssertEqual(motion.miniArtworkFrame, .zero)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let restingBar = bar.frame
+            let restingArtwork = inline.frame
+            XCTAssertEqual(motion.updateMiniPlayerPlacement(isRightToLeft: true, reduceMotion: false), restingBar)
+            XCTAssertEqual(motion.miniArtworkFrame, restingArtwork)
+            motion.setProgress(0.6)
+            root.view.layer.sublayerTransform = CATransform3DMakeScale(0.97, 0.97, 1)
+            XCTAssertNotEqual(geometry.placement(in: window)?.bar, restingBar)
+            XCTAssertEqual(motion.updateMiniPlayerPlacement(isRightToLeft: true, reduceMotion: false), restingBar)
+            XCTAssertEqual(motion.miniArtworkFrame, restingArtwork)
+            root.view.layer.sublayerTransform = CATransform3DIdentity
+            motion.setProgress(1)
+        }
+    }
+
+    func testCapsulePopsOnlyAfterLanding() async {
+        let signal = NowPlayingCollapseSignal.shared
+        let strip = signal.stripRevision
+        let thumbnail = signal.revision
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = CGSize(width: 390, height: 844)
+        motion.capsule = CGRect(x: 16, y: 694, width: 358, height: 56)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 40), timestamp: 10)
+        motion.setOffset(CGSize(width: 0, height: 160), timestamp: 10.03)
+        motion.animateDownwardDismissal(spring: .init(duration: 0.42, bounce: 0.12), now: 10.04)
+        motion.stop()
+        XCTAssertEqual(signal.revision, thumbnail)
+
+        let landed = expectation(description: "glass capsule receives its thumbnail")
+        motion.animateDownwardDismissal(spring: .init(duration: 0.42, bounce: 0.12)) {
+            XCTAssertEqual(motion.progress, 0)
+            landed.fulfill()
+        }
+        await fulfillment(of: [landed], timeout: 2)
+        XCTAssertEqual(signal.revision, thumbnail + 1)
+        XCTAssertEqual(signal.stripRevision, strip)
+    }
+
+    func testGlassPullReleasesTabTransformOnInterruption() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        let host = UIView(frame: root.view.bounds)
+        root.view.addSubview(host)
+        let tabs = UITabBarController()
+        root.addChild(tabs)
+        tabs.view.frame = host.bounds
+        host.addSubview(tabs.view)
+        tabs.didMove(toParent: root)
+        let stage = PlayerOverlayMorphStageView(frame: root.view.bounds)
+        root.view.addSubview(stage)
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = stage.bounds.size
+        motion.capsule = CGRect(x: 16, y: stage.bounds.height - 150, width: stage.bounds.width - 32, height: 56)
+        motion.miniArtworkFrame = CGRect(x: 32, y: motion.capsule.midY - 15, width: 30, height: 30)
+        motion.attach(stageView: stage)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 120))
+        XCTAssertLessThan(host.layer.sublayerTransform.m11, 1)
+        motion.setOffset(.zero)
+        XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
+        motion.setProgress(0.5)
+        XCTAssertLessThan(host.layer.sublayerTransform.m11, 1)
+        motion.stop()
+        XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
+    }
+
     func testOnlyCompletedDismissalLiftsTheFullWidthBar() async {
         let signal = NowPlayingCollapseSignal.shared
         let strip = signal.stripRevision
@@ -185,12 +335,12 @@ final class PlayerQueuePresentationTests: XCTestCase {
         motion.capsule = CGRect(x: 0, y: 705, width: 390, height: 56)
         motion.setProgress(1)
         motion.setOffset(CGSize(width: 0, height: 150))
-        motion.animateFullWidthSheetDismissal(spring: .init(duration: 0.36, bounce: 0))
+        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0))
         motion.stop()
         XCTAssertEqual(signal.stripRevision, strip)
 
         let landed = expectation(description: "full-width bar receives the cover")
-        motion.animateFullWidthSheetDismissal(spring: .init(duration: 0.36, bounce: 0)) {
+        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0)) {
             landed.fulfill()
         }
         await fulfillment(of: [landed], timeout: 3)

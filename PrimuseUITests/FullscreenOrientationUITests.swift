@@ -49,12 +49,23 @@ final class FullscreenOrientationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["player.orientation.toggle"].exists)
     }
 
-    func testLegacyPlayerPullAndReopen() throws {
+    func testLegacyPlayerPullAndReopen() {
+        exercisePlayerPullAndReopen(legacy: true)
+    }
+
+    func testGlassPlayerPullAndReopen() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Requires a glass mini player") }
+        exercisePlayerPullAndReopen(legacy: false)
+    }
+
+    private func exercisePlayerPullAndReopen(legacy: Bool) {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
         restoreHomeAfterTest(app)
-        app.launchEnvironment["PRIMUSE_DEBUG_LEGACY_CHROME"] = "1"
+        if legacy { app.launchEnvironment["PRIMUSE_DEBUG_LEGACY_CHROME"] = "1" }
+        app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "nowPlayingTransition"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_MINI_PLAYER"] = "1"
         app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
         app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "home"
         app.launchArguments = [
@@ -63,11 +74,11 @@ final class FullscreenOrientationUITests: XCTestCase {
             "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
             "-primuse.launch.backgroundLaunchRepairDone", "NO",
             "-primuse.navigation.mode.v1", "standard", "-primuse.player.artworkStyle", "card",
-            "-primuse.playback.autoplayOnLaunch", "NO"
+            "-primuse.playback.autoplayOnLaunch", "NO", "-primuse.player.pinsMiniPlayer", "NO"
         ]
         app.launch()
         let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
-        try XCTSkipUnless(mini.waitForExistence(timeout: 15), "Requires a restored music session")
+        XCTAssertTrue(mini.waitForExistence(timeout: 20))
         let frame = mini.frame
         let originalTap = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
@@ -104,6 +115,26 @@ final class FullscreenOrientationUITests: XCTestCase {
         }
         pull(200, velocity: .fast, hold: 0)
         checkBar(covered: false)
+
+        if #available(iOS 26.1, *), !legacy {
+            app.tabBars.buttons["设置"].tap()
+            app.swipeUp()
+            let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                mini.exists && mini.isHittable && mini.frame.midY > frame.midY + 20
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 6), .completed)
+            let inline = mini.frame
+            mini.tap()
+            checkBar(covered: true)
+            pull(200, velocity: .fast, hold: 0)
+            let landed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                mini.exists && mini.isHittable && abs(mini.frame.midY - inline.midY) <= 1
+                    && abs(mini.frame.midX - inline.midX) <= 1
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 6), .completed)
+            app.swipeDown()
+            app.tabBars.buttons["首页"].tap()
+        }
     }
 
     private func orientationApp() -> XCUIApplication {

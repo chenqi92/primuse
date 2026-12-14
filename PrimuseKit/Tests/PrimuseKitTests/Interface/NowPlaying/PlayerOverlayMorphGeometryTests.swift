@@ -95,6 +95,67 @@ struct PlayerOverlayMorphGeometryTests {
         geometry.cornerRadius * geometry.transform.a
     }
 
+    @Test("Glass capsules keep the cover inside the animated mask, including inline and mirrored layouts",
+          arguments: [false, true], [false, true])
+    func glassCapsuleFlight(inline: Bool, rightToLeft: Bool) {
+        let bar = inline ? CGRect(x: 78, y: 754, width: 234, height: 48) : capsule
+        let side: CGFloat = inline ? 32 : 30
+        let inset: CGFloat = inline ? 12 : 16
+        let x = rightToLeft ? bar.maxX - inset - side : bar.minX + inset
+        let thumbnail = CGRect(x: x, y: bar.midY - side / 2, width: side, height: side)
+        let cover = CGRect(x: 31, y: 120, width: 328, height: 328)
+        func sample(_ drag: CGFloat, _ progress: CGFloat) -> (PlayerOverlayMorphGeometry, CGRect) {
+            let pose = PlayerOverlayMorphGeometry(
+                progress: progress, offset: CGSize(width: 0, height: drag),
+                capsule: bar, container: container, hasCapsuleArtwork: true
+            )
+            return (pose, pose.artworkFlightFrame(source: thumbnail, destination: cover))
+        }
+
+        #expect(sample(0, 1).1 == cover)
+        let held = sample(100, 1)
+        #expect(!held.0.isFullWidthSheet && held.0.tracksCapsuleArtwork)
+        #expect(abs(held.1.midY - cover.midY - 100) < 0.01)
+        #expect(held.1.width < cover.width && held.1.width > cover.width * 0.94)
+        #expect(held.0.recessionScale < 1 && held.0.recessionScale > 0.95)
+        #expect(held.0.backdropOpacity > 0 && held.0.backdropOpacity < 0.2)
+        #expect(held.0.contentOpacity == 1)
+        let velocity = PlayerOverlayMorphGeometry.dismissalProgressVelocity(
+            downwardSpeed: 1_800, remainingDistance: bar.minY - 100, fullWidth: false
+        )
+        let released = sample(100, 1 + velocity / 1_000)
+        #expect(abs(released.0.transform.ty - held.0.transform.ty - 1.8) < 0.01)
+        #expect(abs(released.1.midY - held.1.midY - 1.8) < 0.03)
+        #expect(sample(0, 0.08).0.recessionScale == 1)
+        #expect(sample(0, 0.08).0.grabberOpacity == 0)
+        #expect(sample(bar.maxY + 40, 1).1 == thumbnail)
+
+        for drag: CGFloat in [0, 64, 180, 360, 510, 625, 695, 800] {
+            var previous = sample(drag, 1).1
+            for step in (0..<100).reversed() {
+                let (pose, frame) = sample(drag, CGFloat(step) / 100)
+                let mask = CGRect(x: 0, y: 0, width: container.width, height: pose.clipHeight)
+                    .applying(pose.transform).insetBy(dx: -0.01, dy: -0.01)
+                #expect(mask.contains(frame), "drag=\(drag) step=\(step) \(frame) in \(mask)")
+                #expect(frame.midY >= previous.midY - 0.001 && frame.midY <= thumbnail.midY + 0.001)
+                #expect(frame.width <= previous.width + 0.001 && frame.width >= side)
+                #expect(abs(frame.midX - thumbnail.midX) <= abs(previous.midX - thumbnail.midX) + 0.001)
+                previous = frame
+            }
+            #expect(previous == thumbnail)
+        }
+    }
+
+    @Test("A horizontal dismissal or upward rebound never peels the cover off its page",
+          arguments: [CGSize(width: 105, height: 0), CGSize(width: -100, height: 0), CGSize(width: 0, height: -10)])
+    func capsuleKeepsUnrelatedGestures(offset: CGSize) {
+        let pose = PlayerOverlayMorphGeometry(progress: 1, offset: offset, capsule: capsule,
+                                              container: container, hasCapsuleArtwork: true)
+        #expect(!pose.tracksCapsuleArtwork)
+        #expect(pose.transform == geometry(offset: offset).transform)
+        #expect(pose.recessionScale == 1 && pose.backdropOpacity == 0)
+    }
+
     @Test("Full-width mini-player bar grows into the player from its top edge while the page behind recedes")
     func fullWidthBarGrowsFromBar() {
         let fullBar = CGRect(x: 0, y: 705, width: 390, height: 56)

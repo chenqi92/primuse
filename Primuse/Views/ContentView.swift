@@ -3131,9 +3131,7 @@ struct PlayerOverlay: View {
                 return
             }
             guard !Task.isCancelled, isPresented else { return }
-            capsuleFrame = NowPlayingCapsuleGeometry.shared.frameInWindow()
-            if let capsuleFrame { motion.capsule = capsuleFrame }
-            syncMiniArtworkFrame(bar: capsuleFrame)
+            syncMiniPlayerPlacement()
             presentationPhase = .visible
             if reduceMotion {
                 motion.setOffset(.zero)
@@ -3218,6 +3216,7 @@ struct PlayerOverlay: View {
         case .horizontal:
             motion.setOffset(CGSize(width: value, height: 0))
         case .vertical:
+            if motion.offset == .zero && value > 0 { syncMiniPlayerPlacement() }
             motion.setOffset(CGSize(width: 0, height: value))
             surfaceMotion.pullDistance = value
         }
@@ -3256,23 +3255,17 @@ struct PlayerOverlay: View {
             return
         }
 
-        if phase == .dismissingDown, let frame = NowPlayingCapsuleGeometry.shared.frameInWindow() {
-            capsuleFrame = frame
-            motion.capsule = frame
-        }
-        syncMiniArtworkFrame(bar: capsuleFrame)
+        if phase == .dismissingDown && motion.offset == .zero { syncMiniPlayerPlacement() }
         let usesFullWidthSheet = usesFullWidthBarGeometry
         let spring = usesFullWidthSheet ? Self.fullWidthDismissalSpring : Self.dismissalSpring
         presentationPhase = phase
         syncCoverageState()
         switch phase {
-        case .dismissingDown where usesFullWidthSheet:
-            motion.animateFullWidthSheetDismissal(spring: spring) {
+        case .dismissingDown:
+            motion.animateDownwardDismissal(spring: spring) {
                 dismissalTask?.cancel()
                 completeDismissal(generation: generation)
             }
-        case .dismissingDown:
-            motion.animateProgress(to: 0, spring: spring)
         case .dismissingLeading:
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
             motion.animateLeadingSheetDismissal(direction: direction, spring: spring) {
@@ -3284,13 +3277,7 @@ struct PlayerOverlay: View {
         }
         dismissalTask = Task { @MainActor in
             do {
-                if usesFullWidthSheet || phase == .dismissingLeading {
-                    try await Task.sleep(for: .milliseconds(520))
-                } else {
-                    try await Task.sleep(for: .milliseconds(240))
-                    if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
-                    try await Task.sleep(for: .milliseconds(220))
-                }
+                try await Task.sleep(for: .milliseconds(520))
             } catch {
                 return
             }
@@ -3303,16 +3290,10 @@ struct PlayerOverlay: View {
         return PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsuleFrame, container: motion.containerSize)
     }
 
-    /// 全宽迷你条那一套里大封面起落的缩略图位置；胶囊外壳不飞封面。
-    private func syncMiniArtworkFrame(bar: CGRect?) {
-        guard let bar, motion.containerSize.width > 0,
-              PlayerOverlayMorphGeometry.isFullWidthBar(capsule: bar, container: motion.containerSize) else {
-            motion.miniArtworkFrame = .zero
-            return
-        }
-        motion.miniArtworkFrame = MiniPlayerView.artworkFrame(
-            inBar: bar,
-            isRightToLeft: layoutDirection == .rightToLeft
+    /// 下拉前锁定落点，避免松手时量到已经随下层页面缩小的系统底栏。
+    private func syncMiniPlayerPlacement() {
+        capsuleFrame = motion.updateMiniPlayerPlacement(
+            isRightToLeft: layoutDirection == .rightToLeft, reduceMotion: reduceMotion
         )
     }
 

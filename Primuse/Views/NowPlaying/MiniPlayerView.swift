@@ -71,29 +71,56 @@ final class NowPlayingCollapseSignal {
 final class NowPlayingCapsuleGeometry {
     static let shared = NowPlayingCapsuleGeometry()
 
+    struct Placement {
+        let bar: CGRect
+        let artwork: CGRect
+        let cornerRadius: CGFloat
+    }
+
     private final class WeakView {
         weak var view: UIView?
-        init(_ view: UIView) { self.view = view }
+        let artworkCornerRadius: CGFloat?
+
+        init(_ view: UIView, artworkCornerRadius: CGFloat?) {
+            self.view = view
+            self.artworkCornerRadius = artworkCornerRadius
+        }
     }
 
     private var probes: [WeakView] = []
 
     private init() {}
 
-    fileprivate func register(_ view: UIView) {
+    func register(_ view: UIView, artworkCornerRadius: CGFloat? = nil) {
         probes.removeAll { $0.view == nil }
-        probes.append(WeakView(view))
+        probes.append(WeakView(view, artworkCornerRadius: artworkCornerRadius))
     }
 
-    /// 胶囊在窗口坐标里的外框;没有看得见的胶囊时为 nil。
-    func frameInWindow() -> CGRect? {
+    private func visibleBar(in window: UIWindow?) -> (UIWindow, CGRect)? {
         probes.removeAll { $0.view == nil }
         for probe in probes.reversed() {
-            guard let view = probe.view, view.window != nil, Self.isVisible(view) else { continue }
+            guard probe.artworkCornerRadius == nil, let view = probe.view, let owner = view.window,
+                  window == nil || window === owner, Self.isVisible(view) else { continue }
             let frame = view.convert(view.bounds, to: nil)
-            if frame.width > 40, frame.height > 20 { return frame }
+            if frame.width > 40, frame.height > 20 { return (owner, frame) }
         }
         return nil
+    }
+
+    func frameInWindow() -> CGRect? { visibleBar(in: nil)?.1 }
+
+    /// 系统底栏折叠时可能同时挂着两套布局，只认同一窗口内、落在当前胶囊里的封面。
+    func placement(in window: UIWindow?) -> Placement? {
+        guard let (owner, bar) = visibleBar(in: window) else { return nil }
+        for probe in probes.reversed() {
+            guard let radius = probe.artworkCornerRadius, let view = probe.view,
+                  view.window === owner, Self.isVisible(view) else { continue }
+            let frame = view.convert(view.bounds, to: nil)
+            guard frame.width > 1, abs(frame.width - frame.height) < 1,
+                  bar.insetBy(dx: -1, dy: -1).contains(frame) else { continue }
+            return Placement(bar: bar, artwork: frame, cornerRadius: radius)
+        }
+        return Placement(bar: bar, artwork: .zero, cornerRadius: 0)
     }
 
     private static func isVisible(_ view: UIView) -> Bool {
@@ -108,11 +135,13 @@ final class NowPlayingCapsuleGeometry {
 
 /// 挂在迷你条外壳背后、不接收触摸的探针视图。
 struct NowPlayingCapsuleProbe: UIViewRepresentable {
+    var artworkCornerRadius: CGFloat?
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
-        NowPlayingCapsuleGeometry.shared.register(view)
+        NowPlayingCapsuleGeometry.shared.register(view, artworkCornerRadius: artworkCornerRadius)
         return view
     }
 
@@ -222,6 +251,7 @@ struct MiniPlayerSwipeContent: View {
                     )
                     .artworkCrossfade()
                     .modifier(MiniPlayerLandingPop())
+                    .background(NowPlayingCapsuleProbe(artworkCornerRadius: artworkCornerRadius))
                     .padding(.trailing, artworkTrailingSpacing)
                 }
 

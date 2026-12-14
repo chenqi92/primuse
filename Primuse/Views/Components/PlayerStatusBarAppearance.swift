@@ -777,6 +777,15 @@ struct NowPlayingArtworkPrewarmer: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
 
+    private var prewarmsCard: Bool {
+        guard let placement = NowPlayingCapsuleGeometry.shared.placement(in: nil) else { return false }
+        if placement.bar.minX <= 2 { return true }
+        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+              placement.artwork.width > 1 else { return false }
+        let style = UserDefaults.standard.string(forKey: PlayerAppearancePreferences.artworkStyleKey)
+        return PlayerAppearancePreferences.artworkStyle(rawValue: style ?? NowPlayingArtworkStyle.card.rawValue) == .card
+    }
+
     var body: some View {
         let song = player.isLiveRadio ? nil : player.currentSong
         let identity = [
@@ -795,7 +804,7 @@ struct NowPlayingArtworkPrewarmer: View {
                 for delay in [600, 3_000] {
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled else { return }
-                    if delay == 600, let bar = NowPlayingCapsuleGeometry.shared.frameInWindow(), bar.minX <= 2 {
+                    if delay == 600, prewarmsCard {
                         _ = Self.preparePlayerType
                         let side = NowPlayingView.artworkRenderSize
                         let ratio = side / 320

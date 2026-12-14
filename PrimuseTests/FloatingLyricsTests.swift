@@ -742,6 +742,11 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
         let capsuleFrame = try XCTUnwrap(NowPlayingCapsuleGeometry.shared.frameInWindow())
         XCTAssertEqual(capsuleFrame.minX, 20, accuracy: 1.5, "iOS 26.0 fallback accessory must inset 20pt from left edge")
         XCTAssertEqual(capsuleFrame.maxX, 382, accuracy: 1.5, "iOS 26.0 fallback accessory must inset 20pt from right edge")
+        let anchor = try XCTUnwrap(NowPlayingCapsuleGeometry.shared.placement(in: window))
+        XCTAssertEqual(anchor.artwork.minX, capsuleFrame.minX + 16, accuracy: 1)
+        XCTAssertEqual(anchor.artwork.midY, capsuleFrame.midY, accuracy: 1)
+        XCTAssertEqual(anchor.artwork.width, 30, accuracy: 1)
+        XCTAssertEqual(anchor.cornerRadius, 6)
 
         if let tabBar = findTabBar(in: host.view) {
             let tabBarFrame = tabBar.convert(tabBar.bounds, to: window)

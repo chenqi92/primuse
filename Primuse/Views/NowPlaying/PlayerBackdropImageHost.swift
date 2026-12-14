@@ -240,11 +240,7 @@ struct PlayerSheetGrabber: View {
     var body: some View {
         Group {
             #if os(iOS)
-            if #available(iOS 26.1, *), !LegacyBottomChromeDebug.isForced {
-                Capsule().fill(color)
-            } else {
-                SheetIndicator(color: color)
-            }
+            SheetIndicator(color: color)
             #else
             Capsule().fill(color)
             #endif

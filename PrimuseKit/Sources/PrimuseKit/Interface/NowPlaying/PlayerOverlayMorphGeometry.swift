@@ -14,14 +14,15 @@ public struct PlayerOverlayMorphGeometry {
     public let coversContainerOpaque: Bool
     /// 全宽迷你条（iOS 18 标准标签栏）那一套：卡片从迷你条顶边整卡推上去，下层页面往后缩、封面从迷你条飞到大图位。
     public let isFullWidthSheet: Bool
+    public let tracksCapsuleArtwork: Bool
     /// 从迷你条到整页的实际展开比例。拖动时弹簧进度仍是 1，手指的位移只在这里折算一次。
     public let sheetExpansion: CGFloat
     /// 大图向左下方收起时，上沿会经过把手的位置，先让出这段空间。
     public var grabberOpacity: CGFloat {
-        isFullWidthSheet ? Self.smoothstep((sheetExpansion - 0.60) / 0.22) : 1
+        isFullWidthSheet || tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.60) / 0.22) : 1
     }
     public var artworkEmphasis: CGFloat {
-        isFullWidthSheet ? Self.smoothstep((sheetExpansion - 0.16) / 0.54) : 1
+        isFullWidthSheet || tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.16) / 0.54) : 1
     }
     /// 松手后 offset 停在手指离开的位置，弹簧单独驱动剩余行程。
     private let barTop: CGFloat
@@ -46,13 +47,16 @@ public struct PlayerOverlayMorphGeometry {
         return capsule.minX <= 2 && capsule.maxX >= width - 2
     }
 
-    public init(progress t: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize) {
+    public init(progress t: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize,
+                hasCapsuleArtwork: Bool = false) {
         let width = max(container.width, 1)
         let height = max(container.height, 1)
         let fullWidthBar = Self.isFullWidthBar(capsule: capsule, container: container)
 
         let clamped = min(max(t, 0), 1)
         barTop = min(max(capsule.minY, 0), height)
+        tracksCapsuleArtwork = hasCapsuleArtwork && !fullWidthBar && barTop > 1
+            && abs(offset.width) < 0.5 && offset.height >= 0 && t <= 1
         if fullWidthBar {
             // 卡片始终以整屏大小平移，下层页面的缩放只跟随卡片的实际高度。
             let isCollapsed = t <= 0.0001
@@ -103,10 +107,12 @@ public struct PlayerOverlayMorphGeometry {
             return
         }
 
-        sheetExpansion = clamped
-        pullFraction = 0
-        flight = clamped * Self.smoothstep((clamped - 0.05) / 0.10)
-        if abs(t - 1) < 0.001 {
+        // 胶囊横向随进度伸缩，纵向起步更慢。封面沿同一条纵向曲线走，避免顶边裁掉封面。
+        pullFraction = tracksCapsuleArtwork ? min(offset.height / barTop, 1) : 0
+        sheetExpansion = clamped * (1 - pullFraction)
+        let vertical = Self.verticalProgress(t)
+        flight = (tracksCapsuleArtwork ? vertical : clamped) * Self.smoothstep((sheetExpansion - 0.05) / 0.10)
+        if !tracksCapsuleArtwork && abs(t - 1) < 0.001 {
             // 铺满之后：拖动、横滑收起是平移；往上越过停靠位置时底边钉住、往上拉伸。
             // 展开冲过头（t > 1）不走这里，按下面的插值让卡片略大于屏幕。
             let stretch = offset.height < 0 ? (height - offset.height) / height : 1
@@ -136,11 +142,13 @@ public struct PlayerOverlayMorphGeometry {
         }
 
         func lerp(_ a: CGFloat, _ b: CGFloat, _ p: CGFloat) -> CGFloat { a + (b - a) * p }
-        let vertical = Self.verticalProgress(t)
-        let minX = lerp(capsule.minX, offset.width, t)
-        let maxX = lerp(capsule.maxX, offset.width + width, t)
-        let minY = lerp(capsule.minY, offset.height, vertical)
-        let maxY = lerp(capsule.maxY, offset.height + height, vertical)
+        let horizontal = t * (1 - pullFraction)
+        let rise = vertical * (1 - pullFraction)
+        let y = tracksCapsuleArtwork ? 0 : offset.height
+        let minX = lerp(capsule.minX, offset.width, horizontal)
+        let maxX = lerp(capsule.maxX, offset.width + width, horizontal)
+        let minY = lerp(capsule.minY, y, rise)
+        let maxY = lerp(capsule.maxY, y + height, rise)
         let scale = max((maxX - minX) / width, 0.01)
         let frame = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: minX, ty: minY)
@@ -150,25 +158,27 @@ public struct PlayerOverlayMorphGeometry {
         cornerRadius = Self.exposedCornerRadius(
             frame: frame,
             container: CGSize(width: width, height: height),
-            preferredRadius: capsuleRadius + (40 - capsuleRadius) * clamped
+            preferredRadius: capsuleRadius + (40 - capsuleRadius) * sheetExpansion
         ) / scale
         roundsTopCornersOnly = false
         contentScale = 1
-        let revealed = Double(Self.smoothstep((clamped - 0.25) / 0.45))
+        let revealed = Double(Self.smoothstep((sheetExpansion - 0.25) / 0.45))
         contentOpacity = revealed
         cardFillOpacity = revealed >= 0.999 ? 0 : 1
-        let overall = Double(min(max(t / 0.12, 0), 1))
+        let overall = Double(min(sheetExpansion / 0.12, 1))
         overallOpacity = overall
         coversContainerOpaque = frame.minX <= 0.5 && frame.minY <= 0.5
             && frame.maxX >= width - 0.5 && frame.maxY >= height - 0.5
             && overall >= 0.999 && revealed >= 0.999
-        backdropOpacity = 0
+        // 底栏跟随标签页一起缩放，等卡片盖住真实缩略图再移动下层页面。
+        let depth = tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.12) / 0.88) : 0
+        backdropOpacity = coversContainerOpaque ? 0 : Double(depth * 0.14)
         isFullWidthSheet = false
         cardOpacity = 1
         backgroundOpacity = 0
-        recessionScale = 1
-        recessionTopInset = 0
-        recessionCornerRadius = 0
+        recessionScale = 1 - 0.035 * depth
+        recessionTopInset = 8 * depth
+        recessionCornerRadius = 26 * depth
     }
 
     /// 拖动时封面留在卡片中线。松手后从当前姿态转向缩略图，向下甩时先延续纵向速度。
@@ -223,10 +233,18 @@ public struct PlayerOverlayMorphGeometry {
         return v * v * (3 - 2 * v)
     }
 
+    private static let easeIn: CGFloat = 0.25
+    private static let verticalSlope: CGFloat = 1 / (1 - easeIn / 2)
+
+    /// 松手时胶囊纵向曲线的斜率大于 1，按斜率折算，卡片顶边才能接住手指的实际速度。
+    public static func dismissalProgressVelocity(downwardSpeed: CGFloat, remainingDistance: CGFloat,
+                                                 fullWidth: Bool) -> CGFloat {
+        let slope = fullWidth ? 1 : verticalSlope
+        return -min(max(0, downwardSpeed) / (max(remainingDistance, 1) * slope), 14)
+    }
+
     private static func verticalProgress(_ t: CGFloat) -> CGFloat {
-        let easeIn: CGFloat = 0.25
-        let slope = 1 / (1 - easeIn / 2)
         let p = max(t, 0)
-        return p < easeIn ? slope * p * p / (2 * easeIn) : slope * (p - easeIn / 2)
+        return p < easeIn ? verticalSlope * p * p / (2 * easeIn) : verticalSlope * (p - easeIn / 2)
     }
 }
