@@ -6179,6 +6179,13 @@
 "podcast_order_custom" = "カスタム順";
 "podcast_reorder_episodes" = "エピソードを並べ替え…";
 "podcast_reorder_hint" = "ドラッグで並べ替え。新しいエピソードは一番上に表示されます";
+"spoken_word_chapter_order" = "チャプターの順序";
+"spoken_word_chapter_order_default" = "デフォルトの順序";
+"spoken_word_chapter_order_title" = "タイトル順";
+"spoken_word_chapter_order_custom" = "カスタム順";
+"spoken_word_reorder_chapters" = "チャプターを並べ替え…";
+"spoken_word_reorder_hint" = "ドラッグで並べ替え。新しいチャプターは一番下に表示されます";
+"spoken_word_chapter_count %lld" = "%lld チャプター";
 "podcast_mark_all_unplayed" = "すべて未再生にする";
 "podcast_local_unplayed_count %lld" = "未再生 %lld";
 "podcast_local_all_played" = "すべて再生済み";

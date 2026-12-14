@@ -643,14 +643,7 @@ struct TVSpokenWordBookDetailView: View {
                     if isPodcast {
                         podcastListControls(settings)
                     } else {
-                        TVPillButton(title: String(localized: "spoken_word_skip_title"), systemImage: "forward.end") {
-                            showsIntroOutro = true
-                        }
-                        .tvFullScreenCover(isPresented: $showsIntroOutro) {
-                            if let song = book.items.first.flatMap({ store.library.song(id: $0.id) }) {
-                                TVSpokenWordIntroOutroPicker(bookID: book.id, song: song)
-                            }
-                        }
+                        bookControls(book)
                     }
                     Spacer(minLength: 0)
                 }
@@ -817,6 +810,47 @@ struct TVSpokenWordBookDetailView: View {
             }
         } else {
             row
+        }
+    }
+
+    /// 书的「跳过片头片尾」与章节顺序(#573)。章节顺序按一下换下一种,记在这台设备上;
+    /// 电视上没有拖动排序,「自定义顺序」只在这台设备上存过时才轮到。
+    private func bookControls(_ book: SpokenWordBook) -> some View {
+        let skipButton = TVPillButton(title: String(localized: "spoken_word_skip_title"), systemImage: "forward.end") {
+            showsIntroOutro = true
+        }
+        let chapterOrders = SpokenWordChapterOrderStore.shared
+        let settings = chapterOrders.settings(for: book.id)
+        let orders = SpokenWordChapterOrder.allCases.filter {
+            $0 != .custom || settings.order == .custom || !settings.customOrder.isEmpty
+        }
+        let orderButton = TVPillButton(title: chapterOrderTitle(settings.order), systemImage: "arrow.up.arrow.down") {
+            let next = orders[((orders.firstIndex(of: settings.order) ?? 0) + 1) % orders.count]
+            chapterOrders.update(book.id) { $0.order = next }
+        }
+        // 左栏只有 440 宽:两颗并排放不下的语言里上下排。只有一章的书不给排。
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                skipButton
+                if book.chapterCount > 1 { orderButton }
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                skipButton
+                if book.chapterCount > 1 { orderButton }
+            }
+        }
+        .tvFullScreenCover(isPresented: $showsIntroOutro) {
+            if let song = book.items.first.flatMap({ store.library.song(id: $0.id) }) {
+                TVSpokenWordIntroOutroPicker(bookID: book.id, song: song)
+            }
+        }
+    }
+
+    private func chapterOrderTitle(_ order: SpokenWordChapterOrder) -> String {
+        switch order {
+        case .standard: String(localized: "spoken_word_chapter_order_default")
+        case .title: String(localized: "spoken_word_chapter_order_title")
+        case .custom: String(localized: "spoken_word_chapter_order_custom")
         }
     }
 

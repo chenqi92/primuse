@@ -331,11 +331,14 @@ public enum SpokenWordBookGrouping {
     /// "0-1" goes before "1-5" even when its track tag was 0, read as none.
     /// A book holding files renamed after tagging goes by path alone: its
     /// track tags count two releases (rule 6 of `SpokenWordBookGroupingRules`).
+    /// A book the listener gave an order of its own (by title, or dragged;
+    /// `chapterOrders`, by book id) takes that order last.
     /// Books come back with the ones being listened to first, most recent
     /// first, then the rest by title.
     public static func books(
         from items: [SpokenWordBookItem],
-        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs
+        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs,
+        chapterOrders: SpokenWordBookChapterOrders.Table = SpokenWordBookChapterOrders.current
     ) -> [SpokenWordBook] {
         let assignment = SpokenWordBookGroupingRules.assign(items, catalogSourceIDs: catalogSourceIDs)
         var groups: [String: [SpokenWordBookItem]] = [:]
@@ -373,7 +376,11 @@ public enum SpokenWordBookGrouping {
                     )
                 }
             }
-            return makeBook(id: key, items: members, title: assignment.titles[key])
+            return makeBook(
+                id: key,
+                items: SpokenWordChapterOrderPolicy.ordered(members, settings: chapterOrders[key]),
+                title: assignment.titles[key]
+            )
         }
         return books.sorted(by: shelfOrder)
     }
@@ -401,7 +408,8 @@ public enum SpokenWordBookGrouping {
     /// without re-running `SpokenWordBookGroupingRules.assign` across the library.
     public static func books(
         fromPreplaced entries: [PreplacedItem],
-        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs
+        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs,
+        chapterOrders: SpokenWordBookChapterOrders.Table = SpokenWordBookChapterOrders.current
     ) -> [SpokenWordBook] {
         guard !entries.isEmpty else { return [] }
         var groups: [String: [SpokenWordBookItem]] = [:]
@@ -457,7 +465,11 @@ public enum SpokenWordBookGrouping {
                     }
                 }
             }
-            return makeBook(id: key, items: members, title: titles[key])
+            return makeBook(
+                id: key,
+                items: SpokenWordChapterOrderPolicy.ordered(members, settings: chapterOrders[key]),
+                title: titles[key]
+            )
         }
         return books.sorted(by: shelfOrder)
     }

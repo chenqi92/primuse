@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "ترتيب مخصص";
 "podcast_reorder_episodes" = "إعادة ترتيب الحلقات…";
 "podcast_reorder_hint" = "اسحب لإعادة الترتيب. تظهر الحلقات الجديدة في الأعلى.";
+"spoken_word_chapter_order" = "ترتيب الفصول";
+"spoken_word_chapter_order_default" = "الترتيب الافتراضي";
+"spoken_word_chapter_order_title" = "ترتيب العناوين";
+"spoken_word_chapter_order_custom" = "ترتيب مخصص";
+"spoken_word_reorder_chapters" = "إعادة ترتيب الفصول…";
+"spoken_word_reorder_hint" = "اسحب لإعادة الترتيب. تظهر الفصول الجديدة في النهاية.";
+"spoken_word_chapter_count %lld" = "%lld فصل";
 "podcast_mark_all_unplayed" = "تمييز الكل كغير مستمع إليه";
 "podcast_local_unplayed_count %lld" = "%lld غير مستمع إليها";
 "podcast_local_all_played" = "تم الاستماع إلى الكل";

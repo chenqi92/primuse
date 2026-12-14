@@ -38,7 +38,7 @@ struct SpokenWordBookDetailCatalogHost<Content: View>: View {
             .task(id: LoadKey(
                 bookID: bookID,
                 collection: collection,
-                libraryRevision: collection.revision(in: library),
+                libraryRevision: SpokenWordCatalogShelf.groupingRevision(collection, in: library),
                 catalogBooks: SpokenWordCatalogShelf.catalogBooksRevision(in: library),
                 progressRevision: progressRevision,
                 isReady: library.isReady

@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "ลำดับที่กำหนดเอง";
 "podcast_reorder_episodes" = "จัดลำดับตอนใหม่…";
 "podcast_reorder_hint" = "ลากเพื่อจัดลำดับใหม่ ตอนใหม่จะแสดงที่ด้านบนสุด";
+"spoken_word_chapter_order" = "ลำดับบท";
+"spoken_word_chapter_order_default" = "ลำดับเริ่มต้น";
+"spoken_word_chapter_order_title" = "ตามลำดับชื่อ";
+"spoken_word_chapter_order_custom" = "ลำดับที่กำหนดเอง";
+"spoken_word_reorder_chapters" = "จัดลำดับบทใหม่…";
+"spoken_word_reorder_hint" = "ลากเพื่อจัดลำดับใหม่ บทใหม่จะแสดงที่ด้านล่างสุด";
+"spoken_word_chapter_count %lld" = "%lld บท";
 "podcast_mark_all_unplayed" = "ทำเครื่องหมายว่ายังไม่ได้ฟังทั้งหมด";
 "podcast_local_unplayed_count %lld" = "ยังไม่ได้ฟัง %lld ตอน";
 "podcast_local_all_played" = "ฟังครบแล้ว";

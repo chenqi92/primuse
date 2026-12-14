@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "Власний порядок";
 "podcast_reorder_episodes" = "Змінити порядок випусків…";
 "podcast_reorder_hint" = "Перетягуйте, щоб змінити порядок. Нові випуски з’являться вгорі.";
+"spoken_word_chapter_order" = "Порядок розділів";
+"spoken_word_chapter_order_default" = "Типовий порядок";
+"spoken_word_chapter_order_title" = "За назвою";
+"spoken_word_chapter_order_custom" = "Власний порядок";
+"spoken_word_reorder_chapters" = "Змінити порядок розділів…";
+"spoken_word_reorder_hint" = "Перетягуйте, щоб змінити порядок. Нові розділи з’являться в кінці.";
+"spoken_word_chapter_count %lld" = "Розділів: %lld";
 "podcast_mark_all_unplayed" = "Позначити всі як непрослухані";
 "podcast_local_unplayed_count %lld" = "Непрослуханих: %lld";
 "podcast_local_all_played" = "Усі прослухані";

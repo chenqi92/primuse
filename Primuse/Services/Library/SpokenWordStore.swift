@@ -1007,11 +1007,10 @@ extension SpokenWordStore {
 
     // MARK: - Books regrouped under new ids
 
-    /// The library gave books new ids (old id → new id): their speed, effects and
-    /// archive mark go with them; old ids keep theirs for devices not yet regrouped.
+    /// The library gave books new ids (old id → new id): their speed, effects, chapter order
+    /// and archive mark go with them; old ids keep theirs for devices not yet regrouped.
     func carryBookState(renames: [String: String]) {
-        SpokenWordIntroOutroPreferences.shared.carryBookState(renames: renames)
-        SpokenWordAudioEffectsPreferences.shared.carryBookState(renames: renames)
+        Self.carryDeviceBookPreferences(renames: renames)
         let affected = renames.keys.contains { bookID in
             bookRates[bookID] != nil || archivedAt[bookID] != nil
                 || ledger.rateChangedAt[bookID] != nil || ledger.unarchivedAt[bookID] != nil

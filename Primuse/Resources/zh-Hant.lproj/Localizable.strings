@@ -6155,6 +6155,13 @@
 "podcast_order_custom" = "自訂順序";
 "podcast_reorder_episodes" = "調整單集順序…";
 "podcast_reorder_hint" = "拖動單集調整順序，新加入的單集排在最上面";
+"spoken_word_chapter_order" = "章節順序";
+"spoken_word_chapter_order_default" = "預設順序";
+"spoken_word_chapter_order_title" = "按標題順序";
+"spoken_word_chapter_order_custom" = "自訂順序";
+"spoken_word_reorder_chapters" = "調整章節順序…";
+"spoken_word_reorder_hint" = "拖動章節調整順序，新加入的章節排在最後";
+"spoken_word_chapter_count %lld" = "%lld 章";
 "podcast_mark_all_unplayed" = "全部標為未播放";
 "podcast_local_unplayed_count %lld" = "%lld 集未播放";
 "podcast_local_all_played" = "已全部播放";

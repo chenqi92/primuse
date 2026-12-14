@@ -6271,6 +6271,13 @@
 "podcast_order_custom" = "自定义顺序";
 "podcast_reorder_episodes" = "调整单集顺序…";
 "podcast_reorder_hint" = "拖动单集调整顺序，新加的单集排在最上面";
+"spoken_word_chapter_order" = "章节顺序";
+"spoken_word_chapter_order_default" = "默认顺序";
+"spoken_word_chapter_order_title" = "按标题顺序";
+"spoken_word_chapter_order_custom" = "自定义顺序";
+"spoken_word_reorder_chapters" = "调整章节顺序…";
+"spoken_word_reorder_hint" = "拖动章节调整顺序，新加的章节排在最后";
+"spoken_word_chapter_count %lld" = "%lld 章";
 "podcast_mark_all_unplayed" = "全部标为未播放";
 "podcast_local_unplayed_count %lld" = "%lld 集未播放";
 "podcast_local_all_played" = "已全部播放";

@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "कस्टम क्रम";
 "podcast_reorder_episodes" = "एपिसोड का क्रम बदलें…";
 "podcast_reorder_hint" = "क्रम बदलने के लिए खींचें। नए एपिसोड सबसे ऊपर दिखेंगे।";
+"spoken_word_chapter_order" = "अध्यायों का क्रम";
+"spoken_word_chapter_order_default" = "डिफ़ॉल्ट क्रम";
+"spoken_word_chapter_order_title" = "शीर्षक क्रम";
+"spoken_word_chapter_order_custom" = "कस्टम क्रम";
+"spoken_word_reorder_chapters" = "अध्यायों का क्रम बदलें…";
+"spoken_word_reorder_hint" = "क्रम बदलने के लिए खींचें। नए अध्याय सबसे नीचे दिखेंगे।";
+"spoken_word_chapter_count %lld" = "%lld अध्याय";
 "podcast_mark_all_unplayed" = "सबको बिना सुना चिह्नित करें";
 "podcast_local_unplayed_count %lld" = "%lld बिना सुने";
 "podcast_local_all_played" = "सभी सुने गए";

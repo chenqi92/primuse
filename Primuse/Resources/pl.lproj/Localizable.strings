@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "Własna kolejność";
 "podcast_reorder_episodes" = "Zmień kolejność odcinków…";
 "podcast_reorder_hint" = "Przeciągaj, aby zmienić kolejność. Nowe odcinki pojawią się na górze.";
+"spoken_word_chapter_order" = "Kolejność rozdziałów";
+"spoken_word_chapter_order_default" = "Domyślna kolejność";
+"spoken_word_chapter_order_title" = "Kolejność tytułów";
+"spoken_word_chapter_order_custom" = "Własna kolejność";
+"spoken_word_reorder_chapters" = "Zmień kolejność rozdziałów…";
+"spoken_word_reorder_hint" = "Przeciągaj, aby zmienić kolejność. Nowe rozdziały pojawią się na końcu.";
+"spoken_word_chapter_count %lld" = "Rozdziały: %lld";
 "podcast_mark_all_unplayed" = "Oznacz wszystkie jako nieodtworzone";
 "podcast_local_unplayed_count %lld" = "Nieodtworzone: %lld";
 "podcast_local_all_played" = "Wszystkie odtworzone";

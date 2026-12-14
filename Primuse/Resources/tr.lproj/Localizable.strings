@@ -6084,6 +6084,13 @@
 "podcast_order_custom" = "Özel sıra";
 "podcast_reorder_episodes" = "Bölümleri yeniden sırala…";
 "podcast_reorder_hint" = "Sıralamak için sürükleyin. Yeni bölümler en üstte görünür.";
+"spoken_word_chapter_order" = "Bölüm sırası";
+"spoken_word_chapter_order_default" = "Varsayılan sıra";
+"spoken_word_chapter_order_title" = "Başlık sırası";
+"spoken_word_chapter_order_custom" = "Özel sıra";
+"spoken_word_reorder_chapters" = "Bölümleri yeniden sırala…";
+"spoken_word_reorder_hint" = "Sıralamak için sürükleyin. Yeni bölümler en sonda görünür.";
+"spoken_word_chapter_count %lld" = "%lld bölüm";
 "podcast_mark_all_unplayed" = "Tümünü dinlenmedi olarak işaretle";
 "podcast_local_unplayed_count %lld" = "%lld dinlenmemiş";
 "podcast_local_all_played" = "Tümü dinlendi";

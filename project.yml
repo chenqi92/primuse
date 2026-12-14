@@ -938,6 +938,9 @@ targets:
       - path: Primuse/Services/Library/SpokenWordStore.swift
       # 按整首歌判断类别、「自动归为环境音」的规则(电视按同步来的规则归类)。
       - path: Primuse/Services/Library/SpokenWordStore+AmbientRules.swift
+      # 每本书的章节顺序(#573):电视的章节页也能改;书换 id 时 SpokenWordStore 把它和片头片尾一起带过去。
+      - path: Primuse/Services/Library/SpokenWordChapterOrderStore.swift
+      - path: Primuse/Services/Library/SpokenWordStore+BookPreferences.swift
       - path: Primuse/Services/Library/ServerSpokenWordProgressSyncCoordinator.swift
       - path: Primuse/Services/Library/SongPlaybackRangeStore.swift
       - path: Primuse/Services/Library/SmartPlaylistEngine.swift

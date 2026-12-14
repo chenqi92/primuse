@@ -5947,6 +5947,13 @@
 "podcast_order_custom" = "Custom Order";
 "podcast_reorder_episodes" = "Reorder Episodes…";
 "podcast_reorder_hint" = "Drag to reorder. New episodes appear at the top.";
+"spoken_word_chapter_order" = "Chapter Order";
+"spoken_word_chapter_order_default" = "Default Order";
+"spoken_word_chapter_order_title" = "Title Order";
+"spoken_word_chapter_order_custom" = "Custom Order";
+"spoken_word_reorder_chapters" = "Reorder Chapters…";
+"spoken_word_reorder_hint" = "Drag to reorder. New chapters appear at the end.";
+"spoken_word_chapter_count %lld" = "%lld chapters";
 "podcast_mark_all_unplayed" = "Mark All as Unplayed";
 "podcast_local_unplayed_count %lld" = "%lld unplayed";
 "podcast_local_all_played" = "All played";

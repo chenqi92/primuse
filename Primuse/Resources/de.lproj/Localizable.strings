@@ -6178,6 +6178,13 @@
 "podcast_order_custom" = "Eigene Reihenfolge";
 "podcast_reorder_episodes" = "Folgen neu anordnen …";
 "podcast_reorder_hint" = "Zum Umsortieren ziehen. Neue Folgen erscheinen oben.";
+"spoken_word_chapter_order" = "Reihenfolge der Kapitel";
+"spoken_word_chapter_order_default" = "Standardreihenfolge";
+"spoken_word_chapter_order_title" = "Titelreihenfolge";
+"spoken_word_chapter_order_custom" = "Eigene Reihenfolge";
+"spoken_word_reorder_chapters" = "Kapitel neu anordnen …";
+"spoken_word_reorder_hint" = "Zum Umsortieren ziehen. Neue Kapitel erscheinen unten.";
+"spoken_word_chapter_count %lld" = "%lld Kapitel";
 "podcast_mark_all_unplayed" = "Alle als ungehört markieren";
 "podcast_local_unplayed_count %lld" = "%lld ungehört";
 "podcast_local_all_played" = "Alle gehört";

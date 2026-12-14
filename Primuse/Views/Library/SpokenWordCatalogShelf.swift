@@ -196,6 +196,13 @@ enum SpokenWordCatalogShelf {
               revisions.isReadable else { return nil }
         return revisions.books
     }
+
+    /// 分好的书还能不能接着用:这一类内容的修订号,加上章节顺序改过几次(#573)。
+    /// 两个数都只增不减,哪个变了和都跟着变;只是进度变了时和不变,书架照旧只重算进度。
+    @MainActor
+    static func groupingRevision(_ collection: SpokenWordCollection, in library: MusicLibrary) -> UInt64 {
+        collection.revision(in: library) &+ UInt64(SpokenWordChapterOrderStore.shared.revision)
+    }
 }
 
 /// 书架的本数与章数。
@@ -230,7 +237,8 @@ struct SpokenWordBooksRefresh: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: RefreshIdentity(
-                libraryRevision: collection.revision(in: library), progressRevision: progressRevision,
+                libraryRevision: SpokenWordCatalogShelf.groupingRevision(collection, in: library),
+                progressRevision: progressRevision,
                 libraryIsReady: library.isReady, catalogBooks: SpokenWordCatalogShelf.catalogBooksRevision(in: library)
             )) {
                 await refresh()
@@ -241,7 +249,7 @@ struct SpokenWordBooksRefresh: ViewModifier {
     }
 
     private func refresh() async {
-        let revision = collection.revision(in: library)
+        let revision = SpokenWordCatalogShelf.groupingRevision(collection, in: library)
         let store = SpokenWordStore.shared
         func inputs(ready: Bool, catalog: UInt64? = nil) -> SpokenWordBooksModel.Inputs {
             .init(collection: collection, libraryRevision: revision, storeRevision: store.revision,

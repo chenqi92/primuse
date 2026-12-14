@@ -1511,6 +1511,7 @@ struct SpokenWordBookDetailView: View {
     @Environment(SourceManager.self) private var sourceManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var shareSelection: ListeningShareSelection?
+    @State private var chapterReorder: SpokenWordChapterReorderTarget?
     @State private var shownChapterIDs: Set<String> = []
     @State private var loadedBookMetadata: SpokenWordBookMetadata?
     @State private var loadedMetadataBookID: String?
@@ -1530,20 +1531,13 @@ struct SpokenWordBookDetailView: View {
             detailContent(snapshot)
         }
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
+        .sheet(item: $chapterReorder) { SpokenWordChapterReorderSheet(target: $0) }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .minimalNavigationDetail()
         #else
         .background(PMColor.bg.ignoresSafeArea())
         #endif
-    }
-
-    private func bookShareButton(_ book: SpokenWordBook, songs: [Song]) -> some View {
-        Button(ListeningShareText.string("share"), systemImage: "square.and.arrow.up") {
-            shareSelection = .init(title: book.title, bookSongs: songs)
-        }
-        .disabled(songs.isEmpty)
-        .accessibilityIdentifier("spokenWord.book.share")
     }
 
     #if os(macOS)
@@ -1615,11 +1609,7 @@ struct SpokenWordBookDetailView: View {
                 }
                 #if os(iOS)
                 .navigationTitle(headerInfo.displayTitle)
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        bookShareButton(book, songs: songs)
-                    }
-                }
+                .spokenWordBookToolbar(book, songs: songs, share: $shareSelection, reorder: $chapterReorder)
                 #endif
             } else if !snapshot.isPrepared {
                 ProgressView()
@@ -1732,6 +1722,7 @@ struct SpokenWordBookDetailView: View {
                         }
                         .disabled(songs.isEmpty)
                         .accessibilityIdentifier("spokenWord.book.share")
+                        SpokenWordChapterOrderMenu(book: book, songs: songs, reorder: $chapterReorder, macControlLabel: true)
                     }
                     .padding(.top, 6)
                     if collection == .books {
