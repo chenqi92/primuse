@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "ระบบไม่ได้เริ่มดาวน์โหลด โปรดตรวจสอบการเชื่อมต่อเครือข่ายแล้วลองอีกครั้ง";
 "asset_pack_download_stalled" = "การดาวน์โหลดไม่คืบหน้ามาเป็นเวลานาน โปรดตรวจสอบการเชื่อมต่อเครือข่ายแล้วลองอีกครั้ง";
 "karaoke_ai_preparing" = "กำลังเตรียม…";
-"karaoke_ai_clear_cache_format" = "ล้างเพลงที่แยกแล้ว (%@)";
+"karaoke_ai_model" = "โมเดลแยกเสียงด้วย AI";
+"karaoke_ai_model_absent" = "ยังไม่ได้ดาวน์โหลด";
+"karaoke_ai_remove_model_confirm" = "การแยกเสียงด้วย AI บนอุปกรณ์นี้จะหยุดลง เพลงต้นฉบับและแทร็กที่แยกไว้จะยังคงอยู่ หากต้องการใช้อีกครั้งต้องดาวน์โหลดโมเดลใหม่";
+"karaoke_ai_cache" = "แคชการแยกเสียงด้วย AI";
+"karaoke_ai_cache_confirm" = "การแยกเสียงที่กำลังทำงานจะหยุดลง และแคชการแยกเสียงของทุกเพลงบนอุปกรณ์นี้จะถูกล้าง โดยยังคงเพลงต้นฉบับและโมเดลไว้";
 "karaoke_ai_remove_model" = "ลบโมเดล AI";
 "karaoke_ai_update_model" = "อัปเดตโมเดล AI";
 "karaoke_ai_check_update" = "ตรวจสอบการอัปเดตโมเดล";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "เพิ่มพื้นที่ iCloud หรืออัปเกรดแผนในการตั้งค่าระบบ ไม่ต้องทำอย่างอื่น การซิงค์จะกลับมาเอง";
 "notice_subtitle_library" = "คลังเพลง";
 "notice_subtitle_icloud" = "การซิงค์ iCloud";
+
+"sing_along_enter_stage" = "เวที";
+"sing_along_preset_guide" = "ไกด์";
+"sing_along_preset_original" = "ต้นฉบับ";
+"sing_along_hold_to_sing" = "กดค้างเพื่อร้อง";
+"sing_along_hold_to_sing_hint" = "แตะเพื่อสลับ กดค้างเพื่อร้องและบันทึก เลื่อนขึ้นเพื่อล็อก";
+"sing_along_slide_up_to_lock" = "เลื่อนขึ้นเพื่อล็อก";
+"sing_along_release_to_lock" = "ปล่อยเพื่อล็อก";
+"sing_along_release_to_finish" = "ปล่อยเพื่อเสร็จสิ้น";
+"sing_along_lock_singing" = "ล็อกการร้อง";
+"sing_along_preview_take" = "ฟังเสียงร้อง";
+"sing_along_stop_preview" = "หยุดฟัง";
+"sing_along_sing_again" = "ร้องใหม่";
+
 "prewarm_queue_head_info" = "โหลดล่วงหน้าและแคชเพลงถัดไปในคิวไว้ก่อนเพื่อให้เปลี่ยนเพลงได้ทันที";
 "playback_priority_mode_title" = "จัดลำดับความสำคัญการเล่นเสียง";
 "playback_priority_mode_info" = "คงการจัดตารางระบบความหน่วงต่ำขณะเล่นเพลง และชะลองานเบื้องหลัง เช่น การวิเคราะห์ความดัง โครงสร้างเพลง และการรีเฟรชคำแนะนำ จนกว่าจะหยุดเล่นชั่วคราว";

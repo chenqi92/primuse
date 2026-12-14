@@ -239,4 +239,20 @@ struct KaraokeStemLockPolicyTests {
         policy.reset()
         #expect(policy.lockedDelta == nil)
     }
+
+    @Test("Resampled jitter within tolerance locks cleanly while rejecting larger jumps")
+    func toleranceLocking() {
+        var policy = KaraokeStemLockPolicy(tolerance: 2)
+        #expect(policy.record(delta: 1_024) == nil)
+        #expect(policy.record(delta: 1_026) == 1_026)
+        #expect(policy.lockedDelta == 1_026)
+        // Small ±2 sample jitter stays locked without churning the render offset.
+        #expect(policy.record(delta: 1_025) == nil)
+        #expect(policy.lockedDelta == 1_026)
+        // A real seek / drift only relocks after two agreeing readings near the new offset.
+        #expect(policy.record(delta: 1_400) == nil)
+        #expect(policy.lockedDelta == 1_026)
+        #expect(policy.record(delta: 1_401) == 1_401)
+        #expect(policy.lockedDelta == 1_401)
+    }
 }

@@ -5484,7 +5484,11 @@
 "asset_pack_download_not_started" = "시스템이 다운로드를 시작하지 않았습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
 "asset_pack_download_stalled" = "다운로드가 오랫동안 진행되지 않았습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
 "karaoke_ai_preparing" = "준비 중…";
-"karaoke_ai_clear_cache_format" = "분리된 곡 삭제(%@)";
+"karaoke_ai_model" = "AI 분리 모델";
+"karaoke_ai_model_absent" = "다운로드 안 됨";
+"karaoke_ai_remove_model_confirm" = "이 기기에서 AI 분리가 중지됩니다. 원곡과 분리된 트랙은 유지됩니다. 다시 사용하려면 모델을 다시 다운로드해야 합니다.";
+"karaoke_ai_cache" = "AI 분리 캐시";
+"karaoke_ai_cache_confirm" = "진행 중인 분리를 중단하고 이 기기에 있는 모든 곡의 분리 캐시를 지웁니다. 원본 곡과 모델은 유지됩니다.";
 "karaoke_ai_remove_model" = "AI 모델 삭제";
 "karaoke_ai_update_model" = "AI 모델 업데이트";
 "karaoke_ai_check_update" = "모델 업데이트 확인";
@@ -9076,6 +9080,20 @@
 "notice_icloud_full_next" = "시스템 설정에서 iCloud 공간을 비우거나 저장 공간 요금제를 업그레이드하세요. 그 밖에 할 일은 없으며 동기화는 저절로 다시 시작됩니다.";
 "notice_subtitle_library" = "라이브러리";
 "notice_subtitle_icloud" = "iCloud 동기화";
+
+"sing_along_enter_stage" = "스테이지";
+"sing_along_preset_guide" = "가이드";
+"sing_along_preset_original" = "원곡";
+"sing_along_hold_to_sing" = "길게 눌러 부르기";
+"sing_along_hold_to_sing_hint" = "탭하여 반주를 전환하고, 길게 눌러 녹음하며 위로 밀어 고정합니다.";
+"sing_along_slide_up_to_lock" = "위로 밀어 고정";
+"sing_along_release_to_lock" = "손을 떼면 고정";
+"sing_along_release_to_finish" = "손을 떼면 완료";
+"sing_along_lock_singing" = "연속 부르기 고정";
+"sing_along_preview_take" = "들어보기";
+"sing_along_stop_preview" = "재생 중지";
+"sing_along_sing_again" = "다시 부르기";
+
 "prewarm_queue_head_info" = "재생 중 대기열의 다음 곡들을 미리 로드하고 캐시하여 트랙 전환 속도를 높입니다.";
 "playback_priority_mode_title" = "재생 우선 스케줄링";
 "playback_priority_mode_info" = "활성 재생 중 저지연 시스템 스케줄링을 유지하고 음량 분석, 곡 구조 분석 및 추천 새로고침 같은 백그라운드 작업을 자동으로 늦추며 일시 정지 시 다시 재개합니다.";

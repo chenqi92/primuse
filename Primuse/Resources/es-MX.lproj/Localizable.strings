@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "El sistema no inició la descarga. Revisa tu conexión e inténtalo de nuevo.";
 "asset_pack_download_stalled" = "La descarga lleva mucho tiempo sin avanzar. Revisa tu conexión e inténtalo de nuevo.";
 "karaoke_ai_preparing" = "Preparando…";
-"karaoke_ai_clear_cache_format" = "Borrar canciones separadas (%@)";
+"karaoke_ai_model" = "Modelo de separación con IA";
+"karaoke_ai_model_absent" = "Sin descargar";
+"karaoke_ai_remove_model_confirm" = "Se detendrá la separación con IA en este dispositivo. Se conservarán las canciones y las pistas separadas. Para volver a usar el modelo, tendrás que descargarlo de nuevo.";
+"karaoke_ai_cache" = "Caché de separación con IA";
+"karaoke_ai_cache_confirm" = "Se detendrá la separación en curso y se borrarán las pistas separadas de todas las canciones de este dispositivo. Se conservarán los originales y el modelo.";
 "karaoke_ai_remove_model" = "Eliminar modelo de IA";
 "karaoke_ai_update_model" = "Actualizar modelo de IA";
 "karaoke_ai_check_update" = "Buscar actualización del modelo";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "Libera espacio de iCloud o mejora tu plan en la Configuración del sistema. No hace falta nada más; la sincronización se reanuda sola.";
 "notice_subtitle_library" = "Biblioteca";
 "notice_subtitle_icloud" = "Sincronización de iCloud";
+
+"sing_along_enter_stage" = "Escenario";
+"sing_along_preset_guide" = "Guía";
+"sing_along_preset_original" = "Original";
+"sing_along_hold_to_sing" = "Mantén para cantar";
+"sing_along_hold_to_sing_hint" = "Toca para alternar; mantén presionado para cantar y desliza hacia arriba para fijar.";
+"sing_along_slide_up_to_lock" = "Desliza arriba para fijar";
+"sing_along_release_to_lock" = "Suelta para fijar";
+"sing_along_release_to_finish" = "Suelta para terminar";
+"sing_along_lock_singing" = "Fijar grabación";
+"sing_along_preview_take" = "Escuchar";
+"sing_along_stop_preview" = "Detener";
+"sing_along_sing_again" = "Cantar de nuevo";
+
 "prewarm_queue_head_info" = "Precarga y almacena en caché por adelantado las siguientes pistas de la cola para cambiar de canción al instante.";
 "playback_priority_mode_title" = "Prioridad de reproducción";
 "playback_priority_mode_info" = "Mantiene una planificación de baja latencia durante la reproducción activa y reduce tareas en segundo plano como el análisis de sonoridad, estructura y recomendaciones hasta que pauses la música.";

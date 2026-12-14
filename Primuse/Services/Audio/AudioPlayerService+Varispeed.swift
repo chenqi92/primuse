@@ -189,7 +189,7 @@ extension AudioPlayerService {
             isLiveRadio: isLiveRadio,
             isAppleMusic: isAppleMusicMode,
             isCasting: isCastingMode,
-            isKaraokeActive: isKaraokeSessionActive,
+            isKaraokeActive: isKaraokeSessionActive || KaraokeSingAlong.shared.isEnabled,
             isMedleyActive: isMedleyActive,
             isHighFidelityOutput: outputMode(for: song) == .highFidelity,
             equalizerEnabled: equalizerService.isEnabled || voiceBoostActive,
@@ -310,5 +310,18 @@ extension AudioPlayerService {
         guard canRebuildOutputPipelineForSettingsChange else { return }
         syncPlaybackProgressFromEngine()
         seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
+    }
+
+    /// Ensures playback runs through the local PCM `AVAudioEngine` effects graph while Sing-Along
+    /// (or Quick-Sing) needs `KaraokeVocalReducerUnit`, switching off system multichannel audio
+    /// or AirPlay sample-buffer bypass without clearing A-B repeat.
+    func reconcilePlaybackGraphForSingAlong() {
+        if isSystemAudioPlaybackActive, let id = playID {
+            Task { @MainActor [weak self] in
+                await self?.fallbackSystemAudioToPCM(playID: id, error: nil)
+            }
+            return
+        }
+        _ = reconcileAirPlaySampleBufferBackend()
     }
 }

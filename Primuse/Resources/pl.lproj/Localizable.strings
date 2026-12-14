@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "System nie rozpoczął pobierania. Sprawdź połączenie z siecią i spróbuj ponownie.";
 "asset_pack_download_stalled" = "Pobieranie od dłuższego czasu nie postępuje. Sprawdź połączenie z siecią i spróbuj ponownie.";
 "karaoke_ai_preparing" = "Przygotowywanie…";
-"karaoke_ai_clear_cache_format" = "Wyczyść rozdzielone utwory (%@)";
+"karaoke_ai_model" = "Model separacji AI";
+"karaoke_ai_model_absent" = "Nie pobrano";
+"karaoke_ai_remove_model_confirm" = "Separacja AI na tym urządzeniu zostanie zatrzymana. Utwory i wydzielone ścieżki zostaną zachowane. Ponowne użycie wymaga pobrania modelu.";
+"karaoke_ai_cache" = "Pamięć podręczna separacji AI";
+"karaoke_ai_cache_confirm" = "Trwająca separacja zostanie zatrzymana, a wydzielone ścieżki wszystkich utworów na tym urządzeniu zostaną usunięte. Oryginały i model zostaną zachowane.";
 "karaoke_ai_remove_model" = "Usuń model AI";
 "karaoke_ai_update_model" = "Aktualizuj model AI";
 "karaoke_ai_check_update" = "Sprawdź aktualizację modelu";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "Zwolnij miejsce w iCloud lub zmień plan w ustawieniach systemu. Nic więcej nie trzeba; synchronizacja wznowi się sama.";
 "notice_subtitle_library" = "Biblioteka";
 "notice_subtitle_icloud" = "Synchronizacja iCloud";
+
+"sing_along_enter_stage" = "Scena";
+"sing_along_preset_guide" = "Wokal prowadzący";
+"sing_along_preset_original" = "Oryginał";
+"sing_along_hold_to_sing" = "Przytrzymaj, aby śpiewać";
+"sing_along_hold_to_sing_hint" = "Stuknij, aby przełączyć; przytrzymaj, aby nagrać, przesuń w górę, aby zablokować.";
+"sing_along_slide_up_to_lock" = "Przesuń w górę, aby zablokować";
+"sing_along_release_to_lock" = "Puść, aby zablokować";
+"sing_along_release_to_finish" = "Puść, aby zakończyć";
+"sing_along_lock_singing" = "Zablokuj śpiewanie";
+"sing_along_preview_take" = "Odsłuchaj";
+"sing_along_stop_preview" = "Zatrzymaj";
+"sing_along_sing_again" = "Zaśpiewaj ponownie";
+
 "prewarm_queue_head_info" = "Wstępnie ładuje i buforuje kolejne utwory w kolejce, aby przełączanie ścieżek było natychmiastowe.";
 "playback_priority_mode_title" = "Priorytet odtwarzania dźwięku";
 "playback_priority_mode_info" = "Utrzymuje niskie opóźnienia harmonogramu systemu podczas odtwarzania i ogranicza w tle analizę głośności, struktury utworów oraz odświeżanie rekomendacji aż do wstrzymania.";

@@ -5485,7 +5485,11 @@
 "asset_pack_download_not_started" = "システムがダウンロードを開始しませんでした。ネットワーク接続を確認してもう一度お試しください。";
 "asset_pack_download_stalled" = "ダウンロードが長い間進んでいません。ネットワーク接続を確認してもう一度お試しください。";
 "karaoke_ai_preparing" = "準備中…";
-"karaoke_ai_clear_cache_format" = "分離済みの曲を削除（%@）";
+"karaoke_ai_model" = "AI音源分離モデル";
+"karaoke_ai_model_absent" = "未ダウンロード";
+"karaoke_ai_remove_model_confirm" = "このデバイスでのAI音源分離を停止します。元の曲と分離済みのトラックは残ります。再度使用するにはモデルの再ダウンロードが必要です。";
+"karaoke_ai_cache" = "AI音源分離キャッシュ";
+"karaoke_ai_cache_confirm" = "処理中の分離を停止し、このデバイス上のすべての曲の分離キャッシュを消去します。元の曲とモデルは残ります。";
 "karaoke_ai_remove_model" = "AIモデルを削除";
 "karaoke_ai_update_model" = "AIモデルを更新";
 "karaoke_ai_check_update" = "モデルのアップデートを確認";
@@ -9077,6 +9081,20 @@
 "notice_icloud_full_next" = "システム設定で iCloud の容量を空けるか、ストレージプランをアップグレードしてください。ほかに操作は不要で、同期は自動で再開します。";
 "notice_subtitle_library" = "ライブラリ";
 "notice_subtitle_icloud" = "iCloud 同期";
+
+"sing_along_enter_stage" = "ステージ";
+"sing_along_preset_guide" = "ガイド";
+"sing_along_preset_original" = "原曲";
+"sing_along_hold_to_sing" = "長押しで歌う";
+"sing_along_hold_to_sing_hint" = "タップで切り替え、長押しで録音開始、上にスライドでロックします。";
+"sing_along_slide_up_to_lock" = "上にスライドでロック";
+"sing_along_release_to_lock" = "指を離してロック";
+"sing_along_release_to_finish" = "指を離して完了";
+"sing_along_lock_singing" = "連続録音をロック";
+"sing_along_preview_take" = "試聴";
+"sing_along_stop_preview" = "停止";
+"sing_along_sing_again" = "もう一度歌う";
+
 "prewarm_queue_head_info" = "再生中にキュー内の次の数曲をバックグラウンドで先読み・キャッシュし、曲送りの応答速度を高めます。";
 "playback_priority_mode_title" = "再生優先スケジューリング";
 "playback_priority_mode_info" = "有効にすると、再生中は低遅延のシステムスケジューリングを維持し、ラウドネス解析・楽曲構造解析・おすすめ更新などのバックグラウンド処理を自動的に抑制し、一時停止後に再開します。";

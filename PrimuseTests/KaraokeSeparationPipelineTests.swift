@@ -5,8 +5,86 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
+final class KaraokeModelStorageTests: XCTestCase {
+    func testModelRemovalCountsBothPacksAndKeepsSeparatedSongs() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harmony = KaraokeVocalModel.harmonyAssetPackID
+        let legacy = KaraokeVocalModel.assetPackID
+        let stem = root.appendingPathComponent("song.kvst")
+        try Data([1, 2, 3]).write(to: stem)
+        try Data(repeating: 0, count: 28).write(to: root.appendingPathComponent(harmony))
+        try Data(repeating: 0, count: 86).write(to: root.appendingPathComponent(legacy))
+        let packs = KaraokeVocalModel.LocalPacks(
+            isInstalled: { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) },
+            size: { Int64(try Data(contentsOf: root.appendingPathComponent($0)).count) },
+            remove: { try FileManager.default.removeItem(at: root.appendingPathComponent($0)) }
+        )
+        let bytes = try await packs.installedBytes()
+        XCTAssertEqual(bytes, 114)
+        var forgotten: [String] = []
+        try await packs.removeAll { forgotten.append($0) }
+        XCTAssertEqual(Set(forgotten), [harmony, legacy])
+        XCTAssertFalse(packs.hasInstalledPack)
+        let remaining = try await packs.installedBytes()
+        XCTAssertEqual(remaining, 0)
+        XCTAssertEqual(try Data(contentsOf: stem), Data([1, 2, 3]))
+    }
+
+    func testModelRemovalRetriesOnlyRemainingPackAfterPartialFailure() async throws {
+        let harmony = KaraokeVocalModel.harmonyAssetPackID
+        let legacy = KaraokeVocalModel.assetPackID
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for id in [harmony, legacy] { try Data([1]).write(to: root.appendingPathComponent(id)) }
+        let packs = KaraokeVocalModel.LocalPacks(
+            isInstalled: { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) },
+            size: { _ in 1 },
+            remove: { id in
+                if FileManager.default.fileExists(atPath: root.appendingPathComponent(legacy).path), id == harmony {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                try FileManager.default.removeItem(at: root.appendingPathComponent(id))
+            }
+        )
+        var forgotten: [String] = []
+        do {
+            try await packs.removeAll { forgotten.append($0) }
+            XCTFail("The harmony pack could not be removed")
+        } catch CocoaError.fileWriteNoPermission {}
+        XCTAssertEqual(forgotten, [legacy])
+        let remaining = try await packs.installedBytes()
+        XCTAssertEqual(remaining, 1)
+        try await packs.removeAll { _ in }
+        XCTAssertFalse(packs.hasInstalledPack)
+    }
+}
+
 @MainActor
 final class KaraokeSeparationPipelineTests: XCTestCase {
+    func testSeparationCacheCountsAllSongsAndClearsOnlyItsDirectory() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let cache = root.appendingPathComponent("KaraokeStems", isDirectory: true)
+        try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let original = root.appendingPathComponent("original.flac")
+        let model = root.appendingPathComponent("model.mil")
+        try Data([1, 2]).write(to: original)
+        try Data([3, 4]).write(to: model)
+        for (name, bytes) in [("first.kvst", 201), ("second.kvst", 302), ("unfinished.partial", 17)] {
+            try Data(repeating: 0, count: bytes).write(to: cache.appendingPathComponent(name))
+        }
+        XCTAssertEqual(try KaraokeSeparationService.cacheSizeBytes(in: cache), 520)
+        try KaraokeSeparationService.removeCachedStems(in: cache)
+        XCTAssertEqual(try KaraokeSeparationService.cacheSizeBytes(in: cache), 0)
+        XCTAssertNoThrow(try KaraokeSeparationService.removeCachedStems(in: cache))
+        XCTAssertEqual(try Data(contentsOf: original), Data([1, 2]))
+        XCTAssertEqual(try Data(contentsOf: model), Data([3, 4]))
+    }
+
     func testCancelledQueuedJobDoesNotEnterOrReleaseRunningSlot() async throws {
         let gate = KaraokePreparationGate()
         let active = UUID(), cancelled = UUID(), next = UUID()
@@ -295,6 +373,98 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         }
         XCTAssertEqual(totalFrames, 10_000)
         XCTAssertNil(try reader.read(frames: 4_096))
+    }
+
+    func testModelAudioDecodesMislabeledFLACWithTrailingTagThroughLastSample() async throws {
+        let frames = 100_003
+        let original = try flacFixture(frames: frames)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let reference = try readAudio(original)
+        var tagged = try Data(contentsOf: original)
+        tagged.append(Data("TAG".utf8))
+        tagged.append(Data(repeating: 0, count: 125))
+        for suffix in ["mp3", "flac", ""] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString + (suffix.isEmpty ? "" : ".\(suffix)")
+            )
+            try tagged.write(to: url)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let prepared = try await KaraokeSeparationService.decodeModelAudioFile(
+                file: KaraokeAudioFile(url: url), start: nil, end: nil
+            )
+            defer { try? FileManager.default.removeItem(at: prepared.url) }
+            let samples = try readAudio(prepared.url)
+            XCTAssertEqual(prepared.frames, frames)
+            XCTAssertEqual(samples.left.count, frames)
+            XCTAssertEqual(samples.right.count, frames)
+            XCTAssertLessThan(zip(samples.left, reference.left).map { abs($0 - $1) }.max() ?? 1, 0.00001)
+            XCTAssertLessThan(zip(samples.right, reference.right).map { abs($0 - $1) }.max() ?? 1, 0.00001)
+            XCTAssertEqual(try Data(contentsOf: url), tagged)
+        }
+    }
+
+    func testMislabeledFLACPreservesCUESlice() async throws {
+        let source = try flacFixture(frames: 100_003)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let reference = try readAudio(source)
+        let url = source.deletingPathExtension().appendingPathExtension("mp3")
+        try FileManager.default.moveItem(at: source, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let samples = try await KaraokeSeparationService.decodeForModel(
+            file: KaraokeAudioFile(url: url, removeAfterDecoding: true), start: 0.25, end: 1.5
+        )
+        XCTAssertEqual(samples.left.count, 55_125)
+        XCTAssertLessThan(zip(samples.left, reference.left[11_025..<66_150]).map { abs($0 - $1) }.max() ?? 1, 0.00001)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testMislabeledWAVResamplesMonoForSeparation() async throws {
+        let source = try monoWAVFixture(rate: 48_000, frames: 96_000)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let url = source.deletingPathExtension().appendingPathExtension("mp3")
+        try FileManager.default.moveItem(at: source, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let samples = try await KaraokeSeparationService.decodeForModel(
+            file: KaraokeAudioFile(url: url), start: 0.5, end: 1.5
+        )
+        XCTAssertEqual(samples.left.count, 44_100)
+        XCTAssertEqual(samples.left, samples.right)
+        XCTAssertGreaterThan(samples.left.map(abs).max() ?? 0, 0.1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testTruncatedFLACDoesNotProduceAPartialModelInput() async throws {
+        let source = try flacFixture(frames: 100_003)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let bytes = try Data(contentsOf: source)
+        let url = source.deletingPathExtension().appendingPathExtension("mp3")
+        try bytes.prefix(bytes.count * 2 / 3).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let partial = try await KaraokeSeparationService.decodeModelAudioFile(
+                file: KaraokeAudioFile(url: url), start: nil, end: nil
+            )
+            defer { try? FileManager.default.removeItem(at: partial.url) }
+            XCTFail("A truncated track cannot be cached as a complete stem (\(partial.frames) frames)")
+        } catch KaraokeSeparationError.unreadableAudio {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    private func flacFixture(frames: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).flac")
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100.0,
+            AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16,
+        ], commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for i in 0..<frames {
+            channels[0][i] = Float(i % 137 - 68) / 128
+            channels[1][i] = Float(i % 241 - 120) / 256
+        }
+        try file.write(from: buffer)
+        return url
     }
 
     /// 系统解码器打不开的格式走 FFmpeg(#584):单声道复制成两路、换到模型的采样率、只读要的那一段。

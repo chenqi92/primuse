@@ -5461,7 +5461,11 @@
 "asset_pack_download_not_started" = "系統一直沒有開始下載，請確認網路連線後重試。";
 "asset_pack_download_stalled" = "下載長時間沒有進展，請確認網路連線後重試。";
 "karaoke_ai_preparing" = "準備中…";
-"karaoke_ai_clear_cache_format" = "清除 AI 分離快取（%@）";
+"karaoke_ai_model" = "AI 分離模型";
+"karaoke_ai_model_absent" = "未下載";
+"karaoke_ai_remove_model_confirm" = "移除後將停止此裝置上的 AI 分離，保留原曲和分離快取。再次使用時需重新下載模型。";
+"karaoke_ai_cache" = "AI 分離快取";
+"karaoke_ai_cache_confirm" = "將停止進行中的分離，並清除此裝置上所有歌曲的分離快取。原曲和模型會保留。";
 "karaoke_ai_remove_model" = "刪除 AI 模型";
 "karaoke_ai_update_model" = "更新 AI 模型";
 "karaoke_ai_check_update" = "檢查模型更新";
@@ -9053,6 +9057,20 @@
 "notice_icloud_full_next" = "在系統設定裡清理 iCloud 空間或升級儲存方案。不用做別的，同步會自己恢復。";
 "notice_subtitle_library" = "資料庫";
 "notice_subtitle_icloud" = "iCloud 同步";
+
+"sing_along_enter_stage" = "舞台";
+"sing_along_preset_guide" = "導唱";
+"sing_along_preset_original" = "原唱";
+"sing_along_hold_to_sing" = "按住唱";
+"sing_along_hold_to_sing_hint" = "輕點開關伴唱；長按直接開麥錄唱，上滑鎖定持續唱。";
+"sing_along_slide_up_to_lock" = "上滑鎖定連唱";
+"sing_along_release_to_lock" = "鬆手鎖定連唱";
+"sing_along_release_to_finish" = "鬆手結束並結算";
+"sing_along_lock_singing" = "鎖定連唱";
+"sing_along_preview_take" = "試聽回放";
+"sing_along_stop_preview" = "停止試聽";
+"sing_along_sing_again" = "重唱";
+
 "prewarm_queue_head_info" = "播放時提前在背景預熱並快取佇列後續幾首歌曲的音訊資料，提升切歌回應速度。";
 "playback_priority_mode_title" = "播放優先排程";
 "playback_priority_mode_info" = "開啟後，正在播放音訊時保持低延遲系統排程，並讓響度測算、曲目結構分析與推薦重新整理等背景重任務主動讓路，暫停後自動恢復。";

@@ -415,6 +415,13 @@ struct MacSingAlongPanel: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+            SingAlongPresetStrip(
+                mix: singAlong.mix,
+                isEffective: singAlong.isEnabled
+            ) { preset in
+                if !singAlong.isEnabled { singAlong.setEnabled(true) }
+                singAlong.setMix(preset.mix)
+            }
             if singAlong.isEnabled {
                 SingAlongMixDials(mix: singAlong.mix, onChange: singAlong.setMix)
                     .frame(maxWidth: .infinity)

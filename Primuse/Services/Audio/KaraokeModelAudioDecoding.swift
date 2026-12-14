@@ -1,11 +1,10 @@
 import AVFoundation
 import Foundation
 import PrimuseKit
+import SFBAudioEngine
 
-// 分离人声前把这首歌解码成模型要的 44.1 kHz 双声道,写进一个临时文件,按段喂给模型(从
-// KaraokeSeparationService.swift 挪出来,电视也编这一份)。系统解码器(`AVAudioFile`)打得开的照旧用它;
-// 打不开的(APE、DSD、WavPack、WMA、Opus 这些本机曲库里常见、播放时走 FFmpeg 的格式),iPhone、iPad 与
-// Mac 改用播放时的 FFmpeg 兜底解码器读(#584:原来这些歌一律记成「解不了码」,大部分歌都分离不了)。
+// 分离前把音频按块解码成模型要的 44.1 kHz 双声道。媒体服务器给的文件名可能是占位名,
+// AVAudioFile 读不了时改用按内容打开的解码器。iOS 和 Mac 还可用 FFmpeg 读取其他格式。
 
 extension KaraokeSeparationService {
     /// Apple's FLAC parser rejects a file carrying a metadata block of the
@@ -56,21 +55,50 @@ extension KaraokeSeparationService {
                     if let repairedCopy = opened.repairedCopy { try? FileManager.default.removeItem(at: repairedCopy) }
                 }
                 do {
-                    let frames = try decodeNative(opened.audioFile, start: start, end: end, to: destination)
+                    let source = opened.audioFile
+                    let frames = try decodePCM(
+                        rate: source.processingFormat.sampleRate, length: source.length,
+                        start: start, end: end, to: destination
+                    ) { first, count in
+                        source.framePosition = first
+                        return try KaraokeModelAudioReader(file: source, remaining: count)
+                    }
                     completed = true
                     return KaraokeModelAudioFile(url: destination, frames: frames)
                 } catch let failure as ModelAudioWriteFailure {
                     throw failure.underlying
                 } catch {
-                    #if os(tvOS)
-                    throw error
-                    #else
                     try Task.checkCancellation()
                     guard canRetryDecoding(error) else { throw error }
-                    // Some containers open successfully but fail on the first packet or seek.
-                    // The native writer has closed. Never combine its partial PCM with a retry.
-                    plog("🎤 Karaoke: native decode failed, retrying .\(file.url.pathExtension) with FFmpeg code=\((error as NSError).code)")
-                    #endif
+                    plog("🎤 Karaoke: native decode failed, reopening by content code=\((error as NSError).code)")
+                }
+            }
+            try Task.checkCancellation()
+            if let input = openByContent(file.url) {
+                defer { try? input.decoder.close() }
+                do {
+                    let decoder = input.decoder
+                    let frames = try decodePCM(
+                        rate: decoder.processingFormat.sampleRate, length: decoder.length,
+                        start: start, end: end, to: destination
+                    ) { first, count in
+                        if first > 0 { try decoder.seek(to: first) }
+                        return try KaraokeModelAudioReader(decoder: decoder, remaining: count, exactLength: input.isFLAC)
+                    }
+                    plog("🎤 Karaoke: decoded by content decoder=\(input.isFLAC ? "FLAC" : "CoreAudio") frames=\(frames)")
+                    completed = true
+                    return KaraokeModelAudioFile(url: destination, frames: frames)
+                } catch let failure as ModelAudioWriteFailure {
+                    throw failure.underlying
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch KaraokeSeparationError.tooLong {
+                    throw KaraokeSeparationError.tooLong
+                } catch {
+                    try Task.checkCancellation()
+                    plog("🎤 Karaoke: content decode failed flac=\(input.isFLAC) code=\((error as NSError).code)")
+                    // FLAC 的 STREAMINFO 给出了精确帧数。短读不能交给会跳过坏包的解码器当作整首缓存。
+                    if input.isFLAC { throw KaraokeSeparationError.unreadableAudio }
                 }
             }
             #if os(tvOS)
@@ -94,13 +122,28 @@ extension KaraokeSeparationService {
         }
     }
 
-    #if !os(tvOS)
+    /// Core Audio 的回调输入没有文件名提示。FLAC 用 libFLAC 读到 STREAMINFO 声明的末帧,
+    /// 避免把音频之后的 ID3v1 / APE 标签送给音频解码器。
+    private nonisolated static func openByContent(_ url: URL) -> (decoder: SFBAudioEngine.AudioDecoder, isFLAC: Bool)? {
+        do {
+            let source = try SFBAudioEngine.InputSource(for: url)
+            try source.open()
+            let header = try source.readHeader(ofLength: 4, skipID3v2Tag: true)
+            let isFLAC = AudioFileSignaturePolicy.inspect(header) == .flac
+            let decoder = try SFBAudioEngine.AudioDecoder(inputSource: source, decoderName: isFLAC ? .FLAC : .coreAudio)
+            try decoder.open()
+            guard decoder.length > 0 else { try? decoder.close(); return nil }
+            return (decoder, isFLAC)
+        } catch {
+            return nil
+        }
+    }
+
     nonisolated static func canRetryDecoding(_ error: Error) -> Bool {
         if case KaraokeSeparationError.unreadableAudio = error { return true }
         let domain = (error as NSError).domain
         return domain == NSOSStatusErrorDomain || domain == AVFoundationErrorDomain
     }
-    #endif
 
     // AVAudioFile uses the same error domain for the input and the temporary
     // file. Switching decoders cannot recover a failed write.
@@ -113,18 +156,17 @@ extension KaraokeSeparationService {
         catch { throw ModelAudioWriteFailure(underlying: error) }
     }
 
-    private nonisolated static func decodeNative(
-        _ sourceFile: AVAudioFile, start: TimeInterval?, end: TimeInterval?, to destination: URL
+    private nonisolated static func decodePCM(
+        rate: Double, length: AVAudioFramePosition, start: TimeInterval?, end: TimeInterval?, to destination: URL,
+        makeReader: (AVAudioFramePosition, AVAudioFramePosition) throws -> KaraokeModelAudioReader
     ) throws -> Int {
-        let rate = sourceFile.processingFormat.sampleRate
         guard rate.isFinite, rate > 0 else { throw KaraokeSeparationError.unreadableAudio }
         let firstFrame = AVAudioFramePosition(((start ?? 0) * rate).rounded())
-        let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? sourceFile.length
-        let frames = max(0, min(sourceFile.length, lastFrame) - firstFrame)
+        let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? length
+        let frames = max(0, min(length, lastFrame) - firstFrame)
         guard firstFrame >= 0, frames > 0 else { throw KaraokeSeparationError.unreadableAudio }
         guard Double(frames) / rate <= maximumDuration else { throw KaraokeSeparationError.tooLong }
-        sourceFile.framePosition = firstFrame
-        let reader = try KaraokeModelAudioReader(file: sourceFile, remaining: frames)
+        let reader = try makeReader(firstFrame, frames)
         guard let targetFormat = AVAudioFormat(standardFormatWithSampleRate: modelSampleRate, channels: 2) else {
             throw KaraokeSeparationError.unreadableAudio
         }
@@ -301,15 +343,53 @@ extension KaraokeSeparationService {
 final class KaraokeModelAudioReader: @unchecked Sendable {
     let stereoFormat: AVAudioFormat
     var failure: Error?
-    private let file: AVAudioFile
+    private let readInput: (AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void
+    private let exactLength: Bool
     private let input: AVAudioPCMBuffer
     private let stereo: AVAudioPCMBuffer
     private var remaining: AVAudioFramePosition
 
-    init(file: AVAudioFile, remaining: AVAudioFramePosition) throws {
-        self.file = file; self.remaining = remaining
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 2),
-              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192),
+    convenience init(file: AVAudioFile, remaining: AVAudioFramePosition) throws {
+        try self.init(
+            format: file.processingFormat, remaining: remaining,
+            exactLength: file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatFLAC
+        ) { buffer, count in
+            try file.read(into: buffer, frameCount: count)
+        }
+    }
+
+    convenience init(decoder: SFBAudioEngine.AudioDecoder, remaining: AVAudioFramePosition, exactLength: Bool) throws {
+        let source = decoder.processingFormat
+        guard let floats = AVAudioFormat(standardFormatWithSampleRate: source.sampleRate, channels: source.channelCount) else {
+            throw KaraokeSeparationError.unreadableAudio
+        }
+        if source == floats {
+            try self.init(format: floats, remaining: remaining, exactLength: exactLength) { buffer, count in
+                try decoder.decode(into: buffer, length: count)
+            }
+        } else {
+            // libFLAC 交出的是高位对齐的整数。这里只转样本格式,截取和重采样仍共用同一条路径。
+            guard let raw = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 8192),
+                  let converter = AVAudioConverter(from: source, to: floats) else {
+                throw KaraokeSeparationError.unreadableAudio
+            }
+            try self.init(format: floats, remaining: remaining, exactLength: exactLength) { buffer, count in
+                try decoder.decode(into: raw, length: count)
+                buffer.frameLength = 0
+                if raw.frameLength > 0 { try converter.convert(to: buffer, from: raw) }
+            }
+        }
+    }
+
+    private init(
+        format source: AVAudioFormat, remaining: AVAudioFramePosition, exactLength: Bool,
+        readInput: @escaping (AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void
+    ) throws {
+        self.remaining = remaining
+        self.exactLength = exactLength
+        self.readInput = readInput
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: source.sampleRate, channels: 2),
+              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 8192),
               let stereo = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
             throw KaraokeSeparationError.unreadableAudio
         }
@@ -321,10 +401,12 @@ final class KaraokeModelAudioReader: @unchecked Sendable {
         guard remaining > 0 else { return nil }
         let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(min(8192, requested))))
         guard count > 0 else { throw KaraokeSeparationError.unreadableAudio }
-        do { try file.read(into: input, frameCount: count) }
+        do { try readInput(input, count) }
         catch let error as NSError where error.domain == NSOSStatusErrorDomain && error.code == Int(kAudioFileEndOfFileError) {
+            if exactLength { throw KaraokeSeparationError.unreadableAudio }
             remaining = 0; return nil
         }
+        if exactLength && input.frameLength == 0 { throw KaraokeSeparationError.unreadableAudio }
         guard input.frameLength > 0 else { remaining = 0; return nil }
         guard let channels = input.floatChannelData, let output = stereo.floatChannelData else { throw KaraokeSeparationError.unreadableAudio }
         remaining -= AVAudioFramePosition(input.frameLength)

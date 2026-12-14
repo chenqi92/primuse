@@ -33,13 +33,18 @@ final class KaraokeSingAlong {
     @ObservationIgnored private var karaokeHolds = 0
     /// 人声轨挂在消除单元上,伴唱此刻占着它。
     @ObservationIgnored private var ownsRenderControl = false
+    /// AI 人声轨尚未就绪或不可用时,伴唱占着实时频谱人声消除作为即时消音与无缝桥接。
+    @ObservationIgnored private var ownsSpectralReduction = false
+    /// 播放页按住跟唱期间临时接管麦克风参考音高采样与伴唱压低比例。
+    @ObservationIgnored private var capturesVocalForQuickSing = false
+    @ObservationIgnored private var quickSingMixOverride: KaraokeSingAlongMix?
     @ObservationIgnored private var stemSongID: String?
     @ObservationIgnored private var stemTrack: KaraokeStemTrack?
     @ObservationIgnored private var retiredStems: [KaraokeStemTrack] = []
     @ObservationIgnored private var stemLoadTask: Task<Void, Never>?
     /// 关掉、换到放不了伴唱的歌时,原唱先淡回来,再把人声轨撤下。
     @ObservationIgnored private var fadeOutTask: Task<Void, Never>?
-    @ObservationIgnored private var lockPolicy = KaraokeStemLockPolicy()
+    @ObservationIgnored private var lockPolicy = KaraokeStemLockPolicy(tolerance: 2)
     @ObservationIgnored private var lockPolicyEpoch = -1
     @ObservationIgnored private var stemGain = KaraokeStemGainEstimator()
     @ObservationIgnored private var isAligning = false
@@ -130,12 +135,26 @@ extension KaraokeSingAlong {
             if KaraokeSingAlongPolicy.downloadsModelOnEnable(model) {
                 separation.downloadModel()
             }
+            player?.reconcilePlaybackGraphForSingAlong()
             startLoop()
+            tick()
         } else {
             store(enabled: false)
             stopLoop()
+            player?.reconcileAirPlaySampleBufferBackend()
         }
         plog("🎤 SingAlong: \(enabled ? "on" : "off") mix=\(mix.stored)")
+    }
+
+    /// 供播放页按住唱在录唱期间压低原唱并打开参考音高采样，结束时恢复用户原本的混音比例。
+    func setQuickSingCapture(active: Bool, mixOverride: KaraokeSingAlongMix?) {
+        capturesVocalForQuickSing = active
+        quickSingMixOverride = active ? mixOverride : nil
+        applyRenderSettings(adjustingMix: true)
+    }
+
+    private var effectiveMix: KaraokeSingAlongMix {
+        quickSingMixOverride ?? mix
     }
 
     func setMix(_ value: KaraokeSingAlongMix) {
@@ -193,6 +212,8 @@ extension KaraokeSingAlong {
             drop(handoff)
         }
         removeStem()
+        releaseSpectralReduction()
+        KaraokeQuickSingController.shared.stopForStageEntry()
         clearActivity()
         if isEnabled { setPhase(.yieldingToKaraoke) }
     }
@@ -251,6 +272,10 @@ extension KaraokeSingAlong {
                     _ = self.karaokeHolds
                     _ = player.isPlaying
                     _ = player.currentSong?.id
+                    _ = self.separation.modelState
+                    if let songID = player.currentSong?.id {
+                        _ = self.separation.songStates[songID]
+                    }
                 } onChange: {
                     resumeOnce()
                 }
@@ -271,6 +296,7 @@ extension KaraokeSingAlong {
             drop(handoff)
         }
         releaseRenderControl(fadingOut: true)
+        releaseSpectralReduction()
         // 关掉以后,为伴唱发起、还没分完的分离不再占 GPU。
         cancelRequestedSeparations(keeping: [])
         currentSongID = nil
@@ -299,6 +325,9 @@ extension KaraokeSingAlong {
             currentSongID = song?.id
             songDidChange(player: player)
         }
+        if player.isSystemAudioPlaybackActive {
+            player.reconcilePlaybackGraphForSingAlong()
+        }
         let availability = Self.availability(of: player)
         let wantsStem = KaraokeSingAlongPolicy.wantsStem(
             isEnabled: true,
@@ -306,6 +335,7 @@ extension KaraokeSingAlong {
             availability: availability,
             model: model
         )
+        let canReduceLocally = availability == .available && player.audioEngine.supportsKaraokeVocalReduction
         if let handoff = pendingHandoff {
             pendingHandoff = nil
             if wantsStem, handoff.songID == song?.id {
@@ -314,10 +344,15 @@ extension KaraokeSingAlong {
                 drop(handoff)
             }
         }
-        if let song, wantsStem, player.isPlaying || ownsRenderControl {
+        if let song, wantsStem {
             updateStem(for: song, player: player)
         } else if !wantsStem {
             releaseRenderControl(fadingOut: true)
+        }
+        if !canReduceLocally {
+            releaseSpectralReduction()
+        } else if !ownsRenderControl {
+            ownsSpectralReduction = true
         }
         applyRenderSettings()
         if player.isPlaying {
@@ -526,6 +561,7 @@ extension KaraokeSingAlong {
     /// 减去的量从舞台的人声音量在 0.3 秒里过渡到伴唱这一档。
     private func adopt(_ handoff: StemHandoff) {
         removeStem()
+        ownsSpectralReduction = false
         stemTrack = handoff.track
         stemSongID = handoff.songID
         lockPolicy = handoff.lockPolicy
@@ -567,27 +603,49 @@ extension KaraokeSingAlong {
             stemGain.reset()
             lastAlignment = nil
         }
+        ownsSpectralReduction = false
         control.isActive = false
-        control.capturesVocal = false
+        control.capturesVocal = capturesVocalForQuickSing
+        control.bridgesStem = true
         control.installStem(track, keepingAlignment: keepLock)
         if let previous { retire(previous) }
         ownsRenderControl = true
         applyRenderSettings()
     }
 
-    /// 伴唱占着消除单元时每拍写一次:原唱留多少、ReplayGain 的比例、淡入淡出的快慢。
+    /// 伴唱占着消除单元时每拍写一次:AI 人声轨锁定后做精确相位抵消;分离或对齐期间由频谱消除即时桥接,不再空放原唱。
     private func applyRenderSettings(adjustingMix: Bool = false) {
-        guard ownsRenderControl, fadeOutTask == nil, let player else { return }
+        guard let player else { return }
         let control = player.audioEngine.karaokeControl
-        control.isActive = false
-        control.capturesVocal = false
-        // 对齐前不用普通消除顶着:伴唱是听歌,前奏、间奏被挖空比开口那半秒漏一点原唱更难听。
-        control.bridgesStem = false
-        // 旋钮跟手，开关伴唱时仍用较长的淡入淡出。
-        control.stemFadeDuration = adjustingMix && control.isStemLocked ? 0.035 : Self.fadeDuration
-        control.reduction = Float(1 - mix.vocal)
-        control.backingGain = Float(mix.backing)
-        control.stemScale = Float(stemGain.scale(appliesTo: player))
+        let currentMix = effectiveMix
+        if ownsRenderControl, fadeOutTask == nil {
+            ownsSpectralReduction = false
+            control.isActive = false
+            control.capturesVocal = capturesVocalForQuickSing
+            control.bridgesStem = true
+            control.stemFadeDuration = adjustingMix && control.isStemLocked ? 0.035 : Self.fadeDuration
+            control.reduction = Float(1 - currentMix.vocal)
+            control.backingGain = Float(currentMix.backing)
+            control.stemScale = Float(stemGain.scale(appliesTo: player))
+        } else if ownsSpectralReduction, fadeOutTask == nil {
+            control.isActive = true
+            control.capturesVocal = capturesVocalForQuickSing
+            control.bridgesStem = false
+            control.stemFadeDuration = adjustingMix ? 0.035 : Self.fadeDuration
+            control.reduction = Float(1 - currentMix.vocal)
+            control.backingGain = Float(currentMix.backing)
+        }
+    }
+
+    private func releaseSpectralReduction() {
+        guard ownsSpectralReduction else { return }
+        ownsSpectralReduction = false
+        if let control = player?.audioEngine.karaokeControl, !ownsRenderControl {
+            control.isActive = false
+            control.capturesVocal = false
+            control.bridgesStem = false
+            control.backingGain = 1
+        }
     }
 
     /// 不再挂人声轨:听歌时先让原唱淡回来再撤;换给卡拉OK舞台时立刻撤。
@@ -604,6 +662,9 @@ extension KaraokeSingAlong {
         }
         guard fadeOutTask == nil else { return }
         let control = player.audioEngine.karaokeControl
+        control.isActive = false
+        control.bridgesStem = false
+        control.capturesVocal = false
         control.stemFadeDuration = Self.fadeDuration
         control.reduction = 0
         control.backingGain = 1
@@ -669,9 +730,10 @@ extension KaraokeSingAlong {
         guard let live = control.inputRing.latestWindow(window) else { return }
         lastAlignment = now
         let rate = track.sampleRate
-        // 窗口末尾就是刚渲染的那一刻,大致是歌里的这一秒。
-        let predicted = Int(player.interpolatedTime() * rate) - window
-        let radius = Int(0.3 * rate)
+        // 消除单元位于输出缓冲与蓝牙传输延迟上游,输入环末尾对应的时间比听到时刻超前 `outputPresentationLatency`。
+        let renderTime = player.interpolatedTime() + max(0, player.audioEngine.outputPresentationLatency)
+        let predicted = Int(renderTime * rate) - window
+        let radius = Int((control.isStemLocked ? 0.4 : 1.5) * rate)
         isAligning = true
         Task { @MainActor [weak self] in
             let result = await KaraokeStemAlignmentResult.compute(

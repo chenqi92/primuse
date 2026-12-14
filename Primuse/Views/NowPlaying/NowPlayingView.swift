@@ -4824,7 +4824,7 @@ struct NowPlayingView: View {
                 }
 
                 if !isPlayerDormant, !isCompactLandscapeLocked, !showKaraoke, !showsImmersiveEffectPicker, !showsLyricsTimingRuler {
-                    SingAlongMixDock(size: geo.size, insets: safeInsets, dock: singAlongDock, fullscreen: isFullscreenPlayerPresented).zIndex(101)
+                    SingAlongMixDock(size: geo.size, insets: safeInsets, dock: singAlongDock, fullscreen: isFullscreenPlayerPresented, onOpenStage: presentKaraokeLeavingFullscreenPlayer).zIndex(101)
                 }
                 if showsImmersiveEffectPicker, !isFullscreenPlayerPresented {
                     Color.clear

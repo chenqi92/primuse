@@ -5253,7 +5253,11 @@
 "asset_pack_download_not_started" = "The system never started the download. Check your connection and try again.";
 "asset_pack_download_stalled" = "The download made no progress for a long time. Check your connection and try again.";
 "karaoke_ai_preparing" = "Preparing…";
-"karaoke_ai_clear_cache_format" = "Clear Separated Songs (%@)";
+"karaoke_ai_model" = "AI Separation Model";
+"karaoke_ai_model_absent" = "Not downloaded";
+"karaoke_ai_remove_model_confirm" = "This stops AI separation on this device and keeps your songs and separated tracks. You’ll need to download the model again to use it.";
+"karaoke_ai_cache" = "AI Separation Cache";
+"karaoke_ai_cache_confirm" = "This stops any separation in progress and clears separated tracks for all songs on this device. Your original songs and the model are kept.";
 "karaoke_ai_remove_model" = "Remove AI Model";
 "karaoke_ai_update_model" = "Update AI Model";
 "karaoke_ai_check_update" = "Check for Model Update";
@@ -8844,6 +8848,20 @@
 "notice_icloud_full_next" = "Free up iCloud storage or upgrade your plan in System Settings. Nothing else is needed; sync resumes by itself.";
 "notice_subtitle_library" = "Library";
 "notice_subtitle_icloud" = "iCloud Sync";
+
+"sing_along_enter_stage" = "Stage";
+"sing_along_preset_guide" = "Guide";
+"sing_along_preset_original" = "Original";
+"sing_along_hold_to_sing" = "Hold to Sing";
+"sing_along_hold_to_sing_hint" = "Tap to toggle Sing-Along; press and hold to sing and record, slide up to lock.";
+"sing_along_slide_up_to_lock" = "Slide up to lock";
+"sing_along_release_to_lock" = "Release to lock";
+"sing_along_release_to_finish" = "Release to finish";
+"sing_along_lock_singing" = "Lock singing";
+"sing_along_preview_take" = "Listen Back";
+"sing_along_stop_preview" = "Stop Preview";
+"sing_along_sing_again" = "Sing Again";
+
 "prewarm_queue_head_info" = "Preloads and caches upcoming tracks in the queue ahead of time for instant track transitions.";
 "playback_priority_mode_title" = "Playback Priority Scheduling";
 "playback_priority_mode_info" = "Maintains low-latency system scheduling during active playback and throttles background loudness analysis, track structure scanning, and recommendation refreshes until playback pauses.";

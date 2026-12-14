@@ -163,15 +163,11 @@ enum KaraokeVocalModel {
         throw KaraokeSeparationError.modelUnavailable
     }
 
-    static func remove() async {
-        #if canImport(BackgroundAssets)
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            try? await manager.remove(assetPackWithID: harmonyAssetPackID)
-            try? await manager.remove(assetPackWithID: assetPackID)
+    static func remove() async throws {
+        guard let packs = LocalPacks.current else { throw KaraokeSeparationError.modelUnavailable }
+        try await packs.removeAll { id in
+            UserDefaults.standard.removeObject(forKey: versionDefaultsKey(for: id))
         }
-        #endif
-        UserDefaults.standard.removeObject(forKey: versionDefaultsKey(for: harmonyAssetPackID))
-        UserDefaults.standard.removeObject(forKey: versionDefaultsKey(for: assetPackID))
     }
 }
 
@@ -314,11 +310,13 @@ final class KaraokeSeparationService {
         return KaraokeVocalModel.isAvailableLocally() ? .ready : .notDownloaded
     }()
     private var updatedModelState: ModelState?
+    var isRemovingModel = false
     /// Why the last model download failed, shown under the retry button.
     var modelFailureReason: String?
     /// Songs whose separation is paused, and why.
     private(set) var holdReasons: [String: HoldReason] = [:]
     var songStates: [String: SongState] = [:]
+    private(set) var cacheRevision = 0
     /// Why a song's last separation failed, shown next to its retry button.
     private(set) var songFailureReasons: [String: String] = [:]
     /// The model runs on the CPU only on this system (see
@@ -397,6 +395,12 @@ extension KaraokeSeparationService {
         get { updatedModelState ?? initialModelState }
         set { updatedModelState = newValue }
     }
+
+    // 存储页在后台读取本机资源包，不触发主线程的首次模型查询或逐帧统计下载进度。
+    var modelStorageState: ModelState? {
+        if case .downloading = updatedModelState { return .downloading(0) }
+        return updatedModelState
+    }
     /// Songs whose separation waits for the device to cool down.
     var coolingSongIDs: Set<String> {
         Set(holdReasons.filter { $0.value == .cooling }.keys)
@@ -442,7 +446,7 @@ extension KaraokeSeparationService {
     // MARK: Model
 
     func downloadModel() {
-        guard modelState == .notDownloaded || modelState == .failed, downloadTask == nil else { return }
+        guard !isRemovingModel, modelState == .notDownloaded || modelState == .failed, downloadTask == nil else { return }
         modelState = .downloading(0)
         modelFailureReason = nil
         // The service lives for the whole process, so strong captures are fine.
@@ -451,7 +455,7 @@ extension KaraokeSeparationService {
                 if self.replacesModelOnDownload {
                     self.separator = nil
                     self.separatorLoad = nil
-                    await KaraokeVocalModel.remove()
+                    try await KaraokeVocalModel.remove()
                     self.replacesModelOnDownload = false
                 }
                 try await KaraokeVocalModel.download { fraction in
@@ -471,14 +475,6 @@ extension KaraokeSeparationService {
             }
             self.downloadTask = nil
         }
-    }
-
-    func removeModel() async {
-        separator = nil
-        separatorLoad = nil
-        await KaraokeVocalModel.remove()
-        hasModelUpdate = false
-        modelState = KaraokeVocalModel.isSystemSupported ? .notDownloaded : .unsupportedSystem
     }
 
     // MARK: Songs
@@ -536,7 +532,7 @@ extension KaraokeSeparationService {
     #endif
 
     func prepare(_ song: Song, audioFile: @escaping @MainActor () async throws -> KaraokeAudioFile) {
-        guard modelState == .ready, jobs[song.id] == nil else { return }
+        guard !isRemovingModel, modelState == .ready, jobs[song.id] == nil else { return }
         switch state(for: song) {
         case .ready, .preparing, .separating, .unsupported: return
         case .idle, .failed: break
@@ -603,6 +599,7 @@ extension KaraokeSeparationService {
                 defer {
                     if self.liveStem?.file.url == temporaryStem { self.liveStem = nil }
                     try? FileManager.default.removeItem(at: temporaryStem)
+                    self.cacheRevision &+= 1
                 }
                 try await separator.separateVocals(
                     file: audio, outputURL: temporaryStem, songID: songID,
@@ -695,6 +692,7 @@ extension KaraokeSeparationService {
     func discardStem(for song: Song) {
         guard jobs[song.id] == nil else { return }
         try? FileManager.default.removeItem(at: Self.stemURL(for: song))
+        cacheRevision &+= 1
         songStates[song.id] = nil
         songFailureReasons[song.id] = nil
         onsetCache[song.id] = nil
@@ -845,13 +843,13 @@ extension KaraokeSeparationService {
         return cacheDirectory.appendingPathComponent(name)
     }
 
-    func cacheSizeBytes() -> Int64 {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: Self.cacheDirectory,
-            includingPropertiesForKeys: [.fileSizeKey]
-        )) ?? []
-        return files.reduce(0) { total, url in
-            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    nonisolated static func cacheSizeBytes(in directory: URL = cacheDirectory) throws -> Int64 {
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) }
+        catch CocoaError.fileReadNoSuchFile { return 0 }
+        return try files.reduce(0) { total, url in
+            do { return total + Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+            catch CocoaError.fileReadNoSuchFile { return total }
         }
     }
 
@@ -886,13 +884,14 @@ extension KaraokeSeparationService {
             return removed
         }.value
         guard removed > 0 else { return }
+        cacheRevision &+= 1
         // 删掉的歌回到「没分离」:没有记录的歌 `state(for:)` 按文件在不在判断。
         songStates = songStates.filter { $0.value != .ready }
         onsetCache.removeAll()
         plog("🎤 Karaoke: trimmed \(removed) cached stems to stay under \(maximumBytes / 1_000_000) MB")
     }
 
-    func clearCache() {
+    func cancelSeparations() {
         for job in jobs.values { job.cancel() }
         jobs.removeAll()
         jobIDs.removeAll()
@@ -902,7 +901,21 @@ extension KaraokeSeparationService {
         holdReasons.removeAll()
         onsetCache.removeAll()
         unloadIdleSeparatorNow()
-        try? FileManager.default.removeItem(at: Self.cacheDirectory)
+    }
+
+    func clearCache() async throws {
+        cancelSeparations()
+        // 等旧任务关闭临时音轨后再清理，避免误删新任务正在写的文件。
+        let id = UUID()
+        try await preparationGate.acquire(id)
+        defer { preparationGate.release(id) }
+        try await Task.detached(priority: .utility) { try Self.removeCachedStems() }.value
+        cacheRevision &+= 1
+    }
+
+    nonisolated static func removeCachedStems(in directory: URL = cacheDirectory) throws {
+        do { try FileManager.default.removeItem(at: directory) }
+        catch CocoaError.fileNoSuchFile {}
     }
 
     // MARK: Work

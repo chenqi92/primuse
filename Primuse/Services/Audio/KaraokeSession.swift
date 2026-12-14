@@ -143,8 +143,7 @@ final class KaraokeSession {
     private(set) var lyricsBorrowedFromTitle: String?
     private var isSwitchingFile = false
 
-    /// Use the AI-separated vocal. Off until the user asks for it; turning
-    /// it on is what fetches the model, so the 80 MB download is never a surprise.
+    /// Only turning this on requests a model download.
     var aiSeparationEnabled: Bool {
         didSet {
             defaults.set(aiSeparationEnabled, forKey: Self.aiSeparationKey)
@@ -644,6 +643,7 @@ extension KaraokeSession {
 
     /// Loads, prepares or drops the AI stem to match what is playing.
     private func updateStem() {
+        if aiSeparationEnabled, separation.modelState == .notDownloaded { aiSeparationEnabled = false }
         let song = player.currentSong
         let wanted = aiSeparationEnabled
             && embeddedAudio.selected == nil

@@ -2,7 +2,7 @@ import PrimuseKit
 import SwiftUI
 
 extension NowPlayingControlFace {
-    /// 播放页上「伴唱」键的样子:开着时点亮。
+    /// 播放页上「伴唱」键的样子:开着或正在跟唱录唱时点亮。
     static func singAlong(isEnabled: Bool) -> NowPlayingControlFace {
         NowPlayingControlFace(
             symbol: KaraokeSingAlongText.symbol,
@@ -13,7 +13,7 @@ extension NowPlayingControlFace {
     }
 }
 
-/// 轻点开关伴唱，长按只打开调节面板，不会把正在使用的伴唱关掉。
+/// 轻点开关伴唱并呼出液态玻璃控制卡；长按直接开麦录唱（上滑锁定持续唱，松手出结算卡）。
 struct NowPlayingSingAlongControl<Face: View>: View {
     @Environment(AudioPlayerService.self) private var player
     let style: NowPlayingControlStyle
@@ -21,30 +21,65 @@ struct NowPlayingSingAlongControl<Face: View>: View {
     @ViewBuilder let face: (NowPlayingControlFace) -> Face
 
     private var singAlong: KaraokeSingAlong { .shared }
+    private var quickSing: KaraokeQuickSingController { .shared }
 
     var body: some View {
-        let isEnabled = singAlong.isEnabled
+        let isEnabled = singAlong.isEnabled || quickSing.isCapturingOrStarting
         let availability = KaraokeSingAlong.availability(of: player)
         #if os(iOS)
         face(.singAlong(isEnabled: isEnabled))
             .opacity(availability.keepsOriginalVocal ? 0.4 : 1)
             .frame(width: style.fixedFrame, height: style.fixedFrame)
             .contentShape(Rectangle())
-            .gesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .onEnded { _ in showMixer() }
-                    .exclusively(before: TapGesture().onEnded { tap() })
-            )
+            .modifier(SingAlongHoldToSingGestureModifier(
+                isHoldEnabled: !availability.keepsOriginalVocal || availability == .unsupportedSystem || availability == .highFidelityOutput,
+                onTap: { tap() },
+                onHoldBegan: {
+                    dock.dismiss()
+                    quickSing.beginHold(for: player, startLocked: false)
+                },
+                onHoldDrag: { dy in
+                    quickSing.updateHoldDrag(translationY: dy)
+                },
+                onHoldEnded: {
+                    let wasBriefHold: Bool = switch quickSing.phase {
+                    case .starting(false):
+                        true
+                    case .singing(false, false):
+                        !KaraokeQuickSingPolicy.shouldSettleTake(duration: quickSing.elapsedSeconds)
+                    default:
+                        false
+                    }
+                    quickSing.endHold()
+                    if wasBriefHold {
+                        dock.openMixer(for: player)
+                    }
+                }
+            ))
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(Text("sing_along_title"))
             .accessibilityValue(Self.accessibilityValue(isEnabled: isEnabled, availability: availability))
-            .accessibilityHint(Text("sing_along_long_press_hint"))
+            .accessibilityHint(Text("sing_along_hold_to_sing_hint"))
             .accessibilityAction { tap() }
             .accessibilityAction(named: Text("sing_along_level_title")) { showMixer() }
+            .accessibilityAction(named: Text("sing_along_hold_to_sing")) {
+                dock.dismiss()
+                quickSing.beginHold(for: player, startLocked: true)
+            }
         #else
         Menu {
-            Toggle("sing_along_title", isOn: Binding(snapshot: isEnabled, set: singAlong.setEnabled))
+            Toggle("sing_along_title", isOn: Binding(snapshot: singAlong.isEnabled, set: singAlong.setEnabled))
+            Divider()
+            ForEach(KaraokeSingAlongPreset.allCases) { preset in
+                Button {
+                    if !singAlong.isEnabled { singAlong.setEnabled(true) }
+                    singAlong.setMix(preset.mix)
+                } label: {
+                    Text(SingAlongPresetStrip.titleKey(for: preset))
+                }
+            }
+            Divider()
             ForEach(KaraokeSingAlongText.notes(singAlong), id: \.self) { note in Text(verbatim: note) }
         } label: {
             face(.singAlong(isEnabled: isEnabled))
@@ -60,6 +95,11 @@ struct NowPlayingSingAlongControl<Face: View>: View {
     }
 
     private func tap() {
+        if quickSing.isCapturingOrStarting {
+            PMHaptics.playbackModeToggled()
+            quickSing.finish()
+            return
+        }
         guard singAlong.isEnabled else { showMixer(); return }
         PMHaptics.playbackModeToggled()
         dock.dismiss()

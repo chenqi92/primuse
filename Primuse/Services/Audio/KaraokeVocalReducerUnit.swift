@@ -537,7 +537,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 control.inputRing.write(resources.mono, count: frames)
                 let from = resources.stemGain
                 let backingFrom = resources.backingGain
-                let backing = stem.delta == nil ? 1 : control.backingGain
+                let backing = (stem.delta != nil || control.bridgesStem) ? control.backingGain : 1
                 // B * mix + (V - B) * vocal. The stage always uses B = 1.
                 let requested: Float = stem.delta == nil ? 0 : (control.reduction - (1 - backing)) * control.stemScale
                 let fade = control.stemFadeDuration
@@ -587,6 +587,14 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                         reduction: control.reduction,
                         vocal: capturesBridge ? resources.vocal : nil
                     )
+                    if bridges, frames > 0, (backingFrom != 1 || backingTarget != 1) {
+                        let backingStep = (backingTarget - backingFrom) / Float(frames)
+                        for i in 0..<frames {
+                            let b = backingFrom + backingStep * Float(i)
+                            left[i] *= b
+                            right[i] *= b
+                        }
+                    }
                     if capturesBridge {
                         control.vocalRing.write(resources.vocal, count: frames)
                     }
@@ -595,10 +603,10 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 return noErr
             }
             resources.stemGain = 0
-            resources.backingGain = 1
 
             let active = control.isActive
             if !active, reducer.phase == .bypassed {
+                resources.backingGain = 1
                 return noErr
             }
             let captures = control.capturesVocal
@@ -610,6 +618,20 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 reduction: control.reduction,
                 vocal: captures ? resources.vocal : nil
             )
+            let backingFrom = resources.backingGain
+            let desiredBacking: Float = active ? control.backingGain : 1
+            let fade = control.stemFadeDuration
+            let limit: Float = fade > 0 ? Float(Double(frames) / (Double(fade) * resources.sampleRate)) : .infinity
+            let backingTarget = backingFrom + min(max(desiredBacking - backingFrom, -limit), limit)
+            resources.backingGain = backingTarget
+            if frames > 0, (backingFrom != 1 || backingTarget != 1) {
+                let backingStep = (backingTarget - backingFrom) / Float(frames)
+                for i in 0..<frames {
+                    let b = backingFrom + backingStep * Float(i)
+                    left[i] *= b
+                    right[i] *= b
+                }
+            }
             if captures {
                 control.vocalRing.write(resources.vocal, count: frames)
             }

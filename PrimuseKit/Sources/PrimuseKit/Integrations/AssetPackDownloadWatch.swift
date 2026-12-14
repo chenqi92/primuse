@@ -16,7 +16,7 @@ public struct AssetPackDownloadStalledError: Error, Equatable, Sendable {
     public let didBegin: Bool
     /// 最后一条进展是「暂停」。
     public let isPaused: Bool
-    /// 最后报来的进度(0…1);一次都没报过是 nil。
+    /// 已报过的最大进度（0…1），没有有效进度时为 nil。
     public let lastFraction: Double?
 }
 
@@ -26,23 +26,33 @@ public struct AssetPackDownloadProgressState: Sendable {
     public private(set) var didBegin = false
     public private(set) var isPaused = false
     public private(set) var lastFraction: Double?
+    private var didFinish = false
 
     public init(startedAt: ContinuousClock.Instant) {
         lastActivity = startedAt
     }
 
+    /// 相同的状态或进度可能反复送达；只在第一次开始、实际推进或首次进入收尾时延长等待。
     public mutating func record(_ event: AssetPackDownloadEvent, at instant: ContinuousClock.Instant) {
-        lastActivity = instant
         switch event {
-        case .began, .finished:
+        case .began:
+            if !didBegin { lastActivity = instant }
+            didBegin = true
+            isPaused = false
+        case .finished:
+            if !didFinish { lastActivity = instant }
+            didFinish = true
             didBegin = true
             isPaused = false
         case .paused:
             isPaused = true
         case .progress(let fraction):
+            guard fraction.isFinite else { return }
+            let value = min(1, max(0, fraction))
+            if value > (lastFraction ?? 0) { lastActivity = instant }
             didBegin = true
             isPaused = false
-            lastFraction = fraction
+            lastFraction = max(lastFraction ?? 0, value)
         case .failed:
             break
         }
@@ -76,9 +86,11 @@ public enum AssetPackDownloadWatch {
         progress: @escaping @Sendable (Double) -> Void,
         operation: @escaping @Sendable () async throws -> Void
     ) async throws {
+        try Task.checkCancellation()
         let race = AssetPackDownloadRace(startedAt: .now)
         let operationTask = Task {
             do {
+                try Task.checkCancellation()
                 try await operation()
                 await race.finish(.success(()))
             } catch {
@@ -87,8 +99,7 @@ public enum AssetPackDownloadWatch {
         }
         let eventTask = Task {
             for await event in events {
-                await race.record(event)
-                if case .progress(let fraction) = event { progress(fraction) }
+                if let fraction = await race.record(event) { progress(fraction) }
             }
         }
         let watchdog = Task {
@@ -121,9 +132,12 @@ private actor AssetPackDownloadRace {
         state = AssetPackDownloadProgressState(startedAt: startedAt)
     }
 
-    func record(_ event: AssetPackDownloadEvent) {
+    func record(_ event: AssetPackDownloadEvent) -> Double? {
+        guard outcome == nil else { return nil }
+        let previous = state.lastFraction
         state.record(event, at: .now)
         if case .failed(let error) = event { finish(.failure(error)) }
+        return state.lastFraction != previous ? state.lastFraction : nil
     }
 
     func deadline(stallTimeout: Duration) -> ContinuousClock.Instant {

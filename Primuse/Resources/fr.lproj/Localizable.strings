@@ -5484,7 +5484,11 @@
 "asset_pack_download_not_started" = "Le système n’a pas lancé le téléchargement. Vérifiez votre connexion et réessayez.";
 "asset_pack_download_stalled" = "Le téléchargement n’avance plus depuis longtemps. Vérifiez votre connexion et réessayez.";
 "karaoke_ai_preparing" = "Préparation…";
-"karaoke_ai_clear_cache_format" = "Effacer les morceaux séparés (%@)";
+"karaoke_ai_model" = "Modèle de séparation par IA";
+"karaoke_ai_model_absent" = "Non téléchargé";
+"karaoke_ai_remove_model_confirm" = "La séparation par IA s’arrêtera sur cet appareil. Les morceaux et les pistes séparées seront conservés. Vous devrez télécharger à nouveau le modèle pour le réutiliser.";
+"karaoke_ai_cache" = "Cache de séparation par IA";
+"karaoke_ai_cache_confirm" = "La séparation en cours sera arrêtée et les pistes séparées de tous les morceaux sur cet appareil seront effacées. Les originaux et le modèle seront conservés.";
 "karaoke_ai_remove_model" = "Supprimer le modèle IA";
 "karaoke_ai_update_model" = "Mettre à jour le modèle IA";
 "karaoke_ai_check_update" = "Rechercher une mise à jour du modèle";
@@ -9076,6 +9080,20 @@
 "notice_icloud_full_next" = "Libérez de l’espace iCloud ou passez à une offre supérieure dans les Réglages du système. Rien d’autre à faire : la synchro reprend toute seule.";
 "notice_subtitle_library" = "Bibliothèque";
 "notice_subtitle_icloud" = "Synchro iCloud";
+
+"sing_along_enter_stage" = "Scène";
+"sing_along_preset_guide" = "Guide";
+"sing_along_preset_original" = "Original";
+"sing_along_hold_to_sing" = "Maintenir pour chanter";
+"sing_along_hold_to_sing_hint" = "Touchez pour basculer ; maintenez pour chanter et enregistrer, glissez vers le haut pour verrouiller.";
+"sing_along_slide_up_to_lock" = "Glisser vers le haut pour verrouiller";
+"sing_along_release_to_lock" = "Relâcher pour verrouiller";
+"sing_along_release_to_finish" = "Relâcher pour terminer";
+"sing_along_lock_singing" = "Verrouiller le chant";
+"sing_along_preview_take" = "Écouter";
+"sing_along_stop_preview" = "Arrêter";
+"sing_along_sing_again" = "Rechanter";
+
 "prewarm_queue_head_info" = "Précharge et met en cache à l’avance les prochains titres de la file d’attente pour un changement de piste instantané.";
 "playback_priority_mode_title" = "Priorité à la lecture audio";
 "playback_priority_mode_info" = "Maintient un ordonnancement système à faible latence pendant la lecture active et ralentit l’analyse de sonie, de structure et l’actualisation des recommandations en arrière-plan jusqu’à la pause.";

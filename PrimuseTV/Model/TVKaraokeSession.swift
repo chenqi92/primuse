@@ -64,7 +64,7 @@ final class TVKaraokeSession {
     var localAIEnabled: Bool {
         didSet {
             guard localAIEnabled != oldValue else { return }
-            defaults.set(localAIEnabled, forKey: "karaokeTVLocalAIEnabled")
+            defaults.set(localAIEnabled, forKey: Self.localAIKey)
             if localAIEnabled {
                 separation.downloadModel()
                 updateLocalSeparation()
@@ -129,7 +129,7 @@ final class TVKaraokeSession {
         self.store = store
         self.defaults = defaults
         vocalLevel = defaults.object(forKey: "karaokeVocalLevel") as? Double ?? 0.1
-        localAIEnabled = defaults.bool(forKey: "karaokeTVLocalAIEnabled")
+        localAIEnabled = defaults.bool(forKey: Self.localAIKey)
         vocalAssistEnabled = defaults.object(forKey: "karaokeVocalAssistEnabled") as? Bool ?? true
         micServer.onReading = { [weak self] note in self?.receive(sung: note) }
         micServer.onStem = { [weak self] songID, data in self?.receiveStem(songID: songID, data: data) }
@@ -141,6 +141,8 @@ final class TVKaraokeSession {
 }
 
 extension TVKaraokeSession {
+    static let localAIKey = "karaokeTVLocalAIEnabled"
+
     struct PitchPoint: Equatable {
         var time: TimeInterval
         var reference: Double?
@@ -186,6 +188,7 @@ extension TVKaraokeSession {
             return loop.start
         }
         micServer.start()
+        if localAIEnabled, !defaults.bool(forKey: Self.localAIKey) { localAIEnabled = false }
         if localAIEnabled { separation.downloadModel() }
         tick()
         observeStoreChanges()
@@ -607,6 +610,7 @@ extension TVKaraokeSession {
     }
 
     private func updateLocalSeparation() {
+        if localAIEnabled, separation.modelState == .notDownloaded { localAIEnabled = false }
         guard isActive, embeddedAudio.selected == nil, localAIEnabled, !bypassesVocalReduction, isVocalReductionAvailable, !usesPhoneStem,
               let song = currentSong, separation.modelState == .ready else { return }
         if let track = stemTrack,

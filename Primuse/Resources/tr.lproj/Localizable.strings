@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "Sistem indirmeyi başlatmadı. Ağ bağlantınızı kontrol edip yeniden deneyin.";
 "asset_pack_download_stalled" = "İndirme uzun süredir ilerlemiyor. Ağ bağlantınızı kontrol edip yeniden deneyin.";
 "karaoke_ai_preparing" = "Hazırlanıyor…";
-"karaoke_ai_clear_cache_format" = "Ayrılmış şarkıları temizle (%@)";
+"karaoke_ai_model" = "Yapay zekâ ile ayırma modeli";
+"karaoke_ai_model_absent" = "İndirilmedi";
+"karaoke_ai_remove_model_confirm" = "Bu aygıtta yapay zekâ ile ayırma durdurulacak. Şarkılar ve ayrılmış ses izleri korunacak. Tekrar kullanmak için modeli yeniden indirmeniz gerekecek.";
+"karaoke_ai_cache" = "Yapay zekâ ile ayırma önbelleği";
+"karaoke_ai_cache_confirm" = "Süren ayırma işlemi durdurulacak ve bu aygıttaki tüm şarkıların ayrılmış ses izleri silinecek. Özgün şarkılar ve model korunacak.";
 "karaoke_ai_remove_model" = "Yapay zekâ modelini kaldır";
 "karaoke_ai_update_model" = "Yapay zekâ modelini güncelle";
 "karaoke_ai_check_update" = "Model güncellemesini denetle";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "Sistem Ayarları’nda iCloud’da yer açın ya da planınızı yükseltin. Başka bir şey gerekmez; eşzamanlama kendiliğinden sürer.";
 "notice_subtitle_library" = "Arşiv";
 "notice_subtitle_icloud" = "iCloud eşzamanlama";
+
+"sing_along_enter_stage" = "Sahne";
+"sing_along_preset_guide" = "Rehber";
+"sing_along_preset_original" = "Orijinal";
+"sing_along_hold_to_sing" = "Söylemek için basılı tut";
+"sing_along_hold_to_sing_hint" = "Açıp kapatmak için dokunun; kaydetmek için basılı tutun ve kilitlemek için yukarı kaydırın.";
+"sing_along_slide_up_to_lock" = "Kilitlemek için yukarı kaydır";
+"sing_along_release_to_lock" = "Kilitlemek için bırak";
+"sing_along_release_to_finish" = "Bitirmek için bırak";
+"sing_along_lock_singing" = "Kaydı kilitle";
+"sing_along_preview_take" = "Dinle";
+"sing_along_stop_preview" = "Durdur";
+"sing_along_sing_again" = "Tekrar söyle";
+
 "prewarm_queue_head_info" = "Anında parça geçişi için sıradaki yaklaşan parçaları önceden yükler ve önbelleğe alır.";
 "playback_priority_mode_title" = "Çalma Öncelikli Zamanlama";
 "playback_priority_mode_info" = "Aktif çalma sırasında düşük gecikmeli sistem zamanlamasını korur ve ses yüksekliği analizi, parça yapısı taraması ile öneri yenilemelerini duraklatmaya kadar yavaşlatır.";

@@ -5484,7 +5484,11 @@
 "asset_pack_download_not_started" = "Das System hat den Download nicht gestartet. Prüfe die Netzwerkverbindung und versuche es erneut.";
 "asset_pack_download_stalled" = "Der Download kommt seit Langem nicht voran. Prüfe die Netzwerkverbindung und versuche es erneut.";
 "karaoke_ai_preparing" = "Wird vorbereitet …";
-"karaoke_ai_clear_cache_format" = "Getrennte Titel löschen (%@)";
+"karaoke_ai_model" = "KI-Modell zur Spurtrennung";
+"karaoke_ai_model_absent" = "Nicht geladen";
+"karaoke_ai_remove_model_confirm" = "Die KI-Spurtrennung auf diesem Gerät wird gestoppt. Originale und getrennte Spuren bleiben erhalten. Zur erneuten Nutzung musst du das Modell wieder laden.";
+"karaoke_ai_cache" = "Cache für KI-Spurtrennung";
+"karaoke_ai_cache_confirm" = "Laufende Trennungen werden gestoppt und alle getrennten Spuren auf diesem Gerät gelöscht. Originale und Modell bleiben erhalten.";
 "karaoke_ai_remove_model" = "KI-Modell entfernen";
 "karaoke_ai_update_model" = "KI-Modell aktualisieren";
 "karaoke_ai_check_update" = "Nach Modell-Update suchen";
@@ -9076,6 +9080,20 @@
 "notice_icloud_full_next" = "Gib in den Systemeinstellungen iCloud-Speicher frei oder wähle einen größeren Tarif. Sonst ist nichts nötig; der Sync startet von selbst wieder.";
 "notice_subtitle_library" = "Mediathek";
 "notice_subtitle_icloud" = "iCloud-Sync";
+
+"sing_along_enter_stage" = "Bühne";
+"sing_along_preset_guide" = "Leitstimme";
+"sing_along_preset_original" = "Original";
+"sing_along_hold_to_sing" = "Halten zum Singen";
+"sing_along_hold_to_sing_hint" = "Tippen zum Umschalten; gedrückt halten zum Aufnehmen, nach oben streichen zum Sperren.";
+"sing_along_slide_up_to_lock" = "Nach oben zum Sperren";
+"sing_along_release_to_lock" = "Loslassen zum Sperren";
+"sing_along_release_to_finish" = "Loslassen zum Beenden";
+"sing_along_lock_singing" = "Aufnahme sperren";
+"sing_along_preview_take" = "Anhören";
+"sing_along_stop_preview" = "Stopp";
+"sing_along_sing_again" = "Nochmal";
+
 "prewarm_queue_head_info" = "Lädt kommende Titel der Warteschlange im Voraus in den Cache, um sofortige Titelwechsel zu ermöglichen.";
 "playback_priority_mode_title" = "Wiedergabe-Prioritätsmodus";
 "playback_priority_mode_info" = "Hält während der aktiven Wiedergabe eine latenzarme Systemplanung aufrecht und drosselt Hintergrundaufgaben wie Lautheitsanalyse, Titelstrukturanalyse und Empfehlungsaktualisierungen bis zur Pause.";

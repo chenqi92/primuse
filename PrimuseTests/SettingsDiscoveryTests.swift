@@ -294,6 +294,23 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    func testKaraokeModelAndCacheHaveSeparateStorageDestinations() throws {
+        let model = try XCTUnwrap(SettingsCatalog.byID["storage.removeKaraokeModel"])
+        XCTAssertEqual(model.iosPage, .storage)
+        XCTAssertEqual(model.macPage, .storage)
+        XCTAssertEqual(model.anchorID, "storage.removeKaraokeModel")
+        for query in ["AI 分离模型", "卸载模型", "karaoke model", "remove model"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == model.id }, query)
+        }
+        let item = try XCTUnwrap(SettingsCatalog.byID["storage.clearKaraokeCache"])
+        XCTAssertEqual(item.iosPage, .storage)
+        XCTAssertEqual(item.macPage, .storage)
+        XCTAssertEqual(item.anchorID, "storage.clearKaraokeCache")
+        for query in ["AI 分离缓存", "人声分离", "伴唱", "karaoke", "vocal separation"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == item.id }, query)
+        }
+    }
+
     func testCatalogHasUniqueStableIDsAndPlatformAppropriateDestinations() {
         let all = SettingsCatalog.definitions
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)

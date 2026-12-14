@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "Система так и не начала загрузку. Проверьте подключение к сети и повторите попытку.";
 "asset_pack_download_stalled" = "Загрузка долго не продвигается. Проверьте подключение к сети и повторите попытку.";
 "karaoke_ai_preparing" = "Подготовка…";
-"karaoke_ai_clear_cache_format" = "Очистить разделённые песни (%@)";
+"karaoke_ai_model" = "Модель разделения с ИИ";
+"karaoke_ai_model_absent" = "Не загружена";
+"karaoke_ai_remove_model_confirm" = "Разделение с ИИ на этом устройстве остановится. Песни и отдельные дорожки сохранятся. Чтобы снова использовать модель, её придётся загрузить заново.";
+"karaoke_ai_cache" = "Кэш разделения с ИИ";
+"karaoke_ai_cache_confirm" = "Текущее разделение остановится. Отдельные дорожки всех песен на этом устройстве будут удалены. Исходные песни и модель сохранятся.";
 "karaoke_ai_remove_model" = "Удалить модель ИИ";
 "karaoke_ai_update_model" = "Обновить модель ИИ";
 "karaoke_ai_check_update" = "Проверить обновление модели";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "Освободите место в iCloud или смените тариф в системных настройках. Больше ничего не требуется: синхронизация возобновится сама.";
 "notice_subtitle_library" = "Медиатека";
 "notice_subtitle_icloud" = "Синхронизация iCloud";
+
+"sing_along_enter_stage" = "Сцена";
+"sing_along_preset_guide" = "Подсказка";
+"sing_along_preset_original" = "Оригинал";
+"sing_along_hold_to_sing" = "Удерживайте, чтобы петь";
+"sing_along_hold_to_sing_hint" = "Нажмите для переключения; удерживайте для записи и проведите вверх для фиксации.";
+"sing_along_slide_up_to_lock" = "Вверх для фиксации";
+"sing_along_release_to_lock" = "Отпустите для фиксации";
+"sing_along_release_to_finish" = "Отпустите для завершения";
+"sing_along_lock_singing" = "Закрепить запись";
+"sing_along_preview_take" = "Прослушать";
+"sing_along_stop_preview" = "Стоп";
+"sing_along_sing_again" = "Спеть снова";
+
 "prewarm_queue_head_info" = "Заранее подгружает и кэширует следующие треки в очереди для мгновенного переключения.";
 "playback_priority_mode_title" = "Приоритет воспроизведения";
 "playback_priority_mode_info" = "Поддерживает низкую задержку планировщика во время воспроизведения и замедляет фоновый анализ громкости, структуры треков и обновление рекомендаций до паузы.";

@@ -151,12 +151,11 @@ struct KaraokeAISeparationRow: View {
     }
 }
 
-/// Stage options, and housekeeping for the AI model and its cache.
+/// Stage options and controls for the installed AI model.
 struct KaraokeStageMenu: View {
     @Bindable var session: KaraokeSession
     let onHandOffToSingAlong: () -> Void
     let onExportStem: (KaraokeStemExportPolicy.Part, KaraokeStemExportPolicy.Format) -> Void
-    @State private var cacheSize: Int64 = 0
 
     private var offersSingAlongHandoff: Bool {
         KaraokeSingAlongPolicy.offersStageHandoff(
@@ -186,9 +185,9 @@ struct KaraokeStageMenu: View {
                 Text("karaoke_vocal_assist_detail")
             }
             stemExport
-            if session.separation.modelState != .unsupportedSystem {
+            if session.separation.modelState == .ready {
                 Divider()
-                aiHousekeeping
+                modelUpdate
             }
         } label: {
             ImmersiveGlassActionLabel(symbol: "ellipsis", diameter: 40)
@@ -200,7 +199,6 @@ struct KaraokeStageMenu: View {
         .fixedSize()
         #endif
         .accessibilityLabel(Text("more"))
-        .onAppear { cacheSize = session.separation.cacheSizeBytes() }
     }
 
     @ViewBuilder
@@ -233,44 +231,20 @@ struct KaraokeStageMenu: View {
     }
 
     @ViewBuilder
-    private var aiHousekeeping: some View {
-        if session.separation.modelState == .ready {
-            if session.separation.hasModelUpdate {
-                Button {
-                    session.separation.updateModel()
-                } label: {
-                    Label("karaoke_ai_update_model", systemImage: "arrow.triangle.2.circlepath")
-                }
-            } else {
-                Button {
-                    session.separation.checkAndApplyModelUpdate()
-                } label: {
-                    Label("karaoke_ai_check_update", systemImage: "arrow.clockwise")
-                }
-                .disabled(session.separation.isCheckingModelUpdate)
-            }
-        }
-        Button(role: .destructive) {
-            session.separation.clearCache()
-            cacheSize = 0
-        } label: {
-            Label(
-                String(
-                    format: String(localized: "karaoke_ai_clear_cache_format"),
-                    ByteCountFormatter.string(fromByteCount: cacheSize, countStyle: .file)
-                ),
-                systemImage: "trash"
-            )
-        }
-        if session.separation.modelState == .ready {
-            Button(role: .destructive) {
-                Task {
-                    await session.separation.removeModel()
-                    session.aiSeparationEnabled = false
-                }
+    private var modelUpdate: some View {
+        if session.separation.hasModelUpdate {
+            Button {
+                session.separation.updateModel()
             } label: {
-                Label("karaoke_ai_remove_model", systemImage: "xmark.bin")
+                Label("karaoke_ai_update_model", systemImage: "arrow.triangle.2.circlepath")
             }
+        } else {
+            Button {
+                session.separation.checkAndApplyModelUpdate()
+            } label: {
+                Label("karaoke_ai_check_update", systemImage: "arrow.clockwise")
+            }
+            .disabled(session.separation.isCheckingModelUpdate)
         }
     }
 }

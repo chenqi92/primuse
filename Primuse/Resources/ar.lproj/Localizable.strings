@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "لم يبدأ النظام التنزيل. تحقّق من الاتصال بالشبكة ثم أعد المحاولة.";
 "asset_pack_download_stalled" = "لم يتقدّم التنزيل لفترة طويلة. تحقّق من الاتصال بالشبكة ثم أعد المحاولة.";
 "karaoke_ai_preparing" = "جارٍ التحضير…";
-"karaoke_ai_clear_cache_format" = "مسح الأغاني المفصولة (%@)";
+"karaoke_ai_model" = "نموذج الفصل بالذكاء الاصطناعي";
+"karaoke_ai_model_absent" = "غير منزّل";
+"karaoke_ai_remove_model_confirm" = "سيتوقف الفصل بالذكاء الاصطناعي على هذا الجهاز وستبقى الأغاني والمسارات المفصولة. ستحتاج إلى تنزيل النموذج من جديد لاستخدامه.";
+"karaoke_ai_cache" = "ذاكرة التخزين المؤقت للفصل بالذكاء الاصطناعي";
+"karaoke_ai_cache_confirm" = "سيتوقف الفصل الجاري وستُمسح نتائج الفصل لكل الأغاني على هذا الجهاز. ستبقى الملفات الأصلية والنموذج.";
 "karaoke_ai_remove_model" = "إزالة نموذج الذكاء الاصطناعي";
 "karaoke_ai_update_model" = "تحديث نموذج الذكاء الاصطناعي";
 "karaoke_ai_check_update" = "التحقق من تحديث النموذج";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "أفرغ مساحة في iCloud أو رقِّ خطتك من إعدادات النظام. لا يلزم شيء آخر، وستُستأنف المزامنة وحدها.";
 "notice_subtitle_library" = "المكتبة";
 "notice_subtitle_icloud" = "مزامنة iCloud";
+
+"sing_along_enter_stage" = "المسرح";
+"sing_along_preset_guide" = "مرشد";
+"sing_along_preset_original" = "الأصلي";
+"sing_along_hold_to_sing" = "اضغط مطولاً للغناء";
+"sing_along_hold_to_sing_hint" = "اضغط للتبديل؛ اضغط مطولاً للغناء والتسجيل واسحب للأعلى للتثبيت.";
+"sing_along_slide_up_to_lock" = "اسحب للأعلى للتثبيت";
+"sing_along_release_to_lock" = "اترك للتثبيت";
+"sing_along_release_to_finish" = "اترك للإنهاء";
+"sing_along_lock_singing" = "تثبيت الغناء";
+"sing_along_preview_take" = "استماع";
+"sing_along_stop_preview" = "إيقاف";
+"sing_along_sing_again" = "إعادة الغناء";
+
 "prewarm_queue_head_info" = "يحمّل المقاطع التالية في قائمة الانتظار مسبقاً ويخزنها مؤقتاً لتبديل الأغاني فوراً.";
 "playback_priority_mode_title" = "أولوية جدولة التشغيل";
 "playback_priority_mode_info" = "يحافظ على جدولة نظام منخفضة التأخير أثناء التشغيل النشط ويخفف مهام الخلفية مثل تحليل مستوى الصوت وبنية المقاطع وتحديث التوصيات حتى الإيقاف المؤقت.";

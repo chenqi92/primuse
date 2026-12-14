@@ -5,12 +5,6 @@ struct ListeningHistoryCacheRow: View {
     #if !os(tvOS)
     @Environment(ServerListeningStatsService.self) private var serverStats: ServerListeningStatsService?
     #endif
-    @State private var bytes: Int64?
-    @State private var isClearing = false
-    @State private var confirmsClear = false
-    @State private var failed = false
-    @State private var request = 0
-
     private struct Revision: Equatable {
         let history: Int
         let servers: Int
@@ -25,50 +19,161 @@ struct ListeningHistoryCacheRow: View {
         return Revision(history: PlayHistoryStore.shared.ledgerRevision, servers: servers)
     }
 
+    var body: some View {
+        StorageRemovalRow(
+            title: String(localized: "listening_history_cache"),
+            actionTitle: String(localized: "clear_cache"),
+            confirmation: String(localized: "listening_history_cache_confirm"),
+            icon: "clock.arrow.circlepath", identifier: "settings.storage.listeningHistoryCache",
+            revision: revision, usage: { .bytes(try await measureBytes()) }, remove: clearCache
+        )
+    }
+
+    private func measureBytes() async throws -> Int64 {
+        let ledger = try await PlayHistoryStore.shared.historyDatabase()
+        var total = try await Task.detached(priority: .utility) { try ledger.cacheBytes() }.value
+        #if !os(tvOS)
+        total += try await serverStats?.cacheBytes() ?? 0
+        #endif
+        return total
+    }
+
+    private func clearCache() async throws {
+        let ledger = try await PlayHistoryStore.shared.historyDatabase()
+        try await Task.detached(priority: .utility) { try ledger.clearCache() }.value
+        #if !os(tvOS)
+        try await serverStats?.clearCache()
+        #endif
+    }
+}
+
+#if !os(tvOS)
+struct KaraokeStorageRows: View {
+    var body: some View {
+        KaraokeModelStorageRow().settingsAnchor("storage.removeKaraokeModel")
+        KaraokeSeparationCacheRow().settingsAnchor("storage.clearKaraokeCache")
+    }
+}
+#endif
+
+struct KaraokeModelStorageRow: View {
+    var body: some View {
+        let separation = KaraokeSeparationService.shared
+        let state = separation.modelStorageState
+        StorageRemovalRow(
+            title: String(localized: "karaoke_ai_model"),
+            actionTitle: String(localized: "karaoke_ai_remove_model"),
+            confirmation: String(localized: "karaoke_ai_remove_model_confirm"),
+            icon: "cpu", identifier: "settings.storage.karaokeModel",
+            revision: state,
+            usage: {
+                if case .downloading = state {
+                    return StorageUsage(label: String(localized: "karaoke_ai_downloading"), canRemove: false)
+                }
+                return await Task.detached(priority: .utility) {
+                    guard let packs = KaraokeVocalModel.LocalPacks.current, packs.hasInstalledPack else {
+                        return StorageUsage(label: String(localized: "karaoke_ai_model_absent"), canRemove: false)
+                    }
+                    guard let bytes = try? await packs.installedBytes(), bytes > 0 else {
+                        return StorageUsage(label: String(localized: "filter_downloaded"), canRemove: true)
+                    }
+                    return StorageUsage.bytes(bytes)
+                }.value
+            },
+            remove: { try await separation.removeModel() }
+        )
+        .disabled(separation.isRemovingModel)
+    }
+}
+
+struct KaraokeSeparationCacheRow: View {
+    var body: some View {
+        let separation = KaraokeSeparationService.shared
+        StorageRemovalRow(
+            title: String(localized: "karaoke_ai_cache"),
+            actionTitle: String(localized: "clear_cache"),
+            confirmation: String(localized: "karaoke_ai_cache_confirm"),
+            icon: "waveform.badge.mic", identifier: "settings.storage.karaokeCache",
+            revision: separation.cacheRevision,
+            usage: {
+                let bytes = try await Task.detached(priority: .utility) { try KaraokeSeparationService.cacheSizeBytes() }.value
+                return .bytes(bytes)
+            },
+            remove: { try await separation.clearCache() }
+        )
+        .disabled(separation.isRemovingModel)
+    }
+}
+
+private struct StorageUsage: Sendable {
+    let label: String
+    let canRemove: Bool
+
+    static func bytes(_ bytes: Int64) -> Self {
+        Self(label: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file), canRemove: bytes > 0)
+    }
+}
+
+private struct StorageRemovalRow<Revision: Equatable>: View {
+    let title: String
+    let actionTitle: String
+    let confirmation: String
+    let icon: String
+    let identifier: String
+    let revision: Revision
+    let usage: @MainActor () async throws -> StorageUsage
+    let remove: @MainActor () async throws -> Void
+    @State private var measured: StorageUsage?
+    @State private var isClearing = false
+    @State private var confirmsClear = false
+    @State private var failed = false
+    @State private var request = 0
+
     private var size: String {
         if isClearing { return "…" }
         if failed { return String(localized: "failed") }
-        guard let bytes else { return "…" }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return measured?.label ?? "…"
     }
 
     var body: some View {
         row
-            .disabled(isClearing || (!failed && (bytes ?? 0) == 0))
+            .disabled(isClearing || (!failed && measured?.canRemove != true))
             .task(id: revision) {
                 if !isClearing { await measure() }
             }
-            .alert("listening_history_cache", isPresented: $confirmsClear) {
-                Button("clear_cache", role: .destructive) { clear() }
+            .alert(title, isPresented: $confirmsClear) {
+                Button(actionTitle, role: .destructive) { clear() }
                 Button("cancel", role: .cancel) {}
             } message: {
-                Text("listening_history_cache_confirm")
+                Text(confirmation)
             }
     }
 
     @ViewBuilder private var row: some View {
         #if os(tvOS)
         TVSettingsNavigationRow(
-            icon: "clock.arrow.circlepath", title: String(localized: "listening_history_cache"),
+            icon: icon, title: title,
             value: size, trailing: failed ? "arrow.clockwise" : "trash", note: nil, kind: .general,
             action: selected
         )
-        .accessibilityIdentifier("tv.settings.storage.listeningHistoryCache")
+        .accessibilityIdentifier("tv.\(identifier)")
         #elseif os(macOS)
-        MacSTRow(String(localized: "listening_history_cache")) {
+        MacSTRow(title) {
             sizeLabel
-            MacSTButton(title: failed ? String(localized: "retry") : String(localized: "clear_cache"), action: selected)
+            MacSTButton(title: failed ? String(localized: "retry") : actionTitle, action: selected)
+                .accessibilityIdentifier(identifier)
         }
         #else
         HStack {
-            Label("listening_history_cache", systemImage: "clock.arrow.circlepath")
+            Label(title, systemImage: icon)
             Spacer()
             sizeLabel
             Button(role: failed ? nil : .destructive, action: selected) {
                 Image(systemName: failed ? "arrow.clockwise" : "trash")
                     .font(.caption)
             }
-            .accessibilityLabel(failed ? String(localized: "retry") : String(localized: "clear_cache"))
+            .accessibilityLabel(failed ? String(localized: "retry") : actionTitle)
+            .accessibilityIdentifier(identifier)
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
@@ -97,13 +202,9 @@ struct ListeningHistoryCacheRow: View {
         request &+= 1
         let current = request
         do {
-            let ledger = try await PlayHistoryStore.shared.historyDatabase()
-            var total = try await Task.detached(priority: .utility) { try ledger.cacheBytes() }.value
-            #if !os(tvOS)
-            total += try await serverStats?.cacheBytes() ?? 0
-            #endif
+            let total = try await usage()
             guard current == request, !Task.isCancelled else { return }
-            bytes = total
+            measured = total
             failed = false
         } catch {
             guard current == request, !Task.isCancelled else { return }
@@ -118,11 +219,7 @@ struct ListeningHistoryCacheRow: View {
         Task {
             defer { isClearing = false }
             do {
-                let ledger = try await PlayHistoryStore.shared.historyDatabase()
-                try await Task.detached(priority: .utility) { try ledger.clearCache() }.value
-                #if !os(tvOS)
-                try await serverStats?.clearCache()
-                #endif
+                try await remove()
                 await measure()
             } catch {
                 failed = true

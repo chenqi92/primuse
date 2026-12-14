@@ -131,6 +131,68 @@ final class SearchExperienceUITests: XCTestCase {
         attach(app, "settings-search-results")
     }
 
+    func testKaraokeCacheSearchOpensStorageWithoutClearingSongs() {
+        continueAfterFailure = false
+        let app = searchApp(navigationMode: "standard")
+        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "settings"
+        app.launch()
+        defer { app.terminate() }
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText("karaoke")
+        let result = app.buttons["settings.result.storage.clearKaraokeCache"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        result.tap()
+
+        XCTAssertTrue(app.navigationBars["存储管理"].waitForExistence(timeout: 8))
+        let clear = app.buttons["settings.storage.karaokeCache"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["AI 分离缓存"].exists)
+        attach(app, "storage-karaoke-cache")
+        if clear.isEnabled {
+            clear.tap()
+            let alert = app.alerts["AI 分离缓存"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            XCTAssertTrue(alert.buttons["清除缓存"].exists)
+            alert.buttons["取消"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(clear.isEnabled)
+        }
+    }
+
+    func testKaraokeModelSearchOpensItsOwnStorageRow() {
+        continueAfterFailure = false
+        let app = searchApp(navigationMode: "standard")
+        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "settings"
+        app.launch()
+        defer { app.terminate() }
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText("卸载模型")
+        let result = app.buttons["settings.result.storage.removeKaraokeModel"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        result.tap()
+        XCTAssertTrue(app.navigationBars["存储管理"].waitForExistence(timeout: 8))
+        let remove = app.buttons["settings.storage.karaokeModel"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["AI 分离模型"].exists)
+        XCTAssertTrue(app.buttons["settings.storage.karaokeCache"].exists)
+        if remove.isEnabled {
+            remove.tap()
+            let alert = app.alerts["AI 分离模型"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            XCTAssertTrue(alert.buttons["删除 AI 模型"].exists)
+            alert.buttons["取消"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        } else {
+            XCTAssertTrue(app.staticTexts["未下载"].waitForExistence(timeout: 5))
+        }
+        attach(app, "storage-karaoke-model")
+    }
+
     func testSettingsSearchReturnsToStableRoot() {
         verifySettingsSearchReturn(navigationMode: "standard")
     }

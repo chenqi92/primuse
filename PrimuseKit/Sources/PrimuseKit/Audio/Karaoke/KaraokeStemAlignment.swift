@@ -396,19 +396,23 @@ public enum KaraokeStemFile {
 public struct KaraokeStemLockPolicy: Equatable, Sendable {
     /// Offset currently trusted (stem index minus input index).
     public private(set) var lockedDelta: Int?
+    /// Allowed sample jitter between two agreeing correlation peaks (e.g. 44.1 → 48 kHz resampling).
+    public let tolerance: Int
     private var candidate: Int?
 
-    public init() {}
+    public init(tolerance: Int = 0) {
+        self.tolerance = max(0, tolerance)
+    }
 
     /// Feeds one match (already converted to an offset); returns the offset
     /// to publish when the lock is established or moves.
     public mutating func record(delta: Int) -> Int? {
-        if delta == lockedDelta {
+        if let lockedDelta, abs(delta - lockedDelta) <= tolerance {
             candidate = nil
             return nil
         }
-        if delta == candidate {
-            candidate = nil
+        if let candidate, abs(delta - candidate) <= tolerance {
+            self.candidate = nil
             lockedDelta = delta
             return delta
         }

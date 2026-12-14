@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "सिस्टम ने डाउनलोड शुरू नहीं किया। नेटवर्क कनेक्शन जाँचें और फिर से कोशिश करें।";
 "asset_pack_download_stalled" = "डाउनलोड बहुत देर से आगे नहीं बढ़ा। नेटवर्क कनेक्शन जाँचें और फिर से कोशिश करें।";
 "karaoke_ai_preparing" = "तैयार हो रहा है…";
-"karaoke_ai_clear_cache_format" = "अलग किए गए गाने हटाएँ (%@)";
+"karaoke_ai_model" = "AI से ट्रैक अलग करने का मॉडल";
+"karaoke_ai_model_absent" = "डाउनलोड नहीं किया गया";
+"karaoke_ai_remove_model_confirm" = "इस डिवाइस पर AI से ट्रैक अलग करना बंद हो जाएगा। गाने और अलग किए गए ट्रैक सुरक्षित रहेंगे। दोबारा इस्तेमाल के लिए मॉडल फिर से डाउनलोड करना होगा।";
+"karaoke_ai_cache" = "AI से अलग किए गए ट्रैक का कैश";
+"karaoke_ai_cache_confirm" = "चल रही प्रक्रिया रुक जाएगी और इस डिवाइस के सभी गानों के अलग किए गए ट्रैक हट जाएँगे। मूल गाने और मॉडल सुरक्षित रहेंगे।";
 "karaoke_ai_remove_model" = "AI मॉडल हटाएँ";
 "karaoke_ai_update_model" = "AI मॉडल अपडेट करें";
 "karaoke_ai_check_update" = "मॉडल अपडेट की जाँच करें";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "सिस्टम सेटिंग में iCloud की जगह ख़ाली करें या प्लान बढ़ाएँ। और कुछ नहीं करना; सिंक अपने-आप फिर शुरू होगा।";
 "notice_subtitle_library" = "लाइब्रेरी";
 "notice_subtitle_icloud" = "iCloud सिंक";
+
+"sing_along_enter_stage" = "स्टेज";
+"sing_along_preset_guide" = "गाइड";
+"sing_along_preset_original" = "ओरिजिनल";
+"sing_along_hold_to_sing" = "गाने के लिए दबाए रखें";
+"sing_along_hold_to_sing_hint" = "बदलने के लिए टैप करें; रिकॉर्ड करने के लिए दबाए रखें और लॉक करने के लिए ऊपर स्लाइड करें।";
+"sing_along_slide_up_to_lock" = "लॉक करने के लिए ऊपर स्लाइड करें";
+"sing_along_release_to_lock" = "लॉक करने के लिए छोड़ें";
+"sing_along_release_to_finish" = "समाप्त करने के लिए छोड़ें";
+"sing_along_lock_singing" = "रिकॉर्डिंग लॉक करें";
+"sing_along_preview_take" = "सुनें";
+"sing_along_stop_preview" = "रोकें";
+"sing_along_sing_again" = "फिर से गाएँ";
+
 "prewarm_queue_head_info" = "तुरंत ट्रैक बदलने के लिए कतार के आगामी गानों को पहले से प्रीलोड और कैश करता है।";
 "playback_priority_mode_title" = "प्लेबैक प्राथमिकता शेड्यूलिंग";
 "playback_priority_mode_info" = "सक्रिय प्लेबैक के दौरान कम-विलंबता सिस्टम शेड्यूलिंग बनाए रखता है और लाउडनेस विश्लेषण, ट्रैक संरचना स्कैन तथा सुझाव रिफ़्रेश जैसे बैकग्राउंड कार्यों को पॉज़ होने तक धीमा रखता है।";

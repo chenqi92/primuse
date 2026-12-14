@@ -5390,7 +5390,11 @@
 "asset_pack_download_not_started" = "O sistema não iniciou o download. Verifique sua conexão e tente novamente.";
 "asset_pack_download_stalled" = "O download ficou muito tempo sem avançar. Verifique sua conexão e tente novamente.";
 "karaoke_ai_preparing" = "Preparando…";
-"karaoke_ai_clear_cache_format" = "Limpar músicas separadas (%@)";
+"karaoke_ai_model" = "Modelo de separação por IA";
+"karaoke_ai_model_absent" = "Não baixado";
+"karaoke_ai_remove_model_confirm" = "A separação por IA será interrompida neste dispositivo. As músicas e as faixas separadas serão mantidas. Para voltar a usar o modelo, será preciso baixá-lo novamente.";
+"karaoke_ai_cache" = "Cache de separação por IA";
+"karaoke_ai_cache_confirm" = "A separação em andamento será interrompida e as faixas separadas de todas as músicas deste dispositivo serão apagadas. As músicas originais e o modelo serão mantidos.";
 "karaoke_ai_remove_model" = "Remover modelo de IA";
 "karaoke_ai_update_model" = "Atualizar modelo de IA";
 "karaoke_ai_check_update" = "Verificar atualização do modelo";
@@ -8982,6 +8986,20 @@
 "notice_icloud_full_next" = "Libere espaço no iCloud ou mude de plano nos Ajustes do sistema. Nada mais é necessário; a sincronização volta sozinha.";
 "notice_subtitle_library" = "Biblioteca";
 "notice_subtitle_icloud" = "Sincronização do iCloud";
+
+"sing_along_enter_stage" = "Palco";
+"sing_along_preset_guide" = "Guia";
+"sing_along_preset_original" = "Original";
+"sing_along_hold_to_sing" = "Segure para cantar";
+"sing_along_hold_to_sing_hint" = "Toque para alternar; segure para cantar e deslize para cima para travar.";
+"sing_along_slide_up_to_lock" = "Deslize para cima para travar";
+"sing_along_release_to_lock" = "Solte para travar";
+"sing_along_release_to_finish" = "Solte para concluir";
+"sing_along_lock_singing" = "Travar gravação";
+"sing_along_preview_take" = "Ouvir";
+"sing_along_stop_preview" = "Parar";
+"sing_along_sing_again" = "Cantar novamente";
+
 "prewarm_queue_head_info" = "Pré-carrega e armazena em cache as próximas faixas da fila com antecedência para trocas instantâneas.";
 "playback_priority_mode_title" = "Prioridade de reprodução";
 "playback_priority_mode_info" = "Mantém o escalonamento de baixa latência durante a reprodução ativa e reduz tarefas em segundo plano como análise de volume, estrutura e atualização de recomendações até pausar.";

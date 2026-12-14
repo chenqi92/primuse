@@ -39,6 +39,24 @@ struct AssetPackDownloadWatchTests {
         #expect(state.lastFraction == 0.4)
     }
 
+    @Test func duplicateNotificationsDoNotHideStalledTransfers() {
+        let start = ContinuousClock.now
+        let timeout: Duration = .seconds(120)
+        var state = AssetPackDownloadProgressState(startedAt: start)
+        state.record(.began, at: start)
+        state.record(.progress(0), at: start + .seconds(30))
+        state.record(.paused, at: start + .seconds(60))
+        state.record(.began, at: start + .seconds(90))
+        state.record(.progress(0), at: start + .seconds(119))
+        #expect(state.stall(at: start + timeout, stallTimeout: timeout)?.lastFraction == 0)
+        state.record(.progress(0.6), at: start + .seconds(121))
+        state.record(.progress(0.4), at: start + .seconds(200))
+        state.record(.progress(0.6), at: start + .seconds(230))
+        state.record(.progress(.nan), at: start + .seconds(239))
+        #expect(state.stall(at: start + .seconds(240), stallTimeout: timeout) == nil)
+        #expect(state.stall(at: start + .seconds(241), stallTimeout: timeout)?.lastFraction == 0.6)
+    }
+
     @Test func returnsWhenTheDownloadFinishesAndRelaysProgress() async throws {
         let (events, continuation) = AsyncStream.makeStream(of: AssetPackDownloadEvent.self)
         let fractions = Fractions()

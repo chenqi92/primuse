@@ -116,4 +116,44 @@ final class KaraokeStageRenderingTests: XCTestCase {
             add(attachment)
         }
     }
+
+    @MainActor
+    func testQuickSingHUDAndTakeReviewCardRenderLiquidGlassStates() throws {
+        let liveHUD = SingAlongLiveSingingHUD(
+            phase: .singing(isLocked: true, willLockOnRelease: false),
+            elapsedSeconds: 14,
+            liveScore: 93,
+            isVoiceDetected: true,
+            isOnPitch: true,
+            onLock: {},
+            onCancel: {},
+            onFinish: {}
+        )
+        let hudRenderer = ImageRenderer(content: liveHUD.padding(16).frame(width: 360, height: 140))
+        hudRenderer.scale = 1
+        XCTAssertNotNil(hudRenderer.uiImage)
+
+        let take = KaraokeQuickSingController.Take(
+            id: UUID(),
+            songID: "song-1",
+            songTitle: "夜曲",
+            artistName: "周杰伦",
+            songStartTime: 42,
+            duration: 18,
+            scoreResult: .init(score: 92, grade: .s, isPitchJudged: true, voicedFrames: 180),
+            recordingURL: URL(fileURLWithPath: "/tmp/quicksing-test.m4a")
+        )
+        let reviewCard = SingAlongTakeReviewCard(
+            take: take,
+            isPreviewPlaying: true,
+            previewProgress: 0.45,
+            onTogglePreview: {},
+            onSingAgain: {},
+            onDelete: {},
+            onDismiss: {}
+        )
+        let cardRenderer = ImageRenderer(content: reviewCard.padding(16).frame(width: 360, height: 220))
+        cardRenderer.scale = 1
+        XCTAssertNotNil(cardRenderer.uiImage)
+    }
 }
