@@ -176,6 +176,7 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
     private var animatedArtworkEnabled = PlayerAppearancePreferences.animatedArtworkEnabledByDefault
     @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
     private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
+    @AppStorage(TVPlaybackAudioInfo.showsFullSpecsKey) private var showsFullSpecs = false
     @State private var backdropSettings = PlayerBackdropSettingsStore.shared
     @State private var backdropCache = TVAlbumBackdropCache.shared
 
@@ -216,6 +217,9 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
                         }
                     )
                 )
+                settingDivider
+                toggleRow("waveform", PMString("ext.tv.audio.fullSpecs"), isOn: $showsFullSpecs)
+                    .accessibilityIdentifier("tv.player.showsFullSpecs")
             }
             TVSettingsSection(String(localized: "storage_management")) {
                 navRow("photo.stack", String(localized: "player_backdrop_cache_title"),
@@ -225,6 +229,10 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
                     pageState.showsBackdropCache = true
                 }
                 .accessibilityIdentifier("tv.settings.storage.backdropCache")
+                settingDivider
+                KaraokeModelStorageRow()
+                settingDivider
+                KaraokeSeparationCacheRow()
                 settingDivider
                 ListeningHistoryCacheRow()
             }

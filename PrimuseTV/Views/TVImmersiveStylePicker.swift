@@ -13,6 +13,7 @@ struct TVFullscreenEffectPicker: View {
     @Binding var lyricsMotionEnabled: Bool
     let onDismiss: () -> Void
 
+    @AppStorage(TVPlaybackAudioInfo.showsFullSpecsKey) private var showsFullSpecs = false
     @AppStorage(AppThemePreferences.accentHexKey)
     private var accentHex = AppThemePreferences.defaultAccentHex
     @AppStorage(AppThemePreferences.coverDrivenAmbientKey)
@@ -47,7 +48,7 @@ struct TVFullscreenEffectPicker: View {
             title: title,
             artist: np.artist,
             album: np.album,
-            format: TVImmersivePlayerView.formatLine(np, store: store),
+            format: TVPlaybackAudioInfo(playing: np, song: store.library.song(id: np.songID)).stageText(showSpecs: showsFullSpecs),
             artwork: { side in AnyView(TVEffectPreviewArtwork(nowPlaying: np, side: side)) }
         )
     }

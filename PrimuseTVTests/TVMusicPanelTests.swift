@@ -7,6 +7,132 @@ import PrimuseKit
 
 @MainActor
 final class TVMusicPanelTests: XCTestCase {
+    private func qualitySong(_ format: AudioFormat, rate: Int, depth: Int?, kbps: Int) -> Song {
+        let id = "audio-" + format.rawValue
+        return Song(id: id, title: "云层以南", albumTitle: "远岸来信 · 录音室特别版", artistName: "潮汐乐团",
+                    duration: 231, fileFormat: format, filePath: "/music/\(id).\(format.rawValue)",
+                    sourceID: "collection", fileSize: 40_745_600, bitRate: kbps, sampleRate: rate, bitDepth: depth)
+    }
+
+    private func playing(_ song: Song) -> TVNowPlaying {
+        var np = TVNowPlaying.none
+        np.songID = song.id
+        np.title = song.title
+        np.artist = song.artistName ?? ""
+        np.album = song.albumTitle ?? ""
+        np.format = song.codecFormat.displayName
+        np.sampleRate = Double(song.sampleRate ?? 0) / 1_000
+        np.bitrate = song.bitRate ?? 0
+        np.duration = song.duration
+        return np
+    }
+
+    func testAudioBadgesRequireRealLosslessDepthAndKeepAllDetails() {
+        func info(_ song: Song) -> TVPlaybackAudioInfo { TVPlaybackAudioInfo(playing: playing(song), song: song) }
+        let cd = info(qualitySong(.wav, rate: 44_100, depth: 16, kbps: 1411))
+        XCTAssertEqual(cd.tier, .cd)
+        XCTAssertEqual(cd.specs(), "WAV · 16 bit / 44.1 kHz · 1411 kbps")
+        XCTAssertEqual(cd.specs(outputRate: 48_000), "WAV · 16 bit / 44.1 → 48 kHz · 1411 kbps")
+        XCTAssertEqual(cd.stageText(showSpecs: false), cd.tier.title)
+        XCTAssertTrue(cd.stageText(showSpecs: true).contains("44.1 kHz"))
+        var master = qualitySong(.flac, rate: 96_000, depth: 24, kbps: 2713)
+        XCTAssertEqual(info(master).tier, .highResolution)
+        XCTAssertEqual(info(master).stageText(showSpecs: false), "HI-RES")
+        XCTAssertEqual(info(master).specs(), "FLAC · 24 bit / 96 kHz · 2713 kbps")
+        master.effectiveBitDepth = 16
+        XCTAssertEqual(info(master).tier, .lossless)
+        XCTAssertTrue(info(master).depthDetail?.contains("16 bit") == true)
+        XCTAssertTrue(info(master).depthDetail?.contains("24 bit") == true)
+        XCTAssertEqual(info(qualitySong(.wav, rate: 48_000, depth: 16, kbps: 1411)).tier, .lossless)
+        XCTAssertEqual(info(qualitySong(.aiff, rate: 48_000, depth: 32, kbps: 3072)).tier, .highResolution)
+        for format: AudioFormat in [.mp3, .aac] {
+            XCTAssertEqual(info(qualitySong(format, rate: 96_000, depth: 24, kbps: 320)).tier, .standard)
+        }
+        var container = qualitySong(.m4a, rate: 44_100, depth: 24, kbps: 1120)
+        container.audioCodec = .alac
+        XCTAssertEqual(info(container).tier, .highResolution)
+        XCTAssertEqual(info(container).format, "ALAC (M4A)")
+        container.audioCodec = .aac
+        XCTAssertEqual(info(container).tier, .standard)
+        XCTAssertEqual(info(qualitySong(.dsf, rate: 2_822_400, depth: 1, kbps: 5645)).tier, .dsd)
+    }
+
+    func testAudioBadgeDoesNotInventDetailsForMissingTagsOrAnotherTrack() {
+        let previous = qualitySong(.flac, rate: 96_000, depth: 24, kbps: 2713)
+        var np = TVNowPlaying.none
+        np.songID = "unindexed"
+        np.format = "WAV"
+        np.bitrate = 1411
+        let partial = TVPlaybackAudioInfo(playing: np, song: previous)
+        XCTAssertEqual(partial.tier, .cd)
+        XCTAssertNil(partial.depthDetail)
+        XCTAssertEqual(partial.specs(), "WAV · 1411 kbps")
+        np.sampleRate = 48
+        XCTAssertEqual(TVPlaybackAudioInfo(playing: np, song: nil).tier, .lossless)
+        np.format = "AAC"
+        np.songID = TVStore.appleMusicCatalogSongID("sample")
+        let managed = TVPlaybackAudioInfo(playing: np, song: nil)
+        XCTAssertEqual(managed.tier, .appleMusic)
+        XCTAssertTrue(managed.specs().isEmpty)
+        let unknown = TVPlaybackAudioInfo(playing: .none, song: nil)
+        XCTAssertEqual(unknown.tier, .unknown)
+        XCTAssertTrue(unknown.specs().isEmpty)
+    }
+
+    func testAudioBadgePlayerDetailsAndFullSpecsHaveFocus() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(MusicSource(id: "collection", name: "Collection", type: .local))
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        let songs = [qualitySong(.wav, rate: 44_100, depth: 16, kbps: 1411),
+                     qualitySong(.flac, rate: 96_000, depth: 24, kbps: 2713),
+                     qualitySong(.mp3, rate: 44_100, depth: nil, kbps: 320)]
+        library.addSongs(songs)
+        await library.waitForPendingIndex()
+        store.queue = songs.map(\.id)
+        store.hasNowPlaying = true
+        defaults.set(FullscreenPlayerEffect.coverGallery.rawValue, forKey: FullscreenPlayerEffect.storageKey)
+        for (index, song) in songs.enumerated() {
+            store.queueIndex = index
+            store.nowPlaying = playing(song)
+            let key = song.fileFormat.rawValue
+            try await checkPage(TVNowPlayingView(), named: "Badge-" + key, store: store, defaults: defaults)
+            if index < 2 {
+                try await checkPage(TVAudioDetailsView(), named: "AudioDetails-" + key, store: store, defaults: defaults)
+            }
+            if index == 1 {
+                try await checkPage(TVImmersivePlayerView(), named: "ImmersiveBadge", store: store, defaults: defaults)
+            }
+        }
+        defaults.set(true, forKey: TVPlaybackAudioInfo.showsFullSpecsKey)
+        defaults.set(true, forKey: TVTuningView.pinKey)
+        store.queueIndex = 1
+        store.nowPlaying = playing(songs[1])
+        store.nowPlaying.title = "从暮色苍茫的河岸出发，去看冰川尽头第一次升起的太阳"
+        store.nowPlaying.album = "远岸来信 · 录音室特别版 · 附加现场录音与未收录曲目（全长混音版）"
+        try await checkPage(TVNowPlayingView(), named: "FullSpecs", store: store, defaults: defaults)
+        try await checkPage(TVAudioDetailsView(), named: "PinnedDetails", store: store, defaults: defaults)
+        let sound = TVSoundSettings(defaults: defaults, control: TVDSPControl())
+        sound.selectSpeaker(try XCTUnwrap(TVSpeakerCatalog.search("天龙 AVR X3800H").first))
+        sound.profile.select(.jazz)
+        try await checkPage(TVTuningView(sound: sound), named: "PlayingTuning", store: store, defaults: defaults)
+        try await checkPage(TVSettingsPlayerPane(pageState: TVSettingsPageState()).frame(width: 900)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(TVColor.bg),
+                            named: "SpecsSettings", store: store, defaults: defaults)
+        store.engine.stop()
+        await library.stopCatalogMirror()
+    }
+
     func testSpeakerLookupHandlesBrandAliasesAndReceiverVariants() throws {
         let catalog = TVSpeakerCatalog.models
         XCTAssertEqual(Set(catalog.map(\.id)).count, catalog.count)
@@ -131,6 +257,14 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertFalse(sound.profile.enabled)
         sound.profile.select(try XCTUnwrap(sound.speaker?.kind.listeningPreset))
         try await checkPage(TVSoundView(sound: sound), named: "SpeakerEQ", store: store, defaults: defaults)
+        defaults.set(true, forKey: TVTuningView.pinKey)
+        try await checkPage(TVSoundView(sound: sound), named: "PinnedTuning", store: store, defaults: defaults)
+        sound.profile.startOverlay()
+        sound.profile.filters[0].gain = -2.5
+        for panel in TVTuningView.Panel.allCases {
+            try await checkPage(TVTuningView(sound: sound, panel: panel), named: "Tuning-\(panel.rawValue)",
+                                store: store, defaults: defaults)
+        }
         store.engine.stop()
         await library.stopCatalogMirror()
     }
@@ -250,6 +384,10 @@ final class TVMusicPanelTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(550))
         host.view.layoutIfNeeded()
+        for _ in 0..<20 {
+            if UIFocusSystem.focusSystem(for: host.view)?.focusedItem != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertNotNil(UIFocusSystem.focusSystem(for: host.view)?.focusedItem, name)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 0.65

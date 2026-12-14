@@ -3,51 +3,6 @@ import AVFoundation
 import Observation
 import PrimuseKit
 
-struct TVSoundProfile: Codable, Equatable, Sendable {
-    var enabled = false
-    var graphic = EQPreset.flat
-    var custom = EQPreset.custom(bands: EQPreset.flat.bands)
-    var usesPEQ = false
-    var filters = [PEQFilter(kind: .peak, frequency: 1_000, gain: 0, q: 1)]
-    var trimDB: Double = 0
-    var compressor = false
-    var threshold: Double = -18
-    var limiter = true
-
-    var isValid: Bool {
-        graphic.parametric == nil && graphic.isValid && custom.parametric == nil && custom.isValid
-            && ParametricEQ(filters: filters).isValid && (-12...0).contains(trimDB)
-            && (-36 ... -3).contains(threshold)
-    }
-
-    var preset: EQPreset {
-        usesPEQ ? EQPreset(id: "tv.peq", name: "PEQ", bands: [], parametric: .init(filters: filters)) : graphic
-    }
-
-    mutating func select(_ preset: EQPreset) {
-        guard preset.isValid, preset.parametric == nil else { return }
-        graphic = preset
-        usesPEQ = false
-        enabled = true
-    }
-
-    mutating func setBand(_ index: Int, gain: Float) {
-        guard graphic.bands.indices.contains(index), gain.isFinite else { return }
-        var bands = graphic.bands
-        bands[index] = min(PrimuseConstants.eqMaxGain, max(PrimuseConstants.eqMinGain, gain))
-        custom = .custom(bands: bands)
-        select(custom)
-    }
-
-    func renderConfiguration(sampleRate: Double) -> EQRenderConfiguration? {
-        guard enabled else { return .flat }
-        guard isValid,
-              var config = EQRenderConfiguration.make(preset: preset, sampleRate: sampleRate, enabled: true) else { return nil }
-        config.preampDB += trimDB
-        return config
-    }
-}
-
 /// Several systems can share the same HDMI port. The route remembers which model the
 /// listener selected, while each model retains its own settings on that route.
 private struct TVSpeakerRoute: Codable {
@@ -73,12 +28,17 @@ final class TVSoundSettings {
     private let control: TVDSPControl
     private var profiles: [String: TVSoundProfile]
     private var speakers: [String: TVSpeakerRoute]
+    private var snapshots: [TVSoundSnapshot]
+    private var auditioning = false
     private(set) var outputID = ""
     private(set) var outputName = ""
 
     init(defaults: UserDefaults = .standard, control: TVDSPControl = .shared) {
         self.defaults = defaults
         self.control = control
+        snapshots = defaults.data(forKey: Self.snapshotKey).flatMap {
+            try? JSONDecoder().decode([TVSoundSnapshot].self, from: $0)
+        }?.filter { $0.profile.isValid } ?? []
         profiles = defaults.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode([String: TVSoundProfile].self, from: $0)
         }?.filter { $0.value.isValid } ?? [:]
@@ -97,6 +57,7 @@ extension TVSoundSettings {
     static let shared = TVSoundSettings()
     private static let key = "primuse.tv.dsp.profiles.v1"
     private static let speakerKey = "primuse.tv.dsp.speakers.v1"
+    private static let snapshotKey = "primuse.tv.dsp.snapshots.v1"
 
     func refreshOutput() {
         let output = AVAudioSession.sharedInstance().currentRoute.outputs.first
@@ -104,9 +65,10 @@ extension TVSoundSettings {
     }
 
     func setOutput(id: String, name: String) {
+        let changed = outputID != id
         outputID = id
         outputName = name
-        control.publish(profile)
+        if changed || !auditioning { endAudition() }
     }
 
     private var route: TVSpeakerRoute { speakers[outputID] ?? TVSpeakerRoute() }
@@ -121,6 +83,7 @@ extension TVSoundSettings {
     }
 
     var presetName: String {
+        if profile.stacked { return profile.graphic.localizedName + " + PEQ" }
         if let preset = speaker?.kind.listeningPreset, preset.id == profile.preset.id {
             return PMString("ext.tv.speaker.tuning", preset.name)
         }
@@ -184,7 +147,43 @@ extension TVSoundSettings {
 
     private func saveSpeakers() {
         if let data = try? JSONEncoder().encode(speakers) { defaults.set(data, forKey: Self.speakerKey) }
+        endAudition()
+    }
+
+    var requiresProcessing: Bool { auditioning || profile.enabled }
+    var displayRate: Double { control.displayRate }
+    var scope: TVSoundSnapshot.Scope { .init(output: outputID, speaker: route.activeID) }
+    var savedTunings: [TVSoundSnapshot] { snapshots.filter { $0.scope == scope } }
+
+    func audition(_ value: TVSoundProfile, matching reference: TVSoundProfile?) {
+        guard value.isValid, reference?.isValid != false else { return }
+        auditioning = true
+        control.publish(value, matching: reference)
+    }
+
+    func endAudition() {
+        auditioning = false
         control.publish(profile)
+    }
+
+    @discardableResult
+    func saveTuning(name: String, profile: TVSoundProfile) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard profile.isValid, !name.isEmpty, name.count <= 48, savedTunings.count < TVSoundSnapshot.limit,
+              !savedTunings.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return false }
+        snapshots.insert(.init(scope: scope, name: name, profile: profile), at: 0)
+        saveSnapshots()
+        return true
+    }
+
+    func removeTuning(_ id: UUID) {
+        let current = scope
+        snapshots.removeAll { $0.scope == current && $0.id == id }
+        saveSnapshots()
+    }
+
+    private func saveSnapshots() {
+        if let data = try? JSONEncoder().encode(snapshots) { defaults.set(data, forKey: Self.snapshotKey) }
     }
 }
 #endif

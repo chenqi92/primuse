@@ -57,6 +57,7 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
     @Environment(TVStore.self) private var store
     @AppStorage(SleepTimerSchedulePolicy.finishesTrackPreferenceKey) private var sleepFinishesTrack = false
     let np: TVNowPlaying
+    let artworkSize: CGFloat
     let isPlaying: Bool
     let isAnimationVisible: Bool
     let isFocused: Bool
@@ -64,7 +65,7 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
     let onShowMore: () -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.np.songID == rhs.np.songID && lhs.np.albumID == rhs.np.albumID
+        lhs.artworkSize == rhs.artworkSize && lhs.np.songID == rhs.np.songID && lhs.np.albumID == rhs.np.albumID
             && lhs.np.artist == rhs.np.artist && lhs.np.album == rhs.np.album
             && lhs.np.coverRef == rhs.np.coverRef && lhs.np.glyph == rhs.np.glyph
             && lhs.np.tint == rhs.np.tint && lhs.np.tint2 == rhs.np.tint2
@@ -79,7 +80,7 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             TVArtworkView(coverKey: np.albumID, artist: np.artist, album: np.album,
                           songID: np.songID, coverRef: np.coverRef,
                           tint: np.tint, tint2: np.tint2, glyph: np.glyph,
-                          size: 420, radius: 20,
+                          size: artworkSize, radius: 20,
                           presentationRole: .animatedHero,
                           animationRequiresPlayback: true,
                           isPlaying: isPlaying,
@@ -89,8 +90,7 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
                              accent: TVColor.focusRing, scale: 1.025, lift: 0)
                 .overlay(alignment: .bottomLeading) {
                     if isFocused {
-                        Text(PMString("ext.tv.nowPlaying.artworkHint"))
-                            .tvFont(.caption, weight: .medium)
+                        artworkHint
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.leading)
                             .padding(12)
@@ -103,6 +103,20 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
         .buttonStyle(TVBareButtonStyle())
         .contextMenu { menu }
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
+    }
+
+    private var artworkHint: some View {
+        let hint = PMString("ext.tv.nowPlaying.artworkHint")
+        let actions = hint.components(separatedBy: " · ")
+        return ViewThatFits(in: .horizontal) {
+            Text(verbatim: hint).fixedSize()
+            if actions.count == 3 {
+                Text(verbatim: actions[0] + "\n" + actions.dropFirst().joined(separator: " · ")).fixedSize()
+            }
+            Text(verbatim: actions.joined(separator: "\n"))
+                .lineLimit(5).minimumScaleFactor(0.85)
+        }
+        .tvFont(.meta, weight: .medium)
     }
 
     @State private var pendingPlaylistAdd: TVAddToPlaylistRequest?

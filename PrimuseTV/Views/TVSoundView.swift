@@ -9,6 +9,8 @@ struct TVSoundView: View {
     @State private var band = 5
     @State private var filterIndex = 0
     @State private var showsSpeakers = false
+    @State private var showsTuning = false
+    @AppStorage(TVTuningView.pinKey) private var pinTuning = false
     @FocusState private var focusedBand: Int?
     @FocusState private var focusedPreset: String?
 
@@ -37,6 +39,14 @@ struct TVSoundView: View {
                         band = 5
                         filterIndex = 0
                     }
+                    Menu {
+                        Button(PMString("ext.tv.tune.title"), systemImage: "slider.horizontal.2.square") {
+                            showsTuning = true
+                        }
+                        Toggle(PMString("ext.tv.tune.pin"), isOn: $pinTuning)
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel(Text("more"))
+                    .accessibilityIdentifier("tv.dsp.more")
                 }
                 .focusSection()
                 HStack(alignment: .top, spacing: 54) {
@@ -87,6 +97,7 @@ struct TVSoundView: View {
         }
         .onExitCommand { dismiss() }
         .tvFullScreenCover(isPresented: $showsSpeakers) { TVSpeakerPicker(sound: sound) }
+        .tvFullScreenCover(isPresented: $showsTuning) { TVTuningView(sound: sound) }
         .onChange(of: sound.speaker?.id) { _, _ in
             band = 5
             filterIndex = 0
@@ -130,6 +141,12 @@ struct TVSoundView: View {
                     value.enabled = true
                     value.usesPEQ = true
                     sound.profile = value
+                }
+                if pinTuning {
+                    TVPillButton(title: PMString("ext.tv.tune.title"), systemImage: "slider.horizontal.2.square") {
+                        showsTuning = true
+                    }
+                    .accessibilityIdentifier("tv.dsp.advanced")
                 }
                 Divider().padding(.vertical, 4)
                 if let preset = sound.speaker?.kind.listeningPreset {
@@ -219,7 +236,7 @@ struct TVSoundView: View {
             HStack(spacing: 24) {
                 Menu {
                     ForEach(profile.filters.indices, id: \.self) { i in
-                        Button(String("#\(i + 1)   \(Int(profile.filters[i].frequency)) Hz")) { filterIndex = i }
+                        Button(String("#\(i + 1)   \(Int(profile.filters[i].frequency)) Hz") + (profile.filters[i].enabled ? "" : " · OFF")) { filterIndex = i }
                     }
                 } label: { Text(verbatim: "#\(filter + 1) / \(profile.filters.count)") }
                 Menu {

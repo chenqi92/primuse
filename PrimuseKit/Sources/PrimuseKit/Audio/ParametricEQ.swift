@@ -148,12 +148,7 @@ public struct EQRenderConfiguration: Sendable, Equatable {
             filters = peq.filters.filter(\.enabled).map { EQBiquad(filter: $0, sampleRate: sampleRate) }
             requestedPreamp = peq.preamp
         } else {
-            filters = zip(preset.bands, PrimuseConstants.eqBandFrequencies).compactMap { gain, frequency in
-                guard Double(frequency) < sampleRate * 0.5, gain != 0 else { return nil }
-                let w = 2 * Double.pi * Double(frequency) / sampleRate
-                let q = 1 / (2 * sinh(log(2) / 2 * Double(PrimuseConstants.eqDefaultBandwidth) * w / sin(w)))
-                return EQBiquad(filter: PEQFilter(kind: .peak, frequency: Double(frequency), gain: Double(gain), q: q), sampleRate: sampleRate)
-            }
+            filters = graphicFilters(bands: preset.bands, sampleRate: sampleRate)
             requestedPreamp = 0
         }
         let peak = preset.parametric == nil
@@ -166,8 +161,17 @@ public struct EQRenderConfiguration: Sendable, Equatable {
         return EQRenderConfiguration(filters: filters, preampDB: min(0, requestedPreamp, safety))
     }
 
+    static func graphicFilters(bands: [Float], sampleRate: Double) -> [EQBiquad] {
+        zip(bands, PrimuseConstants.eqBandFrequencies).compactMap { gain, frequency in
+            guard Double(frequency) < sampleRate * 0.5, gain != 0 else { return nil }
+            let w = 2 * Double.pi * Double(frequency) / sampleRate
+            let q = 1 / (2 * sinh(log(2) / 2 * Double(PrimuseConstants.eqDefaultBandwidth) * w / sin(w)))
+            return EQBiquad(filter: PEQFilter(kind: .peak, frequency: Double(frequency), gain: Double(gain), q: q), sampleRate: sampleRate)
+        }
+    }
+
     public static func peakGainDB(filters: [EQBiquad], sampleRate: Double) -> Double {
-        guard !filters.isEmpty else { return 0 }
+        guard filters.contains(where: { $0 != EQBiquad() }) else { return 0 }
         func response(_ f: Double) -> Double { filters.reduce(0) { $0 + $1.gainDB(frequency: f, sampleRate: sampleRate) } }
         // Scan the whole digital spectrum, including shelf plateaus, then refine each local maximum.
         let upper = sampleRate * 0.5

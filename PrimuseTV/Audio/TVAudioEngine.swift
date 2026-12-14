@@ -349,11 +349,11 @@ extension TVAudioEngine {
     /// 能不能变速:AVPlayer 用自带的变速,SFB / FFmpeg 解码的文件经 `TVSFBEngine` 里的变速单元;
     /// 直播与外部驱动(AirPlay 接管)按 1× 播。
     var supportsDSP: Bool { !isExternallyDriven && !isVideoMode && !isLiveStream && !usingLivePCM }
-    private var needsDSP: Bool { supportsDSP && TVSoundSettings.shared.profile.enabled }
+    private var needsDSP: Bool { supportsDSP && TVSoundSettings.shared.requiresProcessing }
 
     private func observeDSP() {
         withObservationTracking {
-            _ = TVSoundSettings.shared.profile.enabled
+            _ = TVSoundSettings.shared.requiresProcessing
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

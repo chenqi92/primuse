@@ -197,6 +197,8 @@ struct TVImmersivePlayerView: View {
     /// 控件排 / 风格选择器正在收起:先不接焦点,焦点落到别处以后才开始淡出(见 `yieldChromeFocus`)。
     @State private var chromeYieldsFocus = false
     @State private var modePickerYieldsFocus = false
+    @State private var showsAudioDetails = false
+    @AppStorage(TVPlaybackAudioInfo.showsFullSpecsKey) private var showsFullSpecs = false
     @State private var showsQueue = false
     @State private var showsDiscPosition = false
     @State private var hasResolvedArtwork = true
@@ -519,6 +521,9 @@ struct TVImmersivePlayerView: View {
                 revealChrome(preferScrubber: true)
             }
         })
+        .tvFullScreenCover(isPresented: $showsAudioDetails, onDismiss: {
+            resumePresentation(after: .queueDismissed)
+        }) { TVAudioDetailsView().environment(store) }
         .tvFullScreenCover(isPresented: $showsQueue, onDismiss: {
             resumePresentation(after: .queueDismissed)
         }) {
@@ -556,6 +561,7 @@ struct TVImmersivePlayerView: View {
             }
             if initialPresentation.startsPresentationWork {
                 resumePresentationWork()
+                if showsChrome, !initialPresentation.showsEffectPicker, !isKaraokeActive { revealChrome() }
             }
             if initialPresentation.showsEffectPicker {
                 chromeTask?.cancel()
@@ -824,6 +830,13 @@ struct TVImmersivePlayerView: View {
     private func controls(metrics: ImmersiveStageMetrics) -> some View {
         VStack {
             HStack {
+                if !store.isLiveRadio && !store.currentItemIsSpokenWord {
+                    TVAudioQualityButton(compact: true, onInteraction: { scheduleChromeHide() }) {
+                        suspendPresentation(for: .queuePresented)
+                        showsAudioDetails = true
+                    }
+                    .modifier(TVSpeakerGlass(radius: 14))
+                }
                 Spacer()
                 Label(PMString("ext.tv.immersive.exitHint"), systemImage: "arrow.uturn.backward")
                     // 展示屏的字号统一走 metrics 等比缩放,与同屏其它文字保持一致
@@ -1202,7 +1215,7 @@ struct TVImmersivePlayerView: View {
             title: title.isEmpty ? ImmersiveDemoContent.title : title,
             artist: meaningful(np.artist, fallback: ""),
             album: meaningful(np.albumDisplayTitle, fallback: ""),
-            format: Self.formatLine(np, store: store),
+            format: TVPlaybackAudioInfo(playing: np, song: store.library.song(id: np.songID)).stageText(showSpecs: showsFullSpecs),
             isPlaying: store.isPlaying,
             progress: 0,
             trackNumber: 1,
@@ -1243,21 +1256,6 @@ struct TVImmersivePlayerView: View {
             || ["unknown", "unknown title", "unknown artist", "unknown album", "未知", "未知标题", "未知艺术家", "未知专辑"].contains(normalized)
             ? fallback
             : trimmed
-    }
-
-    /// 与 iPhone 沉浸页同一套规格串:格式按读出来的编码(M4A 里的 ALAC / AAC),
-    /// hi-res 按采样率与实际位深判,不再见 FLAC 就写 hi-res。效果选择器的预览卡片也用它。
-    static func formatLine(_ np: TVNowPlaying, store: TVStore) -> String {
-        let playingSampleRate = np.sampleRate > 0 ? Int((np.sampleRate * 1_000).rounded()) : nil
-        guard let song = store.library.song(id: np.songID) else {
-            return ImmersiveAudioSpec.line(format: np.format, sampleRate: playingSampleRate, bitDepth: nil)
-        }
-        return ImmersiveAudioSpec.line(
-            format: song.codecFormat.displayName,
-            sampleRate: song.sampleRate.flatMap { $0 > 0 ? $0 : nil } ?? playingSampleRate,
-            bitDepth: song.qualityBitDepth,
-            audioVariants: song.audioVariants
-        )
     }
 
     private var hasSynchronizedLyrics: Bool {

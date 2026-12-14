@@ -57,8 +57,6 @@ struct TVNowPlayingView: View {
     @State private var artworkDirectionalCommands = TVImmersiveDirectionalCommandState()
     @State private var showOptions = false
     @State private var showsAudioDetails = false
-    @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
-    private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
     /// 播放控制里的「歌词翻译」键打开的面板。
     @State private var showTranslation = false
     @State private var commentServerStore = CommentAPIServerStore.shared
@@ -75,9 +73,6 @@ struct TVNowPlayingView: View {
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
-    /// 和 iPhone、Mac 同一个键,经 iCloud 键值同步(启动时在 App 里登记)。
-    @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
-    private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
     /// 展开着的那一行提示点(正在走的前奏或间奏)。跟着歌词位置变,变的时候和滚动同一次动画,
     /// 下面几句被推开、拉回也走同一条曲线。
     @State private var expandedLyricsMarker: TVLyricsAnchor?
@@ -101,9 +96,6 @@ struct TVNowPlayingView: View {
     /// 最近一次遥控操作的时间戳。播放中静置一段时间自动进入沉浸展示。
     /// 只有底部浏览提示订阅时间变化，播放页其余部分按需读取。
     @State private var interactionClock = TVInteractionClock()
-    /// 输出路由变了(换 HDMI 口、接功放)就加一,让元信息行重读输出采样率 ——
-    /// AVAudioSession 的采样率不可观察。
-    @State private var outputRouteRevision = 0
     @Namespace private var playerFocus
     @FocusState private var focusedTransport: TVNowPlayingFocusTarget?
     @FocusState private var scrubberFocused: Bool
@@ -221,13 +213,6 @@ struct TVNowPlayingView: View {
             pdiag("tv nowPlaying appear showImmersive=\(showImmersive)")
             FullscreenPlayerEffectSync.shared.install()
         }
-        // 路由通知在系统的后台线程上发,先切回主线程再动状态。
-        .onReceive(
-            NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            outputRouteRevision &+= 1
-        }
         // 出现时和每一次新的请求(播放页里长按播放键)都按请求落焦点。
         .task(id: focusRequest?.serial) {
             guard let request = focusRequest else { return }
@@ -257,18 +242,7 @@ struct TVNowPlayingView: View {
             TVSongCommentsView().environment(store)
         }
         .tvFullScreenCover(isPresented: $showsAudioDetails, onDismiss: registerInteraction) {
-            VStack(alignment: .leading, spacing: 28) {
-                Text(store.nowPlaying.title).font(.title2).lineLimit(2)
-                Text(metadataLine(store.nowPlaying)).foregroundStyle(.secondary)
-                ReplayGainDetailsSection(
-                    info: store.replayGainPlaybackInfo,
-                    song: store.currentSongID.flatMap { store.library.song(id: $0) }
-                )
-                Button("close") { showsAudioDetails = false }
-                    .padding(.top, 20)
-            }
-            .frame(width: 650)
-            .padding(60)
+            TVAudioDetailsView().environment(store)
         }
         #if DEBUG
         .task {
@@ -758,7 +732,7 @@ struct TVNowPlayingView: View {
                 .tvFont(.cardTitle, weight: .regular)
                 .foregroundStyle(.white.opacity(0.74))
                 .padding(.top, 8)
-            audioInfoButton(np, color: .white.opacity(0.52))
+            audioInfoButton.environment(\.colorScheme, .dark)
                 .padding(.top, 5)
 
             Spacer(minLength: 0)
@@ -885,29 +859,34 @@ struct TVNowPlayingView: View {
             // 按封面 = 浏览这张专辑(货架);暂停交给遥控器的播放键,确认键不再重复它。
             // 封面和长按菜单是单独的视图:这里每拍都随进度、歌词重算,菜单若跟着
             // 重建,打开期间整块会一直闪。
-            TVNowPlayingArtworkButton(
-                np: np,
-                isPlaying: store.isPlaying,
-                isAnimationVisible: activePresentationCount == 0,
-                isFocused: focusedTransport == .songPrimary,
-                onOpenShelf: openShelf,
-                onShowMore: { showOptions = true }
-            )
-            .equatable()
-            .focused($focusedTransport, equals: .songPrimary)
-            .focusEffectDisabled()
-            .onMoveCommand(perform: handleArtworkMove)
-            .accessibilityLabel(Text(PMString("ext.tv.player.browse")))
-            .accessibilityHint(Text(PMString("ext.tv.nowPlaying.artworkHint")))
-            .accessibilityIdentifier("tv.nowPlaying.artworkControls")
-            .overlay(alignment: .topLeading) {
-                loadingStatus(showsVideoPreparation: true).padding(14)
+            GeometryReader { geometry in
+                TVNowPlayingArtworkButton(
+                    np: np, artworkSize: min(420, max(1, floor(geometry.size.height))),
+                    isPlaying: store.isPlaying,
+                    isAnimationVisible: activePresentationCount == 0,
+                    isFocused: focusedTransport == .songPrimary,
+                    onOpenShelf: openShelf,
+                    onShowMore: { showOptions = true }
+                )
+                .equatable()
+                .focused($focusedTransport, equals: .songPrimary)
+                .focusEffectDisabled()
+                .onMoveCommand(perform: handleArtworkMove)
+                .accessibilityLabel(Text(PMString("ext.tv.player.browse")))
+                .accessibilityHint(Text(PMString("ext.tv.nowPlaying.artworkHint")))
+                .accessibilityIdentifier("tv.nowPlaying.artworkControls")
+                .overlay(alignment: .topLeading) {
+                    loadingStatus(showsVideoPreparation: true).padding(14)
+                }
             }
+            .frame(width: 420)
+            .frame(minHeight: 232, idealHeight: 420, maxHeight: 420)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(np.title).tvFont(.pageTitle).tracking(-0.8)
                     .foregroundStyle(TVColor.text).lineLimit(2)
                 TVContentRatingBadge(songID: store.currentSongID)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 26)
             artistLine(np).padding(.top, 8)
             if store.isMedleyActive {
@@ -920,7 +899,7 @@ struct TVNowPlayingView: View {
                     .accessibilityIdentifier("tv.medley.continueFull")
                     .padding(.top, 12)
             }
-            audioInfoButton(np, color: TVColor.textFaint).padding(.top, 4)
+            audioInfoButton.padding(.top, 4)
 
             TVLibraryReviewControl(subject: .song(np.songID), onInteraction: registerInteraction)
                 .padding(.top, 16)
@@ -935,7 +914,7 @@ struct TVNowPlayingView: View {
                     .monospacedDigit().padding(.top, 14)
             }
 
-            Spacer(minLength: 24)
+            Spacer(minLength: 24).layoutPriority(-1)
             scrubber(immersiveDark: false).padding(.bottom, 18)
             transport(immersiveDark: false)
             shelfHandle.padding(.top, 14)
@@ -1238,49 +1217,8 @@ struct TVNowPlayingView: View {
         return [TVColor.bg.opacity(0.28), TVColor.bg.opacity(0.08), TVColor.bg.opacity(0.48)]
     }
 
-    private func audioInfoButton(_ np: TVNowPlaying, color: Color) -> some View {
-        TVFocusButton(radius: 12, scale: 1.025, lift: 0, action: {
-            registerInteraction()
-            showsAudioDetails = true
-        }, onFocusChanged: { focused in
-            if focused { registerInteraction() }
-        }) { focused in
-            HStack(spacing: 12) {
-                Text(metadataLine(np))
-                if showsReplayGainBadge, store.replayGainPlaybackInfo.showsBadge {
-                    ReplayGainBadge(
-                        info: store.replayGainPlaybackInfo,
-                        song: store.currentSongID.flatMap { store.library.song(id: $0) },
-                        tint: focused ? TVColor.onBrand : color
-                    )
-                }
-            }
-            .tvFont(.caption)
-            .foregroundStyle(focused ? TVColor.onBrand : color)
-            .padding(8)
-            .background(focused ? TVColor.brand : .clear, in: RoundedRectangle(cornerRadius: 12))
-        }
-        .accessibilityIdentifier("nowPlaying.audioInfo")
-        .accessibilityHint(Text("now_playing_audio_info_hint"))
-    }
-
-    private func metadataLine(_ np: TVNowPlaying) -> String {
-        // 还没读出来的码率/采样率是 0,不显示,免得出现「0 kbps · 0.0 kHz」。
-        var encoding: [String] = []
-        if !np.format.isEmpty { encoding.append(np.format) }
-        if np.bitrate > 0 { encoding.append("\(np.bitrate) kbps") }
-        // 「歌名下显示专辑名」关掉时音乐不写专辑;播客这一栏是节目名,照旧。
-        let album = showsAlbumInSubtitle || store.currentItemIsSpokenWord ? np.albumDisplayTitle : ""
-        var parts = [album, encoding.joined(separator: " ")]
-        _ = outputRouteRevision
-        // 输出被重采样(电视 / 功放接口跑在别的采样率)时写成「44.1 → 48 kHz」。
-        if let rate = OutputSampleRateTextPolicy.text(
-            sourceSampleRate: Int((np.sampleRate * 1_000).rounded()),
-            outputSampleRate: AVAudioSession.sharedInstance().sampleRate
-        ) {
-            parts.append(rate)
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    private var audioInfoButton: some View {
+        TVAudioQualityButton(onInteraction: registerInteraction) { showsAudioDetails = true }
     }
 
     private func scrubber(immersiveDark: Bool) -> some View {

@@ -2708,13 +2708,13 @@ struct PrimuseApp: App {
 private struct IOSAppRootContent: View {
     @AppStorage(AppThemePreferences.iOSAppearanceKey)
     private var appearanceRawValue = IOSAppearancePreference.system.rawValue
-
     var body: some View {
         let appearance = IOSAppearancePreference(rawValue: appearanceRawValue) ?? .system
         ContentView(homeModel: AppServices.shared.takeInitialHomeModel())
             .environment(\.pmIsPhoneIdiom, UIDevice.current.userInterfaceIdiom == .phone)
             .preferredColorScheme(appearance.colorScheme)
             .modifier(IOSWindowAppearanceModifier(preference: appearance))
+            .modifier(TVTuningRemotePresenter())
             .modifier(ExternalDisplaySceneAccessoryModifier())
             .modifier(MascotLaunchOverlayHost())
     }
@@ -3551,12 +3551,12 @@ private struct NowPlayingTransitionEvidenceHost: View {
     var body: some View {
         Group {
             if let fixturePlayer, let fixtureLibrary {
-                NowPlayingView()
-                    .environment(fixturePlayer)
-                    .environment(fixtureLibrary)
-            } else {
-                Color.black
-            }
+                Group {
+                    if ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_MINI_PLAYER"] == "1" { IOSAppRootContent() }
+                    else { NowPlayingView() }
+                }
+                .environment(fixturePlayer).environment(fixtureLibrary)
+            } else { Color.black }
         }
         .task {
             guard fixturePlayer == nil else { return }

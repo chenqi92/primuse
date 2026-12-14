@@ -15,20 +15,26 @@ final class TVDSPControl: @unchecked Sendable {
 
     private let lock = NSLock()
     private var profile = TVSoundProfile()
+    private var reference: TVSoundProfile?
     private var entries: [Entry] = []
 
-    func publish(_ profile: TVSoundProfile) {
+    func publish(_ profile: TVSoundProfile, matching reference: TVSoundProfile? = nil) {
         lock.withLock {
-            guard self.profile != profile else { return }
+            guard self.profile != profile || self.reference != reference else { return }
             self.profile = profile
+            self.reference = reference
             entries.removeAll { $0.processor == nil }
-            for entry in entries { entry.processor?.apply(profile) }
+            for entry in entries { entry.processor?.apply(profile, matching: reference) }
         }
+    }
+
+    var displayRate: Double {
+        lock.withLock { entries.reversed().lazy.compactMap { $0.processor?.rate }.first ?? 48_000 }
     }
 
     func register(_ processor: TVDSPProcessor) {
         lock.withLock {
-            processor.apply(profile)
+            processor.apply(profile, matching: reference)
             entries.removeAll { $0.processor == nil }
             entries.append(Entry(processor))
         }
@@ -40,11 +46,13 @@ final class TVDSPProcessor: @unchecked Sendable {
         var enabled = false
         var threshold: Float = 0
         var limiter = false
+        var deEss: Float = 0
     }
 
     private let mailbox = EQRenderMailbox()
     private let eq: EQRealtimeProcessor
-    private let rate: Double
+    private let reducer: TVSibilanceReducer
+    fileprivate let rate: Double
     private let channels: Int
     private let attack: Float
     private let release: Float
@@ -66,18 +74,20 @@ final class TVDSPProcessor: @unchecked Sendable {
         rate = format.mSampleRate
         channels = Int(format.mChannelsPerFrame)
         interleaved = !planar
+        reducer = TVSibilanceReducer(rate: rate, channels: channels)
         eq = EQRealtimeProcessor(mailbox: mailbox, sampleRate: rate, channels: channels)
         attack = Float(exp(-1 / (rate * 0.008)))
         release = Float(exp(-1 / (rate * 0.150)))
         control.register(self)
     }
 
-    fileprivate func apply(_ profile: TVSoundProfile) {
-        let config = profile.renderConfiguration(sampleRate: rate)
-        let enabled = profile.enabled && config != nil
+    fileprivate func apply(_ profile: TVSoundProfile, matching reference: TVSoundProfile?) {
+        let config = profile.audition(sampleRate: rate, against: reference)
+        let enabled = (profile.enabled || reference != nil) && config != nil
         let next = Dynamics(enabled: enabled,
-                            threshold: enabled && profile.compressor ? Float(pow(10, profile.threshold / 20)) : 0,
-                            limiter: enabled && profile.limiter)
+                            threshold: enabled && profile.enabled && profile.compressor ? Float(pow(10, profile.threshold / 20)) : 0,
+                            limiter: enabled && profile.enabled && profile.limiter,
+                            deEss: enabled && profile.enabled && rate > 13_000 ? Float(1 - pow(10, -profile.dynamicReductionDB / 20)) : 0)
         lock.withLock {
             mailbox.publish(config ?? .flat)
             pending = next
@@ -110,18 +120,25 @@ final class TVDSPProcessor: @unchecked Sendable {
                   Int(buffer.mDataByteSize) >= frames * stride * 4 else { return false }
         }
         let reset = startOfStream || resetOnStart
-        if reset { compression = 1; ceiling = 1 }
+        if reset { compression = 1; ceiling = 1; reducer.reset() }
+        let deEss = reducer.beginBlock(depth: current.deEss)
         resetOnStart = false
         eq.beginBlock(reset: reset)
         for frame in 0..<frames {
             var peak: Float = 0
+            var inputPeak: Float = 0
             for channel in 0..<channels {
                 let samples = list[interleaved ? 0 : channel].mData!.assumingMemoryBound(to: Float.self)
                 let i = interleaved ? frame * channels + channel : frame
-                let sample = eq.process(samples[i], channel: channel)
+                var sample = eq.process(samples[i], channel: channel)
+                if deEss {
+                    inputPeak = max(inputPeak, abs(sample))
+                    sample = reducer.filter(sample, channel: channel)
+                }
                 samples[i] = sample.isFinite ? sample : 0
                 peak = max(peak, abs(samples[i]))
             }
+            if deEss { reducer.update(peak: inputPeak, depth: current.deEss) }
             eq.endFrame()
             let target: Float = current.threshold > 0 && peak > current.threshold
                 ? powf(current.threshold / peak, 2.0 / 3.0) : 1

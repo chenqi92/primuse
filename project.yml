@@ -907,6 +907,7 @@ targets:
       Release: Config/Release.xcconfig
     sources:
       - path: Primuse/Services/AppIconService.swift
+      - path: Primuse/Views/Components/TVTuningCurve.swift
       - path: PrimuseTV
         excludes:
           # 已删除的独立预览工程生成过、被 git 忽略的文件, 旧检出里可能还留着,

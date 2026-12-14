@@ -15,7 +15,7 @@ public final class EQRenderMailbox: @unchecked Sendable {
     public init() {}
 
     public func publish(_ configuration: EQRenderConfiguration) {
-        precondition(configuration.filters.count <= ParametricEQ.maximumFilters)
+        precondition(configuration.filters.count <= EQFilterChain.capacity)
         lock.withLock {
             self.configuration = configuration
             pending = true
@@ -123,8 +123,13 @@ public final class EQRenderMailbox: @unchecked Sendable {
 #endif
 
 private final class EQFilterChain {
+    #if os(tvOS)
+    static let capacity = ParametricEQ.maximumFilters + PrimuseConstants.eqBandCount + TVTone.allCases.count
+    #else
+    static let capacity = ParametricEQ.maximumFilters
+    #endif
     struct State { var z1 = 0.0; var z2 = 0.0 }
-    let coefficients = UnsafeMutablePointer<EQBiquad>.allocate(capacity: ParametricEQ.maximumFilters)
+    let coefficients = UnsafeMutablePointer<EQBiquad>.allocate(capacity: EQFilterChain.capacity)
     let states: UnsafeMutablePointer<State>
     let channels: Int
     var count = 0
@@ -132,18 +137,18 @@ private final class EQFilterChain {
 
     init(channels: Int) {
         self.channels = channels
-        coefficients.initialize(repeating: EQBiquad(), count: ParametricEQ.maximumFilters)
-        states = .allocate(capacity: channels * ParametricEQ.maximumFilters)
-        states.initialize(repeating: State(), count: channels * ParametricEQ.maximumFilters)
+        coefficients.initialize(repeating: EQBiquad(), count: EQFilterChain.capacity)
+        states = .allocate(capacity: channels * EQFilterChain.capacity)
+        states.initialize(repeating: State(), count: channels * EQFilterChain.capacity)
     }
 
     deinit {
-        coefficients.deinitialize(count: ParametricEQ.maximumFilters); coefficients.deallocate()
-        states.deinitialize(count: channels * ParametricEQ.maximumFilters); states.deallocate()
+        coefficients.deinitialize(count: EQFilterChain.capacity); coefficients.deallocate()
+        states.deinitialize(count: channels * EQFilterChain.capacity); states.deallocate()
     }
 
     func reset() {
-        for i in 0..<(channels * ParametricEQ.maximumFilters) { states[i] = State() }
+        for i in 0..<(channels * EQFilterChain.capacity) { states[i] = State() }
     }
 
     func configure(coefficients input: UnsafePointer<EQBiquad>, count: Int, gain: Double) {
@@ -156,7 +161,7 @@ private final class EQFilterChain {
         var x = input * gain
         for i in 0..<count {
             let c = coefficients[i]
-            let index = channel * ParametricEQ.maximumFilters + i
+            let index = channel * EQFilterChain.capacity + i
             let y = c.b0 * x + states[index].z1
             states[index].z1 = c.b1 * x - c.a1 * y + states[index].z2
             states[index].z2 = c.b2 * x - c.a2 * y
