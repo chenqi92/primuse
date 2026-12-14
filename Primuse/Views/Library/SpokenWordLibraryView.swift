@@ -1212,15 +1212,13 @@ struct SpokenWordShelfContent: View {
                 Label(String(localized: "spoken_word_archive"), systemImage: "archivebox")
             }
         }
-        Button {
-            // 和单曲、批量菜单同一语义:目录或文件已经说是音乐的只清掉手动记录。收听进度留着,
-            // 标错了再从专辑菜单标回有声书,接着原来的地方听。
+        // 和单曲、批量菜单同一语义:目录或文件已经说是那一类的只清掉手动记录。收听进度留着,标错了
+        // 再标回有声书接着听。从播客挪来的节目也能挪回播客,那边能按标题、自定义排单集(#573)。
+        ListeningKindMoveButtons(current: .spokenWord) { kind in
             withBookSongs {
-                store.move($0, to: .music)
+                store.move($0, to: kind)
                 library.refreshContentClassification()
             }
-        } label: {
-            Label(String(localized: "mark_as_music"), systemImage: "music.note")
         }
         Button(role: .destructive) {
             withBookSongs { cacheRemovalTarget = SpokenWordLibrarySnapshot.Entry(book: book, songs: $0) }
