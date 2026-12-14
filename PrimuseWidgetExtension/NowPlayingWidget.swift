@@ -834,11 +834,11 @@ private struct AccessoryCircularNowPlaying: View {
                 Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 20, weight: .semibold))
             } else if let range = progress.timerRange {
-                // 播放中: 用 timerInterval 环让系统自动推进, 中心叠波形图标。
-                ProgressView(timerInterval: range, countsDown: false) {
-                    EmptyView()
-                }
-                .progressViewStyle(.circular)
+                // 只清空 label 时，系统默认的计时文字仍会盖住圆心图标。
+                ProgressView(timerInterval: range, countsDown: false,
+                             label: { EmptyView() }, currentValueLabel: { EmptyView() })
+                    .labelsHidden()
+                    .progressViewStyle(.circular)
                 Image(systemName: state.isSpokenWord ? state.listeningSpace.systemImage : "waveform")
                     .font(.system(size: 13, weight: .semibold))
             } else if progress.duration > 0 {

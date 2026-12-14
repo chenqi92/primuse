@@ -211,6 +211,15 @@ def audiobook_layout(output):
     (output / 'Layout.swift').write_text('import SwiftUI\n' + source[start:end])
 
 
+def circular_widget(output):
+    source = (ROOT / 'PrimuseWidgetExtension/NowPlayingWidget.swift').read_text()
+    fixture = (HERE / 'CircularWidgetSmoke.swift').read_text()
+    (output / 'CircularWidgetSmoke.swift').write_text('\n'.join([
+        fixture, block(source, 'struct PlaybackProgress {'),
+        block(source, 'private struct AccessoryCircularNowPlaying:'),
+    ]))
+
+
 def scroll_view_style(output):
     source = (ROOT / 'Primuse/Views/Mac/Theme/PrimuseTheme.swift').read_text()
     start = source.index('@MainActor\nfinal class PMScrollViewStyle')

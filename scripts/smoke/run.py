@@ -41,6 +41,7 @@ MAC = {
     ), "ARTWORK_OUTPUT", use_fixture=True),
     "artwork-lifetime": Probe(fixtures.artwork_lifetime, (BUDGET,)),
     "audiobook-layout": Probe(fixtures.audiobook_layout, ("Layout.swift",), "BOOK_LAYOUT_OUTPUT", use_fixture=True),
+    "circular-widget": Probe(fixtures.circular_widget),
     "scroll-view-style": Probe(fixtures.scroll_view_style, ("PMScrollViewStyle.swift",), use_fixture=True),
     "spotlight-index": Probe(fixtures.spotlight_index, (
         KIT / "Integrations/SpotlightIndexPlanning.swift", KIT / "Integrations/SpotlightIndexRecovery.swift",
