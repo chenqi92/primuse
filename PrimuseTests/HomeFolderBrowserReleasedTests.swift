@@ -249,4 +249,64 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         try await Task.sleep(for: .seconds(1))
         XCTAssertNil(batch.value, "the album metadata sheet is not opened")
     }
+
+    /// 超过 300 首的目录在同一份 `HomeFolderSongList` 内完整列出并按页物化,滚动或定位到 300 首之后预取目标页即可就地显示。
+    func testLargeFolderPagesAllSongsInPlaceAndPrefetchesBeyondThreeHundredWhileReleased() async throws {
+        let prefix = "u9a-seamless"
+        let largeFolderSongs: [Song] = (1...800).map { number in
+            Song(
+                id: "\(prefix)-large-\(number)",
+                title: String(format: "Track %03d", number),
+                albumTitle: "Large WebDAV Folder",
+                artistName: "Ada",
+                trackNumber: number,
+                discNumber: 1,
+                duration: 180,
+                fileFormat: .flac,
+                filePath: String(format: "/Music/WebDAVLarge/%03d.flac", number),
+                sourceID: Self.sourceA
+            )
+        }
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: largeFolderSongs)
+        await assertShadowMatches(library, "large folder fixture")
+
+        let before = try await releaseForReal(library)
+        let catalogIndex = try await LibraryHubPinsReleasedTests.catalogFolderIndex(library)
+        let node = try XCTUnwrap(catalogIndex.nodeID(containingSongID: "\(prefix)-large-1"))
+
+        let model = HomeDiscoveryModel()
+        model.bindLibrary(library)
+        model.publish(
+            index: catalogIndex, songs: [:], covers: [:],
+            request: HomeDiscoveryModel.Request(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: []),
+            metadataToken: UUID(), directoryNames: [:], spokenWordSongIDs: library.spokenWordSongIDs
+        )
+
+        let list = HomeFolderSongList()
+        let key = HomeFolderSongList.key(nodeID: node, order: .trackOrder, model: model, library: library)
+        await list.refresh(key, model: model, library: library)
+
+        let ids = list.ids(for: node)
+        XCTAssertEqual(ids.count, 800, "all songs in the folder stay on the single folder page without 300-row truncation")
+        XCTAssertEqual(ids.first, "\(prefix)-large-1")
+        XCTAssertEqual(ids.last, "\(prefix)-large-800")
+
+        let rows = try XCTUnwrap(list.rows)
+        let firstSong = await rows.waitForItem(at: 0)
+        XCTAssertEqual(firstSong?.id, "\(prefix)-large-1")
+        XCTAssertNotNil(rows.cachedItem(at: 0))
+        XCTAssertNil(rows.cachedItem(at: 350), "pages past 300 stay unmaterialized until scrolled or located")
+        XCTAssertNil(rows.cachedItem(at: 780))
+
+        for target in [350, 550, 780] {
+            list.prefetch(at: target)
+            try await waitUntil("page around row \(target) materializes") {
+                rows.cachedItem(at: target) != nil
+            }
+        }
+        XCTAssertEqual(list.song(at: 780, id: ids[780], library: library)?.id, "\(prefix)-large-781")
+        list.prefetch(at: 795)
+        XCTAssertNil(rows.cachedItem(at: 0), "sliding window trims distant early pages once budget is exceeded")
+        assertNoLoadAndNoArrayRead(library, since: before, "seamless large folder paging while released")
+    }
 }

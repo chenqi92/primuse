@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 音乐源卡片点进去的「文件」页：哪些源能看文件、一层目录怎么分组排序、
@@ -71,6 +72,37 @@ public enum SourceFileBrowserPolicy {
 
     public static func isAudioFileName(_ name: String) -> Bool {
         PrimuseConstants.supportedAudioExtensions.contains(fileExtension(of: name)) || EmbeddedMediaTrackInventory.isStemFileName(name)
+    }
+
+    /// 为尚未扫描入库的目录音频文件构造可即点即播的临时曲目，保证同目录连播不断在第一首。
+    public static func makeUnindexedSong(for file: AudioFile, sourceID: String) -> Song {
+        let format = file.format ?? AudioFormat.from(fileExtension: fileExtension(of: file.entry.name)) ?? .mp3
+        let rawTitle = stem(of: file.entry.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? file.entry.name : rawTitle
+        let seed = "unindexed|\(sourceID)|\(file.entry.path)"
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return Song(
+            id: "unindexed:\(hex)",
+            title: title,
+            duration: 0,
+            fileFormat: format,
+            filePath: file.entry.path,
+            sourceID: sourceID,
+            fileSize: max(0, file.entry.size)
+        )
+    }
+
+    /// 生成当前浏览目录的完整连播队列：已入库文件优先用曲库记录（含分轨），未入库文件自动补齐临时曲目。
+    public static func playableFolderQueue(
+        for audioFiles: [AudioFile],
+        sourceID: String,
+        indexedSongs: (String) -> [Song]
+    ) -> [Song] {
+        audioFiles.flatMap { file in
+            let indexed = indexedSongs(file.entry.path)
+            return indexed.isEmpty ? [makeUnindexedSong(for: file, sourceID: sourceID)] : indexed
+        }
     }
 
     /// 把一层目录分成文件夹、歌、其他文件。文件夹与歌都按名字自然排序(「2」在「10」前面)。

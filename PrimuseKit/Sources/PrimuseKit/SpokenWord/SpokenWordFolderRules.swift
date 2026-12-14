@@ -543,6 +543,11 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
 
     public static let empty = SpokenWordClassificationInputs()
 
+    /// 启动预览和已显示的少量候选没有目录的 kind 列，按与歌曲列表相同的规则判断。
+    public func isLibraryMusic(_ song: Song) -> Bool {
+        !collectionOnlySongIDs.contains(song.id) && kind(of: song) == .music
+    }
+
     /// 整首歌的类别:单曲更正 → 目录 / 整源 / 分库标签 → 环境音规则 → 文件(扩展名、流派)。
     public func kind(of song: Song) -> ListeningContentKind {
         var verdicts: [String: ListeningContentKind] = [:]

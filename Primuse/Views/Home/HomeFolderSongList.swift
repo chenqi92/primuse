@@ -72,6 +72,11 @@ extension HomeFolderSongList {
         return observed ? library.visibleSong(id: id) : library.unobservedVisibleSong(id: id)
     }
 
+    /// 定位到第 `position` 行前先排期物化它附近那一页。
+    func prefetch(at position: Int) {
+        rows?.prefetch(around: position)
+    }
+
     /// 排这个文件夹的歌并发布。答不了(目录读不了或任务取消)时保留原样。
     func refresh(_ key: Key, model: HomeDiscoveryModel, library: MusicLibrary) async {
         guard let nodeID = key.nodeID, let index = model.index else {

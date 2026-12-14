@@ -34,9 +34,15 @@ final class SongLocationUITests: XCTestCase {
         defer { app.terminate() }
         locateAndVerify(app)
         XCTAssertTrue(app.navigationBars["Album"].exists)
+        XCTAssertTrue(app.navigationBars.buttons["homeFolder.more"].exists,
+                      "Locating a song past 300 stays on the folder page itself with its full toolbar")
+        XCTAssertFalse(app.staticTexts["查看全部"].exists)
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
         XCTAssertFalse(app.navigationBars.buttons["toolbar.actions.more"].exists)
         locateAndVerify(app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["目录"].waitForExistence(timeout: 5),
+                      "A single back tap returns directly to the folders overview without an extra see-all page")
     }
 
     func testHomeFolderLocationLeavesAnotherDirectory() {

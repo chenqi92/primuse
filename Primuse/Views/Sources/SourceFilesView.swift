@@ -437,6 +437,7 @@ struct SourceFolderPage: View {
 
     private func fileRow(_ file: SourceFileBrowserPolicy.AudioFile, scope: SourceFolderScope) -> some View {
         let songs = model.songs(atPath: file.entry.path)
+        let playableSong = songs.first ?? SourceFileBrowserPolicy.makeUnindexedSong(for: file, sourceID: current.id)
         return Button {
             openedFile = SourceFileSelection(file: file, folder: location)
         } label: {
@@ -448,9 +449,7 @@ struct SourceFolderPage: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if let song = songs.first {
-                Button { play(song) } label: { Label("play", systemImage: "play") }
-            }
+            Button { play(playableSong) } label: { Label("play", systemImage: "play") }
             if current.type.itemPathsCarryFileNames {
                 Button { copyPath(file.entry.path) } label: {
                     Label("source_files_copy_path", systemImage: "doc.on.doc")
@@ -979,16 +978,19 @@ struct SourceFolderPage: View {
         ))
     }
 
-    /// 这一层里已入库的歌,照列表的顺序。
+    /// 这一层里的全部音频队列（已入库优先用曲库记录，未入库自动构造临时曲目，照列表顺序连播）。
     private func folderQueue() -> [Song] {
         guard case .loaded(let listing) = phase else { return [] }
-        return listing.audioFiles.flatMap { model.songs(atPath: $0.entry.path) }
+        return SourceFileBrowserPolicy.playableFolderQueue(
+            for: listing.audioFiles,
+            sourceID: current.id,
+            indexedSongs: { model.songs(atPath: $0) }
+        )
     }
 
     private func play(_ song: Song) {
-        // 点的那首不在这一页的队列里时只放它自己,不从别的歌放起。
         let folder = folderQueue()
-        let start = folder.firstIndex { $0.id == song.id }
+        let start = folder.firstIndex { $0.id == song.id || $0.filePath == song.filePath }
         let queue = start == nil ? [song] : folder
         Task { await player.play(queue: queue, startingAt: start ?? 0, startsAtChosenSong: true) }
     }
@@ -1047,99 +1049,6 @@ private struct SourceFilesRootHeader: View {
 }
 
 // MARK: - 行
-
-/// 这一层在不在扫描范围里,在的话可以只扫这一层。
-private struct SourceFolderScopeBanner: View {
-    let scope: SourceFolderScope
-    let songCount: Int?
-    let isRoot: Bool
-    var usesExternalFilePicker = false
-    let canScanHere: Bool
-    let onScanHere: (SourceSyncMode) -> Void
-    let onManage: () -> Void
-
-    private var scanTitle: LocalizedStringKey {
-        isRoot ? "scan" : "source_file_scan_folder"
-    }
-
-    private var manageTitle: LocalizedStringKey {
-        if usesExternalFilePicker { return "gdrive_choose_files" }
-        return scope == .noSelections ? "source_files_choose_directories" : "manage_dirs"
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: iconName)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                if scope.isScanned, let songCount {
-                    Text(String(format: String(localized: "source_files_folder_count_format"), songCount))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 8)
-            if scope.isScanned {
-                if usesExternalFilePicker, isRoot {
-                    Button(manageTitle, action: onManage)
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                }
-                if canScanHere {
-                    Menu {
-                        FolderScanMenuItems(scan: onScanHere)
-                    } label: {
-                        Text(scanTitle)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
-                } else if isRoot {
-                    Button("source_incremental_scan") { onScanHere(.automatic) }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                }
-            } else {
-                Button(manageTitle, action: onManage)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
-            }
-        }
-    }
-
-    private var title: String {
-        if usesExternalFilePicker {
-            return String(localized: scope.isScanned ? "gdrive_scope_selected_files" : "gdrive_status_no_files")
-        }
-        switch scope {
-        case .wholeSource, .included:
-            return String(localized: "source_files_scope_included")
-        case .containsSelections:
-            return String(localized: "source_files_scope_partial")
-        case .outside:
-            return String(localized: "source_files_scope_outside")
-        case .noSelections:
-            return String(localized: "source_files_scope_none")
-        }
-    }
-
-    private var iconName: String {
-        switch scope {
-        case .wholeSource, .included: "checkmark.circle.fill"
-        case .containsSelections: "circle.lefthalf.filled"
-        case .outside, .noSelections: "circle.dashed"
-        }
-    }
-
-    private var tint: Color {
-        scope.isScanned ? .green : .secondary
-    }
-}
 
 private struct SourceFolderRow: View {
     let name: String

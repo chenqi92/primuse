@@ -164,6 +164,40 @@ struct SourceFolderRelocationPolicyTests {
         #expect(state.missingStableKeys.isEmpty)
         #expect(state.pendingDirectories == ["/音乐/流行"])
     }
+
+    @Test("Unindexed audio files in a browsed folder build a complete continuous playback queue")
+    func playableFolderQueueIncludesUnindexedFilesInOrder() {
+        func entry(_ name: String, size: Int64) -> SourceFileBrowserPolicy.Entry {
+            .init(name: name, path: "/音乐/\(name)", isDirectory: false, size: size, modifiedDate: nil)
+        }
+        let listing = SourceFileBrowserPolicy.listing(of: [
+            entry("01 Intro.flac", size: 12_000),
+            entry("02 Second.mp3", size: 8_000),
+            entry("03 Finale.wav", size: 24_000),
+        ])
+        let indexedSecond = Song(
+            id: "lib-song-2",
+            title: "Indexed Second",
+            duration: 180,
+            fileFormat: .mp3,
+            filePath: "/音乐/02 Second.mp3",
+            sourceID: "local-src",
+            fileSize: 8_000
+        )
+        let queue = SourceFileBrowserPolicy.playableFolderQueue(
+            for: listing.audioFiles,
+            sourceID: "local-src",
+            indexedSongs: { path in path == "/音乐/02 Second.mp3" ? [indexedSecond] : [] }
+        )
+        #expect(queue.count == 3)
+        #expect(queue[0].title == "01 Intro")
+        #expect(queue[0].filePath == "/音乐/01 Intro.flac")
+        #expect(queue[0].fileFormat == .flac)
+        #expect(queue[1].id == "lib-song-2")
+        #expect(queue[2].title == "03 Finale")
+        #expect(queue[2].filePath == "/音乐/03 Finale.wav")
+        #expect(queue[2].fileFormat == .wav)
+    }
 }
 
 @Suite("Source file move")

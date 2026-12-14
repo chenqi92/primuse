@@ -462,7 +462,6 @@ struct HomeFolderBrowser: View {
     #if os(iOS)
     @Environment(\.editMode) private var editMode
     @State private var folderLocationDestination: FolderSongLocationRequest?
-    @State private var allSongsLocation: SongLibraryLocationRequest?
     #endif
     #if os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -530,10 +529,6 @@ struct HomeFolderBrowser: View {
         HomeFolderSongList.key(nodeID: currentNodeID, order: songOrder, model: model, library: library)
     }
 
-    /// A `List` registers every row up front; past this many the page shows
-    /// the first ones and links to a lazily built page with all of them.
-    private static let inlineSongLimit = 300
-
     private func refreshDirectSongIDs(_ key: HomeFolderSongList.Key) async {
         await songList.refresh(key, model: model, library: library)
         guard !Task.isCancelled else { return }
@@ -568,13 +563,6 @@ struct HomeFolderBrowser: View {
             .navigationDestination(item: $folderLocationDestination) { destination in
                 HomeFolderBrowser(nodeID: destination.nodeID, initialLocation: destination.song)
                     .environment(model)
-            }
-            .navigationDestination(item: $allSongsLocation) { request in
-                if let nodeID {
-                    SearchCollectionDetailView(
-                        result: allSongsResult(nodeID: nodeID), initialLocation: request, folderModel: model
-                    )
-                }
             }
             #endif
     }
@@ -618,7 +606,6 @@ struct HomeFolderBrowser: View {
         }
         #else
         folderList
-            .songLocationReader(songLocation, revision: directSongIDs)
             .task(id: directSongsKey) { [key = directSongsKey] in
                 await refreshDirectSongIDs(key)
             }
@@ -666,35 +653,39 @@ struct HomeFolderBrowser: View {
               songList.nodeID == currentNodeID,
               let offset = directSongIDs.firstIndex(of: request.songID) else { return }
         pendingSongLocation = nil
-        #if os(iOS)
-        if offset >= Self.inlineSongLimit {
-            allSongsLocation = request
-            return
-        }
-        #endif
+        songList.prefetch(at: offset)
         songLocation.locate(request.songID)
     }
 
-    private func allSongsResult(nodeID: LibraryFolderNodeID) -> SearchCollectionResult {
-        SearchCollectionResult(
-            target: .folder(nodeID),
-            title: node.map(HomeDiscoveryText.folderTitle) ?? "",
-            detail: "",
-            folderSongIDs: directSongIDs
-        )
+    #if !os(macOS)
+    @ViewBuilder
+    private var folderBody: some View {
+        if let nodeID {
+            HomeFolderDetailScrollView(
+                nodeID: nodeID,
+                children: children,
+                songList: songList,
+                songLocation: songLocation,
+                childContextMenu: { child in
+                    cacheMenuButton(child)
+                    albumMetadataButton(child)
+                },
+                pinButton: { id in
+                    pinButton(id)
+                }
+            )
+        } else {
+            rootOverviewList
+        }
     }
 
-    private var folderList: some View {
+    private var rootOverviewList: some View {
         List {
-            if nodeID == nil, !pins.isEmpty {
+            if !pins.isEmpty {
                 Section {
                     ForEach(pins, id: \.self) { id in
                         if let node = model.index?.node(withID: id) {
-                            #if os(macOS)
-                            HomeFolderRow(node: node, onOpen: { openMacFolder(node.id) })
-                            #else
                             HomeFolderRow(node: node)
-                            #endif
                         } else {
                             Label(HomeDiscoveryText.string("folder_unavailable"), systemImage: "folder.badge.questionmark")
                                 .foregroundStyle(.secondary)
@@ -733,7 +724,7 @@ struct HomeFolderBrowser: View {
             }
 
             if !children.isEmpty {
-                Section(nodeID == nil ? String(localized: "sources_title") : HomeDiscoveryText.string("folders")) {
+                Section(String(localized: "sources_title")) {
                     ForEach(children) { child in
                         childRow(child)
                     }
@@ -741,7 +732,7 @@ struct HomeFolderBrowser: View {
             }
 
             // 目录管理页（首页编辑里的「管理与排序目录」）就能定下各目录里歌曲怎么排。
-            if nodeID == nil, model.index != nil, !children.isEmpty || !pins.isEmpty {
+            if model.index != nil, !children.isEmpty || !pins.isEmpty {
                 Section {
                     Menu {
                         HomeFolderSongOrderMenuItems(order: songOrderBinding)
@@ -766,42 +757,11 @@ struct HomeFolderBrowser: View {
                     Text(HomeDiscoveryText.string("folder_song_order_footer"))
                 }
             }
-
-            if let nodeID {
-                let ids = directSongIDs
-                if !ids.isEmpty {
-                    Section("tab_songs") {
-                        ForEach(Array(ids.prefix(Self.inlineSongLimit).enumerated()), id: \.element) { index, songID in
-                            if let song = songList.song(at: index, id: songID, library: library) {
-                                // A fixed row container prevents List from expanding
-                                // SongRowView's conditional menu tree for every song.
-                                HStack(spacing: 0) {
-                                    SongRowView(song: song, isPlaying: player.currentSong?.id == song.id,
-                                                trackNumber: index + 1, largestTrackNumber: min(ids.count, Self.inlineSongLimit))
-                                }
-                                    .songLocationRow(songID)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        HomeDiscoveryPlayback.play(ids: ids, startingAt: songID, library: library, player: player)
-                                    }
-                            }
-                        }
-                        if ids.count > Self.inlineSongLimit {
-                            NavigationLink {
-                                SearchCollectionDetailView(result: allSongsResult(nodeID: nodeID), folderModel: model)
-                            } label: {
-                                HStack {
-                                    Text("see_all")
-                                    Spacer()
-                                    Text(verbatim: LibraryCountText.formattedSongs(ids.count))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
+    }
+
+    private var folderList: some View {
+        folderBody
         .overlay {
             if model.index == nil || (children.isEmpty && songList.isPending(nodeID)) {
                 ProgressView()
@@ -847,6 +807,7 @@ struct HomeFolderBrowser: View {
         }
         #endif
     }
+    #endif
 
     /// 目录页「⋯」里的动作：顶上一行播放、随机播放，下面是用作歌单（有的来源才有）和歌曲排序。
     @ViewBuilder
@@ -2188,7 +2149,7 @@ private struct MacHomeFolderSongMenu: View {
 }
 #endif
 
-private struct HomeFolderChildLabel: View {
+struct HomeFolderChildLabel: View {
     let node: LibraryFolderNode
 
     var body: some View {
@@ -2199,7 +2160,9 @@ private struct HomeFolderChildLabel: View {
             HomeFolderArtwork(node: node, size: 44)
             #endif
             VStack(alignment: .leading, spacing: 4) {
-                Text(HomeDiscoveryText.folderTitle(node)).lineLimit(2)
+                Text(HomeDiscoveryText.folderTitle(node))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
                 Text(LibraryCountText.formattedSongs(node.descendantSongCount))
                     .font(.caption).foregroundStyle(.secondary)
             }
