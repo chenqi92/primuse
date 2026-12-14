@@ -1,6 +1,16 @@
 import Foundation
 import PrimuseKit
 
+extension LibrarySection {
+    /// 重挑前可能还在显示旧的三张图。只对音乐入口复核分类，歌单仍然可以用章节封面。
+    func previewSongs(_ songs: [Song], classification: SpokenWordClassificationInputs) -> [Song] {
+        switch self {
+        case .songs, .recommendations, .albums, .artists, .genres: songs.filter(classification.isLibraryMusic)
+        default: songs
+        }
+    }
+}
+
 struct LibraryArtworkPreviewSelection: Sendable {
     var revision = ""
     /// 挑这一份时的用户改动部分(快捷访问、手选封面)。只有它变了才立刻重挑。
@@ -110,9 +120,7 @@ struct LibraryArtworkPreviewAccumulator<Item> {
 }
 
 extension LibraryArtworkPreviewBuilder {
-    /// 资料库入口的封面预览,歌曲模型不在内存里时从曲库目录挑(Q2,6c 单元 4 U3b)。与 `LibraryView.refreshArtworkPreviews`
-    /// 里按内存数组挑的那一份同一套挑法、同一份输入,同一个种子挑出同一份:
-    /// - 第一趟按库内顺序走可见的歌:挑三首,记下有封面线索的歌所在的专辑、艺人,以及歌单里有线索的成员;
+    /// 歌曲、推荐、专辑和艺人入口只借可见音乐的封面。歌单可以含其他类别，一起读时单独记成员的封面线索。
     /// - 专辑、艺人按目录的可见列表取 id(与头像路径),挑三个;`albumArtists` 时艺人是「专辑艺术家」列表(U4b 的
     ///   `albumArtistBrowse`,6c 单元 4 U3c,同内存里的 `browsableArtists(.albumArtists)`;只当过专辑艺人的没有头像路径,同内存);
     ///   给了 `fullReleaseChoices`(「不列只有单曲、EP 的人」,C1)时是按 RC-b 的名单筛过的那份,同内存里筛过的列表;
@@ -137,13 +145,13 @@ extension LibraryArtworkPreviewBuilder {
         var artistIDsWithSongArtworkHint = Set<String>()
         var playlistSongIDsWithArtworkHint = Set<String>()
         var songs = LibraryArtworkPreviewAccumulator<String>(randomSeed: "\(randomSeed)#songs")
-        try catalog.forEachArtworkPreviewSong(.visible) { row in
+        let scope: LibrarySongScope = allPlaylistMemberIDs.isEmpty ? .visibleMusic : .visible
+        try catalog.forEachArtworkPreviewSong(scope) { row in
             let hasHint = autoreleasepool { hint(row) }
+            if hasHint && allPlaylistMemberIDs.contains(row.id) { playlistSongIDsWithArtworkHint.insert(row.id) }
+            guard row.isMusic else { return }
             songs.offer(id: row.id, item: row.id, hasArtworkHint: hasHint)
             guard hasHint else { return }
-            if !allPlaylistMemberIDs.isEmpty, allPlaylistMemberIDs.contains(row.id) {
-                playlistSongIDsWithArtworkHint.insert(row.id)
-            }
             if let albumID = row.albumID { albumIDsWithSongArtworkHint.insert(albumID) }
             if let artistID = row.artistID { artistIDsWithSongArtworkHint.insert(artistID) }
         }
@@ -209,7 +217,7 @@ extension LibraryArtworkPreviewBuilder {
         var albumGroups: [String: LibraryArtworkPreviewAccumulator<String>] = [:]
         var artistGroups: [String: LibraryArtworkPreviewAccumulator<String>] = [:]
         if !fallbackAlbumIDs.isEmpty || !fallbackArtistIDs.isEmpty {
-            try catalog.forEachArtworkPreviewSong(.visible) { row in
+            try catalog.forEachArtworkPreviewSong(.visibleMusic) { row in
                 if let albumID = row.albumID, fallbackAlbumIDs.contains(albumID) {
                     albumGroups[albumID, default: .init(randomSeed: "\(randomSeed)#album#\(albumID)")]
                         .offer(id: row.id, item: row.id, hasArtworkHint: hint(row))
@@ -227,7 +235,7 @@ extension LibraryArtworkPreviewBuilder {
         let uniqueIDs = Array(Set(pickedSongIDs))
         for start in stride(from: 0, to: uniqueIDs.count, by: LibraryScale.maxMaterializedRows) {
             let chunk = Array(uniqueIDs[start..<min(uniqueIDs.count, start + LibraryScale.maxMaterializedRows)])
-            for song in try catalog.songs(ids: chunk, scope: .visible) { songsByID[song.id] = song }
+            for song in try catalog.songs(ids: chunk, scope: .visibleMusic) { songsByID[song.id] = song }
         }
         return LibraryArtworkPreviewSelection(
             revision: revision,
@@ -247,9 +255,9 @@ extension LibraryArtworkPreviewBuilder {
 }
 
 extension LibraryArtworkPreviewBuilder {
-    /// 资料库入口的封面预览,按内存里的整库数组挑(歌曲模型在内存里时;与以前在 `LibraryView` 里的那一段相同)。
+    /// 测试用的对照实现，输入与歌曲页一致，只包含可见音乐。
     static func memorySelection(
-        songs: [Song], albums: [Album], artists: [Artist],
+        visibleMusic songs: [Song], albums: [Album], artists: [Artist],
         randomSeed: String, revision: String, userRevision: String,
         playlists: [Playlist], playlistMemberIDs: [String: [String]], radioStations: [RadioStation],
         albumOverrideIDs: Set<String>, artistOverrideIDs: Set<String>, playlistOverrideIDs: Set<String>,

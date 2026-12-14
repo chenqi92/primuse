@@ -71,7 +71,7 @@ final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
         var loadedPictures: [[String]] = []
         for seed in ["seed-a", "seed-b", "seed-c"] {
             loadedPictures.append(picture(LibraryArtworkPreviewBuilder.memorySelection(
-                songs: library.visibleSongs, albums: library.visibleAlbums, artists: library.browsableArtists(.allArtists),
+                visibleMusic: library.musicSongs, albums: library.visibleAlbums, artists: library.browsableArtists(.allArtists),
                 randomSeed: seed, revision: "r", userRevision: "u", playlists: [], playlistMemberIDs: [:], radioStations: [],
                 albumOverrideIDs: [], artistOverrideIDs: [], playlistOverrideIDs: [],
                 pinnedAlbumIDs: [pinnedAlbum], pinnedArtistIDs: [pinnedArtist]
@@ -104,5 +104,90 @@ final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual([counts.spokenWordBooks, counts.spokenWordChapters], booksLoaded, "audiobook books and chapters")
         assertNoLoadAndNoArrayRead(library, since: before, "hub selection while released")
     }
-}
 
+    private func previewTrack(_ id: String, source: String, cover: String? = nil, genre: String? = nil) -> Song {
+        var song = Song(id: id, title: id, albumTitle: "Shared Title", artistName: "Shared Name",
+                        duration: 120, fileFormat: .mp3, filePath: "/Media/\(id).mp3",
+                        sourceID: source, genre: genre, coverArtFileName: cover)
+        LibraryGroupingReference.fillDerivedIDs(&song, unknownArtist: "Unknown")
+        return song
+    }
+
+    func testMusicPreviewsNeverFillEmptySlotsWithChaptersEvenWhenAPlaylistUsesTheirCovers() throws {
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("hub.sqlite").path)
+        defer { catalog.close() }
+        let rules = SpokenWordFolderRules(folders: [:], sources: [], declaredSpokenWordSourceIDs: ["books"])
+        var classification = SpokenWordClassificationInputs(
+            overrides: ["episode": .podcast, "rain": .ambient], folderRules: rules, collectionOnlySongIDs: ["private"]
+        )
+        try catalog.setGroupingConfiguration(.init(classification: classification))
+        let chapters = (1...4).map { previewTrack("chapter-\($0)", source: "books", cover: "book-\($0).jpg") }
+        _ = try catalog.apply(upserts: chapters)
+        let playlists = (1...4).map { Playlist(id: "mix-\($0)", name: "Mix \($0)") }
+        func select(_ members: [String: [String]] = [:]) throws -> LibraryArtworkPreviewSelection {
+            try LibraryArtworkPreviewBuilder.catalogSelection(
+                catalog: catalog, randomSeed: "hub", revision: "r", userRevision: "u",
+                playlists: playlists, playlistMemberIDs: members, radioStations: [],
+                albumOverrideIDs: [], artistOverrideIDs: [], playlistOverrideIDs: [],
+                pinnedAlbumIDs: [], pinnedArtistIDs: []
+            )
+        }
+        XCTAssertTrue(try select().songs.isEmpty)
+        let first = previewTrack("song-1", source: "music")
+        let second = previewTrack("song-2", source: "music")
+        let excluded = ["episode", "rain", "private"].map { previewTrack($0, source: "music", cover: "\($0).jpg") }
+        _ = try catalog.apply(upserts: excluded + [first, second, previewTrack("off", source: "disabled", cover: "off.jpg")])
+        try catalog.setSourceEnabled(false, sourceID: "disabled")
+        let plain = try select()
+        let missing = try XCTUnwrap(playlists.first { item in !plain.playlists.contains { $0.id == item.id } })
+        let mixed = try select([missing.id: [chapters[0].id]])
+        XCTAssertEqual(mixed.playlists.first?.id, missing.id, "A chapter is still a cover hint for its own playlist")
+        let albumID = try XCTUnwrap(first.albumID)
+        let artistID = try XCTUnwrap(first.artistID)
+        for selection in [plain, mixed] {
+            let expected = [first.id, second.id]
+            XCTAssertEqual(selection.songs.map(\.id).sorted(), expected)
+            XCTAssertEqual(selection.albumFallbackSongs[albumID]?.map(\.id).sorted(), expected)
+            XCTAssertEqual(selection.artistFallbackSongs[artistID]?.map(\.id).sorted(), expected)
+        }
+        classification.overrides[first.id] = .spokenWord
+        try catalog.setGroupingConfiguration(.init(classification: classification))
+        XCTAssertEqual(try select().songs.map(\.id), [second.id])
+    }
+
+    func testRestoredMusicCoversRespectReclassificationWithoutChangingBookOrPlaylistCovers() {
+        let song = previewTrack("music", source: "mixed")
+        let chapter = previewTrack("now-a-book", source: "mixed")
+        let hidden = previewTrack("playlist-only", source: "mixed")
+        let classification = SpokenWordClassificationInputs(
+            overrides: [chapter.id: .spokenWord], collectionOnlySongIDs: [hidden.id]
+        )
+        let cached = [chapter, hidden, song]
+        for section in [LibrarySection.songs, .recommendations, .albums, .artists, .genres] {
+            XCTAssertEqual(section.previewSongs(cached, classification: classification).map(\.id), [song.id])
+        }
+        for section in [LibrarySection.spokenWord, .playlists] {
+            XCTAssertEqual(section.previewSongs(cached, classification: classification).map(\.id), cached.map(\.id))
+        }
+    }
+
+    func testBookCannotCoverMusicPreviewThroughSharedAlbumOrArtistTile() async throws {
+        let song = previewTrack("music-tile", source: Self.sourceA)
+        let book = previewTrack("book-tile", source: Self.sourceA, cover: "chapter.jpg", genre: "Audiobook")
+        let (library, _) = try makeLaunchedTwin("shared-tile", songs: [song, book])
+        await assertShadowMatches(library, "shared-tile")
+        let albumID = try XCTUnwrap(song.albumID)
+        let artistID = try XCTUnwrap(song.artistID)
+        let memo = ArtworkSongCatalogMemo()
+        let failures = ArtworkFallbackAttempts()
+        let identity: (Song) -> String = { $0.id }
+        for owner in [ArtworkSongCatalogMemo.Owner.album(albumID), .artist(artistID)] {
+            let state = ArtworkTileSongs()
+            let question = state.question(for: owner, failures: failures, library: library, identity: identity)
+            let answer = await memo.tileSongs(answering: question, keeping: state, library: library)
+            let tile = try XCTUnwrap(answer)
+            XCTAssertEqual(tile.song(for: owner, failures: failures, library: library, identity: identity)?.id, book.id)
+            XCTAssertNil(tile.song(for: owner, failures: failures, library: library, musicOnly: true, identity: identity))
+        }
+    }
+}

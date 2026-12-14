@@ -149,7 +149,7 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
     private func memoryAlbumArtistSelections(_ library: MusicLibrary, pinnedAlbum: String, pinnedArtists: Set<String>) -> [[String]] {
         Self.seeds.map { seed in
             artworkPicture(LibraryArtworkPreviewBuilder.memorySelection(
-                songs: library.visibleSongs, albums: library.visibleAlbums, artists: library.visibleAlbumArtists,
+                visibleMusic: library.musicSongs, albums: library.visibleAlbums, artists: library.visibleAlbumArtists,
                 randomSeed: seed, revision: "r", userRevision: "u", playlists: [], playlistMemberIDs: [:], radioStations: [],
                 albumOverrideIDs: [], artistOverrideIDs: [], playlistOverrideIDs: [],
                 pinnedAlbumIDs: [pinnedAlbum], pinnedArtistIDs: pinnedArtists

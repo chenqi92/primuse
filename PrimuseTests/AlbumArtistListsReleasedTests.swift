@@ -109,7 +109,7 @@ final class AlbumArtistListsReleasedTests: LibraryReadyCatalogFixture {
         let kept = library.browsableArtists(.albumArtists)
         return Self.seeds.map { seed in
             artworkPicture(LibraryArtworkPreviewBuilder.memorySelection(
-                songs: library.visibleSongs, albums: library.visibleAlbums, artists: kept,
+                visibleMusic: library.musicSongs, albums: library.visibleAlbums, artists: kept,
                 randomSeed: seed, revision: "r", userRevision: "u", playlists: [], playlistMemberIDs: [:], radioStations: [],
                 albumOverrideIDs: [], artistOverrideIDs: [], playlistOverrideIDs: [], pinnedAlbumIDs: [], pinnedArtistIDs: []
             ))

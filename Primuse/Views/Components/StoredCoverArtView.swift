@@ -591,6 +591,7 @@ struct AlbumArtworkView: View {
     var size: CGFloat? = nil
     var cornerRadius: CGFloat = 12
     var showsPlaceholder = true
+    var musicOnlyFallback = false
     var presentationRole: ArtworkPresentationRole = .staticFirstFrame
     var animationRequiresPlayback = false
     var isPlaying = true
@@ -603,7 +604,6 @@ struct AlbumArtworkView: View {
     @State private var missingCachedAlbumIdentity: String?
     @State private var missingCachedAlbumMarkedAt: Date?
     @State private var failedFallbacks = ArtworkFallbackAttempts()
-    /// 借的那首与读不出封面后换的那首(S3,`ArtworkSongCatalogMemo`):`.task` 异步问来,`body` 里不读目录。
     @State private var catalogSongs = ArtworkTileSongs()
 
     private var staticAlbumIdentity: String {
@@ -617,8 +617,8 @@ struct AlbumArtworkView: View {
     /// 只随这张专辑自己的封面令牌变化; 首选那首在本机读不出封面时换专辑里另一首有封面的歌,
     /// 不让一首歌拖累整张专辑。两首都由 `.task` 异步问来, 这里不读曲库。
     private var fallbackSong: PrimuseKit.Song? {
-        catalogSongs.song(
-            for: .album(album.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
+        catalogSongs.song(for: .album(album.id), failures: failedFallbacks, library: library,
+                          musicOnly: musicOnlyFallback, identity: fallbackArtworkIdentity(for:))
     }
 
     /// 这张卡片此刻要问的(读它即观察这张专辑自己的封面令牌)。
@@ -925,6 +925,7 @@ struct ArtistArtworkView: View {
     var size: CGFloat? = nil
     var cornerRadius: CGFloat = 12
     var showsPlaceholder = true
+    var musicOnlyFallback = false
     /// A rectangular detail hero owns its frame; size only selects the decode resolution.
     var fillsProposedSize = false
     var onImageChange: ((PlatformImage?) -> Void)? = nil
@@ -935,7 +936,6 @@ struct ArtistArtworkView: View {
     @State private var reloadRevision = 0
     @State private var automaticArtworkResolved: Bool?
     @State private var failedFallbacks = ArtworkFallbackAttempts()
-    /// 借的那首与读不出封面后换的那首(S3,`ArtworkSongCatalogMemo`):`.task` 异步问来,`body` 里不读目录。
     @State private var catalogSongs = ArtworkTileSongs()
 
     @State private var catalogArtist: PrimuseKit.Artist?
@@ -947,8 +947,8 @@ struct ArtistArtworkView: View {
     /// 没有专属头像时借的那首歌; 它的封面在本机读不出来就换这个艺人的另一首。
     /// 两首都由 `.task` 异步问来, 这里不读曲库。
     private var fallbackSong: PrimuseKit.Song? {
-        catalogSongs.song(
-            for: .artist(artist.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
+        catalogSongs.song(for: .artist(artist.id), failures: failedFallbacks, library: library,
+                          musicOnly: musicOnlyFallback, identity: fallbackArtworkIdentity(for:))
     }
 
     /// 这张卡片此刻要问的(读它即观察这个艺人自己的封面令牌)。

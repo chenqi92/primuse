@@ -898,6 +898,7 @@ public struct LibraryArtworkPreviewSongRow: Sendable, Equatable {
     public let artistID: String?
     public let coverArtFileName: String?
     public let filePath: String
+    public let isMusic: Bool
 }
 
 extension LibraryCatalog {
@@ -906,11 +907,11 @@ extension LibraryCatalog {
         _ scope: LibrarySongScope, _ body: (LibraryArtworkPreviewSongRow) throws -> Void
     ) throws {
         try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             let rows = try Row.fetchCursor(
                 db,
                 sql: """
-                    SELECT s.id, source.id, s.albumID, s.artistID, s.coverArtFileName, s.filePath, s.extra
+                    SELECT s.id, source.id, s.albumID, s.artistID, s.coverArtFileName, s.filePath, s.extra, s.kind
                     FROM song s JOIN source ON source.key = s.sourceKey
                     WHERE \(sql) ORDER BY s.rowid
                     """,
@@ -931,7 +932,7 @@ extension LibraryCatalog {
                     albumID: strings[LibraryCatalogSongCodec.Column.albumID] ?? row[2],
                     artistID: strings[LibraryCatalogSongCodec.Column.artistID] ?? row[3],
                     coverArtFileName: strings[LibraryCatalogSongCodec.Column.coverArtFileName] ?? row[4],
-                    filePath: filePath
+                    filePath: filePath, isMusic: (row[7] as Int) == LibraryCatalogContentKind.music.rawValue
                 ))
             }
         }

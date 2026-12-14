@@ -291,13 +291,17 @@ struct ArtworkTileSongs: Equatable {
     /// 卡片这一刻用哪一首(规则见 `ArtworkTileSongChoice.song`)。
     @MainActor
     func song(
-        for owner: Owner, failures: ArtworkFallbackAttempts, library: MusicLibrary, identity: (Song) -> String
+        for owner: Owner, failures: ArtworkFallbackAttempts, library: MusicLibrary, musicOnly: Bool = false,
+        identity: (Song) -> String
     ) -> Song? {
-        ArtworkTileSongChoice.song(
+        guard let candidate = ArtworkTileSongChoice.song(
             preferred: preferred(for: owner, library: library),
             alternate: self.owner == owner ? alternate : nil,
             failures: failures, identity: identity
-        )
+        ) else { return nil }
+        // 公用卡片也能从同一艺人或同名专辑借到非音乐条目，不能盖住资料库入口已经挑好的音乐封面。
+        if musicOnly && !library.isVisibleMusicArtworkCandidate(candidate) { return nil }
+        return candidate
     }
 }
 
@@ -335,6 +339,12 @@ enum ArtworkTileSongChoice {
 }
 
 extension MusicLibrary {
+    /// 重分组时只检查卡片手上的候选，避免在视图里同步查询目录。
+    func isVisibleMusicArtworkCandidate(_ song: Song) -> Bool {
+        _ = spokenWordClassificationRevision
+        return isVisibleOutsideTheModel(song) && visibleContentClassification.isLibraryMusic(song)
+    }
+
     /// 封面借歌的缓存按它分代:每次放掉、装回歌曲模型都会变。
     var songModelGenerationForArtworkMemo: Int { Int(truncatingIfNeeded: songMutationGenerationForMaintenance) }
 }

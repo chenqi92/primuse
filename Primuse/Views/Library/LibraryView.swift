@@ -618,7 +618,7 @@ struct LibraryHubStartupPreview: Codable {
         let hidesSingleOnlyAlbumArtists: Bool
     }
 
-    static let storageKey = "primuse.library.hubPreview.v1"
+    static let storageKey = "primuse.library.hubPreview.v2"
     let scope: Scope
     let stamp: MusicLibrary.PresentationCacheStamp
     let counts: [String: Int]
@@ -692,7 +692,7 @@ private final class LibraryArtworkPreviewSessionStore {
         }
 
         let value = await operation.task.value
-        let accepted = cache.commit(value, for: operation.build)
+        let accepted = value.revision == revision && cache.commit(value, for: operation.build)
         if inFlight?.build == operation.build {
             inFlight = nil
         }
@@ -880,21 +880,20 @@ struct LibraryView: View {
         .filter { $0 != .musicVideos || library.hasMusicVideoContent || (currentStartupPreview?.counts[$0.rawValue] ?? 0) > 0 }
     }
     private var artworkPreviewRevision: String {
-        // 电台部分用存储里缓存的摘要：这个属性一次刷新要被求值好几遍，
-        // 原来每遍都把上千个台逐个拼成一长串，再拿长串去比较。
-        let radioSignature = radioStationsStore.artworkRevision
-        return [
+        [
             String(library.visibleSongCollectionRevision),
+            String(library.spokenWordClassificationRevision),
+            String(library.ambientContentRevision),
             String(library.albumArtworkLookupRevision),
             String(library.sourceSyncCompletionRevision),
             String(library.playlistCollectionRevision),
-            radioSignature,
+            radioStationsStore.artworkRevision,
             artworkPreviewUserRevision,
         ].joined(separator: "#")
     }
-    /// 预览签名里由用户操作决定的部分。其余部分随扫描、回填不停地变。
+    /// 用户操作和目录重新分组完成后直接重挑，扫描与回填仍然节流。
     private var artworkPreviewUserRevision: String {
-        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)#\(PlaylistHiddenState.shared.revision)"
+        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)#\(PlaylistHiddenState.shared.revision)#\(library.catalogHost?.revisions.everything ?? 0)"
     }
 
     init(
@@ -1831,8 +1830,11 @@ struct LibraryView: View {
             + episodes.prefix(3 - subscriptions.count).map(LibraryPodcastCover.libraryEpisode)
     }
 
-    private var previewSongs: [Song] {
-        hasArtworkPreviewSelection ? artworkPreviewSelection.songs : []
+    private var previewSongs: [Song] { currentMusicPreviews(artworkPreviewSelection.songs) }
+
+    private func currentMusicPreviews(_ songs: [Song]) -> [Song] {
+        guard !songs.isEmpty, !hasCurrentArtworkPreviewSelection else { return songs }
+        return songs.filter { library.isVisibleMusicArtworkCandidate($0) }
     }
 
     private var previewAlbums: [Album] {
@@ -1860,17 +1862,13 @@ struct LibraryView: View {
     }
 
     private func albumFallbackSongs(_ album: Album) -> [Song] {
-        if let songs = artworkPreviewSelection.albumFallbackSongs[album.id] {
-            return songs
-        }
-        if hasCurrentArtworkPreviewSelection {
-            return []
-        }
+        if let songs = artworkPreviewSelection.albumFallbackSongs[album.id] { return currentMusicPreviews(songs) }
+        if hasCurrentArtworkPreviewSelection { return [] }
         return LibraryHubAlbumFallback.songs(for: album, library: library)
     }
 
     private func artistFallbackSongs(_ artist: Artist) -> [Song] {
-        artworkPreviewSelection.artistFallbackSongs[artist.id] ?? []
+        currentMusicPreviews(artworkPreviewSelection.artistFallbackSongs[artist.id] ?? [])
     }
 
     private func libraryAlbumArtwork(
@@ -1896,7 +1894,8 @@ struct LibraryView: View {
                 album: album,
                 size: size,
                 cornerRadius: cornerRadius,
-                showsPlaceholder: false
+                showsPlaceholder: false,
+                musicOnlyFallback: true
             )
         }
         .frame(width: size, height: size)
@@ -1926,7 +1925,8 @@ struct LibraryView: View {
                 artist: artist,
                 size: size,
                 cornerRadius: cornerRadius,
-                showsPlaceholder: false
+                showsPlaceholder: false,
+                musicOnlyFallback: true
             )
         }
         .frame(width: size, height: size)
@@ -2021,14 +2021,14 @@ struct LibraryView: View {
     }
 
     private func cachedHubCovers(for section: LibrarySection) -> [Song]? {
-        guard let saved = startupPreview, saved.scope == hubScope,
+        guard let saved = startupPreview, saved.scope == hubScope, !hasCurrentArtworkPreviewSelection,
               let ids = saved.coverSongIDs[section.rawValue] else { return nil }
-        // 这一刻的挑选已经有了(装着,或者放掉之后从曲库目录挑的):用它,不用存下的那份。
-        guard !hasCurrentArtworkPreviewSelection else { return nil }
-        if library.isReady {
-            return ids.prefix(3).compactMap { library.unobservedVisibleSong(id: $0) }
+        let songs = ids.prefix(3).compactMap {
+            library.isReady ? library.unobservedVisibleSong(id: $0) : startupCoverSongs[$0]
         }
-        return ids.prefix(3).compactMap { startupCoverSongs[$0] }
+        let classification = library.isReady
+            ? library.visibleContentClassification : SpokenWordStore.shared.classificationSnapshot
+        return section.previewSongs(songs, classification: classification)
     }
 
     private func restoreHubPreview() async {
