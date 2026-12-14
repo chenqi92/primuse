@@ -709,6 +709,7 @@ final class InterfaceLayoutSync {
 
     private static let layoutKeys: [String] = [
         // iPhone / iPad 首页
+        HomeFreeformWorkspace.storageKey,
         HomeSectionConfiguration.orderKey,
         HomeSectionLayoutConfiguration.storageKey,
         HomeFilterBarConfiguration.storageKey,

@@ -15,11 +15,23 @@ struct HomeInterfaceEditor: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var sectionLayoutRawValue = ""
     @AppStorage(HomeCoverSize.legacyStorageKey) private var legacyCoverSize: HomeCoverSize = .large
     @AppStorage(HomeHeroStyle.storageKey) private var heroStyle: HomeHeroStyle = .carousel
+    @AppStorage(HomeFreeformWorkspace.storageKey) private var freeformRawValue = ""
     @State private var showsRestoreConfirm = false
+    @State private var schemeDialogs = HomeFreeformSchemeDialogState()
+    @State private var showsAddBlockSheet = false
+    @State private var editingBlock: HomeFreeformBlock?
+    @State private var spokenWordBooks = SpokenWordBooksModel()
+
+    private var freeformWorkspace: HomeFreeformWorkspace {
+        HomeFreeformWorkspace.decode(freeformRawValue)
+    }
 
     var body: some View {
+        let workspace = freeformWorkspace
         Group {
-            if let homeModel {
+            if let activeScheme = workspace.activeFreeformScheme {
+                freeformEditorBody(scheme: activeScheme)
+            } else if let homeModel {
                 HomeView(model: homeModel, openLibrarySongs: {}, editorMode: true)
             } else {
                 ContentUnavailableView(
@@ -29,13 +41,36 @@ struct HomeInterfaceEditor: View {
                 )
             }
         }
-            .navigationTitle("interface_editor_home")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("home_settings_restore_all", role: .destructive) {
-                        showsRestoreConfirm = true
+        .navigationTitle("interface_editor_home")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                HomeFreeformSchemeMenuButton(
+                    workspaceRawValue: $freeformRawValue,
+                    onRequestCreateScheme: { usesStarter in
+                        schemeDialogs.beginCreate(
+                            usesStarter: usesStarter,
+                            existingCount: freeformWorkspace.schemes.count
+                        )
+                    },
+                    onRequestRenameScheme: { schemeDialogs.beginRename($0) },
+                    onRequestDeleteScheme: { schemeDialogs.beginDelete($0) }
+                )
+
+                if workspace.activeFreeformScheme != nil {
+                    Button {
+                        showsAddBlockSheet = true
+                    } label: {
+                        Image(systemName: "plus")
                     }
+                    .accessibilityIdentifier("interfaceEditor.home.addFreeformBlock")
+                } else {
+                    Button(role: .destructive) {
+                        showsRestoreConfirm = true
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .accessibilityLabel(Text("home_settings_restore_all"))
                     .accessibilityIdentifier("interfaceEditor.home.restore")
                     // 挂在工具栏的按钮上，弹框从按钮长出来。
                     .confirmationDialog(
@@ -62,6 +97,48 @@ struct HomeInterfaceEditor: View {
                     }
                 }
             }
+        }
+        .modifier(HomeFreeformSchemeDialogsModifier(dialogs: schemeDialogs, workspaceRawValue: $freeformRawValue))
+        .sheet(isPresented: $showsAddBlockSheet) {
+            HomeFreeformBlockEditorSheet(initialBlock: nil) { newBlock in
+                mutateActiveScheme { $0.addBlock(newBlock) }
+            }
+        }
+        .sheet(item: $editingBlock) { block in
+            HomeFreeformBlockEditorSheet(initialBlock: block) { updated in
+                mutateActiveScheme { $0.replaceBlock(updated) }
+            }
+        }
+    }
+
+    private func freeformEditorBody(scheme: HomeFreeformScheme) -> some View {
+        let context = homeModel.map { HomeFreeformSnapshotContext(iosSnapshot: $0.snapshot) }
+            ?? HomeFreeformSnapshotContext()
+        return ScrollView {
+            SpokenWordLibraryContent(showsPlaceholderUntilPrepared: false, model: spokenWordBooks) { books in
+                HomeFreeformCanvasView(
+                    scheme: scheme,
+                    snapshot: context,
+                    books: books,
+                    editorMode: true,
+                    cardSurface: Color(uiColor: .secondarySystemBackground),
+                    onOpenSlice: { _ in },
+                    onUpdateScheme: { updated in
+                        mutateActiveScheme { $0 = updated }
+                    },
+                    onRequestAddBlock: { showsAddBlockSheet = true },
+                    onRequestEditBlock: { editingBlock = $0 }
+                )
+                .padding(.vertical, 12)
+            }
+        }
+        .spokenWordBooksRefresh(model: spokenWordBooks)
+    }
+
+    private func mutateActiveScheme(_ mutation: (inout HomeFreeformScheme) -> Void) {
+        var next = HomeFreeformWorkspace.decode(freeformRawValue)
+        next.updateActiveScheme(mutation)
+        freeformRawValue = next.encoded()
     }
 }
 #endif
@@ -109,8 +186,10 @@ struct ArtistPageSectionsEditor: View {
                     .onMove { source, destination in
                         update { $0.move(fromOffsets: source, toOffset: destination, on: .iOS) }
                     }
-                } footer: {
-                    Text("artist_sections_footer")
+                } header: {
+                    SettingsInfoHeader("artist_sections_settings_label") {
+                        Text("artist_sections_footer")
+                    }
                 }
 
                 Section {

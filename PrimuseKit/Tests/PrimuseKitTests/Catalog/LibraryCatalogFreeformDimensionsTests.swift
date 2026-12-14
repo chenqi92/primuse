@@ -1,0 +1,190 @@
+import Foundation
+import Testing
+@testable import PrimuseKit
+
+@Suite("Freeform dimension buckets and SQLite rule matching on LibraryCatalog", .serialized)
+struct LibraryCatalogFreeformDimensionsTests {
+    @Test("Aggregates visible languages, moods, and decades while excluding disabled sources")
+    func aggregatesVisibleDimensions() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+
+        var s1 = Song(
+            id: "s1",
+            title: "晴天",
+            albumTitle: "叶惠美",
+            artistName: "周杰伦",
+            duration: 269,
+            fileFormat: .flac,
+            filePath: "/Mandopop/a.flac",
+            sourceID: "src-enabled",
+            year: 2003
+        )
+        s1.contentMetadata = SongContentMetadata(mood: "温暖; 怀旧", language: "国语")
+
+        var s2 = Song(
+            id: "s2",
+            title: "富士山下",
+            albumTitle: "What's Going On",
+            artistName: "陈奕迅",
+            duration: 259,
+            fileFormat: .flac,
+            filePath: "/Cantopop/b.flac",
+            sourceID: "src-enabled",
+            year: 2006
+        )
+        s2.contentMetadata = SongContentMetadata(mood: "抒情", language: "粤语")
+
+        var s3 = Song(
+            id: "s3",
+            title: "Hidden Track",
+            duration: 180,
+            fileFormat: .mp3,
+            filePath: "/Other/c.mp3",
+            sourceID: "src-disabled",
+            year: 1995
+        )
+        s3.contentMetadata = SongContentMetadata(mood: "激昂", language: "法语")
+
+        try catalog.apply(upserts: [s1, s2, s3])
+        try catalog.setSourceEnabled(false, sourceID: "src-disabled")
+
+        let snapshot = try catalog.freeformDimensionsSnapshot()
+        #expect(snapshot.languages.map(\.value).contains("国语"))
+        #expect(snapshot.languages.map(\.value).contains("粤语"))
+        #expect(!snapshot.languages.map(\.value).contains("法语"))
+
+        #expect(snapshot.moods.map(\.value).contains("温暖"))
+        #expect(snapshot.moods.map(\.value).contains("抒情"))
+        #expect(!snapshot.moods.map(\.value).contains("激昂"))
+
+        #expect(snapshot.decades == [LibraryFreeformTagBucket(value: "2000", songCount: 2)])
+    }
+
+    @Test("Fast SQLite rule matcher handles OR/AND presets, hybrid language tags, disabled sources, sort orders, and truncation")
+    func matchesFreeformRuleGroupsFast() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+
+        var mandoTagSong = Song(
+            id: "mando-tag",
+            title: "七里香",
+            albumTitle: "七里香",
+            artistName: "周杰伦",
+            duration: 299,
+            fileFormat: .flac,
+            filePath: "/Music/Track1.flac",
+            sourceID: "src-main",
+            sampleRate: 96_000,
+            genre: "Pop",
+            year: 2004
+        )
+        mandoTagSong.contentMetadata = SongContentMetadata(mood: "温暖", language: "国语")
+
+        let mandoGenreSong = Song(
+            id: "mando-genre",
+            title: "吻别",
+            albumTitle: "吻别",
+            artistName: "张学友",
+            duration: 304,
+            fileFormat: .mp3,
+            filePath: "/Music/Classic/Track2.mp3",
+            sourceID: "src-main",
+            sampleRate: 44_100,
+            genre: "Mandopop",
+            year: 1993
+        )
+
+        var cantoSong = Song(
+            id: "canto-1",
+            title: "海阔天空",
+            albumTitle: "乐与怒",
+            artistName: "Beyond",
+            duration: 326,
+            fileFormat: .alac,
+            filePath: "/Music/Cantonese/Beyond.m4a",
+            sourceID: "src-main",
+            sampleRate: 48_000,
+            genre: "Rock",
+            year: 1993
+        )
+        cantoSong.contentMetadata = SongContentMetadata(language: "粤语")
+
+        var disabledMando = Song(
+            id: "disabled-mando",
+            title: "隐身曲",
+            duration: 200,
+            fileFormat: .flac,
+            filePath: "/Disabled/x.flac",
+            sourceID: "src-off",
+            genre: "华语流行",
+            year: 1998
+        )
+        disabledMando.contentMetadata = SongContentMetadata(language: "国语")
+
+        try catalog.apply(upserts: [mandoTagSong, mandoGenreSong, cantoSong, disabledMando])
+        try catalog.setSourceEnabled(false, sourceID: "src-off")
+
+        // 1. Hybrid OR preset (Mandopop: language=国语 OR genre=Mandopop, excluding disabled source)
+        let mandopopMatch = try #require(
+            try catalog.matchFreeformRuleGroup(
+                HomeFreeformPreset.mandopop.ruleGroup,
+                sortOrder: .releaseYear,
+                limit: 10
+            )
+        )
+        #expect(mandopopMatch.totalCount == 2)
+        #expect(mandopopMatch.songIDs == ["mando-tag", "mando-genre"])
+
+        // 2. Limit truncation still returns exact totalCount
+        let truncated = try #require(
+            try catalog.matchFreeformRuleGroup(
+                HomeFreeformPreset.mandopop.ruleGroup,
+                sortOrder: .releaseYear,
+                limit: 1
+            )
+        )
+        #expect(truncated.totalCount == 2)
+        #expect(truncated.songIDs == ["mando-tag"])
+
+        // 3. Cantopop hybrid OR (matches both language=粤语 and directory=Cantonese without duplicating)
+        let cantopopMatch = try #require(
+            try catalog.matchFreeformRuleGroup(
+                HomeFreeformPreset.cantopop.ruleGroup,
+                sortOrder: .title,
+                limit: 10
+            )
+        )
+        #expect(cantopopMatch.totalCount == 1)
+        #expect(cantopopMatch.songIDs == ["canto-1"])
+
+        // 4. Pure SQL AND range (90s: year >= 1990 AND year <= 1999)
+        let ninetiesMatch = try #require(
+            try catalog.matchFreeformRuleGroup(
+                HomeFreeformPreset.nineties.ruleGroup,
+                sortOrder: .title,
+                limit: 10
+            )
+        )
+        #expect(ninetiesMatch.totalCount == 2)
+        #expect(Set(ninetiesMatch.songIDs) == Set(["mando-genre", "canto-1"]))
+
+        // 5. Pure SQL OR lossless preset (flac + alac, excluding mp3)
+        let losslessMatch = try #require(
+            try catalog.matchFreeformRuleGroup(
+                HomeFreeformPreset.lossless.ruleGroup,
+                sortOrder: .releaseYear,
+                limit: 10
+            )
+        )
+        #expect(losslessMatch.totalCount == 2)
+        #expect(losslessMatch.songIDs == ["mando-tag", "canto-1"])
+
+        // 6. Play-history dependent field returns nil so SmartPlaylistEngine handles it
+        let historyGroup = SmartPlaylistRuleGroup(
+            rules: [SmartPlaylistRule(field: .playCount, op: .greaterThan, value: "3")],
+            combinator: .and
+        )
+        #expect(try catalog.matchFreeformRuleGroup(historyGroup, sortOrder: .recentlyAdded, limit: 10) == nil)
+    }
+}

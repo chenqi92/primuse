@@ -1,0 +1,454 @@
+#if os(iOS) || os(macOS)
+import PrimuseKit
+import SwiftUI
+
+/// 自由分类区块点击「查看全部」或分类磁贴后展开的切片详情页。
+struct HomeFreeformSliceDetailView: View {
+    let destination: HomeFreeformSliceDestination
+    var onClose: (() -> Void)? = nil
+
+    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(RadioStationsStore.self) private var radioStore
+    @State private var query = ""
+    @State private var mode: ContentMode = .songs
+    @State private var isPrepared = false
+    // crash-pattern: allow song-id-collection-property bounded up to 500 matched playable song IDs in a freeform slice detail page
+    @State private var matchedSongIDs: [String] = []
+    // crash-pattern: allow library-array-property bounded up to 200 displayed songs in a freeform slice detail page
+    @State private var songs: [Song] = []
+    // crash-pattern: allow library-array-property bounded up to 120 aggregated albums in a freeform slice detail page
+    @State private var albums: [Album] = []
+    @State private var curatedItems: [HomeFreeformCardItem] = []
+
+    private enum ContentMode: String, CaseIterable, Identifiable {
+        case songs
+        case albums
+
+        var id: String { rawValue }
+    }
+
+    private static let maxDetailSongs = 200
+    private static let maxDetailQueueIDs = 500
+
+    private var tint: Color {
+        switch destination {
+        case .ruleSlice(_, _, _, _, let hex):
+            Color(freeformHex: hex) ?? Color.accentColor
+        case .blockAll(let block):
+            Color(freeformHex: block.tintHex) ?? Color.accentColor
+        default:
+            Color.accentColor
+        }
+    }
+
+    private var filteredSongs: [Song] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return songs }
+        return songs.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+                || ($0.artistName?.localizedCaseInsensitiveContains(trimmed) == true)
+                || ($0.albumTitle?.localizedCaseInsensitiveContains(trimmed) == true)
+        }
+    }
+
+    private var filteredAlbums: [Album] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return albums }
+        return albums.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(trimmed)
+                || ($0.artistName?.localizedCaseInsensitiveContains(trimmed) == true)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                #if os(macOS)
+                HStack(spacing: 12) {
+                    if let onClose {
+                        Button {
+                            onClose()
+                        } label: {
+                            Label(String(localized: "back"), systemImage: "chevron.left")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                    TextField(String(localized: "search_title"), text: $query)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 240)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                #endif
+
+                headerCard
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+
+                if !isPrepared {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                } else if !curatedItems.isEmpty {
+                    curatedGrid
+                } else if songs.isEmpty && albums.isEmpty {
+                    ContentUnavailableView(
+                        HomeFreeformText.string("home_freeform_slice_empty"),
+                        systemImage: "music.note"
+                    )
+                    .padding(.vertical, 36)
+                } else {
+                    if !albums.isEmpty && !songs.isEmpty {
+                        Picker("", selection: $mode) {
+                            Text("tab_songs").tag(ContentMode.songs)
+                            Text("tab_albums").tag(ContentMode.albums)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 20)
+                    }
+
+                    if mode == .albums && !albums.isEmpty {
+                        albumsGrid
+                    } else {
+                        songsList
+                    }
+                }
+            }
+            .padding(.bottom, 100)
+        }
+        .accessibilityIdentifier("home.freeform.sliceDetail")
+        #if os(iOS)
+        .navigationTitle(destination.displayTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query)
+        .toolbar {
+            if let onClose {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("done") { onClose() }
+                }
+            }
+        }
+        #endif
+        .task(id: "\(destination.id)-\(library.searchRevision)") {
+            await loadContent()
+        }
+    }
+
+    private var headerCard: some View {
+        let representativeItem = HomeFreeformCardItem(
+            id: destination.id,
+            title: destination.displayTitle,
+            subtitle: LibraryCountText.songs(matchedSongIDs.count),
+            badge: nil,
+            tintHex: nil,
+            symbolName: "sparkles.rectangle.stack",
+            coverSongs: Array(songs.prefix(4)),
+            payload: .slice(destination, songIDs: matchedSongIDs)
+        )
+        return HStack(spacing: 16) {
+            HomeFreeformArtworkThumb(
+                item: representativeItem,
+                size: 96,
+                cornerRadius: 14,
+                prefersCollage: songs.count >= 4
+            )
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(destination.displayTitle)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(2)
+
+                if !matchedSongIDs.isEmpty, matchedSongIDs.count < Self.maxDetailQueueIDs {
+                    Text(LibraryCountText.songs(matchedSongIDs.count))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if !matchedSongIDs.isEmpty {
+                    HStack(spacing: 8) {
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playSongIDs(
+                                matchedSongIDs, shuffled: false, player: player
+                            )
+                        } label: {
+                            Label(String(localized: "play"), systemImage: "play.fill")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(tint)
+                        .clipShape(Capsule())
+
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playSongIDs(
+                                matchedSongIDs, shuffled: true, player: player
+                            )
+                        } label: {
+                            Image(systemName: "shuffle")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.bordered)
+                        .clipShape(Capsule())
+                        .accessibilityLabel(Text("shuffle"))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [tint.opacity(0.18), Color.primary.opacity(0.03)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    private var songsList: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(filteredSongs.enumerated()), id: \.element.id) { index, song in
+                let isPlaying = player.currentSong?.id == song.id
+                Button {
+                    let queue = filteredSongs.map(\.id)
+                    HomeFreeformPlaybackCoordinator.playSongIDs(
+                        queue.isEmpty ? matchedSongIDs : queue,
+                        startingWith: song,
+                        shuffled: false,
+                        player: player
+                    )
+                } label: {
+                    HStack(spacing: 12) {
+                        CachedArtworkView(
+                            coverRef: song.coverArtFileName,
+                            songID: song.id,
+                            size: 46,
+                            cornerRadius: 8,
+                            sourceID: song.sourceID,
+                            filePath: song.filePath,
+                            fileFormat: song.fileFormat
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isPlaying ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                                .lineLimit(1)
+                            Text(song.artistName ?? String(localized: "unknown_artist"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if let year = song.year, (1900...2100).contains(year) {
+                            Text(verbatim: String(year))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if index < filteredSongs.count - 1 {
+                    Divider().padding(.leading, 78).padding(.trailing, 20)
+                }
+            }
+        }
+    }
+
+    private var albumsGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14, alignment: .top)], spacing: 18) {
+            ForEach(filteredAlbums) { album in
+                #if os(iOS)
+                NavigationLink(value: album) {
+                    AlbumCardView(album: album, showsSongCount: true)
+                }
+                .buttonStyle(.plain)
+                #else
+                Button {
+                    let card = HomeFreeformDataResolver.albumCard(album, artworkSong: nil, tintHex: nil)
+                    HomeFreeformPlaybackCoordinator.playItem(
+                        card, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
+                    )
+                } label: {
+                    AlbumCardView(album: album, showsSongCount: true)
+                }
+                .buttonStyle(.plain)
+                #endif
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var curatedGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 12)], spacing: 12) {
+            ForEach(curatedItems) { item in
+                Button {
+                    HomeFreeformPlaybackCoordinator.playItem(
+                        item, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
+                    )
+                } label: {
+                    HStack(spacing: 10) {
+                        HomeFreeformArtworkThumb(item: item, size: 46, cornerRadius: 9, prefersCollage: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(item.subtitle)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(8)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func loadContent() async {
+        var ids: [String] = []
+        var initialGranularity: HomeFreeformContentGranularity = .songs
+        curatedItems = []
+
+        switch destination {
+        case .ruleSlice(let title, let group, let sort, let granularity, _):
+            initialGranularity = granularity
+            ids = await HomeFreeformDataResolver.evaluateRuleMatch(
+                id: "slice.rule.\(group.id)", title: title, group: group, sortOrder: sort,
+                limit: Self.maxDetailQueueIDs, includeExactTotal: false, library: library
+            ).songIDs
+
+        case .genreSlice(let genreID, let genreName, let sort, let granularity):
+            initialGranularity = granularity
+            if let reader = PlaybackCatalogAccess.reader(for: library),
+               let fetched = try? await reader.read({ catalog -> [String] in
+                   let rows = try catalog.genreSongRowList(genreID: genreID).rowids
+                   return try catalog.songs(rowids: Array(rows.prefix(Self.maxDetailQueueIDs))).map(\.id)
+               }), !fetched.isEmpty {
+                ids = fetched
+            } else {
+                let group = SmartPlaylistRuleGroup(
+                    rules: [SmartPlaylistRule(field: .genre, op: .contains, value: genreName)],
+                    combinator: .and
+                )
+                ids = await HomeFreeformDataResolver.evaluateRuleMatch(
+                    id: "slice.genre.\(genreID)", title: genreName, group: group, sortOrder: sort,
+                    limit: Self.maxDetailQueueIDs, includeExactTotal: false, library: library
+                ).songIDs
+            }
+
+        case .folderSlice(let encodedID, let folderTitle, let sort, let granularity):
+            initialGranularity = granularity
+            if let nodeID = HomeFolderPinStorage.decode(encodedID).first {
+                var rules = [SmartPlaylistRule(field: .sourceID, op: .equals, value: nodeID.sourceID)]
+                if !nodeID.normalizedRelativePath.isEmpty {
+                    rules.append(SmartPlaylistRule(field: .directory, op: .contains, value: nodeID.normalizedRelativePath))
+                }
+                let group = SmartPlaylistRuleGroup(rules: rules, combinator: .and)
+                ids = await HomeFreeformDataResolver.evaluateRuleMatch(
+                    id: "slice.folder.\(encodedID)", title: folderTitle, group: group, sortOrder: sort,
+                    limit: Self.maxDetailQueueIDs, includeExactTotal: false, library: library
+                ).songIDs
+            }
+
+        case .artistSlice(let artistID, _, _, let granularity):
+            initialGranularity = granularity
+            if let reader = PlaybackCatalogAccess.reader(for: library),
+               let fetched = try? await reader.read({ catalog -> [String] in
+                   let rows = try catalog.artistSongRowList(artistID: artistID).rowids
+                   return try catalog.songs(rowids: Array(rows.prefix(Self.maxDetailQueueIDs))).map(\.id)
+               }) {
+                ids = fetched
+            }
+
+        case .blockAll(let block):
+            switch block.source {
+            case .curatedGroup(let entries):
+                var loaded: [HomeFreeformCardItem] = []
+                for entry in entries {
+                    if let item = await HomeFreeformDataResolver.resolveCuratedEntry(
+                        entry, sortOrder: block.sortOrder, library: library
+                    ) {
+                        loaded.append(item)
+                    }
+                }
+                curatedItems = loaded
+                isPrepared = true
+                return
+            case .playlist(let playlistID, _):
+                let removed = library.locallyRemovedMirrorSongs(in: playlistID)
+                ids = library.songIDs(forPlaylist: playlistID).filter { !removed.contains($0) }
+            case .smartPlaylist(let smartID, _, let granularity):
+                initialGranularity = granularity
+                if let smart = library.smartPlaylists.first(where: { $0.id == smartID }) {
+                    ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
+                }
+            default:
+                let resolved = await HomeFreeformDataResolver.resolve(
+                    block: block, library: library, snapshot: HomeFreeformSnapshotContext(),
+                    books: nil, radioStore: radioStore
+                )
+                ids = resolved.playableSongIDs
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+        matchedSongIDs = Array(ids.prefix(Self.maxDetailQueueIDs))
+
+        let boundedSongIDs = Array(matchedSongIDs.prefix(Self.maxDetailSongs))
+        var materialized: [Song] = []
+        if let reader = PlaybackCatalogAccess.reader(for: library),
+           let fetched = try? await reader.songs(ids: boundedSongIDs, visibility: .visible) {
+            let byID: [String: Song] = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+            materialized = boundedSongIDs.compactMap { byID[$0] }
+        } else {
+            materialized = boundedSongIDs.compactMap { library.visibleSong(id: $0) }
+        }
+
+        var seenAlbumIDs = Set<String>()
+        var orderedAlbumIDs: [String] = []
+        for song in materialized {
+            if let aid = song.albumID, !aid.isEmpty, seenAlbumIDs.insert(aid).inserted {
+                orderedAlbumIDs.append(aid)
+            }
+        }
+        var loadedAlbums: [Album] = []
+        if !orderedAlbumIDs.isEmpty {
+            let cappedAlbumIDs = Array(orderedAlbumIDs.prefix(120))
+            if let reader = PlaybackCatalogAccess.reader(for: library),
+               let fetched = try? await reader.read({ try $0.albums(visibleIDs: cappedAlbumIDs) }) {
+                let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+                loadedAlbums = cappedAlbumIDs.compactMap { byID[$0] }
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+        songs = materialized
+        albums = loadedAlbums
+        if initialGranularity == .albums && !loadedAlbums.isEmpty {
+            mode = .albums
+        } else {
+            mode = .songs
+        }
+        isPrepared = true
+    }
+}
+#endif

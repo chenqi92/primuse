@@ -71,114 +71,6 @@ private final class HomeScrollMemory {
     var offsets: [String: CGFloat] = [:]
 }
 
-struct PersistedHomeAlbumTile: Codable, Sendable {
-    let albumID: String
-    let artworkSongID: String?
-    var preview: Album? = nil
-
-    func startupAlbum(representedBy song: Song?, showsExternal: Bool) -> Album? {
-        guard let song, song.albumID == albumID, showsExternal || song.isExternal != true,
-              let preview, preview.id == albumID, preview.sourceID == nil || preview.sourceID == song.sourceID else { return nil }
-        return preview
-    }
-}
-
-/// 首页区块标题上「全部」推进来的整页。
-///
-/// 这两页里的专辑、艺术家、歌单卡片是 `NavigationLink(value:)`,要走首页导航栈的 path;
-/// 「全部」本身若是闭包式链接,SwiftUI 会把 path 里的详情页排在它下面 —— 点卡片没反应、
-/// 返回才露出详情,点几次就压几层。所以「全部」也只能用 value 式链接进 path。
-enum HomeLibraryPage: Hashable {
-    case recentAlbum(String)
-    case recentlyAddedAlbums
-    case recentlyAddedSongs
-    case recentlyPlayed
-    case playlists
-    case quickAccess
-    case musicVideos
-}
-
-private struct RecentlyAddedAlbumsView: View {
-    @Environment(MusicLibrary.self) private var library
-    @Environment(\.pmHeightClass) private var heightClass
-    @State private var albums: [Album] = []
-    @State private var isPrepared = false
-    @State private var query = ""
-    @AppStorage(RecentlyAddedAlbumPolicy.showsExternalAlbumsKey) private var showsExternalAlbums = false
-
-    private var filteredAlbums: [Album] {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return albums }
-        return albums.filter {
-            $0.title.localizedCaseInsensitiveContains(text)
-                || ($0.artistName?.localizedCaseInsensitiveContains(text) ?? false)
-        }
-    }
-
-    var body: some View {
-        ScrollView {
-            if !isPrepared {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 200)
-            } else if albums.isEmpty {
-                EmptyStateView(titleKey: "no_albums", descriptionKey: "no_albums_desc", systemImage: "square.stack")
-            } else if filteredAlbums.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else {
-                // 手机横屏与资料库的专辑网格用同一档列宽，一屏能看到一行半以上。
-                LazyVGrid(
-                    columns: [GridItem(
-                        .adaptive(minimum: heightClass.value(150, compact: 100)),
-                        spacing: 16,
-                        alignment: .top
-                    )],
-                    spacing: heightClass.value(20, compact: 14)
-                ) {
-                    // 走首页导航栈上的 Album 目的地,和资料库的专辑网格一样从卡片放大展开。
-                    ForEach(filteredAlbums) { album in
-                        NavigationLink(value: album) {
-                            AlbumCardView(album: album, showsSongCount: true, usesCoverZoomSource: true)
-                        }
-                        .buttonStyle(.pmPressable)
-                        .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
-                    }
-                }
-                .padding(20)
-            }
-        }
-        .navigationTitle(HomeDiscoveryText.string("recent_albums"))
-        .searchable(text: $query, prompt: Text("filter_albums_placeholder"))
-        .toolbar {
-            Menu {
-                Toggle("home_show_preview_albums", isOn: $showsExternalAlbums)
-            } label: { Image(systemName: "line.3.horizontal.decrease") }
-            .accessibilityLabel(Text("home_show_preview_albums"))
-        }
-        .task(id: "\(library.catalogHost?.revisions.everything ?? 0)-\(library.searchRevision)-\(showsExternalAlbums)") {
-            let includesExternal = showsExternalAlbums
-            guard let reader = PlaybackCatalogAccess.reader(for: library) else {
-                isPrepared = true
-                return
-            }
-            let sorted: [Album] = (try? await reader.read { catalog -> [Album] in
-                let keys = try catalog.recentlyAddedAlbumBrowseKeys(
-                    scope: .visible, includingExternalSongs: includesExternal
-                ).keys
-                return try catalog.albums(keys: keys.prefix(LibraryScale.maxMaterializedRows), visibleCounts: true)
-            }) ?? []
-            guard !Task.isCancelled else { return }
-            albums = sorted
-            isPrepared = true
-        }
-    }
-}
-
-struct PersistedHomeRecommendation: Codable, Sendable {
-    let songID: String
-    let score: Double
-    let reasons: [String]
-}
-
 /// Small, disposable projection of the last complete home page. The library
 /// remains the source of truth: cached IDs are rehydrated from current models,
 /// then the expensive highlights and recommendations refresh in the background.
@@ -1734,6 +1626,13 @@ struct HomeView: View {
     @State private var showsListeningIntentManager = false
     /// 没有对应胶囊时,卡片上的「全部」「书架」推进来的那一页。
     @State private var pushedSpacePage: ListeningSpace?
+    @State private var pushedFreeformRoute: HomeFreeformNavigationRoute?
+    @AppStorage(HomeFreeformWorkspace.storageKey) private var homeFreeformRawValue = ""
+
+    private var activeFreeformScheme: HomeFreeformScheme? {
+        guard !editorMode else { return nil }
+        return HomeFreeformWorkspace.decode(homeFreeformRawValue).activeFreeformScheme
+    }
 
     /// 筛选胶囊的顺序与显隐,在首页编辑的「顶部切换」里调。
     @AppStorage(HomeFilterBarConfiguration.storageKey) private var homeFilterBarRawValue = ""
@@ -1755,6 +1654,9 @@ struct HomeView: View {
     /// 极简导航的顶栏自带电台、有声分类,不摆这一排。
     private var homeFilterSpaces: [ListeningSpace] {
         guard !editorMode else { return [] }
+        if let scheme = activeFreeformScheme, !scheme.showsSpaceFilterBar {
+            return []
+        }
         #if os(iOS)
         guard appNavigationMode != .minimal else { return [] }
         #endif
@@ -2151,6 +2053,45 @@ struct HomeView: View {
                 SmartPlaylistDetailView(smartPlaylistID: $0.id)
                     .mediaZoomDestination(.smartPlaylist, id: $0.id)
             }
+            .navigationDestination(item: $pushedFreeformRoute) { route in
+                switch route {
+                case .slice(let slice):
+                    HomeFreeformSliceDetailView(destination: slice)
+                case .album(let album):
+                    AlbumDetailView(album: album)
+                case .artist(let artist):
+                    ArtistDetailView(artist: artist)
+                case .playlist(let playlist):
+                    PlaylistDetailView(playlist: playlist)
+                case .smartPlaylist(let smart):
+                    SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                case .builtin(let builtin):
+                    switch builtin {
+                    case .recentlyAddedAlbums:
+                        libraryPageWhenReady { RecentlyAddedAlbumsView() }
+                    case .recentlyAddedSongs:
+                        libraryPageWhenReady { HomeRecentlyAddedSongsView() }
+                    case .recentlyPlayed:
+                        libraryPageWhenReady { RecentlyPlayedAllView() }
+                    case .playlists:
+                        libraryPageWhenReady {
+                            PlaylistListView()
+                                .environment(\.libraryStackRegistersCollectionDetails, true)
+                        }
+                    case .quickAccess:
+                        FavoriteCollectionView()
+                            .navigationTitle(Text("library_quick_access"))
+                    case .musicVideos:
+                        libraryPageWhenReady { MusicVideoLibraryView() }
+                    case .radio:
+                        HomeRadioStationsPage()
+                    case .audiobooks:
+                        SpokenWordLibraryView()
+                    case .podcasts:
+                        PodcastLibraryView()
+                    }
+                }
+            }
             .navigationDestination(for: HomeLibraryPage.self) { page in
                 switch page {
                 case .recentAlbum(let id):
@@ -2508,20 +2449,47 @@ struct HomeView: View {
         // Section contents are bounded. Stable vertical sizes avoid lazy
         // placement loops when a ranking card changes height near the viewport.
         SpokenWordLibraryContent(showsPlaceholderUntilPrepared: false, model: spokenWordBooks) { snapshot in
-            VStack(alignment: .leading, spacing: editorMode ? 12 : 24) {
-                if editorMode {
-                    Text("home_editor_hint")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                    filterBarEditorRow
-                    heroEditorRow
-                } else if model.snapshot.hasContent, showHero {
-                    libraryHeroSection
-                        .pmEntrance(rise: HomeColdStartEntrance.rise, isActive: HomeColdStartEntrance.isRevealing)
+            if let freeformScheme = activeFreeformScheme {
+                VStack(alignment: .leading, spacing: 24) {
+                    if freeformScheme.showsClassicHero, model.snapshot.hasContent, showHero {
+                        libraryHeroSection
+                    }
+                    #if os(iOS)
+                    HomeFreeformCanvasView(
+                        scheme: freeformScheme,
+                        snapshot: HomeFreeformSnapshotContext(iosSnapshot: model.snapshot),
+                        books: snapshot,
+                        editorMode: false,
+                        usesWideMetrics: usesPadMetrics,
+                        isCompactHeight: heightClass.isCompact,
+                        horizontalInset: 20,
+                        cardSurface: homeCardSurface,
+                        onOpenSlice: { pushedFreeformRoute = .slice($0) },
+                        onOpenBuiltin: { pushedFreeformRoute = .builtin($0) },
+                        onOpenAlbum: { pushedFreeformRoute = .album($0) },
+                        onOpenArtist: { pushedFreeformRoute = .artist($0) },
+                        onOpenPlaylist: { pushedFreeformRoute = .playlist($0) },
+                        onOpenSmartPlaylist: { pushedFreeformRoute = .smartPlaylist($0) },
+                        onOpenSpace: openSpace
+                    )
+                    #endif
                 }
+            } else {
+                VStack(alignment: .leading, spacing: editorMode ? 12 : 24) {
+                    if editorMode {
+                        Text("home_editor_hint")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+                        filterBarEditorRow
+                        heroEditorRow
+                    } else if model.snapshot.hasContent, showHero {
+                        libraryHeroSection
+                            .pmEntrance(rise: HomeColdStartEntrance.rise, isActive: HomeColdStartEntrance.isRevealing)
+                    }
 
-                homeSections(snapshot)
+                    homeSections(snapshot)
+                }
             }
         }
     }

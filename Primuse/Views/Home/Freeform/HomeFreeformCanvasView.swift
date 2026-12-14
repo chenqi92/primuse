@@ -1,0 +1,778 @@
+#if os(iOS) || os(macOS)
+import PrimuseKit
+import SwiftUI
+
+/// 自由首页画布:承载整套 `HomeFreeformScheme` 的正常浏览态与所见即所得编辑态(iOS / iPadOS / macOS 共用)。
+struct HomeFreeformCanvasView: View {
+    let scheme: HomeFreeformScheme
+    let snapshot: HomeFreeformSnapshotContext
+    var books: SpokenWordLibrarySnapshot? = nil
+    var editorMode: Bool = false
+    var usesWideMetrics: Bool = false
+    var isCompactHeight: Bool = false
+    var horizontalInset: CGFloat = 20
+    var cardSurface: Color
+    var onOpenSlice: (HomeFreeformSliceDestination) -> Void
+    var onOpenBuiltin: (HomeFreeformBuiltinDestination) -> Void = { _ in }
+    var onOpenAlbum: (Album) -> Void = { _ in }
+    var onOpenArtist: (Artist) -> Void = { _ in }
+    var onOpenPlaylist: (Playlist) -> Void = { _ in }
+    var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { _ in }
+    var onOpenSpace: (ListeningSpace) -> Void = { _ in }
+    var onUpdateScheme: ((HomeFreeformScheme) -> Void)? = nil
+    var onRequestAddBlock: (() -> Void)? = nil
+    var onRequestEditBlock: ((HomeFreeformBlock) -> Void)? = nil
+
+    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(RadioStationsStore.self) private var radioStore
+    @State private var discoveryFallback = HomeDiscoveryModel()
+
+    private var visibleBlocks: [HomeFreeformBlock] {
+        editorMode ? scheme.blocks : scheme.blocks.filter(\.isVisible)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: editorMode ? 12 : 24) {
+            if editorMode {
+                editorTopControls
+            }
+
+            if visibleBlocks.isEmpty {
+                emptyCanvasView
+            } else {
+                ForEach(visibleBlocks) { block in
+                    blockRow(block)
+                }
+            }
+
+            if editorMode, !visibleBlocks.isEmpty {
+                addBlockFooterCard
+            }
+        }
+        .accessibilityIdentifier("home.freeform.canvas")
+    }
+
+    private static let quickPresets: [HomeFreeformPreset] = [
+        .mandopop, .cantopop, .chineseHub, .nineties, .lossless
+    ]
+
+    private func mutateScheme(_ transform: (inout HomeFreeformScheme) -> Void) {
+        var updated = scheme
+        transform(&updated)
+        onUpdateScheme?(updated)
+    }
+
+    // MARK: - 编辑态顶部快捷栏
+
+    private var editorTopControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    onRequestAddBlock?()
+                } label: {
+                    Label(HomeFreeformText.string("home_freeform_add_block"), systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityIdentifier("home.freeform.addBlock")
+
+                Spacer(minLength: 8)
+
+                #if os(iOS)
+                Menu {
+                    Toggle(
+                        HomeFreeformText.string("home_freeform_show_space_bar"),
+                        isOn: Binding(
+                            get: { scheme.showsSpaceFilterBar },
+                            set: { val in mutateScheme { $0.showsSpaceFilterBar = val } }
+                        )
+                    )
+                    Toggle(
+                        HomeFreeformText.string("home_freeform_show_classic_hero"),
+                        isOn: Binding(
+                            get: { scheme.showsClassicHero },
+                            set: { val in mutateScheme { $0.showsClassicHero = val } }
+                        )
+                    )
+                } label: {
+                    Label(HomeFreeformText.string("home_freeform_page_chrome"), systemImage: "rectangle.topthird.inset.filled")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                #endif
+            }
+            .padding(.horizontal, horizontalInset)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.quickPresets) { preset in
+                        Button {
+                            let block = preset.makeBlock(localizedTitle: HomeFreeformText.presetTitle)
+                            pmWithAnimation(.list) {
+                                mutateScheme { $0.addBlock(block) }
+                            }
+                        } label: {
+                            Label(HomeFreeformText.presetTitle(preset), systemImage: "plus.circle.fill")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("home.freeform.quickPreset.\(preset.rawValue)")
+                    }
+                }
+                .padding(.horizontal, horizontalInset)
+            }
+        }
+    }
+
+    private var emptyCanvasView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+
+            Text(HomeFreeformText.string("home_freeform_empty_title"))
+                .font(.headline)
+
+            if editorMode {
+                Button {
+                    onRequestAddBlock?()
+                } label: {
+                    Label(HomeFreeformText.string("home_freeform_add_block"), systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+        .padding(.horizontal, horizontalInset)
+    }
+
+    private var addBlockFooterCard: some View {
+        Button {
+            onRequestAddBlock?()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.body.weight(.semibold))
+                Text(HomeFreeformText.string("home_freeform_add_block"))
+                    .font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(cardSurface.opacity(0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.tint.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, max(12, horizontalInset - 8))
+    }
+
+    // MARK: - 单个区块包装
+
+    @ViewBuilder
+    private func blockRow(_ block: HomeFreeformBlock) -> some View {
+        let blockView = HomeFreeformBlockSectionView(
+            block: block,
+            snapshot: snapshot,
+            books: books,
+            editorMode: editorMode,
+            usesWideMetrics: usesWideMetrics,
+            isCompactHeight: isCompactHeight,
+            horizontalInset: horizontalInset,
+            cardSurface: cardSurface,
+            discoveryFallback: discoveryFallback,
+            onOpenSlice: onOpenSlice,
+            onOpenBuiltin: onOpenBuiltin,
+            onOpenAlbum: onOpenAlbum,
+            onOpenArtist: onOpenArtist,
+            onOpenPlaylist: onOpenPlaylist,
+            onOpenSmartPlaylist: onOpenSmartPlaylist,
+            onOpenSpace: onOpenSpace
+        )
+
+        if editorMode {
+            editorBlockFrame(visible: block.isVisible) {
+                blockEditBar(block)
+                if block.isVisible {
+                    blockView
+                        .allowsHitTesting(false)
+                }
+            }
+            .draggable(block.id) {
+                Text(HomeFreeformDataResolver.defaultTitle(for: block))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .dropDestination(for: String.self) { items, _ in
+                guard let movedID = items.first, movedID != block.id else { return false }
+                pmWithAnimation(.list) {
+                    mutateScheme { $0.moveBlock(id: movedID, onto: block.id) }
+                }
+                return true
+            }
+        } else {
+            blockView
+        }
+    }
+
+    private func editorBlockFrame<Content: View>(
+        visible: Bool,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(cardSurface.opacity(visible ? 0.55 : 0.28))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        .tint.opacity(visible ? 0.45 : 0.18),
+                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                    )
+            }
+            .opacity(visible ? 1 : 0.55)
+            .padding(.horizontal, max(12, horizontalInset - 8))
+    }
+
+    private func blockEditBar(_ block: HomeFreeformBlock) -> some View {
+        let supportedStyles = HomeFreeformPolicy.supportedStyles(for: block.source)
+        let limitRange = HomeFreeformPolicy.itemLimitRange(for: block.displayStyle)
+        let blockIndex = scheme.blocks.firstIndex(where: { $0.id == block.id }) ?? 0
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Image(systemName: HomeFreeformDataResolver.defaultIcon(for: block))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(freeformHex: block.tintHex) ?? .accentColor)
+
+                Text(HomeFreeformDataResolver.defaultTitle(for: block))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    onRequestEditBlock?(block)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityLabel(Text(HomeFreeformText.string("home_freeform_edit_block")))
+
+                Button {
+                    pmWithAnimation(.list) {
+                        mutateScheme { $0.updateBlock(id: block.id) { $0.isVisible.toggle() } }
+                    }
+                } label: {
+                    Image(systemName: block.isVisible ? "eye" : "eye.slash")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+
+                Menu {
+                    Button {
+                        onRequestEditBlock?(block)
+                    } label: {
+                        Label(HomeFreeformText.string("home_freeform_edit_block"), systemImage: "slider.horizontal.3")
+                    }
+                    Button {
+                        pmWithAnimation(.list) {
+                            mutateScheme { $0.moveBlock(id: block.id, by: -1) }
+                        }
+                    } label: {
+                        Label("home_edit_move_up", systemImage: "arrow.up")
+                    }
+                    .disabled(blockIndex == 0)
+
+                    Button {
+                        pmWithAnimation(.list) {
+                            mutateScheme { $0.moveBlock(id: block.id, by: 1) }
+                        }
+                    } label: {
+                        Label("home_edit_move_down", systemImage: "arrow.down")
+                    }
+                    .disabled(blockIndex >= scheme.blocks.count - 1)
+
+                    Button {
+                        pmWithAnimation(.list) {
+                            mutateScheme { _ = $0.duplicateBlock(id: block.id, copySuffix: " +") }
+                        }
+                    } label: {
+                        Label(HomeFreeformText.string("home_freeform_duplicate_block"), systemImage: "plus.square.on.square")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        pmWithAnimation(.list) {
+                            mutateScheme { $0.removeBlock(id: block.id) }
+                        }
+                    } label: {
+                        Label("delete", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+
+            if block.isVisible, !supportedStyles.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    blockStyleControlsRow(block, styles: supportedStyles, limitRange: limitRange, showsLabels: true)
+                    blockStyleControlsRow(block, styles: supportedStyles, limitRange: limitRange, showsLabels: false)
+                }
+            }
+        }
+        .padding(.horizontal, horizontalInset)
+    }
+
+    private func blockStyleControlsRow(
+        _ block: HomeFreeformBlock,
+        styles: [HomeFreeformDisplayStyle],
+        limitRange: ClosedRange<Int>,
+        showsLabels: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(styles) { style in
+                    Button {
+                        pmWithAnimation(.list) {
+                            mutateScheme {
+                                $0.updateBlock(id: block.id) { b in
+                                    b.displayStyle = style
+                                    b.rowCount = HomeFreeformPolicy.defaultRows(for: style)
+                                    b.columnCount = HomeFreeformPolicy.defaultColumns(for: style)
+                                    b.itemLimit = HomeFreeformPolicy.clampedItemLimit(b.itemLimit, style: style)
+                                }
+                            }
+                        }
+                    } label: {
+                        if style == block.displayStyle {
+                            Label(HomeFreeformText.string(style.titleKey), systemImage: "checkmark")
+                        } else {
+                            Label(HomeFreeformText.string(style.titleKey), systemImage: style.icon)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: block.displayStyle.icon)
+                    if showsLabels {
+                        Text(HomeFreeformText.string(block.displayStyle.titleKey))
+                            .lineLimit(1)
+                    }
+                }
+                .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .accessibilityIdentifier("home.freeform.style.\(block.id)")
+
+            if HomeFreeformPolicy.rowsRange(for: block.displayStyle) != nil {
+                Button {
+                    pmWithAnimation(.list) {
+                        mutateScheme { $0.advanceBlockRows(id: block.id) }
+                    }
+                } label: {
+                    Text(String(format: String(localized: "home_rows_format"), block.rowCount))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+
+            if HomeFreeformPolicy.columnsRange(for: block.displayStyle) != nil {
+                Button {
+                    pmWithAnimation(.list) {
+                        mutateScheme { $0.advanceBlockColumns(id: block.id) }
+                    }
+                } label: {
+                    Text(String(format: String(localized: "home_columns_format"), block.columnCount))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+
+            if HomeFreeformPolicy.supportsCoverSize(block.displayStyle) {
+                Button {
+                    let toggled: HomeCoverSize = block.coverSize == .large ? .small : .large
+                    pmWithAnimation(.list) {
+                        mutateScheme { $0.updateBlock(id: block.id) { $0.coverSize = toggled } }
+                    }
+                } label: {
+                    Image(systemName: "square.resize")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+
+            Spacer(minLength: 4)
+
+            Text(block.itemLimit.formatted())
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+
+            Button {
+                pmWithAnimation(.list) {
+                    mutateScheme { $0.adjustBlockItemLimit(id: block.id, by: -1) }
+                }
+            } label: {
+                Image(systemName: "minus").font(.caption2.weight(.bold))
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.mini)
+            .disabled(block.itemLimit <= limitRange.lowerBound)
+
+            Button {
+                pmWithAnimation(.list) {
+                    mutateScheme { $0.adjustBlockItemLimit(id: block.id, by: 1) }
+                }
+            } label: {
+                Image(systemName: "plus").font(.caption2.weight(.bold))
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.mini)
+            .disabled(block.itemLimit >= limitRange.upperBound)
+        }
+    }
+}
+
+/// 单个自由区块的异步数据求值与渲染宿主。
+private struct HomeFreeformBlockSectionView: View {
+    let block: HomeFreeformBlock
+    let snapshot: HomeFreeformSnapshotContext
+    let books: SpokenWordLibrarySnapshot?
+    let editorMode: Bool
+    let usesWideMetrics: Bool
+    let isCompactHeight: Bool
+    let horizontalInset: CGFloat
+    let cardSurface: Color
+    let discoveryFallback: HomeDiscoveryModel
+    let onOpenSlice: (HomeFreeformSliceDestination) -> Void
+    let onOpenBuiltin: (HomeFreeformBuiltinDestination) -> Void
+    let onOpenAlbum: (Album) -> Void
+    let onOpenArtist: (Artist) -> Void
+    let onOpenPlaylist: (Playlist) -> Void
+    let onOpenSmartPlaylist: (SmartPlaylist) -> Void
+    let onOpenSpace: (ListeningSpace) -> Void
+
+    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(RadioStationsStore.self) private var radioStore
+    @Environment(HomeDiscoveryModel.self) private var injectedDiscovery: HomeDiscoveryModel?
+    @State private var resolved: HomeFreeformResolvedBlock?
+
+    private var refreshKey: String {
+        [
+            block.id,
+            block.title,
+            block.subtitle,
+            block.tintHex ?? "",
+            block.displayStyle.rawValue,
+            String(block.itemLimit),
+            block.sortOrder.rawValue,
+            String(block.hashValue),
+            String(library.searchRevision),
+            String(library.playlistCollectionRevision),
+            String(PlayHistoryStore.shared.revision),
+            String(LibraryFavoritesStore.shared.revision),
+            String(radioStore.stations.count),
+            String(snapshot.recentSongs.count),
+            String(snapshot.recentlyAddedAlbums.count),
+            String(snapshot.recentlyAddedSongs.count),
+            String(snapshot.forYouResults.count),
+        ].joined(separator: "|")
+    }
+
+    var body: some View {
+        Group {
+            if case .classicWidget(let widget) = block.source {
+                classicWidgetBody(widget)
+            } else if let resolved {
+                if resolved.items.isEmpty {
+                    if editorMode {
+                        editorEmptyPlaceholder(title: resolved.headerTitle)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if shouldShowHeader(resolved: resolved) {
+                            sectionHeader(resolved: resolved)
+                                .padding(.horizontal, horizontalInset)
+                        }
+                        HomeFreeformSectionStyleRenderer(
+                            block: block,
+                            resolved: resolved,
+                            usesWideMetrics: usesWideMetrics,
+                            isCompactHeight: isCompactHeight,
+                            horizontalInset: horizontalInset,
+                            cardSurface: cardSurface,
+                            currentPlayingSongID: player.currentSong?.id,
+                            onActivateItem: { handleTap(item: $0, resolved: resolved) },
+                            onPlayItem: { item, shuffled in
+                                HomeFreeformPlaybackCoordinator.playItem(
+                                    item, within: resolved.playableSongIDs, shuffled: shuffled,
+                                    library: library, player: player, radioStore: radioStore
+                                )
+                            },
+                            onOpenDetailItem: { openDetail(for: $0, resolved: resolved) },
+                            onPlayBlock: { shuffled in
+                                HomeFreeformPlaybackCoordinator.playSongIDs(
+                                    resolved.playableSongIDs, shuffled: shuffled, player: player
+                                )
+                            }
+                        )
+                    }
+                    .accessibilityIdentifier("home.freeform.section.\(block.id)")
+                }
+            } else {
+                loadingBlockPlaceholder
+            }
+        }
+        .task(id: refreshKey) {
+            if case .classicWidget = block.source { return }
+            let next = await HomeFreeformDataResolver.resolve(
+                block: block,
+                library: library,
+                snapshot: snapshot,
+                books: books,
+                radioStore: radioStore
+            )
+            guard !Task.isCancelled else { return }
+            resolved = next
+        }
+    }
+
+    @ViewBuilder
+    private func classicWidgetBody(_ widget: HomeFreeformClassicWidgetKind) -> some View {
+        switch widget {
+        case .continueSpaces:
+            HomeContinueSpacesRow(books: books?.listeningEntries ?? [], openSpace: onOpenSpace)
+        case .albumPick:
+            HomeAlbumPickSection(count: 1)
+        case .listeningRanking:
+            HomeListeningRankingSection()
+                .environment(injectedDiscovery ?? discoveryFallback)
+        case .listeningStats:
+            HomeListeningSummary(homeCardSurface: cardSurface)
+        }
+    }
+
+    private var loadingBlockPlaceholder: some View {
+        let placeholderHeight: CGFloat = {
+            switch block.displayStyle {
+            case .heroBanner, .collageCard: return 156
+            case .coverCarousel, .coverGrid: return 148
+            case .verticalList, .horizontalList: return 120
+            case .colorBlocks, .compactCards: return 92
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 10) {
+            if block.showsHeader {
+                Text(HomeFreeformDataResolver.defaultTitle(for: block))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.primary.opacity(0.65))
+                    .lineLimit(1)
+                    .padding(.horizontal, horizontalInset)
+            }
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(cardSurface.opacity(0.45))
+                .frame(maxWidth: .infinity)
+                .frame(height: placeholderHeight)
+                .padding(.horizontal, horizontalInset)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func editorEmptyPlaceholder(title: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "tray")
+                .foregroundStyle(.secondary)
+            Text(HomeFreeformText.string("home_freeform_slice_empty"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, horizontalInset)
+        .padding(.vertical, 8)
+    }
+
+    private func shouldShowHeader(resolved: HomeFreeformResolvedBlock) -> Bool {
+        guard block.showsHeader else { return false }
+        if block.displayStyle == .heroBanner && resolved.items.count == 1 {
+            if case .slice = resolved.items[0].payload { return false }
+        }
+        if block.displayStyle == .collageCard && resolved.items.count == 1 {
+            if case .slice = resolved.items[0].payload { return false }
+        }
+        return true
+    }
+
+    private func sectionHeader(resolved: HomeFreeformResolvedBlock) -> some View {
+        let canViewAll = resolved.viewAllSlice != nil || resolved.builtinDestination != nil
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if canViewAll {
+                    Button {
+                        triggerViewAll(resolved: resolved)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(resolved.headerTitle)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(resolved.headerTitle)
+                        .font(.title3.weight(.bold))
+                        .lineLimit(1)
+                }
+
+                if !resolved.headerSubtitle.isEmpty {
+                    Text(resolved.headerSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if !resolved.playableSongIDs.isEmpty {
+                Button {
+                    HomeFreeformPlaybackCoordinator.playSongIDs(
+                        resolved.playableSongIDs, shuffled: false, player: player
+                    )
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 36, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(freeformHex: resolved.tintHex ?? block.tintHex) ?? .accentColor)
+                .contextMenu {
+                    Button {
+                        HomeFreeformPlaybackCoordinator.playSongIDs(
+                            resolved.playableSongIDs, shuffled: false, player: player
+                        )
+                    } label: {
+                        Label(String(localized: "play"), systemImage: "play.fill")
+                    }
+                    Button {
+                        HomeFreeformPlaybackCoordinator.playSongIDs(
+                            resolved.playableSongIDs, shuffled: true, player: player
+                        )
+                    } label: {
+                        Label(String(localized: "shuffle"), systemImage: "shuffle")
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerViewAll(resolved: HomeFreeformResolvedBlock) {
+        if let slice = resolved.viewAllSlice {
+            onOpenSlice(slice)
+        } else if let builtin = resolved.builtinDestination {
+            onOpenBuiltin(builtin)
+        }
+    }
+
+    private func handleTap(item: HomeFreeformCardItem, resolved: HomeFreeformResolvedBlock) {
+        switch block.tapBehavior {
+        case .playImmediately:
+            HomeFreeformPlaybackCoordinator.playItem(
+                item, within: resolved.playableSongIDs, shuffled: false,
+                library: library, player: player, radioStore: radioStore
+            )
+        case .openDetail:
+            openDetail(for: item, resolved: resolved)
+        case .automatic:
+            switch item.payload {
+            case .song, .radio, .listeningIntent:
+                HomeFreeformPlaybackCoordinator.playItem(
+                    item, within: resolved.playableSongIDs, shuffled: false,
+                    library: library, player: player, radioStore: radioStore
+                )
+            default:
+                openDetail(for: item, resolved: resolved)
+            }
+        }
+    }
+
+    private func openDetail(for item: HomeFreeformCardItem, resolved: HomeFreeformResolvedBlock) {
+        switch item.payload {
+        case .slice(let destination, _):
+            onOpenSlice(destination)
+        case .album(let album):
+            onOpenAlbum(album)
+        case .artist(let artist):
+            onOpenArtist(artist)
+        case .playlist(let playlist, _):
+            onOpenPlaylist(playlist)
+        case .smartPlaylist(let smart, _):
+            onOpenSmartPlaylist(smart)
+        case .audiobook:
+            onOpenBuiltin(.audiobooks)
+        case .podcastShow:
+            onOpenBuiltin(.podcasts)
+        case .radio:
+            onOpenBuiltin(.radio)
+        case .song, .listeningIntent:
+            if let slice = resolved.viewAllSlice {
+                onOpenSlice(slice)
+            } else {
+                HomeFreeformPlaybackCoordinator.playItem(
+                    item, within: resolved.playableSongIDs, shuffled: false,
+                    library: library, player: player, radioStore: radioStore
+                )
+            }
+        }
+    }
+}
+#endif
