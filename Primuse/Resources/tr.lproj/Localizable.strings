@@ -8938,7 +8938,7 @@
 "notice_history_empty" = "Henüz bildirim yok";
 "notice_history_clear" = "Geçmişi temizle";
 "notice_history_clear_confirm" = "Tüm bildirim geçmişi temizlensin mi?";
-"notice_history_footer" = "Primuse’un bildirdiği, uygulamada gösterdiği ya da yalnızca kaydettiği her şey burada. Yalnızca bu aygıtta, en fazla 200 kayıt saklanır.";
+"notice_history_footer" = "Yalnızca bu aygıtta saklanır, en fazla 200 kayıt.";
 "notice_detail_what" = "Ne oldu";
 "notice_detail_why" = "Neden";
 "notice_detail_next" = "Şimdi ne yapmalı";
@@ -8965,7 +8965,7 @@
 "notice_scan_folder_why" = "Klasör yeniden adlandırılmış, taşınmış ya da silinmiş olabilir veya hesabın artık erişimi yoktur.";
 "notice_scan_folder_next" = "Bu müzik kaynağını açıp klasörlerini yeniden seçin. Arşivinizdeki şarkılar etkilenmez.";
 "notice_scan_failed_title" = "Tarama tamamlanmadı";
-"notice_scan_failed_body" = "%@. Şimdiye kadar taranan şarkılar duruyor; daha sonra yeniden deneyebilirsiniz.";
+"notice_scan_failed_body" = "%@";
 "notice_scan_failed_what" = "“%1$@” taraması %2$lld şarkıdan sonra durdu: %3$@";
 "notice_scan_failed_why" = "Sunucu Primuse’un kullanamadığı bir şey döndürdü ya da bu sefer okuma başarısız oldu.";
 "notice_scan_failed_next" = "Yeniden denemek için “Yeniden tara”ya dokunun. Hata sürerse bu kaynak için bağlantı denetimini çalıştırın.";
@@ -8975,7 +8975,7 @@
 "notice_scan_paused_why" = "Sistem arka plan işlerine sınırlı süre verir. Görevi sistemin ilerleme kartında durdurmak da aynı sonucu verir.";
 "notice_scan_paused_next" = "Primuse’u açıp “Taramaya Devam Et”e dokunun. Baştan değil, kaldığı yerden sürer.";
 "notice_scan_done_title" = "Tarama tamamlandı";
-"notice_scan_done_body" = "Bu kaynakta artık %lld şarkı var.";
+"notice_scan_done_body" = "Toplam %lld şarkı.";
 "notice_scan_done_what" = "“%1$@” taraması tamamlandı. Kaynakta artık %2$lld şarkı var.";
 "notice_done_why" = "Bu görevi siz başlattınız ve tamamlanma bildirimleri açık.";
 "notice_done_next" = "Yapılacak bir şey yok. Bu bildirimleri istemiyorsanız Bildirimler ayarlarından kapatabilirsiniz.";

@@ -63,4 +63,23 @@ final class ScanFailureNoticeTests: XCTestCase {
             XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
         }
     }
+
+    func testNoticeCardsExposeDirectActionsAndConciseBody() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let pausedDraft = NoticeDrafts.scanPaused(sourceID: "nav", sourceName: "Navidrome", scannedCount: 169_000)
+        let pausedRecord = NoticeRecord(draft: pausedDraft, delivery: .inAppBanner, at: now)
+        XCTAssertEqual(pausedRecord.actions, [.resumeScan(sourceID: "nav")])
+        XCTAssertTrue(pausedRecord.whatHappened.isEmpty)
+        XCTAssertTrue(pausedRecord.cardBody.contains("169"))
+        XCTAssertTrue(pausedRecord.emphasizesPrimaryAction)
+
+        let legacyDraft = NoticeDraft(
+            category: .scanPaused, sourceID: "nav",
+            title: "扫描已暂停", subtitle: "Navidrome",
+            body: "旧版长说明", whatHappened: "扫描「Navidrome」停在第 1200 首",
+            actions: [.resumeScan(sourceID: "nav")], isUserInitiated: false
+        )
+        let legacyRecord = NoticeRecord(draft: legacyDraft, delivery: .recordOnly, at: now)
+        XCTAssertEqual(legacyRecord.cardBody, "扫描「Navidrome」停在第 1200 首")
+    }
 }

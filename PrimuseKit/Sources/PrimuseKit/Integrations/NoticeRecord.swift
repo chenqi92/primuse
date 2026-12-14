@@ -129,7 +129,7 @@ public struct NoticeDraft: Sendable, Equatable {
     public init(
         category: NoticeCategory, reason: String = "", sourceID: String? = nil,
         title: String, subtitle: String, body: String,
-        whatHappened: String, why: String, whatNext: String,
+        whatHappened: String = "", why: String = "", whatNext: String = "",
         actions: [NoticeAction] = [], isUserInitiated: Bool, itemCount: Int? = nil
     ) {
         self.category = category

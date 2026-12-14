@@ -2,7 +2,7 @@ import AVFoundation
 import PrimuseKit
 import SwiftUI
 
-/// 记录详情里的按钮:打开音乐源、继续 / 重新扫描、重新登录、去存储或 iCloud 设置。
+/// 通知卡片上的操作按钮：继续扫描、重新扫描、重新登录、打开音乐源、去存储或 iCloud 设置。
 @MainActor
 enum NoticeActionPerformer {
     static func title(for action: NoticeAction) -> String {
@@ -19,11 +19,20 @@ enum NoticeActionPerformer {
     static func symbolName(for action: NoticeAction) -> String {
         switch action {
         case .openSource: "externaldrive.connected.to.line.below"
-        case .resumeScan: "play.circle"
+        case .resumeScan: "play.fill"
         case .rescan: "arrow.clockwise"
         case .signIn: "person.crop.circle.badge.checkmark"
         case .openStorageSettings: "internaldrive"
         case .openCloudSettings: "icloud"
+        }
+    }
+
+    static func isRunningScan(_ action: NoticeAction) -> Bool {
+        switch action {
+        case .resumeScan(let sourceID), .rescan(let sourceID):
+            AppServices.shared.scanService.scanningSourceIDs.contains(sourceID)
+        default:
+            false
         }
     }
 
@@ -32,7 +41,6 @@ enum NoticeActionPerformer {
         switch action {
         case .openSource(let sourceID):
             #if os(macOS)
-            // Mac 的音乐源在主窗口侧栏里,不在设置窗口。
             let exists = services.sourcesStore.source(id: sourceID) != nil
             PrimuseAppDelegate.shared?.openMainWindow()
             NotificationCenter.default.post(name: .primuseSelectRoute, object: exists ? MacRoute.source(sourceID) : MacRoute.sources)
@@ -50,7 +58,6 @@ enum NoticeActionPerformer {
                 sourceStore: services.sourcesStore, scraperService: services.scraperService
             )
         case .signIn(let sourceID):
-            // 用户已经点了「重新登录」:直接打开这个源的登录表单,不再弹一次登录失效的提问。
             NotificationCenter.default.post(name: .primuseSourceAuthFailed, object: nil, userInfo: [
                 "sourceID": sourceID, "message": String(localized: "notice_scan_signin_body"), "opensSignIn": true,
             ])
@@ -58,7 +65,7 @@ enum NoticeActionPerformer {
     }
 }
 
-/// 设置里试听 Primuse 提示音(只在用户点「试听」时播;系统默认声没有可以直接播的接口)。
+/// 设置里试听 Primuse 提示音。
 @MainActor
 enum NoticeSoundPreview {
     private static var player: AVAudioPlayer?
@@ -89,182 +96,175 @@ extension NoticeSoundChoice {
 }
 
 extension NoticeRecord {
-    var deliveryText: String {
-        switch delivery {
-        case .systemNotification(let sound, let isPassive):
-            isPassive || sound == .silent
-                ? String(localized: "notice_delivery_system_quiet") : String(localized: "notice_delivery_system")
-        case .inAppBanner: String(localized: "notice_delivery_in_app")
-        case .recordOnly: String(localized: "notice_delivery_record")
-        }
-    }
-
     var bannerText: String { subtitle.isEmpty ? title : "\(title) · \(subtitle)" }
-}
 
-/// 列表里的一行:图标、标题、副标题、时间,没看过的带一个圆点。
-struct NoticeRecordRow: View {
-    let record: NoticeRecord
+    /// 兼容旧存档：旧记录在 `whatHappened` 里存了带进度的单句摘要，新记录直接用精简后的 `body`。
+    var cardBody: String {
+        let trimmedWhat = whatHappened.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedWhat.isEmpty ? body : trimmedWhat
+    }
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: record.category.symbolName)
-                .font(.body)
-                .foregroundStyle(.tint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: record.title)
-                    .font(.subheadline.weight(record.isRead ? .regular : .semibold))
-                    .lineLimit(2)
-                Text(verbatim: record.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text(record.updatedAt, format: .dateTime.month().day().hour().minute())
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if !record.isRead {
-                Circle().fill(.tint).frame(width: 8, height: 8).padding(.top, 6)
-                    .accessibilityHidden(true)
-            }
+    var iconColor: Color {
+        switch category.urgency {
+        case .needsAction, .failed: .orange
+        case .paused: .accentColor
+        case .completed: .green
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+    }
+
+    var emphasizesPrimaryAction: Bool {
+        switch category.urgency {
+        case .needsAction, .failed, .paused: true
+        case .completed: false
+        }
     }
 }
 
-/// 一条记录的内容:标题、时间、发生了什么 / 为什么 / 现在怎么办、可以点的操作、通知方式。两端共用。
-struct NoticeRecordDetailContent: View {
+/// 通知记录大卡片：直接展示完整内容与操作按钮（如「继续扫描」），无需再点进二级详情页。
+struct NoticeRecordCard: View {
     let record: NoticeRecord
-    var onAction: (NoticeAction) -> Void
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Label {
-                    Text(verbatim: record.title).font(.title3.weight(.semibold))
-                } icon: {
-                    Image(systemName: record.category.symbolName).foregroundStyle(.tint)
-                }
-                Text(verbatim: record.subtitle).font(.subheadline).foregroundStyle(.secondary)
-                Text(record.updatedAt, format: .dateTime.year().month().day().hour().minute())
-                    .font(.caption).foregroundStyle(.secondary)
-                if record.occurrences > 1 {
-                    Text(verbatim: String(
-                        format: String(localized: "notice_occurrences_format"),
-                        Int64(record.occurrences), record.updatedAt.formatted(date: .omitted, time: .shortened)
-                    ))
-                    .font(.caption).foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+            if !record.cardBody.isEmpty {
+                Text(verbatim: record.cardBody)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            section("notice_detail_what", record.whatHappened)
-            section("notice_detail_why", record.why)
-            section("notice_detail_next", record.whatNext)
             if !record.actions.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(record.actions, id: \.self) { action in
-                        Button {
-                            onAction(action)
-                        } label: {
-                            Label(NoticeActionPerformer.title(for: action), systemImage: NoticeActionPerformer.symbolName(for: action))
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
+                actionsRow
             }
-            section("notice_detail_delivery", record.deliveryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-    }
-
-    private func section(_ titleKey: LocalizedStringKey, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(titleKey).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(verbatim: text).font(.body).fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            if !record.isRead { NoticeRecordStore.shared.markRead(record.id) }
         }
     }
-}
 
-/// 点系统通知或 App 内提示的「查看」之后弹出的那一页。记录已被清掉时打开记录列表。
-struct NoticeRecordDetailSheet: View {
-    let recordID: UUID?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        #if os(iOS)
-        NavigationStack {
-            Group {
-                if let record = recordID.flatMap({ NoticeRecordStore.shared.record(id: $0) }) {
-                    ScrollView {
-                        NoticeRecordDetailContent(record: record) { perform($0) }.padding()
+    private var headerRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: record.category.symbolName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(record.iconColor)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: record.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if record.occurrences > 1 {
+                        Text(verbatim: "×\(record.occurrences)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.quaternary, in: Capsule())
                     }
-                } else {
-                    NoticeRecordListView()
+                    if !record.isRead {
+                        Circle()
+                            .fill(.tint)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if !record.subtitle.isEmpty {
+                    Text(verbatim: record.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .navigationTitle(Text("notice_history"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("done") { dismiss() }
+            Spacer(minLength: 8)
+            Text(record.updatedAt, format: .dateTime.month().day().hour().minute())
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            if let onDelete {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(4)
+                        .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("delete"))
             }
         }
-        #else
-        VStack(spacing: 0) {
-            HStack {
-                Text("notice_history").font(.headline)
-                Spacer()
-                Button("done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            .padding(14)
-            Divider()
-            ScrollView {
-                if let record = recordID.flatMap({ NoticeRecordStore.shared.record(id: $0) }) {
-                    NoticeRecordDetailContent(record: record) { perform($0) }.padding(18)
-                } else {
-                    MacNoticeRecordList(selection: { _ in }).padding(18)
-                }
-            }
-        }
-        .frame(minWidth: 460, idealWidth: 520, minHeight: 420, idealHeight: 520)
-        #endif
     }
 
-    private func perform(_ action: NoticeAction) {
-        dismiss()
-        Task { @MainActor in
-            // 等这一页收起再跳转,免得新的页面或提示被这一页挡住。
-            try? await Task.sleep(for: .milliseconds(400))
-            NoticeActionPerformer.perform(action)
+    private var actionsRow: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(record.actions.enumerated()), id: \.element) { index, action in
+                actionButton(action, isPrimary: index == 0 && record.emphasizesPrimaryAction)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func actionButton(_ action: NoticeAction, isPrimary: Bool) -> some View {
+        let scanning = NoticeActionPerformer.isRunningScan(action)
+        let label = HStack(spacing: 5) {
+            if scanning {
+                ProgressView().controlSize(.small)
+                Text("scanning")
+            } else {
+                Image(systemName: NoticeActionPerformer.symbolName(for: action))
+                Text(verbatim: NoticeActionPerformer.title(for: action))
+            }
+        }
+        if isPrimary {
+            Button {
+                NoticeRecordStore.shared.markRead(record.id)
+                NoticeActionPerformer.perform(action)
+            } label: {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(scanning)
+        } else {
+            Button {
+                NoticeRecordStore.shared.markRead(record.id)
+                NoticeActionPerformer.perform(action)
+            } label: {
+                label
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(scanning)
         }
     }
 }
 
-/// 场景根上:显示 App 内提示(点「查看」进详情),点系统通知时弹出那一条记录的详情。
+/// 场景根上：显示 App 内提示（有主操作时直接给出操作按钮，否则跳通知记录），点系统通知时直接打开通知记录卡片页。
 struct NoticePresentationModifier: ViewModifier {
-    @State private var detail: NoticeRouting.PendingDetail?
-
     func body(content: Content) -> some View {
         content
             .onChange(of: NoticeRouting.shared.pendingBanner, initial: true) { _, pending in
                 guard pending != nil, let record = NoticeRouting.shared.consumeBanner() else { return }
+                let toastAction: PMToastItem.Action
+                if let primary = record.actions.first {
+                    toastAction = PMToastItem.Action(title: NoticeActionPerformer.title(for: primary)) {
+                        NoticeRecordStore.shared.markRead(record.id)
+                        NoticeActionPerformer.perform(primary)
+                    }
+                } else {
+                    toastAction = PMToastItem.Action(title: String(localized: "notice_banner_view")) {
+                        NoticeRecordStore.shared.markRead(record.id)
+                        SettingsNavigation.shared.open("notifications.history")
+                    }
+                }
                 PMToastPresenter.shared.show(PMToastItem(
                     key: "notice", message: record.bannerText, systemImage: record.category.symbolName, duration: 6,
-                    action: PMToastItem.Action(title: String(localized: "notice_banner_view")) {
-                        NoticeRouting.shared.open(record.id, from: .banner)
-                    }
+                    action: toastAction
                 ))
             }
             .onChange(of: NoticeRouting.shared.pendingDetail, initial: true) { _, pending in
-                guard pending != nil, let next = NoticeRouting.shared.consumeDetail() else { return }
-                detail = next
-            }
-            .sheet(item: $detail) { pending in
-                NoticeRecordDetailSheet(recordID: pending.recordID)
+                guard pending != nil, NoticeRouting.shared.consumeDetail() != nil else { return }
+                SettingsNavigation.shared.open("notifications.history")
             }
     }
 }

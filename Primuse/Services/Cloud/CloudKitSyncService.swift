@@ -1311,9 +1311,7 @@ extension CloudKitSyncService {
             // 逐条失败已经在 `handleFailedSave` 里各自记下重试, 不再整库重传。
             return .error("CloudKit partial upload failure: \(ckError.localizedDescription)")
         case .serverRejectedRequest, .badContainer, .missingEntitlement, .permissionFailure:
-            // Container / entitlement misconfigured server-side. Surface a specific
-            // hint so the user knows it isn't a transient runtime issue.
-            return .error("CloudKit \(ckError.code.rawValue): \(ckError.localizedDescription) — \(String(localized: "icloud_container_setup_hint"))")
+            return .error(ckError.localizedDescription)
         default:
             return .error("CloudKit \(ckError.code.rawValue): \(ckError.localizedDescription)")
         }

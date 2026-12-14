@@ -8938,7 +8938,7 @@
 "notice_history_empty" = "Brak powiadomień";
 "notice_history_clear" = "Wyczyść historię";
 "notice_history_clear_confirm" = "Wyczyścić całą historię powiadomień?";
-"notice_history_footer" = "Tu jest wszystko, o czym Primuse powiadomił, co pokazał w aplikacji albo tylko zapisał. Przechowywane tylko na tym urządzeniu, maksymalnie 200 wpisów.";
+"notice_history_footer" = "Przechowywane tylko na tym urządzeniu, do 200 wpisów.";
 "notice_detail_what" = "Co się stało";
 "notice_detail_why" = "Dlaczego";
 "notice_detail_next" = "Co teraz zrobić";
@@ -8965,7 +8965,7 @@
 "notice_scan_folder_why" = "Folder mógł zostać przemianowany, przeniesiony lub usunięty albo konto nie ma już do niego dostępu.";
 "notice_scan_folder_next" = "Otwórz to źródło muzyki i wybierz jego foldery ponownie. Utwory, które są już w bibliotece, pozostaną bez zmian.";
 "notice_scan_failed_title" = "Skanowanie nie zostało ukończone";
-"notice_scan_failed_body" = "%@. Zeskanowane dotąd utwory zostają; możesz spróbować później.";
+"notice_scan_failed_body" = "%@";
 "notice_scan_failed_what" = "Skanowanie „%1$@” zatrzymało się po %2$lld utworach: %3$@";
 "notice_scan_failed_why" = "Serwer zwrócił coś, czego Primuse nie może użyć, albo tym razem odczyt się nie powiódł.";
 "notice_scan_failed_next" = "Stuknij „Skanuj ponownie”, aby spróbować jeszcze raz. Jeśli to nie pomaga, uruchom sprawdzanie połączenia dla tego źródła.";
@@ -8975,7 +8975,7 @@
 "notice_scan_paused_why" = "System daje zadaniom w tle ograniczony czas. Zatrzymanie zadania na systemowej karcie postępu działa tak samo.";
 "notice_scan_paused_next" = "Otwórz Primuse i stuknij „Wznów skanowanie”. Kontynuuje od miejsca zatrzymania, nie od początku.";
 "notice_scan_done_title" = "Skanowanie ukończone";
-"notice_scan_done_body" = "To źródło ma teraz %lld utworów.";
+"notice_scan_done_body" = "Łącznie utworów: %lld.";
 "notice_scan_done_what" = "Skanowanie „%1$@” zostało ukończone. Źródło ma teraz %2$lld utworów.";
 "notice_done_why" = "To zadanie uruchomiono przez Ciebie, a powiadomienia o zakończeniu są włączone.";
 "notice_done_next" = "Nic nie trzeba robić. Jeśli nie chcesz takich powiadomień, wyłącz je w ustawieniach powiadomień.";

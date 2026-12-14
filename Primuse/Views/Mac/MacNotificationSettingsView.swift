@@ -2,24 +2,19 @@
 import PrimuseKit
 import SwiftUI
 
-/// Mac 设置 › 通知:提示音、App 内提示、长任务完成时通知我,以及通知记录(点开在本窗口弹出详情)。
+/// Mac 设置 › 通知：说明全部收进圈问号，通知记录直接以大卡片展示内容与操作按钮。
 struct MacNotificationSettingsView: View {
     @AppStorage(UserNotificationService.notifyLongTasksKey)
     private var notifyLongTasks = UserNotificationPolicy.completionNotificationsDefault
     @AppStorage(NoticeSoundChoice.storageKey) private var soundRawValue = NoticeSoundChoice.defaultValue.rawValue
     @AppStorage(NoticeInAppSetting.storageKey) private var inAppNotices = NoticeInAppSetting.defaultValue
     @State private var notificationStatusDenied = false
-    @State private var openedRecord: OpenedRecord?
-
-    private struct OpenedRecord: Identifiable {
-        let id: UUID
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MacSTSection(String(localized: "notifications_section"), hint: String(localized: "notify_long_tasks_footer")) {
+            MacSTSection(String(localized: "notifications_section")) {
                 MacSTGroup {
-                    MacSTRow(String(localized: "notice_sound"), hint: String(localized: "notice_sound_footer"), divider: false) {
+                    MacSTRow(String(localized: "notice_sound"), help: String(localized: "notice_sound_footer"), divider: false) {
                         HStack(spacing: 8) {
                             if soundRawValue == NoticeSoundChoice.primuse.rawValue, NoticeSoundPreview.isAvailable {
                                 MacSTButton(title: String(localized: "notice_sound_preview"), systemImage: "speaker.wave.2") {
@@ -34,7 +29,7 @@ struct MacNotificationSettingsView: View {
                         }
                     }
                     .settingsAnchor("notifications.sound")
-                    MacSTRow(String(localized: "notice_in_app"), hint: String(localized: "notice_in_app_footer"), hintLineLimit: 3) {
+                    MacSTRow(String(localized: "notice_in_app"), help: String(localized: "notice_in_app_footer")) {
                         MacSTToggle(isOn: $inAppNotices)
                     }
                     .settingsAnchor("notifications.inApp")
@@ -42,6 +37,7 @@ struct MacNotificationSettingsView: View {
                         String(localized: "notify_backfill_complete"),
                         hint: notifyLongTasks && notificationStatusDenied
                             ? String(localized: "notify_permission_denied_hint") : nil,
+                        help: String(localized: "notify_long_tasks_footer"),
                         hintLineLimit: 3
                     ) {
                         MacSTToggle(isOn: $notifyLongTasks)
@@ -50,8 +46,8 @@ struct MacNotificationSettingsView: View {
                 }
             }
 
-            MacSTSection(String(localized: "notice_history"), hint: String(localized: "notice_history_footer")) {
-                MacNoticeRecordList { openedRecord = OpenedRecord(id: $0) }
+            MacSTSection(String(localized: "notice_history"), help: String(localized: "notice_history_footer")) {
+                MacNoticeRecordList()
             }
             .settingsAnchor("notifications.history")
         }
@@ -62,16 +58,11 @@ struct MacNotificationSettingsView: View {
         .task {
             if notifyLongTasks { notificationStatusDenied = await UserNotificationService.shared.isAuthorizationDenied() }
         }
-        .sheet(item: $openedRecord) { opened in
-            NoticeRecordDetailSheet(recordID: opened.id)
-                .onAppear { NoticeRecordStore.shared.markRead(opened.id) }
-        }
     }
 }
 
-/// Mac 上的通知记录列表(设置页里、点开的详情页找不到记录时都用它)。
+/// Mac 上的通知记录卡片列表：每条直接以大卡片展示完整内容与操作按钮。
 struct MacNoticeRecordList: View {
-    var selection: (UUID) -> Void
     @State private var confirmsClear = false
     private var store: NoticeRecordStore { .shared }
 
@@ -83,20 +74,15 @@ struct MacNoticeRecordList: View {
                     .foregroundStyle(PMColor.textFaint)
                     .padding(.horizontal, 14)
             } else {
-                MacSTGroup {
-                    ForEach(Array(store.records.enumerated()), id: \.element.id) { index, record in
-                        VStack(spacing: 0) {
-                            if index > 0 { Rectangle().fill(PMColor.divider).frame(height: 0.5) }
-                            Button {
-                                selection(record.id)
-                            } label: {
-                                NoticeRecordRow(record: record)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                ForEach(store.records) { record in
+                    NoticeRecordCard(record: record) {
+                        store.remove(record.id)
+                    }
+                    .padding(14)
+                    .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
                     }
                 }
                 HStack {
