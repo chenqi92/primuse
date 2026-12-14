@@ -1034,6 +1034,8 @@ targets:
       - path: Primuse/Services/Sources/TrustedHTTPTransport.swift
       - path: Primuse/Services/Sources/TrustedHTTPTransport+BoundedData.swift
       - path: Primuse/Services/Sources/SSLTrustStore.swift
+      # 明文 HTTP 授权提示的宽限期与从最上层页面弹出（iOS 与电视共用）。
+      - path: Primuse/Services/Sources/SSLTrustStore+PromptGrace.swift
       - path: Primuse/Services/Scrobble/ScrobbleService.swift
       - path: Primuse/Services/Scrobble/ScrobbleSettings.swift
       # Apple Music 目录里的相似艺人与热门曲:目录单曲放完续播相似歌曲,与 iOS / macOS 同一份。
@@ -1056,6 +1058,8 @@ targets:
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+RecordingCredits.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
+      # 播放优先调度：后台分析让出 CPU 的节奏（ReplayGain、水彩小剧场都读它）。
+      - path: Primuse/Services/Audio/PlaybackResourcePriorityController.swift
       # 水彩小剧场的整首分析服务（解码、声音分类、缓存），与 iOS / macOS 同一份，按目录登记
       - path: Primuse/Services/Audio/SongScript
       - path: Primuse/Views/Components/ReplayGainInfoView.swift

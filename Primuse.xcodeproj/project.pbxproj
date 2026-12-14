@@ -27,6 +27,7 @@
 		00E607BF519AE631AE7F7504 /* TVScrobbleSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B99BB82F4C639155532A82 /* TVScrobbleSettingsView.swift */; };
 		00E6514D5C77CC639130A3A7 /* PlaylistListView+Hidden.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3270DAB4BB33B51E2AAB8749 /* PlaylistListView+Hidden.swift */; };
 		00E92D73BF1DB07F98EA6D1D /* HomeHeroRecommendationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E0375A360CEC0278FA63C01 /* HomeHeroRecommendationModel.swift */; };
+		00EDB03D85BA55EAC4A5E07F /* PlaybackResourcePriorityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9813BDA7633936BAEE34DDAC /* PlaybackResourcePriorityController.swift */; };
 		00F3E90DEE346A90E3DEB786 /* ScrapeStageConcurrencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 671222B26F2FA5820EF39E75 /* ScrapeStageConcurrencyTests.swift */; };
 		00FA5912B650C8D2A29A14CE /* FrameDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68E369A285B11F7CEB15B9A /* FrameDelivery.swift */; };
 		0113D68C9D7AD00020B5963C /* TVCloudSignInAgainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10F58085D12F458697FF2089 /* TVCloudSignInAgainView.swift */; };
@@ -695,6 +696,7 @@
 		247D9EFB3D17D3B850D6A309 /* MacGlobalHotKeySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3E3DD208CD378E081F4194C /* MacGlobalHotKeySettingsView.swift */; };
 		2483F35F9CAFE8C45A8D28A5 /* CarPlaySceneDelegate+WholePlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01373844CF5793D3A12004C8 /* CarPlaySceneDelegate+WholePlaylist.swift */; };
 		248A7DCF646EC5AE03AC3BAB /* KaraokeAISeparationControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2031751B0C5FDC3E17F059F9 /* KaraokeAISeparationControls.swift */; };
+		24998977DAC5B587171D9207 /* SSLTrustStore+PromptGrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A04139688E8419DFC66DF9 /* SSLTrustStore+PromptGrace.swift */; };
 		24AE930EA104D29B48B0CC37 /* MacPlaylistRowReorderDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78102DBAE183C64F19E06A7D /* MacPlaylistRowReorderDrop.swift */; };
 		24BC318AAA8898E4197F3443 /* SourceLyricsDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1365182302DDAB2FEAD0FB48 /* SourceLyricsDocument.swift */; };
 		24BD3F85D212B978EDFEBAB4 /* brand-aliyundrive.png in Resources */ = {isa = PBXBuildFile; fileRef = B5DAFBFC350DBA037F76DC83 /* brand-aliyundrive.png */; };
@@ -16509,6 +16511,7 @@
 				57EFE5866896D5781780240D /* PlayHistoryStore+SongResolution.swift in Sources */,
 				432A3937B53CBEA36671FD95 /* PlayHistoryStore+SpokenWordStats.swift in Sources */,
 				E2810AAD4DBE00E55CB6203B /* PlayHistoryStore.swift in Sources */,
+				00EDB03D85BA55EAC4A5E07F /* PlaybackResourcePriorityController.swift in Sources */,
 				6B85210F058C84E396B2A43B /* PlaybackWordLyricsDiscovery.swift in Sources */,
 				C4E05A9233779CA5C5E26EEC /* PlayerActivityBar.swift in Sources */,
 				2B8D5E33B66016E4399472FA /* PlayerBackdropImaging.swift in Sources */,
@@ -16543,6 +16546,7 @@
 				509FF7DBFD3E642F3F673185 /* ReplayGainInfoView.swift in Sources */,
 				50B4FE11D72718B9A2A6DC9D /* SFTPSource.swift in Sources */,
 				4957D61D66472F3CAD612DBD /* SMBByteReader.swift in Sources */,
+				24998977DAC5B587171D9207 /* SSLTrustStore+PromptGrace.swift in Sources */,
 				5113925C793EABC4ED74382E /* SSLTrustStore.swift in Sources */,
 				ABEBA0D68A90D1DAA1204B0F /* SVGArtworkRasterizer.swift in Sources */,
 				2FAA2C069FEBDDE8BC418C4C /* ScrapeFieldReviewView.swift in Sources */,
