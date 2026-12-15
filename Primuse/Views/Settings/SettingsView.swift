@@ -717,13 +717,13 @@ private struct PlayerAppearanceSettingsView: View {
                     Label("player_style_editor_title", systemImage: "rectangle.bottomthird.inset.filled")
                 }
                 .settingsAnchor("appearance.playerControls")
-                // 转轮也是在改播放页长什么样,和样式与按钮放在一起。
                 NavigationLink {
                     NowPlayingCarouselSettingsView()
                 } label: {
                     Label("player_carousel_title", systemImage: "rotate.3d")
                 }
                 .settingsAnchor("player.carousel")
+                PlayerArtworkSwipeToggle()
             }
 
             Section {

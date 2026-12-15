@@ -208,7 +208,7 @@ extension NowPlayingCarouselCard {
 /// CADisplayLink 按弹簧逐帧写(SwiftUI 的属性动画在 iPhone 上只有 60Hz,见 `PlayerOverlayMotion`)。
 /// 拖动中这条链接也开着:没有谁要高刷时 iPhone 的屏幕按默认的 60Hz 走,跟手的这一段就比松手后那一段、
 /// 比系统的滚动明显不顺。拖动中链接不写偏移(偏移照旧由手势回调当场写),只让屏幕按高刷走。
-/// 逐帧变的 `offset` 只有页的位移、转盘和底下那层玻璃读,转轮本身、各面的内容和整页播放器都不跟着重算。
+/// 逐帧变的 `offset` 只有页的位移和底下那层玻璃读,转轮本身、顶栏、各面的内容和整页播放器都不跟着重算。
 @MainActor
 @Observable
 final class NowPlayingCarouselState {
@@ -229,6 +229,7 @@ final class NowPlayingCarouselState {
     /// 上一次真正停稳的那一页:各面「停稳才干活」(卡拉 OK 真身、频谱、效果缩略图、相似歌曲)以它为准。
     /// 拖动、转到位途中不变,转到位那一刻才换:手指一按、一松都不让面里的内容重建。
     private(set) var restingPage: NowPlayingCarouselPage = .player
+    var topBarStage: NowPlayingCarouselTopBarPolicy.HideStage = .visible
     /// 预先挂上的相邻几面(停稳一会儿后挂上,往那边翻时不用现建)。
     private(set) var warmPanels: Set<NowPlayingCarouselPanel> = []
     /// 从舞台进卡拉 OK 全屏时,面里那一份先卸下(会话停掉),全屏那一份才挂上;全屏收起后再挂回来。
@@ -303,12 +304,10 @@ extension NowPlayingCarouselState {
         stopRun()
         withoutAnimation {
             if isJump { offset = 0 }
+            if !isJump, let panel = departingPage?.panel { warm(panel) }
             departingPage = nil
             isSettling = false
             isDragging = true
-            // 两边都挂上:往哪边拖都有真的那一面。拖回原处也留着,不白建一次。
-            let neighbors = neighborPanels(of: settledPage)
-            if !neighbors.isSubset(of: warmPanels) { warmPanels.formUnion(neighbors) }
         }
         gestureBaseOffset = offset
         // 跟手这一段也让屏幕按 80–120Hz 刷(见类型说明),松手后同一条链接接着推弹簧。
@@ -329,6 +328,11 @@ extension NowPlayingCarouselState {
         )
         let dragged = position - Double(index)
         guard dragged != offset else { return }
+        // 预热没赶上时只补手指正要露出的那一面，折返越过原点时再补另一面。
+        if dragged != 0, offset == 0 || offset.sign != dragged.sign {
+            let adjacent = index + (dragged > 0 ? 1 : -1)
+            if pages.indices.contains(adjacent), let panel = pages[adjacent].panel { warm(panel) }
+        }
         offset = dragged
         #if DEBUG
         motionStats?.touches += 1
@@ -415,6 +419,7 @@ extension NowPlayingCarouselState {
 
     /// 收进休眠:转回播放器,忘掉暂停时停着的那一面和临时的全屏去向,预先挂上的面也卸下。
     func reset() {
+        topBarStage = .visible
         suspendedPage = nil
         restoresFaceAfterImmersiveLyrics = false
         landscapeDestination = nil
@@ -807,6 +812,12 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             }
 
             center
+                .overlay(alignment: .top) {
+                    if isActive, pages.count > 1 {
+                        NowPlayingCarouselDial(page: .player, pages: pages, state: state,
+                            lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width)
+                    }
+                }
                 .modifier(NowPlayingCarouselPageMotion(
                     state: state,
                     slot: playerSlot,
@@ -831,6 +842,11 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                     make: { panel(kind, context) }
                 )
                 .equatable()
+                .overlay(alignment: .top) {
+                    NowPlayingCarouselDial(page: .panel(kind), pages: pages, state: state,
+                        lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width,
+                        usesDarkStage: kind == .stage && context.cards.contains(.karaoke))
+                }
                 .modifier(NowPlayingCarouselPageMotion(
                     state: state,
                     slot: NowPlayingCarouselPagingPolicy.slot(
@@ -842,35 +858,16 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                     direction: Double(direction),
                     reducesMotion: reduceMotion,
                     isActive: true,
-                    freezesScrollingWhileDragging: true
+                    freezesScrollingWhileDragging: index == settledIndex
                 ))
                 .allowsHitTesting(index == settledIndex)
                 .accessibilityHidden(index != settledIndex)
             }
         }
-        .overlay(alignment: .top) {
-            if isActive, pages.count > 1 {
-                NowPlayingCarouselTopBarHost(
-                    state: state,
-                    lyricsPresentation: lyricsPresentation,
-                    pages: pages,
-                    playerIndex: playerIndex,
-                    settledIndex: settledIndex,
-                    departingIndex: departingIndex,
-                    darkPageIndices: darkPageIndices(pages),
-                    appearance: appearance,
-                    isActive: isActive,
-                    isSurfaceExposed: isSurfaceExposed,
-                    width: width,
-                    safeInsets: safeInsets,
-                    onSelect: { index in
-                        // 横滑从转盘的格子上起手时，松手那一下不算点了这一格。
-                        guard pages.indices.contains(index), !state.isFinishingDrag() else { return }
-                        state.settle(on: pages[index])
-                    }
-                )
-            }
-        }
+        .modifier(NowPlayingCarouselTopBarHost(
+            state: state, lyricsPresentation: lyricsPresentation, pageCount: pages.count,
+            isActive: isActive, isSurfaceExposed: isSurfaceExposed, safeInsets: safeInsets
+        ))
         .contentShape(Rectangle())
         .simultaneousGesture(carouselDrag(settledIndex: settledIndex, playerIndex: playerIndex), including: isActive ? .all : .subviews)
         .environment(\.nowPlayingCarouselControlEditing, controlEditingHandler)
@@ -943,17 +940,9 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             settledIndex: settledIndex,
             departingIndex: departingIndex,
             warmIndices: warm,
-            isDragging: state.isDragging,
             pageCount: pages.count
         )
         .compactMap { pages[$0].panel }
-    }
-
-    /// 整页是深色卡拉 OK 舞台的那几页:转盘停在上面时换成浅色的字。
-    private func darkPageIndices(_ pages: [NowPlayingCarouselPage]) -> Set<Int> {
-        guard let index = pages.firstIndex(of: .panel(.stage)),
-              cardSettings.visibleCards(on: .stage, in: cardContext).contains(.karaoke) else { return [] }
-        return [index]
     }
 
     private func carouselDrag(settledIndex: Int, playerIndex: Int) -> some Gesture {
@@ -1224,8 +1213,8 @@ struct NowPlayingCarouselFaceHeader: View {
     let onReturnToPlayer: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 8)
+        HStack(spacing: NowPlayingCarouselDial.buttonSpacing) {
+            Spacer(minLength: NowPlayingCarouselDial.buttonSpacing)
 
             NowPlayingCarouselHeaderButton(
                 symbol: "arrow.up.left.and.arrow.down.right",

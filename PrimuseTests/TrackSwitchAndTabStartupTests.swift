@@ -7,6 +7,156 @@ import XCTest
 
 @MainActor
 final class TrackSwitchAndTabStartupTests: XCTestCase {
+    func testRapidArtworkChangesOnlyLookUpNeighboursOfLastSong() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let suite = "ArtworkSwap.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        activateAudioSession: { _ in XCTFail("Artwork must not start playback") })
+        let songs = (0..<5).map {
+            Song(id: "card-\($0)", title: "City Lights \($0)", duration: 180, fileFormat: .aac,
+                 filePath: "\($0)", sourceID: AppleMusicLibraryService.systemSourceID)
+        }
+        player.queueEntries = songs.map { QueueEntry(song: $0) }
+        var checked = [String]()
+        player.appleMusicPlaybackRestrictionProvider = { checked.append($0.id); return nil }
+        func root(_ index: Int) -> some View {
+            player.currentIndex = index
+            player.currentSong = songs[index]
+            return NowPlayingArtworkSwapHost(
+                subject: .init(song: songs[index], coverRevision: 1), allowsDirectionalSwap: true,
+                artworkRect: CGRect(x: 0, y: 0, width: 200, height: 200), containerSize: window.bounds.size
+            ) { subject in
+                Text(verbatim: subject.song?.title ?? "")
+            }.environment(player)
+        }
+        let host = UIHostingController(rootView: root(1))
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        host.view.layoutIfNeeded()
+        for index in [2, 3] {
+            try await Task.sleep(for: .milliseconds(40))
+            ManualTrackTraversal.note(.forward)
+            host.rootView = root(index)
+            host.view.layoutIfNeeded()
+        }
+        XCTAssertTrue(checked.isEmpty)
+        for _ in 0..<50 where checked.count < 2 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(checked.sorted(), ["card-2", "card-4"])
+    }
+
+    func testHorizontalSwipeCannotTurnIntoPullToDismiss() {
+        let drag = NowPlayingMinimizeDragActivity()
+        var checks = 0
+        func isOnPanel() -> Bool { checks += 1; return false }
+        func update(x: CGFloat, y: CGFloat) -> NowPlayingDismissGesturePolicy.Axis? {
+            drag.update(start: CGPoint(x: 190, y: 240), translation: CGSize(width: x, height: y),
+                        width: 390, height: 780, isRTL: false, isAwayFromPlayer: isOnPanel(), showsLyrics: false)
+        }
+        XCTAssertNil(update(x: -23, y: 1))
+        XCTAssertNil(update(x: -144, y: 12))
+        XCTAssertNil(update(x: 2, y: 33))
+        XCTAssertEqual(checks, 1)
+        drag.startLocation = nil
+        XCTAssertEqual(update(x: 1, y: 20), .vertical)
+        XCTAssertEqual(checks, 2)
+        func edge(onPanel: Bool, rtl: Bool) -> NowPlayingDismissGesturePolicy.Axis? {
+            let start = CGPoint(x: rtl ? 380 : 10, y: 90)
+            return NowPlayingMinimizeDragActivity().update(
+                start: start, translation: CGSize(width: rtl ? -42 : 42, height: 1),
+                width: 390, height: 780, isRTL: rtl, isAwayFromPlayer: onPanel, showsLyrics: false
+            )
+        }
+        for rtl in [false, true] {
+            XCTAssertEqual(edge(onPanel: false, rtl: rtl), .horizontal)
+            XCTAssertNil(edge(onPanel: true, rtl: rtl))
+        }
+    }
+
+    func testColdSwipeLoadsOnlyTheRevealedPanelAndRetainsItOnReversal() {
+        let state = NowPlayingCarouselState()
+        defer { state.reset() }
+        state.pagesDidChange([.panel(.explore), .player, .panel(.lyrics)])
+        state.beginDrag()
+        state.drag(translation: 62, pageWidth: 390)
+        XCTAssertEqual(state.warmPanels, [.explore])
+        state.drag(translation: -104, pageWidth: 390)
+        XCTAssertEqual(state.warmPanels, [.lyrics, .explore])
+        state.endDrag(translation: -150, predictedEndTranslation: -200, velocity: -600, pageWidth: 390)
+        XCTAssertEqual(state.settledPage, .panel(.lyrics))
+        XCTAssertEqual(state.restingPage, .player)
+        state.settle(on: .panel(.lyrics), animated: false)
+        state.beginDrag()
+        state.drag(translation: 120, pageWidth: 390)
+        state.endDrag(translation: 120, predictedEndTranslation: 200, velocity: 600, pageWidth: 390)
+        let offset = state.offset
+        state.beginDrag()
+        XCTAssertTrue(state.warmPanels.contains(.lyrics))
+        XCTAssertEqual(state.offset, offset)
+    }
+
+    func testCarouselDragKeepsMountedContentStable() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let size = CGSize(width: 390, height: 760)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        let state = NowPlayingCarouselState()
+        let layout = NowPlayingCarouselConfiguration(leading: [.explore], trailing: [.lyrics])
+        let appearance = NowPlayingAppearance(colorScheme: .dark, contrast: .standard)
+        var builds = 0
+        let root = NowPlayingCarouselContainer(
+            isActive: true, configuration: layout, cardSettings: .init(), cardContext: .init(),
+            state: state, size: size, safeInsets: .init(), appearance: appearance,
+            isSurfaceExposed: false, isKaraokeCoverPresented: false, playerSwipeRegion: { _ in true },
+            panel: { panel, _ in
+                builds += 1
+                return AnyView(NowPlayingCarouselPanelPage(
+                    panel: panel, side: layout.side(of: panel)!, safeInsets: .init(), appearance: appearance,
+                    showsNowPlayingStrip: false, onExpand: {}, onReturnToPlayer: {}
+                ) { Text(panel.rawValue) })
+            }
+        ) {
+            Color.black.overlay(alignment: .top) { PlayerSheetGrabber(color: .gray) }
+        }
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            state.reset()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<50 where state.pages != layout.pages {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(state.pages, layout.pages)
+        state.warm(.explore)
+        state.warm(.lyrics)
+        state.beginDrag()
+        try await Task.sleep(for: .milliseconds(200))
+        let initial = builds
+        XCTAssertGreaterThanOrEqual(initial, 2)
+        let path = (0..<120).map { sin(Double($0) * .pi / 30) * 360 }
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for translation in path {
+            state.drag(translation: translation, pageWidth: size.width)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        let cpu = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- start) / 1_000_000
+        print("Carousel drag: \(path.count) samples, \(cpu) ms main thread, \(builds - initial) panel rebuilds")
+        XCTAssertEqual(builds, initial)
+        XCTAssertEqual(state.restingPage, .player)
+    }
+
     func testCompactTabBarHoldsAccessorySlotUntilPlaybackSessionRestores() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("tab-startup-\(UUID().uuidString)", isDirectory: true)

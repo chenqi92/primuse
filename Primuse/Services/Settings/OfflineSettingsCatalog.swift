@@ -21,6 +21,7 @@ enum OfflineSettingsCatalog {
         CloudKVSKey.lyricsFontScale, CloudKVSKey.lyricsTranslationFontScale,
         EQPresetLibrary.storageKey, CarPlayLayoutConfiguration.storageKey, MacKeyboardShortcutPolicy.storageKey,
         NowPlayingCarouselConfiguration.storageKey, NowPlayingCarouselConfiguration.enabledStorageKey,
+        PlayerAppearancePreferences.swipeArtworkChangesTrackKey,
         NowPlayingCarouselCardSettings.storageKey, NowPlayingCarouselConfiguration.showsNowPlayingStripStorageKey,
         ImmersiveEffectRotationMode.storageKey, ImmersiveEffectRotationScope.storageKey,
         ImmersiveFrameRateMode.storageKey, ImmersiveKineticScenePreference.storageKey,

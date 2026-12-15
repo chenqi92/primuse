@@ -6,6 +6,18 @@ import Testing
 struct NowPlayingCarouselTopBarPolicyTests {
     typealias Policy = NowPlayingCarouselTopBarPolicy
 
+    @Test("窄屏和最多七页时，标题与所有图标均在右侧两个操作键之前")
+    func panelTitleAndIconsFit() {
+        for available in [204.0, 259.0, 274.0, 314.0] {
+            for count in 2...7 {
+                let width = Policy.iconWidth(available: available, pageCount: count)
+                let icons = Double(count - 1) * (width + Policy.itemSpacing)
+                #expect(width >= 22 && width <= 32)
+                #expect(2 * Policy.barPadding + icons + 48 <= available)
+            }
+        }
+    }
+
     private static let ready = Policy.Conditions(
         settledPage: .player,
         pageCount: 5,

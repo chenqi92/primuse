@@ -1952,6 +1952,8 @@ struct NowPlayingView: View {
     @AppStorage(NowPlayingCarouselConfiguration.enabledStorageKey)
     private var carouselEnabled = NowPlayingCarouselConfiguration.enabledByDefault
     @AppStorage(NowPlayingCarouselConfiguration.storageKey) private var carouselStorage = ""
+    @AppStorage(PlayerAppearancePreferences.swipeArtworkChangesTrackKey)
+    private var swipeArtworkChangesTrack = PlayerAppearancePreferences.swipeArtworkChangesTrackByDefault
     /// 设置里逐张关掉的卡片。
     @AppStorage(NowPlayingCarouselCardSettings.storageKey) private var carouselCardStorage = ""
     /// 转轮停在哪一页。整页只读它的 `settledPage`(换页时才变),拖动中逐帧的位移只有转轮自己读。
@@ -3802,56 +3804,26 @@ struct NowPlayingView: View {
         containerWidth: CGFloat,
         containerHeight: CGFloat
     ) -> some Gesture {
-        let maximumVerticalStartY = { () -> Double in
-            // 歌词页下拉收起只认顶上那一截。歌词开没开在这里才读：放进页面的 body，
-            // 每次切歌词整页都要跟着重算，正压在封面转场的第一帧上。
-            let verticalStartMaximumY = showLyrics
-                ? CGFloat(NowPlayingDismissGesturePolicy.topStartMaximumY)
-                : max(CGFloat(NowPlayingDismissGesturePolicy.topStartMaximumY), containerHeight * 0.62)
-            // 转轮停在两侧的页上时,那几页大多是能上下滚的列表,下拉收起只认顶上那一截(和歌词页一样)。
-            // 停在哪一页在这里才读,不进页面的 body。
-            let resolved = isCarouselAwayFromPlayer
-                ? min(verticalStartMaximumY, CGFloat(NowPlayingDismissGesturePolicy.topStartMaximumY))
-                : verticalStartMaximumY
-            return Double(resolved)
-        }
-        // The player moves with this gesture, so a local coordinate space would
-        // also move under the finger and feed the offset back into translation.
+        let isRTL = layoutDirection == .rightToLeft
+        // 用全局坐标，避免页面位移反过来影响手指的坐标。
         return DragGesture(minimumDistance: NowPlayingControlDragCancellation.minimumDistance, coordinateSpace: .global)
             .onChanged { value in
                 let activity = minimizeDragActivity
-                let isRTL = layoutDirection == .rightToLeft
-                if activity.startLocation != value.startLocation {
-                    activity.startLocation = value.startLocation
-                    activity.axis = nil
-                    if surfaceMotion.isDragging { surfaceMotion.isDragging = false }
+                if activity.startLocation != value.startLocation, surfaceMotion.isDragging {
+                    surfaceMotion.isDragging = false
                 }
-                let startDistance = NowPlayingDismissGesturePolicy.distanceFromLeadingEdge(
-                    startX: Double(value.startLocation.x),
-                    containerWidth: Double(containerWidth),
-                    layoutIsRightToLeft: isRTL
-                )
-                let towardCenter = NowPlayingDismissGesturePolicy.translationTowardCenter(
-                    translationX: Double(value.translation.width),
-                    layoutIsRightToLeft: isRTL
-                )
-                let isAwayFromPlayer = isCarouselAwayFromPlayer
-                let axis = activity.axis
-                    ?? NowPlayingDismissGesturePolicy.recognizedAxis(
-                        startY: Double(value.startLocation.y),
-                        startDistanceFromLeadingEdge: startDistance,
-                        translationTowardCenter: towardCenter,
-                        translationY: Double(value.translation.height),
-                        verticalStartMaximumY: maximumVerticalStartY()
-                    )
-                guard let axis else { return }
-                // 转轮停在两侧的页上时,从左边沿横滑是转回播放器,不是侧滑收起。
-                if axis == .horizontal, isAwayFromPlayer { return }
-                activity.axis = axis
+                guard let axis = activity.update(
+                    start: value.startLocation, translation: value.translation,
+                    width: containerWidth, height: containerHeight, isRTL: isRTL,
+                    isAwayFromPlayer: isCarouselAwayFromPlayer, showsLyrics: showLyrics
+                ) else { return }
                 if !surfaceMotion.isDragging { surfaceMotion.isDragging = true }
                 switch axis {
                 case .horizontal:
-                    onLeadingMinimizeDragChanged?(CGFloat(max(0, towardCenter)))
+                    let towardCenter = NowPlayingDismissGesturePolicy.translationTowardCenter(
+                        translationX: value.translation.width, layoutIsRightToLeft: isRTL
+                    )
+                    onLeadingMinimizeDragChanged?(max(0, towardCenter))
                 case .vertical:
                     onTopMinimizeDragChanged?(max(0, value.translation.height))
                 }
@@ -3898,7 +3870,7 @@ struct NowPlayingView: View {
                         translationX: Double(value.translation.width),
                         translationY: Double(value.translation.height),
                         predictedEndTranslationY: Double(value.predictedEndTranslation.height),
-                        maximumStartY: maximumVerticalStartY()
+                        maximumStartY: activity.maximumStartY
                     )
                     if let onTopMinimizeDragEnded {
                         onTopMinimizeDragEnded(shouldDismiss)
@@ -4111,7 +4083,7 @@ struct NowPlayingView: View {
     /// 设置里打开了转轮、而且至少排了一页。只在 iPhone / iPad 上有;它变了整页结构才换(只在设置里改)。
     var usesPlayerCarousel: Bool {
         #if os(iOS)
-        carouselEnabled && !carouselConfiguration.isEmpty
+        NowPlayingCarouselConfiguration.handlesArtworkSwipe(enabled: carouselEnabled, storage: carouselStorage)
         #else
         false
         #endif
@@ -4120,7 +4092,7 @@ struct NowPlayingView: View {
     /// 转轮停在两侧某一页上(不是播放器)。
     private var isCarouselAwayFromPlayer: Bool {
         #if os(iOS)
-        usesPlayerCarousel && carouselState.isAwayFromPlayer
+        carouselState.isAwayFromPlayer && usesPlayerCarousel
         #else
         false
         #endif
@@ -4706,9 +4678,8 @@ struct NowPlayingView: View {
                         }
                     }
                     #if os(iOS)
-                    // 转轮关着时封面那一块横滑切歌:和转轮同一块起手区域、同样的生效条件,开着时那一下归转面。
                     .modifier(NowPlayingArtworkSwipe(
-                        isEnabled: !usesPlayerCarousel, containerWidth: geo.size.width,
+                        isEnabled: swipeArtworkChangesTrack && !usesPlayerCarousel, containerWidth: geo.size.width,
                         region: carouselPlayerSwipeRegion(geo: geo, artSize: artSize)
                     ) { [lyricsPresentation] in
                         carouselIsActive(playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode, arrangement: arrangement,
@@ -20547,13 +20518,6 @@ private struct LyricsTranslationStatusChip: View {
 /// 高度 —— 手机横屏是按这一行原本的高度排版的。有声内容那里写本章还剩多久,标签只在等
 /// iCloud 下载时借这个位置。
 // MARK: - 下拉收起与控件点按（拖动取消点按、左边沿见 NowPlayingGestureGuards.swift）
-
-/// 播放页下拉收起手势的起点与认出的方向。不可观察：拖动时每一帧都写。
-@MainActor
-private final class NowPlayingMinimizeDragActivity {
-    var startLocation: CGPoint?
-    var axis: NowPlayingDismissGesturePolicy.Axis?
-}
 
 /// 手指拖着整页、或者已经开始收进迷你条时，背景色场、律动与大封面的动画先停下。
 /// 只有那几处动画读它，整页版面不跟着它重建（#322）。

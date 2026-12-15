@@ -373,14 +373,6 @@ struct NowPlayingCarouselPolicyTests {
         #expect(Policy.visiblePageIndices(position: 4.2, pageCount: 5) == 4...4)
     }
 
-    @Test("转盘停在播放器上只露小图标,离开不到半页就长全")
-    func dialChrome() {
-        #expect(Policy.dialChrome(position: 2, playerIndex: 2) == 0)
-        #expect(Policy.dialChrome(position: 2.2, playerIndex: 2) > 0.4)
-        #expect(Policy.dialChrome(position: 1.5, playerIndex: 2) == 1)
-        #expect(Policy.dialChrome(position: 0, playerIndex: 2) == 1)
-    }
-
     @Test("速度、音调按档位一档一档走,不在档上时先落到相邻的档,到头不动")
     func stepper() {
         let rates = NowPlayingCarouselStepper.playbackRates

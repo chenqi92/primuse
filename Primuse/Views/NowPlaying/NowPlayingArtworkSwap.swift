@@ -58,21 +58,15 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
     @State private var displayed: NowPlayingArtworkSwapSubject?
 
     private final class Neighbours {
-        struct RecordKey: Equatable {
-            let songID: String?
-            let queueGeneration: Int
-            let shuffleEnabled: Bool
-            let repeatMode: RepeatMode
-        }
-
-        var recordedKey: RecordKey?
-        var nextSong: Song?
+        var songID: String?
         var nextID: String?
         var previousID: String?
-        var prewarmedSongID: String?
-        var prewarmedRevision: Int?
-        var prewarmGeneration = 0
-        var prewarmTask: Task<Void, Never>?
+    }
+
+    private struct Preparation: Equatable {
+        let songID: String?
+        let coverRevision: Int
+        let isActive: Bool
     }
 
     fileprivate enum Phase: Equatable {
@@ -103,9 +97,12 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
                     .zIndex(item.phase == .exiting ? 0 : 1)
             }
         }
-        .onAppear {
-            displayed = subject
-            recordNeighbours()
+        .onAppear { displayed = subject }
+        .task(id: Preparation(
+            songID: subject.song?.id, coverRevision: subject.coverRevision,
+            isActive: allowsDirectionalSwap && !reduceMotion
+        )) {
+            await prepareNeighbours()
         }
         .onChange(of: subject) { old, new in
             if old.song?.id != new.song?.id {
@@ -116,10 +113,7 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
             }
         }
         .onChange(of: allowsDirectionalSwap) { _, allows in
-            if allows {
-                // 播放页刚露出来:下一首的封面这时候再备。
-                recordNeighbours()
-            } else if !allowsCrossfadeSwap {
+            if !allows && !allowsCrossfadeSwap {
                 // 开始往歌词那边飞、播放页收起时,还在退场的那一层直接收掉,不跟着飞。
                 dropExitingLayers()
             }
@@ -158,14 +152,14 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
         let outgoing = displayed
         displayed = subject
         let intent = ManualTrackTraversal.take()
+        let predictedFromOutgoing = neighbours.songID == outgoing?.song?.id
         let directionalStyle = ArtworkSwapPolicy.style(
             newSongID: subject.song?.id,
-            predictedNextID: neighbours.nextID,
-            predictedPreviousID: neighbours.previousID,
+            predictedNextID: predictedFromOutgoing ? neighbours.nextID : nil,
+            predictedPreviousID: predictedFromOutgoing ? neighbours.previousID : nil,
             manualIntent: intent?.direction,
             intentAge: intent?.age
         )
-        recordNeighbours()
 
         let mode = TrackSwitchTransitionPolicy.artworkTransition(
             outgoingSongID: outgoing?.song?.id,
@@ -228,83 +222,43 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
         }
     }
 
-    /// 记下这一首之后、之前是哪一首。只在换歌时读一次队列,不在绘制里读,不建立观察。
-    private func recordNeighbours() {
-        let key = Neighbours.RecordKey(
-            songID: subject.song?.id,
-            queueGeneration: player.queueGeneration,
-            shuffleEnabled: player.shuffleEnabled,
-            repeatMode: player.repeatMode
-        )
-        if neighbours.recordedKey == key {
-            prewarm(neighbours.nextSong)
-            return
-        }
+    /// 队列可能要越过不可用的曲目，或准备下一轮随机顺序。等手动换图结束再查，
+    /// 连划时由视图任务取消中间几首。下一首仍只预热本地缓存，不向音乐源请求。
+    private func prepareNeighbours() async {
+        guard allowsDirectionalSwap, !reduceMotion, let id = subject.song?.id else { return }
+        let delay = PMMotion.trackSwap.settleDuration
+        do {
+            try await Task.sleep(for: .seconds(delay))
+        } catch { return }
+        guard !Task.isCancelled, player.currentSong?.id == id else { return }
         let entries = player.queueEntries
         let next = player.upcomingQueueTraversalTargets(maximumCount: 1, respectsRepeatOne: false)
             .first
             .flatMap { entries.indices.contains($0.queueIndex) ? entries[$0.queueIndex].song : nil }
-        neighbours.recordedKey = key
-        neighbours.nextSong = next
+        neighbours.songID = id
         neighbours.nextID = next?.id
         neighbours.previousID = player.previousQueueTraversalTarget()
             .flatMap { entries.indices.contains($0.queueIndex) ? entries[$0.queueIndex].song.id : nil }
-        prewarm(next)
-    }
 
-    /// 播放页露着时把下一首的大封面先解码进内存:按下一首时新封面从第一帧就在,不是滑到一半才冒出来。
-    /// 上一首刚刚画过,本来就在内存里。只读本机已存的封面,稍等一会儿再做,不跟起播抢资源。
-    private func prewarm(_ song: Song?) {
-        guard allowsDirectionalSwap, !reduceMotion, let song,
-              song.sourceID != AppleMusicLibraryService.systemSourceID else {
-            neighbours.prewarmTask?.cancel()
-            neighbours.prewarmTask = nil
-            neighbours.prewarmGeneration &+= 1
-            neighbours.prewarmedSongID = nil
-            neighbours.prewarmedRevision = nil
-            return
-        }
+        guard let song = next, song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
+        do {
+            try await Task.sleep(for: .seconds(max(0, 0.8 - delay)))
+        } catch { return }
+        guard !Task.isCancelled, player.currentSong?.id == id else { return }
         let revision = subject.coverRevision
-        if neighbours.prewarmedSongID == song.id, neighbours.prewarmedRevision == revision {
-            return
-        }
-        neighbours.prewarmTask?.cancel()
-        neighbours.prewarmGeneration &+= 1
-        let generation = neighbours.prewarmGeneration
-        neighbours.prewarmedSongID = song.id
-        neighbours.prewarmedRevision = revision
-        let scale = displayScale
-        neighbours.prewarmTask = Task {
-            try? await Task.sleep(for: .milliseconds(800))
-            guard !Task.isCancelled else {
-                await MainActor.run {
-                    if neighbours.prewarmGeneration == generation {
-                        neighbours.prewarmedSongID = nil
-                        neighbours.prewarmedRevision = nil
-                    }
-                }
-                return
-            }
-            let succeeded = await CachedArtworkView.prewarm(
-                songID: song.id,
-                coverRef: song.coverArtFileName,
-                sourceID: song.sourceID,
-                filePath: song.filePath,
-                fileFormat: song.fileFormat,
-                revisionToken: revision,
-                size: NowPlayingView.artworkRenderSize,
-                displayScale: scale
-            )
-            guard neighbours.prewarmGeneration == generation else { return }
-            neighbours.prewarmTask = nil
-            if !succeeded || Task.isCancelled {
-                neighbours.prewarmedSongID = nil
-                neighbours.prewarmedRevision = nil
-            } else if Self.usesSoftCardLook, let subject = ArtworkCardGlowSubject(song: song, coverRevision: revision) {
-                // 柔光卡片:下一首的光晕也先画好(只用本机已有的封面),换歌时新封面带着光晕一起进来。
-                _ = await ArtworkCardGlowLoader.load(subject, sourceManager: nil)
-            }
-        }
+        let succeeded = await CachedArtworkView.prewarm(
+            songID: song.id,
+            coverRef: song.coverArtFileName,
+            sourceID: song.sourceID,
+            filePath: song.filePath,
+            fileFormat: song.fileFormat,
+            revisionToken: revision,
+            size: NowPlayingView.artworkRenderSize,
+            displayScale: displayScale
+        )
+        guard succeeded, !Task.isCancelled, Self.usesSoftCardLook,
+              let glow = ArtworkCardGlowSubject(song: song, coverRevision: revision) else { return }
+        _ = await ArtworkCardGlowLoader.load(glow, sourceManager: nil)
     }
 
     private static var usesSoftCardLook: Bool {

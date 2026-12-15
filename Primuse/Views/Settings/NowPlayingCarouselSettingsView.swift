@@ -2,6 +2,29 @@
 import PrimuseKit
 import SwiftUI
 
+struct PlayerArtworkSwipeToggle: View {
+    private static let settingID = "player.swipeArtworkChangesTrack"
+    @Environment(\.settingsFocusedAnchor) private var focusedAnchor
+    @AppStorage(PlayerAppearancePreferences.swipeArtworkChangesTrackKey)
+    private var changesTrack = PlayerAppearancePreferences.swipeArtworkChangesTrackByDefault
+    @AppStorage(NowPlayingCarouselConfiguration.enabledStorageKey)
+    private var carouselEnabled = NowPlayingCarouselConfiguration.enabledByDefault
+    @AppStorage(NowPlayingCarouselConfiguration.storageKey) private var carouselStorage = ""
+
+    var body: some View {
+        let usesCarousel = NowPlayingCarouselConfiguration.handlesArtworkSwipe(
+            enabled: carouselEnabled, storage: carouselStorage
+        )
+        Toggle(isOn: $changesTrack) {
+            Text("player_swipe_artwork_changes_track")
+            if usesCarousel, focusedAnchor != Self.settingID { Text("player_swipe_artwork_carousel_active") }
+        }
+        .disabled(usesCarousel)
+        .settingsAnchor(Self.settingID)
+        .accessibilityIdentifier(Self.settingID)
+    }
+}
+
 /// 设置 › 播放器 › 转轮切换:总开关(默认关),播放器左右两侧各放哪几面、什么顺序,每一面里放哪几张卡片,
 /// 以及两侧的面底下显不显示正在播放那一条。
 struct NowPlayingCarouselSettingsView: View {

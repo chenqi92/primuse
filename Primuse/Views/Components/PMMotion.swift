@@ -40,7 +40,7 @@ enum PMMotion: Sendable {
     case pop
     /// 底部提示条浮入、下沉，连续触发时原地换内容（PMToast）。
     case toast
-    /// 播放页大封面按方向换歌：用户按的下一首 / 上一首（会回弹）。
+    /// 播放页大封面按方向换歌：手动上一首 / 下一首，落位后不再反向缩放。
     case trackSwap
     /// 同上，自然播完换到下一首：同一方向，不回弹、慢一点。
     case trackSwapGentle
@@ -63,7 +63,7 @@ enum PMMotion: Sendable {
         case .ambient: return .easeInOut(duration: 0.5)
         case .pop: return .spring(response: 0.34, dampingFraction: 0.56)
         case .toast: return .spring(response: 0.42, dampingFraction: 0.8)
-        case .trackSwap: return .spring(response: 0.46, dampingFraction: 0.72)
+        case .trackSwap: return .easeOut(duration: settleDuration)
         case .trackSwapGentle: return .spring(response: 0.7, dampingFraction: 0.92)
         case .entrance: return .spring(response: 0.5, dampingFraction: 0.86)
         case .burst: return .easeOut(duration: 0.62)
@@ -83,7 +83,7 @@ enum PMMotion: Sendable {
         case .ambient: return 0.5
         case .pop: return 0.4
         case .toast: return 0.45
-        case .trackSwap: return 0.55
+        case .trackSwap: return 0.32
         case .trackSwapGentle: return 0.75
         case .entrance: return 0.55
         case .burst: return 0.62

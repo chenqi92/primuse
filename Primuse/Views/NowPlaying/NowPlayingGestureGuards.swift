@@ -1,6 +1,46 @@
 import PrimuseKit
 import SwiftUI
 
+/// 收起手势与翻页、切歌同时收到拖动。只在起手时读一次页面状态；封面横滑途中即使折返带出纵向位移也不下拉。
+@MainActor
+final class NowPlayingMinimizeDragActivity {
+    typealias Policy = NowPlayingDismissGesturePolicy
+    var startLocation: CGPoint?
+    var axis: Policy.Axis?
+    private(set) var maximumStartY = Policy.topStartMaximumY
+    private var leadingDistance = 0.0
+    private var ignoresDrag = false
+
+    func update(
+        start: CGPoint, translation: CGSize, width: CGFloat, height: CGFloat, isRTL: Bool,
+        isAwayFromPlayer: @autoclosure () -> Bool, showsLyrics: @autoclosure () -> Bool
+    ) -> Policy.Axis? {
+        if startLocation != start {
+            startLocation = start
+            axis = nil
+            let onPanel = isAwayFromPlayer()
+            maximumStartY = onPanel || showsLyrics() ? Policy.topStartMaximumY : max(Policy.topStartMaximumY, height * 0.62)
+            // 在转轮侧页从边缘横滑要回到播放器。
+            leadingDistance = onPanel ? .infinity : Policy.distanceFromLeadingEdge(
+                startX: start.x, containerWidth: width, layoutIsRightToLeft: isRTL
+            )
+            ignoresDrag = false
+        }
+        if ignoresDrag || axis != nil { return axis }
+        if leadingDistance > Policy.leadingEdgeMaximumX,
+           NowPlayingCarouselPolicy.recognizedAxis(translationX: translation.width, translationY: translation.height) == .horizontal {
+            ignoresDrag = true
+            return nil
+        }
+        axis = Policy.recognizedAxis(
+            startY: start.y, startDistanceFromLeadingEdge: leadingDistance,
+            translationTowardCenter: Policy.translationTowardCenter(translationX: translation.width, layoutIsRightToLeft: isRTL),
+            translationY: translation.height, verticalStartMaximumY: maximumStartY
+        )
+        return axis
+    }
+}
+
 /// 控件跟着整页移动，松手仍可能落在原按钮里。拖动先取消子控件的点击，
 /// 外层的 simultaneousGesture 继续收起页面；不延迟下一次独立点按。
 /// 播放页里能点的一块（按钮行、歌名、评分、有声书的书名与章节那一行）都套它：上下滑着收起页面、

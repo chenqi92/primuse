@@ -36,14 +36,17 @@ struct NowPlayingCarouselPagingTests {
         #expect(Paging.slot(pageIndex: 1, settledIndex: 4, departingIndex: 2) == -3)
     }
 
-    @Test("转盘跳页时按实际隔了几页走完全程")
-    func dialFollowsWholeJump() {
-        #expect(Paging.dialPosition(settledIndex: 4, offset: -1, departingIndex: 2) == 2)
-        #expect(Paging.dialPosition(settledIndex: 4, offset: -0.5, departingIndex: 2) == 3)
-        #expect(Paging.dialPosition(settledIndex: 4, offset: 0, departingIndex: 2) == 4)
-        // 拖动中、相邻换页:就是停着的那一页加偏移。
-        #expect(Paging.dialPosition(settledIndex: 2, offset: 0.25, departingIndex: nil) == 2.25)
-        #expect(abs(Paging.dialPosition(settledIndex: 3, offset: -0.6, departingIndex: 2) - 2.4) < 1e-9)
+    @Test("跨过常驻播放器跳页时，播放器和把手全程留在屏外")
+    func playerStaysHiddenDuringJump() {
+        for (from, to) in [(0, 2), (2, 0)] {
+            let slot = Paging.slot(pageIndex: 1, settledIndex: to, departingIndex: from)
+            let start = Paging.offset(changingFrom: from, to: to, currentOffset: 0)
+            for step in 0...10 {
+                let progress = Paging.progress(slot: slot, offset: start * Double(step) / 10)
+                #expect(!Paging.isOnScreen(progress: progress))
+                #expect(Paging.crossfadeOpacity(progress: progress) == 0)
+            }
+        }
     }
 
     @Test("整页移出去就不画,减弱动态效果时交叉淡入淡出")
@@ -64,25 +67,25 @@ struct NowPlayingCarouselPagingTests {
         #expect(Paging.backdropAmount(playerProgress: 2) == 1)
     }
 
-    @Test("停稳时挂预先挂好的页,拖动时相邻两页都挂上,换页途中原来预挂的不急着卸")
+    @Test("拖动时只挂已经准备好的相邻页，换页途中不急着卸下")
     func mountedPages() {
         // 停在播放器(2),还没预挂:只有它自己。
-        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [], isDragging: false, pageCount: 5) == [2])
+        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [], pageCount: 5) == [2])
         // 预挂好了右边一页。
-        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [3], isDragging: false, pageCount: 5) == [2, 3])
-        // 拖动时两边都挂上。
-        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [], isDragging: true, pageCount: 5) == [1, 2, 3])
+        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [3], pageCount: 5) == [2, 3])
+        // 折返后，先前露过的页也留着。
+        #expect(Paging.mountedIndices(settledIndex: 2, departingIndex: nil, warmIndices: [1, 3], pageCount: 5) == [1, 2, 3])
         // 转到位途中刚离开的那一页还挂着。
-        #expect(Paging.mountedIndices(settledIndex: 3, departingIndex: 2, warmIndices: [], isDragging: false, pageCount: 5) == [2, 3])
+        #expect(Paging.mountedIndices(settledIndex: 3, departingIndex: 2, warmIndices: [], pageCount: 5) == [2, 3])
         // 从播放器翻到 3:原来预挂在 1 的那一页正往外走,先不卸。
-        #expect(Paging.mountedIndices(settledIndex: 3, departingIndex: 2, warmIndices: [1, 3], isDragging: false, pageCount: 5) == [1, 2, 3])
+        #expect(Paging.mountedIndices(settledIndex: 3, departingIndex: 2, warmIndices: [1, 3], pageCount: 5) == [1, 2, 3])
         // 跳页途中只挂两头,预挂的相邻页先不挂。
-        #expect(Paging.mountedIndices(settledIndex: 4, departingIndex: 2, warmIndices: [3], isDragging: false, pageCount: 5) == [2, 4])
+        #expect(Paging.mountedIndices(settledIndex: 4, departingIndex: 2, warmIndices: [3], pageCount: 5) == [2, 4])
         // 两端只有一边。
         #expect(Paging.neighborIndices(of: 0, pageCount: 5) == [1])
         #expect(Paging.neighborIndices(of: 4, pageCount: 5) == [3])
         #expect(Paging.neighborIndices(of: 0, pageCount: 1).isEmpty)
         // 越界不挂。
-        #expect(Paging.mountedIndices(settledIndex: 7, departingIndex: nil, warmIndices: [], isDragging: true, pageCount: 5).isEmpty)
+        #expect(Paging.mountedIndices(settledIndex: 7, departingIndex: nil, warmIndices: [], pageCount: 5).isEmpty)
     }
 }

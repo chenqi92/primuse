@@ -7,6 +7,16 @@ import Foundation
 /// - 在其它任意转轮面（调音、发现、接下来、舞台、歌词、评论）上先收拢成圆球，再弹入侧边边缘。
 /// 横向滑动翻页、切页或点按顶部唤醒区时立刻弹回。
 public enum NowPlayingCarouselTopBarPolicy {
+    public static let itemSpacing = 2.0
+    public static let barPadding = 5.0
+
+    /// 先为当前页保留一个短标题的位置，屏幕很窄或页数很多时再收紧其余格子。
+    public static func iconWidth(available: Double, pageCount: Int) -> Double {
+        let icons = Double(max(pageCount - 1, 1))
+        let remaining = max(0, available - 2 * barPadding - 48)
+        return min(32, max(0, floor(remaining / icons - itemSpacing)))
+    }
+
     /// 交互停止后多久自动隐藏（2–3 秒区间）。
     public static let autoHideDelay: TimeInterval = 2.5
     /// 胶囊收拢为圆球阶段的大致时长。

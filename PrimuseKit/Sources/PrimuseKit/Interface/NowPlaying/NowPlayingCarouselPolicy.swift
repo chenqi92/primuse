@@ -174,7 +174,7 @@ public struct NowPlayingCarouselConfiguration: Equatable, Sendable {
         case trailing
     }
 
-    /// 转轮总开关。默认关:打开之前播放页的左右滑动不做任何事。
+    /// 转轮有可用页面时优先使用封面横滑手势，保留用户的切歌偏好。
     public static let enabledStorageKey = "primuse.player.carousel.enabled"
     public static let enabledByDefault = false
     /// 两侧的面底下那一条正在播放(封面、歌名、播放 / 暂停、下一首)。默认显示;关掉后面里只剩这一面的内容。
@@ -253,6 +253,10 @@ public struct NowPlayingCarouselConfiguration: Equatable, Sendable {
     }
 
     public var isEmpty: Bool { leading.isEmpty && trailing.isEmpty }
+
+    public static func handlesArtworkSwipe(enabled: Bool, storage: String) -> Bool {
+        enabled && !decode(storage).isEmpty
+    }
 
     public func canAdd(to side: Side) -> Bool {
         panels(on: side).count < Self.maximumPanelsPerSide
@@ -442,12 +446,6 @@ public enum NowPlayingCarouselPolicy {
         let upper = min(max(Int(position.rounded(.up)), 0), pageCount - 1)
         return min(lower, upper)...max(lower, upper)
     }
-
-    /// 顶上转盘的「完整程度」:0 时只在播放器把手两边淡淡地露出几个小图标,1 时是一整条胶囊。
-    /// 离开播放器那一面不到半页就长全。
-    public static func dialChrome(position: Double, playerIndex: Int) -> Double {
-        min(max(abs(position - Double(playerIndex)) * 2.5, 0), 1)
-    }
 }
 
 /// 转轮上的点按算不算数。整页跟着手指平移,页里的按钮也跟着走:横滑从按钮上起手时,松手那一下还落在
@@ -485,7 +483,11 @@ public enum NowPlayingCarouselPagingPolicy {
     /// 某一页相对停着的那一页排在第几格:紧挨着的是 ±1。跳页途中刚离开的那一页按紧挨着算。
     public static func slot(pageIndex: Int, settledIndex: Int, departingIndex: Int?) -> Int {
         let distance = pageIndex - settledIndex
-        if pageIndex == departingIndex, abs(distance) > 1 { return distance > 0 ? 1 : -1 }
+        if let departingIndex, abs(departingIndex - settledIndex) > 1 {
+            if pageIndex == departingIndex { return distance > 0 ? 1 : -1 }
+            // 播放器常驻。跨过它跳页时不能让它与离开的面挤在同一格。
+            if abs(distance) == 1 { return distance * 2 }
+        }
         return distance
     }
 
@@ -504,12 +506,6 @@ public enum NowPlayingCarouselPagingPolicy {
         max(0, 1 - abs(progress))
     }
 
-    /// 顶上转盘此刻的位置(页序里的小数下标)。跳页途中按实际隔了几页走完全程,图标一格格滑过去。
-    public static func dialPosition(settledIndex: Int, offset: Double, departingIndex: Int?) -> Double {
-        let span = departingIndex.map { max(abs($0 - settledIndex), 1) } ?? 1
-        return Double(settledIndex) + offset * Double(span)
-    }
-
     /// 两侧页底下那层玻璃显出多少:播放器正对着人时为 0,整页移出去时为 1。这层不跟着页走,
     /// 从播放器翻到两侧时慢慢显出来,两侧的面之间翻页时一直铺满,翻页不出接缝。
     public static func backdropAmount(playerProgress: Double) -> Double {
@@ -521,14 +517,13 @@ public enum NowPlayingCarouselPagingPolicy {
         [settledIndex + 1, settledIndex - 1].filter { $0 >= 0 && $0 < pageCount }
     }
 
-    /// 此刻要挂着的页(下标,按页序)。停着的那一页一直挂着;转到位途中刚离开的那一页也挂着;拖动时相邻两页都挂上;
+    /// 停着的页、刚离开的页和已经预热或拖出来的页。冷启动时不为尚未拖向的另一侧建页。
     /// 预先挂好的页(`warmIndices`)照旧挂着 —— 停稳时它们本来就只剩相邻的,刚换了停着那一页、还在转的途中,
     /// 原来预挂的那几页正往屏幕外走,等转到位再卸,不在动画头一帧拆一整面。跳页途中只挂两头。
     public static func mountedIndices(
         settledIndex: Int,
         departingIndex: Int?,
         warmIndices: Set<Int>,
-        isDragging: Bool,
         pageCount: Int
     ) -> [Int] {
         guard pageCount > 0, settledIndex >= 0, settledIndex < pageCount else { return [] }
@@ -536,9 +531,6 @@ public enum NowPlayingCarouselPagingPolicy {
         if let departingIndex, departingIndex >= 0, departingIndex < pageCount {
             result.insert(departingIndex)
             if abs(departingIndex - settledIndex) > 1 { return result.sorted() }
-        }
-        if isDragging {
-            result.formUnion(neighborIndices(of: settledIndex, pageCount: pageCount))
         }
         result.formUnion(warmIndices.filter { $0 >= 0 && $0 < pageCount })
         return result.sorted()

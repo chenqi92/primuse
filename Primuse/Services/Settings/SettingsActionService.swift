@@ -38,7 +38,7 @@ struct SettingsActionService {
         "lyrics.islandSystemStatus",
         "appearance.volumeBar", "appearance.playerAlbumInSubtitle", "player.hidesGrabber",
         "appearance.artworkLyrics", "appearance.playerProgressGlow", "appearance.playerProgressArtworkColors",
-        "appearance.replayGainBadge", "player.tapArtworkOpensLyrics", "library.showRowNumbers",
+        "appearance.replayGainBadge", "player.tapArtworkOpensLyrics", "player.swipeArtworkChangesTrack", "library.showRowNumbers",
         "player.keepScreenAwake", "player.keepScreenAwakeOutsideImmersive", "player.keepScreenAwakeChargingOnly",
         "player.pinMiniPlayer",
         "playback.spokenWordSmartRewind", "playback.spokenWordSmartSpeed", "playback.spokenWordVoiceBoost",
@@ -105,6 +105,12 @@ struct SettingsActionService {
     var effectivePitchSemitones: Int { playback.outputMode == .highFidelity ? 0 : playback.pitchSemitones }
 
     func unavailableReason(for id: String) -> String? {
+        if id == "player.swipeArtworkChangesTrack", NowPlayingCarouselConfiguration.handlesArtworkSwipe(
+            enabled: preference(NowPlayingCarouselConfiguration.enabledStorageKey, fallback: NowPlayingCarouselConfiguration.enabledByDefault),
+            storage: defaults.string(forKey: NowPlayingCarouselConfiguration.storageKey) ?? ""
+        ) {
+            return String(localized: "player_swipe_artwork_carousel_active")
+        }
         var needsEffects = Self.effectsOnly.contains(id) || id.hasPrefix("effects.") || id == "page.effects"
         #if os(macOS)
         needsEffects = needsEffects || id == "playback.gapless"
@@ -211,6 +217,7 @@ struct SettingsActionService {
         case "player.pinMiniPlayer": preference(PlayerAppearancePreferences.pinsMiniPlayerKey, fallback: PlayerAppearancePreferences.pinsMiniPlayerByDefault)
         case "player.keepScreenAwake": ScreenIdleHoldMode(storedValue: defaults.string(forKey: ScreenIdleHoldMode.storageKey)).holdsWhilePlaying
         case "player.tapArtworkOpensLyrics": preference(PlayerAppearancePreferences.tapArtworkOpensLyricsKey, fallback: PlayerAppearancePreferences.tapArtworkOpensLyricsByDefault)
+        case "player.swipeArtworkChangesTrack": preference(PlayerAppearancePreferences.swipeArtworkChangesTrackKey, fallback: PlayerAppearancePreferences.swipeArtworkChangesTrackByDefault)
         case "player.keepScreenAwakeChargingOnly": preference(PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey, fallback: PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault)
         case "player.keepScreenAwakeOutsideImmersive": preference(ScreenIdleHoldMode.outsideImmersiveStorageKey, fallback: ScreenIdleHoldMode.outsideImmersiveByDefault)
         default: nil
@@ -301,6 +308,7 @@ struct SettingsActionService {
             defaults.set(updated.rawValue, forKey: ScreenIdleHoldMode.storageKey)
             ScreenIdleHoldController.shared.settingsDidChange()
         case "player.tapArtworkOpensLyrics": defaults.set(enabled, forKey: PlayerAppearancePreferences.tapArtworkOpensLyricsKey)
+        case "player.swipeArtworkChangesTrack": defaults.set(enabled, forKey: PlayerAppearancePreferences.swipeArtworkChangesTrackKey)
         case "player.keepScreenAwakeChargingOnly":
             defaults.set(enabled, forKey: PlayerAppearancePreferences.playerScreenWakeRequiresChargingKey)
             ScreenIdleHoldController.shared.settingsDidChange()

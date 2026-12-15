@@ -247,6 +247,43 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
     }
 
+    @MainActor
+    func testArtworkSwipeIsOptInAndPreservesItsSettingWhileTheCarouselHandlesSwipes() throws {
+        let id = "player.swipeArtworkChangesTrack"
+        #if os(iOS)
+        let setting = try XCTUnwrap(SettingsCatalog.byID[id])
+        XCTAssertEqual(setting.page, .player)
+        XCTAssertNil(setting.macPage)
+        for query in ["滑动切歌", "左右滑动", "swipe cover"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        try withService { service, playback, defaults in
+            let key = PlayerAppearancePreferences.swipeArtworkChangesTrackKey
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
+            XCTAssertEqual(service.booleanValue(for: id), false)
+            try service.setEnabled(true, for: id)
+            let restored = SettingsActionService(playback: playback, defaults: defaults)
+            XCTAssertEqual(restored.booleanValue(for: id), true)
+            XCTAssertTrue(defaults.bool(forKey: key))
+
+            defaults.set(true, forKey: NowPlayingCarouselConfiguration.enabledStorageKey)
+            XCTAssertNotNil(restored.unavailableReason(for: id))
+            XCTAssertThrowsError(try restored.setEnabled(false, for: id))
+            defaults.set(false, forKey: NowPlayingCarouselConfiguration.enabledStorageKey)
+            XCTAssertNil(restored.unavailableReason(for: id))
+            XCTAssertEqual(restored.booleanValue(for: id), true)
+
+            defaults.set(true, forKey: NowPlayingCarouselConfiguration.enabledStorageKey)
+            defaults.set("|", forKey: NowPlayingCarouselConfiguration.storageKey)
+            try restored.setEnabled(false, for: id)
+            XCTAssertEqual(service.booleanValue(for: id), false)
+            XCTAssertTrue(defaults.bool(forKey: NowPlayingCarouselConfiguration.enabledStorageKey))
+        }
+        #else
+        XCTAssertNil(SettingsCatalog.byID[id])
+        #endif
+    }
+
     /// 「隐藏顶部把手」：「播放器」设置里搜得到，按名字切换两种状态都存得住；默认不隐藏。
     @MainActor
     func testPlayerGrabberHidingIsDiscoverableAndPersistsBothStates() throws {

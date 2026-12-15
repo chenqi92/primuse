@@ -624,6 +624,38 @@ final class SettingsInfoButtonUITests: XCTestCase {
         XCTAssertTrue(bubble.waitForNonExistence(timeout: 5))
     }
 
+    func testArtworkSwipeToggleFollowsCarouselAvailability() {
+        continueAfterFailure = false
+        let id = "player.swipeArtworkChangesTrack"
+        let app = settingsApp(id)
+        let arguments = app.launchArguments + ["-primuse.player.carousel.layout", "\"explore|lyrics\""]
+        let toggle = app.switches[id].firstMatch
+        defer {
+            XCUIDevice.shared.press(.home)
+            app.terminate()
+        }
+
+        app.launchArguments = arguments + ["-primuse.player.carousel.enabled", "NO"]
+        app.launch()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 25))
+        XCTAssertTrue(toggle.isEnabled)
+        let initial = toggle.value as? String
+        XCTAssertNotNil(initial)
+        let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        control.tap()
+        XCTAssertNotEqual(toggle.value as? String, initial)
+        control.tap()
+        XCTAssertEqual(toggle.value as? String, initial)
+        app.terminate()
+
+        app.launchArguments = arguments + ["-playerSwipeArtworkChangesTrack", "YES", "-primuse.player.carousel.enabled", "YES"]
+        app.launch()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 25))
+        XCTAssertFalse(toggle.isEnabled)
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(app.staticTexts["关闭「转轮切换」后可用"].firstMatch.exists)
+    }
+
     func testToggleLabelInfoDoesNotFlipSwitch() {
         continueAfterFailure = false
         let app = settingsApp("playback.crossfade")

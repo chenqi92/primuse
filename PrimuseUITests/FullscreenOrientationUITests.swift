@@ -2,6 +2,51 @@ import XCTest
 
 @MainActor
 final class FullscreenOrientationUITests: XCTestCase {
+    func testPlayerCarouselHeaderFollowsSwipedPages() {
+        let app = orientationApp()
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
+        let arguments = orientationArguments(effect: "kineticLyrics", placesToggle: false) + [
+            "-primuse.player.carousel.layout", quotedArgument("explore|lyrics"),
+            "-primuse.player.carousel.swipeHintShown", "YES"
+        ]
+        addTeardownBlock { @MainActor in app.terminate() }
+        let player = app.buttons["nowPlaying.more"].firstMatch
+        let back = app.buttons["Back to Player"].firstMatch
+        func swipe(left: Bool) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.76 : 0.24, dy: 0.32))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.24 : 0.76, dy: 0.32))
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: 450, thenHoldForDuration: 0.06)
+        }
+        func checkPanel(_ name: String) {
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            let title = app.buttons.matching(NSPredicate(format: "label == %@ AND isSelected == true", name)).firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 3))
+            let expand = app.buttons["Full Screen"].firstMatch
+            XCTAssertLessThan(title.frame.maxX, expand.frame.minX)
+            XCTAssertEqual(title.frame.midY, expand.frame.midY, accuracy: 2)
+        }
+        app.launchArguments = arguments + ["-primuse.player.carousel.enabled", "YES"]
+        app.launch()
+        XCTAssertTrue(player.waitForExistence(timeout: 20))
+        swipe(left: false)
+        checkPanel("Explore")
+        swipe(left: true)
+        XCTAssertTrue(player.waitForExistence(timeout: 5))
+        swipe(left: true)
+        checkPanel("Lyrics")
+        back.tap()
+        XCTAssertTrue(player.waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchArguments = arguments + ["-primuse.player.carousel.enabled", "NO"]
+        app.launch()
+        XCTAssertTrue(player.waitForExistence(timeout: 20))
+        let originalFrame = player.frame
+        swipe(left: true)
+        XCTAssertFalse(back.exists)
+        XCTAssertEqual(player.frame, originalFrame)
+    }
+
     func testEveryNonNativeEffectCanRotateInBothDirections() {
         let app = orientationApp()
         restoreHomeAfterTest(app)
