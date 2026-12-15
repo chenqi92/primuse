@@ -76,6 +76,86 @@ final class TVColorBackgroundIsolationTests: XCTestCase {
 }
 
 @MainActor
+final class TVLyricsBackdropTests: XCTestCase {
+    func testSofteningFollowsLyricsAndLeavesArtworkColumnSharp() throws {
+        let artwork = try stripes()
+        let soft = try XCTUnwrap(PlayerBackdropImaging.softenedBackdrop(from: artwork))
+        func contrast(lyrics: Bool, music: Bool = true) throws -> (left: Int, right: Int) {
+            let view = TVBackdropImageLayer(
+                image: artwork, softenedImage: soft, lyricsOpacity: TVLyricsBackdrop.opacity(hasLyrics: lyrics, isMusic: music),
+                luminance: 0.2, isLight: false, strength: 1
+            ).frame(width: 400, height: 200)
+            let bitmap = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+            var samples = [UInt8](repeating: 0, count: 400)
+            try samples.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 400, height: 1, bitsPerComponent: 8,
+                                                       bytesPerRow: 400, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                context.draw(bitmap, in: CGRect(x: 0, y: 0, width: 400, height: 1))
+            }
+            func span(_ range: Range<Int>) -> Int {
+                Int(samples[range].max() ?? 0) - Int(samples[range].min() ?? 0)
+            }
+            return (span(24..<104), span(296..<376))
+        }
+        let music = try contrast(lyrics: true)
+        let instrumental = try contrast(lyrics: false)
+        let spoken = try contrast(lyrics: true, music: false)
+        XCTAssertGreaterThan(music.left, 75)
+        XCTAssertLessThan(music.right, music.left / 4)
+        XCTAssertGreaterThan(instrumental.right, music.left / 2)
+        XCTAssertEqual(spoken.left, spoken.right, accuracy: 3)
+        XCTAssertEqual(spoken.left, music.left, accuracy: 3)
+    }
+
+    func testRotatingArtPairsEachCachedOriginalWithItsOwnSoftImage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = "TVLyricsBackdropTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = TVStore(sourcesStore: SourcesStore(storageDirectoryURL: directory), library: MusicLibrary(storageDirectory: directory),
+                            defaults: defaults, sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        let resolver = TVPlayerBackdropResolver()
+        let ids = [UUID().uuidString, UUID().uuidString]
+        var firstSoft: CGImage?
+        for id in ids + [ids[0]] {
+            let key = "custom|" + id
+            if id != ids[0] || firstSoft == nil {
+                PlayerBackdropMemoryCache.shared.insert(try stripes(), luminance: 0.3, forKey: key)
+            }
+            resolver.update(.init(source: .customImages, rotation: .fixed, step: 0, songID: nil, cover: nil,
+                                  customImageIDs: [id]), store: store)
+            for _ in 0..<200 where resolver.frame?.id != key {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(resolver.frame?.id, key)
+            let soft = try XCTUnwrap(resolver.frame?.softened)
+            if let firstSoft { XCTAssertEqual(soft === firstSoft, id == ids[0]) }
+            else { firstSoft = soft }
+        }
+        XCTAssertNotNil(TVLyricsBackdrop.softKey(source: .albumBack, id: "back"))
+        XCTAssertNil(TVLyricsBackdrop.softKey(source: .coverBlur, id: "cover"))
+        resolver.update(.init(source: .liquid, rotation: .fixed, step: 0, songID: nil, cover: nil, customImageIDs: ids), store: store)
+        XCTAssertNil(resolver.frame)
+    }
+
+    private func stripes() throws -> CGImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 200), format: format).image { renderer in
+            for x in stride(from: 0, to: 400, by: 4) {
+                (x.isMultiple(of: 8) ? UIColor.black : UIColor.white).setFill()
+                renderer.fill(CGRect(x: CGFloat(x), y: 0, width: 4, height: 200))
+            }
+        }
+        return try XCTUnwrap(image.cgImage)
+    }
+}
+
+@MainActor
 final class TVLiquidBackdropTests: XCTestCase {
     func testLiquidCanBeSelectedAndRestoredOnTV() throws {
         XCTAssertTrue(TVPlayerBackdropSettingsView.sourceRows.flatMap { $0 }.contains(.liquid))

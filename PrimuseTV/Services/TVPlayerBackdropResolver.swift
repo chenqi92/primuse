@@ -16,6 +16,7 @@ final class TVPlayerBackdropResolver {
         let id: String
         let source: PlayerBackdropSource
         let image: CGImage
+        let softened: CGImage?
         /// 后台估出的亮度（0…1）：保护渐变按它调，深色外观下亮图再压一层黑。
         let luminance: Double?
     }
@@ -154,13 +155,14 @@ final class TVPlayerBackdropResolver {
             return
         }
         if let cached = PlayerBackdropMemoryCache.shared.entry(forKey: key) {
-            if let luminance = cached.luminance {
+            let softKey = TVLyricsBackdrop.softKey(source: source, id: key)
+            let soft = softKey.flatMap { PlayerBackdropMemoryCache.shared.image(forKey: $0) }
+            if let luminance = cached.luminance, softKey == nil || soft != nil {
                 cancelLoading()
-                frame = Frame(id: key, source: source, image: cached.image, luminance: luminance)
+                frame = Frame(id: key, source: source, image: cached.image, softened: soft, luminance: luminance)
                 return
             }
-            // 内存里有图却没亮度（专辑页的图片墙用同一个 key 只存了图）：后台补算亮度再换上，
-            // 不先铺一张没按亮度压暗的。
+            // 专辑墙可能只缓存了原图。先在后台补齐亮度和歌词底图，再整层溶解。
             let image = cached.image
             startLoading(key: key, source: source) { image }
             return
@@ -194,15 +196,24 @@ extension TVPlayerBackdropResolver {
         cancelLoading()
         loadingKey = key
         loadTask = Task { [weak self] in
-            let resolved: (image: CGImage, luminance: Double)? = await Task.detached(priority: .userInitiated) {
+            let softKey = TVLyricsBackdrop.softKey(source: source, id: key)
+            let resolved: (image: CGImage, soft: CGImage?, luminance: Double)? = await Task.detached(priority: .userInitiated) {
                 guard let image = await load() else { return nil }
-                return (image, PlayerBackdropImaging.estimatedLuminance(of: image))
+                let soft = softKey.flatMap { cacheKey in
+                    PlayerBackdropMemoryCache.shared.image(forKey: cacheKey)
+                        ?? PlayerBackdropImaging.softenedBackdrop(from: image)
+                }
+                return (image, soft, PlayerBackdropImaging.estimatedLuminance(of: image))
             }.value
             guard let self, !Task.isCancelled, self.loadingKey == key else { return }
             self.loadingKey = nil
             if let resolved {
                 PlayerBackdropMemoryCache.shared.insert(resolved.image, luminance: resolved.luminance, forKey: key)
-                self.frame = Frame(id: key, source: source, image: resolved.image, luminance: resolved.luminance)
+                if let softKey, let soft = resolved.soft {
+                    PlayerBackdropMemoryCache.shared.insert(soft, forKey: softKey)
+                }
+                self.frame = Frame(id: key, source: source, image: resolved.image,
+                                   softened: resolved.soft, luminance: resolved.luminance)
             } else {
                 self.failedKeys[key] = Date()
                 self.frame = nil

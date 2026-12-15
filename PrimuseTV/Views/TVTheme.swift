@@ -641,6 +641,8 @@ struct TVAmbientBackdrop: View {
     var imageID: String? = nil
     /// 后台估出的图的亮度（0…1）：保护渐变按它加厚或减薄，深色外观下亮图再压一层黑。
     var imageLuminance: Double? = nil
+    var softenedImage: CGImage?
+    var lyricsOpacity: Double = 0
     var meshPalette: [LiquidBackdropColor]? = nil
     var liquidPalette: [LiquidBackdropColor]? = nil
     var isPlaying = false
@@ -703,6 +705,7 @@ struct TVAmbientBackdrop: View {
             }
             TVBackdropImageStack(
                 image: image, imageID: imageID, luminance: imageLuminance,
+                softenedImage: softenedImage, lyricsOpacity: lyricsOpacity,
                 isLight: colorScheme == .light, strength: ambientStrength
             )
         }

@@ -45,7 +45,9 @@ struct TVPlayerBackdrop: View {
 
         TVAmbientBackdrop(
             tint: tint, tint2: tint2, strength: 1, image: frame?.image, imageID: frame?.id,
-            imageLuminance: frame?.luminance,
+            imageLuminance: frame?.luminance, softenedImage: frame?.softened,
+            lyricsOpacity: TVLyricsBackdrop.opacity(hasLyrics: !store.lyrics.isEmpty,
+                                                    isMusic: !store.isLiveRadio && !store.currentItemIsSpokenWord && !isCovered),
             meshPalette: source == .coverAmbient && settings.ambientStyle == .mesh
                 ? songID.map { store.artworkAmbientPalette(forSongID: $0) } ?? []
                 : nil,
