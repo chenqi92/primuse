@@ -804,7 +804,7 @@ extension SpokenWordStore {
         var changed = false
         for (songID, position, duration, isFinished, updatedAt) in entries {
             let stored = StoredPosition(position: position, duration: duration, updatedAt: updatedAt)
-            if let newest = lastChange(forSongID: songID), newest >= updatedAt {
+            if let newest = lastChange(forSongID: songID), newest.timeIntervalSinceReferenceDate >= updatedAt.timeIntervalSinceReferenceDate {
                 guard newest == updatedAt, remoteListeningChange(forSongID: songID) == nil else { continue }
                 let matches = isFinished
                     ? finishedAt[songID] == updatedAt && positions[songID] == nil

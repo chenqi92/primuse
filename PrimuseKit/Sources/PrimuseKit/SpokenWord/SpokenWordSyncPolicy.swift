@@ -460,7 +460,11 @@ public enum SpokenWordSyncPolicy {
         cutoff: Date,
         keeping: (String) -> Bool = { _ in false }
     ) -> [String: SpokenWordSyncRegister<Value>] {
-        registers.filter { !$0.value.isTombstone || $0.value.stamp >= cutoff || keeping($0.key) }
+        registers.filter { key, register in
+            !register.isTombstone
+                || register.stamp.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate
+                || keeping(key)
+        }
     }
 
     /// Keeps the `limit` newest registers; ties by key so every device keeps

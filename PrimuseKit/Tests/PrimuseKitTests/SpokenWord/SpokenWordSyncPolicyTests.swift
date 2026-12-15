@@ -358,14 +358,19 @@ struct SpokenWordSyncPolicyTests {
         let state = SpokenWordSyncState(
             positions: [
                 "old-tomb": .init(value: nil, stamp: at(0)),
+                "just-expired": .init(value: nil, stamp: at(99.999)),
+                "at-cutoff": .init(value: nil, stamp: at(100)),
                 "old-live": position(1, at(0)),
                 "new-tomb": .init(value: nil, stamp: at(Policy.tombstoneLifetime + 50)),
             ]
         )
-        let pruned = Policy.pruned(state, now: now)
-        #expect(pruned.positions["old-tomb"] == nil)
-        #expect(pruned.positions["old-live"] != nil)
-        #expect(pruned.positions["new-tomb"] != nil)
+        for kept in [Policy.pruned(state, now: now), Policy.retained(state, now: now)] {
+            #expect(kept.positions["old-tomb"] == nil)
+            #expect(kept.positions["just-expired"] == nil)
+            #expect(kept.positions["at-cutoff"]?.isTombstone == true)
+            #expect(kept.positions["old-live"] != nil)
+            #expect(kept.positions["new-tomb"] != nil)
+        }
     }
 
     @Test func pruningCapsByRecency() {
