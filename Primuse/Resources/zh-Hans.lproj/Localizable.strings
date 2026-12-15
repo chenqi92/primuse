@@ -9117,6 +9117,7 @@
 "icon_mascot" = "猿音";
 "mascot_animations_title" = "启动与加载动画";
 "mascot_animations_footer" = "启动时，声波汇成 Primuse 标志。加载页面时，小猴陪你等。";
+"mascot_animations_footer_launch_only" = "启动时，声波汇成 Primuse 标志。选用「猿音」图标后，加载页面时小猴陪你等。";
 "mascot_animations_footer_mac" = "页面加载时小猴陪你等。关掉后加载显示系统的转圈。开了「减弱动态效果」时小猴保持不动。";
 "mascot_launch_label" = "正在启动 Primuse";
 "mascot_loading_label" = "正在加载";

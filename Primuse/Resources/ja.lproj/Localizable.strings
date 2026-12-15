@@ -9025,6 +9025,7 @@
 "icon_mascot" = "おサル";
 "mascot_animations_title" = "起動と読み込みのアニメーション";
 "mascot_animations_footer" = "起動時に音の波がPrimuseのロゴになり、読み込み中はサルが登場します。";
+"mascot_animations_footer_launch_only" = "起動時に音の波がPrimuseのロゴになります。「おサル」アイコンを選ぶと、読み込み中にサルが登場します。";
 "mascot_animations_footer_mac" = "ページの読み込み中、小さなサルがそばで待ってくれます。オフにすると標準のインジケータになります。「視差効果を減らす」がオンのときはサルは動きません。";
 "mascot_launch_label" = "Primuse を起動中";
 "mascot_loading_label" = "読み込み中";

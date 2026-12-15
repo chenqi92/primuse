@@ -6,22 +6,38 @@ import Testing
 struct MascotLaunchSequenceTests {
     private let timing = MascotLaunchSequence.Timing.primuse
 
-    @Test("Only a cold launch with the mascot icon, the switch on and no deep link plays")
+    @Test("A cold launch with the switch on and no deep link plays, whichever icon is chosen")
     func plansColdLaunchOnly() {
-        func plan(icon: Bool = true, enabled: Bool = true, reduce: Bool = false, cold: Bool = true,
+        func plan(enabled: Bool = true, reduce: Bool = false, cold: Bool = true,
                   direct: Bool = false, available: Bool = true) -> MascotLaunchSequence.Plan {
-            MascotLaunchSequence.plan(isMascotIconSelected: icon, isEnabled: enabled, reduceMotion: reduce,
+            MascotLaunchSequence.plan(isEnabled: enabled, reduceMotion: reduce,
                                       isColdLaunch: cold, isDirectEntry: direct, isAvailable: available)
         }
+        // 不看图标：主图标和其他备用图标只要开关开着（默认）也播。
         #expect(plan() == .play(.animated))
         #expect(plan(reduce: true) == .play(.still))
-        // 默认不生效：没选萌宠图标时开关开着也不播。
-        #expect(plan(icon: false) == .skip(.mascotIconNotSelected))
-        #expect(plan(icon: false, reduce: true) == .skip(.mascotIconNotSelected))
         #expect(plan(enabled: false) == .skip(.disabled))
+        #expect(plan(enabled: false, reduce: true) == .skip(.disabled))
         #expect(plan(cold: false) == .skip(.notColdLaunch))
         #expect(plan(direct: true) == .skip(.directEntry))
         #expect(plan(available: false) == .skip(.unavailable))
+    }
+
+    @Test("Without the mascot icon the opening still plays while the loading mascot stays off")
+    func openingIgnoresTheIconButLoadingDoesNot() throws {
+        let suite = "MascotLaunchSequenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let isEnabled = MascotMotionPreferences.isEnabled(in: defaults)
+        for icon in [nil, "AppIcon20", "AppIconGroove"] as [String?] {
+            let selected = MascotIconPolicy.isMascotIcon(icon)
+            let opening = MascotLaunchSequence.plan(isEnabled: isEnabled, reduceMotion: false,
+                                                    isColdLaunch: true, isDirectEntry: false)
+            let loading = MascotMotionMode.resolve(isMascotIconSelected: selected, isEnabled: isEnabled,
+                                                   reduceMotion: false)
+            #expect(opening == .play(.animated), "\(icon ?? "primary")")
+            #expect(loading == .off, "\(icon ?? "primary")")
+        }
     }
 
     @Test("Ready before the entrance ends: the exit starts right when the entrance ends")

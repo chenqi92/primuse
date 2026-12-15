@@ -9024,6 +9024,7 @@
 "icon_mascot" = "Singe";
 "mascot_animations_title" = "Animations de lancement et de chargement";
 "mascot_animations_footer" = "Au démarrage, des ondes sonores forment le logo Primuse. Le singe vous accompagne pendant le chargement.";
+"mascot_animations_footer_launch_only" = "Au démarrage, des ondes sonores forment le logo Primuse. Choisissez l’icône « Singe » pour que le singe vous accompagne pendant le chargement.";
 "mascot_animations_footer_mac" = "Le petit singe vous tient compagnie pendant le chargement des pages. Désactivez cette option pour afficher les indicateurs de chargement standard. Si « Réduire les animations » est activé, le singe reste immobile.";
 "mascot_launch_label" = "Démarrage de Primuse";
 "mascot_loading_label" = "Chargement";

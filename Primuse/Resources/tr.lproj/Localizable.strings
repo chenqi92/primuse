@@ -8930,6 +8930,7 @@
 "icon_mascot" = "Maymun";
 "mascot_animations_title" = "Açılış ve Yükleme Animasyonları";
 "mascot_animations_footer" = "Açılışta ses dalgaları Primuse logosunu oluşturur. Sayfalar yüklenirken maymun size eşlik eder.";
+"mascot_animations_footer_launch_only" = "Açılışta ses dalgaları Primuse logosunu oluşturur. Sayfalar yüklenirken maymunun size eşlik etmesi için “Maymun” simgesini seçin.";
 "mascot_animations_footer_mac" = "Sayfalar yüklenirken küçük maymun size eşlik eder. Kapatırsanız standart yükleme göstergeleri görünür. Hareketi Azalt açıkken maymun kıpırdamaz.";
 "mascot_launch_label" = "Primuse başlatılıyor";
 "mascot_loading_label" = "Yükleniyor";

@@ -8930,6 +8930,7 @@
 "icon_mascot" = "Macaquinho";
 "mascot_animations_title" = "Animações de abertura e carregamento";
 "mascot_animations_footer" = "Ao abrir o app, ondas sonoras formam o logotipo do Primuse. O macaco faz companhia enquanto as páginas carregam.";
+"mascot_animations_footer_launch_only" = "Ao abrir o app, ondas sonoras formam o logotipo do Primuse. Escolha o ícone “Macaquinho” para o macaco fazer companhia enquanto as páginas carregam.";
 "mascot_animations_footer_mac" = "O macaquinho faz companhia enquanto as páginas carregam. Desative para ver os indicadores de carregamento padrão. Com Reduzir Movimento ativado, o macaquinho fica parado.";
 "mascot_launch_label" = "Iniciando o Primuse";
 "mascot_loading_label" = "Carregando";

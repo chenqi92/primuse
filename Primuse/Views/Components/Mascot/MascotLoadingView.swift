@@ -4,10 +4,10 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 现在选没选「萌宠」图标（萌宠模式的入口，见 `MascotIconPolicy`）。
+/// 现在选没选「萌宠」图标（整页加载小猴的入口，见 `MascotIconPolicy`；冷启动开场不看它）。
 ///
 /// - iOS 按系统的 `alternateIconName` 判断；顺带读一下 `AppIconService` 的当前图标，
-///   界面在换图标之后跟着刷新（加载动画立即按新状态显示，开场等下次冷启动）。
+///   界面在换图标之后跟着刷新（加载动画和设置里的说明立即按新状态显示）。
 /// - Mac 读 App 自己存的图标偏好。
 /// - 调试构建可以用 `PRIMUSE_DEBUG_MASCOT_ICON=1` 直接当作已选萌宠图标，录屏用；正式版没有这个开关。
 @MainActor

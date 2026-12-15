@@ -2,6 +2,9 @@ import Foundation
 
 /// 冷启动开场的状态机。开场是盖在主界面上面的一层，主界面照常在下面装载。
 ///
+/// 开场不看选的是哪个 App 图标，只由「萌宠动画」开关（默认打开）管；
+/// 整页加载的小猴仍然要选了萌宠图标才出现（见 `MascotMotionMode`）。
+///
 /// 纯数据，时间（秒，同一时钟）由调用方传进来：
 /// - 入场（`entering`）播完之前不退场；首屏准备好了就在入场结束时退场，没准备好就进待机循环（`waiting`）。
 /// - 待机中首屏准备好了马上退场；从开始算起最多等 `maximumWait` 秒，到点不管准没准备好都退场，
@@ -70,9 +73,7 @@ public struct MascotLaunchSequence: Equatable, Sendable {
     }
 
     public enum SkipReason: Equatable, Sendable {
-        /// 没选萌宠图标：和改动前一样。
-        case mascotIconNotSelected
-        /// 选了萌宠图标，但用户关了「萌宠动画」。
+        /// 用户关了「萌宠动画」。
         case disabled
         /// 不是冷启动（窗口晚于别的场景连上、第二个窗口等）。
         case notColdLaunch
@@ -82,9 +83,8 @@ public struct MascotLaunchSequence: Equatable, Sendable {
         case unavailable
     }
 
-    /// 按图标、开关、系统设置和这次启动的来路决定播不播。
+    /// 按开关、系统设置和这次启动的来路决定播不播；与选的哪个图标无关。
     public static func plan(
-        isMascotIconSelected: Bool,
         isEnabled: Bool,
         reduceMotion: Bool,
         isColdLaunch: Bool,
@@ -92,7 +92,6 @@ public struct MascotLaunchSequence: Equatable, Sendable {
         isAvailable: Bool = true
     ) -> Plan {
         guard isAvailable else { return .skip(.unavailable) }
-        guard isMascotIconSelected else { return .skip(.mascotIconNotSelected) }
         guard isEnabled else { return .skip(.disabled) }
         guard isColdLaunch else { return .skip(.notColdLaunch) }
         guard !isDirectEntry else { return .skip(.directEntry) }

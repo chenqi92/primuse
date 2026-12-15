@@ -8930,6 +8930,7 @@
 "icon_mascot" = "القرد";
 "mascot_animations_title" = "الرسوم المتحركة للتشغيل والتحميل";
 "mascot_animations_footer" = "ترسم الموجات الصوتية شعار Primuse عند بدء التشغيل، ويظهر القرد أثناء التحميل.";
+"mascot_animations_footer_launch_only" = "ترسم الموجات الصوتية شعار Primuse عند بدء التشغيل. اختر أيقونة «القرد» ليظهر القرد أثناء التحميل.";
 "mascot_animations_footer_mac" = "يبقى القرد الصغير معك أثناء تحميل الصفحات. أوقف هذا الخيار لعرض مؤشرات التحميل القياسية. عند تشغيل «تقليل الحركة» يبقى القرد ثابتًا.";
 "mascot_launch_label" = "جارٍ بدء Primuse";
 "mascot_loading_label" = "جارٍ التحميل";

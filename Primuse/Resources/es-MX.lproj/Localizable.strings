@@ -8930,6 +8930,7 @@
 "icon_mascot" = "Mono";
 "mascot_animations_title" = "Animaciones de inicio y carga";
 "mascot_animations_footer" = "Al iniciar, las ondas sonoras forman el logotipo de Primuse. El mono te acompaña mientras se cargan las páginas.";
+"mascot_animations_footer_launch_only" = "Al iniciar, las ondas sonoras forman el logotipo de Primuse. Elige el ícono «Mono» para que el mono te acompañe mientras se cargan las páginas.";
 "mascot_animations_footer_mac" = "El pequeño mono te acompaña mientras cargan las páginas. Desactívalo para ver los indicadores de carga estándar. Con Reducir movimiento activado, el mono se queda quieto.";
 "mascot_launch_label" = "Iniciando Primuse";
 "mascot_loading_label" = "Cargando";

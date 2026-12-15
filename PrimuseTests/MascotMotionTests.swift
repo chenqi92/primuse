@@ -5,7 +5,8 @@ import SwiftUI
 import XCTest
 @testable import Primuse
 
-/// 萌宠模式在 App 里的接线：「萌宠」是新增的备用图标，主图标和启动图都没动；选了它才有萌宠动画。
+/// 萌宠动画在 App 里的接线：「萌宠」是新增的备用图标，主图标和启动图都没动。冷启动开场不看图标，
+/// 整页加载的小猴要选了萌宠图标才出现。
 /// 判断规则本身（图标、开关、减弱动态效果、开场状态机、每一帧、延迟显示）在 PrimuseKit 的单测里。
 @MainActor
 final class MascotMotionTests: XCTestCase {
@@ -87,6 +88,16 @@ final class MascotMotionTests: XCTestCase {
         XCTAssertTrue(MascotMotionPreferences.isEnabled(in: defaults))
         defaults.set(false, forKey: MascotMotionPreferences.storageKey)
         XCTAssertFalse(MascotMotionPreferences.isEnabled(in: defaults))
+    }
+
+    func testToggleHintMentionsTheLoadingMonkeyOnlyWithTheMascotIcon() {
+        XCTAssertEqual(MascotMotionSettingsSection.footerKey(isMascotIconSelected: true),
+                       LocalizedStringKey("mascot_animations_footer"))
+        XCTAssertEqual(MascotMotionSettingsSection.footerKey(isMascotIconSelected: false),
+                       LocalizedStringKey("mascot_animations_footer_launch_only"))
+        for key in ["mascot_animations_footer", "mascot_animations_footer_launch_only"] {
+            XCTAssertNotEqual(Bundle.main.localizedString(forKey: key, value: nil, table: nil), key, key)
+        }
     }
 
     func testPoseFramesShareOneCanvas() throws {

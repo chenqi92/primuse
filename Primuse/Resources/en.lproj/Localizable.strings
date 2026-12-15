@@ -8792,6 +8792,7 @@
 "icon_mascot" = "Monkey";
 "mascot_animations_title" = "Launch & Loading Animations";
 "mascot_animations_footer" = "Sound waves form the Primuse logo at launch. The monkey keeps you company while pages load.";
+"mascot_animations_footer_launch_only" = "Sound waves form the Primuse logo at launch. Choose the Monkey icon to have the monkey keep you company while pages load.";
 "mascot_animations_footer_mac" = "The little monkey keeps you company while pages load. Turn this off to see standard loading indicators. With Reduce Motion on, the monkey stays still.";
 "mascot_launch_label" = "Starting Primuse";
 "mascot_loading_label" = "Loading";

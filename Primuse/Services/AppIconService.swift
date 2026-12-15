@@ -65,7 +65,7 @@ final class AppIconService {
             )
         ]
         #if os(iOS)
-        // 「萌宠」：戴耳机的小猴。选了它才进入萌宠模式（启动小猴开场、加载小猴），见 `MascotIconPolicy`。
+        // 「萌宠」：戴耳机的小猴。选了它整页加载才换成小猴，见 `MascotIconPolicy`；冷启动开场不看图标。
         // Apple TV 的图标是分层格式，这一轮没有加。
         list.append(IconOption(
             id: MascotIconPolicy.iconName,

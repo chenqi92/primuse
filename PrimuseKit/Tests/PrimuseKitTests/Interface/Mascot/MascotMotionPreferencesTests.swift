@@ -45,7 +45,7 @@ struct MascotMotionPreferencesTests {
         }
     }
 
-    @Test("Off by default: nothing changes until the mascot icon is chosen")
+    @Test("Loading mascot is off by default: nothing changes there until the mascot icon is chosen")
     func offByDefault() throws {
         let (defaults, suite) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -56,7 +56,7 @@ struct MascotMotionPreferencesTests {
         #expect(mode == .off)
     }
 
-    @Test("Works only with the mascot icon and the switch on; switching back turns it off")
+    @Test("The loading mascot needs the mascot icon and the switch on; switching back turns it off")
     func needsIconAndSwitch() {
         for icon in [nil, "AppIcon20", "AppIconMascot", "AppIconGroove"] as [String?] {
             for enabled in [false, true] {
@@ -68,7 +68,7 @@ struct MascotMotionPreferencesTests {
         }
     }
 
-    @Test("Reduce Motion keeps the mascot still, and only in mascot mode")
+    @Test("Reduce Motion keeps the loading mascot still, and only with the mascot icon")
     func reduceMotionDegrades() {
         #expect(MascotMotionMode.resolve(isMascotIconSelected: true, isEnabled: true, reduceMotion: true) == .still)
         #expect(MascotMotionMode.resolve(isMascotIconSelected: true, isEnabled: false, reduceMotion: true) == .off)

@@ -8930,6 +8930,7 @@
 "icon_mascot" = "बंदर";
 "mascot_animations_title" = "लॉन्च और लोडिंग एनिमेशन";
 "mascot_animations_footer" = "ऐप खुलते ही ध्वनि तरंगें Primuse का लोगो बनाती हैं। पेज लोड होते समय बंदर दिखाई देता है।";
+"mascot_animations_footer_launch_only" = "ऐप खुलते ही ध्वनि तरंगें Primuse का लोगो बनाती हैं। पेज लोड होते समय बंदर देखने के लिए “बंदर” आइकन चुनें।";
 "mascot_animations_footer_mac" = "पेज लोड होते समय छोटा बंदर आपके साथ इंतज़ार करता है। इसे बंद करने पर सामान्य लोडिंग संकेतक दिखते हैं। गति कम करें चालू होने पर बंदर स्थिर रहता है।";
 "mascot_launch_label" = "Primuse शुरू हो रहा है";
 "mascot_loading_label" = "लोड हो रहा है";

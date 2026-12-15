@@ -5,7 +5,8 @@ import UserNotifications
 
 /// 决定这一次进程要不要播冷启动的声波开场，并在播放中途收到「直接进某一页」的请求时通知它收掉。
 ///
-/// 只有选了「萌宠」图标（`MascotIconSelection`）且「萌宠动画」开着才播；刚选中图标时不补放，下次冷启动才播。
+/// 不看选的哪个 App 图标，「萌宠动画」开着就播（系统开了「减弱动态效果」时播静止的版本）；
+/// 安全模式、测试和直接进某一页的启动不播。
 /// - 场景连接时（`PrimuseAppDelegate` 配场景那一刻）记下这次是不是由深链接、快捷菜单、Spotlight、
 ///   通知这类入口直接打开的，CarPlay 是不是先把进程拉起来了；
 /// - 主窗口第一次搭界面时领一次开场，之后的窗口、从后台回来都不再播。
@@ -48,7 +49,6 @@ extension MascotLaunchGate {
         guard !hasClaimedLaunch else { return nil }
         hasClaimedLaunch = true
         let plan = MascotLaunchSequence.plan(
-            isMascotIconSelected: MascotIconSelection.isSelected,
             isEnabled: MascotMotionPreferences.isEnabled(),
             reduceMotion: UIAccessibility.isReduceMotionEnabled || Self.debugOverride == "still",
             isColdLaunch: !otherSceneConnectedFirst && UIApplication.shared.applicationState != .background,

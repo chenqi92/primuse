@@ -8930,6 +8930,7 @@
 "icon_mascot" = "Małpka";
 "mascot_animations_title" = "Animacje uruchamiania i wczytywania";
 "mascot_animations_footer" = "Przy uruchamianiu fale dźwiękowe układają się w logo Primuse. Podczas wczytywania stron towarzyszy Ci małpka.";
+"mascot_animations_footer_launch_only" = "Przy uruchamianiu fale dźwiękowe układają się w logo Primuse. Wybierz ikonę „Małpka”, a podczas wczytywania stron będzie Ci towarzyszyć małpka.";
 "mascot_animations_footer_mac" = "Mała małpka dotrzymuje Ci towarzystwa podczas wczytywania stron. Po wyłączeniu widać standardowe wskaźniki wczytywania. Gdy włączona jest opcja Ogranicz ruch, małpka się nie rusza.";
 "mascot_launch_label" = "Uruchamianie Primuse";
 "mascot_loading_label" = "Wczytywanie";

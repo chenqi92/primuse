@@ -9024,6 +9024,7 @@
 "icon_mascot" = "원숭이";
 "mascot_animations_title" = "시작 및 로딩 애니메이션";
 "mascot_animations_footer" = "시작할 때 음파가 Primuse 로고를 만듭니다. 페이지를 불러오는 동안 원숭이가 나타납니다.";
+"mascot_animations_footer_launch_only" = "시작할 때 음파가 Primuse 로고를 만듭니다. ‘원숭이’ 아이콘을 선택하면 페이지를 불러오는 동안 원숭이가 나타납니다.";
 "mascot_animations_footer_mac" = "페이지를 불러오는 동안 작은 원숭이가 함께 기다려 줍니다. 끄면 기본 로딩 표시기가 보입니다. 동작 줄이기가 켜져 있으면 원숭이는 움직이지 않습니다.";
 "mascot_launch_label" = "Primuse 시작 중";
 "mascot_loading_label" = "불러오는 중";
