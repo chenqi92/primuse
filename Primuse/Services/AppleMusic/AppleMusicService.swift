@@ -111,6 +111,7 @@ final class AppleMusicService {
     /// AudioPlayerService uses it once to rescue metadata cached by older
     /// builds under the transient catalog-derived ID.
     private(set) var nowPlayingRawSongID: String?
+    private(set) var playbackAudio: PlaybackAudio?
     /// Apple Music 是否正在播放 (从 ApplicationMusicPlayer.playbackStatus 转过来)。
     private(set) var isAppleMusicPlaying: Bool = false
     /// ApplicationMusicPlayer.playbackTime 镜像 ── AudioPlayerService 通过观察这个
@@ -189,6 +190,13 @@ extension AppleMusicService {
     struct PlaybackRequestState: Equatable, Sendable {
         let id: UUID
         var phase: PlaybackPhase
+    }
+
+    struct PlaybackAudio: Equatable, Sendable {
+        let requestID: UUID
+        let queueEntryID: UUID?
+        let itemID: String
+        let variant: MusicKit.AudioVariant
     }
 
     enum AuthState: Sendable {
@@ -1069,6 +1077,7 @@ extension AppleMusicService {
          // A failed replacement can expose another library copy until Play
          // reinstalls the lost queue. Keep the selected row and its position.
          if !nowPlaying, queueRebuildPolicy.lostQueueRequestID == requestID {
+             playbackAudio = nil
              isAppleMusicPlaying = false
              return
          }
@@ -1103,6 +1112,16 @@ extension AppleMusicService {
              return projection.songs[index]
          }()
          let canonicalSong = rawSong.map { AppServices.shared.appleMusicLibrary.canonicalForNowPlaying($0) }
+#if os(iOS)
+         // MusicKit 可能在同一首歌中切换档位；读取时队列已切歌就等下一次采样。
+         var audio: PlaybackAudio?
+         if nowPlaying || status == .paused, let canonicalSong, let variant = player.state.audioVariant,
+            player.queue.currentEntry?.id == currentEntry?.id {
+             audio = PlaybackAudio(requestID: requestID, queueEntryID: entryID,
+                                   itemID: canonicalSong.id.rawValue, variant: variant)
+         }
+         if playbackAudio != audio { playbackAudio = audio }
+#endif
          // 换 entry 通常是换了一首, 观测窗口要重开。但 MusicKit 收摊一条
          // 播完的 queue 时也会重建 currentEntry ── 如果在那一拍把观测清零,
          // 曲末判定就永远等不到 hasObservedActivePlayback, 整段 Apple Music
@@ -1305,33 +1324,10 @@ extension AppleMusicService {
          playbackCommandGeneration &+= 1
          catalogPlaybackTask?.cancel()
          catalogPlaybackTask = nil
-         externalStateCancellable?.cancel()
-         externalStateCancellable = nil
-         playbackStatusObservation?.cancel()
-         playbackStatusObservation = nil
          // Publish the new owner before resetting observable fields so a
          // suspended mirror from the previous request rejects those changes.
          playbackRequestState = PlaybackRequestState(id: requestID, phase: .pending)
-         ApplicationMusicPlayer.shared.stop()
-         resetPlaybackEndObservation()
-         nowPlayingSong = nil
-         nowPlayingRawSongID = nil
-         nowPlayingQueueEntryID = nil
-         managedQueueEntryIDs = [:]
-         managedQueueProjection = nil
-         installedManagedQueue.reset()
-         managedQueueUpdateID = nil
-         lastObservedEntryID = nil
-         returnPosition = .init()
-         recoveredWithSingleItem = false
-         catalogSubstituteFor = nil
-         rejectedLibraryItemRequestID = nil
-         isAppleMusicPlaying = false
-         currentPlaybackTime = 0
-         currentDuration = 0
-         queueSongs = []
-         nativeQueueSnapshot = AppleMusicQueueSnapshotCache()
-         lastPlaybackError = nil
+         resetPublishedPlaybackState()
          return requestID
      }
 
@@ -1616,6 +1612,7 @@ extension AppleMusicService {
      }
 
      private func resetPlaybackEndObservation() {
+         playbackAudio = nil
          hasObservedActivePlayback = false
          wasPausedByUser = false
          isPlaybackInterrupted = false

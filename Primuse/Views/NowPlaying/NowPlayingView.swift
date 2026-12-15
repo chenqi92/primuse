@@ -11500,9 +11500,7 @@ struct NowPlayingView: View {
         return NowPlayingSourceLabel(iconName: source.type.iconName, name: source.name)
     }
 
-    /// 进度条下、两个时间中间的标签:音乐按设置的档位标音质(带规格简写);底下有状态行的版面
-    /// 来源写在状态行里,没有的(手机横屏)才在这里加一枚来源。有声内容那里写本章还剩多久,
-    /// 只在等 iCloud 下载时出现。轻点看完整规格、实际输出与来源。
+    /// 进度条下的音质标签。横屏没有底部状态行，来源随标签显示；有声内容只显示 iCloud 下载进度。
     @ViewBuilder
     private func progressAudioTags(showsSource: Bool) -> some View {
         if let song = player.currentSong {
@@ -11512,25 +11510,27 @@ struct NowPlayingView: View {
             let activeEQ = (!isSpokenWord && eq.isEnabled && !isEQBypassed) ? eq.currentPreset.localizedName : nil
             let bypassedEQ = (!isSpokenWord && eq.isEnabled && isEQBypassed) ? eq.currentPreset.localizedName : nil
             NowPlayingAudioTagRow(
-                song: song,
-                showsAudio: !isSpokenWord && audioInfoMode.showsSummary(for: song.audioQuality),
+                song: song, showsAudio: !isSpokenWord && audioInfoMode.showsSummary(for: song.audioQuality),
                 isDownloadingFromICloud: player.iCloudDownloadingSongID == song.id,
                 iCloudDownloadProgress: player.iCloudDownloadingSongID == song.id ? player.iCloudDownloadProgress : nil,
                 source: isSpokenWord ? nil : nowPlayingSourceLabel(for: song),
-                // 「播放页按钮」里关掉了状态行的来源时,手机横屏这枚来源标签也不挂。
                 showsSourceTag: showsSource && musicControlLayout.showsStatusItem(.source),
                 outputSampleRate: player.audioEngine.observedOutputSampleRate,
                 outputRateIsSystemManaged: player.audioEngine.observedOutputRateIsSystemManaged,
                 allowsOutputDetail: !player.isAppleMusicMode,
                 transcodePlan: player.activeTranscodePlan,
-                replayGain: player.replayGainPlaybackInfo,
-                showsReplayGain: !isSpokenWord && showsReplayGainBadge,
-                activeEqualizerName: activeEQ,
-                bypassedEqualizerName: bypassedEQ,
+                replayGain: player.replayGainPlaybackInfo, showsReplayGain: !isSpokenWord && showsReplayGainBadge,
+                activeEqualizerName: activeEQ, bypassedEqualizerName: bypassedEQ,
                 highFidelitySignalNotice: isSpokenWord ? nil : player.highFidelityDirectStatusNotice,
                 isExclusiveOutputActive: player.isExclusiveOutputActiveForBadge,
                 tint: appearance.tertiary
-            )
+            ) {
+                NowPlayingAudioActions(
+                    song: song, player: player, sources: sourcesStore, manager: sourceManager,
+                    album: currentAlbum, artists: currentArtists,
+                    openAlbum: { presentAlbum($0, prefersMatchedArtworkSource: !showLyrics) }, openArtist: onOpenArtist
+                )
+            }
         }
     }
 

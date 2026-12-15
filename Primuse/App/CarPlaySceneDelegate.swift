@@ -2077,7 +2077,7 @@ extension CarPlaySceneDelegate {
             smartSpeedLevel: player.currentEffectiveSmartSpeedLevel,
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
-            qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
+            quality: player.carPlayAudioQuality,
             hasAlbum: nav.hasAlbum,
             hasArtist: nav.hasLinkedArtists,
             hasLinkedArtists: actions.contains(.artist) || openNowPlayingMoreTemplate != nil ? nav.hasLinkedArtists : false,
@@ -2100,8 +2100,7 @@ extension CarPlaySceneDelegate {
         let player = AppServices.shared.playerService
         let template = CPNowPlayingTemplate.shared
         let topAction = signature.topAction
-        let quality = player.currentSong.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan) }
-        let title = topAction == .audioInfo ? quality?.topRightTitle(style: signature.topRightAudioInfoStyle) : nil
+        let title = topAction == .audioInfo ? signature.quality?.topRightTitle(style: signature.topRightAudioInfoStyle) : nil
         template.upNextTitle = title.flatMap { $0.isEmpty ? nil : $0 }
             ?? (topAction == .queue ? "" : NSLocalizedString(topAction.titleKey, comment: ""))
         template.isUpNextButtonEnabled = !player.isLiveRadio && topAction != .hidden
@@ -2110,7 +2109,7 @@ extension CarPlaySceneDelegate {
             && (signature.hasAlbum || signature.hasArtist)
         let nowPlayingButtons = player.isLiveRadio
             ? liveRadioNowPlayingButtons(minimal: signature.minimal)
-            : signature.actions.map { makeNowPlayingButton($0) }
+            : signature.actions.map { makeNowPlayingButton($0, quality: signature.quality) }
         template.updateNowPlayingButtons(nowPlayingButtons)
         if let controller = interfaceController, let sheet = controller.presentedTemplate as? CPActionSheetTemplate,
            let songID = sheet.userInfo as? String,
@@ -2173,18 +2172,18 @@ extension CarPlaySceneDelegate {
             case .one: return String(localized: "play_mode_repeat_one")
             }
         case .playbackRate: return SpokenWordPlaybackRatePolicy.label(for: player.currentSpokenWordRate)
-        case .audioQuality:
-            return player.currentSong.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).summary }
+        case .audioQuality: return player.carPlayAudioQuality?.summary
         default: return nil
         }
     }
 
-    func makeNowPlayingButton(_ action: CarPlayNowPlayingAction) -> CPNowPlayingButton {
+    func makeNowPlayingButton(
+        _ action: CarPlayNowPlayingAction, quality: CarPlayAudioQualityText? = AppServices.shared.playerService.carPlayAudioQuality
+    ) -> CPNowPlayingButton {
         let player = AppServices.shared.playerService
         let symbol = nowPlayingActionSymbol(action)
         let image: UIImage
-        if action.isAudioInfo, let song = player.currentSong {
-            let quality = CarPlayAudioQualityText(song: song, transcodePlan: player.activeTranscodePlan)
+        if action.isAudioInfo, let quality {
             image = quality.symbol(for: action).map(Self.symbolImage)
                 ?? Self.audioQualityButtonImage(quality.lines(for: action), scale: artworkScale)
         } else if action == .playbackRate {
@@ -2220,10 +2219,8 @@ extension CarPlaySceneDelegate {
                 .formatted(.measurement(width: .wide))
             button.accessibilityLabel = NSLocalizedString(action.titleKey, comment: "") + " " + interval
         default:
-            button.accessibilityLabel = action.isAudioInfo
-                ? (player.currentSong.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details }
-                    ?? NSLocalizedString(action.titleKey, comment: ""))
-                : NSLocalizedString(action.titleKey, comment: "")
+            let detail = action.isAudioInfo ? quality?.details : nil
+            button.accessibilityLabel = detail ?? NSLocalizedString(action.titleKey, comment: "")
         }
         return button
     }
@@ -2729,7 +2726,7 @@ extension CarPlaySceneDelegate {
             _ = player.shuffleEnabled
             _ = player.repeatMode
             _ = player.currentSong
-            _ = player.activeTranscodePlan
+            _ = player.carPlayAudioQuality
             _ = player.audioEngine.observedOutputSampleRate
             _ = player.currentItemIsSpokenWord
             _ = player.playbackSettings.outputMode

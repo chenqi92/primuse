@@ -661,7 +661,7 @@ struct CarPlayEditorCanvas: View {
             song = AppServices.shared.musicLibrary.unobservedVisibleSong(id: item.id)
         }
         if let song {
-            return CarPlayAudioQualityText(song: song, transcodePlan: song.id == player.currentSong?.id ? player.activeTranscodePlan : .original)
+            return player.carPlayAudioQuality(for: song)
         }
         var sample = Song(id: "carplay-preview", title: item.title, fileFormat: .flac, filePath: "preview.flac", sourceID: "preview")
         sample.sampleRate = 96_000

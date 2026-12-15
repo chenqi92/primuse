@@ -1,7 +1,9 @@
 #if os(iOS)
 @preconcurrency import CarPlay
 import Foundation
+import enum MusicKit.AudioVariant
 import PrimuseKit
+import UIKit
 import XCTest
 @testable import Primuse
 
@@ -17,6 +19,71 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
         settings.wifiStreamQuality = .kbps320
         settings.cellularStreamQuality = .kbps320
         return (AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in }), defaults)
+    }
+
+    func testAppleMusicButtonsFollowTheActiveVariantEvenWhenTheCatalogOffersHiRes() throws {
+        let suite = "CarPlayAudioQuality.variant.\(UUID().uuidString)"
+        let (player, defaults) = try makePlayer(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let song = Song(id: "am", title: "听潮", fileFormat: .alac, filePath: "catalog-id",
+                        sourceID: AppleMusicLibraryIdentity.sourceID, audioVariants: [.highResolutionLossless])
+        let request = UUID()
+        player.currentSong = song
+        player.activeAppleMusicRequestID = request
+        let delegate = CarPlaySceneDelegate()
+        player.audioEngine.refreshObservedOutputSampleRate()
+        let popup = delegate.audioQualityPopupTemplate(for: song, player: player)
+        XCTAssertEqual(popup.titleVariants, ["Apple Music"])
+        let variants: [(MusicKit.AudioVariant?, String, String?)] = [
+            (.lossless, "waveform", AudioQuality.lossless.displayName),
+            (.highResolutionLossless, "waveform.circle.fill", "Hi-Res"),
+            (.lossyStereo, "waveform.path", PMString("audio_variant_lossy_stereo")),
+            (.dolbyAtmos, "person.wave.2.fill", PMString("audio_variant_dolby_atmos")),
+            (.dolbyAudio, "person.wave.2.fill", PMString("audio_variant_dolby_audio")),
+            (.spatialAudio, "person.wave.2.fill", String(localized: "spatial_audio")),
+            (nil, "waveform.badge.magnifyingglass", nil)
+        ]
+        for (variant, symbol, title) in variants {
+            let playback = variant.map {
+                AppleMusicService.PlaybackAudio(requestID: request, queueEntryID: nil, itemID: song.filePath, variant: $0)
+            }
+            let quality = player.carPlayAudioQuality(for: song, playback: playback)
+            XCTAssertEqual(quality.topRightTitle(style: .badgeAndSpecs), title ?? "")
+            let expected = try XCTUnwrap(UIImage(systemName: symbol)?.pngData(), symbol)
+            for action in [CarPlayNowPlayingAction.audioBadge, .audioQuality] {
+                let button = try XCTUnwrap(delegate.makeNowPlayingButton(action, quality: quality) as? CPNowPlayingImageButton)
+                XCTAssertEqual(button.image?.pngData(), expected, symbol)
+                XCTAssertEqual(button.accessibilityLabel, title.map { "Apple Music · \($0)" } ?? "Apple Music")
+            }
+        }
+    }
+
+    func testAppleMusicBadgeStaysWithItsPlaybackRequestAndQueueOccurrence() throws {
+        let suite = "CarPlayAudioQuality.occurrence.\(UUID().uuidString)"
+        let (player, defaults) = try makePlayer(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let song = Song(id: "am", title: "初晴", fileFormat: .aac, filePath: "library-id",
+                        sourceID: AppleMusicLibraryIdentity.sourceID)
+        let request = UUID()
+        player.currentSong = song
+        player.activeAppleMusicRequestID = request
+        let entry = QueueEntry(song: song)
+        let playback = AppleMusicService.PlaybackAudio(
+            requestID: request, queueEntryID: entry.id, itemID: "catalog-id", variant: .highResolutionLossless
+        )
+        func title() -> String? { player.carPlayAudioQuality(for: song, playback: playback).tierLabel }
+        XCTAssertNil(title())
+        player.queueEntries = [entry, QueueEntry(song: song)]
+        player.isPrimuseManagingAppleMusicQueue = true
+        XCTAssertEqual(title(), "Hi-Res")
+        player.currentIndex = 1
+        XCTAssertNil(title())
+        player.currentIndex = 0
+        player.activeAppleMusicRequestID = UUID()
+        XCTAssertNil(title())
+        player.activeAppleMusicRequestID = request
+        player.appleMusicImportedFilePlaybackSongID = song.id
+        XCTAssertNil(title())
     }
 
     func testLocalSongOffersDestinationsBesideOKInTheAlert() throws {

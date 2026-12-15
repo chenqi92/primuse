@@ -1,13 +1,13 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
 Primuse/App/AppServices.swift	3331
-Primuse/App/CarPlaySceneDelegate.swift	2891
+Primuse/App/CarPlaySceneDelegate.swift	2888
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3620
 Primuse/Services/AI/MusicIntelligenceService.swift	4940
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2688
 Primuse/Services/AppleMusic/AppleMusicLibraryService.swift	2762
-Primuse/Services/AppleMusic/AppleMusicService.swift	1660
+Primuse/Services/AppleMusic/AppleMusicService.swift	1657
 Primuse/Services/Audio/AudioCacheManager.swift	3774
 Primuse/Services/Audio/AudioCacheSyncService.swift	2055
 Primuse/Services/Audio/AudioEngine.swift	2684

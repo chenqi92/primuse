@@ -2,10 +2,8 @@ import Foundation
 
 /// Apple Music 目录曲目**提供**的音质版本，取自 MusicKit 的 `Song.audioVariants`。
 ///
-/// 这里标的是「这首歌有哪些版本可选」，不是「此刻正在播什么」。目录曲是 DRM 流，
-/// 只能交给 `ApplicationMusicPlayer` 播；实际到耳朵里的编码由系统「设置 → 音乐 →
-/// 音频质量」以及输出设备（内建扬声器 / 有线 / 蓝牙 / AirPlay）共同决定，Apple
-/// 没有公开接口让 App 读到，更改不了。所以界面上必须写成「提供」而不是「正在播放」。
+/// 当前播放的版本由 MusicPlayer.State.audioVariant 单独报告。两者均不能推断
+/// 输出设备最终使用的采样率或位深。
 ///
 /// 只有**目录**曲目能拿到这组值。资料库曲目（`MusicLibraryRequest`）不带这个扩展
 /// 属性，要先对应到目录 ID 再查。

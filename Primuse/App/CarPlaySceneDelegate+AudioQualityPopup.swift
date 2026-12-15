@@ -18,9 +18,10 @@ extension CarPlaySceneDelegate {
         maximumActionCount: Int,
         navigation: CarPlayAudioQualityPopupPolicy.Navigation = .none
     ) -> CarPlayAudioQualityPopupPolicy.Presentation {
-        let quality = CarPlayAudioQualityText(song: song, transcodePlan: player.activeTranscodePlan)
+        let quality = player.carPlayAudioQuality(for: song)
+        let usesLocalEngine = !player.isAppleMusicMode && !player.isSystemAudioPlaybackActive && !player.isCastingMode
         let outputRate: String?
-        if !player.isSystemAudioPlaybackActive, !player.isCastingMode {
+        if usesLocalEngine {
             outputRate = NowPlayingAudioInfoTextPolicy.output(
                 sourceSampleRate: nil,
                 outputSampleRate: player.audioEngine.observedOutputSampleRate
@@ -29,10 +30,7 @@ extension CarPlaySceneDelegate {
             outputRate = nil
         }
         let supportsSwitching: Bool
-        if !player.isLiveRadio,
-           !player.isSystemAudioPlaybackActive,
-           !player.isCastingMode,
-           let source = sourcesStore.source(id: song.sourceID) {
+        if usesLocalEngine, !player.isLiveRadio, let source = sourcesStore.source(id: song.sourceID) {
             supportsSwitching = sourceManager.supportsUserAdaptiveStreamQuality(for: song, source: source)
         } else {
             supportsSwitching = false

@@ -85,6 +85,7 @@ struct NowPlayingAudioTagRow: View {
     /// macOS 独占模式此刻生效中（包括在音效模式下显式开启）。
     var isExclusiveOutputActive = false
     let tint: Color
+    var quickActions: (() -> NowPlayingAudioActions)? = nil
 
     @AppStorage(PlayerAppearancePreferences.audioInfoTagStyleKey)
     private var tagStyleRawValue = NowPlayingAudioTagStyle.outlined.rawValue
@@ -101,6 +102,9 @@ struct NowPlayingAudioTagRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showsDetails = false
+    #if os(iOS)
+    @State private var pendingDestination: (() -> Void)?
+    #endif
 
     /// 来源名与均衡器名最宽到这里,再长就截断。
     static let sourceMaxWidth: CGFloat = 96
@@ -193,7 +197,7 @@ struct NowPlayingAudioTagRow: View {
                 .accessibilityIdentifier("nowPlaying.audioInfo")
                 // 往上弹,盖在进度条与歌名上,不挡下面的播放键。
                 .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-                    detailsCard
+                    detailsPopover
                         .presentationCompactAdaptation(.popover)
                         // 「播放页始终用深色」时气泡连同底一起深色。
                         .playerPresentationColorScheme()
@@ -201,6 +205,10 @@ struct NowPlayingAudioTagRow: View {
                 .transition(.opacity)
             }
         }
+        #if os(iOS)
+        .onChange(of: song.id) { showsDetails = false }
+        .onChange(of: song.sourceID) { showsDetails = false }
+        #endif
         .pmAnimation(.trackChange, value: song.id)
         .pmAnimation(.control, value: isDownloadingFromICloud)
         #if DEBUG
@@ -328,6 +336,25 @@ struct NowPlayingAudioTagRow: View {
         }
     }
 
+    @ViewBuilder
+    private var detailsPopover: some View {
+        #if os(iOS)
+        ViewThatFits(in: .vertical) {
+            detailsCard
+            ScrollView { detailsCard }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: 300)
+        .onDisappear {
+            let open = pendingDestination
+            pendingDestination = nil
+            open?()
+        }
+        #else
+        detailsCard
+        #endif
+    }
+
     private var detailsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: transcodedStream != nil
@@ -394,6 +421,14 @@ struct NowPlayingAudioTagRow: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             }
+            #if os(iOS)
+            if let actions = quickActions?(), actions.isCurrent {
+                NowPlayingAudioActionButtons(actions: actions) { destination in
+                    pendingDestination = destination
+                    showsDetails = false
+                }
+            }
+            #endif
             ReplayGainDetailsSection(info: replayGain, song: song, dividerPadding: 4)
         }
         .lineLimit(1)
@@ -486,6 +521,160 @@ struct NowPlayingAudioTagRow: View {
         return parts.joined(separator: ", ")
     }
 }
+
+@MainActor
+struct NowPlayingAudioActions {
+    let song: Song
+    let player: AudioPlayerService
+    let sources: SourcesStore
+    let manager: SourceManager
+    let album: Album?
+    let artists: [Artist]
+    let openAlbum: (Album) -> Void
+    let openArtist: ((Artist) -> Void)?
+
+    var isCurrent: Bool {
+        player.currentSong?.id == song.id && player.currentSong?.sourceID == song.sourceID
+            && !player.isLiveRadio && !player.currentItemIsSpokenWord
+    }
+
+    var qualities: [StreamQualityPreference] {
+        guard isCurrent, !player.isAppleMusicMode, !player.isSystemAudioPlaybackActive, !player.isCastingMode,
+              let source = sources.source(id: song.sourceID), source.isEnabled, !source.isDeleted,
+              manager.supportsUserAdaptiveStreamQuality(for: song, source: source),
+              !manager.isAdaptiveTranscodeRejected(songID: song.id, format: player.playbackSettings.streamTranscodeFormat)
+        else { return [] }
+        let choices = StreamQualityPreference.allCases.filter { option in
+            option == .original || AdaptiveStreamQualityPolicy.plan(
+                wifiPreference: option, cellularPreference: option, isExpensive: false, isConstrained: false,
+                formatIsLossless: song.codecFormat.isLossless, formatRequiresCompleteLocalFile: false,
+                sourceBitRateKbps: song.bitRate, fileSize: song.fileSize, duration: song.duration
+            ).isTranscode
+        }
+        return choices.count > 1 ? choices : []
+    }
+
+    func select(_ quality: StreamQualityPreference, cellular: Bool) async {
+        guard cellular == SourceManager.isCellularStreamQualityActive(), qualities.contains(quality) else { return }
+        await player.applyStreamQualityPreference(quality)
+    }
+
+    var albumDestination: (() -> Void)? {
+        guard let album else { return nil }
+        return { if isCurrent { openAlbum(album) } }
+    }
+
+    func artistDestination(_ artist: Artist) -> () -> Void {
+        { if isCurrent { openArtist?(artist) } }
+    }
+}
+
+#if os(iOS)
+struct NowPlayingAudioActionButtons: View {
+    let actions: NowPlayingAudioActions
+    let dismiss: ((() -> Void)?) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var row: AnyLayout {
+        typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+    }
+
+    var body: some View {
+        let choices = actions.qualities
+        let hasArtist = actions.openArtist != nil && !actions.artists.isEmpty
+        if !choices.isEmpty || actions.album != nil || hasArtist {
+            VStack(spacing: 6) {
+                Divider().padding(.vertical, 4)
+                if !choices.isEmpty {
+                    qualityButtons(choices)
+                }
+                if actions.album != nil || hasArtist {
+                    row {
+                        if let open = actions.albumDestination {
+                            Button { dismiss(open) } label: {
+                                Label("go_to_album", systemImage: "square.stack")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("nowPlaying.audioInfo.album")
+                        }
+                        if hasArtist {
+                            artistButton.accessibilityIdentifier("nowPlaying.audioInfo.artist")
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.medium))
+            .multilineTextAlignment(.center)
+            .lineLimit(nil)
+        }
+    }
+
+    @ViewBuilder
+    private func qualityButtons(_ choices: [StreamQualityPreference]) -> some View {
+        let cellular = SourceManager.isCellularStreamQualityActive()
+        let preference = actions.player.activeStreamQualityPreference
+        let selected = choices.contains(preference) ? preference : .original
+        HStack {
+            Text("streaming_quality_section")
+            Spacer(minLength: 4)
+            Text(cellular ? "streaming_quality_cellular" : "streaming_quality_wifi")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        qualityButton(.original, selected: selected, cellular: cellular)
+        ForEach(Array(stride(from: 1, to: choices.count, by: 2)), id: \.self) { index in
+            row {
+                qualityButton(choices[index], selected: selected, cellular: cellular)
+                if index + 1 < choices.count {
+                    qualityButton(choices[index + 1], selected: selected, cellular: cellular)
+                }
+            }
+        }
+    }
+
+    private func qualityButton(
+        _ option: StreamQualityPreference, selected: StreamQualityPreference, cellular: Bool
+    ) -> some View {
+        let active = option == selected
+        return Button {
+            dismiss(nil)
+            Task { await actions.select(option, cellular: cellular) }
+        } label: {
+            HStack(spacing: 4) {
+                if active { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(verbatim: option.displayName).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background((active ? Color.accentColor : Color.secondary).opacity(active ? 0.18 : 0.1),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("nowPlaying.audioInfo.\(option.rawValue)")
+    }
+
+    private var artistLabel: some View {
+        Label("go_to_artist", systemImage: "music.mic")
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var artistButton: some View {
+        if actions.artists.count > 1 {
+            Menu {
+                ForEach(actions.artists) { artist in
+                    Button(artist.name) { dismiss(actions.artistDestination(artist)) }
+                }
+            } label: { artistLabel }
+        } else if let artist = actions.artists.first {
+            Button { dismiss(actions.artistDestination(artist)) } label: { artistLabel }
+        }
+    }
+}
+#endif
 
 /// 给孩子的宽度封顶:不管外面给多宽 —— 包括 `ViewThatFits` 问理想尺寸的时候 —— 都只给它
 /// 这么宽,文字自己截断。`.frame(maxWidth:)` 在问理想尺寸时不封顶,来源名会把标签撑出去。

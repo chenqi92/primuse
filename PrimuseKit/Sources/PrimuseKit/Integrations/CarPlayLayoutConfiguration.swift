@@ -206,7 +206,7 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
         case .shuffle: "shuffle"
         case .repeatMode: "repeat"
         case .like: "heart"
-        case .audioBadge: "waveform.badge.plus"
+        case .audioBadge: NowPlayingAudioTagBadgePolicy.symbolName(for: .hiRes, isTranscoded: false)
         case .audioQuality, .audioFormat, .audioBitRate, .audioResolution: "waveform"
         case .queue: "list.bullet"
         case .album: "square.stack"

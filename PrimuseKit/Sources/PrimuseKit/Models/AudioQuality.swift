@@ -406,15 +406,18 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
         }
     }
 
-    public init(song: Song, transcodePlan: SourceTranscodePlan) {
+    public init(
+        song: Song, transcodePlan: SourceTranscodePlan,
+        appleMusicBadge: (symbol: String, title: String)? = nil
+    ) {
         // Catalog variants do not describe the active MusicKit stream.
         guard song.sourceID != AppleMusicLibraryIdentity.sourceID else {
-            badgeLines = []
-            badgeSymbol = "music.note"
+            badgeLines = appleMusicBadge.map { [$0.title] } ?? []
+            badgeSymbol = appleMusicBadge?.symbol ?? "waveform.badge.magnifyingglass"
             tierBadgeLines = []
-            tierBadgeSymbol = "music.note"
-            tierLabel = nil
-            details = "Apple Music"
+            tierBadgeSymbol = badgeSymbol
+            tierLabel = appleMusicBadge?.title
+            details = appleMusicBadge.map { "Apple Music · \($0.title)" } ?? "Apple Music"
             sourceDetails = nil
             formatName = nil
             resolutionLines = []
@@ -469,17 +472,13 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
             tierLabel = resolvedFormat
         } else {
             switch song.audioQuality {
-            case .hiRes:
-                tierBadgeLines = ["Hi", "Res"]
-                tierBadgeSymbol = nil
+            case .hiRes, .lossless:
+                tierBadgeLines = []
+                tierBadgeSymbol = NowPlayingAudioTagBadgePolicy.symbolName(for: song.audioQuality, isTranscoded: false)
                 tierLabel = song.audioQuality.displayName
             case .dsd:
                 tierBadgeLines = ["DSD"]
                 tierBadgeSymbol = nil
-                tierLabel = song.audioQuality.displayName
-            case .lossless:
-                tierBadgeLines = []
-                tierBadgeSymbol = "waveform"
                 tierLabel = song.audioQuality.displayName
             case .standard:
                 let short = resolvedFormat.flatMap { $0.count <= 4 ? $0 : nil }
