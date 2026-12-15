@@ -95,6 +95,11 @@ struct PlayerOverlayMorphGeometryTests {
         geometry.cornerRadius * geometry.transform.a
     }
 
+    private func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001
+            && abs(a.width - b.width) < 0.001 && abs(a.height - b.height) < 0.001
+    }
+
     @Test("Glass capsules keep the cover inside the animated mask, including inline and mirrored layouts",
           arguments: [false, true], [false, true])
     func glassCapsuleFlight(inline: Bool, rightToLeft: Bool) {
@@ -198,7 +203,7 @@ struct PlayerOverlayMorphGeometryTests {
             #expect(sample.cardOpacity >= previous.cardOpacity)
             if p >= 0.1 { #expect(sample.cardOpacity == 1) }
             #expect(sample.roundsTopCornersOnly)
-            #expect(sample.cornerRadius <= 12.001)
+            #expect(sample.cornerRadius <= 40.001)
             #expect(sample.recessionScale < previous.recessionScale)
             #expect(sample.recessionScale >= 0.88)
             #expect(sample.recessionCornerRadius >= previous.recessionCornerRadius)
@@ -211,6 +216,11 @@ struct PlayerOverlayMorphGeometryTests {
             previous = sample
         }
 
+        // The card's top corners and the receding page's top corners share one radius.
+        let rising = PlayerOverlayMorphGeometry(progress: 0.6, offset: .zero, capsule: fullBar, container: container)
+        #expect(rising.cornerRadius > 30)
+        #expect(abs(rising.cornerRadius - rising.recessionCornerRadius) < 0.01)
+
         let settled = PlayerOverlayMorphGeometry(progress: 1, offset: .zero, capsule: fullBar, container: container)
         #expect(settled.transform == .identity)
         #expect(settled.cornerRadius == 0)
@@ -222,8 +232,9 @@ struct PlayerOverlayMorphGeometryTests {
         let dragOffset = CGSize(width: 0, height: 180)
         let dragged = PlayerOverlayMorphGeometry(progress: 1, offset: dragOffset, capsule: fullBar, container: container)
         #expect(dragged.backgroundOpacity == 1)
-        #expect(dragged.recessionScale < 0.93)
+        #expect(dragged.recessionScale < 0.9)
         #expect(dragged.recessionCornerRadius >= 30)
+        #expect(abs(dragged.cornerRadius - dragged.recessionCornerRadius) < 0.01)
         #expect(dragged.recessionTopInset > 10)
         var last = dragged
         for progress in stride(from: 0.999, through: 0.05, by: -0.005) {
@@ -241,6 +252,14 @@ struct PlayerOverlayMorphGeometryTests {
         #expect(abs(landing.transform.ty - fullBar.minY) < 1)
         #expect(landing.cardOpacity < 0.01)
 
+        // A pulled-down card turns translucent on its way to the bar, so the real bar and tab bar show through;
+        // the same height reached by a tap-to-collapse still covers the bar.
+        let fading = PlayerOverlayMorphGeometry(progress: 0.2, offset: dragOffset, capsule: fullBar, container: container)
+        #expect(fading.cardOpacity > 0.3 && fading.cardOpacity < 0.8)
+        let tapped = PlayerOverlayMorphGeometry(progress: fading.sheetExpansion, offset: .zero, capsule: fullBar,
+                                                container: container)
+        #expect(tapped.cardOpacity == 1)
+
         // Upward snap-back stretch keeps the bottom edge pinned to the bottom of the screen.
         let stretched = PlayerOverlayMorphGeometry(progress: 1, offset: CGSize(width: 0, height: -24), capsule: fullBar, container: container)
         #expect(stretched.cornerRadius < 0.001)
@@ -254,7 +273,7 @@ struct PlayerOverlayMorphGeometryTests {
         #expect(fartherSwipe.backdropOpacity < leadingSwipe.backdropOpacity)
     }
 
-    @Test("Pulls track the finger vertically before turning toward the leading thumbnail on release",
+    @Test("Pulls carry the full-size cover with the card and only turn it toward the thumbnail on release",
           arguments: [false, true])
     func pullThenRelease(rightToLeft: Bool) {
         let bar = CGRect(x: 0, y: 705, width: 390, height: 56)
@@ -269,38 +288,37 @@ struct PlayerOverlayMorphGeometryTests {
             let held = frame(distance)
             #expect(abs(held.midY - artwork.midY - distance) < 0.01)
             #expect(abs(held.midX - artwork.midX) < 0.01)
-            #expect(held.width >= artwork.width * 0.95 && held.width <= artwork.width)
+            #expect(abs(held.width - artwork.width) < 0.001)
         }
+        // Right after release the cover heads for the thumbnail and keeps roughly the card's downward pace.
         let release = frame(180)
         let next = frame(180, 0.999)
-        #expect(abs(next.midX - release.midX) < 0.01)
-        #expect(abs(next.midY - release.midY - (bar.minY - 180) * 0.001) < 0.05)
+        #expect(abs(next.midX - thumbnail.midX) < abs(release.midX - thumbnail.midX))
+        let cardStep = (bar.minY - 180) * 0.001
+        #expect(next.midY - release.midY > cardStep * 0.6 && next.midY - release.midY < cardStep * 1.2)
         let halfway = frame(180, 0.5)
         #expect(abs(halfway.midX - thumbnail.midX) < abs(release.midX - thumbnail.midX))
         #expect(halfway.midY > release.midY && halfway.midY < thumbnail.midY)
         #expect(halfway.width < release.width && halfway.width > thumbnail.width)
-        #expect(frame(180, 0.05) == thumbnail)
-        #expect(frame(780) == thumbnail)
+        // It is exactly on the thumbnail a little before the card lands.
+        #expect(near(frame(180, 0.04), thumbnail))
+        #expect(near(frame(180, 0.01), thumbnail))
     }
 
-    @Test("Dragging past the bottom never reverses or clips the cover")
+    @Test("Dragging keeps the cover full size in its place on the card, however deep the pull")
     func deepDrag() {
         let bar = CGRect(x: 0, y: 705, width: 390, height: 56)
         let thumbnail = CGRect(x: 16, y: 718, width: 30, height: 30)
         let artwork = CGRect(x: 31, y: 120, width: 328, height: 328)
-        var last = artwork
-        for distance in stride(from: 0, through: 780, by: 2) {
+        for distance in stride(from: CGFloat(2), through: 780, by: 2) {
             let geometry = PlayerOverlayMorphGeometry(
                 progress: 1, offset: CGSize(width: 0, height: distance), capsule: bar, container: container
             )
             let frame = geometry.artworkFlightFrame(source: thumbnail, destination: artwork)
-            #expect(frame.midY >= last.midY && frame.midY <= last.midY + 2.001)
-            #expect(frame.midX <= last.midX && frame.midX >= last.midX - 2)
-            #expect(frame.width <= last.width && frame.width >= last.width - 3)
-            #expect(frame.minY >= geometry.transform.ty && frame.maxY <= container.height)
-            last = frame
+            #expect(near(frame, artwork.offsetBy(dx: 0, dy: min(distance, bar.minY))))
+            #expect(geometry.artworkProgress == 1 && geometry.artworkEmphasis == 1)
+            #expect(geometry.grabberOpacity == 1)
         }
-        #expect(last == thumbnail)
     }
 
     @Test("The artwork flies from the mini-player thumbnail to the player artwork and stays inside the rising card")
@@ -326,13 +344,19 @@ struct PlayerOverlayMorphGeometryTests {
         #expect(sheet(1).grabberOpacity == 1 && sheet(1).artworkEmphasis == 1)
         #expect(geometry(progress: 0.05).grabberOpacity == 1)
         #expect(sheet(1, drag: 64).grabberOpacity == 1)
-        #expect(sheet(1, drag: 320).grabberOpacity == 0)
+        // The grabber rides the dragged card and only fades as the released card reaches the bar.
+        #expect(sheet(1, drag: 320).grabberOpacity == 1)
+        #expect(sheet(0.6, drag: 320).grabberOpacity == 1)
+        #expect(sheet(0.05, drag: 320).grabberOpacity == 0)
         #expect(sheet(0.5).grabberOpacity == 0)
         let beyondBar = sheet(1, drag: 780)
         #expect(beyondBar.transform.ty == fullBar.minY && beyondBar.cardOpacity == 0)
         #expect(beyondBar.recessionScale == 1 && beyondBar.backdropOpacity == 0)
 
+        // A pulled card flies the cover between the thumbnail and where the drag left it (full size, moved down
+        // with the card); a tapped one between the thumbnail and the artwork slot. Either way it never leaves the card.
         for drag: CGFloat in [0, 64, 180, 480, 650, 705, 780] {
+            let held = artwork.offsetBy(dx: 0, dy: min(drag, fullBar.minY))
             var previous = thumbnail
             for step in 1...100 {
                 let card = sheet(CGFloat(step) / 100, drag: drag)
@@ -340,8 +364,8 @@ struct PlayerOverlayMorphGeometryTests {
                 #expect(flight.midX >= previous.midX - 0.001)
                 #expect(flight.minX >= 0 && flight.maxX <= container.width)
                 #expect(flight.minY >= card.transform.ty - 0.001)
-                #expect(flight.maxY <= container.height)
-                #expect(flight.midY <= previous.midY + 0.001)
+                if held.maxY <= container.height { #expect(flight.maxY <= container.height) }
+                #expect(abs(flight.midY - held.midY) <= abs(previous.midY - held.midY) + 0.001)
                 #expect(flight.width >= previous.width)
                 previous = flight
             }

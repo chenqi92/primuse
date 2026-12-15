@@ -384,6 +384,12 @@ extension PlayerOverlayMorphStageView {
             source: miniArtworkCornerRadius,
             destination: rest.cornerRadius
         )
+        // 拉下来松手以后卡片渐渐透明，封面挪到舞台最上层（同一个屏幕位置，看不出换层），不透明地落进缩略图。
+        if geometry.carriesArtworkAboveCard, artwork.moverView.superview !== self { addSubview(artwork.moverView) }
+        if artwork.moverView.superview === self {
+            artwork.applyOverlayFlight(rect: frame, cornerRadius: radius, emphasis: geometry.artworkEmphasis)
+            return
+        }
         let rect = artwork.moverView.superview === cardClipView ? pageFrame : content.convert(pageFrame, to: artwork)
         artwork.applyOverlayFlight(rect: rect, cornerRadius: radius / geometry.transform.a,
                                    emphasis: geometry.artworkEmphasis)
@@ -405,7 +411,9 @@ extension PlayerOverlayMorphStageView {
 
     func endArtworkFlight() {
         guard let artwork = flightArtwork else { return }
-        if artwork.moverView.superview === cardClipView { artwork.addSubview(artwork.moverView) }
+        if artwork.moverView.superview === cardClipView || artwork.moverView.superview === self {
+            artwork.addSubview(artwork.moverView)
+        }
         artwork.endOverlayFlight()
         flightArtwork = nil
     }
