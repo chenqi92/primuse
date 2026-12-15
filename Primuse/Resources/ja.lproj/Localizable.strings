@@ -4383,6 +4383,13 @@
 "share_song_information_action" = "曲の情報を共有";
 "share_song_information_hint" = "曲名とアーティストをシステム共有メニューで送信します";
 "share_song_information_footer" = "音声や再生権限を含めず、曲名とアーティストのみ共有します。";
+"share_audio_file_section" = "オーディオファイル";
+"share_audio_file_action" = "オーディオファイルを共有";
+"share_audio_file_save_mac" = "オーディオファイルを保存…";
+"share_audio_file_footer" = "この曲の元ファイルを共有します。「ファイル」に保存したり、WeChat などのアプリに送ったりできます。このデバイスにない曲は、先に音楽ソースからダウンロードします。";
+"share_audio_file_footer_mac" = "この曲の元ファイルをこの Mac に保存します。この Mac にない曲は、先に音楽ソースからダウンロードします。";
+"share_audio_file_footer_image" = "この曲はアルバム全体が入った 1 つのファイルの一部なので、元ファイルはアルバム全体です。この曲だけが必要なときは「着信音と書き出し」で書き出してください。";
+"share_audio_file_footer_image_mac" = "この曲はアルバム全体が入った 1 つのファイルの一部なので、元ファイルはアルバム全体です。この曲だけが必要なときは「クリップを書き出す」で書き出してください。";
 "share_create_playable_link" = "再生リンクを作成";
 "share_link_method" = "作成方法";
 "share_method_automatic" = "自動選択";

@@ -124,14 +124,7 @@ struct SongShareSheet: View {
         }
         .background(PMColor.bg)
         .tint(PMColor.brand)
-        .frame(
-            minWidth: 560,
-            idealWidth: 620,
-            maxWidth: 680,
-            minHeight: 500,
-            idealHeight: 560,
-            maxHeight: 680
-        )
+        .frame(minWidth: 560, idealWidth: 620, maxWidth: 680, minHeight: 500, idealHeight: 560, maxHeight: 680)
         #else
         NavigationStack {
             shareForm
@@ -151,6 +144,8 @@ struct SongShareSheet: View {
             songSection
             lyricPosterSection
             informationSection
+            // 原文件存到「文件」、发给微信等应用(#605)。
+            SongAudioFileShareSection(song: song, sourceType: source?.type)
             playableLinkSection
         }
     }

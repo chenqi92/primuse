@@ -2538,6 +2538,13 @@
 "source_diag_advice_path_suggestion" = "Klasörü yeniden seçin veya hesabın onu okuma iznine sahip olduğunu onaylayın.";
 "network" = "Ağ";
 "share_song_information_footer" = "Ses veya oynatma erişimi olmadan yalnızca başlığı ve sanatçıyı paylaşır.";
+"share_audio_file_section" = "Ses Dosyası";
+"share_audio_file_action" = "Ses Dosyasını Paylaş";
+"share_audio_file_save_mac" = "Ses Dosyasını Kaydet…";
+"share_audio_file_footer" = "Bu şarkının orijinal dosyasını paylaşır; Dosyalar’a kaydedebilir veya WeChat gibi uygulamalara gönderebilirsiniz. Bu aygıtta olmayan şarkılar önce müzik kaynağından indirilir.";
+"share_audio_file_footer_mac" = "Bu şarkının orijinal dosyasını bu Mac’e kaydeder. Bu Mac’te olmayan şarkılar önce müzik kaynağından indirilir.";
+"share_audio_file_footer_image" = "Bu şarkı, albümün tamamını içeren bir dosyanın parçası; bu yüzden orijinal dosyası albümün tamamı. Yalnızca bu şarkıyı almak için “Zil Sesi ve Dışa Aktarma” bölümünden dışa aktarın.";
+"share_audio_file_footer_image_mac" = "Bu şarkı, albümün tamamını içeren bir dosyanın parçası; bu yüzden orijinal dosyası albümün tamamı. Yalnızca bu şarkıyı almak için “Klip Dışa Aktar” komutunu kullanın.";
 "genre_label" = "Tür";
 "stats_legend_less" = "Daha Az";
 "library_display_settings_title" = "Arşiv görünümü";

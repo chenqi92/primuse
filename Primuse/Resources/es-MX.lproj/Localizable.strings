@@ -3593,6 +3593,13 @@
 "share_song_information" = "Información de la canción";
 "share_song_information_action" = "Compartir información de la canción";
 "share_song_information_footer" = "Comparte solo el título y el artista, sin acceso de audio ni reproducción.";
+"share_audio_file_section" = "Archivo de audio";
+"share_audio_file_action" = "Compartir archivo de audio";
+"share_audio_file_save_mac" = "Guardar archivo de audio…";
+"share_audio_file_footer" = "Comparte el archivo original de esta canción para guardarlo en Archivos o enviarlo a apps como WeChat. Las canciones que no están en este dispositivo se descargan primero de su fuente de música.";
+"share_audio_file_footer_mac" = "Guarda el archivo original de esta canción en esta Mac. Las canciones que no están en esta Mac se descargan primero de su fuente de música.";
+"share_audio_file_footer_image" = "Esta canción es una parte de un archivo con el álbum completo, así que su archivo original es todo el álbum. Para obtener solo esta canción, expórtala en «Tono y exportación».";
+"share_audio_file_footer_image_mac" = "Esta canción es una parte de un archivo con el álbum completo, así que su archivo original es todo el álbum. Para obtener solo esta canción, usa «Exportar fragmento».";
 "share_song_information_hint" = "Abre el menú de compartir del sistema con el título de la canción y el artista.";
 "shared_folders" = "Carpetas compartidas";
 "shared_music" = "Música compartida";

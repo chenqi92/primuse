@@ -4372,6 +4372,13 @@
 "share_song_information_action" = "分享歌曲資訊";
 "share_song_information_hint" = "開啟系統分享選單，傳送歌曲標題與藝人";
 "share_song_information_footer" = "只分享標題與藝人，不包含音訊檔案或播放權限。";
+"share_audio_file_section" = "音訊檔案";
+"share_audio_file_action" = "分享音訊檔案";
+"share_audio_file_save_mac" = "儲存音訊檔案⋯";
+"share_audio_file_footer" = "分享這首歌的原始檔案，可以存到「檔案」，或傳給微信等 App。不在這部裝置上的歌會先從音樂來源下載一份。";
+"share_audio_file_footer_mac" = "把這首歌的原始檔案存到這台 Mac 上。不在這台 Mac 上的歌會先從音樂來源下載一份。";
+"share_audio_file_footer_image" = "這首是整軌檔案裡的一段，原始檔案是整張專輯。只要這一首的話，到「鈴聲與匯出」裡匯出這一段。";
+"share_audio_file_footer_image_mac" = "這首是整軌檔案裡的一段，原始檔案是整張專輯。只要這一首的話，用「匯出片段」匯出這一段。";
 "share_create_playable_link" = "建立播放連結";
 "share_link_method" = "建立方式";
 "share_method_automatic" = "自動選擇";

@@ -3593,6 +3593,13 @@
 "share_song_information" = "Informacje o utworze";
 "share_song_information_action" = "Udostępnij informacje o utworze";
 "share_song_information_footer" = "Udostępnia tylko tytuł i wykonawcę, bez dostępu do dźwięku i odtwarzania.";
+"share_audio_file_section" = "Plik audio";
+"share_audio_file_action" = "Udostępnij plik audio";
+"share_audio_file_save_mac" = "Zachowaj plik audio…";
+"share_audio_file_footer" = "Udostępnia oryginalny plik utworu – możesz zachować go w aplikacji Pliki albo wysłać do aplikacji takich jak WeChat. Utwory, których nie ma na tym urządzeniu, najpierw zostaną pobrane z ich źródła muzyki.";
+"share_audio_file_footer_mac" = "Zachowuje oryginalny plik utworu na tym Macu. Utwory, których nie ma na tym Macu, najpierw zostaną pobrane z ich źródła muzyki.";
+"share_audio_file_footer_image" = "Ten utwór jest częścią pliku z całym albumem, więc jego oryginalny plik to cały album. Aby dostać tylko ten utwór, wyeksportuj go w sekcji „Dzwonek i eksport”.";
+"share_audio_file_footer_image_mac" = "Ten utwór jest częścią pliku z całym albumem, więc jego oryginalny plik to cały album. Aby dostać tylko ten utwór, użyj polecenia „Eksportuj fragment”.";
 "share_song_information_hint" = "Otwiera systemowe menu udostępniania zawierające tytuł utworu i wykonawcę";
 "shared_folders" = "Foldery udostępnione";
 "shared_music" = "Udostępniona muzyka";

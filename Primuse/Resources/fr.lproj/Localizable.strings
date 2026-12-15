@@ -4382,6 +4382,13 @@
 "share_song_information_action" = "Partager les informations";
 "share_song_information_hint" = "Ouvre le menu système avec le titre et l’artiste";
 "share_song_information_footer" = "Partage uniquement le titre et l’artiste, sans audio ni accès à la lecture.";
+"share_audio_file_section" = "Fichier audio";
+"share_audio_file_action" = "Partager le fichier audio";
+"share_audio_file_save_mac" = "Enregistrer le fichier audio…";
+"share_audio_file_footer" = "Partage le fichier d’origine de ce morceau pour l’enregistrer dans Fichiers ou l’envoyer à des apps comme WeChat. Les morceaux absents de cet appareil sont d’abord téléchargés depuis leur source musicale.";
+"share_audio_file_footer_mac" = "Enregistre le fichier d’origine de ce morceau sur ce Mac. Les morceaux absents de ce Mac sont d’abord téléchargés depuis leur source musicale.";
+"share_audio_file_footer_image" = "Ce morceau fait partie d’un fichier contenant tout l’album : son fichier d’origine est donc l’album entier. Pour n’avoir que ce morceau, exportez-le depuis « Sonnerie et export ».";
+"share_audio_file_footer_image_mac" = "Ce morceau fait partie d’un fichier contenant tout l’album : son fichier d’origine est donc l’album entier. Pour n’avoir que ce morceau, utilisez « Exporter un extrait ».";
 "share_create_playable_link" = "Créer un lien lisible";
 "share_link_method" = "Méthode";
 "share_method_automatic" = "Automatique";

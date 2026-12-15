@@ -4488,6 +4488,13 @@
 "share_song_information_action" = "分享歌曲信息";
 "share_song_information_hint" = "打开系统分享菜单，发送歌曲标题和艺术家";
 "share_song_information_footer" = "只分享标题和艺术家，不包含音频文件或播放权限。";
+"share_audio_file_section" = "音频文件";
+"share_audio_file_action" = "分享音频文件";
+"share_audio_file_save_mac" = "存储音频文件…";
+"share_audio_file_footer" = "交出这首歌的原文件，可以存到「文件」，或者发给微信等应用。不在这台设备上的歌会先从音乐源下载一份。";
+"share_audio_file_footer_mac" = "把这首歌的原文件存到这台 Mac 上。不在这台 Mac 上的歌会先从音乐源下载一份。";
+"share_audio_file_footer_image" = "这首是整轨文件里的一段，原文件是整张专辑。只要这一首的话，到「铃声与导出」里导出这一段。";
+"share_audio_file_footer_image_mac" = "这首是整轨文件里的一段，原文件是整张专辑。只要这一首的话，用「导出片段」导出这一段。";
 "share_create_playable_link" = "创建播放链接";
 "share_link_method" = "创建方式";
 "share_method_automatic" = "自动选择";

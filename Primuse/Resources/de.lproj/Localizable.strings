@@ -4382,6 +4382,13 @@
 "share_song_information_action" = "Titelinformationen teilen";
 "share_song_information_hint" = "Öffnet das Systemmenü mit Titel und Interpret";
 "share_song_information_footer" = "Teilt nur Titel und Interpret, ohne Audiodatei oder Wiedergabezugriff.";
+"share_audio_file_section" = "Audiodatei";
+"share_audio_file_action" = "Audiodatei teilen";
+"share_audio_file_save_mac" = "Audiodatei sichern …";
+"share_audio_file_footer" = "Teilt die Originaldatei dieses Titels – zum Sichern in „Dateien“ oder zum Senden an Apps wie WeChat. Titel, die nicht auf diesem Gerät sind, werden zuerst aus ihrer Musikquelle geladen.";
+"share_audio_file_footer_mac" = "Sichert die Originaldatei dieses Titels auf diesem Mac. Titel, die nicht auf diesem Mac sind, werden zuerst aus ihrer Musikquelle geladen.";
+"share_audio_file_footer_image" = "Dieser Titel ist ein Teil einer Datei mit dem ganzen Album, die Originaldatei ist also das komplette Album. Nur diesen Titel bekommst du über „Klingelton & Export“.";
+"share_audio_file_footer_image_mac" = "Dieser Titel ist ein Teil einer Datei mit dem ganzen Album, die Originaldatei ist also das komplette Album. Nur diesen Titel bekommst du über „Ausschnitt exportieren“.";
 "share_create_playable_link" = "Abspielbaren Link erstellen";
 "share_link_method" = "Methode";
 "share_method_automatic" = "Automatisch";

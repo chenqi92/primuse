@@ -4382,6 +4382,13 @@
 "share_song_information_action" = "노래 정보 공유";
 "share_song_information_hint" = "노래 제목과 아티스트를 시스템 공유 메뉴로 보냅니다";
 "share_song_information_footer" = "오디오나 재생 권한 없이 제목과 아티스트만 공유합니다.";
+"share_audio_file_section" = "오디오 파일";
+"share_audio_file_action" = "오디오 파일 공유";
+"share_audio_file_save_mac" = "오디오 파일 저장…";
+"share_audio_file_footer" = "이 노래의 원본 파일을 공유합니다. ‘파일’에 저장하거나 WeChat 같은 앱으로 보낼 수 있습니다. 이 기기에 없는 노래는 먼저 음악 소스에서 다운로드합니다.";
+"share_audio_file_footer_mac" = "이 노래의 원본 파일을 이 Mac에 저장합니다. 이 Mac에 없는 노래는 먼저 음악 소스에서 다운로드합니다.";
+"share_audio_file_footer_image" = "이 노래는 앨범 전체가 담긴 파일의 일부라서 원본 파일은 앨범 전체입니다. 이 노래만 필요하면 ‘벨소리 및 내보내기’에서 내보내세요.";
+"share_audio_file_footer_image_mac" = "이 노래는 앨범 전체가 담긴 파일의 일부라서 원본 파일은 앨범 전체입니다. 이 노래만 필요하면 ‘클립 내보내기’로 내보내세요.";
 "share_create_playable_link" = "재생 링크 만들기";
 "share_link_method" = "생성 방법";
 "share_method_automatic" = "자동 선택";

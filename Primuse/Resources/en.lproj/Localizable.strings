@@ -4163,6 +4163,13 @@
 "share_song_information_action" = "Share Song Information";
 "share_song_information_hint" = "Opens the system share menu with the song title and artist";
 "share_song_information_footer" = "Shares only the title and artist, without audio or playback access.";
+"share_audio_file_section" = "Audio File";
+"share_audio_file_action" = "Share Audio File";
+"share_audio_file_save_mac" = "Save Audio File…";
+"share_audio_file_footer" = "Shares this song's original file, so you can save it to Files or send it to apps like WeChat. Songs that aren't on this device are downloaded from their music source first.";
+"share_audio_file_footer_mac" = "Saves this song's original file to this Mac. Songs that aren't on this Mac are downloaded from their music source first.";
+"share_audio_file_footer_image" = "This song is one track of a whole-album file, so its original file is the entire album. To get just this song, export it in Ringtone & Export.";
+"share_audio_file_footer_image_mac" = "This song is one track of a whole-album file, so its original file is the entire album. To get just this song, use Export Clip.";
 "share_create_playable_link" = "Create Playable Link";
 "share_link_method" = "Method";
 "share_method_automatic" = "Automatic";
