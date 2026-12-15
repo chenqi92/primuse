@@ -2,6 +2,18 @@ import Foundation
 import PrimuseKit
 
 extension FileMetadataReader.Metadata {
+    mutating func mergeContentTags(_ tags: EmbeddedTagMetadata, inspectedCredits: Bool = false) {
+        contentMetadata = SongContentMetadata.filling(
+            releaseType: tags.releaseType, albumVersion: tags.albumVersion,
+            artistCredits: inspectedCredits || !tags.artistCredits.isEmpty ? tags.artistCredits : nil,
+            into: contentMetadata
+        )
+        guard tags.comment != nil || tags.mood != nil || tags.language != nil || tags.composer != nil || tags.bpm != nil else { return }
+        let extended = SongContentMetadata(comment: tags.comment, mood: tags.mood, language: tags.language,
+                                           composer: tags.composer, bpm: tags.bpm)
+        contentMetadata = contentMetadata?.fillingMissing(from: extended) ?? extended
+    }
+
     mutating func finishReadingArtistCredits(fileExtension: String) {
         guard contentMetadata?.artistCredits == nil, hasTechnicalProperties,
               let format = AudioFormat.from(fileExtension: fileExtension), TrackArtistCredit.taggedFormats.contains(format) else { return }

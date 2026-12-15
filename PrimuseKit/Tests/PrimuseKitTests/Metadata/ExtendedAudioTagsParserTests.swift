@@ -79,6 +79,17 @@ struct ExtendedAudioTagsParserTests {
         #expect(dsfParsed?.bpm == 96)
     }
 
+    @Test("FLAC mood aliases keep distinct values without using style or genre as mood")
+    func flacMoodAliases() {
+        let payload = vorbisCommentPayload([
+            "mood= Quiet ", "MOODS=Quiet", "Moods=Blue", "MOOD= ", "WM/Mood=Warm", "GENRE=Jazz"
+        ])
+        let tags = EmbeddedTagMetadataParser.parse(head: makeFLAC(vorbisPayload: payload), fileExtension: "FLAC")
+        #expect(tags?.mood == "Quiet; Blue; Warm")
+        let untagged = makeFLAC(vorbisPayload: vorbisCommentPayload(["STYLE=Chill", "GENRE=Rock", "MOOD=  "]))
+        #expect(EmbeddedTagMetadataParser.parse(head: untagged, fileExtension: "flac")?.mood == nil)
+    }
+
     @Test("Vorbis comments in FLAC and Opus resolve case-insensitive Comment/Description, Mood, Language, Composer, BPM/Tempo")
     func parsesVorbisCommentsCaseInsensitively() {
         let flacBlock = vorbisCommentPayload([

@@ -713,7 +713,10 @@ enum EmbeddedMetadataWriter {
                 removedKeys.formUnion(["COMMENT", "DESCRIPTION"])
                 if let s = normalized(v) { added.append(Data("COMMENT=\(s)".utf8)) }
             }
-            if case .set(let v) = ext.mood { removedKeys.insert("MOOD"); if let s = normalized(v) { added.append(Data("MOOD=\(s)".utf8)) } }
+            if case .set(let value) = ext.mood {
+                removedKeys.formUnion(["MOOD", "MOODS", "WM/MOOD"])
+                if let text = normalized(value) { added.append(Data("MOOD=\(text)".utf8)) }
+            }
             if case .set(let v) = ext.language { removedKeys.insert("LANGUAGE"); if let s = normalized(v) { added.append(Data("LANGUAGE=\(s)".utf8)) } }
             if case .set(let v) = ext.composer { removedKeys.insert("COMPOSER"); if let s = normalized(v) { added.append(Data("COMPOSER=\(s)".utf8)) } }
             if case .set(let v) = ext.bpm {

@@ -52,6 +52,31 @@ struct SongContentMetadataTests {
         #expect(removed?.isFileInspectionComplete == true)
     }
 
+    @Test("Container moods do not replace per-track CUE tags or an explicitly cleared mood")
+    func preserveTrackMood() {
+        var track = Song(id: "track", title: "Track", fileFormat: .flac, filePath: "Disc.flac", sourceID: "source")
+        let file = SongContentMetadata(releaseType: "album", comment: "Album notes", mood: "Dreamy", bpm: 98)
+        #expect(SongContentMetadata.mergingTrackMetadata(for: track, incoming: file)?.mood == "Dreamy")
+        track.cueSheetPath = "Disc.cue"
+        track.cueStartTime = 0
+        track.mood = "Rhythmic"
+        let cue = SongContentMetadata.mergingTrackMetadata(for: track, incoming: file)
+        #expect(cue?.mood == "Rhythmic")
+        #expect(cue?.comment == nil)
+        #expect(cue?.bpm == nil)
+        #expect(cue?.releaseType == "album")
+
+        track.cueSheetPath = nil
+        track.cueStartTime = nil
+        track.userMetadataEditedAt = Date()
+        var incoming = track
+        incoming.contentMetadata = file
+        #expect(SongUserMetadataPolicy.preservingUserEdits(from: track, in: incoming).mood == "Rhythmic")
+        track.mood = nil
+        #expect(SongUserMetadataPolicy.preservingUserEdits(from: track, in: incoming).mood == nil)
+        #expect(SongContentMetadata.mergingTrackMetadata(for: track, incoming: file)?.mood == nil)
+    }
+
     @Test("Copyright notices preserve distinct owners and source order")
     func notices() {
         var first = song()

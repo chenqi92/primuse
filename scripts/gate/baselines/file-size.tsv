@@ -24,14 +24,14 @@ Primuse/Services/Cloud/LibrarySnapshotSync.swift	1800
 Primuse/Services/DLNA/DLNARendererService.swift	3132
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2085
 Primuse/Services/Library/LocalImportService.swift	1383
-Primuse/Services/Library/MetadataBackfillService.swift	8911
+Primuse/Services/Library/MetadataBackfillService.swift	8907
 Primuse/Services/Library/MusicLibrary.swift	15940
-Primuse/Services/Library/ScanService.swift	6773
+Primuse/Services/Library/ScanService.swift	6769
 Primuse/Services/Library/SpokenWordStore.swift	1278
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1007
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
-Primuse/Services/Metadata/FileMetadataReader.swift	2917
+Primuse/Services/Metadata/FileMetadataReader.swift	2910
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1361
 Primuse/Services/Metadata/LyricsWriteback.swift	2863

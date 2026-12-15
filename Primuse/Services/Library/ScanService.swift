@@ -5477,7 +5477,7 @@ extension ScanService {
                 try Task.checkCancellation()
                 var song = row.song
                 guard isInScope(song.filePath) else { continue }
-                if row.titleMetadataInspected, !song.isCueTrack,
+                if row.titleMetadataInspected, !song.isCueTrack, song.fileFormat != .flac,
                    let url = try? await local.localURL(for: song.filePath),
                    let data = try? Data(contentsOf: url, options: .mappedIfSafe),
                    let parsed = EmbeddedTagMetadataParser.parse(head: data, fileExtension: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension) {
@@ -5489,10 +5489,6 @@ extension ScanService {
                 if let old {
                     song.contentMetadata = SongContentMetadata.merging(previous: old.contentMetadata, incoming: song.contentMetadata)
                     song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
-                    if old.userMetadataEditedAt != nil {
-                        song.comment = old.comment; song.mood = old.mood; song.language = old.language
-                        song.composer = old.composer; song.bpm = old.bpm
-                    }
                     song.dateAdded = old.dateAdded
                 }
                 visited.append(song); visitedIDs.insert(song.id)

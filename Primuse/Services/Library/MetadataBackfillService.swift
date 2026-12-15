@@ -7151,7 +7151,9 @@ extension MetadataBackfillService {
             from: data, containerTailData: containerTailData, id3TailData: id3TailData,
             fileExtension: ext, fallbackTitle: fallbackTitle, readSession: readSession
         )
-        if !song.isCueTrack { applyExtendedTags(head: data, tail: containerTailData ?? id3TailData, ext: ext, to: &result) }
+        if !song.isCueTrack, result.detectedFileSignature != .flac {
+            applyExtendedTags(head: data, tail: containerTailData ?? id3TailData, ext: ext, to: &result)
+        }
         return result
     }
 
@@ -7169,7 +7171,7 @@ extension MetadataBackfillService {
             for: url, cacheKey: song.id, allowOnlineFetch: false, fallbackTitle: fallbackTitle,
             storesLyrics: Self.cachesEmbeddedLyrics(for: song)
         )
-        if !song.isCueTrack, let mapped = try? Data(contentsOf: url, options: .mappedIfSafe) {
+        if !song.isCueTrack, metadata.detectedFileSignature != .flac, let mapped = try? Data(contentsOf: url, options: .mappedIfSafe) {
             applyExtendedTags(head: mapped, tail: nil, ext: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension, to: &metadata)
         }
         await Self.storeEmbeddedFallbackLyrics(from: metadata, for: song)
@@ -7510,15 +7512,9 @@ extension MetadataBackfillService {
             contentMetadata: SongContentMetadata.mergingTrackMetadata(for: bare, incoming: metadata.contentMetadata),
             isExternal: bare.isExternal, serverFilePath: bare.serverFilePath
         )
-        var preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
-        if bare.userMetadataEditedAt != nil {
-            preserved.comment = bare.comment; preserved.mood = bare.mood; preserved.language = bare.language
-            preserved.composer = bare.composer; preserved.bpm = bare.bpm
-            if SongUserMetadataPolicy.editableFieldsChanged(from: merged, to: preserved)
-                || merged.comment != preserved.comment || merged.mood != preserved.mood
-                || merged.language != preserved.language || merged.composer != preserved.composer || merged.bpm != preserved.bpm {
-                plog("🔁 Backfill kept user edit for '\(preserved.title)' id=\(preserved.id.prefix(12))")
-            }
+        let preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
+        if bare.userMetadataEditedAt != nil, SongUserMetadataPolicy.editableFieldsChanged(from: merged, to: preserved) {
+            plog("🔁 Backfill kept user edit for '\(preserved.title)' id=\(preserved.id.prefix(12))")
         }
         return preserved
     }

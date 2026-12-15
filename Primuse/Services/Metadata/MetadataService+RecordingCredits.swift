@@ -3,6 +3,7 @@ import PrimuseKit
 extension MetadataService.SongMetadata {
     mutating func mergeLeadingTags(from extra: FileMetadataReader.Metadata) {
         contentMetadata = extra.contentMetadata?.fillingMissing(from: contentMetadata) ?? contentMetadata
+        hasEmbeddedDescriptiveMetadata = hasEmbeddedDescriptiveMetadata || extra.hasDescriptiveMetadata
         if let names = extra.sourceArtistNames {
             sourceArtistNames = names
             embeddedArtist = extra.artist

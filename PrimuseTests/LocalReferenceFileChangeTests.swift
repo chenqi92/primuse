@@ -33,6 +33,135 @@ final class LocalReferenceFileChangeTests: XCTestCase {
         return songs
     }
 
+    private func taggedFLAC(_ entries: [String], padding: Int = 4096) throws -> Data {
+        func littleEndian(_ value: Int) -> Data {
+            withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) }
+        }
+        func block(_ type: UInt8, _ payload: Data) -> Data {
+            Data([type]) + littleEndian(payload.count).prefix(3).reversed() + payload
+        }
+        // One second of stereo FLAC. Construct the comments independently of the app's tag writer.
+        let stream = try XCTUnwrap(Data(base64Encoded: "EgASAAAADgAAEArEQvAAAKxE0rEgGZAZtjnVp+KzRj6clw=="))
+        let frames = try XCTUnwrap(Data(base64Encoded: "//hZGABrAAAAAAAAEIr/+FkYAWwAAAAAAACH///4WRgCZQAAAAAAAL5l//hZGANiAAAAAAAAKRD/+FkYBHcAAAAAAADNUf/4WRgFcAAAAAAAAFok//hZGAZ5AAAAAAAAY77/+FkYB34AAAAAAAD0y//4WRgIUwAAAAAAACs5//h5GAkKQ3AAAAAAAACYhQ=="))
+        var data = Data("fLaC".utf8) + block(0, stream)
+        if padding > 0 { data += block(1, Data(repeating: 0, count: padding)) }
+        var comments = littleEndian(0) + littleEndian(entries.count)
+        for entry in entries { comments += littleEndian(entry.utf8.count) + Data(entry.utf8) }
+        return data + block(0x84, comments) + frames
+    }
+
+    func testFLACMoodSurvivesFileRefreshLibraryReloadAndSmartPlaylist() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Music")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("Track.flac")
+        let data = try taggedFLAC(["TITLE=Skyline", "mood=Calm", "MOOD=Late Night", "Mood=Calm",
+                                   "LANGUAGE=English", "COMPOSER=Composer", "COMMENT=Studio", "BPM=106"])
+        try data.write(to: url)
+        let sourceID = UUID().uuidString
+        let source = LocalFileSource(sourceID: sourceID, basePath: folder)
+        let rows = try await scanned(source)
+        let bare = try XCTUnwrap(rows.first)
+        let refreshed = try await source.refreshedLocalSong(bare, notified: true)
+        let track = try XCTUnwrap(refreshed)
+        XCTAssertEqual(track.title, "Skyline")
+        XCTAssertEqual(track.mood, "Calm; Late Night")
+        XCTAssertEqual(track.language, "English")
+        XCTAssertEqual(track.composer, "Composer")
+        XCTAssertEqual(track.comment, "Studio")
+        XCTAssertEqual(track.bpm, 106)
+
+        let storage = root.appendingPathComponent("Library")
+        let library = MusicLibrary(storageDirectory: storage)
+        library.addSongs([track])
+        try await library.persistNowAndWait().get()
+        let restored = MusicLibrary(storageDirectory: storage)
+        await restored.waitForPendingIndex()
+        XCTAssertEqual(restored.storedSong(id: track.id)?.mood, "Calm; Late Night")
+        let smart = SmartPlaylist(name: "Mood", rules: [.init(field: .mood, op: .equals, value: "Late Night")])
+        XCTAssertEqual(SmartPlaylistEngine.match(smart, in: restored, history: .shared).map(\.id), [track.id])
+
+        var edited = track
+        edited.userMetadataEditedAt = Date()
+        edited.mood = "Personal"
+        let retained = try await source.refreshedLocalSong(edited, notified: true)
+        XCTAssertEqual(retained?.mood, "Personal")
+    }
+
+    func testFLACMoodAfterPaddingAndRangeReads() async throws {
+        let data = try taggedFLAC(["mOoD=雨天", "MOOD=Quiet"], padding: 5 * 1024 * 1024)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".flac")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try data.write(to: file)
+        let local = await FileMetadataReader.read(from: file)
+        XCTAssertEqual(local.contentMetadata?.mood, "雨天; Quiet")
+        let head = Data(data.prefix(128))
+        let fetch: @Sendable (Int64, Int64) async throws -> Data = { offset, length in
+            XCTAssertLessThan(length, 1024)
+            return data.subdata(in: Int(offset)..<Int(offset + length))
+        }
+        let tags = try await FileMetadataReader.flacTagsBeyondHead(head, fileSize: Int64(data.count), fetch: fetch)
+        let extra = try XCTUnwrap(tags)
+        let native = try XCTUnwrap(FileMetadataReader.completeFLACMetadata(from: extra, fileExtension: "flac"))
+        XCTAssertEqual(native.contentMetadata?.mood, "雨天; Quiet")
+        let service = MetadataService()
+        let session = FileMetadataReader.RangeReadSession()
+        var initial = await service.loadEmbeddedMetadata(from: head, fileExtension: "flac", fallbackTitle: "Track", readSession: session)
+        XCTAssertNil(initial.contentMetadata?.mood)
+        let expanded = await session.read(from: extra, fileExtension: "flac")
+        initial.mergeLeadingTags(from: expanded)
+        XCTAssertEqual(initial.contentMetadata?.mood, "雨天; Quiet")
+        XCTAssertTrue(initial.hasEmbeddedDescriptiveMetadata)
+        let range = await service.loadEmbeddedMetadata(from: extra, fileExtension: "flac", fallbackTitle: "Track")
+        XCTAssertEqual(range.contentMetadata?.mood, "雨天; Quiet")
+        XCTAssertTrue(range.hasEmbeddedDescriptiveMetadata)
+    }
+
+    func testFLACMoodEditAndClearReplaceOldAliasesWithoutChangingOtherTags() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".flac")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try taggedFLAC(["TITLE=Skyline", "MOODS=Quiet", "WM/Mood=Warm", "GENRE=Pop"]).write(to: file)
+        for mood: String? in ["Bright", nil] {
+            _ = try await EmbeddedMetadataWriter.writeAndVerify(
+                .init(tags: nil, coverData: nil, lyrics: .keep, extended: .init(mood: .set(mood))), to: file
+            )
+            let read = await FileMetadataReader.read(from: file)
+            XCTAssertEqual(read.contentMetadata?.mood, mood)
+            XCTAssertEqual(read.title, "Skyline")
+            XCTAssertEqual(read.genre, "Pop")
+        }
+    }
+
+    func testFLACMoodRereadRepairsExistingLibraryRowWithoutChangingItsIdentity() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Music")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("Album.flac")
+        try taggedFLAC(["TITLE=Still Water", "MOODS=Reflective", "MOODS=Blue"]).write(to: url)
+        let source = MusicSource(id: UUID().uuidString, name: "Folder", type: .local, basePath: folder.path)
+        let local = LocalFileSource(sourceID: source.id, basePath: folder)
+        let rows = try await scanned(local)
+        var old = try XCTUnwrap(rows.first)
+        old.duration = 1
+        old.title = "Still Water"
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("Library"))
+        library.addSongs([old])
+        try await library.persistNowAndWait().get()
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+        let backfill = MetadataBackfillService(library: library, sourceManager: manager,
+            backfillableSourceIDs: { [source.id] }, bareOnlySourceIDs: { [source.id] },
+            directFileSourceIDs: { [source.id] }, storageDirectory: root.appendingPathComponent("State"))
+        defer { backfill.stop() }
+        let result = await backfill.rereadTags(songID: old.id, expectedSourceID: source.id)
+        guard case .completed = result else { return XCTFail("Reread failed: \(result)") }
+        let repaired = try XCTUnwrap(library.storedSong(id: old.id))
+        XCTAssertEqual(repaired.mood, "Reflective; Blue")
+        XCTAssertEqual(repaired.dateAdded.timeIntervalSince1970, old.dateAdded.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertNil(repaired.userMetadataEditedAt)
+    }
+
     func testCueLyricsWritebackKeepsEachTrackAndTheAlbumDocument() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

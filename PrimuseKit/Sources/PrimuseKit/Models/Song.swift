@@ -1414,15 +1414,13 @@ public enum SongUserMetadataPolicy {
         result.albumID = existing.albumID
         result.artistID = existing.artistID
         result.albumTitle = existing.albumTitle
+        result.contentMetadata = SongContentMetadata.preservingTrackTags(from: existing.contentMetadata, in: incoming.contentMetadata)
         result.albumVersion = existing.albumVersion
         result.artistName = existing.artistName
         result.sourceArtistNames = existing.sourceArtistNames
         if let albumArtist = existing.albumArtistName {
             result.albumArtistName = albumArtist
             result.sourceAlbumArtistNames = existing.sourceAlbumArtistNames
-        } else {
-            result.albumArtistName = incoming.albumArtistName
-            result.sourceAlbumArtistNames = incoming.sourceAlbumArtistNames
         }
         result.trackNumber = existing.trackNumber
         result.discNumber = existing.discNumber
@@ -1459,6 +1457,8 @@ public enum SongUserMetadataPolicy {
             || original.discNumber != updated.discNumber
             || original.genre != updated.genre
             || original.year != updated.year
+            || original.mood != updated.mood || original.comment != updated.comment
+            || original.language != updated.language || original.composer != updated.composer || original.bpm != updated.bpm
             || original.coverArtFileName != updated.coverArtFileName
     }
 }

@@ -1654,7 +1654,7 @@ public enum EmbeddedTagMetadataParser {
             replayGainAlbumGain: first("REPLAYGAIN_ALBUM_GAIN").flatMap(replayGain),
             replayGainAlbumPeak: first("REPLAYGAIN_ALBUM_PEAK").flatMap(Double.init),
             comment: firstComment("COMMENT", "DESCRIPTION", "WM/DESCRIPTION", "ICMT"),
-            mood: all("MOOD", "WM/MOOD")?.joined(separator: "; "),
+            mood: all("MOOD", "MOODS", "WM/MOOD")?.joined(separator: "; "),
             language: all("LANGUAGE", "TLAN", "WM/LANGUAGE", "ILNG")?.joined(separator: "; "),
             composer: all("COMPOSER", "TCOM", "WM/COMPOSER", "IMUS")?.joined(separator: "; "),
             bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM),

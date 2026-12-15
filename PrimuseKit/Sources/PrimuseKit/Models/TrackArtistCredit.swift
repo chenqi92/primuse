@@ -56,9 +56,12 @@ public extension SongContentMetadata {
         }
     }
 
-    /// Credits on a shared audio image describe the image. Each virtual track owns its own credits.
+    /// A CUE image's credits and editable fields describe the whole image, not its individual tracks.
     static func mergingTrackMetadata(for song: Song, incoming: Self?) -> Self? {
         var result = merging(previous: song.contentMetadata, incoming: incoming)
+        if song.isCueTrack || song.userMetadataEditedAt != nil {
+            result = preservingTrackTags(from: song.contentMetadata, in: result)
+        }
         if song.isCueTrack {
             result?.artistCredits = song.contentMetadata?.artistCredits
             if song.contentMetadata == nil, result == Self() { return nil }

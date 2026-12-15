@@ -1640,9 +1640,7 @@ enum FileMetadataReader {
     }
 
     private static func apply(_ parsed: EmbeddedTagMetadata, to metadata: inout Metadata, preferringIncomingLyricOrder: Bool = true) {
-        metadata.contentMetadata = SongContentMetadata.filling(
-            releaseType: parsed.releaseType, albumVersion: parsed.albumVersion, artistCredits: parsed.artistCredits.isEmpty ? nil : parsed.artistCredits, into: metadata.contentMetadata
-        )
+        metadata.mergeContentTags(parsed)
         metadata.title = preferredMetadataText(current: metadata.title, rawID3: parsed.title)
         if let artists = parsed.artists, !artists.isEmpty {
             metadata.sourceArtistNames = artists
@@ -2244,9 +2242,7 @@ enum FileMetadataReader {
         }
         metadata.albumTitle = metadata.albumTitle ?? flac.albumTitle
         metadata.albumArtist = metadata.albumArtist ?? flac.albumArtist
-        metadata.contentMetadata = SongContentMetadata.filling(
-            releaseType: flac.releaseType, albumVersion: flac.albumVersion, artistCredits: flac.artistCredits, into: metadata.contentMetadata
-        )
+        if let tags = flac.tags { metadata.mergeContentTags(tags, inspectedCredits: true) }
         metadata.trackNumber = metadata.trackNumber ?? flac.trackNumber
         metadata.discNumber = metadata.discNumber ?? flac.discNumber
         metadata.year = metadata.year ?? flac.year
@@ -2369,9 +2365,7 @@ enum FileMetadataReader {
     }
 
     private struct FLACNativeMetadata {
-        var releaseType: String?
-        var albumVersion: String?
-        var artistCredits: [TrackArtistCredit]?
+        var tags: EmbeddedTagMetadata?
         var title: String?
         var artist: String?
         var sourceArtistNames: [String]?
@@ -2432,13 +2426,13 @@ enum FileMetadataReader {
 
             cursor = bodyEnd
             if isLastBlock {
-                if result.artistCredits == nil { result.artistCredits = [] }
+                if result.tags == nil { result.tags = EmbeddedTagMetadata() }
                 break
             }
         }
 
         return result.duration != nil
-            || result.artistCredits != nil
+            || result.tags != nil
             || result.title != nil
             || result.artist != nil
             || result.albumTitle != nil
@@ -2531,8 +2525,7 @@ enum FileMetadataReader {
             orderedComments.append((field.key, repairLegacyChineseMojibake(value)))
         }
         let tagMetadata = EmbeddedTagMetadataParser.metadata(fromOrderedTagValues: orderedComments)
-        (result.releaseType, result.albumVersion) = (tagMetadata.releaseType, tagMetadata.albumVersion)
-        result.artistCredits = tagMetadata.artistCredits
+        result.tags = tagMetadata
 
         func first(_ keys: String...) -> String? {
             for key in keys {

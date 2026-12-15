@@ -120,4 +120,18 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
     public var hasValues: Bool {
         iTunesAdvisory != nil || copyright != nil || releaseType != nil || auxiliaryTags?.hasTagValues == true
     }
+
+    /// Keep the track's own editable fields, including deliberate deletions, while accepting album and technical data.
+    static func preservingTrackTags(from previous: Self?, in incoming: Self?) -> Self? {
+        let prior = previous?.auxiliaryTags
+        var tags = incoming?.auxiliaryTags ?? SongAuxiliaryTags()
+        tags.comment = prior?.comment
+        tags.mood = prior?.mood
+        tags.language = prior?.language
+        tags.composer = prior?.composer
+        tags.bpm = prior?.bpm
+        var result = incoming ?? Self()
+        result.auxiliaryTags = tags
+        return result == Self() ? nil : result
+    }
 }
