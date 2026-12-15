@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import PrimuseKit
 import XCTest
@@ -8,6 +9,104 @@ import XCTest
 #endif
 
 final class BundledLyricAlignerServiceTests: XCTestCase {
+    func testHighRateCUEIsConsistentAcrossFileDecoders() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 96_000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 120_000))
+        buffer.frameLength = buffer.frameCapacity
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for i in 0..<Int(buffer.frameLength) {
+            channels[0][i] = Float(i % 229) / 256
+            channels[1][i] = Float(i % 227) / 256
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        let reference = try WordLyricsAudioLoader.decodeWithAVAudioFile(url: url, start: 0.125, end: 1.125)
+        XCTAssertEqual(reference.count, 16_000)
+        XCTAssertTrue(reference.contains { abs($0) > 0.01 })
+        for decode in [WordLyricsAudioLoader.decodeWithFFmpeg, WordLyricsAudioLoader.decodeWithSFB] {
+            let actual = try decode(url, 0.125, 1.125)
+            XCTAssertEqual(actual.count, reference.count)
+            XCTAssertLessThan(zip(actual, reference).map { abs($0 - $1) }.max() ?? .infinity, 1e-5)
+        }
+    }
+
+    func testHighRatePacketsKeepOnlyFilterHistoryAndRespectCueAndDuration() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 192_000,
+                                                 channels: 2, interleaved: true))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 12_000))
+        buffer.frameLength = buffer.frameCapacity
+        let data = try XCTUnwrap(buffer.int16ChannelData)[0]
+        for i in 0..<12_000 {
+            data[i * 2] = Int16(i % 400 * 50)
+            data[i * 2 + 1] = -data[i * 2]
+        }
+        var collector = WordLyricsAudioLoader.PCMWindowCollector(start: 0.125, end: 0.625, maxDuration: 0.5)
+        for packet in 1...10 {
+            XCTAssertEqual(try collector.append(buffer), packet == 10)
+            XCTAssertLessThanOrEqual(collector.bufferedSourceFrames, 24)
+        }
+        let mono = try collector.finish()
+        XCTAssertEqual(mono.count, 8_000)
+        XCTAssertTrue(mono.allSatisfy { abs($0) < 1e-6 }, "Opposite channels must cancel in the center mask")
+
+        var capped = WordLyricsAudioLoader.PCMWindowCollector(start: 0, end: nil, maxDuration: 0.0625)
+        XCTAssertFalse(try capped.append(buffer))
+        XCTAssertThrowsError(try capped.append(buffer)) { error in
+            guard case WordLyricsAlignmentError.tooLong = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(capped.duration, 0.0625)
+    }
+
+    func testPacketResamplingAndVocalMaskMatchContinuousTrackAcrossSeams() throws {
+        let rate = 44_100.0
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_093))
+        let data = try XCTUnwrap(buffer.floatChannelData)
+        var collector = WordLyricsAudioLoader.PCMWindowCollector(start: 0, end: nil)
+        let length = 187_111
+        func sample(_ i: Int) -> Float { Float(i % 107) / 107 - 0.5 }
+        for base in stride(from: 0, to: length, by: 4_093) {
+            let size = min(length - base, 4_093)
+            buffer.frameLength = AVAudioFrameCount(size)
+            for i in 0..<size {
+                data[0][i] = sample(base + i)
+                data[1][i] = sample(base + i) * 0.5
+            }
+            XCTAssertFalse(try collector.append(buffer))
+        }
+        let ratio = rate / 16_000
+        let reference = (0..<Int(Double(length) / ratio)).map { i -> Float in
+            let center = Double(i) * ratio
+            var sum = 0.0, weights = 0.0
+            for j in max(0, Int(center) - 3)...min(length - 1, Int(center) + 3) {
+                let weight = max(0, 1 - abs(Double(j) - center) / ratio)
+                sum += weight * Double(sample(j))
+                weights += weight
+            }
+            return Float(sum / weights)
+        }
+        let expected = StereoVocalPreprocessor.extractVocalMono(
+            left: reference, right: reference.map { $0 * 0.5 }, sampleRate: 16_000
+        )
+        let actual = try collector.finish()
+        XCTAssertEqual(actual.count, expected.count)
+        XCTAssertLessThan(zip(actual, expected).map { abs($0 - $1) }.max() ?? .infinity, 1e-6)
+    }
+
+    func testSeparatedStemResamplesThroughPacketBoundaryAndFlushesFinalFrame() throws {
+        let left = (0..<8_197).map { Float($0 % 71) / 100 }
+        let data = KaraokeStemFile.encode(left: left, right: left, sampleRate: 8_000)
+        let reference = try XCTUnwrap(KaraokeStemFile.decodeMono(data)).samples
+        let samples = try XCTUnwrap(WordLyricsAudioLoader.decodeStem(data))
+        XCTAssertEqual(samples.count, 2 * reference.count)
+        XCTAssertEqual(samples[16_383], (reference[8_191] + reference[8_192]) / 2, accuracy: 1e-6)
+        XCTAssertEqual(samples.last, reference.last)
+    }
+
     func testBundledModelIsCompiledAndAvailableInHostBundle() throws {
         let modelURL = try XCTUnwrap(
             BundledLyricAlignerService.locateBundledModelURL(),
@@ -107,6 +206,10 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
         }
         pcm.withUnsafeBytes { wav.append(contentsOf: $0) }
         try wav.write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let cue = try WordLyricsAudioLoader.decodeWithAVAudioFile(url: tempURL, start: 0.5, end: 1.25)
+        XCTAssertEqual(cue.count, 12_000)
+        XCTAssertThrowsError(try WordLyricsAudioLoader.decodeWithAVAudioFile(url: tempURL, start: .greatestFiniteMagnitude, end: nil))
 
         let song = Song(
             id: "test-stream-prefix-\(UUID().uuidString)",

@@ -1,9 +1,7 @@
-@preconcurrency import AVFoundation
 import CoreML
 import Foundation
 import Observation
 import PrimuseKit
-import SFBAudioEngine
 
 // MARK: - Core ML CTC Predictor
 
@@ -258,265 +256,6 @@ private actor WordLyricsAlignmentPredictor {
     }
 }
 
-// MARK: - 16 kHz Vocal Audio Loader
-
-enum WordLyricsAudioLoader {
-    static let targetSampleRate: Double = 16_000
-    static let maximumDuration: TimeInterval = 15 * 60 // 15 min safety cap
-
-    struct PreparedAudio: Sendable {
-        let samples: [Float]
-        let sampleRate: Double
-        let isSeparatedVocal: Bool
-        var isTruncatedPrefix: Bool = false
-    }
-
-    /// Loads 16 kHz mono vocal audio: prefers an existing HTDemucs vocal stem on disk;
-    /// otherwise decodes the local/cached song file and runs fast stereo center-channel vocal emphasis.
-    static func load(
-        song: Song,
-        audioFile: KaraokeAudioFile?
-    ) throws -> PreparedAudio {
-        defer {
-            if let audioFile, audioFile.removeAfterDecoding {
-                try? FileManager.default.removeItem(at: audioFile.url)
-            }
-        }
-        try Task.checkCancellation()
-
-        // 1. Prefer cached HTDemucs separated vocal stem whenever available.
-        let stemURL = KaraokeSeparationService.stemURL(for: song)
-        if FileManager.default.fileExists(atPath: stemURL.path),
-           let data = try? Data(contentsOf: stemURL, options: .mappedIfSafe),
-           let stem = KaraokeStemFile.decodeMono(data),
-           !stem.samples.isEmpty,
-           stem.header.sampleRate > 0 {
-            let duration = Double(stem.samples.count) / stem.header.sampleRate
-            if duration <= maximumDuration {
-                let resampled = resampleMono(stem.samples, from: stem.header.sampleRate, to: targetSampleRate)
-                return PreparedAudio(samples: resampled, sampleRate: targetSampleRate, isSeparatedVocal: true)
-            }
-        }
-
-        // 2. Otherwise decode local/cached track and extract center-channel vocal mono at 16 kHz.
-        guard let audioFile, audioFile.url.isFileURL else { throw WordLyricsAlignmentError.unreadableAudio }
-        let prefixInfo = StreamingLyricsPrefixNaming.parse(url: audioFile.url)
-        let cueStart = max(0, song.cueStartTime.flatMap { $0.isFinite ? $0 : nil } ?? 0)
-        let rawCueEnd = song.cueEndTime.flatMap { $0.isFinite && $0 > cueStart ? $0 : nil }
-        let effectiveEnd: TimeInterval? = switch (rawCueEnd, prefixInfo.maxDurationCap) {
-        case let (a?, b?): min(a, b)
-        case let (a?, nil): a
-        case let (nil, b?): b > cueStart ? b : nil
-        case (nil, nil): nil
-        }
-        let (left, right, rate) = try decodeStereo(url: audioFile.url, start: cueStart, end: effectiveEnd)
-        try Task.checkCancellation()
-        guard !left.isEmpty, rate > 0 else { throw WordLyricsAlignmentError.unreadableAudio }
-        let duration = Double(left.count) / rate
-        guard duration <= maximumDuration else { throw WordLyricsAlignmentError.tooLong }
-
-        let left16 = resampleMono(left, from: rate, to: targetSampleRate)
-        let right16 = right.map { resampleMono($0, from: rate, to: targetSampleRate) }
-        let vocal16 = StereoVocalPreprocessor.extractVocalMono(left: left16, right: right16, sampleRate: targetSampleRate)
-        return PreparedAudio(samples: vocal16, sampleRate: targetSampleRate, isSeparatedVocal: false, isTruncatedPrefix: prefixInfo.isTruncatedPrefix)
-    }
-
-    private static func decodeStereo(
-        url: URL,
-        start: TimeInterval,
-        end: TimeInterval?
-    ) throws -> (left: [Float], right: [Float]?, sampleRate: Double) {
-        if let result = try? decodeWithAVAudioFile(url: url, start: start, end: end) {
-            return result
-        }
-        if let result = try? decodeWithFFmpeg(url: url, start: start, end: end) {
-            return result
-        }
-        return try decodeWithSFB(url: url, start: start, end: end)
-    }
-
-    private static func decodeWithAVAudioFile(
-        url: URL,
-        start: TimeInterval,
-        end: TimeInterval?
-    ) throws -> (left: [Float], right: [Float]?, sampleRate: Double) {
-        let file = try AVAudioFile(forReading: url)
-        let format = file.processingFormat
-        let rate = format.sampleRate
-        guard rate.isFinite, rate >= 8_000 else { throw WordLyricsAlignmentError.unreadableAudio }
-        let firstFrame = AVAudioFramePosition((start * rate).rounded())
-        let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? file.length
-        let totalFrames = max(0, min(file.length, lastFrame) - firstFrame)
-        guard firstFrame >= 0, totalFrames > 0 else { throw WordLyricsAlignmentError.unreadableAudio }
-        guard Double(totalFrames) / rate <= maximumDuration else { throw WordLyricsAlignmentError.tooLong }
-
-        file.framePosition = firstFrame
-        let channels = Int(format.channelCount)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384) else {
-            throw WordLyricsAlignmentError.unreadableAudio
-        }
-        var left: [Float] = []
-        var right: [Float] = []
-        left.reserveCapacity(Int(totalFrames))
-        if channels >= 2 { right.reserveCapacity(Int(totalFrames)) }
-
-        var remaining = totalFrames
-        while remaining > 0 {
-            try Task.checkCancellation()
-            let count = AVAudioFrameCount(min(remaining, 16_384))
-            do { try file.read(into: buffer, frameCount: count) } catch { if Double(left.count) / rate >= 1.5 { break }; throw error }
-            guard buffer.frameLength > 0, let data = buffer.floatChannelData else { break }
-            let n = Int(buffer.frameLength)
-            left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: n))
-            if channels >= 2 { right.append(contentsOf: UnsafeBufferPointer(start: data[1], count: n)) }
-            remaining -= AVAudioFramePosition(n)
-        }
-        return (left, channels >= 2 ? right : nil, rate)
-    }
-
-    private static func decodeWithFFmpeg(
-        url: URL,
-        start: TimeInterval,
-        end: TimeInterval?
-    ) throws -> (left: [Float], right: [Float]?, sampleRate: Double) {
-        let bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
-        var collector = PCMWindowCollector(start: start, end: end, maxDuration: maximumDuration)
-        while true {
-            try Task.checkCancellation()
-            guard let buffer = (try? bridge.readNextBuffer())?.buffer, buffer.frameLength > 0 else { break }
-            if try collector.append(buffer) { break }
-        }
-        return try collector.finish()
-    }
-
-    private static func decodeWithSFB(
-        url: URL,
-        start: TimeInterval,
-        end: TimeInterval?
-    ) throws -> (left: [Float], right: [Float]?, sampleRate: Double) {
-        let decoder: AudioDecoder
-        if AudioFormat.from(fileExtension: url.pathExtension)?.isTrackerModule == true {
-            decoder = try AudioDecoder(url: url, decoderName: .module)
-        } else {
-            decoder = try AudioDecoder(url: url)
-        }
-        try decoder.open()
-        defer { try? decoder.close() }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: 8_192) else {
-            throw WordLyricsAlignmentError.unreadableAudio
-        }
-        var collector = PCMWindowCollector(start: start, end: end, maxDuration: maximumDuration)
-        while true {
-            try Task.checkCancellation()
-            do { try decoder.decode(into: buffer, length: 8_192) } catch { if collector.elapsed >= 1.5 { break }; throw error }
-            if buffer.frameLength == 0 { break }
-            if try collector.append(buffer) { break }
-        }
-        return try collector.finish()
-    }
-
-    private struct PCMWindowCollector {
-        let start: TimeInterval
-        let end: TimeInterval?
-        let maxDuration: TimeInterval
-        var sampleRate: Double?
-        var left: [Float] = []
-        var right: [Float] = []
-        var hasStereo = false
-        var elapsed: TimeInterval = 0
-
-        mutating func append(_ buffer: AVAudioPCMBuffer) throws -> Bool {
-            let format = buffer.format
-            let rate = format.sampleRate
-            guard rate.isFinite, rate >= 8_000 else { throw WordLyricsAlignmentError.unreadableAudio }
-            if let existing = sampleRate, abs(existing - rate) > 1 { throw WordLyricsAlignmentError.unreadableAudio }
-            sampleRate = rate
-            let channels = Int(format.channelCount)
-            guard channels >= 1 else { throw WordLyricsAlignmentError.unreadableAudio }
-            if channels >= 2 { hasStereo = true }
-
-            let frames = Int(buffer.frameLength)
-            let limit = end ?? .infinity
-            let lower = Int(min(Double(frames), max(0, ((start - elapsed) * rate).rounded(.up))))
-            let upper = Int(min(Double(frames), max(0, ((limit - elapsed) * rate).rounded(.up))))
-            defer { elapsed += Double(frames) / rate }
-            guard upper > lower else { return elapsed >= limit }
-
-            let buffers = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-            left.reserveCapacity(left.count + (upper - lower))
-            if hasStereo { right.reserveCapacity(right.count + (upper - lower)) }
-
-            @inline(__always)
-            func sample(channel: Int, frame: Int) throws -> Float {
-                let data = buffers[format.isInterleaved ? 0 : channel].mData
-                guard let data else { throw WordLyricsAlignmentError.unreadableAudio }
-                let offset = format.isInterleaved ? frame * channels + channel : frame
-                switch format.commonFormat {
-                case .pcmFormatFloat32: return data.assumingMemoryBound(to: Float.self)[offset]
-                case .pcmFormatFloat64: return Float(data.assumingMemoryBound(to: Double.self)[offset])
-                case .pcmFormatInt16: return Float(data.assumingMemoryBound(to: Int16.self)[offset]) / 32_768
-                case .pcmFormatInt32: return Float(Double(data.assumingMemoryBound(to: Int32.self)[offset]) / 2_147_483_648)
-                default: throw WordLyricsAlignmentError.unreadableAudio
-                }
-            }
-
-            for f in lower..<upper {
-                left.append(try sample(channel: 0, frame: f))
-                if hasStereo {
-                    right.append(try sample(channel: min(1, channels - 1), frame: f))
-                }
-            }
-            if Double(left.count) / rate > maxDuration { throw WordLyricsAlignmentError.tooLong }
-            return elapsed + Double(frames) / rate >= limit
-        }
-
-        func finish() throws -> (left: [Float], right: [Float]?, sampleRate: Double) {
-            guard let rate = sampleRate, !left.isEmpty else { throw WordLyricsAlignmentError.unreadableAudio }
-            return (left, hasStereo ? right : nil, rate)
-        }
-    }
-
-    /// Clean anti-aliased linear/boxcar resampler to 16 kHz mono (fast, zero AVAudioConverter edge bugs).
-    private static func resampleMono(_ samples: [Float], from sourceRate: Double, to targetRate: Double) -> [Float] {
-        guard !samples.isEmpty, sourceRate > 0, targetRate > 0 else { return [] }
-        if abs(sourceRate - targetRate) < 1 { return samples }
-        let ratio = sourceRate / targetRate
-        let outCount = Int((Double(samples.count) / ratio).rounded(.down))
-        guard outCount > 0 else { return [] }
-        var out = [Float](repeating: 0, count: outCount)
-        if ratio > 1.05 {
-            // Downsampling: triangular anti-aliasing filter over window [-ratio, +ratio] around each sample.
-            let halfWidth = max(1, Int(ceil(ratio)))
-            for i in 0..<outCount {
-                let center = Double(i) * ratio
-                let lo = max(0, Int(floor(center)) - halfWidth)
-                let hi = min(samples.count - 1, Int(ceil(center)) + halfWidth)
-                var acc = 0.0
-                var weightSum = 0.0
-                for j in lo...hi {
-                    let dist = abs(Double(j) - center) / ratio
-                    if dist < 1.0 {
-                        let w = 1.0 - dist
-                        acc += Double(samples[j]) * w
-                        weightSum += w
-                    }
-                }
-                out[i] = weightSum > 0 ? Float(acc / weightSum) : 0
-            }
-        } else {
-            // Upsampling: linear interpolation.
-            for i in 0..<outCount {
-                let pos = Double(i) * ratio
-                let idx = min(samples.count - 1, Int(pos))
-                let next = min(samples.count - 1, idx + 1)
-                let frac = Float(pos - Double(idx))
-                out[i] = samples[idx] * (1 - frac) + samples[next] * frac
-            }
-        }
-        return out
-    }
-}
-
 // MARK: - Unified Alignment Service
 
 extension Notification.Name {
@@ -665,7 +404,7 @@ extension WordLyricsAlignmentService {
 
     static func songCacheKey(for song: Song) -> String {
         let modified = song.lastModified.map { Int($0.timeIntervalSince1970) } ?? 0
-        let cue = song.cueStartTime.map { "-c\(Int($0 * 1000))" } ?? ""
+        let cue = song.cueStartTime.flatMap { Int(exactly: ($0 * 1000).rounded(.towardZero)) }.map { "-c\($0)" } ?? ""
         return "\(song.id)-\(song.fileSize)-\(modified)\(cue)"
     }
 
@@ -776,15 +515,20 @@ extension WordLyricsAlignmentService {
             }
 
             // 3. Decode to 16 kHz mono vocal & extract neural/DSP acoustic profile off the main actor.
-            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, predictions: NeuralLyricAlignerFrontend.TrackPredictions?, usedNeuralModel: Bool)? =
-                await Task.detached(priority: .utility) {
-                    guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted,
-                          let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile),
-                          !Task.isCancelled,
-                          WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return nil }
-                    let analysis = await BundledLyricAlignerService.shared.analyzeTrack(samples: audio.samples, sampleRate: audio.sampleRate)
-                    return (audio, analysis.profile, analysis.predictions, analysis.usedNeuralModel)
-                }.value
+            let preparation = Task.detached(priority: .utility) {
+                () -> (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile,
+                       predictions: NeuralLyricAlignerFrontend.TrackPredictions?, usedNeuralModel: Bool)? in
+                guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile),
+                      !Task.isCancelled,
+                      WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return nil }
+                let analysis = await BundledLyricAlignerService.shared.analyzeTrack(samples: audio.samples, sampleRate: audio.sampleRate)
+                return (audio, analysis.profile, analysis.predictions, analysis.usedNeuralModel)
+            }
+            let prepared = await withTaskCancellationHandler {
+                await preparation.value
+            } onCancel: {
+                preparation.cancel()
+            }
             guard !Task.isCancelled, WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted, let prepared else {
                 if !WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
                     self.deferredForegroundResume = true

@@ -182,7 +182,7 @@ actor KaraokeVocalSeparator {
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count)) else {
             throw KaraokeSeparationError.unreadableAudio
         }
-        file.framePosition = AVAudioFramePosition(lower)
+        guard PrimuseSeekAudioFile(file, AVAudioFramePosition(lower)) else { throw KaraokeSeparationError.unreadableAudio }
         try file.read(into: buffer, frameCount: AVAudioFrameCount(count))
         guard Int(buffer.frameLength) == count, let channels = buffer.floatChannelData else {
             throw KaraokeSeparationError.unreadableAudio

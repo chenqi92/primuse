@@ -40,9 +40,11 @@ final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
     private var resumeAfterInterruption = false
     private var storage: WatchOfflineStorage?
     private var generation = UUID()
+}
 
-    override init() {
-        super.init()
+extension WatchOfflinePlayer {
+    private func installPlaybackObserversIfNeeded() {
+        guard interruptionObserver == nil else { return }
         interruptionObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
                                                                        object: nil, queue: .main) { [weak self] note in
             let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
@@ -66,9 +68,7 @@ final class WatchOfflinePlayer: NSObject, AVAudioPlayerDelegate {
         }
         registerRemoteCommands()
     }
-}
 
-extension WatchOfflinePlayer {
     var isPlaying: Bool { player?.isPlaying == true }
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
     var duration: TimeInterval { player?.duration ?? 0 }
@@ -88,6 +88,7 @@ extension WatchOfflinePlayer {
     }
 
     func play(_ track: WatchOfflineFile, in queue: [WatchOfflineFile], storage: WatchOfflineStorage) {
+        installPlaybackObserversIfNeeded()
         cancelInFlightPreparation()
         cancelInFlightCompanions()
         generation = UUID()

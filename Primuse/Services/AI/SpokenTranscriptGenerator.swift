@@ -616,11 +616,13 @@ extension SpokenTranscriptGenerator {
         let input = try AVAudioFile(forReading: source)
         let sourceFormat = input.processingFormat
         let sampleRate = sourceFormat.sampleRate
-        guard sampleRate > 0 else { throw Failure.unreadableAudio }
-        let startFrame = AVAudioFramePosition((max(0, start) * sampleRate).rounded(.down))
-        let endFrame = min(input.length, AVAudioFramePosition((end * sampleRate).rounded(.up)))
-        guard endFrame > startFrame else { throw Failure.unreadableAudio }
-        input.framePosition = startFrame
+        guard sampleRate.isFinite, sampleRate > 0, start.isFinite,
+              let startFrame = AVAudioFramePosition(exactly: (max(0, start) * sampleRate).rounded(.down)),
+              let requestedEnd = AVAudioFramePosition(exactly: (end * sampleRate).rounded(.up)) else {
+            throw Failure.unreadableAudio
+        }
+        let endFrame = min(input.length, requestedEnd)
+        guard endFrame > startFrame, PrimuseSeekAudioFile(input, startFrame) else { throw Failure.unreadableAudio }
 
         let (output, url, mimeType) = try makeSegmentFile(format: format)
         var keepsFile = false

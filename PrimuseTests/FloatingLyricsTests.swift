@@ -77,6 +77,56 @@ final class FloatingLyricsTests: XCTestCase {
         XCTAssertEqual(service.presentation.next, "纸船载着星光回航")
     }
 
+    func testPictureInPictureRestoreWaitsForReplacementLayerInWindow() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let picture = LyricsPictureInPicture()
+        let first = LyricsSampleBufferView(frame: CGRect(x: 0, y: 0, width: 240, height: 135))
+        let replacement = LyricsSampleBufferView(frame: .zero)
+        defer {
+            picture.showsPreview = false
+            picture.detach(first)
+            picture.detach(replacement)
+            replacement.removeFromSuperview()
+        }
+        var results: [Bool] = []
+        picture.attach(first)
+        let layer = try XCTUnwrap(first.layer.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.first)
+        picture.restorePreview { results.append($0) }
+        first.layoutIfNeeded()
+        await Task.yield()
+        XCTAssertTrue(results.isEmpty)
+        picture.detach(first)
+        picture.attach(replacement)
+        window.addSubview(replacement)
+        replacement.layoutIfNeeded()
+        await Task.yield()
+        XCTAssertTrue(results.isEmpty)
+        replacement.frame = first.frame
+        replacement.setNeedsLayout()
+        replacement.layoutIfNeeded()
+        try await eventually { !results.isEmpty }
+        XCTAssertTrue(replacement.isDisplaying(layer))
+        first.frame.size.width = 45
+        first.layoutIfNeeded()
+        XCTAssertEqual(layer.frame, replacement.bounds)
+        XCTAssertEqual(results, [true])
+    }
+
+    func testPictureInPictureDismissalRejectsPendingRestorationExactlyOnce() {
+        let picture = LyricsPictureInPicture()
+        let view = LyricsSampleBufferView()
+        defer { picture.detach(view) }
+        picture.attach(view)
+        var results: [Bool] = []
+        picture.restorePreview { results.append($0) }
+        picture.restorePreview { results.append($0) }
+        XCTAssertEqual(results, [false])
+        picture.showsPreview = false
+        picture.showsPreview = false
+        XCTAssertEqual(results, [false, false])
+    }
+
     func testPictureInPictureKeepsLyricsAfterTheInlineConsumerLeaves() async throws {
         let player = try player()
         player.currentSong = song("a")

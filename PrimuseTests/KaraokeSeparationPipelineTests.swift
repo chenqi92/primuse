@@ -153,6 +153,22 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    func testInvalidCueTimesDoNotReachAFileSeekOrRemoveTheSource() async throws {
+        let source = try fixture(rate: 44_100, frames: 44_100)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let invalid: [(Double, Double?)] = [(.greatestFiniteMagnitude, nil), (0.25, .nan), (0.75, 0.5)]
+        for (start, end) in invalid {
+            do {
+                let output = try await KaraokeSeparationService.decodeModelAudioFile(
+                    file: KaraokeAudioFile(url: source), start: start, end: end
+                )
+                try? FileManager.default.removeItem(at: output.url)
+                XCTFail("Invalid CUE window produced a file")
+            } catch KaraokeSeparationError.unreadableAudio {}
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+    }
+
     func testStreamingResamplingMatchesContinuousConverterAcrossBoundariesAndTail() async throws {
         let source = try fixture(rate: 48_000, frames: 111_117)
         defer { try? FileManager.default.removeItem(at: source) }

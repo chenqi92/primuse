@@ -13,7 +13,11 @@ final class LyricsPictureInPicture: NSObject, @preconcurrency AVPictureInPicture
     private(set) var isActive = false
     private(set) var isStarting = false
     var errorMessage: String?
-    var showsPreview = false
+    var showsPreview = false {
+        didSet {
+            if !showsPreview { finishRestoration(false) }
+        }
+    }
     @ObservationIgnored private var controller: AVPictureInPictureController?
     @ObservationIgnored private var possibleObservation: NSKeyValueObservation?
     @ObservationIgnored private weak var preview: LyricsSampleBufferView?
@@ -22,6 +26,7 @@ final class LyricsPictureInPicture: NSObject, @preconcurrency AVPictureInPicture
     @ObservationIgnored private var lastPlaying: Bool?
     @ObservationIgnored private var controllerGeneration: UInt = 0
     @ObservationIgnored private var restoreCompletion: ((Bool) -> Void)?
+    @ObservationIgnored private var restoreTimeout: Task<Void, Never>?
     @ObservationIgnored private let service = FloatingLyricsService.shared
     @ObservationIgnored private var artworkKey: String?
     @ObservationIgnored private var artwork: UIImage?
@@ -37,6 +42,7 @@ extension LyricsPictureInPicture {
     static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
     func attach(_ view: LyricsSampleBufferView) {
+        preview?.onLayout = nil
         preview = view
         if artworkObservers.isEmpty {
             for name in [Notification.Name.primuseArtworkDidCache, .primuseArtworkDidInvalidate] {
@@ -64,37 +70,76 @@ extension LyricsPictureInPicture {
             }
             view.install(layer)
             displayLayer = layer
-            let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
-            let controller = AVPictureInPictureController(contentSource: source)
-            controller.delegate = self
-            controller.requiresLinearPlayback = true
-            controller.canStartPictureInPictureAutomaticallyFromInline = false
-            self.controller = controller
-            controllerGeneration &+= 1
-            let generation = controllerGeneration
-            possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] _, change in
-                let possible = change.newValue ?? false
-                Task { @MainActor [weak self] in
-                    guard let self, self.controllerGeneration == generation else { return }
-                    self.isPossible = possible
-                }
-            }
+            installControllerIfSupported(for: layer)
         }
         service.onPresentationChange = { [weak self] in self?.refresh() }
         lastFrame = nil
         refresh()
+        waitForPreviewLayout()
+    }
+
+    private func installControllerIfSupported(for layer: AVSampleBufferDisplayLayer) {
+        guard Self.isSupported else { return }
+        let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
+        self.controller = AVPictureInPictureController(contentSource: source)
+        guard let controller else { return }
+        controller.delegate = self
+        controller.requiresLinearPlayback = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
+        controllerGeneration &+= 1
+        let generation = controllerGeneration
+        possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] _, change in
+            let possible = change.newValue ?? false
+            Task { @MainActor [weak self] in
+                guard let self, self.controllerGeneration == generation else { return }
+                self.isPossible = possible
+            }
+        }
     }
 
     func detach(_ view: LyricsSampleBufferView) {
+        view.onLayout = nil
         guard preview === view else { return }
         preview = nil
         releaseIfIdle()
     }
 
-    func previewDidAppear() {
-        let completion = restoreCompletion
+    func restorePreview(completion: @escaping (Bool) -> Void) {
+        guard displayLayer != nil else { return completion(false) }
+        let previous = restoreCompletion
+        restoreTimeout?.cancel()
+        restoreCompletion = completion
+        restoreTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.finishRestoration(false)
+        }
+        showsPreview = true
+        waitForPreviewLayout()
+        previous?(false)
+    }
+
+    // SwiftUI's sheet can appear before its UIView has a window. AVKit reads
+    // the layer's video rect synchronously when restoration succeeds.
+    private func waitForPreviewLayout() {
+        guard restoreCompletion != nil, let preview else { return }
+        preview.onLayout = { [weak self, weak preview] in
+            Task { @MainActor in
+                guard let self, let preview, self.preview === preview, self.showsPreview,
+                      let layer = self.displayLayer, preview.isDisplaying(layer) else { return }
+                self.finishRestoration(true)
+            }
+        }
+        preview.setNeedsLayout()
+    }
+
+    private func finishRestoration(_ restored: Bool) {
+        guard let completion = restoreCompletion else { return }
+        preview?.onLayout = nil
+        restoreTimeout?.cancel()
+        restoreTimeout = nil
         restoreCompletion = nil
-        completion?(true)
+        withExtendedLifetime((controller, displayLayer, preview)) { completion(restored) }
+        releaseIfIdle()
     }
 
     func start() {
@@ -111,9 +156,10 @@ extension LyricsPictureInPicture {
     }
 
     private func releaseIfIdle() {
-        guard preview == nil, !isActive, !isStarting else { return }
+        guard preview == nil, !isActive, !isStarting, restoreCompletion == nil else { return }
         possibleObservation = nil
         controllerGeneration &+= 1
+        controller?.delegate = nil
         controller = nil
         displayLayer?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
         displayLayer = nil
@@ -326,12 +372,15 @@ extension LyricsPictureInPicture {
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard pictureInPictureController === controller else { return }
         isStarting = false
         isActive = true
         if !service.isAvailable { stop() }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard pictureInPictureController === controller else { return }
+        finishRestoration(false)
         isStarting = false
         isActive = false
         service.setPictureInPictureDemand(false)
@@ -340,6 +389,8 @@ extension LyricsPictureInPicture {
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                    failedToStartPictureInPictureWithError error: any Error) {
+        guard pictureInPictureController === controller else { return }
+        finishRestoration(false)
         isStarting = false
         isActive = false
         errorMessage = String(localized: "lyrics_pip_start_failed")
@@ -349,18 +400,25 @@ extension LyricsPictureInPicture {
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        if showsPreview, preview != nil {
-            completionHandler(true)
-            return
-        }
-        restoreCompletion?(false)
-        restoreCompletion = completionHandler
-        showsPreview = true
+        guard pictureInPictureController === controller else { return completionHandler(false) }
+        restorePreview(completion: completionHandler)
     }
 }
 
 final class LyricsSampleBufferView: UIView {
     private var videoLayer: AVSampleBufferDisplayLayer?
+    var onLayout: (() -> Void)?
+
+    func isDisplaying(_ displayLayer: AVSampleBufferDisplayLayer) -> Bool {
+        window != nil && !bounds.isEmpty && videoLayer === displayLayer
+            && displayLayer.superlayer === layer && !displayLayer.bounds.isEmpty
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { setNeedsLayout() }
+    }
+
     func install(_ videoLayer: AVSampleBufferDisplayLayer) {
         self.videoLayer = videoLayer
         videoLayer.removeFromSuperlayer()
@@ -369,10 +427,12 @@ final class LyricsSampleBufferView: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard let videoLayer, videoLayer.superlayer === layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        videoLayer?.frame = bounds
+        videoLayer.frame = bounds
         CATransaction.commit()
+        if isDisplaying(videoLayer) { onLayout?() }
     }
 }
 #endif

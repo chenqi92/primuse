@@ -109,6 +109,7 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
     private var lastComplicationPosition: TimeInterval?
 
     private let session: WCSession?
+    @ObservationIgnored private var sessionRefresh = WatchSessionRefresh()
     nonisolated let offlineStorage: WatchOfflineStorage?
     let offlinePlayer = WatchOfflinePlayer()
     private(set) var offlineFiles: [WatchOfflineFile] = []
@@ -144,7 +145,6 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
             session = nil
         }
         super.init()
-        reloadOfflineFiles()
         offlinePlayer.onChange = { [weak self] in self?.updateOfflineState(includeCover: true) }
         offlinePlayer.onVolumeChange = { [weak self] in self?.volumeActivity &+= 1 }
         #if DEBUG
@@ -157,12 +157,19 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
         }
         #endif
         session?.delegate = self
-        session?.activate()
+        activateSessionIfNeeded()
         refreshTicker()
     }
 }
 
 extension WatchPlayerStore {
+    var showsPlaybackInterface: Bool {
+        #if DEBUG
+        if isDemo { return true }
+        #endif
+        return connectionPresentation.hasEnteredForeground
+    }
+
     var usesSkipIntervals: Bool { skipBackwardSeconds > 0 && skipForwardSeconds > 0 }
     /// 上一首 / 下一首两颗键在不在: 音乐和有声内容都在, 电台只有能换台时在。
     var showsSideTransport: Bool { !isLiveStream || canSwitchStation }
@@ -391,16 +398,29 @@ extension WatchPlayerStore {
         }
     }
     func requestCurrentState() {
-        guard let session, session.activationState == .activated else { return }
+        guard connectionPresentation.isActive, let session, session.activationState == .activated else { return }
         // 从手表主动查询可以唤醒 iPhone；抬腕时不要先用瞬时可达性挡住恢复。
         session.sendMessage(["command": "requestState"], replyHandler: nil,
                             errorHandler: Self.makeStateRequestErrorHandler(store: self))
     }
 
+    func activateSessionIfNeeded() {
+        guard let session, session.delegate === self, session.activationState == .notActivated,
+              sessionRefresh.beginActivation() else { return }
+        session.activate()
+    }
+
+    var canFinishConnectivityRefresh: Bool {
+        guard let session else { return true }
+        return sessionRefresh.canFinish(activated: session.activationState == .activated,
+                                        pending: session.hasContentPending)
+    }
+
     nonisolated private static func makeStateRequestErrorHandler(store: WatchPlayerStore) -> @Sendable (Error) -> Void {
         { [weak store] _ in
             Task { @MainActor in
-                guard let session = store?.session, session.activationState == .activated else { return }
+                guard let store, store.connectionPresentation.isActive,
+                      let session = store.session, session.activationState == .activated else { return }
                 if !session.outstandingUserInfoTransfers.contains(where: {
                     $0.userInfo["command"] as? String == "requestState"
                 }) {
@@ -415,10 +435,12 @@ extension WatchPlayerStore {
         #if DEBUG
         if isDemo { return }
         #endif
-        isSceneDimmed = !active && dimmed
+        isSceneDimmed = !active && dimmed && connectionPresentation.hasEnteredForeground
         connectionPresentation.setActive(active, reachable: canSendRealtimeCommand, now: Date())
         refreshConnectionPresentation()
         if active {
+            activateSessionIfNeeded()
+            refreshOfflineFilesIfNeeded()
             extrapolateCurrentTimeOnce()
             requestCurrentState()
         }
@@ -450,6 +472,12 @@ extension WatchPlayerStore {
     }
 
     func reloadOfflineFiles() {
+        connectionPresentation.offlineFilesChanged()
+        refreshOfflineFilesIfNeeded()
+    }
+
+    private func refreshOfflineFilesIfNeeded() {
+        guard connectionPresentation.takeOfflineRefresh(playingOffline: isOfflinePlayback) else { return }
         guard let storage = offlineStorage else {
             offlineFiles = []
             return
@@ -566,8 +594,8 @@ extension WatchPlayerStore {
                              activationDidCompleteWith activationState: WCSessionActivationState,
                              error: Error?) {
         Task { @MainActor in
+            self.sessionRefresh.activationCompleted()
             self.setReachable(self.canSendRealtimeCommand)
-            // 启动后立刻问 iPhone 拿一次最新状态。
             self.requestCurrentState()
         }
     }

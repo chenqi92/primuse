@@ -32,10 +32,32 @@
 
 @end
 
+@interface ThrowingSeekFile : NSObject
+@property (nonatomic) AVAudioFramePosition framePosition;
+@property (nonatomic) NSUInteger seekAttempts;
+@end
+
+@implementation ThrowingSeekFile
+- (AVAudioFramePosition)framePosition { return 0; }
+- (void)setFramePosition:(AVAudioFramePosition)framePosition {
+    self.seekAttempts++;
+    [NSException raise:NSInternalInconsistencyException format:@"decoder cannot seek"];
+}
+@end
+
 @interface AudioPlayerNodeClockReaderTests : XCTestCase
 @end
 
 @implementation AudioPlayerNodeClockReaderTests
+
+- (void)testUnseekableFileReadsFromStartAndContainsSeekException {
+    ThrowingSeekFile *file = [ThrowingSeekFile new];
+    XCTAssertTrue(PrimuseSeekAudioFile((AVAudioFile *)file, 0));
+    XCTAssertFalse(PrimuseSeekAudioFile((AVAudioFile *)file, -1));
+    XCTAssertEqual(file.seekAttempts, 0u);
+    XCTAssertFalse(PrimuseSeekAudioFile((AVAudioFile *)file, 1234));
+    XCTAssertEqual(file.seekAttempts, 1u);
+}
 
 - (void)testPlayerTimeExceptionIsContained {
     ThrowingPlayerTimeAudioPlayerNode *node = [[ThrowingPlayerTimeAudioPlayerNode alloc] init];

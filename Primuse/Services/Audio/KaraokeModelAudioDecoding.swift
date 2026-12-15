@@ -44,6 +44,9 @@ extension KaraokeSeparationService {
             if file.removeAfterDecoding { try? FileManager.default.removeItem(at: file.url) }
         }
         try Task.checkCancellation()
+        let first = start ?? 0
+        guard first >= 0, Int64(exactly: (first * modelSampleRate).rounded()) != nil,
+              end.map({ $0.isFinite && $0 > first }) ?? true else { throw KaraokeSeparationError.unreadableAudio }
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("karaoke-model-audio-\(UUID().uuidString).caf")
         let task = Task.detached(priority: .utility) {
@@ -60,7 +63,7 @@ extension KaraokeSeparationService {
                         rate: source.processingFormat.sampleRate, length: source.length,
                         start: start, end: end, to: destination
                     ) { first, count in
-                        source.framePosition = first
+                        guard PrimuseSeekAudioFile(source, first) else { throw KaraokeSeparationError.unreadableAudio }
                         return try KaraokeModelAudioReader(file: source, remaining: count)
                     }
                     completed = true
@@ -160,11 +163,11 @@ extension KaraokeSeparationService {
         rate: Double, length: AVAudioFramePosition, start: TimeInterval?, end: TimeInterval?, to destination: URL,
         makeReader: (AVAudioFramePosition, AVAudioFramePosition) throws -> KaraokeModelAudioReader
     ) throws -> Int {
-        guard rate.isFinite, rate > 0 else { throw KaraokeSeparationError.unreadableAudio }
-        let firstFrame = AVAudioFramePosition(((start ?? 0) * rate).rounded())
-        let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? length
-        let frames = max(0, min(length, lastFrame) - firstFrame)
-        guard firstFrame >= 0, frames > 0 else { throw KaraokeSeparationError.unreadableAudio }
+        guard rate.isFinite, rate > 0,
+              let firstFrame = AVAudioFramePosition(exactly: ((start ?? 0) * rate).rounded()), firstFrame >= 0,
+              let lastFrame = end.map({ AVAudioFramePosition(exactly: ($0 * rate).rounded()) }) ?? length,
+              min(length, lastFrame) > firstFrame else { throw KaraokeSeparationError.unreadableAudio }
+        let frames = min(length, lastFrame) - firstFrame
         guard Double(frames) / rate <= maximumDuration else { throw KaraokeSeparationError.tooLong }
         let reader = try makeReader(firstFrame, frames)
         guard let targetFormat = AVAudioFormat(standardFormatWithSampleRate: modelSampleRate, channels: 2) else {

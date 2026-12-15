@@ -117,10 +117,7 @@ private struct LyricsPictureInPictureSheet: View {
             } message: { Text(pictureInPicture.errorMessage ?? "") }
         }
         .presentationDetents([.medium, .large])
-        .onAppear {
-            updateDemand()
-            pictureInPicture.previewDidAppear()
-        }
+        .onAppear { updateDemand() }
         .onChange(of: scenePhase) { _, _ in updateDemand() }
         .onDisappear { service.setConsumer(consumerID, active: false, player: player) }
     }

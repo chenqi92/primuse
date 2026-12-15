@@ -4,6 +4,7 @@ import SwiftUI
 struct LibraryWatchView: View {
     var isActive: Bool = true
     @Environment(WatchPlayerStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -17,6 +18,8 @@ struct LibraryWatchView: View {
 
     private var queueList: some View {
         let currentIndex = store.queue.firstIndex { $0.id == store.songID }
+        let canScroll = isActive && scenePhase == .active
+        let songID = store.songID
         return ScrollViewReader { proxy in
             List {
                 // 同一首歌可以在队列里出现两次, 行的身份用位置而不是 songID。
@@ -51,11 +54,12 @@ struct LibraryWatchView: View {
             }
             // 导航栏不画底色:行滚到时间和标题底下时渐渐淡掉,不压着字。
             .mask { WatchTopFadeMask() }
-            .onAppear {
-                if let currentIndex { proxy.scrollTo(currentIndex, anchor: .center) }
-            }
-            .onChange(of: isActive) { _, active in
-                if active, let currentIndex { proxy.scrollTo(currentIndex, anchor: .center) }
+            .task(id: canScroll) {
+                guard canScroll, let currentIndex else { return }
+                await Task.yield()
+                guard !Task.isCancelled, store.songID == songID,
+                      store.queue.indices.contains(currentIndex), store.queue[currentIndex].id == songID else { return }
+                proxy.scrollTo(currentIndex, anchor: .center)
             }
         }
     }

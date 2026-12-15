@@ -1,16 +1,49 @@
 import Foundation
 
+/// A failed activation leaves WCSession in the same state as an activation
+/// still in flight. Only the latter can deliver content for this wake.
+struct WatchSessionRefresh {
+    private var activating = false
+
+    mutating func beginActivation() -> Bool {
+        guard !activating else { return false }
+        activating = true
+        return true
+    }
+
+    mutating func activationCompleted() {
+        activating = false
+    }
+
+    func canFinish(activated: Bool, pending: Bool) -> Bool {
+        !activating && (!activated || !pending)
+    }
+}
+
 struct WatchConnectionPresentation {
     static let recoveryInterval: TimeInterval = 3
     private(set) var isActive = false
+    private(set) var hasEnteredForeground = false
+    private(set) var needsOfflineRefresh = true
     private(set) var isReachable = false
     private(set) var unreachableSince: Date?
 
     mutating func setActive(_ active: Bool, reachable: Bool, now: Date) {
         let resumed = active && !isActive
+        if active { hasEnteredForeground = true }
         isActive = active
         if !active || resumed { unreachableSince = nil }
         update(reachable: reachable, now: now)
+    }
+
+    mutating func offlineFilesChanged() {
+        needsOfflineRefresh = true
+    }
+
+    mutating func takeOfflineRefresh(playingOffline: Bool) -> Bool {
+        guard needsOfflineRefresh, isActive || playingOffline else { return false }
+        needsOfflineRefresh = false
+        return true
     }
 
     mutating func update(reachable: Bool, now: Date) {

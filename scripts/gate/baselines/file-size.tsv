@@ -29,7 +29,6 @@ Primuse/Services/Library/MusicLibrary.swift	15940
 Primuse/Services/Library/ScanService.swift	6769
 Primuse/Services/Library/SpokenWordStore.swift	1278
 Primuse/Services/Library/SpotlightIndexService.swift	1952
-Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1007
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
 Primuse/Services/Metadata/FileMetadataReader.swift	2910
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182

@@ -838,7 +838,7 @@ extension KaraokeSeparationService {
     /// new model never reuses a stale stem.
     nonisolated static func stemURL(for song: Song) -> URL {
         let modified = song.lastModified.map { Int($0.timeIntervalSince1970) } ?? 0
-        let cue = song.cueStartTime.map { "-c\(Int($0 * 1000))" } ?? ""
+        let cue = song.cueStartTime.flatMap { Int(exactly: ($0 * 1000).rounded(.towardZero)) }.map { "-c\($0)" } ?? ""
         let name = "\(song.id)-\(song.fileSize)-\(modified)\(cue)-\(KaraokeVocalModel.cacheVersion).kvst"
         return cacheDirectory.appendingPathComponent(name)
     }

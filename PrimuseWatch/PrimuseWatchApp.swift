@@ -6,20 +6,27 @@ import WatchKit
 struct PrimuseWatchApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var delegate
-    @State private var store = WatchPlayerStore()
+    private var store: WatchPlayerStore { delegate.store }
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                WatchPlaybackPager()
+            // WatchConnectivity 可能单独唤醒进程。第一次抬腕后保留导航栈和落腕常亮界面。
+            ZStack {
+                if store.showsPlaybackInterface {
+                    NavigationStack {
+                        WatchPlaybackPager()
+                    }
+                    .environment(store)
+                    .alert(WatchString("ext.watch.offline.title"), isPresented: Binding(
+                        get: { store.offlineError != nil || store.offlinePlayer.error != nil },
+                        set: { if !$0 { store.offlineError = nil; store.offlinePlayer.clearError() } }
+                    )) {
+                        Button(WatchString("ext.watch.offline.ok")) { store.offlineError = nil; store.offlinePlayer.clearError() }
+                    } message: { Text(store.offlineError ?? store.offlinePlayer.error ?? "") }
+                } else {
+                    Color.clear
+                }
             }
-            .environment(store)
-            .alert(WatchString("ext.watch.offline.title"), isPresented: Binding(
-                get: { store.offlineError != nil || store.offlinePlayer.error != nil },
-                set: { if !$0 { store.offlineError = nil; store.offlinePlayer.clearError() } }
-            )) {
-                Button(WatchString("ext.watch.offline.ok")) { store.offlineError = nil; store.offlinePlayer.clearError() }
-            } message: { Text(store.offlineError ?? store.offlinePlayer.error ?? "") }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 store.setActive(phase == .active, dimmed: phase == .inactive)
             }
@@ -235,6 +242,8 @@ private struct WatchPlaybackPager: View {
 
 @MainActor
 final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+    // The WCSession delegate must exist even when no SwiftUI scene is requested.
+    let store = WatchPlayerStore()
     private var tasks: [WKWatchConnectivityRefreshBackgroundTask] = []
     private var completionTask: Task<Void, Never>?
 
@@ -252,10 +261,11 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
                 }
             }
         }
-        guard completionTask == nil else { return }
+        guard !tasks.isEmpty, completionTask == nil else { return }
+        store.activateSessionIfNeeded()
         completionTask = Task { [weak self] in
             while let self, !self.tasks.isEmpty {
-                if WCSession.default.activationState == .activated, !WCSession.default.hasContentPending {
+                if self.store.canFinishConnectivityRefresh {
                     for task in self.tasks { self.finish(task) }
                     break
                 }

@@ -1140,6 +1140,7 @@ targets:
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationEngine.swift
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationService.swift
       - path: Primuse/Services/Lyrics/WordLyricsAlignmentService.swift
+      - path: Primuse/Services/Lyrics/WordLyricsAudioLoader.swift
       - path: Primuse/Services/Lyrics/BundledLyricAlignerService.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationCache.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationSettings.swift

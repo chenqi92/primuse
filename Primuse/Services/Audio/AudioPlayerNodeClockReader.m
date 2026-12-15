@@ -1,5 +1,16 @@
 #import "AudioPlayerNodeClockReader.h"
 
+BOOL PrimuseSeekAudioFile(AVAudioFile *file, AVAudioFramePosition frame) {
+    if (file == nil || frame < 0) return NO;
+    @try {
+        if (file.framePosition == frame) return YES;
+        file.framePosition = frame;
+        return file.framePosition == frame;
+    } @catch (__unused NSException *exception) {
+        return NO;
+    }
+}
+
 AVAudioTime * _Nullable PrimusePlayerTimeForNode(AVAudioPlayerNode *node) {
     @try {
         AVAudioTime *nodeTime = node.lastRenderTime;

@@ -4,6 +4,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// AVAudioFile can raise an exception when its underlying decoder cannot seek.
+FOUNDATION_EXPORT BOOL PrimuseSeekAudioFile(AVAudioFile *file, AVAudioFramePosition frame);
+
 /// Reads AVAudioPlayerNode's render clock without allowing an Objective-C
 /// exception raised by AVFAudio to cross into Swift.
 FOUNDATION_EXPORT AVAudioTime * _Nullable PrimusePlayerTimeForNode(
