@@ -99,6 +99,9 @@
 "ext.control.next.description"             = "跳到下一首";
 "ext.control.previous.displayName"         = "Primuse 上一首";
 "ext.control.previous.description"         = "回到上一首";
+"ext.control.appVolumeUp"                 = "調高 Primuse 音量";
+"ext.control.appVolumeDown"               = "調低 Primuse 音量";
+"ext.control.appVolume.description"       = "在播放設定中開啟「App 內音量」後，每次調整 5%。";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

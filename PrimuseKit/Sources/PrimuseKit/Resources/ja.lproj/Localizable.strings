@@ -102,6 +102,9 @@
 "ext.control.next.description"             = "次の曲へスキップします。";
 "ext.control.previous.displayName"         = "Primuse 前へ";
 "ext.control.previous.description"         = "前の曲に戻ります。";
+"ext.control.appVolumeUp"                 = "Primuse の音量を上げる";
+"ext.control.appVolumeDown"               = "Primuse の音量を下げる";
+"ext.control.appVolume.description"       = "再生設定で「アプリ内音量」をオンにすると、5%ずつ音量を調節できます。";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

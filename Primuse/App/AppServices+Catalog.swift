@@ -55,6 +55,9 @@ extension AppServices {
         bridge.setPlaying = { desired in
             if desired != player.isPlaybackActive { player.togglePlayPause() }
         }
+        #if os(iOS)
+        player.connectAppVolumeControls(to: bridge)
+        #endif
         bridge.next = { source in await player.next(caller: "AppIntent.\(source)") }
         bridge.previous = { source in await player.previous(caller: "AppIntent.\(source)") }
         bridge.skipBackward = {

@@ -102,6 +102,9 @@
 "ext.control.next.description"             = "Passer au titre suivant.";
 "ext.control.previous.displayName"         = "Primuse Précédent";
 "ext.control.previous.description"         = "Revenir au titre précédent.";
+"ext.control.appVolumeUp"                 = "Monter le son de Primuse";
+"ext.control.appVolumeDown"               = "Baisser le son de Primuse";
+"ext.control.appVolume.description"       = "Activez « Volume de l’app » dans les réglages de lecture pour régler le volume par paliers de 5 %.";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

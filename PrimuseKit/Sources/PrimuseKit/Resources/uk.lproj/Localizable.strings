@@ -229,6 +229,9 @@
 "src.displayName.fnos" = "fnOS";
 "ext.tv.settings.intelligence" = "Інтелектуальні функції";
 "ext.control.previous.description" = "Повернутися до попереднього треку.";
+"ext.control.appVolumeUp"                 = "Збільшити гучність Primuse";
+"ext.control.appVolumeDown"               = "Зменшити гучність Primuse";
+"ext.control.appVolume.description"       = "Увімкніть «Гучність застосунку» в параметрах відтворення, щоб змінювати гучність із кроком 5%.";
 "source_connection_local" = "LAN";
 "ext.tv.scan.fullLibrary" = "%@ · Повна медіатека";
 "ext.tv.settings.tip.touch.body" = "Проведіть вгору / вниз / вліво / вправо · натисніть, щоб вибрати";

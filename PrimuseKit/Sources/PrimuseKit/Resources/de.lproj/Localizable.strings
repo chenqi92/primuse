@@ -102,6 +102,9 @@
 "ext.control.next.description"             = "Zum nächsten Titel springen.";
 "ext.control.previous.displayName"         = "Primuse Zurück";
 "ext.control.previous.description"         = "Zum vorherigen Titel zurückgehen.";
+"ext.control.appVolumeUp"                 = "Primuse lauter";
+"ext.control.appVolumeDown"               = "Primuse leiser";
+"ext.control.appVolume.description"       = "Ändert die Lautstärke in 5-%-Schritten, wenn „App-Lautstärke“ in den Wiedergabeeinstellungen aktiviert ist.";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

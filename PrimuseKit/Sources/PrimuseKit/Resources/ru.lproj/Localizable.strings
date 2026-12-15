@@ -229,6 +229,9 @@
 "src.displayName.fnos" = "fnOS";
 "ext.tv.settings.intelligence" = "Интеллектуальные функции";
 "ext.control.previous.description" = "Вернитесь к предыдущему треку.";
+"ext.control.appVolumeUp"                 = "Сделать Primuse громче";
+"ext.control.appVolumeDown"               = "Сделать Primuse тише";
+"ext.control.appVolume.description"       = "Включите «Громкость приложения» в настройках воспроизведения, чтобы менять громкость с шагом 5%.";
 "source_connection_local" = "ЛВС";
 "ext.tv.scan.fullLibrary" = "%@ · Полная медиатека";
 "ext.tv.settings.tip.touch.body" = "Проведите пальцем вверх/вниз/влево/вправо · нажмите, чтобы выбрать";

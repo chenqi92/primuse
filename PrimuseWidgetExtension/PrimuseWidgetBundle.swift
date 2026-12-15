@@ -1,5 +1,9 @@
 import WidgetKit
 import SwiftUI
+#if os(iOS)
+import AppIntents
+import PrimuseKit
+#endif
 
 @main
 struct PrimuseWidgetBundle: WidgetBundle {
@@ -29,6 +33,8 @@ struct PrimuseWidgetBundle: WidgetBundle {
             PrimuseShuffleControl()
             PrimuseNextControl()
             PrimusePreviousControl()
+            PrimuseAppVolumeDownControl()
+            PrimuseAppVolumeUpControl()
         }
         #endif
     }
@@ -45,3 +51,40 @@ struct ListeningWidgetsBundle: WidgetBundle {
         ListeningDeskWidget()
     }
 }
+
+#if os(iOS)
+// MARK: - App volume
+
+private struct AppVolumeValueProvider: ControlValueProvider {
+    var previewValue: Int? { 50 }
+
+    func currentValue() async throws -> Int? {
+        AppVolumeControlState.percent(in: UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier))
+    }
+}
+
+@MainActor
+private func appVolumeControl(increase: Bool) -> some ControlWidgetConfiguration {
+    let title = increase ? PMString("ext.control.appVolumeUp") : PMString("ext.control.appVolumeDown")
+    let symbol = increase ? "speaker.plus.fill" : "speaker.minus.fill"
+    let kind = increase ? AppVolumeControlState.upKind : AppVolumeControlState.downKind
+    return StaticControlConfiguration(kind: kind, provider: AppVolumeValueProvider()) { percent in
+        let level = percent.map { (Double($0) / 100).formatted(.percent.precision(.fractionLength(0))) } ?? "—"
+        ControlWidgetButton(title, action: PrimuseAdjustAppVolumeIntent(increase: increase)) { _ in
+            Label(level, systemImage: symbol)
+                .controlWidgetStatus(level)
+        }
+        .disabled(percent == nil)
+    }
+    .displayName("\(title)")
+    .description("\(PMString("ext.control.appVolume.description"))")
+}
+
+struct PrimuseAppVolumeDownControl: ControlWidget {
+    var body: some ControlWidgetConfiguration { appVolumeControl(increase: false) }
+}
+
+struct PrimuseAppVolumeUpControl: ControlWidget {
+    var body: some ControlWidgetConfiguration { appVolumeControl(increase: true) }
+}
+#endif

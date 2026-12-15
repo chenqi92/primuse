@@ -113,6 +113,9 @@
 "ext.control.playPause.displayName" = "Primuse تشغيل / إيقاف مؤقت";
 "ext.control.previous" = "السابق";
 "ext.control.previous.description" = "الرجوع إلى المسار السابق.";
+"ext.control.appVolumeUp"                 = "رفع صوت Primuse";
+"ext.control.appVolumeDown"               = "خفض صوت Primuse";
+"ext.control.appVolume.description"       = "اضبط صوت Primuse بخطوات قدرها 5% بعد تفعيل «مستوى صوت التطبيق» في إعدادات التشغيل.";
 "ext.control.previous.displayName" = "Primuse السابق";
 "ext.control.shuffle" = "تشغيل عشوائي";
 "ext.control.shuffle.description" = "اخلط مكتبتك بالكامل عشوائيًا وابدأ التشغيل.";

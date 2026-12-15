@@ -332,6 +332,122 @@ final class AudioEngineVolumeTests: XCTestCase {
     }
     #endif
 
+    #if os(iOS) && !PRIMUSE_AUDIO_VOLUME_SMOKE
+    @MainActor
+    private func volumeControlPlayer(defaults: UserDefaults, enabled: Bool = true) -> AudioPlayerService {
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .effects
+        settings.applicationVolumeEnabled = enabled
+        return AudioPlayerService(
+            playbackSettings: settings,
+            audioEngine: AudioEngine(volumeDefaults: defaults, outputDefaults: defaults)
+        )
+    }
+
+    @MainActor
+    func testControlCenterAppVolumeIntentUsesSliderStepsWithoutStartingPlayback() async throws {
+        let suite = "app-volume-control-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let player = volumeControlPlayer(defaults: defaults)
+        player.setPlaybackVolume(0.25)
+        let bridge = PrimuseIntentBridge.shared
+        let previous = bridge.adjustApplicationVolume
+        defer { bridge.adjustApplicationVolume = previous }
+        var reloads: [String] = []
+        let sliderChanged = XCTestExpectation(description: "Control Center refreshed after an in-app adjustment")
+        player.connectAppVolumeControls(to: bridge, defaults: defaults) { kind in
+            reloads.append(kind)
+            if kind == AppVolumeControlState.upKind, AppVolumeControlState.percent(in: defaults) == 30 {
+                sliderChanged.fulfill()
+            }
+        }
+        XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
+        reloads.removeAll()
+
+        _ = try await PrimuseAdjustAppVolumeIntent(increase: false).perform()
+        XCTAssertEqual(player.audioEngine.userVolume, 0.2025, accuracy: 0.000001)
+        XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.2025, accuracy: 0.000001)
+        XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 45)
+        XCTAssertEqual(Set(reloads), [AppVolumeControlState.downKind, AppVolumeControlState.upKind])
+
+        _ = try await PrimuseAdjustAppVolumeIntent(increase: true).perform()
+        XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
+        XCTAssertEqual(player.audioEngine.userVolume, 0.25, accuracy: 0.000001)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.currentSong)
+
+        player.setPlaybackVolume(0.09)
+        let result = await XCTWaiter.fulfillment(of: [sliderChanged], timeout: 3)
+        XCTAssertEqual(result, .completed)
+        XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 30)
+    }
+
+    @MainActor
+    func testControlCenterAppVolumeClampsAndReachesSilence() throws {
+        try withDefaults { defaults in
+            let player = volumeControlPlayer(defaults: defaults)
+            player.setPlaybackVolume(1)
+            for _ in 0..<20 { player.adjustAppVolumeFromControlCenter(increase: false) }
+            XCTAssertEqual(player.audioEngine.userVolume, 0)
+            player.adjustAppVolumeFromControlCenter(increase: false)
+            XCTAssertEqual(player.audioEngine.userVolume, 0)
+            player.adjustAppVolumeFromControlCenter(increase: true)
+            XCTAssertEqual(player.audioEngine.userVolume, 0.0025, accuracy: 0.000001)
+            for _ in 1..<20 { player.adjustAppVolumeFromControlCenter(increase: true) }
+            XCTAssertEqual(player.audioEngine.userVolume, 1)
+            player.adjustAppVolumeFromControlCenter(increase: true)
+            XCTAssertEqual(player.audioEngine.userVolume, 1)
+        }
+    }
+
+    @MainActor
+    func testControlCenterRejectsStaleVolumeActionsOnUnavailableRoutes() throws {
+        try withDefaults { defaults in
+            defaults.set(Float(0.25), forKey: "primuse_volume")
+            let disabled = volumeControlPlayer(defaults: defaults, enabled: false)
+            disabled.adjustAppVolumeFromControlCenter(increase: false)
+            XCTAssertNil(disabled.controlCenterVolumePosition)
+            XCTAssertEqual(disabled.audioEngine.userVolume, 1)
+            XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.25)
+
+            let player = volumeControlPlayer(defaults: defaults)
+            let bridge = PrimuseIntentBridge.shared
+            let previous = bridge.adjustApplicationVolume
+            defer { bridge.adjustApplicationVolume = previous }
+            player.connectAppVolumeControls(to: bridge, defaults: defaults) { _ in }
+            XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
+            player.castingRenderer = RemoteRenderer(
+                udn: "volume-test", friendlyName: "Receiver", host: "localhost",
+                location: try XCTUnwrap(URL(string: "http://localhost/renderer")), lastSeen: Date()
+            )
+            bridge.adjustApplicationVolume(true)
+            XCTAssertNil(AppVolumeControlState.percent(in: defaults))
+            XCTAssertEqual(player.audioEngine.userVolume, 0.25)
+            player.castingRenderer = nil
+            player.currentSong = Song(
+                id: "system-song", title: "Test", duration: 30, fileFormat: .m4a,
+                filePath: "test.m4a", sourceID: AppleMusicLibraryService.systemSourceID
+            )
+            bridge.adjustApplicationVolume(false)
+            XCTAssertNil(player.controlCenterVolumePosition)
+            XCTAssertEqual(player.audioEngine.userVolume, 0.25)
+            player.currentSong = nil
+            player.playbackSettings.outputMode = .highFidelity
+            bridge.adjustApplicationVolume(true)
+            XCTAssertNil(player.controlCenterVolumePosition)
+            player.playbackSettings.outputMode = .effects
+            player.playbackSettings.applicationVolumeEnabled = false
+            bridge.adjustApplicationVolume(false)
+            XCTAssertNil(player.controlCenterVolumePosition)
+            XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.25)
+        }
+    }
+    #endif
+
     #if !PRIMUSE_AUDIO_VOLUME_SMOKE
     @MainActor
     func testDoPAndPCMHandOffDerivesReplayGainFromPreparedTrack() async throws {

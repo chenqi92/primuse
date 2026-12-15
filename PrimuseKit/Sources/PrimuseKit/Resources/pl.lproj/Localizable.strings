@@ -113,6 +113,9 @@
 "ext.control.playPause.displayName" = "Primuse Odtwórz/Pauza";
 "ext.control.previous" = "Poprzedni";
 "ext.control.previous.description" = "Wróć do poprzedniego utworu.";
+"ext.control.appVolumeUp"                 = "Zgłośnij Primuse";
+"ext.control.appVolumeDown"               = "Ścisz Primuse";
+"ext.control.appVolume.description"       = "Włącz „Głośność aplikacji” w ustawieniach odtwarzania, aby zmieniać głośność co 5%.";
 "ext.control.previous.displayName" = "Primuse Poprzedni";
 "ext.control.shuffle" = "Losowo";
 "ext.control.shuffle.description" = "Przetasuj całą bibliotekę i zacznij grać.";

@@ -15,6 +15,65 @@ import UniformTypeIdentifiers
 import WidgetKit
 #endif
 
+#if os(iOS)
+extension AudioPlayerService {
+    // 设置变化和音频图切换可能在不同的主线程任务里生效，两边都就绪后再接受点击。
+    var controlCenterVolumePosition: Double? {
+        guard playbackSettings.applicationVolumeEnabled, playbackSettings.outputMode == .effects,
+              showsApplicationVolume, audioEngine.applicationGainIsAvailable, castingController == nil else { return nil }
+        return ApplicationVolumeCurve.position(forGain: audioEngine.userVolume)
+    }
+
+    func adjustAppVolumeFromControlCenter(increase: Bool) {
+        guard let current = controlCenterVolumePosition else { return }
+        // 以播放页滑块的位置为准，直接给增益加减 0.05 会跳过低音量区。
+        let next = current + (increase ? 0.05 : -0.05)
+        // 消除反复换算 Float 增益时的舍入误差，确保最后一格精确到达静音或满格。
+        let epsilon = Double(Float.ulpOfOne)
+        let gain: Float
+        if next <= epsilon {
+            gain = 0
+        } else if next >= 1 - epsilon {
+            gain = 1
+        } else {
+            gain = ApplicationVolumeCurve.gain(forPosition: next)
+        }
+        if gain != audioEngine.userVolume { setPlaybackVolume(gain) }
+    }
+
+    func connectAppVolumeControls(
+        to bridge: PrimuseIntentBridge,
+        defaults: UserDefaults? = UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier),
+        reload: @escaping @MainActor (String) -> Void = { ControlCenter.shared.reloadControls(ofKind: $0) }
+    ) {
+        let publish: @MainActor (Double?) -> Void = { position in
+            guard let defaults, AppVolumeControlState.update(position: position, in: defaults) else { return }
+            reload(AppVolumeControlState.downKind)
+            reload(AppVolumeControlState.upKind)
+        }
+        bridge.adjustApplicationVolume = { [weak self] increase in
+            guard let self else { return }
+            self.adjustAppVolumeFromControlCenter(increase: increase)
+            publish(self.controlCenterVolumePosition)
+        }
+        observeAppVolumeControls(publish)
+    }
+
+    private func observeAppVolumeControls(_ publish: @escaping @MainActor (Double?) -> Void) {
+        let position = withObservationTracking {
+            controlCenterVolumePosition
+        } onChange: { [weak self] in
+            // 播放页连续拖动时合并刷新，控制中心自身的点击则在 intent 返回前发布。
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.observeAppVolumeControls(publish)
+            }
+        }
+        publish(position)
+    }
+}
+#endif
+
 extension AudioPlayerService {
     // MARK: - Remote Commands
 

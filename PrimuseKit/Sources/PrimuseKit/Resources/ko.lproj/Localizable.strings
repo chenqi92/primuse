@@ -102,6 +102,9 @@
 "ext.control.next.description"             = "다음 곡으로 건너뜁니다.";
 "ext.control.previous.displayName"         = "Primuse 이전";
 "ext.control.previous.description"         = "이전 곡으로 돌아갑니다.";
+"ext.control.appVolumeUp"                 = "Primuse 음량 높이기";
+"ext.control.appVolumeDown"               = "Primuse 음량 낮추기";
+"ext.control.appVolume.description"       = "재생 설정에서 ‘앱 내 음량’을 켜면 음량을 5%씩 조절할 수 있습니다.";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

@@ -229,6 +229,9 @@
 "src.displayName.fnos" = "fnOS";
 "ext.tv.settings.intelligence" = "Akıllı özellikler";
 "ext.control.previous.description" = "Önceki parçaya geri dönün.";
+"ext.control.appVolumeUp"                 = "Primuse sesini artır";
+"ext.control.appVolumeDown"               = "Primuse sesini azalt";
+"ext.control.appVolume.description"       = "Sesi %5’lik adımlarla ayarlamak için çalma ayarlarında “Uygulama Ses Düzeyi”ni açın.";
 "source_connection_local" = "LAN";
 "ext.tv.scan.fullLibrary" = "%@ · Tam Arşiv";
 "ext.tv.settings.tip.touch.body" = "Yukarı / aşağı / sola / sağa kaydırın · seçmek için basın";

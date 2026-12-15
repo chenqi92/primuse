@@ -113,6 +113,9 @@
 "ext.control.playPause.displayName" = "Primuse Reproducir / Pausa";
 "ext.control.previous" = "Anterior";
 "ext.control.previous.description" = "Regresar a la pista anterior.";
+"ext.control.appVolumeUp"                 = "Subir volumen de Primuse";
+"ext.control.appVolumeDown"               = "Bajar volumen de Primuse";
+"ext.control.appVolume.description"       = "Activa «Volumen de la app» en los ajustes de reproducción para ajustar el volumen en pasos del 5%.";
 "ext.control.previous.displayName" = "Primuse Anterior";
 "ext.control.shuffle" = "Aleatorio";
 "ext.control.shuffle.description" = "Mezcla toda tu biblioteca y comienza a escuchar.";

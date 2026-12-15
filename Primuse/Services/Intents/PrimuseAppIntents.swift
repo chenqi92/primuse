@@ -72,6 +72,44 @@ struct PrimuseSetPlayingIntent: AudioPlaybackIntent, SetValueIntent {
     }
 }
 
+#if os(iOS)
+/// 只共享显示用的百分比。没有值表示当前播放路径不能调应用内音量。
+enum AppVolumeControlState {
+    static let upKind = "com.welape.yuanyin.control.appVolumeUp"
+    static let downKind = "com.welape.yuanyin.control.appVolumeDown"
+    private static let key = "control.appVolumePercent"
+
+    static func percent(in defaults: UserDefaults?) -> Int? {
+        guard let value = defaults?.object(forKey: key) as? Int, (0...100).contains(value) else { return nil }
+        return value
+    }
+
+    static func update(position: Double?, in defaults: UserDefaults) -> Bool {
+        let value = position.map { Int(($0 * 100).rounded()) }
+        guard percent(in: defaults) != value else { return false }
+        defaults.set(value, forKey: key)
+        return true
+    }
+}
+
+struct PrimuseAdjustAppVolumeIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "playback_app_volume"
+    static let isDiscoverable = false
+
+    @Parameter(title: "volume_up")
+    var increase: Bool
+
+    init() {}
+    init(increase: Bool) { self.increase = increase }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        PrimuseIntentBridge.shared.adjustApplicationVolume(increase)
+        return .result()
+    }
+}
+#endif
+
 /// What "用 Primuse 播放 / 暂停 / 下一首" asks for. Spoken one-way commands
 /// must do exactly what they say: bound to the toggle above, "暂停" while
 /// paused started playback and "播放" while playing paused it. One App

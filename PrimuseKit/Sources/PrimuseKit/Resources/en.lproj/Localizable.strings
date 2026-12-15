@@ -100,6 +100,9 @@
 "ext.control.next.description"             = "Skip to the next track.";
 "ext.control.previous.displayName"         = "Primuse Previous";
 "ext.control.previous.description"         = "Go back to the previous track.";
+"ext.control.appVolumeUp"                 = "Primuse Volume Up";
+"ext.control.appVolumeDown"               = "Primuse Volume Down";
+"ext.control.appVolume.description"       = "Adjust Primuse volume in 5% steps with App Volume enabled in Playback settings.";
 
 // watchOS app & complication
 "ext.watch.appName"                        = "Primuse";

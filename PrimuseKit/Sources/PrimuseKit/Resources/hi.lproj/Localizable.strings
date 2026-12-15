@@ -113,6 +113,9 @@
 "ext.control.playPause.displayName" = "Primuse चलाएं/रोकें";
 "ext.control.previous" = "पिछला";
 "ext.control.previous.description" = "पिछले ट्रैक पर वापस जाएँ।";
+"ext.control.appVolumeUp"                 = "Primuse की आवाज़ बढ़ाएँ";
+"ext.control.appVolumeDown"               = "Primuse की आवाज़ घटाएँ";
+"ext.control.appVolume.description"       = "प्लेबैक सेटिंग में “ऐप वॉल्यूम” चालू करके 5% के अंतर से आवाज़ बदलें।";
 "ext.control.previous.displayName" = "Primuse पिछला";
 "ext.control.shuffle" = "शफ़ल";
 "ext.control.shuffle.description" = "अपनी पूरी लाइब्रेरी शफ़ल करें और सुनना शुरू करें।";
