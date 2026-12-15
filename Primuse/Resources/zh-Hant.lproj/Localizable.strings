@@ -7423,6 +7423,7 @@
 "home_filter_bar_swipe" = "左右滑動切換";
 "home_filter_bar_monochrome" = "黑白單色";
 "home_filter_style_classic" = "經典膠囊（預設）";
+"home_filter_style_inline_title" = "單行標題";
 "home_filter_style_underline" = "文字底線";
 "home_filter_style_segmented" = "一體分段";
 "home_filter_style_icons" = "圖示導覽";

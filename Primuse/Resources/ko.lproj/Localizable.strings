@@ -7446,6 +7446,7 @@
 "home_filter_bar_swipe" = "쓸어서 카테고리 전환";
 "home_filter_bar_monochrome" = "흑백";
 "home_filter_style_classic" = "기본 캡슐 (기본값)";
+"home_filter_style_inline_title" = "한 줄 제목";
 "home_filter_style_underline" = "밑줄 텍스트";
 "home_filter_style_segmented" = "분할 막대";
 "home_filter_style_icons" = "아이콘 탐색";

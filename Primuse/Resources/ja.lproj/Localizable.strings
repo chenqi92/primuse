@@ -7447,6 +7447,7 @@
 "home_filter_bar_swipe" = "スワイプでカテゴリを切り替える";
 "home_filter_bar_monochrome" = "モノクロ";
 "home_filter_style_classic" = "クラシックカプセル（デフォルト）";
+"home_filter_style_inline_title" = "1行タイトル";
 "home_filter_style_underline" = "下線付きテキスト";
 "home_filter_style_segmented" = "セグメントバー";
 "home_filter_style_icons" = "アイコンナビゲーション";

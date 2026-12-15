@@ -1651,7 +1651,6 @@ struct HomeView: View {
                             monochrome: homeFilterConfiguration.monochrome,
                             motion: homeSwipeMotion
                         ) { space in
-                            // 再点一次选中的那颗(或它上面的 ✕)回到全部。
                             setHomeFilter(activeHomeFilter == space ? nil : space)
                         }
                         // iPhone Duo 竖栏:静止时就在竖排状态栏旁边,横滑的筛选胶囊停在竖栏前,不滑到时间和电量底下。
@@ -1869,6 +1868,7 @@ struct HomeView: View {
             .pmVerticalBarTitleEdge()
             #if os(iOS)
             .minimalNavigationRoot(page: .home)
+            .toolbar(homeFilterConfiguration.appearance == .inlineTitle && !homeFilterSpaces.isEmpty ? .hidden : .automatic, for: .navigationBar)
             .background {
                 HomeTabDoubleTapObserver(enabled: canPresentSubtabs && subtabDoubleTap && isHomeVisible) {
                     let expanded = !subtabsAreVisible

@@ -7214,6 +7214,7 @@
 "home_filter_bar_swipe" = "Swipe Between Categories";
 "home_filter_bar_monochrome" = "Monochrome";
 "home_filter_style_classic" = "Classic Pills (Default)";
+"home_filter_style_inline_title" = "Inline Title";
 "home_filter_style_underline" = "Underlined Text";
 "home_filter_style_segmented" = "Segmented";
 "home_filter_style_icons" = "Icon Navigation";

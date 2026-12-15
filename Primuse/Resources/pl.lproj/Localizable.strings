@@ -7352,6 +7352,7 @@
 "home_filter_bar_swipe" = "Przesuwaj, aby zmieniać kategorie";
 "home_filter_bar_monochrome" = "Monochromatyczny";
 "home_filter_style_classic" = "Klasyczne kapsułki (domyślnie)";
+"home_filter_style_inline_title" = "Tytuł w jednym wierszu";
 "home_filter_style_underline" = "Podkreślony tekst";
 "home_filter_style_segmented" = "Pasek segmentowy";
 "home_filter_style_icons" = "Nawigacja ikonami";

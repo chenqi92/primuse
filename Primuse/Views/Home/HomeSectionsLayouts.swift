@@ -1,6 +1,63 @@
 import PrimuseKit
 import SwiftUI
 
+/// 优先把标题和所有可见栏目排在一行。大字号或较长的译名放不下时，均分到尽量少的几行，
+/// 每行仍按文字的实际宽度分配空间。测量用选中时的字重，切换栏目不会挪动旁边的按钮。
+struct HomeInlineTitleLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(width: proposal.width, subviews: subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.midX, y: bounds.minY + frame.midY),
+                       anchor: .center, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat?, subviews: Subviews) -> [CGRect] {
+        guard !subviews.isEmpty else { return [] }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let ideal = sizes.reduce(CGFloat.zero) { $0 + $1.width }
+        let available = max(44, min(width ?? ideal, ideal + 68 * CGFloat(sizes.count - 1)))
+        func lineWidth(_ range: Range<Int>) -> CGFloat {
+            range.reduce(.zero) { $0 + sizes[$1].width }
+        }
+        var lines: [Range<Int>] = []
+        for rows in 1...sizes.count {
+            let count = sizes.count / rows, remainder = sizes.count % rows
+            lines = (0..<rows).map { row in
+                let start = row * count + min(row, remainder)
+                return start..<(start + count + (row < remainder ? 1 : 0))
+            }
+            if lines.allSatisfy({ $0.count == 1 || lineWidth($0) <= available }) { break }
+        }
+        var frames: [CGRect] = []
+        var y: CGFloat = 0
+        for indices in lines {
+            var remaining = available - lineWidth(indices)
+            let height = indices.map { index in
+                sizes[index].width > available
+                    ? subviews[index].sizeThatFits(ProposedViewSize(width: available, height: nil)).height
+                    : sizes[index].height
+            }.max() ?? 0
+            var x: CGFloat = 0
+            for index in indices {
+                let share = remaining / CGFloat(indices.upperBound - index)
+                // 单行时让「首页」靠近页面前沿，剩下的空间交给各栏目。
+                let inset = index == 0 && lines.count == 1 && sizes.count > 1 ? min(share, 8) : share
+                remaining -= inset
+                let width = sizes[index].width + inset
+                frames.append(CGRect(x: x, y: y, width: width, height: height))
+                x += width
+            }
+            y += height + 4
+        }
+        return frames
+    }
+}
+
 /// 首页区块的单栏排布:从上往下排、贴前沿。没内容(量出来零高度)的区块不占位置,也不占区块间距 ——
 /// 有的区块没内容时还留着一个看不见的零高度视图(挂着 `navigationDestination(item:)` 的空分支就是;
 /// 情景推荐专辑没挑出专辑时正是这样),`VStackLayout` 照样给它留一份间距,上一块下面就平白多空出一截。

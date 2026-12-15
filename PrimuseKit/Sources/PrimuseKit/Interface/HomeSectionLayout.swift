@@ -831,7 +831,7 @@ public enum HomeFilterBarLabelStyle: String, CaseIterable, Sendable {
 }
 
 public enum HomeFilterBarAppearance: String, CaseIterable, Sendable {
-    case classic, underline, segmented, icons, kinetic, tuner, sleeves
+    case classic, inlineTitle, underline, segmented, icons, kinetic, tuner, sleeves
 }
 
 public enum HomeFilterPagingPolicy {

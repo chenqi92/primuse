@@ -7446,6 +7446,7 @@
 "home_filter_bar_swipe" = "Kategorien durch Wischen wechseln";
 "home_filter_bar_monochrome" = "Schwarzweiß";
 "home_filter_style_classic" = "Klassische Kapseln (Standard)";
+"home_filter_style_inline_title" = "Einzeilige Kopfzeile";
 "home_filter_style_underline" = "Unterstrichener Text";
 "home_filter_style_segmented" = "Segmentleiste";
 "home_filter_style_icons" = "Symbolnavigation";

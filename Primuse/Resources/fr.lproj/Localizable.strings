@@ -7446,6 +7446,7 @@
 "home_filter_bar_swipe" = "Balayer pour changer de catégorie";
 "home_filter_bar_monochrome" = "Monochrome";
 "home_filter_style_classic" = "Pastilles classiques (par défaut)";
+"home_filter_style_inline_title" = "Titre sur une ligne";
 "home_filter_style_underline" = "Texte souligné";
 "home_filter_style_segmented" = "Barre segmentée";
 "home_filter_style_icons" = "Navigation par icônes";

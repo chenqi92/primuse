@@ -7352,6 +7352,7 @@
 "home_filter_bar_swipe" = "ปัดเพื่อสลับหมวดหมู่";
 "home_filter_bar_monochrome" = "ขาวดำ";
 "home_filter_style_classic" = "แคปซูลคลาสสิก (ค่าเริ่มต้น)";
+"home_filter_style_inline_title" = "ชื่อเรื่องบรรทัดเดียว";
 "home_filter_style_underline" = "ข้อความขีดเส้นใต้";
 "home_filter_style_segmented" = "แถบแบ่งส่วน";
 "home_filter_style_icons" = "การนำทางด้วยไอคอน";

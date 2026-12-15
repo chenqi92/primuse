@@ -14,6 +14,7 @@ extension HomeFilterBarAppearance {
     var titleKey: LocalizedStringKey {
         switch self {
         case .classic: "home_filter_style_classic"
+        case .inlineTitle: "home_filter_style_inline_title"
         case .underline: "home_filter_style_underline"
         case .segmented: "home_filter_style_segmented"
         case .icons: "home_filter_style_icons"
@@ -109,6 +110,14 @@ struct HomeSpaceFilterBar: View {
                 ClassicHomeSpaceFilterBar(spaces: spaces, selection: selection,
                                           labelStyle: labelStyle, monochrome: monochrome,
                                           onSelect: onSelect)
+            } else if appearance == .inlineTitle {
+                HomeInlineTitleLayout {
+                    inlineTitleItem(nil)
+                    ForEach(spaces, id: \.self) { inlineTitleItem($0) }
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -136,7 +145,7 @@ struct HomeSpaceFilterBar: View {
 
     @ViewBuilder private var styledContent: some View {
         switch appearance {
-        case .classic: EmptyView()
+        case .classic, .inlineTitle: EmptyView()
         case .underline: underline
         case .segmented: segmented
         case .icons: icons
@@ -156,6 +165,41 @@ struct HomeSpaceFilterBar: View {
         .accessibilityAddTraits(selection == space ? .isSelected : [])
         .accessibilityHint(selection == space ? String(localized: "home_filter_clear_hint") : "")
         .accessibilityIdentifier("home.spaceFilter.\(space.rawValue)")
+    }
+
+    private func inlineTitleItem(_ space: ListeningSpace?) -> some View {
+        let title = space?.titleKey ?? LocalizedStringKey("home_title")
+        let selected = selection == space
+        let amount = space.map(emphasis) ?? (selected ? 1 - progress : 0)
+        let size = (space == nil ? 22 : 17) * typeScale
+        return Button {
+            // 「首页」与重按当前栏目共用同一个返回动作。
+            if let target = space ?? selection { onSelect(target) }
+        } label: {
+            Text(title).font(.system(size: size, weight: .bold)).hidden()
+                .overlay {
+                    Text(title).font(.system(size: size, weight: selected ? .bold : .medium))
+                        .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.64))
+                        .scaleEffect(0.92 + 0.08 * amount)
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 12)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
+                .overlay(alignment: .bottom) {
+                    Image(systemName: "waveform").resizable().frame(width: 22, height: 10)
+                        .foregroundStyle(space.map(tint) ?? decorativeAccent).opacity(amount)
+                }
+                .overlay(alignment: .trailing) {
+                    if space == nil { Rectangle().fill(.quaternary).frame(width: 1, height: 17) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(selected && space != nil ? String(localized: "home_filter_clear_hint") : "")
+        .accessibilityIdentifier("home.spaceFilter.\(space?.rawValue ?? "overview")")
     }
 
     private func inlineLabel(_ space: ListeningSpace, size: CGFloat = 16) -> some View {

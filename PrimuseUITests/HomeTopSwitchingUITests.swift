@@ -653,6 +653,60 @@ final class HomeTopSwitchingUITests: XCTestCase {
         attach(app, "hero-carousel")
     }
 
+    func testInlineTitleSwitchesLiveAndReturnsToOverview() {
+        continueAfterFailure = false
+        let app = configuredHomeRegressionApp()
+        restoreHomeAfterTest(app, arguments: app.launchArguments)
+        app.launchArguments += ["-primuse.navigation.mode.v1", "standard"]
+        app.launchEnvironment["PRIMUSE_OPEN_SETTINGS"] = "home.order"
+        app.launch()
+        openFilterEditor(app)
+        app.buttons["home.filterBar.appearance"].tap()
+        let choice = app.buttons["home.filterBar.style.inlineTitle"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        let original = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'home.filterBar.style.' AND isSelected == true"
+        )).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        let originalID = original.identifier
+        addTeardownBlock { @MainActor in
+            self.continueAfterFailure = true
+            app.terminate()
+            app.launch()
+            self.openFilterEditor(app)
+            app.buttons["home.filterBar.appearance"].tap()
+            let prior = app.buttons[originalID]
+            for _ in 0..<8 where !prior.isHittable { app.swipeUp() }
+            prior.tap()
+            self.assertSelected(prior)
+        }
+        choice.tap()
+        assertSelected(choice)
+        app.navigationBars.buttons.firstMatch.tap()
+        let done = app.buttons["完成"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        app.tabBars.buttons["首页"].tap()
+        let overview = app.buttons["home.spaceFilter.overview"]
+        XCTAssertTrue(overview.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars.staticTexts["首页"].firstMatch.isHittable)
+        if !overview.isSelected { overview.tap() }
+        let radio = app.buttons["home.spaceFilter.radio"]
+        let x = radio.frame.midX
+        radio.tap()
+        assertSelected(radio)
+        XCTAssertEqual(radio.frame.midX, x, accuracy: 1)
+        attach(app, "inline-title-radio")
+        overview.tap()
+        assertSelected(overview)
+        XCTAssertTrue(homePage(app, "overview").waitForExistence(timeout: 5))
+        attach(app, "inline-title-overview")
+        radio.tap()
+        assertSelected(radio)
+        radio.tap()
+        assertSelected(overview)
+    }
+
     func testUnderline() { verifyStyle("underline") }
     func testSegmented() { verifyStyle("segmented") }
     func testIcons() { verifyStyle("icons") }
@@ -764,7 +818,8 @@ final class HomeTopSwitchingUITests: XCTestCase {
 
     private func openFilterEditor(_ app: XCUIApplication) {
         let editor = app.buttons["home.edit.filterBar"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 30))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
         editor.tap()
         XCTAssertTrue(app.buttons["home.filterBar.appearance"].waitForExistence(timeout: 5))
     }
