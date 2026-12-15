@@ -411,11 +411,11 @@ public enum SpokenWordSyncPolicy {
                 finishedAfter: finished
             ),
             finished: finished,
-            overrides: dropExpiredTombstones(state.overrides, cutoff: cutoff),
+            overrides: dropExpiredTombstones(state.overrides, cutoff: cutoff, keeping: isLibraryKey),
             rates: dropExpiredTombstones(state.rates, cutoff: cutoff),
             bookmarks: dropExpiredTombstones(state.bookmarks, cutoff: cutoff),
             archived: dropExpiredTombstones(state.archived, cutoff: cutoff),
-            podcastMarks: dropExpiredTombstones(state.podcastMarks, cutoff: cutoff),
+            podcastMarks: retainedPodcastMarks(state, cutoff: cutoff),
             ambientMarks: dropExpiredTombstones(state.ambientMarks, cutoff: cutoff)
         )
     }
@@ -432,20 +432,35 @@ public enum SpokenWordSyncPolicy {
                 finishedAfter: finished
             ),
             finished: finished,
-            overrides: capped(dropExpiredTombstones(state.overrides, cutoff: cutoff), limit: maximumOverrides),
+            overrides: capped(dropExpiredTombstones(state.overrides, cutoff: cutoff, keeping: isLibraryKey), limit: maximumOverrides),
             rates: capped(dropExpiredTombstones(state.rates, cutoff: cutoff), limit: maximumRates),
             bookmarks: capped(dropExpiredTombstones(state.bookmarks, cutoff: cutoff), limit: maximumBookmarks),
             archived: capped(dropExpiredTombstones(state.archived, cutoff: cutoff), limit: maximumArchived),
-            podcastMarks: capped(dropExpiredTombstones(state.podcastMarks, cutoff: cutoff), limit: maximumOverrides),
+            podcastMarks: capped(retainedPodcastMarks(state, cutoff: cutoff), limit: maximumOverrides),
             ambientMarks: capped(dropExpiredTombstones(state.ambientMarks, cutoff: cutoff), limit: maximumOverrides)
         )
     }
 
+    // 分库标签为空表示「跟随来源」。库仍标成有声书时，取消播客的时间戳区分手动选择和旧版默认。
+    private static func isLibraryKey(_ key: String) -> Bool {
+        guard let tag = SpokenWordFolderTag.parse(overrideKey: key) else { return false }
+        return SpokenWordFolderTag.libraryID(fromTagPath: tag.path) != nil
+    }
+
+    private static func retainedPodcastMarks(
+        _ state: SpokenWordSyncState, cutoff: Date
+    ) -> [String: SpokenWordSyncRegister<Bool>] {
+        dropExpiredTombstones(state.podcastMarks, cutoff: cutoff) { key in
+            isLibraryKey(key) && state.overrides[key]?.value == ListeningContentKind.spokenWord.rawValue
+        }
+    }
+
     static func dropExpiredTombstones<Value>(
         _ registers: [String: SpokenWordSyncRegister<Value>],
-        cutoff: Date
+        cutoff: Date,
+        keeping: (String) -> Bool = { _ in false }
     ) -> [String: SpokenWordSyncRegister<Value>] {
-        registers.filter { !$0.value.isTombstone || $0.value.stamp.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate }
+        registers.filter { !$0.value.isTombstone || $0.value.stamp >= cutoff || keeping($0.key) }
     }
 
     /// Keeps the `limit` newest registers; ties by key so every device keeps

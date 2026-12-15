@@ -245,6 +245,15 @@ struct SpokenWordFolderRulesTests {
         }
         #expect(inputs.kind(songID: "book", sourceID: "abs", filePath: book, genre: "Podcast") == .spokenWord)
         #expect(inputs.kind(songID: "other", sourceID: "other", filePath: episode, genre: nil) == .spokenWord)
+        let chosen = SpokenWordFolderRules(
+            folderTags: ["abs": [SpokenWordFolderTag.libraryPath(libraryID: "shows"): .spokenWord]],
+            sources: [descriptor("abs", .audiobookshelf), descriptor("other", .tingReader)],
+            declaredSpokenWordSourceIDs: ["abs", "other"], audiobookshelfSourceIDs: ["abs"],
+            hasPodcastDecision: { $0 == "abs" && $1 == "shows" }
+        )
+        #expect(chosen.fingerprint != rules.fingerprint)
+        #expect(chosen.kind(sourceID: "abs", filePath: episode, serverLibraryID: "shows") == .spokenWord)
+        #expect(chosen.kind(sourceID: "abs", filePath: episode, serverLibraryID: "unmarked") == .podcast)
     }
 
     @Test("Songs under a tagged folder match; siblings and look-alike names do not")

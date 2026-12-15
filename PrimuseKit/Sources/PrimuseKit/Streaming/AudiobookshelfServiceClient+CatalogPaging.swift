@@ -79,10 +79,11 @@ extension AudiobookshelfServiceClient {
         guard results.count <= blockSize else {
             throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
         }
-        return AudiobookshelfCatalogBlock(
-            rows: results.compactMap(AudiobookshelfCatalogItem.init(json:)),
-            total: absInt(dictionary["total"])
-        )
+        let rows = results.compactMap(AudiobookshelfCatalogItem.init(json:))
+        guard rows.count == results.count else {
+            throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
+        }
+        return AudiobookshelfCatalogBlock(rows: rows, total: absInt(dictionary["total"]))
     }
 
     /// 这个库一共多少个音频(`/stats` 的 `numAudioTracks`)。拿不到(老版本没有这个接口、没权限、回的不对)
@@ -95,11 +96,23 @@ extension AudiobookshelfServiceClient {
         return count
     }
 
+    /// 展开结果有时不再带 numEpisodes。保留本页清单里的数量，避免把缺集当成服务端删除。
+    public func expandedCatalogItems(for rows: [AudiobookshelfCatalogItem]) async throws
+        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
+        let pending = rows.filter(\.needsExpandedFetch)
+        var expected: [String: Int] = [:]
+        for item in pending where item.mediaType == .podcast {
+            expected[item.id] = max(item.reportedAudioFileCount ?? 0, item.episodes.count)
+        }
+        return try await expandedCatalogItems(ids: pending.map(\.id), expectedEpisodes: expected)
+    }
+
     /// 精简行换成完整形态(批量接口每批 50 个,不支持时逐条)。一条都没取回来、又有错误时抛那个错误;
     /// 部分没取回来时 `missingCount` 是没取回来的条数。
-    public func expandedCatalogItems(ids: [String]) async throws -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
+    public func expandedCatalogItems(ids: [String], expectedEpisodes: [String: Int] = [:]) async throws
+        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
         guard !ids.isEmpty else { return ([:], 0) }
-        let outcome = try await expandedItems(ids: ids)
+        let outcome = try await expandedItems(ids: ids, expectedEpisodes: expectedEpisodes)
         if outcome.items.isEmpty, let error = outcome.lastError { throw error }
         let missing = ids.reduce(into: 0) { count, id in
             if outcome.items[id] == nil { count += 1 }

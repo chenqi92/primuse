@@ -325,12 +325,17 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
                 _ = walk.isFinished(offset: received, rawCount: 0, pageSize: pageSize)
                 break
             }
+            let previousCount = walk.admittedCount
             for item in result.items {
                 try Task.checkCancellation()
                 guard walk.admit(item.id) else { continue }
                 for scanned in scannedSongs(for: item, in: library) { continuation.yield(scanned) }
             }
             received += result.rawCount
+            if walk.admittedCount == previousCount {
+                walk.markStalled()
+                break
+            }
             guard SubsonicCatalogPagingPolicy.isWithinSongLimit(received) else {
                 throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.pageOverflow"))
             }
@@ -342,7 +347,9 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     /// 一个条目出的歌(书的每个文件、播客的每一集),整库走查与分页走查共用,带同样的目录层级。
     func scannedSongs(for item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary) -> [ConnectorScannedSong] {
         let location = libraryFolderLocation(for: item, library: library)
-        return item.makeSongs(sourceID: sourceID).map { song in
+        return item.makeSongs(sourceID: sourceID).map { original in
+            var song = original
+            if song.serverLibraryID == nil { song.serverLibraryID = library.id }
             let suffix = (song.filePath as NSString).pathExtension
             return ConnectorScannedSong(
                 song: song,

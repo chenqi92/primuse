@@ -1309,7 +1309,7 @@ final class MacResourceRegressionTests: XCTestCase {
         let sources = SourcesStore(storageDirectoryURL: directory)
         let kinds = SpokenWordStore(storeURL: directory.appendingPathComponent("kinds.json"))
         kinds.updateFolderTagSources([abs, nas])
-        kinds.registerDefaultSpokenWordLibraries(sourceID: abs.id, libraryIDs: ["shows", "books"])
+        for id in ["shows", "books"] { kinds.setLibraryKind(.spokenWord, sourceID: abs.id, libraryID: id) }
         let episode = Song(id: "episode", title: "Morning", albumTitle: "Field Notes", fileFormat: .mp3,
                            filePath: "/audiobookshelf/items/show/episodes/ep.mp3", sourceID: abs.id, serverLibraryID: "shows")
         let book = Song(id: "chapter", title: "Opening", fileFormat: .mp3,

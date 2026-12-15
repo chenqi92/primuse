@@ -47,10 +47,7 @@ final class SpokenWordStore {
     /// Bumped on every change so views and the library aggregation can depend
     /// on one cheap value instead of observing two dictionaries.
     @ObservationIgnored private(set) var revision = 0
-    /// Bumped on every change except listening progress (positions and
-    /// finished marks), which a playing book writes every few seconds: what
-    /// depends only on classification, folder tags, bookmarks, speeds or
-    /// archiving keys on this instead.
+    /// 归类、标签、书签、速度或归档使用这一项，不随自动保存的进度和完成标记刷新。
     @ObservationIgnored private(set) var nonProgressRevision = 0
     /// 设置里的「单独归类环境音」(`AmbientSoundPreferences`)。本机设置,不跟着修正记录同步;
     /// 关掉时手动归属与目录标签照旧记着,只是分类时一律按音乐算。
@@ -266,6 +263,7 @@ extension SpokenWordStore {
             sources: folderTagSources,
             declaredSpokenWordSourceIDs: Set(declaredSpokenWordSources.keys),
             audiobookshelfSourceIDs: Set(declaredSpokenWordSources.compactMap { $0.value == .audiobookshelf ? $0.key : nil }),
+            hasPodcastDecision: hasExplicitPodcastLibraryDecision(sourceID:libraryID:),
             taggedFileKinds: taggedFolderFiles(folders: folders)
         )
         cachedFolderRules = (nonProgressRevision, rules)
@@ -569,15 +567,15 @@ extension SpokenWordStore {
     ) {
         let path = SpokenWordFolderTag.libraryPath(libraryID: libraryID)
         let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: path)
-        if marksPodcastDecision, overrides[key] == kind {
+        if marksPodcastDecision, ledger.podcastMarkChangedAt[key] == nil {
             ledger.podcastMarkChangedAt[key] = Date()
-            didChange(cloud: .prompt)
-            return
+            if overrides[key] == kind {
+                didChange(cloud: .prompt)
+                scheduleFolderTagReclassification()
+                return
+            }
         }
         setFolderTag(kind, sourceID: sourceID, path: path)
-        if marksPodcastDecision {
-            ledger.podcastMarkChangedAt[key] = Date()
-        }
     }
 
     /// 库改成「跟随来源」:去掉库标签并记下定过,之后扫描不再按库名或库类型把它默认归到有声。
@@ -592,13 +590,15 @@ extension SpokenWordStore {
         didChange(cloud: .prompt)
     }
 
-    /// 服务端自己标成有声书的库第一次见到就归到有声;用户动过的(含改回音乐的)不碰。
-    func registerDefaultSpokenWordLibraries(sourceID: String, libraryIDs: [String]) {
+    func registerDefaultSpokenWordLibraries(sourceID: String, libraries: [ServerLibraryDescriptor]) {
         var changed = false
         let now = Date()
-        for libraryID in libraryIDs where !hasSpokenWordLibraryDecision(sourceID: sourceID, libraryID: libraryID) {
-            let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
-            overrides[key] = .spokenWord
+        for library in libraries where library.defaultsToSpokenWord {
+            let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: library.id))
+            let legacy = library.kind == .podcasts && overrides[key] == .spokenWord && ledger.podcastMarkChangedAt[key] == nil
+            guard legacy || (overrides[key] == nil && ledger.overrideChangedAt[key] == nil) else { continue }
+            overrides[key] = library.kind == .podcasts ? .podcast : .spokenWord
+            if library.kind == .podcasts { ledger.podcastMarkChangedAt[key] = now }
             ledger.overrideChangedAt[key] = now
             changed = true
         }
@@ -1223,13 +1223,13 @@ extension SpokenWordStore {
             podcastSongIDs: records.podcastSongIDs,
             ambientSongIDs: records.ambientSongIDs
         )
+        let overridesChanged = nextOverrides != overrides || records.ledger.podcastMarkChangedAt != ledger.podcastMarkChangedAt
         let contentChanged = nextPositions != positions
             || records.finishedAt != finishedAt
             || records.bookmarks != bookmarks
-            || nextOverrides != overrides
+            || overridesChanged
             || records.bookRates != bookRates
             || records.archivedAt != archivedAt
-        let overridesChanged = nextOverrides != overrides
         let progressOnly = !overridesChanged
             && records.bookmarks == bookmarks
             && records.bookRates == bookRates

@@ -325,6 +325,34 @@ struct SpokenWordSyncPolicyTests {
 
     // MARK: Pruning and upload
 
+    @Test func libraryChoicesSurviveSyncCleanupWhileSongCorrectionsStillExpire() throws {
+        func key(_ id: String) -> String {
+            SpokenWordFolderTag.overrideKey(sourceID: "abs", path: SpokenWordFolderTag.libraryPath(libraryID: id))
+        }
+        let book = key("manual-book")
+        let follow = key("follow-source")
+        let old = at(10)
+        let state = Policy.state(from: SpokenWordLocalRecords(
+            overrides: [book: "spokenWord", "episode": "spokenWord"],
+            ledger: SpokenWordSyncLedger(
+                overrideChangedAt: [book: old, follow: old, "removed": old],
+                podcastMarkChangedAt: [book: old, follow: old, "episode": old]
+            )
+        ))
+        let later = at(Policy.tombstoneLifetime + 100)
+        let encoded = try #require(Policy.encode(Policy.pruned(state, now: later)))
+        let upload = try #require(Policy.decode(encoded))
+        for snapshot in [Policy.retained(state, now: later), upload] {
+            let records = Policy.records(from: snapshot)
+            #expect(records.overrides[book] == "spokenWord")
+            #expect(records.ledger.podcastMarkChangedAt == [book: old])
+            #expect(!records.podcastSongIDs.contains(book))
+            #expect(records.overrides[follow] == nil)
+            #expect(records.ledger.overrideChangedAt[follow] == old)
+            #expect(records.ledger.overrideChangedAt["removed"] == nil)
+        }
+    }
+
     @Test func pruningDropsExpiredTombstonesOnly() {
         let now = at(Policy.tombstoneLifetime + 100)
         let state = SpokenWordSyncState(

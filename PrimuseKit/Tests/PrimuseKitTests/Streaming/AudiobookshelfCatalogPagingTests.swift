@@ -142,6 +142,50 @@ struct AudiobookshelfCatalogPagingTests {
         return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
     }
 
+    @Test("Library scans recover an expired legacy token or JWT without changing authentication mode",
+          arguments: [false, true])
+    func expiredLibrarySession(jwt: Bool) async throws {
+        actor Server {
+            var paths: [String] = []
+
+            func respond(_ request: URLRequest, jwt: Bool) throws -> (Data, URLResponse) {
+                let url = try #require(request.url)
+                paths.append(url.path)
+                let authorization = request.value(forHTTPHeaderField: "Authorization")
+                if url.path == "/api/libraries" {
+                    if authorization == "Bearer expired" {
+                        return try AudiobookshelfCatalogPagingTests.response(url, status: 401, json: [:])
+                    }
+                    #expect(authorization == "Bearer renewed")
+                    return try AudiobookshelfCatalogPagingTests.response(url, json: [
+                        "libraries": [["id": "shows", "name": "Programs", "mediaType": "podcast"]]
+                    ])
+                }
+                #expect(request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "x-return-tokens") == "true")
+                #expect(authorization == nil)
+                if url.path == "/auth/refresh" {
+                    #expect(request.value(forHTTPHeaderField: "x-refresh-token") == "refresh")
+                    return try AudiobookshelfCatalogPagingTests.response(url, json: ["accessToken": "renewed"])
+                }
+                #expect(url.path == "/login")
+                let user = jwt ? ["accessToken": "expired", "refreshToken": "refresh", "token": "legacy"]
+                               : ["token": paths.count == 1 ? "expired" : "renewed"]
+                return try AudiobookshelfCatalogPagingTests.response(url, json: ["user": user])
+            }
+        }
+        let server = Server()
+        let transport = AudiobookshelfRequestTransport(
+            data: { try await server.respond($0, jwt: jwt) }, download: { _ in throw URLError(.unsupportedURL) }
+        )
+        let client = AudiobookshelfServiceClient(sourceID: UUID().uuidString, host: "books.invalid",
+            port: nil, useSSL: true, basePath: nil, username: "reader", secret: "fixture", authType: .password, transport: transport)
+        let libraries = try await client.libraries()
+        #expect(libraries.first?.mediaType == .podcast)
+        let paths = await server.paths
+        #expect(paths == ["/login", "/api/libraries", jwt ? "/auth/refresh" : "/login", "/api/libraries"])
+    }
+
     @Test("The probe asks for the newest item and keeps a missing total as unknown")
     func probe() async throws {
         let client = Self.client { request in
@@ -225,5 +269,57 @@ struct AudiobookshelfCatalogPagingTests {
         #expect(result.missingCount == 1)
         let empty = try await client.expandedCatalogItems(ids: [])
         #expect(empty.items.isEmpty && empty.missingCount == 0)
+    }
+
+    @Test("Only a full episode list can replace an existing show", arguments: [true, false])
+    func partialEpisodePayload(detailIsComplete: Bool) async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            let first: [String: Any] = ["id": "e1", "audioFile": ["ino": 7]]
+            let second: [String: Any] = ["id": "e2", "audioFile": ["ino": "8"]]
+            let partial: [String: Any] = ["id": "show", "media": ["episodes": [first]]]
+            switch url.path {
+            case "/api/libraries/pod/items":
+                let row: [String: Any] = ["id": "show", "media": ["numEpisodes": "2", "episodes": [first]]]
+                return try Self.response(url, json: ["results": [row]])
+            case "/api/items/batch/get":
+                return try Self.response(url, json: ["libraryItems": [partial]])
+            case "/api/items/show":
+                #expect(Self.query(request)["expanded"] == "1")
+                let rows = detailIsComplete ? [first, second] : [first, ["id": "e2"]]
+                return try Self.response(url, json: ["id": "show", "media": ["episodes": rows]] as [String: Any])
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let page = try await client.libraryItemsPage(libraryID: "pod", page: 0)
+        #expect(page.total == nil)
+        #expect(page.unexpandedItemCount == (detailIsComplete ? 0 : 1))
+        if detailIsComplete {
+            let show = try #require(page.items.first)
+            #expect(show.mediaType == .podcast)
+            #expect(show.makeSongs(sourceID: "abs").map(\.filePath) == [
+                "/audiobookshelf/items/show/episodes/e1.bin", "/audiobookshelf/items/show/episodes/e2.bin"
+            ])
+        } else {
+            #expect(page.items.isEmpty)
+        }
+    }
+
+    @Test("A restricted statistics endpoint does not hide a readable library or mask expired credentials")
+    func restrictedPodcastStatistics() async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            switch url.path {
+            case "/api/libraries/locked/stats": return try Self.response(url, status: 403, json: [:])
+            case "/api/libraries/locked/items": return try Self.response(url, json: ["total": 7])
+            case "/api/libraries/expired/stats": return try Self.response(url, status: 401, json: [:])
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let snapshot = try await client.catalogSnapshot(libraries: [.init(id: "locked", name: "Shows", mediaType: .podcast)])
+        #expect(snapshot.itemCount == 7)
+        await #expect(throws: AudiobookshelfServiceError.authenticationFailed) {
+            _ = try await client.catalogSnapshot(libraries: [.init(id: "expired", name: "Shows", mediaType: .podcast)])
+        }
     }
 }

@@ -244,6 +244,8 @@ struct MediaServerLibrarySelectionPolicyTests {
         #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "Audiobooks") == .audiobooks)
         #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "有声书") == .audiobooks)
         #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "Podcasts") == .podcasts)
+        #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "中文播客") == .podcasts)
+        #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "Pod-casts") == .podcasts)
         #expect(SubsonicLibraryScopePolicy.kind(forLibraryName: "") == .music)
         #expect(MusicSourceType.navidrome.organizesCatalogByServerLibrary)
         #expect(!MusicSourceType.subsonic.organizesCatalogByServerLibrary)

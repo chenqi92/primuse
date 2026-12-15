@@ -102,6 +102,47 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertGreaterThan(statsRequests, 0, "the walk asked for the expected total")
     }
 
+    func testPodcastLibraryDefaultsUpgradeOldTagsAndPreserveExplicitChoices() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-podcast-defaults")
+        let store = SpokenWordStore(storeURL: directory.appendingPathComponent("kinds.json"))
+        store.updateFolderTagSources([rig.source])
+        let id = rig.source.id
+        let libraries = try await rig.connector.fetchServerLibraries()
+        let page = try await rig.connector.songCatalogPage(from: "/", offset: 4)
+        let episode = try XCTUnwrap(page.songs.first?.song)
+        XCTAssertEqual(episode.serverLibraryID, "lib-pods")
+        store.setLibraryKind(.spokenWord, sourceID: id, libraryID: "lib-pods")
+        XCTAssertTrue(store.isPodcast(episode))
+        store.registerDefaultSpokenWordLibraries(sourceID: id, libraries: libraries)
+        XCTAssertEqual(store.libraryKind(sourceID: id, libraryID: "lib-pods"), .podcast)
+        XCTAssertEqual(store.libraryKind(sourceID: id, libraryID: "lib-books"), .spokenWord)
+        store.setLibraryKind(.spokenWord, sourceID: id, libraryID: "lib-pods", marksPodcastDecision: true)
+        store.registerDefaultSpokenWordLibraries(sourceID: id, libraries: libraries)
+        XCTAssertEqual(store.kind(for: episode), .spokenWord)
+        store.setKind(.podcast, forSongIDs: [episode.id])
+        XCTAssertTrue(store.isPodcast(episode))
+        store.setLibraryFollowsSource(sourceID: id, libraryID: "lib-pods")
+        store.registerDefaultSpokenWordLibraries(sourceID: id, libraries: libraries)
+        XCTAssertNil(store.libraryKind(sourceID: id, libraryID: "lib-pods"))
+    }
+
+    func testLegacyWalkWithoutTotalsKeepsReadingAfterAFullPage() async throws {
+        await server.omitItemTotals()
+        var items = (0..<AudiobookshelfServiceClient.pageSize).map {
+            FakeAudiobookshelfServer.Item(id: "empty-\($0)", tracks: 0)
+        }
+        items.append(.init(id: "last-book", tracks: 1))
+        await server.addLibrary(id: "legacy", name: "Books", mediaType: "book", items: items)
+        let rig = try makeRig("abs-no-total")
+        var paths: [String] = []
+        for try await row in try await rig.connector.scanSongs(from: "/") {
+            paths.append(row.song.filePath)
+        }
+        XCTAssertEqual(paths.count, 1)
+        XCTAssertTrue(paths.first?.contains("/last-book/") == true)
+    }
+
     func testAnInterruptedWalkResumesFromTheStagedPage() async throws {
         await seedServer()
         let rig = try makeRig("abs-resume")
@@ -191,6 +232,8 @@ actor FakeAudiobookshelfServer {
     }
 
     private var libraries: [Library] = []
+    private var sendsTotals = true
+    func omitItemTotals() { sendsTotals = false }
     private var failing: String?
     private var unreadable: String?
     private var batchCount = 0
@@ -250,8 +293,8 @@ actor FakeAudiobookshelfServer {
             let ordered = query["desc"] == "1" ? Array(library.items.reversed()) : library.items
             let start = min(page * limit, ordered.count)
             let slice = ordered[start..<min(start + limit, ordered.count)]
-            let body: [String: Any] = ["total": library.items.count, "page": page,
-                                       "results": slice.map { Self.minified($0, library: library) }]
+            var body: [String: Any] = ["page": page, "results": slice.map { Self.minified($0, library: library) }]
+            if sendsTotals { body["total"] = library.items.count }
             return try Self.json(url, body)
         case let path where path.count == 4 && path[1] == "libraries" && path[3] == "stats":
             statsRequests += 1

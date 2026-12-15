@@ -195,8 +195,11 @@ public enum SubsonicLibraryScopePolicy {
     /// 服务端没有库类型,库名本身说明装的是有声内容(「有声书」「Audiobooks」「播客」)
     /// 时第一次见到默认归有声,用户改过的不再动。
     public static func kind(forLibraryName name: String) -> ServerLibraryContentKind {
-        guard SpokenWordContentPolicy.genreNamesSpokenWord(name) else { return .music }
-        return name.lowercased().contains("podcast") ? .podcasts : .audiobooks
+        switch SpokenWordContentPolicy.genreKind(name) {
+        case .podcast: return .podcasts
+        case .spokenWord: return .audiobooks
+        default: return .music
+        }
     }
 
     /// 走查时带的 `musicFolderId`。没排除任何库就是 nil(不带参数,读全部);

@@ -111,9 +111,13 @@ extension SourceContentTypeModel {
             plog("🎧 Source content type: source \(sourceID.prefix(8))… → \(stored?.rawValue ?? "automatic")"
                 + (mergesSingleLibrary ? " (single library follows it)" : ""))
             store.setWholeSourceKind(stored, sourceID: sourceID)
-            // 并进整源一行的那个库去掉自己的标签,改为跟着整源走,不然库标签会盖过刚选的。
             if mergesSingleLibrary, let library = libraries.first {
-                store.setLibraryFollowsSource(sourceID: sourceID, libraryID: library.id)
+                // ABS 的整源默认有声书仍会推断单集，只有明确的库选择能覆盖它。
+                if library.kind == .podcasts, wholeChoice == .spokenWord {
+                    store.setLibraryKind(.spokenWord, sourceID: sourceID, libraryID: library.id, marksPodcastDecision: true)
+                } else {
+                    store.setLibraryFollowsSource(sourceID: sourceID, libraryID: library.id)
+                }
             }
         }
         guard librariesLoad == .loaded, !mergesSingleLibrary else { return }

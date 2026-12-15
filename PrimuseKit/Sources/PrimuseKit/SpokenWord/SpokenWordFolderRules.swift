@@ -331,7 +331,11 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
     private let rootKinds: [String: [String: ListeningContentKind]]
     private let wholeSources: [String: ListeningContentKind]
     private let audiobookshelfSourceIDs: Set<String>
-    private let libraryKinds: [String: [String: ListeningContentKind]]
+    private struct LibraryTag: Equatable, Sendable {
+        let kind: ListeningContentKind
+        let explicitBook: Bool
+    }
+    private let libraryKinds: [String: [String: LibraryTag]]
     private let taggedFileKinds: [String: [String: ListeningContentKind]]
 
     public init(
@@ -353,12 +357,13 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
         sources: [LibraryFolderSourceDescriptor],
         declaredSpokenWordSourceIDs: Set<String> = [],
         audiobookshelfSourceIDs: Set<String> = [],
+        hasPodcastDecision: (String, String) -> Bool = { _, _ in false },
         taggedFileKinds: [String: [String: ListeningContentKind]] = [:]
     ) {
         var policies: [String: LibraryFolderPathPolicy] = [:]
         var rootKinds: [String: [String: ListeningContentKind]] = [:]
         var wholeSources = Dictionary(uniqueKeysWithValues: declaredSpokenWordSourceIDs.map { ($0, ListeningContentKind.spokenWord) })
-        var libraryKinds: [String: [String: ListeningContentKind]] = [:]
+        var libraryKinds: [String: [String: LibraryTag]] = [:]
         for source in sources {
             guard let tags = folderTags[source.sourceID], !tags.isEmpty else { continue }
             if SpokenWordFolderTag.supportsTags(source) {
@@ -383,7 +388,9 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
                     if path == SpokenWordFolderTag.wholeSourcePath {
                         wholeSources[source.sourceID] = kind
                     } else if let libraryID = SpokenWordFolderTag.libraryID(fromTagPath: path) {
-                        libraryKinds[source.sourceID, default: [:]][libraryID] = kind
+                        let explicitBook = kind == .spokenWord && audiobookshelfSourceIDs.contains(source.sourceID)
+                            && hasPodcastDecision(source.sourceID, libraryID)
+                        libraryKinds[source.sourceID, default: [:]][libraryID] = LibraryTag(kind: kind, explicitBook: explicitBook)
                     }
                 }
             }
@@ -410,7 +417,7 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
         rootKinds: [String: [String: ListeningContentKind]],
         wholeSources: [String: ListeningContentKind],
         audiobookshelfSourceIDs: Set<String>,
-        libraryKinds: [String: [String: ListeningContentKind]],
+        libraryKinds: [String: [String: LibraryTag]],
         taggedFileKinds: [String: [String: ListeningContentKind]]
     ) -> String {
         guard !policies.isEmpty || !wholeSources.isEmpty || !audiobookshelfSourceIDs.isEmpty
@@ -448,7 +455,10 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
             guard let libs = libraryKinds[sourceID] else { continue }
             write("\u{1}\(sourceID)")
             for libID in libs.keys.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
-                if let kind = libs[libID] { write("\u{2}\(libID)=\(kind.rawValue)") }
+                if let tag = libs[libID] {
+                    write("\u{2}\(libID)=\(tag.kind.rawValue)")
+                    if tag.explicitBook { write("\u{3}book") }
+                }
             }
         }
         write("\u{0}F:")
@@ -467,7 +477,9 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
     }
 
     public func kind(sourceID: String, filePath: String, serverLibraryID: String? = nil) -> ListeningContentKind? {
-        let kind = taggedKind(sourceID: sourceID, filePath: filePath, serverLibraryID: serverLibraryID)
+        let tag = serverLibraryID.flatMap { libraryKinds[sourceID]?[$0] }
+        if let tag, tag.explicitBook { return .spokenWord }
+        let kind = tag?.kind ?? taggedKind(sourceID: sourceID, filePath: filePath)
         // 旧版给 ABS 书库和播客库都存了有声书标签。已入库的单集引用保留了服务端的类型。
         if kind == .spokenWord, audiobookshelfSourceIDs.contains(sourceID),
            filePath.contains("/episodes/"),
@@ -477,8 +489,7 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
         return kind
     }
 
-    private func taggedKind(sourceID: String, filePath: String, serverLibraryID: String?) -> ListeningContentKind? {
-        if let serverLibraryID, let kind = libraryKinds[sourceID]?[serverLibraryID] { return kind }
+    private func taggedKind(sourceID: String, filePath: String) -> ListeningContentKind? {
         if let kind = taggedFileKinds[sourceID]?[filePath] { return kind }
         if let policy = policies[sourceID] {
             let placement = policy.placement(for: filePath)

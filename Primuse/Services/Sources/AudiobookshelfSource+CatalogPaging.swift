@@ -110,7 +110,7 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
             maximumItems: min(rows.count, remaining, widest)
         )
         let chosen = Array(rows.prefix(take))
-        let expansion = try await client.expandedCatalogItems(ids: chosen.filter(\.needsExpandedFetch).map(\.id))
+        let expansion = try await client.expandedCatalogItems(for: chosen)
         var songs: [ConnectorScannedSong] = []
         for row in chosen {
             guard let item = row.needsExpandedFetch ? expansion.items[row.id] : row else { continue }

@@ -1,5 +1,5 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
-Primuse/App/AppServices.swift	3333
+Primuse/App/AppServices.swift	3331
 Primuse/App/CarPlaySceneDelegate.swift	2891
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3621
@@ -170,7 +170,7 @@ PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017
-PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1599
+PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1587
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
 PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift	1733
 PrimuseKit/Sources/PrimuseKit/Streaming/FnMusicAPIProtocol.swift	1139
@@ -201,7 +201,7 @@ PrimuseTV/Model/TVArtwork.swift	2069
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	10132
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1061
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3502
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3499
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1191
 PrimuseTV/Views/TVAISettingsView.swift	1254

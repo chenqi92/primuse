@@ -2661,10 +2661,7 @@ extension TVSourceScanner {
     ) async {
         guard let lister = connector as? any ServerLibraryListingConnector,
               let libraries = await lister.takeObservedServerLibraries() else { return }
-        let defaults = libraries.filter(\.defaultsToSpokenWord).map(\.id)
-        await MainActor.run {
-            SpokenWordStore.shared.registerDefaultSpokenWordLibraries(sourceID: sourceID, libraryIDs: defaults)
-        }
+        await SpokenWordStore.shared.registerDefaultSpokenWordLibraries(sourceID: sourceID, libraries: libraries)
     }
 
     /// Subsonic / Navidrome / Airsonic / Gonic:同一份 `SubsonicSource`。

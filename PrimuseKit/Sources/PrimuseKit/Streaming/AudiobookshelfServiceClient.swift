@@ -273,7 +273,10 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         let metadata = media["metadata"] as? [String: Any] ?? [:]
         self.id = id
         self.libraryID = absNonemptyString(json["libraryId"]) ?? ""
-        self.mediaType = absNonemptyString(json["mediaType"])?.lowercased() == "podcast" ? .podcast : .book
+        let declared = absNonemptyString(json["mediaType"])?.lowercased()
+        let episodeRows = media["episodes"] as? [[String: Any]]
+        let episodeCount = absInt(media["numEpisodes"])
+        self.mediaType = declared == "podcast" || (declared == nil && (episodeRows != nil || episodeCount != nil)) ? .podcast : .book
         self.title = absNonemptyString(metadata["title"]) ?? id
         self.subtitle = absNonemptyString(metadata["subtitle"])
         self.description = absNonemptyString(metadata["description"]) ?? absNonemptyString(metadata["descriptionPlain"])
@@ -302,7 +305,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.chapters = (media["chapters"] as? [[String: Any]])?
             .compactMap(AudiobookshelfChapter.init(json:))
             .sorted { $0.start < $1.start } ?? []
-        self.episodes = (media["episodes"] as? [[String: Any]])?
+        self.episodes = episodeRows?
             .compactMap(AudiobookshelfEpisode.init(json:))
             .sorted { lhs, rhs in
                 if let l = lhs.publishedAt, let r = rhs.publishedAt, l != r { return l < r }
@@ -317,8 +320,8 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
             self.mediaIsComplete = media["audioFiles"] is [[String: Any]]
             self.reportedAudioFileCount = absInt(media["numTracks"]) ?? absInt(media["numAudioFiles"])
         case .podcast:
-            self.mediaIsComplete = media["episodes"] is [[String: Any]]
-            self.reportedAudioFileCount = absInt(media["numEpisodes"])
+            self.mediaIsComplete = episodeRows?.count == episodes.count && (episodeCount ?? 0) <= episodes.count
+            self.reportedAudioFileCount = episodeCount
         }
     }
 
@@ -678,7 +681,7 @@ public enum AudiobookshelfItemScanOutcome: Sendable, Equatable {
 
 public struct AudiobookshelfCatalogPage: Sendable {
     public let items: [AudiobookshelfCatalogItem]
-    public let total: Int
+    public let total: Int?
     public let page: Int
     public let rawCount: Int
     /// 这一页里展开形态没取回来、被跳过的条目数。大于 0 时这一轮走查不完整,调用方不能
@@ -687,7 +690,7 @@ public struct AudiobookshelfCatalogPage: Sendable {
 
     public init(
         items: [AudiobookshelfCatalogItem],
-        total: Int,
+        total: Int?,
         page: Int,
         rawCount: Int,
         unexpandedItemCount: Int = 0
@@ -873,34 +876,14 @@ public actor AudiobookshelfServiceClient {
             throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.responseNotJSON"))
         }
         let listed = results.compactMap(AudiobookshelfCatalogItem.init(json:))
-        let pendingIDs = listed.filter(\.needsExpandedFetch).map(\.id)
-        var expanded: [String: AudiobookshelfCatalogItem] = [:]
-        if !pendingIDs.isEmpty {
-            let outcome = try await expandedItems(ids: pendingIDs)
-            // 一整页要展开的一条都没取回来:服务端这会儿不可用,照旧报错,不当成空页。
-            if outcome.items.isEmpty, let error = outcome.lastError { throw error }
-            expanded = outcome.items
-        }
-        var items: [AudiobookshelfCatalogItem] = []
-        items.reserveCapacity(listed.count)
-        var unexpanded = 0
-        for item in listed {
-            guard item.needsExpandedFetch else {
-                items.append(item)
-                continue
-            }
-            if let full = expanded[item.id] {
-                items.append(full)
-            } else {
-                unexpanded += 1
-            }
-        }
+        let expansion = try await expandedCatalogItems(for: listed)
+        let items = listed.compactMap { $0.needsExpandedFetch ? expansion.items[$0.id] : $0 }
         return AudiobookshelfCatalogPage(
             items: items,
-            total: absInt(dictionary["total"]) ?? items.count,
+            total: absInt(dictionary["total"]),
             page: absInt(dictionary["page"]) ?? page,
             rawCount: results.count,
-            unexpandedItemCount: unexpanded
+            unexpandedItemCount: results.count - items.count
         )
     }
 
@@ -912,7 +895,12 @@ public actor AudiobookshelfServiceClient {
     /// 精简行换成展开形态。先用批量接口一次取一批;服务端没有这个接口、拒绝了它,或某一批
     /// 没取回来,剩下的逐条取(同时几条,各重试一次)。单条取不回来只跳过它,不让一本书拖垮
     /// 整轮扫描;鉴权失败和取消照原样抛出。
-    func expandedItems(ids: [String]) async throws -> ExpansionOutcome {
+    func expandedItems(ids: [String], expectedEpisodes: [String: Int]) async throws -> ExpansionOutcome {
+        func complete(_ item: AudiobookshelfCatalogItem) -> Bool {
+            guard !item.needsExpandedFetch else { return false }
+            guard let expected = expectedEpisodes[item.id] else { return true }
+            return item.mediaType == .podcast && item.episodes.count >= expected
+        }
         var outcome = ExpansionOutcome()
         var remaining = ids
         if !batchExpandUnavailable {
@@ -922,7 +910,7 @@ public actor AudiobookshelfServiceClient {
                 let end = min(start + Self.expandedBatchSize, ids.count)
                 let chunk = Array(ids[start..<end])
                 do {
-                    for item in try await batchItems(ids: chunk) where !item.needsExpandedFetch {
+                    for item in try await batchItems(ids: chunk) where chunk.contains(item.id) && complete(item) {
                         outcome.items[item.id] = item
                     }
                     missed += chunk.filter { outcome.items[$0] == nil }
@@ -952,7 +940,7 @@ public actor AudiobookshelfServiceClient {
                 let (id, result) = finished
                 switch result {
                 case .success(let item):
-                    if let item, !item.needsExpandedFetch { outcome.items[id] = item }
+                    if let item, item.id == id, complete(item) { outcome.items[id] = item }
                 case .failure(let error):
                     if Self.isFatalExpansionError(error) { throw error }
                     outcome.lastError = error
@@ -1059,10 +1047,10 @@ public actor AudiobookshelfServiceClient {
         let payload: Any
         do {
             payload = try await authorizedJSON(path: "\(path)/stats")
-        } catch AudiobookshelfServiceError.badServerResponse(let status) where [404, 405, 501].contains(status) {
+        } catch AudiobookshelfServiceError.badServerResponse(let status) where [403, 404, 405, 501].contains(status) {
+            // 统计权限独立于列表权限；401 仍交给会话层处理。
             return nil
-        } catch AudiobookshelfServiceError.authenticationFailed {
-            // Some servers restrict statistics separately. The item list still checks the account.
+        } catch AudiobookshelfServiceError.invalidResponse {
             return nil
         }
         guard let stats = payload as? [String: Any],

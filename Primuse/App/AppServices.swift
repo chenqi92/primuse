@@ -1671,10 +1671,8 @@ final class AppServices {
             if applyFence() {
                 await ratingSync?.resumeInMirrorRound(sourceID: source.id) { await songModel.acquire(step: "ratings", sourceID: source.id, reason: $0) }
             }
-            // 走查读过的库:服务端标成有声书的那些第一次见到就归到有声,用户改过的不动。
             if let libraries = await manager?.takeObservedServerLibraries(for: source), applyFence() {
-                let defaults = libraries.filter(\.defaultsToSpokenWord).map(\.id)
-                await MainActor.run { SpokenWordStore.shared.registerDefaultSpokenWordLibraries(sourceID: source.id, libraryIDs: defaults) }
+                await SpokenWordStore.shared.registerDefaultSpokenWordLibraries(sourceID: source.id, libraries: libraries)
             }
             // 服务端自己记进度的源(Audiobookshelf):把别的客户端听到的位置带回本机。
             if let manager, let library, await manager.supportsServerListeningProgress(for: source), applyFence() {
