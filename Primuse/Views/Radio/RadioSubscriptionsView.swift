@@ -197,6 +197,7 @@ struct RadioSubscriptionsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(RadioStationsStore.self) private var stationsStore
     @State private var path: [Route] = []
+    @State private var pendingUnsubscribe: RadioSubscription?
 
     /// `initialSubscriptionID` 不为空时直接打开那份订阅的详情；`startsAdding` 为真时
     /// 直接进「添加订阅」，返回键回到订阅列表。
@@ -316,6 +317,18 @@ struct RadioSubscriptionsView: View {
                             isRefreshing: service.isRefreshing(subscription.id)
                         )
                     }
+                    // 列表上就能取消订阅，不用进详情页。左滑只弹确认框、不直接删行，所以不走 destructive 角色（#475）。
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { pendingUnsubscribe = subscription } label: {
+                            Label("radio_subscription_unsubscribe", systemImage: "xmark.circle")
+                        }
+                        .tint(.red)
+                    }
+                    .contextMenu {
+                        Button("radio_subscription_unsubscribe", systemImage: "xmark.circle", role: .destructive) {
+                            pendingUnsubscribe = subscription
+                        }
+                    }
                 }
             } footer: {
                 Text("radio_subscription_auto_update_footer")
@@ -324,6 +337,20 @@ struct RadioSubscriptionsView: View {
         #if os(macOS)
         .listStyle(.inset)
         #endif
+        .confirmationDialog(
+            String(localized: "radio_subscription_unsubscribe_title"),
+            isPresented: Binding(get: { pendingUnsubscribe != nil }, set: { if !$0 { pendingUnsubscribe = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingUnsubscribe
+        ) { subscription in
+            Button("radio_subscription_unsubscribe_keep") { service.unsubscribe(id: subscription.id, keepStations: true) }
+            Button("radio_subscription_unsubscribe_remove", role: .destructive) {
+                service.unsubscribe(id: subscription.id, keepStations: false)
+            }
+            Button("cancel", role: .cancel) {}
+        } message: { _ in
+            Text("radio_subscription_unsubscribe_message")
+        }
     }
 }
 
@@ -1031,21 +1058,7 @@ struct RadioSubscriptionDetailView: View {
                 Text("radio_subscription_groups_as_folders_footer")
             }
 
-            Section {
-                if stations.isEmpty {
-                    Text("radio_subscription_no_stations")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(stations) { station in
-                        stationRow(station)
-                    }
-                }
-            } header: {
-                Text(String(
-                    format: String(localized: "radio_subscription_station_count %lld"),
-                    stations.count
-                ))
-            }
+            RadioSubscriptionStationsSection(subscriptionID: subscriptionID, stations: stations) { toggle($0) }
 
             Section {
                 Button("radio_subscription_unsubscribe", role: .destructive) {
@@ -1068,36 +1081,6 @@ struct RadioSubscriptionDetailView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func stationRow(_ station: RadioStation) -> some View {
-        let isCurrent = player.currentRadioStation?.id == station.id
-        let isPlaying = isCurrent && (player.isPlaying || player.isLoading)
-        return Button {
-            toggle(station)
-        } label: {
-            HStack(spacing: 10) {
-                RadioStationArtworkView(station: station, size: 36, cornerRadius: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(station.name)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(isCurrent ? RadioSpacePalette.accent : .primary)
-                        .lineLimit(1)
-                    Text(station.playbackSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isPlaying ? Color.red : RadioSpacePalette.accent)
-                    .contentTransition(.symbolEffect(.replace))
-                    .pmAnimation(.control, value: isPlaying)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 动作
@@ -1131,24 +1114,15 @@ struct RadioSubscriptionDetailView: View {
     }
 
     private func toggle(_ station: RadioStation) {
-        if let url = station.url,
-           TrustedHTTPTransport.requiresPlainSocket(for: url),
-           let trustTarget = TrustedHTTPTransport.trustTarget(for: url),
-           !SSLTrustStore.allowsInsecureHTTPHostSync(domain: trustTarget) {
-            insecurePrompt = .station(station, host: trustTarget)
-            return
+        if let host = RadioSubscriptionStationPlayback.hostNeedingTrust(station) {
+            insecurePrompt = .station(station, host: host)
+        } else {
+            performToggle(station)
         }
-        performToggle(station)
     }
 
     private func performToggle(_ station: RadioStation) {
-        if player.currentRadioStation?.id == station.id,
-           player.isPlaying || player.isLoading {
-            player.pause()
-        } else {
-            SiriMediaInteractionDonor.donate(station: station)
-            Task { await player.play(station: station, within: stationsStore.stations) }
-        }
+        RadioSubscriptionStationPlayback.toggle(station, player: player, within: stationsStore.stations)
     }
 
     private func copyToPasteboard(_ value: String) {
