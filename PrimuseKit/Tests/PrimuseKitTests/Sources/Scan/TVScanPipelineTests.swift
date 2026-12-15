@@ -3,6 +3,21 @@ import Testing
 @testable import PrimuseKit
 
 struct TVScanPipelineTests {
+    @Test func clearedScopeDoesNotBecomeAWholeDriveRescan() {
+        for type in [MusicSourceType.oneDrive, .baiduPan, .webdav, .s3] {
+            var source = MusicSource(id: "drive", name: "Drive", type: type)
+            #expect(TVScanMode.rescanDirectories(for: source) == ["/"])
+            if type == .s3 {
+                source.extraConfig = MusicSource.encodeS3Region("us-west-2", into: nil)
+                #expect(TVScanMode.rescanDirectories(for: source) == ["/"])
+            }
+            source.extraConfig = MusicSource.encodeScannedDirectories([], into: source.extraConfig, type: type)
+            #expect(TVScanMode.rescanDirectories(for: source).isEmpty)
+            source.extraConfig = MusicSource.encodeScannedDirectories(["/"], into: source.extraConfig, type: type)
+            #expect(TVScanMode.rescanDirectories(for: source) == ["/"])
+        }
+    }
+
     @Test func failedSACDReadPreservesLastVerifiedTracksAndMetadata() throws {
         var prior = Song(id: String(repeating: "a", count: 64), title: "Edited title", trackNumber: 99,
                          duration: 180, fileFormat: .sacdISO, filePath: "album-id", sourceID: "source",

@@ -887,8 +887,8 @@ struct MacDirTreeBrowser: View {
             header
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
 
-            if let errorMessage {
-                errorState(errorMessage)
+            if errorMessage != nil {
+                treeColumn
             } else {
                 HStack(spacing: 0) {
                     treeColumn
@@ -997,7 +997,12 @@ struct MacDirTreeBrowser: View {
 
     private var treeColumn: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            if rootLoading {
+            UnlistedDirectoryRows(source: failureSource, selectedDirectories: $selectedDirectories,
+                                  listedPaths: rows.lazy.map(\.path), currentPath: errorMessage == nil ? effectiveRootSelectionPath : nil)
+                .padding(.horizontal, 16)
+            if let errorMessage {
+                errorState(errorMessage)
+            } else if rootLoading {
                 status(icon: nil, text: String(localized: "loading_directories"))
                     .pmAppearFade(.contentAppear)
             } else if rows.isEmpty, effectiveRootSelectionPath == nil {
@@ -1187,10 +1192,7 @@ struct MacDirTreeBrowser: View {
             // 这次连的是哪个地址 / 针对性提示,都按这一屏的设计语言写,
             // 取值来自与 iOS 同一份 SourceConnectionFailureReport。
             if let address = failureReport.address {
-                Text(verbatim: String(
-                    format: String(localized: "connection_failed_address %@"),
-                    address
-                ))
+                Text(verbatim: String(format: String(localized: "connection_failed_address %@"), address))
                 .font(.system(size: 12))
                 .foregroundStyle(PMColor.textMuted)
                 .multilineTextAlignment(.center)
@@ -1209,10 +1211,7 @@ struct MacDirTreeBrowser: View {
             HStack(spacing: 10) {
                 Button("retry") { Task { await loadRoot() } }
                     .buttonStyle(.bordered)
-                SourceConnectionEditAddressButton(
-                    report: failureReport,
-                    onEditAddress: onEditAddress
-                )
+                SourceConnectionEditAddressButton(report: failureReport, onEditAddress: onEditAddress)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

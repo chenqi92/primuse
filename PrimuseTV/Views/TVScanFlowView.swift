@@ -37,6 +37,7 @@ struct TVScanFlowView: View {
     /// 已勾选的目录,原样保存(顺序即勾选顺序)。上下级覆盖、同一目录的不同写法
     /// 都交给 `SourceDirectorySelectionPolicy`,与手机、Mac 的选择页同一套规则。
     @State private var selected: [String] = []
+    @State private var didEditSelection = false
     /// 勾选时看到的目录名(目录 → 名字),开始扫描时随扫描目录存进源。按文件 ID 寻址的
     /// 网盘里扫描根没有自己的索引行,直接放在所选目录里的有声书要靠这个名字成书。
     @State private var selectedNames: [String: String] = [:]
@@ -303,6 +304,7 @@ struct TVScanFlowView: View {
                                     .tvFont(.caption).foregroundStyle(TVColor.textGhost).padding(.vertical, 16)
                             }
                         }
+                        savedDirectoryRows(directories)
                         TVPagedList(directories, spacing: 8) { _, e, onFocusChanged in
                             folderRow(name: e.name, isUp: false, selectable: true,
                                       state: selectionState(of: e.path, ancestors: parentPaths + [path]),
@@ -456,8 +458,47 @@ struct TVScanFlowView: View {
         return included ? TVColor.textFaint : TVColor.text
     }
 
+    @ViewBuilder
+    private func savedDirectoryRows(_ directories: [TVDirEntry]) -> some View {
+        if parentPaths.isEmpty, !selected.isEmpty, !loading {
+            let paths = SourceDirectorySelectionPolicy.unlistedSelections(
+                selected, listedPaths: directories.lazy.map(\.path), currentPath: browseError == nil ? currentSelectionPath : nil
+            )
+            if !paths.isEmpty {
+                TVEyebrow(text: PMString("ext.tv.scan.selected"))
+                ForEach(Array(paths.enumerated()), id: \.element) { index, saved in
+                    TVFocusButton(radius: 12, action: {
+                        selected.removeAll { SourceDirectorySelectionPolicy.isSamePath($0, saved) }
+                        didEditSelection = true
+                    }) { focused in
+                        HStack {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text(verbatim: savedDirectoryTitle(saved, index: index)).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Image(systemName: "xmark.circle")
+                        }
+                        .tvFont(.body).padding(16)
+                        .background(focused ? Color.clear : TVColor.surfaceSubtle)
+                    }
+                    .accessibilityHint(Text(PMString("ext.tv.scan.uncheck")))
+                }
+            }
+        }
+    }
+
+    private func savedDirectoryTitle(_ path: String, index: Int) -> String {
+        if SourceDirectorySelectionPolicy.isRootPath(path) { return source.name }
+        return selectedNames[path] ?? source.scannedDirectoryDisplayNames[path]
+            ?? (source.type.usesOpaqueDirectoryIdentifiers ? "\(String(localized: "library_browse_folder")) \(index + 1)" : path)
+    }
+
+    private var savesEmptySelection: Bool {
+        didEditSelection && mode == .full && !rereadMetadata && selected.isEmpty && !source.scannedDirectories.isEmpty
+    }
+
     private var summaryPanel: some View {
-        VStack(spacing: 24) {
+        let disabled = scanSelection.isEmpty && !savesEmptySelection
+        return VStack(spacing: 24) {
             if mode == .incremental {
                 Text(TVScanMode.incrementalBody)
                     .tvFont(.caption).foregroundStyle(TVColor.textFaint)
@@ -476,9 +517,7 @@ struct TVScanFlowView: View {
             .background(TVColor.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
 
-            // 什么都没勾时不再悄悄扫描当前目录(在根目录就是整个音乐源):
-            // 「开始扫描」变灰,这里说明要先勾什么。只随勾选变化,不随焦点增删。
-            if scanSelection.isEmpty {
+            if disabled {
                 Text(String(localized: "folder_pick_select_hint"))
                     .tvFont(.caption)
                     .foregroundStyle(TVColor.textFaint)
@@ -500,12 +539,13 @@ struct TVScanFlowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             TVFocusButton(radius: 16, accent: TVColor.brand, scale: 1.05, lift: 4, action: startScan) { f in
-                Label(scanActionTitle, systemImage: "arrow.triangle.2.circlepath")
+                Label(savesEmptySelection ? PMString("ext.tv.sources.form.save") : scanActionTitle,
+                      systemImage: savesEmptySelection ? "checkmark" : "arrow.triangle.2.circlepath")
                     .tvFont(.eyebrow, weight: .bold).foregroundStyle(TVColor.onBrand)
                     .frame(maxWidth: .infinity).padding(.vertical, 20)
-                    .background(TVColor.brand.opacity(scanSelection.isEmpty ? 0.35 : (f ? 1 : 0.88)), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(TVColor.brand.opacity(disabled ? 0.35 : (f ? 1 : 0.88)), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .disabled(scanSelection.isEmpty)
+            .disabled(disabled)
             TVFocusButton(radius: 16, scale: 1.04, lift: 0, action: { dismiss() }) { f in
                 Text(PMString("ext.tv.sources.cancel")).tvFont(.meta, weight: .medium).foregroundStyle(TVColor.text)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -642,6 +682,7 @@ struct TVScanFlowView: View {
         if let name, !name.isEmpty { selectedNames[p] = name }
         // 勾了上级就把它下面单独勾过的目录收起来(扫描本来就会整棵走下去),
         // 与手机、Mac 的选择页一致;被上级覆盖的行勾选框是禁用的。
+        didEditSelection = true
         selected = SourceDirectorySelectionPolicy.normalizedSelections(
             SourceDirectorySelectionPolicy.toggledSelection(selected, path: p),
             for: source.type
@@ -654,6 +695,14 @@ struct TVScanFlowView: View {
     }
 
     private func startScan() {
+        if savesEmptySelection {
+            if store.clearScanDirectories(for: source) {
+                dismiss()
+            } else {
+                browseError = PMString("ext.tv.sources.saveFailed")
+            }
+            return
+        }
         guard let lister else {
             browseError = PMString("ext.tv.scan.connectFailed")
             return

@@ -3,6 +3,29 @@ import Testing
 
 @Suite("Source directory selection")
 struct SourceDirectorySelectionPolicyTests {
+    @Test("Deleted folders remain removable alongside an unexpanded selection")
+    func selectionsWithoutRows() {
+        let saved = ["/Gone", "/Keep", "Missing/", "/Group/Nested", "/Gone/"]
+        let unlisted = SourceDirectorySelectionPolicy.unlistedSelections(saved, listedPaths: ["Keep/", "/Group"])
+        #expect(unlisted == ["/Gone", "Missing/", "/Group/Nested"])
+        var draft = saved
+        for path in unlisted.prefix(2) {
+            draft = SourceDirectorySelectionPolicy.toggledSelection(draft, path: path)
+        }
+        #expect(draft == ["/Keep", "/Group/Nested"])
+        #expect(SourceDirectorySelectionPolicy.unlistedSelections(draft, listedPaths: []) == draft)
+    }
+
+    @Test("An empty listing and opaque IDs never imply a deletion or a root scan")
+    func unlistedIdentifiers() {
+        let saved = ["id-A", "id-B"]
+        #expect(SourceDirectorySelectionPolicy.unlistedSelections(saved, listedPaths: ["id-A2"]) == saved)
+        let removed = saved.reduce(saved) { SourceDirectorySelectionPolicy.toggledSelection($0, path: $1) }
+        #expect(SourceDirectorySelectionPolicy.normalizedSelections(removed, for: .oneDrive).isEmpty)
+        #expect(SourceDirectorySelectionPolicy.unlistedSelections(["", "/"], listedPaths: []).isEmpty)
+        #expect(SourceDirectorySelectionPolicy.unlistedSelections(["", "/"], listedPaths: [], currentPath: nil) == [""])
+    }
+
     @Test("Creation continues only for directory-scoped sources")
     func creationDirectorySelectionPolicy() {
         let expected: Set<MusicSourceType> = [

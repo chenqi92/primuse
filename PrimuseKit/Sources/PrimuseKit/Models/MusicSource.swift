@@ -538,8 +538,10 @@ public extension MusicSource {
     }
 
     /// User-selected scan directories persisted in `extraConfig`.
-    var scannedDirectories: [String] {
-        MusicSource.decodeScannedDirectories(extraConfig, type: type)
+    var scannedDirectories: [String] { Self.decodeScannedDirectories(extraConfig, type: type) }
+
+    var hasStoredDirectorySelection: Bool {
+        type == .s3 ? Self.decodeS3Config(extraConfig).dirs != nil : extraConfig != nil
     }
 
     /// S3 region persisted in `extraConfig`; nil for non-S3 sources.
@@ -606,11 +608,8 @@ private struct S3ExtraConfig: Codable {
 
 private extension MusicSource {
     static func decodeS3Config(_ config: String?) -> S3ExtraConfig {
-        guard let config, let data = config.data(using: .utf8),
-              let cfg = try? JSONDecoder().decode(S3ExtraConfig.self, from: data) else {
-            return S3ExtraConfig()
-        }
-        return cfg
+        guard let data = config?.data(using: .utf8) else { return S3ExtraConfig() }
+        return (try? JSONDecoder().decode(S3ExtraConfig.self, from: data)) ?? S3ExtraConfig()
     }
 }
 

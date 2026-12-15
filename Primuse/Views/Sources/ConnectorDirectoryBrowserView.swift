@@ -1,6 +1,63 @@
 import SwiftUI
 import PrimuseKit
 
+/// 没有对应浏览行的已选目录（包括尚未展开的子目录）仍能从扫描范围移除。
+struct UnlistedDirectoryRows: View {
+    let source: MusicSource?
+    @Binding var selectedDirectories: [String]
+    let paths: [String]
+
+    init(source: MusicSource?, selectedDirectories: Binding<[String]>,
+         listedPaths: some Sequence<String>, currentPath: String?) {
+        self.source = source
+        _selectedDirectories = selectedDirectories
+        paths = SourceDirectorySelectionPolicy.unlistedSelections(
+            selectedDirectories.wrappedValue, listedPaths: listedPaths, currentPath: currentPath
+        )
+    }
+
+    private func directoryTitle(_ path: String, index: Int, names: [String: String]) -> String {
+        guard let source else { return path }
+        if SourceDirectorySelectionPolicy.isRootPath(path) { return source.name }
+        return source.scannedDirectoryDisplayNames[path] ?? names[path]
+            ?? SourceDirectoryLabelPolicy.readableFallback(path: path, sourceType: source.type)
+            ?? "\(String(localized: "library_browse_folder")) \(index + 1)"
+    }
+
+    var body: some View {
+        if !paths.isEmpty {
+            let names = source.flatMap { $0.type.isCloudDrive ? CloudDirectoryNameStore.displayNames(for: $0.id) : nil } ?? [:]
+            ForEach(Array(paths.enumerated()), id: \.element) { index, path in
+                let title = directoryTitle(path, index: index, names: names)
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                        if title != path, path.contains("/"), source?.type.usesOpaqueDirectoryIdentifiers != true {
+                            Text(verbatim: path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        pmWithAnimation(.list) {
+                            selectedDirectories.removeAll { SourceDirectorySelectionPolicy.isSamePath($0, path) }
+                        }
+                    } label: {
+                        Label("remove", systemImage: "xmark.circle.fill")
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(Text(verbatim: title))
+                    .accessibilityIdentifier("source.files.removeSelection")
+                }
+            }
+        }
+    }
+}
+
 struct ConnectorDirectoryBrowserView: View {
     let source: MusicSource
     let connector: any MusicSourceConnector
@@ -254,11 +311,11 @@ struct ConnectorDirectoryBrowserView: View {
     private var selectionChips: [BrowserSelectionChip] {
         let tagsSupported = SpokenWordFolderTag.supportsFolderTags(for: source.type)
         let cloudNames = source.type.isCloudDrive ? CloudDirectoryNameStore.displayNames(for: source.id) : [:]
-        return selectedDirectories.map { path in
+        return selectedDirectories.enumerated().map { index, path in
             let title = source.scannedDirectoryDisplayNames[path]
                 ?? cloudNames[path]
                 ?? SourceDirectoryLabelPolicy.readableFallback(path: path, sourceType: source.type)
-                ?? path
+                ?? "\(String(localized: "library_browse_folder")) \(index + 1)"
             return BrowserSelectionChip(
                 id: path,
                 // S3 的桶根存成 "",同样显示成源本身的名字。

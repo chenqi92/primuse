@@ -4786,6 +4786,17 @@ extension TVStore {
         )
     }
 
+    func clearScanDirectories(for original: MusicSource) -> Bool {
+        guard canMutateLibrary, activeScanSourceID != original.id,
+              let current = source(id: original.id), !current.isDeleted, !current.scannedDirectories.isEmpty,
+              current.scannedDirectories == original.scannedDirectories else { return false }
+        guard (try? sourcesStore.updateDurably(current.id, mutate: {
+            $0.extraConfig = MusicSource.encodeScannedDirectories([], into: $0.extraConfig, type: $0.type)
+        })) == true else { return false }
+        afterSourceMutation()
+        return true
+    }
+
     private func afterSourceMutation() {
         refreshVisibility()
         sourcesRevision += 1
@@ -5775,19 +5786,13 @@ extension TVStore {
     @discardableResult
     private func startSourceBatchScan(rereadMetadata: Bool, after previous: Task<Void, Never>? = nil) -> Int {
         let targets = sourcesStore.allSources.filter {
-            !$0.isDeleted
-                && $0.isEnabled
-                && canScanOnTV($0)
-                && !locallyRemovedSourceIDs.contains($0.id)
+            !$0.isDeleted && $0.isEnabled && canScanOnTV($0) && !locallyRemovedSourceIDs.contains($0.id)
+                && (TVSourceScanner.serverCatalogTypes.contains($0.type) || !TVScanMode.rescanDirectories(for: $0).isEmpty)
         }
         guard !targets.isEmpty else { return 0 }
         let batch = UUID()
         rereadAllTagsBatch = batch
-        rereadAllTagsProgress = TVRereadAllTagsProgress(
-            index: 0,
-            total: targets.count,
-            sourceName: targets[0].name
-        )
+        rereadAllTagsProgress = TVRereadAllTagsProgress(index: 0, total: targets.count, sourceName: targets[0].name)
         rereadAllTagsTask = Task { [weak self] in
             defer {
                 if let self, self.rereadAllTagsBatch == batch {
@@ -5799,23 +5804,18 @@ extension TVStore {
             for (offset, source) in targets.enumerated() {
                 guard let self, !Task.isCancelled else { return }
                 self.rereadAllTagsProgress = TVRereadAllTagsProgress(
-                    index: offset + 1,
-                    total: targets.count,
-                    sourceName: source.name
+                    index: offset + 1, total: targets.count, sourceName: source.name
                 )
                 // 扫描器一次只放一个源;用户手动扫着某个源时等它扫完,而不是跳过这个源。
                 if let running = self.scanTask { _ = await running.value }
                 guard !Task.isCancelled else { return }
+                guard let source = self.source(id: source.id), source.isEnabled, !source.isDeleted else { continue }
                 if TVSourceScanner.serverCatalogTypes.contains(source.type) {
                     _ = await self.runServerCatalogScan(source: source, rereadMetadata: rereadMetadata)
-                } else if let lister = self.makeLister(for: source) {
-                    let dirs = source.scannedDirectories.isEmpty ? ["/"] : source.scannedDirectories
-                    _ = await self.runScan(
-                        source: source,
-                        lister: lister,
-                        dirs: dirs,
-                        rereadMetadata: rereadMetadata
-                    )
+                } else {
+                    let dirs = TVScanMode.rescanDirectories(for: source)
+                    guard !dirs.isEmpty, let lister = self.makeLister(for: source) else { continue }
+                    _ = await self.runScan(source: source, lister: lister, dirs: dirs, rereadMetadata: rereadMetadata)
                 }
             }
         }

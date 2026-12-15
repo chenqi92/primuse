@@ -91,12 +91,7 @@ struct SourceFilesRootPage: View {
     }
 
     var body: some View {
-        SourceFolderPage(
-            source: source,
-            location: .root(for: source),
-            model: model,
-            actions: actions
-        )
+        SourceFolderPage(source: source, location: .root(for: source), model: model, actions: actions)
         .sourceStorageUsage(model.storage, songCount: source.songCount)
         .onAppear {
             guard startsScopeEditing, !appliedInitialScopeEditing,
@@ -143,7 +138,6 @@ struct SourceFolderPage: View {
     @State private var canMutateFolders = false
     @State private var folderAction: SourceFolderAction?
     /// 根页只列已添加的目录时不去列整个源;点「管理」要勾选时才列。
-    @State private var hasRequestedListing = false
 
     private var current: MusicSource {
         sourcesStore.source(id: source.id) ?? source
@@ -181,9 +175,7 @@ struct SourceFolderPage: View {
 
     var body: some View {
         let current = current
-        let scope = SourceFolderScope.resolve(
-            path: location.path, ancestors: location.ancestors, source: current
-        )
+        let scope = SourceFolderScope.resolve(path: location.path, ancestors: location.ancestors, source: current)
         let isEditingScope = isEditingScope
         List {
             if location.isRoot {
@@ -236,7 +228,7 @@ struct SourceFolderPage: View {
         }
         .onChange(of: showsSelectedDirectoriesOnly) { _, selectedOnly in
             // 点了「管理」、要勾选了,这时才列整个源。
-            if !selectedOnly, !hasRequestedListing { load() }
+            if !selectedOnly { load() }
         }
         .onDisappear {
             loadTask?.cancel()
@@ -634,9 +626,18 @@ struct SourceFolderPage: View {
 
     // MARK: 勾选扫描目录
 
-    /// 勾选时顶上那一段:这一层自己能勾就给一行「当前目录」,下面一句说明。
+    @ViewBuilder
+    private var unlistedSelections: some View {
+        if location.isRoot {
+            let folders = if case .loaded(let listing) = phase { listing.folders } else { [SourceFileBrowserPolicy.Entry]() }
+            UnlistedDirectoryRows(source: current, selectedDirectories: scopeSelection,
+                                  listedPaths: folders.lazy.map(\.path), currentPath: currentSelectablePath)
+        }
+    }
+
     private var scopeEditingSection: some View {
         Section {
+            unlistedSelections
             if let path = currentSelectablePath {
                 DirectoryCheckRow(
                     name: String(localized: "current_directory"), subtitle: currentDirectorySubtitle, path: path,
@@ -667,10 +668,7 @@ struct SourceFolderPage: View {
     /// 这一层「当前目录」勾的是哪条路径。根目录本来不能勾的源,已存的选择里有根
     /// (比如电视端存的「整个音乐源」)时也给出来,好让它能被取消。和选目录页同一套规则。
     private var currentSelectablePath: String? {
-        if let selectable = SourceDirectorySelectionPolicy.selectableCurrentPath(
-            for: current.type,
-            browserPath: location.path
-        ) {
+        if let selectable = SourceDirectorySelectionPolicy.selectableCurrentPath(for: current.type, browserPath: location.path) {
             return selectable
         }
         guard location.isRoot else { return nil }
@@ -804,7 +802,6 @@ struct SourceFolderPage: View {
     // MARK: 动作
 
     private func load() {
-        hasRequestedListing = true
         loadTask?.cancel()
         let source = current
         let path = SourceDirectorySelectionPolicy.connectorPath(for: source.type, browserPath: location.path)

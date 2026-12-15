@@ -204,6 +204,20 @@ public enum SourceDirectorySelectionPolicy {
         return left == right
     }
 
+    /// 只找出当前没有对应勾选行的选择。未展开的子目录和已删除的目录都可能在这里，
+    /// 不能据此推断远端删除。只为已选项分配空间，保留原来的顺序和写法。
+    public static func unlistedSelections(
+        _ selections: [String], listedPaths: some Sequence<String>, currentPath: String? = "/"
+    ) -> [String] {
+        var remaining = Set(selections.map(canonicalPath))
+        if let currentPath { remaining.remove(canonicalPath(currentPath)) }
+        for path in listedPaths {
+            if remaining.isEmpty { break }
+            remaining.remove(canonicalPath(path))
+        }
+        return selections.filter { remaining.remove(canonicalPath($0)) != nil }
+    }
+
     /// 勾选/取消一条目录。按规范化后的路径比较,所以电视端存的 "/Music"
     /// 和手机端 S3 存的 "Music/" 是同一个目录。
     public static func toggledSelection(_ directories: [String], path: String) -> [String] {

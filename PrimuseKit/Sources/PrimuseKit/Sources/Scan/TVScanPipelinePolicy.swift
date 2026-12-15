@@ -13,6 +13,17 @@ public enum TVScanMode: String, Sendable {
         PMString("ext.tv.scan.incrementalBody")
     }
 
+    /// 没配置过扫描范围的旧来源沿用根目录；明确保存了空选择的来源等用户重新选择。
+    public static func rescanDirectories(for source: MusicSource) -> [String] {
+        let dirs = source.scannedDirectories
+        guard dirs.isEmpty else { return dirs }
+        if source.type.continuesToDirectorySelectionAfterCreation, !source.usesGoogleDrivePickedFiles,
+           source.hasStoredDirectorySelection {
+            return []
+        }
+        return ["/"]
+    }
+
     public func savedDirectories(previous: [String], scanned: [String], sourceType: MusicSourceType) -> [String] {
         SourceDirectorySelectionPolicy.normalizedSelections(
             self == .incremental ? previous + scanned : scanned, for: sourceType
