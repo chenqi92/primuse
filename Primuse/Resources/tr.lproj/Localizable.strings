@@ -6457,6 +6457,9 @@
 "playback_range_clear" = "Aralığı Kaldır";
 "playback_range_footer" = "Açıkken bu şarkı başlangıç zamanından çalmaya başlar, bitiş zamanında bitmiş sayılır ve sıradaki şarkı çalar. Birini tekrarla bu aralığı yeniden çalar. Şarkı sözleri ve ilerleme yine şarkının tamamının süresini izler.";
 "playback_range_unknown_duration" = "Bu şarkının uzunluğu henüz bilinmiyor. Bir kez çalın, sonra aralığı ayarlayın.";
+"playback_range_measuring_duration" = "Bu şarkının uzunluğu okunuyor…";
+"playback_range_preview_waiting" = "Bu şarkı hâlâ yükleniyor ve henüz o noktaya atlayamıyor. Önizleme mümkün olur olmaz başlar.";
+"playback_range_preview_outside" = "Bu şarkıda Çalma Aralığı açık, bu yüzden yalnızca o kısım çalınır. Burayı dinlemek için Çalma Aralığı sekmesinde “Yalnızca Bu Aralığı Çal” seçeneğini kapatın.";
 "playback_range_nudge_earlier" = "1 Saniye Önce";
 "playback_range_nudge_later" = "1 Saniye Sonra";
 "playback_range_turn_on %@" = "Çalma Aralığını Aç (%@)";

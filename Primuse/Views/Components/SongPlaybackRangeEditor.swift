@@ -28,6 +28,8 @@ struct SongPlaybackRangeEditor: View {
     @State private var hasStoredRange: Bool
     /// 铃声与导出那页选的一段;只在这个面板里。
     @State private var clipDraft: SongPlaybackRange
+    /// 曲库里没有时长时打开后补读标签量出来的(`SongRangeUnknownLength`)。
+    @State private var measuredDuration: TimeInterval = 0
     @State private var highlightTask: Task<Void, Never>?
     @State private var locatingPurpose: Purpose?
     @State private var highlightNotice: String?
@@ -102,14 +104,12 @@ struct SongPlaybackRangeEditor: View {
     private var isCurrentSong: Bool { player.currentSong?.id == song.id }
     private var supportsPlaybackRangeEditing: Bool { SongPlaybackRangeAvailability.supports(song) }
 
-    /// 曲库里记的时长;还没有时用播放器这次量到的。
+    /// 曲库里记的时长;还没有时用打开后量出来的,或者播放器这次量到的。
     private var songDuration: TimeInterval {
-        if song.duration > 0 { return song.duration }
-        if isCurrentSong, let current = player.currentSong {
-            let whole = current.withoutAppliedPlaybackRange.duration
-            return whole > 0 ? whole : player.duration
-        }
-        return 0
+        let playing = isCurrentSong ? player.currentSong?.withoutAppliedPlaybackRange.duration : nil
+        return SongRangeEditorPolicy.editorDuration(
+            stored: song.duration, measured: measuredDuration, playing: playing.map { $0 > 0 ? $0 : player.duration }
+        )
     }
 
     var body: some View {
@@ -118,24 +118,10 @@ struct SongPlaybackRangeEditor: View {
             if !supportsPlaybackRangeEditing {
                 purpose = .clip
             }
-            // 曲库里还没有时长、打开时才从播放器知道的那种,结束点补成整首。
-            if draft.end <= 0, songDuration > 0 {
-                draft = SongPlaybackRangePolicy.initialRange(songDuration: songDuration)
-            }
-            if !supportsPlaybackRangeEditing, isCurrentSong, songDuration > 0, player.currentTime > 1,
-               let centered = AudioClipExportPolicy.centeredClipRange(
-                   around: player.currentTime,
-                   songDuration: songDuration
-               ) {
-                clipDraft = centered
-            } else if clipDraft.end <= 0, songDuration > 0 {
-                clipDraft = SongPlaybackRange(
-                    start: 0,
-                    end: min(songDuration, AudioClipExportPolicy.ringtoneMaximumLength),
-                    isEnabled: true
-                )
-            }
+            fillDraftsOnceLengthIsKnown()
         }
+        // 打开时还不知道多长、量出来或放起来才知道的:两页的选段这时才补上。
+        .onChange(of: songDuration > 0) { _, known in if known { fillDraftsOnceLengthIsKnown() } }
         .onDisappear {
             highlightTask?.cancel()
             exportTask?.cancel()
@@ -170,10 +156,24 @@ struct SongPlaybackRangeEditor: View {
                 clipPage
             }
         } else {
-            Text("playback_range_unknown_duration")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            SongRangeUnknownLength(song: song, measuredDuration: $measuredDuration)
+        }
+    }
+
+    /// 曲库里还没有时长、打开时才从播放器知道或后来量出来的那种:时间段补成整首;铃声与导出那页按设过的
+    /// 时间段、记过的高潮或开头 30 秒补上(有声内容正在放时围着播放头取一段)。
+    private func fillDraftsOnceLengthIsKnown() {
+        guard songDuration > 0 else { return }
+        if draft.end <= 0 {
+            draft = SongPlaybackRangePolicy.initialRange(songDuration: songDuration)
+        }
+        if !supportsPlaybackRangeEditing, isCurrentSong, player.currentTime > 1,
+           let centered = AudioClipExportPolicy.centeredClipRange(around: player.currentTime, songDuration: songDuration) {
+            clipDraft = centered
+        } else if clipDraft.end <= 0 {
+            var measured = song
+            measured.duration = songDuration
+            clipDraft = Self.initialClip(for: measured, stored: SongPlaybackRangeStore.shared.range(for: song))
         }
     }
 
@@ -284,7 +284,7 @@ struct SongPlaybackRangeEditor: View {
     @ViewBuilder
     private var playbackRangePage: some View {
         rangeCard
-        if isCurrentSong { previewButtons(for: draft) }
+        SongRangePreviewButtons(song: song, range: draft, isEditingPlayRange: true)
         Text("playback_range_footer")
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -345,7 +345,7 @@ struct SongPlaybackRangeEditor: View {
     @ViewBuilder
     private var clipPage: some View {
         clipCard
-        if isCurrentSong { previewButtons(for: clipDraft) }
+        SongRangePreviewButtons(song: song, range: clipDraft)
         exportSection
     }
 
@@ -564,22 +564,6 @@ struct SongPlaybackRangeEditor: View {
         }
     }
 
-    private func previewButtons(for range: SongPlaybackRange) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                player.seek(to: range.start, startPlaying: true)
-            } label: {
-                Label(String(localized: "playback_range_preview_start"), systemImage: "play.fill")
-            }
-            Button {
-                player.seek(to: max(range.start, range.end - 5), startPlaying: true)
-            } label: {
-                Label(String(localized: "playback_range_preview_end"), systemImage: "forward.end.fill")
-            }
-        }
-        .rangeEditorButtonStyle(small: false)
-    }
-
     // MARK: - Actions
 
     private func move(_ edge: SongPlaybackRangePolicy.Edge, to value: TimeInterval) {
@@ -774,22 +758,6 @@ private struct RangeEditorCardBackground: ViewModifier {
         content.pmCard(cornerRadius: PMRadius.l, overOpaqueBackground: true)
         #else
         content.background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        #endif
-    }
-}
-
-private extension View {
-    /// 面板里的小按钮: Mac 上是弹框统一的按钮, 不混系统的带边框按钮。
-    @ViewBuilder
-    func rangeEditorButtonStyle(small: Bool = true) -> some View {
-        #if os(macOS)
-        buttonStyle(.macSheet)
-        #else
-        if small {
-            buttonStyle(.bordered).controlSize(.small)
-        } else {
-            buttonStyle(.bordered)
-        }
         #endif
     }
 }

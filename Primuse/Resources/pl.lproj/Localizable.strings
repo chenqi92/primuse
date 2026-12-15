@@ -6457,6 +6457,9 @@
 "playback_range_clear" = "Usuń zakres";
 "playback_range_footer" = "Po włączeniu ten utwór zaczyna się od czasu początku, a po dojściu do czasu końca uznaje się go za odtworzony i włącza się następny. Powtórz jeden odtwarza zakres ponownie. Tekst i postęp nadal odnoszą się do całego utworu.";
 "playback_range_unknown_duration" = "Długość tego utworu nie jest jeszcze znana. Odtwórz go raz, a potem ustaw zakres.";
+"playback_range_measuring_duration" = "Odczytywanie długości tego utworu…";
+"playback_range_preview_waiting" = "Ten utwór wciąż się wczytuje i nie może jeszcze przejść w to miejsce. Odsłuch zacznie się, gdy tylko będzie to możliwe.";
+"playback_range_preview_outside" = "Ten utwór ma włączony zakres odtwarzania, więc gra tylko ta część. Aby odsłuchać to miejsce, wyłącz „Odtwarzaj tylko ten zakres” na karcie „Zakres odtwarzania”.";
 "playback_range_nudge_earlier" = "1 sekundę wcześniej";
 "playback_range_nudge_later" = "1 sekundę później";
 "playback_range_turn_on %@" = "Włącz zakres odtwarzania (%@)";

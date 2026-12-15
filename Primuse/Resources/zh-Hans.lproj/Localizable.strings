@@ -6644,6 +6644,9 @@
 "playback_range_clear" = "清除时间段";
 "playback_range_footer" = "打开后，这首歌从开始时间播起，播到结束时间就算播完，接着播下一首；单曲循环会反复播放这一段。歌词和进度仍按整首歌的时间显示。";
 "playback_range_unknown_duration" = "还不知道这首歌有多长。播放一次后再来设置。";
+"playback_range_measuring_duration" = "正在读取这首歌的时长…";
+"playback_range_preview_waiting" = "这首歌还在加载，暂时跳不过去，能跳时会自动从那里开始试听。";
+"playback_range_preview_outside" = "这首歌开着播放时间段，只会播放那一段。要试听这里，先到「播放时间段」页关掉「只播放这个时间段」。";
 "playback_range_nudge_earlier" = "提前 1 秒";
 "playback_range_nudge_later" = "推后 1 秒";
 "playback_range_turn_on %@" = "打开播放时间段（%@）";

@@ -6552,6 +6552,9 @@
 "playback_range_clear" = "範囲を消去";
 "playback_range_footer" = "オンにすると、この曲は開始時刻から再生され、終了時刻で再生済みになって次の曲に進みます。「1 曲をリピート」ではこの範囲を繰り返します。歌詞と進行状況は曲全体の時間のまま表示されます。";
 "playback_range_unknown_duration" = "この曲の長さがまだわかりません。一度再生してから設定してください。";
+"playback_range_measuring_duration" = "この曲の長さを読み取っています…";
+"playback_range_preview_waiting" = "この曲はまだ読み込み中のため、その位置へはまだ移動できません。移動できるようになるとすぐに試聴を始めます。";
+"playback_range_preview_outside" = "この曲は再生範囲がオンなので、その範囲だけが再生されます。ここを試聴するには、「再生範囲」タブで「この範囲だけ再生」をオフにしてください。";
 "playback_range_nudge_earlier" = "1 秒早く";
 "playback_range_nudge_later" = "1 秒遅く";
 "playback_range_turn_on %@" = "再生範囲をオン（%@）";

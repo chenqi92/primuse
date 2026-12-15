@@ -6551,6 +6551,9 @@
 "playback_range_clear" = "Supprimer la plage";
 "playback_range_footer" = "Une fois activée, ce morceau commence au début de la plage et est considéré comme terminé à sa fin, puis le morceau suivant est lu. « Répéter un titre » rejoue la plage. Les paroles et la progression suivent toujours la durée du morceau entier.";
 "playback_range_unknown_duration" = "La durée de ce morceau n’est pas encore connue. Lisez-le une fois, puis définissez une plage.";
+"playback_range_measuring_duration" = "Lecture de la durée de ce morceau…";
+"playback_range_preview_waiting" = "Ce morceau est encore en cours de chargement et ne peut pas encore aller à cet endroit. L’écoute commencera dès que possible.";
+"playback_range_preview_outside" = "La plage de lecture est activée pour ce morceau : seule cette partie est lue. Pour écouter ce passage, désactivez « Lire uniquement cette plage » dans l’onglet « Plage de lecture ».";
 "playback_range_nudge_earlier" = "1 seconde plus tôt";
 "playback_range_nudge_later" = "1 seconde plus tard";
 "playback_range_turn_on %@" = "Activer la plage de lecture (%@)";

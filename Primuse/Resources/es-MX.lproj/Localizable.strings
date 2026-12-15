@@ -6457,6 +6457,9 @@
 "playback_range_clear" = "Quitar intervalo";
 "playback_range_footer" = "Al activarlo, esta canción empieza en el inicio del intervalo y se da por terminada en el fin; luego suena la siguiente. Repetir uno vuelve a reproducir el intervalo. La letra y el progreso siguen el tiempo de la canción completa.";
 "playback_range_unknown_duration" = "Todavía no se conoce la duración de esta canción. Reprodúcela una vez y luego define el intervalo.";
+"playback_range_measuring_duration" = "Leyendo la duración de esta canción…";
+"playback_range_preview_waiting" = "Esta canción todavía se está cargando y aún no puede saltar a ese punto. La vista previa empezará en cuanto se pueda.";
+"playback_range_preview_outside" = "Esta canción tiene activado el intervalo de reproducción, así que solo suena esa parte. Para escuchar esta parte, desactiva “Reproducir solo este intervalo” en la pestaña “Intervalo de reproducción”.";
 "playback_range_nudge_earlier" = "1 segundo antes";
 "playback_range_nudge_later" = "1 segundo después";
 "playback_range_turn_on %@" = "Activar intervalo de reproducción (%@)";

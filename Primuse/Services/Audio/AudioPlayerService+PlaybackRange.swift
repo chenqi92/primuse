@@ -105,6 +105,14 @@ extension AudioPlayerService {
         currentSong?.appliedPlaybackRange?.start ?? 0
     }
 
+    /// 这首此刻跳不动:整首下载起播还没完,或者边下边放的歌还没缓存完整,`seek(to:)` 这时把用户的跳转丢掉。
+    /// Apple Music、投放由各自的播放器去跳,不算。编辑页的试听等它变回 false 再跳。
+    var currentSongSeekIsDeferred: Bool {
+        guard let song = currentSong, !isLiveRadio, !isAppleMusicMode, !isCastingMode else { return false }
+        if activeStreamingDownloadPreparation != nil { return true }
+        return activeDecoderKind == .streaming && completedFullDownloadURL(for: song) == nil
+    }
+
     /// Keeps a seek on the current song inside its playback range.
     func playbackRangeClampedSeekTarget(_ target: TimeInterval) -> TimeInterval {
         guard let applied = currentSong?.appliedPlaybackRange else { return target }
@@ -300,10 +308,9 @@ extension AudioPlayerService {
     /// 跳回靠 seek,seek 此刻不动的时候(整首下载起播还没完、边下边放的歌还没缓存完整)也不行。
     /// 环境音整段循环,不给 A-B。
     var canUseABRepeat: Bool {
-        guard let song = currentSong, !isLiveRadio, !isAppleMusicMode, !isCastingMode,
+        guard currentSong != nil, !isLiveRadio, !isAppleMusicMode, !isCastingMode,
               !isMedleyActive, !isKaraokeSessionActive, !currentItemIsAmbient,
-              activeStreamingDownloadPreparation == nil else { return false }
-        if activeDecoderKind == .streaming, completedFullDownloadURL(for: song) == nil { return false }
+              !currentSongSeekIsDeferred else { return false }
         let range = abRepeatPlayableRange
         return range.upperBound - range.lowerBound >= ABRepeatPolicy.minimumLength
     }

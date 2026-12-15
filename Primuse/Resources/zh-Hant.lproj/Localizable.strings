@@ -6528,6 +6528,9 @@
 "playback_range_clear" = "清除時間段";
 "playback_range_footer" = "開啟後，這首歌從開始時間播起，播到結束時間就算播完，接著播下一首；單曲循環會反覆播放這一段。歌詞與進度仍按整首歌的時間顯示。";
 "playback_range_unknown_duration" = "還不知道這首歌有多長。播放一次後再來設定。";
+"playback_range_measuring_duration" = "正在讀取這首歌的時長…";
+"playback_range_preview_waiting" = "這首歌還在載入，暫時跳不過去，能跳時會自動從那裡開始試聽。";
+"playback_range_preview_outside" = "這首歌開著播放時間段，只會播放那一段。要試聽這裡，先到「播放時間段」頁關掉「只播放這個時間段」。";
 "playback_range_nudge_earlier" = "提前 1 秒";
 "playback_range_nudge_later" = "延後 1 秒";
 "playback_range_turn_on %@" = "開啟播放時間段（%@）";

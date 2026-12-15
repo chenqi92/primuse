@@ -6319,6 +6319,9 @@
 "playback_range_clear" = "Clear Range";
 "playback_range_footer" = "When on, this song starts at the start time and counts as finished at the end time, then the next song plays. Repeat One plays the range again. Lyrics and progress still follow the whole song's timeline.";
 "playback_range_unknown_duration" = "This song's length isn't known yet. Play it once, then set a range.";
+"playback_range_measuring_duration" = "Reading this song's length…";
+"playback_range_preview_waiting" = "This song is still loading and can't jump there yet. The preview starts as soon as it can.";
+"playback_range_preview_outside" = "Play Range is on for this song, so only that part plays. To preview here, turn off Play Only This Range on the Play Range tab.";
 "playback_range_nudge_earlier" = "1 Second Earlier";
 "playback_range_nudge_later" = "1 Second Later";
 "playback_range_turn_on %@" = "Turn On Play Range (%@)";

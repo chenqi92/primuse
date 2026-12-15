@@ -6551,6 +6551,9 @@
 "playback_range_clear" = "Bereich entfernen";
 "playback_range_footer" = "Wenn aktiviert, beginnt dieser Titel bei der Startzeit und gilt bei der Endzeit als beendet; danach folgt der nächste Titel. „Einen Titel wiederholen“ spielt den Bereich erneut. Liedtext und Fortschritt folgen weiterhin der Zeit des ganzen Titels.";
 "playback_range_unknown_duration" = "Die Länge dieses Titels ist noch nicht bekannt. Spiele ihn einmal ab und lege dann einen Bereich fest.";
+"playback_range_measuring_duration" = "Länge dieses Titels wird gelesen …";
+"playback_range_preview_waiting" = "Dieser Titel lädt noch und kann noch nicht an diese Stelle springen. Die Vorschau startet, sobald es geht.";
+"playback_range_preview_outside" = "Für diesen Titel ist der Wiedergabebereich aktiv, daher wird nur dieser Teil abgespielt. Um diese Stelle anzuhören, schalte im Tab „Wiedergabebereich“ die Option „Nur diesen Bereich abspielen“ aus.";
 "playback_range_nudge_earlier" = "1 Sekunde früher";
 "playback_range_nudge_later" = "1 Sekunde später";
 "playback_range_turn_on %@" = "Wiedergabebereich einschalten (%@)";
