@@ -372,12 +372,12 @@ final class TVLibraryStateTests: XCTestCase {
         XCTAssertTrue(store.playResolvedQueue(songIDs: ["first", "second", "third"], shuffled: false, startingAt: "first"))
         XCTAssertEqual(store.nowPlaying.songID, "first")
 
-        let partialPrune = fixture.library.beginScanPruning([third], sourceID: fixture.source.id)
+        let partialPrune = try await fixture.library.beginScanPruning(keeping: [third.id], sourceID: fixture.source.id, removing: 2)
         fixture.library.finishScanPruning(partialPrune)
         XCTAssertEqual(store.nowPlaying.songID, "third")
         XCTAssertTrue(store.queueUpNextIDs.isEmpty)
 
-        let fullPrune = fixture.library.beginScanPruning([], sourceID: fixture.source.id)
+        let fullPrune = try await fixture.library.beginScanPruning(keeping: [], sourceID: fixture.source.id, removing: 1)
         fixture.library.finishScanPruning(fullPrune)
         XCTAssertFalse(store.hasNowPlaying)
         XCTAssertTrue(store.nowPlaying.songID.isEmpty)

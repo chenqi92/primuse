@@ -1729,18 +1729,11 @@ extension TVStore {
               library.song(id: request.songID)?.sourceID == request.source.id else { return }
         resumePlayback()
     }
-    private struct ScanCheckpoint: Codable {
+    private struct ScanCheckpoint: Codable, Sendable {
         let connectionIdentity: String
         let roots: [String]
         let state: SourceScanResumeState
         let localImportDate: Date?
-    }
-    /// 完整列表扫描里没再列到的歌各被看到过几次（`ServerCatalogDeletionConfirmationPolicy`），
-    /// 按源存在扫描断点旁边。连接或扫描目录换了就作废。
-    private struct ScanDeletionEvidence: Codable {
-        let connectionIdentity: String
-        let roots: [String]
-        let missingCounts: [String: Int]
     }
     var canMutateLibrary: Bool {
         library.isReady && !isApplyingSnapshot && !hasPendingSnapshotRecovery && sourcesStore.hasCompleteSnapshot
@@ -3864,6 +3857,7 @@ extension TVStore {
     /// 供 Apple TV 主屏「顶部内容展示」扩展读取。没配 App Group 时发布器自身会跳过。
     func publishTopShelf() {
         topShelfTask?.cancel()
+        guard activeScanSourceID == nil else { return }
         topShelfTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self else { return }
@@ -3984,11 +3978,9 @@ extension TVStore {
                          playbackProgress: fraction(stored, duration: entry.episode.duration), lastListenedAt: stored?.updatedAt,
                          playURL: link.string ?? Self.topShelfLink(host: "podcast", key: "id", entry.episode.id))
         }
-        // 节目归属整份读一次,不在判断每个有进度的单集时重读;发布时由调用方在主线程外读好传进来(`known`)。
-        var podcastShows = known
+        let podcastShows = known ?? topShelfPodcastShowIDs()
         func canResumeLibraryEpisode(_ id: String) -> Bool {
-            if podcastShows == nil { podcastShows = library.localPodcastBookIDs }
-            guard let showID = podcastShows?[id], !progress.isArchived(bookID: showID),
+            guard let showID = podcastShows[id], !progress.isArchived(bookID: showID),
                   progress.finishedDate(forSongID: id) == nil else { return false }
             return library.unobservedVisibleSong(id: id)?.isPlayable == true
         }
@@ -4034,12 +4026,8 @@ extension TVStore {
             if let songID = q("song") {
                 guard library.isReady, !hasPendingSnapshotRecovery else { return }
                 if let showID = library.localPodcastShowID(forSongID: songID) {
-                    let songs = localPodcastShowMembers(showID: showID)
-                    if let book = TVSpokenWordBooks.books(songs: songs, store: .shared).first(where: { $0.id == showID }) {
-                        let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)
-                        let queue = LocalPodcastPlayback.queue(for: book, songs: songs, from: songID, settings: settings)
-                        if playSpokenWordBook(songIDs: queue.map(\.id), startingAt: songID) { return }
-                    }
+                    let queue = localPodcastQueue(showID: showID, from: songID)
+                    if queue.first == songID, playSpokenWordBook(songIDs: queue, startingAt: songID) { return }
                 }
                 if isFinalAttempt || hasSettledRadioList {
                     pendingDeepLink = nil
@@ -4112,8 +4100,7 @@ extension TVStore {
         }
         if url.host == "book", let id = q("id") {
             guard library.isReady else { return }
-            let songs = spokenWordBookMembers(bookID: id)
-            guard let book = TVSpokenWordBooks.books(songs: songs, store: SpokenWordStore.shared).first(where: { $0.id == id }),
+            guard let book = spokenWordPlaybackBook(id: id, kind: .books).book,
                   !SpokenWordStore.shared.isArchived(bookID: id) else {
                 if isFinalAttempt || hasSettledRadioList {
                     pendingDeepLink = nil
@@ -4181,6 +4168,10 @@ extension TVStore {
     /// 再补一次,不依赖那条观察。落地之前资料库仍按旧的隐藏集合显示。
     private func refreshVisibilityOffMain() {
         let hidden = hiddenSourceIDs()
+        if activeScanSourceID != nil, library.isReady, hidden == library.disabledSourceIDs {
+            rebuildLookupCaches()
+            return
+        }
         guard library.isReady, hidden != library.disabledSourceIDs else {
             refreshVisibility()
             return
@@ -4850,6 +4841,7 @@ extension TVStore {
         postScanMaintenance.isPaused = true
         postScanMaintenance.invalidate(sourceID: source.id)
         activeScanSourceID = source.id
+        topShelfTask?.cancel()
         let generation = UUID()
         maintenanceGenerations[source.id] = generation
         scanGeneration = generation
@@ -4863,6 +4855,7 @@ extension TVStore {
         if scanGeneration == generation {
             scanTask = nil
             activeScanSourceID = nil
+            publishTopShelf()
             postScanMaintenance.isPaused = false
             if !committed, scanner.phase == .scanning { scanner.phase = .idle }
         }
@@ -4921,21 +4914,6 @@ extension TVStore {
         plog("📂 TV folder rescan source=\(LogRedactionPolicy.digest(sourceID)) levels=\(anchor.levelsAbove)"
              + " songs=\(before)->\(after) result=\(outcome)")
         return outcome
-    }
-
-    private func folderScanIncoming(_ scanned: [Song], folders: [String], sourceID: String) -> [Song] {
-        var seen = Set(scanned.map(\.id))
-        var incoming = scanned
-        func isOutside(_ song: Song) -> Bool {
-            !folders.contains { TVFolderRescanPolicy.contains(filePath: song.filePath, inDirectory: $0) }
-        }
-        forEachStoredSongInSource(sourceID) { song in
-            if isOutside(song), seen.insert(song.id).inserted { incoming.append(song) }
-            return true
-        }
-        let retainedOutside = library.locallyRemovedEntries(forSourceID: sourceID).lazy.map(\.song).filter(isOutside)
-        for song in retainedOutside where seen.insert(song.id).inserted { incoming.append(song) }
-        return incoming
     }
 
     /// 把攒下的扫描行交给曲库,等上一批后台提交先做完。
@@ -5123,18 +5101,27 @@ extension TVStore {
         publishSpokenWordFolderTopologies()
     }
 
-    /// 这一行和资料库里存着的完全一样(同一身份、同一文件位置):不必再提交。
-    /// 重扫时绝大多数行都是这样 —— 骨架是从库里原样带出来的,复用检查结果的
-    /// 标签阶段又交回同一行 —— 而每次提交都要在主线程上整库合并一遍、再排一次
-    /// 整库索引重建。比对的是库里存的那一行,不是可见集缓存:后者延后发布,
-    /// 拿它比会把刚提交过的改动当成没变。
-    ///
-    /// 这次扫描已经交出去过的 id 一律照常提交:它的前一行可能还在排队、没进库,
-    /// 这时库里那一行是旧的,和旧行相同恰恰说明要把排队的那一行覆盖回来。
-    private func isUnchangedScanRow(_ song: Song) -> Bool {
-        !scanAcceptedSongIDs.contains(song.id)
-            && scanExistingIDsByFile[Self.scanFileIdentity(song)] == song.id
-            && library.matchesStoredSong(song)
+    /// 这一轮已交出的 ID 可能还在排队。即使库里仍是原值也要再提交，覆盖排队的那一行。
+    private func changedScanRows(_ songs: [Song]) async -> [Song] {
+        func canReuse(_ song: Song) -> Bool {
+            !scanAcceptedSongIDs.contains(song.id) && scanExistingIDsByFile[Self.scanFileIdentity(song)] == song.id
+        }
+        guard songs.contains(where: canReuse) else {
+            await Task.yield()
+            return songs
+        }
+        if let lookup = library.rangeLookupOutsideTheModel {
+            let sequence = lookup.pendingWrites.lastSequence
+            let rows = await Task.detached(priority: .utility) { try? lookup.songs(ids: songs.map(\.id)) }.value
+            if let rows, rows.count == songs.count, lookup.pendingWrites.lastSequence == sequence,
+               library.rangeLookupOutsideTheModel?.catalog === lookup.catalog {
+                return zip(songs, library.admittingStoredSongs(rows)).compactMap { song, current in
+                    guard canReuse(song), let current else { return song }
+                    return library.matchesStoredSong(song, current: current) ? nil : song
+                }
+            }
+        }
+        return songs.filter { !canReuse($0) || !library.matchesStoredSong($0) }
     }
 
     private func markSourceLocallyScanned(_ sourceID: String) {
@@ -5145,7 +5132,9 @@ extension TVStore {
     private func acceptScanBatch(_ songs: [Song], sourceID: String, generation: UUID) async throws {
         guard scanGeneration == generation, !locallyRemovedSourceIDs.contains(sourceID),
               sourcesStore.source(id: sourceID)?.isDeleted == false else { throw CancellationError() }
-        let changed = songs.filter { !isUnchangedScanRow($0) }
+        let changed = await changedScanRows(songs)
+        guard scanGeneration == generation, !locallyRemovedSourceIDs.contains(sourceID),
+              sourcesStore.source(id: sourceID)?.isDeleted == false else { throw CancellationError() }
         if changed.count < songs.count {
             scanUnchangedSkippedCount += songs.count - changed.count
             // 没变的行早已在库里落了盘,这个源同样算本机扫过。
@@ -5185,12 +5174,16 @@ extension TVStore {
         defer {
             pendingScanSongs = []
             scanAcceptedSongIDs = []
+            scanExistingIDsByFile = [:]
         }
-        let existingSourceSongs = storedSongsInSource(source.id)
-        scanExistingIDsByFile = Dictionary(
-            existingSourceSongs.map { (Self.scanFileIdentity($0), $0.id) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let existingSourceSongs: [Song]
+        do {
+            (existingSourceSongs, scanExistingIDsByFile) = try await storedSongsInSource(source.id)
+        } catch {
+            if !Task.isCancelled { scanner.phase = .failed(PMString("ext.tv.persistence.failed")) }
+            return false
+        }
+        guard isCurrentScan(source: source, generation: generation) else { return false }
         lastScanFlush = .distantPast
         scanCatalogDeletionHold = nil
         let cred = TVCredentialStore.credential(for: source, bundle: credentialBundle)
@@ -5200,10 +5193,13 @@ extension TVStore {
                 + (mode == .incremental ? "-incremental" : "") + ".json")
         let roots = TVScanPipelinePolicy.normalizedScanRoots(dirs)
         let connection = Self.connectionIdentity(source)
-        let saved = (try? Data(contentsOf: checkpointURL)).flatMap {
-            try? JSONDecoder().decode(ScanCheckpoint.self, from: $0)
-        }
-        let checkpointModifiedAt = try? checkpointURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let (saved, checkpointModifiedAt) = await Task.detached(priority: .utility) {
+            let data = try? Data(contentsOf: checkpointURL)
+            let saved = data.flatMap { try? JSONDecoder().decode(ScanCheckpoint.self, from: $0) }
+            let date = try? checkpointURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return (saved, date)
+        }.value
+        guard isCurrentScan(source: source, generation: generation) else { return false }
         let checkpoint = saved.flatMap {
             folder == nil && !rereadMetadata && $0.connectionIdentity == connection && $0.roots == roots
                 && $0.state.isUsable && !$0.state.pendingDirectories.isEmpty ? $0 : nil
@@ -5219,11 +5215,13 @@ extension TVStore {
         let saveCheckpoint: TVScanCheckpointHandler = { state in
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)
-            try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
             let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state,
                                             localImportDate: source.type == .local ? scanStartedAt : nil)
-            try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
+            try await Task.detached(priority: .utility) {
+                try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
+            }.value
         }
         let result = await scanner.scan(
             source: source,
@@ -5251,27 +5249,14 @@ extension TVStore {
             let currentSource = sourcesStore.source(id: source.id) ?? source
             if isCompleteListing, !GoogleDrivePickedFilesRemovalPolicy.tvScanPrunesMissingSongs(source: currentSource) {
                 plog("⏸ TV scan \(source.name): picked-files source, merging without removals")
-            } else if isCompleteListing {
-                pruningRecovery = library.beginScanPruning(
-                    confirmedScanIncoming(
-                        result.songs,
-                        source: source,
-                        connection: connection,
-                        roots: roots,
-                        evidenceURL: checkpointURL.deletingLastPathComponent()
-                            .appendingPathComponent(TVScanPipelinePolicy.hash32(source.id) + "-missing.json")
-                    ),
-                    sourceID: source.id
-                )
-            } else if let folder, result.canPrune {
-                pruningRecovery = library.beginScanPruning(
-                    folderScanIncoming(result.songs, folders: [folder], sourceID: source.id),
-                    sourceID: source.id
-                )
-            } else if mode == .incremental, result.canPrune, TVFolderRescanPolicy.supports(source.type) {
-                pruningRecovery = library.beginScanPruning(
-                    folderScanIncoming(result.songs, folders: roots, sourceID: source.id),
-                    sourceID: source.id
+            } else if result.canPrune, isCompleteListing || folder != nil ||
+                        (mode == .incremental && TVFolderRescanPolicy.supports(source.type)) {
+                pruningRecovery = try await reconcileScanListing(
+                    result.songs, source: source, generation: generation,
+                    folders: isCompleteListing ? nil : folder.map { [$0] } ?? roots,
+                    connection: connection, roots: roots,
+                    evidenceURL: checkpointURL.deletingLastPathComponent()
+                        .appendingPathComponent(TVScanPipelinePolicy.hash32(source.id) + "-missing.json")
                 )
             }
             let persistence = await scanPersistence(library)
@@ -5340,74 +5325,53 @@ extension TVStore {
         }
     }
 
-    /// 完整列表扫描交给剪枝的歌：这次列到的，加上还在等确认的那些。
-    ///
-    /// 一次少了一大批，和硬盘没挂上、共享文件夹暂时是空的读起来一模一样：照手机的规矩先留着，
-    /// 再完整扫描几次都不在才删；零星删歌照旧一次就删。没有证词文件（第一次扫、缓存被清）时
-    /// 也照这个判，宁可多留一轮。
-    private func confirmedScanIncoming(
-        _ listed: [Song],
-        source: MusicSource,
-        connection: String,
-        roots: [String],
-        evidenceURL: URL
-    ) -> [Song] {
-        // 只在服务端歌单里的歌(`admitCollectionOnlySongs`)不在列表里: 不算缺席、原样带过去;
-        // 列表里出现了的已经是曲库的歌, 不再算仅歌单。
-        let listedIDs = Set(listed.map(\.id))
-        let trackedCollectionOnlyIDs = CollectionOnlySongStore.shared.songIDs(forSourceID: source.id)
-        if !trackedCollectionOnlyIDs.isDisjoint(with: listedIDs) {
-            CollectionOnlySongStore.shared.replace(trackedCollectionOnlyIDs.subtracting(listedIDs), forSourceID: source.id)
-        }
-        let collectionOnlyIDs = trackedCollectionOnlyIDs.subtracting(listedIDs)
-        var collectionOnly: [Song] = []
-        var existing: [Song] = []
-        forEachStoredSongInSource(source.id) { song in
-            if collectionOnlyIDs.contains(song.id) {
-                collectionOnly.append(song)
-            } else {
-                existing.append(song)
+    private func reconcileScanListing(
+        _ listed: [Song], source: MusicSource, generation: UUID, folders: [String]?,
+        connection: String, roots: [String], evidenceURL: URL
+    ) async throws -> MusicLibrary.ScanPruningRecovery? {
+        let id = source.id
+        library.adoptScannedIDsForRetainedSongs(listed, sourceID: id)
+        for _ in 0..<3 {
+            guard let token = await library.settledServerSyncRead(), let catalog = caughtUpCatalog else {
+                throw LibraryCatalogReaderError.unavailable
             }
-            return true
-        }
-        let previous = (try? Data(contentsOf: evidenceURL)).flatMap {
-            try? JSONDecoder().decode(ScanDeletionEvidence.self, from: $0)
-        }
-        let carried = previous.flatMap {
-            $0.connectionIdentity == connection && $0.roots == roots ? $0.missingCounts : nil
-        } ?? [:]
-        let plan = ServerCatalogDeletionConfirmationPolicy.plan(
-            existingSongIDs: Set(existing.map(\.id)),
-            authoritativeSongIDs: Set(listed.map(\.id)),
-            previousMissingCounts: carried,
-            previousEvidenceRevision: nil,
-            currentRevision: nil,
-            authority: .authoritative,
-            removalMode: catalogRemovalMode(for: source.id)
-        )
-        scanCatalogDeletionHold = (source.id, plan.hasPendingConfirmations
-            ? TVCatalogDeletionHold(
-                songCount: plan.pendingSongIDs.count,
-                remainingScans: ServerCatalogDeletionConfirmationPolicy.remainingMassDisappearanceWitnesses(
-                    unresolvedSongIDs: Array(plan.pendingSongIDs),
-                    missingCounts: plan.missingCounts
+            guard isCurrentScan(source: source, generation: generation) else { throw CancellationError() }
+            let tracked = folders == nil ? CollectionOnlySongStore.shared.songIDs(forSourceID: id) : []
+            let mode = catalogRemovalMode(for: id)
+            let retained = library.locallyRemovedEntries(forSourceID: id)
+            let read = Task.detached(priority: .utility) {
+                try Self.scanPruningPlan(
+                    listed, sourceID: id, catalog: catalog, folders: folders, retained: retained, tracked: tracked,
+                    mode: mode, connection: connection, roots: roots, evidenceURL: evidenceURL
                 )
-            )
-            : nil)
-        let evidence = ScanDeletionEvidence(
-            connectionIdentity: connection,
-            roots: roots,
-            missingCounts: plan.missingCounts
-        )
-        // 小源一次扫完、从没存过断点时这个目录还不存在；写不进去就永远只算第一票。
-        try? FileManager.default.createDirectory(
-            at: evidenceURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? JSONEncoder().encode(evidence).write(to: evidenceURL, options: .atomic)
-        guard plan.hasPendingConfirmations else { return listed + collectionOnly }
-        plog("⏸ TV scan \(source.name): keeping \(plan.pendingSongIDs.count) song(s) missing from the listing until another complete scan confirms (mass=\(plan.isMassDisappearance))")
-        return listed + collectionOnly + existing.filter { plan.pendingSongIDs.contains($0.id) }
+            }
+            let plan = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+            guard isCurrentScan(source: source, generation: generation) else { throw CancellationError() }
+            func stillCurrent() -> Bool {
+                library.serverSyncReadToken() == token && mode == catalogRemovalMode(for: id)
+                    && (folders != nil || CollectionOnlySongStore.shared.songIDs(forSourceID: id) == tracked)
+            }
+            guard stillCurrent() else { continue }
+            var recovery: MusicLibrary.ScanPruningRecovery?
+            if plan.removalCount > 0 || plan.staleRetained {
+                do {
+                    recovery = try await library.beginScanPruning(keeping: plan.kept, sourceID: id, removing: plan.removalCount) {
+                        self.isCurrentScan(source: source, generation: generation) && stillCurrent()
+                    }
+                } catch is CancellationError where isCurrentScan(source: source, generation: generation) {
+                    continue
+                }
+            }
+            if let evidence = plan.evidence {
+                if plan.collectionOnly != tracked {
+                    CollectionOnlySongStore.shared.replace(plan.collectionOnly, forSourceID: id)
+                }
+                scanCatalogDeletionHold = (id, plan.hold)
+                await Task.detached(priority: .utility) { evidence.save(to: evidenceURL) }.value
+            }
+            return recovery
+        }
+        throw LibraryCatalogReaderError.unavailable
     }
 
     /// 源页上给不给「服务端删掉的歌」这个选择:和手机一样,只有删歌走证词模型的服务器源。
@@ -5468,8 +5432,12 @@ extension TVStore {
             let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
             if !prepared {
                 if !TVSourceScanner.serverCatalogTypes.contains(source.type) {
+                    let artwork = await Task.detached(priority: .utility) {
+                        SourceArtistArtworkCatalog(sourceID: source.id, index: index)
+                    }.value
+                    guard fence() else { throw CancellationError() }
                     await self.library.updateAutomaticArtistArtworkCatalogOffMain(
-                        SourceArtistArtworkCatalog(sourceID: source.id, index: index),
+                        artwork,
                         isCompleteListing: isCompleteListing, applyFence: fence
                     )
                 }
@@ -5500,7 +5468,11 @@ extension TVStore {
                     throw SourceMaintenanceQueue.Continuation(delay: 5)
                 }
                 let end = min(cursor + 32, songIDs.count)
-                let batch = songIDs[cursor..<end].compactMap { self.library.storedSong(id: $0) }
+                let ids = Array(songIDs[cursor..<end])
+                guard let batch = await self.library.sourceVisibleSongsOffTheMain(source.id, ids: ids) else {
+                    throw SourceMaintenanceQueue.Continuation(delay: 5)
+                }
+                guard fence() else { throw CancellationError() }
                 let failures = try await self.scanner.enrichDeferredMetadata(songs: batch, source: source, credential: credential) { updates in
                     guard fence() else { throw CancellationError() }
                     let current = updates.compactMap { updated -> Song? in
@@ -5551,7 +5523,7 @@ extension TVStore {
               !TVSourceScanner.serverCatalogTypes.contains(source.type),
               let lister = scanner.makeLister(source: source, credential: credential) else { return }
         let sourceID = source.id
-        let snapshot = library.sourceVisibleSongs(sourceID)
+        guard let snapshot = await folderMarkSongs(sourceID: sourceID), fence() else { return }
         let layout = await Task.detached(priority: .utility) {
             MusicLibrary.folderMarkLayout(of: snapshot, sourceID: sourceID)
         }.value
@@ -6340,8 +6312,8 @@ extension TVStore {
     private func adoptServerSpokenWordBookProgress(_ records: [String: TVServerSpokenWordProgress], around song: Song) {
         guard !records.isEmpty, let bookID = spokenWordBookID(forSongID: song.id) else { return }
         var adopted = 0
-        for member in spokenWordBookMembers(bookID: bookID, excludingSongID: song.id, sourceID: song.sourceID) {
-            guard let record = records[member.filePath] else { continue }
+        forEachSpokenWordBookMember(bookID: bookID, sourceID: song.sourceID, excludingSongID: song.id) { member in
+            guard let record = records[member.filePath] else { return }
             if SpokenWordStore.shared.adoptServerProgress(
                 songID: member.id,
                 position: record.position,
@@ -6532,7 +6504,8 @@ extension TVStore {
 
     /// `songID` 所在的书;曲库算好的优先,算不到按它自己的标签与路径。
     func spokenWordBookID(forSongID songID: String) -> String? {
-        if let bookID = library.spokenWordBookIDs[songID] ?? library.localPodcastBookIDs[songID] { return bookID }
+        _ = library.catalogHost?.revisions.books
+        if let placement = try? caughtUpCatalog?.bookPlacementAtPoint(songID: songID) { return placement.bookID }
         if let podcastSong = currentPodcastSong, podcastSong.id == songID {
             return SpokenWordBookGrouping.bookID(for: SpokenWordBookItem(song: podcastSong))
         }
@@ -6552,17 +6525,10 @@ extension TVStore {
         let store = SpokenWordStore.shared
         var cache = spokenWordBookCache
         let book = cache.book(
-            groupingKey: "\(bookID)|\(store.nonProgressRevision)|\(library.spokenWordContentRevision)",
+            groupingKey: "\(bookID)|\(store.nonProgressRevision)|\(library.catalogHost?.revisions.books ?? 0)",
             progressKey: "\(store.revision)",
             itemID: songID,
-            group: {
-                let members = spokenWordBookMembers(bookID: bookID)
-                return SpokenWordCurrentBookCache.Grouped(
-                    book: TVSpokenWordBooks.books(songs: members, store: store)
-                        .first { book in book.items.contains { $0.id == songID } },
-                    untimedItemIDs: Set(members.lazy.filter { !($0.duration > 0) }.map(\.id))
-                )
-            },
+            group: { spokenWordPlaybackBook(id: bookID, kind: .books, containing: songID) },
             progress: { store.progress(forSongID: $0) }
         )
         spokenWordBookCache = cache

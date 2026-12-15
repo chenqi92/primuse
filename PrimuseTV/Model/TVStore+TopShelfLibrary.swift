@@ -58,7 +58,7 @@ final class TVTopShelfLibraryCache {
 extension TVStore {
     /// Top Shelf 的书与专辑,在主线程外从目录读(以前每次发布都在主线程上把有声书的章节整份解码、再分一遍书,
     /// 「最近添加」整表扫一遍;发布跟着收听进度、电台、播客的每次变化来)。书直接读目录里分好的
-    /// (`spokenWordBooks`,不解码歌、不重新分书),只把要上架的几本带回主线程。
+    /// 不解码歌、不重新分书,只保留要上架的几本。
     func topShelfLibraryContent(currentBookID: String?) async -> TVTopShelfLibraryContent {
         let cache = topShelfLibraryCache
         guard let host = library.catalogHost, let reader = readableCatalogReader else { return cache.content }
@@ -132,10 +132,13 @@ struct TVTopShelfLibraryRead: Sendable {
         albumsIncludingExternal includesExternal: Bool?
     ) throws {
         if let request {
-            let shelf = try catalog.spokenWordBooks(kind: .spokenWord, progress: request.progress)
-            let listening = TVTopShelfBooks.listening(
-                shelf, currentBookID: request.currentBookID, archivedBookIDs: request.archived
-            )
+            var listening: [SpokenWordBook] = []
+            try catalog.forEachSpokenWordBook(kind: .spokenWord, progress: request.progress) { book in
+                guard book.isInProgress || book.id == request.currentBookID else { return }
+                listening = TVTopShelfBooks.listening(
+                    listening + [book], currentBookID: request.currentBookID, archivedBookIDs: request.archived
+                )
+            }
             books = listening
             let coverIDs = listening.map { $0.resumeItemID ?? $0.items.first?.id ?? "" }
             coverSongs = lookup.flatMap { try? $0.songs(ids: coverIDs) }
@@ -153,15 +156,27 @@ struct TVTopShelfLibraryRead: Sendable {
 }
 
 extension TVStore {
-    /// 本机播客单集各属哪个节目(同 `MusicLibrary.localPodcastBookIDs`,读的是同一个目录句柄、同两句查询),在主线程外读:
-    /// Top Shelf 判断哪些单集能接着听时用,冷启动时在主线程上整份读要卡两三百毫秒。目录此刻跟不上时是空的(同步那一路也是)。
+    /// 只查有进度和正在播放的单集，候选不受节目在库里位置的影响。
+    private var topShelfEpisodeCandidates: [String] {
+        var ids = SpokenWordStore.shared.positions.keys.filter { !PodcastIdentity.isEpisodeID($0) }
+        if currentItemIsPodcast, currentPodcastEpisodeID == nil { ids.append(nowPlaying.songID) }
+        return ids
+    }
+
+    func topShelfPodcastShowIDs() -> [String: String] {
+        guard let catalog = caughtUpCatalog else { return [:] }
+        return Self.podcastShowIDs(topShelfEpisodeCandidates, in: catalog)
+    }
+
     func localPodcastShowIDsOffTheMain() async -> [String: String] {
-        guard let catalog = library.catalogHost?.mirror.caughtUpCatalog else { return [:] }
-        return await Task.detached(priority: .utility) {
-            guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows),
-                  let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [:] }
-            return placements.mapValues(\.showID)
-        }.value
+        guard let catalog = caughtUpCatalog else { return [:] }
+        let ids = topShelfEpisodeCandidates
+        return await Task.detached(priority: .utility) { Self.podcastShowIDs(ids, in: catalog) }.value
+    }
+
+    private nonisolated static func podcastShowIDs(_ ids: [String], in catalog: LibraryCatalog) -> [String: String] {
+        guard !ids.isEmpty, let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [:] }
+        return placements.mapValues(\.showID)
     }
 }
 #endif

@@ -95,6 +95,46 @@ extension LibraryCatalog {
         }
     }
 
+    /// 书架只需要每本书的摘要。按归书索引逐本交给调用方，章内仍按库内行号读，
+    /// 不保留整库的章节、行号或歌曲。返回顺序是书 id，展示顺序由书架决定。
+    public func forEachSpokenWordBook(
+        kind: LibraryCatalogContentKind,
+        progress: [String: SpokenWordBookProgressIndex.Progress] = [:],
+        _ visit: (SpokenWordBook) throws -> Void
+    ) throws {
+        try reader.read { db in
+            var entries: [SpokenWordBookGrouping.PreplacedItem] = []
+            func flush() throws {
+                guard !entries.isEmpty else { return }
+                try Task.checkCancellation()
+                if let book = SpokenWordBookGrouping.books(fromPreplaced: entries).first {
+                    try visit(book)
+                }
+                entries.removeAll(keepingCapacity: true)
+            }
+            try Self.forEachPreplacedEntry(in: db, kind: kind, bookID: nil, progress: progress, byBook: true) { _, entry, _ in
+                if entries.last?.bookID != entry.bookID { try flush() }
+                entries.append(entry)
+            }
+            try flush()
+        }
+    }
+
+    /// 只取一本书或一档节目的章节信息和顺序，不解码播放用的 Song。
+    public func spokenWordBookDetails(
+        id: String, kind: LibraryCatalogContentKind,
+        progress: [String: SpokenWordBookProgressIndex.Progress] = [:]
+    ) throws -> SpokenWordBook? {
+        let entries = try pointReadOfGrouping { db in
+            var entries: [SpokenWordBookGrouping.PreplacedItem] = []
+            try Self.forEachPreplacedEntry(in: db, kind: kind, bookID: id, progress: progress, byBook: true) { _, entry, _ in
+                entries.append(entry)
+            }
+            return entries
+        }
+        return SpokenWordBookGrouping.books(fromPreplaced: entries).first
+    }
+
     /// Reads a single book and its ordered chapter `[Song]`s directly via `songBook_book`.
     public func spokenWordBook(
         id bookID: String,
@@ -152,10 +192,26 @@ extension LibraryCatalog {
         bookID: String?,
         progress: [String: SpokenWordBookProgressIndex.Progress]
     ) throws -> PreplacedFetchResult {
+        var result = PreplacedFetchResult(entries: [], rowids: [], rowidBySongID: [:], rawDurations: [:])
+        try forEachPreplacedEntry(in: db, kind: kind, bookID: bookID, progress: progress, byBook: false) { rowid, entry, duration in
+            result.entries.append(entry)
+            result.rowids.append(rowid)
+            let id = entry.item.id
+            if result.rowidBySongID[id] == nil { result.rowidBySongID[id] = rowid }
+            if result.rawDurations[id] == nil { result.rawDurations[id] = duration }
+        }
+        return result
+    }
+
+    private static func forEachPreplacedEntry(
+        in db: Database, kind: LibraryCatalogContentKind, bookID: String?,
+        progress: [String: SpokenWordBookProgressIndex.Progress], byBook: Bool,
+        _ visit: (Int64, SpokenWordBookGrouping.PreplacedItem, TimeInterval) throws -> Void
+    ) throws {
         let scope = LibrarySongScope(kinds: [kind])
-        let (scopeSQL, scopeArgs) = try bookID == nil
+        let (scopeSQL, scopeArgs) = try bookID == nil && !byBook
             ? scope.whereClauseForRowidOrder(in: db)
-            : scope.whereClause(in: db)
+            : scope.whereClause(in: db, filterOnly: true)
         var arguments = StatementArguments()
         let whereSQL: String
         if let bookID {
@@ -186,15 +242,11 @@ extension LibraryCatalog {
                 JOIN songBook b ON b.songRowid = s.rowid
                 LEFT JOIN book k ON k.id = b.bookID AND k.kind = b.kind
                 WHERE \(whereSQL)
-                ORDER BY s.rowid
+                ORDER BY \(byBook ? "b.bookID, b.songRowid" : "s.rowid")
                 """,
             arguments: arguments
         )
 
-        var entries: [SpokenWordBookGrouping.PreplacedItem] = []
-        var rowids: [Int64] = []
-        var rowidBySongID: [String: Int64] = [:]
-        var rawDurations: [String: TimeInterval] = [:]
         var stringOverrides: [Int: String] = [:]
         var doubleOverrides: [Int: UInt64] = [:]
 
@@ -249,28 +301,11 @@ extension LibraryCatalog {
                 finishedAt: state?.finishedAt,
                 addedAt: SpokenWordBookItem.addedDate(dateAdded: dateAdded, fileModified: lastModified)
             )
-            entries.append(
-                SpokenWordBookGrouping.PreplacedItem(
-                    item: item,
-                    bookID: placedBookID,
-                    displayTitle: displayTitle,
-                    bookTitle: bookTitle
-                )
+            let entry = SpokenWordBookGrouping.PreplacedItem(
+                item: item, bookID: placedBookID, displayTitle: displayTitle, bookTitle: bookTitle
             )
-            rowids.append(rowid)
-            if rowidBySongID[id] == nil {
-                rowidBySongID[id] = rowid
-            }
-            if rawDurations[id] == nil {
-                rawDurations[id] = rawDuration
-            }
+            try visit(rowid, entry, rawDuration)
         }
-        return PreplacedFetchResult(
-            entries: entries,
-            rowids: rowids,
-            rowidBySongID: rowidBySongID,
-            rawDurations: rawDurations
-        )
     }
 
     private static func decodeSongsInChunks(rowids: [Int64], in db: Database) throws -> [Song] {

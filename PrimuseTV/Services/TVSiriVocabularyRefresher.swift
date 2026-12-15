@@ -5,8 +5,8 @@ import PrimuseKit
 
 /// 交给 Siri 的电台、播客节目与有声书名(`INVocabulary`)。
 ///
-/// 书名从曲库目录里已经分好的书(`book` + `songBook`)在主线程外读,不解码整库歌曲、不重新分组;本机播客的单集
-/// 与节目归属也在主线程外读(同 iPhone 的 `siriPodcastCatalogOutsideTheModel`)。启动、资料库就绪、每次回到前台
+/// 书名从曲库目录里已经分好的书(`book` + `songBook`)在主线程外读,不解码整库歌曲、不重新分组;本机播客也按节目取名。
+/// 启动、资料库就绪、每次回到前台
 /// 都会要一次:请求先等一会儿合并,曲库这两类内容、听书进度、订阅和电台都没变就不再读、不再登记。
 /// 以前每次都在主线程上整库读歌、分书,有声书多的库每次进 App 都要卡一秒多。
 @MainActor
@@ -77,7 +77,7 @@ final class TVSiriVocabularyRefresher {
         }
     }
 
-    /// 书名取目录里分好的书;节目名先订阅、再按库内顺序补本机节目(单集读到物化上限为止)。
+    /// 书名取目录里分好的书;节目名先订阅、再补本机节目。
     private nonisolated static func read(
         reader: LibraryCatalogReader,
         progress: [String: SpokenWordBookProgressIndex.Progress],
@@ -85,22 +85,11 @@ final class TVSiriVocabularyRefresher {
     ) async -> Lists? {
         do {
             return try await reader.read(qos: .utility) { catalog in
-                let books = try catalog.spokenWordBooks(kind: .spokenWord, progress: progress)
+                let books = try TVSpokenWordShelfItem.read(from: catalog, kind: .spokenWord, progress: progress)
                     .prefix(titleLimit).map(\.title)
-                var episodes: [Song] = []
-                try catalog.forEachSong(LibrarySongScope(kinds: [.podcast])) { _, song in
-                    guard episodes.count < LibraryScale.maxMaterializedRows else { return false }
-                    episodes.append(song)
-                    return true
-                }
-                let placements = try catalog.podcastShowPlacements(songIDs: episodes.map(\.id))
-                let shows = SiriPodcastShow.catalog(
-                    subscriptions: subscriptions, libraryEpisodes: episodes,
-                    libraryShowCount: Set(placements.values.map(\.showID)).count, limit: titleLimit
-                ) { id in
-                    guard let placement = placements[id], let title = placement.title else { return nil }
-                    return (placement.showID, title)
-                }
+                let local = subscriptions.count < titleLimit
+                    ? try TVSpokenWordShelfItem.read(from: catalog, kind: .podcast) : []
+                let shows = SiriPodcastShow.catalog(subscriptions: subscriptions, libraryShows: local, limit: titleLimit)
                 return Lists(books: books, shows: shows.map(\.title))
             }
         } catch {
@@ -111,7 +100,7 @@ final class TVSiriVocabularyRefresher {
 
     /// 听书进度(位置与听完)按目录分书要的样子交过去,同 iPhone 的 `SpokenWordBookProgressIndex.storedProgress`。
     /// Top Shelf 读在听的书也用它。
-    static func progress(
+    nonisolated static func progress(
         positions: [String: SpokenWordStore.StoredPosition], finishedAt: [String: Date]
     ) -> [String: SpokenWordBookProgressIndex.Progress] {
         var result = positions.mapValues {

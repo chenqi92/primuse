@@ -17,7 +17,7 @@ enum TVPodcastPresentation: Identifiable, Hashable {
     case show(TVPodcastShowSource)
     case discover
     /// 资料库里自己下载的一档节目(按专辑分组的播客文件),各集按章节列出。
-    case localShow(SpokenWordBook)
+    case localShow(TVSpokenWordShelfItem)
 
     var id: String {
         switch self {
@@ -110,7 +110,7 @@ struct TVPodcastsView: View {
                 case .discover:
                     TVPodcastDiscoverView(openPlayer: openPlayer)
                 case .localShow(let book):
-                    TVSpokenWordBookDetailView(bookID: book.id, fallback: book, isLocalPodcast: true, openPlayer: openPlayer)
+                    TVSpokenWordBookDetailLoader(card: book, kind: .localPodcasts, openPlayer: openPlayer)
                 }
             }
             .environment(store)
@@ -472,7 +472,7 @@ struct TVPodcastsView: View {
             )
         }
         if let showID = store.library.localPodcastShowID(forSongID: song.id),
-           let book = store.spokenWordShelf(.localPodcasts).booksByID[showID] {
+           let book = store.spokenWordShelf(.localPodcasts).books.first(where: { $0.id == showID }) {
             Button {
                 memory.cardID = cardID
                 presented = .localShow(book)

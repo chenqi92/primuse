@@ -1475,15 +1475,14 @@ extension TVSourceScanner {
         onSkeletonBatch: @escaping TVScanBatchHandler
     ) async -> TVScanResult {
         catalogDriftObserved = false
-        let existingByID = Self.existingSongsByCanonicalID(existingSongs)
-        let existingByLocation = Self.existingSongsByLocation(existingSongs)
-        // Navidrome 0.64 换掉了几乎所有歌曲 ID；按路径里的服务端 ID 接回原来那一行，
-        // 否则整库都会变成新歌，旧行随后被当成删除。
-        let songIDsByServerSongID: [String: String] = source.type.isSubsonicFamily
-            ? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existingSongs) {
-                NavidromeCanonicalIDPolicy.canonicalID($0)
-            }
-            : [:]
+        let (existingByID, existingByLocation, songIDsByServerSongID) = await Task.detached(priority: .utility) {
+            let (byID, byLocation) = Self.scanIndices(existingSongs)
+            // Navidrome 升级后还要按路径里的服务端 ID 接回旧行。
+            let serverIDs = source.type.isSubsonicFamily
+                ? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existingSongs) { NavidromeCanonicalIDPolicy.canonicalID($0) }
+                : [:]
+            return (byID, byLocation, serverIDs)
+        }.value
         var songsByID: [String: Song] = [:]
         var songOrder: [String] = []
         var discoveredIDs: Set<String> = []
@@ -1500,8 +1499,8 @@ extension TVSourceScanner {
             ) {
                 candidate.id = TVScanPipelinePolicy.canonicalSongID(carried)
             }
-            let existing = existingByID[candidate.id]
-                ?? existingByLocation[Self.locationKey(candidate)]
+            let existing = (existingByID[candidate.id] ?? existingByLocation[Self.locationKey(candidate)])
+                .map { existingSongs[$0] }
             let song = rereadMetadata
                 ? Self.rereadServerSong(existing: existing, incoming: candidate)
                 : TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
@@ -1698,14 +1697,12 @@ extension TVSourceScanner {
         onSkeletonBatch: @escaping TVScanBatchHandler,
         onMetadataBatch: @escaping TVScanBatchHandler
     ) async -> TVScanResult {
-        let existingByID = Self.existingSongsByCanonicalID(existingSongs)
-        let existingByLocation = Self.existingSongsByLocation(existingSongs)
-        let existingCueSongsByPath = Dictionary(
-            grouping: existingSongs.filter {
-                $0.sourceID == source.id && $0.isCueTrack
-            },
-            by: \.filePath
-        )
+        let (existingByID, existingByLocation, existingCueSongsByPath, systemFolderSongs) = await Task.detached(priority: .utility) {
+            let (byID, byLocation) = Self.scanIndices(existingSongs)
+            let cueSongs = Dictionary(grouping: existingSongs.filter { $0.sourceID == source.id && $0.isCueTrack }, by: \.filePath)
+            let systemSongs = ScanSystemFolderPolicy.songsBySystemFolder(existingSongs, folders: TVNFSPathPolicy.systemFolders(enclosing:))
+            return (byID, byLocation, cueSongs, systemSongs)
+        }.value
         var state: SourceScanResumeState
         let isResuming = suppliedResumeState?.isUsable == true
             && suppliedResumeState?.pendingDirectories.isEmpty == false
@@ -1730,8 +1727,6 @@ extension TVSourceScanner {
         var discoveredIDs = state.encounteredSongIDs
         var pendingSkeletonBatch: [Song] = []
         var skippedMissingDirectory = false
-        // 以前扫进来、落在系统文件夹(@eaDir、#recycle……)里的歌按文件夹分好:不进那些文件夹,走到时照旧留着(记在它的索引项上)。
-        let systemFolderSongs = ScanSystemFolderPolicy.songsBySystemFolder(existingSongs, folders: TVNFSPathPolicy.systemFolders(enclosing:))
         let selectedRoots = Set(TVScanPipelinePolicy.normalizedScanRoots(dirs))
         var songsSinceCheckpoint = 0
         var lastCheckpointAt = Date()
@@ -1747,7 +1742,8 @@ extension TVSourceScanner {
         // final authoritative result without emitting the same skeletons again.
         if isResuming {
             for id in discoveredIDs.sorted() {
-                guard var song = existingByID[id] else { continue }
+                guard let index = existingByID[id] else { continue }
+                var song = existingSongs[index]
                 song.id = TVScanPipelinePolicy.canonicalSongID(song.id)
                 songsByID[song.id] = song
                 songOrder.append(song.id)
@@ -1945,8 +1941,8 @@ extension TVSourceScanner {
                             indexedSongIDs.append(candidate.id)
                             continue
                         }
-                        let existing = existingByID[candidate.id]
-                            ?? existingByLocation[Self.locationKey(candidate)]
+                        let existing = (existingByID[candidate.id] ?? existingByLocation[Self.locationKey(candidate)])
+                            .map { existingSongs[$0] }
                         // 手动改过封面的歌读标签时不会重读封面,缓存丢了就补不回来。
                         if let existing,
                            existing.userMetadataEditedAt == nil,
@@ -2859,7 +2855,8 @@ extension TVSourceScanner {
                     try Task.checkCancellation()
                     guard walk.admit(item.id) else { continue }
                     items[item.id] = item
-                    for song in item.makeSongs(sourceID: source.id) {
+                    let chapters = await Task.detached(priority: .utility) { item.makeSongs(sourceID: source.id) }.value
+                    for song in chapters {
                         songs.append(song)
                         songIDsByPath[song.filePath] = song.id
                         try await onSong(song)
@@ -2886,29 +2883,19 @@ extension TVSourceScanner {
         songIDsByPath: [String: String]
     ) async {
         guard !items.isEmpty, let progress = try? await client.mediaProgress(), !progress.isEmpty else { return }
-        var entries: [(songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date)] = []
-        for record in progress {
-            guard let stamp = record.lastUpdate,
-                  let item = items[record.libraryItemID] else { continue }
-            for track in item.trackProgress(from: record) {
-                let path = AudiobookshelfAPIProtocol.trackPath(itemID: item.id, kind: track.kind, fileExtension: track.fileExtension)
-                guard let songID = songIDsByPath[path] else { continue }
-                entries.append((songID, track.position, track.duration, track.isFinished, stamp))
+        let entries = await Task.detached(priority: .utility) {
+            var entries: [SpokenWordStore.ServerProgress] = []
+            for record in progress {
+                guard let stamp = record.lastUpdate, let item = items[record.libraryItemID] else { continue }
+                for track in item.trackProgress(from: record) {
+                    let path = AudiobookshelfAPIProtocol.trackPath(itemID: item.id, kind: track.kind, fileExtension: track.fileExtension)
+                    guard let songID = songIDsByPath[path] else { continue }
+                    entries.append((songID, track.position, track.duration, track.isFinished, stamp))
+                }
             }
-        }
-        guard !entries.isEmpty else { return }
-        let adopted = await MainActor.run {
-            var count = 0
-            for entry in entries where SpokenWordStore.shared.adoptServerProgress(
-                songID: entry.songID,
-                position: entry.position,
-                duration: entry.duration,
-                isFinished: entry.isFinished,
-                updatedAt: entry.updatedAt
-            ) { count += 1 }
-            return count
-        }
-        if adopted > 0 { plog("🎧 TV adopted \(adopted) Audiobookshelf listening position(s)") }
+            return entries
+        }.value
+        await Self.adoptListeningProgress(entries, service: "Audiobookshelf")
     }
 
     /// Ting Reader:书目一次取全,再逐本取章节;一章是一首歌。章节列表里带着当前账号每章的位置,
@@ -2927,39 +2914,36 @@ extension TVSourceScanner {
             with: Dictionary(books.map { ($0.id, $0.skip) }, uniquingKeysWith: { first, _ in first })
         )
         var songs: [Song] = []
-        var progress: [(songID: String, progress: TingReaderChapterProgress)] = []
+        var progress: [SpokenWordStore.ServerProgress] = []
         try await TingReaderCatalogWalk.forEachBook(books, client: client) { catalogBook in
             try Task.checkCancellation()
-            let bookSongs = catalogBook.makeSongs(sourceID: source.id)
+            let bookSongs = await Task.detached(priority: .utility) { catalogBook.makeSongs(sourceID: source.id) }.value
             for (chapter, song) in zip(catalogBook.chapters, bookSongs) {
                 songs.append(song)
-                if let chapterProgress = TingReaderProgressPolicy.progress(for: chapter) {
-                    progress.append((song.id, chapterProgress))
+                if let p = TingReaderProgressPolicy.progress(for: chapter) {
+                    progress.append((song.id, p.position, p.duration, p.isFinished, p.updatedAt))
                 }
                 try await onSong(song)
                 indexed = songs.count
                 currentFile = song.title
             }
         }
-        await adoptTingReaderProgress(progress)
+        await Self.adoptListeningProgress(progress, service: "Ting Reader")
         return songs
     }
 
-    /// 服务端记的进度(别的客户端听到的位置)带回本机;按最后写入者获胜,本机更新的不动。
-    private func adoptTingReaderProgress(_ entries: [(songID: String, progress: TingReaderChapterProgress)]) async {
-        guard !entries.isEmpty else { return }
-        let adopted = await MainActor.run {
-            var count = 0
-            for entry in entries where SpokenWordStore.shared.adoptServerProgress(
-                songID: entry.songID,
-                position: entry.progress.position,
-                duration: entry.progress.duration,
-                isFinished: entry.progress.isFinished,
-                updatedAt: entry.progress.updatedAt
-            ) { count += 1 }
-            return count
+    @MainActor
+    static func adoptListeningProgress(
+        _ entries: [SpokenWordStore.ServerProgress], service: String, store: SpokenWordStore = .shared
+    ) async {
+        var adopted = 0
+        let batchSize = 128
+        for start in stride(from: 0, to: entries.count, by: batchSize) {
+            guard !Task.isCancelled else { break }
+            adopted += store.adoptServerProgress(entries[start..<min(start + batchSize, entries.count)])
+            await Task.yield()
         }
-        if adopted > 0 { plog("🎧 TV adopted \(adopted) Ting Reader listening position(s)") }
+        if adopted > 0 { plog("TV adopted \(adopted) \(service) listening position(s)") }
     }
 
     /// 返回与连接测试和扫描共用的客户端；配置未变化时复用登录会话。
@@ -3374,8 +3358,11 @@ extension TVSourceScanner {
         return TVSourceErrorText.message(error: error)
     }
 
-    private static func existingSongsByCanonicalID(_ songs: [Song]) -> [String: Song] {
-        Dictionary(songs.map { (TVScanPipelinePolicy.canonicalSongID($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+    private nonisolated static func scanIndices(_ songs: [Song]) -> ([String: Int], [String: Int]) {
+        let indices = songs.indices
+        let byID = Dictionary(indices.lazy.map { (TVScanPipelinePolicy.canonicalSongID(songs[$0].id), $0) }, uniquingKeysWith: { first, _ in first })
+        let byLocation = Dictionary(indices.lazy.map { (locationKey(songs[$0]), $0) }, uniquingKeysWith: { first, _ in first })
+        return (byID, byLocation)
     }
 
     private nonisolated static func processCPUTime() -> TimeInterval? {
@@ -3402,11 +3389,7 @@ extension TVSourceScanner {
         return state
     }
 
-    private static func existingSongsByLocation(_ songs: [Song]) -> [String: Song] {
-        Dictionary(songs.map { (locationKey($0), $0) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private static func locationKey(_ song: Song) -> String {
+    private nonisolated static func locationKey(_ song: Song) -> String {
         [song.sourceID, song.filePath, song.cueSheetPath ?? "",
          song.isCueTrack ? song.trackNumber.map(String.init) ?? "" : ""].joined(separator: "\u{1F}")
     }

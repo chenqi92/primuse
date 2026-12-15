@@ -24,16 +24,16 @@ public enum SiriListeningCatalog {
 
     /// "继续听书" without a title: the book last listened to and not finished
     /// nor archived.
-    public static func bookToContinue(
-        _ books: [SpokenWordBook],
+    public static func bookToContinue<Book: SpokenWordShelfBook>(
+        _ books: [Book],
         archivedBookIDs: Set<String> = []
-    ) -> SpokenWordBook? {
+    ) -> Book? {
         books.filter { $0.isInProgress && !archivedBookIDs.contains($0.id) }.max { lhs, rhs in
             (lhs.lastListenedAt ?? .distantPast) < (rhs.lastListenedAt ?? .distantPast)
         }
     }
 
-    public static func namedItems(books: [SpokenWordBook]) -> [SiriNamedMediaItem] {
+    public static func namedItems(books: [some SpokenWordShelfBook]) -> [SiriNamedMediaItem] {
         books.map { book in
             SiriNamedMediaItem(
                 id: book.id,
@@ -143,6 +143,17 @@ public struct SiriPodcastShow: Sendable, Equatable {
         return shows
     }
 
+    public static func catalog(
+        subscriptions: [PodcastShow], libraryShows: [some SpokenWordShelfBook], limit: Int = .max
+    ) -> [Self] {
+        var shows = subscriptions.prefix(max(0, limit)).map { Self(id: $0.id, title: $0.title, author: $0.author) }
+        guard shows.count < limit else { return shows }
+        for show in libraryShows.prefix(limit - shows.count) {
+            shows.append(Self(id: libraryPrefix + show.id, title: show.title, author: show.author))
+        }
+        return shows
+    }
+
     public static func namedItems(_ shows: [Self], query: String?, identifiers: [String] = []) -> [SiriNamedMediaItem] {
         let groups = Dictionary(grouping: shows) { libraryID(for: $0.id) != nil }
         func candidates(from group: [Self]?) -> SiriNamedMediaResolution? {
@@ -226,6 +237,15 @@ public enum SiriSpokenWordRouting {
         forFoundSongIDs songIDs: [String],
         bookID: (String) -> String?,
         books: [SpokenWordBook],
+        namesItem: Bool
+    ) -> Start? {
+        start(forFoundSongIDs: songIDs, bookID: bookID, shelf: books, namesItem: namesItem)
+    }
+
+    public static func start(
+        forFoundSongIDs songIDs: [String],
+        bookID: (String) -> String?,
+        shelf books: [some SpokenWordShelfBook],
         namesItem: Bool
     ) -> Start? {
         guard let first = songIDs.first, let firstBook = bookID(first) else { return nil }

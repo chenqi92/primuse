@@ -125,13 +125,17 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 case .needsApp: code = .failureRequiringAppLaunch
                 case .failed: code = .failure
                 }
-            case .book(let book, let itemID):
+            case .book(let card, let itemID):
+                guard let book = await store.loadSpokenWordBook(card, kind: .books) else {
+                    completion.value(INPlayMediaIntentResponse(code: .failureUnknownMediaType, userActivity: nil))
+                    return
+                }
                 code = store.playSpokenWordBook(
                     songIDs: book.items.map(\.id),
                     startingAt: itemID ?? book.resumeItemID
                 ) ? .success : .failure
-            case .libraryPodcast(let songs):
-                code = store.playSpokenWordBook(songIDs: songs.map(\.id), startingAt: songs.first?.id) ? .success : .failure
+            case .libraryPodcast(let ids):
+                code = store.playSpokenWordBook(songIDs: ids, startingAt: ids.first) ? .success : .failure
             case .podcast(let episode, let continuing):
                 store.playPodcast(episode, continuing: continuing)
                 code = .success
@@ -224,7 +228,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                     identifiers: identifiers,
                     namespace: "audiobook",
                     type: .audioBook,
-                    items: SiriListeningCatalog.namedItems(books: spokenWordBooks()),
+                    items: SiriListeningCatalog.namedItems(books: await shelfItems(.books)),
                     completion: completion
                 )
                 return
@@ -235,7 +239,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                     return
                 }
                 await waitForPodcasts(query: query.mediaName, identifiers: identifiers)
-                let shows = SiriPodcastShow.namedItems(podcastShows(), query: query.mediaName, identifiers: identifiers)
+                let shows = SiriPodcastShow.namedItems(await podcastShows(), query: query.mediaName, identifiers: identifiers)
                 if !SiriRequestNeeds.allRadio(identifiers),
                    SiriNamedMediaResolver.resolve(
                        query: query.mediaName,
@@ -297,7 +301,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 // "用 Primuse 播放 <名字>" arrives without a media type; the
                 // name may belong to a saved station or a book rather than a
                 // song. The music answers first.
-                let bookItems = SiriListeningCatalog.namedItems(books: spokenWordBooks())
+                let bookItems = SiriListeningCatalog.namedItems(books: await shelfItems(.books))
                 let musicCandidates = await SiriLibrarySongs.candidates(for: query, in: .music, library: store.library)
                 switch SiriUntypedRequestResolver.resolve(
                     query: query,
@@ -566,10 +570,10 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
 
         guard query.kind != .algorithmicRadioStation else { return nil }
         if query.kind == .audiobook {
-            return resolveBook(query: query.mediaName, identifiers: identifiers)
+            return await resolveBook(query: query.mediaName, identifiers: identifiers)
         }
         if query.kind == .podcast {
-            return resolvePodcast(query: query.mediaName, identifiers: identifiers)
+            return await resolvePodcast(query: query.mediaName, identifiers: identifiers)
         }
         if SiriRequestNeeds.allRadio(identifiers) {
             guard let resolved = SiriNamedMediaResolver.resolve(
@@ -616,7 +620,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 }
                 // A book offered for a name Siri did not type.
                 if namespace == "audiobook",
-                   let target = resolveBook(query: nil, identifiers: group) {
+                   let target = await resolveBook(query: nil, identifiers: group) {
                     return target
                 }
                 if visibleCandidates == nil {
@@ -629,7 +633,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                     resolvedItemIDs: group,
                     songs: visibleCandidates ?? []
                 ) {
-                    return songsTarget(
+                    return await songsTarget(
                         Self.requestedSongs(resolution.queue, query: query, identifiers: group),
                         shuffled: intent.playShuffled == true,
                         namesItem: SiriSpokenWordRouting.namesItem(query, identifiers: group)
@@ -647,7 +651,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 // A name with no media type may be a saved station's. Weak or
                 // tied station matches stay unresolved, as for an explicit
                 // station request; resolution asks about them.
-                let books = spokenWordBooks()
+                let books = await shelfItems(.books)
                 let musicCandidates = await SiriLibrarySongs.candidates(for: query, in: .music, library: store.library)
                 switch SiriUntypedRequestResolver.resolve(
                     query: query,
@@ -664,7 +668,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                 case .songs(let resolution)?:
                     return .songs(resolution.queue, shuffled: intent.playShuffled == true)
                 case .spokenWordItems(let resolution)?:
-                    return songsTarget(resolution.queue, shuffled: false, namesItem: true)
+                    return await songsTarget(resolution.queue, shuffled: false, namesItem: true)
                 case nil:
                     return nil
                 }
@@ -703,7 +707,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
             )
         }
         guard let result = found else { return nil }
-        return songsTarget(
+        return await songsTarget(
             Self.requestedSongs(result.queue, query: query, identifiers: identifiers),
             shuffled: intent.playShuffled == true || playsWholeLibrary,
             namesItem: SiriSpokenWordRouting.namesItem(query, identifiers: identifiers)
@@ -713,18 +717,22 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
     /// Songs a lookup found, or — when they are spoken-word items — their
     /// book, from the named chapter or where it was left.
     @MainActor
-    private func songsTarget(_ queue: [Song], shuffled: Bool, namesItem: Bool) -> TVIntentTarget {
-        let bookIDs = store.library.spokenWordBookIDs
-        guard let first = queue.first, bookIDs[first.id] != nil else {
+    private func songsTarget(_ queue: [Song], shuffled: Bool, namesItem: Bool) async -> TVIntentTarget {
+        guard let first = queue.first, let catalog = store.caughtUpCatalog,
+              (try? catalog.bookPlacementAtPoint(songID: first.id))?.kind == .spokenWord else {
             return .songs(queue, shuffled: shuffled)
         }
-        let books = spokenWordBooks()
-        guard let start = SiriSpokenWordRouting.start(
-            forFoundSongIDs: queue.map(\.id),
-            bookID: { bookIDs[$0] },
-            books: books,
-            namesItem: namesItem
-        ), let book = books.first(where: { $0.id == start.bookID }) else {
+        let books = await shelfItems(.books)
+        let start = await Task.detached(priority: .userInitiated) {
+            let ids = namesItem ? [first.id] : queue.map(\.id)
+            let batch = LibraryScale.maxMaterializedRows
+            let placements = ids.count <= batch ? try? catalog.bookPlacementsAtPoint(songIDs: ids) : nil
+            return SiriSpokenWordRouting.start(forFoundSongIDs: ids, bookID: { id in
+                let placement = placements == nil ? try? catalog.bookPlacementAtPoint(songID: id) : placements?[id]
+                return placement?.kind == .spokenWord ? placement?.bookID : nil
+            }, shelf: books, namesItem: namesItem)
+        }.value
+        guard let start, let book = books.first(where: { $0.id == start.bookID }) else {
             return .songs(queue, shuffled: shuffled)
         }
         plog("🎙️ TV Siri spoken-word lookup routed to its book namesItem=\(namesItem) fromItem=\(start.itemID != nil)")
@@ -759,15 +767,17 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
     }
 
     @MainActor
-    private func spokenWordBooks() -> [SpokenWordBook] {
-        TVSpokenWordBooks.books(songs: store.library.catalogSpokenWordSongs(), store: .shared)
+    private func shelfItems(_ kind: TVSpokenWordShelfKind) async -> [TVSpokenWordShelfItem] {
+        let shelf = store.spokenWordShelf(kind)
+        await shelf.refresh(kind, in: store.library)
+        return shelf.books
     }
 
     /// No title: the book last listened to. A title or a book chosen during
     /// resolution: that book, where it was left.
     @MainActor
-    private func resolveBook(query: String?, identifiers: [String]) -> TVIntentTarget? {
-        let books = spokenWordBooks()
+    private func resolveBook(query: String?, identifiers: [String]) async -> TVIntentTarget? {
+        let books = await shelfItems(.books)
         if identifiers.isEmpty, query == nil {
             return SiriListeningCatalog.bookToContinue(
                 books,
@@ -788,7 +798,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
     /// No name: the episode in progress. A show's name: the episode its page
     /// would play. A name no show carries may be a station's.
     @MainActor
-    private func resolvePodcast(query: String?, identifiers: [String]) -> TVIntentTarget? {
+    private func resolvePodcast(query: String?, identifiers: [String]) async -> TVIntentTarget? {
         let podcasts = PodcastStore.shared
         if identifiers.isEmpty, query == nil {
             let rss = podcasts.mostRecentInProgress
@@ -810,7 +820,7 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                query: query,
                selectedItemIDs: identifiers,
                namespace: "podcastshow",
-               items: SiriPodcastShow.namedItems(podcastShows(), query: query, identifiers: identifiers)
+               items: SiriPodcastShow.namedItems(await podcastShows(), query: query, identifiers: identifiers)
            ) {
             if let id = SiriPodcastShow.libraryID(for: resolved.selected.id) {
                 return libraryPodcastTarget(showID: id)
@@ -841,27 +851,14 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
     }
 
     @MainActor
-    private func podcastShows(limit: Int = .max) -> [SiriPodcastShow] {
-        let library = store.library
-        return SiriPodcastShow.catalog(
-            subscriptions: PodcastStore.shared.shows, libraryEpisodes: library.catalogLocalPodcastSongs(),
-            libraryShowCount: library.localPodcastShowCount, limit: limit
-        ) { id in
-            guard let showID = library.localPodcastShowID(forSongID: id),
-                  let title = library.localPodcastShowTitle(forSongID: id) else { return nil }
-            return (showID, title)
-        }
+    private func podcastShows() async -> [SiriPodcastShow] {
+        let local = await shelfItems(.localPodcasts)
+        return SiriPodcastShow.catalog(subscriptions: PodcastStore.shared.shows, libraryShows: local)
     }
 
     @MainActor
     private func libraryPodcastTarget(showID: String, from episodeID: String? = nil) -> TVIntentTarget? {
-        let songs = store.library.catalogLocalPodcastSongs().filter {
-            $0.isPlayable && store.library.localPodcastShowID(forSongID: $0.id) == showID
-        }
-        let books = TVSpokenWordBooks.books(songs: songs, store: .shared)
-        guard let book = books.first(where: { $0.id == showID }) ?? books.first else { return nil }
-        let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)
-        let queue = LocalPodcastPlayback.queue(for: book, songs: songs, from: episodeID, settings: settings)
+        let queue = store.localPodcastQueue(showID: showID, from: episodeID)
         return queue.isEmpty ? nil : .libraryPodcast(queue)
     }
 
@@ -1130,9 +1127,9 @@ private enum TVIntentTarget {
     case wholeLibrary(shuffled: Bool)
     case radio(RadioStation)
     /// From `itemID`, or where the book was left when nil.
-    case book(SpokenWordBook, startingAt: String?)
+    case book(TVSpokenWordShelfItem, startingAt: String?)
     case podcast(PodcastEpisode, continuing: [PodcastEpisode])
-    case libraryPodcast([Song])
+    case libraryPodcast([String])
 }
 
 private enum TVRadioIntentStart {

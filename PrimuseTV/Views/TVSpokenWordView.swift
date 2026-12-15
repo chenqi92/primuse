@@ -2,47 +2,26 @@
 import SwiftUI
 import PrimuseKit
 
-// MARK: - 书的整理(与 iPhone / Mac 的 SpokenWordBookSupport 同一套规则)
+protocol TVSpokenWordCardSource: SpokenWordShelfBook {
+    var coverSongID: String { get }
+    var chapterCount: Int { get }
+    var finishedCount: Int { get }
+    var remainingDuration: TimeInterval? { get }
+}
 
-/// 电视端的有声书整理。分组与排序用 PrimuseKit 的 `SpokenWordBookGrouping`,
-/// 位置与「听完」来自与 iPhone / Mac 共用的 `SpokenWordStore`。
+extension TVSpokenWordShelfItem: TVSpokenWordCardSource {}
+extension SpokenWordBook: TVSpokenWordCardSource {
+    var coverSongID: String { resumeItemID ?? items.first?.id ?? "" }
+}
+
 @MainActor
 enum TVSpokenWordBooks {
-    static func item(for song: Song, store: SpokenWordStore) -> SpokenWordBookItem {
-        let stored = store.position(forSongID: song.id)
-        return SpokenWordBookItem(
-            song: song,
-            knownDuration: stored?.duration,
-            position: stored?.position,
-            positionUpdatedAt: stored?.updatedAt,
-            finishedAt: store.finishedDate(forSongID: song.id)
-        )
-    }
-
-    static func books(songs: [Song], store: SpokenWordStore) -> [SpokenWordBook] {
-        SpokenWordBookGrouping.books(from: songs.map { item(for: $0, store: store) })
-    }
-
-    static func songs(_ kind: TVSpokenWordShelfKind, in library: MusicLibrary) -> [Song] {
-        switch kind {
-        case .books: library.catalogSpokenWordSongs()
-        case .localPodcasts: library.catalogLocalPodcastSongs()
-        }
-    }
-
-    static func revision(_ kind: TVSpokenWordShelfKind, in library: MusicLibrary) -> UInt64 {
-        switch kind {
-        case .books: library.spokenWordContentRevision
-        case .localPodcasts: library.localPodcastContentRevision
-        }
-    }
-
     /// 作者 · 已听完几章。
-    static func subtitle(_ book: SpokenWordBook, isPodcast: Bool = false) -> String {
+    static func subtitle(_ book: some TVSpokenWordCardSource, isPodcast: Bool = false) -> String {
         var parts: [String] = []
         if let author = book.author { parts.append(author) }
         if isPodcast {
-            parts.append(String(format: String(localized: "podcast_episode_count %lld"), book.items.count))
+            parts.append(String(format: String(localized: "podcast_episode_count %lld"), book.chapterCount))
         } else if book.chapterCount > 1 {
             parts.append(String(
                 format: String(localized: "spoken_word_book_progress_format"),
@@ -53,7 +32,7 @@ enum TVSpokenWordBooks {
         return parts.joined(separator: " · ")
     }
 
-    static func remaining(_ book: SpokenWordBook) -> String? {
+    static func remaining(_ book: some TVSpokenWordCardSource) -> String? {
         guard let remaining = book.remainingDuration, remaining > 0 else { return nil }
         return String(
             format: String(localized: "spoken_word_remaining_format"),
@@ -70,87 +49,41 @@ enum TVSpokenWordBooks {
     }
 }
 
-enum TVSpokenWordShelfKind {
-    /// 「有声」页的书。
-    case books
-    /// 播客页里本机下载的节目。
-    case localPodcasts
-}
-
-/// 分好组的书。整库分一次在 A15 上要两三百毫秒,原先放在页面 body 里,存一次进度、
-/// 从播放页返回都在主线程上重分一遍;现在放到后台分,曲库这一类内容和有声内容那份账
-/// (进度、听完、归档)都没变就不再分。由 `TVStore` 持有,切走再切回来照旧用分好的书。
-@MainActor
-@Observable
-final class TVSpokenWordShelfModel {
-    struct Inputs: Equatable {
-        let libraryRevision: UInt64
-        let storeRevision: Int
-    }
-
-    private(set) var books: [SpokenWordBook] = []
-    private(set) var booksByID: [String: SpokenWordBook] = [:]
-    /// 分过一次了:之前的空书架不算「没有书」。
-    private(set) var isPrepared = false
-    @ObservationIgnored private var preparedInputs: Inputs?
-    @ObservationIgnored private var requestRevision: UInt = 0
-
-    func refresh(songs: [Song], inputs: Inputs) async {
-        guard !Task.isCancelled, !(isPrepared && inputs == preparedInputs) else { return }
-        requestRevision &+= 1
-        let revision = requestRevision
-        let store = SpokenWordStore.shared
-        let positions = store.positions
-        let finishedAt = store.finishedAt
-        let worker = Task.detached(priority: .userInitiated) { () throws -> [SpokenWordBook] in
-            let items = try songs.map { song in
-                try Task.checkCancellation()
-                let stored = positions[song.id]
-                return SpokenWordBookItem(
-                    song: song,
-                    knownDuration: stored?.duration,
-                    position: stored?.position,
-                    positionUpdatedAt: stored?.updatedAt,
-                    finishedAt: finishedAt[song.id]
-                )
-            }
-            return SpokenWordBookGrouping.books(from: items)
-        }
-        let result = await withTaskCancellationHandler {
-            try? await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, revision == requestRevision, let result else { return }
-        books = result
-        booksByID = Dictionary(result.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        isPrepared = true
-        preparedInputs = inputs
-    }
-}
-
-/// 页面在的时候,曲库这一类内容或有声内容那份账一变就让 `TVStore` 里那份书架重分。
+/// 目录暂时不可读时保留上一份书架。扫描中连续写入时合并刷新。
 private struct TVSpokenWordShelfRefresh: ViewModifier {
     let kind: TVSpokenWordShelfKind
     @Environment(TVStore.self) private var store
     @State private var storeChanges = 0
 
     private struct Identity: Equatable {
-        let libraryRevision: UInt64
+        let kind: TVSpokenWordShelfKind
+        let scanning: Bool
+        let catalogRevision: UInt64?
+        let disabledSources: Set<String>
+        let orderRevision: Int
         let storeChanges: Int
     }
 
     func body(content: Content) -> some View {
         let library = store.library
+        let shelf = store.spokenWordShelf(kind)
+        let scanning = store.activeScanSourceID != nil
+        let revisions = library.catalogHost?.revisions
+        let identity = Identity(
+            kind: kind, scanning: scanning,
+            catalogRevision: revisions?.isReadable == true ? (scanning ? 0 : revisions?.books) : nil,
+            disabledSources: library.disabledSourceIDs,
+            orderRevision: SpokenWordChapterOrderStore.shared.revision, storeChanges: storeChanges
+        )
         content
-            .task(id: Identity(libraryRevision: TVSpokenWordBooks.revision(kind, in: library), storeChanges: storeChanges)) {
-                await store.spokenWordShelf(kind).refresh(
-                    songs: TVSpokenWordBooks.songs(kind, in: library),
-                    inputs: .init(
-                        libraryRevision: TVSpokenWordBooks.revision(kind, in: library),
-                        storeRevision: SpokenWordStore.shared.revision
-                    )
-                )
+            .task(id: identity) {
+                if shelf.isPrepared { try? await Task.sleep(for: .milliseconds(300)) }
+                // 扫描连续写入时，给正在读的书架留出完成的机会。扫描结束会立即按最新版本补一次。
+                repeat {
+                    await shelf.refresh(kind, in: library)
+                    guard scanning, !Task.isCancelled else { return }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                } while !Task.isCancelled
             }
             .onReceive(NotificationCenter.default.publisher(for: .primuseSpokenWordDidChange)) { _ in
                 storeChanges &+= 1
@@ -189,7 +122,8 @@ struct TVSpokenWordView: View {
     /// 返回位置,由 TVRoot 持有。
     var memory = TVSpokenWordReturnMemory()
 
-    @State private var selectedBook: SpokenWordBook?
+    @State private var selectedBook: TVSpokenWordShelfItem?
+    @State private var playTask: Task<Void, Never>?
     @State private var showsFinished = false
     @State private var showsArchived = false
     /// 要把焦点放回的那张卡片,放完清空。
@@ -295,11 +229,12 @@ struct TVSpokenWordView: View {
         .background(TVColor.bg)
         // 在章节页里开播:播放页盖在章节页上,关掉后回到那一章。
         .tvFullScreenCover(item: $selectedBook, onDismiss: finishDetailDismissal) { book in
-            TVSpokenWordBookDetailView(bookID: book.id, fallback: book, openPlayer: openPlayer)
+            TVSpokenWordBookDetailLoader(card: book, kind: .books, openPlayer: openPlayer)
                 .environment(store)
         }
         .onChange(of: selectedBook != nil) { _, active in onModalActivityChanged(active) }
         .onDisappear {
+            playTask?.cancel()
             if selectedBook != nil { onModalActivityChanged(false) }
         }
         .onChange(of: showsFinished) { _, value in memory.showsFinished = value }
@@ -309,7 +244,7 @@ struct TVSpokenWordView: View {
         .accessibilityIdentifier("tv.spokenWord.page")
     }
 
-    private func section(title: String, books: [SpokenWordBook], cell: CGFloat, id: String) -> some View {
+    private func section(title: String, books: [TVSpokenWordShelfItem], cell: CGFloat, id: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).tvFont(.sectionTitle).foregroundStyle(TVColor.text)
                 .padding(.horizontal, 14)
@@ -319,7 +254,7 @@ struct TVSpokenWordView: View {
 
     private func collapsibleSection(
         title: String,
-        books: [SpokenWordBook],
+        books: [TVSpokenWordShelfItem],
         isExpanded: Binding<Bool>,
         cell: CGFloat,
         id: String
@@ -339,7 +274,7 @@ struct TVSpokenWordView: View {
         }
     }
 
-    private func grid(_ books: [SpokenWordBook], cell: CGFloat, section: String) -> some View {
+    private func grid(_ books: [TVSpokenWordShelfItem], cell: CGFloat, section: String) -> some View {
         LazyVGrid(columns: gridMetrics.gridItems(cell: cell), alignment: .leading, spacing: gridMetrics.gap) {
             ForEach(books) { book in
                 let cardID = Self.cardID(book, section: section)
@@ -355,12 +290,12 @@ struct TVSpokenWordView: View {
     }
 
     /// 同一本书可能同时在「在听」和书架里:焦点 id 带上所在那一节。
-    private static func cardID(_ book: SpokenWordBook, section: String) -> String {
+    private static func cardID(_ book: TVSpokenWordShelfItem, section: String) -> String {
         section + ":" + book.id
     }
 
     @ViewBuilder
-    private func bookMenu(_ book: SpokenWordBook, cardID: String) -> some View {
+    private func bookMenu(_ book: TVSpokenWordShelfItem, cardID: String) -> some View {
         Button { play(book) } label: {
             Label(
                 book.canContinue
@@ -387,9 +322,13 @@ struct TVSpokenWordView: View {
     }
 
     /// 按书卡片:从上次听到的那一章接着放,播放页盖在这一页上。
-    private func play(_ book: SpokenWordBook) {
-        if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID) {
-            openPlayer()
+    private func play(_ card: TVSpokenWordShelfItem) {
+        playTask?.cancel()
+        playTask = Task {
+            guard let book = await store.loadSpokenWordBook(card, kind: .books), !Task.isCancelled else { return }
+            if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID) {
+                openPlayer()
+            }
         }
     }
 
@@ -410,16 +349,16 @@ struct TVSpokenWordView: View {
 
 /// 一本书的封面:用第一章的封面(有声书的章节通常共用一张)。按书的形状画成
 /// 方框(`SpokenWordCoverLayout`),封面整张放进去,竖版的书封不裁也不拉伸。
-struct TVSpokenWordCover: View {
+struct TVSpokenWordCover<Book: TVSpokenWordCardSource>: View {
     @Environment(TVStore.self) private var store
-    let book: SpokenWordBook
+    let book: Book
     /// 封面宽度;高度按书的比例算。
     let size: CGFloat
     var radius: CGFloat = TVRadius.cover
     var isPodcast = false
 
     var body: some View {
-        let songID = book.resumeItem?.id ?? book.items.first?.id ?? ""
+        let songID = book.coverSongID
         let song = store.song(songID)
         let palette = store.artworkColors(forSongID: songID)
         TVArtworkView(
@@ -466,7 +405,7 @@ struct TVSpokenWordProgressBar: View {
 
 /// 书架上的一本书:封面、进度条、书名、作者与章节进度。
 struct TVSpokenWordBookCard: View {
-    let book: SpokenWordBook
+    let book: TVSpokenWordShelfItem
     let width: CGFloat
     var isPodcast = false
     /// 父视图的焦点绑定(见 `TVFocusButton`):从播放页回来时把焦点放回这张卡片。
@@ -501,7 +440,7 @@ struct TVSpokenWordBookCard: View {
 
 /// 「在听」里的大卡:封面 + 书名、当前章节、剩余时长、进度和「继续」。
 struct TVSpokenWordListeningCard: View {
-    let book: SpokenWordBook
+    let book: TVSpokenWordShelfItem
     var focusBinding: FocusState<String?>.Binding? = nil
     var focusID: String? = nil
     var action: () -> Void
@@ -510,9 +449,8 @@ struct TVSpokenWordListeningCard: View {
 
     /// 正在放这本书时写正在放的那一章,否则是接着听会从哪一章起。
     private var chapterTitle: String? {
-        let playingItemID = store.currentSpokenWordBookID == book.id ? store.nowPlaying.songID : nil
-        let itemID = SpokenWordNowListeningPolicy.chapterItemID(of: book, playingItemID: playingItemID)
-        return book.items.first { $0.id == itemID }?.title
+        if store.currentSpokenWordBookID == book.id { return store.nowPlaying.title }
+        return book.resumeTitle
     }
 
     var body: some View {
@@ -563,6 +501,35 @@ struct TVSpokenWordListeningCard: View {
 
 // MARK: - 书的详情(章节列表)
 
+/// 章节只在详情打开时保留。读出新标签导致归书 id 变化时，按原章节找回。
+struct TVSpokenWordBookDetailLoader: View {
+    @Environment(TVStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let card: TVSpokenWordShelfItem
+    let kind: TVSpokenWordShelfKind
+    let openPlayer: () -> Void
+    @State private var book: SpokenWordBook?
+
+    var body: some View {
+        let shelf = store.spokenWordShelf(kind)
+        Group {
+            if let book {
+                TVSpokenWordBookDetailView(book: book, isLocalPodcast: kind == .localPodcasts, openPlayer: openPlayer)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: shelf.preparedInputs) {
+            guard let loaded = await store.loadSpokenWordBook(card, kind: kind, previous: book) else {
+                if !Task.isCancelled, book == nil { dismiss() }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            book = loaded
+        }
+    }
+}
+
 /// 一本书的章节:从哪一章点下去就从哪一章播,整本书仍是队列。
 ///
 /// 播客页里的本地节目(自己的文件标成播客)也用这一页,但按播客的样子排:默认日期新的在上,
@@ -571,9 +538,7 @@ struct TVSpokenWordListeningCard: View {
 struct TVSpokenWordBookDetailView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let bookID: String
-    /// 打开时的那份;章节播放、位置变化后按 id 从曲库重新整理。
-    let fallback: SpokenWordBook
+    let book: SpokenWordBook
     var isLocalPodcast = false
     /// 开始播放时调用:播放页盖在这一页上,关掉后回到这里。
     var openPlayer: () -> Void = {}
@@ -581,25 +546,13 @@ struct TVSpokenWordBookDetailView: View {
     @FocusState private var focusedItemID: String?
     @State private var showsIntroOutro = false
 
-    private var currentBook: SpokenWordBook {
-        // 播客页里本机下载的节目也用这一页。打开这一页的书架页在后台分好组,
-        // 进度变了也是它重分,这里只按 id 取。
-        let books = store.spokenWordShelf(isLocalPodcast ? .localPodcasts : .books).booksByID
-        if let book = books[bookID] { return book }
-        // 打开以后才读出第一集的专辑时,整本书从按目录成书换成按专辑成书,id 跟着变:
-        // 按打开时的章节把它找回来,进度才会接着更新。
-        return SpokenWordBookGrouping.bookID(
-            holdingMostOf: Set(fallback.items.map(\.id)),
-            among: books.values
-        ).flatMap { books[$0] } ?? fallback
-    }
+    private var bookID: String { book.id }
 
     private var podcastSettings: LocalPodcastShowSettings {
         LocalPodcastShowSettingsStore.shared.settings(for: bookID)
     }
 
     var body: some View {
-        let book = currentBook
         let isPodcast = isLocalPodcast
         let settings = podcastSettings
         let ordered = isPodcast ? LocalPodcastEpisodeListPolicy.ordered(book.items, settings: settings) : book.items

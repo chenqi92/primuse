@@ -26,13 +26,83 @@ extension TVStore {
         }
     }
 
-    func storedSongsInSource(_ sourceID: String) -> [Song] {
-        var collected: [Song] = []
-        forEachStoredSongInSource(sourceID) { song in
-            collected.append(song)
+    func storedSongsInSource(_ sourceID: String) async throws -> ([Song], [String: String]) {
+        guard await library.settledServerSyncRead() != nil, let catalog = caughtUpCatalog else {
+            throw LibraryCatalogReaderError.unavailable
+        }
+        let read = Task.detached(priority: .utility) {
+            var collected: [Song] = []
+            var files: [String: String] = [:]
+            try catalog.forEachSong(.source(sourceID)) { _, song in
+                try Task.checkCancellation()
+                collected.append(song)
+                let key = Self.scanFileIdentity(song)
+                if files[key] == nil { files[key] = song.id }
+                return true
+            }
+            return (collected, files)
+        }
+        return try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+    }
+
+    struct ScanDeletionEvidence: Codable, Sendable {
+        let connectionIdentity: String
+        let roots: [String]
+        let missingCounts: [String: Int]
+
+        nonisolated func save(to url: URL) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(self).write(to: url, options: .atomic)
+        }
+    }
+
+    /// 入库和断点恢复已经处理了列到的行。只用 ID 和路径核对范围、仅歌单曲目和缺失证词。
+    nonisolated static func scanPruningPlan(
+        _ listed: [Song], sourceID: String, catalog: LibraryCatalog, folders: [String]?,
+        retained: [SongLocalRemovalEntry], tracked: Set<String>, mode: ServerCatalogRemovalMode,
+        connection: String, roots: [String], evidenceURL: URL
+    ) throws -> (kept: Set<String>, removalCount: Int, staleRetained: Bool, collectionOnly: Set<String>,
+                 evidence: ScanDeletionEvidence?, hold: TVCatalogDeletionHold?) {
+        var kept = Set(listed.lazy.map(\.id))
+        func outside(_ path: String) -> Bool {
+            guard let folders else { return false }
+            return !folders.contains { TVFolderRescanPolicy.contains(filePath: path, inDirectory: $0) }
+        }
+        for entry in retained where outside(entry.song.filePath) { kept.insert(entry.song.id) }
+        let stale = retained.contains { !kept.contains($0.song.id) }
+        let collectionOnly = tracked.subtracting(kept)
+        var count = 0
+        var missing = Set<String>()
+        try catalog.forEachSongIdentity(.source(sourceID)) { _, id, path in
+            try Task.checkCancellation()
+            if collectionOnly.contains(id) || outside(path) {
+                kept.insert(id)
+            } else {
+                count += 1
+                if !kept.contains(id) { missing.insert(id) }
+            }
             return true
         }
-        return collected
+        guard folders == nil else { return (kept, missing.count, stale, [], nil, nil) }
+        let previous = (try? Data(contentsOf: evidenceURL)).flatMap {
+            try? JSONDecoder().decode(ScanDeletionEvidence.self, from: $0)
+        }
+        let carried = previous.flatMap {
+            $0.connectionIdentity == connection && $0.roots == roots ? $0.missingCounts : nil
+        } ?? [:]
+        let plan = ServerCatalogDeletionConfirmationPolicy.plan(
+            missing: missing, existingCount: count, previousMissingCounts: carried,
+            previousEvidenceRevision: nil, currentRevision: nil, authority: .authoritative, removalMode: mode
+        )
+        kept.formUnion(plan.pendingSongIDs)
+        let hold = plan.hasPendingConfirmations ? TVCatalogDeletionHold(
+            songCount: plan.pendingSongIDs.count,
+            remainingScans: ServerCatalogDeletionConfirmationPolicy.remainingMassDisappearanceWitnesses(
+                unresolvedSongIDs: Array(plan.pendingSongIDs), missingCounts: plan.missingCounts
+            )
+        ) : nil
+        let evidence = ScanDeletionEvidence(connectionIdentity: connection, roots: roots, missingCounts: plan.missingCounts)
+        return (kept, missing.count - plan.pendingSongIDs.count, stale, collectionOnly, evidence, hold)
     }
 
     /// 装手机或 iCloud 快照前读电视本机扫过的歌(随新快照留下)。读不全就 nil,这次别装:漏读的歌会随整库替换从目录删掉,
@@ -133,28 +203,30 @@ extension TVStore {
         return AlbumTrackOrder.sorted(standalone).map(\.id)
     }
 
-    func spokenWordBookMembers(
-        bookID: String,
-        excludingSongID: String? = nil,
-        sourceID: String? = nil
-    ) -> [Song] {
-        let bookIDs = library.spokenWordBookIDs
-        var members: [Song] = []
-        if let catalog = caughtUpCatalog {
-            let scope = sourceID.map { LibrarySongScope(kinds: [.spokenWord], sourceID: $0) }
-                ?? LibrarySongScope(kinds: [.spokenWord])
-            try? catalog.forEachSong(scope) { _, song in
-                guard song.id != excludingSongID, bookIDs[song.id] == bookID else { return true }
-                members.append(song)
-                return members.count < LibraryScale.maxMaterializedRows
-            }
-            return members
+    /// 服务端整书进度用文件路径对照。归书由目录决定，每批只查这本书的成员。
+    func forEachSpokenWordBookMember(bookID: String, sourceID: String, excludingSongID: String, _ visit: (Song) -> Void) {
+        guard let catalog = caughtUpCatalog,
+              let ids = try? catalog.spokenWordBookSongIDs(id: bookID) else { return }
+        let batch = LibraryScale.importBatchSize
+        for start in stride(from: 0, to: ids.count, by: batch) {
+            let slice = Array(ids[start...].prefix(batch))
+            guard let songs = library.sourceVisibleSongs(sourceID, ids: slice) else { return }
+            for song in songs where song.id != excludingSongID { visit(song) }
         }
-        return library.catalogSpokenWordSongs().filter {
-            $0.id != excludingSongID
-                && (sourceID == nil || $0.sourceID == sourceID)
-                && bookIDs[$0.id] == bookID
+    }
+
+    func spokenWordPlaybackBook(
+        id: String, kind: TVSpokenWordShelfKind, containing itemID: String? = nil
+    ) -> SpokenWordCurrentBookCache.Grouped {
+        guard let raw = try? caughtUpCatalog?.spokenWordBookDetails(id: id, kind: kind.contentKind),
+              itemID == nil || raw.items.contains(where: { $0.id == itemID }) else {
+            return .init(book: nil)
         }
+        let store = SpokenWordStore.shared
+        let book = SpokenWordBookGrouping.updatingProgress(of: raw) {
+            $0.replacingProgress(store.progress(forSongID: $0.id), songHasDuration: $0.duration > 0)
+        }
+        return .init(book: book, untimedItemIDs: Set(raw.items.lazy.filter { !($0.duration > 0) }.map(\.id)))
     }
 
     /// Ting Reader 进度按章节算出的歌曲 id 在电视上取歌。电视存的是规范化的短 id(`TVScanPipelinePolicy.canonicalSongID`:
@@ -163,18 +235,15 @@ extension TVStore {
         await library.sourceVisibleSongsOffTheMain(sourceID, ids: ids.flatMap { [TVScanPipelinePolicy.canonicalSongID($0), $0] })
     }
 
-    func localPodcastShowMembers(showID: String) -> [Song] {
-        let showIDs = library.localPodcastBookIDs
-        var members: [Song] = []
-        if let catalog = caughtUpCatalog {
-            try? catalog.forEachSong(LibrarySongScope(kinds: [.podcast])) { _, song in
-                guard showIDs[song.id] == showID else { return true }
-                members.append(song)
-                return members.count < LibraryScale.maxMaterializedRows
-            }
-            return members
-        }
-        return library.catalogLocalPodcastSongs().filter { showIDs[$0.id] == showID }
+    func localPodcastQueue(showID: String, from episodeID: String? = nil) -> [String] {
+        guard let book = spokenWordPlaybackBook(id: showID, kind: .localPodcasts).book else { return [] }
+        let settings = LocalPodcastShowSettingsStore.shared.settings(for: showID)
+        let ordered = LocalPodcastEpisodeListPolicy.ordered(book.items, settings: settings)
+        guard let start = episodeID ?? LocalPodcastEpisodeListPolicy.startItemID(
+            in: ordered, resumeItemID: book.resumeItemID, canContinue: book.canContinue
+        ) else { return [] }
+        return LocalPodcastEpisodeListPolicy.continuation(from: start, in: ordered, order: settings.order)
+            .compactMap { library.unobservedVisibleSong(id: $0.id)?.isPlayable == true ? $0.id : nil }
     }
 
     func appleMusicLibraryRowID(for target: AppleMusicLikeTarget) -> String? {
@@ -352,6 +421,18 @@ extension TVStore {
     /// 也和手机一样不含线路：手机上点选线路、加外网地址或隧道、Plex 地址自动刷新，都不让电视整库重扫。
     func serverCatalogIdentity(for source: MusicSource) -> String {
         ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source)
+    }
+
+    func folderMarkSongs(sourceID: String) async -> [Song]? {
+        guard let lookup = library.rangeLookupOutsideTheModel else { return nil }
+        let catalog = lookup.catalog
+        let pending = lookup.pendingWrites.pendingLookups()
+        let rows = await Task.detached(priority: .utility) {
+            let list = try catalog.rowList(.source(sourceID, includesDisabled: false))
+            return try catalog.songs(rowids: list.rowids.prefix(LibraryScale.maxMaterializedRows))
+        }.result
+        guard case .success(let songs) = rows, !Task.isCancelled else { return nil }
+        return library.currentSongs(fromRows: songs, pending: pending) { $0.sourceID == sourceID }.songs
     }
 
     func postScanDeferredSongIDs(sourceID: String) async -> [String] {

@@ -264,9 +264,17 @@ public struct SpokenWordBookItem: Hashable, Sendable {
     }
 }
 
+/// Shared by a full book and a shelf card that doesn't retain its chapters.
+public protocol SpokenWordShelfBook: Identifiable<String> {
+    var title: String { get }
+    var author: String? { get }
+    var isInProgress: Bool { get }
+    var lastListenedAt: Date? { get }
+}
+
 /// A book, series or lecture course: the items that share an album, in the
 /// order they are meant to be heard, with where the listener is in it.
-public struct SpokenWordBook: Identifiable, Hashable, Sendable {
+public struct SpokenWordBook: SpokenWordShelfBook, Hashable, Sendable {
     public let id: String
     public let title: String
     public let author: String?
@@ -660,7 +668,7 @@ public enum SpokenWordBookGrouping {
         return lhs.id < rhs.id
     }
 
-    fileprivate static func shelfOrder(_ lhs: SpokenWordBook, _ rhs: SpokenWordBook) -> Bool {
+    public static func shelfOrder<Book: SpokenWordShelfBook>(_ lhs: Book, _ rhs: Book) -> Bool {
         switch (lhs.isInProgress, rhs.isInProgress) {
         case (true, false): return true
         case (false, true): return false
@@ -858,7 +866,7 @@ public enum SpokenWordNowListeningPolicy {
     /// the one playing at the front.
     /// - Parameter playingBookID: the book of the spoken-word item the player
     ///   holds; nil when it holds music, radio or nothing.
-    public static func row(_ books: [SpokenWordBook], playingBookID: String?) -> [SpokenWordBook] {
+    public static func row<Book: SpokenWordShelfBook>(_ books: [Book], playingBookID: String?) -> [Book] {
         let listening = books.filter(\.isInProgress)
         guard let playingBookID,
               let playing = books.first(where: { $0.id == playingBookID }) else { return listening }

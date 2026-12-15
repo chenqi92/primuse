@@ -1,6 +1,8 @@
 #if os(tvOS)
 import Foundation
 import PrimuseKit
+import SwiftUI
+import UIKit
 import XCTest
 @testable import PrimuseTV
 
@@ -40,7 +42,9 @@ final class TVStartupOffMainReadTests: XCTestCase {
             sourcesStore: sources, library: library, defaults: defaults,
             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
         )
+        let catalog = store.caughtUpCatalog?.live
         return Fixture(library: library, store: store, directory: directory, defaults: defaults) {
+            catalog?.close()
             defaults.removePersistentDomain(forName: defaultsName)
             try? FileManager.default.removeItem(at: directory)
         }
@@ -134,15 +138,15 @@ final class TVStartupOffMainReadTests: XCTestCase {
         defer { (first + second).forEach { progress.clearPosition(forSongID: $0.id) } }
         progress.rememberPosition(120, duration: 600, forSongID: first[1].id)
 
-        func mainThreadBooks() async -> [SpokenWordBook] {
-            let shelf = TVSpokenWordShelfModel()
-            await shelf.refresh(songs: library.catalogSpokenWordSongs(), inputs: .init(
-                libraryRevision: 0, storeRevision: progress.revision
-            ))
-            return TVTopShelfBooks.listening(shelf.books, currentBookID: nil, archivedBookIDs: progress.archivedBookIDs)
+        func mainThreadBooks() -> [SpokenWordBook] {
+            let books = SpokenWordBookGrouping.books(from: (first + second).map { song in
+                let state = progress.progress(forSongID: song.id)
+                return SpokenWordBookItem(song: song).replacingProgress(state, songHasDuration: true)
+            })
+            return TVTopShelfBooks.listening(books, currentBookID: nil, archivedBookIDs: progress.archivedBookIDs)
         }
 
-        let expected = await mainThreadBooks()
+        let expected = mainThreadBooks()
         XCTAssertEqual(expected.count, 1)
         let content = await store.topShelfLibraryContent(currentBookID: nil)
         XCTAssertEqual(content.books, expected)
@@ -157,14 +161,13 @@ final class TVStartupOffMainReadTests: XCTestCase {
 
         progress.rememberPosition(200, duration: 600, forSongID: second[0].id)
         let updated = await store.topShelfLibraryContent(currentBookID: nil)
-        let updatedExpected = await mainThreadBooks()
+        let updatedExpected = mainThreadBooks()
         XCTAssertEqual(updatedExpected.count, 2)
         XCTAssertEqual(updated.books, updatedExpected)
         await library.stopCatalogMirror()
     }
 
-    /// Top Shelf 判断本机播客单集能不能接着听要的节目归属在主线程外读,与同步读的 `localPodcastBookIDs` 相同,
-    /// 拿它做出来的 Top Shelf 单集也与不传、当场同步读的那一份相同。
+    /// Top Shelf 只需要有进度的单集，后台读与同步读都能找到这些单集所属的节目。
     func testLocalPodcastShowsReadOffTheMainMatchTheSynchronousLookup() async throws {
         let episodes = (1...3).map { number in
             Song(
@@ -180,8 +183,8 @@ final class TVStartupOffMainReadTests: XCTestCase {
         defer { episodes.forEach { progress.clearPosition(forSongID: $0.id) } }
         progress.rememberPosition(300, duration: 1_800, forSongID: episodes[1].id)
 
-        let synchronous = fixture.library.localPodcastBookIDs
-        XCTAssertEqual(Set(synchronous.keys), Set(episodes.map(\.id)))
+        let synchronous = store.topShelfPodcastShowIDs()
+        XCTAssertEqual(Set(synchronous.keys), [episodes[1].id])
         let offTheMain = await store.localPodcastShowIDsOffTheMain()
         XCTAssertEqual(offTheMain, synchronous)
         let drafts = store.topShelfPodcastDrafts(podcastShows: offTheMain)
@@ -192,6 +195,242 @@ final class TVStartupOffMainReadTests: XCTestCase {
         XCTAssertEqual(drafts.map(\.playbackProgress), synchronousDrafts.map(\.playbackProgress))
         await fixture.library.stopCatalogMirror()
     }
+
+    private func showBookShelf(_ fixture: Fixture) throws -> () -> Void {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: TVSpokenWordView()
+            .environment(fixture.store).environment(TVThemeState.shared).environment(TVAppearanceState(defaults: fixture.defaults)))
+        window.makeKeyAndVisible()
+        return {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+    }
+
+    func testShelfAndPlaybackReachBooksBeyondTheChapterWindow() async throws {
+        let firstTen = (1...10).flatMap { chapters(book: "Volume \($0)", count: 490) }
+        let split = chapters(book: "Volume 11", count: 160)
+        let later = (12...211).flatMap { chapters(book: "Volume \($0)", count: 2) }
+        let fixture = try await makeFixture(songs: firstTen + split + later)
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let progress = SpokenWordStore.shared
+        let last = try XCTUnwrap(later.last)
+        progress.rememberPosition(120, duration: 600, forSongID: last.id)
+        defer { progress.clearPosition(forSongID: last.id) }
+        let shelf = store.spokenWordShelf(.books)
+        let dismiss = try showBookShelf(fixture)
+        defer { dismiss() }
+
+        // 首屏和进度变化都由页面自己触发读取，避免手动刷新掩盖页面漏订阅的问题。
+        func waitForShelf() async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while shelf.preparedInputs?.storeRevision != progress.revision, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(shelf.preparedInputs?.storeRevision, progress.revision)
+        }
+        try await waitForShelf()
+        XCTAssertEqual(shelf.books.count, 211)
+        XCTAssertEqual(shelf.books.first { $0.title == "Volume 11" }?.chapterCount, split.count)
+        XCTAssertEqual(shelf.books.first?.resumeItemID, last.id)
+        let id = try XCTUnwrap(store.spokenWordBookID(forSongID: last.id))
+        let lastCard = try XCTUnwrap(shelf.books.first)
+        XCTAssertEqual(lastCard.id, id)
+        let details = await store.loadSpokenWordBook(lastCard, kind: .books)
+        XCTAssertEqual(details?.items.map(\.id), later.suffix(2).map(\.id))
+        XCTAssertEqual(store.spokenWordPlaybackBook(id: id, kind: .books).book, details)
+        var otherChapters: [String] = []
+        store.forEachSpokenWordBookMember(bookID: id, sourceID: Self.sourceID, excludingSongID: last.id) {
+            otherChapters.append($0.id)
+        }
+        XCTAssertEqual(otherChapters, [later[later.count - 2].id])
+        progress.clearPosition(forSongID: last.id)
+        progress.rememberPosition(120, duration: 600, forSongID: split[159].id)
+        defer { progress.clearPosition(forSongID: split[159].id) }
+        try await waitForShelf()
+        XCTAssertEqual(shelf.books.first?.resumeItemID, split[159].id)
+        XCTAssertFalse(try XCTUnwrap(shelf.books.first { $0.id == id }).isInProgress)
+        let splitCard = try XCTUnwrap(shelf.books.first)
+        let splitDetails = await store.loadSpokenWordBook(splitCard, kind: .books)
+        XCTAssertEqual(splitDetails?.items.map(\.id), split.map(\.id))
+        await fixture.library.stopCatalogMirror()
+    }
+
+    func testLocalPodcastShelfAndResumeReachShowsBeyondTheEpisodeWindow() async throws {
+        let later = (1...3).map { (number: Int) in
+            Song(
+                id: "late-\(number)", title: "Episode \(number)", albumTitle: "Late Show", artistName: "Host",
+                trackNumber: number, duration: 900, fileFormat: .mp3, filePath: "/Podcasts/Late/\(number).mp3",
+                sourceID: Self.sourceID, genre: "Podcast"
+            )
+        }
+        let fixture = try await makeFixture(songs: podcastEpisodes(LibraryScale.maxMaterializedRows) + later)
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let progress = SpokenWordStore.shared
+        progress.rememberPosition(120, duration: 900, forSongID: later[1].id)
+        defer { progress.clearPosition(forSongID: later[1].id) }
+        let shelf = store.spokenWordShelf(.localPodcasts)
+        await shelf.refresh(.localPodcasts, in: fixture.library)
+        XCTAssertEqual(shelf.books.count, 2)
+        XCTAssertEqual(shelf.books.first?.resumeItemID, later[1].id)
+        let id = try XCTUnwrap(fixture.library.localPodcastShowID(forSongID: later[1].id))
+        let card = try XCTUnwrap(shelf.books.first)
+        XCTAssertEqual(card.id, id)
+        let show = await store.loadSpokenWordBook(card, kind: .localPodcasts)
+        XCTAssertEqual(show?.items.map(\.id), later.map(\.id))
+        XCTAssertEqual(store.localPodcastQueue(showID: id, from: later[1].id).first, later[1].id)
+        XCTAssertTrue(SiriPodcastShow.catalog(subscriptions: [], libraryShows: shelf.books).contains {
+            SiriPodcastShow.libraryID(for: $0.id) == id
+        })
+        let placements = await store.localPodcastShowIDsOffTheMain()
+        XCTAssertEqual(store.topShelfPodcastDrafts(podcastShows: placements).map(\.id), [later[1].id])
+        await fixture.library.stopCatalogMirror()
+    }
+
+    func testServerBookScanCoalescesListeningUpdatesAndKeepsNewerLocalProgress() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let progress = SpokenWordStore(storeURL: url)
+        progress.rememberPosition(150, duration: 600, forSongID: "local")
+        let local = try XCTUnwrap(progress.position(forSongID: "local"))
+        let revision = progress.revision
+        let stamp = local.updatedAt.addingTimeInterval(-10_000)
+        let count = 5_200
+        var records: [SpokenWordStore.ServerProgress] = (0..<count).map { index in
+            ("chapter-\(index)", 0, 600, true, stamp.addingTimeInterval(Double(index)))
+        }
+        records.append(("local", 0, 600, true, stamp))
+        records.append(("resume", 175, 600, false, stamp))
+        let start = ContinuousClock.now
+        await TVSourceScanner.adoptListeningProgress(records, service: "Fixture", store: progress)
+        let updates = progress.revision - revision
+        print("TV book rescan progress=\(records.count) elapsed=\(ContinuousClock.now - start) notifications=\(updates)")
+        XCTAssertGreaterThan(updates, 0)
+        XCTAssertLessThan(updates, 100)
+        XCTAssertEqual(progress.position(forSongID: "local"), local)
+        XCTAssertNil(progress.remoteListeningChange(forSongID: "local"))
+        XCTAssertEqual(progress.finishedAt.count, SpokenWordProgressPolicy.maximumRememberedItems * 4)
+        XCTAssertNil(progress.finishedAt["chapter-0"])
+        XCTAssertNotNil(progress.finishedAt["chapter-\(count - 1)"])
+        XCTAssertEqual(progress.position(forSongID: "resume")?.position, 175)
+        XCTAssertFalse(progress.adoptServerProgress(songID: "resume", position: 175, duration: 600,
+                                                    isFinished: false, updatedAt: stamp))
+        XCTAssertTrue(progress.adoptServerProgress(songID: "local", position: 150, duration: 600,
+                                                   isFinished: false, updatedAt: local.updatedAt))
+        XCTAssertEqual(progress.revision, revision + updates)
+        progress.persistLocally()
+        let reloaded = SpokenWordStore(storeURL: url)
+        XCTAssertEqual(reloaded.remoteListeningChange(forSongID: "local"), local.updatedAt)
+        XCTAssertEqual(reloaded.position(forSongID: "resume")?.position, 175)
+    }
+
+    private struct BookDirectories: TVDirectoryLister {
+        let files: [String: [TVDirEntry]]
+        func list(_ path: String) async throws -> [TVDirEntry] {
+            if path == "/Books" {
+                return files.keys.sorted().map {
+                    TVDirEntry(name: ($0 as NSString).lastPathComponent, isDir: true, size: 0, path: $0)
+                }
+            }
+            return files[path] ?? []
+        }
+    }
+
+    #if DEBUG
+    func testLargeSpokenWordRescanDoesNotReadSourceRowsOnMain() async throws {
+        try await checkLargeRescan(addedBooks: 0)
+    }
+
+    func testLargeSpokenWordScanPublishesNewChaptersWithoutReadingTheSourceOnMain() async throws {
+        try await checkLargeRescan(addedBooks: 2)
+    }
+
+    private func checkLargeRescan(addedBooks: Int) async throws {
+        let source = MusicSource(id: Self.sourceID, name: "Fixture", type: .local)
+        var files: [String: [TVDirEntry]] = [:]
+        var chapters: [Song] = []
+        for book in 1...(26 + addedBooks) {
+            let path = "/Books/Book \(book)"
+            for number in 1...200 {
+                let name = "Chapter \(number)." + (book > 26 ? "m4b" : "mp3")
+                let entry = TVDirEntry(name: name, isDir: false, size: 1000, path: path + "/" + name, revision: "1")
+                files[path, default: []].append(entry)
+                var song = TVSourceScanner.makeSong(entry: entry, source: source)
+                song.genre = "Audiobook"
+                song.duration = 600
+                chapters.append(song)
+            }
+        }
+        let storedCount = 26 * 200
+        let fixture = try await makeFixture(songs: Array(chapters.prefix(storedCount)))
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let shelf = store.spokenWordShelf(.books)
+        await shelf.refresh(.books, in: fixture.library)
+        XCTAssertEqual(shelf.books.count, 26)
+        var last = ContinuousClock.now
+        var maxGap = Duration.zero
+        var slowestAt = 0
+        let pulse = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+                let now = ContinuousClock.now
+                if now - last > maxGap {
+                    maxGap = now - last
+                    slowestAt = store.scanner.indexed
+                }
+                last = now
+            }
+        }
+        defer { pulse.cancel() }
+        // 首次挂载窗口与扫描分开计时，扫描返回后继续覆盖书架收到更新的这一帧。
+        let dismiss = addedBooks > 0 ? try showBookShelf(fixture) : nil
+        defer { dismiss?() }
+        if dismiss != nil { try await Task.sleep(for: .milliseconds(600)) }
+        let opening = maxGap
+        let started = ContinuousClock.now
+        last = started
+        maxGap = .zero
+        LibraryCatalog.mainThreadPooledStatementsForTesting = []
+        defer { LibraryCatalog.mainThreadPooledStatementsForTesting = nil }
+        let admitted = await store.runScan(source: source, lister: BookDirectories(files: files), dirs: ["/Books"])
+        let elapsed = ContinuousClock.now - started
+        let duringScan = maxGap
+        let indexed = slowestAt
+        last = .now
+        maxGap = .zero
+        let folderSongs = await store.folderMarkSongs(sourceID: source.id)
+        let reads = LibraryCatalog.mainThreadPooledStatementsForTesting ?? []
+        let rows = reads.filter { $0.contains("filePath") || $0.contains("SELECT s.rowid, s.id") || $0.contains("SELECT song.rowid, song.id") }
+        XCTAssertTrue(admitted)
+        XCTAssertEqual(store.scanner.phase, .done)
+        XCTAssertEqual(store.scanUnchangedSkippedCount, storedCount)
+        XCTAssertTrue(rows.isEmpty, "Unexpected source read on the UI thread: \(rows.first ?? "")")
+        LibraryCatalog.mainThreadPooledStatementsForTesting = nil
+        if addedBooks > 0 {
+            let until = ContinuousClock.now + .seconds(10)
+            while shelf.books.count < 26 + addedBooks, ContinuousClock.now < until {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(shelf.books.count, 26 + addedBooks)
+            XCTAssertEqual(shelf.books.reduce(0) { $0 + $1.chapterCount }, chapters.count)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        pulse.cancel()
+        await pulse.value
+        print("TV book rescan rows=\(chapters.count) elapsed=\(elapsed) opening=\(opening) maxPulseGap=\(duringScan) indexed=\(indexed) after=\(maxGap) mainReads=\(reads.count) sourceReads=\(rows.count)")
+        XCTAssertEqual(folderSongs?.map(\.id), fixture.library.sourceVisibleSongs(source.id).map(\.id))
+        XCTAssertEqual(store.sourceSongCount(source.id), chapters.count)
+        XCTAssertEqual(fixture.library.storedSong(id: chapters[storedCount - 1].id)?.duration, 600)
+        XCTAssertNotNil(fixture.library.storedSong(id: try XCTUnwrap(chapters.last).id))
+        await fixture.library.stopCatalogMirror()
+    }
+    #endif
 
     private func answeredSummary(
         _ store: TVStore, where accept: (TVHomeLibrarySummary.Answer) -> Bool = { _ in true }

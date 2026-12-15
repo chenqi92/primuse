@@ -5686,11 +5686,18 @@ extension MusicLibrary {
         var isEmpty: Bool { songs.isEmpty && removedLocalSegments.isEmpty }
     }
 
-    func beginScanPruning(_ incoming: [Song], sourceID: String) -> ScanPruningRecovery {
-        adoptScannedIDsForRetainedSongs(incoming, sourceID: sourceID)
-        let incomingIDs = Set(incoming.map(\.id))
-        // 走完整个源再筛:只看前 5,000 首时,排在后面的、已经不在这次扫描里的歌永远剪不掉。
-        let removed = sourceStoredSongs(sourceID, notIn: incomingIDs)
+    /// 电视已逐批提交本轮列到的行。收尾只从目录读回需要删除、可能需要回滚的行。
+    func beginScanPruning(
+        keeping incomingIDs: Set<String>, sourceID: String, removing count: Int, ifCurrent: () -> Bool = { true }
+    ) async throws -> ScanPruningRecovery {
+        let empty = await prepareIncomingSongsOffMain([])
+        guard let prepared = await prepareIncomingSongsWithoutTheModel(
+            empty, affectedSourceIDs: [sourceID], notifyRemovals: false, pruneMissingSongs: true,
+            authoritativeIncomingIDs: incomingIDs, mergeServerCatalogRows: false, indexMaintenance: .immediate,
+            removalLimit: count
+        ), prepared.removedRowCount == count else { throw LibraryCatalogReaderError.unavailable }
+        guard ifCurrent(), !Task.isCancelled else { throw CancellationError() }
+        let removed = prepared.base.removed.filter { admittedOutsideTheModel($0) != nil }
         let removedLocalSegments = deviceLocalExcludedSongsByID.values.compactMap { song -> SongLocalRemovalEntry? in
             guard song.sourceID == sourceID, !incomingIDs.contains(song.id),
                   SourceFileDeletionPolicy.isFileSegment(song) else { return nil }
@@ -5710,28 +5717,12 @@ extension MusicLibrary {
             recentIDs: recentPlaybackSongIDs,
             removedLocalSegments: removedLocalSegments
         )
-        let hasStaleRetainedRows = deviceLocalExcludedSongsByID.values.contains {
-            $0.sourceID == sourceID && !incomingIDs.contains($0.id)
-        }
-        if removed.isEmpty, !hasStaleRetainedRows {
-            let changed = incoming.filter { !matchesStoredSong($0) }
-            if !changed.isEmpty {
-                addSongs(changed, affectedSourceIDs: nil, notifyRemovals: false, pruneMissingSongs: false)
-            }
-            recovery.prunedMemberships = playlistSongIDs
-            return recovery
-        }
-        addSongs(
-            incoming,
-            affectedSourceIDs: [sourceID],
-            notifyRemovals: false,
-            pruneMissingSongs: true
-        )
+        guard applyPreparedIncomingSongs(prepared) else { throw LibraryCatalogReaderError.unavailable }
         recovery.prunedMemberships = playlistSongIDs
         return recovery
     }
 
-    private func adoptScannedIDsForRetainedSongs(_ incoming: [Song], sourceID: String) {
+    func adoptScannedIDsForRetainedSongs(_ incoming: [Song], sourceID: String) {
         let retainedHere = deviceLocalExcludedSongsByID.values.filter { $0.sourceID == sourceID }
         guard !retainedHere.isEmpty else { return }
         var scannedIDs: [String: String] = [:]
@@ -6331,20 +6322,21 @@ extension MusicLibrary {
     }
 
     func matchesStoredSong(_ song: Song) -> Bool {
-        if let lookup = lookupOutsideTheModel,
-           case .some(let current) = storedSongOutsideTheModel(song.id, lookup: lookup, observed: false) {
-            guard let current else { return false }
-            var prepared = song
-            if Self.sharesGroupingInputs(current, prepared) {
-                prepared.albumID = current.albumID
-                prepared.artistID = current.artistID
-            } else {
-                Self.fillDerivedIDs(&prepared, configuration: artistNameConfiguration)
-            }
-            applyAutomaticArtistArtwork(to: &prepared)
-            return ScanExistingSongsCatalogShadow.sameAtStorePrecision(current, prepared)
+        guard let lookup = lookupOutsideTheModel,
+              case .some(let current?) = storedSongOutsideTheModel(song.id, lookup: lookup, observed: false) else { return false }
+        return matchesStoredSong(song, current: current)
+    }
+
+    func matchesStoredSong(_ song: Song, current: Song) -> Bool {
+        var prepared = song
+        if Self.sharesGroupingInputs(current, prepared) {
+            prepared.albumID = current.albumID
+            prepared.artistID = current.artistID
+        } else {
+            Self.fillDerivedIDs(&prepared, configuration: artistNameConfiguration)
         }
-        return false
+        applyAutomaticArtistArtwork(to: &prepared)
+        return ScanExistingSongsCatalogShadow.sameAtStorePrecision(current, prepared)
     }
 
     func visibleSong(id: String) -> Song? {

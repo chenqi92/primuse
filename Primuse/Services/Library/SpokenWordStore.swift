@@ -791,52 +791,49 @@ extension SpokenWordStore {
     /// 存下的时间戳就用服务端的。返回进度是否改变，或已有记录是否首次得到服务端确认。
     @discardableResult
     func adoptServerProgress(
-        songID: String,
-        position: TimeInterval,
-        duration: TimeInterval,
-        isFinished: Bool,
-        updatedAt: Date
+        songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date
     ) -> Bool {
-        if let newest = lastChange(forSongID: songID),
-           newest.timeIntervalSinceReferenceDate >= updatedAt.timeIntervalSinceReferenceDate {
-            guard newest == updatedAt, remoteListeningChange(forSongID: songID) == nil else { return false }
-            let matches: Bool
-            if isFinished {
-                matches = finishedAt[songID] == updatedAt && positions[songID] == nil
-            } else {
-                matches = positions[songID] == StoredPosition(
-                    position: position, duration: duration, updatedAt: updatedAt
-                )
-            }
-            guard matches else { return false }
-            remoteListeningAt[songID] = updatedAt
-            scheduleSave()
-            return true
-        }
+        adoptServerProgress([(songID, position, duration, isFinished, updatedAt)]) > 0
+    }
+
+    typealias ServerProgress = (songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date)
+
+    /// 按原顺序合并一批进度，整批只淘汰一次旧记录、发布一次变更。仅确认时间戳时只需存盘。
+    func adoptServerProgress(_ entries: ArraySlice<ServerProgress>) -> Int {
+        var adopted = 0
         var changed = false
-        if isFinished {
-            // Only a newly finished item ends its position; one already
-            // finished here keeps the place it is being heard again from.
-            if finishedAt[songID] == nil {
+        for (songID, position, duration, isFinished, updatedAt) in entries {
+            let stored = StoredPosition(position: position, duration: duration, updatedAt: updatedAt)
+            if let newest = lastChange(forSongID: songID), newest >= updatedAt {
+                guard newest == updatedAt, remoteListeningChange(forSongID: songID) == nil else { continue }
+                let matches = isFinished
+                    ? finishedAt[songID] == updatedAt && positions[songID] == nil
+                    : positions[songID] == stored
+                guard matches else { continue }
+            } else if isFinished {
+                // 已听完的章节保留重听位置，只有首次听完才清掉位置。
+                guard finishedAt[songID] == nil else { continue }
                 finishedAt[songID] = updatedAt
                 ledger.unfinishedAt.removeValue(forKey: songID)
-                if removePosition(songID, at: updatedAt) { changed = true }
+                _ = removePosition(songID, at: updatedAt)
+                changed = true
+            } else {
+                guard SpokenWordProgressPolicy.shouldRemember(position: position, duration: duration),
+                      positions[songID] != stored else { continue }
+                positions[songID] = stored
+                ledger.positionClearedAt.removeValue(forKey: songID)
                 changed = true
             }
-        } else if SpokenWordProgressPolicy.shouldRemember(position: position, duration: duration) {
-            // A position never reopens a finished item; it is where hearing
-            // it again continues.
-            let stored = StoredPosition(position: position, duration: duration, updatedAt: updatedAt)
-            guard positions[songID] != stored else { return false }
-            positions[songID] = stored
-            ledger.positionClearedAt.removeValue(forKey: songID)
-            changed = true
+            remoteListeningAt[songID] = updatedAt
+            adopted += 1
         }
-        guard changed else { return false }
-        remoteListeningAt[songID] = updatedAt
-        evictOldestIfNeeded()
-        didChange(cloud: .relaxed, progressOnly: true)
-        return true
+        if changed {
+            evictOldestIfNeeded()
+            didChange(cloud: .relaxed, progressOnly: true)
+        } else if adopted > 0 {
+            scheduleSave()
+        }
+        return adopted
     }
 
     /// 只把仍是最新决定的远端收听记录交给跨设备续播；本机手动标记不会成为换章依据。

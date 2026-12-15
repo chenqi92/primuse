@@ -131,8 +131,14 @@ final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
         XCTAssertEqual(shelf.index.books, expectedIndex.books)
         let booksOnly = try catalog.spokenWordBooks(kind: .spokenWord, progress: progress)
         XCTAssertEqual(booksOnly, expectedIndex.books)
+        var streamed: [SpokenWordBook] = []
+        try catalog.forEachSpokenWordBook(kind: .spokenWord, progress: progress) { streamed.append($0) }
+        XCTAssertEqual(streamed.sorted(by: SpokenWordBookGrouping.shelfOrder), expectedIndex.books)
 
         for expectedBook in expectedIndex.books {
+            let details = try catalog.spokenWordBookDetails(id: expectedBook.id, kind: .spokenWord, progress: progress)
+            XCTAssertEqual(details, expectedBook)
+            XCTAssertNil(try catalog.spokenWordBookDetails(id: expectedBook.id, kind: .podcast))
             guard let single = try catalog.spokenWordBook(id: expectedBook.id, kind: .spokenWord, progress: progress) else {
                 XCTFail("Missing single book \(expectedBook.id)")
                 continue
@@ -169,6 +175,9 @@ final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
                 let refBooks = SpokenWordBookGrouping.books(from: refSongs.map { SpokenWordBookItem(song: $0) })
                 let catBooks = try fuzzCatalog.spokenWordBooks(kind: kind)
                 XCTAssertEqual(catBooks, refBooks, "seed=\(seed) kind=\(kind)")
+                var streamed: [SpokenWordBook] = []
+                try fuzzCatalog.forEachSpokenWordBook(kind: kind) { streamed.append($0) }
+                XCTAssertEqual(streamed.sorted(by: SpokenWordBookGrouping.shelfOrder), refBooks, "seed=\(seed) kind=\(kind)")
             }
         }
     }
