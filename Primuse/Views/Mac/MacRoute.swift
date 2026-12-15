@@ -152,6 +152,7 @@ extension MacRouteSwitch {
     }
 
     func resetDetailNavigation(to newNavigationID: UUID = UUID()) {
+        MacMultiClickPageMonitor.shared.pageDidChange()
         navigationID = newNavigationID
         detailBackHandlers.removeAll { $0.navigationID != newNavigationID }
         if detailPathNavigationID != newNavigationID {

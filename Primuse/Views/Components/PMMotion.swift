@@ -500,6 +500,10 @@ private struct PMPageEnterModifier: ViewModifier {
             .opacity(visible ? 1 : 0)
             .offset(y: risen ? 0 : 8)
             .onAppear {
+                #if os(macOS)
+                // 新的一页出来了(也有页内直接打开的详情):打开它的那串连击后面几下不交给它。
+                MacMultiClickPageMonitor.shared.pageDidChange()
+                #endif
                 if outerPageEntering {
                     visible = true
                     risen = true

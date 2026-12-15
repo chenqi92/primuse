@@ -18,11 +18,23 @@ struct MacDetailContainer: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(\.macDetailBackRouter) private var backRouter
-    @State private var path = NavigationPath()
+    @State private var storedPath = NavigationPath()
     @State private var registeredNavigationID: UUID?
 
+    /// 详情栈每变一次(推进、返回、清空)都算换了一页:连击里换页之后的那几下不交给新页(`MultiClickPageGuard`)。
+    private var path: NavigationPath {
+        get { storedPath }
+        nonmutating set {
+            // 系统原样写回同一条栈不算换页:不然同一页上的双击播放也会被吞掉。
+            if newValue != storedPath { MacMultiClickPageMonitor.shared.pageDidChange() }
+            storedPath = newValue
+        }
+    }
+
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: Binding(get: { path }, set: { newPath, transaction in
+            withTransaction(transaction) { path = newPath }
+        })) {
             content
                 // 这一项还读整库数组时:歌曲模型不在内存里就显示加载、替它占用模型(6c 单元 4 U2b)。
                 .macLibraryPage(route.pageKind)
@@ -97,6 +109,7 @@ struct MacDetailContainer: View {
             onShowSongInLibrary(song)
         }
         .onAppear {
+            MacMultiClickPageMonitor.shared.install()
             if let backRouter {
                 let navID = backRouter.navigationID
                 registeredNavigationID = navID
