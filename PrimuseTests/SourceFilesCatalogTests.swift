@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -10,6 +11,96 @@ import XCTest
 @MainActor
 final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
     private let folders = ["/", "/Music", "/Music/Ada", "/Music/Ada/Blue Room", "/Music/Live", "/Books", "/Nowhere", "/Share"]
+
+    #if os(iOS)
+    func testEmptyDriveOffersOneFullSizeActionAndOpensDirectorySelection() async throws {
+        let source = MusicSource(id: UUID().uuidString, name: MusicSourceType.pan115.displayName, type: .pan115)
+        let model = SourceFilesModel(sourceID: source.id)
+        let (library, _) = try makeLaunchedTwin("empty-drive", songs: [])
+        let connector = ScanTreeConnector(sourceID: source.id, tree: [:])
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        manager.catalogReaderProvider = { [weak library] in library?.readableCatalogReader }
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        let services = AppServices.shared
+        let actions = SourceDetailActions(
+            scan: { _, _ in XCTFail("Choosing folders must not start a scan") },
+            connectionSheet: { _, _, _ in AnyView(EmptyView()) },
+            connectionSheetDidClose: {}, editSheet: { _ in AnyView(EmptyView()) }
+        )
+        let page = SourceFolderPage(source: source, location: .root(for: source), model: model, actions: actions)
+            .sourceStorageUsage(model.storage, songCount: 0)
+        let root = NavigationStack { page }
+            .environment(manager).environment(store).environment(library)
+            .environment(services.scanService).environment(services.scraperService)
+            .environment(services.metadataBackfill).environment(services.playerService)
+            .environment(services.themeService)
+            .dynamicTypeSize(.accessibility1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 844)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+
+        func elements(_ identifier: String) -> [NSObject] {
+            window.layoutIfNeeded()
+            var seen = Set<ObjectIdentifier>()
+            var matches: [NSObject] = []
+            func visit(_ item: NSObject) {
+                guard seen.insert(ObjectIdentifier(item)).inserted else { return }
+                if item.responds(to: NSSelectorFromString("accessibilityIdentifier")),
+                   item.value(forKey: "accessibilityIdentifier") as? String == identifier {
+                    matches.append(item)
+                }
+                let count = item.accessibilityElementCount()
+                if (1..<500).contains(count) {
+                    for i in 0..<count {
+                        if let child = item.accessibilityElement(at: i) as? NSObject { visit(child) }
+                    }
+                }
+                if let view = item as? UIView {
+                    for subview in view.subviews where !subview.isHidden { visit(subview) }
+                }
+            }
+            visit(window)
+            return matches
+        }
+
+        let chooseID = "source.files.chooseDirectories"
+        let doneID = "source.files.finishEditing"
+        let storageID = "source.files.storage"
+        try await waitUntil("folder setup loaded") {
+            model.storage.usage != nil && elements(chooseID).first?.accessibilityFrame.isEmpty == false
+        }
+        XCTAssertEqual(model.storage.usage?.totalBytes, 0)
+        XCTAssertEqual(elements(storageID).count, 1)
+        XCTAssertEqual(elements(chooseID).count, 1)
+        let button = try XCTUnwrap(elements(chooseID).first)
+        XCTAssertGreaterThanOrEqual(button.accessibilityFrame.height, 44)
+        XCTAssertEqual(button.accessibilityFrame.midX, window.bounds.midX, accuracy: 1)
+        XCTAssertTrue(button.accessibilityActivate())
+        try await waitUntil("folder editor opened") {
+            model.isEditingScope && !elements(doneID).isEmpty && elements(storageID).isEmpty
+        }
+        XCTAssertEqual(model.scopeEditingDraft, [])
+        let done = try XCTUnwrap(elements(doneID).first)
+        XCTAssertTrue(done.accessibilityActivate())
+        try await waitUntil("folder setup restored") { !model.isEditingScope && !elements(chooseID).isEmpty }
+
+        var configured = source
+        configured.extraConfig = MusicSource.encodeScannedDirectories(["101"], into: nil, type: source.type)
+        configured.scannedDirectoryDisplayNames = ["101": "Studio"]
+        store.upsert(configured)
+        try await waitUntil("existing folders can be managed") {
+            !elements("source.files.manageDirectories").isEmpty && elements(chooseID).isEmpty
+        }
+    }
+    #endif
 
     /// 两层列出来的文件:一层四首加一个不在曲库里的,一层是 CUE 两轨共用的文件。
     private func listings() -> [(location: String, listing: SourceFileBrowserPolicy.Listing)] {

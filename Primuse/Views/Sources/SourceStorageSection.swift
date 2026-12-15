@@ -236,13 +236,37 @@ private struct SourceStorageUsageHost: ViewModifier {
     }
 }
 
+private extension SourceStorageUsageModel {
+    var formattedTotal: String {
+        usage.map { SourceByteText.string($0.totalBytes) } ?? "—"
+    }
+}
+
+struct SourceStorageSummaryRow: View {
+    let model: SourceStorageUsageModel
+
+    var body: some View {
+        Label {
+            LabeledContent("source_card_metric_storage") {
+                Text(verbatim: model.formattedTotal)
+                    .monospacedDigit()
+            }
+        } icon: {
+            Image(systemName: "internaldrive")
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("source.files.storage")
+    }
+}
+
 /// 详情页头上右边那个「本机占用」:量出来之前是一道横线。
 struct SourceStorageHeaderValue: View {
     let model: SourceStorageUsageModel
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
-            Text(verbatim: model.usage.map { SourceByteText.string($0.totalBytes) } ?? "—")
+            Text(verbatim: model.formattedTotal)
                 .font(.headline)
                 .monospacedDigit()
                 .lineLimit(1)

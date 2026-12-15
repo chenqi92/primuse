@@ -177,10 +177,14 @@ struct SourceFolderPage: View {
         let current = current
         let scope = SourceFolderScope.resolve(path: location.path, ancestors: location.ancestors, source: current)
         let isEditingScope = isEditingScope
+        let selectedOnly = showsSelectedDirectoriesOnly
+        let needsDirectories = selectedOnly && scope == .noSelections
+        let isSourceScanning = scanService.scanningSourceIDs.contains(current.id)
         List {
             if location.isRoot {
                 SourceFilesRootHeader(
-                    source: current, storage: model.storage,
+                    source: current, storage: isEditingScope ? nil : model.storage,
+                    onChooseDirectories: needsDirectories ? { manageDirectories() } : nil,
                     onDiagnose: { sheet = .diagnostics }, onScan: { actions.scan(current, .automatic) },
                     onOpenMetadata: { showsMetadata = true }, onLocalRemovals: { showsLocalRemovals = true },
                     onHiddenPlaylists: { showsHiddenPlaylists = true },
@@ -190,7 +194,7 @@ struct SourceFolderPage: View {
             }
             if isEditingScope {
                 scopeEditingSection
-            } else if !showsSelectedDirectoriesOnly {
+            } else if !selectedOnly {
                 Section {
                     SourceFolderScopeBanner(
                         scope: scope,
@@ -203,12 +207,12 @@ struct SourceFolderPage: View {
                     )
                 }
             }
-            if showsSelectedDirectoriesOnly {
-                selectedDirectoriesSection
+            if selectedOnly {
+                if !needsDirectories { selectedDirectoriesSection }
             } else {
                 listingSections(scope: scope, isEditingScope: isEditingScope)
             }
-            if location.isRoot, !isEditingScope {
+            if location.isRoot, !isEditingScope, let usage = model.storage.usage, usage.totalBytes > 0 {
                 SourceStorageSection(model: model.storage) { toasts.show($0) }
             }
         }
@@ -216,7 +220,7 @@ struct SourceFolderPage: View {
         .listStyle(.insetGrouped)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .navigationTitle(location.title)
+        .navigationTitle(location.isRoot ? current.name : location.title)
         .toolbar { toolbarContent(scope: scope, isEditingScope: isEditingScope) }
         .refreshable { await reload() }
         .onAppear {
@@ -226,7 +230,7 @@ struct SourceFolderPage: View {
             if location.isRoot { model.refresh(library: library, countsFolders: countsFolders) }
             if !showsSelectedDirectoriesOnly { load() }
         }
-        .onChange(of: showsSelectedDirectoriesOnly) { _, selectedOnly in
+        .onChange(of: selectedOnly) { _, selectedOnly in
             // 点了「管理」、要勾选了,这时才列整个源。
             if !selectedOnly { load() }
         }
@@ -236,7 +240,7 @@ struct SourceFolderPage: View {
             model.isRootVisible = false
             finishScopeEditingIfLeft()
         }
-        .onChange(of: scanService.scanningSourceIDs.contains(current.id)) { wasScanning, isScanning in
+        .onChange(of: isSourceScanning) { wasScanning, isScanning in
             // 扫完一次,入库状态变了:由当前顶层目录页刷新共享索引(推入子目录后根页未必触发 onChange)。
             guard wasScanning, !isScanning, openedFolder == nil else { return }
             model.refresh(library: library, countsFolders: countsFolders)
@@ -456,6 +460,7 @@ struct SourceFolderPage: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("done") { finishScopeEditing() }
                     .fontWeight(.semibold)
+                    .accessibilityIdentifier("source.files.finishEditing")
             }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -499,7 +504,7 @@ struct SourceFolderPage: View {
                         Button { sheet = .edit } label: { Label("edit", systemImage: "pencil") }
                     }
                 } label: {
-                    Label("more", systemImage: "ellipsis.circle")
+                    Label("more", systemImage: "ellipsis")
                 }
             }
         }
@@ -518,46 +523,24 @@ struct SourceFolderPage: View {
     // MARK: 已添加的目录
 
     /// 根页上「音乐目录」一段:只列已添加的目录,点进去浏览;右上角「管理」列出整个源、就地勾选。
-    /// 一个都没加时是一句提示和「选择目录」。
     @ViewBuilder
     private var selectedDirectoriesSection: some View {
         let directories = current.scannedDirectories
         Section {
-            if directories.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 30, weight: .regular))
-                        .foregroundStyle(.secondary)
-                    Text("source_files_scope_none")
-                        .font(.subheadline.weight(.medium))
-                    Button(action: manageDirectories) {
-                        Label("source_files_choose_directories", systemImage: "checklist")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .prominentLabelOnAccent()
-                    .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
-            } else {
-                ForEach(directories, id: \.self) { path in
-                    selectedDirectoryRow(path)
-                }
+            ForEach(directories, id: \.self) { path in
+                selectedDirectoryRow(path)
             }
         } header: {
             HStack(alignment: .firstTextBaseline) {
                 Text("source_files_music_directories")
                 Spacer(minLength: 8)
-                if !directories.isEmpty {
-                    Button(action: manageDirectories) {
-                        Text("source_files_manage_directories")
-                            .font(.subheadline.weight(.semibold))
-                            .textCase(nil)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityIdentifier("source.files.manageDirectories")
+                Button(action: manageDirectories) {
+                    Text("source_files_manage_directories")
+                        .font(.subheadline.weight(.semibold))
+                        .textCase(nil)
                 }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("source.files.manageDirectories")
             }
         }
         #if DEBUG
@@ -1020,7 +1003,8 @@ struct SourceFolderPage: View {
 
 private struct SourceFilesRootHeader: View {
     let source: MusicSource
-    let storage: SourceStorageUsageModel
+    let storage: SourceStorageUsageModel?
+    let onChooseDirectories: (() -> Void)?
     let onDiagnose: () -> Void
     let onScan: () -> Void
     let onOpenMetadata: () -> Void
@@ -1029,8 +1013,19 @@ private struct SourceFilesRootHeader: View {
     var onReauthorize: (() -> Void)? = nil
 
     var body: some View {
+        if let onChooseDirectories {
+            Section {
+                SourceDirectorySetupView(source: source, onChoose: onChooseDirectories)
+            }
+            .listRowBackground(Color.clear)
+        }
         Section {
-            SourceDetailHeader(source: source, storage: storage)
+            if let storage, onChooseDirectories != nil {
+                SourceConnectionRows(source: source)
+                SourceStorageSummaryRow(model: storage)
+            } else {
+                SourceDetailHeader(source: source, storage: storage)
+            }
             SourceStatusBanners(
                 source: source, onDiagnose: onDiagnose, onScan: onScan,
                 onOpenMetadata: onOpenMetadata, onReauthorize: onReauthorize
@@ -1041,7 +1036,7 @@ private struct SourceFilesRootHeader: View {
                 onHiddenPlaylists: onHiddenPlaylists
             )
         }
-        .listRowSeparator(.hidden)
+        .listRowSeparator(onChooseDirectories == nil ? .hidden : .automatic)
     }
 }
 

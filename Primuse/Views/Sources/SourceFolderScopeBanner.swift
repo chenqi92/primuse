@@ -1,6 +1,59 @@
 import SwiftUI
 import PrimuseKit
 
+struct SourceDirectorySetupView: View {
+    let source: MusicSource
+    let onChoose: () -> Void
+
+    @Environment(SourceManager.self) private var sourceManager
+
+    var body: some View {
+        VStack(spacing: 20) {
+            VStack(spacing: 12) {
+                SourceTypeIcon(type: source.type, size: 72, glyph: .largeTitle, cornerRadius: 17,
+                               state: source.isEnabled ? .normal : .disabled)
+                    .accessibilityHidden(true)
+                VStack(spacing: 4) {
+                    if source.name != source.type.displayName {
+                        Text(source.type.displayName)
+                            .font(.headline)
+                    }
+                    if let subtitle = source.detailSubtitle(in: sourceManager) {
+                        Text(verbatim: subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                    Text("source_files_scope_none")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Button(action: onChoose) {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .accessibilityHidden(true)
+                    Text("source_files_choose_directories")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .prominentLabelOnAccent()
+            .controlSize(.large)
+            .frame(maxWidth: 340)
+            .accessibilityIdentifier("source.files.chooseDirectories")
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    }
+}
+
 /// 这一层在不在扫描范围里,在的话可以只扫这一层。
 struct SourceFolderScopeBanner: View {
     let scope: SourceFolderScope

@@ -99,8 +99,21 @@ struct SourceDetailHeader: View {
     var storage: SourceStorageUsageModel?
 
     @Environment(SourceManager.self) private var sourceManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let subtitle = source.detailSubtitle(in: sourceManager)
+        let inlineStorage = dynamicTypeSize.isAccessibilitySize ? nil : storage
+        if inlineStorage != nil || subtitle != nil || source.name != source.type.displayName {
+            identity(subtitle: subtitle, storage: inlineStorage)
+        }
+        SourceConnectionRows(source: source)
+        if let storage, inlineStorage == nil {
+            SourceStorageSummaryRow(model: storage)
+        }
+    }
+
+    private func identity(subtitle: String?, storage: SourceStorageUsageModel?) -> some View {
         HStack(alignment: .center, spacing: 14) {
             SourceTypeIcon(type: source.type, size: 46, glyph: .title2, cornerRadius: 12,
                            state: source.isEnabled ? .normal : .disabled)
@@ -108,7 +121,7 @@ struct SourceDetailHeader: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(source.type.displayName)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if let subtitle {
                     Text(subtitle)
                         .font(.footnote)
@@ -123,7 +136,14 @@ struct SourceDetailHeader: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
 
+struct SourceConnectionRows: View {
+    let source: MusicSource
+    @Environment(SourceManager.self) private var sourceManager
+
+    var body: some View {
         if source.connectionConfiguration != nil, !source.connectionCandidates.isEmpty {
             SourceConnectionRouteStrip(
                 source: source,
@@ -152,21 +172,28 @@ struct SourceDetailHeader: View {
                 }
             )
         ) {
-            Label("offline_mode_title", systemImage: "wifi.slash")
-                .foregroundStyle(sourceManager.isSourceManuallyOffline(source) ? .orange : .primary)
+            Label {
+                Text("offline_mode_title")
+            } icon: {
+                Image(systemName: "wifi.slash")
+                    .foregroundStyle(sourceManager.isSourceManuallyOffline(source) ? Color.orange : .secondary)
+            }
         }
         .tint(.orange)
     }
+}
 
-    private var subtitle: String? {
+extension MusicSource {
+    @MainActor
+    func detailSubtitle(in sourceManager: SourceManager) -> String? {
         var parts: [String] = []
-        let route = LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
-        if let address = SourceCardPresentationPolicy.compactAddress(for: source, displayedRoute: route) {
+        let route = LocalRouteRejectionProjection.displayedRoute(for: self, in: sourceManager)
+        if let address = SourceCardPresentationPolicy.compactAddress(for: self, displayedRoute: route) {
             parts.append(address)
-        } else if source.connectionConfiguration == nil, let summary = source.connectionSummary {
+        } else if connectionConfiguration == nil, let summary = connectionSummary {
             parts.append(summary)
         }
-        if !source.isEnabled {
+        if !isEnabled {
             parts.append(String(localized: "source_disabled_on_this_device"))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
