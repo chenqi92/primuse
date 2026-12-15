@@ -58,7 +58,104 @@ struct NowPlayingBarToolColumnMenuToggle: View {
     }
 }
 
-/// iPhone Duo 竖栏那一列里的一颗：只有图标，玻璃底是整组共用的胶囊（和系统竖栏一样）；
+/// Duo 竖栏和封面、歌词标题行共用的玻璃底，预览里的点按交给编辑器。
+struct NowPlayingToolCapsule: ViewModifier {
+    let appearance: NowPlayingAppearance
+    var isInteractive = true
+
+    func body(content: Content) -> some View {
+        let group = content
+            .padding(CGFloat(NowPlayingBarToolColumnPolicy.capsulePadding))
+            .if(isInteractive) { $0.modifier(NowPlayingControlDragCancellation()) }
+        if #available(iOS 26.0, macOS 26.0, *) {
+            group.glassEffect(.regular.interactive(isInteractive), in: Capsule())
+        } else {
+            group.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary, isInteractive: false)
+        }
+    }
+}
+
+/// 歌名旁的 MV 开关在自选按钮前面；只有 MV 时也要保留这一组。
+struct NowPlayingTitleToolGroup<Item: Identifiable, Label: View>: View {
+    @Environment(AudioPlayerService.self) private var player
+    let items: [Item]
+    let appearance: NowPlayingAppearance
+    var isInteractive = true
+    @ViewBuilder let label: (Item, CGFloat) -> Label
+
+    var body: some View {
+        let video = NowPlayingVideoToggle(player: player)
+        if video != nil || !items.isEmpty {
+            let size: CGFloat = 44
+            HStack(spacing: 0) {
+                if let video {
+                    let icon = NowPlayingBarColumnIcon(
+                        symbol: video.symbol, appearance: appearance, size: size, isSelected: video.isEnabled
+                    )
+                    if isInteractive {
+                        video.button { icon }
+                    } else {
+                        icon.accessibilityHidden(true)
+                    }
+                }
+                ForEach(items) { item in label(item, size) }
+            }
+            .modifier(NowPlayingToolCapsule(appearance: appearance, isInteractive: isInteractive))
+            // 玻璃边缘伸出点按区，歌名行仍按原来的高度排版。
+            .frame(height: size)
+        }
+    }
+}
+
+struct NowPlayingHeaderActionIcon: View {
+    let symbol: String
+    let style: NowPlayingHeaderButtonStyle
+    let appearance: NowPlayingAppearance
+    let tint: Color
+    var isSelected = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: style == .plain ? 18 : 15, weight: .semibold))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .modifier(NowPlayingHeaderButtonChrome(
+                style: style, appearance: appearance, tint: tint, isSelected: isSelected,
+                hitWidth: style == .plain ? 38 : 40, hitHeight: style == .plain ? 38 : 44
+            ))
+    }
+}
+
+/// 独立 MV 和视频播客有各自的视频控件，不显示歌曲的 MV 模式开关。
+@MainActor
+struct NowPlayingVideoToggle {
+    private let player: AudioPlayerService
+
+    init?(player: AudioPlayerService) {
+        guard player.canPlayMusicVideo, player.currentSong?.isStandaloneMusicVideo != true,
+              !PodcastPlaybackSong.isVideoEpisode(player.currentSong) else { return nil }
+        self.player = player
+    }
+
+    var isEnabled: Bool { player.isMusicVideoModeEnabled }
+    var symbol: String { isEnabled ? "play.rectangle.fill" : "play.rectangle" }
+
+    func headerIcon(appearance: NowPlayingAppearance, style: NowPlayingHeaderButtonStyle) -> some View {
+        NowPlayingHeaderActionIcon(
+            symbol: symbol, style: style, appearance: appearance,
+            tint: isEnabled ? appearance.primary : appearance.secondary, isSelected: isEnabled
+        )
+    }
+
+    func button<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        Button { player.toggleMusicVideoMode() } label: { label() }
+            .buttonStyle(.plain)
+            .disabled(player.currentSong == nil || player.isLoading)
+            .accessibilityLabel(Text(isEnabled ? "a11y_disable_music_video" : "a11y_enable_music_video"))
+    }
+}
+
+/// iPhone Duo 竖栏和标题行的一颗：只有图标，玻璃底是整组共用的胶囊（和系统竖栏一样）；
 /// 选中时图标换成强调色，下面垫一个淡淡的圆。
 struct NowPlayingBarColumnIcon: View {
     var symbol: String

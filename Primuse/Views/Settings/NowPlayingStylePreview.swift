@@ -933,11 +933,11 @@ struct MusicPortraitPreviewScreen: View {
                     .foregroundStyle(appearance.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                // 竖栏里排着那一列时歌名旁那一格与「更多」都在那一列里,这里只留「侧边竖栏时歌名旁」那两格。
                 HStack(spacing: 4) {
                     if context.canvas.usesToolColumn {
-                        toolColumnTitleSlots
+                        titleToolGroup(lyrics: nil)
                     } else {
+                        musicVideoIcon
                         slot(.slot(.header), style: .header)
                         moreButton
                     }
@@ -968,12 +968,13 @@ struct MusicPortraitPreviewScreen: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            PreviewSlotCell(target: .lyricsExtra, context: context) {
-                actionFace(extra, style: .header, target: .lyricsExtra)
-            }
             if context.canvas.usesToolColumn {
-                toolColumnTitleSlots
+                titleToolGroup(lyrics: lyricsControls)
             } else {
+                musicVideoIcon
+                PreviewSlotCell(target: .lyricsExtra, context: context) {
+                    actionFace(extra, style: .header, target: .lyricsExtra)
+                }
                 slot(.slot(.header), style: .header)
                 moreButton
             }
@@ -984,18 +985,14 @@ struct MusicPortraitPreviewScreen: View {
         PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue)
     }
 
-    /// 「侧边竖栏时歌名旁的按钮」两格(排法同 `NowPlayingView.toolColumnTitleButtons`):空着的不占位,
-    /// 编辑时(或正在给它挑按钮时)才画出虚线框。
-    @ViewBuilder
-    private var toolColumnTitleSlots: some View {
-        let actions = NowPlayingToolColumnTitleControls.decode(toolColumnTitleStorage).actions(in: layout)
-        ForEach(NowPlayingToolColumnTitleSlot.allCases) { slot in
-            let target = NowPlayingPreviewSlot.toolColumnTitle(slot)
-            if actions[slot] != nil || context.showsPlaceholder(for: target) {
-                PreviewSlotCell(target: target, context: context) {
-                    actionFace(actions[slot], style: .header, target: target)
-                }
-            }
+    private func titleToolGroup(lyrics: NowPlayingLyricsPageControls?) -> some View {
+        PreviewTitleToolGroup(context: context, appearance: appearance, layout: layout,
+                              lyrics: lyrics, titleStorage: toolColumnTitleStorage)
+    }
+
+    @ViewBuilder private var musicVideoIcon: some View {
+        if let video = NowPlayingVideoToggle(player: player) {
+            video.headerIcon(appearance: appearance, style: headerButtonStyle).accessibilityHidden(true)
         }
     }
 
@@ -1090,17 +1087,9 @@ struct MusicPortraitPreviewScreen: View {
                             hitHeight: 44
                         ))
                 } else if style == .header {
-                    let headerStyle = headerButtonStyle
-                    Image(systemName: action.editorSymbol)
-                        .font(.system(size: headerStyle == .plain ? 18 : 15, weight: .semibold))
-                        .foregroundStyle(headerStyle == .plain ? tint : appearance.primary.opacity(0.88))
-                        .modifier(NowPlayingHeaderButtonChrome(
-                            style: headerStyle,
-                            appearance: appearance,
-                            tint: appearance.primary,
-                            hitWidth: headerStyle == .plain ? 38 : 40,
-                            hitHeight: headerStyle == .plain ? 38 : 44
-                        ))
+                    NowPlayingHeaderActionIcon(
+                        symbol: action.editorSymbol, style: headerButtonStyle, appearance: appearance, tint: tint
+                    )
                 } else {
                     Image(systemName: action.editorSymbol)
                         .font(.body)

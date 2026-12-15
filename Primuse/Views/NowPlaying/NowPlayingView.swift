@@ -2880,27 +2880,6 @@ struct NowPlayingView: View {
         PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue)
     }
 
-    private func nowPlayingActionIcon(
-        symbol: String,
-        tint: Color,
-        isSelected: Bool = false
-    ) -> some View {
-        let style = headerButtonStyle
-        let glyphSize: CGFloat = style == .plain ? 18 : 15
-        return Image(systemName: symbol)
-            .font(.system(size: glyphSize, weight: .semibold))
-            .foregroundStyle(tint)
-            .contentTransition(.symbolEffect(.replace))
-            .modifier(NowPlayingHeaderButtonChrome(
-                style: style,
-                appearance: appearance,
-                tint: tint,
-                isSelected: isSelected,
-                hitWidth: style == .plain ? 38 : 40,
-                hitHeight: style == .plain ? 38 : 44
-            ))
-    }
-
 
     /// Top safe area height (dynamic island / status bar)
     private var topSafeArea: CGFloat {
@@ -3599,16 +3578,9 @@ struct NowPlayingView: View {
     }
 
     /// 竖栏那一列里的一组按钮,竖着排在同一个玻璃胶囊里(和系统竖栏的分组一样)。
-    @ViewBuilder
     private func barColumnGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let stack = VStack(spacing: 0) { content() }
-            .padding(4)
-            .modifier(NowPlayingControlDragCancellation())
-        if #available(iOS 26.0, *) {
-            stack.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            stack.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary, isInteractive: false)
-        }
+        VStack(spacing: 0) { content() }
+            .modifier(NowPlayingToolCapsule(appearance: appearance))
     }
     #endif
 
@@ -7682,28 +7654,16 @@ struct NowPlayingView: View {
 
                     let topActions = immersiveLyricsTopActions
                     if let extra = lyricsHeaderExtraAction(onSurface: .configuredImmersiveLyrics(visible: Set(topActions))) {
-                        lyricsHeaderExtraButton(extra)
-                            .buttonStyle(.plain)
+                        controlButton(extra, style: .glass)
                     }
 
                     // 心形那一格:音乐按「全屏歌词」那份配置(默认跟歌名旁那一格),有声内容跟「喜欢」开关走。
                     if !usesSpokenWordTransport {
                         ForEach(topActions) { action in
-                            controlButton(action, style: .header)
+                            controlButton(action, style: .glass)
                         }
                     } else if offersLikeAction, spokenWordControlLayout.showsLike {
-                        Button { toggleLikedCurrent() } label: {
-                            nowPlayingActionIcon(
-                                symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
-                                tint: isCurrentLiked ? likedHeartTint : appearance.secondary,
-                                isSelected: isCurrentLiked
-                            )
-                            .pmLikeBurst(isLiked: isCurrentLiked, identity: player.currentSong?.id, tint: likedHeartTint)
-                        }
-                        .frame(width: 44, height: 44)
-                        .buttonStyle(.plain)
-                        .disabled(player.currentSong == nil)
-                        .accessibilityLabel(Text(isCurrentLiked ? "a11y_unlike" : "a11y_like"))
+                        controlButton(.like, style: .glass)
                     }
 
                     immersiveMoreMenu(offersArtworkToggle: false)
@@ -8114,9 +8074,10 @@ struct NowPlayingView: View {
         usesTransitionReveal: Bool
     ) -> some View {
         let headerLayout = explicitThumbnailPlacement != nil ? lyricsModeControlLayout : musicControlLayout
+        let titleActions = usesToolColumn ? toolColumnTitleActions : []
         let headerExtra = lyricsHeaderExtraAction(
             onSurface: usesToolColumn
-                ? .toolColumn(showsTransportEdges: true, headerOverflows: false, titleActions: Set(toolColumnTitleActions))
+                ? .toolColumn(showsTransportEdges: true, headerOverflows: false, titleActions: Set(titleActions))
                 : .portrait,
             controlLayout: headerLayout
         )
@@ -8146,18 +8107,16 @@ struct NowPlayingView: View {
             .accessibilityLabel(Text("a11y_close_lyrics"))
 
             HStack(spacing: 10) {
-                musicVideoToggleButton(font: .title3, trailing: 4)
-                    .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
-
-                if let headerExtra {
-                    lyricsHeaderExtraButton(headerExtra)
-                        .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
-                }
-
                 if usesToolColumn {
-                    toolColumnTitleButtons
+                    titleToolGroup([headerExtra].compactMap { $0 } + titleActions)
                         .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
                 } else {
+                    musicVideoToggleButton
+                        .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                    if let headerExtra {
+                        controlButton(headerExtra, style: .header)
+                            .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
+                    }
                     let spokenControls = usesSpokenWordTransport
                         ? spokenWordControlLayout.resolved(in: spokenWordPortraitControlContext())
                         : nil
@@ -10035,14 +9994,6 @@ struct NowPlayingView: View {
             && !player.isLiveRadio && !lyrics.isEmpty
     }
 
-    private var lyricsKaraokeButton: some View {
-        Button { showKaraoke = true } label: {
-            nowPlayingActionIcon(symbol: "music.mic", tint: appearance.secondary)
-        }
-        .frame(width: 44, height: 44)
-        .accessibilityLabel(Text("karaoke_title"))
-    }
-
     /// 视频播客单集、当节目听的视频(#365):封面或画面左上角那颗「显示视频 / 只听声音」。
     /// 封面小(横屏紧凑版式)时只留图标,不压住大半张封面。
     @ViewBuilder
@@ -10074,21 +10025,11 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func musicVideoToggleButton(font: Font, trailing: CGFloat) -> some View {
-        // 独立 MV 始终走视频管线, 模式开关对它无意义, 不显示
-        if player.canPlayMusicVideo, player.currentSong?.isStandaloneMusicVideo != true,
-           !PodcastPlaybackSong.isVideoEpisode(player.currentSong) {
-            Button { player.toggleMusicVideoMode() } label: {
-                Image(systemName: player.isMusicVideoModeEnabled ? "play.rectangle.fill" : "play.rectangle")
-                    .font(font)
-                    .foregroundStyle(player.isMusicVideoModeEnabled ? appearance.primary : appearance.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+    private var musicVideoToggleButton: some View {
+        if let video = NowPlayingVideoToggle(player: player) {
+            video.button {
+                video.headerIcon(appearance: appearance, style: headerButtonStyle)
             }
-            .disabled(player.currentSong == nil || player.isLoading)
-            .padding(.trailing, trailing)
-            .accessibilityLabel(
-                Text(player.isMusicVideoModeEnabled ? "a11y_disable_music_video" : "a11y_enable_music_video")
-            )
         }
     }
 
@@ -11013,17 +10954,17 @@ struct NowPlayingView: View {
     /// 把正在听的这一个文件加进「我喜欢」,和锁屏上的「喜欢」是同一件事;播客单集记在播客自己那份。
     /// `shows` 是这个版面上右上角(或标题旁)那一组里要不要这一颗(喜欢摆进了格子时不要)。
     @ViewBuilder
-    private func spokenWordLikeButton(shows: Bool, idleTint: Color? = nil) -> some View {
+    private func spokenWordLikeButton(shows: Bool, idleTint: Color) -> some View {
         if offersLikeAction, shows {
             Button { toggleLikedCurrent() } label: {
-                nowPlayingActionIcon(
-                    symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
-                    tint: isCurrentLiked ? likedHeartTint : (idleTint ?? appearance.secondary),
-                    isSelected: isCurrentLiked
-                )
-                .pmLikeBurst(isLiked: isCurrentLiked, identity: player.currentSong?.id, tint: likedHeartTint)
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked))
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(isCurrentLiked ? likedHeartTint : idleTint)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+                    .pmLikeBurst(isLiked: isCurrentLiked, identity: player.currentSong?.id, tint: likedHeartTint)
             }
-            .frame(width: 40, height: 44)
             .buttonStyle(.plain)
             .disabled(player.currentSong == nil)
             .accessibilityLabel(Text(isCurrentLiked ? "a11y_unlike" : "a11y_like"))
@@ -11436,16 +11377,14 @@ struct NowPlayingView: View {
                 }
 
                 HStack(spacing: 4) {
-                    musicVideoToggleButton(font: .title3, trailing: 0)
-                    // 竖栏那一列里已经有的就不在这里重复。歌名旁那一格默认是心形。
-                    if inlineActions, let action = musicControlLayout.action(in: .header) {
-                        controlButton(action, style: .header)
-                    }
                     if inlineActions {
+                        musicVideoToggleButton
+                        if let action = musicControlLayout.action(in: .header) {
+                            controlButton(action, style: .header)
+                        }
                         makeMoreMenu(controlSurface: controlSurface)
                     } else {
-                        // 按钮排进竖栏那一列时,「侧边竖栏时歌名旁的按钮」那两格留在这里。
-                        toolColumnTitleButtons
+                        titleToolGroup(toolColumnTitleActions)
                     }
                 }
                 .fixedSize()
@@ -11844,15 +11783,6 @@ struct NowPlayingView: View {
         return extra
     }
 
-    @ViewBuilder
-    private func lyricsHeaderExtraButton(_ action: NowPlayingControlAction) -> some View {
-        if action == .karaoke {
-            lyricsKaraokeButton
-        } else {
-            controlButton(action, style: .header)
-        }
-    }
-
     /// 按钮排进 iPhone Duo 竖栏那一列时留在歌名旁的那几颗,从前往后(「侧边竖栏时歌名旁的按钮」,默认空着)。
     /// 有声内容与环境音没有;不能手动转屏的画布上的横竖屏切换、没配评论源时的评论不放。
     private var toolColumnTitleActions: [NowPlayingControlAction] {
@@ -11862,10 +11792,9 @@ struct NowPlayingView: View {
             .filter { ($0 != .orientation || orientationControlAvailable) && ($0 != .comments || commentControlAvailable) }
     }
 
-    /// 歌名那一行里的这几颗,和歌名旁那一格同一种样子。
-    private var toolColumnTitleButtons: some View {
-        ForEach(toolColumnTitleActions, id: \.self) { action in
-            controlButton(action, style: .header)
+    private func titleToolGroup(_ actions: [NowPlayingControlAction]) -> some View {
+        NowPlayingTitleToolGroup(items: actions, appearance: appearance) { action, size in
+            controlButton(action, style: .column(size))
         }
     }
 
@@ -12398,8 +12327,10 @@ struct NowPlayingView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         case .header:
-            nowPlayingActionIcon(
+            NowPlayingHeaderActionIcon(
                 symbol: face.symbol,
+                style: headerButtonStyle,
+                appearance: appearance,
                 tint: face.isActive ? activeTint : appearance.secondary,
                 isSelected: isSelected
             )

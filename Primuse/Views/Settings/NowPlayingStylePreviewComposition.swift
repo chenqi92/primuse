@@ -268,11 +268,12 @@ private struct PreviewToolColumn: View {
         let shown = Self.dropping(fit.overflowCount, from: groups)
         VStack(spacing: CGFloat(NowPlayingBarToolColumnPolicy.groupSpacing)) {
             ForEach(shown.indices, id: \.self) { group in
-                PreviewToolColumnGroup(appearance: appearance) {
+                VStack(spacing: 0) {
                     ForEach(shown[group]) { item in
                         cell(item, itemSize: itemSize)
                     }
                 }
+                .modifier(NowPlayingToolCapsule(appearance: appearance, isInteractive: false))
             }
         }
         .frame(height: CGFloat(segment.length), alignment: segment.alignsToBottom ? .bottom : .top)
@@ -418,18 +419,36 @@ private struct PreviewToolColumnItem: Identifiable {
     }
 }
 
-/// 一组按钮竖着排在同一个玻璃胶囊里(和系统竖栏的分组一样)。
-private struct PreviewToolColumnGroup<Content: View>: View {
+struct PreviewTitleToolGroup: View {
+    let context: NowPlayingPreviewContext
     let appearance: NowPlayingAppearance
-    @ViewBuilder let content: () -> Content
+    let layout: NowPlayingControlLayout
+    let lyrics: NowPlayingLyricsPageControls?
+    let titleStorage: String
+
+    private struct Slot: Identifiable {
+        let id: NowPlayingPreviewSlot
+        let action: NowPlayingControlAction?
+    }
 
     var body: some View {
-        let stack = VStack(spacing: 0) { content() }
-            .padding(CGFloat(NowPlayingBarToolColumnPolicy.capsulePadding))
-        if #available(iOS 26.0, *) {
-            stack.glassEffect(.regular, in: Capsule())
-        } else {
-            stack.background(.ultraThinMaterial, in: Capsule())
+        let titleActions = NowPlayingToolColumnTitleControls.decode(titleStorage).actions(in: layout)
+        var slots = NowPlayingToolColumnTitleSlot.allCases.map {
+            Slot(id: .toolColumnTitle($0), action: titleActions[$0])
+        }
+        if let lyrics {
+            let surface = NowPlayingControlSurface.toolColumn(
+                showsTransportEdges: true, headerOverflows: false, titleActions: Set(titleActions.values)
+            )
+            let extra = lyrics.headerExtra.flatMap { layout.visibleActions(on: surface).contains($0) ? nil : $0 }
+            slots.insert(Slot(id: .lyricsExtra, action: extra), at: 0)
+        }
+        let shown = slots.filter { $0.action != nil || context.showsPlaceholder(for: $0.id) }
+        return NowPlayingTitleToolGroup(items: shown, appearance: appearance, isInteractive: false) { slot, size in
+            PreviewSlotCell(target: slot.id, context: context, cornerRadius: size / 2) {
+                NowPlayingBarColumnIcon(symbol: slot.action?.editorSymbol ?? "plus", appearance: appearance, size: size)
+                    .opacity(slot.action == nil ? 0.6 : 1)
+            }
         }
     }
 }
