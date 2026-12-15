@@ -502,6 +502,10 @@ actor BundledLyricAlignerService {
                             throw error
                         }
                     }
+                Self.applyDigitalSilence(
+                    samples: samples, start: slice.startSample, frames: slice.validFrames,
+                    probabilities: &frameProbsScratch, classes: decodedClassCount
+                )
                 accumulator.addWindow(
                     slice: slice,
                     frameProbs: frameProbsScratch,
@@ -518,6 +522,25 @@ actor BundledLyricAlignerService {
         } catch {
             plog("⚠️ WordAlign: bundled neural aligner fell back to DSP: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    // A normalized silent spectrogram can still elicit confident vocal predictions.
+    // Inspect the centered FFT span and keep even the quietest nonzero signal intact.
+    static func applyDigitalSilence(
+        samples: [Float], start: Int, frames: Int, probabilities: inout [Float], classes: Int
+    ) {
+        let half = NeuralLyricAlignerFrontend.nFFT / 2
+        var cursor = 0
+        for frame in 0..<frames {
+            let center = start + frame * NeuralLyricAlignerFrontend.hopLength
+            let end = min(samples.count, center + half)
+            cursor = max(cursor, center - half)
+            while cursor < end && samples[cursor] == 0 { cursor += 1 }
+            guard cursor >= end else { continue }
+            let offset = frame * classes
+            probabilities[offset] = 1
+            for column in 1..<classes { probabilities[offset + column] = 0 }
         }
     }
 

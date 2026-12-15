@@ -120,6 +120,22 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
         )
     }
 
+    func testSilentFramesRespectWindowOffsetsAndPreserveQuietAudio() {
+        var pcm = [Float](repeating: 0, count: 32_000)
+        pcm[25_600] = 0.000_001
+        for classes in [3, 4] {
+            let voice = Array(repeating: 1 / Float(classes), count: classes)
+            var probabilities = Array(repeating: voice, count: 21).flatMap { $0 }
+            BundledLyricAlignerService.applyDigitalSilence(
+                samples: pcm, start: 24_000, frames: 21, probabilities: &probabilities, classes: classes
+            )
+            for frame in 0..<21 {
+                let expected = (7...13).contains(frame) ? voice : [1] + Array(repeating: Float.zero, count: classes - 1)
+                XCTAssertEqual(Array(probabilities[(frame * classes)..<((frame + 1) * classes)]), expected)
+            }
+        }
+    }
+
     func testNeuralInferenceProducesCalibratedSilenceAndFallbackBehavior() async throws {
         // 3.5 s of silence exercises multi-window overlap-add stitching (2 overlapping 3.0 s windows).
         let silence = [Float](repeating: 0, count: 56_000)
