@@ -9,6 +9,7 @@ final class AISettingsEditorModel {
     var draftProviderSet: AIRemoteProviderSet
     var selectedProviderID: UUID
     var providerPresets: [UUID: AIProviderPreset] = [:]
+    var servicePreferences = AIServicePreferences()
     var primuseRelayEnabled = AISettingsStore.defaultPrimuseRelayEnabled
     var semanticSearchEnabled = false
     var recommendationsEnabled = false
@@ -29,6 +30,7 @@ final class AISettingsEditorModel {
 
     private var draftGeneration: UInt64 = 0
     private var savedProviderSet: AIRemoteProviderSet
+    private var savedServicePreferences = AIServicePreferences()
     private var savedPrimuseRelayEnabled = AISettingsStore.defaultPrimuseRelayEnabled
     private var savedSemanticSearchEnabled = false
     private var savedRecommendationsEnabled = false
@@ -145,18 +147,6 @@ extension AISettingsEditorModel {
         return "\(fallback)\n\n\(String(localized: "ai_openai_platform_billing_footer"))"
     }
 
-    /// 「我的 AI 服务」的说明:内置 AI 开着时先讲清它和自己的服务谁先谁后。
-    var serviceListFooterText: String {
-        let relation = String(localized: isPrimuseRelayActive
-                              ? "ai_provider_list_relay_hint"
-                              : "ai_provider_list_tap_hint")
-        return "\(relation)\n\n\(providerListFooterText)"
-    }
-
-    var isPrimuseRelayActive: Bool {
-        primuseRelayEnabled && PrimuseAIRelayClient.isSupportedOnCurrentDevice
-    }
-
     /// 一项服务配到了哪一步。加载完之前钥匙串还没查过,不下结论。
     func setupState(for provider: AIRemoteProviderConfiguration) -> AIProviderSetupState? {
         guard didLoad else { return nil }
@@ -164,20 +154,6 @@ extension AISettingsEditorModel {
             isEnabled: provider.isEnabled,
             hasAPIKey: hasAPIKey(for: provider),
             generationModel: provider.generationModel
-        )
-    }
-
-    /// 内置 AI 开关下方的引导:关掉内置 AI 却没有配好的服务时带去填密钥,
-    /// 自己的服务已配好而内置 AI 仍开着时说明谁优先。
-    var serviceSetupGuidance: AIServiceSetupGuidance {
-        guard didLoad else { return .none }
-        return AIServiceSetupGuidance.resolve(
-            relayEnabled: primuseRelayEnabled,
-            relaySupportedOnDevice: PrimuseAIRelayClient.isSupportedOnCurrentDevice,
-            primaryProviderID: draftProviderSet.primaryProviderID,
-            providers: draftProviderSet.providers.map {
-                AIProviderSetupSummary(id: $0.id, state: setupState(for: $0) ?? .disabled)
-            }
         )
     }
 
@@ -193,6 +169,7 @@ extension AISettingsEditorModel {
 
     var hasUnsavedChanges: Bool {
         draftProviderSet != savedProviderSet
+            || servicePreferences != savedServicePreferences
             || primuseRelayEnabled != savedPrimuseRelayEnabled
             || semanticSearchEnabled != savedSemanticSearchEnabled
             || recommendationsEnabled != savedRecommendationsEnabled
@@ -216,7 +193,7 @@ extension AISettingsEditorModel {
     }
 
     var canTestPrimuseRelayConnection: Bool {
-        didLoad && !isWorking && !isFetchingModels && !isTestingPrimuseRelay
+        didLoad && servicePreferences.primuseAI == .enabled && !isWorking && !isFetchingModels && !isTestingPrimuseRelay
     }
 
     var primuseRelayConnectionPresentation: PrimuseRelayConnectionPresentation {
@@ -329,14 +306,8 @@ extension AISettingsEditorModel {
             await intelligence.regionAvailability.refresh()
         }
         await intelligence.prepareLyricsTranscriptionCredentialMigration()
-        draftProviderSet = intelligence.settingsStore.providerSet
-        if !intelligence.settingsStore.hasPersistedSettings,
-           let recommendedPreset = AIProviderPreset.recommended(
-               for: intelligence.regionAvailability.context.region
-           ),
-           let firstProvider = draftProviderSet.providers.first {
-            draftProviderSet.providers[0] = recommendedPreset.applying(to: firstProvider)
-        }
+        await intelligence.settingsStore.refreshAppleAvailability()
+        loadProviderSet(from: intelligence.settingsStore)
         selectedProviderID = draftProviderSet.primaryProviderID
         primuseRelayEnabled = intelligence.settingsStore.primuseRelayEnabled
         semanticSearchEnabled = intelligence.settingsStore.semanticSearchEnabled
@@ -363,13 +334,30 @@ extension AISettingsEditorModel {
         didLoad = true
     }
 
-    /// Picks up the switches that changed outside this page (the tag tidy-up
-    /// prompt, the home page's "turn on" card, another device), so the next
-    /// autosave here does not write the old values back. A change the
-    /// listener is making here wins.
+    private func loadProviderSet(from store: AISettingsStore) {
+        servicePreferences = store.servicePreferences
+        savedServicePreferences = servicePreferences
+        draftProviderSet = store.providerSet
+        if !draftProviderSet.providers.contains(where: { $0.backend == .appleOnDevice }),
+           AppleIntelligenceRuntime.supportsOnCurrentPlatform(.appleOnDevice) {
+            draftProviderSet.providers.insert(AIServicePreferences.appleProfile(enabled: false), at: 0)
+        }
+        savedProviderSet = draftProviderSet
+    }
+
+    /// 只接收没有本地编辑的项目，避免覆盖同意页或其他设备刚保存的选择。
     func adoptStoredConsent(from intelligence: MusicIntelligenceService) {
         guard didLoad else { return }
         let store = intelligence.settingsStore
+        if !hasUnsavedChanges, !isWorking, servicePreferences != store.servicePreferences || draftProviderSet != store.providerSet {
+            loadProviderSet(from: store)
+            if provider(selectedProviderID) == nil { selectedProviderID = draftProviderSet.primaryProviderID }
+            providerPresets = [:]
+        }
+        if servicePreferences.primuseListeningConsent == savedServicePreferences.primuseListeningConsent {
+            servicePreferences.primuseListeningConsent = store.servicePreferences.primuseListeningConsent
+            savedServicePreferences.primuseListeningConsent = servicePreferences.primuseListeningConsent
+        }
         if consent == savedConsent {
             consent = store.hasExplicitRemoteConsent
             savedConsent = consent
@@ -396,7 +384,7 @@ extension AISettingsEditorModel {
     func activeEngine(hasOfflinePacks: Bool) -> AIActiveEngine? {
         guard didLoad else { return nil }
         return AIActiveEngine.resolve(
-            relayEnabled: primuseRelayEnabled,
+            relayEnabled: prefersPrimuseAI,
             relaySupportedOnDevice: PrimuseAIRelayClient.isSupportedOnCurrentDevice,
             primaryProviderID: draftProviderSet.primaryProviderID,
             providers: draftProviderSet.providers.map {
@@ -406,18 +394,12 @@ extension AISettingsEditorModel {
         )
     }
 
-    /// 状态行的文字:「内置 AI」「我的 AI 服务 · DeepSeek」「离线素材包(仅歌词翻译)」「未开启」。
     func activeEngineTitle(_ engine: AIActiveEngine) -> String {
         switch engine {
         case .builtIn:
             return String(localized: "ai_settings_engine_builtin")
         case .ownService(let providerID):
-            let name = draftProviderSet.providers.first { $0.id == providerID }?.displayName
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return String(
-                format: String(localized: "ai_settings_engine_own_format"),
-                name.isEmpty ? String(localized: "ai_provider_default_name") : name
-            )
+            return provider(providerID).map(providerTitle) ?? String(localized: "ai_provider_default_name")
         case .offlinePacks:
             return String(localized: "ai_settings_engine_offline")
         case .none:
@@ -425,43 +407,93 @@ extension AISettingsEditorModel {
         }
     }
 
-    // MARK: 功能分工
-
-    /// 「默认使用」:内置 AI,或自己的某项服务(用它的默认模型)。
     enum DefaultEngine: Hashable {
         case builtIn
         case provider(UUID)
     }
 
+    var prefersPrimuseAI: Bool {
+        servicePreferences.prefersPrimuseAI(manual: primuseRelayEnabled, apple: intelligence?.settingsStore.appleAvailability)
+    }
+
     var defaultEngine: DefaultEngine {
-        primuseRelayEnabled ? .builtIn : .provider(draftProviderSet.primaryProviderID)
+        prefersPrimuseAI ? .builtIn : .provider(draftProviderSet.primaryProviderID)
     }
 
-    /// 选内置 AI 之前要不要先弹同意页:页面加载过、还没同意、这台设备用得了内置 AI。
     var needsBuiltInConsentBeforeChoosing: Bool {
-        guard let intelligence else { return false }
-        return !intelligence.settingsStore.hasBuiltInAIConsent
-            && PrimuseAIRelayClient.isSupportedOnCurrentDevice
+        intelligence?.settingsStore.hasBuiltInAIConsent == false
     }
 
-    /// 草稿里有哪里选了内置 AI(默认服务或某个功能的分工)。
     var draftUsesBuiltIn: Bool {
-        primuseRelayEnabled || draftProviderSet.featureRoutes.values.contains(.builtIn)
+        servicePreferences.primuseAI == .enabled && (prefersPrimuseAI || draftProviderSet.featureRoutes.values.contains(.builtIn))
     }
 
-    /// 还没同意时先弹同意页,同意后再做 `action`;已经同意过直接做。
+    var appleProvider: AIRemoteProviderConfiguration? {
+        draftProviderSet.providers.first { $0.backend == .appleOnDevice }
+    }
+
+    var appleStatus: String? {
+        switch intelligence?.settingsStore.appleAvailability {
+        case .unavailable(.modelNotReady): AppleIntelligenceError.modelNotReady.localizedDescription
+        case .unavailable: AppleIntelligenceError.unavailable.localizedDescription
+        default: nil
+        }
+    }
+
+    func chooseAutomatic() {
+        guard let index = draftProviderSet.providers.firstIndex(where: { $0.backend == .appleOnDevice }) else { return }
+        draftProviderSet.providers[index].isEnabled = true
+        draftProviderSet.primaryProviderID = draftProviderSet.providers[index].id
+        primuseRelayEnabled = false
+        servicePreferences.automatic = true
+        draftDidChange()
+    }
+
+    func addPrimuseAI(then showService: @escaping @MainActor () -> Void) {
+        guard servicePreferences.primuseAI == .removed else { return }
+        pendingBuiltInConsent = BuiltInAIConsentRequest { [weak self] in
+            guard let self else { return }
+            if let intelligence = self.intelligence { self.adoptStoredConsent(from: intelligence) }
+            self.servicePreferences.primuseAI = .enabled
+            self.draftDidChange()
+            showService()
+        }
+    }
+
+    func setPrimuseAI(_ membership: AIServicePreferences.Membership) {
+        guard servicePreferences.primuseAI != .removed else { return }
+        if membership == .enabled, needsBuiltInConsentBeforeChoosing {
+            afterBuiltInConsent { [weak self] in self?.setPrimuseAI(.enabled) }
+            return
+        }
+        if let intelligence { adoptStoredConsent(from: intelligence) }
+        servicePreferences.primuseAI = membership
+        if membership != .enabled {
+            primuseRelayEnabled = false
+            if membership == .removed {
+                servicePreferences.primuseListeningConsent = false
+                draftProviderSet.featureRoutes = draftProviderSet.featureRoutes.filter { $0.value != .builtIn }
+                intelligence?.withdrawBuiltInAIConsent()
+            }
+        }
+        draftDidChange()
+    }
+
     func afterBuiltInConsent(_ action: @escaping @MainActor () -> Void) {
         guard needsBuiltInConsentBeforeChoosing else {
             action()
             return
         }
-        pendingBuiltInConsent = BuiltInAIConsentRequest(onAgree: action)
+        pendingBuiltInConsent = BuiltInAIConsentRequest { [weak self] in
+            if let self, let intelligence = self.intelligence { self.adoptStoredConsent(from: intelligence) }
+            action()
+        }
     }
 
-    /// 选一项服务当默认就是关掉内置 AI、把它设为主服务;没启用的顺手启用。
     func chooseDefaultEngine(_ engine: DefaultEngine) {
         switch engine {
         case .builtIn:
+            guard servicePreferences.primuseAI == .enabled else { return }
             guard !needsBuiltInConsentBeforeChoosing else {
                 afterBuiltInConsent { [weak self] in self?.chooseDefaultEngine(.builtIn) }
                 return
@@ -475,6 +507,7 @@ extension AISettingsEditorModel {
             draftProviderSet.primaryProviderID = id
             draftProviderSet.providers[index].isEnabled = true
         }
+        servicePreferences.automatic = false
         draftDidChange()
     }
 
@@ -483,17 +516,24 @@ extension AISettingsEditorModel {
     }
 
     func providerTitle(_ provider: AIRemoteProviderConfiguration) -> String {
+        if provider.backend == .appleOnDevice { return String(localized: "ai_apple_service_name") }
         let name = provider.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? String(localized: "ai_provider_default_name") : name
     }
 
-    /// 「DeepSeek · deepseek-chat」;`model` 为空时用这项服务的默认模型,还没有模型就只写服务名。
+    func compactTitle(_ title: String, limit: Int = 15) -> String {
+        if title.hasPrefix("Apple Intelligence") { return "Apple AI" }
+        if title == "Private Cloud Compute" { return "Apple PCC" }
+        if title == "Anthropic" { return "Claude" }
+        guard title.count > limit else { return title }
+        return "\(title.prefix(limit - 5))…\(title.suffix(4))"
+    }
+
     func providerModelTitle(_ provider: AIRemoteProviderConfiguration, model: String = "") -> String {
+        let title = compactTitle(providerTitle(provider))
         let chosen = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = chosen.isEmpty
-            ? provider.generationModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            : chosen
-        return resolved.isEmpty ? providerTitle(provider) : "\(providerTitle(provider)) · \(resolved)"
+        guard !chosen.isEmpty, chosen != provider.generationModel else { return title }
+        return "\(compactTitle(title, limit: 9)) · \(compactTitle(chosen, limit: 10))"
     }
 
     var defaultEngineTitle: String {
@@ -512,6 +552,7 @@ extension AISettingsEditorModel {
 
     func setRoute(_ route: AIFeatureRoute?, for feature: AIFeature) {
         guard draftProviderSet.route(for: feature) != route else { return }
+        if route == .builtIn, servicePreferences.primuseAI != .enabled { return }
         if route == .builtIn, needsBuiltInConsentBeforeChoosing {
             afterBuiltInConsent { [weak self] in self?.setRoute(.builtIn, for: feature) }
             return
@@ -528,10 +569,7 @@ extension AISettingsEditorModel {
     func routeTitle(for feature: AIFeature) -> String {
         switch route(for: feature) {
         case nil:
-            return String(
-                format: String(localized: "ai_route_follow_default_format"),
-                defaultEngineTitle
-            )
+            return String(localized: "ai_route_follow_default")
         case .builtIn:
             return String(localized: "ai_settings_engine_builtin")
         case .provider(let id, let model):
@@ -544,6 +582,9 @@ extension AISettingsEditorModel {
 
     /// 交给了已停用的服务时说一声:眼下由默认服务顶着。
     func routeNote(for feature: AIFeature) -> String? {
+        if route(for: feature) == .builtIn, servicePreferences.primuseAI != .enabled {
+            return String(format: String(localized: "ai_route_stale_format"), String(localized: "ai_settings_engine_builtin"))
+        }
         guard case .provider(let id, _)? = route(for: feature),
               let configuration = self.provider(id), !configuration.isEnabled else { return nil }
         return String(format: String(localized: "ai_route_stale_format"), providerTitle(configuration))
@@ -583,12 +624,10 @@ extension AISettingsEditorModel {
         return resolved == model
     }
 
-    /// 服务页的「正在用于」:是不是默认、哪些功能点名了它、会不会在别的服务出错时接手。
-    /// `providerID` 为 nil 指内置 AI。
     func usageLines(forProvider providerID: UUID?) -> [String] {
         let isDefault = providerID == nil
-            ? primuseRelayEnabled
-            : !primuseRelayEnabled && draftProviderSet.primaryProviderID == providerID
+            ? prefersPrimuseAI
+            : !prefersPrimuseAI && draftProviderSet.primaryProviderID == providerID
         let assigned = AIFeature.allCases.filter { feature in
             switch draftProviderSet.route(for: feature) {
             case .builtIn: providerID == nil
@@ -731,17 +770,8 @@ extension AISettingsEditorModel {
 
     var primuseRelayBinding: Binding<Bool> {
         Binding(
-            get: { self.primuseRelayEnabled },
-            set: { value in
-                if value, self.needsBuiltInConsentBeforeChoosing {
-                    self.afterBuiltInConsent { [weak self] in
-                        self?.primuseRelayBinding.wrappedValue = true
-                    }
-                    return
-                }
-                self.primuseRelayEnabled = value
-                self.draftDidChange()
-            }
+            get: { self.servicePreferences.primuseAI == .enabled && !self.needsBuiltInConsentBeforeChoosing },
+            set: { self.setPrimuseAI($0 ? .enabled : .disabled) }
         )
     }
 
@@ -750,6 +780,16 @@ extension AISettingsEditorModel {
             get: { self.recommendationsEnabled },
             set: { value in
                 self.recommendationsEnabled = value
+                self.draftDidChange()
+            }
+        )
+    }
+
+    var primuseListeningBinding: Binding<Bool> {
+        Binding(
+            get: { self.servicePreferences.primuseListeningConsent },
+            set: { value in
+                self.servicePreferences.primuseListeningConsent = value
                 self.draftDidChange()
             }
         )
@@ -785,6 +825,10 @@ extension AISettingsEditorModel {
                     $0.id == providerID
                 }) else { return }
                 self.draftProviderSet.providers[index].isEnabled = value
+                if !value, self.servicePreferences.automatic, self.draftProviderSet.providers[index].backend == .appleOnDevice {
+                    self.servicePreferences.automatic = false
+                    self.primuseRelayEnabled = self.servicePreferences.primuseAI == .enabled
+                }
                 self.draftDidChange()
             }
         )
@@ -799,12 +843,6 @@ extension AISettingsEditorModel {
         selectedProviderID = providerID
         // Invalidate model/test completions started for the previously selected
         // provider so they cannot update the new provider's UI state.
-        draftDidChange()
-    }
-
-    func makePrimary(_ providerID: UUID) {
-        guard draftProviderSet.providers.contains(where: { $0.id == providerID }) else { return }
-        draftProviderSet.primaryProviderID = providerID
         draftDidChange()
     }
 
@@ -824,7 +862,7 @@ extension AISettingsEditorModel {
     }
 
     func removeSelectedProvider() {
-        guard draftProviderSet.providers.count > 1,
+        guard draftConfiguration.backend != .appleOnDevice, draftProviderSet.providers.count > 1,
               let index = draftProviderSet.providers.firstIndex(where: {
                   $0.id == selectedProviderID
               }) else { return }
@@ -841,7 +879,9 @@ extension AISettingsEditorModel {
         storedAPIKeyScopes[provider.id] = nil
         availableModelsByProvider[provider.id] = nil
         if draftProviderSet.primaryProviderID == provider.id {
-            draftProviderSet.primaryProviderID = draftProviderSet.providers[0].id
+            let next = draftProviderSet.providers.first(where: \.isEnabled) ?? draftProviderSet.providers[0]
+            draftProviderSet.primaryProviderID = next.id
+            if !next.isEnabled, !primuseRelayEnabled { chooseAutomatic() }
         }
         selectedProviderID = draftProviderSet.providers[
             min(index, draftProviderSet.providers.count - 1)
@@ -974,6 +1014,7 @@ extension AISettingsEditorModel {
         }
         let providerSet = draftProviderSet
         let primuseRelayEnabled = primuseRelayEnabled
+        let servicePreferences = servicePreferences
         let semanticSearchEnabled = semanticSearchEnabled
         let recommendationsEnabled = recommendationsEnabled
         let explicitConsent = consent
@@ -987,6 +1028,7 @@ extension AISettingsEditorModel {
             try await intelligence.save(
                 providerSet: providerSet,
                 primuseRelayEnabled: primuseRelayEnabled,
+                servicePreferences: servicePreferences,
                 semanticSearchEnabled: semanticSearchEnabled,
                 recommendationsEnabled: recommendationsEnabled,
                 hasExplicitRemoteConsent: explicitConsent,
@@ -1024,6 +1066,7 @@ extension AISettingsEditorModel {
                 savedProviderSet = providerSet
             }
             savedPrimuseRelayEnabled = primuseRelayEnabled
+            savedServicePreferences = servicePreferences
             savedSemanticSearchEnabled = semanticSearchEnabled
             savedRecommendationsEnabled = recommendationsEnabled
             savedConsent = explicitConsent
@@ -1078,8 +1121,7 @@ extension AISettingsEditorModel {
     func testPrimuseRelayConnection(using intelligence: MusicIntelligenceService) async {
         guard canTestPrimuseRelayConnection else { return }
         // 测试连接会注册这台设备,算是在用内置 AI:没同意先弹同意页,同意后接着测。
-        if !intelligence.settingsStore.hasBuiltInAIConsent,
-           PrimuseAIRelayClient.isSupportedOnCurrentDevice {
+        if !intelligence.settingsStore.hasBuiltInAIConsent {
             pendingBuiltInConsent = BuiltInAIConsentRequest { [weak self, weak intelligence] in
                 guard let self, let intelligence else { return }
                 Task { await self.testPrimuseRelayConnection(using: intelligence) }
@@ -1259,6 +1301,107 @@ extension AISettingsEditorModel {
 // 这里的分组表在 1920 宽的画面上会把标题和控件甩到左右两端。上面的
 // `AISettingsEditorModel` 仍然全平台共用。
 #if !os(tvOS)
+enum AIServiceSelection: Hashable {
+    case builtIn, provider(UUID), baiduTranslate
+}
+
+extension AISettingsEditorModel {
+    var serviceNeedingListeningConsent: AIServiceSelection? {
+        if servicePreferences.primuseAI == .enabled,
+           draftProviderSet.asksBuiltInFirst(for: .recommendations, relayEnabled: prefersPrimuseAI) {
+            return needsBuiltInConsentBeforeChoosing || servicePreferences.primuseListeningConsent ? nil : .builtIn
+        }
+        guard !listeningContextConsent, let service = draftProviderSet.routedProviders(for: .recommendations).first,
+              service.backend != .appleOnDevice else { return nil }
+        return .provider(service.id)
+    }
+}
+
+struct AIDefaultServiceMenu: View {
+    let editor: AISettingsEditorModel
+
+    var body: some View {
+        Button { editor.chooseAutomatic() } label: {
+            AIMenuChoiceLabel(title: String(localized: "ai_recommendation_refresh_automatic"),
+                              detail: editor.servicePreferences.automatic ? editor.defaultEngineTitle : nil,
+                              isSelected: editor.servicePreferences.automatic)
+        }
+        Section {
+            if let apple = editor.appleProvider { choice(apple) }
+            if editor.servicePreferences.primuseAI == .enabled {
+                Button { editor.chooseDefaultEngine(.builtIn) } label: {
+                    AIMenuChoiceLabel(title: String(localized: "ai_settings_engine_builtin"),
+                                      isSelected: !editor.servicePreferences.automatic && editor.defaultEngine == .builtIn)
+                }
+            }
+            ForEach(editor.draftProviderSet.providers.filter { $0.backend != .appleOnDevice }) { choice($0) }
+        }
+    }
+
+    private func choice(_ provider: AIRemoteProviderConfiguration) -> some View {
+        let state = editor.setupState(for: provider)
+        return Button { editor.chooseDefaultEngine(.provider(provider.id)) } label: {
+            AIMenuChoiceLabel(
+                title: editor.providerTitle(provider),
+                detail: state != .ready ? state?.localizedTitle : (provider.backend == .remote ? provider.generationModel : nil),
+                isSelected: !editor.servicePreferences.automatic && editor.defaultEngine == .provider(provider.id)
+            )
+        }
+    }
+}
+
+struct AIServiceMenu: View {
+    @Environment(MusicIntelligenceService.self) private var intelligence
+    let editor: AISettingsEditorModel
+    let selection: AIServiceSelection
+    let choose: (AIServiceSelection) -> Void
+
+    var body: some View {
+        if let apple = editor.appleProvider { choice(apple) }
+        if editor.servicePreferences.primuseAI != .removed {
+            Button { choose(.builtIn) } label: {
+                AIMenuChoiceLabel(title: String(localized: "ai_settings_engine_builtin"),
+                                  detail: editor.prefersPrimuseAI ? String(localized: "ai_primary_provider") : nil,
+                                  isSelected: selection == .builtIn)
+            }
+        }
+        ForEach(editor.draftProviderSet.providers.filter { $0.backend != .appleOnDevice }) { choice($0) }
+        Section {
+            Button { choose(.baiduTranslate) } label: {
+                AIMenuChoiceLabel(title: String(localized: "baidu_translate_title"),
+                                  detail: String(localized: BaiduTranslateAccount.shared.isConfigured
+                                      ? "baidu_translate_menu_detail" : "baidu_translate_menu_detail_needs_setup"),
+                                  isSelected: selection == .baiduTranslate)
+            }
+        }
+        Section {
+            Menu {
+                if editor.servicePreferences.primuseAI == .removed {
+                    Button("ai_settings_engine_builtin") { editor.addPrimuseAI { choose(.builtIn) } }
+                }
+                let presets = AIProviderPreset.catalog(for: intelligence.regionAvailability.context.region)
+                ForEach([.custom] + presets.filter { $0 != .appleOnDevice }, id: \.self) { preset in
+                    Button(preset.localizedTitle) {
+                        editor.addProvider()
+                        editor.applyProviderPreset(preset)
+                        choose(.provider(editor.selectedProviderID))
+                    }
+                }
+            } label: { Label("ai_add_provider", systemImage: "plus") }
+        }
+    }
+
+    private func choice(_ provider: AIRemoteProviderConfiguration) -> some View {
+        let state = editor.setupState(for: provider)
+        let isDefault = editor.defaultEngine == .provider(provider.id)
+        return Button { choose(.provider(provider.id)) } label: {
+            AIMenuChoiceLabel(title: editor.providerTitle(provider),
+                              detail: isDefault ? String(localized: "ai_primary_provider") : (state != .ready ? state?.localizedTitle : nil),
+                              isSelected: selection == .provider(provider.id))
+        }
+    }
+}
+
 struct AISettingsView: View {
     /// 「功能」管每个功能交给谁,「服务」管每项服务怎么连。
     private enum Tab: Hashable {
@@ -1266,13 +1409,7 @@ struct AISettingsView: View {
         case services
     }
 
-    /// 「服务」栏正在看的:内置 AI,或自己的某项服务。
-    private enum ServiceSelection: Hashable {
-        case builtIn
-        case provider(UUID)
-        /// 歌词翻译专用的百度翻译(#320),不是对话模型,只管 APP ID 与密钥。
-        case baiduTranslate
-    }
+    private typealias ServiceSelection = AIServiceSelection
 
     @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var editor = AISettingsEditorModel()
@@ -1296,7 +1433,8 @@ struct AISettingsView: View {
 
     /// 设置搜索要定位到这些项目时,先切到「服务」栏。
     private static let serviceAnchors: Set<String> = [
-        "intelligence.relayTest",
+        "intelligence.relayTest", "intelligence.privacy", "intelligence.quota",
+        "intelligence.apple", "intelligence.externalPrivacy",
         "intelligence.providers",
         "intelligence.addProvider",
         "intelligence.baiduTranslate",
@@ -1327,13 +1465,26 @@ struct AISettingsView: View {
                     defaultEngineSection
                     automaticFeatureSection
                     onDemandFeatureSection
-                    privacySection
                 case .services:
                     switch resolvedServiceSelection {
                     case .builtIn:
                         builtInServiceSection
+                            .onAppear { if serviceSelection == nil { serviceSelection = .builtIn } }
+                        privacySection
                         builtInQuotaSection
                         primuseRelayConnectionSection
+                        Section {
+                            Button("ai_remove_provider", systemImage: "trash", role: .destructive) {
+                                showsRemoveProviderConfirmation = true
+                            }
+                            .confirmationDialog("ai_remove_provider", isPresented: $showsRemoveProviderConfirmation) {
+                                Button("ai_remove_provider", role: .destructive) {
+                                    editor.setPrimuseAI(.removed)
+                                    serviceSelection = nil
+                                }
+                                Button("cancel", role: .cancel) {}
+                            }
+                        }
                     case .provider:
                         providerHeaderSection
                         providerSection
@@ -1363,7 +1514,10 @@ struct AISettingsView: View {
         .onChange(of: intelligence.settingsStore.revision) {
             editor.adoptStoredConsent(from: intelligence)
         }
-        .task { await editor.load(using: intelligence) }
+        .task {
+            await editor.load(using: intelligence)
+            followFocusedSetting()
+        }
         #if DEBUG
         .task {
             // 取证用：`PRIMUSE_DEBUG_SHEET=aiConsent` 打开智能功能设置后直接弹出内置 AI 同意页
@@ -1404,8 +1558,13 @@ struct AISettingsView: View {
         guard let focusedSettingsAnchor,
               focusedSettingsAnchor.hasPrefix("intelligence.") else { return }
         if Self.serviceAnchors.contains(focusedSettingsAnchor) {
-            if focusedSettingsAnchor == "intelligence.relayTest" {
+            if ["intelligence.relayTest", "intelligence.privacy", "intelligence.quota"].contains(focusedSettingsAnchor) {
                 serviceSelection = .builtIn
+            } else if focusedSettingsAnchor == "intelligence.apple", let apple = editor.appleProvider {
+                showService(.provider(apple.id))
+            } else if focusedSettingsAnchor == "intelligence.externalPrivacy",
+                      let service = editor.draftProviderSet.providers.first(where: { $0.backend != .appleOnDevice || $0.allowsPrivateCloudComputeFallback }) {
+                showService(.provider(service.id))
             } else if focusedSettingsAnchor == "intelligence.baiduTranslate" {
                 serviceSelection = .baiduTranslate
             }
@@ -1421,7 +1580,7 @@ struct AISettingsView: View {
         Section {
             LabeledContent {
                 Menu {
-                    defaultEngineMenuItems
+                    AIDefaultServiceMenu(editor: editor)
                 } label: {
                     menuValueLabel(editor.defaultEngineTitle)
                 }
@@ -1434,74 +1593,15 @@ struct AISettingsView: View {
             .accessibilityIdentifier("ai.settings.defaultEngine")
 
             builtInConsentPendingRow
-            serviceGuidanceRow
-
-            Button {
-                serviceSelection = .builtIn
-                tab = .services
-            } label: {
-                LabeledContent("ai_quota_section") {
-                    HStack(spacing: 8) {
-                        Text(verbatim: intelligence.builtInQuotaSummary)
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
+            if !editor.prefersPrimuseAI, editor.draftProviderSet.primaryProvider.backend == .appleOnDevice,
+               let note = editor.appleStatus {
+                Label(note, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
             }
-            .tint(.primary)
-            .accessibilityIdentifier("ai.quota.summary")
-            .task(id: intelligence.canRefreshBuiltInQuota) {
-                await intelligence.refreshBuiltInQuota()
-            }
-
-            Toggle("ai_fallback_enabled", isOn: editor.fallbackBinding)
-                .settingsAnchor("intelligence.fallback")
-
-            if !PrimuseAIRelayClient.isSupportedOnCurrentDevice {
-                Label("ai_primuse_relay_unsupported", systemImage: "exclamationmark.shield")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } footer: {
-            // 内置 AI 可能限流、下线或改收费,这段提醒不收进圈问号。
-            if editor.defaultEngine == .builtIn {
-                Text("ai_builtin_service_footer")
+            if editor.draftProviderSet.providers.contains(where: { $0.backend != .appleOnDevice }) || editor.prefersPrimuseAI {
+                Toggle("ai_fallback_enabled", isOn: editor.fallbackBinding)
+                    .settingsAnchor("intelligence.fallback")
             }
         }
-    }
-
-    @ViewBuilder
-    private var defaultEngineMenuItems: some View {
-        Button {
-            withAnimation { editor.chooseDefaultEngine(.builtIn) }
-        } label: {
-            AIMenuChoiceLabel(
-                title: String(localized: "ai_settings_engine_builtin"),
-                isSelected: editor.defaultEngine == .builtIn
-            )
-        }
-        .disabled(!PrimuseAIRelayClient.isSupportedOnCurrentDevice)
-        Section {
-            ForEach(editor.draftProviderSet.providers) { provider in
-                Button {
-                    withAnimation { editor.chooseDefaultEngine(.provider(provider.id)) }
-                } label: {
-                    AIMenuChoiceLabel(
-                        title: editor.providerModelTitle(provider),
-                        detail: providerMenuDetail(provider),
-                        isSelected: editor.defaultEngine == .provider(provider.id)
-                    )
-                }
-            }
-        }
-    }
-
-    /// 菜单里服务名下面那行:没配好的说缺什么。
-    private func providerMenuDetail(_ provider: AIRemoteProviderConfiguration) -> String? {
-        guard let state = editor.setupState(for: provider), state != .ready else { return nil }
-        return state.localizedTitle
     }
 
     private var automaticFeatureSection: some View {
@@ -1524,6 +1624,10 @@ struct AISettingsView: View {
             .settingsAnchor("intelligence.recommendationRefresh")
             if editor.recommendationsEnabled {
                 routeRow(.recommendations)
+                if let service = editor.serviceNeedingListeningConsent {
+                    Button("ai_recommendation_status_needs_consent", systemImage: "hand.raised") { showService(service) }
+                        .font(.footnote)
+                }
             }
 
             Toggle("ai_enable_semantic_search", isOn: editor.semanticSearchBinding.animation())
@@ -1649,73 +1753,13 @@ struct AISettingsView: View {
         HStack(spacing: 4) {
             Text(verbatim: value)
                 .lineLimit(1)
+                .minimumScaleFactor(0.82)
                 .truncationMode(.middle)
+                .frame(maxWidth: 150, alignment: .trailing)
             Image(systemName: "chevron.up.chevron.down")
                 .font(.caption2.weight(.semibold))
         }
         .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder
-    private var serviceGuidanceRow: some View {
-        switch editor.serviceSetupGuidance {
-        case .none:
-            EmptyView()
-        case .configureOwnService(let providerID):
-            Button {
-                showService(.provider(providerID))
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "key.horizontal.fill")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .frame(width: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("ai_setup_needs_service_title")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text("ai_setup_needs_service_detail")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    disclosureChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .accessibilityHint(Text("ai_setup_configure_action"))
-        case .relayTakesPriority:
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("ai_setup_relay_first_title")
-                        .font(.subheadline.weight(.semibold))
-                    Text("ai_setup_relay_first_detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button("ai_setup_use_own_service") {
-                    withAnimation { useReadyServiceAsDefault() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-        }
-    }
-
-    /// 「改用我的服务」:默认改成配好了的服务,主服务配好了就用它。
-    private func useReadyServiceAsDefault() {
-        let ready = editor.draftProviderSet.providers.filter {
-            editor.setupState(for: $0) == .ready
-        }
-        guard let target = ready.first(where: {
-            $0.id == editor.draftProviderSet.primaryProviderID
-        }) ?? ready.first else { return }
-        editor.chooseDefaultEngine(.provider(target.id))
     }
 
     private var disclosureChevron: some View {
@@ -1724,7 +1768,6 @@ struct AISettingsView: View {
             .foregroundStyle(.tertiary)
     }
 
-    /// 选了内置 AI 却还没同意:它什么都不会发,这一行说明原因并带去同意页。
     @ViewBuilder
     private var builtInConsentPendingRow: some View {
         if editor.didLoad, editor.draftUsesBuiltIn, editor.needsBuiltInConsentBeforeChoosing {
@@ -1736,37 +1779,25 @@ struct AISettingsView: View {
 
     private var privacySection: some View {
         Section {
-            Toggle("ai_remote_consent", isOn: editor.consentBinding)
-            Toggle(
-                "ai_listening_context_consent",
-                isOn: editor.listeningContextConsentBinding
-            )
-            if PrimuseAIRelayClient.isSupportedOnCurrentDevice {
-                Button {
-                    editor.pendingBuiltInConsent = BuiltInAIConsentRequest()
-                } label: {
-                    LabeledContent {
-                        HStack(spacing: 6) {
-                            Text(intelligence.settingsStore.hasBuiltInAIConsent
-                                 ? LocalizedStringKey("ai_consent_status_agreed")
-                                 : LocalizedStringKey("ai_consent_status_not_agreed"))
-                            disclosureChevron
-                        }
-                        .foregroundStyle(.secondary)
-                    } label: {
-                        Text("ai_consent_privacy_row")
-                            .foregroundStyle(.primary)
+            Button {
+                editor.pendingBuiltInConsent = BuiltInAIConsentRequest()
+            } label: {
+                LabeledContent("ai_consent_privacy_row") {
+                    HStack(spacing: 6) {
+                        Text(intelligence.settingsStore.hasBuiltInAIConsent
+                             ? LocalizedStringKey("ai_consent_status_agreed")
+                             : LocalizedStringKey("ai_consent_status_not_agreed"))
+                        disclosureChevron
                     }
-                    .contentShape(Rectangle())
+                    .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ai.settings.builtInConsent")
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ai.settings.builtInConsent")
+            Toggle("ai_listening_context_consent", isOn: editor.primuseListeningBinding)
         } header: {
-            SettingsInfoHeader("ai_privacy_section") {
-                Text("ai_privacy_footer")
-            }
-            .settingsAnchor("intelligence.privacy")
+            Text("ai_privacy_section").settingsAnchor("intelligence.privacy")
         }
     }
 
@@ -1774,14 +1805,14 @@ struct AISettingsView: View {
 
     private var resolvedServiceSelection: ServiceSelection {
         switch serviceSelection {
-        case .builtIn:
+        case .builtIn where editor.servicePreferences.primuseAI != .removed:
             return .builtIn
         case .baiduTranslate:
             return .baiduTranslate
         case .provider(let id) where editor.provider(id) != nil:
             return .provider(id)
         default:
-            return .provider(editor.selectedProviderID)
+            return editor.prefersPrimuseAI ? .builtIn : .provider(editor.selectedProviderID)
         }
     }
 
@@ -1804,77 +1835,23 @@ struct AISettingsView: View {
         }
     }
 
-    /// 右上角:切换正在看的服务、添加服务。
     private var serviceSwitcher: some View {
         Menu {
-            Button {
-                showService(.builtIn)
-            } label: {
-                AIMenuChoiceLabel(
-                    title: String(localized: "ai_settings_engine_builtin"),
-                    detail: editor.defaultEngine == .builtIn
-                        ? String(localized: "ai_primary_provider") : nil,
-                    isSelected: resolvedServiceSelection == .builtIn
-                )
-            }
-            Section {
-                ForEach(editor.draftProviderSet.providers) { provider in
-                    Button {
-                        showService(.provider(provider.id))
-                    } label: {
-                        AIMenuChoiceLabel(
-                            title: editor.providerTitle(provider),
-                            detail: serviceMenuDetail(provider),
-                            isSelected: resolvedServiceSelection == .provider(provider.id)
-                        )
-                    }
-                }
-            }
-            // 不是对话模型、只给某一个功能用的服务。
-            Section {
-                Button {
-                    showService(.baiduTranslate)
-                } label: {
-                    AIMenuChoiceLabel(
-                        title: String(localized: "baidu_translate_title"),
-                        detail: String(localized: BaiduTranslateAccount.shared.isConfigured
-                                       ? "baidu_translate_menu_detail"
-                                       : "baidu_translate_menu_detail_needs_setup"),
-                        isSelected: resolvedServiceSelection == .baiduTranslate
-                    )
-                }
-            }
-            Section {
-                Button {
-                    editor.addProvider()
-                    showService(.provider(editor.selectedProviderID))
-                } label: {
-                    Label("ai_add_provider", systemImage: "plus")
-                }
-            }
+            AIServiceMenu(editor: editor, selection: resolvedServiceSelection, choose: showService)
         } label: {
             HStack(spacing: 3) {
-                Text(verbatim: currentServiceTitle)
+                Text(verbatim: editor.compactTitle(currentServiceTitle, limit: 13))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
             }
-            .frame(maxWidth: 200)
+            .frame(maxWidth: 110)
         }
         .accessibilityLabel(Text("ai_service_switcher"))
         .accessibilityValue(Text(verbatim: currentServiceTitle))
         .accessibilityIdentifier("ai.settings.serviceSwitcher")
-    }
-
-    private func serviceMenuDetail(_ provider: AIRemoteProviderConfiguration) -> String? {
-        var parts: [String] = []
-        if editor.defaultEngine == .provider(provider.id) {
-            parts.append(String(localized: "ai_primary_provider"))
-        }
-        if let state = editor.setupState(for: provider), state != .ready {
-            parts.append(state.localizedTitle)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// 服务页最上面:是谁、配到哪一步、正在用于哪些功能。
@@ -1934,11 +1911,11 @@ struct AISettingsView: View {
                 state: nil,
                 usage: editor.usageLines(forProvider: nil)
             )
-            if editor.defaultEngine != .builtIn {
+            Toggle("ai_provider_enabled", isOn: editor.primuseRelayBinding)
+            if editor.defaultEngine != .builtIn, editor.servicePreferences.primuseAI == .enabled {
                 Button("ai_set_primary", systemImage: "star") {
                     withAnimation { editor.chooseDefaultEngine(.builtIn) }
                 }
-                .disabled(!PrimuseAIRelayClient.isSupportedOnCurrentDevice)
             }
             builtInConsentPendingRow
             if !PrimuseAIRelayClient.isSupportedOnCurrentDevice {
@@ -1946,8 +1923,6 @@ struct AISettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-        } footer: {
-            Text("ai_builtin_service_footer")
         }
     }
 
@@ -2018,6 +1993,7 @@ struct AISettingsView: View {
             } footer: {
                 Text(verbatim: BuiltInAIQuotaText.footer(quota.overview))
             }
+            .settingsAnchor("intelligence.quota")
             .accessibilityIdentifier("ai.quota.section")
             .task(id: intelligence.canRefreshBuiltInQuota) {
                 await intelligence.refreshBuiltInQuota()
@@ -2090,12 +2066,17 @@ struct AISettingsView: View {
         Section {
             serviceHeader(
                 title: editor.providerTitle(editor.draftConfiguration),
-                systemImage: "key.horizontal",
-                state: editor.setupState(for: editor.draftConfiguration),
+                systemImage: editor.draftConfiguration.backend == .remote ? "key.horizontal" : "apple.logo",
+                state: editor.draftConfiguration.backend == .appleOnDevice && editor.appleStatus != nil
+                    ? nil : editor.setupState(for: editor.draftConfiguration),
                 usage: editor.usageLines(forProvider: editor.selectedProviderID)
             )
+            if editor.draftConfiguration.backend == .appleOnDevice, let note = editor.appleStatus {
+                Label(note, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .settingsAnchor("intelligence.providers")
+        .settingsAnchor("intelligence.apple")
     }
 
     private var providerManagementSection: some View {
@@ -2107,7 +2088,7 @@ struct AISettingsView: View {
                     withAnimation { editor.chooseDefaultEngine(.provider(providerID)) }
                 }
             }
-            if editor.draftProviderSet.providers.count > 1 {
+            if editor.draftConfiguration.backend != .appleOnDevice, editor.draftProviderSet.providers.count > 1 {
                 Button("ai_remove_provider", systemImage: "trash", role: .destructive) {
                     showsRemoveProviderConfirmation = true
                 }
@@ -2132,9 +2113,11 @@ struct AISettingsView: View {
 
     private var providerSection: some View {
         Section {
-            Picker("ai_provider_preset", selection: editor.providerPresetBinding) {
-                ForEach(visibleProviderPresets, id: \.self) { preset in
-                    Text(preset.localizedTitle).tag(preset)
+            if editor.draftConfiguration.backend != .appleOnDevice {
+                Picker("ai_provider_preset", selection: editor.providerPresetBinding) {
+                    ForEach(visibleProviderPresets, id: \.self) { preset in
+                        Text(preset.localizedTitle).tag(preset)
+                    }
                 }
             }
 
@@ -2176,19 +2159,20 @@ struct AISettingsView: View {
             }
             if editor.draftConfiguration.backend == .applePrivateCloudCompute
                 || (editor.draftConfiguration.backend == .appleOnDevice && editor.draftConfiguration.allowsPrivateCloudComputeFallback) {
-                Toggle("ai_remote_consent", isOn: editor.consentBinding)
+                Toggle("ai_remote_consent", isOn: editor.consentBinding).settingsAnchor("intelligence.externalPrivacy")
+                Toggle("ai_listening_context_consent", isOn: editor.listeningContextConsentBinding)
             }
 
             if editor.draftConfiguration.backend.requiresAPIKey {
-            SecureField(editor.apiKeyTitle, text: editor.apiKeyBinding)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                SecureField(editor.apiKeyTitle, text: editor.apiKeyBinding)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
 
-            if editor.hasStoredAPIKeyForDraft && editor.apiKeyDraft.isEmpty {
-                Label("ai_api_key_stored", systemImage: "checkmark.shield")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                if editor.hasStoredAPIKeyForDraft && editor.apiKeyDraft.isEmpty {
+                    Label("ai_api_key_stored", systemImage: "checkmark.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         } footer: {
             // 订阅不含 API 用量、要单独计费,这条直接摆出来;发送范围的说明在下面隐私分区的圈问号里。
@@ -2290,6 +2274,8 @@ struct AISettingsView: View {
 
     private var providerPrivacySection: some View {
         Section {
+            Toggle("ai_remote_consent", isOn: editor.consentBinding).settingsAnchor("intelligence.externalPrivacy")
+            Toggle("ai_listening_context_consent", isOn: editor.listeningContextConsentBinding)
             Toggle(
                 "ai_allow_insecure_local_http",
                 isOn: editor.configurationBinding(
@@ -2394,12 +2380,12 @@ struct AISettingsView: View {
         var presets = [AIProviderPreset.custom]
         presets.append(contentsOf: AIProviderPreset.catalog(
             for: intelligence.regionAvailability.context.region
-        ))
+        ).filter { $0 != .appleOnDevice })
         return presets
     }
 }
 
-/// 一个功能「由谁处理」的菜单内容:跟随默认、内置 AI,再按服务分组列出各自的模型。
+/// 功能可跟随默认服务，或单独指定服务和模型。
 /// iPhone 与 Mac 的设置页共用。
 struct AIFeatureRouteMenuItems: View {
     let editor: AISettingsEditorModel
@@ -2417,16 +2403,21 @@ struct AIFeatureRouteMenuItems: View {
                 isSelected: editor.route(for: feature) == nil
             )
         }
-        Button {
-            editor.setRoute(.builtIn, for: feature)
-        } label: {
-            AIMenuChoiceLabel(
-                title: String(localized: "ai_settings_engine_builtin"),
-                isSelected: editor.route(for: feature) == .builtIn
-            )
+        if let apple = editor.appleProvider, apple.isEnabled {
+            Button {
+                editor.route(feature, to: apple, model: "")
+            } label: {
+                AIMenuChoiceLabel(title: editor.providerTitle(apple), isSelected: editor.route(for: feature)?.providerID == apple.id)
+            }
         }
-        .disabled(!PrimuseAIRelayClient.isSupportedOnCurrentDevice)
-        ForEach(editor.routableProviders) { provider in
+        if editor.servicePreferences.primuseAI == .enabled {
+            Button {
+                editor.setRoute(.builtIn, for: feature)
+            } label: {
+                AIMenuChoiceLabel(title: String(localized: "ai_settings_engine_builtin"), isSelected: editor.route(for: feature) == .builtIn)
+            }
+        }
+        ForEach(editor.routableProviders.filter { $0.backend != .appleOnDevice }) { provider in
             Section(sectionTitle(provider)) {
                 let models = editor.routeModels(for: provider, feature: feature)
                 if models.isEmpty {
@@ -2523,7 +2514,7 @@ extension AIProviderSetupState {
 extension AIProviderPreset {
     var localizedTitle: String {
         switch self {
-        case .appleOnDevice: "Apple Intelligence · " + String(localized: "transcript_generation_engine_on_device")
+        case .appleOnDevice: String(localized: "ai_apple_service_name")
         case .applePrivateCloudCompute: "Apple · Private Cloud Compute"
         case .custom: String(localized: "ai_provider_preset_custom")
         case .openAI: String(localized: "ai_provider_preset_openai")

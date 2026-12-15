@@ -55,11 +55,7 @@ enum AppleIntelligenceRuntime {
         switch backend {
         case .appleOnDevice:
             if #available(iOS 26, macOS 26, visionOS 26, *) {
-                switch SystemLanguageModel.default.availability {
-                case .available: return .available
-                case .unavailable(.modelNotReady): return .unavailable(.modelNotReady)
-                default: return .unavailable(.unsupportedDevice)
-                }
+                return onDeviceAvailability(SystemLanguageModel.default.availability)
             }
         case .applePrivateCloudCompute:
             if #available(iOS 27, macOS 27, visionOS 27, *) {
@@ -103,6 +99,18 @@ enum AppleIntelligenceRuntime {
     }
 
     #if canImport(FoundationModels) && !os(tvOS) && !os(watchOS)
+    @available(iOS 26, macOS 26, visionOS 26, *)
+    static func onDeviceAvailability(_ status: SystemLanguageModel.Availability) -> AIProviderRuntimeAvailability {
+        if case .available = status { return .available }
+        plog("Apple on-device model: \(status)")
+        switch status {
+        case .unavailable(.appleIntelligenceNotEnabled), .unavailable(.modelNotReady):
+            return .unavailable(.modelNotReady)
+        default:
+            return .unavailable(.unsupportedDevice)
+        }
+    }
+
     @available(iOS 26, macOS 26, visionOS 26, *)
     static func chapterSchema(for request: SpokenChapterGeneration.Request) throws -> GenerationSchema {
         let ids = request.stage == .curate ? request.candidates.map(\.lineID) : request.lines.map(\.id)

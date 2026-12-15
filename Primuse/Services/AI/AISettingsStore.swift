@@ -2,6 +2,31 @@ import Foundation
 import Observation
 import PrimuseKit
 import StoreKit
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// 同步的是用户的选择。系统模型能否使用由每台设备自己判断。
+struct AIServicePreferences: Codable, Equatable, Sendable {
+    enum Membership: String, Codable, Sendable { case enabled, disabled, removed }
+    var primuseAI: Membership = .enabled
+    var automatic = false
+    var primuseListeningConsent = false
+
+    static func appleProfile(enabled: Bool) -> AIRemoteProviderConfiguration {
+        AIProviderPreset.appleOnDevice.applying(to: .init(
+            id: UUID(uuidString: "EEBA2DF5-AC11-42D5-9637-B1790FE2D001")!, isEnabled: enabled
+        ))
+    }
+
+    func prefersPrimuseAI(manual: Bool, apple: AIProviderRuntimeAvailability?) -> Bool {
+        guard primuseAI == .enabled else { return false }
+        guard automatic else { return manual }
+        return apple == .unavailable(.unsupportedDevice)
+    }
+}
 
 @MainActor
 @Observable
@@ -12,6 +37,10 @@ final class AISettingsStore {
 
     private(set) var providerSet: AIRemoteProviderSet
     private(set) var primuseRelayEnabled: Bool
+    private(set) var servicePreferences: AIServicePreferences
+    private(set) var appleAvailability: AIProviderRuntimeAvailability?
+    @ObservationIgnored private var availabilityGeneration: UInt64 = 0
+    @ObservationIgnored private var activationTask: Task<Void, Never>?
     private(set) var semanticSearchEnabled: Bool
     private(set) var recommendationsEnabled: Bool
     private(set) var audioTranscriptionEnabled: Bool
@@ -31,6 +60,7 @@ final class AISettingsStore {
         self.syncsThroughICloud = syncsThroughICloud ?? (defaults === UserDefaults.standard)
         let persistedData = defaults.data(forKey: Self.storageKey)
         let loaded = Self.decodeSettings(from: persistedData)
+        servicePreferences = loaded.servicePreferences
         providerSet = loaded.providerSet
         primuseRelayEnabled = loaded.primuseRelayEnabled
         semanticSearchEnabled = loaded.semanticSearchEnabled
@@ -52,11 +82,14 @@ final class AISettingsStore {
             }
         }
     }
+
+    deinit { activationTask?.cancel() }
 }
 
 extension AISettingsStore {
     private struct PersistedSettingsV5: Codable {
         var schemaVersion: Int
+        var servicePreferences: AIServicePreferences?
         var providerSet: AIRemoteProviderSet
         var primuseRelayEnabled: Bool
         var semanticSearchEnabled: Bool
@@ -101,12 +134,9 @@ extension AISettingsStore {
     }
 
     nonisolated static let storageKey = "ai.settings.v1"
-    /// 内置 AI 会把内容经 Primuse 的服务器转给第三方模型,新装设备默认不选它,
-    /// 用户在同意页点了同意才打开。已经保存过的选择照旧,但没同意过的照样一个请求都不发
-    /// (见 `hasBuiltInAIConsent`)。
+    /// 旧版字段只记录手选的默认项，自动选择和隐私同意分别判断。
     nonisolated static let defaultPrimuseRelayEnabled = false
-    /// 「允许向智能服务发送内容」新装默认关:用自己的服务时在隐私分组里打开,
-    /// 用内置 AI 时同意页会一并打开。
+    /// 自配服务和 Apple 私有云的授权独立于 Primuse AI。
     nonisolated static let defaultRemoteConsent = false
     /// 内置 AI 同意页记下的版本。和智能设置分开存,智能设置整份保存时不会把它写回旧值;
     /// 跟着 iCloud 同步,同意页上写明了同一账号的设备一起生效。
@@ -114,9 +144,42 @@ extension AISettingsStore {
     /// 同意页说明的内容有实质变化(多发了一类数据、换了处理方式)时加一,所有人重新确认一次。
     nonisolated static let currentBuiltInConsentVersion = 1
 
+    var prefersPrimuseAI: Bool {
+        servicePreferences.prefersPrimuseAI(manual: primuseRelayEnabled, apple: appleAvailability)
+    }
+
+    var primuseAIEnabled: Bool { servicePreferences.primuseAI == .enabled }
+
+    func observeAppleAvailability() {
+        #if os(iOS) || os(macOS)
+        guard activationTask == nil else { return }
+        #if os(iOS)
+        let name = UIApplication.didBecomeActiveNotification
+        #else
+        let name = NSApplication.didBecomeActiveNotification
+        #endif
+        activationTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: name).map({ _ in true }) {
+                guard !Task.isCancelled, let self else { return }
+                await self.refreshAppleAvailability()
+            }
+        }
+        #endif
+    }
+
+    func refreshAppleAvailability(using client: AppleIntelligenceClient = .live) async {
+        availabilityGeneration &+= 1
+        let generation = availabilityGeneration
+        let state = await client.availability(.appleOnDevice)
+        guard generation == availabilityGeneration, state != appleAvailability else { return }
+        appleAvailability = state
+        plog("AI model availability apple=\(state) automatic=\(servicePreferences.automatic) prefersPrimuseAI=\(prefersPrimuseAI)")
+        revision &+= 1
+    }
+
     /// 同意页当前这一版点过同意。没有它,内置 AI 即使选上了也不发任何请求。
     var hasBuiltInAIConsent: Bool {
-        builtInConsentVersion >= Self.currentBuiltInConsentVersion
+        servicePreferences.primuseAI != .removed && builtInConsentVersion >= Self.currentBuiltInConsentVersion
     }
 
     var configuration: AIRemoteProviderConfiguration {
@@ -165,6 +228,7 @@ extension AISettingsStore {
     func save(
         providerSet: AIRemoteProviderSet,
         primuseRelayEnabled: Bool = false,
+        servicePreferences preferences: AIServicePreferences? = nil,
         semanticSearchEnabled: Bool,
         recommendationsEnabled: Bool = false,
         audioTranscriptionEnabled: Bool = false,
@@ -172,7 +236,17 @@ extension AISettingsStore {
         hasExplicitListeningContextConsent: Bool = false,
         hasExplicitAudioUploadConsent: Bool = false
     ) throws {
-        let normalized = providerSet.normalized()
+        var choices = preferences ?? servicePreferences
+        if preferences == nil, primuseRelayEnabled != self.primuseRelayEnabled
+            || providerSet.primaryProviderID != self.providerSet.primaryProviderID {
+            choices.automatic = false
+        }
+        var normalized = providerSet.normalized()
+        if choices.primuseAI == .removed {
+            if servicePreferences.primuseAI != .removed { choices.primuseListeningConsent = false }
+            normalized.featureRoutes = normalized.featureRoutes.filter { $0.value != .builtIn }
+        }
+        let manualRelay = choices.primuseAI == .enabled && primuseRelayEnabled && !choices.automatic
         for provider in normalized.providers where provider.isEnabled {
             try provider.validateGenerationConfiguration()
         }
@@ -184,8 +258,9 @@ extension AISettingsStore {
         }
         let persisted = PersistedSettingsV5(
             schemaVersion: 5,
+            servicePreferences: choices,
             providerSet: normalized,
-            primuseRelayEnabled: primuseRelayEnabled,
+            primuseRelayEnabled: manualRelay,
             semanticSearchEnabled: semanticSearchEnabled,
             recommendationsEnabled: recommendationsEnabled,
             audioTranscriptionEnabled: audioTranscriptionEnabled,
@@ -196,7 +271,9 @@ extension AISettingsStore {
         let data = try JSONEncoder().encode(persisted)
         defaults.set(data, forKey: Self.storageKey)
         self.providerSet = normalized
-        self.primuseRelayEnabled = primuseRelayEnabled
+        self.primuseRelayEnabled = manualRelay
+        if choices.primuseAI == .removed, servicePreferences.primuseAI != .removed { withdrawBuiltInAIConsent() }
+        servicePreferences = choices
         self.semanticSearchEnabled = semanticSearchEnabled
         self.recommendationsEnabled = recommendationsEnabled
         self.audioTranscriptionEnabled = audioTranscriptionEnabled
@@ -233,6 +310,7 @@ extension AISettingsStore {
     private func reloadFromDefaults() {
         let persistedData = defaults.data(forKey: Self.storageKey)
         let loaded = Self.decodeSettings(from: persistedData)
+        servicePreferences = loaded.servicePreferences
         providerSet = loaded.providerSet
         primuseRelayEnabled = loaded.primuseRelayEnabled
         semanticSearchEnabled = loaded.semanticSearchEnabled
@@ -250,6 +328,7 @@ extension AISettingsStore {
     private static func decodeSettings(
         from data: Data?
     ) -> (
+        servicePreferences: AIServicePreferences,
         providerSet: AIRemoteProviderSet,
         primuseRelayEnabled: Bool,
         semanticSearchEnabled: Bool,
@@ -262,8 +341,18 @@ extension AISettingsStore {
         if let data,
            let persisted = try? JSONDecoder().decode(PersistedSettingsV5.self, from: data),
            persisted.schemaVersion == 5 {
+            var providers = persisted.providerSet.normalized()
+            let primary = providers.primaryProvider
+            let legacyApple = !persisted.primuseRelayEnabled && providers.providers.count == 1
+                && primary.backend == .appleOnDevice && primary.isEnabled && !primary.allowsPrivateCloudComputeFallback
+            let choices = persisted.servicePreferences ?? AIServicePreferences(
+                automatic: legacyApple, primuseListeningConsent: persisted.hasExplicitListeningContextConsent
+            )
+            if choices.primuseAI == .removed {
+                providers.featureRoutes = providers.featureRoutes.filter { $0.value != .builtIn }
+            }
             return (
-                persisted.providerSet.normalized(),
+                choices, providers,
                 persisted.primuseRelayEnabled,
                 persisted.semanticSearchEnabled,
                 persisted.recommendationsEnabled,
@@ -277,7 +366,7 @@ extension AISettingsStore {
            let persisted = try? JSONDecoder().decode(PersistedSettingsV4.self, from: data),
            persisted.schemaVersion == 4 {
             return (
-                persisted.providerSet.normalized(),
+                AIServicePreferences(), persisted.providerSet.normalized(),
                 false,
                 persisted.semanticSearchEnabled,
                 persisted.recommendationsEnabled,
@@ -291,7 +380,7 @@ extension AISettingsStore {
            let persisted = try? JSONDecoder().decode(PersistedSettingsV3.self, from: data),
            persisted.schemaVersion == 3 {
             return (
-                persisted.providerSet.normalized(),
+                AIServicePreferences(), persisted.providerSet.normalized(),
                 false,
                 persisted.semanticSearchEnabled,
                 persisted.recommendationsEnabled,
@@ -305,7 +394,7 @@ extension AISettingsStore {
            let persisted = try? JSONDecoder().decode(PersistedSettingsV2.self, from: data),
            persisted.schemaVersion == 2 {
             return (
-                persisted.providerSet.normalized(),
+                AIServicePreferences(), persisted.providerSet.normalized(),
                 false,
                 persisted.semanticSearchEnabled,
                 false,
@@ -322,7 +411,7 @@ extension AISettingsStore {
             let semanticSearchEnabled = provider.isEnabled
             provider.isEnabled = true
             return (
-                AIRemoteProviderSet(
+                AIServicePreferences(), AIRemoteProviderSet(
                     providers: [provider],
                     primaryProviderID: provider.id,
                     fallbackEnabled: false
@@ -337,7 +426,8 @@ extension AISettingsStore {
             )
         }
         return (
-            AIRemoteProviderSet(),
+            AIServicePreferences(automatic: true),
+            AIRemoteProviderSet(providers: [AIServicePreferences.appleProfile(enabled: true)], fallbackEnabled: false),
             defaultPrimuseRelayEnabled,
             false,
             false,

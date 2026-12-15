@@ -234,8 +234,8 @@ enum AIRecommendationFallbackReason: Equatable, Sendable {
             switch intelligenceError {
             case .unavailable(.regionRestricted):
                 return .regionRestricted
-            case .unavailable(.unsupportedDevice):
-                return .deviceRegistration
+            case .unavailable(.unsupportedDevice), .unavailable(.modelNotReady):
+                return .unavailable
             case .unavailable(.missingCredential), .unavailable(.missingConfiguration),
                  .unavailable(.disabled):
                 return .authentication
@@ -277,6 +277,7 @@ struct AIRecommendationFailureDetail: Equatable, Sendable {
     var urlErrorCode: Int?
     /// 内置 AI 回的错误码(`PrimuseAIRelayDiagnostic.code`)。
     var relayCode: String?
+    var appleAvailabilityError: AppleIntelligenceError?
     /// 错误的简短名字,只给日志看。
     var summary: String
 
@@ -331,19 +332,15 @@ struct AIRecommendationFailureDetail: Equatable, Sendable {
             case .timedOut:
                 self.init(kind: .timedOut, summary: "timedOut")
             case .unavailable(let reason):
-                let skipped: Set<AIProviderUnavailableReason> = [
-                    .missingCredential, .missingConfiguration, .disabled,
-                ]
+                let skipped: Set<AIProviderUnavailableReason> = [.missingCredential, .missingConfiguration, .disabled]
                 self.init(
                     kind: skipped.contains(reason) ? .notConfigured : .other,
                     summary: "unavailable.\(reason.rawValue)"
                 )
+                if reason == .unsupportedDevice { appleAvailabilityError = .unavailable }
+                if reason == .modelNotReady { appleAvailabilityError = .modelNotReady }
             case .requestFailed(let statusCode):
-                self.init(
-                    kind: Self.httpKind(statusCode),
-                    httpStatus: statusCode,
-                    summary: "requestFailed"
-                )
+                self.init(kind: Self.httpKind(statusCode), httpStatus: statusCode, summary: "requestFailed")
             case .invalidConfiguration:
                 self.init(kind: .notConfigured, summary: "invalidConfiguration")
             case .invalidResponse:
@@ -358,14 +355,13 @@ struct AIRecommendationFailureDetail: Equatable, Sendable {
             case .transportFailure:
                 self.init(kind: .network, summary: "transportFailure")
             case .requestFailed(let statusCode, _):
-                self.init(
-                    kind: Self.httpKind(statusCode),
-                    httpStatus: statusCode,
-                    summary: "requestFailed"
-                )
+                self.init(kind: Self.httpKind(statusCode), httpStatus: statusCode, summary: "requestFailed")
             case .responseTooLarge, .invalidResponse:
                 self.init(kind: .other, summary: "\(error)")
             }
+        case let error as AppleIntelligenceError where error == .unavailable || error == .modelNotReady:
+            self.init(kind: .other, summary: "apple.\(error)")
+            appleAvailabilityError = error
         default:
             self.init(kind: .other, summary: String(describing: type(of: error)))
         }
@@ -377,6 +373,7 @@ struct AIRecommendationFailureDetail: Equatable, Sendable {
         reason: AIRecommendationFallbackReason,
         detail: AIRecommendationFailureDetail?
     ) -> String {
+        if reason == .unavailable, let error = detail?.appleAvailabilityError { return error.localizedDescription }
         if detail?.kind == .timedOut {
             return String(localized: "ai_playlist_failed_timeout")
         }
@@ -658,7 +655,7 @@ extension MusicIntelligenceService {
 
 extension MusicIntelligenceService {
     func refreshLyricAlignmentOffer() async {
-        guard settingsStore.primuseRelayEnabled, settingsStore.hasBuiltInAIConsent,
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
               PrimuseAIRelayClient.isSupportedOnCurrentDevice,
               AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context).isAllowed else {
             builtInLyricAlignmentOffered = false
@@ -668,7 +665,7 @@ extension MusicIntelligenceService {
     }
 
     func canAlignLyrics(of song: Song) -> Bool {
-        builtInLyricAlignmentOffered && settingsStore.primuseRelayEnabled && settingsStore.hasBuiltInAIConsent
+        builtInLyricAlignmentOffered && settingsStore.primuseAIEnabled && settingsStore.hasBuiltInAIConsent
             && PrimuseAIRelayClient.isSupportedOnCurrentDevice
             && AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context).isAllowed
             && song.sourceID != AppleMusicLibraryIdentity.sourceID && song.cueSheetPath == nil
@@ -746,6 +743,7 @@ extension MusicIntelligenceService {
     }
 
     func start() {
+        settingsStore.observeAppleAvailability()
         regionAvailability.start { [weak self] in
             self?.semanticPlanCache.removeAll(keepingCapacity: true)
             self?.recommendationCache.removeAll(keepingCapacity: true)
@@ -753,6 +751,7 @@ extension MusicIntelligenceService {
             self?.primuseRelayRecommendationCache.removeAll(keepingCapacity: true)
         }
         Task { @MainActor [weak self] in
+            await self?.settingsStore.refreshAppleAvailability()
             await self?.prepareLyricsTranscriptionCredentialMigration()
             await self?.refreshBuiltInTranscriptionOffer()
             await self?.sendPrimuseRelayStoreProofIfNeeded()
@@ -762,8 +761,7 @@ extension MusicIntelligenceService {
     /// 更新后把这一版的 App Store 签名交易发给内置 AI 一次,后台据此看到构建号和
     /// App Store/TestFlight;内置 AI 关着或还没同意时不发。
     private func sendPrimuseRelayStoreProofIfNeeded() async {
-        guard settingsStore.primuseRelayEnabled,
-              settingsStore.hasBuiltInAIConsent,
+        guard settingsStore.prefersPrimuseAI, settingsStore.hasBuiltInAIConsent,
               PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
         await primuseRelayClient.sendStoreProofIfNeeded()
     }
@@ -773,8 +771,7 @@ extension MusicIntelligenceService {
     /// 只在打开了听歌识词并选了内置 AI 识别、或打开设置页(`force`)时查;
     /// 查不到套餐就只看后台开没开。
     func refreshBuiltInTranscriptionOffer(force: Bool = false) async {
-        guard settingsStore.primuseRelayEnabled,
-              settingsStore.hasBuiltInAIConsent,
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
               PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
         if !force, let checkedAt = builtInTranscriptionCheckedAt,
            Date().timeIntervalSince(checkedAt) < 30 * 60 {
@@ -795,7 +792,7 @@ extension MusicIntelligenceService {
 
     var builtInQuotaAccess: BuiltInAIQuotaAccess {
         BuiltInAIQuotaAccess(
-            isEnabled: settingsStore.primuseRelayEnabled,
+            isEnabled: settingsStore.primuseAIEnabled,
             hasConsent: settingsStore.hasBuiltInAIConsent,
             isSupported: PrimuseAIRelayClient.isSupportedOnCurrentDevice
         )
@@ -850,7 +847,7 @@ extension MusicIntelligenceService {
 
     /// 内置 AI 这条路现在能不能用(不看用户选没选它)。
     var isBuiltInTranscriptionReady: Bool {
-        settingsStore.primuseRelayEnabled
+        settingsStore.primuseAIEnabled
             && settingsStore.hasBuiltInAIConsent
             && PrimuseAIRelayClient.isSupportedOnCurrentDevice
             && AIAvailabilityPolicy.decision(
@@ -882,18 +879,15 @@ extension MusicIntelligenceService {
 
     /// 这个功能要不要先问内置 AI:按智能设置里的分工,跟随默认的看内置 AI 开没开。
     private func asksBuiltInFirst(_ feature: AIFeature) -> Bool {
-        settingsStore.providerSet.asksBuiltInFirst(
+        settingsStore.primuseAIEnabled && settingsStore.providerSet.asksBuiltInFirst(
             for: feature,
-            relayEnabled: settingsStore.primuseRelayEnabled
+            relayEnabled: settingsStore.prefersPrimuseAI
         )
     }
 
     /// 这个功能选的是内置 AI,而且这台设备、这个地区用得了(不看同意过没有)。
     private func isPrimuseRelaySelected(for feature: AIFeature) -> Bool {
-        let decision = AIAvailabilityPolicy.decision(
-            for: .bundledRemote,
-            regionContext: regionAvailability.context
-        )
+        let decision = AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context)
         return asksBuiltInFirst(feature)
             && PrimuseAIRelayClient.isSupportedOnCurrentDevice
             && decision.isAllowed
@@ -915,35 +909,27 @@ extension MusicIntelligenceService {
         !settingsStore.hasBuiltInAIConsent && isPrimuseRelaySelected(for: feature)
     }
 
-    /// 与 `translateLyrics` 同一套前提:内置 AI 要选上并同意过,自己的服务要有模型,
-    /// 两者都要「允许发送内容」。
     var lyricsAITranslationReadiness: LyricsAITranslationReadiness {
         guard shouldExposeRemoteConfiguration else { return .regionUnavailable }
-        let ownProviders = canUseOwnProviders(
-            for: .lyricsTranslation,
-            regionContext: regionAvailability.context
-        )
+        let ownProviders = canUseOwnProviders(for: .lyricsTranslation, regionContext: regionAvailability.context)
         if needsBuiltInConsent(for: .lyricsTranslation), !ownProviders {
             return .needsBuiltInConsent
         }
+        if isPrimuseRelayAvailable(for: .lyricsTranslation) { return .ready }
         guard settingsStore.hasExplicitRemoteConsent || hasOnDeviceProvider(for: .lyricsTranslation) else { return .needsRemoteConsent }
-        if isPrimuseRelayAvailable(for: .lyricsTranslation) || ownProviders { return .ready }
+        if ownProviders { return .ready }
         return .noService
     }
 
-    /// 罗马音选了「智能功能」生成时，它此刻发不发得出去。前提与歌词翻译相同（地区、内置 AI
-    /// 的同意、允许发送内容、有服务），只是按「歌词罗马音」这项的分工算。
     var lyricsAIRomanizationReadiness: LyricsAITranslationReadiness {
         guard shouldExposeRemoteConfiguration else { return .regionUnavailable }
-        let ownProviders = canUseOwnProviders(
-            for: .lyricsRomanization,
-            regionContext: regionAvailability.context
-        )
+        let ownProviders = canUseOwnProviders(for: .lyricsRomanization, regionContext: regionAvailability.context)
         if needsBuiltInConsent(for: .lyricsRomanization), !ownProviders {
             return .needsBuiltInConsent
         }
+        if isPrimuseRelayAvailable(for: .lyricsRomanization) { return .ready }
         guard settingsStore.hasExplicitRemoteConsent || hasOnDeviceProvider(for: .lyricsRomanization) else { return .needsRemoteConsent }
-        if isPrimuseRelayAvailable(for: .lyricsRomanization) || ownProviders { return .ready }
+        if ownProviders { return .ready }
         return .noService
     }
 
@@ -973,16 +959,11 @@ extension MusicIntelligenceService {
 
     /// 内置 AI 选上了并且同意过,真的会被用到。
     var isBuiltInAIActive: Bool {
-        settingsStore.primuseRelayEnabled && settingsStore.hasBuiltInAIConsent
+        settingsStore.prefersPrimuseAI && settingsStore.hasBuiltInAIConsent
     }
 
-    /// 同意页点了同意:记下同意的版本,并打开发送内容的授权(同意页已经说明了会发送
-    /// 什么);听歌偏好、上传音频仍各自单独授权。听歌识词开没开放,等打开歌词编辑或
-    /// 听歌识词设置时再问。
+    /// Primuse AI 的同意不同时授权第三方服务或 Apple 私有云。
     func acceptBuiltInAIConsent() throws {
-        if !settingsStore.hasExplicitRemoteConsent {
-            try grantRemoteConsent()
-        }
         settingsStore.recordBuiltInAIConsent()
     }
 
@@ -1002,30 +983,32 @@ extension MusicIntelligenceService {
         String(localized: "ai_primuse_relay_name")
     }
 
+    private func hasPrimuseConsent(for feature: AIFeature) -> Bool {
+        guard settingsStore.hasBuiltInAIConsent else { return false }
+        switch feature {
+        case .recommendations, .listeningMood: return settingsStore.servicePreferences.primuseListeningConsent
+        default: return true
+        }
+    }
+
     private func canUsePrimuseRelay(
         feature: AIFeature,
         captured: AIRegionSnapshot,
-        latest: AIRegionSnapshot,
-        hasRequiredConsent: Bool
+        latest: AIRegionSnapshot
     ) -> Bool {
         guard captured == latest,
-              hasRequiredConsent,
-              settingsStore.hasBuiltInAIConsent,
+              hasPrimuseConsent(for: feature),
               asksBuiltInFirst(feature),
               PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return false }
-        return AIAvailabilityPolicy.decision(
-            for: .bundledRemote,
-            regionContext: latest.context
-        ).isAllowed
+        return AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: latest.context).isAllowed
     }
 
     private func primuseRelayFallbackReason(
         feature: AIFeature,
         captured: AIRegionSnapshot,
-        latest: AIRegionSnapshot,
-        hasRequiredConsent: Bool
+        latest: AIRegionSnapshot
     ) -> AIRecommendationFallbackReason {
-        guard hasRequiredConsent, asksBuiltInFirst(feature) else {
+        guard hasPrimuseConsent(for: feature), asksBuiltInFirst(feature) else {
             return .unavailable
         }
         guard PrimuseAIRelayClient.isSupportedOnCurrentDevice else {
@@ -1058,22 +1041,21 @@ extension MusicIntelligenceService {
         return isPrimuseRelayAvailable(for: .semanticSearch) || hasCustomProvider
     }
 
+    private func listeningAllowed(for feature: AIFeature) -> Bool {
+        if asksBuiltInFirst(feature) { return settingsStore.servicePreferences.primuseListeningConsent }
+        return settingsStore.hasExplicitListeningContextConsent || hasOnDeviceProvider(for: feature)
+    }
+
+    var canUseRecommendationContext: Bool { listeningAllowed(for: .recommendations) }
+
     var isPersonalizedRecommendationsConfigured: Bool {
-        let decision = regionAvailability.remoteProviderDecision
-        guard settingsStore.recommendationsEnabled,
-              settingsStore.hasExplicitListeningContextConsent else { return false }
-        let hasCustomProvider = routedProviders(for: .recommendations).contains {
+        guard settingsStore.recommendationsEnabled, canUseRecommendationContext else { return false }
+        if isPrimuseRelayAvailable(for: .recommendations) || hasOnDeviceProvider(for: .recommendations) { return true }
+        return settingsStore.hasExplicitListeningContextConsent && regionAvailability.remoteProviderDecision.isAllowed
+            && routedProviders(for: .recommendations).contains {
                 !$0.generationModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && AIProviderRegionPolicy.allows(
-                        configuration: $0,
-                        region: regionAvailability.context.region,
-                        purpose: .generation
-                    )
+                    && AIProviderRegionPolicy.allows(configuration: $0, region: regionAvailability.context.region, purpose: .generation)
             }
-            && decision.isAllowed
-            && (!decision.requiresExplicitConsent
-                || settingsStore.hasExplicitListeningContextConsent)
-        return isPrimuseRelayAvailable(for: .recommendations) || hasCustomProvider
     }
 
     var isAudioTranscriptionConfigured: Bool {
@@ -1132,8 +1114,7 @@ extension MusicIntelligenceService {
             guard canUsePrimuseRelay(
                 feature: .semanticSearch,
                 captured: regionSnapshot,
-                latest: regionAvailability.snapshot,
-                hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                latest: regionAvailability.snapshot
             ) else { return .failed }
             customFallbackOffset = 1
             let cacheKey = PrimuseRelaySemanticCacheKey(
@@ -1164,8 +1145,7 @@ extension MusicIntelligenceService {
                         guard canUsePrimuseRelay(
                             feature: .semanticSearch,
                             captured: regionSnapshot,
-                            latest: regionAvailability.snapshot,
-                            hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                            latest: regionAvailability.snapshot
                         ) else { return .failed }
                         switch event {
                         case .reset, .term:
@@ -1184,8 +1164,7 @@ extension MusicIntelligenceService {
                 guard canUsePrimuseRelay(
                     feature: .semanticSearch,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                    latest: regionAvailability.snapshot
                 ) else { return .failed }
                 guard !plan.expandedTerms.isEmpty || !plan.themes.isEmpty || !plan.moods.isEmpty else {
                     lastEmptyProvider = (primuseRelayProviderName, 0)
@@ -1308,15 +1287,14 @@ extension MusicIntelligenceService {
     ) async -> AILyricsTranslationExecution? {
         let regionSnapshot = regionAvailability.snapshot
         let consent = settingsStore.hasExplicitRemoteConsent
-        guard consent || hasOnDeviceProvider(for: .lyricsTranslation), !candidates.isEmpty else { return nil }
+        guard consent || hasOnDeviceProvider(for: .lyricsTranslation) || isPrimuseRelayAvailable(for: .lyricsTranslation), !candidates.isEmpty else { return nil }
 
         var customFallbackOffset = 0
         if isPrimuseRelayAvailable(for: .lyricsTranslation) {
             guard canUsePrimuseRelay(
                 feature: .lyricsTranslation,
                 captured: regionSnapshot,
-                latest: regionAvailability.snapshot,
-                hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                latest: regionAvailability.snapshot
             ) else { return nil }
             customFallbackOffset = 1
             do {
@@ -1331,8 +1309,7 @@ extension MusicIntelligenceService {
                         guard canUsePrimuseRelay(
                             feature: .lyricsTranslation,
                             captured: regionSnapshot,
-                            latest: regionAvailability.snapshot,
-                            hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                            latest: regionAvailability.snapshot
                         ) else { return nil }
                         switch event {
                         case .reset, .translation:
@@ -1354,8 +1331,7 @@ extension MusicIntelligenceService {
                 guard canUsePrimuseRelay(
                     feature: .lyricsTranslation,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                    latest: regionAvailability.snapshot
                 ), !translations.isEmpty else { return nil }
                 return AILyricsTranslationExecution(
                     translations: translations,
@@ -1444,7 +1420,7 @@ extension MusicIntelligenceService {
     func romanizeLyrics(_ texts: [String], languageCode: String) async -> AILyricsRomanizationExecution? {
         let regionSnapshot = regionAvailability.snapshot
         let consent = settingsStore.hasExplicitRemoteConsent
-        guard consent || hasOnDeviceProvider(for: .lyricsRomanization), !texts.isEmpty else { return nil }
+        guard consent || hasOnDeviceProvider(for: .lyricsRomanization) || isPrimuseRelayAvailable(for: .lyricsRomanization), !texts.isEmpty else { return nil }
         var seen = Set<String>()
         let unique = texts.filter { seen.insert($0).inserted }
         var romanized: [String: String] = [:]
@@ -1481,16 +1457,14 @@ extension MusicIntelligenceService {
             guard canUsePrimuseRelay(
                 feature: .lyricsRomanization,
                 captured: regionSnapshot,
-                latest: regionAvailability.snapshot,
-                hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                latest: regionAvailability.snapshot
             ) else { return nil }
             do {
                 let byID = try await primuseRelayClient.romanizeLyrics(lines, sourceLanguageCode: languageCode)
                 guard canUsePrimuseRelay(
                     feature: .lyricsRomanization,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                    latest: regionAvailability.snapshot
                 ), !byID.isEmpty else { return nil }
                 return (byID, primuseRelayProviderName)
             } catch is CancellationError {
@@ -1553,19 +1527,15 @@ extension MusicIntelligenceService {
     /// A library-content feature (tag cleanup, discovery, intros, "for you"
     /// intents) has the service its route names, or a fallback, to ask.
     private func isLibraryContentAvailable(for feature: AIFeature) -> Bool {
-        if hasOnDeviceProvider(for: feature) { return true }
+        if hasOnDeviceProvider(for: feature) || isPrimuseRelayAvailable(for: feature) { return true }
         guard settingsStore.hasExplicitRemoteConsent else { return false }
-        if isPrimuseRelayAvailable(for: feature) { return true }
         return canUseOwnProviders(for: feature, regionContext: regionAvailability.snapshot.context)
     }
 
     /// 有服务可问,只差一项同意:发送内容的授权,或者(只有内置 AI 可问时)内置 AI 的同意页。
     private func libraryContentNeedsRemoteConsent(for feature: AIFeature) -> Bool {
-        if hasOnDeviceProvider(for: feature) { return false }
-        let ownProviders = canUseOwnProviders(
-            for: feature,
-            regionContext: regionAvailability.snapshot.context
-        )
+        if hasOnDeviceProvider(for: feature) || isPrimuseRelayAvailable(for: feature) { return false }
+        let ownProviders = canUseOwnProviders(for: feature, regionContext: regionAvailability.snapshot.context)
         if !settingsStore.hasExplicitRemoteConsent {
             return isPrimuseRelaySelected(for: feature) || ownProviders
         }
@@ -1591,15 +1561,18 @@ extension MusicIntelligenceService {
     /// 内置 AI 同意页上「允许发送精简听歌偏好」的开关:只改这一项,其余设置原样保留。
     /// 设置页开着时由 `adoptStoredConsent` 接过去,不会被它下一次保存写回旧值。
     func setListeningContextConsent(_ allowed: Bool) throws {
-        guard settingsStore.hasExplicitListeningContextConsent != allowed else { return }
+        var preferences = settingsStore.servicePreferences
+        guard preferences.primuseListeningConsent != allowed else { return }
+        preferences.primuseListeningConsent = allowed
         try settingsStore.save(
             providerSet: settingsStore.providerSet,
             primuseRelayEnabled: settingsStore.primuseRelayEnabled,
+            servicePreferences: preferences,
             semanticSearchEnabled: settingsStore.semanticSearchEnabled,
             recommendationsEnabled: settingsStore.recommendationsEnabled,
             audioTranscriptionEnabled: settingsStore.audioTranscriptionEnabled,
             hasExplicitRemoteConsent: settingsStore.hasExplicitRemoteConsent,
-            hasExplicitListeningContextConsent: allowed,
+            hasExplicitListeningContextConsent: settingsStore.hasExplicitListeningContextConsent,
             hasExplicitAudioUploadConsent: settingsStore.hasExplicitAudioUploadConsent
         )
     }
@@ -1619,24 +1592,34 @@ extension MusicIntelligenceService {
         )
     }
 
-    /// 首页指引卡上的「开启」(同意页点了同意之后):打开内置 AI、语义搜索与场景推荐,
-    /// 连同这两项能力需要的两项授权(卡片上写明了会发送什么);自己的服务和其它设置原样保留。
     func enableBuiltInIntelligence() throws {
+        guard isBuiltInAIActive else { return }
         try settingsStore.save(
             providerSet: settingsStore.providerSet,
-            primuseRelayEnabled: true,
+            primuseRelayEnabled: settingsStore.primuseRelayEnabled,
             semanticSearchEnabled: true,
             recommendationsEnabled: true,
             audioTranscriptionEnabled: settingsStore.audioTranscriptionEnabled,
-            hasExplicitRemoteConsent: true,
-            hasExplicitListeningContextConsent: true,
+            hasExplicitRemoteConsent: settingsStore.hasExplicitRemoteConsent,
+            hasExplicitListeningContextConsent: settingsStore.hasExplicitListeningContextConsent,
             hasExplicitAudioUploadConsent: settingsStore.hasExplicitAudioUploadConsent
         )
     }
 
     func routedProviders(for feature: AIFeature) -> [AIRemoteProviderConfiguration] {
-        settingsStore.providerSet.routedProviders(for: feature).filter {
-            AppleIntelligenceRuntime.supportsOnCurrentPlatform($0.backend)
+        let set = settingsStore.providerSet
+        let primuse = asksBuiltInFirst(feature)
+        if primuse && !set.fallbackEnabled { return [] }
+        let localOnly = (feature == .recommendations || feature == .listeningMood) && !settingsStore.hasExplicitListeningContextConsent
+        return set.routedProviders(for: feature).compactMap { provider in
+            guard AppleIntelligenceRuntime.supportsOnCurrentPlatform(provider.backend) else { return nil }
+            if primuse, provider.backend == .appleOnDevice,
+               settingsStore.appleAvailability == .unavailable(.unsupportedDevice) { return nil }
+            guard localOnly else { return provider }
+            guard !primuse, provider.backend == .appleOnDevice else { return nil }
+            var local = provider
+            local.allowsPrivateCloudComputeFallback = false
+            return local
         }
     }
 
@@ -1684,8 +1667,7 @@ extension MusicIntelligenceService {
             if usesPrimuseRelay, canUsePrimuseRelay(
                 feature: .tagCleanup,
                 captured: regionSnapshot,
-                latest: regionAvailability.snapshot,
-                hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                latest: regionAvailability.snapshot
             ) {
                 do {
                     let proposals = try await primuseRelayClient.tagCleanup(
@@ -1696,8 +1678,7 @@ extension MusicIntelligenceService {
                     if canUsePrimuseRelay(
                         feature: .tagCleanup,
                         captured: regionSnapshot,
-                        latest: regionAvailability.snapshot,
-                        hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                        latest: regionAvailability.snapshot
                     ) {
                         execution.proposals += proposals
                         execution.providerName = execution.providerName ?? primuseRelayProviderName
@@ -1895,7 +1876,7 @@ extension MusicIntelligenceService {
 
     /// 内置 AI 今天还剩多少简介额度;问不到(或还没同意)返回 nil。
     func libraryInsightBuiltInAllowance() async -> LibraryInsightBuiltInAllowance? {
-        guard settingsStore.hasBuiltInAIConsent else { return nil }
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent else { return nil }
         return await primuseRelayClient.libraryInsightAllowance()
     }
 
@@ -1931,7 +1912,7 @@ extension MusicIntelligenceService {
     /// 听歌状态解读要发的是播放习惯（时长、时段、常听的艺人），所以除了发送内容的授权，
     /// 还要「发送听歌情况」那一项。
     var isListeningMoodAvailable: Bool {
-        settingsStore.hasExplicitListeningContextConsent && isLibraryContentAvailable(for: .listeningMood)
+        listeningAllowed(for: .listeningMood) && isLibraryContentAvailable(for: .listeningMood)
     }
 
     /// 有服务可问、只差授权：状态卡上就地给出开启的按钮。
@@ -1939,13 +1920,13 @@ extension MusicIntelligenceService {
         let hasService = isPrimuseRelayAvailable(for: .listeningMood)
             || canUseOwnProviders(for: .listeningMood, regionContext: regionAvailability.snapshot.context)
         return hasService
-            && (libraryContentNeedsRemoteConsent(for: .listeningMood) || !settingsStore.hasExplicitListeningContextConsent)
+            && (libraryContentNeedsRemoteConsent(for: .listeningMood) || !listeningAllowed(for: .listeningMood))
     }
 
     /// 状态卡上的「开启」：只补上这项功能要的两项授权，其余设置原样保留。
     func grantListeningMoodConsent() throws {
-        guard !settingsStore.hasExplicitRemoteConsent
-                || !settingsStore.hasExplicitListeningContextConsent else { return }
+        if isPrimuseRelayAvailable(for: .listeningMood) { return try setListeningContextConsent(true) }
+        guard !settingsStore.hasExplicitRemoteConsent || !settingsStore.hasExplicitListeningContextConsent else { return }
         try settingsStore.save(
             providerSet: settingsStore.providerSet,
             primuseRelayEnabled: settingsStore.primuseRelayEnabled,
@@ -1960,7 +1941,7 @@ extension MusicIntelligenceService {
 
     /// 最近 30 天的听歌状态：内置 AI 先，再是自己的服务。
     func listeningMood(_ request: ListeningMoodAIExchange.Request) async -> AIListeningMoodOutcome {
-        guard settingsStore.hasExplicitListeningContextConsent else {
+        guard listeningAllowed(for: .listeningMood) else {
             return .failed(listeningMoodNeedsConsent ? .needsConsent : .notConfigured)
         }
         let run = await runLibraryContentRequest(
@@ -2001,8 +1982,7 @@ extension MusicIntelligenceService {
         relay: () async throws -> Value,
         custom: (AIRemoteProviderConfiguration, AIRegionSnapshot, Bool) async throws -> Value
     ) async -> LibraryContentRun<Value> {
-        guard settingsStore.hasExplicitRemoteConsent || hasOnDeviceProvider(for: feature),
-              !libraryContentNeedsRemoteConsent(for: feature) else {
+        guard isLibraryContentAvailable(for: feature), !libraryContentNeedsRemoteConsent(for: feature) else {
             return .failure(
                 libraryContentNeedsRemoteConsent(for: feature) ? .needsConsent : .notConfigured,
                 retryAt: nil
@@ -2016,16 +1996,14 @@ extension MusicIntelligenceService {
         if !skipsBuiltIn, isPrimuseRelayAvailable(for: feature), canUsePrimuseRelay(
             feature: feature,
             captured: regionSnapshot,
-            latest: regionAvailability.snapshot,
-            hasRequiredConsent: consent
+            latest: regionAvailability.snapshot
         ) {
             do {
                 let value = try await relay()
                 if canUsePrimuseRelay(
                     feature: feature,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                    latest: regionAvailability.snapshot
                 ) {
                     return .success(value, providerName: primuseRelayProviderName)
                 }
@@ -2096,13 +2074,17 @@ extension MusicIntelligenceService {
     var isListeningIntentCurationAvailable: Bool { isLibraryContentAvailable(for: .listeningIntents) }
 
     /// Whether play figures may go along (listening context consent).
-    var allowsListeningContextForCuration: Bool { settingsStore.hasExplicitListeningContextConsent }
+    var allowsListeningContextForCuration: Bool {
+        guard asksBuiltInFirst(.listeningIntents) else { return settingsStore.hasExplicitListeningContextConsent }
+        return settingsStore.servicePreferences.primuseListeningConsent
+            && (!settingsStore.providerSet.fallbackEnabled || settingsStore.hasExplicitListeningContextConsent)
+    }
 
     /// Chosen and named "for you" intents: the built-in AI first, then the
     /// listener's own services. Any failure is the cue to keep the device's
     /// own intents, never an error to show.
     func curateListeningIntents(_ request: ListeningIntentAIExchange.Request) async -> AIListeningIntentOutcome {
-        guard settingsStore.hasExplicitRemoteConsent || hasOnDeviceProvider(for: .listeningIntents) else { return .unavailable() }
+        guard isListeningIntentCurationAvailable else { return .unavailable() }
         let consent = settingsStore.hasExplicitRemoteConsent
         let regionSnapshot = regionAvailability.snapshot
         var relayRetryAt: Date?
@@ -2110,16 +2092,14 @@ extension MusicIntelligenceService {
         if isPrimuseRelayAvailable(for: .listeningIntents), canUsePrimuseRelay(
             feature: .listeningIntents,
             captured: regionSnapshot,
-            latest: regionAvailability.snapshot,
-            hasRequiredConsent: consent
+            latest: regionAvailability.snapshot
         ) {
             do {
                 let drafts = try await primuseRelayClient.listeningIntents(request)
                 if !drafts.isEmpty, canUsePrimuseRelay(
                     feature: .listeningIntents,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitRemoteConsent
+                    latest: regionAvailability.snapshot
                 ) {
                     return .success(AIListeningIntentExecution(drafts: drafts, providerName: primuseRelayProviderName))
                 }
@@ -2200,14 +2180,12 @@ extension MusicIntelligenceService {
             guard canUsePrimuseRelay(
                 feature: .recommendations,
                 captured: regionSnapshot,
-                latest: regionAvailability.snapshot,
-                hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                latest: regionAvailability.snapshot
             ) else {
                 return .failed(primuseRelayFallbackReason(
                     feature: .recommendations,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                    latest: regionAvailability.snapshot
                 ))
             }
             customFallbackOffset = 1
@@ -2225,15 +2203,12 @@ extension MusicIntelligenceService {
                         guard canUsePrimuseRelay(
                             feature: .recommendations,
                             captured: regionSnapshot,
-                            latest: regionAvailability.snapshot,
-                            hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                            latest: regionAvailability.snapshot
                         ) else {
                             return .failed(primuseRelayFallbackReason(
                                 feature: .recommendations,
                                 captured: regionSnapshot,
-                                latest: regionAvailability.snapshot,
-                                hasRequiredConsent: settingsStore
-                                    .hasExplicitListeningContextConsent
+                                latest: regionAvailability.snapshot
                             ))
                         }
                         switch event {
@@ -2266,14 +2241,12 @@ extension MusicIntelligenceService {
                 guard canUsePrimuseRelay(
                     feature: .recommendations,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                    latest: regionAvailability.snapshot
                 ) else {
                     return .failed(primuseRelayFallbackReason(
                         feature: .recommendations,
                         captured: regionSnapshot,
-                        latest: regionAvailability.snapshot,
-                        hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                        latest: regionAvailability.snapshot
                     ))
                 }
                 guard !plan.selections.isEmpty else {
@@ -2327,8 +2300,7 @@ extension MusicIntelligenceService {
                    canUsePrimuseRelay(
                     feature: .recommendations,
                     captured: regionSnapshot,
-                    latest: regionAvailability.snapshot,
-                    hasRequiredConsent: settingsStore.hasExplicitListeningContextConsent
+                    latest: regionAvailability.snapshot
                    ) {
                     let partial = AIRecommendationPlan(
                         selections: streamedSelections,
@@ -2959,8 +2931,7 @@ extension MusicIntelligenceService {
 
     /// 问一次内置 AI 有没有开放文稿生成、当前套餐有没有;半小时内问过就不再问(`force` 除外)。
     func refreshBuiltInTranscriptGenerationOffer(force: Bool = false) async {
-        guard settingsStore.primuseRelayEnabled,
-              settingsStore.hasBuiltInAIConsent,
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
               PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
         if !force, let checkedAt = builtInTranscriptGenerationCheckedAt,
            Date().timeIntervalSince(checkedAt) < 30 * 60 {
@@ -2977,7 +2948,7 @@ extension MusicIntelligenceService {
     }
 
     var builtInTranscriptGenerationState: TranscriptGenerationCloudState {
-        guard settingsStore.primuseRelayEnabled, settingsStore.hasBuiltInAIConsent else { return .builtInAIOff }
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent else { return .builtInAIOff }
         guard PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return .deviceUnsupported }
         guard AIAvailabilityPolicy.decision(
             for: .bundledRemote,
@@ -3269,6 +3240,7 @@ extension MusicIntelligenceService {
     func save(
         providerSet: AIRemoteProviderSet,
         primuseRelayEnabled: Bool,
+        servicePreferences: AIServicePreferences? = nil,
         semanticSearchEnabled: Bool,
         recommendationsEnabled: Bool,
         hasExplicitRemoteConsent: Bool,
@@ -3301,6 +3273,7 @@ extension MusicIntelligenceService {
         try settingsStore.save(
             providerSet: normalized,
             primuseRelayEnabled: primuseRelayEnabled,
+            servicePreferences: servicePreferences,
             semanticSearchEnabled: semanticSearchEnabled,
             recommendationsEnabled: recommendationsEnabled,
             audioTranscriptionEnabled: preservesLegacyAudioSettings,
@@ -3420,7 +3393,7 @@ extension MusicIntelligenceService {
         apiKeyOverrides: [UUID: String]
     ) async -> PrimuseAIRelayConnectionReport {
         // 测试连接也会注册这台设备,设置页在同意之前会先弹同意页;这里再挡一道。
-        guard settingsStore.hasBuiltInAIConsent else {
+        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent else {
             return PrimuseAIRelayConnectionReport(
                 outcome: .unavailable(PrimuseAIRelayDiagnostic(
                     category: .serviceAuthentication,
@@ -3491,6 +3464,8 @@ extension MusicIntelligenceService {
         providerSet: AIRemoteProviderSet,
         apiKeyOverrides: [UUID: String]
     ) async -> PrimuseAIRelayConnectionReport.Fallback {
+        guard providerSet.fallbackEnabled, settingsStore.primuseAIEnabled,
+              settingsStore.hasBuiltInAIConsent else { return .none }
         let decision = AIAvailabilityPolicy.decision(
             for: .userConfiguredRemote,
             regionContext: regionAvailability.context
@@ -3499,6 +3474,7 @@ extension MusicIntelligenceService {
 
         var candidates: [(index: Int, provider: AIRemoteProviderConfiguration, apiKey: String?)] = []
         for (index, configuredProvider) in providerSet.routedProviders.enumerated() {
+            guard !configuredProvider.backend.requiresRemoteConsent || settingsStore.hasExplicitRemoteConsent else { continue }
             var provider = configuredProvider
             guard !provider.generationModel
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -3845,7 +3821,7 @@ final class AIRecommendationViewModel {
             }
             return false
         }
-        guard intelligence.settingsStore.hasExplicitListeningContextConsent else {
+        guard intelligence.canUseRecommendationContext else {
             isStreaming = false
             if !appending {
                 feedback = .needsConsent
@@ -3966,7 +3942,7 @@ final class AIRecommendationViewModel {
                 reasonsByAlbumKey = startingAlbumReasons
                 feedback = previousFeedback
                 isPartial = previousPartial
-                if !streamed.isEmpty, intelligence.settingsStore.hasExplicitListeningContextConsent {
+                if !streamed.isEmpty, intelligence.canUseRecommendationContext {
                     let kept = AIRecommendationPlan(selections: streamed).normalized(for: request).songSelections
                     for selection in kept {
                         orderedSongIDs.append(selection.songID)
@@ -4163,6 +4139,9 @@ final class AIRecommendationViewModel {
             let key: String
             switch reason {
             case .unavailable, .empty:
+                if reason == .unavailable, let error = failureDetail?.appleAvailabilityError {
+                    return error.localizedDescription
+                }
                 key = "ai_recommendation_status_failed_local"
             case .busy:
                 key = "ai_recommendation_status_busy_local"

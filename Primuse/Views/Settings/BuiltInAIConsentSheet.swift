@@ -162,7 +162,7 @@ struct BuiltInAIConsentSheet: View {
         self.intelligence = intelligence
         _reviewing = State(initialValue: intelligence.settingsStore.hasBuiltInAIConsent)
         let saved: [BuiltInAIConsentContent.SeparatePermission: Bool] = [
-            .listeningContext: intelligence.settingsStore.hasExplicitListeningContextConsent,
+            .listeningContext: intelligence.settingsStore.servicePreferences.primuseListeningConsent,
             .audioUpload: intelligence.lyricsTranscriptionSettingsStore.hasExplicitAudioUploadConsent,
         ]
         savedPermissions = saved

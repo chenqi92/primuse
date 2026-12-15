@@ -146,9 +146,7 @@ struct SpokenChapterGenerationSheet: View {
                 Button("chapter_generation_start") {
                     do {
                         try intelligence.grantRemoteConsent()
-                        if intelligence.needsBuiltInConsent(for: .spokenChapters) {
-                            consent = BuiltInAIConsentRequest(onAgree: start)
-                        } else { start() }
+                        start()
                     } catch { self.error = String(localized: "chapter_generation_failed") }
                 }
             } message: { Text("chapter_generation_upload") }
@@ -301,10 +299,10 @@ struct SpokenChapterGenerationSheet: View {
 
     private func requestStart(resuming id: String? = nil) {
         resumingJobID = id
-        if intelligence.spokenChaptersNeedsRemoteConsent {
-            confirmsUpload = true
-        } else if intelligence.needsBuiltInConsent(for: .spokenChapters) {
+        if intelligence.needsBuiltInConsent(for: .spokenChapters) {
             consent = BuiltInAIConsentRequest(onAgree: start)
+        } else if intelligence.spokenChaptersNeedsRemoteConsent {
+            confirmsUpload = true
         } else { start() }
     }
 

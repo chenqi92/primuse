@@ -42,14 +42,14 @@
 "home_radio_wall_title" = "Мої станції";
 "home_lyrics" = "Наявність текстів пісень";
 "stats_top_albums" = "Кращі альбоми";
-"ai_primuse_relay_unsupported" = "Цей пристрій не може перевірити доступ до вбудованого ШІ за допомогою App Attest.";
-"ai_provider_list_relay_hint" = "Поки вбудований ШІ увімкнено, він використовується першим, а ці сервіси лише запасні. Виберіть сервіс, щоб ввести його ключ API, потім вимкніть вбудований ШІ — і працюватиме ваш сервіс.";
+"ai_primuse_relay_unsupported" = "Цей пристрій не може перевірити доступ до Primuse AI за допомогою App Attest.";
+"ai_provider_list_relay_hint" = "Поки Primuse AI увімкнено, він використовується першим, а ці сервіси лише запасні. Виберіть сервіс, щоб ввести його ключ API, потім вимкніть Primuse AI — і працюватиме ваш сервіс.";
 "ai_provider_list_tap_hint" = "Виберіть сервіс, щоб ввести ключ API та вказати модель.";
 "ai_setup_needs_service_title" = "Немає готового ШІ‑сервісу";
 "ai_setup_needs_service_detail" = "Введіть ключ API постачальника ШІ, щоб користуватися розумними функціями.";
 "ai_setup_configure_action" = "Ввести ключ API";
 "ai_setup_relay_first_title" = "Ваш ШІ‑сервіс готовий";
-"ai_setup_relay_first_detail" = "Поки вбудований ШІ увімкнено, він використовується першим; ваш сервіс підключається, лише коли він недоступний.";
+"ai_setup_relay_first_detail" = "Поки Primuse AI увімкнено, він використовується першим; ваш сервіс підключається, лише коли він недоступний.";
 "ai_setup_use_own_service" = "Використовувати мій сервіс";
 "ai_provider_state_needs_key" = "Потрібен ключ API";
 "ai_provider_state_needs_model" = "Потрібна модель";
@@ -303,7 +303,7 @@
 "smart_value_source_none" = "Будь-яке джерело";
 "rule_smart_playlist_edit" = "Редагувати розумний список відтворення на основі правил";
 "dup_best_badge" = "Найкраще";
-"ai_primuse_relay_test_success_app_attest" = "Підключено вбудовану службу";
+"ai_primuse_relay_test_success_app_attest" = "Підключено Primuse AI";
 "local_import_source_name" = "Місцева музика";
 "onboarding_metadata_providers" = "Імпорт спеціальних сценаріїв отримання метаданих, сумісних із звичайними музичними платформами";
 "source_diag_config_missing_share_suggestion" = "Підключіться один раз і виберіть спільну папку, щоб зробити сканування швидшим і надійнішим.";
@@ -415,7 +415,7 @@
 "lyrics_editor_play_this_song" = "Відтворити";
 "lyrics_converter_ttml_help" = "Apple Music-сумісний TTML";
 "smart_rule_group_exclude" = "Виключити цю групу";
-"ai_primuse_relay_diagnostic_network_detail" = "Не вдалося отримати доступ до вбудованої служби. Перевірте мережу та DNS, а потім повторіть спробу.";
+"ai_primuse_relay_diagnostic_network_detail" = "Не вдалося отримати доступ до Primuse AI. Перевірте мережу та DNS, а потім повторіть спробу.";
 "songs_row_compact" = "Компактний";
 "Not Playing" = "Не грає";
 "Maximum Crossfade Duration" = "Максимальна тривалість переходу";
@@ -658,7 +658,7 @@
 "player_blur_inactive_lyrics" = "Розмивати неактивні рядки";
 "Optional, narrows the match if multiple songs share a title." = "Необов’язково, звужує відповідність, якщо кілька пісень мають спільну назву.";
 "Audio decoding engine" = "Механізм декодування звуку";
-"ai_primuse_relay_test_connection" = "Тестування вбудованої служби";
+"ai_primuse_relay_test_connection" = "Перевірте з'єднання";
 "tag_editor_cover_cache_failed" = "Не вдалося зберегти новий локальний кеш обкладинки. Перескануйте музичне джерело та повторіть спробу.";
 "Crashes (30 days)" = "Збої (30 днів)";
 "scrape_description" = "Заповніть відсутні назви, виконавців, альбоми, обкладинки та тексти пісень, які вже є у вашій бібліотеці.";
@@ -914,7 +914,7 @@
 "radio_batch_file_unreadable" = "Цей файл не можна прочитати як текст.";
 "server_share_items" = "Предмети";
 "metadata_status_health_summary_format" = "%d очікує перевірки · %d потребує уваги";
-"ai_primuse_relay_diagnostic_upstream_detail" = "Перевірку пристрою завершено, але вбудована служба або її постачальник моделі не змогли виконати запит.";
+"ai_primuse_relay_diagnostic_upstream_detail" = "Перевірку пристрою завершено, але Primuse AI або її постачальник моделі не змогли виконати запит.";
 "carplay_tab_albums" = "Альбоми";
 "ai_provider_preset_together" = "Together AI";
 "dup_clean_all_done_format" = "Видалено зайві копії %d";
@@ -969,7 +969,7 @@
 "discovery_reason_sameEra" = "Та сама епоха";
 "Dark" = "Темна";
 "ai_playlist_finding_candidates" = "Розуміння вашого опису та пошук пісень-кандидатів…";
-"ai_primuse_relay_section" = "Вбудований AI досвід";
+"ai_primuse_relay_section" = "Primuse AI";
 "enter_otp" = "Введіть код OTP";
 "Set Custom Timer" = "Встановити спеціальний таймер";
 "relay_share_managed" = "Керовані посилання";
@@ -1170,7 +1170,7 @@
 "playback_error_apple_music_generic" = "Зараз Apple Music не може почати відтворення. Спробуйте ще раз трохи згодом. Якщо проблема не зникне, перевірте, чи відтворюється пісня в програмі «Музика».";
 "playback_error_apple_music_authentication" = "Не вдалося автентифікувати сеанс відтворення Apple Music. Переконайтеся, що ваш обліковий запис може відтворювати музику в програмі «Музика», потім повністю закрийте й знову відкрийте Primuse.";
 "playback_error_apple_music_start_after_access_check" = "Доступ до відтворення Apple Music підтверджено, але системний програвач не запустився. Спробуйте ще раз. Якщо ви нещодавно змінили обліковий запис магазину, повністю закрийте й знову відкрийте Primuse.";
-"ai_primuse_relay_fallback_provider_format" = "Вбудована служба недоступна. Перевірений резервний варіант до “%@”.";
+"ai_primuse_relay_fallback_provider_format" = "Primuse AI недоступна. Перевірений резервний варіант до “%@”.";
 "radio_connected_for" = "Підключено для";
 "lyrics_source_reload_unchanged" = "Вихідний текст вже збігається з кешованим.";
 "discovery_reason_sameFolder" = "Та сама папка";
@@ -1635,7 +1635,7 @@
 "home_for_you_title" = "Для вас";
 "home_for_you_ai_badge" = "ШІ";
 "ai_home_hint_title" = "Увімкніть розумні рекомендації під настрій і ситуацію";
-"ai_home_hint_detail" = "Використовує вбудований ШІ та надсилає запити й короткий підсумок прослуховувань";
+"ai_home_hint_detail" = "Використовує Primuse AI та надсилає запити й короткий підсумок прослуховувань";
 "ai_home_hint_enable" = "Увімкнути";
 "ai_home_hint_learn_more" = "Докладніше";
 "ai_home_hint_dismiss" = "Більше не показувати";
@@ -1817,7 +1817,7 @@
 "lyrics_romanization_ai_not_ready_title" = "Інтелектуальна транслітерація ще не готова";
 "lyrics_romanization_ai_uses_local_meanwhile" = "Доти транслітерація створюється на цьому пристрої.";
 "lyrics_romanization_ai_builtin_unsupported_title" = "Транслітерація на цьому пристрої";
-"lyrics_romanization_ai_builtin_unsupported" = "Вбудований ШІ поки не підтримує транслітерацію, тому її створено на цьому пристрої.";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI поки не підтримує транслітерацію, тому її створено на цьому пристрої.";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "Не налаштовано";
 "lyrics_romanization_google_not_configured_detail" = "Ключ сервісного акаунта ще не імпортовано.";
@@ -1948,7 +1948,7 @@
 "desktop_widget_sync_status_enabled" = "Увімкнено";
 "material_classic" = "Класика";
 "metadata_backfill_fast_mode_warning_message" = "Поточне або наступне сканування на передньому плані використовуватиме до 3 одночасних зчитувань без обмеження, що може збільшити нагрівання, використання акумулятора, мережевий трафік і заїкання інтерфейсу. Увімкніть це, лише якщо ваш пристрій і музичний сервер можуть обробляти постійні одночасні запити; фонове відтворення залишається захищеним.";
-"ai_primuse_relay_footer" = "Вбудований ШІ — це безкоштовний пробний доступ від Primuse: він показує, що вміють розумні функції, але не призначений для постійного використання. Через кількість користувачів, пропускну здатність сервера та обмеження постачальників він може працювати повільно або тимчасово бути недоступним; якщо надалі безкоштовного доступу не знайдеться, його можуть вимкнути або зробити окремо платним.\n\nРадимо додати власний ключ API у розділі «Ваші ШІ‑сервіси», а потім вимкнути вбудований ШІ. Усі функції працюють так само, зазвичай швидше й стабільніше.";
+"ai_primuse_relay_footer" = "Primuse AI — це безкоштовний пробний доступ від Primuse: він показує, що вміють розумні функції, але не призначений для постійного використання. Через кількість користувачів, пропускну здатність сервера та обмеження постачальників він може працювати повільно або тимчасово бути недоступним; якщо надалі безкоштовного доступу не знайдеться, його можуть вимкнути або зробити окремо платним.\n\nРадимо додати власний ключ API у розділі «Ваші ШІ‑сервіси», а потім вимкнути Primuse AI. Усі функції працюють так само, зазвичай швидше й стабільніше.";
 "audio_output" = "Аудіовихід";
 "share_link_unavailable" = "Для цієї пісні недоступне посилання для відтворення";
 "fullscreen_effect_cover_gallery_motion" = "Справжні бібліотечні ілюстрації · Багатошаровий паралакс";
@@ -1958,7 +1958,7 @@
 "song_details_incomplete_message" = "Цю пісню можна відтворити, але повну інформацію ще не можна підтвердити з доступних необроблених полів. Відтворення може змінити його тривалість.";
 "Small 155×155 · Medium 342×155 · Large 342×342 · Matches design ST-07 sizes" = "Малий 155×155 · Середній 342×155 · Великий 342×342 · Відповідає дизайну розмірів ST-07";
 "ai_test_connection" = "Перевірте з'єднання";
-"ai_primuse_relay_enabled" = "Використовуйте вбудований досвід ШІ";
+"ai_primuse_relay_enabled" = "Використовувати цей сервіс";
 "Minimal Data Look" = "Мінімальний вигляд даних";
 "immersive_demo_title" = "Primuse";
 "directory_audio_files_format" = "Файли %1$d · %2$@";
@@ -2377,7 +2377,7 @@
 "Previous" = "Назад";
 "encoding_fix_title" = "Кодування тексту";
 "Play Song" = "Відтворити пісню";
-"ai_primuse_relay_test_not_run" = "Вбудований сервіс не перевірено";
+"ai_primuse_relay_test_not_run" = "Primuse AI не перевірено";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Довіряти самопідписаним сертифікатам лише для цього домену";
 "lyrics_transcription_status_ready" = "Готово";
 "radio_test_playback" = "Тестовий потік";
@@ -2541,7 +2541,7 @@
 "genre_label" = "Жанр";
 "stats_legend_less" = "Менше";
 "library_display_settings_title" = "Вигляд медіатеки";
-"ai_primuse_relay_name" = "Primuse вбудований AI";
+"ai_primuse_relay_name" = "Primuse AI";
 "scrape_missing_metadata" = "Знайти відсутні метадані";
 "files_scanned" = "файлів";
 "tag_editor_year" = "Рік";
@@ -2908,16 +2908,16 @@
 "backfill_done_body" = "Теги файлів перевірено на наявність пісень %d.";
 "lyrics_transcription_configure" = "Налаштувати";
 "lyrics_transcription_service" = "Сервіс";
-"lyrics_transcription_service_builtin" = "Вбудований AI";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "Власний ключ Google API";
-"lyrics_transcription_builtin_footer" = "Спочатку пісня перетворюється на цьому пристрої на невеликий аудіофайл, потім надсилається вбудованому AI й розпізнається моделлю транскрипції Google; завантажений звук одразу видаляється. Скільки пісень можна розпізнати за день, залежить від тарифу, до 10 хвилин на пісню.";
-"lyrics_transcription_builtin_needs_relay" = "Увімкніть вбудований AI у розділі «Інтелект», щоб використовувати його для транскрипції пісень.";
-"lyrics_transcription_builtin_not_offered" = "Вбудований AI поки не підтримує транскрипцію пісень. Поки що можна використовувати власний ключ Google API.";
-"lyrics_transcription_builtin_not_in_plan" = "Ваш поточний тариф не включає транскрипцію пісень вбудованим AI. Натомість можна використовувати власний ключ Google API.";
+"lyrics_transcription_builtin_footer" = "Спочатку пісня перетворюється на цьому пристрої на невеликий аудіофайл, потім надсилається Primuse AI й розпізнається моделлю транскрипції Google; завантажений звук одразу видаляється. Скільки пісень можна розпізнати за день, залежить від тарифу, до 10 хвилин на пісню.";
+"lyrics_transcription_builtin_needs_relay" = "Увімкніть Primuse AI у розділі «Інтелект», щоб використовувати його для транскрипції пісень.";
+"lyrics_transcription_builtin_not_offered" = "Primuse AI поки не підтримує транскрипцію пісень. Поки що можна використовувати власний ключ Google API.";
+"lyrics_transcription_builtin_not_in_plan" = "Ваш поточний тариф не включає транскрипцію пісень Primuse AI. Натомість можна використовувати власний ключ Google API.";
 "ai_audio_transcription_limit_reached" = "Транскрипції пісень на сьогодні вичерпано. Спробуйте завтра або перейдіть у налаштуваннях на власний ключ Google API.";
 "ai_audio_transcription_monthly_limit_reached" = "Транскрипції пісень на цей місяць вичерпано. Вони повернуться наступного місяця, або перейдіть у налаштуваннях на власний ключ Google API.";
 "ai_audio_transcription_not_in_plan" = "Ваш поточний тариф не включає транскрипцію пісень. У налаштуваннях можна перейти на власний ключ Google API.";
-"ai_audio_transcription_too_long" = "Вбудований AI розпізнає лише пісні до 10 хвилин.";
+"ai_audio_transcription_too_long" = "Primuse AI розпізнає лише пісні до 10 хвилин.";
 "Album" = "Альбом";
 "songs_found" = "пісень";
 "new_smart_playlist" = "Новий розумний список відтворення";
@@ -3432,7 +3432,7 @@
 "status_idle" = "Неактивний";
 "cloud_setup_needs_creds_title" = "Потрібні облікові дані розробника";
 "batch_scrape_started_format" = "Розпочато пакетне отримання метаданих для пісень %d.";
-"ai_primuse_relay_test_success_storekit" = "Доступна вбудована служба (перевірка пристрою погіршена)";
+"ai_primuse_relay_test_success_storekit" = "Доступна Primuse AI (перевірка пристрою погіршена)";
 "tv_remote_mute" = "Вимкнути звук";
 "cloud_authorizing_hint" = "Це вікно автоматично відкриє браузер каталогів після завершення авторизації. Не закривайте сторінку зворотного виклику в системному браузері.";
 "Off" = "Вимкнено";
@@ -3548,7 +3548,7 @@
 "tag_editor_lyrics_add" = "Додати текст";
 "home_recently_added_subtitle" = "Найновіше у вашій бібліотеці";
 "cloud_auth_prompt_mac" = "Натисніть «Авторизувати», щоб відкрити сторінку авторизації в системному браузері.\nПісля входу та надання доступу ви автоматично повернетеся до Primuse.";
-"ai_primuse_relay_ready" = "Вбудований ШІ готовий";
+"ai_primuse_relay_ready" = "Primuse AI готовий";
 "metadata_status_explanation" = "Кожен пункт є взаємовиключним. Очікує означає, що підтримувані поля все ще потребують перевірки; це не означає, що теги ніколи не читалися раніше. Пісні, які вже є в бібліотеці, можуть повторно перевірити, коли Primuse додає формат або польову підтримку. Невдала пісня записується та пропускається, тому інші пісні з джерела продовжуються; лише збій у всьому джерелі або ваша дія Пауза зупиняє поточний запуск.";
 "metadata_cover_reading_explanation" = "Якщо поруч із треком лежить зображення з такою самою назвою, воно використовується як обкладинка насамперед. Щоб читання тегів залишалося швидким, Primuse не завантажує весь трек лише заради вбудованої обкладинки. Якщо її немає в прочитаній частині, використовується обкладинка теки (наприклад, cover.jpg); треки без обкладинки теки отримують вбудовану обкладинку після того, як їх відтворили й зберегли в кеш відтворення. Треки з музичних серверів використовують обкладинки сервера.";
 "radio_stream_url" = "Потік URL";
@@ -4021,7 +4021,7 @@
 "Restricted by Screen Time or MDM" = "Обмежено екранним часом або MDM";
 "source_auth_failed_title" = "Помилка входу";
 "ai_capabilities_footer" = "Пошук розширює описові запити. Рекомендації лише змінюють порядок місцевих кандидатів. Збій служби ніколи не перериває локальні рекомендації або відтворення.";
-"ai_settings_engine_builtin" = "Вбудований ШІ";
+"ai_settings_engine_builtin" = "Primuse AI";
 "ai_settings_engine_own_format" = "Ваш ШІ‑сервіс · %@";
 "ai_settings_engine_offline" = "Офлайн‑пакети (лише переклад текстів)";
 "ai_settings_engine_none" = "Вимкнено";
@@ -4053,7 +4053,7 @@
 "ai_service_switcher" = "Змінити сервіс";
 "ai_service_manage_section" = "Керувати";
 "ai_feature_listening_intents" = "«Для вас» у «Почати слухати»";
-"ai_builtin_service_footer" = "Вбудований ШІ — це безкоштовний пробний доступ від Primuse: він показує, що вміють розумні функції, але не призначений для постійного використання. Через кількість користувачів, пропускну здатність сервера та обмеження постачальників він може працювати повільно або тимчасово бути недоступним; якщо надалі безкоштовного доступу не знайдеться, його можуть вимкнути або зробити окремо платним.\n\nРадимо додати власний ключ API на вкладці «Сервіси», а потім вибрати свій сервіс у пункті «Типово». Усі функції працюють так само, зазвичай швидше й стабільніше.";
+"ai_builtin_service_footer" = "Primuse AI — це безкоштовний пробний доступ від Primuse: він показує, що вміють розумні функції, але не призначений для постійного використання. Через кількість користувачів, пропускну здатність сервера та обмеження постачальників він може працювати повільно або тимчасово бути недоступним; якщо надалі безкоштовного доступу не знайдеться, його можуть вимкнути або зробити окремо платним.\n\nРадимо додати власний ключ API на вкладці «Сервіси», а потім вибрати свій сервіс у пункті «Типово». Усі функції працюють так само, зазвичай швидше й стабільніше.";
 "ai_models_routing_footer" = "Додайте більше моделей, щоб на вкладці «Функції» розподілити різні функції між різними моделями — наприклад, швидку для перекладу й потужнішу для описів.";
 "ai_recommendation_unit" = "Рекомендувати";
 "ai_recommendation_unit_songs" = "Треки";
@@ -4309,7 +4309,7 @@
 "yearly_source_deleted_unknown" = "Видалені музичні джерела";
 "lyrics_converter_plain_notice" = "Виведення звичайного тексту видаляє синхронізацію та голосову інформацію.";
 "metadata_status_state_unreadable" = "Теги не читаються";
-"ai_primuse_relay_diagnostic_region_detail" = "Вбудована служба недоступна для поточного регіону вітрини, тому запит на ретрансляцію не надіслано.";
+"ai_primuse_relay_diagnostic_region_detail" = "Primuse AI недоступна для поточного регіону вітрини, тому запит на ретрансляцію не надіслано.";
 "Metadata Scraping" = "Пошук метаданих";
 "source_diag_advice_server_suggestion" = "Перевірте стан сервера та спробуйте знову. Якщо проблема не зникне, експортуйте журнали в розділі діагностичних звітів.";
 "Listening Stats" = "Статистика прослуховування";
@@ -4343,7 +4343,7 @@
 "filter_by" = "Фільтр";
 "Add and Enable" = "Додати та ввімкнути";
 "filter_albums_placeholder" = "Фільтрувати альбоми…";
-"ai_primuse_relay_test_running" = "Перевірка вбудованої служби…";
+"ai_primuse_relay_test_running" = "Перевірка Primuse AI…";
 "scraper_warn_includes_cookie" = "Ця конфігурація містить дані Cookie. Імпортуйте конфігурації лише від тих, кому довіряєте.";
 "Not checked yet" = "Ще не перевірено";
 "playlist_reorder" = "Змінити замовлення";
@@ -5236,8 +5236,8 @@
 "tag_tidy_ai_section" = "Пропозиції ШІ";
 "tag_tidy_ask_ai" = "Запитати й сервіс ШІ";
 "tag_tidy_ai_found" = "Запропоновано ШІ";
-"tag_tidy_ai_unavailable" = "Увімкніть вбудований ШІ (або налаштуйте власний сервіс ШІ) і дозвольте надсилання в розділі «Інтелект» — тоді ШІ виправить і спотворений текст, який пристрій не може відновити, а також регістр, повноширинні літери й одруківки.";
-"tag_tidy_ai_footer_format" = "Назви, виконавці, альбоми й імена файлів до %lld пісень надсилаються сервісу ШІ — спершу вбудованому ШІ, якщо його ввімкнено. Він лише пропонує — ви перевіряєте все до запису.";
+"tag_tidy_ai_unavailable" = "Увімкніть Primuse AI (або налаштуйте власний сервіс ШІ) і дозвольте надсилання в розділі «Інтелект» — тоді ШІ виправить і спотворений текст, який пристрій не може відновити, а також регістр, повноширинні літери й одруківки.";
+"tag_tidy_ai_footer_format" = "Назви, виконавці, альбоми й імена файлів до %lld пісень надсилаються сервісу ШІ — спершу Primuse AI, якщо його ввімкнено. Він лише пропонує — ви перевіряєте все до запису.";
 "tag_tidy_ai_done_format" = "Пропозиції від %@";
 "tag_tidy_ai_partial_format" = "Пакетів без відповіді (пропущено): %lld";
 "tag_reason_whitespace" = "Зайві пробіли";
@@ -5255,7 +5255,7 @@
 "tag_tidy_library_footer" = "Знаходить спотворений текст, назви сайтів, заглушки, назви, що повторюють виконавця, зайві номери копій «(1)» тощо; з ШІ виправляє й неоднакове написання, як-от регістр і повноширинні літери. Спершу все показується для підтвердження; записується лише позначене, і це можна скасувати.";
 "tag_tidy_library_checked" = "Перевірено пісень";
 "tag_reason_encoding_repair" = "Спотворений текст, наново декодований із вихідних байтів";
-"tag_tidy_ai_relay_stopped_format" = "Вбудований ШІ зараз не може прийняти більше (можливо, вичерпано ліміт на сьогодні); %lld пакетів залишилися без пропозицій.";
+"tag_tidy_ai_relay_stopped_format" = "Primuse AI зараз не може прийняти більше (можливо, вичерпано ліміт на сьогодні); %lld пакетів залишилися без пропозицій.";
 "tag_tidy_ai_consent_needed" = "Щоб ШІ теж переглянув, спершу дозвольте надсилання вмісту сервісам ШІ (той самий перемикач, що в розділі «Інтелект»).";
 "tag_tidy_ai_allow_consent" = "Дозволити й запитати ШІ";
 "tag_tidy_ai_consent_failed" = "Не вдалося зберегти. Дозвольте надсилання в розділі «Інтелект».";
@@ -5608,15 +5608,15 @@
 "transcript_generation_engine_section" = "Розпізнавання";
 "transcript_generation_engine_on_device" = "На цьому пристрої";
 "transcript_generation_engine_on_device_detail" = "Розпізнавання мовлення Apple офлайн на цьому пристрої. Безкоштовно, аудіо не залишає пристрій, тривалість не важлива.";
-"transcript_generation_engine_built_in" = "Вбудований ШІ";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "Аудіо завантажується частинами до ШІ-сервісу Primuse, мова визначається автоматично. Кожна частина (до 10 хвилин) рахується одним запитом.";
 "transcript_generation_engine_own_key" = "Власний ключ Google";
 "transcript_generation_engine_own_key_detail" = "Використовує ключ Google і модель транскрибування з розділу «Транскрипція пісень», частинами. Оплата за тарифами Google.";
 "transcript_generation_on_device_unavailable" = "Потрібна iOS 26, macOS 26 або новіша на пристрої з підтримкою розпізнавання мовлення Apple.";
-"transcript_generation_built_in_off" = "Вбудований ШІ вимкнено.";
-"transcript_generation_device_unsupported" = "Вбудований ШІ недоступний на цьому пристрої.";
+"transcript_generation_built_in_off" = "Primuse AI вимкнено.";
+"transcript_generation_device_unsupported" = "Primuse AI недоступний на цьому пристрої.";
 "transcript_generation_region_restricted" = "Сервіс недоступний у вашому регіоні.";
-"transcript_generation_built_in_not_offered" = "Вбудований ШІ зараз не створює тексти.";
+"transcript_generation_built_in_not_offered" = "Primuse AI зараз не створює тексти.";
 "transcript_generation_built_in_not_in_plan" = "Ваш тариф не включає створення текстів. Скористайтеся розпізнаванням на пристрої або власним ключем Google.";
 "transcript_generation_own_key_not_configured" = "Спершу вкажіть ключ Google і модель у розділі «Транскрипція пісень».";
 "transcript_generation_open_settings" = "Відкрити налаштування";
@@ -6217,9 +6217,9 @@
 "ai_song_discovery_artist_in_library" = "Виконавець є в медіатеці";
 "ai_song_discovery_copy_title" = "Скопіювати назву";
 "ai_song_discovery_copy_title_artist" = "Скопіювати назву й виконавця";
-"ai_song_discovery_not_configured" = "Поки немає доступного сервісу ШІ. Увімкніть вбудований ШІ або додайте свій сервіс у налаштуваннях ШІ й спробуйте знову.";
+"ai_song_discovery_not_configured" = "Поки немає доступного сервісу ШІ. Увімкніть Primuse AI або додайте свій сервіс у налаштуваннях ШІ й спробуйте знову.";
 "ai_song_discovery_needs_consent" = "Для добору пісень жанри та імена виконавців із медіатеки надсилаються сервісу ШІ, тому спершу потрібно дозволити надсилання вмісту.";
-"ai_song_discovery_builtin_not_offered" = "Вбудований ШІ поки не вміє добирати пісні поза медіатекою. Свій сервіс ШІ можна додати в налаштуваннях ШІ.";
+"ai_song_discovery_builtin_not_offered" = "Primuse AI поки не вміє добирати пісні поза медіатекою. Свій сервіс ШІ можна додати в налаштуваннях ШІ.";
 "ai_song_discovery_no_taste" = "У медіатеці поки немає жанрів чи виконавців, на які можна спертися.";
 "ai_song_discovery_failed_busy" = "Сервіс ШІ зайнятий. Спробуйте пізніше.";
 "ai_song_discovery_failed_minute_limit" = "Забагато запитів. Спробуйте пізніше.";
@@ -6246,8 +6246,8 @@
 "library_insight_allow_and_generate" = "Дозволити й написати";
 "library_insight_retry" = "Повторити";
 "library_insight_needs_consent" = "Для опису назви альбому, виконавця й треків надсилаються сервісу ШІ, тому спершу потрібно дозволити надсилання вмісту.";
-"library_insight_not_configured" = "Поки немає доступного сервісу ШІ. Увімкніть вбудований ШІ або додайте свій сервіс у налаштуваннях ШІ й спробуйте знову.";
-"library_insight_builtin_not_offered" = "Вбудований ШІ поки не вміє писати описи. Свій сервіс ШІ можна додати в налаштуваннях ШІ.";
+"library_insight_not_configured" = "Поки немає доступного сервісу ШІ. Увімкніть Primuse AI або додайте свій сервіс у налаштуваннях ШІ й спробуйте знову.";
+"library_insight_builtin_not_offered" = "Primuse AI поки не вміє писати описи. Свій сервіс ШІ можна додати в налаштуваннях ШІ.";
 "library_insight_failed_daily_limit" = "Описи на сьогодні вичерпано. Повертайтеся завтра.";
 "library_insight_failed_monthly_limit" = "Описи на цей місяць вичерпано. Повертайтеся наступного місяця.";
 
@@ -6368,7 +6368,7 @@
 "stats_trait_new" = "Новинки";
 "stats_trait_omnivore" = "Усеїдний";
 "stats_trait_vintage" = "Класика";
-"stats_recap_mood_not_offered" = "Вбудований ШІ поки не вміє такий опис. У розділі «Інтелект» можна передати «Настрій прослуховування» своєму ШІ-сервісу.";
+"stats_recap_mood_not_offered" = "Primuse AI поки не вміє такий опис. У розділі «Інтелект» можна передати «Настрій прослуховування» своєму ШІ-сервісу.";
 "stats_recap_mood_failed" = "Цього разу опис отримати не вдалося — показано те, що випливає з ваших звичок.";
 
 // MARK: - Offline Downloads
@@ -6401,7 +6401,7 @@
 "ai_recommendation_refresh_hourly" = "Щогодини";
 "ai_recommendation_refresh_six_hours" = "Кожні 6 годин";
 "ai_recommendation_refresh_daily" = "Раз на день";
-"ai_recommendation_refresh_footer" = "Визначає, як часто рекомендації за сценами знову звертаються до інтелектуального сервісу. Автоматично: кожні 6 годин із вбудованим ШІ та в реальному часі під час прослуховування з вашим власним сервісом. У межах інтервалу повторне відкриття застосунку чи перемикання сторінок використовує останній результат; оновити їх можна будь-коли на сторінці «Рекомендації».";
+"ai_recommendation_refresh_footer" = "Визначає, як часто рекомендації за сценами знову звертаються до інтелектуального сервісу. Автоматично: кожні 6 годин із Primuse AI та в реальному часі під час прослуховування з вашим власним сервісом. У межах інтервалу повторне відкриття застосунку чи перемикання сторінок використовує останній результат; оновити їх можна будь-коли на сторінці «Рекомендації».";
 "playlist_find_prompt" = "Пошук у плейлисті";
 "filter_playlists_placeholder" = "Фільтрувати плейлисти…";
 "filter_favorites_placeholder" = "Фільтрувати обране…";
@@ -6418,16 +6418,16 @@
 "library_insight_batch_none_artist" = "У всіх виконавців у цьому списку вже є опис. Виконавці, про яких ШІ нічого не знає, і видалені вами описи повторно не доповнюються.";
 "library_insight_batch_consent_title" = "Спершу потрібен дозвіл";
 "library_insight_batch_allow" = "Дозволити й продовжити";
-"library_insight_batch_builtin_title" = "Вбудований ШІ має обмежений пробний ліміт";
-"library_insight_batch_builtin_message" = "Вбудований ШІ — безкоштовний пробний доступ. Він може писати обмежену кількість описів на день і зупиняється, коли ліміт вичерпано. Решту можна доповнити завтра.";
+"library_insight_batch_builtin_title" = "Primuse AI має обмежений пробний ліміт";
+"library_insight_batch_builtin_message" = "Primuse AI — безкоштовний пробний доступ. Він може писати обмежену кількість описів на день і зупиняється, коли ліміт вичерпано. Решту можна доповнити завтра.";
 "library_insight_batch_builtin_checking" = "Перевіряємо залишок ліміту на сьогодні…";
 "library_insight_batch_builtin_remaining_format" = "Сьогодні ще можна написати описів: приблизно %d.";
-"library_insight_batch_builtin_exhausted" = "Ліміт вбудованого ШІ на сьогодні вичерпано.";
-"library_insight_batch_builtin_start" = "Продовжити зі вбудованим ШІ";
+"library_insight_batch_builtin_exhausted" = "Ліміт Primuse AI на сьогодні вичерпано.";
+"library_insight_batch_builtin_start" = "Продовжити зі Primuse AI";
 "library_insight_batch_builtin_then_own_format" = "Коли ліміт закінчиться, продовжить «%@».";
 "library_insight_batch_own_title" = "Радимо власний ШІ-сервіс";
-"library_insight_batch_own_guide_format" = "Додайте власний ШІ-сервіс і ключ API в розділі «%1$@», потім доручіть йому «%3$@» в розділі «%2$@». Тоді описи не залежатимуть від ліміту вбудованого ШІ.";
-"library_insight_batch_own_route_format" = "Ви вже додали «%1$@». Доручіть йому «%3$@» в розділі «%2$@», і описи більше не витрачатимуть ліміт вбудованого ШІ.";
+"library_insight_batch_own_guide_format" = "Додайте власний ШІ-сервіс і ключ API в розділі «%1$@», потім доручіть йому «%3$@» в розділі «%2$@». Тоді описи не залежатимуть від ліміту Primuse AI.";
+"library_insight_batch_own_route_format" = "Ви вже додали «%1$@». Доручіть йому «%3$@» в розділі «%2$@», і описи більше не витрачатимуть ліміт Primuse AI.";
 "library_insight_batch_open_add_service" = "Додати власний ШІ-сервіс";
 "library_insight_batch_open_routes" = "Змінити обробника";
 "library_insight_batch_use_own_format" = "Цього разу використати «%@»";
@@ -6435,7 +6435,7 @@
 "library_insight_batch_start" = "Почати";
 "library_insight_batch_progress_format" = "Доповнюємо описи %1$d/%2$d";
 "library_insight_batch_using_format" = "Використовується %@";
-"library_insight_batch_switched_format" = "Ліміт вбудованого ШІ вичерпано, продовжуємо з %@";
+"library_insight_batch_switched_format" = "Ліміт Primuse AI вичерпано, продовжуємо з %@";
 "library_insight_batch_waiting_format" = "Сервіс просить зачекати. Продовжимо за %d с";
 "library_insight_batch_stop" = "Зупинити";
 "library_insight_batch_finished" = "Описи доповнено";
@@ -6825,15 +6825,15 @@
 "ai_redeem_error_expired" = "Термін активації цього коду минув.";
 "ai_redeem_error_revoked" = "Цей код більше не дійсний.";
 "ai_redeem_error_rate_limited %@" = "Сьогодні забагато невдалих спроб. Повторіть після %@.";
-"ai_redeem_error_unavailable" = "Вбудований AI поки не приймає коди. Спробуйте пізніше.";
-"ai_redeem_error_network" = "Не вдається звʼязатися з вбудованим AI. Перевірте підключення й повторіть спробу.";
+"ai_redeem_error_unavailable" = "Primuse AI поки не приймає коди. Спробуйте пізніше.";
+"ai_redeem_error_network" = "Не вдається звʼязатися з Primuse AI. Перевірте підключення й повторіть спробу.";
 "ai_redeem_error_other %@" = "Не вдалося активувати код (%@). Спробуйте пізніше.";
 "artwork_apply_to_album_songs" = "Використовувати й для треків альбому";
 "artwork_apply_to_album_songs_footer" = "Якщо ввімкнено, завантажене або вибране зображення отримує й кожен трек цього альбому: воно записується у файл, якщо джерело це підтримує, і в будь-якому разі показується в Primuse. Вибір «Автоматично» треки не змінює.";
 "artwork_applying_to_songs_format" = "Оновлення обкладинок треків: %1$d з %2$d";
 "artwork_apply_to_songs_failed_format" = "Не вдалося оновити обкладинку в треків: %d.";
-"ai_consent_title" = "Перш ніж користуватися вбудованим ШІ";
-"ai_consent_lead" = "Розумним функціям потрібна модель ШІ, щоб розуміти вашу музику. Вбудований ШІ надсилає на сервер Primuse невеликі фрагменти тексту, потрібні функції; сервер передає їх моделі ШІ й повертає результат. Оскільки ці дані залишають ваш пристрій, спершу ми хочемо отримати вашу згоду.";
+"ai_consent_title" = "Перш ніж користуватися Primuse AI";
+"ai_consent_lead" = "Розумним функціям потрібна модель ШІ, щоб розуміти вашу музику. Primuse AI надсилає на сервер Primuse невеликі фрагменти тексту, потрібні функції; сервер передає їх моделі ШІ й повертає результат. Оскільки ці дані залишають ваш пристрій, спершу ми хочемо отримати вашу згоду.";
 "ai_consent_point_minimal_title" = "Лише необхідне";
 "ai_consent_point_minimal_detail" = "Наприклад, назви пісень, імена виконавців, те, що ви вводите в пошуку, або тексти пісень. Ваші музичні файли, шляхи до папок і паролі ніколи не завантажуються.";
 "ai_consent_point_retention_title" = "Наш сервер нічого не зберігає";
@@ -6858,10 +6858,10 @@
 "ai_consent_decline" = "Не зараз";
 "ai_consent_withdraw" = "Відкликати згоду";
 "ai_consent_save_failed" = "Не вдалося зберегти цей вибір. Спробуйте пізніше.";
-"ai_consent_pending_title" = "Ще один крок до вбудованого ШІ";
+"ai_consent_pending_title" = "Ще один крок до Primuse AI";
 "ai_consent_pending_detail" = "Перегляньте, що він надсилає. Він запрацює, щойно ви погодитеся, а доти нічого не надсилає.";
 "ai_consent_pending_action" = "Переглянути";
-"ai_consent_privacy_row" = "Які дані використовує вбудований ШІ";
+"ai_consent_privacy_row" = "Які дані використовує Primuse AI";
 "ai_consent_status_agreed" = "Згоду надано";
 "ai_consent_status_not_agreed" = "Згоду не надано";
 
@@ -6963,9 +6963,9 @@
 "lyrics_translation_offline_done" = "Перекладено офлайн-пакетом";
 "lyrics_translation_offline_needs_pack_format" = "Для цієї пісні потрібен офлайн-пакет «%@»";
 "lyrics_translation_offline_unsupported" = "Офлайн-пакети не перекладають мову цієї пісні. Спробуйте інтелектуальний переклад.";
-"lyrics_translation_ai_needs_builtin_consent" = "Вибрано вбудований ШІ. Тексти не надсилаються, доки ви не ознайомитеся й не погодитеся.";
+"lyrics_translation_ai_needs_builtin_consent" = "Вибрано Primuse AI. Тексти не надсилаються, доки ви не ознайомитеся й не погодитеся.";
 "lyrics_translation_ai_needs_remote_consent" = "Надсилання вмісту до ШІ-сервісів ще не дозволено, тому тексти не надсилаються. Після дозволу інші інтелектуальні функції також надсилатимуть вміст згідно зі своїми перемикачами.";
-"lyrics_translation_ai_no_service" = "Немає доступного ШІ-сервісу: увімкніть вбудований ШІ або додайте власний сервіс і виберіть модель.";
+"lyrics_translation_ai_no_service" = "Немає доступного ШІ-сервісу: увімкніть Primuse AI або додайте власний сервіс і виберіть модель.";
 "lyrics_translation_ai_request_failed" = "Цього разу інтелектуальний переклад не вдався; решту рядків перекладено іншим способом.";
 "lyrics_translation_off_status" = "Переклад текстів вимкнено";
 "lyrics_translation_preparing" = "Підготовка перекладу";
@@ -6973,7 +6973,7 @@
 "lyrics_translation_mode_smart" = "Інтелектуальний переклад";
 "lyrics_translation_mode_offline" = "Офлайн-пакети";
 "lyrics_translation_mode_off" = "Вимкнено";
-"lyrics_translation_tv_mode_smart_footer" = "Тексти надсилаються до сервісу, вибраного для перекладу текстів у розділі «Інтелект», — вбудованого ШІ або вашого власного. Неперекладені рядки перекладають офлайн-пакети.";
+"lyrics_translation_tv_mode_smart_footer" = "Тексти надсилаються до сервісу, вибраного для перекладу текстів у розділі «Інтелект», — Primuse AI або вашого власного. Неперекладені рядки перекладають офлайн-пакети.";
 "lyrics_translation_tv_mode_offline_footer" = "Перекладає на цьому Apple TV без мережі. Перед першим перекладом мови завантажте відповідний офлайн-пакет.";
 "lyrics_translation_ai_ready" = "Інтелектуальний переклад готовий: тексти надсилаються до сервісу, вибраного для перекладу текстів.";
 "lyrics_translation_ai_allow_sending" = "Дозволити надсилання вмісту";
@@ -6982,7 +6982,7 @@
 "lyrics_translation_tv_open_panel_hint" = "Відкрийте «Переклад тексту пісні» в меню «Більше»";
 "lyrics_translation_ai_fell_back_offline" = "Інтелектуальний переклад не використано; переклали офлайн-пакети";
 "lyrics_translation_use_smart" = "Перекладати тексти з ШІ";
-"lyrics_translation_ai_notice_builtin_consent" = "Немає згоди на вбудований ШІ; використано переклад системи";
+"lyrics_translation_ai_notice_builtin_consent" = "Немає згоди на Primuse AI; використано переклад системи";
 "lyrics_translation_ai_notice_remote_consent" = "Надсилання вмісту не дозволено; використано переклад системи";
 "lyrics_translation_ai_notice_no_service" = "Немає доступного ШІ-сервісу; використано переклад системи";
 "lyrics_translation_ai_not_ready_title" = "Інтелектуальний переклад ще недоступний";
@@ -7539,6 +7539,7 @@
 "artist_name_settings_merge_collaborative_albums" = "Об’єднувати спільні альбоми з однаковою назвою";
 "artist_name_settings_merge_same_named_albums" = "Об’єднувати однойменні альбоми";
 
+"ai_apple_service_name" = "Apple Intelligence";
 "ai_apple_unavailable" = "Apple Intelligence is unavailable on this device or in its current region.";
 "ai_apple_not_ready" = "Apple Intelligence is not ready. Enable it in system settings and wait for setup to finish.";
 "ai_apple_permission_missing" = "This build does not have Private Cloud Compute access. Install a build signed with the approved capability.";

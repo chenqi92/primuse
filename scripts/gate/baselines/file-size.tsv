@@ -3,7 +3,7 @@ Primuse/App/AppServices.swift	3331
 Primuse/App/CarPlaySceneDelegate.swift	2888
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3620
-Primuse/Services/AI/MusicIntelligenceService.swift	4940
+Primuse/Services/AI/MusicIntelligenceService.swift	4919
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2688
 Primuse/Services/AppleMusic/AppleMusicLibraryService.swift	2762
@@ -99,7 +99,7 @@ Primuse/Views/Mac/MacHomeView.swift	2246
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934
-Primuse/Views/Mac/MacSettingsView.swift	10693
+Primuse/Views/Mac/MacSettingsView.swift	10578
 Primuse/Views/Mac/MacSourcesView.swift	1396
 Primuse/Views/Mac/PlayerMoreMenu.swift	2278
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
@@ -122,7 +122,7 @@ Primuse/Views/Podcast/PodcastLibraryView.swift	1904
 Primuse/Views/Radio/RadioStationsView.swift	2189
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1162
 Primuse/Views/Search/SearchView.swift	5411
-Primuse/Views/Settings/AISettingsView.swift	2597
+Primuse/Views/Settings/AISettingsView.swift	2588
 Primuse/Views/Settings/DuplicateSongsView.swift	1783
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1152
 Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2457
@@ -204,7 +204,7 @@ PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1061
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3482
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188
-PrimuseTV/Views/TVAISettingsView.swift	1254
+PrimuseTV/Views/TVAISettingsView.swift	1238
 PrimuseTV/Views/TVComponents.swift	1272
 PrimuseTV/Views/TVImmersivePlayerView.swift	2060
 PrimuseTV/Views/TVLibraryView.swift	2464

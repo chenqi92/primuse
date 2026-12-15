@@ -1636,7 +1636,7 @@
 "home_for_you_title" = "あなたへのおすすめ";
 "home_for_you_ai_badge" = "スマート";
 "ai_home_hint_title" = "スマートおすすめをオンにして、気分やシーンに合わせて並べる";
-"ai_home_hint_detail" = "内蔵 AI を使い、検索語句と簡潔な再生傾向を送信します";
+"ai_home_hint_detail" = "Primuse AI を使い、検索語句と簡潔な再生傾向を送信します";
 "ai_home_hint_enable" = "オンにする";
 "ai_home_hint_learn_more" = "詳しく見る";
 "ai_home_hint_dismiss" = "今後表示しない";
@@ -3703,7 +3703,7 @@
 "ai_privacy_footer" = "API キーはキーチェーンに保存されます。おすすめにファイルパス、完全な再生履歴、音声は含まれず、ローカル HTTP は別途許可が必要です。";
 "ai_enable_recommendations" = "シーン別スマートおすすめ";
 "ai_capabilities_footer" = "検索は説明的な語句を展開し、おすすめは端末内の候補だけを並べ替えます。サービスの失敗でおすすめや再生が止まることはありません。";
-"ai_settings_engine_builtin" = "内蔵 AI";
+"ai_settings_engine_builtin" = "Primuse AI（クラウド）";
 "ai_settings_engine_own_format" = "自分の AI サービス · %@";
 "ai_settings_engine_offline" = "オフラインパック（歌詞翻訳のみ）";
 "ai_settings_engine_none" = "オフ";
@@ -3735,7 +3735,7 @@
 "ai_service_switcher" = "サービスを切り替え";
 "ai_service_manage_section" = "管理";
 "ai_feature_listening_intents" = "「聴きはじめる」の「あなたへ」";
-"ai_builtin_service_footer" = "内蔵 AI は Primuse が提供する無料のお試し窓口で、インテリジェンス機能で何ができるかを知ってもらうためのものです。常用には向きません。利用者数、サーバーの帯域、上流のレート制限によって、遅くなったり一時的に使えなくなったりすることがあります。今後無料の提供元が見つからない場合は、提供を終了するか、AI の利用料を別途いただく可能性があります。\n\n「サービス」で自分の API キーを設定してから、「デフォルト」を自分のサービスに切り替えることをおすすめします。機能はまったく同じで、通常はより速く安定しています。";
+"ai_builtin_service_footer" = "Primuse AI は Primuse が提供する無料のお試し窓口で、インテリジェンス機能で何ができるかを知ってもらうためのものです。常用には向きません。利用者数、サーバーの帯域、上流のレート制限によって、遅くなったり一時的に使えなくなったりすることがあります。今後無料の提供元が見つからない場合は、提供を終了するか、AI の利用料を別途いただく可能性があります。\n\n「サービス」で自分の API キーを設定してから、「デフォルト」を自分のサービスに切り替えることをおすすめします。機能はまったく同じで、通常はより速く安定しています。";
 "ai_models_routing_footer" = "モデルを複数追加すると、「機能」で機能ごとに別のモデルを割り当てられます。たとえば翻訳には速いモデル、紹介には高性能なモデルを使えます。";
 "ai_recommendation_unit" = "おすすめの単位";
 "ai_recommendation_unit_songs" = "曲";
@@ -3866,26 +3866,26 @@
 "ai_compatibility_gemini" = "Gemini generateContent（ネイティブ）";
 "ai_provider_region_blocked" = "このサービスは現在のストア地域では利用できません。設定は保持されますが、リクエストは送信されません。";
 "ai_service_address" = "サービスアドレス";
-"ai_primuse_relay_name" = "Primuse 内蔵 AI";
-"ai_primuse_relay_enabled" = "内蔵 AI の体験版を使用";
+"ai_primuse_relay_name" = "Primuse AI（クラウド）";
+"ai_primuse_relay_enabled" = "このサービスを使用";
 "ai_primuse_relay_consent_required" = "使用する AI 機能を選び、対応するデータ送信を許可してください";
-"ai_primuse_relay_section" = "内蔵 AI の体験版";
-"ai_primuse_relay_footer" = "内蔵 AI は Primuse が提供する無料のお試し窓口で、インテリジェンス機能で何ができるかを知ってもらうためのものです。常用には向きません。利用者数、サーバーの帯域、上流のレート制限によって、遅くなったり一時的に使えなくなったりすることがあります。今後無料の提供元が見つからない場合は、提供を終了するか、AI の利用料を別途いただく可能性があります。\n\n「自分の AI サービス」で自分の API キーを設定してから、内蔵 AI をオフにすることをおすすめします。機能はまったく同じで、通常はより速く安定しています。";
-"ai_primuse_relay_unsupported" = "このデバイスでは App Attest を使用して内蔵 AI へのアクセスを検証できません。";
-"ai_provider_list_relay_hint" = "内蔵 AI がオンの間はそちらが優先され、ここのサービスは予備として使われます。サービスを選んで API キーを入力し、内蔵 AI をオフにすると、自分のサービスを直接使えます。";
+"ai_primuse_relay_section" = "Primuse AI（クラウド）";
+"ai_primuse_relay_footer" = "Primuse AI は Primuse が提供する無料のお試し窓口で、インテリジェンス機能で何ができるかを知ってもらうためのものです。常用には向きません。利用者数、サーバーの帯域、上流のレート制限によって、遅くなったり一時的に使えなくなったりすることがあります。今後無料の提供元が見つからない場合は、提供を終了するか、AI の利用料を別途いただく可能性があります。\n\n「自分の AI サービス」で自分の API キーを設定してから、Primuse AI をオフにすることをおすすめします。機能はまったく同じで、通常はより速く安定しています。";
+"ai_primuse_relay_unsupported" = "このデバイスでは App Attest を使用してPrimuse AI へのアクセスを検証できません。";
+"ai_provider_list_relay_hint" = "Primuse AI がオンの間はそちらが優先され、ここのサービスは予備として使われます。サービスを選んで API キーを入力し、Primuse AI をオフにすると、自分のサービスを直接使えます。";
 "ai_provider_list_tap_hint" = "サービスを選ぶと、API キーの入力とモデルの選択ができます。";
 "ai_setup_needs_service_title" = "使える AI サービスがまだありません";
 "ai_setup_needs_service_detail" = "AI プロバイダの API キーを入力すると、インテリジェンス機能を使えるようになります。";
 "ai_setup_configure_action" = "API キーを入力";
 "ai_setup_relay_first_title" = "自分の AI サービスを使えます";
-"ai_setup_relay_first_detail" = "内蔵 AI がオンの間はそちらが優先され、自分のサービスは内蔵 AI が使えないときだけ使われます。";
+"ai_setup_relay_first_detail" = "Primuse AI がオンの間はそちらが優先され、自分のサービスはPrimuse AI が使えないときだけ使われます。";
 "ai_setup_use_own_service" = "自分のサービスに切り替え";
 "ai_provider_state_needs_key" = "API キー未入力";
 "ai_provider_state_needs_model" = "モデル未選択";
 "ai_provider_state_ready" = "使用可能";
 "ai_provider_state_disabled" = "オフ";
 "ai_provider_enabled" = "このサービスを使用";
-"ai_primuse_relay_ready" = "内蔵 AI の体験版を利用できます";
+"ai_primuse_relay_ready" = "Primuse AI の体験版を利用できます";
 "search_ai_success_format" = "%@ が有効です — %d 件の候補";
 "search_ai_no_matches_format" = "%@ は応答しましたが、ライブラリに候補がありません";
 "search_ai_failed" = "検索を完了できませんでした。通常の検索結果は利用できます。";
@@ -4156,7 +4156,7 @@
 "lyrics_romanization_ai_not_ready_title" = "インテリジェンスによるローマ字生成はまだ使えません";
 "lyrics_romanization_ai_uses_local_meanwhile" = "それまではこのデバイスでローマ字を生成します。";
 "lyrics_romanization_ai_builtin_unsupported_title" = "このデバイスで生成中";
-"lyrics_romanization_ai_builtin_unsupported" = "内蔵 AI はまだローマ字に対応していないため、このデバイスで生成しています。";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI はまだローマ字に対応していないため、このデバイスで生成しています。";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "未設定";
 "lyrics_romanization_google_not_configured_detail" = "サービスアカウントキーはまだ読み込まれていません。";
@@ -4210,16 +4210,16 @@
 "lyrics_transcription_saved" = "曲の文字起こし設定を保存しました。";
 "lyrics_transcription_configure" = "設定";
 "lyrics_transcription_service" = "認識サービス";
-"lyrics_transcription_service_builtin" = "内蔵 AI";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "自分の Google API キー";
-"lyrics_transcription_builtin_footer" = "曲はまずこのデバイスで小さな音声ファイルに変換され、内蔵 AI に送られて Google の文字起こしモデルで認識されます。アップロードした音声は認識後すぐに削除されます。1 日に文字起こしできる曲数はプランによって異なり、1 曲 10 分までです。";
-"lyrics_transcription_builtin_needs_relay" = "「インテリジェンス」で内蔵 AI をオンにすると、曲の文字起こしに使えます。";
-"lyrics_transcription_builtin_not_offered" = "内蔵 AI はまだ曲の文字起こしに対応していません。当面は自分の Google API キーを使えます。";
-"lyrics_transcription_builtin_not_in_plan" = "現在のプランには内蔵 AI による曲の文字起こしが含まれていません。自分の Google API キーを使うことはできます。";
+"lyrics_transcription_builtin_footer" = "曲はまずこのデバイスで小さな音声ファイルに変換され、Primuse AI に送られて Google の文字起こしモデルで認識されます。アップロードした音声は認識後すぐに削除されます。1 日に文字起こしできる曲数はプランによって異なり、1 曲 10 分までです。";
+"lyrics_transcription_builtin_needs_relay" = "「インテリジェンス」でPrimuse AI をオンにすると、曲の文字起こしに使えます。";
+"lyrics_transcription_builtin_not_offered" = "Primuse AI はまだ曲の文字起こしに対応していません。当面は自分の Google API キーを使えます。";
+"lyrics_transcription_builtin_not_in_plan" = "現在のプランにはPrimuse AI による曲の文字起こしが含まれていません。自分の Google API キーを使うことはできます。";
 "ai_audio_transcription_limit_reached" = "今日の曲の文字起こし回数を使い切りました。明日もう一度試すか、設定で自分の Google API キーに切り替えてください。";
 "ai_audio_transcription_monthly_limit_reached" = "今月の曲の文字起こし回数を使い切りました。来月に回復します。設定で自分の Google API キーに切り替えることもできます。";
 "ai_audio_transcription_not_in_plan" = "現在のプランには曲の文字起こしが含まれていません。設定で自分の Google API キーに切り替えられます。";
-"ai_audio_transcription_too_long" = "内蔵 AI で文字起こしできるのは 10 分以内の曲です。";
+"ai_audio_transcription_too_long" = "Primuse AI で文字起こしできるのは 10 分以内の曲です。";
 
 // macOS settings and shared labels
 "Audio Output" = "オーディオ出力";
@@ -4286,13 +4286,13 @@
 "sleep_choice_off_spoken" = "解除";
 "intent_podcast_needs_app_format" = "「%@」を再生するには、Primuse を開いて接続を許可してください。";
 "Radio playback was cancelled." = "ラジオの再生をキャンセルしました。";
-"ai_primuse_relay_test_connection" = "内蔵サービスをテスト";
+"ai_primuse_relay_test_connection" = "接続をテスト";
 "ai_primuse_relay_test_footer" = "テストでは固定のテスト文だけを送信します。検索語、歌詞、ライブラリ、再生履歴は読み取らず、設定も変更しません。";
-"ai_primuse_relay_test_not_run" = "内蔵サービスは未テストです";
-"ai_primuse_relay_test_running" = "内蔵サービスを確認中…";
-"ai_primuse_relay_test_success_app_attest" = "内蔵サービスに接続しました";
+"ai_primuse_relay_test_not_run" = "Primuse AIは未テストです";
+"ai_primuse_relay_test_running" = "Primuse AIを確認中…";
+"ai_primuse_relay_test_success_app_attest" = "Primuse AIに接続しました";
 "ai_primuse_relay_test_success_app_attest_detail" = "このデバイスは App Attest の検証に成功しました。";
-"ai_primuse_relay_test_success_storekit" = "内蔵サービスを利用可能（デバイス検証をフォールバック）";
+"ai_primuse_relay_test_success_storekit" = "Primuse AIを利用可能（デバイス検証をフォールバック）";
 "ai_primuse_relay_test_success_storekit_detail" = "App Attest を利用できないため、App Store のデバイス検証にフォールバックしました。";
 "ai_primuse_relay_failure_region_title" = "地域制限";
 "ai_primuse_relay_failure_registration_title" = "デバイス登録に失敗";
@@ -4304,12 +4304,12 @@
 "ai_primuse_relay_diagnostic_storekit_cancelled_detail" = "App Store の検証がキャンセルされました。もう一度テストし、システムへのサインインを完了してください。";
 "ai_primuse_relay_diagnostic_app_attest_detail" = "Primuse はこのデバイスを自動的に再登録し、1 回再試行しました。App Attest を含む最新のプロファイルで署名されていることを確認し、更新したビルドをインストールして再試行してください。";
 "ai_primuse_relay_diagnostic_credential_detail" = "ローカルのデバイス認証情報を読み取りまたは保存できませんでした。次回のテストで再作成されます。問題が続く場合はキーチェーンへのアクセスを確認してください。";
-"ai_primuse_relay_diagnostic_region_detail" = "現在のストア地域では内蔵サービスを利用できないため、リレーへのリクエストは送信されませんでした。";
+"ai_primuse_relay_diagnostic_region_detail" = "現在のストア地域ではPrimuse AIを利用できないため、リレーへのリクエストは送信されませんでした。";
 "ai_primuse_relay_diagnostic_registration_detail" = "このインストールでは信頼できるデバイス認証情報を作成できませんでした。最新の署名済みビルドを再インストールして再試行してください。";
 "ai_primuse_relay_diagnostic_auth_detail" = "Primuse は再登録して 1 回再試行しましたが、サービスは引き続きこのインストール認証情報を拒否しました。";
-"ai_primuse_relay_diagnostic_network_detail" = "内蔵サービスに接続できません。ネットワークと DNS を確認して再試行してください。";
-"ai_primuse_relay_diagnostic_upstream_detail" = "デバイス検証は完了しましたが、内蔵サービスまたはモデルプロバイダがリクエストを完了できませんでした。";
-"ai_primuse_relay_fallback_provider_format" = "内蔵サービスを利用できません。「%@」へのフォールバックを確認しました。";
+"ai_primuse_relay_diagnostic_network_detail" = "Primuse AIに接続できません。ネットワークと DNS を確認して再試行してください。";
+"ai_primuse_relay_diagnostic_upstream_detail" = "デバイス検証は完了しましたが、Primuse AIまたはモデルプロバイダがリクエストを完了できませんでした。";
+"ai_primuse_relay_fallback_provider_format" = "Primuse AIを利用できません。「%@」へのフォールバックを確認しました。";
 "ai_primuse_relay_fallback_local" = "利用できるリモートのフォールバックはありません。ローカルの検索、おすすめ、再生は引き続き利用できます。";
 
 // MARK: - Navigation mode
@@ -5331,8 +5331,8 @@
 "tag_tidy_ai_section" = "AI による提案";
 "tag_tidy_ask_ai" = "AI サービスにも相談";
 "tag_tidy_ai_found" = "AI の提案";
-"tag_tidy_ai_unavailable" = "インテリジェンス設定で内蔵 AI をオンにし（または独自の AI サービスを設定し）、送信を許可すると、このデバイスで復元できない文字化けや、大文字小文字・全角英字・誤字などの表記も AI が修正できます。";
-"tag_tidy_ai_footer_format" = "最大 %lld 曲のタイトル、アーティスト、アルバム、ファイル名を AI サービスに送信します（内蔵 AI がオンならまず内蔵 AI）。AI は提案するだけで、書き込む前にすべて確認できます。";
+"tag_tidy_ai_unavailable" = "インテリジェンス設定でPrimuse AI をオンにし（または独自の AI サービスを設定し）、送信を許可すると、このデバイスで復元できない文字化けや、大文字小文字・全角英字・誤字などの表記も AI が修正できます。";
+"tag_tidy_ai_footer_format" = "最大 %lld 曲のタイトル、アーティスト、アルバム、ファイル名を AI サービスに送信します（Primuse AI がオンならまずPrimuse AI）。AI は提案するだけで、書き込む前にすべて確認できます。";
 "tag_tidy_ai_done_format" = "%@ の提案";
 "tag_tidy_ai_partial_format" = "%lld 件のバッチは応答がなく、スキップしました。";
 "tag_reason_whitespace" = "余分な空白";
@@ -5350,7 +5350,7 @@
 "tag_tidy_library_footer" = "文字化け、サイト名、仮の値、アーティスト名だけのタイトル、重複ファイルの「(1)」などを見つけます。AI を使えば大文字小文字や全角英字などの表記も整えられます。まず一覧で確認でき、チェックした項目だけが書き込まれ、取り消しもできます。";
 "tag_tidy_library_checked" = "チェックした曲";
 "tag_reason_encoding_repair" = "文字化け。元のバイトから復元";
-"tag_tidy_ai_relay_stopped_format" = "内蔵 AI は現在これ以上処理できません（本日の回数を使い切った可能性があります）。%lld 件のバッチは提案を得られませんでした。";
+"tag_tidy_ai_relay_stopped_format" = "Primuse AI は現在これ以上処理できません（本日の回数を使い切った可能性があります）。%lld 件のバッチは提案を得られませんでした。";
 "tag_tidy_ai_consent_needed" = "AI に見てもらうには、まずスマートサービスへの送信を許可してください（インテリジェンス設定と同じスイッチです）。";
 "tag_tidy_ai_allow_consent" = "許可して AI に見てもらう";
 "tag_tidy_ai_consent_failed" = "保存できませんでした。インテリジェンス設定で送信を許可してください。";
@@ -5703,15 +5703,15 @@
 "transcript_generation_engine_section" = "認識方法";
 "transcript_generation_engine_on_device" = "この端末で認識";
 "transcript_generation_engine_on_device_detail" = "Apple の音声認識でこの端末内でオフライン処理します。無料で、音声は端末から出ず、長さの制限もありません。";
-"transcript_generation_engine_built_in" = "内蔵 AI";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "音声を分割して Primuse の AI サービスに送り、言語は自動で判別します。1 区切り（最長 10 分）ごとに 1 回分を使います。";
 "transcript_generation_engine_own_key" = "自分の Google キー";
 "transcript_generation_engine_own_key_detail" = "「曲文字起こし」で設定した Google キーと文字起こしモデルを使い、分割して認識します。料金は Google の価格です。";
 "transcript_generation_on_device_unavailable" = "iOS 26、macOS 26 以降で、Apple の音声認識に対応した端末が必要です。";
-"transcript_generation_built_in_off" = "内蔵 AI がオフです。";
-"transcript_generation_device_unsupported" = "この端末では内蔵 AI を使えません。";
+"transcript_generation_built_in_off" = "Primuse AI がオフです。";
+"transcript_generation_device_unsupported" = "この端末ではPrimuse AI を使えません。";
 "transcript_generation_region_restricted" = "このサービスはお住まいの地域では利用できません。";
-"transcript_generation_built_in_not_offered" = "内蔵 AI は現在テキスト生成を提供していません。";
+"transcript_generation_built_in_not_offered" = "Primuse AI は現在テキスト生成を提供していません。";
 "transcript_generation_built_in_not_in_plan" = "現在のプランにはテキスト生成が含まれていません。この端末での認識か自分の Google キーを使ってください。";
 "transcript_generation_own_key_not_configured" = "先に「曲文字起こし」で Google キーと文字起こしモデルを設定してください。";
 "transcript_generation_open_settings" = "設定を開く";
@@ -6312,9 +6312,9 @@
 "ai_song_discovery_artist_in_library" = "ライブラリにあるアーティスト";
 "ai_song_discovery_copy_title" = "曲名をコピー";
 "ai_song_discovery_copy_title_artist" = "曲名とアーティストをコピー";
-"ai_song_discovery_not_configured" = "利用できる AI サービスがありません。内蔵 AI をオンにするか、AI 設定で自分のサービスを追加してからお試しください。";
+"ai_song_discovery_not_configured" = "利用できる AI サービスがありません。Primuse AI をオンにするか、AI 設定で自分のサービスを追加してからお試しください。";
 "ai_song_discovery_needs_consent" = "新曲のおすすめには、ライブラリのジャンルとアーティスト名を AI サービスに送信するため、内容の送信を許可する必要があります。";
-"ai_song_discovery_builtin_not_offered" = "内蔵 AI はまだライブラリ外の新曲をおすすめできません。AI 設定で自分の AI サービスを追加できます。";
+"ai_song_discovery_builtin_not_offered" = "Primuse AI はまだライブラリ外の新曲をおすすめできません。AI 設定で自分の AI サービスを追加できます。";
 "ai_song_discovery_no_taste" = "参考にできるジャンルやアーティストがライブラリにまだありません。";
 "ai_song_discovery_failed_busy" = "AI サービスが混み合っています。しばらくしてからお試しください。";
 "ai_song_discovery_failed_minute_limit" = "リクエストが多すぎます。しばらくしてからお試しください。";
@@ -6341,8 +6341,8 @@
 "library_insight_allow_and_generate" = "許可して作成";
 "library_insight_retry" = "再試行";
 "library_insight_needs_consent" = "紹介の作成にはアルバム名、アーティスト名、曲名を AI サービスに送信するため、内容の送信を許可する必要があります。";
-"library_insight_not_configured" = "利用できる AI サービスがありません。内蔵 AI をオンにするか、AI 設定で自分のサービスを追加してからお試しください。";
-"library_insight_builtin_not_offered" = "内蔵 AI はまだ紹介を書けません。AI 設定で自分の AI サービスを追加できます。";
+"library_insight_not_configured" = "利用できる AI サービスがありません。Primuse AI をオンにするか、AI 設定で自分のサービスを追加してからお試しください。";
+"library_insight_builtin_not_offered" = "Primuse AI はまだ紹介を書けません。AI 設定で自分の AI サービスを追加できます。";
 "library_insight_failed_daily_limit" = "今日の紹介作成の回数を使い切りました。また明日お試しください。";
 "library_insight_failed_monthly_limit" = "今月の紹介作成の回数を使い切りました。来月またお試しください。";
 
@@ -6463,7 +6463,7 @@
 "stats_trait_new" = "新曲派";
 "stats_trait_omnivore" = "雑食";
 "stats_trait_vintage" = "懐メロ派";
-"stats_recap_mood_not_offered" = "内蔵AIはまだこの解釈に対応していません。「インテリジェンス」で「リスニングの気分」を自分のAIサービスに割り当てられます。";
+"stats_recap_mood_not_offered" = "Primuse AIはまだこの解釈に対応していません。「インテリジェンス」で「リスニングの気分」を自分のAIサービスに割り当てられます。";
 "stats_recap_mood_failed" = "今回は解釈できなかったため、リスニング習慣にもとづく内容を表示しています。";
 
 // MARK: - Offline Downloads
@@ -6496,7 +6496,7 @@
 "ai_recommendation_refresh_hourly" = "1時間ごと";
 "ai_recommendation_refresh_six_hours" = "6時間ごと";
 "ai_recommendation_refresh_daily" = "1日1回";
-"ai_recommendation_refresh_footer" = "シーン別おすすめがスマートサービスに問い合わせ直す頻度です。自動：内蔵 AI では 6 時間ごと、自分のサービスでは再生に合わせてリアルタイムに更新します。間隔内はアプリを開き直したりページを切り替えたりしても前回の結果を使います。「スマートおすすめ」ページからいつでも再生成できます。";
+"ai_recommendation_refresh_footer" = "シーン別おすすめがスマートサービスに問い合わせ直す頻度です。自動：Primuse AI では 6 時間ごと、自分のサービスでは再生に合わせてリアルタイムに更新します。間隔内はアプリを開き直したりページを切り替えたりしても前回の結果を使います。「スマートおすすめ」ページからいつでも再生成できます。";
 "playlist_find_prompt" = "プレイリスト内を検索";
 "filter_playlists_placeholder" = "プレイリストを絞り込む…";
 "filter_favorites_placeholder" = "お気に入りを絞り込む…";
@@ -6513,16 +6513,16 @@
 "library_insight_batch_none_artist" = "このリストのアーティストにはすべて紹介があります。AI が知らないと答えたものや、削除した紹介は再度補完されません。";
 "library_insight_batch_consent_title" = "先に内容の送信を許可してください";
 "library_insight_batch_allow" = "許可して続ける";
-"library_insight_batch_builtin_title" = "内蔵 AI のお試し枠には限りがあります";
-"library_insight_batch_builtin_message" = "内蔵 AI は無料のお試し窓口のため、1 日に作成できる紹介の数は多くなく、枠を使い切ると止まります。残りは明日続きから補完できます。";
+"library_insight_batch_builtin_title" = "Primuse AI のお試し枠には限りがあります";
+"library_insight_batch_builtin_message" = "Primuse AI は無料のお試し窓口のため、1 日に作成できる紹介の数は多くなく、枠を使い切ると止まります。残りは明日続きから補完できます。";
 "library_insight_batch_builtin_checking" = "今日の残り枠を確認しています…";
 "library_insight_batch_builtin_remaining_format" = "今日はあと約 %d 件の紹介を作成できます。";
-"library_insight_batch_builtin_exhausted" = "今日の内蔵 AI の枠は使い切りました。";
-"library_insight_batch_builtin_start" = "内蔵 AI のまま補完";
+"library_insight_batch_builtin_exhausted" = "今日のPrimuse AI の枠は使い切りました。";
+"library_insight_batch_builtin_start" = "Primuse AI のまま補完";
 "library_insight_batch_builtin_then_own_format" = "枠を使い切ったら「%@」に切り替えて続けます。";
 "library_insight_batch_own_title" = "自分の AI サービスの利用をおすすめします";
-"library_insight_batch_own_guide_format" = "「%1$@」で自分の AI サービスを追加して API キーを設定し、「%2$@」で「%3$@」をそのサービスに割り当てると、紹介の補完は内蔵 AI の枠に制限されなくなります。";
-"library_insight_batch_own_route_format" = "「%1$@」はすでに追加済みです。「%2$@」で「%3$@」をそのサービスに割り当てると、今後の紹介の補完で内蔵 AI の枠を使いません。";
+"library_insight_batch_own_guide_format" = "「%1$@」で自分の AI サービスを追加して API キーを設定し、「%2$@」で「%3$@」をそのサービスに割り当てると、紹介の補完はPrimuse AI の枠に制限されなくなります。";
+"library_insight_batch_own_route_format" = "「%1$@」はすでに追加済みです。「%2$@」で「%3$@」をそのサービスに割り当てると、今後の紹介の補完でPrimuse AI の枠を使いません。";
 "library_insight_batch_open_add_service" = "自分の AI サービスを追加";
 "library_insight_batch_open_routes" = "担当を変更";
 "library_insight_batch_use_own_format" = "今回は「%@」を使う";
@@ -6530,7 +6530,7 @@
 "library_insight_batch_start" = "補完を開始";
 "library_insight_batch_progress_format" = "紹介を補完中 %1$d/%2$d";
 "library_insight_batch_using_format" = "%@ を使用";
-"library_insight_batch_switched_format" = "内蔵 AI の枠を使い切ったため、%@ で続行します";
+"library_insight_batch_switched_format" = "Primuse AI の枠を使い切ったため、%@ で続行します";
 "library_insight_batch_waiting_format" = "サービスから待機を求められました。%d 秒後に再開します";
 "library_insight_batch_stop" = "停止";
 "library_insight_batch_finished" = "紹介の補完が完了しました";
@@ -6920,15 +6920,15 @@
 "ai_redeem_error_expired" = "このコードは引き換え期限を過ぎています。";
 "ai_redeem_error_revoked" = "このコードは無効になっています。";
 "ai_redeem_error_rate_limited %@" = "今日は入力の誤りが多すぎます。%@ 以降にもう一度お試しください。";
-"ai_redeem_error_unavailable" = "内蔵 AI はまだ引き換えコードに対応していません。しばらくしてからお試しください。";
-"ai_redeem_error_network" = "内蔵 AI サービスに接続できません。ネットワークを確認してもう一度お試しください。";
+"ai_redeem_error_unavailable" = "Primuse AI はまだ引き換えコードに対応していません。しばらくしてからお試しください。";
+"ai_redeem_error_network" = "Primuse AI サービスに接続できません。ネットワークを確認してもう一度お試しください。";
 "ai_redeem_error_other %@" = "引き換えできませんでした（%@）。しばらくしてからお試しください。";
 "artwork_apply_to_album_songs" = "アルバム内の曲にも使用";
 "artwork_apply_to_album_songs_footer" = "オンにすると、アップロードまたは選択した画像がこのアルバムのすべての曲にも使われます。ソースが対応していればファイルに書き込まれ、対応していなくても Primuse ではこの画像が表示されます。「自動」を選んだ場合、曲は変更されません。";
 "artwork_applying_to_songs_format" = "曲のアートワークを更新中 %1$d/%2$d";
 "artwork_apply_to_songs_failed_format" = "%d 曲に新しいアートワークを設定できませんでした。";
-"ai_consent_title" = "内蔵 AI を使う前に";
-"ai_consent_lead" = "インテリジェンス機能は、AI モデルを使ってあなたの音楽を理解します。内蔵 AI は、機能に必要なわずかなテキストを Primuse のサーバーに送り、サーバーがそれを AI モデルに渡して結果を持ち帰ります。この内容はお使いのデバイスの外に出るため、先に同意をお願いしています。";
+"ai_consent_title" = "Primuse AI を使う前に";
+"ai_consent_lead" = "インテリジェンス機能は、AI モデルを使ってあなたの音楽を理解します。Primuse AI は、機能に必要なわずかなテキストを Primuse のサーバーに送り、サーバーがそれを AI モデルに渡して結果を持ち帰ります。この内容はお使いのデバイスの外に出るため、先に同意をお願いしています。";
 "ai_consent_point_minimal_title" = "必要なものだけ";
 "ai_consent_point_minimal_detail" = "たとえば曲名、アーティスト名、検索に入力した言葉、歌詞などです。音楽ファイル、フォルダのパス、パスワードがアップロードされることはありません。";
 "ai_consent_point_retention_title" = "サーバーには保存しません";
@@ -6953,10 +6953,10 @@
 "ai_consent_decline" = "今はしない";
 "ai_consent_withdraw" = "同意を取り消す";
 "ai_consent_save_failed" = "この選択を保存できませんでした。しばらくしてからもう一度お試しください。";
-"ai_consent_pending_title" = "内蔵 AI まであと 1 ステップ";
+"ai_consent_pending_title" = "Primuse AI まであと 1 ステップ";
 "ai_consent_pending_detail" = "送信される内容を確認してください。同意するとすぐに使えるようになり、それまでは何も送信しません。";
 "ai_consent_pending_action" = "確認する";
-"ai_consent_privacy_row" = "内蔵 AI のデータの扱い";
+"ai_consent_privacy_row" = "Primuse AI のデータの扱い";
 "ai_consent_status_agreed" = "同意済み";
 "ai_consent_status_not_agreed" = "未同意";
 
@@ -7058,9 +7058,9 @@
 "lyrics_translation_offline_done" = "オフライン翻訳パックで翻訳しました";
 "lyrics_translation_offline_needs_pack_format" = "この曲には「%@」オフライン翻訳パックが必要です";
 "lyrics_translation_offline_unsupported" = "オフライン翻訳パックではこの曲の言語を翻訳できません。インテリジェント翻訳をお試しください。";
-"lyrics_translation_ai_needs_builtin_consent" = "内蔵 AI が選ばれています。説明を確認して同意するまで歌詞は送信されません。";
+"lyrics_translation_ai_needs_builtin_consent" = "Primuse AI が選ばれています。説明を確認して同意するまで歌詞は送信されません。";
 "lyrics_translation_ai_needs_remote_consent" = "スマートサービスへの内容の送信がまだ許可されていないため、歌詞は送信されません。許可すると、ほかのインテリジェンス機能もそれぞれのスイッチに従って内容を送信します。";
-"lyrics_translation_ai_no_service" = "使えるスマートサービスがまだありません：内蔵 AI をオンにするか、自分のサービスを追加してモデルを選んでください。";
+"lyrics_translation_ai_no_service" = "使えるスマートサービスがまだありません：Primuse AI をオンにするか、自分のサービスを追加してモデルを選んでください。";
 "lyrics_translation_ai_request_failed" = "今回はインテリジェント翻訳に失敗したため、残りの行は別の方法で翻訳しました。";
 "lyrics_translation_off_status" = "歌詞の翻訳はオフです";
 "lyrics_translation_preparing" = "翻訳を準備しています";
@@ -7068,7 +7068,7 @@
 "lyrics_translation_mode_smart" = "インテリジェント翻訳";
 "lyrics_translation_mode_offline" = "オフライン翻訳パック";
 "lyrics_translation_mode_off" = "オフ";
-"lyrics_translation_tv_mode_smart_footer" = "インテリジェンスで「歌詞の翻訳」に選んだサービス（内蔵 AI または自分のサービス）に送ります。翻訳されなかった行はオフライン翻訳パックで翻訳します。";
+"lyrics_translation_tv_mode_smart_footer" = "インテリジェンスで「歌詞の翻訳」に選んだサービス（Primuse AI または自分のサービス）に送ります。翻訳されなかった行はオフライン翻訳パックで翻訳します。";
 "lyrics_translation_tv_mode_offline_footer" = "この Apple TV 上でオフラインのまま翻訳します。初めて翻訳する言語は、先に対応するオフライン翻訳パックをダウンロードしてください。";
 "lyrics_translation_ai_ready" = "インテリジェント翻訳を使えます：歌詞はインテリジェンスで「歌詞の翻訳」に選んだサービスに送られます。";
 "lyrics_translation_ai_allow_sending" = "内容の送信を許可";
@@ -7077,7 +7077,7 @@
 "lyrics_translation_tv_open_panel_hint" = "「もっと見る」の「歌詞の翻訳」から設定";
 "lyrics_translation_ai_fell_back_offline" = "インテリジェント翻訳は使われず、オフライン翻訳パックで翻訳しました";
 "lyrics_translation_use_smart" = "歌詞をインテリジェント翻訳";
-"lyrics_translation_ai_notice_builtin_consent" = "内蔵 AI に未同意のため、システム翻訳を使いました";
+"lyrics_translation_ai_notice_builtin_consent" = "Primuse AI に未同意のため、システム翻訳を使いました";
 "lyrics_translation_ai_notice_remote_consent" = "内容の送信が未許可のため、システム翻訳を使いました";
 "lyrics_translation_ai_notice_no_service" = "使えるスマートサービスがないため、システム翻訳を使いました";
 "lyrics_translation_ai_not_ready_title" = "インテリジェント翻訳はまだ使えません";
@@ -7634,6 +7634,7 @@
 "artist_name_settings_merge_collaborative_albums" = "同名のコラボアルバムを統合";
 "artist_name_settings_merge_same_named_albums" = "同名のアルバムを統合";
 
+"ai_apple_service_name" = "Apple Intelligence（デバイス上）";
 "ai_apple_unavailable" = "このデバイスまたは現在の地域では Apple Intelligence を利用できません。";
 "ai_apple_not_ready" = "Apple Intelligence の準備ができていません。システム設定で有効にし、設定が完了するまでお待ちください。";
 "ai_apple_permission_missing" = "このバージョンには Private Cloud Compute の利用権限がありません。承認済みの機能で署名されたバージョンをインストールしてください。";

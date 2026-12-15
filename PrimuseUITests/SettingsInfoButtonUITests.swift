@@ -2,6 +2,33 @@ import XCTest
 
 @MainActor
 final class SettingsInfoButtonUITests: XCTestCase {
+    func testPrimuseAIDismissingPrivacyPolicyDoesNotGrantConsent() {
+        continueAfterFailure = false
+        let app = settingsApp("intelligence.primusePrivacy")
+        app.launchArguments += ["-ai.builtIn.consent.v1", "0"]
+        app.launch()
+        defer { app.terminate() }
+
+        let policy = app.buttons["ai.settings.builtInConsent"].firstMatch
+        let decline = app.buttons["暂不使用"].firstMatch
+        let agree = app.buttons["同意并使用"].firstMatch
+        for swipe in [false, true] {
+            XCTAssertTrue(policy.waitForExistence(timeout: 20))
+            policy.tap()
+            XCTAssertTrue(decline.waitForExistence(timeout: 5))
+            XCTAssertTrue(agree.exists)
+            if swipe {
+                let handle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.085))
+                handle.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+            } else {
+                decline.tap()
+            }
+            XCTAssertTrue(decline.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(policy.waitForExistence(timeout: 5))
+            XCTAssertTrue(policy.label.contains("未同意") || (policy.value as? String) == "未同意")
+        }
+    }
+
     func testFieldReviewSwipesPreviewsProtectsEditsAndSavesSelectedAlbum() {
         continueAfterFailure = false
         let app = settingsApp("scraping.fieldRules")

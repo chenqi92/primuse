@@ -27,6 +27,7 @@ struct TVAISettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var editor = AISettingsEditorModel()
+    @State private var confirmPrimuseRemoval = false
     @State private var providerTarget: TVAIProviderTarget?
     @State private var routeTarget: TVAIRouteTarget?
     /// 推荐单位:首页智能推荐那一排开头放不放整张专辑。
@@ -47,11 +48,15 @@ struct TVAISettingsView: View {
                     } else {
                         HStack(alignment: .top, spacing: 40) {
                             VStack(alignment: .leading, spacing: 0) {
-                                relaySection
-                                quotaSection
                                 capabilitySection
                                 providerSection
-                                privacySection
+                                if editor.servicePreferences.primuseAI != .removed {
+                                    relaySection
+                                    quotaSection
+                                }
+                                if editor.draftProviderSet.providers.contains(where: { $0.backend == .remote }) {
+                                    privacySection
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -71,6 +76,10 @@ struct TVAISettingsView: View {
             editor.adoptStoredConsent(from: intelligence)
         }
         .builtInAIConsentSheet($editor.pendingBuiltInConsent)
+        .confirmationDialog("ai_remove_provider", isPresented: $confirmPrimuseRemoval) {
+            Button("ai_remove_provider", role: .destructive) { editor.setPrimuseAI(.removed) }
+            Button("cancel", role: .cancel) {}
+        }
         .onExitCommand { dismiss() }
         .tvFullScreenCover(item: $providerTarget) { target in
             TVAIProviderDetailView(editor: editor, providerID: target.id)
@@ -122,7 +131,25 @@ struct TVAISettingsView: View {
                 isOn: editor.primuseRelayBinding
             )
             builtInConsentPendingRow
-            serviceGuidanceRow
+            TVAIDivider()
+            TVAIToggleRow(icon: "waveform", title: String(localized: "ai_listening_context_consent"),
+                          isOn: editor.primuseListeningBinding)
+            if !editor.prefersPrimuseAI, editor.servicePreferences.primuseAI == .enabled {
+                TVAIDivider()
+                TVAIActionRow(icon: "star", title: String(localized: "ai_set_primary")) {
+                    editor.chooseDefaultEngine(.builtIn)
+                }
+            }
+            TVAIDivider()
+            TVAIActionRow(icon: "hand.raised", title: String(localized: "ai_consent_privacy_row"),
+                          value: String(localized: intelligence.settingsStore.hasBuiltInAIConsent
+                              ? "ai_consent_status_agreed" : "ai_consent_status_not_agreed")) {
+                editor.pendingBuiltInConsent = BuiltInAIConsentRequest()
+            }
+            TVAIDivider()
+            TVAIActionRow(icon: "trash", title: String(localized: "ai_remove_provider"), tint: TVColor.bad) {
+                confirmPrimuseRemoval = true
+            }
             TVAIDivider()
             TVAIActionRow(
                 icon: editor.isTestingPrimuseRelay ? "arrow.triangle.2.circlepath" : "network",
@@ -222,45 +249,6 @@ struct TVAISettingsView: View {
                 trailing: "chevron.right"
             ) {
                 editor.pendingBuiltInConsent = BuiltInAIConsentRequest()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var serviceGuidanceRow: some View {
-        switch editor.serviceSetupGuidance {
-        case .none:
-            EmptyView()
-        case .configureOwnService(let providerID):
-            TVAIDivider()
-            TVAINoteRow(
-                icon: "key.horizontal.fill",
-                tint: TVColor.warn,
-                text: String(localized: "ai_setup_needs_service_detail")
-            )
-            TVAIActionRow(
-                icon: "key.horizontal",
-                title: String(localized: "ai_setup_needs_service_title"),
-                value: String(localized: "ai_setup_configure_action"),
-                trailing: "chevron.right"
-            ) {
-                editor.selectProvider(providerID)
-                providerTarget = TVAIProviderTarget(id: providerID)
-            }
-        case .relayTakesPriority:
-            TVAIDivider()
-            TVAINoteRow(
-                icon: "checkmark.seal.fill",
-                tint: TVColor.ok,
-                text: String(localized: "ai_setup_relay_first_detail")
-            )
-            TVAIActionRow(
-                icon: "arrow.left.arrow.right",
-                title: String(localized: "ai_setup_relay_first_title"),
-                value: String(localized: "ai_setup_use_own_service"),
-                trailing: "chevron.right"
-            ) {
-                editor.primuseRelayBinding.wrappedValue = false
             }
         }
     }
@@ -438,7 +426,14 @@ struct TVAISettingsView: View {
 
     private var providerSection: some View {
         TVAISection(title: String(localized: "ai_provider_list_section")) {
-            ForEach(editor.draftProviderSet.providers) { provider in
+            if editor.servicePreferences.primuseAI == .removed {
+                TVAIActionRow(icon: "plus", title: String(localized: "ai_settings_engine_builtin"),
+                              value: String(localized: "ai_add_provider")) {
+                    editor.addPrimuseAI {}
+                }
+                TVAIDivider()
+            }
+            ForEach(editor.draftProviderSet.providers.filter { $0.backend != .appleOnDevice || !editor.servicePreferences.automatic }) { provider in
                 TVAIActionRow(
                     icon: editor.defaultEngine == .provider(provider.id)
                         ? "star.fill" : "server.rack",
@@ -506,19 +501,6 @@ struct TVAISettingsView: View {
                 title: String(localized: "ai_listening_context_consent"),
                 isOn: editor.listeningContextConsentBinding
             )
-            if PrimuseAIRelayClient.isSupportedOnCurrentDevice {
-                TVAIDivider()
-                TVAIActionRow(
-                    icon: "sparkles",
-                    title: String(localized: "ai_consent_privacy_row"),
-                    value: String(localized: intelligence.settingsStore.hasBuiltInAIConsent
-                                  ? "ai_consent_status_agreed"
-                                  : "ai_consent_status_not_agreed"),
-                    trailing: "chevron.right"
-                ) {
-                    editor.pendingBuiltInConsent = BuiltInAIConsentRequest()
-                }
-            }
         }
     }
 
@@ -527,7 +509,7 @@ struct TVAISettingsView: View {
     private var sideNotes: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 16) {
-                Image(systemName: editor.primuseRelayEnabled ? "sparkles" : "key.horizontal")
+                Image(systemName: editor.prefersPrimuseAI ? "sparkles" : "key.horizontal")
                     .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(TVColor.brand)
                     .frame(width: 60, height: 60)
@@ -540,8 +522,10 @@ struct TVAISettingsView: View {
                 }
             }
             TVAIDivider()
-            Text("ai_primuse_relay_footer").tvFont(.meta).foregroundStyle(TVColor.textFaint)
-            Text(verbatim: editor.serviceListFooterText)
+            if editor.servicePreferences.primuseAI != .removed {
+                Text("ai_primuse_relay_footer").tvFont(.meta).foregroundStyle(TVColor.textFaint)
+            }
+            Text(verbatim: editor.providerListFooterText)
                 .tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text("ai_privacy_footer").tvFont(.meta).foregroundStyle(TVColor.textFaint)
         }
@@ -551,7 +535,7 @@ struct TVAISettingsView: View {
     }
 
     private var summaryTitle: String {
-        if editor.primuseRelayEnabled {
+        if editor.prefersPrimuseAI {
             return String(localized: "ai_primuse_relay_name")
         }
         let name = editor.draftProviderSet.primaryProvider.displayName
@@ -565,7 +549,7 @@ struct TVAISettingsView: View {
         case .connectionSucceeded: return String(localized: "ai_connection_success")
         case .failed(let message, _): return message
         default:
-            if editor.primuseRelayEnabled { return editor.primuseRelayConnectionTitle }
+            if editor.prefersPrimuseAI { return editor.primuseRelayConnectionTitle }
             return String(
                 format: String(localized: "ai_provider_count_format"),
                 editor.draftProviderSet.providers.count
@@ -611,7 +595,7 @@ private struct TVAIRoutePickerView: View {
                         ) {
                             editor.setRoute(nil, for: feature)
                         }
-                        if PrimuseAIRelayClient.isSupportedOnCurrentDevice {
+                        if editor.servicePreferences.primuseAI == .enabled, PrimuseAIRelayClient.isSupportedOnCurrentDevice {
                             TVAIDivider()
                             choiceRow(
                                 icon: "sparkles",
@@ -997,7 +981,7 @@ struct TVAIProviderDetailView: View {
                         Task { await editor.deleteCurrentAPIKey(using: intelligence) }
                     }
                 }
-                if editor.draftProviderSet.providers.count > 1 {
+                if editor.draftConfiguration.backend != .appleOnDevice, editor.draftProviderSet.providers.count > 1 {
                     TVAIDivider()
                     TVAIActionRow(
                         icon: "trash",

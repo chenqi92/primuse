@@ -561,7 +561,7 @@ struct GoogleLyricsTranscriptionSettingsView: View {
     /// 识别交给内置 AI、内置 AI 也开着,但同意页还没点过同意。
     private var builtInAwaitsConsent: Bool {
         editor.usesBuiltIn
-            && intelligence.settingsStore.primuseRelayEnabled
+            && intelligence.settingsStore.primuseAIEnabled
             && !intelligence.settingsStore.hasBuiltInAIConsent
             && PrimuseAIRelayClient.isSupportedOnCurrentDevice
     }
@@ -630,7 +630,7 @@ struct GoogleLyricsTranscriptionSettingsView: View {
                     if editor.usesBuiltIn {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("lyrics_transcription_builtin_footer")
-                            if !intelligence.settingsStore.primuseRelayEnabled {
+                            if !intelligence.settingsStore.primuseAIEnabled {
                                 Text("lyrics_transcription_builtin_needs_relay")
                                     .foregroundStyle(.orange)
                             } else if !intelligence.settingsStore.hasBuiltInAIConsent {

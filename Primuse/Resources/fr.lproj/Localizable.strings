@@ -1635,7 +1635,7 @@
 "home_for_you_title" = "Pour vous";
 "home_for_you_ai_badge" = "IA";
 "ai_home_hint_title" = "Activez les suggestions intelligentes, selon votre humeur et le moment";
-"ai_home_hint_detail" = "Utilise l’IA intégrée et envoie vos recherches ainsi qu’un bref résumé de vos écoutes";
+"ai_home_hint_detail" = "Utilise Primuse AI et envoie vos recherches ainsi qu’un bref résumé de vos écoutes";
 "ai_home_hint_enable" = "Activer";
 "ai_home_hint_learn_more" = "En savoir plus";
 "ai_home_hint_dismiss" = "Ne plus afficher";
@@ -3702,7 +3702,7 @@
 "ai_privacy_footer" = "Les clés API restent dans le trousseau. Les recommandations n’incluent ni chemins de fichiers, ni historique complet, ni audio ; le HTTP local exige une autorisation distincte.";
 "ai_enable_recommendations" = "Recommandations intelligentes par situation";
 "ai_capabilities_footer" = "La recherche développe les requêtes descriptives. Les recommandations ne font que réordonner les candidats locaux. Un échec n’interrompt ni les recommandations locales ni la lecture.";
-"ai_settings_engine_builtin" = "IA intégrée";
+"ai_settings_engine_builtin" = "Primuse AI";
 "ai_settings_engine_own_format" = "Votre service d’IA · %@";
 "ai_settings_engine_offline" = "Packs hors ligne (traduction des paroles uniquement)";
 "ai_settings_engine_none" = "Désactivé";
@@ -3734,7 +3734,7 @@
 "ai_service_switcher" = "Changer de service";
 "ai_service_manage_section" = "Gérer";
 "ai_feature_listening_intents" = "« Pour vous » dans « Écouter maintenant »";
-"ai_builtin_service_footer" = "L’IA intégrée est un accès d’essai gratuit proposé par Primuse, pour découvrir ce que les fonctions intelligentes savent faire plutôt que pour en dépendre. Le nombre d’utilisateurs, la bande passante du serveur ou les limites de débit des fournisseurs peuvent la ralentir ou la rendre momentanément indisponible ; si aucun accès gratuit n’est trouvé à l’avenir, elle pourra être retirée ou devenir payante séparément.\n\nNous vous conseillons d’ajouter votre propre clé API dans « Services », puis de régler « Par défaut » sur votre service. Toutes les fonctions restent identiques, en général plus rapides et plus fiables.";
+"ai_builtin_service_footer" = "Primuse AI est un accès d’essai gratuit proposé par Primuse, pour découvrir ce que les fonctions intelligentes savent faire plutôt que pour en dépendre. Le nombre d’utilisateurs, la bande passante du serveur ou les limites de débit des fournisseurs peuvent la ralentir ou la rendre momentanément indisponible ; si aucun accès gratuit n’est trouvé à l’avenir, elle pourra être retirée ou devenir payante séparément.\n\nNous vous conseillons d’ajouter votre propre clé API dans « Services », puis de régler « Par défaut » sur votre service. Toutes les fonctions restent identiques, en général plus rapides et plus fiables.";
 "ai_models_routing_footer" = "Ajoutez d’autres modèles pour confier des fonctions différentes à des modèles différents dans « Fonctions » — par exemple un modèle rapide pour la traduction et un plus puissant pour les présentations.";
 "ai_recommendation_unit" = "Recommander par";
 "ai_recommendation_unit_songs" = "Morceaux";
@@ -3865,26 +3865,26 @@
 "ai_compatibility_gemini" = "Gemini generateContent (natif)";
 "ai_provider_region_blocked" = "Ce service n’est pas disponible dans la boutique actuelle. Ses réglages sont conservés, mais aucune requête ne sera envoyée.";
 "ai_service_address" = "Adresse du service";
-"ai_primuse_relay_name" = "IA intégrée de Primuse";
-"ai_primuse_relay_enabled" = "Utiliser l’expérience d’IA intégrée";
+"ai_primuse_relay_name" = "Primuse AI";
+"ai_primuse_relay_enabled" = "Utiliser ce service";
 "ai_primuse_relay_consent_required" = "Choisissez les fonctions d’IA souhaitées et accordez l’autorisation d’envoyer les données correspondantes";
-"ai_primuse_relay_section" = "Expérience d’IA intégrée";
-"ai_primuse_relay_footer" = "L’IA intégrée est un accès d’essai gratuit proposé par Primuse, pour découvrir ce que les fonctions intelligentes savent faire plutôt que pour en dépendre. Le nombre d’utilisateurs, la bande passante du serveur ou les limites de débit des fournisseurs peuvent la ralentir ou la rendre momentanément indisponible ; si aucun accès gratuit n’est trouvé à l’avenir, elle pourra être retirée ou devenir payante séparément.\n\nNous vous conseillons d’ajouter votre propre clé API dans « Vos services d’IA », puis de désactiver l’IA intégrée. Toutes les fonctions restent identiques, en général plus rapides et plus fiables.";
-"ai_primuse_relay_unsupported" = "Cet appareil ne peut pas vérifier l’accès à l’IA intégrée avec App Attest.";
-"ai_provider_list_relay_hint" = "Tant que l’IA intégrée est activée, elle passe en premier et ces services ne servent que de secours. Sélectionnez un service pour saisir sa clé API, puis désactivez l’IA intégrée pour utiliser directement votre propre service.";
+"ai_primuse_relay_section" = "Primuse AI";
+"ai_primuse_relay_footer" = "Primuse AI est un accès d’essai gratuit proposé par Primuse, pour découvrir ce que les fonctions intelligentes savent faire plutôt que pour en dépendre. Le nombre d’utilisateurs, la bande passante du serveur ou les limites de débit des fournisseurs peuvent la ralentir ou la rendre momentanément indisponible ; si aucun accès gratuit n’est trouvé à l’avenir, elle pourra être retirée ou devenir payante séparément.\n\nNous vous conseillons d’ajouter votre propre clé API dans « Vos services d’IA », puis de désactiver Primuse AI. Toutes les fonctions restent identiques, en général plus rapides et plus fiables.";
+"ai_primuse_relay_unsupported" = "Cet appareil ne peut pas vérifier l’accès à Primuse AI avec App Attest.";
+"ai_provider_list_relay_hint" = "Tant que Primuse AI est activée, elle passe en premier et ces services ne servent que de secours. Sélectionnez un service pour saisir sa clé API, puis désactivez Primuse AI pour utiliser directement votre propre service.";
 "ai_provider_list_tap_hint" = "Sélectionnez un service pour saisir sa clé API et choisir un modèle.";
 "ai_setup_needs_service_title" = "Aucun service d’IA prêt";
 "ai_setup_needs_service_detail" = "Saisissez la clé API d’un fournisseur d’IA pour utiliser les fonctions intelligentes.";
 "ai_setup_configure_action" = "Saisir la clé API";
 "ai_setup_relay_first_title" = "Votre service d’IA est prêt";
-"ai_setup_relay_first_detail" = "Tant que l’IA intégrée est activée, elle est utilisée en premier ; votre service ne prend le relais que si elle est indisponible.";
+"ai_setup_relay_first_detail" = "Tant que Primuse AI est activée, elle est utilisée en premier ; votre service ne prend le relais que si elle est indisponible.";
 "ai_setup_use_own_service" = "Utiliser mon service";
 "ai_provider_state_needs_key" = "Clé API requise";
 "ai_provider_state_needs_model" = "Modèle requis";
 "ai_provider_state_ready" = "Prêt";
 "ai_provider_state_disabled" = "Désactivé";
 "ai_provider_enabled" = "Utiliser ce service";
-"ai_primuse_relay_ready" = "L’expérience d’IA intégrée est prête";
+"ai_primuse_relay_ready" = "L’expérience de Primuse AI est prête";
 "search_ai_success_format" = "%@ est actif — %d correspondances intelligentes";
 "search_ai_no_matches_format" = "%@ a répondu, mais aucun titre ne correspond";
 "search_ai_failed" = "La recherche intelligente a échoué. La recherche normale reste disponible.";
@@ -4155,7 +4155,7 @@
 "lyrics_romanization_ai_not_ready_title" = "La romanisation intelligente n'est pas encore prête";
 "lyrics_romanization_ai_uses_local_meanwhile" = "En attendant, la romanisation est générée sur cet appareil.";
 "lyrics_romanization_ai_builtin_unsupported_title" = "Romanisation sur cet appareil";
-"lyrics_romanization_ai_builtin_unsupported" = "L'IA intégrée ne prend pas encore en charge la romanisation ; elle est donc générée sur cet appareil.";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI ne prend pas encore en charge la romanisation ; elle est donc générée sur cet appareil.";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "Non configuré";
 "lyrics_romanization_google_not_configured_detail" = "Aucune clé de compte de service n'a encore été importée.";
@@ -4209,16 +4209,16 @@
 "lyrics_transcription_saved" = "Réglages de transcription enregistrés.";
 "lyrics_transcription_configure" = "Configurer";
 "lyrics_transcription_service" = "Service";
-"lyrics_transcription_service_builtin" = "IA intégrée";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "Ma clé API Google";
-"lyrics_transcription_builtin_footer" = "Le morceau est d’abord converti sur cet appareil en un petit fichier audio, puis envoyé à l’IA intégrée et transcrit par le modèle de transcription de Google ; l’audio envoyé est supprimé aussitôt après. Le nombre de morceaux transcrits par jour dépend de votre forfait, jusqu’à 10 minutes par morceau.";
-"lyrics_transcription_builtin_needs_relay" = "Activez l’IA intégrée dans « Fonctions intelligentes » pour l’utiliser pour la transcription de morceaux.";
-"lyrics_transcription_builtin_not_offered" = "L’IA intégrée ne propose pas encore la transcription de morceaux. Vous pouvez utiliser votre propre clé API Google en attendant.";
-"lyrics_transcription_builtin_not_in_plan" = "Votre formule actuelle n’inclut pas la transcription de morceaux par l’IA intégrée. Vous pouvez utiliser votre propre clé API Google à la place.";
+"lyrics_transcription_builtin_footer" = "Le morceau est d’abord converti sur cet appareil en un petit fichier audio, puis envoyé à Primuse AI et transcrit par le modèle de transcription de Google ; l’audio envoyé est supprimé aussitôt après. Le nombre de morceaux transcrits par jour dépend de votre forfait, jusqu’à 10 minutes par morceau.";
+"lyrics_transcription_builtin_needs_relay" = "Activez Primuse AI dans « Fonctions intelligentes » pour l’utiliser pour la transcription de morceaux.";
+"lyrics_transcription_builtin_not_offered" = "Primuse AI ne propose pas encore la transcription de morceaux. Vous pouvez utiliser votre propre clé API Google en attendant.";
+"lyrics_transcription_builtin_not_in_plan" = "Votre formule actuelle n’inclut pas la transcription de morceaux par Primuse AI. Vous pouvez utiliser votre propre clé API Google à la place.";
 "ai_audio_transcription_limit_reached" = "Vous avez utilisé toutes les transcriptions de morceaux d’aujourd’hui. Réessayez demain ou passez à votre propre clé API Google dans les réglages.";
 "ai_audio_transcription_monthly_limit_reached" = "Vous avez utilisé toutes les transcriptions de morceaux de ce mois. Elles reviennent le mois prochain, ou passez à votre propre clé API Google dans les réglages.";
 "ai_audio_transcription_not_in_plan" = "Votre formule actuelle n’inclut pas la transcription de morceaux. Vous pouvez passer à votre propre clé API Google dans les réglages.";
-"ai_audio_transcription_too_long" = "L’IA intégrée ne peut transcrire que des morceaux de 10 minutes maximum.";
+"ai_audio_transcription_too_long" = "Primuse AI ne peut transcrire que des morceaux de 10 minutes maximum.";
 
 // macOS settings and shared labels
 "Audio Output" = "Sortie audio";
@@ -4285,13 +4285,13 @@
 "sleep_choice_off_spoken" = "annulée";
 "intent_podcast_needs_app_format" = "Ouvrez Primuse et confirmez la connexion pour lire « %@ ».";
 "Radio playback was cancelled." = "La lecture de la radio a été annulée.";
-"ai_primuse_relay_test_connection" = "Tester le service intégré";
+"ai_primuse_relay_test_connection" = "Tester la connexion";
 "ai_primuse_relay_test_footer" = "Le test envoie uniquement une phrase fixe. Il ne lit ni les recherches, ni les paroles, ni la bibliothèque, ni l’historique d’écoute et ne modifie aucun réglage.";
-"ai_primuse_relay_test_not_run" = "Service intégré non testé";
-"ai_primuse_relay_test_running" = "Vérification du service intégré…";
-"ai_primuse_relay_test_success_app_attest" = "Service intégré connecté";
+"ai_primuse_relay_test_not_run" = "Primuse AI non testé";
+"ai_primuse_relay_test_running" = "Vérification du Primuse AI…";
+"ai_primuse_relay_test_success_app_attest" = "Primuse AI connecté";
 "ai_primuse_relay_test_success_app_attest_detail" = "Cet appareil a réussi la vérification App Attest.";
-"ai_primuse_relay_test_success_storekit" = "Service intégré disponible (vérification de l’appareil dégradée)";
+"ai_primuse_relay_test_success_storekit" = "Primuse AI disponible (vérification de l’appareil dégradée)";
 "ai_primuse_relay_test_success_storekit_detail" = "App Attest est indisponible ; la vérification utilise maintenant l’App Store.";
 "ai_primuse_relay_failure_region_title" = "Restriction régionale";
 "ai_primuse_relay_failure_registration_title" = "Échec de l’enregistrement de l’appareil";
@@ -4303,12 +4303,12 @@
 "ai_primuse_relay_diagnostic_storekit_cancelled_detail" = "La vérification App Store a été annulée. Relancez le test et terminez la connexion système.";
 "ai_primuse_relay_diagnostic_app_attest_detail" = "Primuse a réenregistré automatiquement cet appareil et réessayé une fois. Vérifiez que l’app est signée avec un profil récent incluant App Attest, installez la nouvelle version, puis réessayez.";
 "ai_primuse_relay_diagnostic_credential_detail" = "L’identifiant local de l’appareil n’a pas pu être lu ou enregistré. Primuse le recréera au prochain test ; vérifiez l’accès au trousseau si le problème persiste.";
-"ai_primuse_relay_diagnostic_region_detail" = "Le service intégré n’est pas disponible dans la région actuelle de l’App Store ; aucune requête de relais n’a donc été envoyée.";
+"ai_primuse_relay_diagnostic_region_detail" = "Le Primuse AI n’est pas disponible dans la région actuelle de l’App Store ; aucune requête de relais n’a donc été envoyée.";
 "ai_primuse_relay_diagnostic_registration_detail" = "Cette installation n’a pas pu créer d’identifiant d’appareil fiable. Réinstallez une version signée à jour, puis réessayez.";
 "ai_primuse_relay_diagnostic_auth_detail" = "Primuse a réenregistré l’installation et réessayé une fois, mais le service refuse toujours cet identifiant.";
-"ai_primuse_relay_diagnostic_network_detail" = "Le service intégré est inaccessible. Vérifiez le réseau et le DNS, puis réessayez.";
-"ai_primuse_relay_diagnostic_upstream_detail" = "La vérification de l’appareil a réussi, mais le service intégré ou son fournisseur de modèle n’a pas pu terminer la requête.";
-"ai_primuse_relay_fallback_provider_format" = "Le service intégré est indisponible. Le repli vers « %@ » a été vérifié.";
+"ai_primuse_relay_diagnostic_network_detail" = "Le Primuse AI est inaccessible. Vérifiez le réseau et le DNS, puis réessayez.";
+"ai_primuse_relay_diagnostic_upstream_detail" = "La vérification de l’appareil a réussi, mais le Primuse AI ou son fournisseur de modèle n’a pas pu terminer la requête.";
+"ai_primuse_relay_fallback_provider_format" = "Le Primuse AI est indisponible. Le repli vers « %@ » a été vérifié.";
 "ai_primuse_relay_fallback_local" = "Aucun service distant de repli n’est disponible. La recherche, les recommandations et la lecture locales restent disponibles.";
 
 // MARK: - Navigation mode
@@ -5330,8 +5330,8 @@
 "tag_tidy_ai_section" = "Suggestions de l’IA";
 "tag_tidy_ask_ai" = "Demander aussi au service d’IA";
 "tag_tidy_ai_found" = "Suggérées par l’IA";
-"tag_tidy_ai_unavailable" = "Activez l’IA intégrée (ou configurez votre propre service d’IA) et autorisez l’envoi dans Fonctions intelligentes : l’IA pourra aussi corriger le texte illisible que cet appareil ne sait pas restaurer, la casse, les lettres pleine chasse et les fautes de frappe.";
-"tag_tidy_ai_footer_format" = "Les titres, artistes, albums et noms de fichiers de %lld morceaux au plus sont envoyés au service d’IA, d’abord à l’IA intégrée si elle est activée. Il ne fait que suggérer ; vous vérifiez tout avant l’écriture.";
+"tag_tidy_ai_unavailable" = "Activez Primuse AI (ou configurez votre propre service d’IA) et autorisez l’envoi dans Fonctions intelligentes : l’IA pourra aussi corriger le texte illisible que cet appareil ne sait pas restaurer, la casse, les lettres pleine chasse et les fautes de frappe.";
+"tag_tidy_ai_footer_format" = "Les titres, artistes, albums et noms de fichiers de %lld morceaux au plus sont envoyés au service d’IA, d’abord à Primuse AI si elle est activée. Il ne fait que suggérer ; vous vérifiez tout avant l’écriture.";
 "tag_tidy_ai_done_format" = "Suggestions de %@";
 "tag_tidy_ai_partial_format" = "%lld lots sans réponse ont été ignorés.";
 "tag_reason_whitespace" = "Espaces en trop";
@@ -5349,7 +5349,7 @@
 "tag_tidy_library_footer" = "Repère le texte illisible, les noms de sites, les valeurs par défaut, les titres qui répètent l’artiste, les numéros de copie « (1) » en trop, etc. ; avec l’IA, corrige aussi les graphies irrégulières comme la casse ou les lettres pleine chasse. Tout est d’abord listé pour confirmation ; seul ce que vous cochez est écrit, et c’est annulable.";
 "tag_tidy_library_checked" = "Morceaux vérifiés";
 "tag_reason_encoding_repair" = "Texte illisible, redécodé depuis les octets d’origine";
-"tag_tidy_ai_relay_stopped_format" = "L’IA intégrée ne peut plus rien traiter pour le moment (le quota du jour est peut-être épuisé) ; %lld lots n’ont reçu aucune suggestion.";
+"tag_tidy_ai_relay_stopped_format" = "Primuse AI ne peut plus rien traiter pour le moment (le quota du jour est peut-être épuisé) ; %lld lots n’ont reçu aucune suggestion.";
 "tag_tidy_ai_consent_needed" = "Pour que l’IA y jette un œil, autorisez d’abord l’envoi de contenu aux services d’IA (le même réglage que dans Fonctions intelligentes).";
 "tag_tidy_ai_allow_consent" = "Autoriser et demander à l’IA";
 "tag_tidy_ai_consent_failed" = "Impossible d’enregistrer. Autorisez l’envoi dans Fonctions intelligentes.";
@@ -5702,15 +5702,15 @@
 "transcript_generation_engine_section" = "Reconnaissance";
 "transcript_generation_engine_on_device" = "Sur cet appareil";
 "transcript_generation_engine_on_device_detail" = "Reconnaissance vocale d’Apple, hors ligne sur cet appareil. Gratuite, l’audio ne quitte pas l’appareil, quelle que soit la durée.";
-"transcript_generation_engine_built_in" = "IA intégrée";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "Envoie l’audio par parties au service d’IA de Primuse, qui détecte la langue. Chaque partie (10 minutes max.) compte une fois dans votre quota.";
 "transcript_generation_engine_own_key" = "Votre clé Google";
 "transcript_generation_engine_own_key_detail" = "Utilise la clé Google et le modèle de transcription de Transcription de morceaux, par parties. Facturé aux tarifs de Google.";
 "transcript_generation_on_device_unavailable" = "Nécessite iOS 26, macOS 26 ou une version ultérieure sur un appareil compatible avec la reconnaissance vocale d’Apple.";
-"transcript_generation_built_in_off" = "L’IA intégrée est désactivée.";
-"transcript_generation_device_unsupported" = "L’IA intégrée n’est pas disponible sur cet appareil.";
+"transcript_generation_built_in_off" = "Primuse AI est désactivée.";
+"transcript_generation_device_unsupported" = "Primuse AI n’est pas disponible sur cet appareil.";
 "transcript_generation_region_restricted" = "Ce service n’est pas disponible dans votre région.";
-"transcript_generation_built_in_not_offered" = "L’IA intégrée ne propose pas la génération de transcriptions pour le moment.";
+"transcript_generation_built_in_not_offered" = "Primuse AI ne propose pas la génération de transcriptions pour le moment.";
 "transcript_generation_built_in_not_in_plan" = "Votre forfait n’inclut pas la génération de transcriptions. Utilisez plutôt la reconnaissance sur l’appareil ou votre propre clé Google.";
 "transcript_generation_own_key_not_configured" = "Configurez d’abord une clé Google et un modèle de transcription dans Transcription de morceaux.";
 "transcript_generation_open_settings" = "Ouvrir les réglages";
@@ -6311,9 +6311,9 @@
 "ai_song_discovery_artist_in_library" = "Artiste dans votre bibliothèque";
 "ai_song_discovery_copy_title" = "Copier le titre";
 "ai_song_discovery_copy_title_artist" = "Copier le titre et l’artiste";
-"ai_song_discovery_not_configured" = "Aucun service d’IA disponible. Activez l’IA intégrée ou ajoutez votre propre service dans les réglages IA, puis réessayez.";
+"ai_song_discovery_not_configured" = "Aucun service d’IA disponible. Activez Primuse AI ou ajoutez votre propre service dans les réglages IA, puis réessayez.";
 "ai_song_discovery_needs_consent" = "Les suggestions envoient les genres et noms d’artistes de votre bibliothèque à un service d’IA : autorisez d’abord l’envoi de contenu.";
-"ai_song_discovery_builtin_not_offered" = "L’IA intégrée ne peut pas encore suggérer de titres hors de votre bibliothèque. Vous pouvez ajouter votre propre service d’IA dans les réglages IA.";
+"ai_song_discovery_builtin_not_offered" = "Primuse AI ne peut pas encore suggérer de titres hors de votre bibliothèque. Vous pouvez ajouter votre propre service d’IA dans les réglages IA.";
 "ai_song_discovery_no_taste" = "Votre bibliothèque n’a pas encore de genres ou d’artistes sur lesquels s’appuyer.";
 "ai_song_discovery_failed_busy" = "Le service d’IA est occupé. Réessayez plus tard.";
 "ai_song_discovery_failed_minute_limit" = "Trop de requêtes. Réessayez plus tard.";
@@ -6340,8 +6340,8 @@
 "library_insight_allow_and_generate" = "Autoriser et rédiger";
 "library_insight_retry" = "Réessayer";
 "library_insight_needs_consent" = "La présentation envoie les noms de l’album, de l’artiste et des titres à un service d’IA : autorisez d’abord l’envoi de contenu.";
-"library_insight_not_configured" = "Aucun service d’IA disponible. Activez l’IA intégrée ou ajoutez votre propre service dans les réglages IA, puis réessayez.";
-"library_insight_builtin_not_offered" = "L’IA intégrée ne peut pas encore rédiger de présentations. Vous pouvez ajouter votre propre service d’IA dans les réglages IA.";
+"library_insight_not_configured" = "Aucun service d’IA disponible. Activez Primuse AI ou ajoutez votre propre service dans les réglages IA, puis réessayez.";
+"library_insight_builtin_not_offered" = "Primuse AI ne peut pas encore rédiger de présentations. Vous pouvez ajouter votre propre service d’IA dans les réglages IA.";
 "library_insight_failed_daily_limit" = "Les présentations du jour sont épuisées. Revenez demain.";
 "library_insight_failed_monthly_limit" = "Les présentations de ce mois sont épuisées. Revenez le mois prochain.";
 
@@ -6462,7 +6462,7 @@
 "stats_trait_new" = "Nouveautés";
 "stats_trait_omnivore" = "Éclectique";
 "stats_trait_vintage" = "Classiques";
-"stats_recap_mood_not_offered" = "L’IA intégrée ne propose pas encore cette lecture. Dans « Fonctions intelligentes », vous pouvez confier l’humeur d’écoute à votre propre service d’IA.";
+"stats_recap_mood_not_offered" = "Primuse AI ne propose pas encore cette lecture. Dans « Fonctions intelligentes », vous pouvez confier l’humeur d’écoute à votre propre service d’IA.";
 "stats_recap_mood_failed" = "La lecture n’a pas abouti cette fois ; ceci se base sur vos habitudes d’écoute.";
 
 // MARK: - Offline Downloads
@@ -6495,7 +6495,7 @@
 "ai_recommendation_refresh_hourly" = "Toutes les heures";
 "ai_recommendation_refresh_six_hours" = "Toutes les 6 heures";
 "ai_recommendation_refresh_daily" = "Une fois par jour";
-"ai_recommendation_refresh_footer" = "Définit la fréquence à laquelle les recommandations par situation interrogent à nouveau le service intelligent. Automatique : toutes les 6 heures avec l’IA intégrée, en temps réel pendant l’écoute avec votre propre service. Pendant l’intervalle, rouvrir l’app ou changer de page réutilise le dernier résultat ; vous pouvez régénérer à tout moment depuis la page « Recommandations ».";
+"ai_recommendation_refresh_footer" = "Définit la fréquence à laquelle les recommandations par situation interrogent à nouveau le service intelligent. Automatique : toutes les 6 heures avec Primuse AI, en temps réel pendant l’écoute avec votre propre service. Pendant l’intervalle, rouvrir l’app ou changer de page réutilise le dernier résultat ; vous pouvez régénérer à tout moment depuis la page « Recommandations ».";
 "playlist_find_prompt" = "Rechercher dans la liste";
 "filter_playlists_placeholder" = "Filtrer les listes…";
 "filter_favorites_placeholder" = "Filtrer les favoris…";
@@ -6512,16 +6512,16 @@
 "library_insight_batch_none_artist" = "Tous les artistes de cette liste ont déjà une présentation. Les artistes que l’IA ne connaissait pas et les présentations que vous avez supprimées ne sont pas complétés à nouveau.";
 "library_insight_batch_consent_title" = "Autorisation requise d’abord";
 "library_insight_batch_allow" = "Autoriser et continuer";
-"library_insight_batch_builtin_title" = "Quota d’essai limité pour l’IA intégrée";
-"library_insight_batch_builtin_message" = "L’IA intégrée est un accès d’essai gratuit. Elle ne peut rédiger qu’un nombre limité de présentations par jour et s’arrête quand le quota est épuisé. Vous pourrez continuer demain.";
+"library_insight_batch_builtin_title" = "Quota d’essai limité pour Primuse AI";
+"library_insight_batch_builtin_message" = "Primuse AI est un accès d’essai gratuit. Elle ne peut rédiger qu’un nombre limité de présentations par jour et s’arrête quand le quota est épuisé. Vous pourrez continuer demain.";
 "library_insight_batch_builtin_checking" = "Vérification du quota restant aujourd’hui…";
 "library_insight_batch_builtin_remaining_format" = "Environ %d présentations peuvent encore être rédigées aujourd’hui.";
-"library_insight_batch_builtin_exhausted" = "Le quota de l’IA intégrée est épuisé pour aujourd’hui.";
-"library_insight_batch_builtin_start" = "Continuer avec l’IA intégrée";
+"library_insight_batch_builtin_exhausted" = "Le quota de Primuse AI est épuisé pour aujourd’hui.";
+"library_insight_batch_builtin_start" = "Continuer avec Primuse AI";
 "library_insight_batch_builtin_then_own_format" = "Quand le quota sera épuisé, « %@ » prendra le relais.";
 "library_insight_batch_own_title" = "Recommandé : votre propre service d’IA";
-"library_insight_batch_own_guide_format" = "Ajoutez votre propre service d’IA et sa clé API dans « %1$@ », puis confiez-lui « %3$@ » dans « %2$@ ». Les présentations ne dépendront plus du quota de l’IA intégrée.";
-"library_insight_batch_own_route_format" = "Vous avez déjà ajouté « %1$@ ». Confiez-lui « %3$@ » dans « %2$@ » et les présentations n’utiliseront plus le quota de l’IA intégrée.";
+"library_insight_batch_own_guide_format" = "Ajoutez votre propre service d’IA et sa clé API dans « %1$@ », puis confiez-lui « %3$@ » dans « %2$@ ». Les présentations ne dépendront plus du quota de Primuse AI.";
+"library_insight_batch_own_route_format" = "Vous avez déjà ajouté « %1$@ ». Confiez-lui « %3$@ » dans « %2$@ » et les présentations n’utiliseront plus le quota de Primuse AI.";
 "library_insight_batch_open_add_service" = "Ajouter votre propre service d’IA";
 "library_insight_batch_open_routes" = "Changer le service responsable";
 "library_insight_batch_use_own_format" = "Utiliser « %@ » cette fois";
@@ -6529,7 +6529,7 @@
 "library_insight_batch_start" = "Démarrer";
 "library_insight_batch_progress_format" = "Complétion des présentations : %1$d/%2$d";
 "library_insight_batch_using_format" = "Utilisation de %@";
-"library_insight_batch_switched_format" = "Quota de l’IA intégrée épuisé, poursuite avec %@";
+"library_insight_batch_switched_format" = "Quota de Primuse AI épuisé, poursuite avec %@";
 "library_insight_batch_waiting_format" = "Le service demande d’attendre. Reprise dans %d s";
 "library_insight_batch_stop" = "Arrêter";
 "library_insight_batch_finished" = "Présentations complétées";
@@ -6919,15 +6919,15 @@
 "ai_redeem_error_expired" = "Ce code a expiré.";
 "ai_redeem_error_revoked" = "Ce code n’est plus valable.";
 "ai_redeem_error_rate_limited %@" = "Trop de tentatives erronées aujourd’hui. Réessayez après %@.";
-"ai_redeem_error_unavailable" = "L’IA intégrée n’accepte pas encore les codes. Réessayez plus tard.";
-"ai_redeem_error_network" = "Impossible de joindre le service d’IA intégrée. Vérifiez votre connexion et réessayez.";
+"ai_redeem_error_unavailable" = "Primuse AI n’accepte pas encore les codes. Réessayez plus tard.";
+"ai_redeem_error_network" = "Impossible de joindre le service de Primuse AI. Vérifiez votre connexion et réessayez.";
 "ai_redeem_error_other %@" = "Le code n’a pas pu être utilisé (%@). Réessayez plus tard.";
 "artwork_apply_to_album_songs" = "Utiliser aussi pour les morceaux de l’album";
 "artwork_apply_to_album_songs_footer" = "Si cette option est activée, l’image importée ou choisie est aussi attribuée à chaque morceau de cet album : elle est écrite dans le fichier si la source le permet et affichée dans Primuse dans tous les cas. Choisir « Automatique » ne modifie pas les morceaux.";
 "artwork_applying_to_songs_format" = "Mise à jour des pochettes : %1$d sur %2$d";
 "artwork_apply_to_songs_failed_format" = "%d morceaux n’ont pas pu recevoir la nouvelle pochette.";
-"ai_consent_title" = "Avant d’utiliser l’IA intégrée";
-"ai_consent_lead" = "Les fonctions intelligentes s’appuient sur un modèle d’IA pour comprendre votre musique. L’IA intégrée envoie au serveur de Primuse les quelques bribes de texte dont une fonction a besoin ; le serveur les transmet à un modèle d’IA, puis vous rapporte le résultat. Comme ce contenu quitte votre appareil, nous préférons d’abord avoir votre accord.";
+"ai_consent_title" = "Avant d’utiliser Primuse AI";
+"ai_consent_lead" = "Les fonctions intelligentes s’appuient sur un modèle d’IA pour comprendre votre musique. Primuse AI envoie au serveur de Primuse les quelques bribes de texte dont une fonction a besoin ; le serveur les transmet à un modèle d’IA, puis vous rapporte le résultat. Comme ce contenu quitte votre appareil, nous préférons d’abord avoir votre accord.";
 "ai_consent_point_minimal_title" = "Seulement le nécessaire";
 "ai_consent_point_minimal_detail" = "Par exemple des titres de morceaux, des noms d’artistes, ce que vous saisissez dans la recherche ou des paroles. Vos fichiers musicaux, chemins de dossiers et mots de passe ne sont jamais envoyés.";
 "ai_consent_point_retention_title" = "Rien n’est conservé sur notre serveur";
@@ -6952,10 +6952,10 @@
 "ai_consent_decline" = "Plus tard";
 "ai_consent_withdraw" = "Retirer le consentement";
 "ai_consent_save_failed" = "Impossible d’enregistrer ce choix. Réessayez plus tard.";
-"ai_consent_pending_title" = "Encore une étape pour l’IA intégrée";
+"ai_consent_pending_title" = "Encore une étape pour Primuse AI";
 "ai_consent_pending_detail" = "Voyez ce qu’elle envoie. Elle fonctionne dès que vous acceptez, et n’envoie rien d’ici là.";
 "ai_consent_pending_action" = "Consulter";
-"ai_consent_privacy_row" = "Données utilisées par l’IA intégrée";
+"ai_consent_privacy_row" = "Données utilisées par Primuse AI";
 "ai_consent_status_agreed" = "Accepté";
 "ai_consent_status_not_agreed" = "Non accepté";
 
@@ -7057,9 +7057,9 @@
 "lyrics_translation_offline_done" = "Traduit avec un pack hors ligne";
 "lyrics_translation_offline_needs_pack_format" = "Ce titre nécessite le pack hors ligne « %@ »";
 "lyrics_translation_offline_unsupported" = "Les packs hors ligne ne peuvent pas traduire la langue de ce titre. Essayez plutôt la traduction intelligente.";
-"lyrics_translation_ai_needs_builtin_consent" = "L'IA intégrée est sélectionnée. Aucune parole n'est envoyée tant que vous n'avez pas consulté et accepté.";
+"lyrics_translation_ai_needs_builtin_consent" = "Primuse AI est sélectionnée. Aucune parole n'est envoyée tant que vous n'avez pas consulté et accepté.";
 "lyrics_translation_ai_needs_remote_consent" = "L'envoi de contenu aux services d'IA n'est pas encore autorisé, aucune parole n'est donc envoyée. Une fois autorisé, les autres fonctions intelligentes envoient aussi du contenu selon leurs propres réglages.";
-"lyrics_translation_ai_no_service" = "Aucun service d'IA disponible : activez l'IA intégrée ou ajoutez votre propre service et choisissez un modèle.";
+"lyrics_translation_ai_no_service" = "Aucun service d'IA disponible : activez Primuse AI ou ajoutez votre propre service et choisissez un modèle.";
 "lyrics_translation_ai_request_failed" = "La traduction intelligente a échoué cette fois ; les lignes restantes ont été confiées à une autre méthode.";
 "lyrics_translation_off_status" = "La traduction des paroles est désactivée";
 "lyrics_translation_preparing" = "Préparation de la traduction";
@@ -7067,7 +7067,7 @@
 "lyrics_translation_mode_smart" = "Traduction intelligente";
 "lyrics_translation_mode_offline" = "Packs hors ligne";
 "lyrics_translation_mode_off" = "Désactivée";
-"lyrics_translation_tv_mode_smart_footer" = "Les paroles sont envoyées au service choisi pour la traduction des paroles dans Fonctions intelligentes : IA intégrée ou votre propre service. Les lignes non traduites passent aux packs hors ligne.";
+"lyrics_translation_tv_mode_smart_footer" = "Les paroles sont envoyées au service choisi pour la traduction des paroles dans Fonctions intelligentes : Primuse AI ou votre propre service. Les lignes non traduites passent aux packs hors ligne.";
 "lyrics_translation_tv_mode_offline_footer" = "Traduit sur cet Apple TV sans connexion. Téléchargez le pack hors ligne correspondant avant de traduire une langue pour la première fois.";
 "lyrics_translation_ai_ready" = "La traduction intelligente est prête : les paroles sont envoyées au service choisi pour la traduction des paroles.";
 "lyrics_translation_ai_allow_sending" = "Autoriser l'envoi de contenu";
@@ -7076,7 +7076,7 @@
 "lyrics_translation_tv_open_panel_hint" = "Via Traduction des paroles dans Plus";
 "lyrics_translation_ai_fell_back_offline" = "Traduction intelligente non utilisée ; les packs hors ligne ont pris le relais";
 "lyrics_translation_use_smart" = "Traduire les paroles avec l'IA";
-"lyrics_translation_ai_notice_builtin_consent" = "IA intégrée non encore acceptée ; traduction système utilisée";
+"lyrics_translation_ai_notice_builtin_consent" = "Primuse AI non encore acceptée ; traduction système utilisée";
 "lyrics_translation_ai_notice_remote_consent" = "Envoi de contenu non autorisé ; traduction système utilisée";
 "lyrics_translation_ai_notice_no_service" = "Aucun service d'IA disponible ; traduction système utilisée";
 "lyrics_translation_ai_not_ready_title" = "Traduction intelligente pas encore prête";
@@ -7633,6 +7633,7 @@
 "artist_name_settings_merge_collaborative_albums" = "Fusionner les albums collaboratifs de même titre";
 "artist_name_settings_merge_same_named_albums" = "Fusionner les albums de même nom";
 
+"ai_apple_service_name" = "Apple Intelligence";
 "ai_apple_unavailable" = "Apple Intelligence est indisponible sur cet appareil ou dans sa région actuelle.";
 "ai_apple_not_ready" = "Apple Intelligence n’est pas prêt. Activez-le dans les réglages système et attendez la fin de la préparation.";
 "ai_apple_permission_missing" = "Cette version ne dispose pas de l’accès à Private Cloud Compute. Installez une version signée avec la capacité approuvée.";

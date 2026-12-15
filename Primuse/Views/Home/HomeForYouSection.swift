@@ -655,7 +655,7 @@ struct HomeIntelligenceHintCard: View {
             return true
         }
         #endif
-        return AIHomeHintPolicy.shouldShow(
+        return intelligence.settingsStore.prefersPrimuseAI && AIHomeHintPolicy.shouldShow(
             dismissed: dismissed,
             exposesRemoteConfiguration: intelligence.shouldExposeRemoteConfiguration,
             relaySupportedOnDevice: PrimuseAIRelayClient.isSupportedOnCurrentDevice,

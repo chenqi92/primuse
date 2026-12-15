@@ -88,7 +88,7 @@ final class HomeHeroRecommendationModel {
         let settingsRevision = intelligence.settingsStore.revision
         let regionRevision = intelligence.regionAvailability.revision
         let usesAI = recommendationLoader != nil || intelligence.isPersonalizedRecommendationsConfigured
-        let routingSignature = "\(intelligence.settingsStore.primuseRelayEnabled)#" + intelligence.settingsStore.providerSet
+        let routingSignature = "\(intelligence.settingsStore.prefersPrimuseAI)#" + intelligence
             .routedProviders(for: .recommendations).map { "\($0.id):\($0.generationModel)" }.joined(separator: "|")
         let settingsChanged = loadedSettingsRevision.map { $0 != settingsRevision } ?? false
         let regionChanged = loadedRegionRevision.map { $0 != regionRevision } ?? false

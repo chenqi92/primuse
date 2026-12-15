@@ -1635,7 +1635,7 @@
 "home_for_you_title" = "추천 항목";
 "home_for_you_ai_badge" = "지능형";
 "ai_home_hint_title" = "지능형 추천을 켜고 기분과 상황에 맞게 곡을 골라 보세요";
-"ai_home_hint_detail" = "내장 AI를 사용하며 검색어와 간단한 감상 취향을 전송합니다";
+"ai_home_hint_detail" = "Primuse AI를 사용하며 검색어와 간단한 감상 취향을 전송합니다";
 "ai_home_hint_enable" = "켜기";
 "ai_home_hint_learn_more" = "자세히 보기";
 "ai_home_hint_dismiss" = "다시 표시 안 함";
@@ -3702,7 +3702,7 @@
 "ai_privacy_footer" = "API 키는 키체인에 저장됩니다. 추천에는 파일 경로, 전체 청취 기록 또는 오디오가 포함되지 않으며 로컬 HTTP는 별도 허용이 필요합니다.";
 "ai_enable_recommendations" = "지능형 상황별 추천";
 "ai_capabilities_footer" = "검색은 설명형 질의를 확장하고 추천은 기기 내 후보만 재정렬합니다. 서비스 오류가 추천이나 재생을 중단하지 않습니다.";
-"ai_settings_engine_builtin" = "내장 AI";
+"ai_settings_engine_builtin" = "Primuse AI";
 "ai_settings_engine_own_format" = "내 AI 서비스 · %@";
 "ai_settings_engine_offline" = "오프라인 팩(가사 번역 전용)";
 "ai_settings_engine_none" = "꺼짐";
@@ -3734,7 +3734,7 @@
 "ai_service_switcher" = "서비스 전환";
 "ai_service_manage_section" = "관리";
 "ai_feature_listening_intents" = "‘바로 듣기’의 ‘나를 위한’";
-"ai_builtin_service_footer" = "내장 AI는 Primuse가 제공하는 무료 체험 채널로, 지능형 기능으로 무엇을 할 수 있는지 먼저 알아보기 위한 것이며 계속 의존하기에는 적합하지 않습니다. 사용자 수, 서버 대역폭, 상위 서비스의 속도 제한 때문에 느려지거나 일시적으로 사용할 수 없을 수 있으며, 앞으로 무료 채널을 찾지 못하면 종료되거나 AI 이용료를 따로 받게 될 수 있습니다.\n\n‘서비스’에서 자신의 API 키를 입력한 다음 ‘기본값’을 내 서비스로 바꾸는 것을 권장합니다. 기능은 완전히 같고, 대개 더 빠르고 안정적입니다.";
+"ai_builtin_service_footer" = "Primuse AI는 Primuse가 제공하는 무료 체험 채널로, 지능형 기능으로 무엇을 할 수 있는지 먼저 알아보기 위한 것이며 계속 의존하기에는 적합하지 않습니다. 사용자 수, 서버 대역폭, 상위 서비스의 속도 제한 때문에 느려지거나 일시적으로 사용할 수 없을 수 있으며, 앞으로 무료 채널을 찾지 못하면 종료되거나 AI 이용료를 따로 받게 될 수 있습니다.\n\n‘서비스’에서 자신의 API 키를 입력한 다음 ‘기본값’을 내 서비스로 바꾸는 것을 권장합니다. 기능은 완전히 같고, 대개 더 빠르고 안정적입니다.";
 "ai_models_routing_footer" = "모델을 여러 개 추가하면 ‘기능’에서 기능마다 다른 모델을 맡길 수 있습니다. 예를 들어 번역은 빠른 모델, 소개는 성능 좋은 모델에 맡길 수 있습니다.";
 "ai_recommendation_unit" = "추천 단위";
 "ai_recommendation_unit_songs" = "노래";
@@ -3865,26 +3865,26 @@
 "ai_compatibility_gemini" = "Gemini generateContent(네이티브)";
 "ai_provider_region_blocked" = "이 서비스는 현재 스토어 지역에서 사용할 수 없습니다. 설정은 유지되지만 요청은 전송되지 않습니다.";
 "ai_service_address" = "서비스 주소";
-"ai_primuse_relay_name" = "Primuse 내장 AI";
-"ai_primuse_relay_enabled" = "내장 AI 체험 사용";
+"ai_primuse_relay_name" = "Primuse AI";
+"ai_primuse_relay_enabled" = "이 서비스 사용";
 "ai_primuse_relay_consent_required" = "사용할 AI 기능을 선택하고 해당 데이터 전송 권한을 허용하세요";
-"ai_primuse_relay_section" = "내장 AI 체험";
-"ai_primuse_relay_footer" = "내장 AI는 Primuse가 제공하는 무료 체험 채널로, 지능형 기능으로 무엇을 할 수 있는지 먼저 알아보기 위한 것이며 계속 의존하기에는 적합하지 않습니다. 사용자 수, 서버 대역폭, 상위 서비스의 속도 제한 때문에 느려지거나 일시적으로 사용할 수 없을 수 있으며, 앞으로 무료 채널을 찾지 못하면 종료되거나 AI 이용료를 따로 받게 될 수 있습니다.\n\n‘내 AI 서비스’에서 자신의 API 키를 입력한 다음 내장 AI를 끄는 것을 권장합니다. 기능은 완전히 같고, 대개 더 빠르고 안정적입니다.";
-"ai_primuse_relay_unsupported" = "이 기기에서는 App Attest로 내장 AI 접근을 확인할 수 없습니다.";
-"ai_provider_list_relay_hint" = "내장 AI가 켜져 있으면 먼저 사용되고, 여기의 서비스는 예비로만 쓰입니다. 서비스를 선택해 API 키를 입력한 뒤 내장 AI를 끄면 내 서비스를 바로 사용합니다.";
+"ai_primuse_relay_section" = "Primuse AI";
+"ai_primuse_relay_footer" = "Primuse AI는 Primuse가 제공하는 무료 체험 채널로, 지능형 기능으로 무엇을 할 수 있는지 먼저 알아보기 위한 것이며 계속 의존하기에는 적합하지 않습니다. 사용자 수, 서버 대역폭, 상위 서비스의 속도 제한 때문에 느려지거나 일시적으로 사용할 수 없을 수 있으며, 앞으로 무료 채널을 찾지 못하면 종료되거나 AI 이용료를 따로 받게 될 수 있습니다.\n\n‘내 AI 서비스’에서 자신의 API 키를 입력한 다음 Primuse AI를 끄는 것을 권장합니다. 기능은 완전히 같고, 대개 더 빠르고 안정적입니다.";
+"ai_primuse_relay_unsupported" = "이 기기에서는 App Attest로 Primuse AI 접근을 확인할 수 없습니다.";
+"ai_provider_list_relay_hint" = "Primuse AI가 켜져 있으면 먼저 사용되고, 여기의 서비스는 예비로만 쓰입니다. 서비스를 선택해 API 키를 입력한 뒤 Primuse AI를 끄면 내 서비스를 바로 사용합니다.";
 "ai_provider_list_tap_hint" = "서비스를 선택하면 API 키를 입력하고 모델을 고를 수 있습니다.";
 "ai_setup_needs_service_title" = "사용할 수 있는 AI 서비스가 아직 없습니다";
 "ai_setup_needs_service_detail" = "AI 제공업체의 API 키를 입력해야 지능형 기능을 사용할 수 있습니다.";
 "ai_setup_configure_action" = "API 키 입력";
 "ai_setup_relay_first_title" = "내 AI 서비스를 사용할 수 있습니다";
-"ai_setup_relay_first_detail" = "내장 AI가 켜져 있으면 먼저 사용되고, 내 서비스는 내장 AI를 쓸 수 없을 때만 이어받습니다.";
+"ai_setup_relay_first_detail" = "Primuse AI가 켜져 있으면 먼저 사용되고, 내 서비스는 Primuse AI를 쓸 수 없을 때만 이어받습니다.";
 "ai_setup_use_own_service" = "내 서비스로 전환";
 "ai_provider_state_needs_key" = "API 키 필요";
 "ai_provider_state_needs_model" = "모델 선택 필요";
 "ai_provider_state_ready" = "사용 가능";
 "ai_provider_state_disabled" = "꺼짐";
 "ai_provider_enabled" = "이 서비스 사용";
-"ai_primuse_relay_ready" = "내장 AI 체험을 사용할 수 있습니다";
+"ai_primuse_relay_ready" = "Primuse AI 체험을 사용할 수 있습니다";
 "search_ai_success_format" = "%@ 활성화됨 — 지능형 일치 항목 %d개";
 "search_ai_no_matches_format" = "%@가 응답했지만 보관함에 일치하는 곡이 없습니다";
 "search_ai_failed" = "지능형 검색에 실패했습니다. 일반 검색 결과는 그대로 사용할 수 있습니다.";
@@ -4155,7 +4155,7 @@
 "lyrics_romanization_ai_not_ready_title" = "지능형 로마자 생성을 아직 사용할 수 없음";
 "lyrics_romanization_ai_uses_local_meanwhile" = "그동안 로마자는 이 기기에서 생성합니다.";
 "lyrics_romanization_ai_builtin_unsupported_title" = "이 기기에서 생성 중";
-"lyrics_romanization_ai_builtin_unsupported" = "내장 AI가 아직 로마자를 지원하지 않아 이 기기에서 생성합니다.";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI가 아직 로마자를 지원하지 않아 이 기기에서 생성합니다.";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "설정 안 됨";
 "lyrics_romanization_google_not_configured_detail" = "아직 서비스 계정 키를 가져오지 않았습니다.";
@@ -4209,16 +4209,16 @@
 "lyrics_transcription_saved" = "곡 받아쓰기 설정을 저장했습니다.";
 "lyrics_transcription_configure" = "구성";
 "lyrics_transcription_service" = "인식 서비스";
-"lyrics_transcription_service_builtin" = "내장 AI";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "내 Google API 키";
-"lyrics_transcription_builtin_footer" = "곡은 먼저 이 기기에서 작은 오디오 파일로 변환된 뒤 내장 AI로 보내져 Google의 받아쓰기 모델이 인식합니다. 업로드한 오디오는 인식이 끝나면 바로 삭제됩니다. 하루에 받아쓸 수 있는 곡 수는 요금제에 따라 다르며, 곡당 최대 10분입니다.";
-"lyrics_transcription_builtin_needs_relay" = "‘지능형 기능’에서 내장 AI를 켜야 곡 받아쓰기에 사용할 수 있습니다.";
-"lyrics_transcription_builtin_not_offered" = "내장 AI는 아직 곡 받아쓰기를 제공하지 않습니다. 우선 내 Google API 키를 사용할 수 있습니다.";
-"lyrics_transcription_builtin_not_in_plan" = "현재 요금제에는 내장 AI 곡 받아쓰기가 포함되어 있지 않습니다. 내 Google API 키를 대신 사용할 수 있습니다.";
+"lyrics_transcription_builtin_footer" = "곡은 먼저 이 기기에서 작은 오디오 파일로 변환된 뒤 Primuse AI로 보내져 Google의 받아쓰기 모델이 인식합니다. 업로드한 오디오는 인식이 끝나면 바로 삭제됩니다. 하루에 받아쓸 수 있는 곡 수는 요금제에 따라 다르며, 곡당 최대 10분입니다.";
+"lyrics_transcription_builtin_needs_relay" = "‘지능형 기능’에서 Primuse AI를 켜야 곡 받아쓰기에 사용할 수 있습니다.";
+"lyrics_transcription_builtin_not_offered" = "Primuse AI는 아직 곡 받아쓰기를 제공하지 않습니다. 우선 내 Google API 키를 사용할 수 있습니다.";
+"lyrics_transcription_builtin_not_in_plan" = "현재 요금제에는 Primuse AI 곡 받아쓰기가 포함되어 있지 않습니다. 내 Google API 키를 대신 사용할 수 있습니다.";
 "ai_audio_transcription_limit_reached" = "오늘의 곡 받아쓰기 횟수를 모두 사용했습니다. 내일 다시 시도하거나 설정에서 내 Google API 키로 바꾸세요.";
 "ai_audio_transcription_monthly_limit_reached" = "이번 달 곡 받아쓰기 횟수를 모두 사용했습니다. 다음 달에 다시 사용할 수 있으며, 설정에서 내 Google API 키로 바꿀 수도 있습니다.";
 "ai_audio_transcription_not_in_plan" = "현재 요금제에는 곡 받아쓰기가 포함되어 있지 않습니다. 설정에서 내 Google API 키로 바꿀 수 있습니다.";
-"ai_audio_transcription_too_long" = "내장 AI는 10분 이하의 곡만 받아쓸 수 있습니다.";
+"ai_audio_transcription_too_long" = "Primuse AI는 10분 이하의 곡만 받아쓸 수 있습니다.";
 
 // macOS settings and shared labels
 "Audio Output" = "오디오 출력";
@@ -4285,13 +4285,13 @@
 "sleep_choice_off_spoken" = "취소";
 "intent_podcast_needs_app_format" = "‘%@’을(를) 재생하려면 Primuse를 열고 연결을 허용하세요.";
 "Radio playback was cancelled." = "라디오 재생을 취소했습니다.";
-"ai_primuse_relay_test_connection" = "내장 서비스 테스트";
+"ai_primuse_relay_test_connection" = "연결 테스트";
 "ai_primuse_relay_test_footer" = "테스트는 고정된 테스트 문구만 전송합니다. 검색어, 가사, 보관함 또는 청취 기록을 읽지 않으며 설정을 변경하지 않습니다.";
-"ai_primuse_relay_test_not_run" = "내장 서비스를 아직 테스트하지 않음";
-"ai_primuse_relay_test_running" = "내장 서비스 확인 중…";
-"ai_primuse_relay_test_success_app_attest" = "내장 서비스 연결 성공";
+"ai_primuse_relay_test_not_run" = "Primuse AI를 아직 테스트하지 않음";
+"ai_primuse_relay_test_running" = "Primuse AI 확인 중…";
+"ai_primuse_relay_test_success_app_attest" = "Primuse AI 연결 성공";
 "ai_primuse_relay_test_success_app_attest_detail" = "이 기기가 App Attest 검증을 통과했습니다.";
-"ai_primuse_relay_test_success_storekit" = "내장 서비스 사용 가능(기기 검증이 대체 방식으로 전환됨)";
+"ai_primuse_relay_test_success_storekit" = "Primuse AI 사용 가능(기기 검증이 대체 방식으로 전환됨)";
 "ai_primuse_relay_test_success_storekit_detail" = "App Attest를 사용할 수 없어 App Store 기기 검증으로 전환되었습니다.";
 "ai_primuse_relay_failure_region_title" = "지역 제한";
 "ai_primuse_relay_failure_registration_title" = "기기 등록 실패";
@@ -4303,12 +4303,12 @@
 "ai_primuse_relay_diagnostic_storekit_cancelled_detail" = "App Store 검증이 취소되었습니다. 테스트를 다시 실행하고 시스템 로그인을 완료하세요.";
 "ai_primuse_relay_diagnostic_app_attest_detail" = "Primuse가 이 기기를 자동으로 다시 등록하고 한 번 재시도했습니다. 앱이 App Attest가 포함된 최신 프로파일로 서명되었는지 확인하고 새 빌드를 설치한 뒤 재시도하세요.";
 "ai_primuse_relay_diagnostic_credential_detail" = "로컬 기기 자격 증명을 읽거나 저장하지 못했습니다. 다음 테스트에서 다시 생성됩니다. 문제가 계속되면 키체인 접근을 확인하세요.";
-"ai_primuse_relay_diagnostic_region_detail" = "현재 스토어 지역에서는 내장 서비스를 사용할 수 없어 릴레이 요청을 보내지 않았습니다.";
+"ai_primuse_relay_diagnostic_region_detail" = "현재 스토어 지역에서는 Primuse AI를 사용할 수 없어 릴레이 요청을 보내지 않았습니다.";
 "ai_primuse_relay_diagnostic_registration_detail" = "현재 설치에서 신뢰할 수 있는 기기 자격 증명을 만들지 못했습니다. 최신 서명 빌드를 다시 설치한 뒤 재시도하세요.";
 "ai_primuse_relay_diagnostic_auth_detail" = "Primuse가 설치를 다시 등록하고 한 번 재시도했지만 서비스가 여전히 이 설치 자격 증명을 거부했습니다.";
-"ai_primuse_relay_diagnostic_network_detail" = "내장 서비스에 연결할 수 없습니다. 네트워크와 DNS를 확인한 뒤 재시도하세요.";
-"ai_primuse_relay_diagnostic_upstream_detail" = "기기 검증은 완료되었지만 내장 서비스 또는 모델 제공자가 요청을 완료하지 못했습니다.";
-"ai_primuse_relay_fallback_provider_format" = "내장 서비스를 사용할 수 없습니다. ‘%@’로의 대체 연결을 확인했습니다.";
+"ai_primuse_relay_diagnostic_network_detail" = "Primuse AI에 연결할 수 없습니다. 네트워크와 DNS를 확인한 뒤 재시도하세요.";
+"ai_primuse_relay_diagnostic_upstream_detail" = "기기 검증은 완료되었지만 Primuse AI 또는 모델 제공자가 요청을 완료하지 못했습니다.";
+"ai_primuse_relay_fallback_provider_format" = "Primuse AI를 사용할 수 없습니다. ‘%@’로의 대체 연결을 확인했습니다.";
 "ai_primuse_relay_fallback_local" = "사용 가능한 원격 대체 서비스가 없습니다. 로컬 검색, 추천 및 재생은 계속 사용할 수 있습니다.";
 
 // MARK: - Navigation mode
@@ -5330,8 +5330,8 @@
 "tag_tidy_ai_section" = "AI 제안";
 "tag_tidy_ask_ai" = "AI 서비스에도 요청";
 "tag_tidy_ai_found" = "AI 제안";
-"tag_tidy_ai_unavailable" = "지능형 기능 설정에서 내장 AI를 켜거나 직접 AI 서비스를 설정하고 전송을 허용하면, 이 기기에서 복원하지 못한 깨진 글자와 대소문자·전각 영문·오타 같은 표기도 AI가 고칠 수 있습니다.";
-"tag_tidy_ai_footer_format" = "최대 %lld곡의 제목, 아티스트, 앨범, 파일 이름이 AI 서비스로 전송됩니다(내장 AI가 켜져 있으면 내장 AI 먼저). AI는 제안만 하며, 기록 전에 모두 검토할 수 있습니다.";
+"tag_tidy_ai_unavailable" = "지능형 기능 설정에서 Primuse AI를 켜거나 직접 AI 서비스를 설정하고 전송을 허용하면, 이 기기에서 복원하지 못한 깨진 글자와 대소문자·전각 영문·오타 같은 표기도 AI가 고칠 수 있습니다.";
+"tag_tidy_ai_footer_format" = "최대 %lld곡의 제목, 아티스트, 앨범, 파일 이름이 AI 서비스로 전송됩니다(Primuse AI가 켜져 있으면 Primuse AI 먼저). AI는 제안만 하며, 기록 전에 모두 검토할 수 있습니다.";
 "tag_tidy_ai_done_format" = "%@의 제안";
 "tag_tidy_ai_partial_format" = "응답이 없어 %lld개 묶음을 건너뛰었습니다.";
 "tag_reason_whitespace" = "불필요한 공백";
@@ -5349,7 +5349,7 @@
 "tag_tidy_library_footer" = "깨진 글자, 사이트 이름, 자리표시 값, 아티스트 이름만 적힌 제목, 중복 파일의 \"(1)\" 번호 등을 찾습니다. AI를 쓰면 대소문자·전각 영문 같은 표기도 바로잡을 수 있습니다. 먼저 목록으로 확인하고, 선택한 항목만 기록되며 되돌릴 수 있습니다.";
 "tag_tidy_library_checked" = "검사한 곡";
 "tag_reason_encoding_repair" = "깨진 글자, 원래 바이트로 다시 디코딩";
-"tag_tidy_ai_relay_stopped_format" = "내장 AI가 지금은 더 처리할 수 없습니다(오늘 사용량을 다 썼을 수 있음). %lld개 묶음은 제안을 받지 못했습니다.";
+"tag_tidy_ai_relay_stopped_format" = "Primuse AI가 지금은 더 처리할 수 없습니다(오늘 사용량을 다 썼을 수 있음). %lld개 묶음은 제안을 받지 못했습니다.";
 "tag_tidy_ai_consent_needed" = "AI에게 맡기려면 먼저 지능형 서비스로 내용 전송을 허용해야 합니다(지능형 기능 설정과 같은 스위치).";
 "tag_tidy_ai_allow_consent" = "허용하고 AI에게 맡기기";
 "tag_tidy_ai_consent_failed" = "저장하지 못했습니다. 지능형 기능 설정에서 내용 전송을 허용해 주세요.";
@@ -5702,15 +5702,15 @@
 "transcript_generation_engine_section" = "인식 방법";
 "transcript_generation_engine_on_device" = "이 기기에서 인식";
 "transcript_generation_engine_on_device_detail" = "Apple 음성 인식으로 이 기기에서 오프라인으로 처리합니다. 무료이며 오디오가 기기 밖으로 나가지 않고 길이 제한도 없습니다.";
-"transcript_generation_engine_built_in" = "내장 AI";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "오디오를 나눠 Primuse AI 서비스로 보내며 언어는 자동으로 판별합니다. 한 부분(최대 10분)마다 한 번씩 사용량에 반영됩니다.";
 "transcript_generation_engine_own_key" = "내 Google 키";
 "transcript_generation_engine_own_key_detail" = "'곡 받아쓰기'에 설정한 Google 키와 변환 모델을 사용해 나눠서 인식합니다. 요금은 Google 가격으로 청구됩니다.";
 "transcript_generation_on_device_unavailable" = "iOS 26, macOS 26 이상과 Apple 음성 인식을 지원하는 기기가 필요합니다.";
-"transcript_generation_built_in_off" = "내장 AI가 꺼져 있습니다.";
-"transcript_generation_device_unsupported" = "이 기기에서는 내장 AI를 사용할 수 없습니다.";
+"transcript_generation_built_in_off" = "Primuse AI가 꺼져 있습니다.";
+"transcript_generation_device_unsupported" = "이 기기에서는 Primuse AI를 사용할 수 없습니다.";
 "transcript_generation_region_restricted" = "현재 지역에서는 이 서비스를 사용할 수 없습니다.";
-"transcript_generation_built_in_not_offered" = "내장 AI는 현재 텍스트 생성을 제공하지 않습니다.";
+"transcript_generation_built_in_not_offered" = "Primuse AI는 현재 텍스트 생성을 제공하지 않습니다.";
 "transcript_generation_built_in_not_in_plan" = "현재 요금제에는 텍스트 생성이 포함되어 있지 않습니다. 기기 내 인식이나 내 Google 키를 사용하세요.";
 "transcript_generation_own_key_not_configured" = "먼저 '곡 받아쓰기'에서 Google 키와 변환 모델을 설정하세요.";
 "transcript_generation_open_settings" = "설정 열기";
@@ -6311,9 +6311,9 @@
 "ai_song_discovery_artist_in_library" = "보관함에 있는 아티스트";
 "ai_song_discovery_copy_title" = "곡명 복사";
 "ai_song_discovery_copy_title_artist" = "곡명과 아티스트 복사";
-"ai_song_discovery_not_configured" = "사용할 수 있는 AI 서비스가 없습니다. 내장 AI를 켜거나 AI 설정에서 직접 서비스를 추가한 뒤 다시 시도하세요.";
+"ai_song_discovery_not_configured" = "사용할 수 있는 AI 서비스가 없습니다. Primuse AI를 켜거나 AI 설정에서 직접 서비스를 추가한 뒤 다시 시도하세요.";
 "ai_song_discovery_needs_consent" = "새 노래를 추천하려면 보관함의 장르와 아티스트 이름을 AI 서비스로 보내야 하므로 먼저 콘텐츠 전송을 허용해야 합니다.";
-"ai_song_discovery_builtin_not_offered" = "내장 AI는 아직 보관함 밖의 새 노래를 추천할 수 없습니다. AI 설정에서 직접 AI 서비스를 추가할 수 있습니다.";
+"ai_song_discovery_builtin_not_offered" = "Primuse AI는 아직 보관함 밖의 새 노래를 추천할 수 없습니다. AI 설정에서 직접 AI 서비스를 추가할 수 있습니다.";
 "ai_song_discovery_no_taste" = "참고할 장르나 아티스트가 보관함에 아직 없습니다.";
 "ai_song_discovery_failed_busy" = "AI 서비스가 혼잡합니다. 잠시 후 다시 시도하세요.";
 "ai_song_discovery_failed_minute_limit" = "요청이 너무 많습니다. 잠시 후 다시 시도하세요.";
@@ -6340,8 +6340,8 @@
 "library_insight_allow_and_generate" = "허용하고 만들기";
 "library_insight_retry" = "다시 시도";
 "library_insight_needs_consent" = "소개를 만들려면 앨범 이름, 아티스트 이름, 곡명을 AI 서비스로 보내야 하므로 먼저 콘텐츠 전송을 허용해야 합니다.";
-"library_insight_not_configured" = "사용할 수 있는 AI 서비스가 없습니다. 내장 AI를 켜거나 AI 설정에서 직접 서비스를 추가한 뒤 다시 시도하세요.";
-"library_insight_builtin_not_offered" = "내장 AI는 아직 소개를 쓸 수 없습니다. AI 설정에서 직접 AI 서비스를 추가할 수 있습니다.";
+"library_insight_not_configured" = "사용할 수 있는 AI 서비스가 없습니다. Primuse AI를 켜거나 AI 설정에서 직접 서비스를 추가한 뒤 다시 시도하세요.";
+"library_insight_builtin_not_offered" = "Primuse AI는 아직 소개를 쓸 수 없습니다. AI 설정에서 직접 AI 서비스를 추가할 수 있습니다.";
 "library_insight_failed_daily_limit" = "오늘의 소개 작성 횟수를 모두 사용했습니다. 내일 다시 이용하세요.";
 "library_insight_failed_monthly_limit" = "이번 달 소개 작성 횟수를 모두 사용했습니다. 다음 달에 다시 이용하세요.";
 
@@ -6462,7 +6462,7 @@
 "stats_trait_new" = "신곡파";
 "stats_trait_omnivore" = "잡식";
 "stats_trait_vintage" = "옛 노래파";
-"stats_recap_mood_not_offered" = "내장 AI는 아직 이 해석을 지원하지 않습니다. ‘지능형 기능’에서 ‘감상 상태 해석’을 내 AI 서비스에 맡길 수 있습니다.";
+"stats_recap_mood_not_offered" = "Primuse AI는 아직 이 해석을 지원하지 않습니다. ‘지능형 기능’에서 ‘감상 상태 해석’을 내 AI 서비스에 맡길 수 있습니다.";
 "stats_recap_mood_failed" = "이번에는 해석하지 못해 감상 습관을 바탕으로 한 상태를 보여 줍니다.";
 
 // MARK: - Offline Downloads
@@ -6495,7 +6495,7 @@
 "ai_recommendation_refresh_hourly" = "1시간마다";
 "ai_recommendation_refresh_six_hours" = "6시간마다";
 "ai_recommendation_refresh_daily" = "하루 한 번";
-"ai_recommendation_refresh_footer" = "상황별 추천이 지능형 서비스에 다시 요청하는 빈도입니다. 자동: 내장 AI는 6시간마다, 직접 설정한 서비스는 감상에 맞춰 실시간으로 업데이트합니다. 간격 안에서는 앱을 다시 열거나 페이지를 전환해도 마지막 결과를 사용하며, ‘맞춤 추천’ 페이지에서 언제든 다시 생성할 수 있습니다.";
+"ai_recommendation_refresh_footer" = "상황별 추천이 지능형 서비스에 다시 요청하는 빈도입니다. 자동: Primuse AI는 6시간마다, 직접 설정한 서비스는 감상에 맞춰 실시간으로 업데이트합니다. 간격 안에서는 앱을 다시 열거나 페이지를 전환해도 마지막 결과를 사용하며, ‘맞춤 추천’ 페이지에서 언제든 다시 생성할 수 있습니다.";
 "playlist_find_prompt" = "재생 목록에서 찾기";
 "filter_playlists_placeholder" = "재생 목록 필터…";
 "filter_favorites_placeholder" = "즐겨찾기 필터…";
@@ -6512,16 +6512,16 @@
 "library_insight_batch_none_artist" = "이 목록의 아티스트에는 모두 소개가 있습니다. AI가 모른다고 한 아티스트와 직접 삭제한 소개는 다시 채우지 않습니다.";
 "library_insight_batch_consent_title" = "먼저 콘텐츠 전송을 허용해야 합니다";
 "library_insight_batch_allow" = "허용하고 계속";
-"library_insight_batch_builtin_title" = "내장 AI는 체험 한도가 제한되어 있습니다";
-"library_insight_batch_builtin_message" = "내장 AI는 무료 체험 채널이라 하루에 만들 수 있는 소개가 많지 않고, 한도를 다 쓰면 멈춥니다. 못 채운 소개는 내일 이어서 채울 수 있습니다.";
+"library_insight_batch_builtin_title" = "Primuse AI는 체험 한도가 제한되어 있습니다";
+"library_insight_batch_builtin_message" = "Primuse AI는 무료 체험 채널이라 하루에 만들 수 있는 소개가 많지 않고, 한도를 다 쓰면 멈춥니다. 못 채운 소개는 내일 이어서 채울 수 있습니다.";
 "library_insight_batch_builtin_checking" = "오늘 남은 한도를 확인하는 중…";
 "library_insight_batch_builtin_remaining_format" = "오늘은 소개를 약 %d개 더 만들 수 있습니다.";
-"library_insight_batch_builtin_exhausted" = "오늘의 내장 AI 한도를 모두 사용했습니다.";
-"library_insight_batch_builtin_start" = "내장 AI로 계속 채우기";
+"library_insight_batch_builtin_exhausted" = "오늘의 Primuse AI 한도를 모두 사용했습니다.";
+"library_insight_batch_builtin_start" = "Primuse AI로 계속 채우기";
 "library_insight_batch_builtin_then_own_format" = "한도를 다 쓰면 ‘%@’(으)로 이어서 채웁니다.";
 "library_insight_batch_own_title" = "내 AI 서비스 사용을 권장합니다";
-"library_insight_batch_own_guide_format" = "‘%1$@’에서 내 AI 서비스를 추가하고 API 키를 입력한 다음, ‘%2$@’에서 ‘%3$@’을(를) 그 서비스에 맡기면 소개 채우기가 내장 AI의 한도에 제한받지 않습니다.";
-"library_insight_batch_own_route_format" = "이미 ‘%1$@’을(를) 추가했습니다. ‘%2$@’에서 ‘%3$@’을(를) 그 서비스에 맡기면 앞으로 소개를 채울 때 내장 AI의 한도를 쓰지 않습니다.";
+"library_insight_batch_own_guide_format" = "‘%1$@’에서 내 AI 서비스를 추가하고 API 키를 입력한 다음, ‘%2$@’에서 ‘%3$@’을(를) 그 서비스에 맡기면 소개 채우기가 Primuse AI의 한도에 제한받지 않습니다.";
+"library_insight_batch_own_route_format" = "이미 ‘%1$@’을(를) 추가했습니다. ‘%2$@’에서 ‘%3$@’을(를) 그 서비스에 맡기면 앞으로 소개를 채울 때 Primuse AI의 한도를 쓰지 않습니다.";
 "library_insight_batch_open_add_service" = "내 AI 서비스 추가하러 가기";
 "library_insight_batch_open_routes" = "처리 담당 변경하러 가기";
 "library_insight_batch_use_own_format" = "이번에는 ‘%@’ 사용";
@@ -6529,7 +6529,7 @@
 "library_insight_batch_start" = "채우기 시작";
 "library_insight_batch_progress_format" = "소개 채우는 중 %1$d/%2$d";
 "library_insight_batch_using_format" = "%@ 사용 중";
-"library_insight_batch_switched_format" = "내장 AI 한도를 모두 사용해 %@(으)로 계속합니다";
+"library_insight_batch_switched_format" = "Primuse AI 한도를 모두 사용해 %@(으)로 계속합니다";
 "library_insight_batch_waiting_format" = "서비스에서 잠시 기다리라고 합니다. %d초 후 다시 시작합니다";
 "library_insight_batch_stop" = "중지";
 "library_insight_batch_finished" = "소개 채우기 완료";
@@ -6919,15 +6919,15 @@
 "ai_redeem_error_expired" = "사용 기한이 지난 코드입니다.";
 "ai_redeem_error_revoked" = "더 이상 유효하지 않은 코드입니다.";
 "ai_redeem_error_rate_limited %@" = "오늘 잘못 입력한 횟수가 너무 많습니다. %@ 이후에 다시 시도하세요.";
-"ai_redeem_error_unavailable" = "내장 AI가 아직 코드 사용을 지원하지 않습니다. 잠시 후 다시 시도하세요.";
-"ai_redeem_error_network" = "내장 AI 서비스에 연결할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.";
+"ai_redeem_error_unavailable" = "Primuse AI가 아직 코드 사용을 지원하지 않습니다. 잠시 후 다시 시도하세요.";
+"ai_redeem_error_network" = "Primuse AI 서비스에 연결할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.";
 "ai_redeem_error_other %@" = "코드를 사용하지 못했습니다(%@). 잠시 후 다시 시도하세요.";
 "artwork_apply_to_album_songs" = "앨범 수록곡에도 사용";
 "artwork_apply_to_album_songs_footer" = "켜면 업로드하거나 선택한 이미지가 이 앨범의 모든 곡에도 적용됩니다. 소스가 지원하면 파일에 기록되고, 지원하지 않아도 Primuse에서는 이 이미지가 표시됩니다. '자동'을 선택하면 곡은 바뀌지 않습니다.";
 "artwork_applying_to_songs_format" = "곡 아트워크 업데이트 중 %1$d/%2$d";
 "artwork_apply_to_songs_failed_format" = "%d곡에 새 아트워크를 적용하지 못했습니다.";
-"ai_consent_title" = "내장 AI를 사용하기 전에";
-"ai_consent_lead" = "지능형 기능은 AI 모델로 음악을 이해합니다. 내장 AI는 기능에 필요한 짧은 텍스트를 Primuse 서버로 보내고, 서버는 이를 AI 모델에 전달한 뒤 결과를 가져옵니다. 이 내용이 기기 밖으로 나가기 때문에 먼저 동의를 구하려고 합니다.";
+"ai_consent_title" = "Primuse AI를 사용하기 전에";
+"ai_consent_lead" = "지능형 기능은 AI 모델로 음악을 이해합니다. Primuse AI는 기능에 필요한 짧은 텍스트를 Primuse 서버로 보내고, 서버는 이를 AI 모델에 전달한 뒤 결과를 가져옵니다. 이 내용이 기기 밖으로 나가기 때문에 먼저 동의를 구하려고 합니다.";
 "ai_consent_point_minimal_title" = "필요한 것만";
 "ai_consent_point_minimal_detail" = "예를 들어 곡 제목, 아티스트 이름, 검색창에 입력한 내용이나 가사 같은 것입니다. 음악 파일, 폴더 경로, 비밀번호는 절대 업로드되지 않습니다.";
 "ai_consent_point_retention_title" = "서버에 내용을 남기지 않습니다";
@@ -6952,10 +6952,10 @@
 "ai_consent_decline" = "나중에";
 "ai_consent_withdraw" = "동의 철회";
 "ai_consent_save_failed" = "이 선택을 저장하지 못했습니다. 잠시 후 다시 시도하세요.";
-"ai_consent_pending_title" = "내장 AI까지 한 단계만 남았습니다";
+"ai_consent_pending_title" = "Primuse AI까지 한 단계만 남았습니다";
 "ai_consent_pending_detail" = "어떤 내용을 보내는지 확인하세요. 동의하면 바로 사용할 수 있으며, 그 전에는 아무것도 보내지 않습니다.";
 "ai_consent_pending_action" = "확인하기";
-"ai_consent_privacy_row" = "내장 AI 데이터 사용";
+"ai_consent_privacy_row" = "Primuse AI 데이터 사용";
 "ai_consent_status_agreed" = "동의함";
 "ai_consent_status_not_agreed" = "동의 안 함";
 
@@ -7057,9 +7057,9 @@
 "lyrics_translation_offline_done" = "오프라인 번역 팩으로 번역했습니다";
 "lyrics_translation_offline_needs_pack_format" = "이 곡에는 ‘%@’ 오프라인 번역 팩이 필요합니다";
 "lyrics_translation_offline_unsupported" = "오프라인 번역 팩으로는 이 곡의 언어를 번역할 수 없습니다. 지능형 번역을 사용해 보세요.";
-"lyrics_translation_ai_needs_builtin_consent" = "내장 AI가 선택되어 있습니다. 안내를 확인하고 동의하기 전에는 가사를 보내지 않습니다.";
+"lyrics_translation_ai_needs_builtin_consent" = "Primuse AI가 선택되어 있습니다. 안내를 확인하고 동의하기 전에는 가사를 보내지 않습니다.";
 "lyrics_translation_ai_needs_remote_consent" = "아직 지능형 서비스로 콘텐츠를 보내도록 허용하지 않아 가사를 보내지 않습니다. 허용하면 다른 지능형 기능도 각자의 스위치에 따라 콘텐츠를 보냅니다.";
-"lyrics_translation_ai_no_service" = "아직 사용할 수 있는 지능형 서비스가 없습니다: 내장 AI를 켜거나 직접 서비스를 추가하고 모델을 선택하세요.";
+"lyrics_translation_ai_no_service" = "아직 사용할 수 있는 지능형 서비스가 없습니다: Primuse AI를 켜거나 직접 서비스를 추가하고 모델을 선택하세요.";
 "lyrics_translation_ai_request_failed" = "이번에는 지능형 번역에 실패해 남은 줄은 다른 방법으로 번역했습니다.";
 "lyrics_translation_off_status" = "가사 번역이 꺼져 있습니다";
 "lyrics_translation_preparing" = "번역을 준비하는 중";
@@ -7067,7 +7067,7 @@
 "lyrics_translation_mode_smart" = "지능형 번역";
 "lyrics_translation_mode_offline" = "오프라인 번역 팩";
 "lyrics_translation_mode_off" = "끔";
-"lyrics_translation_tv_mode_smart_footer" = "지능형 기능에서 ‘가사 번역’에 지정한 서비스(내장 AI 또는 직접 추가한 서비스)로 보냅니다. 번역되지 않은 줄은 오프라인 번역 팩으로 번역합니다.";
+"lyrics_translation_tv_mode_smart_footer" = "지능형 기능에서 ‘가사 번역’에 지정한 서비스(Primuse AI 또는 직접 추가한 서비스)로 보냅니다. 번역되지 않은 줄은 오프라인 번역 팩으로 번역합니다.";
 "lyrics_translation_tv_mode_offline_footer" = "이 Apple TV에서 인터넷 연결 없이 번역합니다. 어떤 언어를 처음 번역하기 전에 해당 오프라인 번역 팩을 내려받으세요.";
 "lyrics_translation_ai_ready" = "지능형 번역을 사용할 수 있습니다: 가사는 지능형 기능에서 ‘가사 번역’에 지정한 서비스로 보냅니다.";
 "lyrics_translation_ai_allow_sending" = "콘텐츠 보내기 허용";
@@ -7076,7 +7076,7 @@
 "lyrics_translation_tv_open_panel_hint" = "더 보기의 가사 번역에서 설정";
 "lyrics_translation_ai_fell_back_offline" = "지능형 번역을 쓰지 못해 오프라인 번역 팩으로 번역했습니다";
 "lyrics_translation_use_smart" = "가사를 지능형 번역으로";
-"lyrics_translation_ai_notice_builtin_consent" = "내장 AI에 아직 동의하지 않아 시스템 번역을 사용했습니다";
+"lyrics_translation_ai_notice_builtin_consent" = "Primuse AI에 아직 동의하지 않아 시스템 번역을 사용했습니다";
 "lyrics_translation_ai_notice_remote_consent" = "콘텐츠 보내기를 허용하지 않아 시스템 번역을 사용했습니다";
 "lyrics_translation_ai_notice_no_service" = "사용할 수 있는 지능형 서비스가 없어 시스템 번역을 사용했습니다";
 "lyrics_translation_ai_not_ready_title" = "지능형 번역을 아직 사용할 수 없음";
@@ -7633,6 +7633,7 @@
 "artist_name_settings_merge_collaborative_albums" = "제목이 같은 협업 앨범 병합";
 "artist_name_settings_merge_same_named_albums" = "같은 이름의 앨범 병합";
 
+"ai_apple_service_name" = "Apple Intelligence";
 "ai_apple_unavailable" = "이 기기 또는 현재 지역에서는 Apple Intelligence를 사용할 수 없습니다.";
 "ai_apple_not_ready" = "Apple Intelligence가 아직 준비되지 않았습니다. 시스템 설정에서 활성화하고 준비가 끝날 때까지 기다려 주세요.";
 "ai_apple_permission_missing" = "이 빌드에는 Private Cloud Compute 권한이 없습니다. 승인된 권한으로 서명된 빌드를 설치하세요.";

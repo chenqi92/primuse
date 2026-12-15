@@ -2061,8 +2061,8 @@ final class OpenAICompatibleProviderTests: XCTestCase {
 
         await editor.load(using: intelligence)
         XCTAssertFalse(editor.primuseRelayEnabled)
-        var provider = editor.draftConfiguration
-        provider.isEnabled = true
+        XCTAssertEqual(editor.draftConfiguration.backend, .appleOnDevice)
+        var provider = AIProviderPreset.openAI.applying(to: .init(isEnabled: true))
         XCTAssertEqual(editor.setupState(for: provider), .needsAPIKey)
 
         editor.apiKeyDrafts[provider.id] = "sk-test"
@@ -2142,7 +2142,7 @@ final class OpenAICompatibleProviderTests: XCTestCase {
     }
 
     @MainActor
-    func testHomeHintTurnsOnBuiltInIntelligenceAndOpenSettingsFollow() async throws {
+    func testHomeHintPreservesExplicitServiceChoiceAndDoesNotGrantThirdPartyConsent() async throws {
         let defaults = try XCTUnwrap(UserDefaults(
             suiteName: "PrimuseAIRelayClientTests.\(UUID().uuidString)"
         ))
@@ -2167,21 +2167,27 @@ final class OpenAICompatibleProviderTests: XCTestCase {
         XCTAssertFalse(editor.primuseRelayEnabled)
 
         try intelligence.enableBuiltInIntelligence()
+        XCTAssertFalse(settings.primuseRelayEnabled)
+        XCTAssertFalse(settings.recommendationsEnabled)
+        try intelligence.acceptBuiltInAIConsent()
+        try settings.save(providerSet: settings.providerSet, primuseRelayEnabled: true,
+                          semanticSearchEnabled: false, hasExplicitRemoteConsent: false)
+        try intelligence.enableBuiltInIntelligence()
 
         XCTAssertTrue(settings.primuseRelayEnabled)
         XCTAssertTrue(settings.semanticSearchEnabled)
         XCTAssertTrue(settings.recommendationsEnabled)
-        XCTAssertTrue(settings.hasExplicitRemoteConsent)
-        XCTAssertTrue(settings.hasExplicitListeningContextConsent)
+        XCTAssertFalse(settings.hasExplicitRemoteConsent)
+        XCTAssertFalse(settings.hasExplicitListeningContextConsent)
+        XCTAssertFalse(settings.servicePreferences.primuseListeningConsent)
         XCTAssertEqual(settings.providerSet.routedProviders.map(\.generationModel), ["test-model"])
 
-        // An open settings page adopts every switch instead of writing the old values back.
         editor.adoptStoredConsent(from: intelligence)
         XCTAssertTrue(editor.primuseRelayEnabled)
         XCTAssertTrue(editor.semanticSearchEnabled)
         XCTAssertTrue(editor.recommendationsEnabled)
-        XCTAssertTrue(editor.consent)
-        XCTAssertTrue(editor.listeningContextConsent)
+        XCTAssertFalse(editor.consent)
+        XCTAssertFalse(editor.primuseListeningBinding.wrappedValue)
         XCTAssertFalse(editor.hasUnsavedChanges)
     }
 
@@ -2376,7 +2382,6 @@ final class OpenAICompatibleProviderTests: XCTestCase {
             suiteName: "AISettingsEditorConsentTests.\(UUID().uuidString)"
         ))
         let settings = AISettingsStore(defaults: defaults, syncsThroughICloud: false)
-        // Chosen before this version (the old default), never agreed to.
         try settings.save(
             providerSet: settings.providerSet,
             primuseRelayEnabled: true,
@@ -2400,7 +2405,7 @@ final class OpenAICompatibleProviderTests: XCTestCase {
         try intelligence.acceptBuiltInAIConsent()
 
         XCTAssertTrue(settings.hasBuiltInAIConsent)
-        XCTAssertTrue(settings.hasExplicitRemoteConsent)
+        XCTAssertFalse(settings.hasExplicitRemoteConsent)
         XCTAssertTrue(settings.primuseRelayEnabled)
         XCTAssertTrue(settings.semanticSearchEnabled)
         XCTAssertTrue(settings.hasExplicitListeningContextConsent)
@@ -2424,11 +2429,6 @@ final class OpenAICompatibleProviderTests: XCTestCase {
         )
         let editor = AISettingsEditorModel()
         await editor.load(using: intelligence)
-        guard PrimuseAIRelayClient.isSupportedOnCurrentDevice else {
-            editor.chooseDefaultEngine(.builtIn)
-            XCTAssertTrue(editor.primuseRelayEnabled)
-            return
-        }
 
         editor.chooseDefaultEngine(.builtIn)
         XCTAssertFalse(editor.primuseRelayEnabled)
@@ -2440,7 +2440,7 @@ final class OpenAICompatibleProviderTests: XCTestCase {
         try intelligence.acceptBuiltInAIConsent()
         request.onAgree()
         XCTAssertTrue(editor.primuseRelayEnabled)
-        XCTAssertTrue(settings.hasExplicitRemoteConsent)
+        XCTAssertFalse(settings.hasExplicitRemoteConsent)
 
         editor.setRoute(.builtIn, for: .tagCleanup)
         XCTAssertEqual(editor.route(for: .tagCleanup), .builtIn)

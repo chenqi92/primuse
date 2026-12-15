@@ -42,14 +42,14 @@
 "home_radio_wall_title" = "İstasyonlarım";
 "home_lyrics" = "Şarkı sözü kapsamı";
 "stats_top_albums" = "En İyi Albümler";
-"ai_primuse_relay_unsupported" = "Bu cihaz, App Attest ile yerleşik yapay zekaya erişimi doğrulayamıyor.";
-"ai_provider_list_relay_hint" = "Yerleşik yapay zekâ açıkken önce o kullanılır, buradaki hizmetler yalnızca yedektir. Bir hizmet seçip API anahtarını girin, ardından yerleşik yapay zekâyı kapatarak doğrudan kendi hizmetinizi kullanın.";
+"ai_primuse_relay_unsupported" = "Bu cihaz, App Attest ile Primuse AI servisine erişimi doğrulayamıyor.";
+"ai_provider_list_relay_hint" = "Primuse AI açıkken önce o kullanılır, buradaki hizmetler yalnızca yedektir. Bir hizmet seçip API anahtarını girin, ardından Primuse AI servisini kapatarak doğrudan kendi hizmetinizi kullanın.";
 "ai_provider_list_tap_hint" = "API anahtarını girmek ve model belirlemek için bir hizmet seçin.";
 "ai_setup_needs_service_title" = "Hazır yapay zekâ hizmeti yok";
 "ai_setup_needs_service_detail" = "Akıllı özellikleri kullanmak için bir yapay zekâ sağlayıcısının API anahtarını girin.";
 "ai_setup_configure_action" = "API anahtarı gir";
 "ai_setup_relay_first_title" = "Yapay zekâ hizmetiniz hazır";
-"ai_setup_relay_first_detail" = "Yerleşik yapay zekâ açıkken önce o kullanılır; hizmetiniz yalnızca o kullanılamadığında devreye girer.";
+"ai_setup_relay_first_detail" = "Primuse AI açıkken önce o kullanılır; hizmetiniz yalnızca o kullanılamadığında devreye girer.";
 "ai_setup_use_own_service" = "Kendi hizmetimi kullan";
 "ai_provider_state_needs_key" = "API anahtarı gerekli";
 "ai_provider_state_needs_model" = "Model gerekli";
@@ -303,7 +303,7 @@
 "smart_value_source_none" = "Herhangi bir kaynak";
 "rule_smart_playlist_edit" = "Kural Tabanlı Akıllı Çalma Listesini Düzenle";
 "dup_best_badge" = "En İyi";
-"ai_primuse_relay_test_success_app_attest" = "Dahili servis bağlı";
+"ai_primuse_relay_test_success_app_attest" = "Primuse AI bağlı";
 "local_import_source_name" = "Yerel Müzik";
 "onboarding_metadata_providers" = "Yaygın müzik platformlarıyla uyumlu özel üst veri alma komut dosyalarını içe aktarın";
 "source_diag_config_missing_share_suggestion" = "Taramaları daha hızlı ve daha güvenilir hale getirmek için bir kez bağlanın ve paylaşılan klasörü seçin.";
@@ -415,7 +415,7 @@
 "lyrics_editor_play_this_song" = "Oynat";
 "lyrics_converter_ttml_help" = "Apple Music-uyumlu TTML";
 "smart_rule_group_exclude" = "Bu grubu hariç tut";
-"ai_primuse_relay_diagnostic_network_detail" = "Dahili servise ulaşılamadı. Ağı ve DNS'yi kontrol edip yeniden deneyin.";
+"ai_primuse_relay_diagnostic_network_detail" = "Primuse AI servisine ulaşılamadı. Ağı ve DNS'yi kontrol edip yeniden deneyin.";
 "songs_row_compact" = "Kompakt";
 "Not Playing" = "Oynatılmıyor";
 "Maximum Crossfade Duration" = "Maksimum Geçiş Süresi";
@@ -658,7 +658,7 @@
 "player_blur_inactive_lyrics" = "Etkin olmayan sözleri bulanıklaştır";
 "Optional, narrows the match if multiple songs share a title." = "İsteğe bağlı, birden fazla şarkı aynı başlığı paylaşıyorsa eşleşmeyi daraltır.";
 "Audio decoding engine" = "Ses kod çözme motoru";
-"ai_primuse_relay_test_connection" = "Dahili Hizmeti Test Et";
+"ai_primuse_relay_test_connection" = "Bağlantıyı test edin";
 "tag_editor_cover_cache_failed" = "Yeni yerel kapak önbelleği kaydedilemedi. Müzik kaynağını yeniden tarayın ve tekrar deneyin.";
 "Crashes (30 days)" = "Çökmeler (30 gün)";
 "scrape_description" = "Arşivinizde zaten bulunan şarkıların eksik başlıklarını, sanatçılarını, albümlerini, kapaklarını ve şarkı sözlerini doldurun.";
@@ -914,7 +914,7 @@
 "radio_batch_file_unreadable" = "Bu dosya metin olarak okunamadı.";
 "server_share_items" = "Öğeler";
 "metadata_status_health_summary_format" = "%d incelenmeyi bekliyor · %d'nin dikkat edilmesi gerekiyor";
-"ai_primuse_relay_diagnostic_upstream_detail" = "Cihaz doğrulaması tamamlandı ancak yerleşik hizmet veya model sağlayıcısı isteği tamamlayamadı.";
+"ai_primuse_relay_diagnostic_upstream_detail" = "Cihaz doğrulaması tamamlandı ancak Primuse AI veya model sağlayıcısı isteği tamamlayamadı.";
 "carplay_tab_albums" = "Albümler";
 "ai_provider_preset_together" = "Together AI";
 "dup_clean_all_done_format" = "%d yedek kopyaları kaldırıldı";
@@ -969,7 +969,7 @@
 "discovery_reason_sameEra" = "Aynı dönem";
 "Dark" = "Koyu";
 "ai_playlist_finding_candidates" = "Açıklamanızı anlamak ve aday şarkıları bulmak…";
-"ai_primuse_relay_section" = "Yerleşik yapay zeka deneyimi";
+"ai_primuse_relay_section" = "Primuse AI";
 "enter_otp" = "OTP Kodunu Girin";
 "Set Custom Timer" = "Özel Zamanlayıcıyı Ayarla";
 "relay_share_managed" = "Yönetilen Bağlantılar";
@@ -1170,7 +1170,7 @@
 "playback_error_apple_music_generic" = "Apple Music şu anda çalmayı başlatamıyor. Kısa bir süre sonra tekrar deneyin. Sorun devam ederse şarkının Müzik uygulamasında çalınabildiğini kontrol edin.";
 "playback_error_apple_music_authentication" = "Apple Music çalma oturumunun kimliğini doğrulayamadı. Hesabınızın Müzik uygulamasında müzik çalabildiğini doğrulayın, ardından Primuse’u tamamen kapatıp yeniden açın.";
 "playback_error_apple_music_start_after_access_check" = "Apple Music çalma erişimi doğrulandı ancak sistem oynatıcısı başlatılamadı. Tekrar deneyin. Yakın zamanda mağaza hesabını değiştirdiyseniz Primuse’u tamamen kapatıp yeniden açın.";
-"ai_primuse_relay_fallback_provider_format" = "Yerleşik hizmet kullanılamıyor. “%@”ye geri dönüş doğrulandı.";
+"ai_primuse_relay_fallback_provider_format" = "Primuse AI kullanılamıyor. “%@”ye geri dönüş doğrulandı.";
 "radio_connected_for" = "Şunun için bağlanıldı:";
 "lyrics_source_reload_unchanged" = "Kaynak şarkı sözleri zaten önbelleğe alınan şarkı sözleriyle eşleşiyor.";
 "discovery_reason_sameFolder" = "Aynı klasör";
@@ -1635,7 +1635,7 @@
 "home_for_you_title" = "Sizin İçin";
 "home_for_you_ai_badge" = "YZ";
 "ai_home_hint_title" = "Akıllı önerileri açın; ruh halinize ve anına göre sıralansın";
-"ai_home_hint_detail" = "Yerleşik yapay zekâyı kullanır; aramalarınızı ve dinleme alışkanlıklarınızın kısa özetini gönderir";
+"ai_home_hint_detail" = "Primuse AI servisini kullanır; aramalarınızı ve dinleme alışkanlıklarınızın kısa özetini gönderir";
 "ai_home_hint_enable" = "Aç";
 "ai_home_hint_learn_more" = "Daha fazla bilgi";
 "ai_home_hint_dismiss" = "Bir daha gösterme";
@@ -1817,7 +1817,7 @@
 "lyrics_romanization_ai_not_ready_title" = "Akıllı okunuş henüz hazır değil";
 "lyrics_romanization_ai_uses_local_meanwhile" = "O zamana kadar okunuş bu cihazda oluşturulur.";
 "lyrics_romanization_ai_builtin_unsupported_title" = "Okunuş bu cihazda oluşturuluyor";
-"lyrics_romanization_ai_builtin_unsupported" = "Yerleşik yapay zeka henüz okunuşu desteklemediği için bu cihazda oluşturuluyor.";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI henüz okunuşu desteklemediği için bu cihazda oluşturuluyor.";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "Ayarlanmadı";
 "lyrics_romanization_google_not_configured_detail" = "Henüz hizmet hesabı anahtarı içe aktarılmadı.";
@@ -1948,7 +1948,7 @@
 "desktop_widget_sync_status_enabled" = "Etkin";
 "material_classic" = "Klasik";
 "metadata_backfill_fast_mode_warning_message" = "Geçerli veya sonraki ön plan taraması, kısma olmadan en fazla 3 eşzamanlı okuma kullanır; bu durum ısıyı, pil kullanımını, ağ trafiğini ve arayüz kekemeliğini artırabilir. Bunu yalnızca cihazınız ve müzik sunucunuz sürekli eşzamanlı istekleri işleyebiliyorsa etkinleştirin; arka planda oynatma korumalı kalır.";
-"ai_primuse_relay_footer" = "Yerleşik yapay zekâ, Primuse’un sunduğu ücretsiz bir deneme kanalıdır; akıllı özelliklerin neler yapabileceğini göstermek içindir, sürekli kullanım için değildir. Kullanıcı sayısı, sunucu bant genişliği ve sağlayıcıların hız sınırları onu yavaşlatabilir ya da geçici olarak kullanılamaz hâle getirebilir; ileride ücretsiz kaynak bulunamazsa kaldırılabilir veya ayrıca ücretlendirilebilir.\n\nKendi API anahtarınızı “Yapay Zekâ Hizmetleriniz” bölümüne ekleyip ardından yerleşik yapay zekâyı kapatmanızı öneririz. Tüm özellikler aynı çalışır ve genellikle daha hızlı ve kararlıdır.";
+"ai_primuse_relay_footer" = "Primuse AI, Primuse’un sunduğu ücretsiz bir deneme kanalıdır; akıllı özelliklerin neler yapabileceğini göstermek içindir, sürekli kullanım için değildir. Kullanıcı sayısı, sunucu bant genişliği ve sağlayıcıların hız sınırları onu yavaşlatabilir ya da geçici olarak kullanılamaz hâle getirebilir; ileride ücretsiz kaynak bulunamazsa kaldırılabilir veya ayrıca ücretlendirilebilir.\n\nKendi API anahtarınızı “Yapay Zekâ Hizmetleriniz” bölümüne ekleyip ardından Primuse AI servisini kapatmanızı öneririz. Tüm özellikler aynı çalışır ve genellikle daha hızlı ve kararlıdır.";
 "audio_output" = "Ses Çıkışı";
 "share_link_unavailable" = "Bu şarkı için çalınabilir bir bağlantı mevcut değil";
 "fullscreen_effect_cover_gallery_motion" = "Gerçek arşiv çizimi · Katmanlı paralaks";
@@ -1958,7 +1958,7 @@
 "song_details_incomplete_message" = "Bu şarkı çalınabilir durumda ancak tüm ayrıntılar henüz mevcut ham alanlardan doğrulanamıyor. Oynatma süresini çözebilir.";
 "Small 155×155 · Medium 342×155 · Large 342×342 · Matches design ST-07 sizes" = "Küçük 155×155 · Orta 342×155 · Büyük 342×342 · Tasarım ST-07 boyutlarıyla eşleşir";
 "ai_test_connection" = "Bağlantıyı test edin";
-"ai_primuse_relay_enabled" = "Yerleşik yapay zeka deneyimini kullanın";
+"ai_primuse_relay_enabled" = "Bu hizmeti kullan";
 "Minimal Data Look" = "Minimum Veri Görünümü";
 "immersive_demo_title" = "Primuse";
 "directory_audio_files_format" = "%1$d dosyaları · %2$@";
@@ -2377,7 +2377,7 @@
 "Previous" = "Önceki";
 "encoding_fix_title" = "Metin Kodlama";
 "Play Song" = "Şarkıyı Çal";
-"ai_primuse_relay_test_not_run" = "Yerleşik hizmet test edilmedi";
+"ai_primuse_relay_test_not_run" = "Primuse AI test edilmedi";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Yalnızca bu alan adı için kendinden imzalı sertifikalara güvenin";
 "lyrics_transcription_status_ready" = "Hazır";
 "radio_test_playback" = "Test Yayını";
@@ -2541,7 +2541,7 @@
 "genre_label" = "Tür";
 "stats_legend_less" = "Daha Az";
 "library_display_settings_title" = "Arşiv görünümü";
-"ai_primuse_relay_name" = "Primuse yerleşik yapay zeka";
+"ai_primuse_relay_name" = "Primuse AI";
 "scrape_missing_metadata" = "Eksik üst verileri bul";
 "files_scanned" = "taranan dosyalar";
 "tag_editor_year" = "Yıl";
@@ -2908,16 +2908,16 @@
 "backfill_done_body" = "%d şarkıları için dosya etiketleri incelendi.";
 "lyrics_transcription_configure" = "Yapılandır";
 "lyrics_transcription_service" = "Hizmet";
-"lyrics_transcription_service_builtin" = "Yerleşik yapay zeka";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "Kendi Google API anahtarım";
-"lyrics_transcription_builtin_footer" = "Şarkı önce bu cihazda küçük bir ses dosyasına dönüştürülür, ardından yerleşik yapay zekaya gönderilir ve Google’ın transkripsiyon modeliyle tanınır; yüklenen ses hemen ardından silinir. Günde kaç şarkının transkripsiyonunu yapabileceğiniz planınıza bağlıdır, şarkı başına en fazla 10 dakika.";
-"lyrics_transcription_builtin_needs_relay" = "Şarkı transkripsiyonunda kullanmak için Zeka bölümünden yerleşik yapay zekayı açın.";
-"lyrics_transcription_builtin_not_offered" = "Yerleşik yapay zeka henüz şarkı transkripsiyonu sunmuyor. Şimdilik kendi Google API anahtarınızı kullanabilirsiniz.";
-"lyrics_transcription_builtin_not_in_plan" = "Mevcut planınız yerleşik yapay zeka ile şarkı transkripsiyonunu içermiyor. Bunun yerine kendi Google API anahtarınızı kullanabilirsiniz.";
+"lyrics_transcription_builtin_footer" = "Şarkı önce bu cihazda küçük bir ses dosyasına dönüştürülür, ardından Primuse AI servisine gönderilir ve Google’ın transkripsiyon modeliyle tanınır; yüklenen ses hemen ardından silinir. Günde kaç şarkının transkripsiyonunu yapabileceğiniz planınıza bağlıdır, şarkı başına en fazla 10 dakika.";
+"lyrics_transcription_builtin_needs_relay" = "Şarkı transkripsiyonunda kullanmak için Zeka bölümünden Primuse AI servisini açın.";
+"lyrics_transcription_builtin_not_offered" = "Primuse AI henüz şarkı transkripsiyonu sunmuyor. Şimdilik kendi Google API anahtarınızı kullanabilirsiniz.";
+"lyrics_transcription_builtin_not_in_plan" = "Mevcut planınız Primuse AI ile şarkı transkripsiyonunu içermiyor. Bunun yerine kendi Google API anahtarınızı kullanabilirsiniz.";
 "ai_audio_transcription_limit_reached" = "Bugünkü şarkı transkripsiyonu hakkınız doldu. Yarın tekrar deneyin veya ayarlardan kendi Google API anahtarınıza geçin.";
 "ai_audio_transcription_monthly_limit_reached" = "Bu ayki şarkı transkripsiyonu hakkınız doldu. Gelecek ay yenilenir; ayarlardan kendi Google API anahtarınıza da geçebilirsiniz.";
 "ai_audio_transcription_not_in_plan" = "Mevcut planınız şarkı transkripsiyonunu içermiyor. Ayarlardan kendi Google API anahtarınıza geçebilirsiniz.";
-"ai_audio_transcription_too_long" = "Yerleşik yapay zeka yalnızca 10 dakikaya kadar olan şarkıların transkripsiyonunu yapabilir.";
+"ai_audio_transcription_too_long" = "Primuse AI yalnızca 10 dakikaya kadar olan şarkıların transkripsiyonunu yapabilir.";
 "Album" = "Albüm";
 "songs_found" = "şarkılar bulundu";
 "new_smart_playlist" = "Yeni Akıllı Çalma Listesi";
@@ -3432,7 +3432,7 @@
 "status_idle" = "Boşta";
 "cloud_setup_needs_creds_title" = "Geliştirici kimlik bilgileri gerekli";
 "batch_scrape_started_format" = "%d şarkıları için toplu üst veri alımı başladı.";
-"ai_primuse_relay_test_success_storekit" = "Yerleşik hizmet mevcut (cihaz doğrulaması bozulmuş)";
+"ai_primuse_relay_test_success_storekit" = "Primuse AI mevcut (cihaz doğrulaması bozulmuş)";
 "tv_remote_mute" = "Sessiz";
 "cloud_authorizing_hint" = "Bu pencere, yetkilendirme tamamlandıktan sonra dizin tarayıcısını otomatik olarak açacaktır. Sistem tarayıcınızdaki geri arama sayfasını kapatmayın.";
 "Off" = "Kapalı";
@@ -3548,7 +3548,7 @@
 "tag_editor_lyrics_add" = "Şarkı Sözleri Ekle";
 "home_recently_added_subtitle" = "Arşivinizdeki en yeniler";
 "cloud_auth_prompt_mac" = "Sistem tarayıcınızda yetkilendirme sayfasını açmak için “Yetkilendir”e dokunun.\nOturum açıp erişim izni verdikten sonra, otomatik olarak Primuse'ye döneceksiniz.";
-"ai_primuse_relay_ready" = "Yerleşik yapay zeka deneyimi hazır";
+"ai_primuse_relay_ready" = "Primuse AI deneyimi hazır";
 "metadata_status_explanation" = "Her sayı birbirini dışlar. Beklemede, desteklenen alanların hâlâ denetlenmesi gerektiği anlamına gelir; bu, etiketlerin daha önce hiç okunmadığı anlamına gelmez. Zaten arşivde bulunan şarkılar, Primuse format veya alan desteği eklediğinde incelemeye yeniden girebilir. Başarısız bir şarkı kaydedilir ve atlanır, böylece kaynaktaki diğer şarkılar devam eder; yalnızca kaynak çapında bir kesinti veya Duraklatma eyleminiz mevcut çalışmayı durdurur.";
 "metadata_cover_reading_explanation" = "Şarkının yanında aynı adlı bir görsel varsa önce o kapak olarak kullanılır. Etiket okumayı hızlı tutmak için Primuse, gömülü kapağı bulmak amacıyla şarkının tamamını indirmez. Okunan kısımda gömülü kapak yoksa klasör kapağı (ör. cover.jpg) kullanılır; klasör kapağı olmayan şarkılara gömülü kapak, çalınıp çalma önbelleğine kaydedildikten sonra eklenir. Müzik sunucularındaki şarkılar sunucunun sağladığı kapağı kullanır.";
 "radio_stream_url" = "Akış URL";
@@ -4021,7 +4021,7 @@
 "Restricted by Screen Time or MDM" = "Ekran Süresi veya MDM ile Kısıtlanmış";
 "source_auth_failed_title" = "Oturum açma başarısız oldu";
 "ai_capabilities_footer" = "Arama, tanımlayıcı sorguları genişletir. Öneriler yalnızca yerel adayları yeniden sıralar. Bir hizmet arızası hiçbir zaman yerel önerileri veya oynatmayı kesintiye uğratmaz.";
-"ai_settings_engine_builtin" = "Yerleşik yapay zekâ";
+"ai_settings_engine_builtin" = "Primuse AI";
 "ai_settings_engine_own_format" = "Kendi yapay zekâ hizmetiniz · %@";
 "ai_settings_engine_offline" = "Çevrimdışı paketler (yalnızca şarkı sözü çevirisi)";
 "ai_settings_engine_none" = "Kapalı";
@@ -4053,7 +4053,7 @@
 "ai_service_switcher" = "Hizmet Değiştir";
 "ai_service_manage_section" = "Yönet";
 "ai_feature_listening_intents" = "“Dinlemeye başla” içindeki “Senin için”";
-"ai_builtin_service_footer" = "Yerleşik yapay zekâ, Primuse’un sunduğu ücretsiz bir deneme kanalıdır; akıllı özelliklerin neler yapabileceğini göstermek içindir, sürekli kullanım için değildir. Kullanıcı sayısı, sunucu bant genişliği ve sağlayıcıların hız sınırları onu yavaşlatabilir ya da geçici olarak kullanılamaz hâle getirebilir; ileride ücretsiz kaynak bulunamazsa kaldırılabilir veya ayrıca ücretlendirilebilir.\n\nKendi API anahtarınızı “Hizmetler” bölümüne ekleyip ardından “Varsayılan” ayarını kendi hizmetinize çevirmenizi öneririz. Tüm özellikler aynı çalışır ve genellikle daha hızlı ve kararlıdır.";
+"ai_builtin_service_footer" = "Primuse AI, Primuse’un sunduğu ücretsiz bir deneme kanalıdır; akıllı özelliklerin neler yapabileceğini göstermek içindir, sürekli kullanım için değildir. Kullanıcı sayısı, sunucu bant genişliği ve sağlayıcıların hız sınırları onu yavaşlatabilir ya da geçici olarak kullanılamaz hâle getirebilir; ileride ücretsiz kaynak bulunamazsa kaldırılabilir veya ayrıca ücretlendirilebilir.\n\nKendi API anahtarınızı “Hizmetler” bölümüne ekleyip ardından “Varsayılan” ayarını kendi hizmetinize çevirmenizi öneririz. Tüm özellikler aynı çalışır ve genellikle daha hızlı ve kararlıdır.";
 "ai_models_routing_footer" = "Daha fazla model eklerseniz “Özellikler” bölümünde farklı özellikleri farklı modellere verebilirsiniz; örneğin çeviri için hızlı, tanıtımlar için daha güçlü bir model.";
 "ai_recommendation_unit" = "Öneri birimi";
 "ai_recommendation_unit_songs" = "Şarkılar";
@@ -4309,7 +4309,7 @@
 "yearly_source_deleted_unknown" = "Silinen müzik kaynakları";
 "lyrics_converter_plain_notice" = "Düz metin çıkışı, zamanlamayı ve ses bilgisini kaldırır.";
 "metadata_status_state_unreadable" = "Etiketler Okunamıyor";
-"ai_primuse_relay_diagnostic_region_detail" = "Yerleşik hizmet mevcut vitrin bölgesi için kullanılamadığından geçiş isteği gönderilmedi.";
+"ai_primuse_relay_diagnostic_region_detail" = "Primuse AI mevcut vitrin bölgesi için kullanılamadığından geçiş isteği gönderilmedi.";
 "Metadata Scraping" = "Üst veri alma";
 "source_diag_advice_server_suggestion" = "Sunucu durumunu kontrol edip tekrar deneyin. Sorun sürerse Tanılama Raporları bölümünden günlükleri dışa aktarın.";
 "Listening Stats" = "Dinleme İstatistikleri";
@@ -4343,7 +4343,7 @@
 "filter_by" = "Filtre";
 "Add and Enable" = "Ekle ve Etkinleştir";
 "filter_albums_placeholder" = "Albümleri filtrele…";
-"ai_primuse_relay_test_running" = "Yerleşik hizmet doğrulanıyor…";
+"ai_primuse_relay_test_running" = "Primuse AI doğrulanıyor…";
 "scraper_warn_includes_cookie" = "Bu yapılandırma Cookie verisi içeriyor. Yalnızca güvendiğiniz kişilerin yapılandırmalarını içe aktarın.";
 "Not checked yet" = "Henüz kontrol edilmedi";
 "playlist_reorder" = "Yeniden sırala";
@@ -5236,8 +5236,8 @@
 "tag_tidy_ai_section" = "Yapay zekâ önerileri";
 "tag_tidy_ask_ai" = "Yapay zekâ hizmetine de sor";
 "tag_tidy_ai_found" = "Yapay zekâ önerisi";
-"tag_tidy_ai_unavailable" = "Zeka ayarlarında yerleşik yapay zekâyı aç (ya da kendi yapay zekâ hizmetini kur) ve göndermeye izin ver; böylece yapay zekâ bu cihazın geri getiremediği bozuk metni, büyük/küçük harfi, tam genişlikli harfleri ve yazım hatalarını da düzeltebilir.";
-"tag_tidy_ai_footer_format" = "En fazla %lld şarkının başlıkları, sanatçıları, albümleri ve dosya adları yapay zekâ hizmetine gönderilir; açıksa önce yerleşik yapay zekâya. Yalnızca önerir; yazmadan önce her şeyi incelersin.";
+"tag_tidy_ai_unavailable" = "Zeka ayarlarında Primuse AI servisini aç (ya da kendi yapay zekâ hizmetini kur) ve göndermeye izin ver; böylece yapay zekâ bu cihazın geri getiremediği bozuk metni, büyük/küçük harfi, tam genişlikli harfleri ve yazım hatalarını da düzeltebilir.";
+"tag_tidy_ai_footer_format" = "En fazla %lld şarkının başlıkları, sanatçıları, albümleri ve dosya adları yapay zekâ hizmetine gönderilir; açıksa önce Primuse AI servisine. Yalnızca önerir; yazmadan önce her şeyi incelersin.";
 "tag_tidy_ai_done_format" = "%@ önerileri";
 "tag_tidy_ai_partial_format" = "%lld paket yanıt almadı ve atlandı.";
 "tag_reason_whitespace" = "Fazla boşluk";
@@ -5255,7 +5255,7 @@
 "tag_tidy_library_footer" = "Bozuk metni, site adlarını, yer tutucu değerleri, yalnızca sanatçıyı tekrarlayan başlıkları, fazladan \"(1)\" kopya numaralarını ve daha fazlasını bulur; yapay zekâyla büyük/küçük harf ve tam genişlikli harfler gibi düzensiz yazımları da düzeltir. Her şey önce onayınız için listelenir; yalnızca işaretledikleriniz yazılır ve geri alınabilir.";
 "tag_tidy_library_checked" = "Denetlenen şarkılar";
 "tag_reason_encoding_repair" = "Bozuk metin, özgün baytlardan yeniden çözüldü";
-"tag_tidy_ai_relay_stopped_format" = "Yerleşik yapay zekâ şu an daha fazlasını alamıyor (bugünkü hak bitmiş olabilir); %lld grup öneri alamadı.";
+"tag_tidy_ai_relay_stopped_format" = "Primuse AI şu an daha fazlasını alamıyor (bugünkü hak bitmiş olabilir); %lld grup öneri alamadı.";
 "tag_tidy_ai_consent_needed" = "Yapay zekânın da bakması için önce yapay zekâ hizmetlerine içerik gönderilmesine izin ver (Zeka ayarlarındaki aynı anahtar).";
 "tag_tidy_ai_allow_consent" = "İzin ver ve yapay zekâya sor";
 "tag_tidy_ai_consent_failed" = "Kaydedilemedi. Göndermeye Zeka ayarlarından izin ver.";
@@ -5608,15 +5608,15 @@
 "transcript_generation_engine_section" = "Tanıma yöntemi";
 "transcript_generation_engine_on_device" = "Bu cihazda";
 "transcript_generation_engine_on_device_detail" = "Apple konuşma tanıma bu cihazda çevrimdışı çalışır. Ücretsizdir, ses cihazdan çıkmaz ve uzunluk sınırı yoktur.";
-"transcript_generation_engine_built_in" = "Yerleşik yapay zekâ";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "Sesi parçalar hâlinde Primuse yapay zekâ hizmetine yükler, dili kendisi algılar. Her parça (en fazla 10 dakika) kotanızdan bir kez düşer.";
 "transcript_generation_engine_own_key" = "Kendi Google anahtarınız";
 "transcript_generation_engine_own_key_detail" = "Şarkı Transkripsiyonu'ndaki Google anahtarı ve döküm modeliyle parça parça tanır. Google fiyatlarıyla ücretlendirilir.";
 "transcript_generation_on_device_unavailable" = "Apple konuşma tanımayı destekleyen bir cihazda iOS 26, macOS 26 veya üstü gerekir.";
-"transcript_generation_built_in_off" = "Yerleşik yapay zekâ kapalı.";
-"transcript_generation_device_unsupported" = "Yerleşik yapay zekâ bu cihazda kullanılamıyor.";
+"transcript_generation_built_in_off" = "Primuse AI kapalı.";
+"transcript_generation_device_unsupported" = "Primuse AI bu cihazda kullanılamıyor.";
 "transcript_generation_region_restricted" = "Bu hizmet bölgenizde kullanılamıyor.";
-"transcript_generation_built_in_not_offered" = "Yerleşik yapay zekâ şu anda metin oluşturmayı sunmuyor.";
+"transcript_generation_built_in_not_offered" = "Primuse AI şu anda metin oluşturmayı sunmuyor.";
 "transcript_generation_built_in_not_in_plan" = "Planınız metin oluşturmayı içermiyor. Bunun yerine cihaz üzerinde tanımayı veya kendi Google anahtarınızı kullanın.";
 "transcript_generation_own_key_not_configured" = "Önce Şarkı Transkripsiyonu'nda bir Google anahtarı ve döküm modeli ayarlayın.";
 "transcript_generation_open_settings" = "Ayarları aç";
@@ -6217,9 +6217,9 @@
 "ai_song_discovery_artist_in_library" = "Sanatçı arşivinde var";
 "ai_song_discovery_copy_title" = "Şarkı adını kopyala";
 "ai_song_discovery_copy_title_artist" = "Şarkı adını ve sanatçıyı kopyala";
-"ai_song_discovery_not_configured" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok. Yerleşik yapay zekâyı aç ya da yapay zekâ ayarlarından kendi hizmetini ekleyip yeniden dene.";
+"ai_song_discovery_not_configured" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok. Primuse AI servisini aç ya da yapay zekâ ayarlarından kendi hizmetini ekleyip yeniden dene.";
 "ai_song_discovery_needs_consent" = "Yeni şarkı önermek için arşivindeki türler ve sanatçı adları bir yapay zekâ hizmetine gönderilir; önce içerik gönderimine izin vermelisin.";
-"ai_song_discovery_builtin_not_offered" = "Yerleşik yapay zekâ henüz arşivin dışından şarkı öneremiyor. Yapay zekâ ayarlarından kendi hizmetini ekleyebilirsin.";
+"ai_song_discovery_builtin_not_offered" = "Primuse AI henüz arşivin dışından şarkı öneremiyor. Yapay zekâ ayarlarından kendi hizmetini ekleyebilirsin.";
 "ai_song_discovery_no_taste" = "Arşivinde henüz yola çıkılacak tür ya da sanatçı yok.";
 "ai_song_discovery_failed_busy" = "Yapay zekâ hizmeti meşgul. Daha sonra yeniden dene.";
 "ai_song_discovery_failed_minute_limit" = "Çok fazla istek. Daha sonra yeniden dene.";
@@ -6246,8 +6246,8 @@
 "library_insight_allow_and_generate" = "İzin ver ve yaz";
 "library_insight_retry" = "Yeniden dene";
 "library_insight_needs_consent" = "Tanıtım için albüm, sanatçı ve şarkı adları bir yapay zekâ hizmetine gönderilir; önce içerik gönderimine izin vermelisin.";
-"library_insight_not_configured" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok. Yerleşik yapay zekâyı aç ya da yapay zekâ ayarlarından kendi hizmetini ekleyip yeniden dene.";
-"library_insight_builtin_not_offered" = "Yerleşik yapay zekâ henüz tanıtım yazamıyor. Yapay zekâ ayarlarından kendi hizmetini ekleyebilirsin.";
+"library_insight_not_configured" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok. Primuse AI servisini aç ya da yapay zekâ ayarlarından kendi hizmetini ekleyip yeniden dene.";
+"library_insight_builtin_not_offered" = "Primuse AI henüz tanıtım yazamıyor. Yapay zekâ ayarlarından kendi hizmetini ekleyebilirsin.";
 "library_insight_failed_daily_limit" = "Bugünkü tanıtım hakkın doldu. Yarın yeniden dene.";
 "library_insight_failed_monthly_limit" = "Bu ayki tanıtım hakkın doldu. Gelecek ay yeniden dene.";
 
@@ -6368,7 +6368,7 @@
 "stats_trait_new" = "Yeni Çıkanlar";
 "stats_trait_omnivore" = "Her Telden";
 "stats_trait_vintage" = "Klasikler";
-"stats_recap_mood_not_offered" = "Yerleşik yapay zekâ bu yorumu henüz yapamıyor. Zeka bölümünden Dinleme Ruh Hâli'ni kendi yapay zekâ hizmetine atayabilirsin.";
+"stats_recap_mood_not_offered" = "Primuse AI bu yorumu henüz yapamıyor. Zeka bölümünden Dinleme Ruh Hâli'ni kendi yapay zekâ hizmetine atayabilirsin.";
 "stats_recap_mood_failed" = "Bu sefer yorumlanamadı; gösterilen durum dinleme alışkanlıklarına dayanıyor.";
 
 // MARK: - Offline Downloads
@@ -6401,7 +6401,7 @@
 "ai_recommendation_refresh_hourly" = "Saatte bir";
 "ai_recommendation_refresh_six_hours" = "6 saatte bir";
 "ai_recommendation_refresh_daily" = "Günde bir";
-"ai_recommendation_refresh_footer" = "Sahne önerilerinin akıllı hizmete ne sıklıkla yeniden soracağını belirler. Otomatik: yerleşik yapay zekâyla 6 saatte bir, kendi hizmetinizle dinledikçe anlık olarak. Aralık içinde uygulamayı yeniden açmak veya sayfa değiştirmek son sonucu kullanır; Öneriler sayfasından istediğiniz zaman yeniden oluşturabilirsiniz.";
+"ai_recommendation_refresh_footer" = "Sahne önerilerinin akıllı hizmete ne sıklıkla yeniden soracağını belirler. Otomatik: Primuse AI servisiyle 6 saatte bir, kendi hizmetinizle dinledikçe anlık olarak. Aralık içinde uygulamayı yeniden açmak veya sayfa değiştirmek son sonucu kullanır; Öneriler sayfasından istediğiniz zaman yeniden oluşturabilirsiniz.";
 "playlist_find_prompt" = "Çalma listesinde ara";
 "filter_playlists_placeholder" = "Çalma listelerini filtrele…";
 "filter_favorites_placeholder" = "Favorileri filtrele…";
@@ -6418,16 +6418,16 @@
 "library_insight_batch_none_artist" = "Bu listedeki tüm sanatçıların tanıtımı var. Yapay zekânın tanımadığı sanatçılar ve senin sildiğin tanıtımlar yeniden tamamlanmaz.";
 "library_insight_batch_consent_title" = "Önce İzin Gerekli";
 "library_insight_batch_allow" = "İzin Ver ve Devam Et";
-"library_insight_batch_builtin_title" = "Yerleşik Yapay Zekânın Deneme Hakkı Sınırlı";
-"library_insight_batch_builtin_message" = "Yerleşik yapay zekâ ücretsiz bir deneme kanalıdır. Günde yalnızca sınırlı sayıda tanıtım yazabilir ve hak bitince durur. Kalanını yarın tamamlayabilirsin.";
+"library_insight_batch_builtin_title" = "Primuse AI servisinin Deneme Hakkı Sınırlı";
+"library_insight_batch_builtin_message" = "Primuse AI ücretsiz bir deneme kanalıdır. Günde yalnızca sınırlı sayıda tanıtım yazabilir ve hak bitince durur. Kalanını yarın tamamlayabilirsin.";
 "library_insight_batch_builtin_checking" = "Bugünkü kalan hak sorgulanıyor…";
 "library_insight_batch_builtin_remaining_format" = "Bugün yaklaşık %d tanıtım daha yazılabilir.";
-"library_insight_batch_builtin_exhausted" = "Bugünkü yerleşik yapay zekâ hakkı bitti.";
-"library_insight_batch_builtin_start" = "Yerleşik Yapay Zekâyla Devam Et";
+"library_insight_batch_builtin_exhausted" = "Bugünkü Primuse AI hakkı bitti.";
+"library_insight_batch_builtin_start" = "Primuse AI servisiyle Devam Et";
 "library_insight_batch_builtin_then_own_format" = "Hak bitince “%@” devralır.";
 "library_insight_batch_own_title" = "Kendi Yapay Zekâ Hizmetini Kullanman Önerilir";
-"library_insight_batch_own_guide_format" = "“%1$@” bölümünde kendi yapay zekâ hizmetini ve API anahtarını ekle, ardından “%2$@” bölümünde “%3$@” özelliğini ona ver. Böylece tanıtımlar yerleşik yapay zekânın hakkıyla sınırlı kalmaz.";
-"library_insight_batch_own_route_format" = "“%1$@” hizmetini zaten ekledin. “%2$@” bölümünde “%3$@” özelliğini ona verirsen tanıtımlar artık yerleşik yapay zekânın hakkını kullanmaz.";
+"library_insight_batch_own_guide_format" = "“%1$@” bölümünde kendi yapay zekâ hizmetini ve API anahtarını ekle, ardından “%2$@” bölümünde “%3$@” özelliğini ona ver. Böylece tanıtımlar Primuse AI servisinin hakkıyla sınırlı kalmaz.";
+"library_insight_batch_own_route_format" = "“%1$@” hizmetini zaten ekledin. “%2$@” bölümünde “%3$@” özelliğini ona verirsen tanıtımlar artık Primuse AI servisinin hakkını kullanmaz.";
 "library_insight_batch_open_add_service" = "Kendi Yapay Zekâ Hizmetini Ekle";
 "library_insight_batch_open_routes" = "İşleyen Hizmeti Değiştir";
 "library_insight_batch_use_own_format" = "Bu Kez “%@” Kullan";
@@ -6435,7 +6435,7 @@
 "library_insight_batch_start" = "Başlat";
 "library_insight_batch_progress_format" = "Tanıtımlar Tamamlanıyor %1$d/%2$d";
 "library_insight_batch_using_format" = "%@ kullanılıyor";
-"library_insight_batch_switched_format" = "Yerleşik yapay zekâ hakkı bitti, %@ ile devam ediliyor";
+"library_insight_batch_switched_format" = "Primuse AI hakkı bitti, %@ ile devam ediliyor";
 "library_insight_batch_waiting_format" = "Hizmet beklemeni istedi. %d sn sonra devam edilecek";
 "library_insight_batch_stop" = "Durdur";
 "library_insight_batch_finished" = "Tanıtımlar Tamamlandı";
@@ -6825,15 +6825,15 @@
 "ai_redeem_error_expired" = "Bu kodun kullanım süresi dolmuş.";
 "ai_redeem_error_revoked" = "Bu kod artık geçerli değil.";
 "ai_redeem_error_rate_limited %@" = "Bugün çok fazla hatalı deneme yapıldı. %@ sonrasında tekrar deneyin.";
-"ai_redeem_error_unavailable" = "Yerleşik yapay zeka henüz kod kabul etmiyor. Daha sonra tekrar deneyin.";
-"ai_redeem_error_network" = "Yerleşik yapay zeka hizmetine ulaşılamıyor. Bağlantınızı kontrol edip tekrar deneyin.";
+"ai_redeem_error_unavailable" = "Primuse AI henüz kod kabul etmiyor. Daha sonra tekrar deneyin.";
+"ai_redeem_error_network" = "Primuse AI hizmetine ulaşılamıyor. Bağlantınızı kontrol edip tekrar deneyin.";
 "ai_redeem_error_other %@" = "Kod kullanılamadı (%@). Daha sonra tekrar deneyin.";
 "artwork_apply_to_album_songs" = "Albümdeki şarkılar için de kullan";
 "artwork_apply_to_album_songs_footer" = "Açıkken yüklediğiniz veya seçtiğiniz görsel bu albümdeki her şarkıya da verilir: kaynak destekliyorsa dosyaya yazılır, her durumda Primuse'de gösterilir. Otomatik seçilirse şarkılar değişmez.";
 "artwork_applying_to_songs_format" = "Şarkı kapakları güncelleniyor: %1$d/%2$d";
 "artwork_apply_to_songs_failed_format" = "%d şarkıya yeni kapak verilemedi.";
-"ai_consent_title" = "Yerleşik yapay zekâyı kullanmadan önce";
-"ai_consent_lead" = "Akıllı özellikler, müziğinizi anlamak için bir yapay zekâ modeline dayanır. Yerleşik yapay zekâ, bir özelliğin ihtiyaç duyduğu küçük metin parçalarını Primuse’un sunucusuna gönderir; sunucu bunları bir yapay zekâ modeline iletir ve sonucu geri getirir. Bu içerik cihazınızdan çıktığı için önce onayınızı almak istiyoruz.";
+"ai_consent_title" = "Primuse AI servisini kullanmadan önce";
+"ai_consent_lead" = "Akıllı özellikler, müziğinizi anlamak için bir yapay zekâ modeline dayanır. Primuse AI, bir özelliğin ihtiyaç duyduğu küçük metin parçalarını Primuse’un sunucusuna gönderir; sunucu bunları bir yapay zekâ modeline iletir ve sonucu geri getirir. Bu içerik cihazınızdan çıktığı için önce onayınızı almak istiyoruz.";
 "ai_consent_point_minimal_title" = "Yalnızca gerekenler";
 "ai_consent_point_minimal_detail" = "Örneğin şarkı adları, sanatçı adları, aramaya yazdıklarınız veya şarkı sözleri. Müzik dosyalarınız, klasör yollarınız ve şifreleriniz asla yüklenmez.";
 "ai_consent_point_retention_title" = "Sunucumuzda hiçbir şey saklanmaz";
@@ -6858,10 +6858,10 @@
 "ai_consent_decline" = "Şimdi değil";
 "ai_consent_withdraw" = "Onayı geri çek";
 "ai_consent_save_failed" = "Bu seçim kaydedilemedi. Lütfen daha sonra tekrar deneyin.";
-"ai_consent_pending_title" = "Yerleşik yapay zekâ için bir adım kaldı";
+"ai_consent_pending_title" = "Primuse AI için bir adım kaldı";
 "ai_consent_pending_detail" = "Neler gönderdiğine göz atın. Onay verdiğiniz anda çalışmaya başlar; o zamana kadar hiçbir şey göndermez.";
 "ai_consent_pending_action" = "İncele";
-"ai_consent_privacy_row" = "Yerleşik yapay zekânın veri kullanımı";
+"ai_consent_privacy_row" = "Primuse AI servisinin veri kullanımı";
 "ai_consent_status_agreed" = "Onaylandı";
 "ai_consent_status_not_agreed" = "Onaylanmadı";
 
@@ -6963,9 +6963,9 @@
 "lyrics_translation_offline_done" = "Çevrimdışı paketle çevrildi";
 "lyrics_translation_offline_needs_pack_format" = "Bu şarkı için “%@” çevrimdışı paketi gerekiyor";
 "lyrics_translation_offline_unsupported" = "Çevrimdışı paketler bu şarkının dilini çeviremiyor. Bunun yerine Akıllı Çeviri'yi deneyin.";
-"lyrics_translation_ai_needs_builtin_consent" = "Yerleşik yapay zekâ seçili. İnceleyip onay verene kadar hiçbir söz gönderilmez.";
+"lyrics_translation_ai_needs_builtin_consent" = "Primuse AI seçili. İnceleyip onay verene kadar hiçbir söz gönderilmez.";
 "lyrics_translation_ai_needs_remote_consent" = "Yapay zekâ hizmetlerine içerik gönderimine henüz izin verilmedi, bu yüzden hiçbir söz gönderilmiyor. İzin verdiğinizde diğer akıllı özellikler de kendi anahtarlarına göre içerik gönderir.";
-"lyrics_translation_ai_no_service" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok: yerleşik yapay zekâyı açın ya da kendi hizmetinizi ekleyip bir model seçin.";
+"lyrics_translation_ai_no_service" = "Henüz kullanılabilir bir yapay zekâ hizmeti yok: Primuse AI servisini açın ya da kendi hizmetinizi ekleyip bir model seçin.";
 "lyrics_translation_ai_request_failed" = "Akıllı Çeviri bu sefer başarılı olmadı; kalan satırlar başka bir yöntemle çevrildi.";
 "lyrics_translation_off_status" = "Şarkı sözü çevirisi kapalı";
 "lyrics_translation_preparing" = "Çeviri hazırlanıyor";
@@ -6973,7 +6973,7 @@
 "lyrics_translation_mode_smart" = "Akıllı Çeviri";
 "lyrics_translation_mode_offline" = "Çevrimdışı Paketler";
 "lyrics_translation_mode_off" = "Kapalı";
-"lyrics_translation_tv_mode_smart_footer" = "Sözler, Zeka bölümünde Şarkı sözü çevirisi için seçilen hizmete (yerleşik yapay zekâ ya da kendi hizmetiniz) gönderilir. Çevrilmeyen satırları çevrimdışı paketler çevirir.";
+"lyrics_translation_tv_mode_smart_footer" = "Sözler, Zeka bölümünde Şarkı sözü çevirisi için seçilen hizmete (Primuse AI ya da kendi hizmetiniz) gönderilir. Çevrilmeyen satırları çevrimdışı paketler çevirir.";
 "lyrics_translation_tv_mode_offline_footer" = "Bu Apple TV'de internete bağlanmadan çevirir. Bir dili ilk kez çevirmeden önce ilgili çevrimdışı paketi indirin.";
 "lyrics_translation_ai_ready" = "Akıllı Çeviri hazır: sözler, Şarkı sözü çevirisi için seçilen hizmete gönderilir.";
 "lyrics_translation_ai_allow_sending" = "İçerik gönderimine izin ver";
@@ -6982,7 +6982,7 @@
 "lyrics_translation_tv_open_panel_hint" = "Daha Fazla menüsündeki Şarkı sözü çevirisini kullanın";
 "lyrics_translation_ai_fell_back_offline" = "Akıllı Çeviri kullanılamadı; çevrimdışı paketler devraldı";
 "lyrics_translation_use_smart" = "Sözleri yapay zekâyla çevir";
-"lyrics_translation_ai_notice_builtin_consent" = "Yerleşik yapay zekâya henüz onay verilmedi; Sistem Çevirisi kullanıldı";
+"lyrics_translation_ai_notice_builtin_consent" = "Primuse AI servisine henüz onay verilmedi; Sistem Çevirisi kullanıldı";
 "lyrics_translation_ai_notice_remote_consent" = "İçerik gönderimine izin verilmedi; Sistem Çevirisi kullanıldı";
 "lyrics_translation_ai_notice_no_service" = "Kullanılabilir yapay zekâ hizmeti yok; Sistem Çevirisi kullanıldı";
 "lyrics_translation_ai_not_ready_title" = "Akıllı Çeviri henüz hazır değil";
@@ -7539,6 +7539,7 @@
 "artist_name_settings_merge_collaborative_albums" = "Aynı adlı ortak albümleri birleştir";
 "artist_name_settings_merge_same_named_albums" = "Aynı Adlı Albümleri Birleştir";
 
+"ai_apple_service_name" = "Apple Intelligence";
 "ai_apple_unavailable" = "Apple Intelligence is unavailable on this device or in its current region.";
 "ai_apple_not_ready" = "Apple Intelligence is not ready. Enable it in system settings and wait for setup to finish.";
 "ai_apple_permission_missing" = "This build does not have Private Cloud Compute access. Install a build signed with the approved capability.";

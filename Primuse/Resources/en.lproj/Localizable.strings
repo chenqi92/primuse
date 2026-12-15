@@ -1413,7 +1413,7 @@
 "home_for_you_title" = "For You";
 "home_for_you_ai_badge" = "AI";
 "ai_home_hint_title" = "Turn on smart picks, arranged for your mood and moment";
-"ai_home_hint_detail" = "Uses the built-in AI and sends your searches and a brief summary of what you play";
+"ai_home_hint_detail" = "Uses the Primuse AI and sends your searches and a brief summary of what you play";
 "ai_home_hint_enable" = "Turn On";
 "ai_home_hint_learn_more" = "Learn More";
 "ai_home_hint_dismiss" = "Don't Show Again";
@@ -3482,7 +3482,7 @@
 "ai_privacy_footer" = "API keys stay in Keychain. Recommendations never include file paths, complete listening history, or audio; local HTTP requires separate approval.";
 "ai_enable_recommendations" = "Intelligent scene recommendations";
 "ai_capabilities_footer" = "Search expands descriptive queries. Recommendations only reorder local candidates. A service failure never interrupts local recommendations or playback.";
-"ai_settings_engine_builtin" = "Built-in AI";
+"ai_settings_engine_builtin" = "Primuse AI";
 "ai_settings_engine_own_format" = "Your AI Service · %@";
 "ai_settings_engine_offline" = "Offline packs (lyric translation only)";
 "ai_settings_engine_none" = "Off";
@@ -3490,7 +3490,7 @@
 "ai_settings_tab_features" = "Features";
 "ai_settings_tab_services" = "Services";
 "ai_default_engine_label" = "Default";
-"ai_default_engine_footer" = "Features without their own choice use the default.";
+"ai_default_engine_footer" = "Automatic uses Apple Intelligence when supported. Otherwise it uses Primuse AI if enabled. Individual feature choices take precedence.";
 "ai_route_label" = "Handled by";
 "ai_route_follow_default" = "Default";
 "ai_route_follow_default_format" = "Default (%@)";
@@ -3515,13 +3515,13 @@
 "ai_service_usage_fallback" = "Takes over when another service fails";
 "ai_service_switcher" = "Switch Service";
 "ai_service_manage_section" = "Manage";
-"ai_builtin_service_footer" = "Built-in AI is a free trial channel from Primuse, meant to show what the intelligence features can do rather than something to rely on. Heavy usage, server bandwidth, or upstream rate limits can make it slow or temporarily unavailable, and if free capacity can’t be found later, it may be retired or charged for separately.\n\nWe recommend adding your own API key under Services and then switching Default to your service. Every feature works the same, and it’s usually faster and more reliable.";
+"ai_builtin_service_footer" = "Your Primuse AI allowance depends on your plan and service availability.";
 "ai_recommendation_unit" = "Recommend By";
 "ai_recommendation_unit_songs" = "Songs";
 "ai_recommendation_unit_albums" = "Albums";
 "ai_recommendation_unit_mixed" = "Mixed";
 "ai_recommendation_unit_footer" = "With Mixed, the first two cards in For You on Home are whole albums and the rest are songs. Albums play in their original track order, and CUE-split albums follow their track numbers.";
-"ai_listening_context_consent" = "Allow sending minimized listening preferences and candidate details";
+"ai_listening_context_consent" = "Share listening preferences and candidates";
 "ai_recommendation_home_title" = "Scene Recommendations";
 "ai_recommendation_scene_automatic" = "Right Now";
 "ai_recommendation_scene_driving" = "Driving";
@@ -3578,7 +3578,7 @@
 "ai_provider_preset" = "Provider preset";
 "ai_provider_preset_custom" = "Custom";
 "ai_provider_preset_openai" = "OpenAI API";
-"ai_provider_preset_anthropic" = "Anthropic";
+"ai_provider_preset_anthropic" = "Claude (Anthropic)";
 "ai_provider_preset_deepseek_openai" = "DeepSeek · OpenAI format";
 "ai_provider_preset_deepseek_anthropic" = "DeepSeek · Anthropic format";
 "ai_api_style_anthropic_messages" = "Anthropic Messages";
@@ -3595,7 +3595,7 @@
 "ai_models_footer_generation_only" = "Models are fetched using the selected protocol. This protocol supports generation models only.";
 "ai_error_unsupported_capability" = "The selected protocol does not support this capability.";
 "ai_custom_provider_name" = "Custom service";
-"ai_provider_list_section" = "Your AI Services";
+"ai_provider_list_section" = "AI Services";
 "ai_primary_provider" = "Default";
 "ai_set_primary" = "Make Default";
 "ai_fallback_enabled" = "Use another service when one fails";
@@ -3645,26 +3645,26 @@
 "ai_compatibility_gemini" = "Gemini generateContent (native)";
 "ai_provider_region_blocked" = "This service is unavailable in the current storefront. Its settings are kept, but no requests will be sent.";
 "ai_service_address" = "Service address";
-"ai_primuse_relay_name" = "Primuse built-in AI";
-"ai_primuse_relay_enabled" = "Use built-in AI experience";
+"ai_primuse_relay_name" = "Primuse AI";
+"ai_primuse_relay_enabled" = "Use This Service";
 "ai_primuse_relay_consent_required" = "Choose the AI features you want and grant the corresponding data permission";
-"ai_primuse_relay_section" = "Built-in AI experience";
-"ai_primuse_relay_footer" = "Built-in AI is a free trial channel from Primuse, meant to show what the intelligence features can do rather than something to rely on. Heavy usage, server bandwidth, or upstream rate limits can make it slow or temporarily unavailable, and if free capacity can’t be found later, it may be retired or charged for separately.\n\nWe recommend adding your own API key under Your AI Services and then turning off built-in AI. Every feature works the same, and it’s usually faster and more reliable.";
-"ai_primuse_relay_unsupported" = "This device can't verify access to built-in AI with App Attest.";
-"ai_provider_list_relay_hint" = "While built-in AI is on, it’s tried first and these services are only backups. Select a service to add its API key, then turn off built-in AI to use your own service directly.";
+"ai_primuse_relay_section" = "Primuse AI";
+"ai_primuse_relay_footer" = "Your Primuse AI allowance depends on your plan and service availability.";
+"ai_primuse_relay_unsupported" = "This device can't verify access to Primuse AI with App Attest.";
+"ai_provider_list_relay_hint" = "Choose a service for each feature in Features.";
 "ai_provider_list_tap_hint" = "Select a service to add its API key and choose a model.";
 "ai_setup_needs_service_title" = "No AI service ready yet";
 "ai_setup_needs_service_detail" = "Add an API key from an AI provider to start using the intelligence features.";
 "ai_setup_configure_action" = "Add API Key";
 "ai_setup_relay_first_title" = "Your AI service is ready";
-"ai_setup_relay_first_detail" = "While built-in AI is on, it’s used first and your service only takes over when it’s unavailable.";
+"ai_setup_relay_first_detail" = "Features without an individual assignment use the default service.";
 "ai_setup_use_own_service" = "Use My Service";
 "ai_provider_state_needs_key" = "API key needed";
 "ai_provider_state_needs_model" = "Model needed";
 "ai_provider_state_ready" = "Ready";
 "ai_provider_state_disabled" = "Off";
 "ai_provider_enabled" = "Use This Service";
-"ai_primuse_relay_ready" = "Built-in AI experience is ready";
+"ai_primuse_relay_ready" = "Primuse AI experience is ready";
 "search_ai_success_format" = "%@ is active — %d intelligent matches found";
 "search_ai_no_matches_format" = "%@ responded, but no songs in your library matched";
 "search_ai_failed" = "Intelligent search failed. Regular search results are unaffected.";
@@ -3935,7 +3935,7 @@
 "lyrics_romanization_ai_not_ready_title" = "Intelligent Romanization Isn't Ready";
 "lyrics_romanization_ai_uses_local_meanwhile" = "Until then, romanization is generated on this device.";
 "lyrics_romanization_ai_builtin_unsupported_title" = "Romanizing on This Device";
-"lyrics_romanization_ai_builtin_unsupported" = "Built-in AI doesn't support romanization yet, so it is generated on this device.";
+"lyrics_romanization_ai_builtin_unsupported" = "Primuse AI doesn't support romanization yet, so it is generated on this device.";
 "lyrics_romanization_google_title" = "Google Cloud";
 "lyrics_romanization_google_not_configured" = "Not Set Up";
 "lyrics_romanization_google_not_configured_detail" = "No service account key has been imported yet.";
@@ -3989,16 +3989,16 @@
 "lyrics_transcription_saved" = "Song transcription settings saved.";
 "lyrics_transcription_configure" = "Configure";
 "lyrics_transcription_service" = "Service";
-"lyrics_transcription_service_builtin" = "Built-in AI";
+"lyrics_transcription_service_builtin" = "Primuse AI";
 "lyrics_transcription_service_own_key" = "My Google API Key";
-"lyrics_transcription_builtin_footer" = "The song is first converted on this device into a small audio file, then sent to the built-in AI and transcribed by Google’s transcription model; the uploaded audio is deleted right after. How many songs you can transcribe each day depends on your plan, up to 10 minutes per song.";
-"lyrics_transcription_builtin_needs_relay" = "Turn on the built-in AI in Intelligence settings to use it for song transcription.";
-"lyrics_transcription_builtin_not_offered" = "The built-in AI doesn’t offer song transcription yet. You can use your own Google API key for now.";
-"lyrics_transcription_builtin_not_in_plan" = "Your current plan doesn’t include song transcription with the built-in AI. You can use your own Google API key instead.";
+"lyrics_transcription_builtin_footer" = "The song is first converted on this device into a small audio file, then sent to the Primuse AI and transcribed by Google’s transcription model; the uploaded audio is deleted right after. How many songs you can transcribe each day depends on your plan, up to 10 minutes per song.";
+"lyrics_transcription_builtin_needs_relay" = "Turn on the Primuse AI in Intelligence settings to use it for song transcription.";
+"lyrics_transcription_builtin_not_offered" = "The Primuse AI doesn’t offer song transcription yet. You can use your own Google API key for now.";
+"lyrics_transcription_builtin_not_in_plan" = "Your current plan doesn’t include song transcription with the Primuse AI. You can use your own Google API key instead.";
 "ai_audio_transcription_limit_reached" = "You’ve used today’s song transcriptions. Try again tomorrow, or switch to your own Google API key in Settings.";
 "ai_audio_transcription_monthly_limit_reached" = "This month's song transcriptions are used up. They come back next month, or switch to your own Google API key in Settings.";
 "ai_audio_transcription_not_in_plan" = "Your current plan doesn’t include song transcription. You can switch to your own Google API key in Settings.";
-"ai_audio_transcription_too_long" = "The built-in AI can only transcribe songs up to 10 minutes long.";
+"ai_audio_transcription_too_long" = "The Primuse AI can only transcribe songs up to 10 minutes long.";
 
 // macOS settings and shared labels
 "Audio Output" = "Audio Output";
@@ -4066,13 +4066,13 @@
 "intent_podcast_needs_app_format" = "Open Primuse and confirm the connection to play “%@”.";
 "Playback speed can't be changed in High Fidelity Direct mode." = "Playback speed can't be changed in High Fidelity Direct mode.";
 "Radio playback was cancelled." = "Radio playback was cancelled.";
-"ai_primuse_relay_test_connection" = "Test Built-in Service";
+"ai_primuse_relay_test_connection" = "Test connection";
 "ai_primuse_relay_test_footer" = "The test sends only a fixed test phrase. It does not read searches, lyrics, your library, or listening history, and it does not change any switches.";
-"ai_primuse_relay_test_not_run" = "Built-in service not tested";
-"ai_primuse_relay_test_running" = "Verifying the built-in service…";
-"ai_primuse_relay_test_success_app_attest" = "Built-in service connected";
+"ai_primuse_relay_test_not_run" = "Primuse AI not tested";
+"ai_primuse_relay_test_running" = "Verifying the Primuse AI…";
+"ai_primuse_relay_test_success_app_attest" = "Primuse AI connected";
 "ai_primuse_relay_test_success_app_attest_detail" = "This device passed App Attest verification.";
-"ai_primuse_relay_test_success_storekit" = "Built-in service available (device verification degraded)";
+"ai_primuse_relay_test_success_storekit" = "Primuse AI available (device verification degraded)";
 "ai_primuse_relay_test_success_storekit_detail" = "App Attest is unavailable, so verification has fallen back to the App Store.";
 "ai_primuse_relay_failure_region_title" = "Region restriction";
 "ai_primuse_relay_failure_registration_title" = "Device registration failed";
@@ -4084,12 +4084,12 @@
 "ai_primuse_relay_diagnostic_storekit_cancelled_detail" = "App Store verification was cancelled. Run the test again and complete the system sign-in.";
 "ai_primuse_relay_diagnostic_app_attest_detail" = "Primuse automatically re-registered this device and retried once. Confirm the app was signed with a current App Attest-enabled profile, install the updated build, and retry.";
 "ai_primuse_relay_diagnostic_credential_detail" = "The local device credential could not be read or saved. Primuse will recreate it on the next test; confirm Keychain access is available if this continues.";
-"ai_primuse_relay_diagnostic_region_detail" = "The built-in service is unavailable for the current storefront region, so no relay request was sent.";
+"ai_primuse_relay_diagnostic_region_detail" = "The Primuse AI is unavailable for the current storefront region, so no relay request was sent.";
 "ai_primuse_relay_diagnostic_registration_detail" = "This installation could not create a trusted device credential. Reinstall an up-to-date signed build and retry.";
 "ai_primuse_relay_diagnostic_auth_detail" = "Primuse re-registered and retried once, but the service still rejected this installation credential.";
-"ai_primuse_relay_diagnostic_network_detail" = "The built-in service could not be reached. Check the network and DNS, then retry.";
-"ai_primuse_relay_diagnostic_upstream_detail" = "Device verification completed, but the built-in service or its model provider could not finish the request.";
-"ai_primuse_relay_fallback_provider_format" = "The built-in service is unavailable. Verified fallback to “%@”.";
+"ai_primuse_relay_diagnostic_network_detail" = "The Primuse AI could not be reached. Check the network and DNS, then retry.";
+"ai_primuse_relay_diagnostic_upstream_detail" = "Device verification completed, but the Primuse AI or its model provider could not finish the request.";
+"ai_primuse_relay_fallback_provider_format" = "The Primuse AI is unavailable. Verified fallback to “%@”.";
 "ai_primuse_relay_fallback_local" = "No remote fallback is available. Local search, recommendations, and playback remain available.";
 
 // MARK: - Navigation mode
@@ -5099,8 +5099,8 @@
 "tag_tidy_ai_section" = "AI Suggestions";
 "tag_tidy_ask_ai" = "Ask the AI Service Too";
 "tag_tidy_ai_found" = "Suggested by AI";
-"tag_tidy_ai_unavailable" = "Turn on the built-in AI (or set up your own AI service) and allow sending content in Intelligence settings, and AI can also fix garbled text this device can't restore, capitalisation, full-width letters and typos.";
-"tag_tidy_ai_footer_format" = "Titles, artists, albums and file names of up to %lld songs are sent to the AI service, the built-in AI first when it is on. It only suggests; you review everything before it is written.";
+"tag_tidy_ai_unavailable" = "Turn on the Primuse AI (or set up your own AI service) and allow sending content in Intelligence settings, and AI can also fix garbled text this device can't restore, capitalisation, full-width letters and typos.";
+"tag_tidy_ai_footer_format" = "The selected AI service processes the title, artist, album and filename of up to %lld songs. Review each suggestion before saving.";
 "tag_tidy_ai_done_format" = "Suggestions from %@";
 "tag_tidy_ai_partial_format" = "%lld batches got no answer and were skipped.";
 "tag_reason_whitespace" = "Extra spaces";
@@ -5118,7 +5118,7 @@
 "tag_tidy_library_footer" = "Finds garbled text, site names, placeholder values, titles that only repeat the artist, stray \"(1)\" copy numbers and more; with AI it can also fix non-standard spellings such as capitalisation and full-width letters. Everything is listed for you to confirm first; only what you tick is written, and it can be undone.";
 "tag_tidy_library_checked" = "Songs checked";
 "tag_reason_encoding_repair" = "Garbled text, decoded again from the original bytes";
-"tag_tidy_ai_relay_stopped_format" = "The built-in AI can't take more right now (today's allowance may be used up); %lld batches got no suggestions.";
+"tag_tidy_ai_relay_stopped_format" = "The Primuse AI can't take more right now (today's allowance may be used up); %lld batches got no suggestions.";
 "tag_tidy_ai_consent_needed" = "To let AI take a look, allow sending content to AI services first (the same switch as in Intelligence settings).";
 "tag_tidy_ai_allow_consent" = "Allow and Ask AI";
 "tag_tidy_ai_consent_failed" = "Couldn't save that. Turn on sending content in Intelligence settings instead.";
@@ -5471,15 +5471,15 @@
 "transcript_generation_engine_section" = "Recognition";
 "transcript_generation_engine_on_device" = "On This Device";
 "transcript_generation_engine_on_device_detail" = "Apple speech recognition, offline on this device. Free, the audio never leaves the device, and length doesn't matter.";
-"transcript_generation_engine_built_in" = "Built-in AI";
+"transcript_generation_engine_built_in" = "Primuse AI";
 "transcript_generation_engine_built_in_detail" = "Uploads the audio in parts to Primuse's AI service, which detects the language. Each part (up to 10 minutes) counts once against your allowance.";
 "transcript_generation_engine_own_key" = "Your Google Key";
 "transcript_generation_engine_own_key_detail" = "Uses the Google key and transcription model from Song Transcription, in parts. Billed at Google's prices.";
 "transcript_generation_on_device_unavailable" = "Requires iOS 26, macOS 26 or later on a device that supports Apple speech recognition.";
-"transcript_generation_built_in_off" = "Built-in AI is turned off.";
-"transcript_generation_device_unsupported" = "Built-in AI isn't available on this device.";
+"transcript_generation_built_in_off" = "Primuse AI is turned off.";
+"transcript_generation_device_unsupported" = "Primuse AI isn't available on this device.";
 "transcript_generation_region_restricted" = "This service isn't available in your region.";
-"transcript_generation_built_in_not_offered" = "Built-in AI doesn't offer transcript generation right now.";
+"transcript_generation_built_in_not_offered" = "Primuse AI doesn't offer transcript generation right now.";
 "transcript_generation_built_in_not_in_plan" = "Your plan doesn't include transcript generation. Use on-device recognition or your own Google key instead.";
 "transcript_generation_own_key_not_configured" = "Set up a Google key and transcription model in Song Transcription first.";
 "transcript_generation_open_settings" = "Open Settings";
@@ -6080,9 +6080,9 @@
 "ai_song_discovery_artist_in_library" = "Artist in your library";
 "ai_song_discovery_copy_title" = "Copy Title";
 "ai_song_discovery_copy_title_artist" = "Copy Title and Artist";
-"ai_song_discovery_not_configured" = "No AI service is available yet. Turn on the built-in AI or add your own service in AI settings, then try again.";
+"ai_song_discovery_not_configured" = "No AI service is available yet. Turn on the Primuse AI or add your own service in AI settings, then try again.";
 "ai_song_discovery_needs_consent" = "Suggesting new songs sends your library's genres and artist names to an AI service, so sending content needs to be allowed first.";
-"ai_song_discovery_builtin_not_offered" = "The built-in AI can't suggest songs beyond your library yet. You can add your own AI service in AI settings.";
+"ai_song_discovery_builtin_not_offered" = "The Primuse AI can't suggest songs beyond your library yet. You can add your own AI service in AI settings.";
 "ai_song_discovery_no_taste" = "Your library doesn't have genres or artists to go on yet.";
 "ai_song_discovery_failed_busy" = "The AI service is busy. Try again later.";
 "ai_song_discovery_failed_minute_limit" = "Too many requests. Try again later.";
@@ -6109,8 +6109,8 @@
 "library_insight_allow_and_generate" = "Allow and Write";
 "library_insight_retry" = "Try Again";
 "library_insight_needs_consent" = "Writing an intro sends the album, artist and track names to an AI service, so sending content needs to be allowed first.";
-"library_insight_not_configured" = "No AI service is available yet. Turn on the built-in AI or add your own service in AI settings, then try again.";
-"library_insight_builtin_not_offered" = "The built-in AI can't write intros yet. You can add your own AI service in AI settings.";
+"library_insight_not_configured" = "No AI service is available yet. Turn on the Primuse AI or add your own service in AI settings, then try again.";
+"library_insight_builtin_not_offered" = "The Primuse AI can't write intros yet. You can add your own AI service in AI settings.";
 "library_insight_failed_daily_limit" = "Today's intros are used up. Come back tomorrow.";
 "library_insight_failed_monthly_limit" = "This month's intros are used up. They come back next month.";
 
@@ -6230,7 +6230,7 @@
 "stats_trait_new" = "New Releases";
 "stats_trait_omnivore" = "Eclectic";
 "stats_trait_vintage" = "Classics";
-"stats_recap_mood_not_offered" = "The built-in AI can’t do this reading yet. You can assign Listening Mood to your own AI service in Intelligence.";
+"stats_recap_mood_not_offered" = "The Primuse AI can’t do this reading yet. You can assign Listening Mood to your own AI service in Intelligence.";
 "stats_recap_mood_failed" = "Couldn’t get a reading this time, so this is based on your listening habits.";
 
 // MARK: - Offline Downloads
@@ -6263,7 +6263,7 @@
 "ai_recommendation_refresh_hourly" = "Every Hour";
 "ai_recommendation_refresh_six_hours" = "Every 6 Hours";
 "ai_recommendation_refresh_daily" = "Once a Day";
-"ai_recommendation_refresh_footer" = "Sets how often scene recommendations ask the intelligence service again. Automatic: every 6 hours with the built-in AI, in real time as you listen with your own service. Within the interval, reopening the app or switching pages reuses the last result; you can regenerate any time on the Recommendations page.";
+"ai_recommendation_refresh_footer" = "Sets how often scene recommendations ask the intelligence service again. Automatic: every 6 hours with the Primuse AI, in real time as you listen with your own service. Within the interval, reopening the app or switching pages reuses the last result; you can regenerate any time on the Recommendations page.";
 "playlist_find_prompt" = "Find in Playlist";
 "filter_playlists_placeholder" = "Filter playlists…";
 "filter_favorites_placeholder" = "Filter favorites…";
@@ -6280,12 +6280,12 @@
 "library_insight_batch_none_artist" = "Every artist in this list already has an intro. Artists the AI didn’t recognize and intros you deleted aren’t filled in again.";
 "library_insight_batch_consent_title" = "Permission Needed First";
 "library_insight_batch_allow" = "Allow and Continue";
-"library_insight_batch_builtin_title" = "Built-in AI Has a Limited Trial Allowance";
-"library_insight_batch_builtin_message" = "Built-in AI is a free trial channel. It can only write a limited number of intros each day and stops when the allowance runs out. You can pick up the rest tomorrow.";
+"library_insight_batch_builtin_title" = "Primuse AI Has a Limited Trial Allowance";
+"library_insight_batch_builtin_message" = "Primuse AI is a free trial channel. It can only write a limited number of intros each day and stops when the allowance runs out. You can pick up the rest tomorrow.";
 "library_insight_batch_builtin_checking" = "Checking today’s remaining allowance…";
 "library_insight_batch_builtin_remaining_format" = "About %d more intros can be written today.";
-"library_insight_batch_builtin_exhausted" = "Today’s built-in AI allowance is used up.";
-"library_insight_batch_builtin_start" = "Continue with Built-in AI";
+"library_insight_batch_builtin_exhausted" = "Today’s Primuse AI allowance is used up.";
+"library_insight_batch_builtin_start" = "Continue with Primuse AI";
 "library_insight_batch_builtin_then_own_format" = "When the allowance runs out, “%@” takes over.";
 "library_insight_batch_own_title" = "Recommended: Use Your Own AI Service";
 "library_insight_batch_own_guide_format" = "Add your own AI service and its API key in “%1$@”, then hand “%3$@” to it in “%2$@”. Intros are then no longer limited by the built-in allowance.";
@@ -6297,7 +6297,7 @@
 "library_insight_batch_start" = "Start";
 "library_insight_batch_progress_format" = "Filling In Intros %1$d/%2$d";
 "library_insight_batch_using_format" = "Using %@";
-"library_insight_batch_switched_format" = "Built-in AI allowance used up, continuing with %@";
+"library_insight_batch_switched_format" = "Primuse AI allowance used up, continuing with %@";
 "library_insight_batch_waiting_format" = "The service asked to wait. Resuming in %d s";
 "library_insight_batch_stop" = "Stop";
 "library_insight_batch_finished" = "Intros Filled In";
@@ -6687,21 +6687,21 @@
 "ai_redeem_error_expired" = "This code has expired.";
 "ai_redeem_error_revoked" = "This code is no longer valid.";
 "ai_redeem_error_rate_limited %@" = "Too many incorrect attempts today. Try again after %@.";
-"ai_redeem_error_unavailable" = "The built-in AI doesn’t accept redeem codes yet. Try again later.";
-"ai_redeem_error_network" = "Can’t reach the built-in AI service. Check your connection and try again.";
+"ai_redeem_error_unavailable" = "The Primuse AI doesn’t accept redeem codes yet. Try again later.";
+"ai_redeem_error_network" = "Can’t reach the Primuse AI service. Check your connection and try again.";
 "ai_redeem_error_other %@" = "The code couldn’t be redeemed (%@). Try again later.";
 "artwork_apply_to_album_songs" = "Also Use for the Album’s Songs";
 "artwork_apply_to_album_songs_footer" = "When on, the image you upload or pick is also given to every song on this album: written into the file where the source supports it, and shown for those songs in Primuse either way. Choosing Automatic leaves the songs as they are.";
 "artwork_applying_to_songs_format" = "Updating song artwork %1$d of %2$d";
 "artwork_apply_to_songs_failed_format" = "%d songs could not get the new artwork.";
-"ai_consent_title" = "Before You Use Built-in AI";
-"ai_consent_lead" = "Smart features rely on an AI model to understand your music. Built-in AI sends the small bits of text a feature needs to Primuse’s server, which passes them to an AI model and brings the result back. Because this content leaves your device, we’d like your OK first.";
+"ai_consent_title" = "Primuse AI Privacy Policy";
+"ai_consent_lead" = "Smart features rely on an AI model to understand your music. Primuse AI sends the small bits of text a feature needs to Primuse’s server, which passes them to an AI model and brings the result back. Because this content leaves your device, we’d like your OK first.";
 "ai_consent_point_minimal_title" = "Only what’s needed";
 "ai_consent_point_minimal_detail" = "Such as song titles, artist names, what you type into search, or lyrics. Your music files, folder paths, and passwords are never uploaded.";
 "ai_consent_point_retention_title" = "Nothing kept on our server";
 "ai_consent_point_retention_detail" = "Primuse’s server only passes this content along and doesn’t store it. It records which feature you used and how often, to count your free allowance. The AI models come from third-party providers and follow their own data policies.";
 "ai_consent_point_control_title" = "Change your mind anytime";
-"ai_consent_point_control_detail" = "In Settings › Intelligence you can withdraw your consent or switch to your own AI service. Once you withdraw, nothing more is sent.";
+"ai_consent_point_control_detail" = "You can withdraw consent under Smart Features › Services › Primuse AI. This stops Primuse AI requests.";
 "ai_consent_details_title" = "What each feature sends";
 "ai_consent_group_automatic" = "Sent automatically once a feature is on";
 "ai_consent_group_on_tap" = "Sent only when you tap";
@@ -6720,10 +6720,10 @@
 "ai_consent_decline" = "Not Now";
 "ai_consent_withdraw" = "Withdraw Consent";
 "ai_consent_save_failed" = "Couldn’t save this choice. Please try again later.";
-"ai_consent_pending_title" = "One more step for built-in AI";
+"ai_consent_pending_title" = "One more step for Primuse AI";
 "ai_consent_pending_detail" = "See what it sends. It starts working once you agree, and sends nothing until then.";
 "ai_consent_pending_action" = "Review";
-"ai_consent_privacy_row" = "Built-in AI data use";
+"ai_consent_privacy_row" = "Primuse AI Privacy Policy";
 "ai_consent_status_agreed" = "Agreed";
 "ai_consent_status_not_agreed" = "Not agreed";
 
@@ -6825,9 +6825,9 @@
 "lyrics_translation_offline_done" = "Translated with an offline pack";
 "lyrics_translation_offline_needs_pack_format" = "This song needs the “%@” offline pack";
 "lyrics_translation_offline_unsupported" = "The offline packs can't translate this song's language. Try Intelligent Translation instead.";
-"lyrics_translation_ai_needs_builtin_consent" = "Built-in AI is selected. No lyrics are sent until you review and agree.";
+"lyrics_translation_ai_needs_builtin_consent" = "Primuse AI is selected. No lyrics are sent until you review and agree.";
 "lyrics_translation_ai_needs_remote_consent" = "Sending content to AI services isn't allowed yet, so no lyrics are sent. Once allowed, other intelligent features also send content according to their own switches.";
-"lyrics_translation_ai_no_service" = "No AI service is available yet: turn on built-in AI, or add your own service and choose a model.";
+"lyrics_translation_ai_no_service" = "No AI service is available yet: turn on Primuse AI, or add your own service and choose a model.";
 "lyrics_translation_ai_request_failed" = "Intelligent Translation didn't succeed this time; the remaining lines went to another method.";
 "lyrics_translation_off_status" = "Lyrics translation is off";
 "lyrics_translation_preparing" = "Preparing translation";
@@ -6835,7 +6835,7 @@
 "lyrics_translation_mode_smart" = "Intelligent Translation";
 "lyrics_translation_mode_offline" = "Offline Packs";
 "lyrics_translation_mode_off" = "Off";
-"lyrics_translation_tv_mode_smart_footer" = "Lyrics go to the service chosen for Lyrics Translation in Intelligence — built-in AI or your own service. Lines it doesn't translate fall back to the offline packs.";
+"lyrics_translation_tv_mode_smart_footer" = "Lyrics go to the service chosen for Lyrics Translation in Intelligence — Primuse AI or your own service. Lines it doesn't translate fall back to the offline packs.";
 "lyrics_translation_tv_mode_offline_footer" = "Translates on this Apple TV without going online. Download the matching offline pack before translating a language for the first time.";
 "lyrics_translation_ai_ready" = "Intelligent Translation is ready: lyrics go to the service chosen for Lyrics Translation in Intelligence.";
 "lyrics_translation_ai_allow_sending" = "Allow Sending Content";
@@ -6844,7 +6844,7 @@
 "lyrics_translation_tv_open_panel_hint" = "Open Lyrics Translation from More";
 "lyrics_translation_ai_fell_back_offline" = "Intelligent Translation wasn't used; offline packs took over";
 "lyrics_translation_use_smart" = "Translate Lyrics with AI";
-"lyrics_translation_ai_notice_builtin_consent" = "Built-in AI isn't agreed to yet; used System Translation";
+"lyrics_translation_ai_notice_builtin_consent" = "Primuse AI isn't agreed to yet; used System Translation";
 "lyrics_translation_ai_notice_remote_consent" = "Sending content isn't allowed; used System Translation";
 "lyrics_translation_ai_notice_no_service" = "No AI service available; used System Translation";
 "lyrics_translation_ai_not_ready_title" = "Intelligent Translation Isn't Ready";
@@ -7401,7 +7401,8 @@
 "artist_name_settings_merge_collaborative_albums" = "Merge same-title collaboration albums";
 "artist_name_settings_merge_same_named_albums" = "Merge Albums with the Same Name";
 
-"ai_apple_unavailable" = "Apple Intelligence is unavailable on this device or in its current region.";
+"ai_apple_service_name" = "Apple Intelligence";
+"ai_apple_unavailable" = "The Apple Intelligence on-device model is unavailable on this device or in this region.";
 "ai_apple_not_ready" = "Apple Intelligence is not ready. Enable it in system settings and wait for setup to finish.";
 "ai_apple_permission_missing" = "This build does not have Private Cloud Compute access. Install a build signed with the approved capability.";
 "ai_apple_quota_reached" = "The daily Private Cloud Compute limit has been reached. Try again after the quota resets or choose another service.";

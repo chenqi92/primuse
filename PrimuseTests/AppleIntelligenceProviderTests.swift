@@ -181,6 +181,25 @@ final class AppleIntelligenceProviderTests: XCTestCase {
         XCTAssertEqual(AIRecommendationFallbackReason.classify(AppleIntelligenceError.modelNotReady), .unavailable)
     }
 
+    func testAppleModelFailureKeepsItsExplanationWhenAnotherProviderHasNoKey() {
+        for (reason, expected) in [(AIProviderUnavailableReason.unsupportedDevice, AppleIntelligenceError.unavailable),
+                                  (.modelNotReady, .modelNotReady)] {
+            var tally = AIRecommendationFailureTally()
+            tally.note(MusicIntelligenceError.unavailable(reason))
+            tally.note(MusicIntelligenceError.unavailable(.missingCredential))
+            let failure = tally.shown
+            XCTAssertEqual(failure.reason, .unavailable)
+            XCTAssertEqual(failure.detail?.appleAvailabilityError, expected)
+            XCTAssertEqual(AIRecommendationFailureDetail.playlistMessage(reason: failure.reason, detail: failure.detail),
+                           expected.localizedDescription)
+        }
+        var relay = AIRecommendationFailureTally()
+        relay.note(PrimuseAIRelayError.requestFailed(statusCode: 401, code: "invalid_attestation"))
+        relay.note(AppleIntelligenceError.unavailable)
+        XCTAssertEqual(relay.shown.reason, .deviceRegistration)
+        XCTAssertNil(relay.shown.detail?.appleAvailabilityError)
+    }
+
     func testNativeSearchUsesValidatedPlanWithoutReadingCredentials() async throws {
         let credentials = AppleTestCredentials()
         let provider = provider(.applePrivateCloudCompute, credentials: credentials) { _, _, _, _ in
@@ -434,6 +453,15 @@ final class AppleIntelligenceProviderTests: XCTestCase {
     }
 
     #if canImport(FoundationModels) && !os(tvOS) && !os(watchOS)
+    func testSystemModelReadinessDistinguishesSetupFromDeviceEligibility() throws {
+        guard #available(iOS 26, macOS 26, visionOS 26, *) else { throw XCTSkip("Requires Foundation Models") }
+        let check = AppleIntelligenceRuntime.onDeviceAvailability
+        XCTAssertEqual(check(.available), .available)
+        XCTAssertEqual(check(.unavailable(.deviceNotEligible)), .unavailable(.unsupportedDevice))
+        XCTAssertEqual(check(.unavailable(.appleIntelligenceNotEnabled)), .unavailable(.modelNotReady))
+        XCTAssertEqual(check(.unavailable(.modelNotReady)), .unavailable(.modelNotReady))
+    }
+
     func testNativeChapterSchemaSupportsAnalysisAndCurationWithSplitCueIDs() throws {
         guard #available(iOS 26, macOS 26, visionOS 26, *) else { throw XCTSkip("Requires Foundation Models") }
         var request = chapterRequest

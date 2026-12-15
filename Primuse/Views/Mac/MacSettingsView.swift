@@ -1695,13 +1695,7 @@ private struct MacSTIntelligenceView: View {
         case services
     }
 
-    /// 「服务」栏正在看的:内置 AI,或自己的某项服务。
-    private enum ServiceSelection: Hashable {
-        case builtIn
-        case provider(UUID)
-        /// 歌词翻译专用的百度翻译(#320)。
-        case baiduTranslate
-    }
+    private typealias ServiceSelection = AIServiceSelection
 
     @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var editor = AISettingsEditorModel()
@@ -1724,7 +1718,8 @@ private struct MacSTIntelligenceView: View {
 
     /// 设置搜索要定位到这些项目时,先切到「服务」栏。
     private static let serviceAnchors: Set<String> = [
-        "intelligence.relayTest",
+        "intelligence.relayTest", "intelligence.privacy", "intelligence.quota",
+        "intelligence.apple", "intelligence.externalPrivacy",
         "intelligence.providers",
         "intelligence.addProvider",
         "intelligence.baiduTranslate",
@@ -1765,12 +1760,13 @@ private struct MacSTIntelligenceView: View {
                 defaultEngineSection
                 automaticFeatureSection
                 onDemandFeatureSection
-                privacySection
             case .services:
                 serviceSwitcherSection
                 switch resolvedServiceSelection {
                 case .builtIn:
                     builtInServiceSection
+                        .onAppear { if serviceSelection == nil { serviceSelection = .builtIn } }
+                    privacySection
                     builtInQuotaSection
                 case .provider:
                     providerEditorSections
@@ -1782,13 +1778,21 @@ private struct MacSTIntelligenceView: View {
         }
         .onAppear(perform: followFocusedSetting)
         .onChange(of: focusedSettingsAnchor) { _, _ in followFocusedSetting() }
-        .task { await editor.load(using: intelligence) }
+        .task {
+            await editor.load(using: intelligence)
+            followFocusedSetting()
+        }
         .confirmationDialog(
-            String(localized: "ai_remove_provider_confirm"),
+            String(localized: resolvedServiceSelection == .builtIn ? "ai_remove_provider" : "ai_remove_provider_confirm"),
             isPresented: $showsRemoveProviderConfirmation
         ) {
             Button(String(localized: "ai_remove_provider"), role: .destructive) {
-                pmWithAnimation(.list) { editor.removeSelectedProvider() }
+                if resolvedServiceSelection == .builtIn {
+                    editor.setPrimuseAI(.removed)
+                    serviceSelection = nil
+                } else {
+                    pmWithAnimation(.list) { editor.removeSelectedProvider() }
+                }
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         }
@@ -1814,8 +1818,13 @@ private struct MacSTIntelligenceView: View {
         guard let focusedSettingsAnchor,
               focusedSettingsAnchor.hasPrefix("intelligence.") else { return }
         if Self.serviceAnchors.contains(focusedSettingsAnchor) {
-            if focusedSettingsAnchor == "intelligence.relayTest" {
+            if ["intelligence.relayTest", "intelligence.privacy", "intelligence.quota"].contains(focusedSettingsAnchor) {
                 serviceSelection = .builtIn
+            } else if focusedSettingsAnchor == "intelligence.apple", let apple = editor.appleProvider {
+                showService(.provider(apple.id))
+            } else if focusedSettingsAnchor == "intelligence.externalPrivacy",
+                      let service = editor.draftProviderSet.providers.first(where: { $0.backend != .appleOnDevice || $0.allowsPrivateCloudComputeFallback }) {
+                showService(.provider(service.id))
             } else if focusedSettingsAnchor == "intelligence.baiduTranslate" {
                 serviceSelection = .baiduTranslate
             }
@@ -1828,70 +1837,23 @@ private struct MacSTIntelligenceView: View {
     // MARK: 功能
 
     private var defaultEngineSection: some View {
-        MacSTSection(
-            hint: editor.defaultEngine == .builtIn
-                ? "\(String(localized: "ai_default_engine_footer"))\n\n\(String(localized: "ai_builtin_service_footer"))"
-                : String(localized: "ai_default_engine_footer")
-        ) {
+        MacSTSection(hint: String(localized: "ai_default_engine_footer")) {
             MacSTGroup {
                 MacSTRow(String(localized: "ai_default_engine_label"), divider: false) {
                     MacAIChoiceMenu(title: editor.defaultEngineTitle) {
-                        Button {
-                            pmWithAnimation(.list) { editor.chooseDefaultEngine(.builtIn) }
-                        } label: {
-                            AIMenuChoiceLabel(
-                                title: String(localized: "ai_settings_engine_builtin"),
-                                isSelected: editor.defaultEngine == .builtIn
-                            )
-                        }
-                        .disabled(!PrimuseAIRelayClient.isSupportedOnCurrentDevice)
-                        Section {
-                            ForEach(editor.draftProviderSet.providers) { provider in
-                                Button {
-                                    pmWithAnimation(.list) {
-                                        editor.chooseDefaultEngine(.provider(provider.id))
-                                    }
-                                } label: {
-                                    AIMenuChoiceLabel(
-                                        title: editor.providerModelTitle(provider),
-                                        detail: providerSetupDetail(provider),
-                                        isSelected: editor.defaultEngine == .provider(provider.id)
-                                    )
-                                }
-                            }
-                        }
+                        AIDefaultServiceMenu(editor: editor)
                     }
                 }
                 .settingsAnchor("intelligence.relay")
                 builtInConsentPendingRow
-                serviceGuidanceRow
-                MacSTRow(String(localized: "ai_quota_section")) {
-                    MacSTButton(title: intelligence.builtInQuotaSummary, systemImage: "chevron.right") {
-                        serviceSelection = .builtIn
-                        tab = .services
+                if editor.draftProviderSet.providers.contains(where: { $0.backend != .appleOnDevice }) || editor.prefersPrimuseAI {
+                    MacSTRow(String(localized: "ai_fallback_enabled")) {
+                        MacSTToggle(isOn: editor.fallbackBinding)
                     }
-                }
-                .accessibilityIdentifier("ai.quota.summary")
-                .task(id: intelligence.canRefreshBuiltInQuota) {
-                    await intelligence.refreshBuiltInQuota()
-                }
-                MacSTRow(String(localized: "ai_fallback_enabled")) {
-                    MacSTToggle(isOn: editor.fallbackBinding)
-                }
-                .settingsAnchor("intelligence.fallback")
-                if !PrimuseAIRelayClient.isSupportedOnCurrentDevice {
-                    MacSTRow(String(localized: "ai_primuse_relay_unsupported")) {
-                        Image(systemName: "exclamationmark.shield")
-                            .foregroundStyle(PMColor.textFaint)
-                    }
+                    .settingsAnchor("intelligence.fallback")
                 }
             }
         }
-    }
-
-    private func providerSetupDetail(_ provider: AIRemoteProviderConfiguration) -> String? {
-        guard let state = editor.setupState(for: provider), state != .ready else { return nil }
-        return state.localizedTitle
     }
 
     private var automaticFeatureSection: some View {
@@ -1941,6 +1903,11 @@ private struct MacSTIntelligenceView: View {
                 .settingsAnchor("intelligence.recommendationRefresh")
                 if editor.recommendationsEnabled {
                     routeRow(.recommendations)
+                    if let service = editor.serviceNeedingListeningConsent {
+                        MacSTRow(String(localized: "ai_recommendation_status_needs_consent")) {
+                            MacSTButton(title: String(localized: "ai_settings_tab_services")) { showService(service) }
+                        }
+                    }
                 }
                 MacSTRow(String(localized: "lyrics_translation_enabled")) {
                     MacSTToggle(isOn: $lyricsTranslation.isEnabled.pmAnimated(.list))
@@ -2067,63 +2034,14 @@ private struct MacSTIntelligenceView: View {
         }
     }
 
-    @ViewBuilder
-    private var serviceGuidanceRow: some View {
-        switch editor.serviceSetupGuidance {
-        case .none:
-            EmptyView()
-        case .configureOwnService(let providerID):
-            MacSTRow(
-                String(localized: "ai_setup_needs_service_title"),
-                hint: String(localized: "ai_setup_needs_service_detail")
-            ) {
-                MacSTButton(
-                    title: String(localized: "ai_setup_configure_action"),
-                    systemImage: "key.horizontal",
-                    prominent: true
-                ) {
-                    showService(.provider(providerID))
-                }
-            }
-            .pmSlideTransition(edge: .top, motion: .list)
-        case .relayTakesPriority:
-            MacSTRow(
-                String(localized: "ai_setup_relay_first_title"),
-                hint: String(localized: "ai_setup_relay_first_detail")
-            ) {
-                MacSTButton(title: String(localized: "ai_setup_use_own_service")) {
-                    pmWithAnimation(.list) { useReadyServiceAsDefault() }
-                }
-            }
-            .pmSlideTransition(edge: .top, motion: .list)
-        }
-    }
-
-    /// 「改用我的服务」:默认改成配好了的服务,主服务配好了就用它。
-    private func useReadyServiceAsDefault() {
-        let ready = editor.draftProviderSet.providers.filter {
-            editor.setupState(for: $0) == .ready
-        }
-        guard let target = ready.first(where: {
-            $0.id == editor.draftProviderSet.primaryProviderID
-        }) ?? ready.first else { return }
-        editor.chooseDefaultEngine(.provider(target.id))
-    }
-
     private var privacySection: some View {
-        MacSTSection(
-            String(localized: "ai_privacy_section"),
-            hint: String(localized: "ai_privacy_footer")
-        ) {
+        MacSTSection(String(localized: "ai_privacy_section")) {
             MacSTGroup {
-                MacSTRow(String(localized: "ai_remote_consent"), divider: false) {
-                    MacSTToggle(isOn: editor.consentBinding)
+                MacSTRow(String(localized: "ai_listening_context_consent"), divider: false) {
+                    MacSTToggle(isOn: editor.primuseListeningBinding)
                 }
                 .settingsAnchor("intelligence.privacy")
-                MacSTRow(String(localized: "ai_listening_context_consent")) {
-                    MacSTToggle(isOn: editor.listeningContextConsentBinding)
-                }
-                if PrimuseAIRelayClient.isSupportedOnCurrentDevice {
+                Group {
                     MacSTRow(String(localized: "ai_consent_privacy_row")) {
                         MacSTButton(title: String(localized: intelligence.settingsStore.hasBuiltInAIConsent
                                                   ? "ai_consent_status_agreed"
@@ -2141,14 +2059,14 @@ private struct MacSTIntelligenceView: View {
 
     private var resolvedServiceSelection: ServiceSelection {
         switch serviceSelection {
-        case .builtIn:
+        case .builtIn where editor.servicePreferences.primuseAI != .removed:
             return .builtIn
         case .baiduTranslate:
             return .baiduTranslate
         case .provider(let id) where editor.provider(id) != nil:
             return .provider(id)
         default:
-            return .provider(editor.selectedProviderID)
+            return editor.prefersPrimuseAI ? .builtIn : .provider(editor.selectedProviderID)
         }
     }
 
@@ -2206,93 +2124,35 @@ private struct MacSTIntelligenceView: View {
                     hintLineLimit: 4,
                     divider: false
                 ) {
-                    HStack(spacing: 8) {
-                        MacAIChoiceMenu(title: String(localized: "ai_service_switcher"), width: 180) {
-                            Button {
-                                showService(.builtIn)
-                            } label: {
-                                AIMenuChoiceLabel(
-                                    title: String(localized: "ai_settings_engine_builtin"),
-                                    detail: editor.defaultEngine == .builtIn
-                                        ? String(localized: "ai_primary_provider") : nil,
-                                    isSelected: resolvedServiceSelection == .builtIn
-                                )
-                            }
-                            Section {
-                                ForEach(editor.draftProviderSet.providers) { provider in
-                                    Button {
-                                        showService(.provider(provider.id))
-                                    } label: {
-                                        AIMenuChoiceLabel(
-                                            title: editor.providerTitle(provider),
-                                            detail: serviceMenuDetail(provider),
-                                            isSelected: resolvedServiceSelection
-                                                == .provider(provider.id)
-                                        )
-                                    }
-                                }
-                            }
-                            // 不是对话模型、只给某一个功能用的服务。
-                            Section {
-                                Button {
-                                    showService(.baiduTranslate)
-                                } label: {
-                                    AIMenuChoiceLabel(
-                                        title: String(localized: "baidu_translate_title"),
-                                        detail: String(localized: BaiduTranslateAccount.shared.isConfigured
-                                                       ? "baidu_translate_menu_detail"
-                                                       : "baidu_translate_menu_detail_needs_setup"),
-                                        isSelected: resolvedServiceSelection == .baiduTranslate
-                                    )
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("macSettings.ai.serviceSwitcher")
-                        MacSTButton(
-                            title: String(localized: "ai_add_provider"),
-                            systemImage: "plus",
-                            prominent: true
-                        ) {
-                            pmWithAnimation(.list) { editor.addProvider() }
-                            showService(.provider(editor.selectedProviderID))
-                        }
+                    MacAIChoiceMenu(title: String(localized: "ai_service_switcher"), width: 180) {
+                        AIServiceMenu(editor: editor, selection: resolvedServiceSelection, choose: showService)
                     }
+                    .accessibilityIdentifier("macSettings.ai.serviceSwitcher")
                 }
             }
         }
         .settingsAnchor("intelligence.providers")
-    }
-
-    private func serviceMenuDetail(_ provider: AIRemoteProviderConfiguration) -> String? {
-        var parts: [String] = []
-        if editor.defaultEngine == .provider(provider.id) {
-            parts.append(String(localized: "ai_primary_provider"))
-        }
-        if let state = editor.setupState(for: provider), state != .ready {
-            parts.append(state.localizedTitle)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        .settingsAnchor("intelligence.apple")
     }
 
     private var builtInServiceSection: some View {
-        MacSTSection(
-            String(localized: "ai_connection_section"),
-            hint: String(localized: "ai_builtin_service_footer")
-        ) {
+        MacSTSection(String(localized: "ai_primuse_relay_name")) {
             MacSTGroup {
-                MacSTRow(
-                    String(localized: "ai_primuse_relay_name"),
-                    divider: false
-                ) {
+                MacSTRow(String(localized: "ai_provider_enabled"), divider: false) {
+                    MacSTToggle(isOn: editor.primuseRelayBinding)
+                }
+                MacSTRow(String(localized: "ai_actions_section")) {
                     HStack(spacing: 8) {
                         if editor.isTestingPrimuseRelay {
                             ProgressView().controlSize(.small)
                         }
-                        if editor.defaultEngine != .builtIn {
+                        if editor.defaultEngine != .builtIn, editor.servicePreferences.primuseAI == .enabled {
                             MacSTButton(title: String(localized: "ai_set_primary"), systemImage: "star") {
                                 pmWithAnimation(.list) { editor.chooseDefaultEngine(.builtIn) }
                             }
-                            .disabled(!PrimuseAIRelayClient.isSupportedOnCurrentDevice)
+                        }
+                        MacSTButton(title: String(localized: "ai_remove_provider"), destructive: true) {
+                            showsRemoveProviderConfirmation = true
                         }
                         MacSTButton(
                             title: String(localized: "ai_primuse_relay_test_connection"),
@@ -2375,6 +2235,7 @@ private struct MacSTIntelligenceView: View {
                     }
                 }
             }
+            .settingsAnchor("intelligence.quota")
             .accessibilityIdentifier("ai.quota.section")
             .task(id: intelligence.canRefreshBuiltInQuota) {
                 await intelligence.refreshBuiltInQuota()
@@ -2405,6 +2266,22 @@ private struct MacSTIntelligenceView: View {
 
     @ViewBuilder
     private var providerEditorSections: some View {
+        if editor.draftConfiguration.backend == .appleOnDevice {
+            MacSTSection(hint: editor.appleStatus) {
+                MacSTGroup {
+                    MacSTRow(String(localized: "ai_apple_cloud_fallback"), divider: false) {
+                        MacSTToggle(isOn: editor.configurationBinding(\.allowsPrivateCloudComputeFallback))
+                    }
+                }
+            }
+        } else if editor.draftConfiguration.backend == .remote {
+            remoteProviderSections
+        }
+        providerManagementSections
+    }
+
+    @ViewBuilder
+    private var remoteProviderSections: some View {
             MacSTSection(
                 hint: editor.providerFooterText
             ) {
@@ -2570,7 +2447,10 @@ private struct MacSTIntelligenceView: View {
                 }
             }
             .pmFadeTransition()
+    }
 
+    @ViewBuilder
+    private var providerManagementSections: some View {
             MacSTSection(
                 String(localized: "ai_service_manage_section"),
                 help: String(localized: "ai_fallback_footer")
@@ -2591,7 +2471,7 @@ private struct MacSTIntelligenceView: View {
                                     }
                                 }
                             }
-                            if editor.draftProviderSet.providers.count > 1 {
+                            if editor.draftConfiguration.backend != .appleOnDevice, editor.draftProviderSet.providers.count > 1 {
                                 MacSTButton(
                                     title: String(localized: "ai_remove_provider"),
                                     destructive: true
@@ -2601,14 +2481,19 @@ private struct MacSTIntelligenceView: View {
                             }
                         }
                     }
-                    MacSTRow(String(localized: "ai_allow_insecure_local_http")) {
-                        MacSTToggle(
-                            isOn: editor.configurationBinding(
-                                \.allowInsecureLocalHTTP,
-                                clearModels: true,
-                                autoSaveDelayNanoseconds: 0
-                            )
-                        )
+                    if editor.draftConfiguration.backend != .appleOnDevice || editor.draftConfiguration.allowsPrivateCloudComputeFallback {
+                        MacSTRow(String(localized: "ai_remote_consent")) {
+                            MacSTToggle(isOn: editor.consentBinding)
+                        }
+                        .settingsAnchor("intelligence.externalPrivacy")
+                        MacSTRow(String(localized: "ai_listening_context_consent")) {
+                            MacSTToggle(isOn: editor.listeningContextConsentBinding)
+                        }
+                    }
+                    if editor.draftConfiguration.backend == .remote {
+                        MacSTRow(String(localized: "ai_allow_insecure_local_http")) {
+                            MacSTToggle(isOn: editor.configurationBinding(\.allowInsecureLocalHTTP, clearModels: true, autoSaveDelayNanoseconds: 0))
+                        }
                     }
                 }
             }
@@ -2663,7 +2548,7 @@ private struct MacSTIntelligenceView: View {
         var presets = [AIProviderPreset.custom]
         presets.append(contentsOf: AIProviderPreset.catalog(
             for: intelligence.regionAvailability.context.region
-        ))
+        ).filter { $0 != .appleOnDevice })
         return presets
     }
 
@@ -2738,7 +2623,7 @@ private struct MacSTIntelligenceView: View {
         case .failed(let message, _):
             return message
         case .idle:
-            if editor.primuseRelayEnabled {
+            if editor.prefersPrimuseAI {
                 return editor.primuseRelayConnectionTitle
             }
             return String(
@@ -2821,7 +2706,7 @@ private struct MacSTIntelligenceView: View {
     }
 
     private var usesPrimuseRelay: Bool {
-        editor.primuseRelayEnabled && editor.status == .idle
+        editor.prefersPrimuseAI && editor.status == .idle
     }
 
     private var hasReadyAIConfiguration: Bool {
