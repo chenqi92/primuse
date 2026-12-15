@@ -544,17 +544,18 @@ def test_plumbing(t):
 
 
 def test_external(t):
-    """外部脚本的接法：通过、没通过、缺工具时跳过。用临时目录里的两行 sh 脚本代替真的检查脚本。"""
+    """在临时目录中验证外部脚本的调用、编码与检查结果。"""
     import shutil
     import tempfile
+    from unittest.mock import patch
     directory = tempfile.mkdtemp(prefix="gate-selftest-")
     try:
         os.makedirs(os.path.join(directory, "scripts"))
         for name, body in (("ok.sh", "test -f README.md\n"), ("fail.sh", "echo 发现问题 >&2\nexit 1\n")):
             with open(os.path.join(directory, "scripts", name), "w") as handle:
                 handle.write(body)
-        with open(os.path.join(directory, "README.md"), "w") as handle:
-            handle.write("x\n")
+        with open(os.path.join(directory, "README.md"), "w", encoding="utf-8") as handle:
+            handle.write("歌曲\n")
         config = copy.copy(t.config)
         config.data = copy.deepcopy(t.config.data)
         config.tool_root = directory
@@ -572,6 +573,17 @@ def test_external(t):
             except rules.Skip as error:
                 ok = skip is not None and skip in str(error)
             t.check("external", label, ok)
+        if shutil.which("ruby"):
+            with open(os.path.join(directory, "scripts", "utf8.rb"), "w", encoding="utf-8") as handle:
+                handle.write('abort unless File.read("README.md").scan(/./) == ["歌", "曲"]\n')
+            with patch.dict(os.environ, LANG="C", LC_ALL="C"):
+                for rule_id in ("widget-platforms", "localization-full", "toolbar-environment"):
+                    command = t.config.rule(rule_id)["command"]
+                    config.data["rules"][rule_id] = dict(base, script="scripts/utf8.rb", command=command, requires=["ruby"])
+                    ctx = rules.Context(config, core.WorkTree(directory, use_git=False), "all")
+                    findings = rules.run_external(ctx, rule_id)
+                    t.check("external", rule_id + " 在 C 区域设置下读取中文", not findings,
+                            findings[0].message if findings else "")
         # CI 里关卡代码（基准分支那份）和被检查的树不在一处：脚本要按自己的位置找到被检查的树。
         tool = tempfile.mkdtemp(prefix="gate-selftest-tool-")
         try:
