@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "फ़ाइलें";
 "source_card_mac_files" = "फ़ाइलें";
 "source_card_song_count %lld" = "गाने: %lld";
+"source_card_book_count %lld" = "ऑडियोबुक: %lld";
+"source_card_metric_books" = "ऑडियोबुक";
 "source_card_open_manage" = "प्रबंधित करें";
 "source_card_open_library" = "लाइब्रेरी";
 "source_card_metric_folders" = "स्कैन फ़ोल्डर";

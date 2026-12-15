@@ -8002,6 +8002,8 @@
 "source_card_open_files" = "Dateien";
 "source_card_mac_files" = "Dateien";
 "source_card_song_count %lld" = "Titel: %lld";
+"source_card_book_count %lld" = "Hörbücher: %lld";
+"source_card_metric_books" = "Hörbücher";
 "source_card_open_manage" = "Verwalten";
 "source_card_open_library" = "Mediathek";
 "source_card_metric_folders" = "Scan-Ordner";

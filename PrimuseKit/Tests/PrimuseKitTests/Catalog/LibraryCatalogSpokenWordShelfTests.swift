@@ -290,4 +290,58 @@ final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
         XCTAssertEqual(afterDisable.chapters, beforeDisable.chapters - 6)
         try verifyParity()
     }
+
+    /// 音乐源卡片上的「几本书、几章」：按源分开数，内嵌章节按章节数算，音乐不算；停用的源不归书，没有这一项。
+    func testCountsOverviewCountsBooksAndChaptersPerSource() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.setGroupingConfiguration(
+            LibraryGroupingConfiguration(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist)
+        )
+        func chapter(_ id: String, book: String, track: Int, source: String, embedded: Int? = nil) -> Song {
+            Song(
+                id: id,
+                title: "第\(track)章",
+                albumTitle: book,
+                artistName: "朗读者",
+                albumArtistName: "作者",
+                trackNumber: track,
+                duration: 600,
+                fileFormat: .m4a,
+                filePath: "/Books/\(book)/\(track).m4b",
+                sourceID: source,
+                genre: "Audiobook",
+                contentMetadata: embedded.map {
+                    SongContentMetadata(isFileInspectionComplete: true, releaseType: "audiobook", embeddedChapterCount: $0)
+                }
+            )
+        }
+        try catalog.apply(upserts: [
+            chapter("abs-a1", book: "甲书", track: 1, source: "src-abs"),
+            chapter("abs-a2", book: "甲书", track: 2, source: "src-abs"),
+            chapter("abs-b1", book: "乙书", track: 1, source: "src-abs", embedded: 6),
+            chapter("local-c1", book: "丙书", track: 1, source: "src-local"),
+            Song(
+                id: "local-song",
+                title: "一首歌",
+                albumTitle: "专辑",
+                artistName: "歌手",
+                duration: 200,
+                fileFormat: .mp3,
+                filePath: "/Music/1.mp3",
+                sourceID: "src-local"
+            )
+        ])
+
+        let counts = try catalog.countsOverview().spokenWordCountsBySource
+        XCTAssertEqual(counts["src-abs"], LibraryCatalogSpokenWordSourceCounts(books: 2, chapters: 8))
+        XCTAssertEqual(counts["src-local"], LibraryCatalogSpokenWordSourceCounts(books: 1, chapters: 1))
+
+        try catalog.setSourceEnabled(false, sourceID: "src-abs")
+        let afterDisable = try catalog.countsOverview()
+        XCTAssertNil(afterDisable.spokenWordCountsBySource["src-abs"])
+        XCTAssertEqual(afterDisable.spokenWordCountsBySource["src-local"], LibraryCatalogSpokenWordSourceCounts(books: 1, chapters: 1))
+        XCTAssertEqual(afterDisable.spokenWordBookCount, 1)
+        XCTAssertEqual(afterDisable.spokenWordChapterCount, 1)
+    }
 }

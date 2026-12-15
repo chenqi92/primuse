@@ -140,6 +140,11 @@ extension LibraryCountsModel {
         shared(for: library)?.readableCounts?.spokenWordBookCount
     }
 
+    /// 一个启用的音乐源里的有声书本数与章数；目录还没读到、源停用了或里面还没有书时为 nil。
+    static func spokenWordCounts(sourceID: String, in library: MusicLibrary) -> LibraryCatalogSpokenWordSourceCounts? {
+        shared(for: library)?.readableCounts?.spokenWordCountsBySource[sourceID]
+    }
+
     static func musicVideoSongCount(in library: MusicLibrary) -> Int? {
         shared(for: library)?.readableCounts?.musicVideoCount
     }

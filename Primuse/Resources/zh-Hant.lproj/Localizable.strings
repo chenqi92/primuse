@@ -7979,6 +7979,8 @@
 "source_card_open_files" = "瀏覽檔案";
 "source_card_mac_files" = "檔案";
 "source_card_song_count %lld" = "%lld 首歌";
+"source_card_book_count %lld" = "%lld 本書";
+"source_card_metric_books" = "有聲書";
 "source_card_open_manage" = "管理";
 "source_card_open_library" = "資料庫";
 "source_card_metric_folders" = "掃描目錄";

@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "ไฟล์";
 "source_card_mac_files" = "ไฟล์";
 "source_card_song_count %lld" = "%lld เพลง";
+"source_card_book_count %lld" = "%lld เล่ม";
+"source_card_metric_books" = "หนังสือเสียง";
 "source_card_open_manage" = "จัดการ";
 "source_card_open_library" = "คลังเพลง";
 "source_card_metric_folders" = "โฟลเดอร์ที่สแกน";

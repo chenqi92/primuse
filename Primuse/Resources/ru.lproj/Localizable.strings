@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "Файлы";
 "source_card_mac_files" = "Файлы";
 "source_card_song_count %lld" = "Песен: %lld";
+"source_card_book_count %lld" = "Аудиокниг: %lld";
+"source_card_metric_books" = "Аудиокниги";
 "source_card_open_manage" = "Управление";
 "source_card_open_library" = "Медиатека";
 "source_card_metric_folders" = "Папки сканирования";

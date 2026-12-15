@@ -8002,6 +8002,8 @@
 "source_card_open_files" = "Fichiers";
 "source_card_mac_files" = "Fichiers";
 "source_card_song_count %lld" = "Morceaux : %lld";
+"source_card_book_count %lld" = "Livres audio : %lld";
+"source_card_metric_books" = "Livres audio";
 "source_card_open_manage" = "Gérer";
 "source_card_open_library" = "Bibliothèque";
 "source_card_metric_folders" = "Dossiers analysés";

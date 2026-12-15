@@ -1167,7 +1167,7 @@ struct SourcesContentView: View {
     @ViewBuilder
     private func sourceCardMetrics(_ source: MusicSource, dirs: [String]) -> some View {
         HStack(alignment: .center, spacing: 0) {
-            SourceSongCountMetric(sourceID: source.id, settledCount: source.songCount)
+            SourceSongCountMetric(source: source)
             SourceMetricSeparator()
             if source.type == .appleMusic {
                 SourceMetricTile(
@@ -2744,25 +2744,6 @@ struct SourceScanStateReader<Content: View>: View {
     }
 }
 
-/// 卡片上的歌曲数:扫描中显示已扫到的首数, 扫完回到来源自己记的那个总数。
-/// 只有这一小块订阅扫描进度, 卡片其余部分不跟着每帧重建。
-private struct SourceSongCountMetric: View {
-    let sourceID: String
-    let settledCount: Int
-
-    @Environment(ScanService.self) private var scanService
-
-    var body: some View {
-        let scanning = scanService.scanStates[sourceID]
-        let count = if let scanning, scanning.isScanning || scanning.canResume {
-            scanning.scannedCount
-        } else {
-            settledCount
-        }
-        SourceMetricTile(value: count.formatted(), label: String(localized: "tab_songs"), alignment: .center)
-    }
-}
-
 /// 整页汇总(几个源在扫、哪些要处理)要看所有源的扫描状态, 但这份订阅不该留在
 /// 页面主体上 —— 留在那里, 每一帧进度都会把整张来源列表重建一遍。把它关进这
 /// 一小块里, 外面就只管布局。
@@ -2811,16 +2792,6 @@ private struct SourceDetailRoute: Hashable, Identifiable {
     var startsScopeEditing = false
 
     var id: String { source.id }
-}
-
-/// 数字条里两格之间的细竖线。
-private struct SourceMetricSeparator: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.1))
-            .frame(width: 0.5, height: 26)
-            .accessibilityHidden(true)
-    }
 }
 
 /// 卡片头:图标、名字、精简地址与线路、右侧单源离线开关与进入箭头。

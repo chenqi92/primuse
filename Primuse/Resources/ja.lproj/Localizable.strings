@@ -8003,6 +8003,8 @@
 "source_card_open_files" = "ファイル";
 "source_card_mac_files" = "ファイル";
 "source_card_song_count %lld" = "%lld 曲";
+"source_card_book_count %lld" = "%lld 冊";
+"source_card_metric_books" = "オーディオブック";
 "source_card_open_manage" = "管理";
 "source_card_open_library" = "ライブラリ";
 "source_card_metric_folders" = "スキャン対象";

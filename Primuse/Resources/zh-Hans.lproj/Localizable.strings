@@ -8095,6 +8095,8 @@
 "source_card_open_files" = "浏览文件";
 "source_card_mac_files" = "文件";
 "source_card_song_count %lld" = "%lld 首歌";
+"source_card_book_count %lld" = "%lld 本书";
+"source_card_metric_books" = "有声书";
 "source_card_open_manage" = "管理";
 "source_card_open_library" = "资料库";
 "source_card_metric_folders" = "扫描目录";

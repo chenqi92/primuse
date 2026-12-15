@@ -8002,6 +8002,8 @@
 "source_card_open_files" = "파일";
 "source_card_mac_files" = "파일";
 "source_card_song_count %lld" = "%lld곡";
+"source_card_book_count %lld" = "%lld권";
+"source_card_metric_books" = "오디오북";
 "source_card_open_manage" = "관리";
 "source_card_open_library" = "보관함";
 "source_card_metric_folders" = "스캔 폴더";

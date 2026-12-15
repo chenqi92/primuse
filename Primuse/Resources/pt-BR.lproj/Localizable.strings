@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "Arquivos";
 "source_card_mac_files" = "Arquivos";
 "source_card_song_count %lld" = "Músicas: %lld";
+"source_card_book_count %lld" = "Audiolivros: %lld";
+"source_card_metric_books" = "Audiolivros";
 "source_card_open_manage" = "Gerenciar";
 "source_card_open_library" = "Biblioteca";
 "source_card_metric_folders" = "Pastas escaneadas";

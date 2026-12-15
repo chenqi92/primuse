@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "Pliki";
 "source_card_mac_files" = "Pliki";
 "source_card_song_count %lld" = "Utwory: %lld";
+"source_card_book_count %lld" = "Audiobooki: %lld";
+"source_card_metric_books" = "Audiobooki";
 "source_card_open_manage" = "Zarządzaj";
 "source_card_open_library" = "Biblioteka";
 "source_card_metric_folders" = "Skanowane foldery";

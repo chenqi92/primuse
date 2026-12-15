@@ -688,7 +688,7 @@ struct MacSourcesView: View {
             }) {
                 HStack(spacing: 6) {
                     if displayedSongCount > 0 {
-                        Text("source_card_song_count \(displayedSongCount)")
+                        SourceCardCountText(source: source, songCount: displayedSongCount)
                             .foregroundStyle(PMColor.text)
                             .monospacedDigit()
                         Text(verbatim: "·")

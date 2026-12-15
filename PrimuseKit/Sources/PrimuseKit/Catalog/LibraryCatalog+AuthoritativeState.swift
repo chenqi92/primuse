@@ -474,9 +474,23 @@ public struct LibraryCatalogCountsOverview: Sendable, Equatable {
     public var spokenWordChapterCount = 0
     public var musicVideoCount = 0
     public var visibleCountBySource: [String: Int] = [:]
+    /// 每个启用的音乐源里的有声书本数与章数。停用的源不归书（见 `rebuildBooks`），没有这一项。
+    public var spokenWordCountsBySource: [String: LibraryCatalogSpokenWordSourceCounts] = [:]
     public var hasPlayableVisibleSong = false
 
     public init() {}
+}
+
+/// 一个音乐源里的有声书本数与章数，口径同 `spokenWordBookCount` / `spokenWordChapterCount`：
+/// 带内嵌章节的文件按章节数算。
+public struct LibraryCatalogSpokenWordSourceCounts: Sendable, Equatable {
+    public var books: Int
+    public var chapters: Int
+
+    public init(books: Int = 0, chapters: Int = 0) {
+        self.books = books
+        self.chapters = chapters
+    }
 }
 
 extension LibraryCatalog {
@@ -568,6 +582,50 @@ extension LibraryCatalog {
         return (books, chapters)
     }
 
+    /// 按音乐源分的有声书本数与章数，口径同 `spokenWordTotals`，只数启用的源。
+    static func spokenWordCountsBySource(in db: Database) throws -> [String: LibraryCatalogSpokenWordSourceCounts] {
+        let (sql, arguments) = try LibrarySongScope(kinds: [.spokenWord]).whereClause(in: db)
+        var result: [String: LibraryCatalogSpokenWordSourceCounts] = [:]
+        let books = try Row.fetchCursor(
+            db,
+            sql: """
+                SELECT src.id, count(DISTINCT b.bookID) FROM song s
+                JOIN source src ON src.key = s.sourceKey
+                JOIN songBook b ON b.songRowid = s.rowid
+                WHERE \(sql) AND b.kind = \(LibraryCatalogContentKind.spokenWord.rawValue) AND b.bookID IS NOT NULL
+                GROUP BY s.sourceKey
+                """,
+            arguments: arguments
+        )
+        while let row = try books.next() {
+            result[row[0], default: LibraryCatalogSpokenWordSourceCounts()].books = row[1]
+        }
+        let chapters = try Row.fetchCursor(
+            db,
+            sql: "SELECT src.id, count(*) FROM song s JOIN source src ON src.key = s.sourceKey WHERE \(sql) GROUP BY s.sourceKey",
+            arguments: arguments
+        )
+        while let row = try chapters.next() {
+            result[row[0], default: LibraryCatalogSpokenWordSourceCounts()].chapters = row[1]
+        }
+        let embedded = try Row.fetchCursor(
+            db,
+            sql: "SELECT src.id, s.extra FROM song s JOIN source src ON src.key = s.sourceKey WHERE \(sql) AND s.extra IS NOT NULL",
+            arguments: arguments
+        )
+        while let row = try embedded.next() {
+            let sourceID: String = row[0]
+            let count = try row.withUnsafeData(atIndex: 1) { buffer -> Int? in
+                guard let buffer, !buffer.isEmpty else { return nil }
+                var extra = ExtraReader(Data(buffer))
+                return try LibraryCatalogSongCodec.decodeEmbeddedChapterCount(&extra)
+            }
+            result[sourceID, default: LibraryCatalogSpokenWordSourceCounts()].chapters +=
+                SpokenWordChapterTally.chapters(embeddedChapterCount: count) - 1
+        }
+        return result
+    }
+
     /// 单条读连接内一次性读取资料库入口所需的全部计数,避免多次借还读连接与整库键数组物化。
     public func countsOverview() throws -> LibraryCatalogCountsOverview {
         try reader.read { db in
@@ -587,6 +645,7 @@ extension LibraryCatalog {
             (overview.spokenWordBookCount, overview.spokenWordChapterCount) = try Self.spokenWordTotals(
                 in: db, memoLock: spokenWordTotalsMemo
             )
+            overview.spokenWordCountsBySource = try Self.spokenWordCountsBySource(in: db)
             overview.musicVideoCount = try Self.musicVideoSongCount(in: db)
             let (visSQL, visArgs) = try LibrarySongScope.visible.whereClause(in: db)
             let sourceCursor = try Row.fetchCursor(

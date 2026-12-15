@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "الملفات";
 "source_card_mac_files" = "الملفات";
 "source_card_song_count %lld" = "الأغاني: %lld";
+"source_card_book_count %lld" = "الكتب الصوتية: %lld";
+"source_card_metric_books" = "الكتب الصوتية";
 "source_card_open_manage" = "إدارة";
 "source_card_open_library" = "المكتبة";
 "source_card_metric_folders" = "مجلدات المسح";

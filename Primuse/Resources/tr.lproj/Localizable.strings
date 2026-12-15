@@ -7908,6 +7908,8 @@
 "source_card_open_files" = "Dosyalar";
 "source_card_mac_files" = "Dosyalar";
 "source_card_song_count %lld" = "%lld şarkı";
+"source_card_book_count %lld" = "%lld kitap";
+"source_card_metric_books" = "Sesli kitaplar";
 "source_card_open_manage" = "Yönet";
 "source_card_open_library" = "Arşiv";
 "source_card_metric_folders" = "Taranan klasörler";

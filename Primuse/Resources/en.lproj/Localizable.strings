@@ -7770,6 +7770,8 @@
 "source_card_open_files" = "Files";
 "source_card_mac_files" = "Files";
 "source_card_song_count %lld" = "^[%lld song](inflect: true)";
+"source_card_book_count %lld" = "^[%lld audiobook](inflect: true)";
+"source_card_metric_books" = "Audiobooks";
 "source_card_open_manage" = "Manage";
 "source_card_open_library" = "Library";
 "source_card_metric_folders" = "Scan folders";
