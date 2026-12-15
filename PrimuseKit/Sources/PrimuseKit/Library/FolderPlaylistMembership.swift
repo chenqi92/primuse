@@ -28,6 +28,17 @@ public struct PlaylistFolderBinding: Codable, Hashable, Sendable {
 }
 
 public enum FolderPlaylistMembershipPolicy {
+    /// 只保留仍在文件夹内的歌。新增的按扫描顺序接在最后，已有歌曲沿用提交时最新的手动顺序。
+    public static func refreshedOrder(current: [String], scanned: [String], manual: Bool) -> [String] {
+        guard manual, !current.isEmpty, current != scanned else { return scanned }
+        var remaining = Set(scanned)
+        var result = current.filter { remaining.remove($0) != nil }
+        if !remaining.isEmpty {
+            for id in scanned where remaining.remove(id) != nil { result.append(id) }
+        }
+        return result
+    }
+
     /// A nil provider index means that topology is unavailable, not that the
     /// directory was deleted. Only a successfully committed scan supplies it.
     public static func memberships(

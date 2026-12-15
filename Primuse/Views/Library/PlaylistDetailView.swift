@@ -16,6 +16,8 @@ struct PlaylistDetailView: View {
     @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) var sourcesStore
+    @Environment(ScanService.self) var scanService: ScanService?
+    @State var isRestoringFolderOrder = false
     @Environment(MetadataBackfillService.self) private var backfill
     @Environment(MusicScraperService.self) private var scraperService
     #if os(iOS)
@@ -104,16 +106,6 @@ struct PlaylistDetailView: View {
 
     private func canRemove(_ song: Song) -> Bool {
         allowsManualMembership || removalSource?.id == song.sourceID
-    }
-
-    /// Subsonic 系服务器上的歌单: 拖动排序、置顶写回服务器(#449)。
-    var reorderSource: MusicSource? {
-        allowsManualMembership ? nil : ServerPlaylistReorderService.source(for: playlist.id, sourcesStore: sourcesStore)
-    }
-
-    /// 能拖动排序、置顶: 用户歌单在本机改, 服务器歌单写回服务器。
-    var allowsReordering: Bool {
-        allowsManualMembership || reorderSource != nil
     }
 
     /// 服务器歌单换先后: 本机先按新先后显示, 写服务器没成就换回来并说明原因。返回有没有开始写。
@@ -359,6 +351,7 @@ struct PlaylistDetailView: View {
             }
             .disabled(displayEntries.count < 2)
             .accessibilityIdentifier("playlistDetail.reorder")
+            restoreFolderOrderButton
         }
         Divider()
         ForEach(Self.sortCriteria, id: \.self) { criterion in
@@ -563,7 +556,7 @@ struct PlaylistDetailView: View {
             orderedIDs: { selectableSongIDs },
             resolve: { library.song(id: $0) },
             onRemoveFromPlaylist: { removeSongs($0) },
-            onMoveToTop: allowsReordering ? { pinSongs($0) } : nil
+            onMoveToTop: allowsManualMembership || reorderSource != nil ? { pinSongs($0) } : nil
         )
         .onChange(of: findText) { _, _ in
             guard selection.isActive, !selection.isEmpty else { return }
@@ -785,7 +778,7 @@ struct PlaylistDetailView: View {
                     } label: {
                         PMToolbarItemLabel("sort_by", systemImage: "arrow.up.arrow.down.circle", titled: verticalBarEdge != nil)
                     }
-                    .disabled(songs.count < 2)
+                    .disabled(songs.count < 2 && !canRestoreFolderOrder)
                     .accessibilityLabel(Text("sort_by"))
                     .accessibilityIdentifier("playlistDetail.sort")
                 } primary: { collapsesActions in
@@ -855,7 +848,7 @@ struct PlaylistDetailView: View {
                     Menu("sort_by", systemImage: "arrow.up.arrow.down.circle") {
                         sortMenuOptions
                     }
-                    .disabled(songs.count < 2)
+                    .disabled(songs.count < 2 && !canRestoreFolderOrder)
                     .accessibilityIdentifier("playlistDetail.sort")
                 }
             }
@@ -949,8 +942,7 @@ struct PlaylistDetailView: View {
                 Label("filter_offline_available", systemImage: "wifi.slash")
             }
             .disabled(sourceManager.isGlobalOfflineMode)
-            // 用户歌单在本机重排; 服务器歌单只有能写回服务器的(Subsonic 系)给入口,
-            // 别的镜像下次同步会被覆盖, 重排白做。
+            // 文件夹歌单只改曲序。服务器歌单只有能写回服务器的才给入口。
             if allowsReordering {
                 Button {
                     beginSongReordering()
@@ -1767,7 +1759,7 @@ struct PlaylistDetailView: View {
                 MacControlMenuLabel(verbatim: sortMenuTitle, systemImage: "arrow.up.arrow.down")
             }
             .macControlMenuStyle()
-            .disabled(songs.count < 2)
+            .disabled(songs.count < 2 && !canRestoreFolderOrder)
             .help(Text("sort_by"))
             .accessibilityLabel(Text("sort_by"))
             .accessibilityIdentifier("playlistDetail.sort")
@@ -2395,7 +2387,7 @@ struct PlaylistDetailView: View {
         )
     }
 
-    private func showScrapeFeedback(
+    func showScrapeFeedback(
         _ message: String,
         systemImage: String,
         color: Color,

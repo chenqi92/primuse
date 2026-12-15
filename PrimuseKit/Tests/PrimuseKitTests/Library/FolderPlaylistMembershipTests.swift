@@ -4,6 +4,17 @@ import Testing
 
 @Suite("Folder playlist membership")
 struct FolderPlaylistMembershipTests {
+    @Test("Only a manually arranged folder preserves the remaining tracks and appends discoveries in scan order")
+    func refreshedFolderOrder() {
+        let current = ["b", "removed", "a", "c"]
+        let scan = ["new2", "c", "a", "new1", "b"]
+        let merged = FolderPlaylistMembershipPolicy.refreshedOrder(current: current, scanned: scan, manual: true)
+        #expect(merged == ["b", "a", "c", "new2", "new1"])
+        #expect(FolderPlaylistMembershipPolicy.refreshedOrder(current: merged, scanned: scan, manual: true) == merged)
+        #expect(FolderPlaylistMembershipPolicy.refreshedOrder(current: merged, scanned: scan, manual: false) == scan)
+        #expect(FolderPlaylistMembershipPolicy.refreshedOrder(current: merged, scanned: [], manual: true).isEmpty)
+    }
+
     @Test("Native filename repairs retain existing root bindings and distinguish literal percent directories")
     func nativePathsPreserveBoundFolderMembership() throws {
         let source = MusicSource(id: "nas", name: "Music", type: .local, extraConfig: "[\"/\"]")
@@ -95,11 +106,20 @@ struct FolderPlaylistMembershipTests {
         let binding = PlaylistFolderBinding(nodeID: LibraryFolderNodeID(
             sourceID: "nas", kind: .folder, normalizedRelativePath: "/music/live"
         ))
-        let playlist = Playlist(name: "Live", folderBinding: binding)
+        var playlist = Playlist(name: "Live", folderBinding: binding)
+        #expect(playlist.allowsManualSongOrder)
+        #expect(!playlist.usesManualFolderOrder)
+        playlist.usesManualFolderOrder = true
         let envelope = PlaylistCloudSyncEnvelope(playlist: playlist, songIdentities: [])
         let decoded = try JSONDecoder().decode(PlaylistCloudSyncEnvelope.self, from: JSONEncoder().encode(envelope))
         #expect(decoded.playlist.folderBinding == binding)
         #expect(!decoded.playlist.allowsManualSongMembership)
+        #expect(decoded.playlist.usesManualFolderOrder)
+        var legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(playlist)) as? [String: Any])
+        legacy.removeValue(forKey: "usesManualFolderOrder")
+        let oldFolder = try JSONDecoder().decode(Playlist.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(!oldFolder.usesManualFolderOrder)
+        #expect(oldFolder.folderBinding == binding)
         let old = try JSONDecoder().decode(Playlist.self, from: Data(
             "{\"id\":\"legacy\",\"name\":\"Legacy\",\"createdAt\":0,\"updatedAt\":1}".utf8
         ))

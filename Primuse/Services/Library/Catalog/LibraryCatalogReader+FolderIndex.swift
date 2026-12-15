@@ -52,6 +52,14 @@ extension LibraryCatalogReader {
 }
 
 extension MusicLibrary {
+    func folderPlaylistBindings(for source: MusicSource) -> [String: PlaylistFolderBinding] {
+        allPlaylists.reduce(into: [:]) { result, playlist in
+            guard !playlist.isDeleted, let binding = playlist.folderBinding,
+                  binding.matches(source: source) else { return }
+            result[playlist.id] = binding
+        }
+    }
+
     /// 目录此刻可读时给出读接口,否则 nil(文件夹索引等照旧走内存)。
     var readableCatalogReader: LibraryCatalogReader? {
         guard let host = catalogHost, host.revisions.isReadable else { return nil }

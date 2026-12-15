@@ -7973,14 +7973,6 @@ extension MusicLibrary {
         return createPlaylist(name: name, songIDs: songIDs, folderBinding: binding)
     }
 
-    func folderPlaylistBindings(for source: MusicSource) -> [String: PlaylistFolderBinding] {
-        allPlaylists.reduce(into: [:]) { result, playlist in
-            guard !playlist.isDeleted, let binding = playlist.folderBinding,
-                  binding.matches(source: source) else { return }
-            result[playlist.id] = binding
-        }
-    }
-
     @discardableResult
     func applyFolderPlaylistMemberships(
         _ memberships: [String: [String]],
@@ -8001,7 +7993,10 @@ extension MusicLibrary {
             guard !playlist.isDeleted, let binding = playlist.folderBinding,
                   expectedBindings[playlist.id] == binding,
                   let incoming = memberships[playlist.id] else { continue }
-            let entries = validUniqueSongIDs(incoming, access: access)
+            let entries = FolderPlaylistMembershipPolicy.refreshedOrder(
+                current: playlistSongIDs[playlist.id] ?? [], scanned: validUniqueSongIDs(incoming, access: access),
+                manual: playlist.usesManualFolderOrder
+            )
             guard playlistSongIDs[playlist.id] != entries
                     || previousMemberships[playlist.id].map({ $0 != entries }) == true
                     || pendingPlaylistIdentities[playlist.id]?.isEmpty == false else { continue }
@@ -8011,10 +8006,7 @@ extension MusicLibrary {
             changedIDs.append(playlist.id)
         }
         guard !changedIDs.isEmpty else { return false }
-        sortPlaylists()
-        persistPlaylistDurabilityLedger()
-        persistSnapshot()
-        notifyPlaylistsChanged(changedIDs)
+        commitPlaylistEdits(changedIDs)
         return true
     }
 
@@ -8161,7 +8153,7 @@ extension MusicLibrary {
 
     /// 置顶(#412):这几首记成歌单的置顶,按它们在歌单里的先后排在原有置顶的前面。成员先后
     /// 不动 —— 任何排序下置顶的都在最上面,取消置顶就回到原位,「添加日期」也还是原来的先后。
-    /// 镜像与文件夹歌单的顺序跟着来源走,不能置顶。返回置顶有没有变。
+    /// 镜像与文件夹歌单不保存置顶标记。返回置顶有没有变。
     @discardableResult
     func pinSongs(_ songIDs: [String], inPlaylist playlistID: String) -> Bool {
         // S2: 歌单行要等发布之后才在库里。
@@ -8216,30 +8208,36 @@ extension MusicLibrary {
     }
 
     private func editableUserPlaylistIndex(_ playlistID: String) -> Int? {
-        guard !MirrorPlaylistIdentity.isMirrorPlaylist(playlistID),
-              let index = allPlaylists.firstIndex(where: { $0.id == playlistID }),
-              !allPlaylists[index].isDeleted,
-              allPlaylists[index].allowsManualSongMembership else { return nil }
-        return index
+        allPlaylists.firstIndex { $0.id == playlistID && !$0.isDeleted && $0.allowsManualSongMembership }
+    }
+
+    /// 读取文件夹时如果又排过序或扫描改了成员，不能用旧结果覆盖新歌单。
+    func restoreFolderPlaylistOrder(_ original: Playlist, source: MusicSource, syncIndex: SourceSyncIndex?) async -> Bool {
+        guard original.usesManualFolderOrder, let binding = original.folderBinding,
+              let reader = await catalogReaderCaughtUp(),
+              let order = try? await reader.folderPlaylistMemberships(
+                bindings: [original.id: binding], source: source, syncIndex: syncIndex
+              )[original.id], !Task.isCancelled, playlist(id: original.id) == original,
+              Set(order) == Set(rawSongIDs(forPlaylist: original.id)) else { return false }
+        return writeUserPlaylistOrder(order, playlistID: original.id, restoringFolderOrder: true)
     }
 
     /// 只换先后、不增减成员的写入(成员先后与置顶)。不经 `replacePlaylistSongsUnchecked`:
     /// 那里按曲库滤一遍,置灰占位会被当成悬空 id 滤掉。
     @discardableResult
-    private func writeUserPlaylistOrder(_ orderedIDs: [String], pinned: [String]? = nil, playlistID: String) -> Bool {
-        guard let index = editableUserPlaylistIndex(playlistID) else { return false }
-        let ordersChanged = (playlistSongIDs[playlistID] ?? []) != orderedIDs
-        let pinsChanged = pinned.map { $0 != allPlaylists[index].pinnedSongIDs } ?? false
-        guard ordersChanged || pinsChanged else { return false }
+    private func writeUserPlaylistOrder(
+        _ orderedIDs: [String], pinned: [String]? = nil, playlistID: String, restoringFolderOrder: Bool = false
+    ) -> Bool {
+        guard let index = allPlaylists.firstIndex(where: { $0.id == playlistID && $0.allowsManualSongOrder }) else { return false }
         var playlist = allPlaylists[index]
+        let pinsChanged = pinned.map { $0 != playlist.pinnedSongIDs } ?? false
+        guard restoringFolderOrder || pinsChanged || playlistSongIDs[playlistID] != orderedIDs else { return false }
+        if playlist.folderBinding != nil { playlist.usesManualFolderOrder = !restoringFolderOrder }
         if let pinned, pinsChanged { playlist.pinnedSongIDs = pinned }
         allPlaylists[index] = stampedPlaylist(playlist)
         // 只换了置顶时成员表也重新赋一次: 按成员表算的列表、首数缓存跟着作废, 读成员表的视图跟着刷新。
         playlistSongIDs[playlistID] = orderedIDs
-        sortPlaylists()
-        persistPlaylistDurabilityLedger()
-        persistSnapshot()
-        notifyPlaylistsChanged([playlistID])
+        commitPlaylistEdits([playlistID])
         return true
     }
 

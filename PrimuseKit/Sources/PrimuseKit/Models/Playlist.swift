@@ -14,6 +14,8 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
     /// never mistaken for a dedicated playlist cover after upgrading.
     public var hasDedicatedCoverArt: Bool
     public var folderBinding: PlaylistFolderBinding?
+    /// 成员表本身保存用户排好的先后。旧歌单和从未手排过的歌单仍按文件夹顺序更新。
+    public var usesManualFolderOrder = false
     /// 用户手动排定的位次,从 1 开始。0 表示"还没排过",这类歌单排在所有
     /// 排过序的前面,组内仍按最近更新在前 —— 新建或新同步进来的歌单因此出现
     /// 在最上面,而用户排好的顺序不会被一次更新打乱。见 `PlaylistManualOrderPolicy`。
@@ -23,6 +25,10 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
     /// 旧快照和旧版本推来的记录没有这一项,按没有置顶处理。
     // crash-pattern: allow song-id-collection-property explicit user-pinned song IDs at the top of a single playlist
     public var pinnedSongIDs: [String]
+
+    public var allowsManualSongOrder: Bool {
+        !isDeleted && !MirrorPlaylistIdentity.isMirrorPlaylist(id)
+    }
 
     public var allowsManualSongMembership: Bool {
         folderBinding == nil && !MirrorPlaylistIdentity.isMirrorPlaylist(id)
@@ -102,6 +108,7 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
             forKey: .hasDedicatedCoverArt
         ) ?? false
         self.folderBinding = try c.decodeIfPresent(PlaylistFolderBinding.self, forKey: .folderBinding)
+        self.usesManualFolderOrder = try c.decodeIfPresent(Bool.self, forKey: .usesManualFolderOrder) ?? false
         self.isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
         self.deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         self.syncRevision = try c.decodeIfPresent(Int64.self, forKey: .syncRevision) ?? 0
