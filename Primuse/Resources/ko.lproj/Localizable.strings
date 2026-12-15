@@ -921,6 +921,11 @@
 "library_liked_albums_title" = "즐겨찾는 앨범";
 "library_liked_artists_title" = "즐겨찾는 아티스트";
 "library_favorite_like" = "즐겨찾기";
+"artist_selection_title" = "나만의 선곡";
+"artist_selection_new" = "새 선곡";
+"artist_selection_name" = "선곡 이름";
+"artist_selection_tracks" = "곡 선택";
+"artist_selection_save_failed" = "선곡을 저장할 수 없습니다. 다시 열고 재시도하세요.";
 "library_favorite_unlike" = "즐겨찾기 해제";
 "library_favorite_filter" = "즐겨찾기만 보기";
 "library_favorite_filter_short" = "즐겨찾기";

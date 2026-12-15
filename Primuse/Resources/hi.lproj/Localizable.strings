@@ -3165,6 +3165,11 @@
 "library_liked_albums_title" = "पसंदीदा एल्बम";
 "library_liked_artists_title" = "पसंदीदा कलाकार";
 "library_favorite_like" = "पसंदीदा में जोड़ें";
+"artist_selection_title" = "मेरी पसंद";
+"artist_selection_new" = "नया संग्रह";
+"artist_selection_name" = "संग्रह का नाम";
+"artist_selection_tracks" = "गाने चुनें";
+"artist_selection_save_failed" = "संग्रह सहेजा नहीं जा सका। इसे फिर से खोलकर दोबारा प्रयास करें।";
 "library_favorite_unlike" = "पसंदीदा से हटाएँ";
 "library_favorite_filter" = "केवल पसंदीदा दिखाएँ";
 "library_favorite_filter_short" = "पसंदीदा";

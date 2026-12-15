@@ -3165,6 +3165,11 @@
 "library_liked_albums_title" = "الألبومات المفضلة";
 "library_liked_artists_title" = "الفنانون المفضلون";
 "library_favorite_like" = "إضافة إلى المفضلة";
+"artist_selection_title" = "مختاراتي";
+"artist_selection_new" = "مختارات جديدة";
+"artist_selection_name" = "اسم المختارات";
+"artist_selection_tracks" = "اختيار الأغاني";
+"artist_selection_save_failed" = "تعذّر حفظ المختارات. أعد فتحها وحاول مرة أخرى.";
 "library_favorite_unlike" = "إزالة من المفضلة";
 "library_favorite_filter" = "عرض المفضلة فقط";
 "library_favorite_filter_short" = "المفضلة";

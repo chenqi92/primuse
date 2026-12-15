@@ -1,19 +1,28 @@
 import PrimuseKit
 import SwiftUI
 
-struct TVArtistInsightMenu: View {
+struct TVArtistHeading: View {
+    let name: String
     let addIntro: LibraryInsightAddMenu
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        if !addIntro.items.isEmpty {
-            Menu { addIntro } label: { TVDetailMoreMenuLabel(focused: isFocused) }
-                .menuStyle(.button)
-                .buttonStyle(TVBareButtonStyle())
-                .focused($isFocused)
-                .focusEffectDisabled()
-                .accessibilityLabel(Text("more"))
-                .accessibilityIdentifier("tv.artist.more")
+        HStack(spacing: 18) {
+            Text(verbatim: name)
+                .tvFont(.pageTitle)
+                .foregroundStyle(TVColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Menu {
+                ArtistFavoriteAction(name: name)
+                addIntro
+            } label: { TVDetailMoreMenuLabel(focused: isFocused) }
+            .menuStyle(.button)
+            .buttonStyle(TVBareButtonStyle())
+            .focused($isFocused)
+            .focusEffectDisabled()
+            .accessibilityLabel(Text("more"))
+            .accessibilityIdentifier("tv.artist.more")
         }
     }
 }

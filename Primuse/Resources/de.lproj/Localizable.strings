@@ -921,6 +921,11 @@
 "library_liked_albums_title" = "Lieblingsalben";
 "library_liked_artists_title" = "Lieblingskünstler";
 "library_favorite_like" = "Favorisieren";
+"artist_selection_title" = "Meine Auswahl";
+"artist_selection_new" = "Neue Auswahl";
+"artist_selection_name" = "Name der Auswahl";
+"artist_selection_tracks" = "Titel auswählen";
+"artist_selection_save_failed" = "Die Auswahl konnte nicht gesichert werden. Öffne sie erneut und versuche es noch einmal.";
 "library_favorite_unlike" = "Aus Favoriten entfernen";
 "library_favorite_filter" = "Nur Favoriten anzeigen";
 "library_favorite_filter_short" = "Favoriten";

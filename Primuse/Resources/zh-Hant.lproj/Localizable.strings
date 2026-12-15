@@ -628,6 +628,11 @@
 "library_liked_albums_title" = "收藏的專輯";
 "library_liked_artists_title" = "收藏的藝人";
 "library_favorite_like" = "收藏";
+"artist_selection_title" = "自製精選";
+"artist_selection_new" = "新增精選";
+"artist_selection_name" = "精選名稱";
+"artist_selection_tracks" = "選曲";
+"artist_selection_save_failed" = "無法儲存精選，請重新開啟後再試一次。";
 "library_favorite_unlike" = "取消收藏";
 "library_favorite_filter" = "只看收藏的";
 "library_favorite_filter_short" = "收藏";

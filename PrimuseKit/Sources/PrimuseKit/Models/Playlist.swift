@@ -5,6 +5,8 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var descriptionText: String
+    /// 从艺人页创建的自制精选沿用艺人收藏的跨设备身份，歌单改名不改变归属。
+    public var artistSelectionKey: String?
     public var createdAt: Date
     public var updatedAt: Date
     public var coverArtPath: String?
@@ -100,6 +102,7 @@ public struct Playlist: Codable, Identifiable, Hashable, Sendable {
         self.id = try c.decode(String.self, forKey: .id)
         self.name = try c.decode(String.self, forKey: .name)
         self.descriptionText = try c.decodeIfPresent(String.self, forKey: .descriptionText) ?? ""
+        self.artistSelectionKey = try c.decodeIfPresent(String.self, forKey: .artistSelectionKey)
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
         self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         self.coverArtPath = try c.decodeIfPresent(String.self, forKey: .coverArtPath)

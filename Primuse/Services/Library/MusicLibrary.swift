@@ -7810,7 +7810,7 @@ extension MusicLibrary {
         NotificationCenter.default.post(name: .primusePlaybackHistoryDidChange, object: nil)
     }
 
-    private func stampedPlaylist(
+    func stampedPlaylist(
         _ playlist: Playlist,
         deleting: Bool = false,
         restoringDeleteOperationID: String? = nil,
@@ -7940,7 +7940,7 @@ extension MusicLibrary {
         playlistSongIDs[playlist.id] = entries
     }
 
-    private func commitPlaylistEdits(_ ids: [String], trigger: StaticString = #function) {
+    func commitPlaylistEdits(_ ids: [String], trigger: StaticString = #function) {
         sortPlaylists()
         persistPlaylistDurabilityLedger()
         persistSnapshot(trigger: trigger)

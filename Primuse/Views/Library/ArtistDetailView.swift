@@ -95,6 +95,7 @@ struct ArtistDetailView: View {
 
     @State private var selection = SongSelectionModel()
     @State private var songLocation = SongListLocation()
+    @State private var showsSelections = false
     #if os(iOS)
     @State private var allSongsLocationID: String?
     /// 「全部歌曲」从页面根上推进去:链接在染色正文里(深色外观),从那里推的页面会带着深色外观。
@@ -373,6 +374,11 @@ struct ArtistDetailView: View {
             ServerMediaShareSheet(target: target)
         }
         .sheet(isPresented: $showsSectionsEditor) { ArtistPageSectionsEditor() }
+        .sheet(isPresented: $showsSelections) {
+            ArtistSelectionsView(artistID: artist.id, artistName: artist.name, library: library) {
+                player.playPlaylistMembers($0, in: library)
+            }
+        }
         #endif
         #if os(iOS)
         .toolbar {
@@ -416,7 +422,6 @@ struct ArtistDetailView: View {
 
     #if os(iOS)
     /// 艺人页右上角「⋯」：顶上一行是接下来播放、加入队列，下面是这位艺人本身的整理。
-    /// 收藏在头图那一行的心上，播放与随机也在那里。
     @ViewBuilder
     private var artistMoreMenuContent: some View {
         // 菜单内容随页面一起构造；一位艺人可能有上千首，可播放的那部分点下去时才筛。
@@ -442,6 +447,7 @@ struct ArtistDetailView: View {
         }
 
         Section {
+            ArtistFavoriteAction(name: artist.name)
             addIntroMenu
             if let target = artistServerMediaShareTarget {
                 Button {
@@ -469,14 +475,6 @@ struct ArtistDetailView: View {
         }
     }
     #endif
-
-    private var artistFavorite: LibraryDetailFavoriteToggle {
-        let favorites = LibraryFavoritesStore.shared
-        let name = artist.name
-        return LibraryDetailFavoriteToggle(isLiked: favorites.isLiked(artistNamed: name)) {
-            favorites.toggle(artistNamed: name)
-        }
-    }
 
     #if os(iOS)
     private var iosBody: some View {
@@ -539,13 +537,7 @@ struct ArtistDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: compact ? 12 : 18) {
-                LibraryDetailPlayShuffleRow(
-                    playDisabled: playableSongs.isEmpty,
-                    shuffleDisabled: playableSongs.count < 2,
-                    play: playAll,
-                    shuffle: shuffleAll,
-                    favorite: artistFavorite
-                )
+                ArtistSelectionActions(count: playableSongs.count, play: playAll, shuffle: shuffleAll) { showsSelections = true }
 
                 LibraryInsightSynopsis(
                     subject: insightIdentity,
@@ -885,7 +877,7 @@ struct ArtistDetailView: View {
             onPlay: playAll,
             onShuffle: shuffleAll,
             moreMenu: artistMoreMenu,
-            favorite: artistFavorite,
+            showArtistSelections: { showsSelections = true },
             synopsis: AnyView(LibraryInsightSynopsis(
                 subject: insightIdentity,
                 details: insightDetails,
@@ -897,6 +889,7 @@ struct ArtistDetailView: View {
 
     private var artistMoreMenu: AnyView {
         var items: [MacHeaderMoreMenu.Item] = [
+            ArtistFavoriteAction(name: artist.name).menuItem,
             .init(icon: "photo.badge.plus", title: String(localized: "artwork_edit")) {
                 showArtworkEditor = true
             },

@@ -26,6 +26,7 @@ struct MacLibraryHeader: View {
     var showsMoreButton = true
     /// 有值时「随机播放」后多一颗心（专辑、艺人页）。
     var favorite: LibraryDetailFavoriteToggle? = nil
+    var showArtistSelections: (() -> Void)? = nil
     /// 专辑、艺人页的简介摘录，放在副标题和按钮之间；有内容时头部跟着长高。
     var synopsis: AnyView? = nil
     /// 底图用这张专辑 / 这位艺人的封面虚化铺满，像影片介绍页的海报底图；
@@ -133,6 +134,25 @@ struct MacLibraryHeader: View {
                     .accessibilityLabel(Text("shuffle"))
                     .if(canPlay) { $0.pmHoverLift() }
 
+                    if let showArtistSelections {
+                        Button(action: showArtistSelections) {
+                            ViewThatFits(in: .horizontal) {
+                                Label("artist_selection_title", systemImage: "music.note.list").fixedSize()
+                                Image(systemName: "music.note.list")
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
+                            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+                        }
+                        .buttonStyle(.pmPressable)
+                        .help(Text("artist_selection_title"))
+                        .accessibilityLabel(Text("artist_selection_title"))
+                        .accessibilityIdentifier("artist.selections")
+                        .pmHoverLift()
+                    }
                     if let favorite {
                         Button(action: favorite.toggle) {
                             Image(systemName: LikeSymbolStyle.current.symbol(isLiked: favorite.isLiked))

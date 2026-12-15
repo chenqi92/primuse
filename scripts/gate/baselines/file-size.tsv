@@ -82,7 +82,7 @@ Primuse/Views/Home/HomeView.swift	5459
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625
 Primuse/Views/Library/AlbumGridView.swift	1115
-Primuse/Views/Library/ArtistDetailView.swift	1286
+Primuse/Views/Library/ArtistDetailView.swift	1279
 Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952
@@ -207,7 +207,7 @@ PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188
 PrimuseTV/Views/TVAISettingsView.swift	1254
 PrimuseTV/Views/TVComponents.swift	1272
 PrimuseTV/Views/TVImmersivePlayerView.swift	2060
-PrimuseTV/Views/TVLibraryView.swift	2469
+PrimuseTV/Views/TVLibraryView.swift	2464
 PrimuseTV/Views/TVNowPlayingView.swift	2478
 PrimuseTV/Views/TVPodcastsView.swift	1725
 PrimuseTV/Views/TVRadioManagement.swift	1060

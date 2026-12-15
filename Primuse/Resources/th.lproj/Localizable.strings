@@ -3165,6 +3165,11 @@
 "library_liked_albums_title" = "อัลบั้มโปรด";
 "library_liked_artists_title" = "ศิลปินโปรด";
 "library_favorite_like" = "เพิ่มในรายการโปรด";
+"artist_selection_title" = "เพลงที่ฉันเลือก";
+"artist_selection_new" = "สร้างชุดเพลง";
+"artist_selection_name" = "ชื่อชุดเพลง";
+"artist_selection_tracks" = "เลือกเพลง";
+"artist_selection_save_failed" = "บันทึกชุดเพลงไม่ได้ โปรดเปิดอีกครั้งแล้วลองใหม่";
 "library_favorite_unlike" = "นำออกจากรายการโปรด";
 "library_favorite_filter" = "แสดงเฉพาะรายการโปรด";
 "library_favorite_filter_short" = "รายการโปรด";

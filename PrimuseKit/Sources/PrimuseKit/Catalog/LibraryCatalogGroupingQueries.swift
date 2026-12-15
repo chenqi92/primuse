@@ -141,8 +141,16 @@ extension LibraryCatalog {
 
     /// 专辑的可见歌曲,按碟号、曲号、标题(`AlbumTrackOrder`)。
     public func albumSongRowList(albumID: String) throws -> LibraryRowList {
+        try albumSongRowList(albumID: albumID, musicOnly: false)
+    }
+
+    private func albumSongRowList(albumID: String, musicOnly: Bool) throws -> LibraryRowList {
         try rowList(orderBy: "s.discKey, s.trackKey, s.title COLLATE \(LibraryCatalogSchema.localizedStandardCollation), s.id") { _ in
-            ("s.effectiveAlbumRef = (SELECT key FROM album WHERE id = ?) AND s.sourceKey IN (\(Self.enabledSourcesSQL))", [albumID])
+            ("""
+             s.effectiveAlbumRef = (SELECT key FROM album WHERE id = ?)
+             \(musicOnly ? "AND s.kind = 0" : "")
+             AND s.sourceKey IN (\(Self.enabledSourcesSQL))
+             """, [albumID])
         }
     }
 
@@ -499,10 +507,26 @@ extension LibraryCatalog {
 
     /// 艺人的可见歌曲(按查找 id,与艺人页一致),库内顺序。
     public func artistSongRowList(artistID: String) throws -> LibraryRowList {
+        try artistSongRowList(artistID: artistID, musicOnly: false)
+    }
+
+    /// 只署名专辑的艺人也能选取名下各张专辑的歌，和艺人详情页用同一份署名索引。
+    public func artistSelectionRowList(artistID: String) throws -> LibraryRowList {
+        let direct = try artistSongRowList(artistID: artistID, musicOnly: true)
+        guard direct.isEmpty else { return direct }
+        var rows = ContiguousArray<Int32>()
+        for id in try albumOnlyArtistAlbumIDs(id: artistID) {
+            rows.append(contentsOf: try albumSongRowList(albumID: id, musicOnly: true).rowids)
+        }
+        return LibraryRowList(rowids: rows, revision: direct.revision)
+    }
+
+    private func artistSongRowList(artistID: String, musicOnly: Bool) throws -> LibraryRowList {
         try rowList { _ in
             ("""
              s.rowid IN (SELECT songRowid FROM songArtistLookup
                  WHERE artistRef = (SELECT ref FROM artistRef WHERE id = ?))
+             \(musicOnly ? "AND s.kind = 0" : "")
              AND s.sourceKey IN (\(Self.enabledSourcesSQL))
              """, [artistID])
         }

@@ -3232,6 +3232,11 @@
 "library_liked_albums_title" = "Обрані альбоми";
 "library_liked_artists_title" = "Обрані виконавці";
 "library_favorite_like" = "До обраного";
+"artist_selection_title" = "Мої добірки";
+"artist_selection_new" = "Нова добірка";
+"artist_selection_name" = "Назва добірки";
+"artist_selection_tracks" = "Вибрати пісні";
+"artist_selection_save_failed" = "Не вдалося зберегти добірку. Відкрийте її ще раз і повторіть спробу.";
 "library_favorite_unlike" = "Прибрати з обраного";
 "library_favorite_filter" = "Лише обране";
 "library_favorite_filter_short" = "Обране";

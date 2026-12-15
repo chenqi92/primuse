@@ -3232,6 +3232,11 @@
 "library_liked_albums_title" = "Favori albümler";
 "library_liked_artists_title" = "Favori sanatçılar";
 "library_favorite_like" = "Favorilere Ekle";
+"artist_selection_title" = "Seçkilerim";
+"artist_selection_new" = "Yeni seçki";
+"artist_selection_name" = "Seçki adı";
+"artist_selection_tracks" = "Şarkı seç";
+"artist_selection_save_failed" = "Seçki kaydedilemedi. Yeniden açıp tekrar deneyin.";
 "library_favorite_unlike" = "Favorilerden Çıkar";
 "library_favorite_filter" = "Yalnızca favorileri göster";
 "library_favorite_filter_short" = "Favoriler";

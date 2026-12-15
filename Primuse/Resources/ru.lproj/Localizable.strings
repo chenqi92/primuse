@@ -3232,6 +3232,11 @@
 "library_liked_albums_title" = "Избранные альбомы";
 "library_liked_artists_title" = "Избранные исполнители";
 "library_favorite_like" = "В избранное";
+"artist_selection_title" = "Мои подборки";
+"artist_selection_new" = "Новая подборка";
+"artist_selection_name" = "Название подборки";
+"artist_selection_tracks" = "Выбрать песни";
+"artist_selection_save_failed" = "Не удалось сохранить подборку. Откройте её заново и повторите попытку.";
 "library_favorite_unlike" = "Убрать из избранного";
 "library_favorite_filter" = "Только избранное";
 "library_favorite_filter_short" = "Избранное";

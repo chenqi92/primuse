@@ -1007,6 +1007,7 @@ struct TVLibraryView: View {
 /// 随机播放;在这一页或专辑页里开播,播放页盖在最上面那一层上,关掉后回到那一层。
 struct TVArtistDetailView: View {
     private var introAddition = LibraryInsightAddition()
+    @Namespace private var artistActions
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -1038,36 +1039,30 @@ struct TVArtistDetailView: View {
             HStack(alignment: .top, spacing: 72) {
                 VStack(alignment: .leading, spacing: 24) {
                     TVArtistArtworkView(artist: artist, size: 280, presentationRole: .animatedHero)
-                    Text(artist.name)
-                        .tvFont(.pageTitle)
-                        .foregroundStyle(TVColor.text)
-                        .fixedSize(horizontal: false, vertical: true)
+                    TVArtistHeading(name: artist.name, addIntro: introAddition.menu(for: insightIdentity, details: insightDetails))
                     Text(countText(songCount: artistSongIDs.count))
                         .tvFont(.body)
                         .foregroundStyle(TVColor.textMuted)
-                    // 左栏只有 440 宽，中文的两颗按钮加一颗心就放不下一行，放不下的折到下一行。
-                    TVButtonFlow {
+                    TVButtonFlow(spacing: 10) {
                         TVPillButton(
                             title: PMString("ext.tv.home.playAll"),
                             systemImage: "play.fill",
                             style: .solid,
                             action: { play(shuffled: false) }
                         )
+                        .prefersDefaultFocus(true, in: artistActions)
                         TVPillButton(
                             title: PMString("ext.tv.home.shuffle"),
                             systemImage: "shuffle",
                             action: { play(shuffled: true) }
                         )
-                        TVFavoriteIconButton(
-                            isLiked: LibraryFavoritesStore.shared.isLiked(artistNamed: artist.name),
-                            action: { LibraryFavoritesStore.shared.toggle(artistNamed: artist.name) }
-                        )
+                        TVArtistSelectionsButton(artist: artist, openPlayer: finishPlayback)
                         TVMedleyButton(songIDs: artistSongIDs) { finishPlayback() }
-                        TVArtistInsightMenu(addIntro: introAddition.menu(for: insightIdentity, details: insightDetails))
                     }
                     Spacer(minLength: 0)
                 }
                 .frame(width: 440, alignment: .leading)
+                .focusScope(artistActions)
                 // 左栏撑满整高、自成焦点区:从右栏任何一排(专辑排、歌曲深处)按左键都回到这几颗按钮。
                 .frame(maxHeight: .infinity, alignment: .top)
                 .focusSection()

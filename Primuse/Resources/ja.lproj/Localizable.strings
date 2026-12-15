@@ -922,6 +922,11 @@
 "library_liked_albums_title" = "お気に入りのアルバム";
 "library_liked_artists_title" = "お気に入りのアーティスト";
 "library_favorite_like" = "お気に入りに追加";
+"artist_selection_title" = "マイセレクト";
+"artist_selection_new" = "新規セレクト";
+"artist_selection_name" = "セレクト名";
+"artist_selection_tracks" = "曲を選択";
+"artist_selection_save_failed" = "保存できませんでした。開き直してもう一度お試しください。";
 "library_favorite_unlike" = "お気に入りから削除";
 "library_favorite_filter" = "お気に入りのみ表示";
 "library_favorite_filter_short" = "お気に入り";

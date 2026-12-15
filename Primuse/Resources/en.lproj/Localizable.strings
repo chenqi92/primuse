@@ -639,6 +639,11 @@
 "library_liked_albums_title" = "Favorite Albums";
 "library_liked_artists_title" = "Favorite Artists";
 "library_favorite_like" = "Favorite";
+"artist_selection_title" = "My Picks";
+"artist_selection_new" = "New Mix";
+"artist_selection_name" = "Mix name";
+"artist_selection_tracks" = "Choose Songs";
+"artist_selection_save_failed" = "Couldn’t save this mix. Reopen it and try again.";
 "library_favorite_unlike" = "Remove from Favorites";
 "library_favorite_filter" = "Show Favorites Only";
 "library_favorite_filter_short" = "Favorites";
