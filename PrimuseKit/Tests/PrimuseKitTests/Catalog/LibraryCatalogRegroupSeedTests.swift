@@ -16,6 +16,37 @@ struct LibraryCatalogRegroupSeedTests {
         #expect(SongWriteContext.groupingInputIndices.count == names.count)
     }
 
+    @Test("A server refresh for covers and play counts preserves grouping and still publishes changes")
+    func refreshAssetsWithoutRegrouping() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var tracks = (1...48).map { (index: Int) in
+            Reference.song("track-\(index)", path: "/record/\(index).flac", album: "Lights", artist: "Band", track: index)
+        }
+        let original = try catalog.apply(upserts: tracks)
+        for index in tracks.indices {
+            tracks[index].coverArtFileName = "lights.jpg"
+            tracks[index].serverPlayCount = index + 1
+        }
+        let refresh = try catalog.apply(upserts: tracks)
+        #expect(refresh.updatedRowids == original.insertedRowids)
+        #expect(refresh.revision > original.revision)
+        #expect(catalog.lastWriteWork.rowsWritten == tracks.count)
+        let restored = try #require(try catalog.song(id: tracks[2].id))
+        #expect(restored.serverPlayCount == 3)
+        #expect(restored.coverArtFileName == "lights.jpg")
+        let snapshot = try Reference.catalogSnapshot(catalog)
+        try catalog.rebuildGrouping()
+        #expect(try Reference.catalogSnapshot(catalog) == snapshot)
+        var illustrated = restored
+        illustrated.artistArtworkFileName = "band.jpg"
+        try catalog.apply(upserts: [illustrated])
+        #expect(catalog.lastWriteWork.rowsWritten > 1)
+        let withArtist = try Reference.catalogSnapshot(catalog)
+        try catalog.rebuildGrouping()
+        #expect(try Reference.catalogSnapshot(catalog) == withArtist)
+    }
+
     @Test("A title-only edit leaves the same-titled albums alone; a credit edit still regroups them like a rebuild")
     func titleOnlyEditSkipsTheWholeTitle() throws {
         var model = Reference.Model()

@@ -349,6 +349,14 @@ struct SongWriteContext {
         return writeColumns.indices.filter { names.contains(writeColumns[$0]) }
     }()
 
+    // 这些列只影响歌曲本身。只对音乐跳过分组维护，书籍还会用条目标题归书。
+    // 新增列默认走完整维护，艺人图、曲序、分类和身份的变化也必须重算。
+    private static let musicOnlyColumns: Set<String> = [
+        "title", "titleKey", "fileNameKey", "matchKey", "sectionBucket",
+        "serverPlayCount", "coverArtFileName", "lyricsFileName", "lyricsText", "flags",
+        "revision", "lastModified",
+    ]
+
     static let groupingInputColumnNames: [String] = LibraryCatalogSongCodec.groupingColumns
         .split(separator: ",")
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -520,16 +528,21 @@ struct SongWriteContext {
         // 推断专辑艺人读的列一列都没变(只改了歌名、播放次数、歌词这类):这一行所在范围的推断结果不会变,
         // 新旧范围都不必重推。合并同名合作专辑时一个范围是全库同名的歌,大曲库上一批改动要重读上万行。
         let regroups = force || Self.groupingInputIndices.contains { newValues[$0] != oldValues[$0] }
-        try grouping.noteExisting(rowid: rowid, seedsScope: regroups)
-        try grouping.removeDerivedRows(rowid: rowid)
+        var updateGrouping = regroups || derived.kind != LibraryCatalogContentKind.music.rawValue
         var assignments: [String] = []
         var values: [CatalogValue] = []
         for index in newValues.indices where newValues[index] != oldValues[index] {
+            if !Self.musicOnlyColumns.contains(Self.writeColumns[index]) { updateGrouping = true }
             assignments.append("\(Self.writeColumns[index]) = ?")
             values.append(newValues[index])
         }
         if derived.titleHash == nil, (existing[Self.existingAlbumColumn] as Int64?) != nil {
+            updateGrouping = true
             assignments.append("effectiveAlbumRef = NULL")
+        }
+        if updateGrouping {
+            try grouping.noteExisting(rowid: rowid, seedsScope: regroups)
+            try grouping.removeDerivedRows(rowid: rowid)
         }
         if !assignments.isEmpty {
             let statement = try db.cachedStatement(sql: "UPDATE song SET \(assignments.joined(separator: ", ")) WHERE rowid = ?")
@@ -538,9 +551,11 @@ struct SongWriteContext {
             try CatalogStatement.execute(statement, in: db)
         }
         try recordChange(.updated, rowid: rowid, id: row.song.id)
-        try writeGrouping(
-            rowid: rowid, row: row, derived: derived, folderKey: folderKey, source: source, grouping: &grouping, seedsScope: regroups
-        )
+        if updateGrouping {
+            try writeGrouping(
+                rowid: rowid, row: row, derived: derived, folderKey: folderKey, source: source, grouping: &grouping, seedsScope: regroups
+            )
+        }
         return .updated(rowid)
     }
 

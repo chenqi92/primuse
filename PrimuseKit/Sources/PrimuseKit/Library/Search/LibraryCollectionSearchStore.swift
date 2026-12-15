@@ -31,8 +31,10 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private var artists: [Artist] = []
     private var albumIncludesPinyin = false
     /// 按行准备(`searchRows`,曲库目录来的专辑、艺人)时,行是按哪一代目录、带不带拼音排的。
-    private var rowsGeneration: Int64?
-    private var rowsAlbumPinyin = false
+    private var albumGeneration: Int64?
+    private var artistGeneration: Int64?
+    private var indexedAlbumCount = 0
+    private var indexedArtistCount = 0
     public private(set) var preparationCount = 0
     public private(set) var lastAlbumCandidateCount = 0
 
@@ -274,57 +276,23 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private func prepare(
         albums nextAlbums: [Album], artists nextArtists: [Artist], includesPinyin: Bool, isCancelled: () -> Bool
     ) throws -> Bool {
-        let space = space
-        do {
-            if !Self.sharesStorage(albums, nextAlbums) || (includesPinyin && !albumIncludesPinyin) {
-                // 被取消时整批回滚,旧的行留着(与内存版一样:没排完就不换)。
-                try writer.write { db in
-                    let memo = MemoContext(db: db, space: space)
-                    try db.execute(sql: "DELETE FROM collectionSearchAlbum WHERE space = ?", arguments: [space])
-                    let insert = try db.makeStatement(sql: """
-                        INSERT INTO collectionSearchAlbum (space, ordinal, albumID, titleVersion, artistVersion)
-                        VALUES (?, ?, ?, ?, ?)
-                        """)
-                    for (index, album) in nextAlbums.enumerated() {
-                        guard !isCancelled() else { throw CancellationError() }
-                        let title = try autoreleasepool { try memo.prepared(album.displayTitle, includesPinyin: includesPinyin) }
-                        let artist = try autoreleasepool {
-                            try memo.prepared(album.artistName ?? "", includesPinyin: includesPinyin)
-                        }
-                        try insert.execute(arguments: [space, index, album.id, title, artist])
-                    }
+        let updateAlbums = !Self.sharesStorage(albums, nextAlbums) || (includesPinyin && !albumIncludesPinyin)
+        let updateArtists = !Self.sharesStorage(artists, nextArtists)
+        let chunk = LibraryScale.maxMaterializedRows
+        guard try updateIndexes(
+            updateAlbums: updateAlbums, updateArtists: updateArtists, storesRowText: false,
+            albumRows: { index in
+                nextAlbums.dropFirst(index * chunk).prefix(chunk).map {
+                    CollectionRow(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "")
                 }
-                albums = nextAlbums
-                albumIncludesPinyin = includesPinyin
-                preparationCount += 1
-            }
-            if !Self.sharesStorage(artists, nextArtists) {
-                try writer.write { db in
-                    let memo = MemoContext(db: db, space: space)
-                    try db.execute(sql: "DELETE FROM collectionSearchArtist WHERE space = ?", arguments: [space])
-                    let insert = try db.makeStatement(sql: """
-                        INSERT INTO collectionSearchArtist (space, ordinal, version) VALUES (?, ?, ?)
-                        """)
-                    for (index, artist) in nextArtists.enumerated() {
-                        guard !isCancelled() else { throw CancellationError() }
-                        let version = try autoreleasepool { try memo.prepared(artist.name, includesPinyin: false) }
-                        try insert.execute(arguments: [space, index, version])
-                    }
-                }
-                artists = nextArtists
-                preparationCount += 1
-            }
-        } catch is CancellationError {
-            return false
-        }
-        try writer.write { db in
-            let memoCount = try Int.fetchOne(
-                db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
-            ) ?? 0
-            if memoCount > max(1_024, 2 * (nextAlbums.count * 2 + nextArtists.count)) {
-                try Self.trim(space: space, in: db)
-            }
-        }
+            },
+            artistRows: { index in
+                nextArtists.dropFirst(index * chunk).prefix(chunk).map { CollectionRow(id: $0.id, text: $0.name) }
+            },
+            includesPinyin: includesPinyin, isCancelled: isCancelled
+        ) else { return false }
+        if updateAlbums { albums = nextAlbums }
+        if updateArtists { artists = nextArtists }
         return true
     }
 
@@ -382,6 +350,8 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     public func searchRows(
         query: String,
         generation: Int64,
+        includeAlbums: Bool = true,
+        includeArtists: Bool = true,
         albumRows: (Int) throws -> [CollectionRow],
         artistRows: (Int) throws -> [CollectionRow],
         relatedAlbumIDs: [String] = [],
@@ -391,11 +361,17 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     ) throws -> RowsOutput {
         let empty = RowsOutput(albumIDs: [], artistIDs: [])
         let matcher = LibrarySearchTextMatcher(query: query)
-        guard !matcher.rawQuery.isEmpty, !isCancelled(),
-              try prepareRows(
-                generation: generation, albumRows: albumRows, artistRows: artistRows,
-                includesPinyin: includePinyin && matcher.requiresPinyinCandidates, isCancelled: isCancelled
-              ) else { return empty }
+        guard !matcher.rawQuery.isEmpty, !isCancelled(), includeAlbums || includeArtists else { return empty }
+        // 关掉一个结果分区只跳过它，真正的空目录仍用空批次清掉旧行。
+        let pinyin = includePinyin && matcher.requiresPinyinCandidates
+        let updateAlbums = includeAlbums && (albumGeneration != generation || (pinyin && !albumIncludesPinyin))
+        let updateArtists = includeArtists && artistGeneration != generation
+        guard try updateIndexes(
+            updateAlbums: updateAlbums, updateArtists: updateArtists, storesRowText: true,
+            albumRows: albumRows, artistRows: artistRows, includesPinyin: pinyin, isCancelled: isCancelled
+        ) else { return empty }
+        if updateAlbums { albumGeneration = generation }
+        if updateArtists { artistGeneration = generation }
 
         let space = space
         let albumScalars = Self.scalars(matcher.normalizedQuery, alphanumericOnly: true)
@@ -407,7 +383,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
             -> ([(id: String, name: String, title: Prepared, artist: Prepared)], Set<String>,
                 [(id: String, name: String, text: Prepared)]) in
             var albums: [(id: String, name: String, title: Prepared, artist: Prepared)] = []
-            if !albumScalars.isEmpty {
+            if includeAlbums, !albumScalars.isEmpty {
                 var sql = """
                     SELECT a.albumID, o.text, t.raw, t.original, t.latin, t.initials, t.semantic, t.pinyin,
                            r.raw, r.original, r.latin, r.initials, r.semantic, r.pinyin
@@ -433,7 +409,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 }
             }
             var related = Set<String>()
-            for id in relatedAlbumIDs where !related.contains(id) {
+            for id in relatedAlbumIDs where includeAlbums && !related.contains(id) {
                 if try Bool.fetchOne(db, sql: """
                     SELECT EXISTS (SELECT 1 FROM collectionSearchAlbum WHERE space = ? AND albumID = ?)
                     """, arguments: [space, id]) == true {
@@ -441,7 +417,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 }
             }
             var artists: [(id: String, name: String, text: Prepared)] = []
-            if !artistScalars.isEmpty {
+            if includeArtists, !artistScalars.isEmpty {
                 var sql = """
                     SELECT o.rowID, o.text, t.raw, t.original, t.latin, t.initials, t.semantic, t.pinyin
                     FROM collectionSearchArtist a
@@ -492,94 +468,49 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         return RowsOutput(albumIDs: albumIDs, artistIDs: artistIDs)
     }
 
-    private func prepareRows(
-        generation: Int64,
+    private func updateIndexes(
+        updateAlbums: Bool, updateArtists: Bool, storesRowText: Bool,
         albumRows: (Int) throws -> [CollectionRow],
         artistRows: (Int) throws -> [CollectionRow],
         includesPinyin: Bool,
         isCancelled: () -> Bool
     ) throws -> Bool {
+        guard updateAlbums || updateArtists else { return true }
         let space = space
-        let regroups = rowsGeneration != generation
-        var albumCount = 0
-        var artistCount = 0
+        var albumCount = indexedAlbumCount
+        var artistCount = indexedArtistCount
         do {
-            if regroups || (includesPinyin && !rowsAlbumPinyin) {
-                try writer.write { db in
-                    try Self.createRowTextTable(in: db)
-                    // 别的实例按行准备时留下的(每次运行换新的 space,同一时刻只有一个这样的实例)。
-                    try db.execute(sql: "DELETE FROM \(Self.rowTextTable) WHERE space != ?", arguments: [space])
-                    let memo = MemoContext(db: db, space: space)
-                    try db.execute(sql: "DELETE FROM collectionSearchAlbum WHERE space = ?", arguments: [space])
-                    try db.execute(sql: "DELETE FROM \(Self.rowTextTable) WHERE space = ? AND kind = 0", arguments: [space])
-                    let insert = try db.makeStatement(sql: """
-                        INSERT INTO collectionSearchAlbum (space, ordinal, albumID, titleVersion, artistVersion)
-                        VALUES (?, ?, ?, ?, ?)
-                        """)
-                    let insertText = try db.makeStatement(sql: """
-                        INSERT INTO \(Self.rowTextTable) (space, kind, ordinal, rowID, text) VALUES (?, 0, ?, ?, ?)
-                        """)
-                    var chunk = 0
-                    while true {
-                        let rows = try albumRows(chunk)
-                        guard !rows.isEmpty else { break }
-                        for row in rows {
-                            guard !isCancelled() else { throw CancellationError() }
-                            let title = try autoreleasepool { try memo.prepared(row.text, includesPinyin: includesPinyin) }
-                            let artist = try autoreleasepool { try memo.prepared(row.secondary, includesPinyin: includesPinyin) }
-                            try insert.execute(arguments: [space, albumCount, row.id, title, artist])
-                            try insertText.execute(arguments: [space, albumCount, row.id, row.text])
-                            albumCount += 1
-                        }
-                        chunk += 1
-                    }
-                }
-                rowsAlbumPinyin = includesPinyin
-                preparationCount += 1
-            }
-            if regroups {
-                try writer.write { db in
-                    let memo = MemoContext(db: db, space: space)
-                    try db.execute(sql: "DELETE FROM collectionSearchArtist WHERE space = ?", arguments: [space])
-                    try db.execute(sql: "DELETE FROM \(Self.rowTextTable) WHERE space = ? AND kind = 1", arguments: [space])
-                    let insert = try db.makeStatement(sql: """
-                        INSERT INTO collectionSearchArtist (space, ordinal, version) VALUES (?, ?, ?)
-                        """)
-                    let insertText = try db.makeStatement(sql: """
-                        INSERT INTO \(Self.rowTextTable) (space, kind, ordinal, rowID, text) VALUES (?, 1, ?, ?, ?)
-                        """)
-                    var chunk = 0
-                    while true {
-                        let rows = try artistRows(chunk)
-                        guard !rows.isEmpty else { break }
-                        for row in rows {
-                            guard !isCancelled() else { throw CancellationError() }
-                            let version = try autoreleasepool { try memo.prepared(row.text, includesPinyin: false) }
-                            try insert.execute(arguments: [space, artistCount, version])
-                            try insertText.execute(arguments: [space, artistCount, row.id, row.text])
-                            artistCount += 1
-                        }
-                        chunk += 1
-                    }
-                }
-                rowsGeneration = generation
-                preparationCount += 1
-            }
-        } catch is CancellationError {
-            // 没排完不换(专辑排完了、艺人没排完时下一次整代重排)。
-            if regroups { rowsGeneration = nil }
-            return false
-        }
-        if regroups {
+            // 两组行和备忘在同一事务内切换，取消或读取失败时仍可查询上一代。
             try writer.write { db in
+                if storesRowText, albumGeneration == nil, artistGeneration == nil {
+                    try Self.createRowTextTable(in: db)
+                }
+                let memo = MemoContext(db: db, space: space)
+                if updateAlbums {
+                    albumCount = try memo.updateRows(
+                        albumRows, albums: true, storesRowText: storesRowText,
+                        includesPinyin: includesPinyin, isCancelled: isCancelled
+                    )
+                }
+                if updateArtists {
+                    artistCount = try memo.updateRows(
+                        artistRows, albums: false, storesRowText: storesRowText,
+                        includesPinyin: false, isCancelled: isCancelled
+                    )
+                }
                 let memoCount = try Int.fetchOne(
                     db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
                 ) ?? 0
                 if memoCount > max(1_024, 2 * (albumCount * 2 + artistCount)) {
                     try Self.trim(space: space, in: db)
                 }
+                guard !isCancelled() else { throw CancellationError() }
             }
-        }
+        } catch is CancellationError { return false }
+        indexedAlbumCount = albumCount
+        indexedArtistCount = artistCount
+        if updateAlbums { albumIncludesPinyin = includesPinyin }
+        preparationCount += (updateAlbums ? 1 : 0) + (updateArtists ? 1 : 0)
         return true
     }
 
@@ -588,12 +519,68 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         let db: Database
         let space: String
 
+        func updateRows(
+            _ load: (Int) throws -> [CollectionRow],
+            albums: Bool, storesRowText: Bool,
+            includesPinyin: Bool,
+            isCancelled: () -> Bool
+        ) throws -> Int {
+            let kind = albums ? 0 : 1
+            let table = albums ? "collectionSearchAlbum" : "collectionSearchArtist"
+            let textTable = LibraryCollectionSearchStore.rowTextTable
+            let upsert = try db.makeStatement(sql: albums ? """
+                INSERT INTO collectionSearchAlbum (space, ordinal, albumID, titleVersion, artistVersion)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(space, ordinal) DO UPDATE SET albumID = excluded.albumID,
+                    titleVersion = excluded.titleVersion, artistVersion = excluded.artistVersion
+                WHERE albumID != excluded.albumID OR titleVersion != excluded.titleVersion
+                    OR artistVersion != excluded.artistVersion
+                """ : """
+                INSERT INTO collectionSearchArtist (space, ordinal, version) VALUES (?, ?, ?)
+                ON CONFLICT(space, ordinal) DO UPDATE SET version = excluded.version
+                WHERE version != excluded.version
+                """)
+            let upsertText = storesRowText ? try db.makeStatement(sql: """
+                INSERT INTO \(textTable) (space, kind, ordinal, rowID, text) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(space, kind, ordinal) DO UPDATE SET rowID = excluded.rowID, text = excluded.text
+                WHERE rowID != excluded.rowID OR text != excluded.text
+                """) : nil
+            var ordinal = 0
+            var chunk = 0
+            while true {
+                guard !isCancelled() else { throw CancellationError() }
+                let rows = try load(chunk)
+                guard !rows.isEmpty else { break }
+                for row in rows {
+                    guard !isCancelled() else { throw CancellationError() }
+                    try autoreleasepool {
+                        let version = try prepared(row.text, includesPinyin: includesPinyin)
+                        if albums {
+                            let artist = try prepared(row.secondary, includesPinyin: includesPinyin)
+                            try upsert.execute(arguments: [space, ordinal, row.id, version, artist])
+                        } else {
+                            try upsert.execute(arguments: [space, ordinal, version])
+                        }
+                        try upsertText?.execute(arguments: [space, kind, ordinal, row.id, row.text])
+                    }
+                    ordinal += 1
+                }
+                chunk += 1
+            }
+            try db.execute(sql: "DELETE FROM \(table) WHERE space = ? AND ordinal >= ?", arguments: [space, ordinal])
+            if storesRowText {
+                try db.execute(sql: "DELETE FROM \(textTable) WHERE space = ? AND kind = ? AND ordinal >= ?",
+                               arguments: [space, kind, ordinal])
+            }
+            return ordinal
+        }
+
         func prepared(_ text: String, includesPinyin: Bool) throws -> Int64 {
             let key = LibraryCollectionSearchStore.textKey(text)
-            if let row = try Row.fetchOne(db, sql: """
+            if let row = try Row.fetchOne(db.cachedStatement(sql: """
                 SELECT m.version, v.pinyin FROM collectionSearchMemo m JOIN collectionSearchTextVersion v ON v.id = m.version
                 WHERE m.space = ? AND m.textKey = ?
-                """, arguments: [space, key]) {
+                """), arguments: [space, key]) {
                 let version: Int64 = row[0]
                 let pinyin: Int = row[1]
                 if pinyin != 0 || !includesPinyin { return version }

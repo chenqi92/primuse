@@ -38,7 +38,7 @@ enum SearchCatalogSupport {
               let revisions = library.catalogHost?.revisions else { return nil }
         return SearchCollectionCatalogScope(
             reader: reader, catalog: ObjectIdentifier(reader), albums: albums, artists: artists,
-            revision: revisions.catalogRevision &* 4 &+ (albums ? 1 : 0) &+ (artists ? 2 : 0)
+            revision: revisions.catalogRevision
         )
     }
 
@@ -114,7 +114,7 @@ struct SearchCollectionCatalogScope: Sendable {
     let catalog: ObjectIdentifier
     let albums: Bool
     let artists: Bool
-    /// 目录的修订号与要不要专辑 / 艺人:变了整代重排。
+    /// 目录修订号独立于当前搜索范围。
     let revision: Int64
 }
 
@@ -176,16 +176,14 @@ actor LibraryCatalogCollectionSearch {
             let chunk = LibraryScale.maxMaterializedRows
             let ids = try store.searchRows(
                 query: query,
-                generation: generation,
+                generation: generation, includeAlbums: scope.albums, includeArtists: scope.artists,
                 albumRows: { index in
-                    guard scope.albums else { return [] }
                     if albumKeys == nil { albumKeys = try catalog.albumKeys(visibleOnly: true).keys }
                     guard let keys = albumKeys, index * chunk < keys.count else { return [] }
                     return try catalog.albums(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])
                         .map { .init(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "") }
                 },
                 artistRows: { index in
-                    guard scope.artists else { return [] }
                     if artistKeys == nil { artistKeys = try catalog.artistKeys(visibleOnly: true).keys }
                     guard let keys = artistKeys, index * chunk < keys.count else { return [] }
                     return try catalog.artists(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])

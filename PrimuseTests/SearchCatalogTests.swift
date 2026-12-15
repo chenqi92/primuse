@@ -47,6 +47,15 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         let scope = try XCTUnwrap(SearchCatalogSupport.collectionScope(library, albums: true, artists: true),
                                   "\(step): catalog scope", file: file, line: line)
         XCTAssertNil(SearchCatalogSupport.collectionScope(library, albums: false, artists: false))
+        for albumsOnly in [false, true] {
+            let filtered = try XCTUnwrap(SearchCatalogSupport.collectionScope(library, albums: albumsOnly, artists: !albumsOnly))
+            XCTAssertEqual(filtered.revision, scope.revision)
+            let output = await LibraryCatalogCollectionSearch.shared.search(
+                query: "a", scope: filtered, relatedAlbums: [], semanticArtists: false, includePinyin: false
+            )
+            let prefix = albumsOnly ? "album " : "artist "
+            XCTAssertEqual(picture(output), expected.collections["a false"]?.filter { $0.hasPrefix(prefix) })
+        }
         for query in Self.queries {
             for pinyin in [false, true] {
                 let output = await SearchCatalogSupport.collections(

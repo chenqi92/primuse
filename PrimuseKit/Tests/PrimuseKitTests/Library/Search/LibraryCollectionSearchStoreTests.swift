@@ -101,6 +101,134 @@ struct LibraryCollectionSearchStoreTests {
         }
     }
 
+    @Test("Rebuilding arrays with the same searchable fields does not rewrite them")
+    func equivalentCollections() throws {
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let store = LibraryCollectionSearchStore(writer: database)
+        func changes() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        }
+        func search(_ suffix: String) throws -> LibraryCollectionSearchStore.Output {
+            let albums = (0..<100).map { Album(id: "a\($0)", title: "Cloud \($0)") }
+            let artists = (0..<20).map { Artist(id: "r\($0)\(suffix)", name: "Cloud \($0)") }
+            return try store.search(query: "Cloud", albums: albums, artists: artists, includePinyin: false)
+        }
+        let first = try search("")
+        let before = try changes()
+        let second = try search("-new")
+        #expect(first.albums.count == 100)
+        #expect(second.albums.map(\.id) == first.albums.map(\.id))
+        #expect(second.artists.count == 20 && second.artists.allSatisfy { $0.id.hasSuffix("-new") })
+        let written = try changes() - before
+        #expect(written == 0)
+    }
+
+    @Test("Cancelling artist preparation must not commit the replacement albums")
+    func cancelledArtistPreparation() throws {
+        let store = try LibraryCollectionSearchStore.temporary()
+        let original = [Album(id: "original", title: "Cloud")]
+        let artists = [Artist(id: "r", name: "Cloud")]
+        _ = try store.search(query: "Cloud", albums: original, artists: artists)
+        let before = store.preparationCount
+        var checks = 0
+        let cancelled = try store.search(query: "Cloud", albums: [Album(id: "x", title: "Cloud")],
+            artists: [Artist(id: "new", name: "Cloud")], isCancelled: {
+                checks += 1
+                return checks >= 3
+            })
+        #expect(cancelled.albums.isEmpty && cancelled.artists.isEmpty)
+        let previous = try store.search(query: "Cloud", albums: original, artists: artists)
+        #expect(previous.albums.map(\.id) == ["original"])
+        #expect(store.preparationCount == before)
+    }
+
+    @Test("Switching search scope keeps hidden rows and only refreshes stale visible sections")
+    func scopeSwitches() throws {
+        typealias Item = LibraryCollectionSearchStore.CollectionRow
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let store = LibraryCollectionSearchStore(writer: database)
+        var albums = [Item(id: "a", text: "Light"), Item(id: "related", text: "Mist")]
+        var artists = [Item(id: "r", text: "Light")]
+        var reads = [0, 0]
+        func search(_ revision: Int64, _ listsAlbums: Bool, _ listsArtists: Bool) throws -> LibraryCollectionSearchStore.RowsOutput {
+            try store.searchRows(query: "Light", generation: revision, includeAlbums: listsAlbums, includeArtists: listsArtists,
+                albumRows: { reads[0] += 1; return $0 == 0 ? albums : [] },
+                artistRows: { reads[1] += 1; return $0 == 0 ? artists : [] },
+                relatedAlbumIDs: ["related"], includePinyin: false)
+        }
+        func changes() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        }
+        let both = try search(1, true, true)
+        let written = try changes()
+        reads = [0, 0]
+        #expect(try search(1, false, true) == .init(albumIDs: [], artistIDs: ["r"]))
+        #expect(try search(1, true, false) == .init(albumIDs: ["a", "related"], artistIDs: []))
+        #expect(try search(1, true, true) == both)
+        #expect(reads == [0, 0])
+        #expect(try changes() == written)
+        albums = []
+        artists = [Item(id: "next", text: "Light")]
+        #expect(try search(2, false, true).artistIDs == ["next"])
+        #expect(reads[0] == 0)
+        let previousReads = reads[1]
+        #expect(try search(2, true, true) == .init(albumIDs: [], artistIDs: ["next"]))
+        #expect(reads[0] > 0 && reads[1] == previousReads)
+    }
+
+    @Test("Catalog edits outside collection search do not rewrite album or artist rows")
+    func incrementalRows() throws {
+        typealias Item = LibraryCollectionSearchStore.CollectionRow
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let store = LibraryCollectionSearchStore(writer: database)
+        func changes() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        }
+        var albums = (0..<80).map { Item(id: "a\($0)", text: "Cloud \($0)", secondary: "Band") }
+        var artists = [Item(id: "r0", text: "Cloud Band"), Item(id: "r1", text: "Cloud Choir")]
+        func search(_ revision: Int64) throws -> LibraryCollectionSearchStore.RowsOutput {
+            try store.searchRows(query: "Cloud", generation: revision,
+                albumRows: { Array(albums.dropFirst($0 * 7).prefix(7)) },
+                artistRows: { $0 == 0 ? artists : [] }, includePinyin: false)
+        }
+        let initial = try search(1)
+        let written = try changes()
+        #expect(written > 0)
+        let same = try search(2)
+        #expect(same.albumIDs == initial.albumIDs)
+        #expect(same.artistIDs == initial.artistIDs)
+        #expect(try changes() == written)
+        albums[10] = Item(id: "new", text: "Cloud 10", secondary: "Band")
+        albums.removeLast()
+        artists.removeFirst()
+        let update = try search(3)
+        #expect(update.albumIDs.count == 79)
+        #expect(update.albumIDs.contains("new"))
+        #expect(!update.albumIDs.contains("a10") && !update.albumIDs.contains("a79"))
+        #expect(update.artistIDs == ["r1"])
+        #expect(try changes() - written <= 8)
+    }
+
+    @Test("An interrupted artist pass keeps the last complete collection searchable")
+    func cancellationPreservesGeneration() throws {
+        let store = try LibraryCollectionSearchStore.temporary()
+        let old = try store.searchRows(query: "cloud", generation: 1,
+            albumRows: { $0 == 0 ? [.init(id: "first", text: "Cloud")] : [] },
+            artistRows: { $0 == 0 ? [.init(id: "artist", text: "Cloud")] : [] })
+        let cancelled = try store.searchRows(query: "rain", generation: 2,
+            albumRows: { $0 == 0 ? [.init(id: "next", text: "Rain")] : [] },
+            artistRows: { _ in throw CancellationError() })
+        #expect(cancelled.albumIDs.isEmpty)
+        let restored = try store.searchRows(query: "cloud", generation: 1,
+            albumRows: { _ in Issue.record("reloaded committed albums"); return [] },
+            artistRows: { _ in Issue.record("reloaded committed artists"); return [] })
+        #expect(restored.albumIDs == old.albumIDs)
+        #expect(restored.artistIDs == old.artistIDs)
+    }
+
     @Test("The text memo is trimmed the same way when many titles come and go")
     func trimmingMatches() throws {
         var rng = CatalogTestRandom(seed: 4_242)
