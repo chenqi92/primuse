@@ -48,6 +48,11 @@ typedef NSData * _Nullable (^FFmpegStreamReadBlock)(
 /// `probeURL` plus `tags` and `coverArtData`, for library metadata reads.
 + (nullable FFmpegAudioFileInfo *)probeMetadataForURL:(NSURL *)url error:(NSError **)error;
 - (nullable instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
+/// Opt in to surround PCM up to the file player's processing limit.
+/// Other initializers retain the stereo mix for multichannel sources.
+- (nullable instancetype)initWithURL:(NSURL *)url
+               maximumOutputChannels:(NSInteger)maximumOutputChannels
+                               error:(NSError **)error;
 /// Opens a decoder with a bounded FFmpeg I/O operation timeout. The default
 /// initializer uses the playback-safe timeout chosen by the bridge.
 - (nullable instancetype)initWithURL:(NSURL *)url

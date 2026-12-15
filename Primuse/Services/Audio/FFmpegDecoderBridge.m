@@ -85,17 +85,48 @@ static NSError *FFmpegOperationError(int code,
     return FFmpegError(code, operation);
 }
 
-static AVAudioChannelLayout *FFmpegAudioChannelLayout(int channels) {
+// Normalize alternate layouts (e.g. DTS 5.1 side vs. back) before labelling
+// the PCM planes. Stereo-only callers keep libswresample's normalized mix,
+// including centre/dialogue that can be lost by a simple channel map.
+static AVChannelLayout FFmpegSurroundOutputLayout(const AVChannelLayout *input, NSInteger limit) {
+    if (limit <= 2) return (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
+    if (limit >= 8 && input->nb_channels >= 8) return (AVChannelLayout)AV_CHANNEL_LAYOUT_7POINT1;
+    if (limit >= 7 && input->nb_channels == 7) return (AVChannelLayout)AV_CHANNEL_LAYOUT_6POINT1;
+    if (limit >= 6 && input->nb_channels >= 6) return (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
+    if (input->order == AV_CHANNEL_ORDER_NATIVE && input->nb_channels <= limit) {
+        switch (input->u.mask) {
+            case AV_CH_LAYOUT_2POINT1:
+            case AV_CH_LAYOUT_2_1:
+            case AV_CH_LAYOUT_3POINT1:
+            case AV_CH_LAYOUT_4POINT0:
+            case AV_CH_LAYOUT_4POINT1:
+                return (AVChannelLayout)AV_CHANNEL_LAYOUT_MASK(input->nb_channels, input->u.mask);
+        }
+    }
+    if (limit >= 5 && input->nb_channels == 5) return (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT0;
+    if (limit >= 4 && input->nb_channels == 4) return (AVChannelLayout)AV_CHANNEL_LAYOUT_QUAD;
+    if (limit >= 3 && input->nb_channels == 3) return (AVChannelLayout)AV_CHANNEL_LAYOUT_SURROUND;
+    return (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
+}
+
+static AVAudioChannelLayout *FFmpegAudioChannelLayout(const AVChannelLayout *layout) {
+    const int channels = layout->nb_channels;
     AudioChannelLayoutTag tag;
-    switch (channels) {
-        case 1: tag = kAudioChannelLayoutTag_Mono; break;
-        case 2: tag = kAudioChannelLayoutTag_Stereo; break;
-        case 3: tag = kAudioChannelLayoutTag_MPEG_3_0_A; break;
-        case 4: tag = kAudioChannelLayoutTag_Quadraphonic; break;
-        case 5: tag = kAudioChannelLayoutTag_MPEG_5_0_A; break;
-        case 6: tag = kAudioChannelLayoutTag_MPEG_5_1_A; break;
-        case 7: tag = kAudioChannelLayoutTag_MPEG_6_1_A; break;
-        case 8: tag = kAudioChannelLayoutTag_MPEG_7_1_C; break;
+    if (channels == 1) tag = kAudioChannelLayoutTag_Mono;
+    else if (channels == 2) tag = kAudioChannelLayoutTag_Stereo;
+    else switch (layout->u.mask) {
+        case AV_CH_LAYOUT_2POINT1: tag = kAudioChannelLayoutTag_WAVE_2_1; break;
+        case AV_CH_LAYOUT_2_1: tag = kAudioChannelLayoutTag_ITU_2_1; break;
+        case AV_CH_LAYOUT_SURROUND: tag = kAudioChannelLayoutTag_MPEG_3_0_A; break;
+        case AV_CH_LAYOUT_3POINT1: tag = kAudioChannelLayoutTag_DVD_10; break;
+        case AV_CH_LAYOUT_4POINT0: tag = kAudioChannelLayoutTag_MPEG_4_0_A; break;
+        case AV_CH_LAYOUT_QUAD: tag = kAudioChannelLayoutTag_Quadraphonic; break;
+        case AV_CH_LAYOUT_4POINT1: tag = kAudioChannelLayoutTag_DVD_11; break;
+        case AV_CH_LAYOUT_5POINT0: tag = kAudioChannelLayoutTag_MPEG_5_0_A; break;
+        case AV_CH_LAYOUT_5POINT1: tag = kAudioChannelLayoutTag_MPEG_5_1_A; break;
+        // FFmpeg orders the back channels before the side channels.
+        case AV_CH_LAYOUT_6POINT1: tag = kAudioChannelLayoutTag_WAVE_6_1; break;
+        case AV_CH_LAYOUT_7POINT1: tag = kAudioChannelLayoutTag_WAVE_7_1; break;
         default:
             if (channels <= 0 || channels > UINT16_MAX) return nil;
             tag = kAudioChannelLayoutTag_DiscreteInOrder | (AudioChannelLayoutTag)channels;
@@ -449,6 +480,7 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     AVPacket *_packet;
     AVFrame *_frame;
     SwrContext *_resampler;
+    NSInteger _maximumOutputChannels;
     AVChannelLayout _resamplerInputLayout;
     enum AVSampleFormat _resamplerInputFormat;
     int _resamplerInputRate;
@@ -602,6 +634,14 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
 
 - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error {
     return [self initWithURL:url ioTimeout:FFmpegDefaultIOTimeout error:error];
+}
+
+- (instancetype)initWithURL:(NSURL *)url
+       maximumOutputChannels:(NSInteger)maximumOutputChannels
+                       error:(NSError **)error {
+    self = [self initWithURL:url error:error];
+    if (self) _maximumOutputChannels = maximumOutputChannels;
+    return self;
 }
 
 - (instancetype)initWithURL:(NSURL *)url
@@ -1093,15 +1133,10 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
         inputLayout = fallbackLayout;
     }
 
-    // Primuse's playback graph is stereo. Converting multichannel PCM to a
-    // stereo layout here lets libswresample apply one explicit, deterministic
-    // matrix instead of handing 5.1/7.1 to AVAudioConverter's platform-default
-    // mapping (which has dropped center/dialogue on some routes).
-    const BOOL downmixToStereo = inputLayout.nb_channels > 2;
     AVChannelLayout outputLayout = {0};
     int layoutResult = 0;
-    if (downmixToStereo) {
-        av_channel_layout_default(&outputLayout, 2);
+    if (inputLayout.nb_channels > 2) {
+        outputLayout = FFmpegSurroundOutputLayout(&inputLayout, _maximumOutputChannels);
     } else {
         layoutResult = av_channel_layout_copy(&outputLayout, &inputLayout);
     }
@@ -1145,7 +1180,7 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
     int channels = outputLayout.nb_channels;
     int capacity = swr_get_out_samples(_resampler, frame->nb_samples);
     if (capacity < frame->nb_samples) capacity = frame->nb_samples;
-    AVAudioChannelLayout *channelLayout = FFmpegAudioChannelLayout(channels);
+    AVAudioChannelLayout *channelLayout = FFmpegAudioChannelLayout(&outputLayout);
     AVAudioFormat *format = channelLayout ? [[AVAudioFormat alloc]
         initWithCommonFormat:AVAudioPCMFormatFloat32
                   sampleRate:sampleRate

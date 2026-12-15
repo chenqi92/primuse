@@ -478,6 +478,189 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(profile.renderConfiguration(sampleRate: 48000)).preampDB, -7)
     }
 
+    private final class Output: TVDecodedAudioOutput {
+        var maximumOutputNumberOfChannels: Int
+        var outputNumberOfChannels = 2
+        var preferredOutputNumberOfChannels = 0
+        var requests: [Int] = []
+        var accepted: [Int]
+        var rejected: [Int] = []
+
+        init(maximum: Int, accepted: [Int] = [2, 6, 8]) {
+            maximumOutputNumberOfChannels = maximum
+            self.accepted = accepted
+        }
+
+        func setPreferredOutputNumberOfChannels(_ count: Int) throws {
+            requests.append(count)
+            if rejected.contains(count) { throw CocoaError(.featureUnsupported) }
+            preferredOutputNumberOfChannels = count
+            if accepted.contains(count) { outputNumberOfChannels = count }
+        }
+    }
+
+    private func wave(layout tag: AudioChannelLayoutTag, signal: Int) throws -> URL {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: tag))
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        buffer.frameLength = buffer.frameCapacity
+        let planes = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<Int(format.channelCount) {
+            planes[channel].update(repeating: channel == signal ? 0.25 : 0, count: Int(buffer.frameLength))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        try file.write(from: buffer)
+        return url
+    }
+
+    private func renderedChannels(_ decoder: TVFFmpegPCMDecoder, output: Int) throws -> [Float] {
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let timePitch = PlaybackTimePitchProcessor()
+        let gain = AVAudioUnitEQ(numberOfBands: 1)
+        gain.bands[0].bypass = true
+        let dsp = TVDSPAudioUnit.makeNode()
+        try XCTUnwrap(dsp.auAudioUnit as? TVDSPAudioUnit).control = TVDSPControl()
+        let format = decoder.processingFormat
+        let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+        try decoder.decode(into: source, length: source.frameCapacity)
+        let tag = try XCTUnwrap([2: kAudioChannelLayoutTag_Stereo, 6: kAudioChannelLayoutTag_MPEG_5_1_A,
+                                 8: kAudioChannelLayoutTag_MPEG_7_1_C][output])
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: tag))
+        let hardware = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channelLayout: layout)
+        let rendered = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: hardware, frameCapacity: 512))
+        engine.attach(player)
+        if let timeDomain = timePitch.timeDomainNode { engine.attach(timeDomain) }
+        engine.attach(timePitch.spectralNode)
+        engine.attach(gain)
+        engine.attach(dsp)
+        // crash-pattern: allow avaudioengine-connect 离线夹具沿用解码器的 PCM 格式。
+        engine.connect(player, to: timePitch.inputNode, format: format)
+        TVSFBEngine.connectEffects(in: engine, format: format, timePitch: timePitch, gainUnit: gain, dsp: dsp)
+        try engine.enableManualRenderingMode(.offline, format: hardware, maximumFrameCount: rendered.frameCapacity)
+        // crash-pattern: allow avaudioengine-connect 离线输出与刚设置的渲染格式一致。
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: hardware)
+        player.scheduleBuffer(source)
+        try engine.start()
+        defer { engine.stop() }
+        // crash-pattern: allow audio-player-node-play 离线引擎已连接、启动并预排 PCM。
+        player.play()
+        XCTAssertEqual(try engine.renderOffline(rendered.frameCapacity, to: rendered), .success)
+        let planes = try XCTUnwrap(rendered.floatChannelData)
+        return (0..<output).map { planes[$0][400] }
+    }
+
+    func testFFmpegDTSAndStereoWaveCarrierDecodeToFivePointOneOnlyOnTVPath() throws {
+        // FFmpeg dca 编码的 44.1 kHz 5.1 静音帧重复十次，套上双声道 PCM 的 RIFF 头后用 DEFLATE 压缩。
+        let compressed = try XCTUnwrap(NSData(base64Encoded: """
+            7dUxSwJhHMfx3x2GSstTo4Meclt7NDiopHCbCBW4qdEQ3OYQNJyRi9BkBL4IGxx09lW4HETvIGotfJQoaHAUc/j+
+            lweeO3g+wx++9aBa9WvSRem8chV2PCPJkavTkWTGrhIyumx2mlr9Ey26zlch+mjN9k6Ufrt9sdZ2peM4nCYXUu4z
+            nMaRjcPV3c84WjP77cx88tCYT56v64PH4X2qbHpHG77z1j3c62cLN+/5kptIGa945/7nt98panfm4M8cBv4g8J/O
+            dsmHFClSpEi3K83Z1++T/tN/pEiRIkVK/+k//UeKFClSpPSf/tN/pEiRIkVK/+k//UeKFClSpPSf/tN/pEiRIkVK
+            /+k//UeKFClSpPSf/rOvSJEiRYqU/tN/9hUpUqRIkdJ/+s++IkWKFCnS7fd/CQ==
+            """, options: .ignoreUnknownCharacters))
+        let carrier = try compressed.decompressed(using: .zlib) as Data
+        for ext in ["wav", "dts"] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).\(ext)")
+            defer { try? FileManager.default.removeItem(at: url) }
+            try carrier.dropFirst(ext == "dts" ? 44 : 0).write(to: url)
+            let decoder = try TVFFmpegPCMDecoder(url: url)
+            XCTAssertEqual(decoder.processingFormat.channelLayout?.layoutTag, kAudioChannelLayoutTag_MPEG_5_1_A)
+            XCTAssertEqual(decoder.processingFormat.sampleRate, 44_100)
+            let stereo = try FFmpegDecoderBridge(url: url)
+            XCTAssertEqual(try stereo.readNextBuffer().buffer?.format.channelCount, 2)
+        }
+    }
+
+    func testFFmpegSurroundPreservesCenterAcrossSeekAndRestoresRoute() throws {
+        let url = try wave(layout: kAudioChannelLayoutTag_MPEG_5_1_A, signal: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let decoder = try TVFFmpegPCMDecoder(url: url)
+        let output = Output(maximum: 2)
+        var route = try XCTUnwrap(TVDecodedAudioRoute(output: output, format: decoder.processingFormat))
+        route.refresh()
+        XCTAssertTrue(output.requests.isEmpty)
+        output.maximumOutputNumberOfChannels = 8
+        route.refresh()
+        XCTAssertEqual(output.requests, [6])
+        XCTAssertEqual(decoder.processingFormat.channelLayout?.layoutTag, kAudioChannelLayoutTag_MPEG_5_1_A)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: 256))
+        for offset in [0, 1024, 512] {
+            if offset > 0 { try decoder.seek(to: AVAudioFramePosition(offset)) }
+            try decoder.decode(into: buffer, length: buffer.frameCapacity)
+            XCTAssertEqual(buffer.frameLength, buffer.frameCapacity)
+            let planes = try XCTUnwrap(buffer.floatChannelData)
+            for channel in 0..<Int(buffer.format.channelCount) {
+                XCTAssertEqual(planes[channel][0], channel == 2 ? 0.25 : 0, accuracy: 0.001)
+            }
+        }
+        let values = try renderedChannels(decoder, output: output.outputNumberOfChannels)
+        XCTAssertEqual(values.indices.filter { values[$0] > 0.01 }, [2])
+        route.restore()
+        XCTAssertEqual(output.outputNumberOfChannels, 2)
+    }
+
+    func testFFmpegStereoFallbackKeepsCenterWhenRouteIgnoresSurroundRequest() throws {
+        let url = try wave(layout: kAudioChannelLayoutTag_MPEG_5_1_A, signal: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for maximum in [2, 6] {
+            let output = Output(maximum: maximum, accepted: [2])
+            let decoder = try TVFFmpegPCMDecoder(url: url)
+            var route = try XCTUnwrap(TVDecodedAudioRoute(output: output, format: decoder.processingFormat))
+            route.refresh()
+            XCTAssertEqual(output.requests, maximum == 2 ? [] : [6])
+            let values = try renderedChannels(decoder, output: output.outputNumberOfChannels)
+            XCTAssertGreaterThan(values[0], 0.05)
+            XCTAssertEqual(values[0], values[1], accuracy: 0.001)
+        }
+    }
+
+    func testSurroundOutputReappliesAfterReconnectAndRespectsAnotherPlayersPreference() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_MPEG_5_1_A))
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
+        let output = Output(maximum: 8)
+        output.rejected = [6]
+        var route = try XCTUnwrap(TVDecodedAudioRoute(output: output, format: format))
+        route.refresh()
+        XCTAssertEqual(output.requests, [6, 8])
+        output.outputNumberOfChannels = 2
+        route.refresh(reapply: true)
+        XCTAssertEqual(output.outputNumberOfChannels, 8)
+        output.preferredOutputNumberOfChannels = 6
+        route.restore()
+        XCTAssertEqual(output.preferredOutputNumberOfChannels, 6)
+    }
+
+    func testFFmpegSevenPointOneKeepsRearAndSideDistinctAndFoldsToFivePointOne() throws {
+        for signal in [4, 6] {
+            let url = try wave(layout: kAudioChannelLayoutTag_WAVE_7_1, signal: signal)
+            defer { try? FileManager.default.removeItem(at: url) }
+            for maximum in [6, 8] {
+                let output = Output(maximum: maximum)
+                let decoder = try TVFFmpegPCMDecoder(url: url)
+                var route = try XCTUnwrap(TVDecodedAudioRoute(output: output, format: decoder.processingFormat))
+                route.refresh()
+                XCTAssertEqual(output.requests, [maximum])
+                let values = try renderedChannels(decoder, output: output.outputNumberOfChannels)
+                // WAVE 7.1 后环绕在侧环绕前，功放的 MPEG 7.1 C 顺序相反。
+                let active = values.indices.filter { abs(values[$0]) > 0.01 }
+                XCTAssertEqual(active, [maximum == 8 && signal == 4 ? 6 : 4])
+            }
+        }
+    }
+
+    func testFFmpegStereoFileDoesNotRequestSurround() throws {
+        let url = try wave(layout: kAudioChannelLayoutTag_Stereo, signal: 0)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let output = Output(maximum: 8)
+        let decoder = try TVFFmpegPCMDecoder(url: url)
+        XCTAssertEqual(decoder.processingFormat.channelCount, 2)
+        XCTAssertNil(TVDecodedAudioRoute(output: output, format: decoder.processingFormat))
+    }
+
     func testSFBEffectSwitchesLiveAndReturnsToDryPCM() throws {
         let node = TVDSPAudioUnit.makeNode()
         let unit = try XCTUnwrap(node.auAudioUnit as? TVDSPAudioUnit)

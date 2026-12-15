@@ -4,6 +4,59 @@ import Foundation
 import PrimuseKit
 import SFBAudioEngine
 
+protocol TVDecodedAudioOutput: AnyObject {
+    var maximumOutputNumberOfChannels: Int { get }
+    var outputNumberOfChannels: Int { get }
+    var preferredOutputNumberOfChannels: Int { get }
+    func setPreferredOutputNumberOfChannels(_ count: Int) throws
+}
+
+extension AVAudioSession: TVDecodedAudioOutput {}
+
+struct TVDecodedAudioRoute {
+    private let output: any TVDecodedAudioOutput
+    private let channels: Int
+    private var previousChannels: Int?
+    private var requestedChannels: Int?
+
+    init?(output: (any TVDecodedAudioOutput)?, format: AVAudioFormat) {
+        guard let output, format.channelCount > 2 else { return nil }
+        self.output = output
+        channels = Int(format.channelCount)
+    }
+
+    var needsMoreChannels: Bool { output.outputNumberOfChannels < channels }
+
+    mutating func refresh(reapply: Bool = false) {
+        guard needsMoreChannels else { return }
+        let maximum = output.maximumOutputNumberOfChannels
+        guard maximum > output.outputNumberOfChannels, maximum > 2 else { return }
+        let preferred = output.preferredOutputNumberOfChannels
+        let previous = preferred > 0 ? preferred : output.outputNumberOfChannels
+        // 优先匹配音源。设备只接受固定声道数时，主混音器按扬声器布局转换。
+        let candidates = [channels] + [8, 6].filter { $0 != channels }
+        for count in candidates where count <= maximum && count > output.outputNumberOfChannels {
+            if count == preferred && !reapply { return }
+            do {
+                try output.setPreferredOutputNumberOfChannels(count)
+                if previousChannels == nil { previousChannels = max(2, previous) }
+                requestedChannels = count
+                plog("TV decoded audio: source=\(channels) requested=\(count) output=\(output.outputNumberOfChannels)")
+                return
+            } catch {
+                plog("TV decoded audio: \(count) channel request failed: \(error)")
+            }
+        }
+    }
+
+    func restore() {
+        guard let previousChannels, previousChannels != requestedChannels,
+              previousChannels <= output.maximumOutputNumberOfChannels,
+              output.preferredOutputNumberOfChannels == requestedChannels else { return }
+        try? output.setPreferredOutputNumberOfChannels(previousChannels)
+    }
+}
+
 /// tvOS 上播放【AVPlayer 解不了的格式】,统一经 SFBAudioEngine 的 `AudioPlayer`(AVAudioEngine)输出。
 /// APE/WavPack/DSD/OGG 等用 SFBAudioEngine 自带的解码器;它没有解码器的 WMA/DTS/TrueHD/ATRAC/TAK 等
 /// 由 `TVFFmpegPCMDecoder` 把 FFmpeg 解出的 PCM 交给同一个播放器,暂停、跳转、进度、频谱都走同一条路。
@@ -12,6 +65,8 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     typealias Generation = UInt64
 
     private var player = AudioPlayer()
+    private var route: TVDecodedAudioRoute?
+    private var outputRecheck: Task<Void, Never>?
     private var delegateProxy: DelegateProxy?
     private var nextGeneration: Generation = 0
     private var mixVolume: Float = 1
@@ -50,18 +105,24 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             engine.disconnectNodeOutput(source)
             // crash-pattern: allow avaudioengine-connect 格式取自源节点刚接到主混音的输出格式, SFBAudioEngine 已接过一次
             engine.connect(source, to: unit.inputNode, format: format)
-            if let timeDomain = unit.timeDomainNode {
-                // crash-pattern: allow avaudioengine-connect 沿用源节点已验证的处理格式。
-                engine.connect(timeDomain, to: unit.spectralNode, format: format)
-            }
-            // crash-pattern: allow avaudioengine-connect 同上, 变速单元按同一格式接回主混音
-            engine.connect(unit.spectralNode, to: gainUnit, format: format)
-            // crash-pattern: allow avaudioengine-connect 沿用 SFB 源节点已验证的处理格式。
-            engine.connect(gainUnit, to: dsp, format: format)
-            // crash-pattern: allow avaudioengine-connect DSP 以增益节点的同一格式原位处理。
-            engine.connect(dsp, to: engine.mainMixerNode, format: format)
+            Self.connectEffects(in: engine, format: format, timePitch: unit, gainUnit: gainUnit, dsp: dsp)
         }
         return unit
+    }
+
+    static func connectEffects(in engine: AVAudioEngine, format: AVAudioFormat,
+                               timePitch: PlaybackTimePitchProcessor, gainUnit: AVAudioUnitEQ,
+                               dsp: AVAudioUnitEffect) {
+        if let timeDomain = timePitch.timeDomainNode {
+            // crash-pattern: allow avaudioengine-connect 沿用 SFB 源节点的处理格式。
+            engine.connect(timeDomain, to: timePitch.spectralNode, format: format)
+        }
+        // crash-pattern: allow avaudioengine-connect 变速、增益和 DSP 保留源节点的声道布局。
+        engine.connect(timePitch.spectralNode, to: gainUnit, format: format)
+        // crash-pattern: allow avaudioengine-connect DSP 以增益节点的同一格式原位处理。
+        engine.connect(gainUnit, to: dsp, format: format)
+        // crash-pattern: allow avaudioengine-connect 仅主混音器按实际输出设备转换声道。
+        engine.connect(dsp, to: engine.mainMixerNode, format: format)
     }
 
     func setMixVolume(_ volume: Float) {
@@ -93,10 +154,15 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     /// accepts a seek only once decoding has started, after `play` returns, so
     /// the decoder is positioned before it is handed over.
     @discardableResult
-    func play(url: URL, decoder: TVLocalDecoder, startingAt startTime: Double = 0) throws -> Generation {
+    func play(url: URL, decoder: TVLocalDecoder, startingAt startTime: Double = 0,
+              output: (any TVDecodedAudioOutput)?) throws -> Generation {
         invalidateCurrentPlayer()
         nextGeneration &+= 1
         let generation = nextGeneration
+        // DTS-CD 的 WAV 头写的是双声道。用解码首帧的布局，在 AudioPlayer 准备输出节点前申请声道。
+        let pcm = try Self.openedDecoder(url: url, preferred: decoder)
+        route = TVDecodedAudioRoute(output: output, format: pcm.processingFormat)
+        refreshOutputChannels()
         let player = AudioPlayer()
         let dsp = TVDSPAudioUnit.makeNode()
         let unit = insertTimePitch(into: player, dsp: dsp)
@@ -108,13 +174,11 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         let gain = mixVolume * min(1, programVolume)
         player.modifyProcessingGraph { $0.mainMixerNode.outputVolume = gain }
         do {
-            let pcm = try Self.openedDecoder(url: url, preferred: decoder)
             Self.position(pcm, at: startTime)
             try player.play(pcm)
             return generation
         } catch {
-            player.delegate = nil
-            delegateProxy = nil
+            invalidateCurrentPlayer()
             throw error
         }
     }
@@ -168,19 +232,39 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             plog("TV decoded playback could not start at \(seconds)s: \(error.localizedDescription)")
         }
     }
+
+    // HDMI 握手可能晚于会话激活。只在起播、恢复和换设备后短时复查，停止时取消。
+    func refreshOutputChannels(reapply: Bool = true) {
+        outputRecheck?.cancel()
+        route?.refresh(reapply: reapply)
+        guard route?.needsMoreChannels == true else { return }
+        outputRecheck = Task { @MainActor [weak self] in
+            for delay in [500, 1500, 2500] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.route?.needsMoreChannels == true else { return }
+                self.route?.refresh()
+            }
+        }
+    }
+
     @discardableResult
     func resume() -> Bool {
         // Deactivating AVAudioSession can stop the graph while preserving its
         // decoder. resume() requires a running graph; play() also restarts it.
         do {
+            refreshOutputChannels()
             try player.play()
             return true
         } catch {
+            outputRecheck?.cancel()
             plog("TV decoded playback resume failed: \(error.localizedDescription)")
             return false
         }
     }
-    func pause() { _ = player.pause() }
+    func pause() {
+        outputRecheck?.cancel()
+        _ = player.pause()
+    }
     func stop() { invalidateCurrentPlayer() }
     func seek(_ time: Double) { _ = player.seek(time: time) }
 
@@ -201,6 +285,9 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         player.delegate = nil
         delegateProxy = nil
         player.stop()
+        outputRecheck?.cancel()
+        route?.restore()
+        route = nil
     }
 
     private final class DelegateProxy: NSObject, AudioPlayer.Delegate, @unchecked Sendable {
@@ -231,16 +318,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
             engine.disconnectNodeOutput(timePitch.spectralNode)
             engine.disconnectNodeOutput(gainUnit)
             engine.disconnectNodeOutput(dsp)
-            if let timeDomain = timePitch.timeDomainNode {
-                // crash-pattern: allow avaudioengine-connect 格式来自 SFB 的重建回调。
-                engine.connect(timeDomain, to: timePitch.spectralNode, format: format)
-            }
-            // crash-pattern: allow avaudioengine-connect 格式是 SFBAudioEngine 换源后交来的处理链格式。
-            engine.connect(timePitch.spectralNode, to: gainUnit, format: format)
-            // crash-pattern: allow avaudioengine-connect 沿用 SFB 重建回调提供的有效格式。
-            engine.connect(gainUnit, to: dsp, format: format)
-            // crash-pattern: allow avaudioengine-connect DSP 以增益节点的同一格式原位处理。
-            engine.connect(dsp, to: engine.mainMixerNode, format: format)
+            TVSFBEngine.connectEffects(in: engine, format: format, timePitch: timePitch, gainUnit: gainUnit, dsp: dsp)
             return timePitch.inputNode
         }
 

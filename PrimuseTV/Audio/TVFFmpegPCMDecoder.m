@@ -79,9 +79,17 @@ static BOOL TVFFmpegPCMFormatsMatch(AVAudioFormat *lhs, AVAudioFormat *rhs) {
 // A demuxer that cannot seek falls back to decoding forward from the start.
 - (BOOL)supportsSeeking { return YES; }
 
+- (nullable FFmpegDecoderBridge *)openBridgeWithError:(NSError **)error {
+    // Keep the source layout up to the TV DSP's limit. The main mixer follows
+    // the route even if HDMI only becomes available after the first frame.
+    return [[FFmpegDecoderBridge alloc] initWithURL:_url
+                             maximumOutputChannels:8
+                                             error:error];
+}
+
 - (BOOL)openReturningError:(NSError **)error {
     if (_bridge) return YES;
-    FFmpegDecoderBridge *bridge = [[FFmpegDecoderBridge alloc] initWithURL:_url error:error];
+    FFmpegDecoderBridge *bridge = [self openBridgeWithError:error];
     if (!bridge) return NO;
     _bridge = bridge;
     _lossless = bridge.fileInfo.lossless;
@@ -209,7 +217,7 @@ static BOOL TVFFmpegPCMFormatsMatch(AVAudioFormat *lhs, AVAudioFormat *rhs) {
     } else {
         // Some raw streams cannot seek in the demuxer. Start over and count
         // decoded frames up to the target instead.
-        FFmpegDecoderBridge *reopened = [[FFmpegDecoderBridge alloc] initWithURL:_url error:error];
+        FFmpegDecoderBridge *reopened = [self openBridgeWithError:error];
         if (!reopened) return NO;
         _bridge = reopened;
         _converter = nil;

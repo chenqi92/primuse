@@ -1246,9 +1246,9 @@ extension TVAudioEngine {
         sfbStartedAtPhysicalTime = startTarget
         do {
             activeSFBGeneration = try sfb.play(
-                url: fileURL,
-                decoder: decoder,
-                startingAt: startTarget
+                url: fileURL, decoder: decoder,
+                startingAt: startTarget,
+                output: managesSystemPlayback && sessionIsActive ? AVAudioSession.sharedInstance() : nil
             )
             loadChapters(fromLocalFile: fileURL)
             if spectrumAnalysisEnabled { installSFBSpectrumTap() }
@@ -2357,12 +2357,12 @@ extension TVAudioEngine {
     }
 
     private func handleAudioRouteChange(rawReason: UInt?) {
-        guard let rawReason,
-              let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
-              reason == .oldDeviceUnavailable,
-              isPlaying else { return }
-        sessionIsActive = false
-        activateAudioSession()
+        guard isPlaying, let rawReason, let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
+        if reason == .oldDeviceUnavailable {
+            sessionIsActive = false
+            activateAudioSession()
+        }
+        if usingSFB, sessionIsActive { sfb.refreshOutputChannels(reapply: reason != .routeConfigurationChange) }
     }
 
     // MARK: Now Playing Info / 遥控
