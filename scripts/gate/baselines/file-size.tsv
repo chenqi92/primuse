@@ -218,7 +218,7 @@ PrimuseTVTests/TVLibraryStateTests.swift	2476
 PrimuseTVTests/TVMetadataParityTests.swift	1342
 PrimuseTVTests/TVPlaybackInteractionPolicyTests.swift	2718
 PrimuseTests/ArtistNameLibraryTests.swift	2204
-PrimuseTests/CarPlayEditorRenderingTests.swift	1074
+PrimuseTests/CarPlayEditorRenderingTests.swift	1038
 PrimuseTests/CloudPlaybackSourceConcurrencyTests.swift	5103
 PrimuseTests/CloudRequestTests.swift	1893
 PrimuseTests/DeviceMusicPlaybackTests.swift	1575

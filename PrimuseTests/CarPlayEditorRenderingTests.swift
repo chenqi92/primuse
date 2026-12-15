@@ -232,47 +232,11 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         XCTAssertEqual(topTitle(.badge), "MP3")
         XCTAssertNotEqual(hiResBadgeImage, try buttonPNG(.audioBadge))
         XCTAssertNotEqual(originalImage, try buttonPNG(.audioBitRate))
-        let popup = delegate.audioQualityPopupTemplate(for: song, maximumActionCount: 3)
-        XCTAssertEqual(popup.userInfo as? CarPlaySceneDelegate.AudioQualityPopupContext, .init(songID: song.id))
+        let popup = delegate.audioQualityPopupPresentation(for: song)
+        XCTAssertEqual(popup.layout, .alert)
         XCTAssertTrue(popup.titleVariants.contains { $0.contains("MP3 · 192kbps") && $0.contains("FLAC · 24bit/96kHz · 2304kbps") })
         XCTAssertEqual(popup.actions.map(\.title), [String(localized: "carplay_ok")])
 
-        let suite = "CarPlayPopupSwitchingTests.\(UUID().uuidString)"
-        let popupDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let popupDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
-        try FileManager.default.createDirectory(at: popupDirectory, withIntermediateDirectories: true)
-        defer {
-            popupDefaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: popupDirectory)
-        }
-        let popupSources = SourcesStore(storageDirectoryURL: popupDirectory)
-        let navidrome = MusicSource(id: "navidrome-popup-test", name: "Navidrome", type: .navidrome,
-                                    host: "music.example.com", port: 443, useSsl: true, username: "tester")
-        popupSources.add(navidrome)
-        let navidromeSong = Song(id: "carplay-popup-navidrome", title: "Lossless Track", duration: 240,
-                                 fileFormat: .flac, filePath: "/songs/42.flac", sourceID: navidrome.id,
-                                 bitRate: 1_411, sampleRate: 44_100, bitDepth: 16)
-        let popupSettings = PlaybackSettingsStore(defaults: popupDefaults)
-        popupSettings.wifiStreamQuality = .kbps320
-        popupSettings.cellularStreamQuality = .kbps320
-        let popupPlayer = AudioPlayerService(playbackSettings: popupSettings, activateAudioSession: { _ in })
-        popupPlayer.currentSong = navidromeSong
-        popupPlayer.activeTranscodePlan = .transcode(bitRateKbps: 320, format: .mp3)
-        // 核对弹窗的决定(给哪几个选项、哪个是当前的),不读建好的 `CPAlertTemplate`:带 CarPlay 权限的构建里
-        // 车机框架会按 `CPAlertTemplate.maximumActionCount` 截掉多出来的按钮。
-        let switching = delegate.audioQualityPopupPresentation(
-            for: navidromeSong, sourcesStore: popupSources, sourceManager: AppServices.shared.sourceManager,
-            player: popupPlayer, maximumActionCount: 3
-        )
-        XCTAssertEqual(switching.actions.map { $0.title }, [
-            StreamQualityPreference.original.displayName,
-            "✓ \(StreamQualityPreference.kbps320.displayName)",
-            StreamQualityPreference.kbps128.displayName,
-        ])
-        XCTAssertEqual(switching.actions.map { $0.isCancelStyle }, [false, true, false])
-        let switchingPopup = delegate.audioQualityPopupTemplate(
-            for: navidromeSong, sourcesStore: popupSources, player: popupPlayer, maximumActionCount: 3)
-        XCTAssertFalse(switchingPopup.actions.isEmpty)
         song.id = "carplay-spec-next"
         song.sampleRate = 44_100
         song.bitDepth = 16

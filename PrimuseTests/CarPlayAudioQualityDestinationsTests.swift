@@ -7,8 +7,6 @@ import UIKit
 import XCTest
 @testable import Primuse
 
-/// 点车机正在播放页的音频信息:有专辑、有艺人时多出「前往专辑」「前往艺人」。码率键照旧放得下就仍是弹窗,
-/// 放不下(能切码率的源)就推一页列表,码率各档和去处都在。车机弹窗只给一个键时,能切码率的源没有去处也推列表。
 @MainActor
 final class CarPlayAudioQualityDestinationsTests: XCTestCase {
     private let both = CarPlayAudioQualityPopupPolicy.Navigation(hasAlbum: true, hasArtist: true)
@@ -32,7 +30,7 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
         player.activeAppleMusicRequestID = request
         let delegate = CarPlaySceneDelegate()
         player.audioEngine.refreshObservedOutputSampleRate()
-        let popup = delegate.audioQualityPopupTemplate(for: song, player: player)
+        let popup = delegate.audioQualityPopupPresentation(for: song, player: player)
         XCTAssertEqual(popup.titleVariants, ["Apple Music"])
         let variants: [(MusicKit.AudioVariant?, String, String?)] = [
             (.lossless, "waveform", AudioQuality.lossless.displayName),
@@ -86,57 +84,111 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
         XCTAssertNil(title())
     }
 
-    func testLocalSongOffersDestinationsBesideOKInTheAlert() throws {
+    @MainActor
+    private final class Controller: CarPlayAudioQualityPresenting {
+        var presentedTemplate: CPTemplate?
+        var connected = true
+        var onPresent: (() -> Void)?
+        var onDismiss: (() -> Void)?
+        var rejectDismissal = false
+        var dismissAttempts = 0
+        var refreshCount = 0
+        var destinations: [Bool] = []
+
+        func presentTemplate(_ template: CPTemplate, animated: Bool) async throws -> Bool {
+            XCTAssertNil(presentedTemplate)
+            XCTAssertTrue(template is CPAlertTemplate || template is CPActionSheetTemplate)
+            onPresent?()
+            presentedTemplate = template
+            return true
+        }
+
+        func dismissTemplate(animated: Bool) async throws -> Bool {
+            XCTAssertNotNil(presentedTemplate)
+            dismissAttempts += 1
+            if rejectDismissal { return false }
+            presentedTemplate = nil
+            onDismiss?()
+            return true
+        }
+
+        func popup(for song: Song, player: AudioPlayerService) -> CarPlaySceneDelegate.AudioQualityPopup {
+            .init(songID: song.id, player: player,
+                  controller: { [weak self] in self?.connected == true ? self : nil },
+                  refreshButtons: { [weak self] in self?.refreshCount += 1 },
+                  openDestination: { [weak self] artistsOnly in
+                      XCTAssertNil(self?.presentedTemplate)
+                      self?.destinations.append(artistsOnly)
+                  })
+        }
+
+        var actions: [CPAlertAction] {
+            (presentedTemplate as? CPActionSheetTemplate)?.actions ?? (presentedTemplate as? CPAlertTemplate)?.actions ?? []
+        }
+
+        func tap(_ title: String) async throws {
+            let button = try XCTUnwrap(actions.first { $0.title == title }, "Missing \(title) in \(actions.map(\.title))")
+            let previous = dismissAttempts
+            button.handler(button)
+            for _ in 0..<100 {
+                if dismissAttempts > previous { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Did not dismiss \(title)")
+        }
+    }
+
+    func testLocalSongShowsDestinationsInPlaceAndOnlyNavigatesOnSelection() async throws {
         let suite = "CarPlayAudioQualityDestinations.local.\(UUID().uuidString)"
         let (player, defaults) = try makePlayer(suite)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let sources = SourcesStore(storageDirectoryURL: directory)
-        let song = Song(id: "carplay-destinations-local", title: "晨间公路", artistName: "纸船乐队",
-                        fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture",
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let song = Song(id: suite, title: "晨间公路", artistName: "纸船乐队",
+                        fileFormat: .flac, filePath: "fixture.flac", sourceID: suite,
                         bitRate: 1_411, sampleRate: 44_100, bitDepth: 16)
         player.currentSong = song
         let delegate = CarPlaySceneDelegate()
-
-        let presentation = delegate.audioQualityPopupPresentation(
-            for: song, sourcesStore: sources, sourceManager: AppServices.shared.sourceManager,
-            player: player, maximumActionCount: 3, navigation: both
-        )
-        XCTAssertEqual(presentation.layout, .alert)
-        XCTAssertEqual(presentation.actions.map(\.title), [
-            String(localized: "go_to_album"), String(localized: "go_to_artist"), String(localized: "carplay_ok"),
-        ])
-        let alert = try XCTUnwrap(delegate.audioQualityTemplate(
-            for: song, sourcesStore: sources, player: player, maximumActionCount: 3, navigation: both
-        ) as? CPAlertTemplate)
-        XCTAssertEqual(alert.userInfo as? CarPlaySceneDelegate.AudioQualityPopupContext, .init(songID: song.id))
+        let controller = Controller()
+        let popup = controller.popup(for: song, player: player)
+        let plain = delegate.audioQualityPopupPresentation(for: song, player: player)
+        await popup.present(plain)
+        let alert = try XCTUnwrap(controller.presentedTemplate as? CPAlertTemplate)
         XCTAssertTrue(alert.titleVariants.contains { $0.contains("FLAC") })
+        try await controller.tap(String(localized: "carplay_ok"))
+        XCTAssertNil(controller.presentedTemplate)
 
-        // 只有艺人:只多「前往艺人」。
+        let menu = delegate.audioQualityPopupPresentation(for: song, player: player, maximumActionCount: 1, navigation: both)
+        await popup.present(menu)
+        let sheet = try XCTUnwrap(controller.presentedTemplate as? CPActionSheetTemplate)
+        XCTAssertTrue(sheet.title?.contains("FLAC") == true)
+        XCTAssertEqual(sheet.actions.map(\.title), [
+            String(localized: "go_to_album"), String(localized: "go_to_artist"), String(localized: "carplay_ok")
+        ])
+        XCTAssertEqual(sheet.actions.last?.style, .cancel)
+        XCTAssertTrue(controller.destinations.isEmpty)
+        try await controller.tap(String(localized: "go_to_album"))
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(controller.destinations, [false])
+
         let artistOnly = delegate.audioQualityPopupPresentation(
-            for: song, sourcesStore: sources, sourceManager: AppServices.shared.sourceManager, player: player,
-            maximumActionCount: 3, navigation: .init(hasAlbum: false, hasArtist: true)
+            for: song, player: player, navigation: .init(hasAlbum: false, hasArtist: true)
         )
-        XCTAssertEqual(artistOnly.actions.map(\.kind), [.goToArtist, .dismiss])
-        // 记下这台模拟器上弹窗允许几个键(车上各车型不同,决定弹窗还是列表)。
-        print("CarPlay CPAlertTemplate.maximumActionCount = \(CPAlertTemplate.maximumActionCount)")
+        await popup.present(artistOnly)
+        XCTAssertEqual(controller.actions.map(\.title), [String(localized: "go_to_artist"), String(localized: "carplay_ok")])
+        try await controller.tap(String(localized: "go_to_artist"))
+        XCTAssertEqual(controller.destinations, [false, true])
     }
 
-    func testSwitchableSourceMovesToAListWithEveryBitrateAndBothDestinations() throws {
+    private func streamingFixture() throws -> (Song, SourcesStore, AudioPlayerService) {
         let suite = "CarPlayAudioQualityDestinations.switching.\(UUID().uuidString)"
         let (player, defaults) = try makePlayer(suite)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
+        addTeardownBlock { @MainActor in
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
         let sources = SourcesStore(storageDirectoryURL: directory)
-        let navidrome = MusicSource(id: "navidrome-destinations-test", name: "Navidrome", type: .navidrome,
+        let navidrome = MusicSource(id: suite, name: "Navidrome", type: .navidrome,
                                     host: "music.example.com", port: 443, useSsl: true, username: "tester")
         sources.add(navidrome)
         let song = Song(id: "carplay-destinations-navidrome", title: "Lossless Track", duration: 240,
@@ -144,42 +196,108 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
                         bitRate: 1_411, sampleRate: 44_100, bitDepth: 16)
         player.currentSong = song
         player.activeTranscodePlan = .transcode(bitRateKbps: 320, format: .mp3)
+        return (song, sources, player)
+    }
+
+    func testStreamingSheetReplacesEachLevelBeforeChangingQualityOrOpeningAnArtist() async throws {
+        let (song, sources, player) = try streamingFixture()
+        let controller = Controller()
+        let popup = controller.popup(for: song, player: player)
         let delegate = CarPlaySceneDelegate()
-
-        let list = try XCTUnwrap(delegate.audioQualityTemplate(
-            for: song, sourcesStore: sources, player: player, maximumActionCount: 3, navigation: both
-        ) as? CPListTemplate)
-        XCTAssertEqual(list.userInfo as? CarPlaySceneDelegate.AudioQualityPopupContext, .init(songID: song.id))
-        let texts = list.sections.map { $0.items.compactMap { ($0 as? CPListItem)?.text } }
-        XCTAssertEqual(texts.count, 3)
-        XCTAssertTrue(texts.first?.first?.contains("MP3") == true, "the first row carries the specs: \(texts)")
-        XCTAssertEqual(texts.dropFirst().first, StreamQualityPreference.allCases.map { preference in
-            preference == .kbps320 ? "✓ \(preference.displayName)" : preference.displayName
-        })
-        XCTAssertEqual(texts.last, [String(localized: "go_to_album"), String(localized: "go_to_artist")])
-
-        // 没有去处:还是原来的码率弹窗,三个键。
-        let plain = delegate.audioQualityPopupPresentation(
-            for: song, sourcesStore: sources, sourceManager: AppServices.shared.sourceManager,
-            player: player, maximumActionCount: 3
+        let menu = delegate.audioQualityPopupPresentation(
+            for: song, sourcesStore: sources, player: player, maximumActionCount: 1, navigation: both
         )
-        XCTAssertEqual(plain.layout, .alert)
-        XCTAssertEqual(plain.actions.map(\.title), [
-            StreamQualityPreference.original.displayName,
-            "✓ \(StreamQualityPreference.kbps320.displayName)",
-            StreamQualityPreference.kbps128.displayName,
-        ])
-        XCTAssertTrue(delegate.audioQualityTemplate(
-            for: song, sourcesStore: sources, player: player, maximumActionCount: 3, navigation: .none
-        ) is CPAlertTemplate)
+        await popup.present(menu)
+        let sheet = try XCTUnwrap(controller.presentedTemplate as? CPActionSheetTemplate)
+        XCTAssertTrue(sheet.title?.contains("MP3") == true)
+        XCTAssertTrue(sheet.message?.contains("FLAC") == true)
+        XCTAssertEqual(sheet.actions.last?.style, .cancel)
+        XCTAssertEqual(sheet.actions.count, 3)
+        let destinationGroup = try XCTUnwrap(sheet.actions.dropFirst().first?.title)
+        try await controller.tap(destinationGroup)
+        XCTAssertTrue(controller.destinations.isEmpty)
+        try await controller.tap(String(localized: "go_to_artist"))
+        XCTAssertEqual(controller.destinations, [true])
 
-        // 车机弹窗只给一个键(测试宿主里就是这样):没有去处也推列表,码率各档都能选。
-        let oneKey = try XCTUnwrap(delegate.audioQualityTemplate(
-            for: song, sourcesStore: sources, player: player, maximumActionCount: 1, navigation: .none
-        ) as? CPListTemplate)
-        let oneKeyTexts = oneKey.sections.map { $0.items.compactMap { ($0 as? CPListItem)?.text } }
-        XCTAssertEqual(oneKeyTexts.count, 2)
-        XCTAssertEqual(oneKeyTexts.last, texts.dropFirst().first)
+        await popup.present(menu)
+        try await controller.tap(String(localized: "streaming_quality_section"))
+        let current = "✓ " + StreamQualityPreference.kbps320.displayName
+        XCTAssertEqual(controller.actions.last?.title, current)
+        try await controller.tap(current)
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(controller.refreshCount, 0)
+
+        let ratesOnly = delegate.audioQualityPopupPresentation(
+            for: song, sourcesStore: sources, player: player, maximumActionCount: 1
+        )
+        await popup.present(ratesOnly)
+        let target = StreamQualityPreference.kbps192.displayName
+        let pair = try XCTUnwrap(controller.actions.first { $0.title.contains(target) })
+        try await controller.tap(pair.title)
+        try await controller.tap(String(localized: "cancel"))
+        XCTAssertEqual(player.activeStreamQualityPreference, .kbps320)
+        XCTAssertNil(controller.presentedTemplate)
+
+        await popup.present(menu)
+        try await controller.tap(String(localized: "streaming_quality_section"))
+        try await controller.tap(pair.title)
+        try await controller.tap(target)
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(player.activeStreamQualityPreference, .kbps192)
+        XCTAssertEqual(controller.refreshCount, 1)
+        XCTAssertEqual(controller.destinations, [true])
+    }
+
+    func testTrackChangeAndDisconnectDuringDismissalSuppressFollowupActions() async throws {
+        let (song, sources, player) = try streamingFixture()
+        let controller = Controller()
+        let popup = controller.popup(for: song, player: player)
+        let menu = CarPlaySceneDelegate().audioQualityPopupPresentation(
+            for: song, sourcesStore: sources, player: player, maximumActionCount: 1, navigation: both
+        )
+        await popup.present(menu)
+        let context = try XCTUnwrap(controller.presentedTemplate?.userInfo as? CarPlaySceneDelegate.AudioQualityPopupContext)
+        controller.onDismiss = { player.currentSong = nil }
+        try await controller.tap(String(localized: "streaming_quality_section"))
+        XCTAssertFalse(context.isCurrent(for: player))
+        XCTAssertNil(controller.presentedTemplate)
+        player.currentSong = song
+        controller.onDismiss = nil
+        await popup.present(menu)
+        try await controller.tap(String(localized: "streaming_quality_section"))
+        let target = StreamQualityPreference.original.displayName
+        let pair = try XCTUnwrap(controller.actions.first { $0.title.contains(target) })
+        try await controller.tap(pair.title)
+        controller.onDismiss = { [weak controller] in controller?.connected = false }
+        try await controller.tap(target)
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(player.activeStreamQualityPreference, .kbps320)
+        XCTAssertTrue(controller.destinations.isEmpty)
+    }
+
+    func testDismissalRejectionCanBeRetriedAndLatePresentationClosesAfterTrackChange() async throws {
+        let (song, sources, player) = try streamingFixture()
+        let controller = Controller()
+        let popup = controller.popup(for: song, player: player)
+        let menu = CarPlaySceneDelegate().audioQualityPopupPresentation(
+            for: song, sourcesStore: sources, player: player, maximumActionCount: 1,
+            navigation: .init(hasAlbum: true, hasArtist: false)
+        )
+        await popup.present(menu)
+        let original = try XCTUnwrap(controller.presentedTemplate)
+        controller.rejectDismissal = true
+        try await controller.tap(String(localized: "go_to_album"))
+        XCTAssertTrue(controller.presentedTemplate === original)
+        XCTAssertTrue(controller.destinations.isEmpty)
+        controller.rejectDismissal = false
+        try await controller.tap(String(localized: "go_to_album"))
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(controller.destinations, [false])
+
+        controller.onPresent = { player.currentSong = nil }
+        await popup.present(menu)
+        XCTAssertNil(controller.presentedTemplate)
+        XCTAssertEqual(controller.destinations, [false])
     }
 }
 #endif

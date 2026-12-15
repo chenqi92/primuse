@@ -592,13 +592,7 @@ extension CarPlayLayoutConfiguration {
     }
 }
 
-/// Pure presentation and bitrate-selection policy for the CarPlay Now Playing
-/// audio-quality modal popup (`CPAlertTemplate`).
-///
-/// 「前往专辑」「前往艺人」也放在这里:码率键一个不少地放得下时跟在码率键后面;放不下(能切码率的源
-/// 码率键已占满弹窗)就改成推一页列表 —— 正在播放页上只能再推列表,动作表单和弹窗一样只容几个键。
-/// 能切码率、弹窗却连两个码率键都放不下(车机只给一个键)时,有没有去处都推列表,码率各档在列表里选;
-/// 只有既不能切码率、又没有去处时,才是只带「好」的弹窗。
+/// 车机音频信息的操作都在播放页上方完成，只有选中专辑或艺人才离开播放页。
 public enum CarPlayAudioQualityPopupPolicy {
     public struct Labels: Sendable, Equatable {
         public let original: String
@@ -612,6 +606,9 @@ public enum CarPlayAudioQualityPopupPolicy {
         public let fallbackTitle: String
         public let goToAlbum: String
         public let goToArtist: String
+        public let streamingQuality: String
+        public let albumAndArtist: String
+        public let cancel: String
 
         public init(
             original: String,
@@ -624,7 +621,10 @@ public enum CarPlayAudioQualityPopupPolicy {
             outputPrefix: String,
             fallbackTitle: String,
             goToAlbum: String,
-            goToArtist: String
+            goToArtist: String,
+            streamingQuality: String,
+            albumAndArtist: String,
+            cancel: String
         ) {
             self.original = original
             self.kbps320 = kbps320
@@ -637,6 +637,9 @@ public enum CarPlayAudioQualityPopupPolicy {
             self.fallbackTitle = fallbackTitle
             self.goToAlbum = goToAlbum
             self.goToArtist = goToArtist
+            self.streamingQuality = streamingQuality
+            self.albumAndArtist = albumAndArtist
+            self.cancel = cancel
         }
 
         public func title(for preference: StreamQualityPreference) -> String {
@@ -651,16 +654,16 @@ public enum CarPlayAudioQualityPopupPolicy {
     }
 
     public enum ActionKind: Sendable, Equatable {
+        case submenu(Presentation)
         case selectQuality(StreamQualityPreference)
         case dismiss
         case goToAlbum
         case goToArtist
     }
 
-    /// 弹窗(`CPAlertTemplate`)还是推一页列表。
     public enum Layout: Sendable, Equatable {
         case alert
-        case list
+        case actionSheet
     }
 
     /// 当前这首能去哪儿:和点下去走的是同一次读取(车机那边是 `CarPlayNowPlayingNavigationCache.targets`)。
@@ -680,21 +683,19 @@ public enum CarPlayAudioQualityPopupPolicy {
         public let title: String
         public let kind: ActionKind
         public let isSelected: Bool
-        public let isCancelStyle: Bool
+        public var isCancelStyle: Bool { kind == .dismiss }
 
-        public init(title: String, kind: ActionKind, isSelected: Bool, isCancelStyle: Bool) {
+        init(title: String, kind: ActionKind, isSelected: Bool = false) {
             self.title = title
             self.kind = kind
             self.isSelected = isSelected
-            self.isCancelStyle = isCancelStyle
         }
     }
 
     public struct Presentation: Sendable, Equatable {
         public let titleVariants: [String]
-        /// 弹窗时是弹窗上的键;列表时是列表里的行(规格那一行除外,它由 `titleVariants` 给)。
         public let actions: [Action]
-        public var layout: Layout = .alert
+        public let layout: Layout
     }
 
     public static func presentation(
@@ -711,69 +712,51 @@ public enum CarPlayAudioQualityPopupPolicy {
             outputSampleRateText: outputSampleRateText,
             labels: labels
         )
-        let limit = max(1, maximumActionCount)
-        func qualityAction(_ preset: StreamQualityPreference) -> Action {
-            let selected = preset == activePreference
-            let baseTitle = labels.title(for: preset)
-            return Action(
-                title: selected ? "✓ \(baseTitle)" : baseTitle,
-                kind: selected ? .dismiss : .selectQuality(preset),
-                isSelected: selected,
-                isCancelStyle: selected
-            )
-        }
-        let actions: [Action]
-        if supportsBitrateSwitching, limit >= 2 {
-            actions = horizontalPresets(activePreference: activePreference, limit: limit).map(qualityAction)
-        } else {
-            actions = [
-                Action(title: labels.ok, kind: .dismiss, isSelected: false, isCancelStyle: true)
-            ]
+        // 音频应用的警告框可能只允许一个键，操作表可放两个选择和一个取消键。
+        let alertLimit = max(1, maximumActionCount)
+        func popup(_ actions: [Action]) -> Presentation {
+            Presentation(titleVariants: titles, actions: actions,
+                         layout: actions.count <= alertLimit ? .alert : .actionSheet)
         }
         var destinations: [Action] = []
         if navigation.hasAlbum {
-            destinations.append(Action(title: labels.goToAlbum, kind: .goToAlbum, isSelected: false, isCancelStyle: false))
+            destinations.append(Action(title: labels.goToAlbum, kind: .goToAlbum))
         }
         if navigation.hasArtist {
-            destinations.append(Action(title: labels.goToArtist, kind: .goToArtist, isSelected: false, isCancelStyle: false))
+            destinations.append(Action(title: labels.goToArtist, kind: .goToArtist))
         }
-        // 能切码率,弹窗却连两个码率键都放不下:弹窗里只剩「好」,码率选不了,改推列表。
-        let bitrateDoesNotFit = supportsBitrateSwitching && limit < 2
-        guard !destinations.isEmpty || bitrateDoesNotFit else { return Presentation(titleVariants: titles, actions: actions) }
-        // 码率键原样留着、再加上去处还放得下:仍是弹窗。只有「好」时去处排在前面,「好」压最后。
-        if !bitrateDoesNotFit, actions.count + destinations.count <= limit {
-            let combined = supportsBitrateSwitching && limit >= 2 ? actions + destinations : destinations + actions
-            return Presentation(titleVariants: titles, actions: combined)
+        guard supportsBitrateSwitching else {
+            return popup(destinations + [Action(title: labels.ok, kind: .dismiss)])
         }
-        // 放不下:推一页列表。列表没有弹窗那样的个数限制,码率各档全列出来(当前那档打勾,点了只是返回)。
-        let rows = (supportsBitrateSwitching ? StreamQualityPreference.allCases.map(qualityAction) : []) + destinations
-        return Presentation(titleVariants: titles, actions: rows, layout: .list)
-    }
 
-    public static func horizontalPresets(
-        activePreference: StreamQualityPreference,
-        limit: Int
-    ) -> [StreamQualityPreference] {
-        switch max(1, limit) {
-        case 1:
-            return [activePreference]
-        case 2:
-            return activePreference == .original ? [.original, .kbps320] : [.original, activePreference]
-        case 3:
-            let middle: StreamQualityPreference
-            switch activePreference {
-            case .kbps256, .kbps192:
-                middle = activePreference
-            case .original, .kbps320, .kbps128:
-                middle = .kbps320
-            }
-            return [.original, middle, .kbps128]
-        case 4:
-            let third: StreamQualityPreference = activePreference == .kbps192 ? .kbps192 : .kbps256
-            return [.original, .kbps320, third, .kbps128]
-        default:
-            return StreamQualityPreference.allCases
+        let cancel = Action(title: labels.cancel, kind: .dismiss)
+        let presets = StreamQualityPreference.allCases.map { preference in
+            let title = labels.title(for: preference)
+            return preference == activePreference
+                ? Action(title: "✓ \(title)", kind: .dismiss, isSelected: true)
+                : Action(title: title, kind: .selectQuality(preference))
         }
+        if presets.count + destinations.count <= alertLimit {
+            return popup(presets + destinations)
+        }
+
+        // 当前档兼作关闭键，另外四档两两分组，组名直接列出可选的档位。
+        let quality: Presentation
+        if presets.count <= alertLimit {
+            quality = popup(presets)
+        } else {
+            let alternatives = presets.filter { !$0.isSelected }
+            func group(_ choices: ArraySlice<Action>) -> Action {
+                let title = choices.map(\.title).joined(separator: " / ")
+                return Action(title: title, kind: .submenu(popup(choices + [cancel])))
+            }
+            quality = popup([group(alternatives.prefix(2)), group(alternatives.dropFirst(2))]
+                            + presets.filter(\.isSelected))
+        }
+        guard let first = destinations.first else { return quality }
+        let destination = destinations.count == 1 ? first
+            : Action(title: labels.albumAndArtist, kind: .submenu(popup(destinations + [cancel])))
+        return popup([Action(title: labels.streamingQuality, kind: .submenu(quality)), destination, cancel])
     }
 
     private static func titleVariants(
