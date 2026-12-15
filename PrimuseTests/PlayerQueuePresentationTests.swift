@@ -1,6 +1,7 @@
 import PrimuseKit
 import XCTest
 #if os(iOS)
+import Observation
 import UIKit
 #endif
 @testable import Primuse
@@ -125,18 +126,23 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(visibleCover().midY, cover.midY + 100, accuracy: 0.5)
         XCTAssertEqual(visibleCover().midX, cover.midX, accuracy: 0.5)
         XCTAssertEqual(visibleCover().width, cover.width, accuracy: 0.5)
+        XCTAssertEqual(artwork.moverView.frame, cover)
 
         // However deep the pull, the cover rides the card at full size, and the grabber and shadow stay.
         let pull = CGSize(width: 0, height: 480)
         motion.setOffset(pull)
         XCTAssertTrue(artwork.isInOverlayFlight)
-        XCTAssertEqual(visibleCover().width, cover.width, accuracy: 0.5)
-        XCTAssertEqual(visibleCover().midX, cover.midX, accuracy: 0.5)
-        XCTAssertEqual(visibleCover().midY, cover.midY + pull.height, accuracy: 0.5)
+        let held = visibleCover()
+        let offset = PlayerOverlayMorphGeometry.sheetPull(pull.height, barTop: fullBar.minY).offset
+        XCTAssertEqual(artwork.moverView.frame, cover)
+        XCTAssertEqual(held.width, cover.width, accuracy: 0.5)
+        XCTAssertEqual(held.midX, cover.midX, accuracy: 0.5)
+        XCTAssertEqual(held.midY, cover.midY + offset, accuracy: 0.5)
+        XCTAssertLessThan(held.maxY, container.height)
+        XCTAssertGreaterThan(held.midY, cover.midY + 300)
         XCTAssertEqual(artwork.shadowContainerView.alpha, 0.6, accuracy: 0.001)
         XCTAssertEqual(grabber.alpha, 1, accuracy: 0.001)
         XCTAssertFalse(artwork.moverView.superview === stage)
-        let held = visibleCover()
         motion.setProgress(0.9999)
         XCTAssertEqual(visibleCover().midY, held.midY, accuracy: 0.1)
         XCTAssertEqual(visibleCover().width, held.width, accuracy: 0.1)
@@ -154,7 +160,11 @@ final class PlayerQueuePresentationTests: XCTestCase {
         motion.setProgress(1)
         motion.setOffset(CGSize(width: 0, height: 670))
         XCTAssertEqual(grabber.alpha, 1, accuracy: 0.001)
+        let deepOffset = PlayerOverlayMorphGeometry.sheetPull(670, barTop: fullBar.minY).offset
+        XCTAssertEqual(visibleCover().midY, cover.midY + deepOffset, accuracy: 0.5)
         XCTAssertEqual(visibleCover().width, cover.width, accuracy: 0.5)
+        XCTAssertLessThan(visibleCover().maxY, container.height)
+        XCTAssertEqual(artwork.shadowContainerView.alpha, 0.6, accuracy: 0.001)
         motion.setOffset(pull)
         XCTAssertEqual(visibleCover().midY, held.midY, accuracy: 0.1)
         XCTAssertEqual(visibleCover().width, held.width, accuracy: 0.1)
@@ -172,6 +182,7 @@ final class PlayerQueuePresentationTests: XCTestCase {
         // Halfway: the cover sits halfway between the thumbnail and its slot on screen, while the card has risen halfway.
         motion.setProgress(0.5)
         XCTAssertTrue(artwork.isInOverlayFlight)
+        XCTAssertEqual(grabber.alpha, 0)
         let cardTop = fullBar.minY * 0.5
         XCTAssertEqual(artwork.moverView.center.y, (thumbnail.midY + cover.midY) / 2 - cardTop, accuracy: 0.5)
         XCTAssertEqual(artwork.moverView.center.x, (thumbnail.midX + cover.midX) / 2, accuracy: 0.5)
@@ -240,7 +251,6 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(artwork.moverView.frame, cover)
     }
 
-    @available(iOS 26.0, *)
     func testGlassAnchorFollowsInlineSwitchAndRejectsHiddenThumbnails() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -271,7 +281,13 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(motion.miniArtworkFrame, .zero)
         if UIDevice.current.userInterfaceIdiom == .phone {
             let restingBar = bar.frame
-            let restingArtwork = inline.frame
+            let restingArtwork: CGRect
+            if #available(iOS 26.0, *) {
+                restingArtwork = inline.frame
+            } else {
+                // 旧版系统没有内嵌胶囊，只有全宽条可提供飞行动画的起点。
+                restingArtwork = .zero
+            }
             XCTAssertEqual(motion.updateMiniPlayerPlacement(isRightToLeft: true, reduceMotion: false), restingBar)
             XCTAssertEqual(motion.miniArtworkFrame, restingArtwork)
             motion.setProgress(0.6)
@@ -308,7 +324,7 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(signal.stripRevision, strip)
     }
 
-    func testGlassPullReleasesTabTransformOnInterruption() throws {
+    func testPlayerPullReleasesTabTransformsOnInterruptionAndLanding() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let root = UIViewController()
@@ -319,10 +335,12 @@ final class PlayerQueuePresentationTests: XCTestCase {
         let host = UIView(frame: root.view.bounds)
         root.view.addSubview(host)
         let tabs = UITabBarController()
+        tabs.viewControllers = [UIViewController()]
         root.addChild(tabs)
         tabs.view.frame = host.bounds
         host.addSubview(tabs.view)
         tabs.didMove(toParent: root)
+        tabs.view.layoutIfNeeded()
         let stage = PlayerOverlayMorphStageView(frame: root.view.bounds)
         root.view.addSubview(stage)
         let motion = PlayerOverlayMotion()
@@ -339,9 +357,30 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertLessThan(host.layer.sublayerTransform.m11, 1)
         motion.stop()
         XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
+        let bar = tabs.tabBar
+        let rest = bar.convert(bar.bounds, to: window)
+        let top = tabs.view.safeAreaInsets.top
+        motion.capsule = CGRect(x: 0, y: rest.minY - 56, width: stage.bounds.width, height: 56)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 140))
+        XCTAssertGreaterThan(bar.layer.sublayerTransform.m42, 0)
+        motion.setOffset(.zero)
+        XCTAssertTrue(CATransform3DIsIdentity(bar.layer.sublayerTransform))
+        motion.setProgress(0.12)
+        XCTAssertGreaterThan(bar.layer.sublayerTransform.m42, 0)
+        motion.setProgress(0.04)
+        XCTAssertTrue(CATransform3DIsIdentity(bar.layer.sublayerTransform))
+        XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
+        motion.setProgress(0)
+        XCTAssertEqual(bar.convert(bar.bounds, to: window), rest)
+        XCTAssertEqual(tabs.view.safeAreaInsets.top, top)
+        motion.setProgress(0.5)
+        motion.stop()
+        XCTAssertTrue(CATransform3DIsIdentity(bar.layer.sublayerTransform))
+        XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
     }
 
-    func testOnlyCompletedDismissalLiftsTheFullWidthBar() async {
+    func testFullWidthBarReturnsDuringDismissalAndRespondsToFlickSpeed() async {
         let signal = NowPlayingCollapseSignal.shared
         let strip = signal.stripRevision
         let thumbnail = signal.revision
@@ -356,12 +395,32 @@ final class PlayerQueuePresentationTests: XCTestCase {
 
         let landed = expectation(description: "full-width bar receives the cover")
         motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0)) {
+            XCTAssertEqual(signal.stripRevision, strip + 1)
             landed.fulfill()
         }
         await fulfillment(of: [landed], timeout: 3)
         motion.stop()
         XCTAssertEqual(signal.stripRevision, strip + 1)
         XCTAssertEqual(signal.revision, thumbnail)
+        let slowLift = signal.stripLift
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 50), timestamp: 10)
+        motion.setOffset(CGSize(width: 0, height: 150), timestamp: 10.04)
+        let returned = expectation(description: "the strip starts returning while the card is still moving")
+        withObservationTracking {
+            _ = signal.stripRevision
+        } onChange: {
+            MainActor.assumeIsolated {
+                XCTAssertGreaterThan(motion.progress, 0)
+                XCTAssertLessThan(motion.progress, 0.3)
+                returned.fulfill()
+            }
+        }
+        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0), now: 10.05)
+        await fulfillment(of: [returned], timeout: 2)
+        XCTAssertGreaterThan(signal.stripLift, slowLift)
+        XCTAssertLessThanOrEqual(signal.stripLift, 4)
+        motion.stop()
     }
 
     func testCardShadowStaysClearBehindTheCoverAndFallsDownwards() async throws {

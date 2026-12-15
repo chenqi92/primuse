@@ -21,11 +21,12 @@ public struct PlayerOverlayMorphGeometry {
     /// 松手收起到最后一段才随卡片落进迷你条淡掉。
     public var grabberOpacity: CGFloat {
         if pulledSheet { return Self.smoothstep((settle - 0.1) / 0.3) }
-        return isFullWidthSheet || tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.60) / 0.22) : 1
+        if isFullWidthSheet { return Self.smoothstep((flight - 0.60) / 0.22) }
+        return tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.60) / 0.22) : 1
     }
     public var artworkEmphasis: CGFloat {
-        if pulledSheet { return Self.smoothstep((artworkProgress - 0.16) / 0.54) }
-        return isFullWidthSheet || tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.16) / 0.54) : 1
+        if isFullWidthSheet { return Self.smoothstep((artworkProgress - 0.16) / 0.54) }
+        return tracksCapsuleArtwork ? Self.smoothstep((sheetExpansion - 0.16) / 0.54) : 1
     }
     /// 松手后 offset 停在手指离开的位置，弹簧单独驱动剩余行程。
     private let barTop: CGFloat
@@ -38,16 +39,17 @@ public struct PlayerOverlayMorphGeometry {
     /// 拉下来以后已经松手、正在收起：卡片渐渐透明，封面要离开卡片、不透明地落进缩略图。
     public var carriesArtworkAboveCard: Bool { pulledSheet && settle < 1 }
     public var artworkProgress: CGFloat {
-        if pulledSheet { return 1 - pulledLanding }
-        // 长距离拖到屏幕底部前先收小封面，给缩略图留出接手的位置。
+        if isFullWidthSheet { return pulledSheet ? 1 - pulledLanding : flight }
+        // 胶囊随长距离拖动收小，给缩略图留出接手的位置。
         let tuck = Self.smoothstep((pullFraction - 0.26) / 0.66)
         return flight * (1 - 0.2 * pullFraction) * (1 - tuck)
     }
-    /// 拉下来以后封面从松手处到缩略图走了多少：拖着时为 0，进度剩 `landingEnd` 时正好落在缩略图上。
+    /// 松手时封面仍在原位。根据剩余行程换算进度，确保底栏开始回弹时封面已对齐缩略图。
     /// 起步比进度快 `landingPace` 倍：封面离缩略图比卡片离迷你条近，常见的下拉距离下松手那一刻两者速度相当，
     /// 甩下去时封面不会顿住。配速不超过 2，整段单调、不冲过缩略图。
     private var pulledLanding: CGFloat {
-        let s = min(max((settle - Self.landingEnd) / (1 - Self.landingEnd), 0), 1)
+        let landingEnd = Self.stripHandoff / (1 - pullFraction)
+        let s = min(max((settle - landingEnd) / (1 - landingEnd), 0), 1)
         return (1 - s) * (1 + (Self.landingPace - 1) * s)
     }
     /// 卡片本身的透明度：全宽那套在最前一小段里和迷你条交叉淡入；胶囊那套恒为 1（整体淡入淡出走 `overallOpacity`）。
@@ -62,6 +64,16 @@ public struct PlayerOverlayMorphGeometry {
     public static func isFullWidthBar(capsule: CGRect, container: CGSize) -> Bool {
         let width = max(container.width, 1)
         return capsule.minX <= 2 && capsule.maxX >= width - 2
+    }
+
+    /// 普通拖动一比一跟手。长拖时整张卡片一起减速，给原尺寸封面留出空间。
+    public static func sheetPull(_ distance: CGFloat, barTop: CGFloat) -> (offset: CGFloat, slope: CGFloat) {
+        let start = barTop * 0.40
+        guard distance > start, barTop > 1 else { return (distance, 1) }
+        let extra = distance - start
+        let span = barTop * 0.14
+        let factor = span / (span + extra)
+        return (start + extra * factor, factor * factor)
     }
 
     public init(progress t: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize,
@@ -80,21 +92,26 @@ public struct PlayerOverlayMorphGeometry {
             let isCollapsed = t <= 0.0001
             let tx = isCollapsed ? 0 : offset.width * t
             // 收着时卡片停在屏幕外、整体透明（同以前），不留在迷你条上。
-            let travel = (barTop - offset.height) * t
+            let pull = Self.sheetPull(offset.height, barTop: barTop).offset
+            let travel = (barTop - pull) * t
             let ty = isCollapsed ? height : barTop - max(travel, 0)
             sheetExpansion = isCollapsed ? 0 : (barTop > 1 ? min(max(travel / barTop, 0), 1) : clamped)
-            pullFraction = barTop > 1 ? min(max(offset.height / barTop, 0), 1) : 0
+            pullFraction = barTop > 1 ? min(max(pull / barTop, 0), 1) : 0
             // 两张封面交叉淡化前先对齐，避免露出错位的重影。
-            flight = clamped * Self.smoothstep((sheetExpansion - 0.05) / 0.10)
+            flight = clamped * Self.smoothstep((sheetExpansion - Self.stripHandoff) / 0.10)
             let stretch = ty < 0 ? (height - ty) / height : 1
             let frame = CGRect(x: tx, y: ty, width: width, height: height * stretch)
 
             transform = CGAffineTransform(a: 1, b: 0, c: 0, d: stretch, tx: tx, ty: ty)
-            clipHeight = height
             let slidesSideways = abs(tx) >= 0.5
-            // 卡片上沿和下层页面上沿用同一个圆角，两层的弧度对得上。
+            // 标签栏回到原位前，迷你条的标题和按钮就开始显现。
+            let reveal = Self.smoothstep((sheetExpansion - 0.05) / 0.14)
+            let bottom = capsule.maxY + (height - capsule.maxY) * reveal
+            clipHeight = slidesSideways || ty <= 0 || isCollapsed ? height : max(0, bottom - ty)
+            let recession = sheetExpansion * (2 - sheetExpansion) * reveal
             let pageRadius = Self.pageCornerRadius(width: width, height: height)
-            let preferredRadius = slidesSideways ? 40 : pageRadius * Self.smoothstep(sheetExpansion / 0.12)
+            recessionCornerRadius = pageRadius * Self.smoothstep(recession / 0.4)
+            let preferredRadius = slidesSideways ? 40 : recessionCornerRadius
             cornerRadius = isCollapsed ? 0 : Self.exposedCornerRadius(
                 frame: frame,
                 container: CGSize(width: width, height: height),
@@ -106,10 +123,9 @@ public struct PlayerOverlayMorphGeometry {
             cardFillOpacity = 0
             overallOpacity = isCollapsed ? 0 : 1
             isFullWidthSheet = true
-            // 拉下来再收起时，卡片快到迷你条那一段就渐渐透明，透出底下真的迷你条和标签栏（同 Apple Music），
-            // 不再以一整块不透明的卡片盖着底栏落到底才淡掉。点迷你条展开那一程照旧很快盖住迷你条。
-            let fadeSpan = pullFraction > 0 ? Self.pulledCardFadeSpan : Self.cardFadeSpan
-            let card = isCollapsed ? 0 : Double(Self.smoothstep(sheetExpansion / fadeSpan))
+            // 下拉收起时先淡出卡片，封面独立落回迷你条。
+            let fadeEnd = pullFraction > 0 ? Self.pulledCardFadeSpan : Self.stripHandoff
+            let card = Double(Self.smoothstep((sheetExpansion - 0.01) / (fadeEnd - 0.01)))
             cardOpacity = card
             let covers = !isCollapsed && card >= 0.999
                 && frame.minX <= 0.5 && frame.minY <= 0.5
@@ -118,13 +134,10 @@ public struct PlayerOverlayMorphGeometry {
 
             let background = isCollapsed || covers
                 ? 0
-                : Double(Self.smoothstep((sheetExpansion - Self.backgroundFadeDelay) / Self.backgroundFadeSpan))
+                : Double(Self.smoothstep((sheetExpansion - Self.stripHandoff) / Self.backgroundFadeSpan))
             backgroundOpacity = background
-            // 下层页面缩得更深，往下拉的大半程都保持后缩，卡片快落到迷你条时才放回原大。
-            let recession = sheetExpansion * (2 - sheetExpansion)
             recessionScale = 1 - Self.recessionDepth * recession
             recessionTopInset = Self.recessionTopGap * recession
-            recessionCornerRadius = pageRadius * Self.smoothstep(recession / 0.4)
             let sideways = min(max(1 - abs(tx) / width, 0), 1)
             backdropOpacity = background * Double(Self.recessionDim * min(sheetExpansion, sideways))
             return
@@ -210,6 +223,8 @@ public struct PlayerOverlayMorphGeometry {
         if pulledSheet {
             let held = target.offsetBy(dx: 0, dy: pullFraction * barTop)
             let landing = pulledLanding
+            if landing == 0 { return held }
+            if landing == 1 { return source }
             func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * landing }
             let width = lerp(held.width, source.width)
             let height = lerp(held.height, source.height)
@@ -221,8 +236,8 @@ public struct PlayerOverlayMorphGeometry {
         let width = source.width + (target.width - source.width) * size
         let height = source.height + (target.height - source.height) * size
         let turn = Self.smoothstep(pullFraction / 0.12)
-        let horizontal = flight * (1 + turn * (1 - flight))
-            * (1 - Self.smoothstep((pullFraction - 0.46) / 0.46))
+        let tuck = isFullWidthSheet ? 0 : Self.smoothstep((pullFraction - 0.46) / 0.46)
+        let horizontal = flight * (1 + turn * (1 - flight)) * (1 - tuck)
         let x = source.midX + (target.midX - source.midX) * horizontal
 
         let travel = source.midY - target.midY
@@ -231,7 +246,7 @@ public struct PlayerOverlayMorphGeometry {
         let stop = min(barTop * 0.95, 2 * travel)
         let brake = 2 * travel - stop
         let remaining: CGFloat
-        if pull <= brake || stop <= brake {
+        if isFullWidthSheet || pull <= brake || stop <= brake {
             remaining = travel - pull
         } else {
             let distance = max(0, stop - pull)
@@ -247,17 +262,15 @@ public struct PlayerOverlayMorphGeometry {
         return source + (destination - source) * p
     }
 
-    /// 迷你条那一层的样子：下层页面缩多少、顶边让出多少、压多暗，两段淡入的起止，以及拉下来收起时卡片淡出的跨度
-    /// 和封面落回的配速。
+    /// 迷你条那一层的样子：卡片圆角、下层页面缩多少、顶边让出多少、压多暗，以及两段淡入的起止。
     static let recessionDepth: CGFloat = 0.12
-    static let recessionTopGap: CGFloat = 16
+    static let recessionTopGap: CGFloat = 18
     static let recessionDim: CGFloat = 0.32
-    static let cardFadeSpan: CGFloat = 0.08
+    /// 收起时两张封面对齐、真实迷你条开始接手的展开比例。
+    public static let stripHandoff: CGFloat = 0.07
     static let pulledCardFadeSpan: CGFloat = 0.26
-    static let backgroundFadeDelay: CGFloat = 0.04
     static let backgroundFadeSpan: CGFloat = 0.12
     static let landingPace: CGFloat = 1.75
-    static let landingEnd: CGFloat = 0.04
 
     /// 下层页面后缩时上沿的圆角，卡片上沿用同一个值。
     static func pageCornerRadius(width: CGFloat, height: CGFloat) -> CGFloat {

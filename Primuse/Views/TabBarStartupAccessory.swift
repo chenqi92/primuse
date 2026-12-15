@@ -136,11 +136,11 @@ struct LegacyNowPlayingAccessory: View {
 
     private var legacyStrip: some View {
         let height = contentHeight + heightClass.value(12, compact: 6)
-        let shouldLift = !reduceMotion
+        let signal = NowPlayingCollapseSignal.shared
+        let peak = reduceMotion ? 0 : signal.stripLift
         return MiniPlayerView(onTap: onTap)
             .frame(maxWidth: .infinity)
-            .keyframeAnimator(initialValue: CGFloat.zero, trigger: NowPlayingCollapseSignal.shared.stripRevision) { bar, value in
-                let lift = shouldLift ? value : 0
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: signal.stripRevision) { bar, lift in
                 bar.offset(y: -lift)
                     .background {
                         Rectangle().fill(.ultraThinMaterial)
@@ -148,8 +148,8 @@ struct LegacyNowPlayingAccessory: View {
                     }
             } keyframes: { _ in
                 KeyframeTrack {
-                    CubicKeyframe(4, duration: 0.09)
-                    SpringKeyframe(0, duration: 0.32, spring: .snappy(duration: 0.27))
+                    CubicKeyframe(peak, duration: 0.075)
+                    SpringKeyframe(0, duration: 0.23, spring: .smooth(duration: 0.21))
                 }
             }
             // 探针留在静止位置，回弹中再次点开时仍从同一个底栏起步。

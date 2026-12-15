@@ -18,6 +18,7 @@ final class PlayerOverlayMorphStageView: UIView {
     private let recessionRightCorner = UIImageView(image: PlayerOverlayMorphStageView.recessionCornerImage)
     /// 下层标签页所在的那一层容器：缩的是它的 `sublayerTransform`。
     private weak var recessionHost: UIView?
+    private weak var bottomTabBar: UITabBar?
     private var recessionHostAttempted = false
     private let backdropView = UIView()
     private let cardClipView = UIView()
@@ -250,7 +251,15 @@ extension PlayerOverlayMorphStageView {
             && !geometry.coversContainerOpaque && abs(offset.width) < 0.5
         if wantsRecession, recessionHost == nil, !recessionHostAttempted {
             recessionHostAttempted = true
-            recessionHost = Self.underlyingPageHost(in: window, size: size)
+            if let page = Self.underlyingPage(in: window, size: size) {
+                recessionHost = page.host
+                let bar = page.tabs.tabBar
+                if geometry.isFullWidthSheet, !bar.isHidden, bar.window != nil,
+                   CATransform3DIsIdentity(bar.layer.sublayerTransform),
+                   abs(bar.convert(bar.bounds, to: window).minY - lastCapsule.maxY) < 2 {
+                    bottomTabBar = bar
+                }
+            }
             #if DEBUG
             if FrameHitchMonitor.shared.isRunning {
                 plog("🩺 player recession host=\(recessionHost.map { String(describing: type(of: $0)) } ?? "none")")
@@ -280,6 +289,12 @@ extension PlayerOverlayMorphStageView {
         if !CATransform3DEqualToTransform(host.layer.sublayerTransform, transform) {
             host.layer.sublayerTransform = transform
         }
+        // 标签栏内容贴着播放页下沿移出和返回，不改变系统用于计算安全区的栏高和位置。
+        if let bottomTabBar {
+            let bottom = geometry.transform.ty + geometry.clipHeight
+            let shift = geometry.isFullWidthSheet ? max(0, (bottom - inset) / scale - lastCapsule.maxY) : 0
+            bottomTabBar.layer.sublayerTransform = CATransform3DMakeTranslation(0, shift, 0)
+        }
 
         if recessionView.isHidden { recessionView.isHidden = false }
         let margin = (1 - scale) * width / 2
@@ -307,6 +322,13 @@ extension PlayerOverlayMorphStageView {
 
     /// 下层页面复原：容器的 sublayerTransform 回到原样，黑边收起。
     func releaseRecession() {
+        if let bottomTabBar {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            bottomTabBar.layer.sublayerTransform = CATransform3DIdentity
+            CATransaction.commit()
+            self.bottomTabBar = nil
+        }
         if let host = recessionHost, !CATransform3DIsIdentity(host.layer.sublayerTransform) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -319,7 +341,7 @@ extension PlayerOverlayMorphStageView {
 
     /// 下层标签页（UITabBarController 的视图，含标签栏，不含叠在上面的迷你条与播放页）所在的容器。
     /// 只在这一层只装着它、和窗口一样大时才用；缩它的 sublayerTransform 不重画、不拍快照，SwiftUI 也不碰这个属性。
-    private static func underlyingPageHost(in window: UIWindow?, size: CGSize) -> UIView? {
+    private static func underlyingPage(in window: UIWindow?, size: CGSize) -> (host: UIView, tabs: UITabBarController)? {
         guard let window, let root = window.rootViewController else { return nil }
         var queue: [UIViewController] = [root] // bounded: walks at most 64 view controllers
         var index = 0
@@ -333,7 +355,7 @@ extension PlayerOverlayMorphStageView {
                 let frame = host.convert(host.bounds, to: nil)
                 guard abs(frame.minX) < 1, abs(frame.minY) < 1,
                       abs(frame.width - size.width) < 1, abs(frame.height - size.height) < 1 else { return nil }
-                return host
+                return (host, tabs)
             }
             queue.append(contentsOf: controller.children)
         }
@@ -525,6 +547,7 @@ final class PlayerOverlayMotion {
 
     private weak var stageView: PlayerOverlayMorphStageView?
     private var progressRun: PlayerOverlayMotionRun<CGFloat>?
+    private var stripReturn: (threshold: CGFloat, speed: CGFloat)?
     private var offsetRun: PlayerOverlayMotionRun<AnimatablePair<CGFloat, CGFloat>>?
     private var dragSamples: [(time: CFTimeInterval, offset: CGSize)] = [] // bounded: <= 6 touch samples (~0.1s gesture window)
     private var link: CADisplayLink?
@@ -553,6 +576,7 @@ final class PlayerOverlayMotion {
 
     func setProgress(_ value: CGFloat) {
         progressRun = nil
+        stripReturn = nil
         progress = value
         syncStage()
         stopLinkIfIdle()
@@ -623,6 +647,7 @@ final class PlayerOverlayMotion {
         isCompleteAt: ((CGFloat) -> Bool)?,
         completion: (@MainActor () -> Void)?
     ) {
+        stripReturn = nil
         clearInteractiveVelocity()
         let velocity = initialVelocity ?? (lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0)
         progressRun = PlayerOverlayMotionRun(
@@ -638,16 +663,21 @@ final class PlayerOverlayMotion {
         startLink()
     }
 
-    /// 把松手瞬间的纵向手势速度换算成进度初速度，在真实落点触发回弹。
+    /// 胶囊落定后封面回弹。全宽底栏在卡片开始让出迷你条时就接住这次下拉。
     func animateDownwardDismissal(
         spring: Spring,
         now: CFTimeInterval = CACurrentMediaTime(),
         completion: (@MainActor () -> Void)? = nil
     ) {
         let fullWidth = PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsule, container: containerSize)
+        let barTop = min(max(capsule.minY, 0), containerSize.height)
+        let pull = fullWidth ? PlayerOverlayMorphGeometry.sheetPull(offset.height, barTop: barTop)
+                             : (offset: offset.height, slope: 1)
+        let remaining = max(barTop - pull.offset, containerSize.height * 0.25)
+        let speed = interactiveOffsetVelocity(at: now).height * pull.slope
         let gestureProgressVelocity = PlayerOverlayMorphGeometry.dismissalProgressVelocity(
-            downwardSpeed: interactiveOffsetVelocity(at: now).height,
-            remainingDistance: max(capsule.minY - offset.height, containerSize.height * 0.25),
+            downwardSpeed: speed,
+            remainingDistance: remaining,
             fullWidth: fullWidth
         )
         let inherited = lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0
@@ -659,10 +689,13 @@ final class PlayerOverlayMotion {
             // 临界阻尼的尾巴很长：落到迷你条顶边、卡片只剩一点点透明度时就收尾交给真的迷你条。
             isCompleteAt: { $0 <= 0.01 },
             completion: {
-                NowPlayingCollapseSignal.shared.landed(onFullWidthBar: fullWidth)
+                if !fullWidth { NowPlayingCollapseSignal.shared.landed() }
                 completion?()
             }
         )
+        if fullWidth, remaining > 1 {
+            stripReturn = (threshold: barTop * PlayerOverlayMorphGeometry.stripHandoff / remaining, speed: speed)
+        }
     }
 
     func animateOffset(
@@ -726,6 +759,7 @@ final class PlayerOverlayMotion {
 
     func stop() {
         progressRun = nil
+        stripReturn = nil
         offsetRun = nil
         clearInteractiveVelocity()
         stopLinkIfIdle()
@@ -747,6 +781,12 @@ final class PlayerOverlayMotion {
         if var run = progressRun {
             if run.startTime == nil { run.startTime = link.timestamp }
             let sample = run.sample(at: time)
+            if let stripReturn, sample.value <= stripReturn.threshold {
+                self.stripReturn = nil
+                if !sample.isSettled {
+                    NowPlayingCollapseSignal.shared.returningToStrip(speed: stripReturn.speed)
+                }
+            }
             if sample.isSettled {
                 progress = run.target
                 progressRun = nil
