@@ -24,11 +24,8 @@ final class RadioStationsStore {
 
     @ObservationIgnored private var derived = DerivedCache()
 
-    private let storeURL: URL
-    /// 空文件夹的本机占位清单。文件夹本身没有独立记录(见
-    /// `RadioStationOrganization`)，所以「建好文件夹再往里放电台」这一步
-    /// 需要一个地方记住这个名字。它只属于本机，不进 CloudKit 也不进快照 ——
-    /// 文件夹一旦装进第一个电台，别的设备自然就看见它了。
+    let stationWrites: LatestSnapshotFileWriter
+    /// 空文件夹只在本机占位，装进电台后随电台出现在其他设备。
     private let folderPlaceholdersURL: URL
     private var folderPlaceholders: [String] = [] {
         didSet { derived.folders = nil }
@@ -42,20 +39,12 @@ final class RadioStationsStore {
     /// 最近收听时间攒着还没写盘（见 `markPlayed`）。
     @ObservationIgnored private var playedPersistPending = false
     @ObservationIgnored private var playedPersistTask: Task<Void, Never>?
-    /// 最近收听时间的单独账本（`radio-stations-played.json`，id → 时间）。
-    /// 每切一次台就变、又只属于本机，为它把整份清单（含台标数据）重写一遍不划算；
-    /// 读清单时两边取较晚的那个，整份写盘时清单里也带着同样的值。
-    private let playedURL: URL
+    /// 最近收听时间单独保存，避免每次切台重写台标。载入时与清单取较晚时间。
+    let playedWrites: LatestSnapshotFileWriter
 
-    /// 待上传账本：本机改过、还没交给 CloudKit 引擎的电台 id。
-    ///
-    /// 同步没在跑的时候（总开关或「音乐源」通道关着、Apple TV 启动时引擎还没起来、
-    /// 引导早退）改的电台，通知发出去也没人收；记在这里并写盘，等
-    /// `CloudKitSyncService` 起来或通道重新打开时补传，交给正在运行的引擎之后才销账。
-    /// 不参与观察 —— 每次记账都让视图失效毫无意义。
+    /// 本机改过但还没交给 CloudKit 的电台，通道重开后补传，交给引擎后才销账。
     @ObservationIgnored private(set) var cloudPendingStationIDs: Set<String> = []
-    /// 账本文件跟电台文件放同一目录（`radio-stations-cloud-pending.json`），
-    /// 由 `storeURL` 推出来，测试注入的 `storeURL` 各自隔离。
+    /// 与电台清单同目录，测试注入的清单各自隔离。
     private let cloudPendingURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -69,20 +58,17 @@ final class RadioStationsStore {
         let directory = base.appendingPathComponent("Primuse", isDirectory: true)
         try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let resolvedStoreURL = storeURL ?? directory.appendingPathComponent("radio-stations.json")
-        self.storeURL = resolvedStoreURL
+        stationWrites = LatestSnapshotFileWriter(url: resolvedStoreURL)
         self.cloudPendingURL = resolvedStoreURL.deletingLastPathComponent().appendingPathComponent(
             resolvedStoreURL.deletingPathExtension().lastPathComponent + "-cloud-pending.json"
         )
-        self.playedURL = resolvedStoreURL.deletingLastPathComponent().appendingPathComponent(
+        playedWrites = LatestSnapshotFileWriter(url: resolvedStoreURL.deletingLastPathComponent().appendingPathComponent(
             resolvedStoreURL.deletingPathExtension().lastPathComponent + "-played.json"
-        )
+        ))
         self.folderPlaceholdersURL = directory.appendingPathComponent("radio-folders.json")
         self.allStations = []
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
+        self.encoder = Self.makeEncoder()
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -447,10 +433,7 @@ extension RadioStationsStore {
         try? data.write(to: folderPlaceholdersURL, options: .atomic)
     }
 
-    /// Device-local recency is intentionally not pushed through CloudKit.
-    ///
-    /// 只写最近收听时间的小账本（见 `playedURL`），不重写整份清单；攒 2 秒合并成一次，
-    /// 期间任何一次 `persist()` 都会把它一起写进清单。生命周期落盘时由 `flushPendingPersist()` 兜底。
+    /// 最近收听时间只在本机保存，攒 2 秒合并写入，期间保存清单会一并带上。
     func markPlayed(_ id: String, at date: Date = Date()) {
         guard let index = allStations.firstIndex(where: { $0.id == id }) else { return }
         allStations[index].lastPlayedAt = date
@@ -458,9 +441,13 @@ extension RadioStationsStore {
     }
 
     /// 攒着没写盘的（最近收听时间、远端改动）现在写掉。进后台、退出前调。
-    func flushPendingPersist() {
-        if remotePersistPending { persist() }
+    func flushPendingPersist(waitForWrites: Bool = true) {
+        if remotePersistPending { persist(waitForWrites: false) }
         if playedPersistPending { persistPlayedTimes() }
+        if waitForWrites {
+            stationWrites.flush()
+            playedWrites.flush()
+        }
     }
 
     private func schedulePlayedPersist() {
@@ -477,17 +464,16 @@ extension RadioStationsStore {
         playedPersistTask?.cancel()
         playedPersistTask = nil
         playedPersistPending = false
-        var played: [String: Date] = [:]
-        for station in allStations {
-            if let date = station.lastPlayedAt { played[station.id] = date }
+        playedWrites.enqueue { [allStations] in
+            var played: [String: Date] = [:]
+            for station in allStations { played[station.id] = station.lastPlayedAt }
+            return try Self.makeEncoder().encode(played)
         }
-        guard let data = try? encoder.encode(played) else { return }
-        try? data.write(to: playedURL, options: .atomic)
     }
 
     /// 把小账本里的最近收听时间盖回清单，两边取较晚的。
     private func applyRecordedPlayTimes() {
-        guard let data = try? Data(contentsOf: playedURL),
+        guard let data = try? Data(contentsOf: playedWrites.url),
               let played = try? decoder.decode([String: Date].self, from: data),
               !played.isEmpty else { return }
         var stations = allStations
@@ -690,8 +676,8 @@ extension RadioStationsStore {
 
     /// 远端改动还有没写盘的就立刻写。
     func flushRemotePersist() {
-        guard remotePersistPending else { return }
-        persist()
+        if remotePersistPending { persist(waitForWrites: false) }
+        stationWrites.flush()
     }
 
     private func scheduleRemotePersist() {
@@ -700,7 +686,7 @@ extension RadioStationsStore {
         remotePersistTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.flushRemotePersist()
+            if let self, self.remotePersistPending { self.persist(waitForWrites: false) }
         }
     }
 
@@ -1050,6 +1036,8 @@ extension RadioStationsStore {
     func reloadFromDisk() {
         // 攒着的最近收听时间先记进小账本，重读之后再盖回来。
         if playedPersistPending { persistPlayedTimes() }
+        stationWrites.flush()
+        playedWrites.flush()
         let remoteChanges = remotePersistPending ? pendingRemoteChanges : []
         var pendingLocal = cloudPendingStationIDs.isEmpty
             ? []
@@ -1092,14 +1080,14 @@ extension RadioStationsStore {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: storeURL) else {
+        guard let data = try? Data(contentsOf: stationWrites.url) else {
             allStations = []
             return
         }
         do {
             allStations = try decoder.decode([RadioStation].self, from: data)
         } catch {
-            let backupURL = storeURL.appendingPathExtension("corrupt")
+            let backupURL = stationWrites.url.appendingPathExtension("corrupt")
             try? data.write(to: backupURL, options: .atomic)
             allStations = []
             plog("RadioStationsStore: invalid snapshot backed up as \(backupURL.lastPathComponent): \(error.localizedDescription)")
@@ -1107,17 +1095,29 @@ extension RadioStationsStore {
         applyRecordedPlayTimes()
     }
 
-    private func persist() {
-        // 整份写盘，远端攒着的改动和最近收听时间也一并写进去了。
+    private nonisolated static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    private func persist(waitForWrites: Bool = true) {
         remotePersistTask?.cancel()
         remotePersistTask = nil
+        #if os(tvOS)
+        // 电视会从外部替换整份清单再 reload，不能让旧清单排在外部替换之后落盘。
+        do { try encoder.encode(allStations).write(to: stationWrites.url, options: .atomic) }
+        catch { return }
+        #else
+        stationWrites.enqueue { [allStations] in try Self.makeEncoder().encode(allStations) }
+        if waitForWrites { stationWrites.flush() }
+        #endif
         remotePersistPending = false
         pendingRemoteChanges.removeAll()
         playedPersistTask?.cancel()
         playedPersistTask = nil
         playedPersistPending = false
-        guard let data = try? encoder.encode(allStations) else { return }
-        try? data.write(to: storeURL, options: .atomic)
     }
 
     /// 按给定顺序给这些台写 `i * rankStep`（稠密重写，每台都可能改号、都要上传）。

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -23,7 +24,9 @@ final class PlaybackSessionShuffleRestoreTests: XCTestCase {
     }
 
     /// 同一个 `sessionDirectory` 再建一个就是「下次打开 App」:会话文件和续接文件都在那里,曲库另起一份。
-    private func makePlayer(librarySongs: [Song], sessionDirectory: URL) async throws -> AudioPlayerService {
+    private func makePlayer(
+        librarySongs: [Song], sessionDirectory: URL, sessionStore: PlaybackSessionStore? = nil
+    ) async throws -> AudioPlayerService {
         let suite = "shuffle-restore-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -45,7 +48,7 @@ final class PlaybackSessionShuffleRestoreTests: XCTestCase {
         return AudioPlayerService(
             library: library,
             playbackSettings: PlaybackSettingsStore(defaults: defaults),
-            playbackSessionStore: PlaybackSessionStore(url: sessionDirectory.appendingPathComponent("session.json")),
+            playbackSessionStore: sessionStore ?? PlaybackSessionStore(url: sessionDirectory.appendingPathComponent("session.json")),
             musicSessionMemoryStore: musicMemory,
             queueBookmarkStore: QueueBookmarkStore(directory: sessionDirectory.appendingPathComponent("bookmarks")),
             activateAudioSession: { _ in XCTFail("Shuffle restore tests must not start audio") }
@@ -109,6 +112,49 @@ final class PlaybackSessionShuffleRestoreTests: XCTestCase {
         XCTAssertEqual(restored.upcomingQueueEntries.map(\.entry.song.id), expected.upcoming, file: file, line: line)
         XCTAssertEqual(restored.nextSongInQueue()?.id, expected.next, file: file, line: line)
     }
+
+    #if os(iOS)
+    func testResigningActiveNeverWaitsForASlowWriteAndCommitsTheLatestQueue() async throws {
+        let catalog = songs(50)
+        let directory = try makeSessionDirectory()
+        let writing = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let store = PlaybackSessionStore(url: directory.appendingPathComponent("session.json")) { data, url in
+            let first = writing.withLock { started in
+                defer { started = true }
+                return !started
+            }
+            if first {
+                guard release.wait(timeout: .now() + 4) == .success else {
+                    XCTFail("The scene callback waited for a blocked session writer")
+                    return
+                }
+            }
+            try data.write(to: url, options: .atomic)
+        }
+        let player = try await makePlayer(librarySongs: catalog, sessionDirectory: directory, sessionStore: store)
+        player.setQueue(catalog, startAt: 3)
+        player.currentSong = catalog[3]
+        player.persistPlaybackSession()
+        for _ in 0..<200 where !writing.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(writing.withLock { $0 })
+        player.setQueue(catalog, startAt: 8)
+        player.currentSong = catalog[8]
+        let start = ProcessInfo.processInfo.systemUptime
+        player.handleAppWillResignActive()
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        release.signal()
+        XCTAssertLessThan(elapsed, 1.0)
+        let coordinator = player.playbackSessionPersistence
+        let outcome = await Task.detached { coordinator.drain() }.value
+        XCTAssertTrue(outcome.persisted(generation: player.playbackSessionPersistGeneration))
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertEqual(saved.queueSongIDs, catalog.map(\.id))
+        XCTAssertEqual(saved.currentSongID, catalog[8].id)
+        XCTAssertEqual(saved.currentIndex, 8)
+    }
+    #endif
 
     func testShuffledQueueRestoresShuffledInTheSameOrder() async throws {
         let catalog = songs(12)

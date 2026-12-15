@@ -2027,12 +2027,9 @@ extension AudioPlayerService {
             || hasConfigurationRecoveryActivityEvidence
             || hasMusicVideoSeekActivityEvidence
         syncPlaybackProgressFromEngine()
-        updateNowPlayingInfo()
-        // 退到后台后进程随时可能被挂起, 这一次会话快照必须在返回前落盘。
-        updatePlaybackState(flushPlaybackSessionImmediately: true)
-        // 有声书的位置同理 —— 它是按条目记的, 挂起时丢掉就要从上次自动保存
-        // 的地方重听。
-        flushSpokenWordPosition()
+        updateNowPlayingInfo(lyricsLineOnly: true)
+        updatePlaybackState(leavingForeground: true)
+        flushSpokenWordPosition(waitForWrites: false)
         // 挂起后进程可能被系统结束: 已经下到盘上的流先记成可信, 再开时接着用。
         checkpointStreamedBytesForPossibleTermination()
         // AVFAudio can stop the graph before delivering its interruption
@@ -2062,7 +2059,7 @@ extension AudioPlayerService {
         ) {
         case .preservePendingRecovery:
             currentTime = max(0, pendingRecoveryTime)
-            updateNowPlayingInfo()
+            updateNowPlayingInfo(lyricsLineOnly: true)
             updatePlaybackState()
             return
         case .synchronizeVisibleState:
@@ -2070,7 +2067,7 @@ extension AudioPlayerService {
         }
 
         syncPlaybackProgressFromEngine()
-        updateNowPlayingInfo()
+        updateNowPlayingInfo(lyricsLineOnly: true)
         updatePlaybackState()
     }
 

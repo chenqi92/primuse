@@ -121,7 +121,7 @@ extension AudioPlayerService {
             info[MPMediaItemPropertyTitle] = lyricsPresentation.title
             info[MPMediaItemPropertyArtist] = lyricsPresentation.artist
             info[MPNowPlayingInfoPropertyPlaybackRate] = projection.playbackRate
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime
+            if !isLiveRadio { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime }
             mediaRemote.nowPlayingInfo = info
             logCarPlayNowPlayingSnapshot(info, event: "publish.lyrics")
             cachedNowPlayingInfo = info

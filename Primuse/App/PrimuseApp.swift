@@ -500,11 +500,12 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         MacUIPreferences.shared.applyOnLaunch()
     }
 
-    /// ⌘Q 退出时窗口不一定先失去焦点(失焦才会走 `handleAppWillResignActive`),
-    /// 有声书听到哪里、播放会话(队列、位置、随机与循环)都要在这里写掉;会话平时在后台写,退出时等不到。
+    /// ⌘Q 不一定先失去焦点，退出前等听书进度、电台历史与播放会话写完。
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppServices.shared.playerService.flushSpokenWordPosition()
+            RadioTitleHistoryStore.sharedIfLoaded?.flush()
+            AppServices.shared.radioStationsStore.flushPendingPersist()
             AppServices.shared.playerService.persistPlaybackSession(flushImmediately: true)
             // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
@@ -2216,7 +2217,7 @@ struct PrimuseApp: App {
                     AlbumRecommendationService.shared.setRefreshSuspended(phase == .background, for: .applicationBackground)
                 }
                 #endif
-                .onChange(of: scenePhase) { _, newPhase in
+                .onChange(of: scenePhase) { previousPhase, newPhase in
                     metadataBackfill.readingConfigurationChanged()
                     serverCatalogAutoRefresh.setApplicationActive(newPhase == .active)
                     #if os(iOS) || os(macOS)
@@ -2250,7 +2251,7 @@ struct PrimuseApp: App {
                             phase: .inactive,
                             isPlaybackActive: playerService.isPlaybackActive
                         )
-                        playerService.handleAppWillResignActive()
+                        if previousPhase == .active { playerService.handleAppWillResignActive() }
                         #else
                         // Window focus changes map to inactive on macOS and are
                         // not an iOS scene-watchdog transition. Keep long-running
@@ -2258,22 +2259,20 @@ struct PrimuseApp: App {
                         playerService.handleAppWillResignActive()
                         musicLibrary.persistNow()
                         #endif
-                        // Every platform: a coalesced source counter must not
-                        // wait out its window once the scene is leaving.
+                        // 离开前台时立即提交攒下的计数和电台记录。
                         sourcesStore.flushCoalescedPersist()
-                        // 电台的最近收听时间同理，攒着的现在写掉。
-                        radioStationsStore.flushPendingPersist()
-                        RadioTitleHistoryStore.shared.flush()
+                        radioStationsStore.flushPendingPersist(waitForWrites: false)
+                        RadioTitleHistoryStore.sharedIfLoaded?.flush(waitForWrites: false)
 
                     case .background:
                         // Every platform: flush the coalesced source counters
                         // before the scene is gone.
                         sourcesStore.flushCoalescedPersist()
-                        radioStationsStore.flushPendingPersist()
-                        RadioTitleHistoryStore.shared.flush()
+                        radioStationsStore.flushPendingPersist(waitForWrites: false)
+                        RadioTitleHistoryStore.sharedIfLoaded?.flush(waitForWrites: false)
                         AppServices.shared.palveniConnectSceneDidEnterBackground()
                         #if os(iOS)
-                        AppServices.shared.holdBackgroundTimeUntilCatalogWritesCommit()
+                        AppServices.shared.holdBackgroundTimeUntilSceneWritesCommit()
                         // 主屏幕快捷菜单按现在的状态重新登记(「继续播放」写着这首歌)。
                         HomeScreenQuickActionCenter.shared.publishShortcutItems()
                         // Only iOS suspends the process, and it can do so while

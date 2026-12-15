@@ -455,9 +455,7 @@ extension AudioPlayerService {
     ) {
         let signpost = PrimuseSignposts.hitch.beginInterval("player.sessionPersist")
         defer { PrimuseSignposts.hitch.endInterval("player.sessionPersist", signpost) }
-        // 退到后台这类切换必须在返回前把在飞的写入排干。下面的提前返回(正在
-        // 恢复 / 空状态还不允许清空)都不会再提交新请求, 但上一次
-        // save 可能还停在后台任务里, 而进程马上就要被挂起。
+        // 同步退出时即使没有新请求也要排完先前的写入。iOS 切后台由场景的后台任务等待。
         var didDrainSynchronously = false
         defer {
             if flushImmediately, !didDrainSynchronously {
@@ -541,8 +539,7 @@ extension AudioPlayerService {
         didDrainSynchronously = flushImmediately
     }
 
-    /// 把最新状态交给后台写入协调器。`flushImmediately` 只给退到后台这类
-    /// 生命周期切换用: 那一刻进程可能马上被挂起, 必须在返回前落盘。
+    /// 把最新状态交给后台写入协调器，同步退出时才等待落盘。
     private func submitPlaybackSessionPersistence(
         _ request: PlaybackSessionPersistenceRequest,
         flushImmediately: Bool,
@@ -606,10 +603,10 @@ extension AudioPlayerService {
         #endif
     }
 
-    func updatePlaybackState(flushPlaybackSessionImmediately: Bool = false) {
+    func updatePlaybackState(leavingForeground: Bool = false) {
         PlaybackResourcePriorityController.shared.updateActivePlayback(isPlaying: isPlaying)
-        persistPlaybackSession(clearWhenEmpty: currentSong == nil, flushImmediately: flushPlaybackSessionImmediately)
         #if os(macOS)
+        persistPlaybackSession(clearWhenEmpty: currentSong == nil, flushImmediately: leavingForeground)
         if widgetLyricsPublisher == nil, let sourceManager {
             widgetLyricsPublisher = MacWidgetLyricsPublisher(
                 state: { [weak self] in
@@ -650,8 +647,7 @@ extension AudioPlayerService {
         }
         return
         #else
-        // 非 macOS 分支整段(封面写盘 + RecentAlbums + PlaybackState)都在
-        // 主 actor 上同步跑, 每次切歌 / gapless / 交叉淡入边界各一次。
+        persistPlaybackSession(clearWhenEmpty: currentSong == nil)
         let widgetPublishSignpost = PrimuseSignposts.hitch.beginInterval("player.widgetPublish")
         defer { PrimuseSignposts.hitch.endInterval("player.widgetPublish", widgetPublishSignpost) }
         #if os(iOS)

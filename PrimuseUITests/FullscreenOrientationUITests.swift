@@ -39,6 +39,45 @@ final class FullscreenOrientationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Exit full-screen effect"].waitForNonExistence(timeout: 5))
     }
 
+    func testWordTimedLyricsRemainInteractiveAcrossSceneChanges() {
+        let app = orientationApp()
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        restoreHomeAfterTest(app)
+        app.launchArguments = orientationArguments(effect: "kineticLyrics", placesToggle: false)
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "lyrics"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_PLAYING"] = "1"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_WORD_LYRICS"] = "1"
+        func lyricsButton(_ label: String) -> XCUIElement {
+            // 歌词页的整行标题也叫「Hide lyrics」。选工具栏按钮，避开系统顶部滚回首行的手势区。
+            let matches = app.buttons.matching(identifier: label)
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                matches.allElementsBoundByIndex.contains { $0.isHittable }
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, label)
+            return matches.allElementsBoundByIndex.filter(\.isHittable).min { $0.frame.width < $1.frame.width }
+                ?? matches.firstMatch
+        }
+        for count in [17, 47] {
+            app.launchEnvironment["PRIMUSE_EVIDENCE_LYRIC_LINES"] = String(count)
+            app.launch()
+            XCTAssertTrue(app.buttons["Hide lyrics"].firstMatch.waitForExistence(timeout: 20))
+            for cycle in 0..<4 {
+                let visible = cycle.isMultiple(of: 2)
+                settings.activate()
+                let background = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let state = app.state
+                    return state == .runningBackground || state == .runningBackgroundSuspended
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 5), .completed,
+                               "lines=\(count) cycle=\(cycle) state=\(app.state.rawValue)")
+                app.activate()
+                lyricsButton(visible ? "Hide lyrics" : "Show lyrics").tap()
+                _ = lyricsButton(visible ? "Show lyrics" : "Hide lyrics")
+            }
+            app.terminate()
+        }
+    }
+
     /// 横竖屏切换是「播放页按钮」里的一颗,默认哪儿都没摆:全屏效果页上没有,摆上才出现。
     func testFullscreenShowsTheOrientationToggleOnlyWhenPlaced() {
         let app = orientationApp()
@@ -78,7 +117,11 @@ final class FullscreenOrientationUITests: XCTestCase {
         ]
         app.launch()
         let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
-        XCTAssertTrue(mini.waitForExistence(timeout: 20))
+        // 开场期间辅助功能树已包含迷你条，等它能响应点击再记下初始位置。
+        let readyToOpen = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            mini.exists && mini.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [readyToOpen], timeout: 20), .completed)
         let frame = mini.frame
         let originalTap = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
@@ -100,7 +143,6 @@ final class FullscreenOrientationUITests: XCTestCase {
             originalTap.tap()
             checkBar(covered: true)
         }
-        XCTAssertTrue(mini.isHittable)
         open()
         pull(64, velocity: .slow, hold: 0.3)
         checkBar(covered: true)

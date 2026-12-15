@@ -601,14 +601,14 @@ extension AppServices {
 }
 
 #if os(iOS)
-/// 退后台时向系统要的一小段后台时间, 撑到已入队的目录写入落盘(`holdBackgroundTimeUntilCatalogWritesCommit`)。
+/// 在系统允许的后台时间内排完目录、播放会话、听书进度和电台记录。
 @MainActor
-private final class CatalogWriteBackgroundAssertion {
+private final class SceneWriteBackgroundAssertion {
     private var identifier = UIBackgroundTaskIdentifier.invalid
     private var expired = false
 
     func begin() {
-        let started = UIApplication.shared.beginBackgroundTask(withName: "primuse.catalog-writes") { [self] in
+        let started = UIApplication.shared.beginBackgroundTask(withName: "primuse.scene-writes") { [self] in
             MainActor.assumeIsolated { self.expire() }
         }
         // 到期回调在 begin 返回之前就来过: 这条断言当场放掉。
@@ -632,16 +632,30 @@ private final class CatalogWriteBackgroundAssertion {
 }
 
 extension AppServices {
-    /// 场景进入后台时调用: 目录写入排在后台队列里, 进程挂起后又被系统直接结束的话, 没做完的一批就丢了。
-    /// 先要一段后台时间, 等队列做完(或系统收回时间)再放掉; 不阻塞主线程。
-    func holdBackgroundTimeUntilCatalogWritesCommit() {
-        let assertion = CatalogWriteBackgroundAssertion()
+    /// inactive 也发生在回前台的途中。只在真正进后台时保护已入队的写入，
+    /// 包括恢复中没生成新快照、但前一次保存还在写文件的情况。
+    func holdBackgroundTimeUntilSceneWritesCommit() {
+        let assertion = SceneWriteBackgroundAssertion()
         assertion.begin()
         let library = musicLibrary
+        let session = playerService.playbackSessionPersistence
+        let playback = Task.detached(priority: .utility) { session.drain() }
+        let spoken = SpokenWordStore.shared
+        let radio = RadioTitleHistoryStore.sharedIfLoaded?.localWrites
+        let stations = radioStationsStore.stationWrites
+        let played = radioStationsStore.playedWrites
         Task { @MainActor in
+            defer { assertion.end() }
+            async let progress: Void = spoken.finishSceneWrites()
+            async let titles: Void? = radio?.finishPendingWrites()
+            async let radioList: Void = stations.finishPendingWrites()
+            async let playTimes: Void = played.finishPendingWrites()
             let committed = await library.commitQueuedCatalogWrites()
             if !committed { plog("catalog writes not fully committed before leaving the foreground") }
-            assertion.end()
+            if let failure = await playback.value.failureDescription {
+                plog("Playback session persist failed: \(failure)")
+            }
+            _ = await (progress, titles, radioList, playTimes)
         }
     }
 }

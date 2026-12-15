@@ -2,7 +2,7 @@
 Primuse/App/AppServices.swift	3331
 Primuse/App/CarPlaySceneDelegate.swift	2891
 Primuse/App/PlayMediaIntentHandler.swift	1547
-Primuse/App/PrimuseApp.swift	3621
+Primuse/App/PrimuseApp.swift	3620
 Primuse/Services/AI/MusicIntelligenceService.swift	4940
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2688
@@ -11,10 +11,10 @@ Primuse/Services/AppleMusic/AppleMusicService.swift	1660
 Primuse/Services/Audio/AudioCacheManager.swift	3774
 Primuse/Services/Audio/AudioCacheSyncService.swift	2055
 Primuse/Services/Audio/AudioEngine.swift	2684
-Primuse/Services/Audio/AudioPlayerService+Casting.swift	3104
+Primuse/Services/Audio/AudioPlayerService+Casting.swift	3101
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
-Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1100
-Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1856
+Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1096
+Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1852
 Primuse/Services/Audio/AudioPlayerService.swift	9525
 Primuse/Services/Audio/CloudPlaybackSource.swift	3101
 Primuse/Services/Audio/KaraokeSession.swift	1325
@@ -27,7 +27,7 @@ Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	8911
 Primuse/Services/Library/MusicLibrary.swift	15950
 Primuse/Services/Library/ScanService.swift	6773
-Primuse/Services/Library/SpokenWordStore.swift	1282
+Primuse/Services/Library/SpokenWordStore.swift	1281
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1007
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
@@ -164,7 +164,7 @@ PrimuseKit/Sources/PrimuseKit/Models/LyricLine.swift	3709
 PrimuseKit/Sources/PrimuseKit/Models/Song.swift	1554
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncIndex.swift	2085
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncState.swift	1844
-PrimuseKit/Sources/PrimuseKit/Playback/PlaybackSessionSnapshot.swift	1070
+PrimuseKit/Sources/PrimuseKit/Playback/PlaybackSessionSnapshot.swift	1065
 PrimuseKit/Sources/PrimuseKit/Podcast/PodcastFeedParser.swift	1089
 PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	1029
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215

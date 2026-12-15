@@ -592,7 +592,7 @@ extension AudioPlayerService {
     /// Stores where the listener is. `force` is used for the events that must
     /// not wait for the autosave window — pause, stop, track change and
     /// leaving the foreground.
-    func rememberSpokenWordPosition(force: Bool = false) {
+    func rememberSpokenWordPosition(force: Bool = false, waitForWrite: Bool = true) {
         guard currentItemIsSpokenWord, let song = currentSong else { return }
         // A resume seek has not landed yet, so the clock is still reporting
         // the opening of the file. Writing that would erase the position.
@@ -619,18 +619,14 @@ extension AudioPlayerService {
             reportSpokenWordFinishedToServer(song)
         }
         spokenWordLocalTouchAt = Date()
-        // Straight to disk: a crash or a kill without a background transition
-        // must not also lose the debounce window. One small write per
-        // autosave interval, the same count the debounce would have made.
-        SpokenWordStore.shared.persistLocally()
+        // 直接排入写盘队列，跳过去抖窗口。自动保存、场景切换不等待磁盘。
+        SpokenWordStore.shared.persistLocally(waitForWrite: force && waitForWrite)
         pushServerSpokenWordPosition(song: song, position: position, duration: resolvedDuration, force: force)
     }
 
-    /// Writes through to disk as well. Used when the app is backgrounded or
-    /// terminated, where the debounced save would never run.
-    func flushSpokenWordPosition() {
-        rememberSpokenWordPosition(force: true)
-        SpokenWordStore.shared.flush()
+    func flushSpokenWordPosition(waitForWrites: Bool = true) {
+        rememberSpokenWordPosition(force: true, waitForWrite: false)
+        SpokenWordStore.shared.flush(waitForWrites: waitForWrites)
         SpokenWordSmartSpeedSavings.shared.persist()
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PrimuseKit
 
@@ -49,6 +50,52 @@ struct OrderedFileWriterTests {
         writer.write(to: url) { Data("fresh".utf8) }
         writer.drain()
         #expect(text(at: url) == "fresh")
+    }
+
+    @Test("Slow and failed writes cannot replace later snapshots")
+    @MainActor
+    func newestSnapshotWins() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("progress.json")
+        let writer = LatestSnapshotFileWriter(url: url)
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        writer.enqueue {
+            #expect(!Thread.isMainThread)
+            started.withLock { $0 = true }
+            #expect(release.wait(timeout: .now() + 4) == .success)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        for _ in 0..<200 where !started.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        let ready = started.withLock { $0 }
+        #expect(ready)
+        writer.enqueue {
+            Issue.record("A superseded snapshot should not be encoded")
+            return Data("stale".utf8)
+        }
+        writer.enqueue { Data("new".utf8) }
+        release.signal()
+        await writer.finishPendingWrites()
+        #expect(text(at: url) == "new")
+    }
+
+    @Test("Failed snapshot is retried on flush, a completed one is not rewritten")
+    func retryFailedSnapshot() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = directory.appendingPathComponent("missing")
+        let url = folder.appendingPathComponent("history.json")
+        let writer = LatestSnapshotFileWriter(url: url)
+        writer.enqueue { Data("retry".utf8) }
+        await writer.finishPendingWrites()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        writer.flush()
+        #expect(text(at: url) == "retry")
+        try Data("unchanged".utf8).write(to: url)
+        await writer.finishPendingWrites()
+        #expect(text(at: url) == "unchanged")
     }
 
     @Test("A file queued earlier is on disk before a later file is written")

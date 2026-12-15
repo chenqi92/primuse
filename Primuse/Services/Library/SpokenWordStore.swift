@@ -6,19 +6,8 @@ private let sharedClassificationSnapshotLock = OSAllocatedUnfairLock<SpokenWordC
     initialState: .empty
 )
 
-/// Keeps the two things spoken-word listening needs that music does not: which
-/// items are spoken word, and where each one was left off.
-///
-/// Classification itself is inference (`SpokenWordContentPolicy`) and is not
-/// stored — only the listener's explicit corrections are, so a re-scan or a
-/// genre fix never fights a stale flag. Positions are per item rather than per
-/// session: a book is listened to across days with music in between, and the
-/// single playback-session snapshot cannot express that.
-///
-/// Positions, finished marks, bookmarks, per-book speeds and kind corrections
-/// follow the listener to their other devices through the key-value store
-/// (`SpokenWordSyncPolicy` merges; every entry is last-writer-wins with
-/// tombstones for removals). The local JSON file stays the source of truth.
+/// 分类只保存用户的明确修正，推断随标签变化。续听进度按条目保存，独立于当前播放队列。
+/// 以本机 JSON 为准，通过 SpokenWordSyncPolicy 合并其他设备的修改和删除记录。
 @MainActor
 @Observable
 final class SpokenWordStore {
@@ -44,8 +33,7 @@ final class SpokenWordStore {
     /// 服务端确认或 iCloud 带回的收听位置。只在本机保存来源，重启后仍能识别远端续播；
     /// 本机后续播放或手动修改改变时间戳后，这份确认即失效。
     @ObservationIgnored private var remoteListeningAt: [String: Date] = [:]
-    /// Bumped on every change so views and the library aggregation can depend
-    /// on one cheap value instead of observing two dictionaries.
+    /// 供视图观察的内容修订号，不包括仅变更删除时间戳的情况。
     @ObservationIgnored private(set) var revision = 0
     /// 归类、标签、书签、速度或归档使用这一项，不随自动保存的进度和完成标记刷新。
     @ObservationIgnored private(set) var nonProgressRevision = 0
@@ -55,8 +43,9 @@ final class SpokenWordStore {
     /// 「自动归为环境音」的规则:单独一个 iCloud 键值(`AmbientSoundRules.storageKey`),只经 `setAmbientRules` 与同步改。
     var ambientRules = AmbientSoundRules.empty
 
-    private let storeURL: URL
-    private var saveTask: Task<Void, Never>?
+    let localWrites: LatestSnapshotFileWriter
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var saveGeneration: UInt64 = 0
     let syncsThroughICloud: Bool
     /// 分书用的网盘 / UPnP 目录要不要存到本机、启动时读回(`loadBookItemFolders`)。
     /// 只有手机、Mac 上的 `shared`:电视自己存着同一份目录(`TVStore` 的 folder-*.json),
@@ -76,7 +65,7 @@ final class SpokenWordStore {
         persistsBookItemFolders = storeURL == nil
         #endif
         if let storeURL {
-            self.storeURL = storeURL
+            localWrites = LatestSnapshotFileWriter(url: storeURL)
         } else {
             #if os(tvOS)
             let base = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
@@ -86,7 +75,7 @@ final class SpokenWordStore {
                 .appendingPathComponent("Primuse", isDirectory: true)
             #endif
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            self.storeURL = base.appendingPathComponent("spoken_word.json")
+            localWrites = LatestSnapshotFileWriter(url: base.appendingPathComponent("spoken_word.json"))
         }
         load()
         loadTaggedFolderFiles()
@@ -159,7 +148,7 @@ extension SpokenWordStore {
         }
     }
 
-    private struct Payload: Codable {
+    private struct Payload: Codable, Sendable {
         var overrides: [String: String]
         var positions: [String: StoredPosition]
         var bookmarks: [String: [SpokenWordBookmark]]?
@@ -289,7 +278,7 @@ extension SpokenWordStore {
     }
 
     private var taggedFolderFilesURL: URL {
-        storeURL.deletingLastPathComponent().appendingPathComponent("spoken_word_folder_files.json")
+        localWrites.url.deletingLastPathComponent().appendingPathComponent("spoken_word_folder_files.json")
     }
 
     private func taggedFolderFiles(folders: [String: [String: ListeningContentKind]]) -> [String: [String: ListeningContentKind]] {
@@ -1016,7 +1005,7 @@ extension SpokenWordStore {
                 || ledger.rateChangedAt[bookID] != nil || ledger.unarchivedAt[bookID] != nil
         }
         guard affected else { return }
-        let state = SpokenWordSyncPolicy.state(from: localRecords)
+        let state = SpokenWordSyncPolicy.state(from: makeRecords())
         let carried = SpokenWordSyncPolicy.carryingBookState(state, renames: renames)
         guard carried != state else { return }
         adopt(carried)
@@ -1061,7 +1050,7 @@ extension SpokenWordStore {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: storeURL),
+        guard let data = try? Data(contentsOf: localWrites.url),
               let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return }
         overrides = SpokenWordOverrideStorage.overrides(
             from: payload.overrides,
@@ -1078,30 +1067,40 @@ extension SpokenWordStore {
     }
 
     private func scheduleSave() {
+        saveGeneration &+= 1
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            self?.persistLocally(waitForWrite: false)
         }
     }
 
-    /// Writes the local file now, without the two-second debounce and without
-    /// touching iCloud. The player calls it with each listening position, so
-    /// a crash loses at most one autosave interval, not that plus the debounce.
-    func persistLocally() {
-        saveTask?.cancel()
-        saveTask = nil
-        saveNow()
+    /// 主线程只取快照，覆盖项转换、远端时间戳校验和编码都在写入队列完成。
+    func persistLocally(waitForWrite: Bool = true) {
+        if let pending = saveTask {
+            pending.cancel()
+            saveTask = nil
+            localWrites.enqueue { [overrides, positions, bookmarks, finishedAt, bookRates, archivedAt, ledger, remoteListeningAt] in
+                let confirmed = remoteListeningAt.filter { id, stamp in
+                    [positions[id]?.updatedAt, finishedAt[id], ledger.positionClearedAt[id], ledger.unfinishedAt[id]]
+                        .compactMap { $0 }.max() == stamp
+                }
+                return try JSONEncoder().encode(Payload(
+                    overrides: SpokenWordOverrideStorage.storedValues(overrides), positions: positions, bookmarks: bookmarks,
+                    finishedAt: finishedAt, bookRates: bookRates, archivedAt: archivedAt,
+                    podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides).sorted(),
+                    ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides).sorted(),
+                    ledger: ledger, remoteListeningAt: confirmed
+                ))
+            }
+        }
+        if waitForWrite { localWrites.flush() }
     }
 
-    /// Writes immediately. Used when the app is about to lose the foreground,
-    /// where a debounced save would never run.
-    func flush() {
-        saveTask?.cancel()
-        saveTask = nil
-        saveNow()
-        if pendingCloudUrgency != nil { pushToCloudNow() }
+    func flush(waitForWrites: Bool = true) {
+        if waitForWrites, pendingCloudUrgency != nil { pushToCloudNow() }
+        persistLocally(waitForWrite: waitForWrites)
         if let pending = bookItemFolderSaveTask {
             pending.cancel()
             bookItemFolderSaveTask = nil
@@ -1109,45 +1108,51 @@ extension SpokenWordStore {
         }
     }
 
-    private func saveNow() {
-        let payload = Payload(
-            overrides: storedOverrideValues, positions: positions, bookmarks: bookmarks,
-            finishedAt: finishedAt, bookRates: bookRates, archivedAt: archivedAt,
-            podcastSongIDs: podcastOverrideIDs.sorted(),
-            ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides).sorted(),
-            ledger: ledger, remoteListeningAt: remoteListeningAt.filter { lastChange(forSongID: $0.key) == $0.value }
-        )
-        guard let data = try? JSONEncoder().encode(payload) else { return }
-        try? data.write(to: storeURL, options: .atomic)
-    }
-
     // MARK: - iCloud
 
-    private var localRecords: SpokenWordLocalRecords {
-        SpokenWordLocalRecords(
-            positions: positions.mapValues { .init(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt) },
-            finishedAt: finishedAt, bookmarks: bookmarks, overrides: storedOverrideValues,
-            bookRates: bookRates, archivedAt: archivedAt, podcastSongIDs: podcastOverrideIDs,
-            ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides), ledger: ledger
-        )
+    private var makeRecords: @Sendable () -> SpokenWordLocalRecords {
+        { [positions, finishedAt, bookmarks, overrides, bookRates, archivedAt, ledger] in
+            SpokenWordLocalRecords(
+                positions: positions.mapValues { .init(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt) },
+                finishedAt: finishedAt, bookmarks: bookmarks, overrides: SpokenWordOverrideStorage.storedValues(overrides),
+                bookRates: bookRates, archivedAt: archivedAt, podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides),
+                ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides), ledger: ledger
+            )
+        }
     }
 
-    /// Kind corrections as they are written to disk and to iCloud. A podcast
-    /// goes down as spoken word — all a version without podcasts knows, so it
-    /// keeps the item off its music lists instead of dropping the correction —
-    /// with the podcast part kept apart (`podcastOverrideIDs`). 环境音照同样的做法写成音乐,
-    /// 另带一份环境音清单(`SpokenWordOverrideStorage`)。
-    private var storedOverrideValues: [String: String] {
-        SpokenWordOverrideStorage.storedValues(overrides)
+    func finishSceneWrites() async {
+        if pendingCloudUrgency != nil {
+            cloudPushTask?.cancel()
+            cloudPushTask = nil
+            pendingCloudUrgency = nil
+            let applied = await mergeBeforeBackgroundUpload(read: { UserDefaults.standard.data(forKey: Self.cloudStorageKey) },
+                                                            publish: publish)
+            if !applied { scheduleCloudPush(.prompt) }
+            persistLocally(waitForWrite: false)
+        }
+        await localWrites.finishPendingWrites()
+        await bookItemFolderWriteTask?.value
     }
 
-    private var podcastOverrideIDs: Set<String> {
-        SpokenWordOverrideStorage.podcastIDs(overrides)
+    /// 合并期间自己或另一台设备可能已经前进。两份输入都没变才能回写，否则重新排队。
+    func mergeBeforeBackgroundUpload(read: () -> Data?, publish: (Data) -> Void) async -> Bool {
+        let generation = saveGeneration
+        let snapshot = makeRecords
+        let data = read()
+        let result = await Task.detached(priority: .utility) {
+            let remote = SpokenWordSyncPolicy.decode(data) ?? .empty
+            let merged = SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: snapshot()), remote)
+            let now = Date()
+            return (SpokenWordSyncPolicy.retained(merged, now: now), Self.uploadData(merged, over: remote, now: now))
+        }.value
+        guard !Task.isCancelled, read() == data, generation == saveGeneration else { return false }
+        adopt(result.0)
+        if let upload = result.1 { publish(upload) }
+        return true
     }
 
-    /// Batches pushes: a position alone waits up to a minute and a half (it
-    /// moves every 15 s while a book plays), a deliberate change goes within
-    /// seconds. `flush()` sends whatever is pending right away.
+    /// 进度攒 90 秒，手动操作几秒内提交。
     private func scheduleCloudPush(_ urgency: CloudUrgency) {
         guard syncsThroughICloud else { return }
         if let pending = pendingCloudUrgency, pending >= urgency, cloudPushTask != nil { return }
@@ -1161,8 +1166,7 @@ extension SpokenWordStore {
         }
     }
 
-    /// Merges with whatever the cloud copy holds first, so a push never
-    /// replaces another device's entries it has not seen.
+    /// 先合并云端，保留其他设备写入的记录。
     private func pushToCloudNow() {
         cloudPushTask?.cancel()
         cloudPushTask = nil
@@ -1171,12 +1175,9 @@ extension SpokenWordStore {
         let remote = SpokenWordSyncPolicy.decode(
             UserDefaults.standard.data(forKey: Self.cloudStorageKey)
         ) ?? .empty
-        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: localRecords), remote), over: remote)
+        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: makeRecords()), remote), over: remote)
     }
 
-    /// The cloud copy changed (another device pushed, or sync was switched
-    /// on): take what it has that this device does not, and push back only
-    /// if this device has something it lacks.
     private func mergeCloudCopy() {
         guard let remote = SpokenWordSyncPolicy.decode(
             UserDefaults.standard.data(forKey: Self.cloudStorageKey)
@@ -1185,7 +1186,7 @@ extension SpokenWordStore {
     }
 
     func mergeCloudState(_ remote: SpokenWordSyncState) {
-        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: localRecords), remote), over: remote)
+        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: makeRecords()), remote), over: remote)
         var confirmed = false
         // 完成标记也可能是手动设置的；只有云端位置与合并后的最新收听记录一致才确认来源。
         for (songID, register) in remote.positions {
@@ -1203,13 +1204,11 @@ extension SpokenWordStore {
         }
     }
 
-    /// Keeps the merge here and uploads it within the key-value store's room.
-    /// Only the upload is cut to size: cutting this device's own copy to the
-    /// upload's limits deleted the oldest kind corrections on every device.
+    /// 只裁剪上传副本，保留本机完整的分类修正。
     private func settle(_ merged: SpokenWordSyncState, over remote: SpokenWordSyncState) {
         let now = Date()
         adopt(SpokenWordSyncPolicy.retained(merged, now: now))
-        publish(SpokenWordSyncPolicy.pruned(merged, now: now), over: remote)
+        if syncsThroughICloud, let data = Self.uploadData(merged, over: remote, now: now) { publish(data) }
     }
 
     /// Replaces the local dictionaries with a merged state when it differs.
@@ -1252,12 +1251,12 @@ extension SpokenWordStore {
         }
     }
 
-    /// Writes the upload document and pushes it, unless the cloud already
-    /// holds exactly that.
-    private func publish(_ merged: SpokenWordSyncState, over remote: SpokenWordSyncState) {
-        guard syncsThroughICloud else { return }
-        let upload = SpokenWordSyncPolicy.uploadState(merged)
-        guard upload != remote, let data = SpokenWordSyncPolicy.encode(upload) else { return }
+    private nonisolated static func uploadData(_ merged: SpokenWordSyncState, over remote: SpokenWordSyncState, now: Date) -> Data? {
+        let upload = SpokenWordSyncPolicy.uploadState(SpokenWordSyncPolicy.pruned(merged, now: now))
+        return upload == remote ? nil : SpokenWordSyncPolicy.encode(upload)
+    }
+
+    private func publish(_ data: Data) {
         UserDefaults.standard.set(data, forKey: Self.cloudStorageKey)
         CloudKVSSync.shared.markChanged(key: Self.cloudStorageKey)
     }

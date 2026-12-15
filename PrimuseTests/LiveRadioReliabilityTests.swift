@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -189,6 +190,77 @@ final class LiveRadioReliabilityTests: XCTestCase {
         XCTAssertTrue(player.handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: true))
         XCTAssertEqual(player.radioReconnectAttempt, 0)
         XCTAssertNotNil(player.radioReconnectTask)
+    }
+
+    func testRadioSceneSaveSurvivesSlowAndUnavailableStorageWithoutRevivingClearedStations() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.json")
+        let store = RadioTitleHistoryStore(storeURL: url)
+        let track = RadioLiveMetadata(
+            title: RadioStreamTitle(rawText: "Artist - Track", artist: "Artist", title: "Track"),
+            artworkURL: nil, homepageURL: nil
+        )
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        store.localWrites.enqueue {
+            started.withLock { $0 = true }
+            if release.wait(timeout: .now() + 5) != .success { XCTFail("Scene waited for radio history") }
+            return Data("{}".utf8)
+        }
+        for _ in 0..<200 where !started.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        let ready = started.withLock { $0 }
+        XCTAssertTrue(ready)
+        let start = ProcessInfo.processInfo.systemUptime
+        store.record(track, stationID: "old")
+        store.flush(waitForWrites: false)
+        store.clear(stationID: "old")
+        store.record(track, stationID: "retained")
+        store.flush(waitForWrites: false)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        release.signal()
+        XCTAssertLessThan(elapsed, 1)
+        await store.localWrites.finishPendingWrites()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store.flush()
+        let restored = RadioTitleHistoryStore(storeURL: url)
+        XCTAssertTrue(restored.entries(forStationID: "old").isEmpty)
+        XCTAssertEqual(restored.entries(forStationID: "retained").map(\.title), ["Track"])
+    }
+
+    func testStationUpdatesAndRecentPlayTimesSurviveUnavailableStorage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("stations.json")
+        let store = RadioStationsStore(storeURL: url)
+        let station = RadioStation(id: "test-fm", name: "Test FM", streamURL: "https://example.com/stream.aac", streamFormat: .aac)
+        let initial = Date(timeIntervalSince1970: 1_700_000_000)
+        store.upsertFromRemote(station)
+        store.markPlayed(station.id, at: initial)
+        store.flushPendingPersist(waitForWrites: false)
+        await store.stationWrites.finishPendingWrites()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store.flushPendingPersist()
+        XCTAssertEqual(RadioStationsStore(storeURL: url).station(id: station.id)?.lastPlayedAt, initial)
+        let original = try Data(contentsOf: url)
+
+        let playedURL = store.playedWrites.url
+        try FileManager.default.createDirectory(at: playedURL, withIntermediateDirectories: false)
+        let latest = initial.addingTimeInterval(20)
+        store.markPlayed(station.id, at: latest)
+        store.flushPendingPersist(waitForWrites: false)
+        await store.playedWrites.finishPendingWrites()
+        try FileManager.default.removeItem(at: playedURL)
+        store.flushPendingPersist()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        let restored = RadioStationsStore(storeURL: url)
+        XCTAssertEqual(restored.station(id: station.id)?.lastPlayedAt, latest)
+        restored.markPlayed(station.id, at: latest.addingTimeInterval(10))
+        restored.flushPendingPersist(waitForWrites: false)
+        restored.reloadFromDisk()
+        XCTAssertEqual(restored.station(id: station.id)?.lastPlayedAt, latest.addingTimeInterval(10))
     }
 
     func testRadioTitleHistoryStoreClearsMultipleDeletedStationIDs() {

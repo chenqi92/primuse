@@ -15,25 +15,31 @@ import PrimuseKit
 final class RadioTitleHistoryStore {
     private(set) var log: [String: RadioStationHeardTitles] = [:]
 
-    @ObservationIgnored private let storeURL: URL
+    let localWrites: LatestSnapshotFileWriter
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     /// `storeURL` 给测试用；应用里用 `shared`。
     init(storeURL: URL? = nil) {
         if let storeURL {
-            self.storeURL = storeURL
+            localWrites = LatestSnapshotFileWriter(url: storeURL)
         } else {
             let base = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
                 .appendingPathComponent("Primuse", isDirectory: true)
             try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            self.storeURL = base.appendingPathComponent("radio-title-history.json")
+            localWrites = LatestSnapshotFileWriter(url: base.appendingPathComponent("radio-title-history.json"))
         }
         load()
     }
 }
 
 extension RadioTitleHistoryStore {
-    static let shared = RadioTitleHistoryStore()
+    /// 只听音乐时，切后台不应为了确认没有待写记录而去读全部电台历史。
+    private(set) static var sharedIfLoaded: RadioTitleHistoryStore?
+    static let shared: RadioTitleHistoryStore = {
+        let store = RadioTitleHistoryStore()
+        sharedIfLoaded = store
+        return store
+    }()
 
     /// 这个台听到过的标题，最新的在最前。
     func entries(forStationID stationID: String) -> [RadioHeardTitle] {
@@ -71,16 +77,17 @@ extension RadioTitleHistoryStore {
         scheduleSave()
     }
 
-    /// 立刻写盘。进后台、退出前调。
-    func flush() {
-        guard saveTask != nil else { return }
-        saveTask?.cancel()
-        saveTask = nil
-        saveNow()
+    func flush(waitForWrites: Bool = true) {
+        if let pending = saveTask {
+            pending.cancel()
+            saveTask = nil
+            enqueueSave()
+        }
+        if waitForWrites { localWrites.flush() }
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: storeURL) else { return }
+        guard let data = try? Data(contentsOf: localWrites.url) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let decoded = try? decoder.decode([String: RadioStationHeardTitles].self, from: data) else {
@@ -95,14 +102,15 @@ extension RadioTitleHistoryStore {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
             self?.saveTask = nil
-            self?.saveNow()
+            self?.enqueueSave()
         }
     }
 
-    private func saveNow() {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(log) else { return }
-        try? data.write(to: storeURL, options: .atomic)
+    private func enqueueSave() {
+        localWrites.enqueue { [log] in
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return try encoder.encode(log)
+        }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 在一条串行后台队列上编码并原子写盘。提交顺序就是落盘顺序：先排的写一定先落盘，
 /// 跨文件也一样；删除排在它之前的写之后，不会被晚到的旧写复活。
@@ -70,6 +71,50 @@ public final class OrderedFileWriter: Sendable {
     /// 等已经排上的写和删全部完成。同步读回文件、或判断文件在不在之前调用。
     public func drain() {
         queue.sync {}
+    }
+}
+
+/// 一份可完整替换的本机记录。只保留尚未开写的最新快照，编码与落盘期间不持锁。
+/// 写失败的快照留到下一次 flush 重试，有了较新状态就用新状态代替。
+public final class LatestSnapshotFileWriter: Sendable {
+    public let url: URL
+    private let queue = DispatchQueue(label: "com.welape.yuanyin.latest-snapshot", qos: .utility, autoreleaseFrequency: .workItem)
+    private let pending = OSAllocatedUnfairLock<(@Sendable () throws -> Data)?>(initialState: nil)
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    public func enqueue(_ encode: @escaping @Sendable () throws -> Data) {
+        pending.withLock { $0 = encode }
+        queue.async { self.writePending() }
+    }
+
+    /// 显式退出或马上要读回时才同步等待。
+    public func flush() {
+        queue.sync { writePending() }
+    }
+
+    public func finishPendingWrites() async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.writePending()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func writePending() {
+        let snapshot = pending.withLock { current in
+            defer { current = nil }
+            return current
+        }
+        guard let snapshot else { return }
+        do {
+            try snapshot().write(to: url, options: .atomic)
+        } catch {
+            pending.withLock { if $0 == nil { $0 = snapshot } }
+        }
     }
 }
 

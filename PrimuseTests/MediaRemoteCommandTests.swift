@@ -186,6 +186,36 @@ final class MediaRemoteCommandTests: XCTestCase {
         )
     }
 
+    #if os(iOS)
+    func testSceneChangesReplaceTrackMetadataAndKeepRadioFreeOfSeekTimes() async throws {
+        let (player, remote) = try makePlayer()
+        let tracks = [makeSong("first"), makeSong("second")]
+        player.setQueue(tracks, startAt: 0)
+        player.currentSong = tracks[0]
+        player.updateNowPlayingInfo()
+        player.handleAppWillResignActive()
+        player.currentIndex = 1
+        player.currentSong = tracks[1]
+        player.handleAppDidBecomeActive()
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackQueueIndex] as? Int, 1)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, tracks[1].title)
+        XCTAssertNotNil(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime])
+
+        let station = RadioStation(id: "station", name: "Talk FM", streamURL: "https://radio.example.com/talk.aac", streamFormat: .aac)
+        player.playbackKind = .liveRadio
+        player.currentRadioStation = station
+        player.currentSong = station.playbackSong
+        player.updateNowPlayingInfo()
+        player.handleAppWillResignActive()
+        player.handleAppDidBecomeActive()
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyIsLiveStream] as? Bool, true)
+        XCTAssertNil(remote.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration])
+        XCTAssertNil(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime])
+        let persistence = player.playbackSessionPersistence
+        _ = await Task.detached { persistence.drain() }.value
+    }
+    #endif
+
     func testShuffleAndRepeatCommandsSyncAvailabilityWithoutRepublishingNowPlayingInfo() async throws {
         let (player, mediaRemote) = try makePlayer()
         try await Task.sleep(for: .milliseconds(30))

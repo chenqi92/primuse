@@ -324,6 +324,7 @@ public enum PlaybackSessionRestorationPolicy {
 /// complete snapshot on disk.
 public struct PlaybackSessionStore: Sendable {
     public let url: URL
+    private let write: @Sendable (Data, URL) throws -> Void
 
     public init(fileManager: FileManager = .default) {
         #if os(tvOS)
@@ -331,13 +332,14 @@ public struct PlaybackSessionStore: Sendable {
         #else
         let base = fileManager.primuseDirectoryURL(for: .applicationSupportDirectory)
         #endif
-        url = base
+        self.init(url: base
             .appendingPathComponent("Primuse", isDirectory: true)
-            .appendingPathComponent("playback-session.json")
+            .appendingPathComponent("playback-session.json"))
     }
 
-    public init(url: URL) {
+    public init(url: URL, write: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) {
         self.url = url
+        self.write = write
     }
 
     public func load() throws -> PlaybackSessionSnapshot? {
@@ -356,7 +358,7 @@ public struct PlaybackSessionStore: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(snapshot).write(to: url, options: .atomic)
+        try write(encoder.encode(snapshot), url)
     }
 
     public func clear() throws {
@@ -398,15 +400,8 @@ public struct PlaybackSessionPersistenceOutcome: Sendable, Equatable {
     }
 }
 
-/// Keeps the JSON encode and the atomic write off the caller's thread while
-/// preserving the caller's ordering.
-///
-/// The caller captures its snapshot (on its own actor), hands it over with a
-/// monotonically increasing generation and then drains from a background task.
-/// Only the newest state is written: a request still waiting when a newer one
-/// arrives is superseded, and the newest request is always the one left on
-/// disk. `clear` travels the same path, so an empty-session clear can never be
-/// overtaken by an older in-flight save.
+/// 调用方只捕获快照并按递增代数入队，后台排空时只写最新状态。
+/// 清空和保存共用一条写入通道，旧的保存不会覆盖后来的清空。
 public final class PlaybackSessionPersistenceCoordinator: Sendable {
     private struct PendingRequest: Sendable {
         let generation: UInt64
