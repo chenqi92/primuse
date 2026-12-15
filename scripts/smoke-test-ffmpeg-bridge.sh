@@ -118,7 +118,15 @@ for library in libavutil libswresample libavcodec libavformat; do
   ln -s "$source_framework" "$RUNTIME_DIR/$library.framework"
 done
 
+av3a_objects=()
+for src in "$ROOT_DIR/Vendor/AV3A/"*.c "$ROOT_DIR/Primuse/Services/Audio/"AV3A*.{c,m}; do
+  object="$SMOKE_DIR/$(basename "$src").o"
+  xcrun clang -fobjc-arc -O2 -ffp-contract=off -F "$RUNTIME_DIR" -c "$src" -o "$object"
+  av3a_objects+=("$object")
+done
+
 xcrun clang -fobjc-arc \
+  "${av3a_objects[@]}" \
   -framework Foundation -framework AVFoundation -framework AudioToolbox \
   -F "$RUNTIME_DIR" \
   -framework libavformat -framework libavcodec -framework libswresample -framework libavutil \
@@ -149,7 +157,7 @@ xcrun swiftc -parse-as-library -I "$KIT_BIN" -L "$KIT_BIN" -lPrimuseKit \
   "$ROOT_DIR/Primuse/Utilities/Extensions/AVAudioConverter+PlaybackResampling.swift" \
   "$ROOT_DIR/Primuse/Services/Audio/FFmpegAudioDecoder.swift" \
   "$ROOT_DIR/scripts/smoke/FFmpegWorkerTimeoutSmoke.swift" \
-  "$SMOKE_DIR/FFmpegDecoderBridge.o" \
+  "$SMOKE_DIR/FFmpegDecoderBridge.o" "${av3a_objects[@]}" \
   -o "$SMOKE_DIR/ffmpeg-worker-timeout-smoke"
 
 if [[ "${SMOKE_BUILD_ONLY:-0}" == 1 ]]; then exit 0; fi

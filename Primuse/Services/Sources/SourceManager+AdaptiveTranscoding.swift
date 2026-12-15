@@ -104,7 +104,7 @@ extension SourceManager {
             isConstrained: monitor.isConstrained,
             underlyingCellularOnly: monitor.routePathCondition.underlyingCellularOnly,
             formatIsLossless: song.codecFormat.isLossless,
-            formatRequiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)),
+            formatRequiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)),
             isCueTrack: song.isCueTrack,
             sourceBitRateKbps: song.bitRate,
             fileSize: song.fileSize,
@@ -132,7 +132,7 @@ extension SourceManager {
         guard song.duration.isFinite, song.duration > 0,
               !song.isCueTrack,
               !song.isDiscImageTrack,
-              !FileFormatRouter.requiresCompleteLocalFile(song.fileFormat) else {
+              !FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat) else {
             return false
         }
         return true

@@ -272,7 +272,7 @@ extension AudioPlayerService {
                   streamsByRange: true,
                   startsMidFile: startsMidFile,
                   format: song.fileFormat,
-                  requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(song.fileFormat),
+                  requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat),
                   isEpisodeOrStreamDescriptor: PodcastPlaybackSong.isEpisode(song)
                       || song.isStreamDescriptor
                       || isExternalURLItem(song),
@@ -498,7 +498,7 @@ extension AudioPlayerService {
                 isSameSongAsCurrent: nextSong.id == currentSong?.id,
                 format: nextSong.fileFormat,
                 fileSize: nextSong.fileSize,
-                requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(nextSong.fileFormat),
+                requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(nextSong.audioDecodingFormat),
                 isDiscImageOrStreamDescriptor: nextSong.isDiscImageTrack || nextSong.isStreamDescriptor,
                 prefersSystemAudioPlayer: prefersSystem,
                 remoteWAVProbe: wavProbe

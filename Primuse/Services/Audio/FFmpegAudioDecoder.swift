@@ -116,13 +116,26 @@ private struct FFmpegReadSnapshot: Sendable {
     let hasPresentationTime: Bool
 }
 
-private struct FFmpegFileInfoSnapshot: Sendable {
+struct FFmpegFileInfoSnapshot: Sendable {
     let duration: TimeInterval
     let sampleRate: Double
     let channelCount: Int
     let bitDepth: Int
     let bitRateKbps: Int
     let codecName: String
+    let scene: String?
+    let output: String?
+
+    init(_ info: FFmpegAudioFileInfo) {
+        duration = info.duration
+        sampleRate = info.sampleRate
+        channelCount = info.channelCount
+        bitDepth = info.bitDepth
+        bitRateKbps = info.bitRateKbps
+        codecName = info.codecName
+        scene = info.spatialLayout
+        output = info.outputLayout
+    }
 }
 
 /// What FFmpeg's demuxer knows about a file beyond its PCM: technical
@@ -183,28 +196,24 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
 
     deinit { watchdog.cancel() }
 
-    func open(_ url: URL) async throws -> TimeInterval {
+    func open(_ url: URL, route: AV3APlaybackRoute?) async throws -> TimeInterval {
         try await performBlocking {
             let bridge = try FFmpegDecoderBridge(
                 url: url,
                 ioTimeout: Self.bridgeIOTimeout
             )
             guard self.install(bridge) else { throw CancellationError() }
+            if let route {
+                bridge.configureAV3A(headphones: route.headphones, maximumChannels: 2)
+                route.didOpen(FFmpegFileInfoSnapshot(bridge.fileInfo))
+            }
             return bridge.fileInfo.duration
         }
     }
 
     func probe(_ url: URL) async throws -> FFmpegFileInfoSnapshot {
         try await performBlocking {
-            let info = try FFmpegDecoderBridge.probeURL(url)
-            return FFmpegFileInfoSnapshot(
-                duration: info.duration,
-                sampleRate: info.sampleRate,
-                channelCount: info.channelCount,
-                bitDepth: info.bitDepth,
-                bitRateKbps: info.bitRateKbps,
-                codecName: info.codecName
-            )
+            FFmpegFileInfoSnapshot(try FFmpegDecoderBridge.probeURL(url))
         }
     }
 
@@ -285,7 +294,7 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
         return bridge
     }
 
-    private func performBlocking<Value: Sendable>(
+    fileprivate func performBlocking<Value: Sendable>(
         _ operation: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
         guard !lane.isUnavailable else { throw URLError(.timedOut) }
@@ -614,9 +623,30 @@ final class PCMBufferAccumulator {
 /// SFBAudioEngine remains the first choice for formats it supports; this
 /// decoder covers DTS/DTS-HD, DTS-CD WAV, Dolby, WMA/ATRAC and other formats,
 /// and also acts as the content-probing last resort for mislabeled files.
+struct AV3APlaybackRoute: Sendable {
+    let headphones: Bool
+    let didOpen: @Sendable (FFmpegFileInfoSnapshot) -> Void
+}
+
 final class FFmpegAudioDecoder: PrimuseAudioDecoder {
+    static func containsAV3A(_ url: URL) async -> Bool {
+        guard url.isFileURL, let format = AudioFormat.from(fileExtension: url.pathExtension),
+              format == .mp4 || format == .m4a else { return false }
+        let worker = FFmpegBridgeWorker(laneKind: .probe)
+        return (try? await worker.performBlocking {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            var probe = ContainerCodecProbe(container: format, fileSize: Int64(clamping: try file.seekToEnd()))
+            while case .read(let offset, let length) = probe.step {
+                try file.seek(toOffset: UInt64(offset))
+                probe.consume(try file.read(upToCount: Int(length)) ?? Data())
+            }
+            return probe.step == .finished(.av3a)
+        }) ?? false
+    }
+
     static let preferredExtensions: Set<String> = [
-        "aac", "dts", "dtshd", "ac3", "eac3", "ec3", "mlp", "truehd", "thd",
+        "av3a", "aac", "dts", "dtshd", "ac3", "eac3", "ec3", "mlp", "truehd", "thd",
         "wma", "asf", "xma", "oma", "aa3", "at3", "atrac", "amr",
         "awb", "tak", "tta", "wv", "ape", "mpc", "mpp", "shn", "spx",
         "qoa", "dsf", "dff", "dtswav",
@@ -711,13 +741,14 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
         from url: URL,
         outputFormat: AVAudioFormat,
         startingAt startTime: TimeInterval?,
+        vividRoute: AV3APlaybackRoute? = nil,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?
     ) -> AudioBufferStream {
         AudioBufferStreamFactory.make { continuation in
             let worker = FFmpegBridgeWorker()
             let task = Task.detached(priority: .userInitiated) {
                 do {
-                    let duration = try await worker.open(url)
+                    let duration = try await worker.open(url, route: vividRoute)
                     if let onResolveSourceLength, Self.mayBeRawADTS(url) {
                         // 逐帧数要把整个文件读一遍, 不挡第一块 PCM。
                         Task.detached(priority: .utility) {

@@ -36,6 +36,9 @@ extension Song {
         return audioCodec
     }
 
+    /// 解码器要识别装在 M4A/MP4 里的 AV3A，缓存和展示仍保留原扩展名。
+    public var audioDecodingFormat: AudioFormat { codecFormat == .av3a ? .av3a : fileFormat }
+
     /// 详情里「格式」那一栏：读出了容器里的编码时写成「ALAC (M4A)」，编码和容器都交代；
     /// 编码名里已经带着容器名(WMA Lossless、WavPack Hybrid)就只写编码。
     public var detailedFormatName: String {

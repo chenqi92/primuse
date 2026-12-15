@@ -76,7 +76,7 @@ public enum PrimuseConstants {
     public static let supportedAudioExtensions: Set<String> = [
         "mp3", "aac", "m4a", "m4b", "flac", "wav", "wave", "aiff", "aif", "au", "snd", "caf", "alac",
         "ape", "dsf", "dff", "iso", "ogg", "oga", "opus", "wma", "asf", "wv", "dts", "dtshd", "dts-hd",
-        "ac3", "eac3", "ec3", "mlp", "truehd", "thd", "amr", "awb",
+        "av3a", "ac3", "eac3", "ec3", "mlp", "truehd", "thd", "amr", "awb",
         "atrac", "oma", "aa3", "at3", "tak", "tta", "mpc", "mpp", "shn", "speex", "spx", "qoa",
         "m4r", "aifc", "bwf", "mka", "weba", "mp2", "mpa", "mp1", "m2a",
         "w64", "rf64", "bw64", "ra",

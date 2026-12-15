@@ -159,7 +159,7 @@ struct TVAudioDetailsView: View {
                         row("sample_rate_label", info.sampleRateText)
                         row("songs_column_bitrate", info.bitRate.map { "\($0) kbps" })
                         row("file_size_label", info.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
-                        row("audio_output", [output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        row("audio_output", [store.engine.audioVividLayout ?? "", output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     }
                     .frame(maxWidth: .infinity)
                     if gain.showsDetails {

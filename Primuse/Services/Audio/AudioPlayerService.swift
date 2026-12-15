@@ -322,6 +322,7 @@ final class AudioPlayerService {
             playbackMetadataSongDidChange(from: oldValue, to: currentSong)
             if currentSong.map(ReplayGainAnalysisService.supports) != true { cancelReplayGainAnalysis() }
             if oldValue?.id != currentSong?.id {
+                vividPlayback = nil
                 embeddedKaraokeFile = nil
                 // A-B 是这一首里的一段,换了歌就不再算数。
                 if abRepeat != .off { abRepeat = .off }
@@ -856,6 +857,7 @@ final class AudioPlayerService {
     var nearEndStallSampleCount = 0
     let nativeDecoder = NativeAudioDecoder()
     let ffmpegDecoder = FFmpegAudioDecoder()
+    var vividPlayback: AV3APlaybackInfo?
     let radioFLACDecoder = RadioFLACAudioDecoder()
 
     /// 一次性 hint: 搜索页点歌词命中结果时填入, NowPlayingView 加载好歌词后
@@ -6570,7 +6572,7 @@ extension AudioPlayerService {
                 logPlayStage("prepared-start", playID: id)
                 stream = prepared.stream
             } else if isRemoteURL {
-                if FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)
+                if FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)
                     || remoteWAVRequiresCompleteFile
                     || isAdaptiveTranscodedStream {
                     // 按网络转码的流与 WMA 转码流形状一致: 无 Content-Length、
@@ -6689,7 +6691,7 @@ extension AudioPlayerService {
                         from: completeRemoteWAVLocalURL,
                         outputFormat: outputFormat,
                         startingAt: sliceStart > 0 ? sliceStart : nil,
-                        onResolveSourceLength: makeResolveLengthCallback(for: song)
+                        vividRoute: vividRoute(for: song), onResolveSourceLength: makeResolveLengthCallback(for: song)
                     )
                 } else {
                     plog("▶️ Decoder: NativeDecoder (reason: complete remote PCM WAV after unavailable prefix probe)")
@@ -6771,7 +6773,7 @@ extension AudioPlayerService {
                         from: url,
                         outputFormat: outputFormat,
                         startingAt: decoderSourceStartTime > 0 ? decoderSourceStartTime : nil,
-                        onResolveSourceLength: makeResolveLengthCallback(for: song)
+                        vividRoute: vividRoute(for: song), onResolveSourceLength: makeResolveLengthCallback(for: song)
                     )
                 } else {
                     plog("▶️ Decoder: NativeDecoder (reason: \(reason)) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
@@ -7856,11 +7858,6 @@ extension AudioPlayerService {
     }
 
     /// Prefetch the next song in the queue to local cache for instant playback.
-    /// Decode any URL produced by `resolvedURL`, transparently handling
-    /// the `primuse-stream://` custom scheme by building a fresh
-    /// `CloudPlaybackSource` InputSource. Crossfade/gapless/seek paths all
-    /// go through here so they stay correct when the source is a cloud
-    /// streaming song.
     /// Build the duration-rewrite callback for a song. Every decode
     /// path (fresh play, crossfade prefetch, seek) routes through this
     /// so the first time SFB sees the full stream we capture the real
@@ -7877,7 +7874,7 @@ extension AudioPlayerService {
         let fileSize = song.fileSize
         let bitRate = song.bitRate
         let fileFormat = song.fileFormat
-        let formatRequiresCompleteLocalFile = FileFormatRouter.requiresCompleteLocalFile(fileFormat)
+        let formatRequiresCompleteLocalFile = FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)
         let cueStart = song.cueStartTime
         let cueEnd = song.cueEndTime
         let hasUnlocatedCueTrack = song.isCueTrack && cueStart == nil
@@ -8002,7 +7999,7 @@ extension AudioPlayerService {
                         from: cached,
                         outputFormat: outputFormat,
                         startingAt: startingAt,
-                        onResolveSourceLength: onResolveLength
+                        vividRoute: vividRoute(for: song), onResolveSourceLength: onResolveLength
                     )
                 } else {
                     rawStream = nativeDecoder.decode(
@@ -8016,7 +8013,7 @@ extension AudioPlayerService {
                     transitionPreparedStream($0, for: song, sourceStartTime: sliceStart, completeFileURL: cached)
                 }
             }
-            if FileFormatRouter.requiresCompleteLocalFile(song.fileFormat) { return nil }
+            if FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat) { return nil }
             guard let manager = sourceManager,
                   let inputSource = try? await manager.makeStreamingInputSource(
                       for: song,
@@ -8035,7 +8032,7 @@ extension AudioPlayerService {
                         from: cached,
                         outputFormat: outputFormat,
                         startingAt: startingAt,
-                        onResolveSourceLength: onResolveLength
+                        vividRoute: vividRoute(for: song), onResolveSourceLength: onResolveLength
                     )
                 } else {
                     rawStream = nativeDecoder.decode(
@@ -8049,7 +8046,7 @@ extension AudioPlayerService {
                     transitionPreparedStream($0, for: song, sourceStartTime: sliceStart, completeFileURL: cached)
                 }
             }
-            if FileFormatRouter.requiresCompleteLocalFile(song.fileFormat) { return nil }
+            if FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat) { return nil }
             if SourceManager.isTranscodedStreamURL(url), assetReaderDecoder.canDecode(url: url) {
                 // 服务端转码流: 渐进 AVAssetReader, 不走已知大小的 Range / 缓存。
                 rawStream = assetReaderDecoder.decode(from: url, outputFormat: outputFormat)
@@ -8071,7 +8068,7 @@ extension AudioPlayerService {
                 from: url,
                 outputFormat: outputFormat,
                 startingAt: startingAt,
-                onResolveSourceLength: onResolveLength
+                vividRoute: vividRoute(for: song), onResolveSourceLength: onResolveLength
             )
         } else {
             rawStream = nativeDecoder.decode(
@@ -8320,12 +8317,13 @@ extension AudioPlayerService {
         if OfflineCompactArtifact.isCompactURL(url) || url.deletingLastPathComponent().lastPathComponent == AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName { return false }
         // Persisted format knowledge is authoritative and avoids re-reading a
         // dead mount merely to rediscover DTS-CD content.
-        if FileFormatRouter.decoder(for: song.fileFormat) is FFmpegAudioDecoder {
+        if FileFormatRouter.decoder(for: song.audioDecodingFormat) is FFmpegAudioDecoder {
             return true
         }
         if url.isFileURL, url.pathExtension.caseInsensitiveCompare("wav") == .orderedSame {
             return await ffmpegCanDecodeOffMain(url)
         }
+        if song.codecFormat == .m4a || song.codecFormat == .mp4, await FFmpegAudioDecoder.containsAV3A(url) { return true }
         if nativeDecoder.canDecode(url: url) { return false }
         return await ffmpegCanDecodeOffMain(url)
     }
@@ -8472,7 +8470,7 @@ extension AudioPlayerService {
                         from: url,
                         outputFormat: outputFormat,
                         startingAt: ffmpegStart > 0 ? ffmpegStart : nil,
-                        onResolveSourceLength: nil
+                        vividRoute: vividRoute(for: song), onResolveSourceLength: nil
                     )
                     : assetReaderDecoder.decode(from: url, outputFormat: outputFormat),
                 for: song,

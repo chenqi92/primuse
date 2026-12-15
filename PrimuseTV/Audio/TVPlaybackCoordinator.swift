@@ -630,7 +630,7 @@ final class TVPlaybackCoordinator {
             )
             return
         }
-        let format = AudioFormat.from(fileExtension: asset.fileExtension) ?? playbackSong.fileFormat
+        let format = !asset.isVideo && playbackSong.codecFormat == .av3a ? .av3a : (AudioFormat.from(fileExtension: asset.fileExtension) ?? playbackSong.fileFormat)
         let wavProbeOutcome: RemoteWAVPlaybackPolicy.ProbeOutcome?
         var preResolvedStream: ResolvedStream?
         if !asset.isVideo, !playbackSong.isDiscImageTrack, format == .wav {
@@ -2137,7 +2137,7 @@ final class TVPlaybackCoordinator {
             if let activeMediaKey, songMediaKey == activeMediaKey { continue }
             let asset = playbackAsset(for: song, preferMusicVideo: store.isMusicVideoModeEnabled)
             guard !asset.isVideo, asset.directStream == nil else { continue }
-            let format = AudioFormat.from(fileExtension: asset.fileExtension) ?? song.fileFormat
+            let format = !asset.isVideo && song.codecFormat == .av3a ? .av3a : (AudioFormat.from(fileExtension: asset.fileExtension) ?? song.fileFormat)
             let credential = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
             let key = TVPlaybackPrefetchStore.key(for: song)
             var preResolvedStream: ResolvedStream?

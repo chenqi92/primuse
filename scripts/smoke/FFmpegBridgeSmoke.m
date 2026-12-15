@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 
 #import "../../Primuse/Services/Audio/FFmpegDecoderBridge.h"
+#import "../../Primuse/Services/Audio/AV3ARenderer.h"
 
 static BOOL BufferContainsSignal(AVAudioPCMBuffer *buffer) {
     if (!buffer || buffer.frameLength == 0 || !buffer.floatChannelData) return NO;
@@ -15,6 +16,44 @@ static BOOL BufferContainsSignal(AVAudioPCMBuffer *buffer) {
     return NO;
 }
 
+// Sound bed and moving objects share a 10-channel input but must not be
+// interpreted as a fixed 5.1.4 speaker layout.
+static BOOL CheckAudioVividRenderer(void) {
+    float input[64 * 10] = {0}, pcm[8][64] = {0};
+    float *planes[8];
+    for (int c = 0; c < 8; ++c) planes[c] = pcm[c];
+    AV3ARenderer state = {0};
+    VEAV3ADecodedFrame frame = {
+        .sample_rate = 48000, .frame_count = 64, .channel_count = 10, .bed_channels = 8,
+        .object_count = 2, .channel_number_index = 7, .pcm_interleaved = input,
+        .objects = {
+            {.has_position = true, .azimuth_deg = 45, .distance = 1, .gain = 1},
+            {.has_position = true, .cartesian = true, .x = 1, .gain = 1}
+        }
+    };
+    input[0] = input[18] = input[29] = 0.25f;
+    if (!AV3ARender(&state, &frame, 2, false, planes) ||
+        pcm[0][0] <= 0 || pcm[0][1] <= pcm[1][1] || pcm[1][2] <= pcm[0][2]) return NO;
+    frame.objects[0].azimuth_deg = -45;
+    frame.objects[1].muted = true;
+    input[638] = 0.25f;
+    if (!AV3ARender(&state, &frame, 2, false, planes) || pcm[0][1] <= pcm[1][1] ||
+        pcm[1][63] <= pcm[0][63] || pcm[0][2] != 0 || pcm[1][2] != 0) return NO;
+    input[0] = 0;
+    memset(&state, 0, sizeof(state));
+    frame.objects[0].jump_position = true;
+    frame.objects[0].azimuth_deg = 45;
+    if (!AV3ARender(&state, &frame, 2, true, planes) || pcm[0][1] <= 0 || pcm[1][1] != 0 ||
+        pcm[1][23] <= 0) return NO;
+    frame.objects[0].gain = 0;
+    if (!AV3ARender(&state, &frame, 2, true, planes) || pcm[0][1] != 0 || pcm[1][23] != 0) return NO;
+    memset(&state, 0, sizeof(state));
+    input[34] = input[43] = 0.5f;
+    if (!AV3ARender(&state, &frame, 8, false, planes) || pcm[6][3] < 0.49f ||
+        pcm[4][3] != 0 || pcm[3][4] != 0.5f) return NO;
+    return YES;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 2) {
@@ -22,7 +61,8 @@ int main(int argc, const char *argv[]) {
             return 64;
         }
 
-        BOOL allPassed = YES;
+        BOOL allPassed = CheckAudioVividRenderer();
+        if (!allPassed) fprintf(stderr, "FAIL Audio Vivid object and bed rendering\n");
         for (int index = 1; index < argc; index++) {
             NSString *path = [NSString stringWithUTF8String:argv[index]];
             NSURL *url = [NSURL fileURLWithPath:path];

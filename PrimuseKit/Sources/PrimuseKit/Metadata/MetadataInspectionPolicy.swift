@@ -377,7 +377,7 @@ public enum TrackerModuleSignature {
 
 public enum RemoteMetadataInspectionPolicy {
     private static let isoBaseMediaExtensions: Set<String> = [
-        "m4a", "m4b", "mp4", "m4v", "mov", "alac",
+        "av3a", "m4a", "m4b", "mp4", "m4v", "mov", "alac",
     ]
     private static let apeExtensions: Set<String> = [
         "ape", "wv", "mpc", "mpp", "tta", "tak",

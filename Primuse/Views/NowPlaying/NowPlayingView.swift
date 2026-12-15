@@ -11457,7 +11457,7 @@ struct NowPlayingView: View {
                 outputSampleRate: player.audioEngine.observedOutputSampleRate,
                 outputRateIsSystemManaged: player.audioEngine.observedOutputRateIsSystemManaged,
                 allowsOutputDetail: !player.isAppleMusicMode,
-                transcodePlan: player.activeTranscodePlan,
+                transcodePlan: player.activeTranscodePlan, vivid: player.vividPlayback,
                 replayGain: player.replayGainPlaybackInfo, showsReplayGain: !isSpokenWord && showsReplayGainBadge,
                 activeEqualizerName: activeEQ, bypassedEqualizerName: bypassedEQ,
                 highFidelitySignalNotice: isSpokenWord ? nil : player.highFidelityDirectStatusNotice,

@@ -79,12 +79,25 @@ static BOOL TVFFmpegPCMFormatsMatch(AVAudioFormat *lhs, AVAudioFormat *rhs) {
 // A demuxer that cannot seek falls back to decoding forward from the start.
 - (BOOL)supportsSeeking { return YES; }
 
+- (NSString *)audioVividLayout {
+    FFmpegAudioFileInfo *info = _bridge.fileInfo;
+    return info.spatialLayout ? [NSString stringWithFormat:@"%@ → %@", info.spatialLayout, info.outputLayout] : nil;
+}
+
 - (nullable FFmpegDecoderBridge *)openBridgeWithError:(NSError **)error {
     // Keep the source layout up to the TV DSP's limit. The main mixer follows
     // the route even if HDMI only becomes available after the first frame.
-    return [[FFmpegDecoderBridge alloc] initWithURL:_url
-                             maximumOutputChannels:8
-                                             error:error];
+    FFmpegDecoderBridge *bridge = [[FFmpegDecoderBridge alloc] initWithURL:_url maximumOutputChannels:8 error:error];
+    if (bridge.fileInfo.spatialLayout) {
+        AVAudioSession *session = AVAudioSession.sharedInstance;
+        AVAudioSessionPortDescription *port = session.currentRoute.outputs.firstObject;
+        BOOL headphones = [port.portType isEqual:AVAudioSessionPortHeadphones] ||
+                          [port.portType isEqual:AVAudioSessionPortBluetoothA2DP];
+        NSInteger limit = session.maximumOutputNumberOfChannels;
+        [bridge configureAV3AHeadphones:headphones && !port.spatialAudioEnabled
+                         maximumChannels:limit > 0 ? limit : 2];
+    }
+    return bridge;
 }
 
 - (BOOL)openReturningError:(NSError **)error {

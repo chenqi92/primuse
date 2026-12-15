@@ -2427,7 +2427,7 @@ extension MusicScraperService {
         let sourceSupportsRangeStreaming = await sourceManager.songSupportsRangeStreaming(song)
         let shouldResolvePlaybackURL = ScrapeAudioMaterializationPolicy.shouldResolvePlaybackURL(
             sourceSupportsRangeStreaming: sourceSupportsRangeStreaming,
-            formatRequiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)
+            formatRequiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)
         )
         // For a Range-capable remote source, resolving a DTS/DSD/FFmpeg-only
         // playback URL falls through to connector.localURL and downloads the

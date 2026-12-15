@@ -4,20 +4,17 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
     // Native (AVAudioFile) formats
     case mp3
     case aac
-    case m4a
-    case mp4
+    case m4a, mp4
     case alac
     case flac
     case wav
-    case aiff
-    case aif
+    case aiff, aif
     case au
     case caf
 
     // Video containers — used by standalone music-video songs
     // (Song.isStandaloneMusicVideo), which play through AVPlayer.
-    case m4v
-    case mov
+    case m4v, mov
 
     // SFBAudioEngine / FFmpeg formats that AVFoundation does not decode
     // consistently across Apple platforms.
@@ -29,9 +26,8 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
     case opus
     case wma
     case wv
-    case dts
-    case ac3
-    case eac3
+    case dts, av3a
+    case ac3, eac3
     case mlp
     case truehd
     case amr
@@ -93,7 +89,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
         switch self {
         case .mp3, .aac, .m4a, .mp4, .m4v, .mov, .alac, .flac, .wav, .aiff, .aif, .au, .caf, .pcm:
             return false
-        case .ape, .dsf, .dff, .sacdISO, .ogg, .opus, .wma, .wv, .dts,
+        case .ape, .dsf, .dff, .sacdISO, .ogg, .opus, .wma, .wv, .dts, .av3a,
              .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .tta,
              .mpc, .shn, .speex, .qoa, .mka, .webm, .mp2, .w64, .rf64, .ra,
              .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669,
@@ -112,7 +108,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
     /// iOS, macOS and tvOS all route by this one list.
     public var prefersFFmpegDecoder: Bool {
         switch self {
-        case .aac, .dts, .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .wma, .qoa, .tta,
+        case .aac, .av3a, .dts, .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .wma, .qoa, .tta,
              .mka, .webm, .mp2, .w64, .rf64, .ra, .wmaLossless:
             return true
         case .mp3, .m4a, .mp4, .m4v, .mov, .alac, .flac, .wav, .aiff, .aif, .au, .caf,
@@ -146,6 +142,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
         case .wma: return "WMA"
         case .wv: return "WavPack"
         case .dts: return "DTS"
+        case .av3a: return "Audio Vivid · AV3A"
         case .ac3: return "Dolby Digital (AC-3)"
         case .eac3: return "Dolby Digital Plus (E-AC-3)"
         case .mlp: return "MLP"
@@ -186,7 +183,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
             return true
         // Matroska is a container: FLAC inside `.mka` is lossless, Opus is
         // not. Without the codec on the song, claim nothing.
-        case .mp3, .aac, .m4a, .mp4, .m4v, .mov, .ogg, .opus, .wma, .dts,
+        case .mp3, .aac, .m4a, .mp4, .m4v, .mov, .ogg, .opus, .wma, .av3a, .dts,
              .ac3, .eac3, .amr, .atrac, .mpc, .speex, .qoa, .mka, .webm, .mp2, .ra,
              .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669, .wavpackHybrid:
             return false
@@ -258,7 +255,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
         case .aiff, .aif: return "public.aiff-audio"
         case .au: return "public.au-audio"
         case .caf: return "com.apple.coreaudio-format"
-        case .ape, .dsf, .dff, .sacdISO, .ogg, .opus, .wma, .wv, .dts,
+        case .ape, .dsf, .dff, .sacdISO, .ogg, .opus, .wma, .wv, .dts, .av3a,
              .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .tta,
              .mpc, .shn, .speex, .qoa, .mka, .webm, .mp2, .w64, .rf64, .ra,
              .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669,
@@ -287,6 +284,7 @@ public enum ContainerAudioCodecPolicy {
     public static func codec(sampleEntry fourCC: String) -> AudioFormat? {
         switch fourCC {
         case "lpcm", "sowt", "twos", "in24", "in32", "fl32", "fl64", "raw ": .pcm
+        case "av3a": .av3a
         case "mp4a": .aac
         case "alac": .alac
         case "fLaC": .flac
@@ -304,6 +302,7 @@ public enum ContainerAudioCodecPolicy {
         case fourCC("aac "), fourCC("aach"), fourCC("aacp"), fourCC("aacl"), fourCC("aace"),
              fourCC("aacf"), fourCC("aacg"):
             .aac
+        case fourCC("av3a"): .av3a
         case fourCC("alac"): .alac
         case fourCC("lpcm"): .pcm
         case fourCC(".mp3"): .mp3
@@ -323,6 +322,7 @@ public enum ContainerAudioCodecPolicy {
         if name.hasPrefix("pcm_") || name == "pcm" || name == "lpcm" { return .pcm }
         switch name {
         case "aac", "he-aac", "aac_latm": return .aac
+        case "av3a", "avs3a", "audio vivid": return .av3a
         case "alac": return .alac
         case "flac": return .flac
         case "opus": return .opus

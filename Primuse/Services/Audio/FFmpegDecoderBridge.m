@@ -1,4 +1,5 @@
 #import "FFmpegDecoderBridge.h"
+#import "AV3AAudioReader.h"
 #import <AudioToolbox/AudioToolbox.h>
 
 #include <libavcodec/avcodec.h>
@@ -469,6 +470,7 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
 }
 
 @implementation FFmpegDecoderBridge {
+    AV3AAudioReader *_vivid;
     NSURL *_url;
     const AVInputFormat *_forcedInputFormat;
     BOOL _containsDTSSync;
@@ -640,7 +642,10 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
        maximumOutputChannels:(NSInteger)maximumOutputChannels
                        error:(NSError **)error {
     self = [self initWithURL:url error:error];
-    if (self) _maximumOutputChannels = maximumOutputChannels;
+    if (self) {
+        _maximumOutputChannels = maximumOutputChannels;
+        _vivid.maximumChannels = maximumOutputChannels;
+    }
     return self;
 }
 
@@ -691,6 +696,15 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
         *error = FFmpegOperationError(result, @"Opening audio file", &_interruptState);
         return result;
     }
+    // MOV has already indexed the samples. The bundled libavcodec does not
+    // register AV3A, so requesting a decoder from av_find_best_stream fails.
+    int primary = av_find_best_stream(_formatContext, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    if (primary >= 0 && _formatContext->streams[primary]->codecpar->codec_tag == MKTAG('a','v','3','a')) {
+        _vivid = [[AV3AAudioReader alloc] initWithContainer:_formatContext stream:primary];
+        if (_vivid) return primary;
+        *error = FFmpegError(AVERROR_INVALIDDATA, @"Invalid AV3A audio track");
+        return AVERROR_INVALIDDATA;
+    }
     FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
     result = avformat_find_stream_info(_formatContext, NULL);
     if (result < 0) {
@@ -725,6 +739,15 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     _resamplerInputFormat = AV_SAMPLE_FMT_NONE;
     av_channel_layout_uninit(&_resamplerInputLayout);
 
+    if ([url.pathExtension.lowercaseString isEqualToString:@"av3a"]) {
+        FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+        AVIOInterruptCB cb = {FFmpegInterruptCallback, &_interruptState};
+        _vivid = [[AV3AAudioReader alloc] initWithRawURL:url interrupt:cb];
+        if (_vivid) {
+            _fileInfo = _vivid.fileInfo;
+            return self;
+        }
+    }
     const AVInputFormat *forcedInputFormat = NULL;
     NSError *headerError = nil;
     BOOL containsDTSSync = NO;
@@ -776,6 +799,17 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     _containsDTSSync = containsDTSSync;
     _audioStreamIndex = result;
     AVStream *stream = _formatContext->streams[_audioStreamIndex];
+    if (_vivid) {
+        _fileInfo = _vivid.fileInfo;
+        if (includeContainerMetadata) {
+            NSMutableArray *tags = [NSMutableArray array];
+            FFmpegAppendTags(_formatContext->metadata, tags);
+            FFmpegAppendTags(stream->metadata, tags);
+            _fileInfo.tags = tags;
+            _fileInfo.coverArtData = FFmpegAttachedPicture(_formatContext);
+        }
+        return self;
+    }
     _codecContext = avcodec_alloc_context3(codec);
     if (!_codecContext) {
         if (error) *error = FFmpegError(AVERROR(ENOMEM), @"Unable to allocate decoder");
@@ -1029,7 +1063,17 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
 - (void)dealloc { [self closeDecoder]; }
 - (FFmpegAudioFileInfo *)fileInfo { return _fileInfo; }
 
+- (void)configureAV3AHeadphones:(BOOL)headphones maximumChannels:(NSInteger)maximumChannels {
+    _vivid.headphones = headphones;
+    _vivid.maximumChannels = maximumChannels;
+    [_vivid prepareOutput];
+}
+
 - (FFmpegAudioReadResult *)readNextBufferWithError:(NSError **)error {
+    if (_vivid) {
+        FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+        return [_vivid read:error];
+    }
     if (_pendingSeekResult) {
         FFmpegAudioReadResult *ready = _pendingSeekResult;
         _pendingSeekResult = nil;
@@ -1399,6 +1443,10 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
 }
 
 - (BOOL)seekToTime:(NSTimeInterval)time error:(NSError **)error {
+    if (_vivid) {
+        FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
+        return [_vivid seek:time error:error];
+    }
     if (_customIOContext) {
         if (error) *error = FFmpegError(AVERROR(ESPIPE), @"Live stream does not support seeking");
         return NO;
@@ -1438,6 +1486,7 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
 }
 
 - (void)closeDecoder {
+    _vivid = nil;
     _pendingSeekResult = nil;
     swr_free(&_resampler);
     av_channel_layout_uninit(&_resamplerInputLayout);

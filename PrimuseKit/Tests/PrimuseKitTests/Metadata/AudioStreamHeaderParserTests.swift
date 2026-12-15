@@ -277,6 +277,17 @@ struct AudioStreamHeaderParserTests {
 
     // MARK: - Fixtures
 
+    @Test func audioVividDoesNotTurnAnAudioOnlyMP4IntoAVideo() {
+        var track = song(.mp4, codec: .av3a)
+        track.mvPath = track.filePath
+        track.embeddedMediaTracks = EmbeddedMediaTrackInventory(audioTracks: [], hasVideo: false)
+        #expect(!track.isStandaloneMusicVideo)
+        #expect(track.audioDecodingFormat == .av3a && track.fileFormat == .mp4)
+        #expect(track.audioQuality == .standard)
+        #expect(track.detailedFormatName.contains("Audio Vivid"))
+        #expect(song(.m4a, codec: .aac).audioDecodingFormat == .m4a)
+    }
+
     private func song(
         _ format: AudioFormat,
         codec: AudioFormat?,

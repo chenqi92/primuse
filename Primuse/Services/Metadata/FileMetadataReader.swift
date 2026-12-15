@@ -350,16 +350,15 @@ enum FileMetadataReader {
             fileExtension: fileExtension
         )
         if let metadataFile {
-            applyISOBaseMediaLyricsFallback(
-                to: &metadata,
-                data: metadataFile,
-                fileExtension: fileExtension
-            )
-            applyISOBaseMediaReplayGainFallback(
-                to: &metadata,
-                data: metadataFile,
-                fileExtension: fileExtension
-            )
+            if metadataFile.range(of: Data("av3a".utf8)) != nil,
+               let native = completeISOBaseMediaMetadata(from: metadataFile, fileExtension: fileExtension),
+               native.audioCodec == .av3a {
+                metadata.fillMissing(from: native)
+                metadata.bitDepth = native.bitDepth
+                metadata.audioCodec = .av3a
+            }
+            applyISOBaseMediaLyricsFallback(to: &metadata, data: metadataFile, fileExtension: fileExtension)
+            applyISOBaseMediaReplayGainFallback(to: &metadata, data: metadataFile, fileExtension: fileExtension)
         }
 
         let id3Head = readID3FallbackData(from: url)
@@ -442,7 +441,7 @@ enum FileMetadataReader {
            streamHeaderContainers.contains(container) {
             applyStreamHeaderFallback(
                 to: &metadata,
-                data: container == .dsf ? signaturePrefix : readPrefix(from: url, byteCount: streamHeaderReadLimit),
+                data: container == .dsf || container == .av3a ? signaturePrefix : readPrefix(from: url, byteCount: streamHeaderReadLimit),
                 fileExtension: fileExtension
             )
         }
@@ -971,7 +970,7 @@ enum FileMetadataReader {
 
     /// 编码写在文件头里、AVFoundation 又打不开的容器(CAF 它能打开,这里再核对一遍)。
     /// APE 的头里还有总样本数,远端只读首尾两段时靠它出时长。
-    private static let streamHeaderContainers: Set<AudioFormat> = [.wma, .wv, .caf, .mka, .webm, .ape, .dsf]
+    private static let streamHeaderContainers: Set<AudioFormat> = [.av3a, .wma, .wv, .caf, .mka, .webm, .ape, .dsf]
     private static let streamHeaderReadLimit = 1024 * 1024
     /// 查实际位深时读多少音频帧。24 bit 立体声一帧 4096 样本补零后大约十几 KB,够看几十帧。
     static let flacFrameInspectionByteCount = 1024 * 1024
@@ -1364,7 +1363,7 @@ enum FileMetadataReader {
     private static let waveHeaderReadLimit = 1024 * 1024
     private static let mpegHeaderReadLimit = 512 * 1024
     static let isoBaseMediaExtensions: Set<String> = [
-        "m4a", "m4b", "m4r", "mp4", "m4v", "mov", "alac",
+        "av3a", "m4a", "m4b", "m4r", "mp4", "m4v", "mov", "alac",
     ]
     private static let boundedContainerTagExtensions: Set<String> = [
         "ogg", "oga", "opus", "speex", "spx", "ape", "wv", "mpc", "mpp",
@@ -1570,7 +1569,7 @@ enum FileMetadataReader {
     /// SFB build has no Matroska, RealMedia, Wave64 or RF64 support. MPEG
     /// Layer I/II is included for its technical properties.
     private static let ffmpegContainerTagExtensions: Set<String> = [
-        "mka", "webm", "weba", "ra", "w64", "rf64", "bw64", "mp2", "mpa", "mp1", "m2a",
+        "av3a", "mka", "webm", "weba", "ra", "w64", "rf64", "bw64", "mp2", "mpa", "mp1", "m2a",
     ]
 
     private static func applyFFmpegContainerFallback(

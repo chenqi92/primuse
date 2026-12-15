@@ -15,7 +15,7 @@ Primuse/Services/Audio/AudioPlayerService+Casting.swift	3101
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1096
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1852
-Primuse/Services/Audio/AudioPlayerService.swift	9525
+Primuse/Services/Audio/AudioPlayerService.swift	9523
 Primuse/Services/Audio/CloudPlaybackSource.swift	3101
 Primuse/Services/Audio/KaraokeSession.swift	1325
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1438
@@ -31,7 +31,7 @@ Primuse/Services/Library/SpokenWordStore.swift	1278
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1007
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
-Primuse/Services/Metadata/FileMetadataReader.swift	2918
+Primuse/Services/Metadata/FileMetadataReader.swift	2917
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1361
 Primuse/Services/Metadata/LyricsWriteback.swift	2863
@@ -157,7 +157,7 @@ PrimuseKit/Sources/PrimuseKit/Lyrics/LyricRowFrameBatchPolicy.swift	1209
 PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift	3164
 PrimuseKit/Sources/PrimuseKit/Metadata/AudioDurationPolicy.swift	2084
 PrimuseKit/Sources/PrimuseKit/Metadata/EmbeddedTagMetadataParser.swift	1895
-PrimuseKit/Sources/PrimuseKit/Metadata/NativeAudioStreamParsers.swift	1121
+PrimuseKit/Sources/PrimuseKit/Metadata/NativeAudioStreamParsers.swift	1114
 PrimuseKit/Sources/PrimuseKit/Metadata/TextEncodingRepair.swift	1123
 PrimuseKit/Sources/PrimuseKit/Models/AudioFormat.swift	1094
 PrimuseKit/Sources/PrimuseKit/Models/LyricLine.swift	3709

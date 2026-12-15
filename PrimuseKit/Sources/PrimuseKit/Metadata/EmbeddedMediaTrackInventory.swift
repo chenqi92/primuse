@@ -44,7 +44,7 @@ public struct EmbeddedMediaTrackInventory: Codable, Hashable, Sendable {
         self.hasVideo = hasVideo
     }
 
-    private static let isoExtensions: Set<String> = ["mp4", "m4a", "m4v", "m4b", "mov", "alac", "m4r", "3gp", "3g2"]
+    private static let isoExtensions: Set<String> = ["av3a", "mp4", "m4a", "m4v", "m4b", "mov", "alac", "m4r", "3gp", "3g2"]
     private static let matroskaExtensions: Set<String> = ["mka", "mkv", "webm", "weba"]
     public static func supports(fileExtension: String) -> Bool {
         let ext = fileExtension.lowercased()
@@ -52,7 +52,7 @@ public struct EmbeddedMediaTrackInventory: Codable, Hashable, Sendable {
     }
     public static func supports(_ song: Song) -> Bool {
         switch song.fileFormat {
-        case .mp4, .m4a, .m4v, .mov, .alac, .mka, .webm: return true
+        case .av3a, .mp4, .m4a, .m4v, .mov, .alac, .mka, .webm: return true
         default: return song.filePath.utf8.suffix(4).lazy.map { $0 | 0x20 }.elementsEqual(".mkv".utf8)
         }
     }

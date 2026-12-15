@@ -4,6 +4,19 @@ import Testing
 
 @Suite("Codec probe over byte ranges")
 struct ContainerCodecProbeTests {
+    @Test("AV3A audio tracks keep their own codec even with an MP4 or M4A extension")
+    func audioVivid() {
+        let file = ftyp() + mdat(200_000) + moov(tracks: [track(handler: "soun", entry: "av3a")])
+        for container in [AudioFormat.m4a, .mp4] {
+            #expect(probe(file, container: container).codec == .av3a)
+        }
+        #expect(AudioFormat.from(fileExtension: "AV3A") == .av3a)
+        #expect(AudioFormat.av3a.prefersFFmpegDecoder)
+        #expect(!AudioFormat.av3a.isLossless)
+        #expect(ContainerAudioCodecPolicy.codec(named: "AV3A") == .av3a)
+        #expect(ContainerAudioCodecPolicy.codec(coreAudioFormatID: 0x61763361) == .av3a)
+    }
+
     @Test("moov ahead of the audio is read in one window")
     func movieFirst() {
         let file = ftyp() + moov(tracks: [track(handler: "soun", entry: "alac")]) + mdat(200_000)

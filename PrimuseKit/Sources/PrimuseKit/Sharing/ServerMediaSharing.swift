@@ -315,6 +315,7 @@ public enum MediaRelaySourcePolicy {
         case .ac3: return "audio/ac3"
         case .eac3: return "audio/eac3"
         case .mlp: return "audio/vnd.dolby.mlp"
+        case .av3a: return "audio/av3a"
         case .truehd: return "audio/true-hd"
         case .amr: return "audio/amr"
         case .atrac: return "audio/atrac"

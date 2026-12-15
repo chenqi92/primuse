@@ -107,7 +107,7 @@ struct TVPlaybackPipelinePolicyTests {
             decoder: .ffmpeg,
             inspectWAVAfterDownload: false
         ))
-        for format in [AudioFormat.dts, .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .qoa, .tta] {
+        for format in [AudioFormat.dts, .av3a, .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .qoa, .tta] {
             let delivery = TVPlaybackFormatRoutingPolicy.delivery(
                 for: format,
                 isVideo: false,

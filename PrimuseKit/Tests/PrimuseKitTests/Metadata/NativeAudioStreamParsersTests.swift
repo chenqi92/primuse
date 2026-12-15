@@ -175,6 +175,33 @@ struct NativeAudioStreamParsersTests {
         #expect(parsed.lyrics == "[00:01.00]故事的小黄花")
     }
 
+    @Test func audioVividUsesTheConfigurationEvenWhenTheOuterHeaderSaysStereo16() throws {
+        let dca3 = box("dca3", Data([0x22, 0x22, 0x0e, 0x04, 0x03, 0x88, 0x80]))
+        let line = "[00:03.45]雾灯穿过纸船港"
+        let data = movie(sampleEntry: audioSampleEntry("av3a", rate: 48_000, child: dca3),
+                         udta: iTunesTags(textItem("lyri", line)))
+        let info = try #require(ISOBaseMediaNativeMetadataParser.parse(data))
+        #expect(info.codecFourCC == "av3a" && info.channelCount == 10)
+        #expect(info.sampleRate == 48_000 && info.bitDepth == 24)
+        #expect(info.averageBitRate == 904_000)
+        #expect(info.lyrics == line)
+        #expect(ISOBaseMediaLyricsParser.lyrics(in: data) == line)
+        #expect(ISOBaseMediaChapterParser.trackInventory(in: data)?.hasVideo == false)
+        let short = movie(sampleEntry: audioSampleEntry("av3a", rate: 48_000, child: box("dca3", Data([0x22, 0x22]))))
+        #expect(ISOBaseMediaNativeMetadataParser.parse(short) == nil)
+    }
+
+    @Test func audioVividRecognizesRawTransportWithoutAnMP4Header() {
+        let header = Data([0xff, 0xf2, 0x12, 0x52, 0x08, 0x82, 0x02, 0xcc, 0x80])
+        let info = AudioStreamHeaderParser.parse(header, container: .av3a)
+        #expect(info?.codec == .av3a && info?.sampleRate == 48_000 && info?.bitDepth == 16)
+        #expect(info?.channelCount == 12)
+        var highDepth = header
+        highDepth[7] = 0xd4 // resolution = 10
+        #expect(AudioStreamHeaderParser.parse(highDepth, container: .av3a)?.bitDepth == 24)
+        #expect(AudioStreamHeaderParser.parse(header.prefix(8), container: .av3a) == nil)
+    }
+
     @Test func alacMovieReadsSourceBitDepthAndRateFromItsCookie() throws {
         var config = be32(4_096) + Data([0, 24, 40, 10, 14, 2]) + be16(255)
         config += be32(0) + be32(0) + be32(96_000)

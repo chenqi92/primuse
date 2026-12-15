@@ -82,7 +82,7 @@ public enum EmbeddedTagMetadataParser {
             if let parsed = parseFLACComments(head) { result.fillMissing(from: parsed) }
         case "ogg", "opus", "speex":
             if let parsed = parseOggComments(head) { result.fillMissing(from: parsed) }
-        case "m4a", "mp4", "m4b", "alac", "m4r", "m4v", "mov", "3gp", "mp4a":
+        case "av3a", "m4a", "mp4", "m4b", "alac", "m4r", "m4v", "mov", "3gp", "mp4a":
             if let parsed = parseISOBaseMediaTags(head: head, tail: tail) { result.fillMissing(from: parsed) }
         case "dsf":
             if let offset = dsfMetadataOffset(in: head), offset >= 0, offset + 10 <= Int64(head.count) {

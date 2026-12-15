@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSInteger bitDepth;
 @property(nonatomic) NSInteger bitRateKbps;
 @property(nonatomic, copy) NSString *codecName;
+@property(nonatomic, copy, nullable) NSString *spatialLayout;
+@property(nonatomic, copy, nullable) NSString *outputLayout;
 @property(nonatomic, copy) NSString *formatName;
 @property(nonatomic) BOOL lossless;
 @property(nonatomic) BOOL DSD;
@@ -58,6 +60,9 @@ typedef NSData * _Nullable (^FFmpegStreamReadBlock)(
 - (nullable instancetype)initWithURL:(NSURL *)url
                            ioTimeout:(NSTimeInterval)ioTimeout
                                error:(NSError **)error;
+/// Configure after open and before pulling the first buffer. Other codecs ignore this.
+- (void)configureAV3AHeadphones:(BOOL)headphones maximumChannels:(NSInteger)maximumChannels
+    NS_SWIFT_NAME(configureAV3A(headphones:maximumChannels:));
 /// Opens a non-seekable live stream fed by `readBlock` (e.g. HTTP radio MP3/AAC/Ogg/Opus)
 /// so live radio can reuse AudioEngine DSP (voice enhancement, EQ, compressor).
 - (nullable instancetype)initWithStreamReadBlock:(FFmpegStreamReadBlock)readBlock

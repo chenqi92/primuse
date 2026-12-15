@@ -570,7 +570,7 @@ public enum ISOBaseMediaLyricsParser {
 
     private static func lyricItemName(in data: Data, item: Atom, keys: [UInt32: String]) -> String? {
         switch item.type {
-        case AtomType.iTunesLyrics: return "©lyr"
+        case AtomType.iTunesLyrics, 0x6C797269: return "©lyr" // ©lyr / lyri
         case 0xA9636D74: return "©cmt"
         case 0x64657363: return "desc"
         case 0x6C646573: return "ldes"
@@ -753,7 +753,7 @@ public enum ISOBaseMediaLyricsParser {
     }
 
     private static func classify(_ name: String, text: String?, allowsNamespace: Bool) -> LyricFieldRole? {
-        if name == "©lyr" { return .original(languageCode: nil) }
+        if name == "©lyr" || name == "lyri" { return .original(languageCode: nil) }
         let parts = name.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard !parts.contains(where: descriptiveNames.contains) else { return nil }
         if !parts.isEmpty {

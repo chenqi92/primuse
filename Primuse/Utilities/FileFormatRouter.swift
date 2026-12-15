@@ -23,6 +23,7 @@ enum FileFormatRouter {
         // libsndfile backends happen to claim on this platform (MP2, Wave64,
         // RF64, ADTS AAC), so a downloaded file decodes the same way the
         // player routes it by format.
+        if await FFmpegAudioDecoder.containsAV3A(url) { return ffmpegDecoder }
         if AudioFormat.from(fileExtension: url.pathExtension)?.prefersFFmpegDecoder == true {
             return ffmpegDecoder
         }

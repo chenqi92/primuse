@@ -149,6 +149,9 @@ targets:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
     sources:
+      # 与 VioziEngine 共用的净室解码源码，独立检出也能构建。
+      - path: Vendor/AV3A
+        compilerFlags: "-O2 -ffp-contract=off"
       - path: PrimuseWatchShared/WatchOfflineMedia.swift
       - path: PrimuseWatchShared/WatchOfflineLocalization.swift
       - path: Primuse
@@ -643,6 +646,9 @@ targets:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
     sources:
+      # 与 VioziEngine 共用的净室解码源码，独立检出也能构建。
+      - path: Vendor/AV3A
+        compilerFlags: "-O2 -ffp-contract=off"
       - path: PrimuseWatchShared/WatchOfflineLocalization.swift
       - path: Primuse
         excludes:
@@ -906,6 +912,9 @@ targets:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
     sources:
+      # 与 VioziEngine 共用的净室解码源码，独立检出也能构建。
+      - path: Vendor/AV3A
+        compilerFlags: "-O2 -ffp-contract=off"
       - path: Primuse/Services/AppIconService.swift
       - path: Primuse/Views/Components/TVTuningCurve.swift
       - path: PrimuseTV
@@ -1110,6 +1119,8 @@ targets:
       - path: Primuse/Services/Radio/RadioFLACDecoderBridge.m
       # FFmpeg 桥接层:与 iOS / macOS 同一份,由 PrimuseTV/Audio/TVFFmpegPCMDecoder 接进 SFBAudioEngine 播放器
       - path: Primuse/Services/Audio/FFmpegDecoderBridge.m
+      - path: Primuse/Services/Audio/AV3AAudioReader.m
+      - path: Primuse/Services/Audio/AV3ARenderer.c
       # MV 兼容改写(MKV/AVI/FLV… → MP4):与 iOS / macOS 同一份
       - path: Primuse/Services/Audio/FFmpegMusicVideoConverter.m
       # 启动 AVAudioPlayerNode 的保护层:与 iOS / macOS 同一份

@@ -74,6 +74,7 @@ struct NowPlayingAudioTagRow: View {
     let allowsOutputDetail: Bool
     /// 这次播放的取流计划:服务端转码时标签和信息卡按收到的流写,原文件规格只作附注。
     var transcodePlan: SourceTranscodePlan = .original
+    var vivid: AV3APlaybackInfo? = nil
     var replayGain: ReplayGainPlaybackInfo = .init(enabled: false)
     var showsReplayGain = true
     /// 生效中的均衡器预设名（未开启、高保真直通或 Apple Music 模式时为 nil）。
@@ -470,6 +471,7 @@ struct NowPlayingAudioTagRow: View {
 
     /// 原文件的规格;转码时写在附注里。
     private var originalSpecText: String {
+        if let vivid, transcodedStream == nil { return vivid.source }
         var parts = NowPlayingAudioInfoTextPolicy.specParts(
             formatName: song.codecFormat.displayName,
             sampleRate: song.sampleRate,
@@ -484,12 +486,13 @@ struct NowPlayingAudioTagRow: View {
     }
 
     private var outputText: String? {
+        let layout = transcodedStream == nil ? vivid?.output : nil
         guard allowsOutputDetail,
               let output = NowPlayingAudioInfoTextPolicy.output(
                 sourceSampleRate: transcodedStream.map(\.sampleRate) ?? song.sampleRate,
                 outputSampleRate: outputSampleRate,
                 outputRateIsSystemManaged: outputRateIsSystemManaged
-              ) else { return nil }
+              ) else { return layout }
         let format: String
         switch output.match {
         case .matched: format = String(localized: "now_playing_audio_output_matched")
@@ -497,7 +500,7 @@ struct NowPlayingAudioTagRow: View {
         case .systemManaged: format = String(localized: "now_playing_audio_output_device_managed")
         case .sourceUnknown: format = String(localized: "now_playing_audio_output_plain")
         }
-        return String(format: format, output.rateText)
+        return [layout, String(format: format, output.rateText)].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var accessibilityText: String {

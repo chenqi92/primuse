@@ -37,7 +37,7 @@ public struct MediaChapter: Equatable, Sendable, Codable, Identifiable {
 }
 
 public extension MediaChapter {
-    static let isoBaseMediaExtensions: Set<String> = ["m4a", "m4b", "mp4", "m4v", "mov", "alac"]
+    static let isoBaseMediaExtensions: Set<String> = ["av3a", "m4a", "m4b", "mp4", "m4v", "mov", "alac"]
 
     static func embeddedChapters(inLocalFile fileURL: URL) -> [MediaChapter] {
         guard fileURL.isFileURL else { return [] }

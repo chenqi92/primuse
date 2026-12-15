@@ -13745,7 +13745,7 @@ extension SourceManager {
         var songs = songs.filter { song in
             guard !song.isDiscImageTrack else { return false }
             if isCloudBackedLocalSourceID(song.sourceID) { return true }
-            return !FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)
+            return !FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)
         }
         guard automaticAudioCachingEnabled, !songs.isEmpty else { return }
         // 按流量计费的网络上只热恢复的那首和它后面一首。
@@ -13826,7 +13826,7 @@ extension SourceManager {
             record.task.cancel()
             return
         }
-        let requiresCompleteFile = (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat))
+        let requiresCompleteFile = (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat))
             || song.fileSize <= 0
             || song.isStreamDescriptor
         let decision = UpcomingPlaybackPrefetchPolicy.joinDecision(
@@ -14000,7 +14000,7 @@ extension SourceManager {
                 supportsRangeStreaming: source.supportsRangeStreaming,
                 hasKnownFileSize: song.fileSize > 0,
                 usesRangeStreamingForPlayback: usesRangeStreaming,
-                requiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat))
+                requiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat))
             )
             guard mode != .disabled else {
                 plog("⏩ Cache: skip full prefetch for '\(song.title)' (\(source.type.displayName) demand-stream policy)")
@@ -14230,7 +14230,7 @@ extension SourceManager {
         source: MusicSource,
         plan: SourceTranscodePlan
     ) -> RangeStreamingPrefetchPolicy.UpcomingPlaybackTransport {
-        if (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)) || song.isStreamDescriptor {
+        if (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)) || song.isStreamDescriptor {
             return .completeFile
         }
         if shouldUseRangeStreamingForPlayback(source: source, song: song, plan: plan) {
@@ -16148,7 +16148,7 @@ extension SourceManager {
         // a DTS-CD WAV, risk treating the compressed bitstream as PCM noise.
         // Fall through to a direct HTTP URL (full-download decoder) or the
         // connector's localURL download instead.
-        if (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)) { return false }
+        if (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)) { return false }
         // 计划只解一次往下传 —— 每算一遍都是一次 PlaybackSettings 的 JSON 解码。
         let resolvedPlan = plan ?? transcodePlan(for: song, source: source)
         // 服务端转码源: 需要服务端转码的格式(WMA), 以及本次按网络策略选择了
@@ -16230,7 +16230,7 @@ extension SourceManager {
             song: song,
             plan: plan
         )
-        guard !(song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat))
+        guard !(song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat))
                 || usesServerTranscodedStream else {
             return false
         }
@@ -16268,7 +16268,7 @@ extension SourceManager {
             plan: plan
         )
         return ConfiguredSourceDirectURLPolicy.permitsDirectURL(
-            requiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)),
+            requiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.audioDecodingFormat)),
             usesServerTranscodedStream: usesServerTranscodedStream,
             hasMultipleConnectionRoutes: source.routesThroughConnector,
             usesAlternateTLSIdentity: source.alternateTLSValidationHostname != nil

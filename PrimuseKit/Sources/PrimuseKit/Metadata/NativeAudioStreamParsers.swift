@@ -212,7 +212,7 @@ public struct ISOBaseMediaNativeMetadata: Equatable, Sendable {
     public var codecFourCC: String
     public var sampleRate: Int
     public var channelCount: Int
-    /// ALAC 配置里的源位深; AAC 没有位深。
+    /// ALAC 和 AV3A 配置里的源位深。
     public var bitDepth: Int?
     /// 音轨所有样本的字节数折成的平均码率(比特/秒)。
     public var averageBitRate: Int?
@@ -231,7 +231,7 @@ public struct ISOBaseMediaNativeMetadata: Equatable, Sendable {
 }
 
 public enum ISOBaseMediaNativeMetadataParser {
-    /// 只认这些常见结构: 一条音轨、`stsd` 是 v0 的 AAC-LC 或 ALAC、标签全在
+    /// 只认这些常见结构: 一条音轨、`stsd` 是 v0 的 AAC-LC、ALAC 或 AV3A、标签全在
     /// `udta/meta/ilst`。QuickTime 的 `mdta` 键表、HE-AAC、多条音轨、分片 MP4、
     /// `udta` 里的 QuickTime 文本条目等一律返回 nil, 由 AVFoundation 读。
     public static func parse(_ data: Data) -> ISOBaseMediaNativeMetadata? {
@@ -241,7 +241,7 @@ public enum ISOBaseMediaNativeMetadataParser {
         let children = atoms(in: data, range: moov.payload)
         guard !children.contains(where: { $0.type == "mvex" || $0.type == "meta" }),
               let mvhd = children.first(where: { $0.type == "mvhd" }),
-              let movieDuration = movieDuration(in: data, mvhd: mvhd), movieDuration > 0 else {
+              let movieDuration = timescaledDuration(in: data, fullBox: mvhd), movieDuration > 0 else {
             return nil
         }
         let audioTracks = children.filter { $0.type == "trak" }.compactMap { audioTrack(in: data, trak: $0) }
@@ -255,7 +255,8 @@ public enum ISOBaseMediaNativeMetadataParser {
             channelCount: entry.channelCount,
             bitDepth: entry.bitDepth
         )
-        if let stsz = track.stsz, let sampleBytes = totalSampleBytes(in: data, stsz: stsz),
+        if let nominal = entry.nominalBitRate { result.averageBitRate = nominal }
+        else if let stsz = track.stsz, let sampleBytes = totalSampleBytes(in: data, stsz: stsz),
            let mediaDuration = track.mediaDuration, mediaDuration > 0 {
             let bitsPerSecond = Double(sampleBytes) * 8 / mediaDuration
             if bitsPerSecond.isFinite, bitsPerSecond > 0 {
@@ -274,17 +275,6 @@ public enum ISOBaseMediaNativeMetadataParser {
         let stsd: Atom
         let stsz: Atom?
         let mediaDuration: TimeInterval?
-    }
-
-    private struct SampleEntry {
-        let codec: String
-        let sampleRate: Int
-        let channelCount: Int
-        let bitDepth: Int?
-    }
-
-    private static func movieDuration(in data: Data, mvhd: Atom) -> TimeInterval? {
-        timescaledDuration(in: data, fullBox: mvhd)
     }
 
     /// `mvhd` 与 `mdhd` 的版本 0/1 布局相同: 创建/修改时间之后是 timescale 与 duration。
@@ -340,6 +330,9 @@ public enum ISOBaseMediaNativeMetadataParser {
         let declaredRate = Int(rateFixed >> 16)
         let boxes = atoms(in: data, range: (fields + 28)..<entry.payload.upperBound)
         switch entry.type {
+        case "av3a":
+            guard let config = boxes.first(where: { $0.type == "dca3" }), config.payload.count <= 64 else { return nil }
+            return audioVividConfiguration(data.subdata(in: config.payload))
         case "mp4a":
             guard let esds = boxes.first(where: { $0.type == "esds" }),
                   let config = aacConfig(in: data, esds: esds),
@@ -626,7 +619,7 @@ public enum ISOBaseMediaNativeMetadataParser {
             result.albumArtist = result.albumArtist ?? values.first
         case "\u{A9}day": result.releaseDate = result.releaseDate ?? texts().first
         case "\u{A9}gen": result.userGenre = result.userGenre ?? texts().first
-        case "\u{A9}lyr": result.lyrics = result.lyrics ?? texts().first
+        case "\u{A9}lyr", "lyri": result.lyrics = result.lyrics ?? texts().first
         case "gnre":
             let payload = firstPayload()
             if (1...2).contains(payload.count) {

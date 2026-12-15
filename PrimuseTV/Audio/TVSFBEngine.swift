@@ -65,6 +65,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     typealias Generation = UInt64
 
     private var player = AudioPlayer()
+    private(set) var audioVividLayout: String?
     private var route: TVDecodedAudioRoute?
     private var outputRecheck: Task<Void, Never>?
     private var delegateProxy: DelegateProxy?
@@ -161,6 +162,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         let generation = nextGeneration
         // DTS-CD 的 WAV 头写的是双声道。用解码首帧的布局，在 AudioPlayer 准备输出节点前申请声道。
         let pcm = try Self.openedDecoder(url: url, preferred: decoder)
+        audioVividLayout = (pcm as? TVFFmpegPCMDecoder)?.audioVividLayout
         route = TVDecodedAudioRoute(output: output, format: pcm.processingFormat)
         refreshOutputChannels()
         let player = AudioPlayer()

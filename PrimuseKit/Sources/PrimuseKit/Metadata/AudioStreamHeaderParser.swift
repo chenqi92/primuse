@@ -29,6 +29,7 @@ public struct AudioStreamHeaderInfo: Equatable, Sendable {
 /// 混合(有损)模式,MKA 里可能是 FLAC 也可能是 Opus。CAF 也在这里读,省得只靠 AVFoundation。
 public enum AudioStreamHeaderParser {
     public static func parse(_ data: Data, container: AudioFormat) -> AudioStreamHeaderInfo? {
+        if container == .av3a { return AudioVividHeader.transport(data) }
         if container == .dsf { return parseDSF(data) }
         let bytes = [UInt8](data.prefix(maximumInspectedByteCount))
         switch container {
@@ -874,5 +875,103 @@ public enum FLACEffectiveBitDepthParser {
             }
         }
         return crc
+    }
+}
+
+extension ISOBaseMediaNativeMetadataParser {
+    struct SampleEntry {
+        let codec: String
+        let sampleRate: Int
+        let channelCount: Int
+        let bitDepth: Int?
+        var nominalBitRate: Int?
+    }
+
+    /// GY/T 420 附录 A.4。通用 AudioSampleEntry 的 samplesize 常固定写 16，
+    /// 源精度和声床/对象数要从 dca3 取。这里的对象数已是实际个数。
+    static func audioVividConfiguration(_ data: Data) -> SampleEntry? {
+        let bytes = Array(data.prefix(7))
+        guard bytes.count >= 5, bytes[0] >> 4 == 2, bytes[1] >> 5 <= 1,
+              let rate = AudioVividHeader.rate(Int(bytes[0] & 15)) else { return nil }
+        let channels: Int
+        let rateOffset: Int
+        switch bytes[1] & 15 {
+        case 0:
+            channels = AudioVividHeader.channels(Int(bytes[2] >> 1))
+            rateOffset = 24
+        case 1:
+            channels = Int(bytes[2] >> 1)
+            rateOffset = 24
+        case 2:
+            let bed = AudioVividHeader.channels(Int(bytes[2] >> 1))
+            let objects = Int(bytes[3] >> 1)
+            guard bed > 0, objects > 0 else { return nil }
+            channels = bed + objects
+            rateOffset = 32
+        case 3:
+            let order = Int(bytes[2] >> 4)
+            guard (1...3).contains(order) else { return nil }
+            channels = (order + 1) * (order + 1)
+            rateOffset = bytes.count == 5 ? 20 : 24
+        default: return nil
+        }
+        guard (1...32).contains(channels), bytes.count * 8 >= rateOffset + 18 else { return nil }
+        let kbps = AudioVividHeader.bits(bytes, rateOffset, 16)
+        let depth = AudioVividHeader.bits(bytes, rateOffset + 16, 2)
+        guard kbps > 0, depth == 1 || depth == 2 else { return nil }
+        return SampleEntry(codec: "av3a", sampleRate: rate, channelCount: channels,
+                           bitDepth: depth == 2 ? 24 : 16, nominalBitRate: kbps * 1000)
+    }
+}
+
+private enum AudioVividHeader {
+    static func rate(_ index: Int) -> Int? {
+        let rates = [192_000, 96_000, 48_000, 44_100]
+        return rates.indices.contains(index) ? rates[index] : nil
+    }
+
+    static func channels(_ index: Int) -> Int {
+        let counts = [1, 2, 6, 8, 0, 0, 4, 8, 10, 10, 12, 16, 9]
+        return counts.indices.contains(index) ? counts[index] : 0
+    }
+
+    static func bits(_ bytes: [UInt8], _ start: Int, _ count: Int) -> Int {
+        (start..<(start + count)).reduce(0) { result, bit in
+            result * 2 + Int((bytes[bit / 8] >> (7 - bit % 8)) & 1)
+        }
+    }
+
+    static func transport(_ data: Data) -> AudioStreamHeaderInfo? {
+        let b = Array(data.prefix(9))
+        guard b.count == 9, b[0] == 0xff, b[1] == 0xf2, bits(b, 17, 3) <= 1,
+              let sampleRate = rate(bits(b, 23, 4)) else { return nil }
+        let count: Int
+        let resolution: Int
+        switch bits(b, 20, 3) {
+        case 0:
+            count = channels(bits(b, 35, 7))
+            resolution = bits(b, 42, 2)
+        case 1:
+            switch bits(b, 35, 2) {
+            case 0:
+                count = bits(b, 37, 7) + 1
+                resolution = bits(b, 48, 2)
+            case 1:
+                let bed = channels(bits(b, 37, 7))
+                guard bed > 0 else { return nil }
+                count = bed + bits(b, 48, 7) + 1
+                resolution = bits(b, 59, 2)
+            default: return nil
+            }
+        case 2:
+            let order = bits(b, 35, 4) + 1
+            guard order <= 3 else { return nil }
+            count = (order + 1) * (order + 1)
+            resolution = bits(b, 39, 2)
+        default: return nil
+        }
+        guard (1...32).contains(count), resolution == 1 || resolution == 2 else { return nil }
+        return AudioStreamHeaderInfo(codec: .av3a, sampleRate: sampleRate,
+                                     bitDepth: resolution == 2 ? 24 : 16, channelCount: count)
     }
 }

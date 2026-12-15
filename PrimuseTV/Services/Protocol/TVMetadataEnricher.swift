@@ -301,7 +301,7 @@ enum TVMetadataEnricher {
     private static let maximumSidecarLyricsBytes: Int64 = 512 * 1024
     private static let maximumSidecarArtworkBytes: Int64 = 4 * 1024 * 1024
     private static let tailFormats: Set<String> = [
-        "m4a", "mp4", "m4b", "alac", "aac", "m4v", "mov",
+        "av3a", "m4a", "mp4", "m4b", "alac", "aac", "m4v", "mov",
     ]
     private static let apeTailTagFormats: Set<String> = ["mp1", "mp2", "mp3", "ape", "wv", "mpc", "mpp", "mp+", "tta", "tak"]
     private static let id3ContainerTailFormats: Set<String> = ["dff", "aiff", "aif", "wav"]
