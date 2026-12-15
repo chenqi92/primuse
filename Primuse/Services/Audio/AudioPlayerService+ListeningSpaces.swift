@@ -370,6 +370,15 @@ final class ListeningPlayModeStore {
 }
 
 extension AudioPlayerService {
+    /// 队列已排好顺序，只关闭二次随机，保留用户选的曲终行为。
+    func usePreparedQueueOrder() {
+        guard shuffleEnabled else { return }
+        let wasApplying = isApplyingListeningPlayMode
+        isApplyingListeningPlayMode = true
+        defer { isApplyingListeningPlayMode = wasApplying }
+        shuffleEnabled = false
+    }
+
     /// Gives a newly installed queue its space's shuffle and repeat: a book
     /// starts in reading order, and music replacing a book gets back what it
     /// had. Called with the new queue in place, before its shuffle order is

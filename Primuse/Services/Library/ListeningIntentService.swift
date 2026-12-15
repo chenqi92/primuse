@@ -834,7 +834,7 @@ extension ListeningIntentService {
         }
         let ids = await queueSongIDs(for: intent, library: library)
         guard !ids.isEmpty else { return false }
-        player.shuffleEnabled = false
+        player.usePreparedQueueOrder()
         await player.play(queueIDs: ids)
         recordStart(of: intent.id)
         plog("🎯 listening intent \(intent.id) queued \(ids.count)")

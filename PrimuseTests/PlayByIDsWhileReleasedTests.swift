@@ -216,6 +216,37 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
 
     // MARK: - Entries that hand ids to the player
 
+    func testListenToAnythingKeepsEachTrackStopWhenReplacingTheQueue() async throws {
+        let (library, _) = try makeLaunchedTwin("anything", songs: Self.fixture())
+        await library.waitForCatalogMirror()
+        let player = try makePlayer(library, "anything")
+        let suite = "ListeningIntentTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = ListeningIntentService(defaults: defaults)
+        var delivered: PreparedQueueRequest<Song>?
+        AudioPlayerService.queueRequestSinkForTesting = { delivered = $0 }
+
+        for shuffled in [false, true] {
+            for behavior in [RepeatBehavior.playOnce, .trackByTrack] {
+                player.shuffleEnabled = shuffled
+                player.repeatBehavior = behavior
+                delivered = nil
+                let started = await service.play(.builtIn(.anything), player: player, library: library)
+                XCTAssertTrue(started)
+                let request = try XCTUnwrap(delivered)
+                player.setQueue(request.items, startAt: request.selectedIndex)
+                player.currentSong = request.items[request.selectedIndex]
+                XCTAssertFalse(player.shuffleEnabled)
+                XCTAssertEqual(player.repeatBehavior, behavior)
+                let expectedIndex = request.selectedIndex + (behavior == .trackByTrack ? 1 : 0)
+                XCTAssertTrue(player.stopForTrackEndIfNeeded())
+                XCTAssertEqual(player.currentIndex, expectedIndex)
+                XCTAssertEqual(player.currentSong?.id, player.queuedSong(at: expectedIndex)?.id)
+            }
+        }
+    }
+
     func testEntriesThatHandOverIDsPlayTheSameQueueAcrossRelaunches() async throws {
         let prefix = "p1p"
         func mix(_ library: MusicLibrary, _ prefix: String) -> Playlist {
