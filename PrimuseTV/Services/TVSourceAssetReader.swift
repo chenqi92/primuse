@@ -572,7 +572,7 @@ actor TVSourceAssetReader {
             value = SubsonicSource(sourceID: source.id, sourceType: source.type,
                 host: source.host ?? "", port: source.port, useSsl: source.useSsl,
                 basePath: source.basePath, username: credential?.username ?? source.username ?? "",
-                password: credential?.password ?? credential?.token ?? "",
+                password: credential?.password ?? credential?.token ?? "", authType: source.authType,
                 alternateTLSValidationHostname: source.alternateTLSValidationHostname)
         } else if source.type == .songloft {
             value = SongloftSource(sourceID: source.id, host: source.host ?? "",

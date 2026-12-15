@@ -2,6 +2,11 @@ import CryptoKit
 import Foundation
 
 public enum SubsonicResponseCompatibility {
+    public static func isAuthenticationError(_ code: Int?) -> Bool {
+        guard let code else { return false }
+        return (40...44).contains(code)
+    }
+
     /// Some compatible servers serialize XML attributes into an `_attributes`
     /// object even when `f=json` is requested. Flatten those objects so the
     /// regular Subsonic models can decode both response shapes.
@@ -41,14 +46,55 @@ public enum SubsonicResponseCompatibility {
     }
 }
 
-/// Subsonic / OpenSubsonic 家族(Subsonic / Navidrome / Airsonic / gonic)的流式解析。
-///
-/// 通用 Subsonic 先探测 token 鉴权，仅在服务端返回 41 时回退编码密码。
-/// 认证方式按来源、地址与凭据缓存，流 URL 仍可交给播放器直接使用。
+/// 只缓存协议选择。密钥和旧式的用户名、密码参数必须互斥。
+public struct SubsonicRequestProfile: Sendable, Equatable {
+    private enum Method: Sendable { case token, encodedPassword, apiKey }
+    private var method: Method
+    public private(set) var version: String
+    public var usesAPIKey: Bool { method == .apiKey }
+
+    public init(sourceType: MusicSourceType, authType: SourceAuthType = .password) {
+        version = sourceType == .airsonic ? "1.15.0" : "1.16.1"
+        method = authType == .apiKey ? .apiKey : (sourceType == .airsonic ? .encodedPassword : .token)
+    }
+
+    /// 只在握手时协商。1.13 是支持盐值令牌的最低版本，协议过旧本身不允许改发密码。
+    public func fallback(after code: Int) -> Self? {
+        guard !usesAPIKey else { return nil }
+        var next = self
+        if code == 30, version != "1.13.0" {
+            next.version = "1.13.0"
+        } else if SubsonicResponseCompatibility.shouldRetryWithEncodedPassword(
+            errorCode: code, alreadyUsingEncodedPassword: method == .encodedPassword
+        ) {
+            next.method = .encodedPassword
+        } else {
+            return nil
+        }
+        return next
+    }
+
+    public func queryItems(username: String, secret: String) -> [URLQueryItem] {
+        var items: [URLQueryItem]
+        switch method {
+        case .apiKey:
+            items = [URLQueryItem(name: "apiKey", value: secret)]
+        case .encodedPassword:
+            items = [URLQueryItem(name: "u", value: username),
+                     URLQueryItem(name: "p", value: "enc:" + SubsonicStreamResolver.hexEncoded(secret))]
+        case .token:
+            let salt = SubsonicStreamResolver.randomSalt()
+            items = [URLQueryItem(name: "u", value: username),
+                     URLQueryItem(name: "t", value: SubsonicStreamResolver.md5Hex(secret + salt)),
+                     URLQueryItem(name: "s", value: salt)]
+        }
+        return items + [URLQueryItem(name: "v", value: version), URLQueryItem(name: "c", value: "Primuse"),
+                        URLQueryItem(name: "f", value: "json")]
+    }
+}
+
+/// 通用 Subsonic 的密码握手按来源、地址与凭据缓存，取流地址按当前凭据生成。
 public actor SubsonicStreamResolver: StreamResolver {
-    static let apiVersion = "1.16.1"
-    static let airsonicAPIVersion = "1.15.0"
-    static let clientName = "Primuse"
     static let transcodeBitRate = 320   // WMA → 服务端转码 mp3 的目标码率 kbps
 
     private struct AuthenticationIdentity: Equatable, Sendable {
@@ -59,13 +105,13 @@ public actor SubsonicStreamResolver: StreamResolver {
 
     private struct AuthenticationEntry {
         let identity: AuthenticationIdentity
-        let usesEncodedPassword: Bool
+        let profile: SubsonicRequestProfile
     }
 
     private struct AuthenticationRun {
         let id: UUID
         let identity: AuthenticationIdentity
-        let task: Task<Bool, Error>
+        let task: Task<SubsonicRequestProfile, Error>
     }
 
     private struct PingEnvelope: Decodable {
@@ -77,8 +123,6 @@ public actor SubsonicStreamResolver: StreamResolver {
         let response: Response
         enum CodingKeys: String, CodingKey { case response = "subsonic-response" }
     }
-
-    private enum AuthenticationError: Error { case tokenUnsupported }
 
     private let session: URLSession
     private var authentication: [String: AuthenticationEntry] = [:]
@@ -105,7 +149,9 @@ public actor SubsonicStreamResolver: StreamResolver {
                           credential: SourceCredential?) async throws -> URL {
         try Task.checkCancellation()
         let username = credential?.username ?? source.username ?? ""
-        guard let password = credential?.password, !password.isEmpty, !username.isEmpty else {
+        var profile = SubsonicRequestProfile(sourceType: source.type, authType: source.authType)
+        guard let password = credential?.password ?? (profile.usesAPIKey ? credential?.token : nil),
+              !password.isEmpty, profile.usesAPIKey || !username.isEmpty else {
             throw StreamResolveError.missingCredential
         }
         guard let base = Self.makeBaseURL(host: source.host ?? "", port: source.port,
@@ -115,24 +161,14 @@ public actor SubsonicStreamResolver: StreamResolver {
         guard let songID = Self.songID(from: song.filePath) else {
             throw StreamResolveError.cannotBuildURL
         }
-        let salt = Self.randomSalt()
-        let token = Self.md5Hex(password + salt)
-        let apiVersion = source.type == .airsonic ? Self.airsonicAPIVersion : Self.apiVersion
-        let usesEncodedPassword: Bool
-        if source.type == .subsonic || source.type == .zspace {
-            usesEncodedPassword = try await negotiatedAuthentication(
+        if !profile.usesAPIKey, source.type == .subsonic || source.type == .zspace {
+            profile = try await negotiatedAuthentication(
                 sourceID: source.id, base: base, username: username, password: password
             )
-        } else {
-            usesEncodedPassword = source.type == .airsonic
         }
         try Task.checkCancellation()
-        let encodedPassword = usesEncodedPassword ? Self.hexEncoded(password) : nil
-        // 本地能解的格式取原文件(format=raw);WMA 让服务端转码 mp3 渐进流。
-        let transcode = song.fileFormat == .wma
-        guard let url = Self.streamURL(base: base, username: username, token: token, salt: salt,
-                                       songID: songID, transcode: transcode, apiVersion: apiVersion,
-                                       encodedPassword: encodedPassword) else {
+        guard let url = Self.streamURL(base: base, profile: profile, username: username, secret: password,
+                                       songID: songID, transcode: song.fileFormat == .wma) else {
             throw StreamResolveError.cannotBuildURL
         }
         return url
@@ -140,12 +176,12 @@ public actor SubsonicStreamResolver: StreamResolver {
 
     private func negotiatedAuthentication(
         sourceID: String, base: URL, username: String, password: String
-    ) async throws -> Bool {
+    ) async throws -> SubsonicRequestProfile {
         let identity = AuthenticationIdentity(
             base: base, username: username, passwordHash: SHA256.hash(data: Data(password.utf8))
         )
         if let cached = authentication[sourceID], cached.identity == identity {
-            return cached.usesEncodedPassword
+            return cached.profile
         }
         if let run = authenticationRuns[sourceID], run.identity == identity {
             return try await CloudResolverRequests.wait(for: run.task)
@@ -153,50 +189,36 @@ public actor SubsonicStreamResolver: StreamResolver {
         authentication[sourceID] = nil
         authenticationRuns.removeValue(forKey: sourceID)?.task.cancel()
         let id = UUID()
-        let task = Task<Bool, Error> { [self] in
+        let task = Task<SubsonicRequestProfile, Error> { [self] in
             defer {
                 if authenticationRuns[sourceID]?.id == id { authenticationRuns[sourceID] = nil }
             }
-            var usesEncodedPassword = false
-            do {
-                try await ping(base: base, username: username, password: password, usesEncodedPassword: false)
-            } catch AuthenticationError.tokenUnsupported {
+            var profile = SubsonicRequestProfile(sourceType: .subsonic)
+            while let code = try await ping(base: base, username: username, password: password, profile: profile) {
                 try Task.checkCancellation()
-                usesEncodedPassword = true
-                try await ping(base: base, username: username, password: password, usesEncodedPassword: true)
+                guard let next = profile.fallback(after: code) else {
+                    if SubsonicResponseCompatibility.isAuthenticationError(code) || code == 50 { throw StreamResolveError.authFailed }
+                    throw StreamResolveError.badServerResponse(code)
+                }
+                profile = next
             }
             try Task.checkCancellation()
             guard authenticationRuns[sourceID]?.id == id else { throw StreamResolveError.authFailed }
-            authentication[sourceID] = AuthenticationEntry(
-                identity: identity, usesEncodedPassword: usesEncodedPassword
-            )
-            return usesEncodedPassword
+            authentication[sourceID] = AuthenticationEntry(identity: identity, profile: profile)
+            return profile
         }
         authenticationRuns[sourceID] = AuthenticationRun(id: id, identity: identity, task: task)
         return try await CloudResolverRequests.wait(for: task)
     }
 
     private func ping(
-        base: URL, username: String, password: String, usesEncodedPassword: Bool
-    ) async throws {
+        base: URL, username: String, password: String, profile: SubsonicRequestProfile
+    ) async throws -> Int? {
         let url = ProxyPrefixedBasePathPolicy.appending("rest/ping.view", to: base)
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             throw StreamResolveError.cannotBuildURL
         }
-        var query = [URLQueryItem(name: "u", value: username)]
-        if usesEncodedPassword {
-            query.append(URLQueryItem(name: "p", value: "enc:\(Self.hexEncoded(password))"))
-        } else {
-            let salt = Self.randomSalt()
-            query.append(URLQueryItem(name: "t", value: Self.md5Hex(password + salt)))
-            query.append(URLQueryItem(name: "s", value: salt))
-        }
-        query += [
-            URLQueryItem(name: "v", value: Self.apiVersion),
-            URLQueryItem(name: "c", value: Self.clientName),
-            URLQueryItem(name: "f", value: "json"),
-        ]
-        components.queryItems = query
+        components.queryItems = profile.queryItems(username: username, secret: password)
         guard let url = FormSafeQueryURLBuilder.url(from: components) else {
             throw StreamResolveError.cannotBuildURL
         }
@@ -210,38 +232,14 @@ public actor SubsonicStreamResolver: StreamResolver {
         try Task.checkCancellation()
         let normalized = try SubsonicResponseCompatibility.normalizedJSONData(data)
         let response = try JSONDecoder().decode(PingEnvelope.self, from: normalized).response
-        guard response.status.caseInsensitiveCompare("ok") != .orderedSame else { return }
-        let code = response.error?.code ?? -1
-        if SubsonicResponseCompatibility.shouldRetryWithEncodedPassword(
-            errorCode: code, alreadyUsingEncodedPassword: usesEncodedPassword
-        ) {
-            throw AuthenticationError.tokenUnsupported
-        }
-        if [40, 41, 50].contains(code) { throw StreamResolveError.authFailed }
-        throw StreamResolveError.badServerResponse(code)
+        return response.status.caseInsensitiveCompare("ok") == .orderedSame ? nil : (response.error?.code ?? -1)
     }
 
-    // MARK: - 纯函数(可单测)
-
-    /// 构造 `{base}/rest/stream.view?u=&t=&s=&v=&c=&f=json&id=&format=...`。
-    /// salt 作参数注入以便测试断言固定输出。
-    static func streamURL(base: URL, username: String, token: String, salt: String,
-                          songID: String, transcode: Bool, bitRate: Int = transcodeBitRate,
-                          apiVersion: String = apiVersion, encodedPassword: String? = nil) -> URL? {
+    static func streamURL(base: URL, profile: SubsonicRequestProfile, username: String, secret: String,
+                          songID: String, transcode: Bool, bitRate: Int = transcodeBitRate) -> URL? {
         let url = ProxyPrefixedBasePathPolicy.appending("rest/stream.view", to: base)
         guard var comp = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        var items = [
-            URLQueryItem(name: "u", value: username),
-        ]
-        if let encodedPassword {
-            items.append(URLQueryItem(name: "p", value: "enc:\(encodedPassword)"))
-        } else {
-            items.append(URLQueryItem(name: "t", value: token))
-            items.append(URLQueryItem(name: "s", value: salt))
-        }
-        items.append(URLQueryItem(name: "v", value: apiVersion))
-        items.append(URLQueryItem(name: "c", value: clientName))
-        items.append(URLQueryItem(name: "f", value: "json"))
+        var items = profile.queryItems(username: username, secret: secret)
         items.append(URLQueryItem(name: "id", value: songID))
         if transcode {
             items.append(URLQueryItem(name: "format", value: "mp3"))
@@ -314,26 +312,10 @@ public struct SubsonicLyricsClient: @unchecked Sendable {
         let baseURL: URL
         let username: String
         let password: String
-        let salt: String
-        let token: String
-        let apiVersion: String
-        var usesEncodedPassword: Bool
+        var profile: SubsonicRequestProfile
 
         var authQueryItems: [URLQueryItem] {
-            var items = [URLQueryItem(name: "u", value: username)]
-            if usesEncodedPassword {
-                items.append(URLQueryItem(
-                    name: "p",
-                    value: "enc:\(SubsonicStreamResolver.hexEncoded(password))"
-                ))
-            } else {
-                items.append(URLQueryItem(name: "t", value: token))
-                items.append(URLQueryItem(name: "s", value: salt))
-            }
-            items.append(URLQueryItem(name: "v", value: apiVersion))
-            items.append(URLQueryItem(name: "c", value: SubsonicStreamResolver.clientName))
-            items.append(URLQueryItem(name: "f", value: "json"))
-            return items
+            profile.queryItems(username: username, secret: password)
         }
     }
 
@@ -411,15 +393,16 @@ public struct SubsonicLyricsClient: @unchecked Sendable {
         source: MusicSource,
         credential: SourceCredential?
     ) async -> SubsonicLyricsReadResult {
+        let profile = SubsonicRequestProfile(sourceType: source.type, authType: source.authType)
         guard source.type.isSubsonicFamily,
-              let password = credential?.password,
+              let password = credential?.password ?? (profile.usesAPIKey ? credential?.token : nil),
               !password.isEmpty else {
             return .unavailable
         }
         let username = credential?.username.flatMap { $0.isEmpty ? nil : $0 }
             ?? source.username
             ?? ""
-        guard !username.isEmpty,
+        guard profile.usesAPIKey || !username.isEmpty,
               let baseURL = SubsonicStreamResolver.makeBaseURL(
                 host: source.host ?? "",
                 port: source.port,
@@ -430,35 +413,19 @@ public struct SubsonicLyricsClient: @unchecked Sendable {
             return .unavailable
         }
 
-        let salt = SubsonicStreamResolver.randomSalt()
-        var context = RequestContext(
-            baseURL: baseURL,
-            username: username,
-            password: password,
-            salt: salt,
-            token: SubsonicStreamResolver.md5Hex(password + salt),
-            apiVersion: source.type == .airsonic
-                ? SubsonicStreamResolver.airsonicAPIVersion
-                : SubsonicStreamResolver.apiVersion,
-            usesEncodedPassword: source.type == .airsonic
-        )
-
+        var context = RequestContext(baseURL: baseURL, username: username, password: password, profile: profile)
         do {
             let ping: PingPayload
-            do {
-                ping = try await request("ping", context: context)
-            } catch let error as RequestError {
-                guard case .server(let code) = error,
-                      SubsonicResponseCompatibility.shouldRetryWithEncodedPassword(
-                        errorCode: code,
-                        alreadyUsingEncodedPassword: context.usesEncodedPassword
-                      ) else {
-                    throw error
+            while true {
+                do {
+                    ping = try await request("ping", context: context)
+                    break
+                } catch RequestError.server(let code) {
+                    guard let next = context.profile.fallback(after: code) else { return .unavailable }
+                    try Task.checkCancellation()
+                    context.profile = next
                 }
-                context.usesEncodedPassword = true
-                ping = try await request("ping", context: context)
             }
-
             if ping.openSubsonic == true {
                 return try await modernLyrics(songID: songID, context: context)
             }
@@ -485,6 +452,7 @@ public struct SubsonicLyricsClient: @unchecked Sendable {
         } catch {
             try Task.checkCancellation()
             if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+            if case RequestError.server(let code) = error, SubsonicResponseCompatibility.isAuthenticationError(code) { throw error }
             // Older servers may return malformed enhanced responses or a body
             // error instead of rejecting the parameter explicitly. Keep that
             // compatibility path, without restarting an exhausted HTTP budget.

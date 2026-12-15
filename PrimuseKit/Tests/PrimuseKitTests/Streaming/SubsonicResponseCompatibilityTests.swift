@@ -52,3 +52,14 @@ import Testing
         alreadyUsingEncodedPassword: true
     ))
 }
+
+@Test(arguments: [30, 40, 41, 42, 43, 44, 50])
+func subsonicKeyCannotBeRetriedAsPassword(code: Int) {
+    let profile = SubsonicRequestProfile(sourceType: .navidrome, authType: .apiKey)
+    #expect(profile.fallback(after: code) == nil)
+    if code != 30 {
+        #expect(!SubsonicSearch3Policy.shouldFallbackToSearch2(
+            isOpenSubsonic: false, serverType: nil, subsonicErrorCode: code, errorMessage: "Key not found"
+        ))
+    }
+}

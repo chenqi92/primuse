@@ -135,6 +135,14 @@ private actor TVServerFeedbackClientStub: TVServerFeedbackClient {
 
 @MainActor
 final class TVServerFeedbackServiceTests: XCTestCase {
+    func testSubsonicFeedbackPreservesAPIKeyAndDropsStreamParameters() throws {
+        let stream = try XCTUnwrap(URL(string: "https://music.example.org/nav/rest/stream.view?apiKey=a%2Bb&v=1.16.1&c=Primuse&f=json&id=old&format=raw"))
+        let url = try TVServerFeedbackHTTPClient.subsonicURL(
+            from: stream, method: "scrobble", queryItems: [URLQueryItem(name: "id", value: "new")]
+        )
+        XCTAssertEqual(url.absoluteString, "https://music.example.org/nav/rest/scrobble.view?apiKey=a%2Bb&v=1.16.1&c=Primuse&f=json&id=new")
+    }
+
     func testFnMusicHTTPFavoriteWritesKeepTheResolvedRouteAndAuthentication() async throws {
         TVFnFavoriteURLProtocol.reset()
         let configuration = URLSessionConfiguration.ephemeral

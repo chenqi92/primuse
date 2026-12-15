@@ -38,6 +38,7 @@ extension SubsonicSource {
             return ServerCatalogScanStatus(isScanning: false, itemCount: nil, lastCompletedScanAt: nil)
         }
         guard container.status == "ok" else {
+            if SubsonicResponseCompatibility.isAuthenticationError(container.error?.code) { throw SourceError.authenticationFailed }
             if container.error?.code == 50
                 || Self.isServerScanAPIUnavailable(container.error?.message ?? "") {
                 return ServerCatalogScanStatus(isScanning: false, itemCount: nil, lastCompletedScanAt: nil)
@@ -74,6 +75,7 @@ extension SubsonicSource {
                 query: [URLQueryItem(name: "fullScan", value: "true")]
             )
             guard container.status == "ok" else {
+                if SubsonicResponseCompatibility.isAuthenticationError(container.error?.code) { throw SourceError.authenticationFailed }
                 if container.error?.code == 50 {
                     return .permissionDenied
                 }
@@ -131,6 +133,7 @@ extension SubsonicSource {
             return nil
         }
         guard container.status == "ok" else {
+            if SubsonicResponseCompatibility.isAuthenticationError(container.error?.code) { throw SourceError.authenticationFailed }
             if container.error?.code == 50
                 || Self.isDirectCatalogUnavailable(container.error?.message ?? "") {
                 throw PagedSongCatalogError.unavailable

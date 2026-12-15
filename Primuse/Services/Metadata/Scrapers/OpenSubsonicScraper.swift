@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import PrimuseKit
 
@@ -9,7 +8,6 @@ import PrimuseKit
 /// 封面引用采用无凭据内部协议 `opensubsonic-scraper://`，避免鉴权参数落入 URL 字符串或被 HTTP→HTTPS 误改写。
 actor OpenSubsonicScraper: MusicScraper {
     static let coverScheme = "opensubsonic-scraper"
-    private static let clientName = "Primuse"
 
     let type = MusicScraperType.openSubsonic
 
@@ -17,7 +15,7 @@ actor OpenSubsonicScraper: MusicScraper {
     private let requestPool: ScraperRequestPool
     private let dataLoader: (@Sendable (URLRequest, OpenSubsonicScraperTarget) async throws -> (Data, HTTPURLResponse))?
     private var sessionsByTargetID: [String: URLSession] = [:]
-    private var usesEncodedPasswordByTargetID: [String: Bool] = [:]
+    private var profilesByTargetID: [String: SubsonicRequestProfile] = [:]
     private var isOpenSubsonicByTargetID: [String: Bool] = [:]
     private var serverTypeByTargetID: [String: String] = [:]
     private var didPingTargetIDs = Set<String>()
@@ -31,9 +29,6 @@ actor OpenSubsonicScraper: MusicScraper {
         self.targets = targets ?? OpenSubsonicScraperTargetResolver.resolveTargets()
         self.requestPool = requestPool
         self.dataLoader = dataLoader
-        for target in self.targets {
-            self.usesEncodedPasswordByTargetID[target.id] = target.prefersEncodedPassword
-        }
     }
 
     deinit {
@@ -141,7 +136,7 @@ actor OpenSubsonicScraper: MusicScraper {
         }
 
         // 2. 回退经典 Subsonic `getLyrics?artist=&title=`。
-        let songContainer: ScrapeSongContainer? = try? await requestJSON(
+        let songContainer: ScrapeSongContainer? = try await optionalRequestJSON(
             "getSong",
             query: [URLQueryItem(name: "id", value: songID)],
             target: target
@@ -154,7 +149,7 @@ actor OpenSubsonicScraper: MusicScraper {
         if let artist = Self.primaryArtist(from: child) {
             query.append(URLQueryItem(name: "artist", value: artist))
         }
-        let legacy: ScrapeLegacyLyricsContainer? = try? await requestJSON(
+        let legacy: ScrapeLegacyLyricsContainer? = try await optionalRequestJSON(
             "getLyrics",
             query: query,
             target: target
@@ -261,8 +256,7 @@ actor OpenSubsonicScraper: MusicScraper {
             baseURL: baseURL,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            apiVersion: "1.16.1",
-            prefersEncodedPassword: false,
+            profile: .init(sourceType: .subsonic),
             alternateTLSValidationHostname: nil
         )
         let scraper = OpenSubsonicScraper(targets: [target], dataLoader: dataLoader)
@@ -346,7 +340,7 @@ actor OpenSubsonicScraper: MusicScraper {
         for album in (result.album?.values ?? []).prefix(SubsonicSearch3Policy.fallbackAlbumExpansionLimit) {
             try Task.checkCancellation()
             guard expanded.count < limit else { break }
-            if let detail: ScrapeAlbumContainer = try? await requestJSON(
+            if let detail: ScrapeAlbumContainer = try await optionalRequestJSON(
                 "getAlbum",
                 query: [URLQueryItem(name: "id", value: album.id)],
                 target: target
@@ -371,9 +365,11 @@ actor OpenSubsonicScraper: MusicScraper {
                 ],
                 target: target
             )
+        } catch SourceError.authenticationFailed {
+            throw SourceError.authenticationFailed
         } catch {
             try Task.checkCancellation()
-            guard let retry: ScrapeLyricsContainer = try? await requestJSON(
+            guard let retry: ScrapeLyricsContainer = try await optionalRequestJSON(
                 "getLyricsBySongId",
                 query: [URLQueryItem(name: "id", value: songID)],
                 target: target
@@ -397,16 +393,23 @@ actor OpenSubsonicScraper: MusicScraper {
 
     private func ensureConnected(_ target: OpenSubsonicScraperTarget) async throws {
         guard !didPingTargetIDs.contains(target.id) else { return }
-        let ping: ScrapePingContainer
-        do {
-            ping = try await requestJSON("ping", query: [], target: target)
-        } catch SubsonicTokenFallbackError.tokenUnsupported {
-            usesEncodedPasswordByTargetID[target.id] = true
-            ping = try await requestJSON("ping", query: [], target: target)
-        }
+        let ping: ScrapePingContainer = try await requestJSON("ping", query: [], target: target)
         isOpenSubsonicByTargetID[target.id] = ping.openSubsonic ?? false
         if let type = ping.type { serverTypeByTargetID[target.id] = type }
         didPingTargetIDs.insert(target.id)
+    }
+
+    private func optionalRequestJSON<C: ScrapeResponseContainer>(
+        _ method: String, query: [URLQueryItem], target: OpenSubsonicScraperTarget
+    ) async throws -> C? {
+        do {
+            return try await requestJSON(method, query: query, target: target)
+        } catch SourceError.authenticationFailed {
+            throw SourceError.authenticationFailed
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            return nil
+        }
     }
 
     private func requestJSON<C: ScrapeResponseContainer>(
@@ -426,9 +429,12 @@ actor OpenSubsonicScraper: MusicScraper {
             (data, http) = try await executor.execute { [self] in
                 try await self.performData(request: request, target: target)
             }
+        } catch let failure as HTTPResponseFailure where [401, 403].contains(failure.statusCode) {
+            throw SourceError.authenticationFailed
         } catch {
             throw ScraperRequestPool.scraperError(error)
         }
+        if http.statusCode == 401 || http.statusCode == 403 { throw SourceError.authenticationFailed }
         if http.statusCode == 429 || http.statusCode == 503 {
             throw ScraperError.rateLimited(retryAfter: nil)
         }
@@ -437,12 +443,14 @@ actor OpenSubsonicScraper: MusicScraper {
         }
         let container: C = try Self.decodeEnvelope(data)
         guard container.status == "ok" else {
-            if let code = container.error?.code,
-               SubsonicResponseCompatibility.shouldRetryWithEncodedPassword(
-                   errorCode: code,
-                   alreadyUsingEncodedPassword: usesEncodedPasswordByTargetID[target.id] == true
-               ) {
-                throw SubsonicTokenFallbackError.tokenUnsupported
+            if method == "ping", let code = container.error?.code,
+               let next = (profilesByTargetID[target.id] ?? target.profile).fallback(after: code) {
+                try Task.checkCancellation()
+                profilesByTargetID[target.id] = next
+                return try await requestJSON(method, query: query, target: target)
+            }
+            if SubsonicResponseCompatibility.isAuthenticationError(container.error?.code) {
+                throw SourceError.authenticationFailed
             }
             let msg = container.error?.message ?? "Subsonic error \(container.error?.code ?? -1)"
             throw ScraperError.networkError(msg)
@@ -493,21 +501,8 @@ actor OpenSubsonicScraper: MusicScraper {
     ) -> URL? {
         let url = ProxyPrefixedBasePathPolicy.appending("rest/\(method).view", to: target.baseURL)
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        var auth = [URLQueryItem(name: "u", value: target.username)]
-        if usesEncodedPasswordByTargetID[target.id] == true {
-            let hex = target.password.utf8.map { String(format: "%02x", $0) }.joined()
-            auth.append(URLQueryItem(name: "p", value: "enc:\(hex)"))
-        } else {
-            let salt = (0..<12).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
-            let token = Insecure.MD5.hash(data: Data((target.password + salt).utf8))
-                .map { String(format: "%02x", $0) }.joined()
-            auth.append(URLQueryItem(name: "t", value: token))
-            auth.append(URLQueryItem(name: "s", value: salt))
-        }
-        auth.append(URLQueryItem(name: "v", value: target.apiVersion))
-        auth.append(URLQueryItem(name: "c", value: Self.clientName))
-        auth.append(URLQueryItem(name: "f", value: "json"))
-        components.queryItems = auth + query
+        let profile = profilesByTargetID[target.id] ?? target.profile
+        components.queryItems = profile.queryItems(username: target.username, secret: target.password) + query
         return FormSafeQueryURLBuilder.url(from: components)
     }
 
@@ -614,10 +609,6 @@ actor OpenSubsonicScraper: MusicScraper {
         if let urlError = error as? URLError, urlError.code == .cancelled { return true }
         return false
     }
-}
-
-private enum SubsonicTokenFallbackError: Error {
-    case tokenUnsupported
 }
 
 private protocol ScrapeResponseContainer: Decodable {

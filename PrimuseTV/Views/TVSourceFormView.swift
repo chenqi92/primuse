@@ -271,13 +271,13 @@ struct TVSourceFormView: View {
     }
     private var supportsAdaptiveConnections: Bool { type.supportsAdaptiveConnections }
     private var showsAuth: Bool { type.requiresCredentials }
-    private var supportsAPIKeyAuth: Bool {
-        type == .jellyfin || type == .emby || type == .plex || type == .audiobookshelf
+    private var authenticationSelection: Binding<SourceAuthType> {
+        Binding(get: { authType }, set: { selection in
+            if selection != authType && type.offersAPIKeyAuthentication { password = "" }
+            authType = selection
+        })
     }
-    private var showsAuthPicker: Bool { type == .sftp || supportsAPIKeyAuth }
-    private var effectiveAuthType: SourceAuthType {
-        useGuestAccess ? .none : authType
-    }
+    private var effectiveAuthType: SourceAuthType { useGuestAccess ? .none : authType }
     private var validatedPort: Int? {
         let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Int(trimmed), (1...65_535).contains(value) else { return nil }
@@ -617,10 +617,10 @@ struct TVSourceFormView: View {
                                 isOn: $useGuestAccess)
                 }
                 if !useGuestAccess {
-                    if showsAuthPicker {
-                        Picker(PMString("auth_method"), selection: $authType) {
+                    if type == .sftp || type.offersAPIKeyAuthentication {
+                        Picker(PMString("auth_method"), selection: authenticationSelection) {
                             Text(PMString("password")).tag(SourceAuthType.password)
-                            if supportsAPIKeyAuth {
+                            if type.offersAPIKeyAuthentication {
                                 Text(PMString("api_key")).tag(SourceAuthType.apiKey)
                             }
                             if type == .sftp {

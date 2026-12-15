@@ -13,9 +13,13 @@ final class SubsonicPlaylistCreateTests: XCTestCase {
         try await assertCreate(returnsPlaylist: false)
     }
 
-    private func assertCreate(returnsPlaylist: Bool) async throws {
+    func testAPIKeyRecoversPlaylistOwnerAndNeverSendsPasswordParameters() async throws {
+        try await assertCreate(returnsPlaylist: true, authType: .apiKey)
+    }
+
+    private func assertCreate(returnsPlaylist: Bool, authType: SourceAuthType = .password) async throws {
         let host = "create-\(UUID().uuidString.lowercased()).invalid"
-        SubsonicPlaylistCreateURLProtocol.configure(host: host, returnsPlaylist: returnsPlaylist)
+        SubsonicPlaylistCreateURLProtocol.configure(host: host, returnsPlaylist: returnsPlaylist, authType: authType)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SubsonicPlaylistCreateURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -27,8 +31,9 @@ final class SubsonicPlaylistCreateTests: XCTestCase {
             port: nil,
             useSsl: true,
             basePath: nil,
-            username: "qa-user",
-            password: "qa-password",
+            username: authType == .apiKey ? "" : "qa-user",
+            password: authType == .apiKey ? "qa+key" : "qa-password",
+            authType: authType,
             session: session
         )
 
@@ -36,6 +41,11 @@ final class SubsonicPlaylistCreateTests: XCTestCase {
         XCTAssertEqual(playlist.id, "7")
         XCTAssertEqual(playlist.name, "Road Trip")
         XCTAssertTrue(playlist.trackIDs.isEmpty)
+        XCTAssertFalse(playlist.isReadOnly)
+        if authType == .apiKey {
+            let access = try await source.serverAdminAccess()
+            XCTAssertNil(access)
+        }
         XCTAssertEqual(SubsonicPlaylistCreateURLProtocol.createdNames(host: host), ["Road Trip"])
     }
 }
@@ -43,14 +53,15 @@ final class SubsonicPlaylistCreateTests: XCTestCase {
 private final class SubsonicPlaylistCreateURLProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         let returnsPlaylist: Bool
+        let authType: SourceAuthType
         var createdNames: [String] = []
     }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var states: [String: State] = [:]
 
-    static func configure(host: String, returnsPlaylist: Bool) {
-        lock.withLock { states[host] = State(returnsPlaylist: returnsPlaylist) }
+    static func configure(host: String, returnsPlaylist: Bool, authType: SourceAuthType) {
+        lock.withLock { states[host] = State(returnsPlaylist: returnsPlaylist, authType: authType) }
     }
 
     static func createdNames(host: String) -> [String] {
@@ -67,9 +78,17 @@ private final class SubsonicPlaylistCreateURLProtocol: URLProtocol, @unchecked S
             return
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if state.authType == .apiKey {
+            XCTAssertTrue(query.contains(URLQueryItem(name: "apiKey", value: "qa+key")))
+            XCTAssertFalse(query.contains { ["u", "p", "s", "t"].contains($0.name) })
+            XCTAssertFalse(url.absoluteString.contains("qa+key"))
+            XCTAssertNotEqual(url.path, "/auth/login")
+        }
         let created = !state.createdNames.isEmpty
         let newPlaylist = #"{"id":"7","name":"Road Trip","songCount":0}"#
         switch url.path {
+        case "/rest/tokenInfo.view":
+            respond(#"{"status":"ok","type":"navidrome","openSubsonic":true,"tokenInfo":{"username":"qa-user"}}"#)
         case "/rest/ping.view":
             respond(#"{"status":"ok","type":"navidrome","openSubsonic":true}"#)
         case "/rest/getPlaylists.view":
@@ -80,7 +99,7 @@ private final class SubsonicPlaylistCreateURLProtocol: URLProtocol, @unchecked S
             Self.lock.withLock { Self.states[host]?.createdNames.append(name) }
             respond(state.returnsPlaylist ? #"{"status":"ok","playlist":\#(newPlaylist)}"# : #"{"status":"ok"}"#)
         case "/rest/getPlaylist.view" where query.first(where: { $0.name == "id" })?.value == "7":
-            respond(#"{"status":"ok","playlist":{"id":"7","name":"Road Trip","songCount":0,"entry":[]}}"#)
+            respond(#"{"status":"ok","playlist":{"id":"7","name":"Road Trip","owner":"qa-user","songCount":0,"entry":[]}}"#)
         case "/auth/login":
             respond("{}", statusCode: 404)
         default:

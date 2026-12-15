@@ -32,17 +32,69 @@ import Testing
                                                useSsl: true, basePath: nil) == nil)
 }
 
-@Test func subsonicStreamURLExactString() {
+@Test func subsonicStreamURLExactString() throws {
     let base = URL(string: "https://demo.navidrome.org:443")!
-    let raw = SubsonicStreamResolver.streamURL(base: base, username: "u", token: "TT",
-                                               salt: "abcdef", songID: "song1", transcode: false)
-    #expect(raw?.absoluteString
-            == "https://demo.navidrome.org:443/rest/stream.view?u=u&t=TT&s=abcdef&v=1.16.1&c=Primuse&f=json&id=song1&format=raw")
+    let profile = SubsonicRequestProfile(sourceType: .subsonic)
+    for transcode in [false, true] {
+        let url = try #require(SubsonicStreamResolver.streamURL(base: base, profile: profile, username: "u",
+                                                               secret: "secret", songID: "song1", transcode: transcode))
+        let salt = try #require(subsonicTestQuery(url)["s"])
+        let token = SubsonicStreamResolver.md5Hex("secret" + salt)
+        let format = transcode ? "mp3&maxBitRate=320" : "raw"
+        #expect(url.absoluteString
+                == "https://demo.navidrome.org:443/rest/stream.view?u=u&t=\(token)&s=\(salt)&v=1.16.1&c=Primuse&f=json&id=song1&format=\(format)")
+    }
+}
 
-    let mp3 = SubsonicStreamResolver.streamURL(base: base, username: "u", token: "TT",
-                                               salt: "abcdef", songID: "song1", transcode: true)
-    #expect(mp3?.absoluteString
-            == "https://demo.navidrome.org:443/rest/stream.view?u=u&t=TT&s=abcdef&v=1.16.1&c=Primuse&f=json&id=song1&format=mp3&maxBitRate=320")
+@Test(arguments: [MusicSourceType.navidrome, .subsonic])
+func subsonicAPIKeyResolvesStreamsAndLyricsWithoutPasswordParameters(type: MusicSourceType) async throws {
+    let host = "key-\(type.rawValue).example.com"
+    let session = subsonicLyricsTestSession(host: host) { request in
+        if request.url?.lastPathComponent == "ping.view" {
+            return (200, Data(#"{"subsonic-response":{"status":"ok","openSubsonic":true}}"#.utf8))
+        }
+        return (200, Data(#"{"subsonic-response":{"status":"failed","error":{"code":44}}}"#.utf8))
+    }
+    defer { SubsonicLyricsURLProtocol.reset(host: host) }
+    let source = MusicSource(name: "Key", type: type, host: host, useSsl: true, authType: .apiKey)
+    let song = Song(id: "s", title: "Sample", fileFormat: .flac, filePath: "/songs/id.flac", sourceID: source.id)
+    let credential = SourceCredential(username: "stale", password: "a+b&c=?#")
+    let url = try await SubsonicStreamResolver().streamURL(for: song, source: source, credential: credential)
+    let result = await SubsonicLyricsClient(session: session).readLyrics(
+        forSongPath: song.filePath, source: source, credential: credential)
+    guard case .unavailable = result else { Issue.record("Expired key must not mean no lyrics"); return }
+    let requests = SubsonicLyricsURLProtocol.requests(host: host)
+    #expect(requests.map { $0.url?.lastPathComponent } == ["ping.view", "getLyricsBySongId.view"])
+    for address in [url] + requests.compactMap(\.url) {
+        let query = subsonicTestQuery(address)
+        #expect(query["apiKey"] == "a+b&c=?#")
+        #expect(query["v"] == "1.16.1")
+        #expect(Set(query.keys).isDisjoint(with: ["u", "p", "s", "t"]))
+        #expect(!address.absoluteString.contains("+"))
+    }
+}
+
+@Test func subsonicLegacyVersionKeepsTokenAndCachesNegotiatedVersion() async throws {
+    let host = "old-version.example.com"
+    let session = subsonicLyricsTestSession(host: host) { request in
+        if subsonicTestQuery(request.url!)["v"] == "1.16.1" {
+            return (200, Data(#"{"subsonic-response":{"status":"failed","error":{"code":30}}}"#.utf8))
+        }
+        return (200, Data(#"{"subsonic-response":{"status":"ok"}}"#.utf8))
+    }
+    defer { SubsonicLyricsURLProtocol.reset(host: host) }
+    let source = MusicSource(name: "Old", type: .subsonic, host: host, useSsl: true, username: "u")
+    let song = Song(id: "s", title: "Sample", fileFormat: .flac, filePath: "/songs/id.flac", sourceID: source.id)
+    let resolver = SubsonicStreamResolver(session: session)
+    for _ in 0..<2 {
+        let url = try await resolver.streamURL(for: song, source: source, credential: SourceCredential(password: "old"))
+        let query = subsonicTestQuery(url)
+        #expect(query["v"] == "1.13.0")
+        #expect(query["p"] == nil && query["t"] != nil)
+    }
+    let pings = SubsonicLyricsURLProtocol.requests(host: host).compactMap { $0.url.map(subsonicTestQuery) }
+    #expect(pings.map { $0["v"] } == ["1.16.1", "1.13.0"])
+    #expect(pings.allSatisfy { $0["p"] == nil && $0["apiKey"] == nil })
 }
 
 // MARK: - 端到端解析(随机 salt → 校验 token 一致)
@@ -128,7 +180,7 @@ func subsonicStreamFallsBackOnlyAfterTokenUnsupported(type: MusicSourceType) asy
     #expect(SubsonicLyricsURLProtocol.requests(host: host).count == 2)
 }
 
-@Test(arguments: [40, 50, 0, 401, 403, -1], [MusicSourceType.subsonic, .zspace])
+@Test(arguments: [40, 42, 43, 44, 50, 0, 401, 403, -1], [MusicSourceType.subsonic, .zspace])
 func subsonicStreamDoesNotDowngradeOnOtherFailures(code: Int, type: MusicSourceType) async throws {
     let host = "failed-\(type.rawValue)-\(code).example.com"
     let session = subsonicLyricsTestSession(host: host) { _ in

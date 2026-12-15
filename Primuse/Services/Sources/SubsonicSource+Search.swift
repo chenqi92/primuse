@@ -108,7 +108,11 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         let requestedAlbumCount = max(cappedAlbums, SubsonicSearch3Policy.defaultRealtimeAlbumCount)
 
         try await connect()
-        try? await prepareLibraryScope(refreshing: false)
+        do {
+            try await prepareLibraryScope(refreshing: false)
+        } catch {
+            try Self.checkSearchFallback(error)
+        }
 
         let folderIDs: [String?]
         if let included = libraryScope?.includedLibraryIDs {
@@ -224,10 +228,10 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         try await connect()
         let query = [URLQueryItem(name: "id", value: trimmedID)]
         let container: RealtimeAlbumContainer
-        if let primary: RealtimeAlbumContainer = try? await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: true),
+        if let primary: RealtimeAlbumContainer = try await optionalRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: true),
            let tracks = primary.album?.song, !tracks.isEmpty {
             container = primary
-        } else if let extensionless: RealtimeAlbumContainer = try? await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: false),
+        } else if let extensionless: RealtimeAlbumContainer = try await optionalRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: false),
                   let tracks = extensionless.album?.song, !tracks.isEmpty {
             container = extensionless
         } else {
@@ -253,7 +257,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         var candidateAlbums = matchedAlbums
         if candidateAlbums.isEmpty, let firstArtistID = matchedArtistIDs.first {
             let artistQuery = [URLQueryItem(name: "id", value: firstArtistID)]
-            if let artistDetail: SubsonicArtistAlbumsContainer = try? await sendRealtimeGETWithExtensionlessFallback(
+            if let artistDetail: SubsonicArtistAlbumsContainer = try await optionalRealtimeGET(
                 method: "getArtist",
                 query: artistQuery
             ) {
@@ -269,7 +273,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             try Task.checkCancellation()
             guard collected.count < limit else { break }
             let albumQuery = [URLQueryItem(name: "id", value: summary.id)]
-            guard let detail: RealtimeAlbumContainer = try? await sendRealtimeGETWithExtensionlessFallback(
+            guard let detail: RealtimeAlbumContainer = try await optionalRealtimeGET(
                 method: "getAlbum",
                 query: albumQuery
             ),
@@ -335,7 +339,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             }
             // 部分在线桥接代理（如 octo-fiesta 或自建反代网关）仅拦截不带 `.view` 的 `/rest/search3`，
             // 而把 `/rest/search3.view` 透传给本地空库或忽略 POST 表单体；为空时补试一次无 `.view` 的 GET。
-            if let extensionless: RealtimeSearch3Container = try? await sendRealtimeGET(
+            if let extensionless: RealtimeSearch3Container = try await optionalRealtimeGET(
                 method: "search3",
                 query: items,
                 includeViewSuffix: false
@@ -353,11 +357,10 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             throw CancellationError()
         } catch let urlError as URLError where urlError.code == .cancelled {
             throw CancellationError()
-        } catch SourceError.authenticationFailed {
-            throw SourceError.authenticationFailed
         } catch {
+            try Self.checkSearchFallback(error)
             // 若 `.view` 或 `POST` 因网关只认 `/rest/search3` (GET) 报 404/405/非包络错误，先试无 `.view` 的 GET `search3`。
-            if let extensionless: RealtimeSearch3Container = try? await sendRealtimeGET(
+            if let extensionless: RealtimeSearch3Container = try await optionalRealtimeGET(
                 method: "search3",
                 query: items,
                 includeViewSuffix: false
@@ -404,17 +407,44 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         return error
     }
 
+    private static func checkSearchFallback(_ error: Error) throws {
+        if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+        if case SourceError.authenticationFailed = error { throw error }
+        let status = (error as? HTTPResponseFailure)?.statusCode ?? (error as? SubsonicHTTPStatusError)?.statusCode
+        if status == 401 || status == 403 { throw SourceError.authenticationFailed }
+    }
+
     private func sendRealtimeSearchRequest<C: SubsonicResponseContainer>(
         method: String,
         query: [URLQueryItem],
         useFormPost: Bool
     ) async throws -> C {
         if useFormPost {
-            if let posted: C = try? await formPostResponseJSON(method, form: query), posted.status == "ok" {
-                return posted
+            do {
+                let posted: C = try await formPostResponseJSON(method, form: query)
+                if posted.status == "ok" { return posted }
+                if SubsonicResponseCompatibility.isAuthenticationError(posted.error?.code) {
+                    throw SourceError.authenticationFailed
+                }
+            } catch {
+                try Self.checkSearchFallback(error)
             }
         }
         return try await sendRealtimeGET(method: method, query: query, includeViewSuffix: true)
+    }
+
+    private func optionalRealtimeGET<C: SubsonicResponseContainer>(
+        method: String, query: [URLQueryItem], includeViewSuffix: Bool? = nil
+    ) async throws -> C? {
+        do {
+            if let includeViewSuffix {
+                return try await sendRealtimeGET(method: method, query: query, includeViewSuffix: includeViewSuffix)
+            }
+            return try await sendRealtimeGETWithExtensionlessFallback(method: method, query: query)
+        } catch {
+            try Self.checkSearchFallback(error)
+            return nil
+        }
     }
 
     private func sendRealtimeGETWithExtensionlessFallback<C: SubsonicResponseContainer>(
@@ -425,10 +455,9 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             return try await sendRealtimeGET(method: method, query: query, includeViewSuffix: true)
         } catch is CancellationError {
             throw CancellationError()
-        } catch SourceError.authenticationFailed {
-            throw SourceError.authenticationFailed
         } catch {
-            if let fallback: C = try? await sendRealtimeGET(method: method, query: query, includeViewSuffix: false) {
+            try Self.checkSearchFallback(error)
+            if let fallback: C = try await optionalRealtimeGET(method: method, query: query, includeViewSuffix: false) {
                 return fallback
             }
             throw error

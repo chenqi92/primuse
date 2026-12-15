@@ -1054,7 +1054,7 @@ actor TVServerFeedbackHTTPClient: TVServerFeedbackClient {
               ) else { throw TVServerFeedbackError.invalidURL }
         let prefix = components.path[..<restRange.lowerBound]
         components.path = "\(prefix)/rest/\(method).view"
-        let authNames: Set<String> = ["u", "p", "t", "s", "v", "c", "f"]
+        let authNames: Set<String> = ["u", "p", "t", "s", "apiKey", "v", "c", "f"]
         let authItems = (components.queryItems ?? []).filter { authNames.contains($0.name) }
         components.queryItems = authItems + queryItems
         guard let url = FormSafeQueryURLBuilder.url(from: components) else {
@@ -1130,7 +1130,7 @@ actor TVServerFeedbackHTTPClient: TVServerFeedbackClient {
         guard status.caseInsensitiveCompare("ok") == .orderedSame else {
             let error = root["error"] as? [String: Any]
             let code = int(error?["code"]) ?? -1
-            if code == 40 || code == 41 {
+            if SubsonicResponseCompatibility.isAuthenticationError(code) {
                 throw TVServerFeedbackError.authenticationFailed
             }
             throw TVServerFeedbackError.server(

@@ -148,7 +148,12 @@ struct AddSourceView: View {
     private var submitButtonTitle: LocalizedStringKey {
         continuesToConnectionAfterSave ? "Next" : "save"
     }
-    private var supportsAPIKeyAuth: Bool { [.jellyfin, .emby, .plex, .audiobookshelf].contains(sourceType) }
+    private var authenticationSelection: Binding<SourceAuthType> {
+        Binding(get: { authType }, set: { selection in
+            if selection != authType && sourceType.offersAPIKeyAuthentication { password = "" }
+            authType = selection
+        })
+    }
     private var showsICloudSyncToggle: Bool {
         guard let editingSource else { return false }
         return MusicSourceCloudSyncPolicy.isEligible(editingSource)
@@ -304,12 +309,7 @@ struct AddSourceView: View {
             guard username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
                 return false
             }
-            // Jellyfin and Emby both support named users with an empty
-            // password. Requiring a Keychain value here made those perfectly
-            // valid accounts impossible to save.
-            if sourceType == .jellyfin || sourceType == .emby {
-                return true
-            }
+            if sourceType == .jellyfin || sourceType == .emby { return true }
             return password.isEmpty == false || hasStoredSecret
         case .apiKey, .cookie, .oauth:
             return password.isEmpty == false || hasStoredSecret
@@ -711,13 +711,13 @@ struct AddSourceView: View {
 
         if sourceType.requiresCredentials {
             macSection("credentials") {
-                if sourceType == .sftp || supportsAPIKeyAuth || sourceType.supportsAnonymous {
+                if sourceType == .sftp || sourceType.offersAPIKeyAuthentication || sourceType.supportsAnonymous {
                     macCustomRow("auth_method") {
-                        Picker("", selection: $authType) {
+                        Picker("", selection: authenticationSelection) {
                             Text("password").tag(SourceAuthType.password)
                             if sourceType.supportsAnonymous {
                                 Text("guest_access").tag(SourceAuthType.none)
-                            } else if supportsAPIKeyAuth {
+                            } else if sourceType.offersAPIKeyAuthentication {
                                 Text("api_key").tag(SourceAuthType.apiKey)
                             } else {
                                 Text("ssh_key").tag(SourceAuthType.sshKey)
@@ -1219,12 +1219,12 @@ struct AddSourceView: View {
 
         if sourceType.requiresCredentials {
             Section("credentials") {
-                if sourceType == .sftp || supportsAPIKeyAuth || sourceType.supportsAnonymous {
-                    Picker("auth_method", selection: $authType) {
+                if sourceType == .sftp || sourceType.offersAPIKeyAuthentication || sourceType.supportsAnonymous {
+                    Picker("auth_method", selection: authenticationSelection) {
                         Text("password").tag(SourceAuthType.password)
                         if sourceType.supportsAnonymous {
                             Text("guest_access").tag(SourceAuthType.none)
-                        } else if supportsAPIKeyAuth {
+                        } else if sourceType.offersAPIKeyAuthentication {
                             Text("api_key").tag(SourceAuthType.apiKey)
                         } else {
                             Text("ssh_key").tag(SourceAuthType.sshKey)

@@ -4573,7 +4573,7 @@ extension SourceManager {
                     useSsl: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
-                    password: password,
+                    password: password, authType: source.authType,
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname,
                     excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
                 )

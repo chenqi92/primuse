@@ -133,8 +133,7 @@ struct OpenSubsonicScraperTarget: Sendable, Equatable {
     let baseURL: URL
     let username: String
     let password: String
-    let apiVersion: String
-    let prefersEncodedPassword: Bool
+    let profile: SubsonicRequestProfile
     let alternateTLSValidationHostname: String?
 }
 
@@ -181,7 +180,8 @@ enum OpenSubsonicScraperTargetResolver {
         var seenEndpoints = Set<String>()
 
         func appendIfUnique(_ target: OpenSubsonicScraperTarget) {
-            let endpointKey = "\(target.baseURL.absoluteString.lowercased())|\(target.username.lowercased())"
+            let account = target.profile.usesAPIKey ? target.id : target.username.lowercased()
+            let endpointKey = "\(target.baseURL.absoluteString.lowercased())|\(account)"
             guard seenEndpoints.insert(endpointKey).inserted else { return }
             targets.append(target)
         }
@@ -201,8 +201,7 @@ enum OpenSubsonicScraperTargetResolver {
                     baseURL: baseURL,
                     username: username,
                     password: password,
-                    apiVersion: "1.16.1",
-                    prefersEncodedPassword: false,
+                    profile: .init(sourceType: .subsonic),
                     alternateTLSValidationHostname: nil
                 )
             )
@@ -212,7 +211,7 @@ enum OpenSubsonicScraperTargetResolver {
             for source in loadEnabledSubsonicMusicSources(sourcesFileURL: sourcesFileURL) {
                 let username = (source.username ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let password = passwordProvider(source.id) ?? ""
-                guard !username.isEmpty, !password.isEmpty,
+                guard source.authType == .apiKey || !username.isEmpty, !password.isEmpty,
                       let baseURL = makeBaseURL(for: source)
                 else { continue }
                 appendIfUnique(
@@ -222,8 +221,7 @@ enum OpenSubsonicScraperTargetResolver {
                         baseURL: baseURL,
                         username: username,
                         password: password,
-                        apiVersion: source.type == .airsonic ? "1.15.0" : "1.16.1",
-                        prefersEncodedPassword: source.type == .airsonic,
+                        profile: .init(sourceType: source.type, authType: source.authType),
                         alternateTLSValidationHostname: nil
                     )
                 )

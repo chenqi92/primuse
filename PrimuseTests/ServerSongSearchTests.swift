@@ -284,8 +284,53 @@ struct ServerSongSearchTests {
         #expect(expanded.map(\.title) == ["晴天"])
     }
 
-    @Test("OpenSubsonicScraper strips credentials on save and scrapes metadata, credential-free covers, and structured lyrics via search3")
-    func openSubsonicScraperEndToEnd() async throws {
+    @Test("A revoked key stops library search and lyric fallback at the rejected endpoint")
+    func revokedSubsonicKey() async throws {
+        let host = "revoked-\(UUID().uuidString.lowercased()).invalid"
+        let paths = LockedBox<[String]>([])
+        let rejected = Data(#"{"subsonic-response":{"status":"failed","error":{"code":44,"message":"key not found"}}}"#.utf8)
+        SubsonicSearchStubURLProtocol.register(host: host) { request in
+            let name = request.url!.lastPathComponent
+            paths.withLock { $0.append(name) }
+            if name == "tokenInfo.view" {
+                return (200, Data(#"{"subsonic-response":{"status":"ok","type":"navidrome","tokenInfo":{"username":"reader"}}}"#.utf8))
+            }
+            return (200, rejected)
+        }
+        defer { SubsonicSearchStubURLProtocol.unregister(host: host) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubsonicSearchStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let source = SubsonicSource(sourceID: host, sourceType: .navidrome, host: host, port: nil, useSsl: true,
+                                    basePath: nil, username: "", password: "key", authType: .apiKey, session: session)
+        do {
+            _ = try await source.searchServerSongs(query: "field", limit: 1)
+            Issue.record("Revoked key accepted")
+        } catch SourceError.authenticationFailed {}
+        #expect(paths.value == ["tokenInfo.view", "getMusicFolders.view"])
+
+        let target = OpenSubsonicScraperTarget(
+            id: "server", displayName: "Server", baseURL: URL(string: "https://\(host)")!, username: "",
+            password: "key", profile: .init(sourceType: .navidrome, authType: .apiKey), alternateTLSValidationHostname: nil
+        )
+        let scraper = OpenSubsonicScraper(targets: [target]) { request, _ in
+            let url = request.url!
+            paths.withLock { $0.append(url.lastPathComponent) }
+            let ok = Data(#"{"subsonic-response":{"status":"ok","openSubsonic":true}}"#.utf8)
+            let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (url.lastPathComponent == "ping.view" ? ok : rejected, http)
+        }
+        do {
+            _ = try await scraper.getLyrics(externalId: "server|song")
+            Issue.record("Revoked key treated as missing lyrics")
+        } catch SourceError.authenticationFailed {}
+        #expect(paths.value.dropFirst(2) == ["ping.view", "getLyricsBySongId.view"])
+    }
+
+    @Test("OpenSubsonicScraper strips credentials on save and scrapes metadata, credential-free covers, and structured lyrics via search3",
+          arguments: [SourceAuthType.password, .apiKey])
+    func openSubsonicScraperEndToEnd(authType: SourceAuthType) async throws {
         let suite = "com.primuse.tests.opensubsonicScraper.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -304,14 +349,20 @@ struct ServerSongSearchTests {
             baseURL: URL(string: "http://192.168.1.50:4533")!,
             username: "alice",
             password: "secret",
-            apiVersion: "1.16.1",
-            prefersEncodedPassword: false,
+            profile: .init(sourceType: .navidrome, authType: authType),
             alternateTLSValidationHostname: nil
         )
 
         let scraper = OpenSubsonicScraper(targets: [target]) { request, _ in
             let url = request.url!
             let path = url.path
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if authType == .apiKey {
+                #expect(query.contains(URLQueryItem(name: "apiKey", value: "secret")))
+                #expect(query.allSatisfy { !["u", "p", "t", "s"].contains($0.name) })
+            } else {
+                #expect(!query.contains { $0.name == "apiKey" })
+            }
             let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": path.hasSuffix("/getCoverArt.view") ? "image/jpeg" : "application/json"])!
             if path.hasSuffix("/ping.view") {
                 return (Data(#"{"subsonic-response":{"status":"ok","type":"navidrome","openSubsonic":true}}"#.utf8), http)
@@ -335,7 +386,7 @@ struct ServerSongSearchTests {
             if path.hasSuffix("/getLyricsBySongId.view") {
                 let body = """
                 {"subsonic-response":{"status":"ok","lyricsList":{"structuredLyrics":[{
-                  "lang":"zho","synced":true,"line":[{"start":1000,"value":"一群嗜血的蚂蚁"},{"start":4500,"value":"被腐肉所吸引"}]
+                  "lang":"zho","synced":true,"line":[{"start":1000,"value":"一盏月色的风铃"},{"start":4500,"value":"在纸窗外轻响"}]
                 }]}}}
                 """
                 return (Data(body.utf8), http)
@@ -358,7 +409,7 @@ struct ServerSongSearchTests {
         #expect(detail?.discNumber == 1)
 
         let lyrics = try await scraper.getLyrics(externalId: item.externalId)
-        #expect(lyrics?.lrcContent?.contains("一群嗜血的蚂蚁") == true)
+        #expect(lyrics?.lrcContent?.contains("一盏月色的风铃") == true)
 
         let coverBytes = try await scraper.downloadCoverData(from: item.coverUrl!)
         #expect(coverBytes == Data([0xFF, 0xD8, 0xFF, 0xD9]))

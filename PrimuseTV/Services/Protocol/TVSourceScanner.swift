@@ -700,14 +700,14 @@ enum TVServerCatalogConnectorFactory {
             )
         case .subsonic, .navidrome, .airsonic, .gonic, .zspace:
             return SubsonicSource(
-                sourceID: source.id,
-                sourceType: source.type,
+                sourceID: source.id, sourceType: source.type,
                 host: source.host ?? "",
                 port: source.port,
                 useSsl: source.useSsl,
                 basePath: source.basePath,
                 username: username,
-                password: secret,
+                password: credential?.password ?? (source.authType == .apiKey ? credential?.token : nil) ?? "",
+                authType: source.authType,
                 alternateTLSValidationHostname: source.alternateTLSValidationHostname,
                 excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
             )

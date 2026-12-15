@@ -58,7 +58,7 @@ Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1439
 Primuse/Services/Sources/SourceManager.swift	18314
 Primuse/Services/Sources/SourcesStore.swift	1511
-Primuse/Services/Sources/SubsonicSource.swift	4328
+Primuse/Services/Sources/SubsonicSource.swift	4281
 Primuse/Services/Sources/SynologyScanner.swift	1343
 Primuse/Services/Sources/UPnPSource.swift	1859
 Primuse/Services/Sources/WebDAVSource.swift	2133

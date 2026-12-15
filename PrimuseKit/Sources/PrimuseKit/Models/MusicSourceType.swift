@@ -225,6 +225,10 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         self == .jellyfin || self == .emby || self == .plex
     }
 
+    public var offersAPIKeyAuthentication: Bool {
+        isMediaServer || self == .audiobookshelf || self == .navidrome || self == .subsonic
+    }
+
     /// Subsonic / OpenSubsonic 协议族(通用 Subsonic + Navidrome/Airsonic/Gonic),
     /// 共用同一个 SubsonicSource connector。
     public var isSubsonicFamily: Bool {

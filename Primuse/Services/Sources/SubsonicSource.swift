@@ -29,14 +29,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     let sourceType: MusicSourceType
     let baseURL: URL          // 形如 https://host:4533 (+ basePath), 不含 /rest
-    let username: String
-    private let webPassword: String
+    private(set) var username: String
+    private let secret: String
     private let alternateTLSValidationHostname: String?
-    private let salt: String
-    private let token: String         // md5(password + salt)
-    private let apiVersion: String
-    private let encodedPassword: String
-    private var usesEncodedPassword: Bool
+    private var profile: SubsonicRequestProfile
+    private var authItems: [URLQueryItem]
     let session: URLSession
     private let mediaSession: URLSession
     private var mediaTransportGeneration: UInt64 = 0
@@ -99,10 +96,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
     }
 
-    /// Airsonic Advanced 仅接受 1.15.0（更高报错误 30）；其他实现保持 1.16.1，OpenSubsonic 由 ping 单独探测。
-    private static let defaultAPIVersion = "1.16.1"
-    private static let airsonicAPIVersion = "1.15.0"
-    private static let clientName = "Primuse"
     private static let pageSize = SubsonicCatalogPagingPolicy.pageSize
     /// 打过分的专辑最多翻这么多页(每页 `pageSize` 张)。
     private static let maximumRatedAlbumPages = 200
@@ -173,6 +166,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         basePath: String?,
         username: String,
         password: String,
+        authType: SourceAuthType = .password,
         alternateTLSValidationHostname: String? = nil,
         excludedLibraryIDs: Set<String> = [],
         session: URLSession? = nil,
@@ -185,20 +179,13 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         self.sourceType = sourceType
         self.excludedLibraryIDs = excludedLibraryIDs
         self.baseURL = Self.makeBaseURL(host: host, port: port, useSsl: useSsl, basePath: basePath)
-        self.username = username
-        self.webPassword = password
+        let profile = SubsonicRequestProfile(sourceType: sourceType, authType: authType)
+        self.profile = profile
+        self.username = profile.usesAPIKey ? "" : username
+        self.secret = password
+        self.authItems = profile.queryItems(username: username, secret: password)
         self.alternateTLSValidationHostname = alternateTLSValidationHostname
-        self.apiVersion = sourceType == .airsonic
-            ? Self.airsonicAPIVersion
-            : Self.defaultAPIVersion
-        // Airsonic Advanced 的新密码存储不支持 Subsonic 的 MD5 token 校验，
-        // 但仍支持规范中的 `p=enc:<UTF-8 hex>` 形式。
-        self.encodedPassword = Self.hexEncoded(password)
-        self.usesEncodedPassword = sourceType == .airsonic
         self.mirrorsStarredSongsAsPlaylist = sourceType == .airsonic || sourceType == .gonic
-        let salt = Self.randomSalt()
-        self.salt = salt
-        self.token = Self.md5Hex(password + salt)
 
         if let session {
             self.session = session
@@ -271,14 +258,12 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             verifiedRouteGeneration = routeGeneration
             return
         }
-        guard username.isEmpty == false else { throw SourceError.authenticationFailed }
-        // requestJSON 已统一校验 envelope status, status != "ok"(含认证 error 40/41)直接抛错。
-        let ping: PingContainer
-        do {
-            ping = try await requestJSON("ping")
-        } catch SubsonicCompatibilityError.tokenAuthenticationUnsupported {
-            usesEncodedPassword = true
-            ping = try await requestJSON("ping")
+        guard profile.usesAPIKey ? !secret.isEmpty : !username.isEmpty else { throw SourceError.authenticationFailed }
+        // tokenInfo 同时验证密钥并给出歌单属主、缓存分区所需的账户，不能混入旧用户名。
+        let ping: PingContainer = try await requestJSON(profile.usesAPIKey ? "tokenInfo" : "ping")
+        if profile.usesAPIKey {
+            guard let owner = ping.tokenInfo?.username, !owner.isEmpty else { throw SourceError.authenticationFailed }
+            username = owner
         }
         serverType = ping.type
         isOpenSubsonic = ping.openSubsonic ?? false
@@ -615,7 +600,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         _ body: (inout NavidromeAdmin.Session, URL, NavidromeAdmin.RequestDataLoader) async throws -> T
     ) async throws -> T {
         try await connect()
-        guard serverType?.lowercased() == "navidrome" else { throw NavidromeAdmin.Failure.unavailable }
+        guard !profile.usesAPIKey, serverType?.lowercased() == "navidrome" else { throw NavidromeAdmin.Failure.unavailable }
         let load: NavidromeAdmin.RequestDataLoader = { [session] request in
             try await TrustedHTTPTransport.data(for: request, session: session)
         }
@@ -626,7 +611,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 current = cached
             } else {
                 current = try await NavidromeAdmin.login(
-                    baseURL: baseURL, username: username, password: webPassword, load: load
+                    baseURL: baseURL, username: username, password: secret, load: load
                 )
             }
             do {
@@ -641,7 +626,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     private func fetchNavidromeListeningHistoryIfAvailable() async throws -> NavidromeListeningHistory.Snapshot? {
-        guard serverType?.lowercased() == "navidrome",
+        guard !profile.usesAPIKey, serverType?.lowercased() == "navidrome",
               sourceType.serverListeningStatsCapability == .eventHistoryWithAggregateFallback else {
             return nil
         }
@@ -649,7 +634,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             return try await NavidromeListeningHistory.fetch(
                 baseURL: baseURL,
                 username: username,
-                password: webPassword
+                password: secret
             ) { [session] request in
                 try await TrustedHTTPTransport.data(for: request, session: session)
             }
@@ -1730,12 +1715,12 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
     }
 
-    /// 应用层错误:40/41 认证不过,0 是服务器自己出错(一会儿再试),其余(缺参数、无权、
+    /// 应用层错误:40–44 认证不过,0 是服务器自己出错(一会儿再试),其余(缺参数、无权、
     /// 找不到这首……)再报也一样。
     private static func scrobbleError(from error: SubsonicError?) -> Error {
         guard let error else { return ServerPlaybackReportError.serverFailure("Subsonic scrobble failed") }
         switch error.code {
-        case 40, 41:
+        case 40...44:
             return SourceError.authenticationFailed
         case 0:
             return ServerPlaybackReportError.serverFailure(error.message ?? "Subsonic error 0")
@@ -1781,17 +1766,13 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                     URLQueryItem(name: "enhanced", value: "true"),
                 ]
             )
+        } catch SourceError.authenticationFailed {
+            throw SourceError.authenticationFailed
         } catch {
             try Task.checkCancellation()
-            do {
-                container = try await requestJSON(
-                      "getLyricsBySongId",
-                      query: [URLQueryItem(name: "id", value: songID)]
-                )
-            } catch {
-                try Task.checkCancellation()
-                throw error
-            }
+            if let failure = error as? HTTPResponseFailure,
+               failure.statusCode != 400 || failure.isRateLimited || failure.retryAfter != nil { throw failure }
+            container = try await requestJSON("getLyricsBySongId", query: [URLQueryItem(name: "id", value: songID)])
         }
         return OpenSubsonicLyricsConverter.read(from: container.lyricsList?.structuredLyrics ?? [])
     }
@@ -2993,7 +2974,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     // MARK: - HTTP / JSON plumbing
 
     private static func isReadOnlyRESTMethod(_ method: String) -> Bool {
-        method.hasPrefix("get") || ["ping", "search", "search2", "search3"].contains(method)
+        method.hasPrefix("get") || ["ping", "tokenInfo", "search", "search2", "search3"].contains(method)
     }
 
     func responseJSON<C: SubsonicResponseContainer>(
@@ -3075,12 +3056,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         // envelope, status != "ok" 时抛错 —— 否则扫描会把 failed 当作"空结果"
         // 静默结束, 触发 ConnectorScanner 的 prune 把整源曲库清空。
         guard container.status == "ok" else {
-            if let errorCode = container.error?.code,
-               SubsonicResponseCompatibility.shouldRetryWithEncodedPassword(
-                   errorCode: errorCode,
-                   alreadyUsingEncodedPassword: usesEncodedPassword
-               ) {
-                throw SubsonicCompatibilityError.tokenAuthenticationUnsupported
+            if method == "ping", let code = container.error?.code, let next = profile.fallback(after: code) {
+                try Task.checkCancellation()
+                profile = next
+                authItems = next.queryItems(username: username, secret: secret)
+                return try await requestJSON(method, query: query)
             }
             throw Self.error(from: container.error)
         }
@@ -3112,24 +3092,8 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     func buildRESTURL(method: String, query: [URLQueryItem]) -> URL? {
         let url = ProxyPrefixedBasePathPolicy.appending("rest/\(method).view", to: baseURL)
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        components.queryItems = authQueryItems() + query
+        components.queryItems = authItems + query
         return FormSafeQueryURLBuilder.url(from: components)
-    }
-
-    private func authQueryItems() -> [URLQueryItem] {
-        var items = [
-            URLQueryItem(name: "u", value: username),
-        ]
-        if usesEncodedPassword {
-            items.append(URLQueryItem(name: "p", value: "enc:\(encodedPassword)"))
-        } else {
-            items.append(URLQueryItem(name: "t", value: token))
-            items.append(URLQueryItem(name: "s", value: salt))
-        }
-        items.append(URLQueryItem(name: "v", value: apiVersion))
-        items.append(URLQueryItem(name: "c", value: Self.clientName))
-        items.append(URLQueryItem(name: "f", value: "json"))
-        return items
     }
 
     func songID(from path: String) -> String? {
@@ -3161,18 +3125,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !v.isEmpty, v != unknown else { return nil }
         return v
-    }
-
-    private static func randomSalt() -> String {
-        (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
-    }
-
-    private static func md5Hex(_ value: String) -> String {
-        Insecure.MD5.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func hexEncoded(_ value: String) -> String {
-        value.utf8.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func hash(_ value: String) -> String {
@@ -3214,7 +3166,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     static func error(from error: SubsonicError?) -> SourceError {
         guard let error else { return .connectionFailed("Subsonic request failed") }
-        if error.code == 40 || error.code == 41 { return .authenticationFailed }
+        if SubsonicResponseCompatibility.isAuthenticationError(error.code) { return .authenticationFailed }
         return .connectionFailed(error.message ?? "Subsonic error \(error.code)")
     }
 
@@ -3289,7 +3241,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         if status == "ok" {
             return .available(.openSubsonic)
         }
-        if error?.code == 40 || error?.code == 41 {
+        if SubsonicResponseCompatibility.isAuthenticationError(error?.code) {
             throw SourceError.authenticationFailed
         }
         let message = error?.message ?? ""
@@ -3320,7 +3272,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 }
 
 private enum SubsonicCompatibilityError: Error {
-    case tokenAuthenticationUnsupported
     case directCatalogUnavailable
     case catalogChangedDuringPagination
 }
@@ -3391,6 +3342,8 @@ private final class SubsonicMediaErrorXMLParser: NSObject, XMLParserDelegate {
 }
 
 private struct PingContainer: SubsonicResponseContainer {
+    struct TokenInfo: Decodable { let username: String }
+    let tokenInfo: TokenInfo?
     let status: String
     let error: SubsonicError?
     let type: String?            // "navidrome" / "airsonic" / "gonic" / ...
@@ -4230,7 +4183,7 @@ extension SubsonicSource {
         do {
             try await connect()
             let implementation = serverType?.lowercased()
-            guard sourceType == .airsonic || implementation == nil || implementation == "subsonic"
+            guard !profile.usesAPIKey, sourceType == .airsonic || implementation == nil || implementation == "subsonic"
                 || implementation?.hasPrefix("airsonic") == true else {
                 result.unsupported.append(unavailable)
                 result.fieldResults += writable.map { .init(field: $0, disposition: .unsupported(unavailable)) }
@@ -4254,7 +4207,7 @@ extension SubsonicSource {
             if writable.contains(.genre) { values.genre = updated.genre ?? "" }
             if writable.contains(.year) { values.year = updated.year }
             if writable.contains(.trackNumber) { values.track = updated.trackNumber }
-            let editor = AirsonicTagEditorClient(baseURL: baseURL, username: username, password: webPassword,
+            let editor = AirsonicTagEditorClient(baseURL: baseURL, username: username, password: secret,
                 session: session, tlsHostname: alternateTLSValidationHostname)
             let ext = (original.filePath as NSString).pathExtension
             let cache = cacheDirectory.appendingPathComponent("\(id).\(ext.isEmpty ? "bin" : ext)")

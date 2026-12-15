@@ -89,6 +89,9 @@ public enum SubsonicSearch3Policy {
         subsonicErrorCode: Int? = nil,
         errorMessage: String? = nil
     ) -> Bool {
+        if SubsonicResponseCompatibility.isAuthenticationError(subsonicErrorCode) || subsonicErrorCode == 50 {
+            return false
+        }
         if let httpStatusCode {
             if [401, 403, 429, 503].contains(httpStatusCode) {
                 return false
@@ -96,9 +99,6 @@ public enum SubsonicSearch3Policy {
             if [404, 405, 410, 501].contains(httpStatusCode) {
                 return true
             }
-        }
-        if let subsonicErrorCode, [40, 41, 50].contains(subsonicErrorCode) {
-            return false
         }
         if let errorMessage {
             let normalized = errorMessage.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
