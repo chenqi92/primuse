@@ -25,6 +25,7 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     private(set) var registeredTargetCount = 0
     private(set) var removeAllTargetsCallCount = 0
 
+    var pauseHandler: (@MainActor () -> MPRemoteCommandHandlerStatus)?
     var shuffleHandler: (@MainActor (MPShuffleType) -> MPRemoteCommandHandlerStatus)?
     var repeatHandler: (@MainActor (MPRepeatType) -> MPRemoteCommandHandlerStatus)?
     var playbackRateHandler: (@MainActor (Float) -> MPRemoteCommandHandlerStatus)?
@@ -57,6 +58,7 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     }
 
     func registerPauseTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        pauseHandler = handler
         registeredTargetCount += 1
     }
 
@@ -107,6 +109,7 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     func removeAllTargets() {
         removeAllTargetsCallCount += 1
         registeredTargetCount = 0
+        pauseHandler = nil
         shuffleHandler = nil
         repeatHandler = nil
         playbackRateHandler = nil
@@ -386,6 +389,69 @@ final class MediaRemoteCommandTests: XCTestCase {
         XCTAssertEqual(mediaRemote.availability?.like, false)
         #endif
     }
+
+    #if os(iOS)
+    func testPlayPauseControlReadsNewSnapshotAfterAppAndRemoteChanges() throws {
+        let shared = try XCTUnwrap(UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier))
+        let keys = [PrimuseConstants.widgetSyncEnabledKey, PrimuseConstants.widgetNowPlayingEnabledKey,
+                    PrimuseConstants.widgetLyricsEnabledKey, PrimuseConstants.widgetRecentAlbumsEnabledKey,
+                    PrimuseConstants.widgetSharedDataScopeKey, PrimuseConstants.playbackStateKey,
+                    PrimuseConstants.lyricsSnapshotKey, "primuse.widget.playerArtworkFullBleed"]
+        let previous = keys.map { ($0, shared.object(forKey: $0)) }
+        let cover = try XCTUnwrap(FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
+        )).appendingPathComponent("widget_cover.png")
+        let previousCover = try? Data(contentsOf: cover)
+        cleanups.append {
+            for (key, value) in previous { shared.set(value, forKey: key) }
+            if let previousCover { try? previousCover.write(to: cover, options: .atomic) }
+        }
+        shared.set(true, forKey: PrimuseConstants.widgetSyncEnabledKey)
+        shared.set(true, forKey: PrimuseConstants.widgetNowPlayingEnabledKey)
+        shared.set(true, forKey: PrimuseConstants.widgetRecentAlbumsEnabledKey)
+        shared.set(false, forKey: PrimuseConstants.widgetLyricsEnabledKey)
+        shared.set(WidgetSharedDataScope.titleArtistCoverProgress.rawValue, forKey: PrimuseConstants.widgetSharedDataScopeKey)
+
+        let (player, remote) = try makePlayer()
+        player.setupRemoteCommands()
+        player.currentSong = Song(id: "control", title: "Track", fileFormat: .flac,
+                                  filePath: "/music/control.flac", sourceID: "local-source")
+        PlaybackState(currentSongID: "previous", isPlaying: true).save()
+        var snapshots: [Bool?] = []
+        player.reloadWidgetControl = { kind in
+            XCTAssertEqual(kind, "com.welape.yuanyin.control.playpause")
+            snapshots.append(PlaybackState.load()?.isPlaying)
+        }
+        player.updatePlaybackState()
+        XCTAssertEqual(snapshots, [false])
+
+        // 用系统音频路径模拟已经起播，不在测试中启动音频硬件。
+        player.isSystemAudioPlaybackActive = true
+        player.isPlaying = true
+        player.isRestoringPlaybackSession = true
+        player.duration = .nan
+        player.updatePlaybackState()
+        XCTAssertEqual(snapshots, [false], "An unencodable snapshot must not consume the next play notification")
+        player.duration = 240
+        player.isRestoringPlaybackSession = false
+        player.republishNowPlayingSurfaces()
+        player.currentTime = 23
+        player.updatePlaybackState()
+        XCTAssertEqual(snapshots, [false, true])
+        XCTAssertEqual(remote.pauseHandler?(), .success)
+        XCTAssertEqual(snapshots, [false, true, false])
+
+        player.isPlaying = true
+        player.updatePlaybackState()
+        shared.set(false, forKey: PrimuseConstants.widgetNowPlayingEnabledKey)
+        player.updatePlaybackState()
+        player.updatePlaybackState()
+        shared.set(true, forKey: PrimuseConstants.widgetNowPlayingEnabledKey)
+        player.updatePlaybackState()
+        player.togglePlayPause()
+        XCTAssertEqual(snapshots, [false, true, false, true, nil, true, false])
+    }
+    #endif
 
     func testSetupRemoteCommandsReplacesTargetsWithoutLeaking() async throws {
         let (player, mediaRemote) = try makePlayer()

@@ -22,7 +22,7 @@ import PrimuseKit
 
 @available(iOS 18.0, *)
 struct PrimusePlayPauseControl: ControlWidget {
-    static let kind = "com.welape.yuanyin.control.playpause"
+    static let kind = PrimuseConstants.playPauseControlKind
 
     var body: some ControlWidgetConfiguration {
         AppIntentControlConfiguration(

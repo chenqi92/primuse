@@ -660,17 +660,16 @@ extension AudioPlayerService {
         guard WidgetSettings.syncEnabled(),
               WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey) else {
             PlaybackState.clear()
+            lastWidgetTimelineSignature = nil
             #if os(iOS)
+            reloadPlayPauseControlIfNeeded(isPlaying: false)
             publishWidgetLyricsIfNeeded()
             #endif
             WidgetCenter.shared.reloadAllTimelines()
             return
         }
 
-        // Privacy scope: the user can narrow what's published into the App
-        // Group container. `includesCover` gates the cover files; `includesProgress`
-        // gates currentTime/duration. (`includesLyrics` is enforced by the
-        // lyrics publisher, not here.)
+        // 封面和进度按共享范围写入 App Group，歌词由发布器单独检查。
         let scope = WidgetSettings.sharedDataScope()
         // 「封面播放」小组件跟播放页的封面样式走; 铺满(全屏也按铺满)时封面贴着小组件的边画, 那张封面要写大一号才不糊。
         let fullBleedArtwork = PlayerAppearancePreferences.artworkStyle(
@@ -684,15 +683,11 @@ extension AudioPlayerService {
             && WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
 
         if !scope.includesCover {
-            // Scope narrowed below `cover`: never write cover art, and purge any
-            // files left from a wider scope so the WidgetKit extension can't keep
-            // disclosing album art the user opted out of.
+            // 收窄共享范围时移除之前允许展示的封面。
             clearSharedWidgetCovers()
             lastWidgetCoverKey = nil
             if WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey),
                RecentAlbumsStore.clear() {
-                // Recent-albums widget renders covers; with covers disclosed off
-                // there's nothing meaningful to show, so clear its store too.
                 recentAlbumsChanged = true
             }
         } else if let song = currentSong {
@@ -765,22 +760,20 @@ extension AudioPlayerService {
             fileFormat: currentSong.map { $0.codecFormat.displayName },
             coverImageName: coverName,
             isPlaying: isPlaybackActuallyActive,
-            // Progress gated by scope: omit currentTime/duration when the user
-            // hasn't granted progress disclosure (defaults to 0 via the init).
             currentTime: sampledCurrentTime,
             duration: scope.includesProgress ? duration : 0,
             queueSongIDs: [],
             playbackKind: playbackKind,
             radioStationID: currentRadioStation?.id,
             repeatMode: repeatMode,
-            // 锁屏 widget / Live Activity 只能渲染这颗心, 解析不了 —— 曲库在
-            // 主 app 沙盒里, 必须由这里发布出去。
+            // 曲库只在主 App 沙盒里，锁屏上的喜欢状态也要随快照发布。
             isLiked: currentSong.map { song in library.map { NowPlayingLibraryActions.isLiked(song, library: $0) } ?? false },
             updatedAt: sampledAt,
             spokenWord: publishedSpokenWordInfo(scope: scope)
         )
-        state.save()
+        guard state.save() else { return }
         #if os(iOS)
+        reloadPlayPauseControlIfNeeded(isPlaying: state.isPlaying)
         publishWidgetLyricsIfNeeded(coverImageName: coverName)
         #endif
 
@@ -802,6 +795,13 @@ extension AudioPlayerService {
     }
 
     #if os(iOS)
+    /// 控制中心和锁屏的播放开关单独刷新。首次发布也要覆盖上次进程留下的图标。
+    private func reloadPlayPauseControlIfNeeded(isPlaying: Bool) {
+        guard lastPlayPauseControlValue != isPlaying else { return }
+        lastPlayPauseControlValue = isPlaying
+        reloadWidgetControl(PrimuseConstants.playPauseControlKind)
+    }
+
     /// Apple Music 资料库歌的封面引用是 MusicKit 专用的 `musicKit://`, 本地封面库里没有,
     /// 小组件写不出封面。装了小组件时取一次官方封面, 取到时还是这首就重新发布。
     /// 取不到时按 `WidgetCoverPublishPolicy` 隔几秒到两分钟再取, 最多几次; 以前只取一次,

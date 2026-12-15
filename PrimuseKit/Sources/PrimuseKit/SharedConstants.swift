@@ -3,6 +3,7 @@ import Foundation
 public enum PrimuseConstants {
     public static let appGroupIdentifier = "group.com.welape.yuanyin"
     public static let playbackStateKey = "playbackState"
+    public static let playPauseControlKind = "com.welape.yuanyin.control.playpause"
     public static let keychainServiceName = "com.welape.primuse.credentials"
 
     // Widget shared snapshots (App Group). Written by the main app, read by

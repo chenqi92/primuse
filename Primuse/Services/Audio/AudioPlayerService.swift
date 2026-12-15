@@ -1905,15 +1905,15 @@ final class AudioPlayerService {
     @ObservationIgnored var lastWrittenRemoteCommandAvailability:
         RemoteCommandAvailability?
 
-    /// Tracks the last cover written for the widget (song, and whether it was
-    /// drawn as a whole book cover), to avoid redundant writes.
+    /// 同一首歌的封面内容和裁切方式都没变时复用已有文件。
     var lastWidgetCoverKey: String?
-    /// Coalesces repeated WidgetKit reload requests with identical content.
     var lastWidgetTimelineSignature: String?
     /// 「收听台」最近播放里每张专辑封面写的是哪一份封面(按专辑键),封面换了才重写。
     /// 不落盘:重启后每张专辑第一次放时重写一次。
     @ObservationIgnored var widgetAlbumCoverContents: [String: String] = [:]
     #if os(iOS)
+    @ObservationIgnored var lastPlayPauseControlValue: Bool?
+    @ObservationIgnored var reloadWidgetControl: (String) -> Void = { ControlCenter.shared.reloadControls(ofKind: $0) }
     /// 小组件给当前这首 Apple Music 资料库歌取到的官方封面, 只留一首。
     @ObservationIgnored var widgetAppleMusicArtwork: (songID: String, data: Data)?
     /// 已经为它取过官方封面的那首。取不到时只按 `WidgetCoverPublishPolicy` 有限地重取几次。

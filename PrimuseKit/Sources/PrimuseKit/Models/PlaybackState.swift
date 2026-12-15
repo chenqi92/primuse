@@ -275,16 +275,18 @@ public struct PlaybackState: Codable, Sendable {
         return try? JSONDecoder().decode(PlaybackState.self, from: data)
     }
 
-    public func save() {
+    @discardableResult
+    public func save() -> Bool {
         var snapshot = self
         if snapshot.updatedAt == nil {
             snapshot.updatedAt = Date()
         }
         guard let defaults = UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier),
               let data = try? JSONEncoder().encode(snapshot) else {
-            return
+            return false
         }
         defaults.set(data, forKey: PrimuseConstants.playbackStateKey)
+        return true
     }
 
     public static func clear() {
