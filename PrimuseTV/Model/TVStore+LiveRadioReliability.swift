@@ -3,6 +3,20 @@ import Foundation
 import PrimuseKit
 
 extension TVStore {
+    var liveRadioTrack: String? {
+        guard isLiveRadio, currentRadioStationID != nil, !radioMetadataTitle.isEmpty else { return nil }
+        return radioMetadataTitle
+    }
+
+    func radioSubtitle(for station: RadioStation) -> String {
+        if station.id == currentRadioStationID, let liveRadioTrack { return liveRadioTrack }
+        return station.tvPlaybackSubtitle
+    }
+
+    var miniPlayerSubtitle: String {
+        isLiveRadio ? (liveRadioTrack ?? PMString("ext.tv.radio.live")) : nowPlaying.artist
+    }
+
     @discardableResult
     func scheduleRadioReconnect(immediate: Bool = false) -> Bool {
         guard isLiveRadio, radioReconnectAttempt < 6,
@@ -44,9 +58,7 @@ extension TVStore {
                     url: url.url,
                     headers: url.headers,
                     title: self.currentRadioStation?.name ?? station.name,
-                    subtitle: self.radioMetadataTitle.isEmpty
-                        ? station.tvPlaybackSubtitle
-                        : self.radioMetadataTitle,
+                    subtitle: self.radioSubtitle(for: station),
                     format: station.streamFormat.displayName,
                     streamFormat: station.streamFormat,
                     isSourceBacked: station.requiresSourceStreamResolution

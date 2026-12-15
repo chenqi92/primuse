@@ -942,15 +942,12 @@ extension TVAudioEngine {
         item.preferredForwardBufferDuration = 3
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
         let requestID = request.id
-        let receiver = TVLiveMetadataReceiver { [weak self] title in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.isLiveStream,
-                      self.liveRequest?.id == requestID else { return }
-                self.npArtist = title
-                self.onLiveMetadata?(title)
-                self.updateNowPlayingInfo()
-            }
+        let receiver = TVLiveMetadataReceiver { [weak self, weak item] title in
+            guard let self, let item, self.player.currentItem === item,
+                  self.isLiveStream, self.liveRequest?.id == requestID else { return }
+            self.npArtist = title
+            self.onLiveMetadata?(title)
+            self.updateNowPlayingInfo()
         }
         let output = AVPlayerItemMetadataOutput(identifiers: nil)
         output.setDelegate(receiver, queue: .main)
@@ -2587,37 +2584,31 @@ private actor TVLivePCMBufferGate {
     }
 }
 
-private struct TVMetadataItemBox: @unchecked Sendable {
-    let item: AVMetadataItem
-}
+@MainActor
+final class TVLiveMetadataReceiver: NSObject, @preconcurrency AVPlayerItemMetadataOutputPushDelegate {
+    private let onTitle: @MainActor (String) -> Void
+    private var received = 0
+    private var published = 0
 
-private final class TVLiveMetadataReceiver: NSObject, AVPlayerItemMetadataOutputPushDelegate, @unchecked Sendable {
-    private let onTitle: @Sendable (String) -> Void
-
-    init(onTitle: @escaping @Sendable (String) -> Void) {
+    init(onTitle: @escaping @MainActor (String) -> Void) {
         self.onTitle = onTitle
     }
 
-    nonisolated func metadataOutput(
+    func metadataOutput(
         _ output: AVPlayerItemMetadataOutput,
         didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
         from track: AVPlayerItemTrack?
     ) {
-        let titleItems = groups.flatMap(\.items).compactMap { item -> TVMetadataItemBox? in
-            let key = (item.key.map { String(describing: $0) } ?? "").lowercased()
-            let commonKey = item.commonKey?.rawValue.lowercased() ?? ""
-            guard key.contains("title") || key.contains("streamtitle") || commonKey == "title" else {
-                return nil
-            }
-            return TVMetadataItemBox(item: item)
-        }
-        guard !titleItems.isEmpty else { return }
-        Task { [onTitle] in
-            for itemBox in titleItems.reversed() {
-                guard let rawValue = try? await itemBox.item.load(.stringValue) else { continue }
-                let title = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !title.isEmpty else { continue }
-                onTitle(title)
+        let batches = groups.compactMap { TVRadioMetadataGroup(items: $0.items) }
+        guard !batches.isEmpty else { return }
+        // 回调在主队列。加载字段可能乱序完成，先记录收到的次序。
+        received += 1
+        Task { [weak self, sequence = received] in
+            for batch in batches.reversed() {
+                guard let title = await batch.displayTitle() else { continue }
+                guard let self, sequence > self.published else { return }
+                self.published = sequence
+                self.onTitle(title)
                 return
             }
         }

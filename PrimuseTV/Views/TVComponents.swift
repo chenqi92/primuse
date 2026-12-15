@@ -664,7 +664,7 @@ struct TVRadioStationCard: View {
                         .tvFont(.cardTitle)
                         .foregroundStyle(TVColor.text)
                         .lineLimit(2, reservesSpace: true)
-                    Text(station.tvPlaybackSubtitle)
+                    Text(verbatim: store.radioSubtitle(for: station))
                         .tvFont(.caption)
                         .foregroundStyle(TVColor.textFaint)
                         .lineLimit(1)

@@ -75,7 +75,8 @@ struct TVSidebarShell<Page: View, Settings: View>: View {
     @Environment(TVStore.self) private var store
 
     var body: some View {
-        let nowPlayingTitle: String? = showsNowPlayingRow && store.hasNowPlaying ? store.nowPlaying.title : nil
+        let nowPlayingTitle = showsNowPlayingRow && store.hasNowPlaying
+            ? (store.liveRadioTrack ?? store.nowPlaying.title) : nil
         TabView(selection: Binding(get: { selection }, set: select)) {
             Tab(value: TVSidebarSelection.page(.search), role: .search) {
                 page(.search).modifier(TVSidebarNowPlayingPillOverlay(action: onOpenPlayer))

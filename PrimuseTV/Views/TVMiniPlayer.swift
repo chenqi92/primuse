@@ -116,7 +116,6 @@ private struct TVNowPlayingTabItem: View {
 
     var body: some View {
         let np = store.nowPlaying
-        let subtitle = store.isLiveRadio ? PMString("ext.tv.radio.live") : np.artist
         Button(action: action) {
             HStack(spacing: 12) {
                 TVNowPlayingBars(
@@ -125,9 +124,10 @@ private struct TVNowPlayingTabItem: View {
                     barWidth: 4,
                     height: 18
                 )
-                Text(PMString("ext.tv.nav.nowPlaying"))
+                Text(verbatim: store.liveRadioTrack ?? PMString("ext.tv.nav.nowPlaying"))
                     .tvFont(.rowTitle, weight: .semibold)
                     .lineLimit(1).minimumScaleFactor(0.85)
+                    .frame(maxWidth: store.liveRadioTrack == nil ? nil : 260)
                     .foregroundStyle(isFocused ? TVColor.bg : TVColor.textMuted)
             }
             .padding(.horizontal, 24).padding(.vertical, 10)
@@ -136,7 +136,7 @@ private struct TVNowPlayingTabItem: View {
         .focusEffectDisabled()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", np.title)))
-        .accessibilityValue(Text(verbatim: subtitle))
+        .accessibilityValue(Text(verbatim: store.miniPlayerSubtitle))
         .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
         .accessibilityIdentifier("tv.miniPlayer")
     }
@@ -152,7 +152,7 @@ struct TVSidebarNowPlayingCard: View {
     var body: some View {
         if store.hasNowPlaying {
             let np = store.nowPlaying
-            let subtitle = store.isLiveRadio ? PMString("ext.tv.radio.live") : np.artist
+            let subtitle = store.miniPlayerSubtitle
             TVFocusButton(radius: 18, scale: 1.04, lift: 0, action: action) { focused in
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
@@ -265,9 +265,10 @@ private struct TVSidebarNowPlayingPill: View {
                             barWidth: 4,
                             height: 18
                         )
-                        Text(PMString("ext.tv.nav.nowPlaying"))
+                        Text(verbatim: store.liveRadioTrack ?? PMString("ext.tv.nav.nowPlaying"))
                             .tvFont(.rowTitle, weight: .semibold)
                             .lineLimit(1)
+                            .frame(maxWidth: store.liveRadioTrack == nil ? nil : 340)
                     }
                     .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
                     .padding(.horizontal, 26).padding(.vertical, 12)
@@ -282,6 +283,7 @@ private struct TVSidebarNowPlayingPill: View {
                 .animation(.easeInOut(duration: 0.2), value: hidden)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", store.nowPlaying.title)))
+                .accessibilityValue(Text(verbatim: store.miniPlayerSubtitle))
                 .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
                 .accessibilityIdentifier("tv.sidebarNowPlayingPill")
             }
