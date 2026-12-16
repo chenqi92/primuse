@@ -3127,19 +3127,13 @@ extension ScanService {
         let scanner = ConnectorScanner(
             connector: connector,
             sourceID: source.id,
+            refreshCueSheets: mode == .deep,
             carriesServerSongIdentities: source.type.isSubsonicFamily,
             peerSeeds: peerSeeds,
             peerCoverLinker: Self.linkPeerSeedCover
         )
         let requiresAtomicCatalogCommit = source.type.isServerLibrary || source.type == .upnp
-        // Pass songs from the live library (for this source) as the
-        // existing-set, not just resumeSongs. Without this, re-scanning
-        // a finished source would walk the full tree and yield every file
-        // as "new" — wasteful, and the UI's "scanned X" counter looked
-        // like all files were being reprocessed even when nothing changed
-        // remotely. With it, the scanner skips known files at the
-        // listFiles-stream level and `addedCount` tracks just the actual
-        // delta.
+        // 用曲库里这个源已有的行和续扫进度一起认文件，避免把已完成的扫描全部算作新增。
         // 只在服务端歌单里的歌(`admitCollectionOnlySongs`)从来不在走查里, 不算进「这一轮少了哪些」,
         // 否则几百首插件歌曲每轮都被当成一大批消失, 连真删掉的歌也跟着等确认。
         let collectionOnlySongIDs = CollectionOnlySongStore.shared.songIDs(forSourceID: source.id)
@@ -5396,6 +5390,10 @@ extension ScanService {
                     return listed.contains(child) ? nil : child
                 })
             }
+            try await scanner.reconcileFolderMoves(
+                upserts: &upsertsByID, index: &index, existing: existingCatalog, removedIDs: removedIDs,
+                sourceType: source.type, selectedRoots: directories, epoch: nextScanEpoch
+            )
             upserts = Array(upsertsByID.values)
         }
         if local == nil {

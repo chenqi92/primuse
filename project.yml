@@ -432,6 +432,7 @@ targets:
       - path: PrimuseMacTests
       - path: PrimuseTests/MissingArtworkRenderingTests.swift
       - path: PrimuseTests/DirectoryScanCooldownTests.swift
+      - path: PrimuseTests/FolderRescanMoveTests.swift
       - path: PrimuseTests/BackfillStatusReuseTests.swift
       - path: PrimuseTests/ScrobbleRequestTests.swift
       - path: PrimuseTests/ScrobbleCredentialHealthTests.swift

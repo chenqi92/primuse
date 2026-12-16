@@ -39,6 +39,7 @@ actor ConnectorScanner {
     private let carriesServerSongIdentities: Bool
     /// 没变过的 .cue 和整轨 WAV 的 DTS 判定不再每轮重扫都下载。
     private let cueSheetCache: CueSheetScanCache
+    private let refreshCueSheets: Bool
     /// 同账号别的设备读好标签的行(见 `PeerScanSeedStore`)。新文件、还没读过的行文件
     /// 没变时直接用它,不再生成要补读的裸行。
     private let peerSeeds: PeerScanSeedLookup?
@@ -60,12 +61,14 @@ actor ConnectorScanner {
     init(
         connector: any MusicSourceConnector,
         sourceID: String,
+        refreshCueSheets: Bool = false,
         carriesServerSongIdentities: Bool = false,
         peerSeeds: PeerScanSeedLookup? = nil,
         peerCoverLinker: (@Sendable (_ songID: String, _ contentKey: String) -> String?)? = nil
     ) {
         self.connector = connector
         self.sourceID = sourceID
+        self.refreshCueSheets = refreshCueSheets
         self.carriesServerSongIdentities = carriesServerSongIdentities
         self.cueSheetCache = CueSheetScanCache(directory: CueSheetScanCache.directory(sourceID: sourceID))
         self.peerSeeds = peerSeeds
@@ -236,9 +239,12 @@ actor ConnectorScanner {
                 existingCatalog?.overrideStartState(song)
             }
         }
-        func removeSong(_ id: String) {
-            updatedByID[id] = nil
-            if existing.contains(id) { removedIDs.insert(id) }
+        func removeSongs(_ entry: SourceSyncIndexedItem) {
+            for id in entry.songIDs {
+                guard canReuseIndexedID(id, for: entry, existing: existing) else { continue }
+                updatedByID[id] = nil
+                removedIDs.insert(id)
+            }
         }
         var index = existingIndex
         var changedCount = 0
@@ -251,7 +257,7 @@ actor ConnectorScanner {
 
         for key in deletedStableKeys {
             if let entry = index.removeValue(forKey: key) {
-                for id in entry.songIDs { removeSong(id) }
+                removeSongs(entry)
                 changedCount += 1
             }
         }
@@ -298,7 +304,7 @@ actor ConnectorScanner {
             for (key, entry) in oldEntries {
                 guard index[key]?.parentPath == entry.parentPath, !retainedMissingKeys.contains(key) else { continue }
                 index[key] = nil
-                for id in entry.songIDs { removeSong(id) }
+                removeSongs(entry)
             }
 
             let cueListing = try await loadCueTracks(from: siblings)
@@ -333,7 +339,7 @@ actor ConnectorScanner {
                 }
                 if ext == "iso", cueTracks[item.path]?.isEmpty != false { continue }
                 if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                    let preferredID = oldEntry?.songIDs.count == 1 ? oldEntry?.songIDs.first : nil
+                    let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing)
                     let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                     if let oldEntry,
                        let old = preferredID.flatMap(baselineSong),
@@ -374,9 +380,7 @@ actor ConnectorScanner {
                     var cueSongs = buildCueSongs(
                         from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracks.count
                     )
-                    if let oldEntry {
-                        reuseCueSongIdentities(in: &cueSongs, priorSongIDs: oldEntry.songIDs, existingSong: baselineSong)
-                    }
+                    reuseCueSongIdentities(in: &cueSongs, entry: oldEntry, existing: existing)
                     for song in cueSongs {
                         if let old = baselineSong(song.id) {
                             putSong(carriedOverCueTrack(existing: old, rebuilt: song, cueImage: cueImage))
@@ -398,8 +402,7 @@ actor ConnectorScanner {
                     }
                 }
 
-                let preferredID = (oldEntry?.songIDs.count == 1 ? oldEntry?.songIDs.first : nil)
-                    ?? existing.songID(forOriginalPath: item.path)
+                let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing)
                 let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                 let incoming = buildBareSong(from: item, songID: songID)
                 if var old = preferredID.flatMap(baselineSong) {
@@ -452,7 +455,7 @@ actor ConnectorScanner {
         let orphanedKeys = SourceSyncDirectoryPruningPolicy.orphanedDescendantKeys(baseline: reconciliationBaseline, current: index)
         for key in orphanedKeys {
             guard let entry = index.removeValue(forKey: key) else { continue }
-            for id in entry.songIDs { removeSong(id) }
+            removeSongs(entry)
         }
         changedCount += orphanedKeys.count
         try existing.checkCatalogFailure()
@@ -1015,15 +1018,8 @@ actor ConnectorScanner {
                                         }
                                         continue
                                     }
-                                    let preferredSongID: String? = {
-                                        guard priorEntry?.songIDs.count == 1,
-                                              let candidate = priorEntry?.songIDs.first,
-                                              existingByID[candidate] != nil else {
-                                            return existingByID.songID(forOriginalPath: item.path)
-                                        }
-                                        return candidate
-                                    }()
-                                    let songID = preferredSongID ?? generatedSongID(
+                                    let preferredID = preferredSongID(for: item, entry: priorEntry, existing: existingByID)
+                                    let songID = preferredID ?? generatedSongID(
                                         for: item, existingPath: { existingByID.originalFilePath(forID: $0) }
                                     )
 
@@ -1093,9 +1089,7 @@ actor ConnectorScanner {
                                         var cueSongs = buildCueSongs(
                                             from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracksByAudioPath.count
                                         )
-                                        if let priorEntry {
-                                            reuseCueSongIdentities(in: &cueSongs, priorSongIDs: priorEntry.songIDs, existingSong: { existingByID[$0] })
-                                        }
+                                        reuseCueSongIdentities(in: &cueSongs, entry: priorEntry, existing: existingByID)
                                         recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, in: &walk)
                                         for cueSong in cueSongs {
                                             walk.insertSongID(cueSong.id)
@@ -1408,8 +1402,9 @@ actor ConnectorScanner {
         autoreleasepool { SidecarHintResolver.scannableItem(item, index: index) }
     }
 
-    private struct CueTrackDescriptor: Sendable {
+    private struct CueTrackDescriptor: Sendable, ScannedCueTrack {
         let cuePath: String
+        let usedFallback: Bool
         /// Listed name of the sheet; `cuePath` is an opaque ID on some providers.
         let cueName: String
         let albumTitle: String?
@@ -1538,7 +1533,7 @@ actor ConnectorScanner {
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
                     result.tracks[audioItem.path, default: []].append(CueTrackDescriptor(
-                        cuePath: cueItem.path, cueName: cueItem.name,
+                        cuePath: cueItem.path, usedFallback: match.usedFallback, cueName: cueItem.name,
                         albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
                         genre: identity.genre, year: identity.year,
                         format: track.isoAudioTrack?.format ?? format, track: track
@@ -1551,7 +1546,7 @@ actor ConnectorScanner {
 
     private func cueSheetData(for item: RemoteFileItem) async throws -> Data {
         let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
-        if let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
+        if !refreshCueSheets, let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
         let requestedLength = min(item.size > 0 ? item.size : 64 * 1024, Int64(CueSheetScanCache.maximumSheetBytes))
         let data = try await fetchScanRange(path: item.path, offset: 0, length: requestedLength)
         await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: requestedLength)
@@ -1570,10 +1565,11 @@ actor ConnectorScanner {
 
     private func buildCueSongs(
         from item: RemoteFileItem,
-        descriptors: [CueTrackDescriptor],
+        descriptors rawDescriptors: [CueTrackDescriptor],
         sidecarIndex: SidecarHintResolver.DirectoryIndex,
         cueImageCount: Int
     ) -> [Song] {
+        let descriptors = CueSheet.distinctTracks(forImage: rawDescriptors)
         // 每一轨先认自己的分轨歌词,整轨同名的那份(提示里带的)只在没有时兜底。
         let audioBasename = (item.name as NSString).deletingPathExtension
         var trackLyricsBySheet: [String: [Int: RemoteFileItem]] = [:]
@@ -1661,26 +1657,6 @@ actor ConnectorScanner {
         }
     }
 
-    private func reuseCueSongIdentities(
-        in incoming: inout [Song],
-        priorSongIDs: [String],
-        existingSong: (String) -> Song?
-    ) {
-        let priorSongs = priorSongIDs.compactMap(existingSong)
-        func trackKey(_ song: Song) -> String? {
-            song.isoAudioTrack?.key ?? (song.sacdTrackNumber ?? song.trackNumber).map(String.init)
-        }
-        let grouped = Dictionary(grouping: priorSongs, by: trackKey)
-        for index in incoming.indices {
-            guard let key = trackKey(incoming[index]),
-                  let matches = grouped[key],
-                  matches.count == 1,
-                  let existing = matches.first else { continue }
-            incoming[index].id = existing.id
-            incoming[index].dateAdded = existing.dateAdded
-        }
-    }
-
     /// A CUE track already in the library, met again in a listing of its
     /// image. While the image and the track's cue entry are unchanged the row
     /// keeps what was read into it and only follows the image's path,
@@ -1729,7 +1705,7 @@ actor ConnectorScanner {
         return sizeChanged || mtimeChanged || revisionChanged
     }
 
-    private func songContentChanged(existing: Song, incoming: Song) -> Bool {
+    func songContentChanged(existing: Song, incoming: Song) -> Bool {
         let sizeChanged = incoming.fileSize > 0
             && existing.fileSize > 0
             && incoming.fileSize != existing.fileSize
@@ -2213,7 +2189,7 @@ actor ConnectorScanner {
         )
     }
 
-    private func hash(_ input: String) -> String {
+    func hash(_ input: String) -> String {
         let digest = SHA256.hash(data: Data(input.utf8))
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
     }

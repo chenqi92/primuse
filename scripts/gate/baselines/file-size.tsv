@@ -26,7 +26,7 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2085
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	8907
 Primuse/Services/Library/MusicLibrary.swift	15940
-Primuse/Services/Library/ScanService.swift	6769
+Primuse/Services/Library/ScanService.swift	6767
 Primuse/Services/Library/SpokenWordStore.swift	1278
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
@@ -46,7 +46,7 @@ Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1072
 Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1969
 Primuse/Services/Sources/CloudDrive/DrimeSource.swift	1023
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1060
-Primuse/Services/Sources/ConnectorScanner.swift	2383
+Primuse/Services/Sources/ConnectorScanner.swift	2359
 Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1295
 Primuse/Services/Sources/LocalFileSource.swift	2298
@@ -200,7 +200,7 @@ PrimuseTV/Model/TVArtwork.swift	2069
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	10098
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1061
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3482
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3480
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188
 PrimuseTV/Views/TVAISettingsView.swift	1238

@@ -843,7 +843,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                             continue
                         }
 
-                        if let descriptors = cueTracksByAudioPath[item.path], !descriptors.isEmpty {
+                        if let tracks = cueTracksByAudioPath[item.path], !tracks.isEmpty {
+                            let descriptors = CueSheet.distinctTracks(forImage: tracks)
                             let directory = (item.path as NSString).deletingLastPathComponent
                             let trackLyrics = Self.cueTrackLyrics(
                                 for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
@@ -1157,9 +1158,10 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return ConnectorScannedSong(song: song, displayName: item.name, titleMetadataInspected: false)
     }
 
-    private struct CueTrackDescriptor: Sendable {
+    private struct CueTrackDescriptor: Sendable, ScannedCueTrack {
         let cuePath: String
         let cueName: String
+        let usedFallback: Bool
         let cueRevision: String
         let albumTitle: String?
         let albumPerformer: String?
@@ -1173,18 +1175,15 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         }
     }
 
-    /// Parse local CUE sheets up front so a referenced album image is emitted
-    /// as virtual tracks and never duplicated as one whole-file library row.
+    /// 先读分轨表，避免把已有分轨的整轨文件另算成一首歌。
     private func loadCueTracks(from cueURLs: [URL]) async throws -> [String: [CueTrackDescriptor]] {
         var result: [String: [CueTrackDescriptor]] = [:]
         var externalSheets: [URL: [ISOAlbumMetadataPolicy.Sidecar]] = [:]
         var siblingNamesByDir: [URL: [String]] = [:]
-        let ordered = cueURLs.sorted { $0.pathExtension.lowercased() < $1.pathExtension.lowercased() }
-        for cueURL in ordered {
+        for cueURL in cueURLs.sorted(by: { $0.pathExtension.lowercased() < $1.pathExtension.lowercased() }) {
             try Task.checkCancellation()
-            guard let values = try? cueURL.resourceValues(
-                forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
-            ), values.isRegularFile == true else { continue }
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+            guard let values = try? cueURL.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
             let cue: CueSheet
             if cueURL.pathExtension.lowercased() == "iso" {
                 guard let parsed = try await ISOAudioReader.localSheet(url: cueURL) else { continue }
@@ -1203,6 +1202,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
             let dirURL = cueURL.deletingLastPathComponent()
             for cueFile in cue.filesForScanning(sheetFileName: cueURL.lastPathComponent) {
+                var usedFallback = false
                 var candidate = dirURL.appendingPathComponent(cueFile.name.replacingOccurrences(of: "\\", with: "/")).standardizedFileURL
                 if !isAccessibleReference(candidate, relativeTo: cueURL) || !FileManager.default.fileExists(atPath: candidate.path) {
                     let siblingNames = siblingNamesByDir[dirURL] ?? {
@@ -1212,12 +1212,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         let names = urls.compactMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil }
                         siblingNamesByDir[dirURL] = names; return names
                     }()
-                    guard let match = cue.resolveAudioFileName(for: cueFile, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames) else {
-                        plog("⚠️ CUE: '\(cueURL.lastPathComponent)' references missing file '\(cueFile.name)'"); continue
-                    }
+                    guard let match = cue.resolveAudioFileName(
+                        for: cueFile, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames
+                    ) else { plog("⚠️ CUE: '\(cueURL.lastPathComponent)' references missing file '\(cueFile.name)'"); continue }
                     candidate = dirURL.appendingPathComponent(match.fileName).standardizedFileURL
                     guard isAccessibleReference(candidate, relativeTo: cueURL), FileManager.default.fileExists(atPath: candidate.path) else { continue }
-                    if match.usedFallback { plog("💿 CUE: '\(cueURL.lastPathComponent)' matched '\(match.fileName)' (declared '\(cueFile.name)')") }
+                    usedFallback = match.usedFallback
+                    if usedFallback { plog("💿 CUE: '\(cueURL.lastPathComponent)' matched '\(match.fileName)' (declared '\(cueFile.name)')") }
                 }
                 let ext = candidate.pathExtension.lowercased()
                 guard var format = AudioFormat.from(fileExtension: ext) else { continue }
@@ -1228,10 +1229,9 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
                     result[audioPath, default: []].append(CueTrackDescriptor(
-                        cuePath: relativePath(for: cueURL), cueName: cueURL.lastPathComponent, cueRevision: cueRevision,
-                        albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
-                        genre: identity.genre, year: identity.year,
-                        format: track.isoAudioTrack?.format ?? format, track: track
+                        cuePath: relativePath(for: cueURL), cueName: cueURL.lastPathComponent, usedFallback: usedFallback,
+                        cueRevision: cueRevision, albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
+                        genre: identity.genre, year: identity.year, format: track.isoAudioTrack?.format ?? format, track: track
                     ))
                 }
             }

@@ -1223,10 +1223,10 @@ extension TVSourceScanner {
         var checkedAlbumIDs: Set<String> = []
     }
 
-    private struct CueTrackDescriptor: Sendable {
+    private struct CueTrackDescriptor: Sendable, ScannedCueTrack {
         let cuePath: String
-        /// Listed name of the sheet. On ID-addressed providers `cuePath` is an
-        /// opaque identifier, and per-track lyric names can be keyed off this.
+        let usedFallback: Bool
+        /// ID 寻址的网盘要按列表里的名字找分轨歌词。
         let cueName: String
         let albumTitle: String?
         let albumPerformer: String?
@@ -1813,9 +1813,7 @@ extension TVSourceScanner {
                 }
                 let sidecars = directorySidecars
                 let cueLoad = try await loadCueTracks(
-                    from: entries,
-                    using: readerPool,
-                    cache: cueSheetCache
+                    from: entries, using: readerPool, cache: cueSheetCache, refreshCueSheets: rereadMetadata
                 )
                 if let message = cueLoad.failureMessage {
                     // 读不出或解析不了的 CUE 只影响这个文件夹怎么分轨(整首入库,或沿用上次的
@@ -3084,12 +3082,13 @@ extension TVSourceScanner {
 
     private static func makeCueSongs(
         entry: TVDirEntry,
-        descriptors: [CueTrackDescriptor],
+        descriptors rawDescriptors: [CueTrackDescriptor],
         source: MusicSource,
         usesStableProviderIdentity: Bool,
         sidecars: SidecarDirectoryIndex<TVDirEntry>,
         cueImageCount: Int
     ) -> [Song] {
+        let descriptors = CueSheet.distinctTracks(forImage: rawDescriptors)
         let basename = (entry.name as NSString).deletingPathExtension
         let cover = sidecars.sameNameCover(basename: basename)?.path
             ?? sidecars.folderCover()?.path
@@ -3184,7 +3183,7 @@ extension TVSourceScanner {
     private func loadCueTracks(
         from siblings: [TVDirEntry],
         using readerPool: TVMetadataReaderPool,
-        cache: CueSheetScanCache
+        cache: CueSheetScanCache, refreshCueSheets: Bool
     ) async throws -> (
         tracksByAudioPath: [String: [CueTrackDescriptor]],
         failureMessage: String?,
@@ -3224,7 +3223,7 @@ extension TVSourceScanner {
                         size: cueItem.size, modifiedDate: cueItem.modifiedDate, revision: cueItem.revision
                     )
                     let data: Data
-                    if let cached = await cache.sheet(path: cueItem.path, version: version) {
+                    if !refreshCueSheets, let cached = await cache.sheet(path: cueItem.path, version: version) {
                         data = cached
                     } else {
                         let requestedLength = min(
@@ -3270,8 +3269,7 @@ extension TVSourceScanner {
                         let identity = CueTrackIdentity(sheet: cue, track: track)
                         result[audioItem.path, default: []].append(
                             CueTrackDescriptor(
-                                cuePath: cueItem.path,
-                                cueName: cueItem.name,
+                                cuePath: cueItem.path, usedFallback: match.usedFallback, cueName: cueItem.name,
                                 albumTitle: identity.albumTitle,
                                 albumPerformer: identity.albumArtist,
                                 genre: identity.genre,

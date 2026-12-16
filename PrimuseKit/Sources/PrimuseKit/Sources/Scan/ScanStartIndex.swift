@@ -259,6 +259,21 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
         discTracksByPath = [:]
     }
 
+    /// 偶尔同步索引丢失或还指向旧 ID。先用当前目录预读的行，超出预读上限的目录再按整轨路径点查。
+    public func preparedCueTracks(atPath path: String) -> [Song] {
+        if directoryRows.count < LibraryScale.maxMaterializedRows {
+            return directoryRows.values.filter { $0.isCueTrack && $0.filePath == path }
+        }
+        do {
+            let rows = try catalog.rowList(sourceID: sourceID, filePath: path)
+            let ids = try catalog.songIDs(atRowids: Array(rows.rowids.prefix(LibraryScale.maxMaterializedRows)))
+            return ids.compactMap { $0.flatMap(startSong) }.filter { $0.isCueTrack && $0.filePath == path }
+        } catch {
+            if failure == nil { failure = error }
+            return []
+        }
+    }
+
     public func checkFailure() throws {
         if let failure { throw failure }
     }

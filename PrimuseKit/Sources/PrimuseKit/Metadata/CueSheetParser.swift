@@ -87,7 +87,42 @@ public struct CueAudioFileMatch: Equatable, Sendable {
     }
 }
 
+public protocol ScannedCueTrack {
+    var cuePath: String { get }
+    var cueName: String { get }
+    var usedFallback: Bool { get }
+    var track: CueTrack { get }
+}
+
+private struct CueSegment: Hashable {
+    let key: String
+    let start: TimeInterval?
+    let end: TimeInterval?
+}
+
 public extension CueSheet {
+    /// 只比较指向同一个音频的整份分轨表。转码前后留下的两份表切点完全相同时，
+    /// 优先用 FILE 明确指向现有音频的那份。不同切法和不同碟的同名曲目各自保留。
+    static func distinctTracks<T: ScannedCueTrack>(forImage tracks: [T]) -> [T] {
+        guard let first = tracks.first, tracks.contains(where: { $0.cuePath != first.cuePath }) else { return tracks }
+        let sheets = Dictionary(grouping: tracks, by: \.cuePath)
+        var winners: [[CueSegment]: T] = [:]
+        func rank(_ item: T) -> (Int, Int, String, String) {
+            (item.usedFallback ? 1 : 0, item.cueName.count, item.cueName, item.cuePath)
+        }
+        for group in sheets.values {
+            guard let candidate = group.first else { continue }
+            let segments = group.map {
+                CueSegment(key: $0.track.identityKey, start: $0.track.startTime, end: $0.track.endTime)
+            }
+            if let winner = winners[segments], rank(winner) <= rank(candidate) { continue }
+            winners[segments] = candidate
+        }
+        guard winners.count < sheets.count else { return tracks }
+        let kept = Set(winners.values.map(\.cuePath))
+        return tracks.filter { kept.contains($0.cuePath) }
+    }
+
     /// SACD tracks have independent extracted timelines; an external CUE's whole-image
     /// offsets cannot split them. Their authoritative track list comes from the ISO itself.
     func filesForScanning(sheetFileName: String) -> [CueFile] {
