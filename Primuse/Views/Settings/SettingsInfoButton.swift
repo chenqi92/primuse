@@ -4,10 +4,12 @@ import SwiftUI
 /// 有标题的分区挂在标题旁(`SettingsInfoHeader`),没有标题的挂在开关/选项名旁(`SettingsInfoLabel`)。
 /// 权限被拒、出错、正在进行这类必须一眼看到的状态别收进来,仍放 footer。
 struct SettingsInfoButton<Message: View>: View {
+    private let contextTitle: Text?
     private let message: Message
     @State private var isPresented = false
 
-    init(@ViewBuilder message: () -> Message) {
+    init(contextTitle: Text? = nil, @ViewBuilder message: () -> Message) {
+        self.contextTitle = contextTitle
         self.message = message()
     }
 
@@ -24,7 +26,7 @@ struct SettingsInfoButton<Message: View>: View {
         }
         // 放在列表行里也只认图标本身,不把整行变成按钮、不抢开关和选择器的点击。
         .buttonStyle(.borderless)
-        .accessibilityLabel(Text("settings_info_button"))
+        .accessibilityLabel(accessibilityTitle)
         #if os(tvOS)
         .alert("settings_info_button", isPresented: $isPresented) {
             Button("done", role: .cancel) {}
@@ -42,6 +44,13 @@ struct SettingsInfoButton<Message: View>: View {
             isPresented = true
         }
         #endif
+    }
+
+    private var accessibilityTitle: Text {
+        if let contextTitle {
+            return Text("\(contextTitle), \(Text("settings_info_button"))")
+        }
+        return Text("settings_info_button")
     }
 }
 
@@ -63,7 +72,7 @@ struct SettingsInfoHeader<Message: View>: View {
     var body: some View {
         HStack(spacing: 4) {
             title
-            SettingsInfoButton { message }
+            SettingsInfoButton(contextTitle: title) { message }
         }
     }
 }
@@ -86,7 +95,7 @@ struct SettingsInfoLabel<Message: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             title
-            SettingsInfoButton { message }
+            SettingsInfoButton(contextTitle: title) { message }
         }
     }
 }

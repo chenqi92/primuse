@@ -702,7 +702,9 @@ final class SettingsInfoButtonUITests: XCTestCase {
         dismissBubble(app)
         XCTAssertTrue(bubble.waitForNonExistence(timeout: 5))
         // 点值那一侧仍是选择菜单。
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放页显示音频信息'")).firstMatch
+        let row = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH '播放页显示音频信息' AND NOT (label ENDSWITH ', 说明')")
+        ).firstMatch
         if row.exists {
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
             attach(app, "player-audio-info-menu")
@@ -770,7 +772,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
     }
 
     private func infoButtons(_ app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "label == '说明'"))
+        app.buttons.matching(NSPredicate(format: "label == '说明' OR label ENDSWITH ', 说明'"))
     }
 
     /// 资料库设置页整页处于编辑态(分区排序),「评论 API 服务」那一行仍要能点进服务列表,
