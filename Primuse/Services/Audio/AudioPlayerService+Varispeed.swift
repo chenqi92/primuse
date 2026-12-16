@@ -223,8 +223,10 @@ extension AudioPlayerService {
         #endif
     }
 
-    func observeAirPlayBufferedCompatibility() {
+    func observeAirPlayBufferedCompatibility(recheckAfterLoading: Bool = false) {
         withObservationTracking {
+            // 直通图可能已经按旧开关建好，但还在等首个解码缓冲。等加载完成再按最新设置核对一次。
+            if recheckAfterLoading { _ = isLoading }
             _ = equalizerService.isEnabled
             _ = audioEffectsService.effectChainEnabled
             _ = audioEffectsService.compressorEnabled
@@ -237,6 +239,10 @@ extension AudioPlayerService {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.isLoading {
+                    self.observeAirPlayBufferedCompatibility(recheckAfterLoading: true)
+                    return
+                }
                 if !self.reconcileAirPlaySampleBufferBackend() {
                     self.reconcileDirectProcessorForEqualizerToggle()
                 }

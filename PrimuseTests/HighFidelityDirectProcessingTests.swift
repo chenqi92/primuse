@@ -6,10 +6,14 @@ import XCTest
 
 @MainActor
 final class HighFidelityDirectProcessingTests: XCTestCase {
-    private func makeOfflineEngine(defaults: UserDefaults) -> AudioEngine {
+    private func makeOfflineEngine(defaults: UserDefaults, onStart: @escaping () -> Void = {}) -> AudioEngine {
         AudioEngine(
             volumeDefaults: defaults,
             outputDefaults: defaults,
+            startGraph: { graph in
+                try graph.start()
+                onStart()
+            },
             connectDirectOutput: { graph, source, format in
                 // The offline sink uses Float32 for the packed 24-bit carrier at its original rate and channel count.
                 let sinkFormat = format.commonFormat == .otherFormat
@@ -19,6 +23,66 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
                 try AudioEngine.connect(source, to: graph.outputNode, format: sinkFormat, in: graph)
             }
         )
+    }
+
+    func testEnablingEQWhileRouteRecoveryWaitsForAudioReconnectsDirectProcessor() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-eq-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try writeConstantFloatWAV(to: directory.appendingPathComponent("Track.wav"), frames: 96_000)
+        let source = MusicSource(id: UUID().uuidString, name: "Local", type: .local, basePath: directory.path)
+        let local = LocalFileSource(sourceID: source.id, basePath: directory)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+        let suite = "hifi-eq-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(
+            defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        settings.outputMode = .highFidelity
+        settings.highFidelityDirectDSPOptIn = true
+        settings.replayGainEnabled = false
+        let keys = ["eq.enabled", "eq.bands", "eq.customBands", "eq.presetId", EQPresetLibrary.storageKey]
+        let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer { for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) } }
+
+        weak var owner: AudioPlayerService?
+        var starts = 0
+        let engine = makeOfflineEngine(defaults: defaults) {
+            starts += 1
+            guard starts == 1, let player = owner else { return }
+            XCTAssertTrue(player.isLoading)
+            XCTAssertNil(player.audioEngine.eqNode)
+            player.equalizerService.selectFromMenu(EQPreset.bass.id)
+        }
+        let player = AudioPlayerService(
+            sourceManager: manager, playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            audioEngine: engine, activateAudioSession: { _ in }
+        )
+        owner = player
+        defer {
+            player.stopTimeUpdater()
+            player.seekTask?.cancel()
+            player.decodingTask?.cancel()
+            engine.stop()
+        }
+        player.equalizerService.setEnabled(false)
+        player.currentSong = Song(id: UUID().uuidString, title: "Track", duration: 2, fileFormat: .wav,
+                                  filePath: "/Track.wav", sourceID: source.id, sampleRate: 0, bitDepth: 32)
+        player.duration = 2
+        player.registerPlayIntent()
+        engine.requireGraphRebuild()
+        player.seek(to: 0.25, startPlaying: true, isRecovery: true, isConfigurationRecovery: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while (engine.eqNode == nil || player.isLoading), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(player.equalizerService.currentPreset.id, EQPreset.bass.id)
+        let graph = try XCTUnwrap(engine.engineForVisualizer)
+        let eq = try XCTUnwrap(engine.eqNode)
+        XCTAssertTrue(graph.inputConnectionPoint(for: graph.outputNode, inputBus: 0)?.node === eq)
     }
 
     private func writeConstantFloatWAV(
