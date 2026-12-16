@@ -474,24 +474,24 @@ extension AudioPlayerService {
         }
     }
 
-    func togglePlayPause() {
-        if isLiveRadio {
-            if isPlaying || isLoading {
-                pause()
-            } else {
-                resume()
-            }
-            return
+    func togglePlayPause(caller: String = #fileID, callerLine: Int = #line) {
+        let shouldPause = if isLiveRadio {
+            isPlaying || isLoading
+        } else if isAppleMusicMode || isCastingMode {
+            isPlaybackActuallyActive
+        } else {
+            isPlaybackActive
         }
-        if isAppleMusicMode {
-            isPlaybackActuallyActive ? pause() : resume()
-            return
+        #if os(iOS)
+        if FileLogger.isDiagnosticModeActive {
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+                .map { $0.portType.rawValue }
+                .joined(separator: ",")
+            let source = (caller as NSString).lastPathComponent
+            plog("togglePlayPause() FROM=\(source):\(callerLine) pause=\(shouldPause) casting=\(isCastingMode) outputs=[\(outputs)]")
         }
-        if isCastingMode {
-            isPlaybackActuallyActive ? pause() : resume()
-            return
-        }
-        if isPlaybackActive { pause() } else { resume() }
+        #endif
+        if shouldPause { pause(caller: caller, callerLine: callerLine) } else { resume() }
     }
 
     func setCastingPlayback(shouldPlay: Bool) {

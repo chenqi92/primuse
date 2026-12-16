@@ -186,6 +186,63 @@ final class MediaRemoteCommandTests: XCTestCase {
         )
     }
 
+    func testPlayPauseIntentsRespectPlaybackThatStartedDuringColdRestore() async throws {
+        let bridge = PrimuseIntentBridge.shared
+        let original = (bridge.hasLoadedPlayback, bridge.restorePlaybackSession, bridge.playIfStopped, bridge.togglePlayPause)
+        defer {
+            (bridge.hasLoadedPlayback, bridge.restorePlaybackSession, bridge.playIfStopped, bridge.togglePlayPause) = original
+        }
+
+        enum State { case empty, paused, loading, playing }
+        let commands: [@MainActor () async throws -> Void] = [
+            { _ = try await PrimusePlayPauseIntent().perform() },
+            { _ = try await PrimusePlaybackControlIntent(action: .toggle).perform() },
+        ]
+        for toggle in commands {
+            for result in [State.playing, .loading, .paused, .empty] {
+                var state = State.empty
+                bridge.hasLoadedPlayback = { state != .empty }
+                bridge.restorePlaybackSession = {
+                    if state == .empty { state = result }
+                    return state != .empty
+                }
+                bridge.playIfStopped = { if state == .paused { state = .playing } }
+                bridge.togglePlayPause = {
+                    switch state {
+                    case .playing: state = .paused
+                    case .paused: state = .playing
+                    case .empty, .loading: XCTFail("Unexpected toggle during \(state)")
+                    }
+                }
+
+                try await toggle()
+                XCTAssertEqual(state, result == .paused ? .playing : result, "After restoring \(result)")
+                if result == .playing {
+                    try await toggle()
+                    XCTAssertEqual(state, .paused, "A new press during playback must still pause immediately")
+                }
+            }
+        }
+    }
+
+    func testPauseLogIdentifiesTheCallingControlAfterAutoplay() async throws {
+        let (player, _) = try makePlayer()
+        player.currentSong = makeSong()
+        player.playbackSessionRestoreLifecycle.didPersistCurrentSession()
+        XCTAssertTrue(player.takeRestoredSessionAutoplayDecision(enabled: true, isForeground: true))
+        player.isSystemAudioPlaybackActive = true
+        player.isPlaying = true
+
+        let marker = UUID().uuidString
+        plog(marker)
+        let line = #line + 1
+        player.togglePlayPause()
+        XCTAssertFalse(player.isPlaying)
+        let log = String(decoding: await FileLogger.shared.tailData(maxBytes: 32_768), as: UTF8.self)
+        let start = try XCTUnwrap(log.range(of: marker)?.upperBound)
+        XCTAssertTrue(log[start...].contains("pause() FROM=MediaRemoteCommandTests.swift:\(line) "))
+    }
+
     #if os(iOS)
     func testSceneChangesReplaceTrackMetadataAndKeepRadioFreeOfSeekTimes() async throws {
         let (player, remote) = try makePlayer()

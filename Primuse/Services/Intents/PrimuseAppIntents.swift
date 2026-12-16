@@ -33,15 +33,25 @@ private func performRestoringPlaybackSession(_ command: @MainActor () async -> V
     if wasIdle { bridge.playIfStopped() }
 }
 
+@MainActor
+private func togglePlaybackFromIntent() async {
+    let bridge = PrimuseIntentBridge.shared
+    if bridge.hasLoadedPlayback() {
+        bridge.togglePlayPause()
+        return
+    }
+    // 指令到达时还没有可暂停的曲目。等队列恢复期间，前台自动续播可能已经开始。
+    guard await bridge.restorePlaybackSession(), !Task.isCancelled else { return }
+    bridge.playIfStopped()
+}
+
 struct PrimusePlayPauseIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play / Pause"
     static let description = IntentDescription("Toggle Primuse playback.")
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let bridge = PrimuseIntentBridge.shared
-        _ = await bridge.restorePlaybackSession()
-        bridge.togglePlayPause()
+        await togglePlaybackFromIntent()
         return .result()
     }
 }
@@ -163,8 +173,7 @@ struct PrimusePlaybackControlIntent: AudioPlaybackIntent {
         case .pause:
             bridge.setPlaying(false)
         case .toggle:
-            _ = await bridge.restorePlaybackSession()
-            bridge.togglePlayPause()
+            await togglePlaybackFromIntent()
         case .next:
             await performRestoringPlaybackSession { await bridge.next("PrimusePlaybackControlIntent") }
         case .previous:
