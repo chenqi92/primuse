@@ -922,6 +922,10 @@
 "source_address_invalid_host" = "The address contains characters a host name cannot have";
 "source_address_invalid_credentials" = "Leave the account out of the address and fill in the fields below";
 "source_address_probing" = "Working out how to connect…";
+"source_address_probe_save_title" = "Couldn’t verify all addresses";
+"source_address_probe_responded" = "Responded";
+"source_address_probe_failed" = "Unreachable";
+"source_address_probe_unchecked" = "Not checked";
 "source_address_probe_save_anyway" = "Save anyway";
 "source_address_probe_unresolved" = "None of these addresses answered";
 "source_address_probe_timed_out" = "No response in time";

@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "O endereço tem caracteres que um nome de host não aceita";
 "source_address_invalid_credentials" = "Não coloque a conta no endereço; preencha nos campos abaixo";
 "source_address_probing" = "Descobrindo como conectar…";
+"source_address_probe_save_title" = "Não foi possível verificar todos os endereços";
+"source_address_probe_responded" = "Respondeu";
+"source_address_probe_failed" = "Inacessível";
+"source_address_probe_unchecked" = "Não verificado";
 "source_address_probe_save_anyway" = "Salvar mesmo assim";
 "source_address_probe_unresolved" = "Nenhum destes endereços respondeu";
 "source_address_probe_timed_out" = "Não respondeu a tempo";

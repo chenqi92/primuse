@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "العنوان يحتوي على رموز لا تصلح في اسم المضيف";
 "source_address_invalid_credentials" = "لا تضع بيانات الحساب في العنوان، واملأ الحقول بالأسفل";
 "source_address_probing" = "جارٍ تحديد طريقة الاتصال…";
+"source_address_probe_save_title" = "تعذّر التحقق من جميع العناوين";
+"source_address_probe_responded" = "ورد رد";
+"source_address_probe_failed" = "تعذّر الاتصال";
+"source_address_probe_unchecked" = "لم يتم الفحص";
 "source_address_probe_save_anyway" = "احفظ على أي حال";
 "source_address_probe_unresolved" = "لم يستجب أي من هذه العناوين";
 "source_address_probe_timed_out" = "لا استجابة في الوقت المحدد";

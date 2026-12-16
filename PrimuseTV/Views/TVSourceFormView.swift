@@ -236,6 +236,7 @@ struct TVSourceFormView: View {
     /// 遥控器上改个名字、换个密码不该因为服务器此刻不在线而失败。
     @State private var addressBaseline: [SourceAddressFormPolicy.AddressDraft]?
     @State private var addressProbe = TVSourceAddressProbeController()
+    @State private var addressSaveWarning: String?
     @State private var addressSubmitTask: Task<Void, Never>?
     /// 上一轮探测定下来的候选。电视这边「测试连接」与「保存」是两个按钮,刚探完
     /// 就按保存不该再等一轮十几秒;而重新取「第一个候选」会把刚探到的结果悄悄
@@ -447,10 +448,7 @@ struct TVSourceFormView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onAppear(perform: prefill)
-        .onDisappear {
-            addressSubmitTask?.cancel()
-            addressSubmitTask = nil
-        }
+        .onDisappear(perform: cancelAddressProbe)
         #if DEBUG
         // 截图用：TV_PLEX_SIGNIN=1 打开就进 Plex 登录页（真连 plex.tv 拿代码），=servers 显示演示服务器清单。
         .task {
@@ -528,6 +526,15 @@ struct TVSourceFormView: View {
             Button(PMString("ext.tv.sources.ok"), role: .cancel) { infiniCloudError = nil }
         } message: {
             Text(infiniCloudError ?? "")
+        }
+        .alert(PMString("source_address_probe_save_title"), isPresented: Binding(
+            get: { addressSaveWarning != nil },
+            set: { if !$0 { addressSaveWarning = nil } }
+        )) {
+            Button(PMString("ext.tv.sources.cancel"), role: .cancel) {}
+            Button(PMString("source_address_probe_save_anyway")) { saveWithoutProbing() }
+        } message: {
+            Text(verbatim: addressSaveWarning ?? "")
         }
         .alert(PMString("ext.tv.sources.saveFailed"), isPresented: $saveFailed) {
             Button(PMString("ext.tv.sources.ok"), role: .cancel) {}
@@ -781,8 +788,6 @@ struct TVSourceFormView: View {
         TVPalveniConnectSourceField.row(binding: $palveniConnectBinding, sourceType: type)
     }
 
-    /// 地址块下面那一排次要动作:添加备用地址、探测进行中(可取消)、探测不通时
-    /// 的「仍然保存」。都留在左列地址下方,不用弹层打断。
     @ViewBuilder
     private var addressActionRow: some View {
         HStack(spacing: 14) {
@@ -796,11 +801,6 @@ struct TVSourceFormView: View {
                     .foregroundStyle(TVColor.textFaint)
                 TVSourceAddressActionButton(title: PMString("ext.tv.sources.cancel")) {
                     cancelAddressProbe()
-                }
-            }
-            if addressProbe.phase == .unresolved {
-                TVSourceAddressActionButton(title: PMString("source_address_probe_save_anyway")) {
-                    saveWithoutProbing()
                 }
             }
             Spacer(minLength: 0)
@@ -1122,6 +1122,7 @@ struct TVSourceFormView: View {
     private func cancelAddressProbe() {
         addressSubmitTask?.cancel()
         addressSubmitTask = nil
+        addressSaveWarning = nil
         addressProbe.invalidate()
         resolvedSelection = nil
     }
@@ -1228,24 +1229,15 @@ struct TVSourceFormView: View {
                 plog("🔎 Source address submit cancelled")
                 return
             }
-            // 内网地址在外网探不通是实话而不是错。只要还有一行给出了结论,这次
-            // 保存就照常进行:探不通的那一行按它自己的解读存回去(没动过的行读
-            // 回来只有一个候选,就是它原来那个端点)。
-            //
-            // 一行都没应答才停下来 —— 尝试清单已经内联列在地址下面了,让用户
-            // 接着改,或者按「仍然保存」坚持用第一个候选,不弹全屏面板打断。
-            guard outcome.selected.isEmpty == false || outcome.unresolvedRowIDs.isEmpty else {
-                plog("🔎 Source address submit halted: no address responded rows=\(outcome.unresolvedRowIDs.count)")
-                return
+            if let warning = reading.saveWarning(
+                rowIDs: addressRows.map(\.id), selected: outcome.selected, failedAttempts: addressProbe.attempts
+            ) {
+                if intent == .save { addressSaveWarning = warning; return }
+                if outcome.selected.isEmpty { testResult = warning; return }
+            } else {
+                // 只有全部通过的测试结果可供下次保存直接复用。
+                resolvedSelection = ResolvedAddressSelection(signature: submittedSignature, selected: outcome.selected)
             }
-            plog(
-                "🔎 Source address submit saving resolved=\(outcome.selected.count) "
-                    + "unresolved=\(outcome.unresolvedRowIDs.count)"
-            )
-            resolvedSelection = ResolvedAddressSelection(
-                signature: addressProbeSignature,
-                selected: outcome.selected
-            )
             applyAddressPlan(reading, selected: outcome.selected)
             perform(intent)
         }
@@ -1258,15 +1250,9 @@ struct TVSourceFormView: View {
         }
     }
 
-    /// 探测不通也要存:已经探到的行用它探到的候选,没应答的行用第一个候选。
     private func saveWithoutProbing() {
-        guard canSave else { return }
-        let reading = addressReading
-        // `cancelAddressProbe` 会清掉控制器上的结论,先取出来再取消。
-        let selected = addressProbe.selectedCandidates
-        plog("🔎 Source address saved without a full probe verdict resolved=\(selected.count)")
-        cancelAddressProbe()
-        applyAddressPlan(reading, selected: selected)
+        guard canSubmitNow, addressProbe.phase == .unresolved else { return }
+        applyAddressPlan(addressReading, selected: addressProbe.selectedCandidates)
         commitSave()
     }
 
@@ -1722,14 +1708,13 @@ final class TVSourceAddressProbeController {
     /// 会话活到控制器被释放为止:一次提交可能要发四五个请求,每次都新建会话
     /// 等于每次都重建连接池。
     private let session = SourceEndpointProbeSession()
+    @ObservationIgnored private var generation = 0
 
     var isProbing: Bool { phase == .probing }
 
     /// 地址一改就把上一轮的结论清掉 —— 留着会让用户以为新地址也试过了。
     func invalidate() {
-        guard phase != .idle || attempts.isEmpty == false || selectedCandidates.isEmpty == false else {
-            return
-        }
+        generation &+= 1
         phase = .idle
         attempts = [:]
         verdicts = [:]
@@ -1742,13 +1727,12 @@ final class TVSourceAddressProbeController {
         sourceType: MusicSourceType,
         probing: Set<UUID>
     ) async -> Outcome {
+        invalidate()
+        let current = generation
         let plans = Self.plans(rows: rows, reading: reading, probing: probing)
         guard plans.isEmpty == false else { return Outcome() }
 
         phase = .probing
-        attempts = [:]
-        verdicts = [:]
-        selectedCandidates = [:]
         plog(
             "🔎 Address probe start type=\(sourceType.rawValue) rows=\(plans.count) "
                 + "candidates=\(plans.map(\.candidates.count))"
@@ -1778,6 +1762,7 @@ final class TVSourceAddressProbeController {
             }
         }
 
+        guard current == generation else { return Outcome(isCancelled: true) }
         guard Task.isCancelled == false else {
             phase = .idle
             return Outcome(isCancelled: true)
@@ -1959,7 +1944,7 @@ enum TVSourceAddressReadingText {
     }
 }
 
-/// 地址区里的次要动作(移除本行、添加备用地址、仍然保存、取消探测)。
+/// 地址区里的次要动作(移除本行、添加备用地址、取消探测)。
 /// tvOS 没有 iOS 那种无边框链接按钮 —— 所有可聚焦元素都得有自己的高亮面,
 /// 所以统一成一枚小胶囊,样式与文件里其它 `TVFocusButton` 用法一致。
 struct TVSourceAddressActionButton: View {

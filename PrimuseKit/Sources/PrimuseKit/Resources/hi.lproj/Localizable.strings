@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "पते में ऐसे अक्षर हैं जो होस्ट नाम में नहीं चलते";
 "source_address_invalid_credentials" = "पते में खाता न डालें, नीचे के खानों में भरें";
 "source_address_probing" = "कनेक्ट करने का तरीका पता किया जा रहा है…";
+"source_address_probe_save_title" = "सभी पतों की पुष्टि नहीं हो सकी";
+"source_address_probe_responded" = "जवाब मिला";
+"source_address_probe_failed" = "कनेक्ट नहीं हो सका";
+"source_address_probe_unchecked" = "जाँचा नहीं गया";
 "source_address_probe_save_anyway" = "फिर भी सहेजें";
 "source_address_probe_unresolved" = "इनमें से किसी भी पते ने जवाब नहीं दिया";
 "source_address_probe_timed_out" = "समय पर कोई जवाब नहीं";

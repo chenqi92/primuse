@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "В адресі є символи, неприпустимі в імені вузла";
 "source_address_invalid_credentials" = "Не вказуйте облікові дані в адресі — заповніть поля нижче";
 "source_address_probing" = "Визначаємо спосіб підключення…";
+"source_address_probe_save_title" = "Не вдалося перевірити всі адреси";
+"source_address_probe_responded" = "Є відповідь";
+"source_address_probe_failed" = "Немає з’єднання";
+"source_address_probe_unchecked" = "Не перевірено";
 "source_address_probe_save_anyway" = "Усе одно зберегти";
 "source_address_probe_unresolved" = "Жодна з цих адрес не відповіла";
 "source_address_probe_timed_out" = "Відповіді не дочекалися";

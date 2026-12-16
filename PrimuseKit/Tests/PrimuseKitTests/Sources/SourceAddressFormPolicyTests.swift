@@ -697,26 +697,51 @@ struct SourceAddressFormPolicyTests {
 
         let lanID = UUID()
         let lanReading = SourceAddressFormPolicy.read([draft("192.168.0.50:4533")], sourceType: .navidrome)
-        #expect(lanReading.allowsSavingAfterProbe(
-            rowIDs: [lanID],
-            resolvedCount: 0,
-            unresolvedRowIDs: [lanID],
-            hasUsablePalveniConnect: false
-        ) == false)
-        #expect(lanReading.allowsSavingAfterProbe(
-            rowIDs: [lanID],
-            resolvedCount: 0,
-            unresolvedRowIDs: [lanID],
-            hasUsablePalveniConnect: true
-        ))
+        #expect(lanReading.saveWarning(rowIDs: [lanID], selected: [:], failedAttempts: [lanID: []]) != nil)
+        #expect(lanReading.saveWarning(
+            rowIDs: [lanID], selected: [:], failedAttempts: [lanID: []], hasUsablePalveniConnect: true
+        ) == nil)
 
         let publicID = UUID()
         let publicReading = SourceAddressFormPolicy.read([draft("https://broken.example.com")], sourceType: .navidrome)
-        #expect(publicReading.allowsSavingAfterProbe(
-            rowIDs: [publicID],
-            resolvedCount: 0,
-            unresolvedRowIDs: [publicID],
-            hasUsablePalveniConnect: true
-        ) == false)
+        #expect(publicReading.saveWarning(
+            rowIDs: [publicID], selected: [:], failedAttempts: [publicID: []], hasUsablePalveniConnect: true
+        ) != nil)
+    }
+
+    @Test func appendingARouteChecksOnlyTheNewAddressAndDoesNotMisreportTheOldOne() throws {
+        let local = draft("http://192.168.1.7:8096")
+        let remote = draft("https://video.example.com:8920/private")
+        let ids = [UUID(), UUID()]
+        let reading = SourceAddressFormPolicy.read([local, remote], sourceType: .jellyfin)
+        #expect(SourceAddressFormPolicy.rowsRequiringProbe(drafts: [local, remote], baseline: [local]) == [false, true])
+        let selected = SourceConnectionCandidatePlanner.Candidate(useSsl: true, port: 8920, origin: .explicitAddress)
+        #expect(reading.saveWarning(rowIDs: ids, selected: [ids[1]: selected], failedAttempts: [:]) == nil)
+        let message = try #require(reading.saveWarning(rowIDs: ids, selected: [:], failedAttempts: [ids[1]: []]))
+        #expect(message == "192.168.1.7:8096 · " + PMString("source_address_probe_unchecked")
+            + "\nvideo.example.com:8920 · " + PMString("source_address_probe_failed"))
+    }
+
+    @Test func confirmationReportsMixedAndOfflineResultsInOrderAndKeepsDetectedPort() throws {
+        let ids = [UUID(), UUID()]
+        let reading = SourceAddressFormPolicy.read(
+            [draft("http://192.168.1.7:8096"), draft("video.example.com/private")], sourceType: .jellyfin
+        )
+        let chosen = SourceConnectionCandidatePlanner.Candidate(useSsl: true, port: 8920, origin: .serviceDefaultPort)
+        let selected = [ids[1]: chosen]
+        let partial = try #require(reading.saveWarning(rowIDs: ids, selected: selected, failedAttempts: [ids[0]: []]))
+        #expect(partial == "192.168.1.7:8096 · " + PMString("source_address_probe_failed")
+            + "\nvideo.example.com:8920 · " + PMString("source_address_probe_responded"))
+        let saved = SourceAddressFormPolicy.configuration(
+            for: reading, rowIDs: ids, selectedCandidates: selected, selectedRowID: nil, sourceType: .jellyfin
+        )
+        #expect(saved.localEndpoint?.host == "192.168.1.7")
+        #expect(saved.publicEndpoint?.port == 8920)
+        #expect(saved.publicEndpoint?.pathPrefix == "/private")
+        let offline = try #require(reading.saveWarning(
+            rowIDs: ids, selected: [:], failedAttempts: [ids[1]: [], ids[0]: []]
+        ))
+        #expect(offline.split(separator: "\n").count == 2)
+        #expect(offline.split(separator: "\n").allSatisfy { $0.hasSuffix(PMString("source_address_probe_failed")) })
     }
 }

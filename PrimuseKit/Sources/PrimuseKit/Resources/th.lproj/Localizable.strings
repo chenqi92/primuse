@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "ที่อยู่มีอักขระที่ใช้ในชื่อโฮสต์ไม่ได้";
 "source_address_invalid_credentials" = "อย่าใส่บัญชีไว้ในที่อยู่ ให้กรอกในช่องด้านล่าง";
 "source_address_probing" = "กำลังหาวิธีเชื่อมต่อ…";
+"source_address_probe_save_title" = "ตรวจสอบที่อยู่ได้ไม่ครบ";
+"source_address_probe_responded" = "มีการตอบกลับ";
+"source_address_probe_failed" = "เชื่อมต่อไม่ได้";
+"source_address_probe_unchecked" = "ไม่ได้ตรวจสอบ";
 "source_address_probe_save_anyway" = "บันทึกอยู่ดี";
 "source_address_probe_unresolved" = "ไม่มีที่อยู่ใดตอบกลับ";
 "source_address_probe_timed_out" = "ไม่ตอบกลับภายในเวลา";

@@ -214,28 +214,42 @@ public enum SourceAddressFormPolicy {
             hasInvalidRow == false && (placement.hasAnyRoute || hasUsablePalveniConnect)
         }
 
-        /// 保存前直连探测结束时是否允许直接落盘并进入后续连接校验：
-        /// - 任一行已探通或没有未决行时照常保存；
-        /// - 已绑定可用的 Palveni Connect 服务且所有未决行都是内网/回环地址时，在外网探不通私网地址属正常现象，
-        ///   保留私网行的默认端点并放行，后续凭据预检和连接自动走隧道校验。
-        public func allowsSavingAfterProbe(
+        /// 只有本轮未通过的地址需要确认。未参与探测的旧线路不能标成连通或失败。
+        public func saveWarning(
             rowIDs: [UUID],
-            resolvedCount: Int,
-            unresolvedRowIDs: Set<UUID>,
-            hasUsablePalveniConnect: Bool
-        ) -> Bool {
-            if resolvedCount > 0 || unresolvedRowIDs.isEmpty { return true }
-            guard hasUsablePalveniConnect else { return false }
-            let rowByID = Dictionary(uniqueKeysWithValues: zip(rowIDs, rows))
-            return unresolvedRowIDs.allSatisfy { id in
-                guard case let .endpoint(endpoint)? = rowByID[id] else { return false }
-                switch endpoint.hostClass {
-                case .loopback, .lan:
-                    return true
-                case .overlay, .public:
-                    return false
+            selected: [UUID: SourceConnectionCandidatePlanner.Candidate],
+            failedAttempts: [UUID: [SourceEndpointResolver.Attempt]],
+            hasUsablePalveniConnect: Bool = false
+        ) -> String? {
+            guard !failedAttempts.isEmpty else { return nil }
+            // 隧道可用时，留在家里的私网地址不影响后续经隧道验证。
+            if hasUsablePalveniConnect, failedAttempts.keys.allSatisfy({ id in
+                guard let index = rowIDs.firstIndex(of: id), rows.indices.contains(index),
+                      case let .endpoint(endpoint) = rows[index] else { return false }
+                return endpoint.hostClass == .lan || endpoint.hostClass == .loopback
+            }) { return nil }
+            return zip(rowIDs, rows).compactMap { id, row -> String? in
+                let label: String
+                switch row {
+                case let .endpoint(endpoint) where endpoint.slot != nil:
+                    guard let candidate = selected[id] ?? endpoint.preferred else { return nil }
+                    let host = NetworkHostAuthority.urlHost(endpoint.input.host)
+                    label = "\(host):\(candidate.port)"
+                case let .vendor(vendor) where !vendor.isRedundant:
+                    label = vendor.kind == .synologyQuickConnect ? "QuickConnect" : "FN Connect"
+                default:
+                    return nil
                 }
-            }
+                let status: String
+                if failedAttempts[id] != nil {
+                    status = PMString("source_address_probe_failed")
+                } else if selected[id] != nil {
+                    status = PMString("source_address_probe_responded")
+                } else {
+                    status = PMString("source_address_probe_unchecked")
+                }
+                return "\(label) · \(status)"
+            }.joined(separator: "\n")
         }
     }
 

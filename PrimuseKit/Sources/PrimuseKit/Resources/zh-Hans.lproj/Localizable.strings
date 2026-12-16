@@ -921,6 +921,10 @@
 "source_address_invalid_host" = "地址里有主机名不能用的字符";
 "source_address_invalid_credentials" = "地址里不要带账号密码，请填到下面的账号栏";
 "source_address_probing" = "正在确认连接方式…";
+"source_address_probe_save_title" = "有地址未通过检测";
+"source_address_probe_responded" = "有响应";
+"source_address_probe_failed" = "未连通";
+"source_address_probe_unchecked" = "未检测";
 "source_address_probe_save_anyway" = "仍然保存";
 "source_address_probe_unresolved" = "这些地址都没有回应";
 "source_address_probe_timed_out" = "等不到回应";

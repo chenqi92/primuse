@@ -75,6 +75,29 @@ final class SourceAddressFormTests: XCTestCase {
         (view as? UITextField).map { [$0] } ?? view.subviews.flatMap { textFields(in: $0) }
     }
 
+    func testLateProbeCannotReplaceTheNewAddressConfirmation() async {
+        let controller = SourceAddressProbeController()
+        let old = SourceAddressRow(address: "http://old.example.com:8096")
+        let new = SourceAddressRow(address: "http://new.example.com:8096")
+        let reading = SourceAddressFormPolicy.read([new.draft], sourceType: .jellyfin)
+        let previous = await controller.probe(
+            rows: [old], reading: SourceAddressFormPolicy.read([old.draft], sourceType: .jellyfin),
+            sourceType: .jellyfin, probing: [old.id], load: { _ in
+                await controller.invalidate()
+                _ = await controller.probe(
+                    rows: [new], reading: reading, sourceType: .jellyfin, probing: [new.id],
+                    load: { _ in throw URLError(.cannotConnectToHost) }
+                )
+                throw URLError(.timedOut)
+            }
+        )
+        XCTAssertTrue(previous.isCancelled)
+        XCTAssertEqual(controller.phase, .unresolved)
+        XCTAssertEqual(Set(controller.attempts.keys), [new.id])
+        let warning = reading.saveWarning(rowIDs: [new.id], selected: [:], failedAttempts: controller.attempts)
+        XCTAssertTrue(warning?.contains("new.example.com:8096") == true)
+    }
+
     func testTransportSelectionChangesAddressWithoutReplacingTheRow() {
         var row = SourceAddressRow(address: "https://192.168.0.2:5666")
         row.showsAdvancedOptions = true

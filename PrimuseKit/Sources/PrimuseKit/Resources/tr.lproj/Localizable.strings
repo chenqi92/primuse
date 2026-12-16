@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "Adreste bir makine adında bulunamayacak karakterler var";
 "source_address_invalid_credentials" = "Hesap bilgisini adrese yazmayın, aşağıdaki alanlara girin";
 "source_address_probing" = "Nasıl bağlanılacağı belirleniyor…";
+"source_address_probe_save_title" = "Tüm adresler doğrulanamadı";
+"source_address_probe_responded" = "Yanıt alındı";
+"source_address_probe_failed" = "Ulaşılamıyor";
+"source_address_probe_unchecked" = "Kontrol edilmedi";
 "source_address_probe_save_anyway" = "Yine de kaydet";
 "source_address_probe_unresolved" = "Bu adreslerin hiçbiri yanıt vermedi";
 "source_address_probe_timed_out" = "Zamanında yanıt gelmedi";

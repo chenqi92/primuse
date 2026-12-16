@@ -921,6 +921,10 @@
 "source_address_invalid_host" = "位址裡有主機名稱不能用的字元";
 "source_address_invalid_credentials" = "位址裡不要帶帳號密碼，請填到下面的帳號欄";
 "source_address_probing" = "正在確認連線方式…";
+"source_address_probe_save_title" = "有位址未通過檢測";
+"source_address_probe_responded" = "有回應";
+"source_address_probe_failed" = "無法連線";
+"source_address_probe_unchecked" = "未檢測";
 "source_address_probe_save_anyway" = "仍然儲存";
 "source_address_probe_unresolved" = "這些位址都沒有回應";
 "source_address_probe_timed_out" = "等不到回應";

@@ -130,14 +130,13 @@ final class SourceAddressProbeController {
     /// 会话活到控制器被释放为止:一次提交可能要发四五个请求,每次都新建会话
     /// 等于每次都重建连接池。
     private let session = SourceEndpointProbeSession()
+    @ObservationIgnored private var generation = 0
 
     var isProbing: Bool { phase == .probing }
 
     /// 地址一改就把上一轮的结论清掉 —— 留着会让用户以为新地址也试过了。
     func invalidate() {
-        guard phase != .idle || attempts.isEmpty == false || selectedCandidates.isEmpty == false else {
-            return
-        }
+        generation &+= 1
         phase = .idle
         attempts = [:]
         verdicts = [:]
@@ -150,22 +149,22 @@ final class SourceAddressProbeController {
         sourceType: MusicSourceType,
         probing: Set<UUID>,
         extraHeaders: (@Sendable (URL) -> [String: String])? = nil,
-        customHeaders: [SourceCustomHeader] = []
+        customHeaders: [SourceCustomHeader] = [],
+        load: SourceEndpointResolver.Loader? = nil
     ) async -> Outcome {
+        invalidate()
+        let current = generation
         let plans = Self.plans(rows: rows, reading: reading, probing: probing)
         guard plans.isEmpty == false else { return Outcome() }
 
         phase = .probing
-        attempts = [:]
-        verdicts = [:]
-        selectedCandidates = [:]
         plog(
             "🔎 Address probe start type=\(sourceType.rawValue) rows=\(plans.count) "
                 + "candidates=\(plans.map(\.candidates.count))"
         )
 
         let resolver = SourceEndpointResolver(
-            load: Self.loader(session: session, extraHeaders: extraHeaders, customHeaders: customHeaders)
+            load: load ?? Self.loader(session: session, extraHeaders: extraHeaders, customHeaders: customHeaders)
         )
         var resolutions: [UUID: SourceEndpointResolver.Resolution] = [:]
         await withTaskGroup(of: (UUID, SourceEndpointResolver.Resolution?).self) { group in
@@ -190,6 +189,7 @@ final class SourceAddressProbeController {
             }
         }
 
+        guard current == generation else { return Outcome(isCancelled: true) }
         guard Task.isCancelled == false else {
             phase = .idle
             return Outcome(isCancelled: true)

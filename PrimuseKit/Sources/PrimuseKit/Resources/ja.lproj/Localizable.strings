@@ -924,6 +924,10 @@
 "source_address_invalid_host" = "ホスト名には使えない文字が含まれています";
 "source_address_invalid_credentials" = "アドレスにアカウント情報を含めず、下の欄に入力してください";
 "source_address_probing" = "接続方法を確認しています…";
+"source_address_probe_save_title" = "確認できないアドレスがあります";
+"source_address_probe_responded" = "応答あり";
+"source_address_probe_failed" = "接続不可";
+"source_address_probe_unchecked" = "未確認";
 "source_address_probe_save_anyway" = "それでも保存";
 "source_address_probe_unresolved" = "どのアドレスからも応答がありません";
 "source_address_probe_timed_out" = "時間内に応答がありません";

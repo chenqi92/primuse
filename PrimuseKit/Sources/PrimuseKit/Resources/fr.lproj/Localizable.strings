@@ -924,6 +924,10 @@
 "source_address_invalid_host" = "L’adresse contient des caractères interdits dans un nom d’hôte";
 "source_address_invalid_credentials" = "Ne mettez pas les identifiants dans l’adresse, saisissez-les ci-dessous";
 "source_address_probing" = "Recherche du mode de connexion…";
+"source_address_probe_save_title" = "Impossible de vérifier toutes les adresses";
+"source_address_probe_responded" = "Réponse reçue";
+"source_address_probe_failed" = "Injoignable";
+"source_address_probe_unchecked" = "Non vérifiée";
 "source_address_probe_save_anyway" = "Enregistrer quand même";
 "source_address_probe_unresolved" = "Aucune de ces adresses n’a répondu";
 "source_address_probe_timed_out" = "Pas de réponse à temps";

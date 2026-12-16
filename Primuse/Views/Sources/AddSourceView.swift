@@ -108,6 +108,7 @@ struct AddSourceView: View {
     /// 离线改个名字、换个密码不该因为服务器此刻不在线而失败。
     @State private var addressBaseline: [SourceAddressFormPolicy.AddressDraft]?
     @State private var addressProbe = SourceAddressProbeController()
+    @State private var addressSaveWarning: String?
     @State private var addressSubmitTask: Task<Void, Never>?
     @State private var gatewayAccountMode: FnConnectGatewayAccountMode = .custom
     @State private var gatewayReusableCandidate: FnConnectGatewayCredentialStore.ReusableCandidate?
@@ -371,6 +372,15 @@ struct AddSourceView: View {
                   newValue == .fnConnect else { return }
             useSsl = true
         }
+        .alert(PMString("source_address_probe_save_title"), isPresented: Binding(
+            get: { addressSaveWarning != nil },
+            set: { if !$0 { addressSaveWarning = nil } }
+        )) {
+            Button("cancel", role: .cancel) {}
+            Button("source_address_probe_save_anyway") { saveWithoutProbing() }
+        } message: {
+            Text(verbatim: addressSaveWarning ?? "")
+        }
         .alert(String(localized: "credential_save_failed_title"), isPresented: $showCredentialSaveError) {
             Button("ok", role: .cancel) {}
         } message: {
@@ -447,8 +457,7 @@ struct AddSourceView: View {
             }
         }
         .onDisappear {
-            addressSubmitTask?.cancel()
-            addressSubmitTask = nil
+            cancelAddressProbe()
             plexSignIn.cancel()
             if requiresAuthenticatedMediaServerPreflight {
                 mediaServerCreationTransaction.cancel()
@@ -1019,11 +1028,6 @@ struct AddSourceView: View {
                 .buttonStyle(.link)
                 .font(.system(size: 11.5))
                 .pmAppearFade(.contentAppear)
-        } else if addressProbe.phase == .unresolved {
-            Button("source_address_probe_save_anyway") { saveWithoutProbing() }
-                .buttonStyle(.link)
-                .font(.system(size: 11.5))
-                .pmAppearFade(.contentAppear)
         }
     }
 
@@ -1425,10 +1429,6 @@ struct AddSourceView: View {
                     .buttonStyle(.borderless)
             }
             .pmFadeTransition(motion: .contentAppear)
-        }
-        if addressProbe.phase == .unresolved {
-            Button("source_address_probe_save_anyway") { saveWithoutProbing() }
-                .pmFadeTransition(motion: .contentAppear)
         }
         if let note = unconfirmedServiceNote {
             Text(note)
@@ -1982,6 +1982,7 @@ struct AddSourceView: View {
     private func cancelAddressProbe() {
         addressSubmitTask?.cancel()
         addressSubmitTask = nil
+        addressSaveWarning = nil
         addressProbe.invalidate()
     }
 
@@ -2179,14 +2180,11 @@ struct AddSourceView: View {
                 plog("🔎 Source address submit cancelled")
                 return
             }
-            // 内网地址在外网探不通不是错误:只要任一行已探通,或已绑定可用的 Palveni Connect 隧道供后续预检走隧道验证,即保存。
-            guard reading.allowsSavingAfterProbe(
-                rowIDs: addressRows.map(\.id),
-                resolvedCount: outcome.selected.count,
-                unresolvedRowIDs: Set(outcome.unresolvedRowIDs),
+            if let warning = reading.saveWarning(
+                rowIDs: addressRows.map(\.id), selected: outcome.selected, failedAttempts: addressProbe.attempts,
                 hasUsablePalveniConnect: hasUsablePalveniConnectRoute
-            ) else {
-                plog("🔎 Source address submit halted: no address responded rows=\(outcome.unresolvedRowIDs.count)")
+            ) {
+                addressSaveWarning = warning
                 return
             }
             plog(
@@ -2200,7 +2198,7 @@ struct AddSourceView: View {
 
     /// 探测不通也要存:已经探到的行用它探到的候选,没应答的行用第一个候选。
     private func saveWithoutProbing() {
-        guard canSave else { return }
+        guard canSave, addressProbe.phase == .unresolved else { return }
         let reading = addressReading
         if pendingSaveGatewayPayload == nil,
            let gateway = detectedFnConnectGateway,
@@ -2721,8 +2719,7 @@ struct AddSourceView: View {
     }
 
     private func cancelAndDismiss() {
-        addressSubmitTask?.cancel()
-        addressSubmitTask = nil
+        cancelAddressProbe()
         if requiresAuthenticatedMediaServerPreflight {
             mediaServerCreationTransaction.cancel()
         }

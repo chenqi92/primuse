@@ -871,6 +871,10 @@
 "source_address_invalid_host" = "Adres zawiera znaki niedozwolone w nazwie hosta";
 "source_address_invalid_credentials" = "Nie umieszczaj danych konta w adresie — wpisz je w polach poniżej";
 "source_address_probing" = "Ustalanie sposobu połączenia…";
+"source_address_probe_save_title" = "Nie udało się zweryfikować wszystkich adresów";
+"source_address_probe_responded" = "Otrzymano odpowiedź";
+"source_address_probe_failed" = "Nieosiągalny";
+"source_address_probe_unchecked" = "Nie sprawdzono";
 "source_address_probe_save_anyway" = "Zapisz mimo to";
 "source_address_probe_unresolved" = "Żaden z tych adresów nie odpowiedział";
 "source_address_probe_timed_out" = "Brak odpowiedzi w wyznaczonym czasie";

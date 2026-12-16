@@ -924,6 +924,10 @@
 "source_address_invalid_host" = "Die Adresse enthält Zeichen, die in einem Hostnamen nicht erlaubt sind";
 "source_address_invalid_credentials" = "Zugangsdaten gehören nicht in die Adresse, sondern in die Felder unten";
 "source_address_probing" = "Verbindungsweg wird ermittelt …";
+"source_address_probe_save_title" = "Nicht alle Adressen konnten geprüft werden";
+"source_address_probe_responded" = "Antwort erhalten";
+"source_address_probe_failed" = "Nicht erreichbar";
+"source_address_probe_unchecked" = "Nicht geprüft";
 "source_address_probe_save_anyway" = "Trotzdem speichern";
 "source_address_probe_unresolved" = "Keine dieser Adressen hat geantwortet";
 "source_address_probe_timed_out" = "Keine Antwort in der vorgegebenen Zeit";
