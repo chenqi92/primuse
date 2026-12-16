@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import Foundation
 import PrimuseKit
 import XCTest
@@ -9,6 +10,71 @@ import XCTest
 #endif
 
 final class BundledLyricAlignerServiceTests: XCTestCase {
+    #if !os(tvOS)
+    func testLegacyCTCPackAvoidsGPUAndReadsCachedTimingAfterInterruptedCPURetry() throws {
+        let id = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            WordLyricsAlignmentDiskCache.clearAll(in: directory)
+        }
+        let pack = LyricsAlignmentModel.Located(
+            manifest: WordLyricsAlignmentManifest(version: "test-v1", preferredComputeUnits: "cpuAndGPU"),
+            modelURL: directory, vocabularyURL: directory
+        )
+        typealias Selection = WordLyricsAlignmentService.ModelSelection
+        for (process, expected) in [("first", MLComputeUnits.cpuAndNeuralEngine), ("second", .cpuOnly)] {
+            XCTAssertEqual(Selection(pack, defaults: defaults).active, pack)
+            let attempt = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+                keys: WordLyricsAlignmentModelLoadGuard.keys, preferred: pack.manifest.preferredComputeUnits,
+                processToken: process, cpuFallbackScope: pack.cpuFallbackScope, defaults: defaults
+            )
+            XCTAssertEqual(WordLyricsAlignmentModelLoadGuard.mapUnits(attempt.choice), expected)
+        }
+
+        let recovered = Selection(pack, defaults: defaults)
+        XCTAssertNil(recovered.active)
+        for tier in [WordTimingTier.audioDSP, .ctcMix, .audioDSPVocal, .ctcVocal] {
+            let overlay = WordLyricsTimingOverlay(
+                tier: tier, lyricsFingerprint: "test-fp",
+                syllablesByLineID: ["line": [LyricSyllable(text: "星", start: 1, end: 2)]], isPartial: false
+            )
+            let key = WordLyricsAlignmentService.cacheVersionKey(
+                tier: tier, modelVersion: tier.usesCTCModel ? pack.manifest.version : nil
+            )
+            WordLyricsAlignmentDiskCache.save(overlay, songKey: id, versionKey: key, in: directory)
+            XCTAssertEqual(recovered.cachedOverlay(
+                songKey: id, fingerprint: "test-fp", hasStem: tier == .ctcVocal || tier == .audioDSPVocal,
+                in: directory
+            ), overlay)
+        }
+        XCTAssertNil(recovered.cachedOverlay(songKey: id, fingerprint: "other", hasStem: false, in: directory))
+    }
+    #endif
+
+    @MainActor
+    func testTrackChangeDuringInitialModelLookupOnlyRequestsAudioForCurrentSong() async throws {
+        let service = WordLyricsAlignmentService.shared
+        let lines = [LyricLine(id: "test", timestamp: 0.1, text: "星港的纸鸢")]
+        var reads = [String]()
+        let songs = ["晨雾", "星港"].map { title in
+            Song(id: UUID().uuidString, title: title, duration: 5, fileFormat: .wav,
+                 filePath: "/test/\(title).wav", sourceID: "alignment", fileSize: 160_000)
+        }
+        for song in [songs[0], songs[1], songs[1]] {
+            service.alignIfNeeded(song: song, lines: lines) {
+                reads.append(song.id)
+                return nil
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while reads.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(reads, [songs[1].id])
+    }
+
     func testHighRateCUEIsConsistentAcrossFileDecoders() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }

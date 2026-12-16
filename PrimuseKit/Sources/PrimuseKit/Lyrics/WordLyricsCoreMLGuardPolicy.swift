@@ -31,6 +31,20 @@ public struct WordLyricsCoreMLGuardKeys: Sendable {
 }
 
 public enum WordLyricsCoreMLGuardPolicy {
+    /// A CPU retry that never returned leaves no safer backend. Keep its marker intact
+    /// across launches until the app, model or OS changes, or the user removes the pack.
+    public static func interruptedCPUFallback(
+        keys: WordLyricsCoreMLGuardKeys,
+        processToken: String,
+        scope: String,
+        systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard let pending = defaults.dictionary(forKey: keys.pendingKey) as? [String: String],
+              let owner = pending["process"], owner != processToken else { return false }
+        return pending["system"] == systemVersion && pending["cpuFallback"] == scope
+    }
+
     /// Settles any unfinished sentinel left by a previous process on the same OS build,
     /// writes a new pending sentinel for `processToken`, and returns the safe compute unit choice.
     ///
@@ -41,6 +55,7 @@ public enum WordLyricsCoreMLGuardPolicy {
         keys: WordLyricsCoreMLGuardKeys,
         preferred: String? = nil,
         processToken: String,
+        cpuFallbackScope: String? = nil,
         systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
         isTVOS: Bool = defaultIsTVOS,
         defaults: UserDefaults = .standard,
@@ -59,13 +74,11 @@ public enum WordLyricsCoreMLGuardPolicy {
             downgraded = true
         }
 
-        let forceCPUOnly = defaults.string(forKey: keys.cpuOnlySystemKey) == systemVersion
-            || preferred == "cpuOnly"
-
-        defaults.set(
-            ["system": systemVersion, "process": processToken],
-            forKey: keys.pendingKey
-        )
+        let isCPUFallback = defaults.string(forKey: keys.cpuOnlySystemKey) == systemVersion
+        let forceCPUOnly = isCPUFallback || preferred == "cpuOnly"
+        var pending = ["system": systemVersion, "process": processToken]
+        if isCPUFallback { pending["cpuFallback"] = cpuFallbackScope }
+        defaults.set(pending, forKey: keys.pendingKey)
         if flushesPreferences, defaults === UserDefaults.standard {
             CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
         }

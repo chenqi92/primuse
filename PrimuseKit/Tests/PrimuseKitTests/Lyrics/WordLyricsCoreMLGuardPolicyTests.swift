@@ -84,6 +84,59 @@ struct WordLyricsCoreMLGuardPolicyTests {
         #expect(!osUpdated.downgradedFromPreviousAbort)
     }
 
+    @Test("A failed CPU retry stops the same CTC model from crashing every new process")
+    func interruptedCPUFallbackIsScopedToBuildModelAndSystem() {
+        let (defaults, suiteName) = Self.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let keys = WordLyricsCoreMLGuardKeys(pendingKey: "pending", cpuOnlySystemKey: "cpuOnly")
+        let scope = "100/ctc-v1"
+        func start(_ process: String) -> WordLyricsComputeUnitChoice {
+            WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+                keys: keys, preferred: "cpuAndGPU", processToken: process, cpuFallbackScope: scope,
+                systemVersion: "os-a", isTVOS: false, defaults: defaults
+            ).choice
+        }
+        func bypass(_ process: String, _ revision: String, system: String = "os-a") -> Bool {
+            WordLyricsCoreMLGuardPolicy.interruptedCPUFallback(
+                keys: keys, processToken: process, scope: revision, systemVersion: system, defaults: defaults
+            )
+        }
+
+        #expect(start("accelerated") == .cpuAndNeuralEngine)
+        #expect(!bypass("retry", scope))
+        #expect(start("retry") == .cpuOnly)
+        #expect(!bypass("retry", scope))
+        #expect(bypass("next", scope))
+        #expect(bypass("another-launch", scope))
+        #expect(!bypass("next", "101/ctc-v1"))
+        #expect(!bypass("next", "100/ctc-v2"))
+        #expect(!bypass("next", scope, system: "os-b"))
+    }
+
+    @Test("A completed or cancelled CPU retry permits the next launch to use the model")
+    func clearingCPURetryAllowsReuse() {
+        let (defaults, suiteName) = Self.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let keys = WordLyricsCoreMLGuardKeys(pendingKey: "pending", cpuOnlySystemKey: "cpuOnly")
+        defaults.set("os", forKey: keys.cpuOnlySystemKey)
+        for process in ["success", "cancelled"] {
+            let run = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+                keys: keys, processToken: process, cpuFallbackScope: "100/ctc",
+                systemVersion: "os", isTVOS: false, defaults: defaults
+            )
+            #expect(run.choice == .cpuOnly)
+            if process == "success" {
+                WordLyricsCoreMLGuardPolicy.completeFirstPrediction(keys: keys, processToken: process, defaults: defaults)
+            } else {
+                WordLyricsCoreMLGuardPolicy.clearPending(keys: keys, processToken: process, defaults: defaults)
+            }
+            #expect(!WordLyricsCoreMLGuardPolicy.interruptedCPUFallback(
+                keys: keys, processToken: "next", scope: "100/ctc", systemVersion: "os", defaults: defaults
+            ))
+            #expect(defaults.string(forKey: keys.cpuOnlySystemKey) == "os")
+        }
+    }
+
     @Test("tvOS always selects cpuOnly without writing abort sentinels")
     func tvOSAlwaysUsesCPUOnly() {
         let (defaults, suiteName) = Self.makeDefaults()

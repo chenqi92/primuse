@@ -3,6 +3,13 @@ import Foundation
 import Observation
 import PrimuseKit
 
+extension LyricsAlignmentModel.Located {
+    var cpuFallbackScope: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return "\(build)/\(manifest.version)"
+    }
+}
+
 // MARK: - Core ML CTC Predictor
 
 /// Owns the loaded Core ML CTC alignment model and runs chunked inference off the main actor.
@@ -45,13 +52,21 @@ private actor WordLyricsAlignmentPredictor {
         startTime: TimeInterval,
         neededTokenIDs: [Int]
     ) throws -> CTCEmissionSlice {
+        try Task.checkCancellation()
+        try WordLyricsAlignmentRuntimeGate.shared.checkCanSubmitCoreMLPrediction()
         var entry = try ensureLoaded(located)
         scheduleIdleUnload()
+        // Cancellation and recoverable errors (including a failed CPU retry) must
+        // never look like a process exit in the middle of the first prediction.
+        defer {
+            if !entry.completedFirstPrediction { unload() }
+        }
 
         let manifest = located.manifest
         let targetCount = manifest.chunkSamples
         let runPrediction = { (activeModel: MLModel) throws -> CTCEmissionSlice in
-            try autoreleasepool {
+            try Task.checkCancellation()
+            return try autoreleasepool {
                 let inputArray = try MLMultiArray(shape: [1, NSNumber(value: targetCount)], dataType: .float32)
                 let ptr = inputArray.dataPointer.assumingMemoryBound(to: Float.self)
                 let copyCount = min(chunkSamples.count, targetCount)
@@ -148,45 +163,32 @@ private actor WordLyricsAlignmentPredictor {
             }
         }
 
+        let slice: CTCEmissionSlice
         do {
-            let slice = try runPrediction(entry.model)
-            if !entry.completedFirstPrediction {
-                entry.completedFirstPrediction = true
-                loaded = entry
-                WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
-                    keys: WordLyricsAlignmentModelLoadGuard.keys,
-                    processToken: WordLyricsAlignmentModelLoadGuard.processToken
-                )
-            }
-            return slice
-        } catch is CancellationError {
-            throw CancellationError()
+            slice = try runPrediction(entry.model)
         } catch {
-            if !entry.completedFirstPrediction, entry.unitsChoice != .cpuOnly,
-               WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
-                let sys = ProcessInfo.processInfo.operatingSystemVersionString
-                WordLyricsCoreMLGuardPolicy.clearPending(
-                    keys: WordLyricsAlignmentModelLoadGuard.keys,
-                    processToken: WordLyricsAlignmentModelLoadGuard.processToken,
-                    stickToCPUOnlyForSystem: sys
-                )
-                loaded = nil
-                entry = try ensureLoaded(located, forceCPUOnly: true)
-                let slice = try runPrediction(entry.model)
-                entry.completedFirstPrediction = true
-                loaded = entry
-                WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
-                    keys: WordLyricsAlignmentModelLoadGuard.keys,
-                    processToken: WordLyricsAlignmentModelLoadGuard.processToken
-                )
-                return slice
-            }
+            guard !(error is CancellationError), !Task.isCancelled,
+                  !entry.completedFirstPrediction, entry.unitsChoice != .cpuOnly,
+                  WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { throw error }
             WordLyricsCoreMLGuardPolicy.clearPending(
+                keys: WordLyricsAlignmentModelLoadGuard.keys,
+                processToken: WordLyricsAlignmentModelLoadGuard.processToken,
+                stickToCPUOnlyForSystem: ProcessInfo.processInfo.operatingSystemVersionString
+            )
+            loaded = nil
+            entry = try ensureLoaded(located, forceCPUOnly: true)
+            slice = try runPrediction(entry.model)
+        }
+        if !entry.completedFirstPrediction {
+            entry.completedFirstPrediction = true
+            loaded = entry
+            WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
                 keys: WordLyricsAlignmentModelLoadGuard.keys,
                 processToken: WordLyricsAlignmentModelLoadGuard.processToken
             )
-            throw error
+            plog("🎵 WordAlign: first CTC prediction completed v=\(manifest.version) units=\(entry.unitsChoice)")
         }
+        return slice
     }
 
     private func ensureLoaded(
@@ -203,7 +205,8 @@ private actor WordLyricsAlignmentPredictor {
         let guardOutcome = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
             keys: WordLyricsAlignmentModelLoadGuard.keys,
             preferred: forceCPUOnly ? "cpuOnly" : located.manifest.preferredComputeUnits,
-            processToken: WordLyricsAlignmentModelLoadGuard.processToken
+            processToken: WordLyricsAlignmentModelLoadGuard.processToken,
+            cpuFallbackScope: located.cpuFallbackScope
         )
         if guardOutcome.downgradedFromPreviousAbort {
             plog("⚠️ WordAlign: previous CTC model load/prediction aborted; falling back to cpuOnly")
@@ -283,7 +286,7 @@ final class WordLyricsAlignmentService {
     /// Increments whenever an alignment overlay becomes available or upgrades to a higher tier.
     private(set) var alignmentRevision: UInt = 0
 
-    @ObservationIgnored private var locatedModel: LyricsAlignmentModel.Located?
+    @ObservationIgnored private var selectedModel = ModelSelection(nil)
     @ObservationIgnored private var downloadTask: Task<Void, Never>?
     @ObservationIgnored private var hasRequestedAvailability = false
     @ObservationIgnored private var availabilityRefresh: Task<Void, Never>?
@@ -322,6 +325,42 @@ extension WordLyricsAlignmentService {
 
     // MARK: - Model Pack Lifecycle
 
+    struct ModelSelection: Sendable {
+        let active: LyricsAlignmentModel.Located?
+        private let cachedVersion: String?
+
+        init(_ model: LyricsAlignmentModel.Located?, defaults: UserDefaults = .standard) {
+            cachedVersion = model?.manifest.version
+            if let model, WordLyricsCoreMLGuardPolicy.interruptedCPUFallback(
+                keys: WordLyricsAlignmentModelLoadGuard.keys,
+                processToken: WordLyricsAlignmentModelLoadGuard.processToken,
+                scope: model.cpuFallbackScope, defaults: defaults
+            ) {
+                active = nil
+                plog("⚠️ WordAlign: previous CTC CPU retry interrupted, using cached or bundled alignment v=\(model.manifest.version)")
+            } else {
+                active = model
+            }
+        }
+
+        func cachedOverlay(
+            songKey: String, fingerprint: String, hasStem: Bool,
+            in directory: URL = WordLyricsAlignmentDiskCache.directory
+        ) -> WordLyricsTimingOverlay? {
+            if let cachedVersion {
+                let key = WordLyricsAlignmentService.cacheVersionKey(tier: hasStem ? .ctcVocal : .ctcMix, modelVersion: cachedVersion)
+                if let overlay = WordLyricsAlignmentDiskCache.load(
+                    songKey: songKey, lyricsFingerprint: fingerprint, versionKey: key, in: directory
+                ) { return overlay }
+            }
+            guard active == nil else { return nil }
+            let key = WordLyricsAlignmentService.cacheVersionKey(tier: hasStem ? .audioDSPVocal : .audioDSP, modelVersion: nil)
+            return WordLyricsAlignmentDiskCache.load(
+                songKey: songKey, lyricsFingerprint: fingerprint, versionKey: key, in: directory
+            )
+        }
+    }
+
     func refreshAvailability() async {
         hasRequestedAvailability = true
         guard LyricsAlignmentModel.isSystemSupported, !isRemovingModel else { return }
@@ -337,11 +376,11 @@ extension WordLyricsAlignmentService {
             guard availabilityRevision == revision, !isRemovingModel else { return }
             guard modelState == .ready || modelState == .notDownloaded else { return }
             if let found, modelState == .notDownloaded {
-                locatedModel = found
+                selectedModel = ModelSelection(found)
                 modelState = .ready
                 modelRevision &+= 1
             } else if found == nil, modelState == .ready {
-                locatedModel = nil
+                selectedModel = ModelSelection(nil)
                 modelState = .notDownloaded
                 modelRevision &+= 1
                 await predictor.unload()
@@ -366,7 +405,7 @@ extension WordLyricsAlignmentService {
                         self.modelState = .downloading(fraction)
                     }
                 }
-                self.locatedModel = located
+                self.selectedModel = ModelSelection(located)
                 self.modelState = .ready
                 self.modelRevision &+= 1
                 // Invalidate in-memory lower-tier alignments so currently playing songs upgrade immediately.
@@ -392,9 +431,14 @@ extension WordLyricsAlignmentService {
         isRemovingModel = true
         availabilityRevision &+= 1
         defer { isRemovingModel = false }
-        locatedModel = nil
+        for (key, job) in activeJobs where job.tier.usesCTCModel {
+            job.task.cancel()
+            activeJobs[key] = nil
+        }
+        selectedModel = ModelSelection(nil)
         await predictor.unload()
         await LyricsAlignmentModel.remove()
+        UserDefaults.standard.removeObject(forKey: WordLyricsAlignmentModelLoadGuard.keys.pendingKey)
         modelFailureReason = nil
         modelState = LyricsAlignmentModel.isSystemSupported ? .notDownloaded : .unsupportedSystem
         modelRevision &+= 1
@@ -435,22 +479,33 @@ extension WordLyricsAlignmentService {
             return
         }
         StreamingLyricsProgressRelay.shared.ensureObserving()
-        if !hasRequestedAvailability {
-            hasRequestedAvailability = true
-            Task {
-                await refreshAvailability()
-                if locatedModel != nil {
-                    alignIfNeeded(song: song, lines: lines, playbackTime: playbackTime, audioFile: audioFile)
-                }
-            }
-        }
         let songKey = Self.songCacheKey(for: song)
         cancelStaleJobs(exceptSongKey: songKey)
         let fingerprint = WordLyricsTimingOverlay.fingerprint(for: lines)
         let key = OverlayKey(songKey: songKey, lyricsFingerprint: fingerprint)
 
+        // Wait for the first pack lookup before choosing a cache key. A track
+        // change or background transition must also cancel this pending request.
+        if !hasRequestedAvailability || availabilityRefresh != nil {
+            guard activeJobs[key] == nil else { return }
+            let lookup = Task { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                if let refresh = self.availabilityRefresh {
+                    await refresh.value
+                } else if !self.hasRequestedAvailability {
+                    await self.refreshAvailability()
+                }
+                guard !Task.isCancelled else { return }
+                self.activeJobs[key] = nil
+                self.alignIfNeeded(song: song, lines: lines, playbackTime: playbackTime, audioFile: audioFile)
+            }
+            activeJobs[key] = (.textProsody, lookup)
+            return
+        }
+
         let hasStem = FileManager.default.fileExists(atPath: KaraokeSeparationService.stemURL(for: song).path)
-        let model = locatedModel
+        let selection = selectedModel
+        let model = selection.active
         let targetTier: WordTimingTier = switch (model != nil, hasStem) {
         case (true, true): .ctcVocal
         case (true, false): .ctcMix
@@ -466,7 +521,6 @@ extension WordLyricsAlignmentService {
         }
 
         activeJobs[key]?.task.cancel()
-        let versionKey = Self.cacheVersionKey(tier: targetTier, modelVersion: model?.manifest.version)
 
         let task = Task { [weak self] in
             guard let self else { return }
@@ -478,11 +532,7 @@ extension WordLyricsAlignmentService {
 
             // 1. Fast disk-cache hit check before touching audio or Core ML.
             let cached = await Task.detached(priority: .utility) {
-                WordLyricsAlignmentDiskCache.load(
-                    songKey: songKey,
-                    lyricsFingerprint: fingerprint,
-                    versionKey: versionKey
-                )
+                selection.cachedOverlay(songKey: songKey, fingerprint: fingerprint, hasStem: hasStem)
             }.value
             guard !Task.isCancelled else { return }
             if let cached {
@@ -579,7 +629,7 @@ extension WordLyricsAlignmentService {
         for key in memoryCache.keys where key.songKey == songKey {
             if let existing = memoryCache[key],
                existing.tier != .ctcVocal,
-               (locatedModel != nil || existing.tier < .audioDSPVocal) {
+               (selectedModel.active != nil || existing.tier < .audioDSPVocal) {
                 shouldBump = true
             }
         }
@@ -745,7 +795,7 @@ extension WordLyricsAlignmentService {
         alignmentRevision &+= 1
     }
 
-    private static func cacheVersionKey(tier: WordTimingTier, modelVersion: String?) -> String {
+    nonisolated static func cacheVersionKey(tier: WordTimingTier, modelVersion: String?) -> String {
         "\(WordLyricsTimingOverlay.currentEngineVersion)-t\(tier.rawValue)-\(modelVersion ?? BundledLyricAlignerService.stageOneCacheVersionTag)"
     }
 }
