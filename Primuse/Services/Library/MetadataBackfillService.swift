@@ -6473,24 +6473,24 @@ extension MetadataBackfillService {
             }
             if metadataInputData.count > headData.count {
                 plog("📥 Backfill: '\(song.title)' expanded ISO head to moov end bytes=\(metadataInputData.count)")
-                metadata = await extractMetadata(
-                    from: metadataInputData,
-                    song: song,
-                    readSession: readSession
-                )
+                metadata = await extractMetadata(from: metadataInputData, song: song, readSession: readSession)
             }
             if needsArtistInspection { artistInspectionCompleted = true }
         } else if needsArtistInspection {
             artistInspectionCompleted = true
         }
         parserExtension = RemoteMetadataInspectionPolicy.parserFileExtension(
-            declaredFileExtension: declaredExtension,
-            signature: metadata.detectedFileSignature
+            declaredFileExtension: declaredExtension, signature: metadata.detectedFileSignature
         )
-        let tailStrategy: RemoteMetadataTailStrategy = completeISOBaseMediaMetadata ? .none : RemoteMetadataInspectionPolicy.tailStrategy(
-            fileExtension: parserExtension,
-            isExplicitReread: isExplicitReread
-        )
+        let tailStrategy: RemoteMetadataTailStrategy
+        if parserExtension == "av3a", let rawVivid = AudioStreamHeaderParser.rawAudioVividTiming(head: headData, fileSize: song.fileSize) {
+            metadata.duration = rawVivid.duration
+            metadata.bitRate = rawVivid.bitRateKbps
+            tailStrategy = .none
+        } else {
+            tailStrategy = completeISOBaseMediaMetadata ? .none : RemoteMetadataInspectionPolicy.tailStrategy(
+                fileExtension: parserExtension, isExplicitReread: isExplicitReread)
+        }
         let needsSecondaryArtistRange = needsArtistInspection
             && metadata.artist?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
             && (tailStrategy == .isoBaseMedia || tailStrategy == .mp3ID3 || parserExtension == "wav")

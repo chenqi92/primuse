@@ -275,7 +275,30 @@ struct AudioStreamHeaderParserTests {
         }
     }
 
-    // MARK: - Fixtures
+    @Test func rawAudioVividUsesWholeFrameCountEvenWhenThePayloadIsBytePadded() throws {
+        // 5.1.2 声床与两个对象，每帧 2411 字节，帧头中的校验字可以不同。
+        let header: [UInt8] = [0xff, 0xf2, 0x12, 0x40, 0x08, 0x73, 0x03, 0x50, 0]
+        let stride = 2_411
+        var bytes = Data([0])
+        for i in 0..<8 {
+            var frame = Data(header)
+            frame[3] |= UInt8(i)
+            frame.append(Data(repeating: 0, count: stride - frame.count))
+            bytes.append(frame)
+        }
+        var prefix = bytes.dropFirst()
+        let length = Int64(12_248 * stride)
+        let timing = try #require(AudioStreamHeaderParser.rawAudioVividTiming(head: prefix, fileSize: length))
+        #expect(abs(timing.duration - 12_248.0 * 1024 / 48_000) < 0.000001)
+        #expect(timing.bitRateKbps == 904)
+        #expect(AudioStreamHeaderParser.rawAudioVividTiming(head: prefix, fileSize: length - 1) == nil)
+        #expect(AudioStreamHeaderParser.rawAudioVividTiming(head: prefix, fileSize: 0) == nil)
+        #expect(AudioStreamHeaderParser.rawAudioVividTiming(head: prefix.prefix(stride), fileSize: length) == nil)
+        #expect(AudioStreamHeaderParser.rawAudioVividTiming(head: Data("....ftypisom".utf8) + prefix, fileSize: length) == nil)
+        // 第二帧同步字损坏，不能把后续偶数帧当成两倍长的帧。
+        prefix[prefix.startIndex + stride] = 0
+        #expect(AudioStreamHeaderParser.rawAudioVividTiming(head: prefix, fileSize: length) == nil)
+    }
 
     @Test func audioVividDoesNotTurnAnAudioOnlyMP4IntoAVideo() {
         var track = song(.mp4, codec: .av3a)
@@ -287,6 +310,8 @@ struct AudioStreamHeaderParserTests {
         #expect(track.detailedFormatName.contains("Audio Vivid"))
         #expect(song(.m4a, codec: .aac).audioDecodingFormat == .m4a)
     }
+
+    // MARK: - Fixtures
 
     private func song(
         _ format: AudioFormat,

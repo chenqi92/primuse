@@ -45,6 +45,29 @@ public enum AudioStreamHeaderParser {
     /// 编码信息都在文件最前面;多给的字节不看。
     static let maximumInspectedByteCount = 4 * 1024 * 1024
 
+    /// 裸 AATF 每帧 1024 个采样点。只在首段有连续等距的同规格帧、文件也恰好整帧时推算。
+    public static func rawAudioVividTiming(head: Data, fileSize: Int64) -> (duration: Double, bitRateKbps: Int)? {
+        guard let info = AudioVividHeader.transport(head), let rate = info.sampleRate,
+              fileSize >= Int64(head.count) else { return nil }
+        let sync = head.prefix(3)
+        var remaining = head
+        var frameBytes = 0
+        for _ in 0..<3 {
+            guard let next = remaining.dropFirst(9).prefix(32 * 1024).range(of: sync) else { return nil }
+            let distance = next.lowerBound - remaining.startIndex
+            guard frameBytes == 0 || frameBytes == distance else { return nil }
+            frameBytes = distance
+            remaining = remaining[next.lowerBound...]
+            guard AudioVividHeader.transport(remaining) == info else { return nil }
+        }
+        guard fileSize.isMultiple(of: Int64(frameBytes)) else { return nil }
+        // 声床和对象的码率档位都是 4 kbps 的整数倍。按整字节帧长还原档位后，
+        // 再按解码器的取整顺序反算一次，排除落在载荷里的同步字。
+        let kbps = Int((Double(frameBytes * 8 * rate) / (1024 * 4_000)).rounded()) * 4
+        guard (kbps * 1_000 * 1024 / rate + 7) / 8 == frameBytes else { return nil }
+        return (Double(fileSize / Int64(frameBytes)) * 1024 / Double(rate), kbps)
+    }
+
     // MARK: - DSF
 
     private static func parseDSF(_ data: Data) -> AudioStreamHeaderInfo? {
