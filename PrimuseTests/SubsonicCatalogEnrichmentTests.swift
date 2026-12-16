@@ -5,6 +5,66 @@ import XCTest
 
 @MainActor
 final class SubsonicCatalogEnrichmentTests: XCTestCase {
+    func testNavidromeDuplicatesUseStoredPathsAndKeepPlaybackIdentities() async throws {
+        let (connector, session) = makeSource(host: "duplicates.invalid", store: nil)
+        defer { session.invalidateAndCancel() }
+        let response = #"""
+        [
+          {"id":"a-42","title":"Night","artist":"Sky","duration":180,"suffix":"dsf","path":"Archive/Disc 1/01 #3.dsf"},
+          {"id":"b-43","title":"Night","artist":"Sky","duration":180,"suffix":"flac","path":"/音乐/夜空/01.flac"}
+        ]
+        """#
+        let children = try JSONDecoder().decode([SubsonicChild].self, from: Data(response.utf8))
+        let dsf = await connector.buildSong(from: children[0])
+        let flac = await connector.buildSong(from: children[1])
+        let source = MusicSource(id: dsf.sourceID, name: "Navidrome", type: .navidrome)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library.sqlite").path)
+        try catalog.apply(upserts: [dsf, flac])
+        let reader = LibraryCatalogReader(catalog: { catalog })
+        let groups = try await DuplicateCatalogScan.detect(reader: reader)
+        XCTAssertEqual(groups.count, 1)
+        let group = try XCTUnwrap(groups.first)
+        XCTAssertEqual(group.count, 2)
+        for (original, child) in zip([dsf, flac], children) {
+            let song = try XCTUnwrap(group.songs.first { $0.id == original.id })
+            let location = DuplicateSongLocation(song: song, source: source)
+            let expected = try XCTUnwrap(child.path)
+            XCTAssertEqual(location.path, expected)
+            XCTAssertEqual(location.label, "Navidrome  \(expected)")
+            XCTAssertEqual(song.filePath, original.filePath)
+            XCTAssertEqual(SubsonicStreamResolver.songID(from: song.filePath), child.id)
+        }
+    }
+
+    func testMissingAndUnsafeNavidromePathsNeverOfferPlaybackRoutesForCopying() {
+        let source = MusicSource(name: "Navidrome", type: .navidrome)
+        var song = Song(id: "local", title: "Night", fileFormat: .flac, filePath: "/songs/track.a-42.flac", sourceID: source.id)
+        for value in [nil, " ", "https://user:secret@server/stream?token=secret",
+                      "/rest/stream?u=listener&t=secret", "/rest/stream%3Fp%3Dsecret"] {
+            song.serverFilePath = value
+            let location = DuplicateSongLocation(song: song, source: source)
+            XCTAssertNil(location.path)
+            XCTAssertEqual(location.label, "Navidrome  ID track.a-42")
+        }
+        song.filePath = "/songs/unsafe?token=secret.flac"
+        XCTAssertEqual(DuplicateSongLocation(song: song, source: source).label, "Navidrome")
+        XCTAssertNil(DuplicateSongLocation(song: song, source: nil).path)
+        song.serverFilePath = "01 Night.flac"
+        XCTAssertEqual(DuplicateSongLocation(song: song, source: source).path, "01 Night.flac")
+    }
+
+    func testDuplicateFileSourceLabelsExcludeURLCredentials() {
+        let source = MusicSource(name: "NAS", type: .webdav)
+        let song = Song(id: "local", title: "Night", fileFormat: .flac,
+                        filePath: "https://user:secret@server/Music/01%20Night.flac?token=secret#private", sourceID: source.id)
+        let location = DuplicateSongLocation(song: song, source: source)
+        XCTAssertEqual(location.label, "NAS  /Music/01 Night.flac")
+        XCTAssertEqual(location.path, "/Music/01 Night.flac")
+    }
+
     func testSlowAlbumsDoNotBlockFirstSongsAndNextPageIsPrefetched() async throws {
         let host = UUID().uuidString.lowercased() + ".invalid"
         CatalogEnrichmentURLProtocol.configure(host: host, holdOffset: 0)

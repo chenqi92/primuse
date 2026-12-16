@@ -122,7 +122,7 @@ Primuse/Views/Radio/RadioStationsView.swift	2189
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5411
 Primuse/Views/Settings/AISettingsView.swift	2588
-Primuse/Views/Settings/DuplicateSongsView.swift	1783
+Primuse/Views/Settings/DuplicateSongsView.swift	1779
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1152
 Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2457
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1221

@@ -2,6 +2,19 @@ import SwiftUI
 import PrimuseKit
 #if os(macOS)
 import AppKit
+
+extension DuplicateSongLocation {
+    static func localizedSourceNameForMac(_ name: String) -> String {
+        guard Locale.preferredLanguages.first?.hasPrefix("zh") != true else { return name }
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "百度网盘": return String(localized: "Baidu Netdisk")
+        case "群晖", "群晖 NAS", "Synology NAS": return "Synology"
+        case "阿里云盘": return "Aliyun Drive"
+        case "本地", "本地文件": return "Local Files"
+        default: return name
+        }
+    }
+}
 #endif
 
 /// 「能清掉几首、腾出多少空间」按输入记住。每组都要建几个 Set、挑一次首选, 底栏、
@@ -666,8 +679,10 @@ struct DuplicateSongsView: View {
         let writableSongIDs = Set(scope.writableSongs(in: group.songs).map(\.id))
         let sameFileCopies = scope.sameFileCopies(in: group.songs)
         ForEach(group.songs, id: \.id) { song in
+            let location = DuplicateSongLocation(song: song, source: sourcesStore.source(id: song.sourceID))
             macSongCard(
                 song: song,
+                location: location,
                 group: group,
                 isKept: keptSongIDs.contains(song.id),
                 isReadOnly: !writableSongIDs.contains(song.id),
@@ -675,6 +690,8 @@ struct DuplicateSongsView: View {
                 sameFileCopy: sameFileCopy(song, in: group, copies: sameFileCopies)
             )
             .frame(width: cardWidth, height: 104)
+            .help(Text(verbatim: location.label))
+            .contextMenu { location.copyPathButton }
             // 叠在卡片按钮外面，点它不会切换保留/删除；位置正好盖住卡片第一行右端留的空位。
             .overlay(alignment: .topTrailing) {
                 auditionButton(for: song, style: .card)
@@ -686,6 +703,7 @@ struct DuplicateSongsView: View {
     @ViewBuilder
     private func macSongCard(
         song: Song,
+        location: DuplicateSongLocation,
         group: DuplicateGroup,
         isKept: Bool,
         isReadOnly: Bool,
@@ -699,7 +717,7 @@ struct DuplicateSongsView: View {
             : isReadOnly
             ? String(localized: "dup_mac_keep_read_only")
             : String(localized: isKept ? "dup_mac_keep" : "dup_mac_delete")
-        let accessibilityLabel = Text(verbatim: "\(action) · \(duplicateSourceName(song))")
+        let accessibilityLabel = Text(verbatim: "\(action) · \(location.label)")
 
         if let sameFileCopy {
             // 同一个文件经几个来源出现：不删，点开说明并给「仅从本设备移除这一份」。
@@ -708,6 +726,7 @@ struct DuplicateSongsView: View {
             } label: {
                 macSongCardContent(
                     song: song,
+                    location: location,
                     action: action,
                     isKept: true,
                     isReadOnly: true,
@@ -723,6 +742,7 @@ struct DuplicateSongsView: View {
             } label: {
                 macSongCardContent(
                     song: song,
+                    location: location,
                     action: action,
                     isKept: true,
                     isReadOnly: true,
@@ -738,6 +758,7 @@ struct DuplicateSongsView: View {
             } label: {
                 macSongCardContent(
                     song: song,
+                    location: location,
                     action: action,
                     isKept: isKept,
                     isReadOnly: false,
@@ -754,6 +775,7 @@ struct DuplicateSongsView: View {
 
     private func macSongCardContent(
         song: Song,
+        location: DuplicateSongLocation,
         action: String,
         isKept: Bool,
         isReadOnly: Bool,
@@ -792,10 +814,10 @@ struct DuplicateSongsView: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(PMColor.textFaint)
 
-                Text(verbatim: duplicateSourceName(song))
+                Text(verbatim: location.label)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(PMColor.text)
-                    .lineLimit(1)
+                    .lineLimit(1).truncationMode(.middle)
 
                 Spacer(minLength: 0)
             }
@@ -822,7 +844,6 @@ struct DuplicateSongsView: View {
             }
         }
         .contentShape(Rectangle())
-        .help(Text(verbatim: sourceDescription(song)))
     }
 
     private func macQualityMetric(_ title: LocalizedStringKey, value: String) -> some View {
@@ -990,8 +1011,11 @@ struct DuplicateSongsView: View {
                 }
                 Text(qualityDescription(song))
                     .font(.caption2).foregroundStyle(.secondary)
-                Text(sourceDescription(song))
-                    .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                let location = DuplicateSongLocation(song: song, source: sourcesStore.source(id: song.sourceID))
+                Text(verbatim: location.label)
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .lineLimit(2).truncationMode(.middle)
+                    .contextMenu { location.copyPathButton }
                 if let sameFileCopy {
                     Label {
                         Text(verbatim: String(
@@ -1396,28 +1420,6 @@ struct DuplicateSongsView: View {
         song.lastModified ?? song.dateAdded
     }
 
-    private func duplicateSourceName(_ song: Song) -> String {
-        let name = sourcesStore.allSources.first(where: { $0.id == song.sourceID })?.name
-            ?? String(localized: "Unknown Source")
-        return localizedSourceNameForMac(name)
-    }
-
-    private func localizedSourceNameForMac(_ name: String) -> String {
-        guard Locale.preferredLanguages.first?.hasPrefix("zh") != true else { return name }
-        switch name.trimmingCharacters(in: .whitespacesAndNewlines) {
-        case "百度网盘":
-            return String(localized: "Baidu Netdisk")
-        case "群晖", "群晖 NAS", "Synology NAS":
-            return "Synology"
-        case "阿里云盘":
-            return "Aliyun Drive"
-        case "本地", "本地文件":
-            return "Local Files"
-        default:
-            return name
-        }
-    }
-
     private func bitrateText(_ song: Song) -> String {
         song.formattedBitRate ?? "—"
     }
@@ -1473,12 +1475,6 @@ struct DuplicateSongsView: View {
             parts.append(ByteCountFormatter.string(fromByteCount: song.fileSize, countStyle: .file))
         }
         return parts.joined(separator: " · ")
-    }
-
-    private func sourceDescription(_ song: Song) -> String {
-        let src = sourcesStore.allSources.first(where: { $0.id == song.sourceID })
-        let sourceName = src?.name ?? "?"
-        return "\(sourceName)  \(song.filePath)"
     }
 
     private func formatBadgeColor(_ song: Song) -> Color {
