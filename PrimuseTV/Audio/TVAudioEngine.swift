@@ -857,11 +857,7 @@ extension TVAudioEngine {
             streamFormat: streamFormat,
             isSourceBacked: isSourceBacked
         )
-        let urlKey = url.absoluteString
-        let knownDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
-            stationFormat: streamFormat, resolvedURL: url, voiceEnhancementActive: false, outputAllowsEffects: false
-        ) || decodedRadioURLs.contains(urlKey)
-        liveDidAttemptDecodedFallback = knownDecoded || rejectedDecodedRadioURLs.contains(urlKey)
+        liveDidAttemptDecodedFallback = rejectedDecodedRadioURLs.contains(url.absoluteString)
         liveDecodedFallbackNeedsValidation = false
         liveRequest = request
         startLiveRadio(request)
@@ -908,18 +904,16 @@ extension TVAudioEngine {
         if RadioTransportRoutingPolicy.prefersDecodedTransport(
             stationFormat: request.streamFormat, resolvedURL: request.url, voiceEnhancementActive: false, outputAllowsEffects: false
         ) || decodedRadioURLs.contains(request.url.absoluteString) {
+            liveDidAttemptDecodedFallback = true
             startDecodedLiveRadio(request)
-            return
+        } else {
+            startNativeLiveRadio(request)
         }
+    }
 
+    private func startNativeLiveRadio(_ request: LiveRequest) {
         let item: AVPlayerItem
-        // 只有需要自定义 HTTP 头的源内电台才走 resource loader。公网电台必须把
-        // 真实地址交给 AVPlayer 自己的媒体加载器 —— iPhone / Mac 一直是这么做的
-        // (`RadioPlaybackController`),自定义 scheme 那条通道是按 Range 取字节的
-        // 文件通道:直播流没有 Content-Length、不支持 Range,内容信息里拿不到
-        // contentType、长度是 0,AVFoundation 于是把这个地址判成
-        // 「unsupported URL」;明文台还要在 loader 队列里等一个弹不出来的信任
-        // 确认,并被那条 HTTP 通道的绝对超时掐断。
+        // 公网直播通常没有 Content-Length，也不支持 Range。仅源内电台及自定义头需要资源加载器。
         if request.isSourceBacked || !request.headers.isEmpty,
            (request.url.scheme == "https" || request.url.scheme == "http"),
            let masked = TVStreamResourceLoader.maskedURL(from: request.url) {
@@ -965,14 +959,10 @@ extension TVAudioEngine {
             url: request.url,
             headers: request.headers,
             allowsAnyFormat: true
-        ) { [weak self] metadata in
+        ) { [weak self] source, metadata in
             Task { @MainActor [weak self] in
-                guard let self,
-                      self.isLiveStream,
-                      self.liveRequest?.id == request.id,
-                      self.radioLiveStreamSource != nil else { return }
-                // 带内元数据现在还带着配图地址等信息，tvOS 这一屏只用得上文本。
-                guard let text = metadata.displayText else { return }
+                guard let self, self.isLiveStream, self.liveRequest?.id == request.id,
+                      self.radioLiveStreamSource === source, let text = metadata.displayText else { return }
                 self.npArtist = text
                 self.onLiveMetadata?(text)
                 self.updateNowPlayingInfo()
@@ -980,7 +970,7 @@ extension TVAudioEngine {
         }
         radioLiveStreamSource = source
         radioLiveStreamTask = Task { @MainActor [weak self, source] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.radioLiveStreamSource === source else { return }
             do {
                 let prepared = try await source.prepare()
                 guard !Task.isCancelled,
@@ -1011,9 +1001,10 @@ extension TVAudioEngine {
                     throw NSError(domain: "com.welape.yuanyin.tv-radio", code: 3,
                                   userInfo: [NSLocalizedDescriptionKey: String(localized: "radio_live_error_output")])
                 }
-                self.decodedRadioURLs.insert(request.url.absoluteString)
-                self.rejectedDecodedRadioURLs.remove(request.url.absoluteString)
-                self.liveDecodedFallbackNeedsValidation = false
+                if self.liveDecodedFallbackNeedsValidation {
+                    self.decodedRadioURLs.insert(request.url.absoluteString)
+                    self.liveDecodedFallbackNeedsValidation = false
+                }
                 self.isPlaying = true
                 self.status = .playing
                 self.liveStartedAt = Date()
@@ -1039,7 +1030,12 @@ extension TVAudioEngine {
                 guard !Task.isCancelled,
                       self.isLiveStream,
                       self.radioLiveStreamSource === source else { return }
-                self.handleSFBFailure(error.localizedDescription)
+                if self.liveStartedAt == nil, RadioTransportRoutingPolicy.isRadioTunesStream(request.url) {
+                    self.resetSFBIfNeeded()
+                    self.startNativeLiveRadio(request)
+                } else {
+                    self.handleSFBFailure(error.localizedDescription)
+                }
             }
         }
     }
@@ -1426,7 +1422,7 @@ extension TVAudioEngine {
             removeEndObserver()
             removeSegmentBoundaryObserver()
             removeStalledObserver()
-            if usingSFB || usingLivePCM {
+            if usingSFB || hasDecodedRadioStream {
                 resetSFBIfNeeded()
             } else {
                 player.pause()
@@ -1483,6 +1479,7 @@ extension TVAudioEngine {
         commands.nextTrackCommand.isEnabled = next
     }
 
+    var hasDecodedRadioStream: Bool { radioLiveStreamSource != nil || usingLivePCM }
     var hasPreparedAudio: Bool {
         usingSFB || (player.currentItem != nil && parkedSameMediaKey == nil)
     }
@@ -2202,8 +2199,7 @@ extension TVAudioEngine {
         reusedCurrentItemForSelection = false
         removePeriodicObserver()
         pendingStartID = nil
-        liveStallTask?.cancel()
-        liveStallTask = nil
+        if hasDecodedRadioStream { resetSFBIfNeeded() }
         player.pause()
         itemStatusObs?.invalidate()
         itemStatusObs = nil

@@ -891,14 +891,7 @@ struct MacRadioBatchAddView: View {
         }
 
         dismiss()
-        Task {
-            for station in added {
-                guard let url = station.url else { continue }
-                if case .failure = await player.testRadioStream(url: url) {
-                    plog("📻 subscription add: stream unreachable — \(station.name)")
-                }
-            }
-        }
+        Task { await player.probeImportedRadioStations(added) }
     }
 
     private func addSelected() async {
@@ -934,14 +927,7 @@ struct MacRadioBatchAddView: View {
         // 清单没给台标的，交给后台自己去找一张。
         RadioLogoDiscoveryService.shared.discoverIfNeeded(for: added)
         // 探测每个流要几秒，放到关窗之后跑，不让用户干等。
-        Task {
-            for station in added {
-                guard let url = station.url else { continue }
-                if case .failure = await player.testRadioStream(url: url) {
-                    plog("📻 batch add: stream unreachable — \(station.name)")
-                }
-            }
-        }
+        Task { await player.probeImportedRadioStations(added) }
     }
 }
 #endif

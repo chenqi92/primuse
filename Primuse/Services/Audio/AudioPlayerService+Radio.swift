@@ -185,15 +185,33 @@ extension AudioPlayerService {
         return true
     }
 
-    func testRadioStream(url: URL) async -> Result<Void, Error> {
+    func probeImportedRadioStations(_ stations: [RadioStation]) async {
+        for station in stations {
+            guard !Task.isCancelled else { return }
+            guard let url = station.url, !RadioTransportRoutingPolicy.isRadioTunesStream(url),
+                  !RadioImportParser.isPlaylistWrapper(station.streamURL) else { continue }
+            if case .failure = await testRadioStream(url: url) {
+                plog("📻 batch add: stream unreachable — \(station.name)")
+            }
+        }
+    }
+
+    func testRadioStream(url original: URL) async -> Result<Void, Error> {
+        let url: URL
+        do {
+            url = try await unwrappedRadioURL(original)
+        } catch {
+            return .failure(error)
+        }
         if TrustedHTTPTransport.requiresPlainSocket(for: url),
            let trustTarget = TrustedHTTPTransport.trustTarget(for: url),
            !SSLTrustStore.allowsInsecureHTTPHostSync(domain: trustTarget) {
             return .failure(TrustedHTTPTransportError.permissionRequired(host: trustTarget))
         }
         let inferredFormat = RadioStreamFormat.inferred(from: url)
-        if inferredFormat == .flac {
-            return await testDecodedRadioStream(url: url)
+        let radioTunes = RadioTransportRoutingPolicy.isRadioTunesStream(url)
+        if inferredFormat == .flac || (inferredFormat != .hls && radioTunes) {
+            return await testDecodedRadioStream(url: url, allowsAnyFormat: radioTunes)
         }
         let nativeResult = await RadioPlaybackController.probe(url: url)
         guard case .failure = nativeResult, inferredFormat == .automatic else {
@@ -204,8 +222,8 @@ extension AudioPlayerService {
         return nativeResult
     }
 
-    private func testDecodedRadioStream(url: URL) async -> Result<Void, Error> {
-        let source = RadioLiveStreamSource(url: url)
+    private func testDecodedRadioStream(url: URL, allowsAnyFormat: Bool = false) async -> Result<Void, Error> {
+        let source = RadioLiveStreamSource(url: url, allowsAnyFormat: allowsAnyFormat)
         defer { source.cancel() }
         do {
             let prepared = try await source.prepare()
@@ -260,10 +278,11 @@ extension AudioPlayerService {
         playID id: UUID
     ) {
         radioUsesDecodedTransport = true
-        let source = RadioLiveStreamSource(url: url, allowsAnyFormat: true) { [weak self] metadata in
+        let source = RadioLiveStreamSource(url: url, allowsAnyFormat: true) { [weak self] source, metadata in
             Task { @MainActor [weak self] in
                 guard let self,
                       self.playID == id,
+                      self.radioLiveStreamSource === source,
                       self.currentRadioStation?.id == station.id else { return }
                 self.handleRadioEvent(.metadata(metadata), station: station, playID: id)
             }
@@ -792,13 +811,17 @@ extension AudioPlayerService {
         guard let url = station.url else {
             throw SourceError.fileNotFound(station.streamURL)
         }
-        guard RadioImportParser.isPlaylistWrapper(station.streamURL) else { return url }
+        return try await unwrappedRadioURL(url)
+    }
+
+    private func unwrappedRadioURL(_ url: URL) async throws -> URL {
+        guard RadioImportParser.isPlaylistWrapper(url.absoluteString) else { return url }
         // SHOUTcast 这类 `.pls` / `.m3u` 包装播放器不认,取回清单拆出真实流地址。
         guard let stream = try await RadioImportParser.unwrappedStreamURL(
-            station.streamURL,
+            url.absoluteString,
             fetch: { try await RadioPlaylistDownloader.fetch($0) }
         ), let streamURL = URL(string: stream) else {
-            throw SourceError.fileNotFound(station.streamURL)
+            throw RadioPlaylistDownloader.FetchError.undecodable
         }
         return streamURL
     }

@@ -72,22 +72,32 @@ public enum RadioLogoDiscoveryPolicy {
         return now.timeIntervalSince(lastAttemptAt) >= delay
     }
 
-    /// 走哪几步，按顺序。已知主页时先抓主页也行，但流探测顺带就能拿到
-    /// `icy-logo`，而且它是唯一「一次连接同时验证流可用」的步骤，所以放最前。
+    /// 第三方目录会收到完整地址。裸查询串也能是收听密钥，不能只过滤已知参数名。
+    public static func directoryLookupURL(for streamURL: String) -> String? {
+        guard let normalized = RadioStationValidation.normalizedURLString(streamURL),
+              let url = URL(string: normalized), url.query == nil, url.fragment == nil,
+              let host = url.host.map({ NetworkHostAuthority.canonicalHost($0).lowercased() }),
+              host.contains("."), !host.hasSuffix(".home.arpa"),
+              !PrivateOverlayHostPolicy.isPrivateOrOverlayHost(host),
+              !RadioTransportRoutingPolicy.isRadioTunesStream(url) else { return nil }
+        return normalized
+    }
+
     public static func steps(
         streamURL: String?,
         knownHomepageURL: String?,
         allowsDirectoryLookup: Bool
     ) -> [RadioLogoDiscoveryStep] {
         var steps: [RadioLogoDiscoveryStep] = []
-        if streamURL?.isEmpty == false {
+        let stream = streamURL.flatMap(RadioStationValidation.normalizedURLString).flatMap(URL.init(string:))
+        if let stream, !RadioTransportRoutingPolicy.isRadioTunesStream(stream) {
             steps.append(.streamProbe)
         }
-        if let homepage = RadioLogoURLPolicy.normalized(knownHomepageURL) {
+        if let homepage = RadioLogoURLPolicy.normalized(knownHomepageURL), homepage != stream?.absoluteString {
             steps.append(.homepage(homepage))
         }
-        if allowsDirectoryLookup, let streamURL, !streamURL.isEmpty {
-            steps.append(.directoryLookup(streamURL))
+        if allowsDirectoryLookup, let streamURL, let url = directoryLookupURL(for: streamURL) {
+            steps.append(.directoryLookup(url))
         }
         return steps
     }

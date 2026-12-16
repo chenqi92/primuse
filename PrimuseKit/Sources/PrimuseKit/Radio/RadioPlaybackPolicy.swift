@@ -90,9 +90,15 @@ public enum RadioLiveMetadataPolicy {
 }
 
 /// 直播电台链路路由策略：决定走本地 PCM 解码（经 AudioEngine 复用语音增强 DSP）还是原生 AVPlayer。
-/// HLS 清单始终走 AVPlayer；FLAC / Ogg / Opus 始终走本地解码；普通 MP3/AAC HTTP 流仅在用户
-/// 为当前电台显式开启语音增强且处于音效模式时切入本地解码，默认沿用低功耗原生 AVPlayer。
+/// HLS 交给 AVPlayer。RadioTunes 从播放连接直接读取 ICY，避免额外占用订阅的连接名额。
 public enum RadioTransportRoutingPolicy {
+    public static func isRadioTunesStream(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host else { return false }
+        let name = NetworkHostAuthority.canonicalHost(host).lowercased()
+        return name == "radiotunes.com" || name.hasSuffix(".radiotunes.com")
+    }
+
     public static func supportsVoiceEnhancement(
         stationFormat: RadioStreamFormat,
         resolvedURL: URL?,
@@ -114,7 +120,7 @@ public enum RadioTransportRoutingPolicy {
         if stationFormat == .hls || inferred == .hls {
             return false
         }
-        if stationFormat == .flac || inferred == .flac {
+        if stationFormat == .flac || inferred == .flac || isRadioTunesStream(resolvedURL) {
             return true
         }
         let ext = resolvedURL.pathExtension.lowercased()

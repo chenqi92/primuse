@@ -136,7 +136,7 @@ struct RadioDirectoryClient: Sendable {
     /// 收录过同一个流地址，就能白捡一张 favicon。查不到是常态，所以任何
     /// 失败都只是返回 `nil`，不往上抛。
     func lookup(streamURL: String) async -> Result? {
-        guard let normalized = RadioStationValidation.normalizedURLString(streamURL) else {
+        guard let normalized = RadioLogoDiscoveryPolicy.directoryLookupURL(for: streamURL) else {
             return nil
         }
 

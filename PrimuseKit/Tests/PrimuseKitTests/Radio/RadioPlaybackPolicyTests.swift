@@ -160,6 +160,36 @@ struct RadioPlaybackPolicyTests {
         ) == false)
     }
 
+    @Test func radioTunesUsesInBandMetadataForDirectAndWrappedStreams() throws {
+        func decodes(_ url: URL, _ format: RadioStreamFormat = .automatic) -> Bool {
+            RadioTransportRoutingPolicy.prefersDecodedTransport(
+                stationFormat: format, resolvedURL: url, voiceEnhancementActive: false, outputAllowsEffects: false
+            )
+        }
+        let stream = "http://prem1.radiotunes.com:80/90sdance?EXAMPLE_ONLY"
+        let direct = try #require(URL(string: stream))
+        let unwrapped = try #require(RadioImportParser.firstStreamURL(
+            inWrapper: "[playlist]\nFile1=\(stream)\nTitle1=90s Dance\nNumberOfEntries=1"
+        ))
+        #expect(unwrapped == stream)
+        #expect(decodes(direct))
+        #expect(decodes(direct, .aac))
+        let resolved = try #require(URL(string: unwrapped))
+        let alternate = try #require(URL(string: "https://PREM2.RADIOTUNES.COM./live.mp3"))
+        #expect(decodes(resolved, .mp3))
+        #expect(decodes(alternate))
+        #expect(!decodes(direct, .hls))
+        for other in [
+            "https://prem1.radiotunes.com/live.m3u8?EXAMPLE_ONLY",
+            "https://notradiotunes.com/90sdance",
+            "https://radiotunes.com.example.org/90sdance",
+            "https://ice2.somafm.com/groovesalad-128-mp3",
+        ] {
+            let url = try #require(URL(string: other))
+            #expect(!decodes(url))
+        }
+    }
+
     @Test func stallWatchdogAndNetworkRecoveryReconnectPolicy() {
         #expect(RadioStallWatchdogPolicy.stallTimeoutSeconds >= 10)
         #expect(RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(

@@ -194,7 +194,7 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/FnMusicLibraryTests.swift	1063
 PrimuseKit/Tests/PrimuseKitTests/Streaming/StreamResolverTests.swift	1521
 PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	1988
-PrimuseTV/Audio/TVAudioEngine.swift	2839
+PrimuseTV/Audio/TVAudioEngine.swift	2835
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
 PrimuseTV/Model/TVArtwork.swift	2069
 PrimuseTV/Model/TVServerFeedbackService.swift	1193

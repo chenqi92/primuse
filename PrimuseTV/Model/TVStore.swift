@@ -834,8 +834,6 @@ final class TVStore {
             guard let self, self.isLiveRadio else { return }
             self.radioMetadataTitle = title
             self.nowPlaying.artist = title
-            self.playbackIssue = nil
-            self.radioReconnectAttempt = 0
         }
         engine.onRemotePlay = { [weak self] in self?.resumePlayback() }
         engine.onRemotePause = { [weak self] in self?.pausePlayback() }
@@ -8725,7 +8723,9 @@ extension TVStore {
             rememberSpokenWordPosition(force: true)
             topShelfPlaybackRequestID = nil
         }
+        // ICY 曲名可能早于首帧音频到达，等实际起播再重置重试次数。
         if isLiveRadio, engine.isPlaying, engine.status == .playing {
+            playbackIssue = nil
             cancelRadioReconnect(resetAttempt: true)
         }
         if engine.isPlaying, engine.status == .playing, let requestID = activePlaybackRequestID,

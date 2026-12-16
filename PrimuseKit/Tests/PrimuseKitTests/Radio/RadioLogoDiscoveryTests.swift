@@ -323,6 +323,27 @@ struct RadioLogoDiscoveryPolicyTests {
         ).isEmpty)
     }
 
+    @Test("RadioTunes 不为找台标占用第二条流，也不把私有地址交给电台目录")
+    func protectsSubscriptionStream() {
+        let homepage = "https://www.radiotunes.com/90sdance"
+        for stream in [
+            "http://prem1.radiotunes.com:80/90sdance?EXAMPLE_ONLY",
+            "https://PREM2.RADIOTUNES.COM./90sdance",
+            "https://radiotunes.com/private/listen.pls",
+        ] {
+            #expect(RadioLogoDiscoveryPolicy.steps(
+                streamURL: stream, knownHomepageURL: homepage, allowsDirectoryLookup: true
+            ) == [.homepage(homepage)])
+            #expect(RadioLogoDiscoveryPolicy.steps(
+                streamURL: stream, knownHomepageURL: stream, allowsDirectoryLookup: true
+            ).isEmpty)
+        }
+        #expect(RadioLogoDiscoveryPolicy.steps(
+            streamURL: "https://radio.example.org/stream?access=EXAMPLE_ONLY",
+            knownHomepageURL: nil, allowsDirectoryLookup: true
+        ) == [.streamProbe])
+    }
+
     @Test("写回判定：同值不写、弱来源不顶强来源、垃圾值不落库")
     func guardsWriteBack() {
         #expect(RadioLogoDiscoveryPolicy.shouldApply(

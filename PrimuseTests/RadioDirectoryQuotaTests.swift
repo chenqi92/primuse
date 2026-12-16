@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 import PrimuseKit
 #if os(tvOS)
@@ -8,6 +9,27 @@ import PrimuseKit
 #endif
 
 final class RadioDirectoryQuotaTests: XCTestCase {
+    func testPrivateURLsNeverReachDirectoryOrMirrorDiscovery() async {
+        let fixture = RadioQuotaFixture()
+        defer { fixture.close() }
+        let mirrors = RadioDirectoryMirrors(session: fixture.session, quotaRegistry: RequestQuotaRegistry())
+        let client = RadioDirectoryClient(session: fixture.session, mirrors: mirrors, quotaRegistry: RequestQuotaRegistry())
+        for stream in [
+            "http://prem1.radiotunes.com:80/90sdance?EXAMPLE_ONLY",
+            "https://prem2.radiotunes.com/90sdance",
+            "https://stream.invalid/live?EXAMPLE_ONLY",
+            "https://stream.invalid/live?token=EXAMPLE_ONLY",
+            "https://stream.invalid/live#EXAMPLE_ONLY",
+            "https://user:example@stream.invalid/live",
+            "http://nas/live", "http://host.local/live", "http://192.168.1.5/live",
+            "https://[fd00::1]/live", "https://100.64.1.2/live", "https://radio.example.ts.net/live"
+        ] {
+            let result = await client.lookup(streamURL: stream)
+            XCTAssertNil(result)
+        }
+        XCTAssertTrue(fixture.requests.isEmpty)
+    }
+
     func testLogoLookupsShareAnHourCooldown() async throws {
         let fixture = RadioQuotaFixture()
         defer { fixture.close() }
@@ -164,6 +186,48 @@ final class RadioDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(fixture.requests.count, 1)
     }
 
+}
+
+final class RadioLiveStreamSourceTests: XCTestCase {
+    func testSplitTitleOnlyBlocksAndZeroLengthUpdatePreserveAllAudio() throws {
+        let url = try XCTUnwrap(URL(string: "https://prem1.radiotunes.com/90sdance?EXAMPLE_ONLY"))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: url)
+        for mime in ["audio/aac", "audio/mpeg"] {
+            let messages = OSAllocatedUnfairLock(initialState: [RadioLiveMetadata]())
+            let source = RadioLiveStreamSource(url: url, allowsAnyFormat: true) { _, metadata in
+                messages.withLock { $0.append(metadata) }
+            }
+            defer { source.cancel() }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.0",
+                headerFields: ["Content-Type": mime, "icy-br": "128", "icy-metaint": "16000"]
+            ))
+            source.urlSession(session, dataTask: task, didReceive: response) { disposition in
+                XCTAssertEqual(disposition, .allow)
+            }
+            var audio = Data()
+            for (index, title) in ["North Pier - First Light", "", "Red Sky - Crossing"].enumerated() {
+                let frame = Data(repeating: UInt8(index + 1), count: 16_000)
+                audio.append(frame)
+                var block = title.isEmpty ? Data() : Data("StreamTitle='\(title)';".utf8)
+                while !block.count.isMultiple(of: 16) { block.append(0) }
+                source.urlSession(session, dataTask: task, didReceive: frame)
+                source.urlSession(session, dataTask: task, didReceive: Data([UInt8(block.count / 16)]))
+                source.urlSession(session, dataTask: task, didReceive: block.prefix(7))
+                source.urlSession(session, dataTask: task, didReceive: block.dropFirst(7))
+            }
+            source.urlSession(session, task: task, didCompleteWithError: nil)
+            var eof: ObjCBool = false
+            let bytes = source.read(maximumLength: audio.count + 256, atEOF: &eof, errorOut: nil)
+            XCTAssertEqual(bytes, audio)
+            let events = messages.withLock { $0 }
+            XCTAssertEqual(events.compactMap { $0.title?.artist }, ["North Pier", "Red Sky"])
+            XCTAssertEqual(events.compactMap { $0.title?.title }, ["First Light", "Crossing"])
+            XCTAssertTrue(events.allSatisfy { $0.artworkURL == nil && $0.homepageURL == nil })
+        }
+    }
 }
 
 private final class RadioQuotaFixture: @unchecked Sendable {

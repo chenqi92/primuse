@@ -914,7 +914,7 @@ struct RadioBatchAddView: View {
         dismiss()
         // 试连放在关页之后跑：探测每个流要几秒，用户没必要为此等在这一屏。
         // 探测本身只用来把明确失败的流标出来，不改动用户已确认的添加结果。
-        Task { await probe(added) }
+        Task { await player.probeImportedRadioStations(added) }
         // 清单没给台标的，交给后台自己去找一张。
         RadioLogoDiscoveryService.shared.discoverIfNeeded(for: added)
     }
@@ -949,15 +949,6 @@ struct RadioBatchAddView: View {
         }
 
         dismiss()
-        Task { await probe(added) }
-    }
-
-    private func probe(_ stations: [RadioStation]) async {
-        for station in stations {
-            guard let url = station.url else { continue }
-            if case .failure = await player.testRadioStream(url: url) {
-                plog("📻 batch add: stream unreachable — \(station.name)")
-            }
-        }
+        Task { await player.probeImportedRadioStations(added) }
     }
 }

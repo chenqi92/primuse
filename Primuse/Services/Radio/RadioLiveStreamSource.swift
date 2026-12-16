@@ -65,7 +65,7 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
         }
     }
 
-    typealias MetadataHandler = @Sendable (RadioLiveMetadata) -> Void
+    typealias MetadataHandler = @Sendable (RadioLiveStreamSource, RadioLiveMetadata) -> Void
 
     private static let maximumSniffBytes = 64 * 1_024
     private static let maximumBufferedBytes = 2 * 1_024 * 1_024
@@ -461,7 +461,7 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
     private func publishICYMetadata(_ data: Data) {
         let metadata = RadioLiveMetadata(icy: RadioICYMetadataParser.parse(data))
         guard !metadata.isEmpty else { return }
-        metadataHandler?(metadata)
+        metadataHandler?(self, metadata)
     }
 
     private func appendAudio(_ data: Data) {
