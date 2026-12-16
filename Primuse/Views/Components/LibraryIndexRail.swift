@@ -436,6 +436,7 @@ struct LibraryIndexedScrollView<Content: View, Preview: View>: View {
     var columnSpacing: CGFloat = 16
     /// 没有字母条时最右一列伸进 iPhone Duo 的竖栏（`pmCoversExtendUnderVerticalBar()` 那样）。
     var extendsUnderVerticalBar = false
+    var onVisibleRangeChange: ((Range<Int>) -> Void)? = nil
     let countText: (Int) -> String
     @ViewBuilder let preview: (LibraryIndexRailEntry) -> Preview
     @ViewBuilder let content: (LibraryIndexedLayout) -> Content
@@ -483,9 +484,12 @@ struct LibraryIndexedScrollView<Content: View, Preview: View>: View {
                 // 目标停在可视区底部，本来就露着的根本不动。
                 .scrollPosition($position, anchor: .top)
                 .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { rows in
-                    guard let top = rows.min() else { return }
-                    tracker.lastTopPosition = top * layout.columns
-                    tracker.update(railModel?.label(containing: top * layout.columns))
+                    guard let top = rows.min(), let bottom = rows.max() else { return }
+                    let firstItem = top * layout.columns
+                    let endItem = (bottom + 1) * layout.columns
+                    onVisibleRangeChange?(firstItem..<endItem)
+                    tracker.lastTopPosition = firstItem
+                    tracker.update(railModel?.label(containing: firstItem))
                 }
 
                 if let railModel {

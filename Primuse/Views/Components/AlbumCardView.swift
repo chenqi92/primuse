@@ -3,6 +3,7 @@ import PrimuseKit
 
 struct AlbumCardView: View {
     let album: Album
+    var size: CGFloat? = nil
     var showsSongCount = false
     var isIntelligentRecommendation = false
     var subtitle: String? = nil
@@ -10,7 +11,7 @@ struct AlbumCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AlbumArtworkView(album: album, cornerRadius: 10)
+            AlbumArtworkView(album: album, size: size, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .searchRecommendationOverlay(isRecommended: isIntelligentRecommendation)
                 .if(usesCoverZoomSource) {

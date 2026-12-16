@@ -473,6 +473,7 @@ struct ArtistListView: View {
             model: railModel,
             columns: { LibraryIndexedGridColumns.count(rowWidth: $0, minimumWidth: minimumWidth, spacing: 16) },
             extendsUnderVerticalBar: true,
+            onVisibleRangeChange: { catalog?.prefetch(visibleRange: $0) },
             countText: Self.artistCountText,
             preview: { entry in
                 LibraryIndexArtistStack(artists: catalog.map { model in
@@ -488,7 +489,7 @@ struct ArtistListView: View {
                                 // 目录路径(P3):按下标取,还没物化到的格子先画占位。
                                 ForEach(Array(layout.items(inRow: row, itemCount: count)), id: \.self) { index in
                                     if let artist = catalog.item(at: index) {
-                                        artistGridItem(artist)
+                                        artistGridItem(artist, artworkSize: layout.cellWidth)
                                             .frame(width: layout.cellWidth)
                                     } else {
                                         ArtistGridCellPlaceholder()
@@ -497,7 +498,7 @@ struct ArtistListView: View {
                                 }
                             } else {
                                 ForEach(artists[layout.items(inRow: row, itemCount: count)]) { artist in
-                                    artistGridItem(artist)
+                                    artistGridItem(artist, artworkSize: layout.cellWidth)
                                         .frame(width: layout.cellWidth)
                                 }
                             }
@@ -513,9 +514,9 @@ struct ArtistListView: View {
         .pmExtendsUnderVerticalBar()
     }
 
-    private func artistGridItem(_ artist: Artist) -> some View {
+    private func artistGridItem(_ artist: Artist, artworkSize: CGFloat? = nil) -> some View {
         NavigationLink(value: artist) {
-            artistGridCell(artist)
+            artistGridCell(artist, artworkSize: artworkSize)
         }
         .buttonStyle(.pmPressable)
         .contextMenu { artistMenu(artist) }
@@ -524,9 +525,9 @@ struct ArtistListView: View {
         }
     }
 
-    private func artistGridCell(_ artist: Artist) -> some View {
+    private func artistGridCell(_ artist: Artist, artworkSize: CGFloat? = nil) -> some View {
         VStack(spacing: 10) {
-            ArtistArtworkView(artist: artist, cornerRadius: 0)
+            ArtistArtworkView(artist: artist, size: artworkSize, cornerRadius: 0)
                 .clipShape(Circle())
                 // 浅色照片在浅色背景上会糊掉边界,补一圈发丝线。
                 .overlay {
@@ -551,6 +552,7 @@ struct ArtistListView: View {
         let count = iosCatalogKey == nil ? artists.count : (catalog?.count ?? 0)
         return LibraryIndexedScrollView(
             model: railModel,
+            onVisibleRangeChange: { catalog?.prefetch(visibleRange: $0) },
             countText: Self.artistCountText,
             preview: { entry in
                 LibraryIndexArtistStack(artists: catalog.map { model in

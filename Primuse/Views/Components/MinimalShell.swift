@@ -1076,7 +1076,7 @@ struct MinimalHeaderActions<Content: View>: View {
     }
 }
 
-/// 页头右边那一组键，规则同顶栏的 `PMCollapsibleToolbar`：加上页内查找共四颗时收进「⋯」。
+/// 页头右边那一组键，规则同顶栏的 `PMCollapsibleToolbar`：加上页内查找不少于四颗时收进「⋯」。
 struct MinimalCollapsibleHeaderActions<Content: View, Primary: View>: View {
     let otherActionCount: Int
     @ViewBuilder let content: () -> Content
@@ -1084,7 +1084,7 @@ struct MinimalCollapsibleHeaderActions<Content: View, Primary: View>: View {
     @Environment(MinimalPageFindState.self) private var findState: MinimalPageFindState?
 
     var body: some View {
-        let collapses = otherActionCount + (findState?.isAvailable == true ? 1 : 0) == 4
+        let collapses = otherActionCount + (findState?.isAvailable == true ? 1 : 0) >= 4
         MinimalHeaderActions {
             if !collapses { content() }
             primary(collapses)

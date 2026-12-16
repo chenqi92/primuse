@@ -490,6 +490,41 @@ final class OfflineAudioSnapshotTests: XCTestCase {
         await fixture.manager.deleteLocalCaches(for: [songs[128], fixture.song])?.value
     }
 
+    func testOfflineAudioEntryEvictionStopsObservingEvictedSongs() async throws {
+        let fixture = try await fixture()
+        var retained = fixture.song
+        retained.id = UUID().uuidString
+        retained.filePath = "/songs/retained-eviction.flac"
+        let retainedURL = fixture.manager.cacheURL(for: retained)
+        let retainedPath = retained.sourceID + "/" + retainedURL.lastPathComponent
+        defer { fixture.manager.deleteLocalCaches(for: [fixture.song, retained]) }
+
+        await fixture.manager.ensureOfflineAudioSnapshot(for: fixture.song)
+        _ = fixture.manager.offlineAudioSnapshotEntry(for: fixture.song)
+
+        for index in 0..<4_100 {
+            let filler = Song(
+                id: "evict-filler-\(index)", title: "Filler \(index)", fileFormat: .flac,
+                filePath: "/songs/evict-filler-\(index).flac", sourceID: fixture.song.sourceID,
+                fileSize: 128
+            )
+            _ = fixture.manager.offlineAudioSnapshotEntry(for: filler)
+        }
+        await fixture.manager.ensureOfflineAudioSnapshot(for: retained)
+        let retainedEntry = fixture.manager.offlineAudioSnapshotEntry(for: retained)
+
+        try Data(repeating: 7, count: 128).write(to: fixture.url)
+        try Data(repeating: 7, count: 128).write(to: retainedURL)
+        await AudioCacheManager.shared.recordAccess(path: fixture.path)
+        await AudioCacheManager.shared.recordAccess(path: retainedPath)
+
+        try await waitUntil { retainedEntry.snapshot.isAvailableLocally }
+        XCTAssertFalse(
+            fixture.manager.offlineAudioSnapshot(for: fixture.song).isAvailableLocally,
+            "Evicted offline entry must stop observing cache-path updates"
+        )
+    }
+
     private func fixture() async throws -> (manager: SourceManager, song: Song, url: URL, path: String) {
         let source = MusicSource(id: UUID().uuidString, name: "Cache fixture", type: .navidrome)
         let song = Song(id: UUID().uuidString, title: "Cache fixture", fileFormat: .flac,

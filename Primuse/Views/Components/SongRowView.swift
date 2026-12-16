@@ -169,7 +169,7 @@ struct SongRowView: View {
             if actionRequest != nil {
                 Color.clear.frame(width: 0, height: 0)
             } else if actionsOnly {
-                songActionMenu(offline: offlineSnapshot)
+                songActionMenu
             } else {
                 rowContent
             }
@@ -180,7 +180,7 @@ struct SongRowView: View {
             // Mac 上右键点在多选中选中的行上:菜单作用于全部选中的歌。
             SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
                 if !hidesContextMenuDuringSelection {
-                    songActionMenuContent(entryPoint: .songRowContextMenu, offline: offlineSnapshot)
+                    SongRowDeferredMenuContent { songActionMenuContent(entryPoint: .songRowContextMenu, offline: offlineSnapshot) }
                 }
             }
         }
@@ -432,7 +432,6 @@ struct SongRowView: View {
 
     @ViewBuilder
     private var standardRowContent: some View {
-        let offline = offlineSnapshot
         let unreachable = isUnreachableNow
         let restriction = unreachable ? nil : appleMusicRestriction
         let unreachableDimming: Double = unreachable || restriction != nil ? 0.45 : 1
@@ -455,6 +454,7 @@ struct SongRowView: View {
                         filePath: artworkSource.filePath,
                         fileFormat: artworkSource.fileFormat
                     )
+                    .tracksScrollVisibility(false)
 
                     if isPlaying {
                         Color.black.opacity(0.35)
@@ -622,7 +622,7 @@ struct SongRowView: View {
 
             #if !os(macOS)
             if showsActions {
-                songActionMenu(offline: offline)
+                songActionMenu
             }
             #endif
         }
@@ -685,6 +685,7 @@ struct SongRowView: View {
         .songListRowHitRegion(listAppearance)
         .task(id: song.id) {
             guard supportsOfflineAudioCache else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             await sourceManager.ensureOfflineAudioSnapshot(for: song)
         }
         // VoiceOver 把整行合并成一个可选元素,读出来 "歌名,艺术家"。
@@ -812,9 +813,9 @@ struct SongRowView: View {
         player.insertNextInQueue([song])
     }
 
-    private func songActionMenu(offline: OfflineAudioCacheSnapshot) -> some View {
+    private var songActionMenu: some View {
         Menu {
-            songActionMenuContent(entryPoint: .songRowActionMenu, offline: offline)
+            SongRowDeferredMenuContent { songActionMenuContent(entryPoint: .songRowActionMenu, offline: offlineSnapshot) }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.callout)
@@ -830,9 +831,6 @@ struct SongRowView: View {
 
     /// 长按菜单和尾部 ⋯ 菜单共用这一份 —— 两个入口给的是同一组能力，
     /// 不该有哪个少一项。`entryPoint` 只区分刮削的来路统计，内容两边一样。
-    ///
-    /// 离线状态由调用方传进来：尾部菜单用的是行渲染时量到的那一份快照，
-    /// 跟行上的徽标是同一个值。
     /// 把一首歌在「音乐」「有声书」「播客」之间搬家。判定平时是推断出来的
     /// (.m4b 容器、点名了类别的流派), 这里只记下与推断不同的那一次决定 ——
     /// 改完标签或换了文件之后, 没被手动改过的歌仍然跟着文件走。

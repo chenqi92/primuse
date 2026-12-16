@@ -320,8 +320,7 @@ struct AlbumGridView: View {
                     LazyItemCell {
                         HStack(alignment: .top, spacing: layout.columnSpacing) {
                             ForEach(albums[layout.items(inRow: row, itemCount: albums.count)]) { album in
-                                albumCell(album)
-                                    .frame(width: layout.cellWidth)
+                                albumCell(album, artworkSize: layout.cellWidth).frame(width: layout.cellWidth)
                             }
                         }
                     }
@@ -344,14 +343,14 @@ struct AlbumGridView: View {
             model: model == nil ? nil : catalogList.railModel(offers: offersRail),
             columns: { LibraryIndexedGridColumns.count(rowWidth: $0, minimumWidth: minimumWidth, spacing: 16) },
             extendsUnderVerticalBar: true,
+            onVisibleRangeChange: { model?.prefetch(visibleRange: $0) },
             countText: { LibraryCountText.formattedAlbums($0) },
             preview: { entry in
                 LibraryIndexAlbumStack(albums: (0..<min(entry.count, 3)).compactMap { model?.item(at: entry.target + $0) })
             }
         ) { layout in
             if model == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 240)
+                ProgressView().frame(maxWidth: .infinity, minHeight: 240)
             } else if count == 0 {
                 ContentUnavailableView.search(text: albumFilter)
             }
@@ -361,11 +360,9 @@ struct AlbumGridView: View {
                         HStack(alignment: .top, spacing: layout.columnSpacing) {
                             ForEach(Array(layout.items(inRow: row, itemCount: count)), id: \.self) { index in
                                 if let album = model?.item(at: index) {
-                                    albumCell(album)
-                                        .frame(width: layout.cellWidth)
+                                    albumCell(album, artworkSize: layout.cellWidth).frame(width: layout.cellWidth)
                                 } else {
-                                    AlbumCardPlaceholder()
-                                        .frame(width: layout.cellWidth)
+                                    AlbumCardPlaceholder().frame(width: layout.cellWidth)
                                 }
                             }
                         }
@@ -379,9 +376,9 @@ struct AlbumGridView: View {
         }
     }
 
-    private func albumCell(_ album: Album) -> some View {
+    private func albumCell(_ album: Album, artworkSize: CGFloat? = nil) -> some View {
         NavigationLink(value: album) {
-            AlbumCardView(album: album, usesCoverZoomSource: true)
+            AlbumCardView(album: album, size: artworkSize, usesCoverZoomSource: true)
         }
         .buttonStyle(.pmPressable)
         .contextMenu { albumMenu(album) }

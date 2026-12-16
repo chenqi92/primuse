@@ -69,7 +69,7 @@ Primuse/Views/Components/CachedArtworkView.swift	2935
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1081
-Primuse/Views/Components/SongRowView.swift	2792
+Primuse/Views/Components/SongRowView.swift	2790
 Primuse/Views/Components/StoredCoverArtView.swift	2285
 Primuse/Views/ContentView.swift	4030
 Primuse/Views/Home/HomeFoldersSection.swift	2380
@@ -80,7 +80,7 @@ Primuse/Views/Home/HomeStartListeningSection.swift	1563
 Primuse/Views/Home/HomeView.swift	5459
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625
-Primuse/Views/Library/AlbumGridView.swift	1115
+Primuse/Views/Library/AlbumGridView.swift	1112
 Primuse/Views/Library/ArtistDetailView.swift	1279
 Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2432
@@ -89,7 +89,7 @@ Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	3301
 Primuse/Views/Library/PlaylistListView.swift	1748
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
-Primuse/Views/Library/SongListView.swift	7202
+Primuse/Views/Library/SongListView.swift	7190
 Primuse/Views/Library/SpokenWordLibraryView.swift	3054
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
@@ -118,7 +118,7 @@ Primuse/Views/NowPlaying/ScrapeWritebackProgress.swift	1057
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3707
 Primuse/Views/Podcast/PodcastComponents.swift	1395
 Primuse/Views/Podcast/PodcastLibraryView.swift	1904
-Primuse/Views/Radio/RadioStationsView.swift	2189
+Primuse/Views/Radio/RadioStationsView.swift	2188
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5411
 Primuse/Views/Settings/AISettingsView.swift	2588

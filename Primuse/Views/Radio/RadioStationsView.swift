@@ -923,8 +923,7 @@ struct RadioStationsView: View {
                 LazyVGrid(
                     columns: columns,
                     alignment: .leading,
-                    spacing: layoutMode == .cover ? 14 : 16,
-                    pinnedViews: [.sectionHeaders]
+                    spacing: layoutMode == .cover ? 14 : 16
                 ) {
                     if showsFolderSections {
                         // 分段只在没筛选时出现，这时可见的就是全部电台，直接用存储里分好的。

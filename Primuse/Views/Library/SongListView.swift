@@ -5981,33 +5981,38 @@ private struct LibraryFolderSongRow: View {
     let selection: SongSelectionModel
     let onPlay: (Song) -> Void
 
-    @ViewBuilder
     var body: some View {
-        // 目录那条路:按页物化的那一行(这一页还没到时先不画,不逐行同步读目录);不在目录那条路上时照原来按 id 取(U9b)。
-        if let model = folderCache.servesFromCatalog
-            ? folderCache.catalogRowModel(in: nodeID, at: ordinal - 1, id: songID)
-            : listCache.rowModel(id: songID, song: library.unobservedVisibleSong(id: songID)) {
-            #if os(iOS)
-            // 时间线与封面的留白、行距由外面的 `SongTimelineStack` 与固定的槽位高度给。
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
-                .padding(.horizontal, appearance == .list ? 8 : 0)
-                .padding(.vertical, appearance == .list ? 5 : 0)
-            #else
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
-                .songSelectable(
-                    songID: songID,
-                    selection: selection,
-                    orderedIDs: orderedIDs,
-                    defaultAction: { onPlay(model.song) }
-                )
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-            #endif
-
-            if appearance == .list {
-                Divider()
-                    .padding(.leading, 72)
+        VStack(spacing: 0) {
+            // 目录那条路:按页物化的那一行(这一页还没到时画固定高度占位,避免高度塌陷引发级联 miss);不在目录那条路上时照原来按 id 取(U9b)。
+            if let model = folderCache.servesFromCatalog
+                ? folderCache.catalogRowModel(in: nodeID, at: ordinal - 1, id: songID)
+                : listCache.rowModel(id: songID, song: library.unobservedVisibleSong(id: songID)) {
+                #if os(iOS)
+                IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
+                    .padding(.horizontal, appearance == .list ? 8 : 0)
+                    .padding(.vertical, appearance == .list ? 5 : 0)
+                #else
+                IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
+                    .songSelectable(songID: songID, selection: selection, orderedIDs: orderedIDs, defaultAction: { onPlay(model.song) })
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                #endif
+            } else {
+                #if os(iOS)
+                SongListCatalogPlaceholderRow()
+                    .padding(.horizontal, appearance == .list ? 8 : 0)
+                    .padding(.vertical, appearance == .list ? 5 : 0)
+                #else
+                Color.clear.frame(height: 54).accessibilityHidden(true)
+                #endif
             }
+            if appearance == .list {
+                Divider().padding(.leading, 72)
+            }
+        }
+        .onAppear {
+            guard folderCache.servesFromCatalog else { return }
+            folderCache.prefetch(in: nodeID, visibleRange: max(0, ordinal - 1)..<min(totalCount, ordinal + 15))
         }
     }
 }
@@ -6039,14 +6044,7 @@ private struct IOSSongListPositionRow: View {
                    song: library.unobservedVisibleSong(id: row.id)
                ) {
                 #if os(iOS)
-                IOSSongListRow(
-                    model: model,
-                    ordinal: position + 1,
-                    totalCount: cache.positionCount,
-                    selection: selection,
-                    onPlay: onPlay,
-                    isLocated: row.id == locatedSongID
-                )
+                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: onPlay)
                     // The structural List identity stays bound to `position`,
                     // while VoiceOver tracks the song currently occupying it.
                     .accessibilityIdentifier("songRow.\(row.id)")
@@ -6162,7 +6160,8 @@ private struct IOSCatalogSongListContainer: View, @MainActor Equatable {
             }
             .scrollPosition($scrollPosition, anchor: scrollAnchor)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { positions in
-                guard let top = positions.min() else { return }
+                guard let top = positions.min(), let bottom = positions.max() else { return }
+                catalog.prefetch(visibleRange: top..<(bottom + 1))
                 indexTracker.lastTopPosition = top
                 guard showsIndex else { return }
                 indexTracker.update(railModel.label(containing: top))
@@ -6245,7 +6244,6 @@ private struct IOSCatalogSongListContainer: View, @MainActor Equatable {
                 isLast: position == rowCount - 1,
                 trailingPadding: showsIndex ? 40 + sectionIndexTrailingInset : 16,
                 catalog: catalog,
-                locatedSongID: locatedSongID,
                 selection: selection,
                 onPlay: onPlay
             )
@@ -6266,7 +6264,6 @@ private struct IOSCatalogSongListPositionSlot: View {
     let isLast: Bool
     let trailingPadding: CGFloat
     let catalog: SongListCatalogList
-    let locatedSongID: String?
     let selection: SongSelectionModel
     let onPlay: (Song) -> Void
     @Environment(\.songRowStyle) private var rowStyle
@@ -6277,7 +6274,6 @@ private struct IOSCatalogSongListPositionSlot: View {
             IOSCatalogSongListPositionRow(
                 position: position,
                 catalog: catalog,
-                locatedSongID: locatedSongID,
                 selection: selection,
                 onPlay: onPlay
             )
@@ -6298,23 +6294,15 @@ private struct IOSCatalogSongListPositionSlot: View {
 private struct IOSCatalogSongListPositionRow: View {
     let position: Int
     let catalog: SongListCatalogList
-    let locatedSongID: String?
     let selection: SongSelectionModel
     let onPlay: (Song) -> Void
 
     @ViewBuilder
     var body: some View {
         if let song = catalog.song(at: position) {
-            IOSSongListRow(
-                model: catalog.rowModel(for: song),
-                ordinal: position + 1,
-                totalCount: catalog.count,
-                selection: selection,
-                onPlay: onPlay,
-                isLocated: song.id == locatedSongID
-            )
-            // 结构身份绑在位置上,VoiceOver 跟着这个位置上的歌。
-            .accessibilityIdentifier("songRow.\(song.id)")
+            IOSSongListRow(model: catalog.rowModel(for: song), ordinal: position + 1, totalCount: catalog.count, selection: selection, onPlay: onPlay)
+                // 结构身份绑在位置上,VoiceOver 跟着这个位置上的歌。
+                .accessibilityIdentifier("songRow.\(song.id)")
         } else {
             SongListCatalogPlaceholderRow()
         }
@@ -6735,6 +6723,7 @@ private struct SongListMinimalHeader: View {
                             explainBlocker: explainFolderBlocker
                         )
                     } items: {
+                        if collapsesActions { MinimalPageFindMenuButton() }
                         SongListMoreMenuItems(
                             activateSelection: { selection.activate() },
                             sortOrder: sortOrder,
@@ -6885,7 +6874,6 @@ private struct IOSSongListRow: View {
     let totalCount: Int
     let selection: SongSelectionModel
     let onPlay: (Song) -> Void
-    var isLocated = false
 
     var body: some View {
         let song = model.song
@@ -6942,7 +6930,7 @@ private struct IOSSongListRow: View {
             }
         }
         .songLocationRow(song.id, assignsScrollID: false, appearance: appearance)
-        .task(id: scenePhase == .active ? song.id : nil) {
+        .task(id: scenePhase == .active && sourcesStore.source(id: song.sourceID)?.type == .local ? song.id : nil) {
             guard scenePhase == .active, sourcesStore.source(id: song.sourceID)?.type == .local else { return }
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             backfill.verifyVisibleLocalFile?(song)
