@@ -560,4 +560,153 @@ final class MiniPlayerSwipeFrameCostTests: XCTestCase {
         for pass in legacy { XCTAssertGreaterThan(pass.bodies, pass.frames / 2, "legacy emulation must rebuild each frame") }
         XCTAssertGreaterThan(songChange.bodies, 0)
     }
+
+    func testMiniPlayerAccessibilityIncludesStatusWithoutSubtitleAndGatesSwipeActions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mini-a11y-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "mini.a11y.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: PlayerAppearancePreferences.miniPlayerLyricsKey)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let library = MusicLibrary(storageDirectory: dir.appendingPathComponent("library"))
+        await library.whenReady()
+        let player = AudioPlayerService()
+        let music = Song(
+            id: "mini-a11y-music", title: "Harbor Echo", artistName: "Glass Trio",
+            duration: 180, fileFormat: .flac, filePath: "/music/harbor.flac", sourceID: "src-1"
+        )
+        let audiobook = Song(
+            id: "mini-a11y-book", title: "Chapter One", albumTitle: "Sea Stories", artistName: "Narrator",
+            duration: 900, fileFormat: .m4a, filePath: "/books/sea.m4b", sourceID: "src-1", genre: "Audiobook"
+        )
+        player.currentSong = music
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 80)
+        let host = UIHostingController(rootView: AnyView(
+            MiniPlayerSwipeContent(
+                onTap: {}, artworkSize: 40, artworkCornerRadius: 8,
+                titleFont: .callout, showsSubtitle: false, contentHeight: 44
+            )
+            .environment(player)
+            .environment(library)
+            .environment(AppServices.shared.sourceManager)
+            .defaultAppStorage(defaults)
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        try await Task.sleep(for: .milliseconds(300))
+        let prevName = String(localized: "a11y_previous_track")
+        let nextName = String(localized: "a11y_next_track")
+
+        let musicElements = collectAccessibilityElements(from: window)
+        let musicBar = try XCTUnwrap(musicElements.first { ($0.accessibilityLabel ?? "").contains("Harbor Echo") })
+        XCTAssertTrue(
+            (musicBar.accessibilityLabel ?? "").contains("Glass Trio"),
+            "Compact mini player must still announce artist name, got: \(musicBar.accessibilityLabel ?? "nil")"
+        )
+        let musicActionNames = Set((musicBar.accessibilityCustomActions ?? []).map(\.name))
+        XCTAssertTrue(musicActionNames.contains(prevName), "Music mini player must expose previous-track action")
+        XCTAssertTrue(musicActionNames.contains(nextName), "Music mini player must expose next-track action")
+
+        player.showPlaybackError("Network unreachable", automaticallyDismiss: false)
+        try await Task.sleep(for: .milliseconds(200))
+        let errorBar = try XCTUnwrap(
+            collectAccessibilityElements(from: window).first { ($0.accessibilityLabel ?? "").contains("Harbor Echo") }
+        )
+        XCTAssertTrue(
+            (errorBar.accessibilityLabel ?? "").contains("Network unreachable"),
+            "Compact mini player must announce playback error, got: \(errorBar.accessibilityLabel ?? "nil")"
+        )
+
+        player.currentSong = audiobook
+        try await Task.sleep(for: .milliseconds(200))
+        let bookBar = try XCTUnwrap(
+            collectAccessibilityElements(from: window).first {
+                let label = $0.accessibilityLabel ?? ""
+                return label.contains("Sea Stories") || label.contains("Chapter One")
+            }
+        )
+        let bookActionNames = Set((bookBar.accessibilityCustomActions ?? []).map(\.name))
+        XCTAssertFalse(bookActionNames.contains(prevName), "Audiobook mini player must hide previous-track action")
+        XCTAssertFalse(bookActionNames.contains(nextName), "Audiobook mini player must hide next-track action")
+    }
+
+    func testSettingsInfoHeaderAndLabelExposeContextualAccessibilityLabel() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 240)
+        let host = UIHostingController(rootView: AnyView(
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsInfoHeader(verbatim: "Crossfade") { Text(verbatim: "Crossfade explanation") }
+                SettingsInfoLabel(verbatim: "Audio Info") { Text(verbatim: "Audio info explanation") }
+                SettingsInfoButton { Text(verbatim: "Standalone explanation") }
+            }
+            .padding()
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+
+        let infoWord = String(localized: "settings_info_button")
+        let labels = Set(collectAccessibilityElements(from: window).compactMap(\.accessibilityLabel))
+        XCTAssertTrue(labels.contains("Crossfade, \(infoWord)"), "Header info button missing context title; labels=\(labels)")
+        XCTAssertTrue(labels.contains("Audio Info, \(infoWord)"), "Label info button missing context title; labels=\(labels)")
+        XCTAssertTrue(labels.contains(infoWord), "Standalone info button missing default label; labels=\(labels)")
+    }
+
+    func testVolumeSliderMeetsMinimum44PtHitTarget() {
+        let host = UIHostingController(rootView: VolumeSlider(value: .constant(0.5)))
+        let fitted = host.sizeThatFits(in: CGSize(width: 300, height: 200))
+        XCTAssertGreaterThanOrEqual(
+            fitted.height,
+            CGFloat(NowPlayingInteractionPolicy.minimumScrubHitTargetSize),
+            "VolumeSlider must provide at least a 44 pt vertical hit target"
+        )
+    }
+
+    private func collectAccessibilityElements(from root: Any) -> [NSObject] {
+        var collected: [NSObject] = []
+        var visited = Set<ObjectIdentifier>()
+        func walk(_ node: Any) {
+            guard let object = node as? NSObject else { return }
+            let id = ObjectIdentifier(object)
+            guard visited.insert(id).inserted else { return }
+            collected.append(object)
+            let count = object.accessibilityElementCount()
+            if count > 0, count < 500 {
+                for index in 0..<count {
+                    if let child = object.accessibilityElement(at: index) { walk(child) }
+                }
+            }
+            if let children = object.accessibilityElements {
+                for child in children { walk(child) }
+            }
+            if let view = object as? UIView {
+                for subview in view.subviews where !subview.isHidden && subview.alpha > 0 { walk(subview) }
+            }
+        }
+        walk(root)
+        return collected
+    }
 }

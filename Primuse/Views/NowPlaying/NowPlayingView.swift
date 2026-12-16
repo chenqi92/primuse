@@ -11825,36 +11825,25 @@ struct NowPlayingView: View {
     /// 竖栏那一列里的歌词(有声内容是文字稿)键:分栏时选中的是右栏的歌词页。
     private func barColumnLyricsButton(symbol: String, itemSize: CGFloat) -> some View {
         let isSelected = isPlayerSplit ? (sidePaneVisible && showLyrics) : showLyrics
-        return Button {
-            toggleLyricsForLayout()
-        } label: {
-            NowPlayingBarColumnIcon(
-                symbol: symbol,
-                appearance: appearance,
-                size: itemSize,
-                tint: themedControlAccent,
-                isSelected: isSelected
-            )
+        return Button { toggleLyricsForLayout() } label: {
+            NowPlayingBarColumnIcon(symbol: symbol, appearance: appearance, size: itemSize,
+                                    tint: themedControlAccent, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(isSelected ? "a11y_close_lyrics" : "a11y_open_lyrics"))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// 竖栏那一列里的队列键:分栏时选中的是右栏的「接下来播放」。
     private func barColumnQueueButton(itemSize: CGFloat) -> some View {
-        Button {
-            openQueue()
-        } label: {
-            NowPlayingBarColumnIcon(
-                symbol: "list.bullet",
-                appearance: appearance,
-                size: itemSize,
-                tint: themedControlAccent,
-                isSelected: isPlayerSplit && sidePaneVisible && sidePaneTab == .queue
-            )
+        let isSelected = isPlayerSplit && sidePaneVisible && sidePaneTab == .queue
+        return Button { openQueue() } label: {
+            NowPlayingBarColumnIcon(symbol: "list.bullet", appearance: appearance, size: itemSize,
+                                    tint: themedControlAccent, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("a11y_queue"))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// 一个位置上的按钮;空着的格照样占 44×44,别的按钮不挪位置。
@@ -15575,7 +15564,7 @@ struct VolumeSlider: View {
                         .modifier(glow)
                 }
             }
-            .frame(height: 20)
+            .frame(height: CGFloat(NowPlayingInteractionPolicy.minimumScrubHitTargetSize))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -15614,7 +15603,7 @@ struct VolumeSlider: View {
                 value: isDragging
             )
         }
-        .frame(height: 20)
+        .frame(height: CGFloat(NowPlayingInteractionPolicy.minimumScrubHitTargetSize))
         .onChange(of: isPressing) { _, pressing in
             if !pressing { endScrub() }
         }
@@ -20739,7 +20728,9 @@ fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
                     }
                     HStack {
                         Text(displayedTime.formattedDuration)
-                            .contentTransition(.numericText()); Spacer()
+                            .contentTransition(.numericText())
+                            .accessibilityHidden(true)
+                        Spacer()
                         if isSpokenWord, previewTime == nil, !isFetchingFromICloud,
                            let remaining = clock.partRemaining(of: player, isAwake: surfaceIsAwake) {
                             // 按这本书的语速折算,不是内容时长。
@@ -20750,6 +20741,7 @@ fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
                         }
                         Text("-\(max(0, player.duration - displayedTime).formattedDuration)")
                             .contentTransition(.numericText())
+                            .accessibilityHidden(true)
                     }
                     .font(.caption2).foregroundStyle(appearance.tertiary).monospacedDigit()
                     .pmAnimation(.control, value: animatedSecond)

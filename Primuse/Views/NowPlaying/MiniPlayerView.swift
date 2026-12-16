@@ -339,11 +339,11 @@ struct MiniPlayerSwipeContent: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
-        .accessibilityAction(named: Text("a11y_previous_track")) {
-            perform(.previous)
-        }
-        .accessibilityAction(named: Text("a11y_next_track")) {
-            perform(.next)
+        .accessibilityActions {
+            if allowsSwipe {
+                Button("a11y_previous_track") { perform(.previous) }
+                Button("a11y_next_track") { perform(.next) }
+            }
         }
     }
 
@@ -355,10 +355,10 @@ struct MiniPlayerSwipeContent: View {
         if isSpokenWord, let part = SpokenWordPlayerText.partTitle(player) {
             parts.append(part)
         }
-        if showsSubtitle || miniPlayerLyrics, let error = player.lastPlaybackError {
+        if let error = player.lastPlaybackError {
             return (parts + [error]).filter { !$0.isEmpty }.joined(separator: ": ")
         }
-        if showsSubtitle || miniPlayerLyrics, isDownloadingFromICloud, let song = player.currentSong {
+        if isDownloadingFromICloud, let song = player.currentSong {
             parts.append(player.iCloudDownloadStatusText(for: song.id))
             return parts.filter { !$0.isEmpty }.joined(separator: ": ")
         }
@@ -366,10 +366,9 @@ struct MiniPlayerSwipeContent: View {
            FloatingLyricsService.shared.songID == player.currentSong?.id,
            let line = FloatingLyricsService.shared.presentation.current {
             parts.append(line)
-        } else if showsSubtitle || miniPlayerLyrics,
-           let song = player.currentSong,
-           let artist = library.artistDisplayName(for: song),
-           !artist.isEmpty {
+        } else if let song = player.currentSong,
+                  let artist = library.artistDisplayName(for: song),
+                  !artist.isEmpty {
             parts.append(artist)
         }
         return parts.filter { !$0.isEmpty }.joined(separator: ": ")
