@@ -4,6 +4,40 @@ import Testing
 
 @Suite("Freeform dimension buckets and SQLite rule matching on LibraryCatalog", .serialized)
 struct LibraryCatalogFreeformDimensionsTests {
+    @Test func homeCategoriesMatchExactVisibleTagsInDisplayOrder() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        func track(_ id: String, _ genre: String, _ year: Int, _ mood: String, source: String = "main") -> Song {
+            var song = Song(id: id, title: id, albumTitle: year < 2000 ? "First" : "Second", artistName: "Artist",
+                            duration: 123, fileFormat: .flac, filePath: "/\(id).flac",
+                            sourceID: source, genre: genre, year: year)
+            song.contentMetadata = SongContentMetadata(mood: mood, language: "en; zh")
+            return song
+        }
+        try catalog.apply(upserts: [
+            track("B", "Pop; Rock", 1999, "Happy; Calm"),
+            track("A", "Rock", 1990, "calm"),
+            track("C", "Rockabilly", 2000, "Calmer"),
+            track("D", "Rock", 1995, "Calm", source: "hidden")
+        ])
+        try catalog.setSourceEnabled(false, sourceID: "hidden")
+        let rock = try #require(catalog.genres().first(where: { $0.name == "Rock" }))
+        #expect(try catalog.genres(topBySongCount: 1) == [rock])
+        let genre = HomeFreeformBlockSource.genre(genreID: rock.id, genreName: "Rock", granularity: .songs)
+        #expect(try catalog.freeformCategorySongIDs(source: genre, sort: .title, limit: 8) == ["A", "B"])
+        #expect(try catalog.freeformCategorySongIDs(source: genre, sort: .releaseYear, limit: 1) == ["B"])
+        let albums = try catalog.freeformCategoryAlbums(source: genre, sort: .title, limit: 3)
+        #expect(albums.map(\.title) == ["First"])
+        func ids(_ field: HomeFreeformTagField, _ value: String) throws -> [String] {
+            try catalog.freeformCategorySongIDs(source: .tagValue(field: field, value: value, granularity: .songs),
+                                                sort: .title, limit: 10)
+        }
+        #expect(try ids(.decade, "1990") == ["A", "B"])
+        #expect(try ids(.decade, "1991").isEmpty)
+        #expect(try ids(.language, "zh") == ["A", "B", "C"])
+        #expect(try ids(.mood, "Calm") == ["A", "B"])
+    }
+
     @Test("Aggregates visible languages, moods, and decades while excluding disabled sources")
     func aggregatesVisibleDimensions() throws {
         let temporary = try TemporaryCatalog()

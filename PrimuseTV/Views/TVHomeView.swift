@@ -9,6 +9,7 @@ final class TVHomeBrowseMemory {
     /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它。
     var cardID: String?
     let aiRecommendation = AIRecommendationViewModel()
+    var topGenres: [LibraryGenre] = []
     var recommendationCandidateKey: String?
     // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
     var recommendationCandidates: [Song] = []
@@ -31,6 +32,9 @@ struct TVHomeView: View {
     @AppStorage("primuse.ai.recommendationScene.v1")
     private var recommendationSceneRawValue = AIRecommendationScene.automatic.rawValue
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
+    @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
+    @State private var topGenres: [LibraryGenre]
+    @State private var homePage: TVHomePage?
     @AppStorage(RecentlyAddedAlbumPolicy.showsExternalAlbumsKey) private var showsExternalAlbums = false
     // crash-pattern: allow library-array-property 首页推荐候选池(调用 store.recommendationCandidates(limit: 12),上界 12 首)
     @State private var recommendationCandidates: [Song]
@@ -70,6 +74,7 @@ struct TVHomeView: View {
         self.openRadioLibrary = openRadioLibrary
         self.onModalPresentationChanged = onModalPresentationChanged
         _recommendationCandidates = State(initialValue: browseMemory.recommendationCandidates)
+        _topGenres = State(initialValue: browseMemory.topGenres)
     }
 
     /// 首页电台那一排最多放几个台。台多的时候(音乐源镜像动辄上千个)整排一次性构造
@@ -94,6 +99,8 @@ struct TVHomeView: View {
         // 封面故事的所有值每次求值只算一遍(`TVHomeHeroSnapshot`);曲库有没有、几首几张都在里面,
         // 取主线程外读好的那一份,body 里不读目录。
         let snap = TVHomeHeroSnapshot.current(store: store)
+        let scheme = HomeFreeformWorkspace.decode(layoutRawValue).activeFreeformScheme
+        let showsGenres = snap.hasRealLibrary && scheme == nil && homeSections.isShown(.genres)
         ZStack {
             ZStack {
                 TVAmbientBackdrop(tint: snap.hero.tint, tint2: snap.hero.tint2, strength: 0.7)
@@ -146,12 +153,21 @@ struct TVHomeView: View {
                             .tvFont(.caption)
                             .foregroundStyle(TVColor.textMuted)
                     }
-                    // 顺序与显隐在设置「首页」里调(`TVHomeSectionConfiguration`)。
-                    ForEach(homeSections.visibleSections, id: \.self) { section in
-                        homeSection(section, snap: snap)
+                    if snap.hasRealLibrary, let scheme {
+                        if scheme.showsClassicHero { heroZone(snap) }
+                        else { masthead }
+                        TVHomeCanvas(scheme: scheme, links: homeLinks)
+                    } else {
+                        if snap.hasRealLibrary && !homeSections.isShown(.albumPick) { masthead }
+                        ForEach(homeSections.visibleSections, id: \.self) { section in
+                            homeSection(section, snap: snap)
+                        }
                     }
                 }
                 .tvPage()
+                .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
+                    if showsGenres { await refreshGenres() }
+                }
             }
             }
         }
@@ -159,14 +175,18 @@ struct TVHomeView: View {
             TVRadioAddView().environment(store)
         }
         .onChange(of: showsRadioAdd) { _, shows in onModalPresentationChanged(shows) }
+        .tvFullScreenCover(item: $homePage, onDismiss: focusRememberedCard) { page in
+            homeDestination(page).environment(store).environment(intelligence)
+        }
+        .onChange(of: homePage?.id) { _, id in onModalPresentationChanged(id != nil) }
         .modifier(TVAlbumDetailPresenter(
             album: $selectedAlbum,
             openPlayer: openPlayer,
             onPresentationChanged: onModalPresentationChanged,
             onClosed: focusRememberedCard
         ))
-        .onAppear { browseMemory.forget() }
         .onDisappear {
+            if homePage == nil && selectedAlbum == nil { browseMemory.forget() }
             if showsRadioAdd { onModalPresentationChanged(false) }
         }
         // 删掉一张后焦点交给同一排的邻居;这一排删空了就交给「添加电台」卡片,
@@ -195,7 +215,7 @@ struct TVHomeView: View {
             let key = recommendationCandidateRefreshKey
             // 首页关掉了推荐那一排就不必再挑候选。
             guard intelligence.settingsStore.recommendationsEnabled,
-                  homeSections.isShown(.recommendations) else {
+                  showsRecommendations else {
                 recommendationCandidates = []
                 browseMemory.recommendationCandidates = []
                 browseMemory.recommendationCandidateKey = nil
@@ -221,6 +241,54 @@ struct TVHomeView: View {
     }
 
     private var homeSections: TVHomeSectionConfiguration { .decode(homeSectionsRawValue) }
+
+    private var showsRecommendations: Bool {
+        homeSections.isShown(.recommendations) && !HomeFreeformWorkspace.decode(layoutRawValue).isFreeformActive
+    }
+
+    /// 首次显示还没有流派卡片，读取任务挂在始终存在的首页内容容器上。
+    private func refreshGenres() async {
+        var delay = Duration.milliseconds(300)
+        while !Task.isCancelled {
+            if let reader = store.readableCatalogReader {
+                do {
+                    if !topGenres.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                    let limit = TVHomeGenreRow.limit + 1
+                    let top = try await reader.read { try $0.genres(topBySongCount: limit) }
+                    try Task.checkCancellation()
+                    topGenres = top
+                    browseMemory.topGenres = top
+                    return
+                } catch is CancellationError { return }
+                catch {
+                    if delay == .milliseconds(300) { plog("TV home genres unavailable: \(error)") }
+                }
+            }
+            do { try await Task.sleep(for: delay) } catch { return }
+            delay = min(delay * 2, .seconds(4))
+        }
+    }
+
+    private var homeLinks: TVHomeLinks {
+        TVHomeLinks(focus: $focusedCardID, open: { page, id in
+            browseMemory.cardID = id
+            homePage = page
+        }, album: { album, id in
+            browseMemory.cardID = id
+            selectedAlbum = album
+        }, player: openPlayer)
+    }
+
+    @ViewBuilder private func homeDestination(_ page: TVHomePage) -> some View {
+        switch page {
+        case .settings: TVHomeSectionsSettingsView()
+        case .genres: TVHomeGenreList(openPlayer: openPlayer)
+        case .category(let source, let title, let sort, let play):
+            TVHomeCategoryDetail(source: source, title: title, sort: sort, play: play, openPlayer: openPlayer)
+        case .playlist(let list): TVPlaylistDetailView(playlist: list, openPlayer: openPlayer)
+        case .songs(let destination): TVSongCollectionView(destination: destination, openPlayer: openPlayer)
+        }
+    }
 
     /// 首页的一排。此刻没内容的排什么也不画(不占间距)。
     @ViewBuilder
@@ -272,6 +340,8 @@ struct TVHomeView: View {
                     }
                 }
             }
+        case .genres:
+            if snap.hasRealLibrary, !topGenres.isEmpty { TVHomeGenreRow(genres: topGenres, links: homeLinks) }
         case .likedAlbums:
             if snap.hasRealLibrary {
                 let likedAlbums = store.likedAlbums
@@ -380,7 +450,6 @@ struct TVHomeView: View {
     /// 专辑页刚收起时设的焦点可能被吞掉,没落上就再设一次;
     /// 那张卡片已经不在(比如那张专辑被删了)就交回顶栏。用掉即忘。
     private func focusRememberedCard() {
-        // 记的只有专辑卡片(`albumCard` / `recommendedAlbumCard` 打开专辑页时写),电台卡片不经这里。
         guard let target = browseMemory.cardID else { return }
         browseMemory.cardID = nil
         Task { @MainActor in
@@ -465,7 +534,7 @@ struct TVHomeView: View {
 
     private var recommendationCandidateRefreshKey: String {
         "\(store.recommendationRevision)#\(recommendationHistoryRevision)#"
-            + "\(intelligence.settingsStore.recommendationsEnabled)#\(homeSections.isShown(.recommendations))"
+            + "\(intelligence.settingsStore.recommendationsEnabled)#\(showsRecommendations)"
     }
 
     private var recommendationRefreshKey: String {
@@ -668,8 +737,9 @@ struct TVHomeView: View {
                 .foregroundStyle(TVColor.textMuted)
                 .lineLimit(1)
                 .fixedSize()
+            TVHomeSchemePicker(rawValue: $layoutRawValue) { homePage = .settings }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     /// 推荐语排成引文:封面色的大引号挂在第一行前面(引号本来就画在字高的上沿),正文用衬线字。

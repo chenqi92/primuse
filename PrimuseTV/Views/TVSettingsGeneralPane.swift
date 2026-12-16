@@ -8,6 +8,7 @@ struct TVSettingsGeneralPane: View, TVSettingsRowBuilding {
     @AppStorage(TVNavigationStyle.storageKey) private var navigationStyleRawValue: String?
     @AppStorage(TVTabBarConfiguration.storageKey) private var tabBarConfigurationRawValue = ""
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
+    @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
     @AppStorage(TVRemoteShortcutPreferences.multiPressEnabledKey)
     private var remoteMultiPressShortcutsEnabled = TVRemoteShortcutPreferences.multiPressEnabledDefault
     @AppStorage(TVRemoteShortcutPreferences.triplePressEnabledKey)
@@ -22,7 +23,8 @@ struct TVSettingsGeneralPane: View, TVSettingsRowBuilding {
             navRow(
                 "rectangle.grid.1x2",
                 PMString("ext.tv.settings.homeSections"),
-                TVHomeSectionsSettingsView.summary(homeSectionsRawValue),
+                HomeFreeformWorkspace.decode(layoutRawValue).activeFreeformScheme?.name
+                    ?? TVHomeSectionsSettingsView.summary(homeSectionsRawValue),
                 note: .kit("ext.tv.settings.homeSections.footer"),
                 kind: .homeSections,
                 action: { pageState.showsHomeSectionsSettings = true }

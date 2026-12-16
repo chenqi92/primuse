@@ -3,6 +3,15 @@ import Testing
 @testable import PrimuseKit
 
 @Suite struct TVHomeSectionConfigurationTests {
+    @Test func upgradeAddsGenresWithoutResettingCustomOrderOrHiddenSections() {
+        let raw = #"{"order":["radio","albumPick","recentlyPlayed","homeScenes","recommendations","likedAlbums","recentlyAdded"],"hidden":["recentlyPlayed","albumPick"]}"#
+        var upgraded = TVHomeSectionConfiguration.decode(raw)
+        #expect(upgraded.visibleSections == [.radio, .genres, .homeScenes, .recommendations, .likedAlbums, .recentlyAdded])
+        #expect(upgraded.hidden == [.recentlyPlayed, .albumPick])
+        upgraded.setShown(false, for: .genres)
+        #expect(TVHomeSectionConfiguration.decode(upgraded.encoded()) == upgraded)
+    }
+
     @Test func emptyOrGarbageStorageIsDefault() {
         #expect(TVHomeSectionConfiguration.decode("") == .default)
         #expect(TVHomeSectionConfiguration.decode("not json") == .default)

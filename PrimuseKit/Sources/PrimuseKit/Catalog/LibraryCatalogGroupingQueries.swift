@@ -574,8 +574,9 @@ extension LibraryCatalog {
     /// 只扫一遍可见歌曲的流派行:计数的同时记下每个流派第一首可见歌曲的行号,写法再按这个行号
     /// 走主键取(一首歌同一流派 id 只有一行,`ordinal` 只是兜底)。不要把写法写回按流派的
     /// 关联子查询:那样每个流派都要把整库可见歌曲再扫一遍(10 万首 46 个流派约 1 s)。
-    public func genres() throws -> [LibraryGenre] {
+    public func genres(topBySongCount limit: Int? = nil) throws -> [LibraryGenre] {
         try reader.read { db in
+            let ranking = limit == nil ? "" : "stat.songCount DESC, "
             let rows = try Row.fetchAll(db, sql: """
                 WITH stat AS (
                     SELECT n.genreID AS genreID, min(g.songRowid) AS firstRowid,
@@ -591,7 +592,8 @@ extension LibraryCatalog {
                        stat.songCount,
                        stat.albumCount
                 FROM stat
-                ORDER BY stat.genreID COLLATE \(DatabaseCollation.unicodeCompare.name)
+                ORDER BY \(ranking)stat.genreID COLLATE \(DatabaseCollation.unicodeCompare.name)
+                LIMIT \(limit.map { max(0, $0) } ?? -1)
                 """)
             return rows.map { row in
                 LibraryGenre(id: row[0], name: row[1], songCount: row[2], albumCount: row[3], representativeSongIDs: [])

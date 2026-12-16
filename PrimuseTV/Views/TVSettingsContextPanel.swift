@@ -496,18 +496,26 @@ private struct TVSettingsTabBarOrder: View {
 private struct TVSettingsHomeSectionOrder: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var rawValue = ""
+    @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
 
     var body: some View {
         let configuration = TVHomeSectionConfiguration.decode(rawValue)
         let remoteRecommendations = intelligence.shouldShowRemoteRecommendations
-        TVSettingsOrderGrid(items: configuration.order.map { section in
-            TVSettingsOrderItem(
-                id: section.rawValue,
-                icon: TVHomeSectionsSettingsView.icon(section),
-                title: TVHomeSectionsSettingsView.title(section, remoteRecommendations: remoteRecommendations),
-                isShown: configuration.isShown(section)
-            )
-        })
+        if let scheme = HomeFreeformWorkspace.decode(layoutRawValue).activeFreeformScheme {
+            TVSettingsOrderGrid(items: scheme.blocks.map { block in
+                TVSettingsOrderItem(id: block.id, icon: block.iconName ?? "music.note", title: block.title,
+                                    isShown: block.isVisible)
+            })
+        } else {
+            TVSettingsOrderGrid(items: configuration.order.map { section in
+                TVSettingsOrderItem(
+                    id: section.rawValue,
+                    icon: TVHomeSectionsSettingsView.icon(section),
+                    title: TVHomeSectionsSettingsView.title(section, remoteRecommendations: remoteRecommendations),
+                    isShown: configuration.isShown(section)
+                )
+            })
+        }
     }
 }
 

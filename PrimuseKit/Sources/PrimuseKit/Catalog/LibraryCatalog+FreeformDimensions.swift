@@ -406,6 +406,80 @@ extension LibraryCatalog {
         }
     }
 
+    /// 选择具体分类时按标签的完整分项匹配，避免把 Rock 的曲目和 Rockabilly 混在一起。
+    public func freeformCategorySongIDs(
+        source: HomeFreeformBlockSource, sort: HomeFreeformSortOrder, limit: Int
+    ) throws -> [String] {
+        try freeformCategoryIDs(source: source, sort: sort, limit: limit, albums: false)
+    }
+
+    /// 按歌曲命中顺序取不同专辑。即使同一专辑有数百首歌，也不用先物化那些歌曲。
+    public func freeformCategoryAlbums(
+        source: HomeFreeformBlockSource, sort: HomeFreeformSortOrder, limit: Int
+    ) throws -> [Album] {
+        let ids = try freeformCategoryIDs(source: source, sort: sort, limit: limit, albums: true)
+        return try albums(visibleIDs: ids)
+    }
+
+    private func freeformCategoryIDs(
+        source: HomeFreeformBlockSource, sort: HomeFreeformSortOrder, limit: Int, albums: Bool
+    ) throws -> [String] {
+        guard limit > 0, let order = Self.freeformOrderSQL(for: sort) else { return [] }
+        let cap = min(limit, LibraryScale.maxMaterializedRows)
+        let predicate: String
+        let arguments: StatementArguments
+        let tag: (field: HomeFreeformTagField, value: String)?
+        switch source {
+        case .genre(let id, _, _):
+            predicate = """
+                s.rowid IN (SELECT g.songRowid FROM songGenre g
+                    JOIN genreName n ON n.ref = g.genreRef WHERE n.genreID = ?)
+                """
+            arguments = [id]
+            tag = nil
+        case .tagValue(.decade, let value, _):
+            guard let year = Int(value), (1900...2100).contains(year), year % 10 == 0 else { return [] }
+            predicate = "s.year BETWEEN ? AND ?"
+            arguments = [year, min(2100, year + 9)]
+            tag = nil
+        case .tagValue(let field, let value, _):
+            predicate = "s.extra IS NOT NULL AND instr(s.extra, ?) > 0"
+            arguments = [field == .language ? Self.extraLanguageKeyMarker : Self.extraMoodKeyMarker]
+            tag = (field, value)
+        default:
+            return []
+        }
+        return try reader.read { db in
+            let scope = "s.kind = 0 AND +s.sourceKey IN (\(Self.enabledSourcesSQL)) AND \(predicate)"
+            if tag == nil && !albums {
+                return try String.fetchAll(db, sql: """
+                    SELECT s.id FROM song s WHERE \(scope) ORDER BY \(order) LIMIT \(cap)
+                    """, arguments: arguments)
+            }
+            let identity = albums ? "a.id" : "s.id"
+            let join = albums ? "JOIN album a ON a.key = s.effectiveAlbumRef" : ""
+            let metadata = tag == nil ? "" : ", s.extra"
+            let cursor = try Row.fetchCursor(db, sql: """
+                SELECT \(identity)\(metadata) FROM song s \(join) WHERE \(scope) ORDER BY \(order)
+                """, arguments: arguments)
+            var ids: [String] = []
+            var seenAlbums = Set<String>()
+            while ids.count < cap, let row = try cursor.next() {
+                try Task.checkCancellation()
+                if let tag {
+                    guard let metadata = Self.decodeContentMetadata(from: row[1]) else { continue }
+                    let raw = tag.field == .language ? metadata.language : metadata.mood
+                    guard let raw, Self.splitAuxiliaryTagValues(raw).contains(where: {
+                        $0.caseInsensitiveCompare(tag.value) == .orderedSame
+                    }) else { continue }
+                }
+                let id: String = row[0]
+                if !albums || seenAlbums.insert(id).inserted { ids.append(id) }
+            }
+            return ids
+        }
+    }
+
     private static func freeformOrderSQL(for sortOrder: HomeFreeformSortOrder) -> String? {
         switch sortOrder {
         case .recentlyAdded:

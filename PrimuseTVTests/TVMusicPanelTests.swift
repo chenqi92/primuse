@@ -269,6 +269,99 @@ final class TVMusicPanelTests: XCTestCase {
         await library.stopCatalogMirror()
     }
 
+    func testTVHomeKeepsHiddenBlocksInPlaceAndRestoresScheme() throws {
+        let block = TVHomeLayout.block(title: "1990s", icon: "clock",
+                                       source: .tagValue(field: .decade, value: "1990", granularity: .songs))
+        var hidden = TVHomeLayout.block(title: "Private", icon: "list.bullet", source: .dynamicFeed(.allPlaylists))
+        hidden.isVisible = false
+        var genre = TVHomeLayout.block(title: "Folk", icon: "guitars",
+                                       source: .genre(genreID: "folk", genreName: "Folk", granularity: .songs))
+        TVHomeLayout.setGranularity(.albums, on: &genre)
+        var workspace = HomeFreeformWorkspace()
+        let scheme = workspace.createScheme(name: "Night", blocks: [block, hidden, genre], wideArrangement: .twoColumns)
+        workspace.updateActiveScheme { TVHomeLayout.moveVisible(genre.id, by: -1, in: &$0) }
+        workspace.selectClassic()
+        var restored = HomeFreeformWorkspace.decode(workspace.encoded())
+        XCTAssertNil(restored.activeFreeformScheme)
+        restored.selectScheme(id: scheme.id)
+        let active = try XCTUnwrap(restored.activeFreeformScheme)
+        XCTAssertEqual(active.blocks, [genre, hidden, block])
+        XCTAssertEqual(TVHomeLayout.rows(active).map(\.blocks), [[genre, block]])
+        XCTAssertEqual(genre.displayStyle, .coverCarousel)
+        XCTAssertNotEqual(TVHomeLayout.storageKey, HomeFreeformWorkspace.storageKey)
+    }
+
+    func testTVHomeGenresSchemesAndBlockEditorHaveFocus() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(MusicSource(id: "collection", name: "Collection", type: .local))
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        addTeardownBlock { @MainActor in
+            let catalog = store.caughtUpCatalog?.live
+            await library.stopCatalogMirror()
+            catalog?.close()
+        }
+        let names = ["落日", "山海", "竹径", "远帆", "北岸", "晴空"]
+        let songs = names.enumerated().map { i, title in
+            Song(id: "home-\(i)", title: title, albumTitle: title, artistName: "海湾乐团", duration: 180,
+                 fileFormat: .flac, filePath: "/home/\(i).flac", sourceID: "collection",
+                 genre: i == 0 ? "Jazz" : "Folk; Rock", year: 1991 + i)
+        }
+        library.addSongs(songs)
+        await library.waitForPendingIndex()
+        _ = library.createPlaylist(name: "黄昏", songIDs: ["home-2", "home-0", "home-4"])
+        let reader = try XCTUnwrap(store.readableCatalogReader)
+        let dimensions = try await TVHomeDimensions.read(reader)
+        let folk = try XCTUnwrap(dimensions.genres.first { $0.name == "Folk" })
+        var block = TVHomeLayout.genre(folk).makeBlock(style: .horizontalList)
+        block.itemLimit = 4
+        let preview = try await store.homeItems(block, reader: reader)
+        XCTAssertEqual(preview.count, 4)
+        XCTAssertFalse(preview.contains { $0.song?.id == "home-0" })
+        var albumBlock = block
+        TVHomeLayout.setGranularity(.albums, on: &albumBlock)
+        let albums = try await store.homeItems(albumBlock, reader: reader)
+        XCTAssertEqual(Set(albums.map(\.title)), Set(names.dropFirst()))
+        TVHomeLayout.setGranularity(.summaryCard, on: &albumBlock)
+        let card = try await store.homeItems(albumBlock, reader: reader)
+        if case .category(_, _, _, let covers) = card.first { XCTAssertEqual(covers.count, 4) }
+        else { XCTFail("Expected one genre collage") }
+        let list = try XCTUnwrap(store.playlists.first { $0.name == "黄昏" })
+        let playlist = TVHomeLayout.block(title: list.name, icon: "music.note.list",
+                                          source: .playlist(playlistID: list.id, playlistName: list.name))
+        let listItems = try await store.homeItems(playlist, reader: reader)
+        XCTAssertEqual(listItems.compactMap { $0.song?.id }, ["home-2", "home-0", "home-4"])
+        try await checkPage(TVHomeView(), named: "DefaultHome", store: store, defaults: defaults)
+        let classic = TVHomeSectionConfiguration(order: TVHomeSectionConfiguration.defaultOrder,
+                                                 hidden: Set(TVHomeSection.allCases.filter { $0 != .genres }))
+        defaults.set(classic.encoded(), forKey: TVHomeSectionConfiguration.storageKey)
+        let memory = TVHomeBrowseMemory()
+        try await checkPage(TVHomeView(browseMemory: memory), named: "GenreShelf", store: store, defaults: defaults)
+        XCTAssertEqual(memory.topGenres.map(\.name), ["Folk", "Rock", "Jazz"])
+        try await checkPage(TVHomeCategoryDetail(source: block.source, title: "Folk", sort: .title,
+                                                 play: false, openPlayer: {}),
+                            named: "FolkDetail", store: store, defaults: defaults)
+        var workspace = HomeFreeformWorkspace()
+        workspace.createScheme(name: "我的音乐", blocks: dimensions.starter + [playlist])
+        defaults.set(workspace.encoded(), forKey: TVHomeLayout.storageKey)
+        try await checkPage(TVHomeView(), named: "CustomHome", store: store, defaults: defaults)
+        try await checkPage(TVHomeSectionsSettingsView(), named: "HomeLayout", store: store, defaults: defaults)
+        try await checkPage(TVHomeSourcePicker(dimensions: dimensions, add: { _ in }),
+                            named: "HomeCategories", store: store, defaults: defaults)
+        try await checkPage(TVHomeBlockEditor(block: block, save: { _ in }),
+                            named: "HomeBlock", store: store, defaults: defaults)
+    }
+
     func testIndexLimitsPrivateCardsAndKeepsRatingsIndependentOfLikes() {
         func playlist(_ id: String, _ kind: TVPlaylistKind, count: Int) -> TVPlaylist {
             TVPlaylist(id: id, name: id, kind: kind, count: count, artworkSignature: id, artworkCandidates: [])

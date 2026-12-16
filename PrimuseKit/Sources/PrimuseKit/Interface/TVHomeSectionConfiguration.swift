@@ -13,6 +13,7 @@ public enum TVHomeSection: String, CaseIterable, Codable, Hashable, Sendable {
     case recommendations
     /// 最近播放;还没播过时是曲库里的前几首。
     case recentlyPlayed
+    case genres
     case likedAlbums
     case recentlyAdded
     /// 电台;末尾的卡片是电视端添加电台的入口。
@@ -25,7 +26,7 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
 
     /// 主视觉的情景推荐专辑在最上面,居家场景紧跟在它下面。
     public static let defaultOrder: [TVHomeSection] = [
-        .albumPick, .homeScenes, .recommendations, .recentlyPlayed, .likedAlbums, .recentlyAdded, .radio,
+        .albumPick, .homeScenes, .recommendations, .recentlyPlayed, .genres, .likedAlbums, .recentlyAdded, .radio,
     ]
 
     public static let `default` = TVHomeSectionConfiguration(order: defaultOrder, hidden: [])

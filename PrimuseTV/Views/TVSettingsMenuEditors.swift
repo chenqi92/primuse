@@ -293,13 +293,13 @@ struct TVHomeSectionsSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicIntelligenceService.self) private var intelligence
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var rawValue = ""
+    @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
     @FocusState private var focusedID: String?
     @State private var notice: String?
 
     private var configuration: TVHomeSectionConfiguration { .decode(rawValue) }
 
     var body: some View {
-        let configuration = self.configuration
         ZStack {
             TVColor.bg.ignoresSafeArea()
             ScrollView(.vertical, showsIndicators: false) {
@@ -307,49 +307,10 @@ struct TVHomeSectionsSettingsView: View {
                     Text(PMString("ext.tv.settings.homeSections"))
                         .tvFont(.pageTitle)
                         .foregroundStyle(TVColor.text)
-                    VStack(spacing: 0) {
-                        ForEach(Array(configuration.order.enumerated()), id: \.element) { index, section in
-                            if index > 0 {
-                                Rectangle().fill(TVColor.divider).frame(height: 1).padding(.leading, 80)
-                            }
-                            TVOrderedSettingRow(
-                                icon: Self.icon(section),
-                                title: title(section),
-                                hint: section == .albumPick ? String(localized: "home_section_album_pick_hint") : nil,
-                                isShown: configuration.isShown(section),
-                                canMoveUp: configuration.canMove(section, by: -1),
-                                canMoveDown: configuration.canMove(section, by: 1),
-                                focusBinding: $focusedID,
-                                toggleFocusID: Self.toggleFocusID(section),
-                                upFocusID: Self.upFocusID(section),
-                                downFocusID: Self.downFocusID(section),
-                                onToggle: { toggle(section) },
-                                onMove: { move(section, by: $0) }
-                            )
-                        }
+                    TVHomeLayoutEditor(rawValue: $layoutRawValue)
+                    if !HomeFreeformWorkspace.decode(layoutRawValue).isFreeformActive {
+                        classicSections
                     }
-                    .tvPanel(radius: 20)
-                    .focusSection()
-
-                    if let notice {
-                        Label(notice, systemImage: "exclamationmark.circle")
-                            .tvFont(.caption, weight: .semibold)
-                            .foregroundStyle(TVColor.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    TVPillButton(
-                        title: PMString("ext.tv.settings.tabBar.reset"),
-                        systemImage: "arrow.counterclockwise",
-                        focusBinding: $focusedID,
-                        focusID: "homeSections.reset"
-                    ) {
-                        rawValue = ""
-                        notice = nil
-                        focusedID = Self.toggleFocusID(TVHomeSectionConfiguration.defaultOrder[0])
-                    }
-                    .disabled(configuration.isDefault)
-                    .padding(.top, 8)
                 }
                 .frame(maxWidth: 1200, alignment: .leading)
                 .padding(.horizontal, 80)
@@ -358,6 +319,53 @@ struct TVHomeSectionsSettingsView: View {
             }
         }
         .onExitCommand { dismiss() }
+    }
+
+    @ViewBuilder private var classicSections: some View {
+        let configuration = self.configuration
+        VStack(spacing: 0) {
+            ForEach(Array(configuration.order.enumerated()), id: \.element) { index, section in
+                if index > 0 {
+                    Rectangle().fill(TVColor.divider).frame(height: 1).padding(.leading, 80)
+                }
+                TVOrderedSettingRow(
+                    icon: Self.icon(section),
+                    title: title(section),
+                    hint: section == .albumPick ? String(localized: "home_section_album_pick_hint") : nil,
+                    isShown: configuration.isShown(section),
+                    canMoveUp: configuration.canMove(section, by: -1),
+                    canMoveDown: configuration.canMove(section, by: 1),
+                    focusBinding: $focusedID,
+                    toggleFocusID: Self.toggleFocusID(section),
+                    upFocusID: Self.upFocusID(section),
+                    downFocusID: Self.downFocusID(section),
+                    onToggle: { toggle(section) },
+                    onMove: { move(section, by: $0) }
+                )
+            }
+        }
+        .tvPanel(radius: 20)
+        .focusSection()
+
+        if let notice {
+            Label(notice, systemImage: "exclamationmark.circle")
+                .tvFont(.caption, weight: .semibold)
+                .foregroundStyle(TVColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        TVPillButton(
+            title: PMString("ext.tv.settings.tabBar.reset"),
+            systemImage: "arrow.counterclockwise",
+            focusBinding: $focusedID,
+            focusID: "homeSections.reset"
+        ) {
+            rawValue = ""
+            notice = nil
+            focusedID = Self.toggleFocusID(TVHomeSectionConfiguration.defaultOrder[0])
+        }
+        .disabled(configuration.isDefault)
+        .padding(.top, 8)
     }
 
     static func summary(_ rawValue: String) -> String {
@@ -380,6 +388,7 @@ struct TVHomeSectionsSettingsView: View {
                 ? PMString("ai_recommendation_home_title")
                 : PMString("ext.tv.home.madeForYou")
         case .recentlyPlayed: PMString("ext.tv.home.recentlyPlayed")
+        case .genres: String(localized: "tab_genres")
         case .likedAlbums: String(localized: "library_liked_albums_title")
         case .recentlyAdded: PMString("ext.tv.home.recentlyAdded")
         case .radio: PMString("ext.tv.radio.title")
@@ -392,6 +401,7 @@ struct TVHomeSectionsSettingsView: View {
         case .homeScenes: "sofa.fill"
         case .recommendations: "sparkles"
         case .recentlyPlayed: "clock.arrow.circlepath"
+        case .genres: "guitars"
         case .likedAlbums: LikeSymbolStyle.current.filled
         case .recentlyAdded: "clock.badge.checkmark"
         case .radio: "radio.fill"
