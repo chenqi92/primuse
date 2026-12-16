@@ -9121,3 +9121,7 @@
 "playback_priority_mode_info" = "활성 재생 중 저지연 시스템 스케줄링을 유지하고 음량 분석, 곡 구조 분석 및 추천 새로고침 같은 백그라운드 작업을 자동으로 늦추며 일시 정지 시 다시 재개합니다.";
 "memory_playback_buffer_title" = "전체 트랙 메모리 버퍼";
 "memory_playback_buffer_info" = "최대 256 MB의 로컬 또는 캐시된 오디오 파일을 디코딩 전 RAM에 완전히 적재하고 스트리밍 미리 읽기 범위를 넓혀 디스크와 네트워크 지터를 줄입니다. 시스템 메모리 부족 시 자동으로 전환됩니다.";
+
+"tv_audio_source_channels" = "소스 채널";
+"tv_audio_output_channels" = "출력 채널";
+"tv_audio_channel_count" = "%lld채널";

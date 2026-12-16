@@ -9122,3 +9122,7 @@
 "playback_priority_mode_info" = "有効にすると、再生中は低遅延のシステムスケジューリングを維持し、ラウドネス解析・楽曲構造解析・おすすめ更新などのバックグラウンド処理を自動的に抑制し、一時停止後に再開します。";
 "memory_playback_buffer_title" = "フルトラックメモリ再生";
 "memory_playback_buffer_info" = "有効にすると、256 MB 以下のローカルまたはキャッシュ済み音源を丸ごと RAM に読み込んでデコードし、ストリーミングの先読み幅も拡大してディスクや通信の揺らぎを抑えます。メモリ不足時は自動的に通常再生へ戻ります。";
+
+"tv_audio_source_channels" = "音源チャンネル";
+"tv_audio_output_channels" = "出力チャンネル";
+"tv_audio_channel_count" = "%lld ch";

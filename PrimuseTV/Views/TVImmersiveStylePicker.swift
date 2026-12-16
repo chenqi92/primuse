@@ -48,7 +48,7 @@ struct TVFullscreenEffectPicker: View {
             title: title,
             artist: np.artist,
             album: np.album,
-            format: TVPlaybackAudioInfo(playing: np, song: store.library.song(id: np.songID)).stageText(showSpecs: showsFullSpecs),
+            format: TVPlaybackAudioInfo(playing: np, store: store).stageText(showSpecs: showsFullSpecs),
             artwork: { side in AnyView(TVEffectPreviewArtwork(nowPlaying: np, side: side)) }
         )
     }

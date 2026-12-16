@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface TVFFmpegPCMDecoder : NSObject <SFBPCMDecoding>
 
 @property(nonatomic, readonly, nullable) NSString *audioVividLayout;
+@property(nonatomic, readonly) BOOL decodesDTS;
 
 /// Opens `url` (a complete local file) and decodes the first frame, so a file
 /// FFmpeg cannot play fails here rather than inside the player.

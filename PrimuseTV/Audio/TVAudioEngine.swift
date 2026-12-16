@@ -161,7 +161,7 @@ final class TVAudioEngine {
     @ObservationIgnored private var replayGainEnabled = false
     @ObservationIgnored private var replayGainVolume: Float = 1
     var replayGainPlaybackInfo = ReplayGainPlaybackInfo(enabled: false)
-    var audioVividLayout: String?
+    private(set) var decodedAudioInfo: TVDecodedAudioInfo?
     @ObservationIgnored private var mixVolume: Float = 1
     /// The karaoke processor sits in the playing item's tap. False on the
     /// SFB / live PCM paths, which karaoke does not cover.
@@ -1245,7 +1245,7 @@ extension TVAudioEngine {
         do {
             let output = managesSystemPlayback && sessionIsActive ? AVAudioSession.sharedInstance() : nil
             activeSFBGeneration = try sfb.play(url: fileURL, decoder: decoder, startingAt: startTarget, output: output)
-            audioVividLayout = sfb.audioVividLayout
+            decodedAudioInfo = sfb.decodedAudioInfo
             loadChapters(fromLocalFile: fileURL)
             if spectrumAnalysisEnabled { installSFBSpectrumTap() }
             isPlaying = true
@@ -1801,7 +1801,7 @@ extension TVAudioEngine {
             usingLivePCM = false
         }
         activeSFBGeneration = nil
-        audioVividLayout = nil
+        decodedAudioInfo = nil
         sfbStartedAtPhysicalTime = nil
         if usingSFB { sfb.stop(); usingSFB = false; stopSFBPolling() }
         removeDecodedTemporaryFile()

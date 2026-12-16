@@ -79,6 +79,10 @@ static BOOL TVFFmpegPCMFormatsMatch(AVAudioFormat *lhs, AVAudioFormat *rhs) {
 // A demuxer that cannot seek falls back to decoding forward from the start.
 - (BOOL)supportsSeeking { return YES; }
 
+- (BOOL)decodesDTS {
+    return [_bridge.fileInfo.codecName isEqualToString:@"dts"];
+}
+
 - (NSString *)audioVividLayout {
     FFmpegAudioFileInfo *info = _bridge.fileInfo;
     return info.spatialLayout ? [NSString stringWithFormat:@"%@ → %@", info.spatialLayout, info.outputLayout] : nil;

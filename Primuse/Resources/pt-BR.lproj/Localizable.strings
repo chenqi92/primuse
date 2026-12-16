@@ -9027,3 +9027,7 @@
 "playback_priority_mode_info" = "Mantém o escalonamento de baixa latência durante a reprodução ativa e reduz tarefas em segundo plano como análise de volume, estrutura e atualização de recomendações até pausar.";
 "memory_playback_buffer_title" = "Buffer de faixa inteira na RAM";
 "memory_playback_buffer_info" = "Carrega arquivos locais ou em cache de até 256 MB inteiramente na RAM antes da decodificação e amplia a pré-leitura de streaming. Retorna automaticamente ao disco sob pressão de memória.";
+
+"tv_audio_source_channels" = "Canais da fonte";
+"tv_audio_output_channels" = "Canais de saída";
+"tv_audio_channel_count" = "%lld canais";

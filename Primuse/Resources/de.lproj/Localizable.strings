@@ -9121,3 +9121,7 @@
 "playback_priority_mode_info" = "Hält während der aktiven Wiedergabe eine latenzarme Systemplanung aufrecht und drosselt Hintergrundaufgaben wie Lautheitsanalyse, Titelstrukturanalyse und Empfehlungsaktualisierungen bis zur Pause.";
 "memory_playback_buffer_title" = "Vollständiger RAM-Titelpuffer";
 "memory_playback_buffer_info" = "Lädt lokale oder zwischengespeicherte Audiodateien bis 256 MB vor der Dekodierung vollständig in den Arbeitsspeicher und vergrößert das Streaming-Vorlesefenster. Wechselt bei Speicherdruck automatisch zurück.";
+
+"tv_audio_source_channels" = "Quellkanäle";
+"tv_audio_output_channels" = "Ausgabekanäle";
+"tv_audio_channel_count" = "%lld Kanäle";

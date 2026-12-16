@@ -13,6 +13,7 @@ struct TVAudioQualityBadge: View {
         case .cd: "opticaldisc"
         case .highResolution, .lossless: "waveform"
         case .dsd: "waveform.circle"
+        case .dts: "speaker.wave.3"
         case .standard: "waveform.path"
         case .appleMusic: "music.note"
         case .unknown: "info.circle"
@@ -66,7 +67,7 @@ struct TVAudioQualityButton: View {
     var body: some View {
         let np = store.nowPlaying
         let song = store.library.song(id: np.songID)
-        let info = TVPlaybackAudioInfo(playing: np, song: song)
+        let info = TVPlaybackAudioInfo(playing: np, song: song, decoded: store.engine.decodedAudioInfo)
         let album = !compact && (showsAlbum || store.currentItemIsSpokenWord) ? np.albumDisplayTitle : ""
         TVFocusButton(radius: 14, scale: 1.025, lift: 0, action: {
             onInteraction()
@@ -122,25 +123,37 @@ struct TVAudioDetailsView: View {
     @AppStorage(TVTuningView.pinKey) private var pinTuning = false
     @State private var showsTuning = false
     @State private var output = Output.current
+    @State private var nativeChannels: String?
+    @State private var routeRevision = 0
     @FocusState private var focusedAction: String?
 
     private struct Output {
         let port: String
         let rate: String?
+        let channels: String?
 
         static var current: Self {
             let session = AVAudioSession.sharedInstance()
             let hz = session.sampleRate
             let rate = hz.isFinite && hz > 0 ? Int(exactly: hz.rounded()) : nil
-            return Self(port: session.currentRoute.outputs.first?.portName ?? "",
-                        rate: OutputSampleRateTextPolicy.text(sourceSampleRate: rate, outputSampleRate: nil))
+            let port = session.currentRoute.outputs.first
+            return Self(port: port?.portName ?? "",
+                        rate: OutputSampleRateTextPolicy.text(sourceSampleRate: rate, outputSampleRate: nil),
+                        channels: TVAudioChannels.output(session, labels: port?.channels?.map(\.channelLabel) ?? []))
         }
+    }
+
+    private struct ReadKey: Equatable {
+        let songID: String
+        let status: TVAudioEngine.Status
+        let route: Int
     }
 
     var body: some View {
         let np = store.nowPlaying
         let song = store.library.song(id: np.songID)
-        let info = TVPlaybackAudioInfo(playing: np, song: song)
+        let decoded = store.engine.decodedAudioInfo
+        let info = TVPlaybackAudioInfo(playing: np, song: song, decoded: decoded)
         let gain = store.replayGainPlaybackInfo
         ZStack {
             TVAmbientBackdrop(tint: np.tint, tint2: np.tint2, strength: 0.75)
@@ -153,13 +166,17 @@ struct TVAudioDetailsView: View {
                 }
                 Divider()
                 HStack(alignment: .top, spacing: 44) {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 16) {
                         row("format_label", info.format)
+                        row("tv_audio_source_channels", decoded?.audioVividLayout ?? decoded?.channels ?? nativeChannels)
                         row("bit_depth_label", info.depthDetail)
                         row("sample_rate_label", info.sampleRateText)
                         row("songs_column_bitrate", info.bitRate.map { "\($0) kbps" })
                         row("file_size_label", info.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
-                        row("audio_output", [store.engine.audioVividLayout ?? "", output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        row("audio_output", [output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        if !store.engine.isExternallyDriven {
+                            row("tv_audio_output_channels", output.channels)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     if gain.showsDetails {
@@ -192,8 +209,24 @@ struct TVAudioDetailsView: View {
             focusedAction = "close"
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
-            .receive(on: DispatchQueue.main)) { _ in output = .current }
-        .onChange(of: np.songID) { _, _ in output = .current }
+            .receive(on: DispatchQueue.main)) { _ in routeRevision &+= 1 }
+        .task(id: ReadKey(songID: np.songID, status: store.engine.status, route: routeRevision)) {
+            output = .current
+            // HDMI 重新协商可能晚于路由通知及引擎的声道申请。
+            for delay in [600, 1600, 2600] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                output = .current
+            }
+        }
+        .task(id: ReadKey(songID: np.songID, status: store.engine.status, route: 0)) {
+            nativeChannels = nil
+            guard decoded == nil, !store.engine.isExternallyDriven,
+                  let item = store.engine.displayPlayer.currentItem, item.status == .readyToPlay,
+                  let track = item.tracks.first(where: { $0.isEnabled && $0.assetTrack?.mediaType == .audio })?.assetTrack,
+                  let description = try? await track.load(.formatDescriptions).first,
+                  !Task.isCancelled, item === store.engine.displayPlayer.currentItem else { return }
+            nativeChannels = TVAudioChannels.text(format: AVAudioFormat(cmAudioFormatDescription: description))
+        }
         .onExitCommand { dismiss() }
         .tvFullScreenCover(isPresented: $showsTuning) { TVTuningView(sound: .shared) }
     }

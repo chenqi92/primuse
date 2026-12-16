@@ -9121,3 +9121,7 @@
 "playback_priority_mode_info" = "Maintient un ordonnancement système à faible latence pendant la lecture active et ralentit l’analyse de sonie, de structure et l’actualisation des recommandations en arrière-plan jusqu’à la pause.";
 "memory_playback_buffer_title" = "Tampon mémoire piste complète";
 "memory_playback_buffer_info" = "Charge intégralement en RAM les fichiers audio locaux ou en cache jusqu’à 256 Mo avant le décodage et élargit la prélecture réseau. Revient automatiquement au flux disque en cas de pression mémoire.";
+
+"tv_audio_source_channels" = "Canaux source";
+"tv_audio_output_channels" = "Canaux de sortie";
+"tv_audio_channel_count" = "%lld canaux";

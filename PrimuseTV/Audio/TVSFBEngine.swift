@@ -13,6 +13,54 @@ protocol TVDecodedAudioOutput: AnyObject {
 
 extension AVAudioSession: TVDecodedAudioOutput {}
 
+/// 首帧解出的格式与文件扩展名、HDMI 当前接受的声道数是三件独立的事。
+struct TVDecodedAudioInfo: Equatable {
+    let channels: String?
+    let audioVividLayout: String?
+    let isDTS: Bool
+
+    init(decoder: any PCMDecoding) {
+        let ffmpeg = decoder as? TVFFmpegPCMDecoder
+        channels = TVAudioChannels.text(format: decoder.processingFormat)
+        audioVividLayout = ffmpeg?.audioVividLayout
+        isDTS = ffmpeg?.decodesDTS == true
+    }
+
+    func formatName(_ name: String?) -> String? {
+        guard isDTS else { return name }
+        return name?.uppercased() == "WAV" ? "DTS (WAV)" : "DTS"
+    }
+}
+
+enum TVAudioChannels {
+    static func text(format: AVAudioFormat) -> String? {
+        let tag = format.channelLayout?.layoutTag
+        let hasLFE: Bool
+        switch tag {
+        case kAudioChannelLayoutTag_MPEG_5_1_A, kAudioChannelLayoutTag_MPEG_5_1_B,
+             kAudioChannelLayoutTag_MPEG_5_1_C, kAudioChannelLayoutTag_MPEG_5_1_D,
+             kAudioChannelLayoutTag_MPEG_7_1_A, kAudioChannelLayoutTag_MPEG_7_1_B,
+             kAudioChannelLayoutTag_MPEG_7_1_C, kAudioChannelLayoutTag_WAVE_7_1:
+            hasLFE = true
+        default:
+            hasLFE = false
+        }
+        return text(count: Int(format.channelCount), hasLFE: hasLFE)
+    }
+
+    static func output(_ output: any TVDecodedAudioOutput, labels: [AudioChannelLabel]) -> String? {
+        let count = output.outputNumberOfChannels
+        // 有些接收器只报数量，不能据此把 6.0 标成 5.1。
+        return text(count: count, hasLFE: labels.count == count && labels.contains(kAudioChannelLabel_LFEScreen))
+    }
+
+    private static func text(count: Int, hasLFE: Bool) -> String? {
+        guard count > 0 else { return nil }
+        let channels = String(format: String(localized: "tv_audio_channel_count"), count)
+        return hasLFE && (count == 6 || count == 8) ? "\(count - 1).1 · \(channels)" : channels
+    }
+}
+
 struct TVDecodedAudioRoute {
     private let output: any TVDecodedAudioOutput
     private let channels: Int
@@ -65,7 +113,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
     typealias Generation = UInt64
 
     private var player = AudioPlayer()
-    private(set) var audioVividLayout: String?
+    private(set) var decodedAudioInfo: TVDecodedAudioInfo?
     private var route: TVDecodedAudioRoute?
     private var outputRecheck: Task<Void, Never>?
     private var delegateProxy: DelegateProxy?
@@ -162,7 +210,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         let generation = nextGeneration
         // DTS-CD 的 WAV 头写的是双声道。用解码首帧的布局，在 AudioPlayer 准备输出节点前申请声道。
         let pcm = try Self.openedDecoder(url: url, preferred: decoder)
-        audioVividLayout = (pcm as? TVFFmpegPCMDecoder)?.audioVividLayout
+        decodedAudioInfo = TVDecodedAudioInfo(decoder: pcm)
         route = TVDecodedAudioRoute(output: output, format: pcm.processingFormat)
         refreshOutputChannels()
         let player = AudioPlayer()
@@ -290,6 +338,7 @@ final class TVSFBEngine: NSObject, @unchecked Sendable {
         outputRecheck?.cancel()
         route?.restore()
         route = nil
+        decodedAudioInfo = nil
     }
 
     private final class DelegateProxy: NSObject, AudioPlayer.Delegate, @unchecked Sendable {

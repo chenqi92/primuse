@@ -84,8 +84,8 @@ final class TVMusicPanelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
         let sources = SourcesStore(storageDirectoryURL: directory)
@@ -94,6 +94,12 @@ final class TVMusicPanelTests: XCTestCase {
         await library.whenReady()
         let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        addTeardownBlock { @MainActor in
+            store.engine.stop()
+            let catalog = store.caughtUpCatalog?.live
+            await library.stopCatalogMirror()
+            catalog?.close()
+        }
         let songs = [qualitySong(.wav, rate: 44_100, depth: 16, kbps: 1411),
                      qualitySong(.flac, rate: 96_000, depth: 24, kbps: 2713),
                      qualitySong(.mp3, rate: 44_100, depth: nil, kbps: 320)]
@@ -129,8 +135,19 @@ final class TVMusicPanelTests: XCTestCase {
         try await checkPage(TVSettingsPlayerPane(pageState: TVSettingsPageState()).frame(width: 900)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(TVColor.bg),
                             named: "SpecsSettings", store: store, defaults: defaults)
+        let carrier = directory.appendingPathComponent("surround.wav")
+        try dtsWaveCarrier().write(to: carrier)
+        store.queueIndex = 0
+        store.nowPlaying = playing(songs[0])
+        try store.engine.loadDecoded(fileURL: carrier, decoder: .ffmpeg, title: songs[0].title,
+                                     artist: "", album: "", duration: 0.12)
+        store.engine.pause()
+        XCTAssertTrue(try XCTUnwrap(store.engine.decodedAudioInfo?.channels).contains("5.1"))
+        XCTAssertEqual(TVPlaybackAudioInfo(playing: store.nowPlaying, store: store).tier, .dts)
+        try await checkPage(TVAudioDetailsView(), named: "DTSDetails", store: store, defaults: defaults)
         store.engine.stop()
-        await library.stopCatalogMirror()
+        XCTAssertNil(store.engine.decodedAudioInfo)
+        XCTAssertEqual(TVPlaybackAudioInfo(playing: store.nowPlaying, store: store).tier, .cd)
     }
 
     func testSpeakerLookupHandlesBrandAliasesAndReceiverVariants() throws {
@@ -646,7 +663,7 @@ final class TVMusicPanelTests: XCTestCase {
         return (0..<output).map { planes[$0][400] }
     }
 
-    func testFFmpegDTSAndStereoWaveCarrierDecodeToFivePointOneOnlyOnTVPath() throws {
+    private func dtsWaveCarrier() throws -> Data {
         // FFmpeg dca 编码的 44.1 kHz 5.1 静音帧重复十次，套上双声道 PCM 的 RIFF 头后用 DEFLATE 压缩。
         let compressed = try XCTUnwrap(NSData(base64Encoded: """
             7dUxSwJhHMfx3x2GSstTo4Meclt7NDiopHCbCBW4qdEQ3OYQNJyRi9BkBL4IGxx09lW4HETvIGotfJQoaHAUc/j+
@@ -655,7 +672,11 @@ final class TVMusicPanelTests: XCTestCase {
             dsmHFClSpEi3K83Z1++T/tN/pEiRIkVK/+k//UeKFClSpPSf/tN/pEiRIkVK/+k//UeKFClSpPSf/tN/pEiRIkVK
             /+k//UeKFClSpPSf/rOvSJEiRYqU/tN/9hUpUqRIkdJ/+s++IkWKFCnS7fd/CQ==
             """, options: .ignoreUnknownCharacters))
-        let carrier = try compressed.decompressed(using: .zlib) as Data
+        return try compressed.decompressed(using: .zlib) as Data
+    }
+
+    func testFFmpegDTSAndStereoWaveCarrierDecodeToFivePointOneOnlyOnTVPath() throws {
+        let carrier = try dtsWaveCarrier()
         for ext in ["wav", "dts"] {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).\(ext)")
             defer { try? FileManager.default.removeItem(at: url) }
@@ -663,9 +684,33 @@ final class TVMusicPanelTests: XCTestCase {
             let decoder = try TVFFmpegPCMDecoder(url: url)
             XCTAssertEqual(decoder.processingFormat.channelLayout?.layoutTag, kAudioChannelLayoutTag_MPEG_5_1_A)
             XCTAssertEqual(decoder.processingFormat.sampleRate, 44_100)
+            let decoded = TVDecodedAudioInfo(decoder: decoder)
+            XCTAssertTrue(decoded.isDTS)
+            XCTAssertTrue(try XCTUnwrap(decoded.channels).contains("5.1"))
+            let track = qualitySong(ext == "wav" ? .wav : .dts, rate: 44_100, depth: 16, kbps: 1411)
+            let info = TVPlaybackAudioInfo(playing: playing(track), song: track, decoded: decoded)
+            XCTAssertEqual(info.format, ext == "wav" ? "DTS (WAV)" : "DTS")
+            XCTAssertEqual(info.tier, .dts)
+            XCTAssertEqual(info.stageText(showSpecs: false), "DTS")
+            XCTAssertFalse(info.stageText(showSpecs: true).hasPrefix("DTS · DTS"))
+            XCTAssertNil(info.bitDepth)
+            XCTAssertNil(info.depthDetail)
             let stereo = try FFmpegDecoderBridge(url: url)
             XCTAssertEqual(try stereo.readNextBuffer().buffer?.format.channelCount, 2)
         }
+    }
+
+    func testOutputChannelDetailUsesNegotiatedChannelsAndVerifiedLFE() throws {
+        let output = Output(maximum: 8, accepted: [2])
+        try output.setPreferredOutputNumberOfChannels(6)
+        let labels = [kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
+                      kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround]
+        XCTAssertEqual(TVAudioChannels.output(output, labels: labels), String(format: String(localized: "tv_audio_channel_count"), 2))
+        output.outputNumberOfChannels = 6
+        XCTAssertFalse(try XCTUnwrap(TVAudioChannels.output(output, labels: [])).contains("5.1"))
+        XCTAssertTrue(try XCTUnwrap(TVAudioChannels.output(output, labels: labels)).contains("5.1"))
+        output.outputNumberOfChannels = 0
+        XCTAssertNil(TVAudioChannels.output(output, labels: labels))
     }
 
     func testFFmpegSurroundPreservesCenterAcrossSeekAndRestoresRoute() throws {

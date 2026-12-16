@@ -9027,3 +9027,7 @@
 "playback_priority_mode_info" = "Utrzymuje niskie opóźnienia harmonogramu systemu podczas odtwarzania i ogranicza w tle analizę głośności, struktury utworów oraz odświeżanie rekomendacji aż do wstrzymania.";
 "memory_playback_buffer_title" = "Bufor całego utworu w pamięci RAM";
 "memory_playback_buffer_info" = "Wczytuje lokalne lub zbuforowane pliki audio do 256 MB w całości do pamięci RAM przed dekodowaniem i zwiększa wyprzedzenie odczytu strumienia. Automatycznie wraca do dysku przy braku pamięci.";
+
+"tv_audio_source_channels" = "Kanały źródła";
+"tv_audio_output_channels" = "Kanały wyjściowe";
+"tv_audio_channel_count" = "%lld kan.";

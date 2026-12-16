@@ -9027,3 +9027,7 @@
 "playback_priority_mode_info" = "Aktif çalma sırasında düşük gecikmeli sistem zamanlamasını korur ve ses yüksekliği analizi, parça yapısı taraması ile öneri yenilemelerini duraklatmaya kadar yavaşlatır.";
 "memory_playback_buffer_title" = "Tam Parça RAM Belleği";
 "memory_playback_buffer_info" = "256 MB’a kadar yerel veya önbellekteki ses dosyalarını çözmeden önce tamamen RAM’e yükler ve akış ön okuma penceresini genişletir. Bellek baskısında otomatik olarak diske döner.";
+
+"tv_audio_source_channels" = "Kaynak kanalları";
+"tv_audio_output_channels" = "Çıkış kanalları";
+"tv_audio_channel_count" = "%lld kanal";

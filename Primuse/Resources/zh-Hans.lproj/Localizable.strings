@@ -9214,3 +9214,7 @@
 "playback_priority_mode_info" = "开启后，正在播放音频时保持低延迟系统调度，并让响度测算、曲目结构分析与推荐刷新等后台重任务主动让路，暂停后自动恢复。";
 "memory_playback_buffer_title" = "整轨内存播放";
 "memory_playback_buffer_info" = "开启后，对不超过 256 MB 的本机或已缓存音频整首载入内存解码，并扩大在线流预读窗口以减少磁盘与网络抖动；收到系统内存告警时自动回退。";
+
+"tv_audio_source_channels" = "音源声道";
+"tv_audio_output_channels" = "输出声道";
+"tv_audio_channel_count" = "%lld 声道";

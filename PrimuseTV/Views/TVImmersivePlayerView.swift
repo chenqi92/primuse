@@ -1215,7 +1215,7 @@ struct TVImmersivePlayerView: View {
             title: title.isEmpty ? ImmersiveDemoContent.title : title,
             artist: meaningful(np.artist, fallback: ""),
             album: meaningful(np.albumDisplayTitle, fallback: ""),
-            format: TVPlaybackAudioInfo(playing: np, song: store.library.song(id: np.songID)).stageText(showSpecs: showsFullSpecs),
+            format: TVPlaybackAudioInfo(playing: np, store: store).stageText(showSpecs: showsFullSpecs),
             isPlaying: store.isPlaying,
             progress: 0,
             trackNumber: 1,

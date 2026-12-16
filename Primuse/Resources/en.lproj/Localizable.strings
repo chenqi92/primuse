@@ -8889,3 +8889,7 @@
 "playback_priority_mode_info" = "Maintains low-latency system scheduling during active playback and throttles background loudness analysis, track structure scanning, and recommendation refreshes until playback pauses.";
 "memory_playback_buffer_title" = "Full-Track Memory Buffer";
 "memory_playback_buffer_info" = "Loads local or cached audio files up to 256 MB entirely into RAM before decoding and expands stream read-ahead windows to minimize disk and network jitter. Automatically falls back under system memory pressure.";
+
+"tv_audio_source_channels" = "Source channels";
+"tv_audio_output_channels" = "Output channels";
+"tv_audio_channel_count" = "%lld ch";

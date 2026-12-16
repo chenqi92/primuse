@@ -9027,3 +9027,7 @@
 "playback_priority_mode_info" = "Mantiene una planificación de baja latencia durante la reproducción activa y reduce tareas en segundo plano como el análisis de sonoridad, estructura y recomendaciones hasta que pauses la música.";
 "memory_playback_buffer_title" = "Búfer de pista completa en RAM";
 "memory_playback_buffer_info" = "Carga por completo en memoria RAM los archivos locales o en caché de hasta 256 MB antes de decodificar y amplía la lectura anticipada en streaming. Vuelve automáticamente al disco si falta memoria.";
+
+"tv_audio_source_channels" = "Canales de origen";
+"tv_audio_output_channels" = "Canales de salida";
+"tv_audio_channel_count" = "%lld canales";
