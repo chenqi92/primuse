@@ -90,6 +90,118 @@ struct SFTPKitTests {
             #expect(full?.payload == p)
             #expect(full?.consumed == wire.count)
         }
+
+        // 4. Chained-IV 3DES-CBC (8-byte block, 24-byte key) + HMAC-SHA1 standard & EtM
+        let key24 = Data((0..<24).map { UInt8(($0 * 7 + 3) & 0xFF) })
+        for etm in [false, true] {
+            let desEnc = try CBCSSHCipher(
+                operation: 0, // kCCEncrypt
+                kind: .tripleDES,
+                keyData: key24,
+                initialIV: iv16.prefix(8),
+                macKeyData: macKey,
+                macAlgorithm: .hmacSHA1(etm: etm)
+            )
+            let desDec = try CBCSSHCipher(
+                operation: 1, // kCCDecrypt
+                kind: .tripleDES,
+                keyData: key24,
+                initialIV: iv16.prefix(8),
+                macKeyData: macKey,
+                macAlgorithm: .hmacSHA1(etm: etm)
+            )
+            for (idx, p) in payloads.enumerated() {
+                let wire = try desEnc.encryptPacket(payload: p, sequenceNumber: UInt32(idx))
+                // Partial 18-byte arrival must preserve chained CBC IV state!
+                #expect(try desDec.decryptPacket(from: wire.prefix(18), sequenceNumber: UInt32(idx)) == nil)
+                let full = try desDec.decryptPacket(from: wire, sequenceNumber: UInt32(idx))
+                #expect(full?.payload == p)
+                #expect(full?.consumed == wire.count)
+            }
+        }
+
+        // 5. Chained-IV AES-256-CBC + HMAC-SHA1
+        let key32 = Data((0..<32).map { UInt8(($0 * 13 + 5) & 0xFF) })
+        let aesCBCEnc = try CBCSSHCipher(
+            operation: 0,
+            kind: .aes256,
+            keyData: key32,
+            initialIV: iv16,
+            macKeyData: macKey,
+            macAlgorithm: .hmacSHA1(etm: false)
+        )
+        let aesCBCDec = try CBCSSHCipher(
+            operation: 1,
+            kind: .aes256,
+            keyData: key32,
+            initialIV: iv16,
+            macKeyData: macKey,
+            macAlgorithm: .hmacSHA1(etm: false)
+        )
+        for (idx, p) in payloads.enumerated() {
+            let wire = try aesCBCEnc.encryptPacket(payload: p, sequenceNumber: UInt32(idx))
+            #expect(try aesCBCDec.decryptPacket(from: wire.prefix(24), sequenceNumber: UInt32(idx)) == nil)
+            let full = try aesCBCDec.decryptPacket(from: wire, sequenceNumber: UInt32(idx))
+            #expect(full?.payload == p)
+            #expect(full?.consumed == wire.count)
+        }
+    }
+
+    @Test("Pure-Swift Montgomery DH Group 1/14/16 key agreement and ssh-dss (DSA) OpenSSH/PEM/PKCS#8 sign & verify")
+    func dhGroupsAndDSASignVerify() throws {
+        // 1. Two-party DH key agreement across RFC 2409 Group 1 (1024-bit), Group 14 (2048-bit), and Group 16 (4096-bit)
+        for (prime, expBytes) in [
+            (SSHModMath.group1Prime, 32),
+            (SSHModMath.group14Prime, 32),
+            (SSHModMath.group16Prime, 64),
+        ] {
+            let alice = try SSHModMath.generateDHKeyPair(p: prime, g: .two, exponentByteCount: expBytes)
+            let bob = try SSHModMath.generateDHKeyPair(p: prime, g: .two, exponentByteCount: expBytes)
+            let kAlice = try SSHModMath.computeDHSharedSecret(serverFBytes: bob.publicE, privateExponent: alice.privateExponent, p: prime)
+            let kBob = try SSHModMath.computeDHSharedSecret(serverFBytes: alice.publicE, privateExponent: bob.privateExponent, p: prime)
+            #expect(kAlice == kBob)
+            #expect(!kAlice.isEmpty)
+        }
+
+        // 2. Real OpenSSL-generated 1024-bit DSA key (PEM traditional + PKCS#8) -> sign & verify ssh-dss
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("sftpkit-dsa-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let paramPath = tmp.appendingPathComponent("dsaparam.pem")
+        let dsaPemPath = tmp.appendingPathComponent("id_dsa_pem")
+        let dsaPkcs8Path = tmp.appendingPathComponent("id_dsa_pkcs8.pem")
+
+        func runOpenSSL(_ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            p.arguments = args
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+        }
+
+        try runOpenSSL(["dsaparam", "-out", paramPath.path, "1024"])
+        try runOpenSSL(["gendsa", "-out", dsaPemPath.path, paramPath.path])
+        try runOpenSSL(["pkcs8", "-topk8", "-nocrypt", "-in", dsaPemPath.path, "-out", dsaPkcs8Path.path])
+
+        let msg = Data("SFTPKit-Legacy-DSA-ExchangeHash-Challenge".utf8)
+        let dsaPemText = try String(contentsOf: dsaPemPath, encoding: .utf8)
+        let dsaPkcs8Text = try String(contentsOf: dsaPkcs8Path, encoding: .utf8)
+
+        let keyA = try SSHPrivateKey.parse(dsaPemText)
+        let keyB = try SSHPrivateKey.parse(dsaPkcs8Text)
+        #expect(keyA.kind == .dsa)
+        #expect(keyB.kind == .dsa)
+        #expect(keyA.publicKeyWireBlob == keyB.publicKeyWireBlob)
+
+        let sigBlob = try keyA.sign(payload: msg, algorithm: "ssh-dss")
+        let hostPub = try SSHHostPublicKey(rawWireBytes: keyA.publicKeyWireBlob)
+        #expect(hostPub.algorithm == "ssh-dss")
+        #expect(try hostPub.verify(signatureBlob: sigBlob, over: msg))
+        #expect(!(try hostPub.verify(signatureBlob: sigBlob, over: msg + Data([1]))))
     }
 
     @Test("Real ssh-keygen Ed25519, RSA (OpenSSH & PEM PKCS#1), ECDSA P-256, and passphrase-encrypted keys parse & sign")
@@ -197,6 +309,10 @@ struct SFTPKitTests {
         try await gcmClient.connect()
         #expect(!pinBox.load().isEmpty)
         #expect(await gcmClient.supportsPOSIXRename)
+        let modernNeg = await gcmClient.negotiatedAlgorithms
+        #expect(modernNeg?.usedLegacyFallback == false)
+        #expect(modernNeg?.kex == "curve25519-sha256")
+        #expect(modernNeg?.cipherClientToServer == "aes128-gcm@openssh.com")
 
         try await verifyFullSFTPOperations(client: gcmClient, baseDir: workDir, tag: "gcm")
         await gcmClient.close()
@@ -268,6 +384,109 @@ struct SFTPKitTests {
             try await alt.connect()
             try await verifyFullSFTPOperations(client: alt, baseDir: altDir, tag: "alt")
             await alt.close()
+        }
+
+        // 6. Extreme Heterogeneous Legacy SSH Endpoints Matrix (Group 1 + 3DES-CBC + ssh-dss, Group 14-SHA1 + AES-128-CBC + ssh-rsa, DH-GEX-SHA256 + AES-192-CTR, and Modern Group 16-SHA512)
+        if let legacyUser = env["SFTPKIT_LIVE_LEGACY_USER"],
+           let legacyPass = env["SFTPKIT_LIVE_LEGACY_PASS"] {
+            let legacyDir = env["SFTPKIT_LIVE_LEGACY_WORKDIR"] ?? "/upload/legacy-qa"
+
+            // 6a. Ancient router simulation: diffie-hellman-group1-sha1 + 3des-cbc + hmac-sha1 + ssh-dss (or ssh-rsa)
+            if let g1Port = env["SFTPKIT_LIVE_LEGACY_G1_PORT"].flatMap(Int.init) {
+                // Strict modern policy MUST reject legacy-only server
+                let strictClient = SFTPClient(configuration: .init(
+                    host: host,
+                    port: g1Port,
+                    authentication: .password(username: legacyUser, password: legacyPass),
+                    legacyAlgorithmPolicy: .strictModernOnly
+                ))
+                do {
+                    try await strictClient.connect()
+                    Issue.record("Expected strictModernOnly to reject group1-sha1 + 3des-cbc server")
+                } catch {
+                    // Expected rejection
+                }
+
+                // Default .modernWithLegacyFallback MUST automatically retry once and succeed!
+                let g1Client = SFTPClient(configuration: .init(
+                    host: host,
+                    port: g1Port,
+                    authentication: .password(username: legacyUser, password: legacyPass)
+                ))
+                try await g1Client.connect()
+                let g1Neg = await g1Client.negotiatedAlgorithms
+                #expect(g1Neg?.usedLegacyFallback == true)
+                #expect(g1Neg?.kex == "diffie-hellman-group1-sha1")
+                #expect(g1Neg?.cipherClientToServer == "3des-cbc")
+                #expect(g1Neg?.macClientToServer == "hmac-sha1")
+                try await verifyFullSFTPOperations(client: g1Client, baseDir: legacyDir, tag: "legacy-g1-3des")
+                await g1Client.close()
+
+                // Optional ssh-dss user private key authentication against the legacy server
+                if let dsaKeyPath = env["SFTPKIT_LIVE_LEGACY_DSA_KEY"], !dsaKeyPath.isEmpty {
+                    let dsaText = try String(contentsOfFile: dsaKeyPath, encoding: .utf8)
+                    let dsaKey = try SSHPrivateKey.parse(dsaText)
+                    #expect(dsaKey.kind == .dsa)
+                    let dsaClient = SFTPClient(configuration: .init(
+                        host: host,
+                        port: g1Port,
+                        authentication: .privateKey(username: legacyUser, key: dsaKey)
+                    ))
+                    try await dsaClient.connect()
+                    let rp = try await dsaClient.realPath(".")
+                    #expect(!rp.isEmpty)
+                    await dsaClient.close()
+                }
+            }
+
+            // 6b. Old NAS firmware simulation: diffie-hellman-group14-sha1 + aes128-cbc + hmac-sha1-etm@openssh.com + ssh-rsa
+            if let g14Port = env["SFTPKIT_LIVE_LEGACY_G14_PORT"].flatMap(Int.init) {
+                let g14Client = SFTPClient(configuration: .init(
+                    host: host,
+                    port: g14Port,
+                    authentication: .password(username: legacyUser, password: legacyPass)
+                ))
+                try await g14Client.connect()
+                let g14Neg = await g14Client.negotiatedAlgorithms
+                #expect(g14Neg?.usedLegacyFallback == true)
+                #expect(g14Neg?.kex == "diffie-hellman-group14-sha1")
+                #expect(g14Neg?.cipherClientToServer == "aes128-cbc")
+                #expect(g14Neg?.hostKey == "ssh-rsa")
+                try await verifyFullSFTPOperations(client: g14Client, baseDir: legacyDir, tag: "legacy-g14-cbc")
+                await g14Client.close()
+            }
+
+            // 6c. Custom moduli DH Group Exchange: diffie-hellman-group-exchange-sha256 + aes192-ctr + hmac-sha2-256
+            if let gexPort = env["SFTPKIT_LIVE_LEGACY_GEX_PORT"].flatMap(Int.init) {
+                let gexClient = SFTPClient(configuration: .init(
+                    host: host,
+                    port: gexPort,
+                    authentication: .password(username: legacyUser, password: legacyPass)
+                ))
+                try await gexClient.connect()
+                let gexNeg = await gexClient.negotiatedAlgorithms
+                #expect(gexNeg?.usedLegacyFallback == true)
+                #expect(gexNeg?.kex == "diffie-hellman-group-exchange-sha256")
+                #expect(gexNeg?.cipherClientToServer == "aes192-ctr")
+                try await verifyFullSFTPOperations(client: gexClient, baseDir: legacyDir, tag: "legacy-dh-gex")
+                await gexClient.close()
+            }
+
+            // 6d. RFC 8268 Modern Finite-Field DH: diffie-hellman-group16-sha512 + ecdh-sha2-nistp384 (succeeds on Attempt 1!)
+            if let modDHPort = env["SFTPKIT_LIVE_MODDH_PORT"].flatMap(Int.init) {
+                let modDHClient = SFTPClient(configuration: .init(
+                    host: host,
+                    port: modDHPort,
+                    authentication: .password(username: legacyUser, password: legacyPass),
+                    legacyAlgorithmPolicy: .strictModernOnly
+                ))
+                try await modDHClient.connect()
+                let modNeg = await modDHClient.negotiatedAlgorithms
+                #expect(modNeg?.usedLegacyFallback == false)
+                #expect(modNeg?.kex == "diffie-hellman-group16-sha512")
+                try await verifyFullSFTPOperations(client: modDHClient, baseDir: legacyDir, tag: "modern-g16")
+                await modDHClient.close()
+            }
         }
     }
 

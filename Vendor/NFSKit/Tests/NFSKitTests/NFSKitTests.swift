@@ -38,6 +38,69 @@ struct NFSKitTests {
 
         let rofs = NFSError.nfs3Status(30, operation: "write") as NSError
         #expect(rofs.code == Int(EROFS))
+
+        let wrongSec = NFSError.nfs4Status(10016, operation: "lookup") as NSError
+        #expect(wrongSec.code == Int(EACCES))
+    }
+
+    @Test("RFC 3961/3962 AES-CTS-HMAC-SHA1-96 vectors & RFC 4121 GSS MIC/Wrap (including RRC rotation)")
+    func kerberosRFCVectorsAndGSSTokens() throws {
+        // 1. RFC 3961 Appendix A.2: 128-fold("kerberos") = "kerberos" (6b65726265726f73) || rot13("kerberos") (7b9b5b2b93132b93)
+        let folded = KerberosCrypto.nfold128(Data("kerberos".utf8))
+        let foldedHex = folded.map { String(format: "%02x", $0) }.joined()
+        #expect(foldedHex == "6b65726265726f737b9b5b2b93132b93")
+
+        // 2. RFC 3962 Appendix B Sample Test Vectors (iteration_count = 1)
+        let salt = Data("ATHENA.MIT.EDUraeburn".utf8)
+        let k128 = try KerberosCrypto.stringToKey(password: "password", salt: salt, iterations: 1, etype: .aes128CTS)
+        let k256 = try KerberosCrypto.stringToKey(password: "password", salt: salt, iterations: 1, etype: .aes256CTS)
+        #expect(k128.keyData.map { String(format: "%02x", $0) }.joined() == "42263c6e89f4fc28b8df68ee09799f15")
+        #expect(k256.keyData.map { String(format: "%02x", $0) }.joined() == "fe697b52bc0d3ce14432ba036a92e65bbb52280990a2fa27883998d72af30161")
+
+        // 3. AES-CTS-HMAC-SHA1-96 roundtrips across 0, 1, 15, 16, 17, 31, 32, and 4099 byte payloads
+        for len in [0, 1, 15, 16, 17, 31, 32, 4099] {
+            let msg = Data((0..<len).map { UInt8(($0 * 17 + 3) & 0xFF) })
+            let enc = try KerberosCrypto.encrypt(key: k256, usage: 11, plaintext: msg)
+            let dec = try KerberosCrypto.decrypt(key: k256, usage: 11, ciphertext: enc)
+            #expect(dec == msg)
+        }
+
+        // 4. RFC 4121 GSS GetMIC / VerifyMIC (Initiator & Acceptor)
+        let rpcHdr = Data("ONC-RPC-CALL-HEADER-BYTES".utf8)
+        let initMIC = try KerberosCrypto.makeMICToken(key: k256, sentByAcceptor: false, acceptorSubkey: true, sequenceNumber: 42, message: rpcHdr)
+        try KerberosCrypto.verifyMICToken(key: k256, expectFromAcceptor: false, acceptorSubkey: true, message: rpcHdr, micToken: initMIC)
+
+        let accMIC = try KerberosCrypto.makeMICToken(key: k256, sentByAcceptor: true, acceptorSubkey: true, sequenceNumber: 99, message: rpcHdr)
+        try KerberosCrypto.verifyMICToken(key: k256, expectFromAcceptor: true, acceptorSubkey: true, message: rpcHdr, micToken: accMIC)
+
+        // 5. RFC 4121 GSS Wrap / Unwrap including simulated MIT libgssapi_krb5 / libntirpc gss_wrap_iov RRC=28 right-rotation!
+        let secretBody = Data((0..<517).map { UInt8(($0 * 9 + 1) & 0xFF) })
+        let accWrapped = try KerberosCrypto.wrapConfidential(
+            key: k256,
+            sentByAcceptor: true,
+            acceptorSubkey: true,
+            sequenceNumber: 100,
+            plaintext: secretBody
+        )
+        #expect(try KerberosCrypto.unwrapConfidential(key: k256, expectFromAcceptor: true, acceptorSubkey: true, wrapToken: accWrapped) == secretBody)
+
+        // Rotate body right by RRC = 28 bytes and update header[6..7] = 28 to verify RRC unrotation
+        let rrc = 28
+        var rotatedTok = accWrapped.prefix(16)
+        rotatedTok[rotatedTok.startIndex + 6] = 0
+        rotatedTok[rotatedTok.startIndex + 7] = UInt8(rrc)
+        let origBody = accWrapped.dropFirst(16)
+        let tail = origBody.suffix(rrc)
+        let head = origBody.prefix(origBody.count - rrc)
+        rotatedTok.append(tail)
+        rotatedTok.append(head)
+        let unwrappedRotated = try KerberosCrypto.unwrapConfidential(
+            key: k256,
+            expectFromAcceptor: true,
+            acceptorSubkey: true,
+            wrapToken: rotatedTok
+        )
+        #expect(unwrappedRotated == secretBody)
     }
 
     @Test("NFSv3 full lifecycle & 16-way concurrent pipelined range reads over XID multiplexer")
@@ -239,6 +302,145 @@ struct NFSKitTests {
             let corpusRoot = try await corpusClient.listDirectory("/")
             #expect(!corpusRoot.isEmpty)
             await corpusClient.unmount()
+        }
+
+        // 5. Enterprise Kerberos RPCSEC_GSS Matrix (sec=krb5, sec=krb5i, sec=krb5p, and .auto across NFSv3 & NFSv4.1)
+        if let krbPrincipal = env["NFSKIT_LIVE_KRB_PRINCIPAL"], !krbPrincipal.isEmpty,
+           let krbPass = env["NFSKIT_LIVE_KRB_PASS"], !krbPass.isEmpty {
+            let krbHost = env["NFSKIT_LIVE_KRB_NFS_HOST"] ?? host
+            let krbPort = env["NFSKIT_LIVE_KRB_NFS_PORT"].flatMap(Int.init) ?? 2049
+            let krbMountPort = env["NFSKIT_LIVE_KRB_MOUNT_PORT"].flatMap(Int.init)
+            let krbExport = env["NFSKIT_LIVE_KRB_EXPORT"] ?? exportPath
+            let krbV3Export = env["NFSKIT_LIVE_KRB_V3_EXPORT"] ?? krbExport
+            let krbRealm = env["NFSKIT_LIVE_KRB_REALM"]
+            let kdcHost = env["NFSKIT_LIVE_KRB_KDC_HOST"] ?? krbHost
+            let kdcPort = env["NFSKIT_LIVE_KRB_KDC_PORT"].flatMap(UInt16.init) ?? 88
+            let svcHost = env["NFSKIT_LIVE_KRB_SVC_HOST"] ?? krbHost
+
+            // 5a. Wrong Kerberos password MUST fail cleanly with EACCES
+            let badKrbClient = NFSClient(configuration: .init(
+                host: krbHost,
+                port: krbPort,
+                mountPort: krbMountPort,
+                version: .v4,
+                timeout: 15,
+                kerberos: .init(
+                    principal: krbPrincipal,
+                    password: krbPass + "-wrong",
+                    realm: krbRealm,
+                    kdcHost: kdcHost,
+                    kdcPort: kdcPort,
+                    serviceHost: svcHost,
+                    security: .krb5
+                )
+            ))
+            do {
+                try await badKrbClient.mount(exportPath: krbExport)
+                Issue.record("Expected wrong Kerberos password to fail with EACCES")
+            } catch let err as NSError {
+                #expect(err.domain == NSPOSIXErrorDomain)
+                #expect(err.code == Int(EACCES))
+            }
+
+            // 5b. Unauthenticated AUTH_SYS against strict Kerberos export MUST be rejected
+            let unauthV4 = NFSClient(configuration: .init(host: krbHost, port: krbPort, version: .v4, timeout: 15))
+            do {
+                try await unauthV4.mount(exportPath: krbExport)
+                Issue.record("Expected unauthenticated AUTH_SYS mount on Kerberos-only export to fail")
+            } catch {
+                // Expected WRONGSEC / EACCES
+            }
+
+            // 5c. Full matrix: [.krb5, .krb5i, .krb5p, .auto] across BOTH NFSv3 (if mountPort present) and NFSv4.1!
+            for sec in [NFSKerberosSecurity.krb5, .krb5i, .krb5p, .auto] {
+                let creds = NFSKerberosCredentials(
+                    principal: krbPrincipal,
+                    password: krbPass,
+                    realm: krbRealm,
+                    kdcHost: kdcHost,
+                    kdcPort: kdcPort,
+                    serviceHost: svcHost,
+                    security: sec
+                )
+
+                if let krbMountPort {
+                    let v3Krb = NFSClient(configuration: .init(
+                        host: krbHost,
+                        port: krbPort,
+                        mountPort: krbMountPort,
+                        version: .v3,
+                        timeout: 20,
+                        kerberos: creds
+                    ))
+                    try await v3Krb.mount(exportPath: krbV3Export)
+                    let activeSec = await v3Krb.negotiatedKerberosSecurity
+                    if sec != .auto {
+                        #expect(activeSec == sec)
+                    } else {
+                        #expect(activeSec != nil)
+                    }
+                    try await verifyLiveOperations(client: v3Krb, tag: "v3-\(sec.rawValue)")
+                    await v3Krb.unmount()
+                }
+
+                let v4Krb = NFSClient(configuration: .init(
+                    host: krbHost,
+                    port: krbPort,
+                    version: .v4,
+                    timeout: 20,
+                    kerberos: creds
+                ))
+                try await v4Krb.mount(exportPath: krbExport)
+                let activeV4Sec = await v4Krb.negotiatedKerberosSecurity
+                if sec != .auto {
+                    #expect(activeV4Sec == sec)
+                } else {
+                    #expect(activeV4Sec != nil)
+                }
+                try await verifyLiveOperations(client: v4Krb, tag: "v41-\(sec.rawValue)")
+                await v4Krb.unmount()
+            }
+
+            // 5d. Strict krb5p-only export: .auto MUST negotiate .krb5p via MOUNT auth_flavors (v3) & OP_SECINFO (v4)!
+            if let pOnlyV4 = env["NFSKIT_LIVE_KRB_PONLY_EXPORT"], !pOnlyV4.isEmpty {
+                let autoCreds = NFSKerberosCredentials(
+                    principal: krbPrincipal,
+                    password: krbPass,
+                    realm: krbRealm,
+                    kdcHost: kdcHost,
+                    kdcPort: kdcPort,
+                    serviceHost: svcHost,
+                    security: .auto
+                )
+                if let krbMountPort, let pOnlyV3 = env["NFSKIT_LIVE_KRB_PONLY_V3_EXPORT"] {
+                    let v3Auto = NFSClient(configuration: .init(
+                        host: krbHost,
+                        port: krbPort,
+                        mountPort: krbMountPort,
+                        version: .v3,
+                        timeout: 20,
+                        kerberos: autoCreds
+                    ))
+                    try await v3Auto.mount(exportPath: pOnlyV3)
+                    #expect(await v3Auto.negotiatedKerberosSecurity == .krb5p)
+                    let items = try await v3Auto.listDirectory("/")
+                    #expect(!items.isEmpty)
+                    await v3Auto.unmount()
+                }
+
+                let v4Auto = NFSClient(configuration: .init(
+                    host: krbHost,
+                    port: krbPort,
+                    version: .v4,
+                    timeout: 20,
+                    kerberos: autoCreds
+                ))
+                try await v4Auto.mount(exportPath: pOnlyV4)
+                #expect(await v4Auto.negotiatedKerberosSecurity == .krb5p)
+                let v4Items = try await v4Auto.listDirectory("/")
+                #expect(!v4Items.isEmpty)
+                await v4Auto.unmount()
+            }
         }
     }
 

@@ -23,7 +23,6 @@ public struct RPCUnixAuth: Sendable, Equatable {
     public func encodedBody() -> Data {
         var w = XDRWriter(capacity: 64)
         w.writeUInt32(UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)))
-        // RFC 5531 limits machinename in authsys_parms to 255 bytes
         let safeHost = String(machineName.prefix(64))
         w.writeString(safeHost)
         w.writeUInt32(uid)
@@ -33,7 +32,7 @@ public struct RPCUnixAuth: Sendable, Equatable {
     }
 }
 
-/// RFC 5531 ONC RPC v2 Call and Reply message framing.
+/// RFC 5531 / RFC 2203 ONC RPC v2 Call and Reply message framing.
 public enum ONCRPCMessage {
     public static let rpcVersion: UInt32 = 2
     public static let msgTypeCall: UInt32 = 0
@@ -41,6 +40,56 @@ public enum ONCRPCMessage {
 
     public static let authNone: UInt32 = 0
     public static let authSys: UInt32 = 1
+    public static let authGSS: UInt32 = 6
+
+    /// Encodes `[xid || CALL(0) || rpcvers(2) || prog || vers || proc || cred_flavor || opaque(cred_body)]`
+    /// covered by the RFC 2203 §5.3.3.1 `RPCSEC_GSS` Call header MIC verifier.
+    public static func encodeCallHeaderThroughCred(
+        xid: UInt32,
+        program: UInt32,
+        version: UInt32,
+        procedure: UInt32,
+        credFlavor: UInt32,
+        credBody: Data
+    ) -> Data {
+        var w = XDRWriter(capacity: 32 + credBody.count)
+        w.writeUInt32(xid)
+        w.writeUInt32(msgTypeCall)
+        w.writeUInt32(rpcVersion)
+        w.writeUInt32(program)
+        w.writeUInt32(version)
+        w.writeUInt32(procedure)
+        w.writeUInt32(credFlavor)
+        w.writeOpaque(credBody)
+        return w.data
+    }
+
+    public static func encodeRawCall(
+        xid: UInt32,
+        program: UInt32,
+        version: UInt32,
+        procedure: UInt32,
+        credFlavor: UInt32,
+        credBody: Data,
+        verfFlavor: UInt32,
+        verfBody: Data,
+        arguments: Data
+    ) -> Data {
+        let header = encodeCallHeaderThroughCred(
+            xid: xid,
+            program: program,
+            version: version,
+            procedure: procedure,
+            credFlavor: credFlavor,
+            credBody: credBody
+        )
+        var w = XDRWriter(capacity: header.count + 12 + verfBody.count + arguments.count)
+        w.writeRawBytes(header)
+        w.writeUInt32(verfFlavor)
+        w.writeOpaque(verfBody)
+        w.writeRawBytes(arguments)
+        return w.data
+    }
 
     public static func encodeCall(
         xid: UInt32,
@@ -50,30 +99,23 @@ public enum ONCRPCMessage {
         auth: RPCUnixAuth?,
         arguments: Data
     ) -> Data {
-        var w = XDRWriter(capacity: 96 + arguments.count)
-        w.writeUInt32(xid)
-        w.writeUInt32(msgTypeCall)
-        w.writeUInt32(rpcVersion)
-        w.writeUInt32(program)
-        w.writeUInt32(version)
-        w.writeUInt32(procedure)
-
-        if let auth {
-            w.writeUInt32(authSys)
-            w.writeOpaque(auth.encodedBody())
-        } else {
-            w.writeUInt32(authNone)
-            w.writeOpaque(Data())
-        }
-        // Verifier: AUTH_NONE
-        w.writeUInt32(authNone)
-        w.writeOpaque(Data())
-        w.writeRawBytes(arguments)
-        return w.data
+        encodeRawCall(
+            xid: xid,
+            program: program,
+            version: version,
+            procedure: procedure,
+            credFlavor: auth != nil ? authSys : authNone,
+            credBody: auth?.encodedBody() ?? Data(),
+            verfFlavor: authNone,
+            verfBody: Data(),
+            arguments: arguments
+        )
     }
 
     public struct DecodedReply: Sendable {
         public let xid: UInt32
+        public let verifierFlavor: UInt32
+        public let verifierBody: Data
         public let payload: Data
     }
 
@@ -86,7 +128,6 @@ public enum ONCRPCMessage {
         }
         let replyStat = try r.readUInt32()
         if replyStat != 0 {
-            // MSG_DENIED (1)
             let rejectStat = try r.readUInt32()
             if rejectStat == 0 {
                 let low = try r.readUInt32()
@@ -94,18 +135,22 @@ public enum ONCRPCMessage {
                 throw NFSError.rpcFailure("RPC version mismatch (server supports \(low)...\(high))")
             } else {
                 let authStat = try r.readUInt32()
-                throw NFSError.transportError("RPC authentication rejected (auth_stat=\(authStat))", posixCode: EACCES)
+                throw NFSError.rpcAuthError(authStat)
             }
         }
-        // Verifier (flavor + body)
-        _ = try r.readUInt32()
-        _ = try r.readOpaque(maxLength: 400)
+        let verfFlavor = try r.readUInt32()
+        let verfBody = try r.readOpaque(maxLength: 4096)
 
         let acceptStat = try r.readUInt32()
         switch acceptStat {
         case 0: // SUCCESS
             let start = record.startIndex + r.offset
-            return DecodedReply(xid: xid, payload: Data(record[start..<record.endIndex]))
+            return DecodedReply(
+                xid: xid,
+                verifierFlavor: verfFlavor,
+                verifierBody: verfBody,
+                payload: Data(record[start..<record.endIndex])
+            )
         case 1: // PROG_UNAVAIL
             throw NFSError.transportError("RPC program unavailable", posixCode: EOPNOTSUPP)
         case 2: // PROG_MISMATCH

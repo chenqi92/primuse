@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import PrimuseKit
+import NFSKit; import PrimuseKit
 
 enum NFSSelectionPathCodec {
     struct SelectionPath: Sendable {
@@ -131,6 +131,7 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
     private let port: Int?
     private let configuredExportPath: String?
     private let nfsVersion: NFSVersion
+    private let kerberos: NFSKerberosCredentials?
     private var client: (any NFSClientBackend)?
     private var activeVersion: NFSVersion?
     private var connectedExportPath: String?
@@ -158,16 +159,15 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
     private static let metadataIdleTimeout: TimeInterval = 60
 
     init(
-        sourceID: String,
-        host: String,
-        port: Int? = nil,
-        exportPath: String? = nil,
-        nfsVersion: NFSVersion = .auto
+        sourceID: String, host: String, port: Int? = nil,
+        exportPath: String? = nil, nfsVersion: NFSVersion = .auto,
+        kerberos: NFSKerberosCredentials? = nil
     ) {
         self.sourceID = sourceID
         self.host = host
         self.port = port
         self.nfsVersion = nfsVersion
+        self.kerberos = kerberos
         let normalizedExport = exportPath?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.configuredExportPath = normalizedExport?.isEmpty == false
             ? NFSSelectionPathCodec.normalizedExportPath(normalizedExport!)
@@ -503,11 +503,11 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
             metadataVersion = version
         }
         if metadataSlots.count < Self.metadataClientLimit {
-            let host = host, port = port, sourceID = sourceID
+            let host = host, port = port, sourceID = sourceID, kerberos = kerberos
             let slot = MetadataClientSlot(task: Task {
                 let client: any NFSClientBackend = version == .v4
-                    ? NFSv4ClientBackend(host: host, port: port, sourceID: sourceID + ".meta")
-                    : NFSv3ClientBackend(host: host, sourceID: sourceID + ".meta")
+                    ? NFSv4ClientBackend(host: host, port: port, sourceID: sourceID + ".meta", kerberos: kerberos)
+                    : NFSv3ClientBackend(host: host, sourceID: sourceID + ".meta", kerberos: kerberos)
                 do {
                     try await client.connect(exportPath: exportPath)
                 } catch {
@@ -648,11 +648,11 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
             throw SourceError.connectionFailed("Invalid NFS host")
         }
         if version == .v4 {
-            return NFSv4ClientBackend(host: host, port: port, sourceID: sourceID)
+            return NFSv4ClientBackend(host: host, port: port, sourceID: sourceID, kerberos: kerberos)
         }
         // NFSv3 discovers its MOUNT and NFS service ports through rpcbind;
         // only the v4 backend applies the explicitly configured NFS port.
-        return NFSv3ClientBackend(host: host, sourceID: sourceID)
+        return NFSv3ClientBackend(host: host, sourceID: sourceID, kerberos: kerberos)
     }
 
     private func loadExports(forceRefresh: Bool = false) async throws -> [String] {

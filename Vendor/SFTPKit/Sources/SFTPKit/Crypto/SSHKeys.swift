@@ -80,6 +80,21 @@ public struct SSHHostPublicKey: Sendable, Equatable {
             }
             return SecKeyVerifySignature(secKey, secAlg, message as CFData, sigBody as CFData, &cfErr)
 
+        case "ssh-dss":
+            guard sigAlg == "ssh-dss" else { return false }
+            let p = try kr.readPositiveMPInt(maxLength: 1024)
+            let q = try kr.readPositiveMPInt(maxLength: 64)
+            let g = try kr.readPositiveMPInt(maxLength: 1024)
+            let y = try kr.readPositiveMPInt(maxLength: 1024)
+            return try SSHModMath.verifyDSA(
+                pBytes: p,
+                qBytes: q,
+                gBytes: g,
+                yBytes: y,
+                signatureRS: sigBody,
+                message: message
+            )
+
         default:
             throw SFTPError.keyExchangeFailed("Unsupported host key type \(keyType)")
         }
@@ -110,6 +125,7 @@ public struct SSHPrivateKey: Sendable {
         case ecdsaP384
         case ecdsaP521
         case rsa
+        case dsa
     }
 
     enum Backing: Sendable {
@@ -118,6 +134,7 @@ public struct SSHPrivateKey: Sendable {
         case ecdsaP384(P384.Signing.PrivateKey)
         case ecdsaP521(P521.Signing.PrivateKey)
         case rsa(pkcs1PrivateDER: Data, modulus: Data, exponent: Data)
+        case dsa(p: Data, q: Data, g: Data, y: Data, x: Data)
     }
 
     let backing: Backing
@@ -131,6 +148,7 @@ public struct SSHPrivateKey: Sendable {
         case .ecdsaP384: self.kind = .ecdsaP384
         case .ecdsaP521: self.kind = .ecdsaP521
         case .rsa: self.kind = .rsa
+        case .dsa: self.kind = .dsa
         }
     }
 
@@ -160,6 +178,17 @@ public struct SSHPrivateKey: Sendable {
             )
             return try parsePKCS1RSAPrivateDER(der)
         }
+        if trimmed.contains("-----BEGIN DSA PRIVATE KEY-----") {
+            if trimmed.contains("ENCRYPTED") {
+                throw SFTPError.unsupportedKeyFormat("Legacy encrypted PEM DSA key requires OpenSSH format")
+            }
+            let der = try extractPEMBody(
+                from: trimmed,
+                header: "-----BEGIN DSA PRIVATE KEY-----",
+                footer: "-----END DSA PRIVATE KEY-----"
+            )
+            return try parseOpenSSLDSAPrivateDER(der)
+        }
         if trimmed.contains("-----BEGIN EC PRIVATE KEY-----") {
             if let p256 = try? P256.Signing.PrivateKey(pemRepresentation: trimmed) {
                 return SSHPrivateKey(backing: .ecdsaP256(p256))
@@ -187,6 +216,9 @@ public struct SSHPrivateKey: Sendable {
                 header: "-----BEGIN PRIVATE KEY-----",
                 footer: "-----END PRIVATE KEY-----"
             )
+            if let pkcs8DSA = try? parsePKCS8DSAPrivateDER(der) {
+                return pkcs8DSA
+            }
             let inner = try DERBuilder.unwrapPKCS8PrivateKeyOctetString(der)
             if inner.count == 34,
                inner[inner.startIndex] == 0x04,
@@ -217,6 +249,8 @@ public struct SSHPrivateKey: Sendable {
                 if algs.contains("ssh-rsa") { return "ssh-rsa" }
             }
             return "rsa-sha2-256"
+        case .dsa:
+            return "ssh-dss"
         }
     }
 
@@ -244,6 +278,12 @@ public struct SSHPrivateKey: Sendable {
             w.writeString("ssh-rsa")
             w.writeMPInt(e)
             w.writeMPInt(n)
+        case .dsa(let p, let q, let g, let y, _):
+            w.writeString("ssh-dss")
+            w.writeMPInt(p)
+            w.writeMPInt(q)
+            w.writeMPInt(g)
+            w.writeMPInt(y)
         }
         return w.data
     }
@@ -291,6 +331,14 @@ public struct SSHPrivateKey: Sendable {
                 throw SFTPError.unsupportedKeyFormat("SecKey RSA signing failed")
             }
             sigWriter.writeString(algorithm)
+            sigWriter.writeDataString(rawSig)
+
+        case .dsa(let p, let q, let g, _, let x):
+            guard algorithm == "ssh-dss" else {
+                throw SFTPError.unsupportedKeyFormat("Unsupported DSA signature algorithm \(algorithm)")
+            }
+            let rawSig = try SSHModMath.signDSA(pBytes: p, qBytes: q, gBytes: g, xBytes: x, message: payload)
+            sigWriter.writeString("ssh-dss")
             sigWriter.writeDataString(rawSig)
         }
         return sigWriter.data
@@ -356,12 +404,21 @@ public struct SSHPrivateKey: Sendable {
             case "aes256-ctr":
                 let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 32 + 16, rounds: rounds)
                 privateBlock = try AESBlockContext.decryptAESCTR(ciphertext: encryptedPrivate, key: keyAndIV.prefix(32), iv: keyAndIV.suffix(16))
+            case "aes192-ctr":
+                let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 24 + 16, rounds: rounds)
+                privateBlock = try AESBlockContext.decryptAESCTR(ciphertext: encryptedPrivate, key: keyAndIV.prefix(24), iv: keyAndIV.suffix(16))
             case "aes128-ctr":
                 let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 16 + 16, rounds: rounds)
                 privateBlock = try AESBlockContext.decryptAESCTR(ciphertext: encryptedPrivate, key: keyAndIV.prefix(16), iv: keyAndIV.suffix(16))
             case "aes256-cbc":
                 let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 32 + 16, rounds: rounds)
                 privateBlock = try AESBlockContext.decryptAESCBC(ciphertext: encryptedPrivate, key: keyAndIV.prefix(32), iv: keyAndIV.suffix(16))
+            case "aes192-cbc":
+                let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 24 + 16, rounds: rounds)
+                privateBlock = try AESBlockContext.decryptAESCBC(ciphertext: encryptedPrivate, key: keyAndIV.prefix(24), iv: keyAndIV.suffix(16))
+            case "aes128-cbc":
+                let keyAndIV = try BcryptPBKDF.deriveKey(passphrase: passphrase, salt: salt, outputLength: 16 + 16, rounds: rounds)
+                privateBlock = try AESBlockContext.decryptAESCBC(ciphertext: encryptedPrivate, key: keyAndIV.prefix(16), iv: keyAndIV.suffix(16))
             default:
                 throw SFTPError.unsupportedKeyFormat("Unsupported OpenSSH key cipher \(cipherName)")
             }
@@ -427,9 +484,80 @@ public struct SSHPrivateKey: Sendable {
             try validateRSASecKey(pkcs1)
             return SSHPrivateKey(backing: .rsa(pkcs1PrivateDER: pkcs1, modulus: n, exponent: e))
 
+        case "ssh-dss":
+            let p = try pr.readPositiveMPInt(maxLength: 1024)
+            let q = try pr.readPositiveMPInt(maxLength: 64)
+            let g = try pr.readPositiveMPInt(maxLength: 1024)
+            let y = try pr.readPositiveMPInt(maxLength: 1024)
+            let x = try pr.readPositiveMPInt(maxLength: 64)
+            return SSHPrivateKey(backing: .dsa(p: p, q: q, g: g, y: y, x: x))
+
         default:
             throw SFTPError.unsupportedKeyFormat("Unsupported OpenSSH key type \(keyType)")
         }
+    }
+
+    private static func parseOpenSSLDSAPrivateDER(_ der: Data) throws -> SSHPrivateKey {
+        var off = 0
+        let seq = try DERBuilder.readTLV(der, offset: &off)
+        guard seq.tag == 0x30 else { throw SFTPError.unsupportedKeyFormat("Expected OpenSSL DSA SEQUENCE") }
+        var inner = 0
+        _ = try DERBuilder.readTLV(seq.value, offset: &inner) // version (0)
+        let pTLV = try DERBuilder.readTLV(seq.value, offset: &inner)
+        let qTLV = try DERBuilder.readTLV(seq.value, offset: &inner)
+        let gTLV = try DERBuilder.readTLV(seq.value, offset: &inner)
+        let yTLV = try DERBuilder.readTLV(seq.value, offset: &inner)
+        let xTLV = try DERBuilder.readTLV(seq.value, offset: &inner)
+        guard pTLV.tag == 0x02, qTLV.tag == 0x02, gTLV.tag == 0x02, yTLV.tag == 0x02, xTLV.tag == 0x02 else {
+            throw SFTPError.unsupportedKeyFormat("Expected DSA DER INTEGER parameters")
+        }
+        return SSHPrivateKey(backing: .dsa(
+            p: Data(pTLV.value.drop(while: { $0 == 0 })),
+            q: Data(qTLV.value.drop(while: { $0 == 0 })),
+            g: Data(gTLV.value.drop(while: { $0 == 0 })),
+            y: Data(yTLV.value.drop(while: { $0 == 0 })),
+            x: Data(xTLV.value.drop(while: { $0 == 0 }))
+        ))
+    }
+
+    private static func parsePKCS8DSAPrivateDER(_ der: Data) throws -> SSHPrivateKey {
+        // id-dsa OID: 1.2.840.10040.4.1 -> 06 07 2A 86 48 CE 38 04 01
+        let dsaOIDValue = Data([0x2A, 0x86, 0x48, 0xCE, 0x38, 0x04, 0x01])
+        var off = 0
+        let seq = try DERBuilder.readTLV(der, offset: &off)
+        guard seq.tag == 0x30 else { throw SFTPError.unsupportedKeyFormat("Not PKCS#8") }
+        var inner = 0
+        _ = try DERBuilder.readTLV(seq.value, offset: &inner) // version
+        let algSeq = try DERBuilder.readTLV(seq.value, offset: &inner)
+        guard algSeq.tag == 0x30 else { throw SFTPError.unsupportedKeyFormat("Missing AlgorithmIdentifier") }
+        var algOff = 0
+        let oid = try DERBuilder.readTLV(algSeq.value, offset: &algOff)
+        guard oid.tag == 0x06, oid.value == dsaOIDValue else {
+            throw SFTPError.unsupportedKeyFormat("Not PKCS#8 DSA")
+        }
+        let paramsSeq = try DERBuilder.readTLV(algSeq.value, offset: &algOff)
+        guard paramsSeq.tag == 0x30 else { throw SFTPError.unsupportedKeyFormat("Missing DSAParameters") }
+        var pOff = 0
+        let pTLV = try DERBuilder.readTLV(paramsSeq.value, offset: &pOff)
+        let qTLV = try DERBuilder.readTLV(paramsSeq.value, offset: &pOff)
+        let gTLV = try DERBuilder.readTLV(paramsSeq.value, offset: &pOff)
+        let oct = try DERBuilder.readTLV(seq.value, offset: &inner)
+        guard oct.tag == 0x04 else { throw SFTPError.unsupportedKeyFormat("Missing PKCS#8 OCTET STRING") }
+        var xOff = 0
+        let xTLV = try DERBuilder.readTLV(oct.value, offset: &xOff)
+        guard pTLV.tag == 0x02, qTLV.tag == 0x02, gTLV.tag == 0x02, xTLV.tag == 0x02 else {
+            throw SFTPError.unsupportedKeyFormat("Invalid PKCS#8 DSA INTEGERs")
+        }
+        let p = Data(pTLV.value.drop(while: { $0 == 0 }))
+        let q = Data(qTLV.value.drop(while: { $0 == 0 }))
+        let g = Data(gTLV.value.drop(while: { $0 == 0 }))
+        let x = Data(xTLV.value.drop(while: { $0 == 0 }))
+        let montP = try SSHModMath.MontgomeryModulus(SSHModMath.BigUInt(bigEndianBytes: p))
+        let y = montP.modPow(
+            base: SSHModMath.BigUInt(bigEndianBytes: g),
+            exponent: SSHModMath.BigUInt(bigEndianBytes: x)
+        ).bigEndianBytes
+        return SSHPrivateKey(backing: .dsa(p: p, q: q, g: g, y: y, x: x))
     }
 
     private static func parsePKCS1RSAPrivateDER(_ der: Data) throws -> SSHPrivateKey {

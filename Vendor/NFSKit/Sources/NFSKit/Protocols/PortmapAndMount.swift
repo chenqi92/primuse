@@ -107,6 +107,11 @@ public enum MountV3Client {
         }
     }
 
+    public struct MountResult: Sendable {
+        public let rootFH: Data
+        public let authFlavors: [UInt32]
+    }
+
     public static func mount(
         host: String,
         mountPort: UInt16,
@@ -115,8 +120,84 @@ public enum MountV3Client {
         timeout: TimeInterval,
         transportFactory: NFSTransportFactory
     ) async throws -> Data {
+        try await mountWithFlavors(
+            host: host,
+            mountPort: mountPort,
+            exportPath: exportPath,
+            auth: auth,
+            kerberos: nil,
+            timeout: timeout,
+            transportFactory: transportFactory
+        ).rootFH
+    }
+
+    public static func mountWithFlavors(
+        host: String,
+        mountPort: UInt16,
+        exportPath: String,
+        auth: RPCUnixAuth,
+        kerberos: NFSKerberosCredentials?,
+        timeout: TimeInterval,
+        transportFactory: NFSTransportFactory
+    ) async throws -> MountResult {
+        do {
+            return try await performMountRPC(
+                host: host,
+                mountPort: mountPort,
+                exportPath: exportPath,
+                auth: auth,
+                gssSecurity: nil,
+                kerberos: nil,
+                timeout: timeout,
+                transportFactory: transportFactory
+            )
+        } catch let NFSError.rpcAuthError(stat) where stat == 5 && (kerberos != nil || RPCSECGSSSession.hasSystemKerberosTicket()) {
+            // MOUNT daemon itself requires RPCSEC_GSS (AUTH_TOOWEAK = 5)
+            let sec: NFSKerberosSecurity = {
+                if let s = kerberos?.security, s != .auto { return s }
+                return .krb5
+            }()
+            return try await performMountRPC(
+                host: host,
+                mountPort: mountPort,
+                exportPath: exportPath,
+                auth: auth,
+                gssSecurity: sec,
+                kerberos: kerberos,
+                timeout: timeout,
+                transportFactory: transportFactory
+            )
+        }
+    }
+
+    private static func performMountRPC(
+        host: String,
+        mountPort: UInt16,
+        exportPath: String,
+        auth: RPCUnixAuth,
+        gssSecurity: NFSKerberosSecurity?,
+        kerberos: NFSKerberosCredentials?,
+        timeout: TimeInterval,
+        transportFactory: NFSTransportFactory
+    ) async throws -> MountResult {
         let rpc = NFSRPCConnection(transport: transportFactory(host, mountPort))
         do {
+            try await rpc.connect()
+            var gss: RPCSECGSSSession?
+            if let gssSecurity {
+                let session = try RPCSECGSSSession(security: gssSecurity)
+                try await session.establish(
+                    on: rpc,
+                    nfsServerHost: host,
+                    program: program,
+                    version: version,
+                    credentials: kerberos,
+                    timeout: timeout,
+                    transportFactory: transportFactory
+                )
+                await rpc.installGSSSession(session)
+                gss = session
+            }
             var args = XDRWriter(capacity: 128)
             args.writeString(exportPath)
             let reply = try await rpc.call(
@@ -127,6 +208,9 @@ public enum MountV3Client {
                 arguments: args.data,
                 timeout: timeout
             )
+            if let gss {
+                await gss.destroy(on: rpc, program: program, version: version, timeout: min(3, timeout))
+            }
             await rpc.close()
 
             var reader = XDRReader(data: reply)
@@ -135,8 +219,8 @@ public enum MountV3Client {
                 throw NFSError.mountStatus(status, detail: "mount \(exportPath) on \(host)")
             }
             let rootFH = try reader.readOpaque(maxLength: 64)
-            // Ignore auth_flavors<>; AUTH_UNIX is already used
-            return rootFH
+            let flavors = (try? reader.readUInt32Array(maxElements: 32)) ?? []
+            return MountResult(rootFH: rootFH, authFlavors: flavors)
         } catch {
             await rpc.close()
             throw error

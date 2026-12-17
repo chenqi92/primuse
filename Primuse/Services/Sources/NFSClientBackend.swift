@@ -1,4 +1,5 @@
 import Foundation
+import NFSKit
 import PrimuseKit
 
 struct NFSRemoteEntry: Sendable {
@@ -29,7 +30,7 @@ final class NFSv3ClientBackend: NFSClientBackend {
     private let host: String
     private let session: LibNFSSession
 
-    init(host: String, sourceID: String) {
+    init(host: String, sourceID: String, kerberos: NFSKerberosCredentials? = nil) {
         let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         self.host = host
         self.session = LibNFSSession(
@@ -37,7 +38,8 @@ final class NFSv3ClientBackend: NFSClientBackend {
                 host: host,
                 port: nil,
                 version: .v3,
-                timeout: RemoteRequestDeadline.standardStallTimeout
+                timeout: RemoteRequestDeadline.standardStallTimeout,
+                kerberos: kerberos
             ),
             label: "v3.\(sourceID)"
         )
@@ -106,13 +108,14 @@ final class NFSv3ClientBackend: NFSClientBackend {
 final class NFSv4ClientBackend: NFSClientBackend {
     private let session: LibNFSSession
 
-    init(host: String, port: Int?, sourceID: String) {
+    init(host: String, port: Int?, sourceID: String, kerberos: NFSKerberosCredentials? = nil) {
         self.session = LibNFSSession(
             configuration: .init(
                 host: host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
                 port: port,
                 version: .v4,
-                timeout: 30
+                timeout: 30,
+                kerberos: kerberos
             ),
             label: "v4.\(sourceID)"
         )

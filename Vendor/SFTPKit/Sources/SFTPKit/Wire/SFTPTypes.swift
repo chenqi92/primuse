@@ -283,8 +283,50 @@ public struct SFTPOpenFlags: OptionSet, Sendable {
 
 /// Cipher ordering preference for SSH transport negotiation.
 public enum SFTPCipherPreference: Sendable, Equatable {
-    /// Advertises AES-GCM first followed by AES-CTR + HMAC-SHA2/SHA1 (automatically negotiates with both OpenSSH and Dropbear in 1 handshake).
+    /// Advertises AES-GCM first followed by AES-CTR + HMAC-SHA2 (automatically negotiates with both OpenSSH and Dropbear in 1 handshake).
     case automatic
-    /// Advertises AES-128-CTR / AES-256-CTR ahead of AES-GCM (for forced CTR testing or legacy appliances).
+    /// Advertises AES-128/192/256-CTR ahead of AES-GCM (for forced CTR testing or legacy appliances).
     case preferAESCTR
+}
+
+/// Policy controlling whether RFC 9142-deprecated legacy SSH algorithms (`diffie-hellman-group14-sha1`,
+/// `diffie-hellman-group1-sha1`, `diffie-hellman-group-exchange-*`, `aes*-cbc`, `3des-cbc`, `hmac-sha1`, `ssh-rsa`, `ssh-dss`)
+/// are offered on demand when connecting to 15+ year old heterogeneous routers or NAS appliances.
+public enum SFTPLegacyAlgorithmPolicy: Sendable, Equatable {
+    /// Default: offers strictly modern RFC 9142 / 8268 / 8332 algorithms on the initial handshake so modern servers
+    /// never see weak algorithms; automatically retries once with legacy algorithms appended ONLY if the initial KEX negotiation fails.
+    case modernWithLegacyFallback
+    /// Rejects servers that do not support modern RFC 9142 / 8268 / 8332 algorithms without retrying.
+    case strictModernOnly
+    /// Includes legacy algorithms at lowest priority on the first handshake attempt.
+    case legacyEnabled
+}
+
+/// Algorithms negotiated during SSH key exchange, exposed for diagnostics and test verification.
+public struct SSHNegotiatedAlgorithms: Sendable, Equatable {
+    public let kex: String
+    public let hostKey: String
+    public let cipherClientToServer: String
+    public let cipherServerToClient: String
+    public let macClientToServer: String
+    public let macServerToClient: String
+    public let usedLegacyFallback: Bool
+
+    public init(
+        kex: String,
+        hostKey: String,
+        cipherClientToServer: String,
+        cipherServerToClient: String,
+        macClientToServer: String,
+        macServerToClient: String,
+        usedLegacyFallback: Bool
+    ) {
+        self.kex = kex
+        self.hostKey = hostKey
+        self.cipherClientToServer = cipherClientToServer
+        self.cipherServerToClient = cipherServerToClient
+        self.macClientToServer = macClientToServer
+        self.macServerToClient = macServerToClient
+        self.usedLegacyFallback = usedLegacyFallback
+    }
 }

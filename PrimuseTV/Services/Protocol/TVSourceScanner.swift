@@ -503,6 +503,7 @@ enum TVS3PathPolicy {
 /// 认得的 `nfs::<export>::<相对路径>` 形式,这样扫描出来的歌能直接被播放侧解析。
 /// 子路径和修改时间沿用之前 NFSKit 的算法,已扫描的歌不会被当成新文件。
 actor TVNFSLister: TVDirectoryLister {
+    private let source: MusicSource
     private let host: String
     private let configuredExport: String?
     private var session: LibNFSSession?
@@ -514,7 +515,7 @@ actor TVNFSLister: TVDirectoryLister {
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         guard !host.isEmpty else { return nil }
         guard (source.nfsVersion ?? .auto).canStartWithV3OnlyBackend else { return nil }
-        self.host = host
+        self.source = source; self.host = host
         let export = (source.basePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.configuredExport = export.isEmpty ? nil : export
     }
@@ -583,10 +584,9 @@ actor TVNFSLister: TVDirectoryLister {
     private func connect(to export: String) async throws -> LibNFSSession {
         let session = self.session ?? LibNFSSession(
             configuration: .init(
-                host: host,
-                port: nil,
-                version: .v3,
-                timeout: RemoteRequestDeadline.standardStallTimeout
+                host: host, port: nil, version: .v3,
+                timeout: RemoteRequestDeadline.standardStallTimeout,
+                kerberos: LibNFSSession.kerberosCredentials(for: source)
             ),
             label: "tv.lister"
         )

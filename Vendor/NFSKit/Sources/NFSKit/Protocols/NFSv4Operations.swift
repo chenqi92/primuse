@@ -26,6 +26,7 @@ actor NFSv4Session {
     static let opRenew: UInt32              = 30
     static let opRestorefh: UInt32          = 31
     static let opSavefh: UInt32             = 32
+    static let opSecinfo: UInt32            = 33
     static let opSetattr: UInt32            = 34
     static let opSetclientid: UInt32        = 35
     static let opSetclientidConfirm: UInt32 = 36
@@ -33,6 +34,7 @@ actor NFSv4Session {
     static let opExchangeID: UInt32         = 42
     static let opCreateSession: UInt32      = 43
     static let opDestroySession: UInt32     = 44
+    static let opSecinfoNoName: UInt32      = 52
     static let opSequence: UInt32           = 53
     static let opDestroyClientID: UInt32    = 57
     static let opReclaimComplete: UInt32    = 58
@@ -116,9 +118,77 @@ actor NFSv4Session {
                 _ = try? await rawCompound(minor: 1, opCount: 1, opsData: cw.data, operation: "destroy_clientid")
             }
         }
+        if let gss = await rpc.activeGSSSession {
+            await gss.destroy(on: rpc, program: Self.program, version: Self.version, timeout: min(3, timeout))
+        }
         sessionID = nil
         exportFH = nil
         await rpc.close()
+    }
+
+    /// Queries RFC 7530 §16.31 `SECINFO` (or RFC 8881 §18.45 `SECINFO_NO_NAME` for `/`) to discover server-preferred Kerberos flavors.
+    func querySecinfoKerberosFlavors(exportPath: String) async throws -> [NFSKerberosSecurity] {
+        try await rpc.connect()
+        try await establishSession()
+
+        let comps = exportPath
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+
+        var w = XDRWriter(capacity: 128)
+        w.writeUInt32(Self.opPutrootfh)
+        let opCount: UInt32
+        let expectOp: UInt32
+
+        if let last = comps.last {
+            for parent in comps.dropLast() {
+                w.writeUInt32(Self.opLookup)
+                w.writeString(parent)
+            }
+            w.writeUInt32(Self.opSecinfo)
+            w.writeString(last)
+            opCount = UInt32(2 + comps.count - 1)
+            expectOp = Self.opSecinfo
+        } else if minorVersion == 1 {
+            w.writeUInt32(Self.opSecinfoNoName)
+            w.writeUInt32(0) // SECINFO_STYLE4_CURRENT_FH
+            opCount = 2
+            expectOp = Self.opSecinfoNoName
+        } else {
+            return []
+        }
+
+        var r = try await compound(opCount: opCount, opsData: w.data, operation: "secinfo")
+        try expectOpResult(&r, expectedOp: Self.opPutrootfh, operation: "putrootfh")
+        if !comps.isEmpty {
+            for _ in comps.dropLast() {
+                try expectOpResult(&r, expectedOp: Self.opLookup, operation: "lookup")
+            }
+        }
+        try expectOpResult(&r, expectedOp: expectOp, operation: "secinfo")
+
+        let entryCount = try r.readUInt32()
+        let rawKrb5OID = Data([0x2A, 0x86, 0x48, 0x86, 0xF7, 0x12, 0x01, 0x02, 0x02])
+        var flavors: [NFSKerberosSecurity] = []
+        for _ in 0..<min(entryCount, 16) {
+            let flavor = try r.readUInt32()
+            if flavor == RPCSECGSSSession.authFlavor {
+                let oid = try r.readOpaque(maxLength: 128)
+                _ = try r.readUInt32() // qop
+                let svc = try r.readUInt32()
+                if oid == rawKrb5OID || oid == KerberosASN1.krb5MechOIDTLV {
+                    switch svc {
+                    case 1 where !flavors.contains(.krb5):  flavors.append(.krb5)
+                    case 2 where !flavors.contains(.krb5i): flavors.append(.krb5i)
+                    case 3 where !flavors.contains(.krb5p): flavors.append(.krb5p)
+                    default: break
+                    }
+                }
+            } else if let mapped = RPCSECGSSSession.security(forPseudoFlavor: flavor), !flavors.contains(mapped) {
+                flavors.append(mapped)
+            }
+        }
+        return flavors
     }
 
     // MARK: - Handshake (NFSv4.1 with automatic fallback to NFSv4.0)

@@ -7,6 +7,8 @@ public struct SFTPClientConfiguration: Sendable {
     public var authentication: SFTPAuthentication
     public var hostKeyValidator: SSHHostKeyValidator
     public var cipherPreference: SFTPCipherPreference
+    /// Controls on-demand fallback to legacy DH / CBC / SHA-1 / DSA algorithms for 15+ year old routers & NAS devices.
+    public var legacyAlgorithmPolicy: SFTPLegacyAlgorithmPolicy
     public var timeout: TimeInterval
     /// Maximum concurrent pipelined `SSH_FXP_READ` / `SSH_FXP_WRITE` chunks per file operation.
     public var maxConcurrentChunks: Int
@@ -19,6 +21,7 @@ public struct SFTPClientConfiguration: Sendable {
         authentication: SFTPAuthentication,
         hostKeyValidator: @escaping SSHHostKeyValidator = { _ in },
         cipherPreference: SFTPCipherPreference = .automatic,
+        legacyAlgorithmPolicy: SFTPLegacyAlgorithmPolicy = .modernWithLegacyFallback,
         timeout: TimeInterval = 20,
         maxConcurrentChunks: Int = 8,
         chunkSize: Int = 65_536
@@ -30,6 +33,7 @@ public struct SFTPClientConfiguration: Sendable {
         self.authentication = authentication
         self.hostKeyValidator = hostKeyValidator
         self.cipherPreference = cipherPreference
+        self.legacyAlgorithmPolicy = legacyAlgorithmPolicy
         self.timeout = max(1, timeout)
         self.maxConcurrentChunks = max(1, min(16, maxConcurrentChunks))
         self.chunkSize = max(4096, min(262_144, chunkSize))
@@ -77,6 +81,7 @@ public actor SFTPClient {
 
     public private(set) var serverProtocolVersion: UInt32 = 3
     public private(set) var serverExtensions: [String: String] = [:]
+    public private(set) var negotiatedAlgorithms: SSHNegotiatedAlgorithms?
 
     public init(
         configuration: SFTPClientConfiguration,
@@ -108,15 +113,33 @@ public actor SFTPClient {
             throw SFTPError.invalidConfiguration("Invalid SFTP endpoint \(configuration.host):\(configuration.port)")
         }
 
+        let initialAllowLegacy = (configuration.legacyAlgorithmPolicy == .legacyEnabled)
+        do {
+            try await establishOnce(allowLegacyAlgorithms: initialAllowLegacy, usedLegacyFallback: false)
+        } catch {
+            guard configuration.legacyAlgorithmPolicy == .modernWithLegacyFallback,
+                  !initialAllowLegacy,
+                  let retryableError = error as? SSHLegacyFallbackSignal else {
+                throw error
+            }
+            _ = retryableError
+            try await establishOnce(allowLegacyAlgorithms: true, usedLegacyFallback: true)
+        }
+    }
+
+    private func establishOnce(allowLegacyAlgorithms: Bool, usedLegacyFallback: Bool) async throws {
         let transport = transportFactory(configuration.host, UInt16(configuration.port))
         let ssh = SSHConnection(
             transport: transport,
             cipherPreference: configuration.cipherPreference,
+            allowLegacyAlgorithms: allowLegacyAlgorithms,
+            usedLegacyFallback: usedLegacyFallback,
             hostKeyValidator: configuration.hostKeyValidator
         )
 
         do {
             try await ssh.establishSFTPSubsystem(authentication: configuration.authentication)
+            self.negotiatedAlgorithms = await ssh.negotiatedAlgorithms
 
             // SFTP protocol negotiation: SSH_FXP_INIT (version 3) -> SSH_FXP_VERSION
             var initPkt = SSHWriter(capacity: 5)
@@ -145,7 +168,11 @@ public actor SFTPClient {
                 await self.runDemuxLoop(ssh: ssh)
             }
         } catch {
+            let canFallback = await ssh.canRetryWithLegacyAlgorithms(after: error)
             await ssh.close()
+            if canFallback && !allowLegacyAlgorithms && configuration.legacyAlgorithmPolicy == .modernWithLegacyFallback {
+                throw SSHLegacyFallbackSignal(underlyingError: error)
+            }
             throw error
         }
     }

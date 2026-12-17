@@ -13,6 +13,8 @@ public struct NFSClientConfiguration: Sendable {
     public var timeout: TimeInterval
     /// Maximum concurrent pipelined RPC `READ` chunks per `read(...)` call.
     public var maxConcurrentReadChunks: Int
+    /// Optional enterprise Kerberos v5 (`RPCSEC_GSS`: `krb5`, `krb5i`, `krb5p`) credentials.
+    public var kerberos: NFSKerberosCredentials?
 
     public init(
         host: String,
@@ -20,7 +22,8 @@ public struct NFSClientConfiguration: Sendable {
         mountPort: Int? = nil,
         version: NFSProtocolVersion = .v3,
         timeout: TimeInterval = 20,
-        maxConcurrentReadChunks: Int = 6
+        maxConcurrentReadChunks: Int = 6,
+        kerberos: NFSKerberosCredentials? = nil
     ) {
         self.host = host
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,6 +33,7 @@ public struct NFSClientConfiguration: Sendable {
         self.version = version
         self.timeout = max(1, timeout)
         self.maxConcurrentReadChunks = max(1, min(16, maxConcurrentReadChunks))
+        self.kerberos = kerberos
     }
 }
 
@@ -50,6 +54,7 @@ public actor NFSClient {
     var active: ActiveBackend?
     var handleCache: [String: Data] = [:]
     var handleCacheOrder: [String] = []
+    public internal(set) var negotiatedKerberosSecurity: NFSKerberosSecurity?
 
     public init(
         configuration: NFSClientConfiguration,
@@ -110,10 +115,19 @@ public actor NFSClient {
     public func unmount() async {
         let current = active
         active = nil
+        negotiatedKerberosSecurity = nil
         clearHandleCache()
         guard let current else { return }
         switch current {
         case .v3(let rpc, _, let mountPort, let exportPath, let auth, _, _):
+            if let gss = await rpc.activeGSSSession {
+                await gss.destroy(
+                    on: rpc,
+                    program: NFSv3Operations.program,
+                    version: NFSv3Operations.version,
+                    timeout: min(3, configuration.timeout)
+                )
+            }
             await rpc.close()
             if mountPort > 0 {
                 await MountV3Client.unmount(

@@ -220,14 +220,29 @@ private final class ConnectContinuationBox: @unchecked Sendable {
 public actor NFSRPCConnection {
     private let transport: any NFSTransport
     private var nextXID: UInt32
-    private var pending: [UInt32: CheckedContinuation<Data, Error>] = [:]
+    private var pending: [UInt32: CheckedContinuation<ONCRPCMessage.DecodedReply, Error>] = [:]
     private var receiveTask: Task<Void, Never>?
     private var isConnected = false
     private var terminalError: Error?
+    private var gssSession: RPCSECGSSSession?
+    private var sendBusy = false
+    private var sendWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(transport: any NFSTransport) {
         self.transport = transport
         self.nextXID = UInt32.random(in: 1...0x7FFF_FFFF)
+    }
+
+    public func installGSSSession(_ session: RPCSECGSSSession?) {
+        self.gssSession = session
+    }
+
+    public var activeGSSSession: RPCSECGSSSession? {
+        gssSession
+    }
+
+    public func allocateNextXID() -> UInt32 {
+        allocateXID()
     }
 
     public func connect() async throws {
@@ -267,6 +282,41 @@ public actor NFSRPCConnection {
             try await connect()
         }
 
+        if let gss = gssSession {
+            await gss.acquireWindowSlot()
+            do {
+                await acquireSendLock()
+                let xid = allocateXID()
+                let built: (seqNum: UInt32, encodedCall: Data)
+                do {
+                    built = try await gss.buildProtectedCall(
+                        xid: xid,
+                        program: program,
+                        version: version,
+                        procedure: procedure,
+                        arguments: arguments
+                    )
+                } catch {
+                    releaseSendLock()
+                    await gss.releaseWindowSlot()
+                    throw error
+                }
+                let reply = try await sendPrebuiltCallHoldingLock(
+                    xid: xid,
+                    encodedCall: built.encodedCall,
+                    timeout: timeout,
+                    operationLabel: "RPCSEC_GSS prog=\(program) v\(version) proc=\(procedure)"
+                )
+                let unwrapped = try await gss.verifyAndUnwrapReply(seqNum: built.seqNum, decodedReply: reply)
+                await gss.releaseWindowSlot()
+                return unwrapped
+            } catch {
+                await gss.releaseWindowSlot()
+                throw error
+            }
+        }
+
+        await acquireSendLock()
         let xid = allocateXID()
         let encoded = ONCRPCMessage.encodeCall(
             xid: xid,
@@ -276,6 +326,79 @@ public actor NFSRPCConnection {
             auth: auth,
             arguments: arguments
         )
+        let reply = try await sendPrebuiltCallHoldingLock(
+            xid: xid,
+            encodedCall: encoded,
+            timeout: timeout,
+            operationLabel: "RPC prog=\(program) v\(version) proc=\(procedure)"
+        )
+        return reply.payload
+    }
+
+    public func callRawAuth(
+        program: UInt32,
+        version: UInt32,
+        procedure: UInt32,
+        credFlavor: UInt32,
+        credBody: Data,
+        verfFlavor: UInt32,
+        verfBody: Data,
+        arguments: Data,
+        timeout: TimeInterval = 20
+    ) async throws -> ONCRPCMessage.DecodedReply {
+        try Task.checkCancellation()
+        if let terminalError { throw terminalError }
+        if !isConnected { try await connect() }
+
+        await acquireSendLock()
+        let xid = allocateXID()
+        let encoded = ONCRPCMessage.encodeRawCall(
+            xid: xid,
+            program: program,
+            version: version,
+            procedure: procedure,
+            credFlavor: credFlavor,
+            credBody: credBody,
+            verfFlavor: verfFlavor,
+            verfBody: verfBody,
+            arguments: arguments
+        )
+        return try await sendPrebuiltCallHoldingLock(
+            xid: xid,
+            encodedCall: encoded,
+            timeout: timeout,
+            operationLabel: "RPC raw prog=\(program) v\(version) proc=\(procedure)"
+        )
+    }
+
+    public func sendPrebuiltCall(
+        xid: UInt32,
+        encodedCall: Data,
+        timeout: TimeInterval
+    ) async throws -> ONCRPCMessage.DecodedReply {
+        if let terminalError { throw terminalError }
+        if !isConnected { try await connect() }
+        await acquireSendLock()
+        return try await sendPrebuiltCallHoldingLock(
+            xid: xid,
+            encodedCall: encodedCall,
+            timeout: timeout,
+            operationLabel: "RPC prebuilt xid=\(xid)"
+        )
+    }
+
+    /// Must be entered with `acquireSendLock()` already held; releases `sendLock` as soon as the TCP write completes
+    /// so multiple pipelined replies remain multiplexed concurrently over `pending[xid]`.
+    private func sendPrebuiltCallHoldingLock(
+        xid: UInt32,
+        encodedCall: Data,
+        timeout: TimeInterval,
+        operationLabel: String
+    ) async throws -> ONCRPCMessage.DecodedReply {
+        if let terminalError {
+            releaseSendLock()
+            throw terminalError
+        }
 
         let timeoutTask = Task { [weak self] in
             let nanos = UInt64(max(0.5, timeout) * 1_000_000_000)
@@ -283,14 +406,15 @@ public actor NFSRPCConnection {
             guard !Task.isCancelled, let self else { return }
             await self.failRequest(
                 xid: xid,
-                error: NFSError.timeout("RPC prog=\(program) v\(version) proc=\(procedure)")
+                error: NFSError.timeout(operationLabel)
             )
         }
         defer { timeoutTask.cancel() }
 
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<ONCRPCMessage.DecodedReply, Error>) in
                 if let terminalError {
+                    releaseSendLock()
                     cont.resume(throwing: terminalError)
                     return
                 }
@@ -298,8 +422,10 @@ public actor NFSRPCConnection {
                 Task { [weak self] in
                     guard let self else { return }
                     do {
-                        try await self.sendEncoded(encoded)
+                        try await self.sendEncoded(encodedCall)
+                        await self.releaseSendLock()
                     } catch {
+                        await self.releaseSendLock()
                         await self.failRequest(xid: xid, error: error)
                     }
                 }
@@ -311,10 +437,30 @@ public actor NFSRPCConnection {
         }
     }
 
+    private func acquireSendLock() async {
+        if !sendBusy {
+            sendBusy = true
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            sendWaiters.append(cont)
+        }
+    }
+
+    private func releaseSendLock() {
+        if !sendWaiters.isEmpty {
+            let next = sendWaiters.removeFirst()
+            next.resume()
+        } else {
+            sendBusy = false
+        }
+    }
+
     public func close() async {
         receiveTask?.cancel()
         receiveTask = nil
         isConnected = false
+        gssSession = nil
         let err = terminalError ?? NFSError.transportClosed
         terminalError = err
         let waiters = Array(pending.values)
@@ -336,7 +482,6 @@ public actor NFSRPCConnection {
     }
 
     private func handleInboundRecord(_ record: Data) {
-        // Peek XID first so RPC-level rejections (e.g. PROG_MISMATCH, AUTH_ERROR) resume the exact caller!
         guard record.count >= 8 else { return }
         let s = record.startIndex
         let xid = (UInt32(record[s]) << 24)
@@ -348,7 +493,7 @@ public actor NFSRPCConnection {
         }
         do {
             let decoded = try ONCRPCMessage.decodeReply(record)
-            waiter.resume(returning: decoded.payload)
+            waiter.resume(returning: decoded)
         } catch {
             waiter.resume(throwing: error)
         }

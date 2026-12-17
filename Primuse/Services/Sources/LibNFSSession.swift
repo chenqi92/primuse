@@ -1,5 +1,6 @@
 import Foundation
 import NFSKit
+import PrimuseKit
 
 /// 纯 Swift 6 NFS 会话封装，供 iPhone、Mac（`NFSClientBackend`）和 Apple TV（`NFSByteReader`、`TVNFSLister`）共用。
 ///
@@ -14,8 +15,26 @@ final class LibNFSSession: Sendable {
     struct Configuration: Sendable {
         var host: String
         var port: Int?
+        var mountPort: Int?
         var version: Version
         var timeout: TimeInterval
+        var kerberos: NFSKerberosCredentials?
+
+        init(
+            host: String,
+            port: Int?,
+            mountPort: Int? = nil,
+            version: Version,
+            timeout: TimeInterval,
+            kerberos: NFSKerberosCredentials? = nil
+        ) {
+            self.host = host
+            self.port = port
+            self.mountPort = mountPort
+            self.version = version
+            self.timeout = timeout
+            self.kerberos = kerberos
+        }
     }
 
     struct DirectoryEntry: Sendable {
@@ -41,10 +60,77 @@ final class LibNFSSession: Sendable {
         self.configuration = configuration
         self.client = NFSClient(configuration: .init(
             host: configuration.host,
-            port: configuration.version == .v4 ? configuration.port : nil,
+            port: configuration.version == .v4 ? configuration.port : (configuration.mountPort != nil ? configuration.port : nil),
+            mountPort: configuration.version == .v3 ? configuration.mountPort : nil,
             version: configuration.version == .v4 ? .v4 : .v3,
-            timeout: configuration.timeout
+            timeout: configuration.timeout,
+            kerberos: configuration.kerberos
         ))
+    }
+
+    static func resolveKerberosCredentials(
+        username: String?,
+        password: String?,
+        extraConfig: String?
+    ) -> NFSKerberosCredentials? {
+        let trimmedUser = (username ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var extraDict: [String: Any] = [:]
+        if let raw = extraConfig?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.hasPrefix("{"),
+           let data = raw.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            extraDict = obj
+        }
+        let secStr = ((extraDict["nfsSecurity"] as? String) ?? (extraDict["kerberosSecurity"] as? String) ?? "").lowercased()
+        let realm = (extraDict["kerberosRealm"] as? String) ?? (extraDict["realm"] as? String)
+        let kdcHost = extraDict["kdcHost"] as? String
+        let kdcPort: UInt16? = {
+            if let p = extraDict["kdcPort"] as? Int, (1...65_535).contains(p) { return UInt16(p) }
+            if let s = extraDict["kdcPort"] as? String, let p = UInt16(s) { return p }
+            return nil
+        }()
+        let svcHost = (extraDict["nfsServiceHost"] as? String) ?? (extraDict["serviceHost"] as? String)
+
+        guard !trimmedUser.isEmpty || !secStr.isEmpty || !(realm ?? "").isEmpty else {
+            return nil
+        }
+        let sec: NFSKerberosSecurity = switch secStr {
+        case "krb5": .krb5
+        case "krb5i": .krb5i
+        case "krb5p": .krb5p
+        default: .auto
+        }
+        return NFSKerberosCredentials(
+            principal: trimmedUser,
+            password: password ?? "",
+            realm: realm,
+            kdcHost: kdcHost,
+            kdcPort: kdcPort,
+            serviceHost: svcHost,
+            security: sec
+        )
+    }
+
+    static func kerberosCredentials(for source: MusicSource) -> NFSKerberosCredentials? {
+        guard source.authType != .none else { return nil }
+        let hasUser = !(source.username ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasExtra = !(source.extraConfig ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasUser || hasExtra else { return nil }
+        #if os(tvOS)
+        let cred = TVCredentialStore.credential(for: source, bundle: nil)
+        return resolveKerberosCredentials(
+            username: cred.username ?? source.username,
+            password: cred.password,
+            extraConfig: source.extraConfig
+        )
+        #else
+        let pw: String? = if case .found(let secret) = KeychainService.passwordLookup(for: source.id) { secret } else { nil }
+        return resolveKerberosCredentials(
+            username: source.username,
+            password: pw,
+            extraConfig: source.extraConfig
+        )
+        #endif
     }
 
     deinit {

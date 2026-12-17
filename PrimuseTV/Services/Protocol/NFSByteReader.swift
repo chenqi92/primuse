@@ -51,7 +51,13 @@ actor NFSByteReader: ByteRangeReader {
         guard !host.isEmpty else { return nil }
         // NFSv3 经 rpcbind 查 MOUNT 和 NFS 端口,不用源里填的端口。
         session = LibNFSSession(
-            configuration: .init(host: host, port: nil, version: .v3, timeout: Self.requestStallTimeout),
+            configuration: .init(
+                host: host,
+                port: nil,
+                version: .v3,
+                timeout: Self.requestStallTimeout,
+                kerberos: LibNFSSession.kerberosCredentials(for: source)
+            ),
             label: "tv.reader"
         )
         exportPath = scoped.exportPath

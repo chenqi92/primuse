@@ -4523,10 +4523,10 @@ extension SourceManager {
         case .nfs:
             connector = NFSSource(
                 sourceID: source.id,
-                host: source.host ?? "",
-                port: source.port,
+                host: source.host ?? "", port: source.port,
                 exportPath: source.exportPath,
-                nfsVersion: source.nfsVersion ?? .auto
+                nfsVersion: source.nfsVersion ?? .auto,
+                kerberos: LibNFSSession.kerberosCredentials(for: source)
             )
         case .upnp:
             connector = UPnPSource(sourceID: source.id)

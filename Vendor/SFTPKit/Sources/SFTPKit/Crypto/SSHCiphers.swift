@@ -193,7 +193,7 @@ final class AESCTRSSHCipher: SSHPacketCipher {
     private var cachedFirstBlock: Data?
 
     init(keyData: Data, initialIV: Data, macKeyData: Data, macAlgorithm: MACAlgorithm) throws {
-        guard (keyData.count == 16 || keyData.count == 32),
+        guard (keyData.count == 16 || keyData.count == 24 || keyData.count == 32),
               initialIV.count >= 16,
               macKeyData.count >= macAlgorithm.keyLength else {
             throw SFTPError.keyExchangeFailed("Invalid AES-CTR / HMAC key lengths")
@@ -430,7 +430,7 @@ final class AESBlockContext {
     }
 
     static func decryptAESCTR(ciphertext: Data, key: Data, iv: Data) throws -> Data {
-        guard (key.count == 16 || key.count == 32), iv.count == 16, ciphertext.count % 16 == 0 else {
+        guard (key.count == 16 || key.count == 24 || key.count == 32), iv.count == 16, ciphertext.count % 16 == 0 else {
             throw SFTPError.unsupportedKeyFormat("Invalid AES-CTR OpenSSH private key cipher block")
         }
         let ctx = try AESBlockContext(key: key)
@@ -455,7 +455,7 @@ final class AESBlockContext {
     }
 
     static func decryptAESCBC(ciphertext: Data, key: Data, iv: Data) throws -> Data {
-        guard (key.count == 16 || key.count == 32), iv.count == 16, ciphertext.count % 16 == 0 else {
+        guard (key.count == 16 || key.count == 24 || key.count == 32), iv.count == 16, ciphertext.count % 16 == 0 else {
             throw SFTPError.unsupportedKeyFormat("Invalid AES-CBC OpenSSH private key cipher block")
         }
         var out = [UInt8](repeating: 0, count: ciphertext.count)
@@ -480,5 +480,259 @@ final class AESBlockContext {
             throw SFTPError.invalidPassphrase
         }
         return Data(out)
+    }
+}
+
+/// Stateful RFC 4253 §6.3 chained-IV CBC SSH packet cipher supporting `aes128-cbc`, `aes192-cbc`, `aes256-cbc`,
+/// and `3des-cbc` across both EtM (`hmac-*-etm@openssh.com`) and standard Encrypt-and-MAC framing.
+final class CBCSSHCipher: SSHPacketCipher {
+    enum CipherKind: Sendable {
+        case aes128
+        case aes192
+        case aes256
+        case tripleDES
+
+        var blockSize: Int {
+            switch self {
+            case .aes128, .aes192, .aes256: return 16
+            case .tripleDES: return 8
+            }
+        }
+
+        var keyLength: Int {
+            switch self {
+            case .aes128: return 16
+            case .aes192, .tripleDES: return 24
+            case .aes256: return 32
+            }
+        }
+
+        var ccAlgorithm: CCAlgorithm {
+            switch self {
+            case .aes128, .aes192, .aes256: return CCAlgorithm(kCCAlgorithmAES)
+            case .tripleDES: return CCAlgorithm(kCCAlgorithm3DES)
+            }
+        }
+    }
+
+    private static let maxPacketLength = 35_000_000
+
+    private let kind: CipherKind
+    private let macAlgorithm: AESCTRSSHCipher.MACAlgorithm
+    private let macKey: SymmetricKey
+    private var cryptor: CCCryptorRef?
+    private var cachedFirstBlock: Data?
+
+    init(
+        operation: CCOperation,
+        kind: CipherKind,
+        keyData: Data,
+        initialIV: Data,
+        macKeyData: Data,
+        macAlgorithm: AESCTRSSHCipher.MACAlgorithm
+    ) throws {
+        guard keyData.count >= kind.keyLength,
+              initialIV.count >= kind.blockSize,
+              macKeyData.count >= macAlgorithm.keyLength else {
+            throw SFTPError.keyExchangeFailed("Invalid CBC cipher or HMAC key/IV lengths")
+        }
+        self.kind = kind
+        self.macAlgorithm = macAlgorithm
+        self.macKey = SymmetricKey(data: macKeyData.prefix(macAlgorithm.keyLength))
+
+        var ref: CCCryptorRef?
+        let status = keyData.prefix(kind.keyLength).withUnsafeBytes { keyPtr -> CCCryptorStatus in
+            initialIV.prefix(kind.blockSize).withUnsafeBytes { ivPtr -> CCCryptorStatus in
+                CCCryptorCreate(
+                    operation,
+                    kind.ccAlgorithm,
+                    0, // Raw CBC without PKCS#7 padding; retains chained IV across CCCryptorUpdate calls
+                    keyPtr.baseAddress,
+                    kind.keyLength,
+                    ivPtr.baseAddress,
+                    &ref
+                )
+            }
+        }
+        guard status == kCCSuccess, let ref else {
+            throw SFTPError.keyExchangeFailed("CCCryptorCreate CBC failed (\(status))")
+        }
+        self.cryptor = ref
+    }
+
+    deinit {
+        if let cryptor {
+            CCCryptorRelease(cryptor)
+        }
+    }
+
+    private func updateBlocks(_ input: Data) throws -> Data {
+        guard let cryptor else { throw SFTPError.channelClosed }
+        guard !input.isEmpty, input.count % kind.blockSize == 0 else {
+            throw SFTPError.protocolError("CBC input (\(input.count)) must align to block size \(kind.blockSize)")
+        }
+        var out = [UInt8](repeating: 0, count: input.count)
+        var moved = 0
+        let status = input.withUnsafeBytes { ptr in
+            CCCryptorUpdate(cryptor, ptr.baseAddress, input.count, &out, out.count, &moved)
+        }
+        guard status == kCCSuccess, moved == input.count else {
+            throw SFTPError.protocolError("CCCryptorUpdate CBC failed (\(status))")
+        }
+        return Data(out)
+    }
+
+    private func computeMAC(sequenceNumber: UInt32, body: Data) -> Data {
+        var msg = Data(capacity: 4 + body.count)
+        var seqBE = sequenceNumber.bigEndian
+        withUnsafeBytes(of: &seqBE) { msg.append(contentsOf: $0) }
+        msg.append(body)
+
+        switch macAlgorithm {
+        case .hmacSHA256:
+            return Data(HMAC<SHA256>.authenticationCode(for: msg, using: macKey))
+        case .hmacSHA512:
+            return Data(HMAC<SHA512>.authenticationCode(for: msg, using: macKey))
+        case .hmacSHA1:
+            return Data(HMAC<Insecure.SHA1>.authenticationCode(for: msg, using: macKey))
+        }
+    }
+
+    private static func constantTimeEquals(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count else { return false }
+        var diff: UInt8 = 0
+        for (x, y) in zip(a, b) { diff |= (x ^ y) }
+        return diff == 0
+    }
+
+    func encryptPacket(payload: Data, sequenceNumber: UInt32) throws -> Data {
+        let blockSize = kind.blockSize
+        if macAlgorithm.isEtM {
+            let inner = 1 + payload.count
+            var padLen = blockSize - (inner % blockSize)
+            if padLen < 4 { padLen += blockSize }
+            let packetLen = UInt32(inner + padLen)
+
+            var plainInner = Data(capacity: Int(packetLen))
+            plainInner.append(UInt8(padLen))
+            plainInner.append(payload)
+            plainInner.append(PlaintextSSHCipher.randomBytes(count: padLen))
+
+            let cipherInner = try updateBlocks(plainInner)
+            var lenAndCipher = Data(capacity: 4 + cipherInner.count)
+            var lenBE = packetLen.bigEndian
+            withUnsafeBytes(of: &lenBE) { lenAndCipher.append(contentsOf: $0) }
+            lenAndCipher.append(cipherInner)
+
+            let mac = computeMAC(sequenceNumber: sequenceNumber, body: lenAndCipher)
+            lenAndCipher.append(mac)
+            return lenAndCipher
+        } else {
+            let align = max(8, blockSize)
+            let unpadded = 4 + 1 + payload.count
+            var padLen = align - (unpadded % align)
+            if padLen < 4 { padLen += align }
+            if unpadded + padLen < 16 { padLen += align }
+            let packetLen = UInt32(1 + payload.count + padLen)
+
+            var plain = SSHWriter(capacity: 4 + Int(packetLen))
+            plain.writeUInt32(packetLen)
+            plain.writeByte(UInt8(padLen))
+            plain.writeRawBytes(payload)
+            plain.writeRawBytes(PlaintextSSHCipher.randomBytes(count: padLen))
+
+            let mac = computeMAC(sequenceNumber: sequenceNumber, body: plain.data)
+            var encrypted = try updateBlocks(plain.data)
+            encrypted.append(mac)
+            return encrypted
+        }
+    }
+
+    func decryptPacket(from buffer: Data, sequenceNumber: UInt32) throws -> (payload: Data, consumed: Int)? {
+        let blockSize = kind.blockSize
+        let macLen = macAlgorithm.tagLength
+        let s = buffer.startIndex
+
+        if macAlgorithm.isEtM {
+            guard buffer.count >= 4 + blockSize + macLen else { return nil }
+            let packetLen = Int(
+                (UInt32(buffer[s]) << 24) |
+                (UInt32(buffer[s + 1]) << 16) |
+                (UInt32(buffer[s + 2]) << 8) |
+                UInt32(buffer[s + 3])
+            )
+            guard packetLen >= blockSize,
+                  packetLen <= Self.maxPacketLength,
+                  packetLen % blockSize == 0 else {
+                throw SFTPError.protocolError("Invalid EtM CBC SSH packet length \(packetLen)")
+            }
+            let total = 4 + packetLen + macLen
+            guard buffer.count >= total else { return nil }
+
+            let lenAndCipher = buffer.subdata(in: s..<(s + 4 + packetLen))
+            let receivedMAC = buffer.subdata(in: (s + 4 + packetLen)..<(s + total))
+            let expectedMAC = computeMAC(sequenceNumber: sequenceNumber, body: lenAndCipher)
+            guard Self.constantTimeEquals(receivedMAC, expectedMAC) else {
+                throw SFTPError.protocolError("SSH EtM CBC HMAC verification failed")
+            }
+
+            let cipherInner = buffer.subdata(in: (s + 4)..<(s + 4 + packetLen))
+            let plainInner = try updateBlocks(cipherInner)
+            let padLen = Int(plainInner[plainInner.startIndex])
+            let payloadLen = packetLen - 1 - padLen
+            guard padLen >= 4, payloadLen >= 0 else {
+                throw SFTPError.protocolError("Invalid EtM CBC SSH padding length \(padLen)")
+            }
+            let payload = plainInner.subdata(in: (plainInner.startIndex + 1)..<(plainInner.startIndex + 1 + payloadLen))
+            return (payload, total)
+        } else {
+            guard buffer.count >= max(16, blockSize) + macLen else { return nil }
+            let firstPlain: Data
+            if let cached = cachedFirstBlock {
+                firstPlain = cached
+            } else {
+                let decrypted = try updateBlocks(buffer.subdata(in: s..<(s + blockSize)))
+                cachedFirstBlock = decrypted
+                firstPlain = decrypted
+            }
+
+            let f = firstPlain.startIndex
+            let packetLen = Int(
+                (UInt32(firstPlain[f]) << 24) |
+                (UInt32(firstPlain[f + 1]) << 16) |
+                (UInt32(firstPlain[f + 2]) << 8) |
+                UInt32(firstPlain[f + 3])
+            )
+            let encryptedLen = 4 + packetLen
+            guard packetLen >= 12,
+                  packetLen <= Self.maxPacketLength,
+                  encryptedLen % max(8, blockSize) == 0 else {
+                throw SFTPError.protocolError("Invalid CBC SSH packet length \(packetLen)")
+            }
+            let total = encryptedLen + macLen
+            guard buffer.count >= total else { return nil }
+            cachedFirstBlock = nil
+
+            var fullPlain = Data(capacity: encryptedLen)
+            fullPlain.append(firstPlain)
+            if encryptedLen > blockSize {
+                let restCipher = buffer.subdata(in: (s + blockSize)..<(s + encryptedLen))
+                fullPlain.append(try updateBlocks(restCipher))
+            }
+
+            let receivedMAC = buffer.subdata(in: (s + encryptedLen)..<(s + total))
+            let expectedMAC = computeMAC(sequenceNumber: sequenceNumber, body: fullPlain)
+            guard Self.constantTimeEquals(receivedMAC, expectedMAC) else {
+                throw SFTPError.protocolError("SSH CBC HMAC verification failed")
+            }
+
+            let padLen = Int(fullPlain[fullPlain.startIndex + 4])
+            let payloadLen = packetLen - 1 - padLen
+            guard padLen >= 4, payloadLen >= 0 else {
+                throw SFTPError.protocolError("Invalid CBC SSH padding length \(padLen)")
+            }
+            let payload = fullPlain.subdata(in: (fullPlain.startIndex + 5)..<(fullPlain.startIndex + 5 + payloadLen))
+            return (payload, total)
+        }
     }
 }
