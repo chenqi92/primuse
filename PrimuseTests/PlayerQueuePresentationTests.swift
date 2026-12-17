@@ -1,10 +1,17 @@
 import PrimuseKit
 import XCTest
 #if os(iOS)
-import Observation
+import SwiftUI
 import UIKit
 #endif
 @testable import Primuse
+
+#if os(iOS)
+@MainActor @Observable
+private final class StripEnvironmentPhase {
+    var locale = "ja"
+}
+#endif
 
 /// 「播放队列跟随播放页深色」(#553):默认关(保持 #423 的样子),随 iCloud、设置备份、扫码直传、
 /// 一起听的设置包一起走,在设置搜索里搜得到。
@@ -133,20 +140,17 @@ final class PlayerQueuePresentationTests: XCTestCase {
         motion.setOffset(pull)
         XCTAssertTrue(artwork.isInOverlayFlight)
         let held = visibleCover()
-        let offset = PlayerOverlayMorphGeometry.sheetPull(pull.height, barTop: fullBar.minY).offset
         XCTAssertEqual(artwork.moverView.frame, cover)
         XCTAssertEqual(held.width, cover.width, accuracy: 0.5)
         XCTAssertEqual(held.midX, cover.midX, accuracy: 0.5)
-        XCTAssertEqual(held.midY, cover.midY + offset, accuracy: 0.5)
-        XCTAssertLessThan(held.maxY, container.height)
-        XCTAssertGreaterThan(held.midY, cover.midY + 300)
+        XCTAssertEqual(held.midY, cover.midY + pull.height, accuracy: 0.5)
         XCTAssertEqual(artwork.shadowContainerView.alpha, 0.6, accuracy: 0.001)
         XCTAssertEqual(grabber.alpha, 1, accuracy: 0.001)
         XCTAssertFalse(artwork.moverView.superview === stage)
         motion.setProgress(0.9999)
         XCTAssertEqual(visibleCover().midY, held.midY, accuracy: 0.1)
         XCTAssertEqual(visibleCover().width, held.width, accuracy: 0.1)
-        // Only after release does it leave the fading card and shrink toward the thumbnail.
+        // Only after release does it leave the fading card and shrink toward the thumbnail riding the card's top edge.
         motion.setProgress(0.5)
         XCTAssertTrue(artwork.moverView.superview === stage)
         XCTAssertLessThan(visibleCover().width, cover.width)
@@ -154,16 +158,15 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertLessThan(visibleCover().midX, cover.midX)
         XCTAssertGreaterThan(visibleCover().midX, thumbnail.midX)
         motion.setProgress(0.02)
+        let ride = (pull.height - fullBar.minY) * 0.02
         XCTAssertEqual(visibleCover().midX, thumbnail.midX, accuracy: 0.1)
-        XCTAssertEqual(visibleCover().midY, thumbnail.midY, accuracy: 0.1)
+        XCTAssertEqual(visibleCover().midY, thumbnail.midY + ride, accuracy: 0.1)
         XCTAssertEqual(visibleCover().width, thumbnail.width, accuracy: 0.1)
         motion.setProgress(1)
         motion.setOffset(CGSize(width: 0, height: 670))
         XCTAssertEqual(grabber.alpha, 1, accuracy: 0.001)
-        let deepOffset = PlayerOverlayMorphGeometry.sheetPull(670, barTop: fullBar.minY).offset
-        XCTAssertEqual(visibleCover().midY, cover.midY + deepOffset, accuracy: 0.5)
+        XCTAssertEqual(visibleCover().midY, cover.midY + 670, accuracy: 0.5)
         XCTAssertEqual(visibleCover().width, cover.width, accuracy: 0.5)
-        XCTAssertLessThan(visibleCover().maxY, container.height)
         XCTAssertEqual(artwork.shadowContainerView.alpha, 0.6, accuracy: 0.001)
         motion.setOffset(pull)
         XCTAssertEqual(visibleCover().midY, held.midY, accuracy: 0.1)
@@ -179,21 +182,23 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(artwork.moverView.frame, cover)
         motion.setOffset(.zero)
 
-        // Halfway: the cover sits halfway between the thumbnail and its slot on screen, while the card has risen halfway.
+        // Halfway up, the cover is about halfway between the thumbnail and its slot, above the still translucent card.
+        motion.setProgress(0.3)
+        XCTAssertEqual(grabber.alpha, 0)
         motion.setProgress(0.5)
         XCTAssertTrue(artwork.isInOverlayFlight)
-        XCTAssertEqual(grabber.alpha, 0)
-        let cardTop = fullBar.minY * 0.5
-        XCTAssertEqual(artwork.moverView.center.y, (thumbnail.midY + cover.midY) / 2 - cardTop, accuracy: 0.5)
-        XCTAssertEqual(artwork.moverView.center.x, (thumbnail.midX + cover.midX) / 2, accuracy: 0.5)
-        XCTAssertEqual(artwork.moverView.frame.width, (thumbnail.width + cover.width) / 2, accuracy: 0.5)
+        XCTAssertTrue(artwork.moverView.superview === stage)
+        let halfway = visibleCover()
+        XCTAssertEqual(halfway.midX, (thumbnail.midX + cover.midX) / 2, accuracy: 4)
+        XCTAssertEqual(halfway.midY, (thumbnail.midY + cover.midY) / 2, accuracy: 8)
+        XCTAssertEqual(halfway.width, (thumbnail.width + cover.width) / 2, accuracy: 8)
 
         // A pose change during the flight is only recorded; landing puts the cover exactly on the latest pose.
         let paused = cover.insetBy(dx: 20, dy: 20)
         artwork.updatePose(rect: paused, cornerRadius: 12, shadow: .init(), renderSize: 512,
                            placement: .cover, artworkAppearsPlaying: false,
                            containerSize: container, reduceMotion: false)
-        XCTAssertEqual(artwork.moverView.frame.width, (thumbnail.width + cover.width) / 2, accuracy: 0.5)
+        XCTAssertEqual(visibleCover().width, halfway.width, accuracy: 0.5)
         motion.setProgress(1)
         XCTAssertFalse(artwork.isInOverlayFlight)
         XCTAssertEqual(artwork.moverView.frame.minX, paused.minX, accuracy: 0.5)
@@ -302,7 +307,6 @@ final class PlayerQueuePresentationTests: XCTestCase {
 
     func testCapsulePopsOnlyAfterLanding() async {
         let signal = NowPlayingCollapseSignal.shared
-        let strip = signal.stripRevision
         let thumbnail = signal.revision
         let motion = PlayerOverlayMotion()
         motion.containerSize = CGSize(width: 390, height: 844)
@@ -321,7 +325,6 @@ final class PlayerQueuePresentationTests: XCTestCase {
         }
         await fulfillment(of: [landed], timeout: 2)
         XCTAssertEqual(signal.revision, thumbnail + 1)
-        XCTAssertEqual(signal.stripRevision, strip)
     }
 
     func testPlayerPullReleasesTabTransformsOnInterruptionAndLanding() throws {
@@ -360,17 +363,27 @@ final class PlayerQueuePresentationTests: XCTestCase {
         let bar = tabs.tabBar
         let rest = bar.convert(bar.bounds, to: window)
         let top = tabs.view.safeAreaInsets.top
+        let marker = UIView(frame: bar.bounds)
+        bar.addSubview(marker)
+        func shownBar() -> CGRect { marker.convert(marker.bounds, to: window) }
         motion.capsule = CGRect(x: 0, y: rest.minY - 56, width: stage.bounds.width, height: 56)
         motion.setProgress(1)
         motion.setOffset(CGSize(width: 0, height: 140))
-        XCTAssertGreaterThan(bar.layer.sublayerTransform.m42, 0)
+        // Below the card the tab bar is out of sight, and it stays as wide as the screen while its page shrinks.
+        XCTAssertLessThan(host.layer.sublayerTransform.m11, 0.95)
+        XCTAssertEqual(shownBar().minY, window.bounds.maxY, accuracy: 0.5)
+        XCTAssertEqual(shownBar().width, rest.width, accuracy: 0.5)
+        XCTAssertEqual(shownBar().midX, rest.midX, accuracy: 0.5)
         motion.setOffset(.zero)
         XCTAssertTrue(CATransform3DIsIdentity(bar.layer.sublayerTransform))
-        motion.setProgress(0.12)
-        XCTAssertGreaterThan(bar.layer.sublayerTransform.m42, 0)
+        // On the way up it leaves gradually, starting exactly where it rests.
         motion.setProgress(0.04)
-        XCTAssertTrue(CATransform3DIsIdentity(bar.layer.sublayerTransform))
-        XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
+        XCTAssertEqual(shownBar().minY, rest.minY, accuracy: 0.5)
+        XCTAssertEqual(shownBar().width, rest.width, accuracy: 0.5)
+        motion.setProgress(0.4)
+        XCTAssertGreaterThan(shownBar().minY, rest.minY + 10)
+        XCTAssertLessThan(shownBar().minY, window.bounds.maxY)
+        XCTAssertEqual(shownBar().width, rest.width, accuracy: 0.5)
         motion.setProgress(0)
         XCTAssertEqual(bar.convert(bar.bounds, to: window), rest)
         XCTAssertEqual(tabs.view.safeAreaInsets.top, top)
@@ -380,47 +393,246 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertTrue(CATransform3DIsIdentity(host.layer.sublayerTransform))
     }
 
-    func testFullWidthBarReturnsDuringDismissalAndRespondsToFlickSpeed() async {
-        let signal = NowPlayingCollapseSignal.shared
-        let strip = signal.stripRevision
-        let thumbnail = signal.revision
+    private let fullWidthBar = CGRect(x: 0, y: 705, width: 390, height: 56)
+
+    private func fullWidthMotion() -> PlayerOverlayMotion {
         let motion = PlayerOverlayMotion()
         motion.containerSize = CGSize(width: 390, height: 844)
-        motion.capsule = CGRect(x: 0, y: 705, width: 390, height: 56)
+        motion.capsule = fullWidthBar
         motion.setProgress(1)
-        motion.setOffset(CGSize(width: 0, height: 150))
-        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0))
-        motion.stop()
-        XCTAssertEqual(signal.stripRevision, strip)
+        return motion
+    }
 
-        let landed = expectation(description: "full-width bar receives the cover")
-        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0)) {
-            XCTAssertEqual(signal.stripRevision, strip + 1)
-            landed.fulfill()
+    /// Steps the animation at 120 Hz without waiting for the display, one sample per frame, until `isDone`.
+    private func frames(of motion: PlayerOverlayMotion, until isDone: () -> Bool) -> [(top: CGFloat, blend: CGFloat)] {
+        var samples: [(top: CGFloat, blend: CGFloat)] = []
+        var now: CFTimeInterval = 100
+        while !isDone(), samples.count < 240 {
+            motion.advance(from: now, to: now + 1.0 / 120)
+            now += 1.0 / 120
+            samples.append((motion.offset.height, motion.blend))
         }
-        await fulfillment(of: [landed], timeout: 3)
+        return samples
+    }
+
+    func testFullWidthCollapseCarriesTheFingerSpeedPastTheBarAndSettles() throws {
+        let thumbnail = NowPlayingCollapseSignal.shared.revision
+        /// Lets go of a card pulled down to `pull` while the finger moves at `speed`.
+        func release(from pull: CGFloat, speed: CGFloat) -> [(top: CGFloat, blend: CGFloat)] {
+            let motion = fullWidthMotion()
+            motion.setOffset(CGSize(width: 0, height: pull - speed * 0.04), timestamp: 10)
+            motion.setOffset(CGSize(width: 0, height: pull), timestamp: 10.04)
+            XCTAssertEqual(motion.blend, 0)
+            var landed = false
+            motion.animateDownwardDismissal(
+                spring: .init(duration: PlayerSheetMotionPolicy.collapseDuration, bounce: 0), now: 10.05
+            ) { landed = true }
+            let samples = frames(of: motion) { landed }
+            XCTAssertTrue(landed)
+            XCTAssertEqual(motion.progress, 0)
+            XCTAssertEqual(motion.offset, .zero)
+            XCTAssertEqual(motion.blend, 1)
+            return Array(samples.dropLast())
+        }
+        let bar = fullWidthBar.minY
+        let slow = release(from: 420, speed: 0)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(slow.map(\.top).max()), bar + 0.5)
+        XCTAssertTrue(zip(slow, slow.dropFirst()).allSatisfy { $0.top <= $1.top })
+        XCTAssertEqual(try XCTUnwrap(slow.last).top, bar, accuracy: 1)
+
+        // The first frames keep the finger's pace instead of jumping ahead or holding back.
+        let brisk = release(from: 420, speed: 1_400)
+        XCTAssertEqual((brisk[0].top - 420) * 120, 1_400, accuracy: 250)
+        // Near the bar a faster release runs further past it, and never off the screen.
+        let soft = try XCTUnwrap(release(from: 680, speed: 900).map(\.top).max())
+        let hard = try XCTUnwrap(release(from: 680, speed: 2_600).map(\.top).max())
+        XCTAssertGreaterThan(hard, soft + 5)
+        XCTAssertLessThanOrEqual(hard, bar + PlayerSheetMotionPolicy.maximumOvershoot + 0.5)
+
+        // Turning into the bar takes the same time however fast the card was thrown.
+        for (gentle, thrown) in zip(slow, release(from: 420, speed: 3_000)) {
+            XCTAssertEqual(gentle.blend, thrown.blend, accuracy: 0.001)
+        }
+        XCTAssertEqual(NowPlayingCollapseSignal.shared.revision, thumbnail)
+    }
+
+    func testReopeningDuringTheCollapseContinuesFromWhereTheCardIs() {
+        let motion = fullWidthMotion()
+        motion.setOffset(CGSize(width: 0, height: 300))
+        motion.animateDownwardDismissal(spring: .init(duration: PlayerSheetMotionPolicy.collapseDuration, bounce: 0)) {
+            XCTFail("an interrupted collapse must not finish")
+        }
+        _ = frames(of: motion) { motion.blend >= 0.3 }
+        XCTAssertFalse(motion.hasLanded)
+        let (top, blend) = (motion.offset.height, motion.blend)
+        var reopened = false
+        motion.animateExpansion(spring: .init(duration: PlayerSheetMotionPolicy.expansionDuration, bounce: 0)) { reopened = true }
+        XCTAssertEqual(motion.offset.height, top)
+        XCTAssertEqual(motion.blend, blend)
+        let samples = frames(of: motion) { reopened }
+        XCTAssertTrue(reopened)
+        XCTAssertEqual(samples[0].blend, blend, accuracy: 0.08)
+        XCTAssertEqual(motion.offset, .zero)
+        XCTAssertEqual(motion.progress, 1)
         motion.stop()
-        XCTAssertEqual(signal.stripRevision, strip + 1)
-        XCTAssertEqual(signal.revision, thumbnail)
-        let slowLift = signal.stripLift
+    }
+
+    func testMiniPlayerStripRidesTheCardAndComesBack() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.overrideUserInterfaceStyle = .light
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        let size = root.view.bounds.size
+        let bar = CGRect(x: 0, y: size.height - 139, width: size.width, height: 56)
+        let content = UIHostingConfiguration { Button("Play") {}.frame(maxWidth: .infinity, maxHeight: .infinity) }
+        let surface = LegacyStripSurface(content: content.margins(.all, 0).makeContentView(), tint: LegacyStripTint())
+        surface.frame = bar
+        root.view.addSubview(surface)
+        let stage = PlayerOverlayMorphStageView(frame: root.view.bounds)
+        stage.overrideUserInterfaceStyle = .dark
+        root.view.addSubview(stage)
+        stage.installHostedView(UIView())
+        window.layoutIfNeeded()
+        func assertAtRest(line: UInt = #line) {
+            XCTAssertNil(surface.borrower, line: line)
+            XCTAssertTrue(surface.material.superview === surface && surface.foreground.superview === surface, line: line)
+            XCTAssertEqual(surface.material.frame, surface.bounds, line: line)
+            XCTAssertEqual(surface.foreground.frame, surface.bounds, line: line)
+            XCTAssertEqual(surface.foreground.alpha, 1, line: line)
+            XCTAssertFalse(surface.material.isHidden || surface.foreground.isHidden, line: line)
+        }
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = size
+        motion.capsule = bar
+        motion.attach(stageView: stage)
         motion.setProgress(1)
-        motion.setOffset(CGSize(width: 0, height: 50), timestamp: 10)
-        motion.setOffset(CGSize(width: 0, height: 150), timestamp: 10.04)
-        let returned = expectation(description: "the strip starts returning while the card is still moving")
-        withObservationTracking {
-            _ = signal.stripRevision
-        } onChange: {
-            MainActor.assumeIsolated {
-                XCTAssertGreaterThan(motion.progress, 0)
-                XCTAssertLessThan(motion.progress, 0.3)
-                returned.fulfill()
+        assertAtRest()
+
+        // While the finger is down the card is opaque: neither layer shows, and the bar's place is empty.
+        motion.setOffset(CGSize(width: 0, height: bar.minY + 20))
+        XCTAssertTrue(surface.borrower === stage)
+        XCTAssertTrue(surface.material.isHidden && surface.foreground.isHidden)
+        XCTAssertNil(surface.hitTest(CGPoint(x: size.width / 2, y: 28), with: nil))
+
+        // Once it turns into the bar, the content rides the card's top edge and the material sits exactly under the card.
+        motion.setOffset(.zero)
+        motion.setProgress(0.3)
+        let top = bar.minY * 0.7
+        XCTAssertEqual(surface.foreground.frame.minY, top, accuracy: 0.5)
+        XCTAssertEqual(surface.foreground.frame.size, bar.size)
+        XCTAssertGreaterThan(surface.foreground.alpha, 0.9)
+        XCTAssertFalse(surface.material.isHidden)
+        XCTAssertEqual(surface.material.frame.minY, top, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(surface.material.frame.maxY, bar.maxY - 0.5)
+        let order = stage.subviews
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: surface.material)),
+                          try XCTUnwrap(order.firstIndex(of: surface.foreground)))
+        // A player that is always dark does not darken the bar it carries.
+        XCTAssertEqual(surface.foreground.traitCollection.userInterfaceStyle, .light)
+        XCTAssertEqual(surface.material.traitCollection.userInterfaceStyle, .light)
+        XCTAssertNotNil(surface.hitTest(CGPoint(x: size.width / 2, y: 28), with: nil))
+
+        motion.setProgress(0)
+        assertAtRest()
+        motion.setProgress(0.3)
+        XCTAssertNotNil(surface.borrower)
+        motion.stop()
+        assertAtRest()
+        motion.setProgress(0.3)
+        stage.removeFromSuperview()
+        assertAtRest()
+        // A sideways dismissal uncovers the resting bar instead of carrying it along.
+        root.view.addSubview(stage)
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 120, height: 0))
+        assertAtRest()
+        motion.stop()
+    }
+
+    func testMiniPlayerStripFollowsTheEnvironmentAroundIt() async throws {
+        @MainActor final class Seen { var locales: [String] = [] }
+        struct Probe: View {
+            let seen: Seen
+            @Environment(\.locale) private var locale
+            var body: some View {
+                Color.clear.onChange(of: locale.identifier, initial: true) { _, value in seen.locales.append(value) }
             }
         }
-        motion.animateDownwardDismissal(spring: .init(duration: 0.36, bounce: 0), now: 10.05)
-        await fulfillment(of: [returned], timeout: 2)
-        XCTAssertGreaterThan(signal.stripLift, slowLift)
-        XCTAssertLessThanOrEqual(signal.stripLift, 4)
-        motion.stop()
+        /// Changes only the environment: the strip itself is never handed a new value.
+        struct Surroundings: ViewModifier {
+            let phase: StripEnvironmentPhase
+            func body(content: Content) -> some View { content.environment(\.locale, Locale(identifier: phase.locale)) }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let phase = StripEnvironmentPhase(), seen = Seen()
+        window.rootViewController = UIHostingController(
+            rootView: LegacyMiniPlayerStrip(content: Probe(seen: seen)).frame(height: 56).modifier(Surroundings(phase: phase))
+        )
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(for: .milliseconds(150))
+        phase.locale = "fr"
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(seen.locales, ["ja", "fr"])
+    }
+
+    /// A new song recolours the app from its cover, which SwiftUI hands to the strip only as a UIKit tint.
+    /// The strip sits at the very bottom here, where a hard flick takes it: the home indicator must not squeeze it.
+    func testMiniPlayerStripTakesOverANewThemeColorEvenAtTheScreenEdge() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: LegacyMiniPlayerStrip(content: Rectangle().fill(.tint)).frame(height: 56)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea()
+        )
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(for: .milliseconds(150))
+        let bar = CGRect(x: 0, y: window.bounds.maxY - 56, width: window.bounds.width, height: 56)
+        let surface = try XCTUnwrap(LegacyStripSurface.resting(in: window, at: bar))
+        func shown(_ point: CGPoint) throws -> [UInt8] {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let drawn = try XCTUnwrap(image.cgImage), data = try XCTUnwrap(drawn.dataProvider?.data)
+            let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+            let pixel = Int(point.y) * drawn.bytesPerRow + Int(point.x) * drawn.bitsPerPixel / 8
+            return [bytes[pixel], bytes[pixel + 1], bytes[pixel + 2]]
+        }
+        surface.tintColor = UIColor(red: 0, green: 1, blue: 0, alpha: 1)
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(try shown(CGPoint(x: bar.midX, y: bar.minY + 4)), [0, 255, 0])
+        XCTAssertEqual(try shown(CGPoint(x: bar.midX, y: bar.maxY - 4)), [0, 255, 0])
+    }
+
+    func testMiniPlayerStripStaysOutOfTheStatusBarChain() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.screen.bounds
+        let host = UIHostingController(rootView: ZStack(alignment: .bottom) {
+            TabView { NavigationStack { Text("Library").navigationTitle("Library") } }
+            LegacyMiniPlayerStrip(content: Text("Now Playing")).frame(height: 56).padding(.bottom, 49)
+        })
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(for: .milliseconds(200))
+        host.view.layoutIfNeeded()
+        // The strip is on screen, yet the root still has the tab page as its only child: the system keeps asking
+        // the pages below (and the player, once mounted) about the status bar.
+        let bar = CGRect(x: 0, y: window.bounds.maxY - window.safeAreaInsets.bottom - 49 - 56, width: window.bounds.width, height: 56)
+        XCTAssertNotNil(LegacyStripSurface.resting(in: window, at: bar))
+        XCTAssertEqual(host.children.count, 1)
+        XCTAssertFalse(host.childForStatusBarStyle.map { String(describing: type(of: $0)).contains("Strip") } ?? false)
     }
 
     func testCardShadowStaysClearBehindTheCoverAndFallsDownwards() async throws {

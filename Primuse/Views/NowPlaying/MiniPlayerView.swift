@@ -49,8 +49,6 @@ struct MiniPlayerView: View {
 @Observable
 final class NowPlayingCollapseSignal {
     private(set) var revision: UInt = 0
-    private(set) var stripRevision: UInt = 0
-    private(set) var stripLift: CGFloat = 0
 
     private init() {}
 }
@@ -60,11 +58,6 @@ extension NowPlayingCollapseSignal {
 
     func landed() {
         revision &+= 1
-    }
-
-    func returningToStrip(speed: CGFloat) {
-        stripLift = 1 + min(max(speed, 0) / 800, 3)
-        stripRevision &+= 1
     }
 }
 

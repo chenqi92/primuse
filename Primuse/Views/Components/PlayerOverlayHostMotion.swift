@@ -19,6 +19,8 @@ final class PlayerOverlayMorphStageView: UIView {
     /// 下层标签页所在的那一层容器：缩的是它的 `sublayerTransform`。
     private weak var recessionHost: UIView?
     private weak var bottomTabBar: UITabBar?
+    /// 标签栏没动时的中线，换算它在缩小的页面里该摆哪。
+    private var tabBarRestMidY: CGFloat = 0
     private var recessionHostAttempted = false
     private let backdropView = UIView()
     private let cardClipView = UIView()
@@ -26,6 +28,7 @@ final class PlayerOverlayMorphStageView: UIView {
     private weak var hostedContentView: UIView?
     private var lastLaidOutSize: CGSize = .zero
     private var lastProgress: CGFloat = 0
+    private var lastBlend: CGFloat?
     private var lastOffset: CGSize = .zero
     private var lastCapsule: CGRect = .zero
     private var lastIsIdle = true
@@ -34,6 +37,10 @@ final class PlayerOverlayMorphStageView: UIView {
     var miniArtworkCornerRadius: CGFloat = 6
     private var flightArtwork: NowPlayingCardArtworkStageView?
     private var flightAttempted = false
+    /// 动的时候从底栏借来的迷你条（见 `LegacyStripSurface`），停下就还回去。
+    var borrowedStrip: LegacyStripSurface?
+    var stripAttempted = false
+    private var screen = PlayerOverlayMorphGeometry.Screen()
     private let grabbers = NSHashTable<UIView>.weakObjects()
     private var grabberOpacity: CGFloat = 1
 
@@ -86,9 +93,31 @@ final class PlayerOverlayMorphStageView: UIView {
         if newWindow == nil { resetTransition() }
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshScreen()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        refreshScreen()
+    }
+
+    private func refreshScreen() {
+        guard let window else { return }
+        screen.topInset = window.safeAreaInsets.top
+        let display = window.screen
+        screen.cornerRadius = traitCollection.userInterfaceIdiom == .phone && window.bounds.size == display.bounds.size
+            ? PhoneDisplayCornerPolicy.radius(
+                nativePixels: display.nativeBounds.size, pointWidth: display.fixedCoordinateSpace.bounds.width
+            ) ?? 0
+            : 0
+    }
+
     func resetTransition() {
         endArtworkFlight()
         flightAttempted = false
+        returnStrip()
         releaseRecession()
         recessionHostAttempted = false
     }
@@ -111,6 +140,7 @@ final class PlayerOverlayMorphStageView: UIView {
         guard size.width > 0, size.height > 0 else { return }
         if size != lastLaidOutSize {
             lastLaidOutSize = size
+            refreshScreen()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             recessionView.frame = CGRect(origin: .zero, size: size)
@@ -121,13 +151,17 @@ final class PlayerOverlayMorphStageView: UIView {
                 hostedContentView.layer.position = CGPoint(x: size.width * 0.5, y: 0)
             }
             CATransaction.commit()
-            apply(progress: lastProgress, offset: lastOffset, capsule: lastCapsule, container: size, isIdle: lastIsIdle)
+            apply(progress: lastProgress, offset: lastOffset, blend: lastBlend, capsule: lastCapsule,
+                  container: size, isIdle: lastIsIdle)
         }
     }
 
     /// `isIdle`：没有进行中的弹簧。停在铺满、没被拖开的时候才放掉下层快照（回弹越过原位时不来回重拍）。
-    func apply(progress: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize, isIdle: Bool = true) {
+    /// `blend`：全宽那套离迷你条的样子有多近（`PlayerOverlayMorphGeometry.blend`），不给时照 `progress` 算。
+    func apply(progress: CGFloat, offset: CGSize, blend: CGFloat? = nil, capsule: CGRect, container: CGSize,
+               isIdle: Bool = true) {
         lastProgress = progress
+        lastBlend = blend
         lastOffset = offset
         lastCapsule = capsule
         lastIsIdle = isIdle
@@ -139,7 +173,9 @@ final class PlayerOverlayMorphStageView: UIView {
             offset: offset,
             capsule: capsule,
             container: resolvedSize,
-            hasCapsuleArtwork: miniArtworkFrame.width > 1 && resolvedSize.height > resolvedSize.width
+            hasCapsuleArtwork: miniArtworkFrame.width > 1 && resolvedSize.height > resolvedSize.width,
+            blend: blend,
+            screen: screen
         )
 
         CATransaction.begin()
@@ -225,6 +261,7 @@ final class PlayerOverlayMorphStageView: UIView {
             for grabber in grabbers.allObjects { grabber.alpha = grabberOpacity }
         }
         applyArtworkFlight(geometry)
+        carryStrip(geometry, restingAt: capsule, around: cardClipView, isCoverInFlight: flightArtwork != nil, isIdle: isIdle)
 
         CATransaction.commit()
     }
@@ -258,6 +295,7 @@ extension PlayerOverlayMorphStageView {
                    CATransform3DIsIdentity(bar.layer.sublayerTransform),
                    abs(bar.convert(bar.bounds, to: window).minY - lastCapsule.maxY) < 2 {
                     bottomTabBar = bar
+                    tabBarRestMidY = bar.convert(bar.bounds, to: page.host).midY - page.host.bounds.minY
                 }
             }
             #if DEBUG
@@ -289,24 +327,31 @@ extension PlayerOverlayMorphStageView {
         if !CATransform3DEqualToTransform(host.layer.sublayerTransform, transform) {
             host.layer.sublayerTransform = transform
         }
-        // 标签栏内容贴着播放页下沿移出和返回，不改变系统用于计算安全区的栏高和位置。
+        // 标签栏内容贴着卡片下沿移出和返回，不改变系统用于计算安全区的栏高和位置。它长在缩小的页面里，
+        // 先放大回整屏宽，两边不露黑边，和卡片、迷你条始终一样宽。
+        var edgeBottom = height
         if let bottomTabBar {
             let bottom = geometry.transform.ty + geometry.clipHeight
-            let shift = geometry.isFullWidthSheet ? max(0, (bottom - inset) / scale - lastCapsule.maxY) : 0
-            bottomTabBar.layer.sublayerTransform = CATransform3DMakeTranslation(0, shift, 0)
+            let drop = max(0, bottom - lastCapsule.maxY)
+            bottomTabBar.layer.sublayerTransform = CATransform3DConcat(
+                CATransform3DMakeScale(1 / scale, 1 / scale, 1),
+                CATransform3DMakeTranslation(0, (drop - inset) / scale + tabBarRestMidY * (1 / scale - 1), 0)
+            )
+            edgeBottom = min(height, max(inset, bottom))
         }
 
         if recessionView.isHidden { recessionView.isHidden = false }
         let margin = (1 - scale) * width / 2
         let edges = (
             top: CGRect(x: 0, y: 0, width: width, height: inset),
-            leading: CGRect(x: 0, y: inset, width: margin, height: height - inset),
-            trailing: CGRect(x: width - margin, y: inset, width: margin, height: height - inset)
+            leading: CGRect(x: 0, y: inset, width: margin, height: edgeBottom - inset),
+            trailing: CGRect(x: width - margin, y: inset, width: margin, height: edgeBottom - inset)
         )
         if recessionTopEdge.frame != edges.top { recessionTopEdge.frame = edges.top }
         if recessionLeadingEdge.frame != edges.leading { recessionLeadingEdge.frame = edges.leading }
         if recessionTrailingEdge.frame != edges.trailing { recessionTrailingEdge.frame = edges.trailing }
-        let radius = max(geometry.recessionCornerRadius, 0)
+        // 补片的弧比同样边长的圆角浅一些，全宽那套要和屏幕的角对得上，按弧心折算。
+        let radius = max(geometry.recessionCornerRadius, 0) * (geometry.isFullWidthSheet ? 1.23 : 1)
         let corners = (
             left: CGPoint(x: margin + radius / 2, y: inset + radius / 2),
             right: CGPoint(x: width - margin - radius / 2, y: inset + radius / 2)
@@ -364,7 +409,7 @@ extension PlayerOverlayMorphStageView {
 
     /// 上角的黑色补片在两端与直边平滑衔接，右上角镜像复用。
     fileprivate static let recessionCornerImage: UIImage = {
-        let side: CGFloat = 40
+        let side: CGFloat = 80
         let format = UIGraphicsImageRendererFormat.preferred()
         format.opaque = false
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
@@ -381,8 +426,10 @@ extension PlayerOverlayMorphStageView {
     }()
 
     fileprivate func applyArtworkFlight(_ geometry: PlayerOverlayMorphGeometry) {
-        let inFlight = (geometry.isFullWidthSheet || geometry.tracksCapsuleArtwork)
-            && geometry.sheetExpansion > 0 && geometry.sheetExpansion < 1
+        // 全宽那套冲过迷你条时展开比例已经是 0，封面还没落定，按卡片有没有铺满来认。
+        let inFlight = geometry.isFullWidthSheet
+            ? geometry.carriesStrip && !geometry.coversContainerOpaque
+            : geometry.tracksCapsuleArtwork && geometry.sheetExpansion > 0 && geometry.sheetExpansion < 1
         guard inFlight else {
             endArtworkFlight()
             flightAttempted = false
@@ -406,7 +453,7 @@ extension PlayerOverlayMorphStageView {
             source: miniArtworkCornerRadius,
             destination: rest.cornerRadius
         )
-        // 拉下来松手以后卡片渐渐透明，封面挪到舞台最上层（同一个屏幕位置，看不出换层），不透明地落进缩略图。
+        // 卡片半透明的那一段，封面挪到舞台最上层（同一个屏幕位置，看不出换层），不透明地飞。
         if geometry.carriesArtworkAboveCard, artwork.moverView.superview !== self { addSubview(artwork.moverView) }
         if artwork.moverView.superview === self {
             artwork.applyOverlayFlight(rect: frame, cornerRadius: radius, emphasis: geometry.artworkEmphasis)
@@ -506,6 +553,8 @@ extension NowPlayingCardArtworkStageView {
 final class PlayerOverlayMotion {
     private(set) var progress: CGFloat = 0
     private(set) var offset = CGSize.zero
+    /// 全宽那套离迷你条的样子有多近：0 是播放页，1 是迷你条（`PlayerOverlayMorphGeometry.blend`）。
+    private(set) var blend: CGFloat = 1
     var containerSize = CGSize.zero {
         didSet {
             if containerSize != oldValue { syncStage() }
@@ -547,8 +596,16 @@ final class PlayerOverlayMotion {
 
     private weak var stageView: PlayerOverlayMorphStageView?
     private var progressRun: PlayerOverlayMotionRun<CGFloat>?
-    private var stripReturn: (threshold: CGFloat, speed: CGFloat)?
+    private var blendRun: PlayerOverlayMotionRun<CGFloat>?
     private var offsetRun: PlayerOverlayMotionRun<AnimatablePair<CGFloat, CGFloat>>?
+    /// 全宽那套正在收向迷你条，位置和样子都停稳后叫它收尾。
+    private var landing: (@MainActor () -> Void)?
+    private var isFullWidthSheet: Bool {
+        PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsule, container: containerSize)
+    }
+    private var barTop: CGFloat { min(max(capsule.minY, 0), containerSize.height) }
+    /// 正在收、看上去已经是迷你条了，只剩最后一点回弹。这时被打断就直接收完，不把播放页拉回来。
+    var hasLanded: Bool { landing != nil && blend > 0.8 }
     private var dragSamples: [(time: CFTimeInterval, offset: CGSize)] = [] // bounded: <= 6 touch samples (~0.1s gesture window)
     private var link: CADisplayLink?
     private var lastFrameTime: CFTimeInterval?
@@ -568,16 +625,19 @@ final class PlayerOverlayMotion {
         stageView?.apply(
             progress: progress,
             offset: offset,
+            blend: blend,
             capsule: capsule,
             container: containerSize,
-            isIdle: progressRun == nil && offsetRun == nil
+            isIdle: progressRun == nil && offsetRun == nil && blendRun == nil
         )
     }
 
     func setProgress(_ value: CGFloat) {
         progressRun = nil
-        stripReturn = nil
+        blendRun = nil
+        landing = nil
         progress = value
+        blend = 1 - min(max(value, 0), 1)
         syncStage()
         stopLinkIfIdle()
     }
@@ -638,6 +698,29 @@ final class PlayerOverlayMotion {
             isCompleteAt: nil,
             completion: completion
         )
+        if isFullWidthSheet { startBlendRun(to: 1 - target, spring: spring) }
+    }
+
+    /// 展开到铺满。收起途中又点开时，从当前的高度、速度和样子接着走。
+    func animateExpansion(spring: Spring, completion: @escaping @MainActor () -> Void) {
+        // 全宽那套收起时进度一直是 1、走的是位移，展开完没完就看位移。
+        let returnsByOffset = offset != .zero && progress == 1
+        if offset != .zero { animateOffset(to: .zero, spring: spring, completion: returnsByOffset ? completion : nil) }
+        animateProgress(to: 1, spring: spring, completion: returnsByOffset ? nil : completion)
+    }
+
+    /// 变样子的那条弹簧：接着当前的样子和快慢走，不带手指的速度。
+    private func startBlendRun(to target: CGFloat, spring: Spring) {
+        blendRun = PlayerOverlayMotionRun(
+            from: blend,
+            to: target,
+            initialVelocity: lastFrameTime.flatMap { blendRun?.velocity(at: $0) } ?? 0,
+            spring: spring,
+            valueEpsilon: 0.004,
+            velocityEpsilon: 0.1,
+            completion: nil
+        )
+        startLink()
     }
 
     private func startProgressRun(
@@ -647,7 +730,7 @@ final class PlayerOverlayMotion {
         isCompleteAt: ((CGFloat) -> Bool)?,
         completion: (@MainActor () -> Void)?
     ) {
-        stripReturn = nil
+        landing = nil
         clearInteractiveVelocity()
         let velocity = initialVelocity ?? (lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0)
         progressRun = PlayerOverlayMotionRun(
@@ -663,39 +746,56 @@ final class PlayerOverlayMotion {
         startLink()
     }
 
-    /// 胶囊落定后封面回弹。全宽底栏在卡片开始让出迷你条时就接住这次下拉。
+    /// 往下收起：全宽那套落到迷你条上（`landOnBar`），胶囊那套缩回胶囊。
     func animateDownwardDismissal(
         spring: Spring,
         now: CFTimeInterval = CACurrentMediaTime(),
         completion: (@MainActor () -> Void)? = nil
     ) {
-        let fullWidth = PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsule, container: containerSize)
-        let barTop = min(max(capsule.minY, 0), containerSize.height)
-        let pull = fullWidth ? PlayerOverlayMorphGeometry.sheetPull(offset.height, barTop: barTop)
-                             : (offset: offset.height, slope: 1)
-        let remaining = max(barTop - pull.offset, containerSize.height * 0.25)
-        let speed = interactiveOffsetVelocity(at: now).height * pull.slope
+        if isFullWidthSheet { return landOnBar(spring: spring, now: now, completion: completion) }
         let gestureProgressVelocity = PlayerOverlayMorphGeometry.dismissalProgressVelocity(
-            downwardSpeed: speed,
-            remainingDistance: remaining,
-            fullWidth: fullWidth
+            downwardSpeed: interactiveOffsetVelocity(at: now).height,
+            remainingDistance: max(barTop - offset.height, containerSize.height * 0.25)
         )
         let inherited = lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0
-        let initialVelocity = abs(gestureProgressVelocity) >= abs(inherited) ? gestureProgressVelocity : inherited
         startProgressRun(
             to: 0,
             spring: spring,
-            initialVelocity: initialVelocity,
-            // 临界阻尼的尾巴很长：落到迷你条顶边、卡片只剩一点点透明度时就收尾交给真的迷你条。
+            initialVelocity: abs(gestureProgressVelocity) >= abs(inherited) ? gestureProgressVelocity : inherited,
+            // 弹簧的尾巴很长：缩到胶囊大小、只剩一点点透明度时就收尾交给真的迷你条。
             isCompleteAt: { $0 <= 0.01 },
             completion: {
-                if !fullWidth { NowPlayingCollapseSignal.shared.landed() }
+                // 胶囊落定后封面回弹。
+                NowPlayingCollapseSignal.shared.landed()
                 completion?()
             }
         )
-        if fullWidth, remaining > 1 {
-            stripReturn = (threshold: barTop * PlayerOverlayMorphGeometry.stripHandoff / remaining, speed: speed)
-        }
+    }
+
+    /// 全宽那套松手以后：卡片顶边接着手指的速度走到迷你条，快了就冲过头再弹回来；变成迷你条的样子另走一条
+    /// 不带速度的弹簧，甩得再快也看得清。两条都停稳才算收完。
+    private func landOnBar(spring: Spring, now: CFTimeInterval, completion: (@MainActor () -> Void)?) {
+        let barTop = barTop
+        // 展开到一半就收时进度还没走完，先折成同样高度的位移，顶边的位置和速度都接得上。
+        let rising = lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0
+        let dragging = lastFrameTime.flatMap { offsetRun?.velocity(at: $0).second } ?? interactiveOffsetVelocity(at: now).height
+        let speed = dragging * progress + (offset.height - barTop) * rising
+        let top = barTop + (offset.height - barTop) * progress
+        clearInteractiveVelocity()
+        progressRun = nil
+        progress = 1
+        offset = CGSize(width: 0, height: top)
+        offsetRun = PlayerOverlayMotionRun(
+            from: offset.animatableData,
+            to: CGSize(width: 0, height: barTop).animatableData,
+            initialVelocity: AnimatablePair(0, PlayerSheetMotionPolicy.landingSpeed(speed, distance: barTop - top)),
+            spring: spring,
+            valueEpsilon: 0.5,
+            velocityEpsilon: 12,
+            completion: nil
+        )
+        startBlendRun(to: 1, spring: spring)
+        landing = completion ?? {}
     }
 
     func animateOffset(
@@ -759,15 +859,16 @@ final class PlayerOverlayMotion {
 
     func stop() {
         progressRun = nil
-        stripReturn = nil
+        blendRun = nil
+        landing = nil
         offsetRun = nil
         clearInteractiveVelocity()
         stopLinkIfIdle()
         stageView?.resetTransition()
     }
 
-    fileprivate func advance(_ link: CADisplayLink) {
-        let time = link.targetTimestamp
+    /// 走一帧：`now` 是这一帧开始的时刻，画面按它真正上屏的 `time` 取样。
+    func advance(from now: CFTimeInterval, to time: CFTimeInterval) {
         #if DEBUG
         if var stats = linkStats {
             if let lastFrameTime { stats.longest = max(stats.longest, time - lastFrameTime) }
@@ -779,14 +880,8 @@ final class PlayerOverlayMotion {
         lastFrameTime = time
         var completions: [@MainActor () -> Void] = []
         if var run = progressRun {
-            if run.startTime == nil { run.startTime = link.timestamp }
+            if run.startTime == nil { run.startTime = now }
             let sample = run.sample(at: time)
-            if let stripReturn, sample.value <= stripReturn.threshold {
-                self.stripReturn = nil
-                if !sample.isSettled {
-                    NowPlayingCollapseSignal.shared.returningToStrip(speed: stripReturn.speed)
-                }
-            }
             if sample.isSettled {
                 progress = run.target
                 progressRun = nil
@@ -797,7 +892,7 @@ final class PlayerOverlayMotion {
             }
         }
         if var run = offsetRun {
-            if run.startTime == nil { run.startTime = link.timestamp }
+            if run.startTime == nil { run.startTime = now }
             let sample = run.sample(at: time)
             if sample.isSettled {
                 offset = CGSize(width: run.target.first, height: run.target.second)
@@ -807,6 +902,19 @@ final class PlayerOverlayMotion {
                 offset = CGSize(width: sample.value.first, height: sample.value.second)
                 offsetRun = run
             }
+        }
+        if var run = blendRun {
+            if run.startTime == nil { run.startTime = now }
+            let sample = run.sample(at: time)
+            blend = sample.isSettled ? run.target : sample.value
+            blendRun = sample.isSettled ? nil : run
+        }
+        if let landing, offsetRun == nil, blendRun == nil {
+            self.landing = nil
+            progress = 0
+            offset = .zero
+            blend = 1
+            completions.append(landing)
         }
         syncStage()
         stopLinkIfIdle()
@@ -828,7 +936,7 @@ final class PlayerOverlayMotion {
     }
 
     private func stopLinkIfIdle() {
-        guard progressRun == nil, offsetRun == nil, let link else { return }
+        guard progressRun == nil, offsetRun == nil, blendRun == nil, let link else { return }
         link.invalidate()
         self.link = nil
         lastFrameTime = nil
@@ -844,82 +952,6 @@ final class PlayerOverlayMotion {
         }
         linkStats = nil
         #endif
-    }
-}
-
-private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
-    let spring: Spring
-    let from: Value
-    let delta: Value
-    let initialVelocity: Value
-    let valueEpsilon: Double
-    let velocityEpsilon: Double
-    let maximumDuration: TimeInterval
-    let isCompleteAt: ((Value) -> Bool)?
-    let completion: (@MainActor () -> Void)?
-    var startTime: CFTimeInterval?
-
-    init(
-        from: Value,
-        to target: Value,
-        initialVelocity: Value,
-        spring: Spring,
-        valueEpsilon: Double,
-        velocityEpsilon: Double,
-        isCompleteAt: ((Value) -> Bool)? = nil,
-        completion: (@MainActor () -> Void)?
-    ) {
-        self.spring = spring
-        self.from = from
-        self.delta = target - from
-        self.initialVelocity = initialVelocity
-        self.valueEpsilon = valueEpsilon
-        self.velocityEpsilon = velocityEpsilon
-        self.maximumDuration = spring.settlingDuration(target: delta, initialVelocity: initialVelocity, epsilon: valueEpsilon)
-        self.isCompleteAt = isCompleteAt
-        self.completion = completion
-    }
-
-    var target: Value { from + delta }
-
-    func sample(at time: CFTimeInterval) -> (value: Value, isSettled: Bool) {
-        let elapsed = elapsed(at: time)
-        let travelled = spring.value(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let current = from + travelled
-        if elapsed > 0, let isCompleteAt, isCompleteAt(current) {
-            return (target, true)
-        }
-        let remaining = delta - travelled
-        let velocity = spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let isSettled = elapsed >= maximumDuration
-            || (remaining.magnitudeSquared < valueEpsilon * valueEpsilon
-                && velocity.magnitudeSquared < velocityEpsilon * velocityEpsilon)
-        return (current, isSettled)
-    }
-
-    func velocity(at time: CFTimeInterval) -> Value {
-        spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed(at: time))
-    }
-
-    private func elapsed(at time: CFTimeInterval) -> TimeInterval {
-        startTime.map { max(0, time - $0) } ?? 0
-    }
-}
-
-@MainActor
-private final class PlayerOverlayDisplayLinkTarget: NSObject {
-    weak var motion: PlayerOverlayMotion?
-
-    init(motion: PlayerOverlayMotion) {
-        self.motion = motion
-    }
-
-    @objc func tick(_ link: CADisplayLink) {
-        guard let motion else {
-            link.invalidate()
-            return
-        }
-        motion.advance(link)
     }
 }
 #endif

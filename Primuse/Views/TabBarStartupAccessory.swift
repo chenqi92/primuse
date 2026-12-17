@@ -86,11 +86,11 @@ struct NowPlayingAccessory: View {
 
 /// iOS 26.1 以前标准标签栏上方的叠加式迷你播放条：
 /// - iOS 26.0：系统 `tabViewBottomAccessory` 尚无 `isEnabled:` 重载，外层自绘与 26.1+ 同款的液态玻璃胶囊；
-/// - iOS 18（及 `PRIMUSE_DEBUG_LEGACY_CHROME=1` 强制旧版调试）：贴合传统直角标签栏顶边的全宽磨砂条。
+/// - iOS 18（及 `PRIMUSE_DEBUG_LEGACY_CHROME=1` 强制旧版调试）：贴合传统直角标签栏顶边的全宽磨砂条，
+///   展开、收起时和播放页是同一块（见 `LegacyMiniPlayerStrip`）。
 struct LegacyNowPlayingAccessory: View {
     var onTap: () -> Void
     var forcesLegacyStrip = LegacyBottomChromeDebug.isForced
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pmHeightClass) private var heightClass
     @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
 
@@ -135,24 +135,10 @@ struct LegacyNowPlayingAccessory: View {
     }
 
     private var legacyStrip: some View {
-        let height = contentHeight + heightClass.value(12, compact: 6)
-        let signal = NowPlayingCollapseSignal.shared
-        let peak = reduceMotion ? 0 : signal.stripLift
-        return MiniPlayerView(onTap: onTap)
+        LegacyMiniPlayerStrip(content: MiniPlayerView(onTap: onTap))
             .frame(maxWidth: .infinity)
-            .keyframeAnimator(initialValue: CGFloat.zero, trigger: signal.stripRevision) { bar, lift in
-                bar.offset(y: -lift)
-                    .background {
-                        Rectangle().fill(.ultraThinMaterial)
-                            .scaleEffect(x: 1, y: 1 + lift / height, anchor: .bottom)
-                    }
-            } keyframes: { _ in
-                KeyframeTrack {
-                    CubicKeyframe(peak, duration: 0.075)
-                    SpringKeyframe(0, duration: 0.23, spring: .smooth(duration: 0.21))
-                }
-            }
-            // 探针留在静止位置，回弹中再次点开时仍从同一个底栏起步。
+            .frame(height: contentHeight + heightClass.value(12, compact: 6))
+            // 探针留在静止位置，条被播放页带着走的时候再次点开，仍从同一个底栏起步。
             .background(NowPlayingCapsuleProbe())
     }
 }

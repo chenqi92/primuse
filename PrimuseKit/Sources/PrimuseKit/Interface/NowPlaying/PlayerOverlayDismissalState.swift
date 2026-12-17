@@ -68,6 +68,8 @@ public enum NowPlayingDismissGesturePolicy {
 
     public static let topStartMaximumY = 140.0
     public static let leadingEdgeMaximumX = 24.0
+    /// 松手时预计还会往上走这么多点，就算手指在往回推（预计的落点按四分之一秒的速度折算，约合每秒 200 点）。
+    public static let upwardReleaseProjection = 50.0
 
     public static func translationTowardCenter(
         translationX: Double,
@@ -150,6 +152,8 @@ public enum NowPlayingDismissGesturePolicy {
             translationY: translationY,
             maximumStartY: maximumStartY
         ) != nil else { return false }
+        // 拉下来又往回推着松手，是想留在播放页：往上的速度够明显就不收，不看已经拉了多远。
+        guard predictedEndTranslationY > translationY - upwardReleaseProjection else { return false }
         return translationY >= 110 || predictedEndTranslationY >= 320
     }
 

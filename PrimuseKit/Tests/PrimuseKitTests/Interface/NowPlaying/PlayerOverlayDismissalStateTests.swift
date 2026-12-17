@@ -142,6 +142,22 @@ struct NowPlayingDismissGesturePolicyTests {
         )
     }
 
+    @Test("Pushing the card back up keeps the player open however far it was pulled", arguments: [140.0, 300, 620])
+    func upwardReleaseStaysOpen(translation: Double) {
+        func dismisses(projected: Double) -> Bool {
+            NowPlayingDismissGesturePolicy.shouldDismissFromTop(
+                startY: 200, translationX: 3, translationY: translation,
+                predictedEndTranslationY: translation + projected, maximumStartY: 500
+            )
+        }
+        #expect(!dismisses(projected: -400))
+        #expect(!dismisses(projected: -60))
+        // A finger that merely rests or trembles on the way down still lets go of the card.
+        #expect(dismisses(projected: -20))
+        #expect(dismisses(projected: 0))
+        #expect(dismisses(projected: 250))
+    }
+
     @Test("Leading-edge right swipe dismisses without accepting content drags")
     func leadingEdgeSwipeDismisses() {
         #expect(

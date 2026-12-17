@@ -3059,6 +3059,8 @@ struct PlayerOverlay: View {
             // hit-test surface over the mini player when the scene returns.
             dismissalTask?.cancel()
             dismissalTask = nil
+            // 已经落到迷你条上、只剩回弹，就当收完了，不再把播放页拉回来。
+            if motion.hasLanded { return completeDismissal(generation: dismissalState.generation) }
             if dismissalState.isDismissing {
                 dismissalState.cancelForSystemInterruption()
             }
@@ -3138,13 +3140,7 @@ struct PlayerOverlay: View {
                 motion.setProgress(1)
                 completeEntranceIfPossible()
             } else {
-                let spring = activeEntranceSpring
-                if motion.offset != .zero {
-                    motion.animateOffset(to: .zero, spring: spring)
-                }
-                motion.animateProgress(to: 1, spring: spring) {
-                    completeEntranceIfPossible()
-                }
+                motion.animateExpansion(spring: activeEntranceSpring) { completeEntranceIfPossible() }
             }
         }
     }
@@ -3231,13 +3227,14 @@ struct PlayerOverlay: View {
         } else {
             guard presentationPhase == .visible, !dismissalState.isDismissing else { return }
             // 竖着拉回去弹一下，越过的那点同样变成拉伸；横向越过会在另一侧露缝，照旧不回弹。
+            let bounce = PlayerSheetMotionPolicy.snapBackBounce(distance: motion.offset.height)
             let snapBack = phase == .dismissingDown
-                ? Self.verticalSnapBackSpring
+                ? Spring(duration: 0.42, bounce: bounce)
                 : Spring(response: 0.34, dampingRatio: 0.86)
             motion.animateOffset(to: .zero, spring: snapBack, inheritingInteractiveVelocity: true)
             // 拉回去时顶上的柔化跟着整页回弹一起淡回来。
             if surfaceMotion.pullDistance != 0 {
-                withAnimation(.spring(Self.verticalSnapBackSpring)) { surfaceMotion.pullDistance = 0 }
+                withAnimation(.spring(snapBack)) { surfaceMotion.pullDistance = 0 }
             }
         }
     }
@@ -3277,7 +3274,8 @@ struct PlayerOverlay: View {
         }
         dismissalTask = Task { @MainActor in
             do {
-                try await Task.sleep(for: .milliseconds(520))
+                // 全宽那套收尾的回弹更长；这里只防动画没走完，不能先把它截断。
+                try await Task.sleep(for: .milliseconds(usesFullWidthSheet ? 1_000 : 520))
             } catch {
                 return
             }
@@ -3304,9 +3302,8 @@ struct PlayerOverlay: View {
     private static let entranceSpring = Spring(duration: 0.42, bounce: 0.12)
     private static let dismissalSpring = Spring(duration: 0.42, bounce: 0.12)
     /// 全宽迷你条（iOS 18 标准标签栏）：临界阻尼，卡片不越过顶边、封面不冲过大图位。
-    private static let fullWidthEntranceSpring = Spring(duration: 0.4, bounce: 0.0)
-    private static let fullWidthDismissalSpring = Spring(duration: 0.36, bounce: 0.0)
-    private static let verticalSnapBackSpring = Spring(duration: 0.42, bounce: 0.3)
+    private static let fullWidthEntranceSpring = Spring(duration: PlayerSheetMotionPolicy.expansionDuration, bounce: 0)
+    private static let fullWidthDismissalSpring = Spring(duration: PlayerSheetMotionPolicy.collapseDuration, bounce: 0)
 
     private func completeDismissal(generation: UInt64) {
         guard dismissalState.complete(generation: generation) else { return }
