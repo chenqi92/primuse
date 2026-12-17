@@ -633,21 +633,17 @@ enum TVMetadataEnricher {
                 metadata.includeMediaTracks(try? await EmbeddedMediaTrackInventory.inspect(head: head, fileSize: fileSize,
                     fileExtension: ext, fetch: fetch))
             }
-            let extraTags: Data?
-            switch ext {
-            case "mp1", "mp2", "mp3":
-                extraTags = try? await FileMetadataReader.id3LyricsBeyondHead(head, fileSize: fileSize, fetch: fetch)
-            case "flac":
-                extraTags = try? await FileMetadataReader.flacTagsBeyondHead(head, fileSize: fileSize, fetch: fetch)
-            default: extraTags = nil
-            }
-            if let extraTags {
+            if let extraTags = await FileMetadataReader.tagsBeyondHead(
+                fileExtension: ext, head: head, fileSize: fileSize, fetch: fetch) {
                 let leading = await readMetadata(extraTags, ext: ext)
                 metadata.mergeLeadingTags(from: leading)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: ext, head: head,
                 metadataFile: metadataInput, tail: inspectedTagTail, fileSize: fileSize, fetch: fetch) {
                 metadata.includeLyricTracks(fields)
+            }
+            if metadata.genre == nil {
+                metadata.genre = await FileMetadataReader.matroskaGenre(fileExtension: ext, head: head, fileSize: fileSize, fetch: fetch)
             }
             try Task.checkCancellation()
         }

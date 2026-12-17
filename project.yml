@@ -1066,6 +1066,7 @@ targets:
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
+      - path: Primuse/Services/Metadata/FileMetadataReader+Containers.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+RecordingCredits.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       # 播放优先调度：后台分析让出 CPU 的节奏（ReplayGain、水彩小剧场都读它）。

@@ -138,6 +138,56 @@ final class MatroskaLyricReader {
         return nil
     }
 
+    /// The genre written in the file's tags, several values joined the way `Song.genre` holds them. Only the segment
+    /// index and the Tags element are read, by offset, so a remote video costs a few small ranges however large it is.
+    func genre() async throws -> String? {
+        remainingReads = min(remainingReads, 64)
+        remainingBytes = min(remainingBytes, 1024 * 1024)
+        guard head.starts(with: [0x1A, 0x45, 0xDF, 0xA3]), let header = try await element(at: 0, limit: fileSize) else { return nil }
+        var offset = header.body.upperBound
+        while let segment = try await element(at: offset, limit: fileSize) {
+            offset = segment.body.upperBound
+            guard segment.id == 0x18538067 else { continue }
+            var groups = (try await metadataIndex(segment) ?? []).filter { $0.id == 0x1254C367 }
+            if groups.isEmpty {
+                // No index, or one without the tags: look at what precedes the media data, never at the media data.
+                var pos = segment.body.lowerBound
+                while let child = try await element(at: pos, limit: segment.body.upperBound), child.id != 0x1F43B675, !child.unknown {
+                    if child.id == 0x1254C367 { groups.append(child) }
+                    pos = child.body.upperBound
+                }
+            }
+            var values: [String] = []
+            for group in groups {
+                if group.body.count <= 256 * 1024 {
+                    pinnedMetadata = try await (group.body.lowerBound, read(group.body.lowerBound, count: group.body.count))
+                }
+                defer { pinnedMetadata = nil }
+                for tag in try await children(group) where tag.id == 0x7373 {
+                    let items = try await children(tag)
+                    guard try await !describesPart(items) else { continue }
+                    for item in items where item.id == 0x67C8 {
+                        let fields = try await children(item)
+                        guard let name = fields.first(where: { $0.id == 0x45A3 }), try await string(name)?.uppercased() == "GENRE",
+                              let value = fields.first(where: { $0.id == 0x4487 }), let text = try await string(value) else { continue }
+                        values.append(text)
+                    }
+                }
+            }
+            return GenreTagValues.joined(values)
+        }
+        return nil
+    }
+
+    /// Chapter, edition and attachment annotations belong to a different document.
+    private func describesPart(_ tag: [Element]) async throws -> Bool {
+        guard let targets = tag.first(where: { $0.id == 0x63C0 }) else { return false }
+        for target in try await children(targets) where [0x63C4, 0x63C6, 0x63C9].contains(target.id) {
+            if let uid = try await number(target), uid != 0 { return true }
+        }
+        return false
+    }
+
     private struct InventoryTags {
         var name: String?
         var frames: Int?
@@ -432,12 +482,7 @@ final class MatroskaLyricReader {
 
     private func appendTags(_ group: Element, to fields: inout [EmbeddedLyricField]) async throws {
         let elements = try await children(group)
-        if let targets = elements.first(where: { $0.id == 0x63C0 }) {
-            // Chapter, edition and attachment annotations belong to a different document.
-            for target in try await children(targets) where [0x63C4, 0x63C6, 0x63C9].contains(target.id) {
-                if let uid = try await number(target), uid != 0 { return }
-            }
-        }
+        guard try await !describesPart(elements) else { return }
         for tag in elements where tag.id == 0x67C8 {
             try await appendSimpleTag(tag, parents: [], language: nil, to: &fields)
         }

@@ -1565,44 +1565,6 @@ enum FileMetadataReader {
         metadata.duration = Double(frames) / sampleRate
     }
 
-    /// Containers whose tags only FFmpeg's demuxer reads here: TagLib in this
-    /// SFB build has no Matroska, RealMedia, Wave64 or RF64 support. MPEG
-    /// Layer I/II is included for its technical properties.
-    private static let ffmpegContainerTagExtensions: Set<String> = [
-        "av3a", "mka", "webm", "weba", "ra", "w64", "rf64", "bw64", "mp2", "mpa", "mp1", "m2a",
-    ]
-
-    private static func applyFFmpegContainerFallback(
-        to metadata: inout Metadata,
-        url: URL,
-        fileExtension: String
-    ) async {
-        // The Apple TV target shares this reader but not the bounded FFmpeg
-        // worker, so there these containers keep file-name titles.
-        #if !os(tvOS)
-        guard ffmpegContainerTagExtensions.contains(fileExtension)
-                || ffmpegContainerTagExtensions.contains(url.pathExtension.lowercased()),
-              let container = try? await FFmpegAudioDecoder().containerMetadata(for: url)
-        else { return }
-        if let parsed = EmbeddedTagMetadataParser.parseContainerTags(
-            container.tags,
-            coverArtData: container.coverArtData
-        ) {
-            apply(parsed, to: &metadata, preferringIncomingLyricOrder: false)
-        }
-        var technical = Metadata()
-        if container.info.duration.isFinite, container.info.duration > 0 {
-            technical.duration = container.info.duration
-        }
-        technical.bitDepth = container.info.bitDepth
-        technical.applyAudioProperties(
-            sampleRate: container.info.sampleRate,
-            bitRateKbps: container.info.bitRate.map(Double.init)
-        )
-        metadata.fillMissing(from: technical)
-        #endif
-    }
-
     /// Applies dependency-free parsers to bounded remote ranges. ID3 carried
     /// inside DSF/DFF, AIFF, or RIFF is extracted first and then handed to the
     /// same text/artwork parser used by MP3.
@@ -1639,7 +1601,7 @@ enum FileMetadataReader {
         }
     }
 
-    private static func apply(_ parsed: EmbeddedTagMetadata, to metadata: inout Metadata, preferringIncomingLyricOrder: Bool = true) {
+    static func apply(_ parsed: EmbeddedTagMetadata, to metadata: inout Metadata, preferringIncomingLyricOrder: Bool = true) {
         metadata.mergeContentTags(parsed)
         metadata.title = preferredMetadataText(current: metadata.title, rawID3: parsed.title)
         if let artists = parsed.artists, !artists.isEmpty {

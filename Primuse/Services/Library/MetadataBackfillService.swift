@@ -6840,21 +6840,18 @@ extension MetadataBackfillService {
                     metadata.contentMetadata = content
                 }
             }
-            let extraTags: Data?
-            switch parserExtension {
-            case "mp3", "mp2", "mp1": extraTags = try? await FileMetadataReader.id3LyricsBeyondHead(
-                metadataInputData, fileSize: song.fileSize, fetch: fetchRange)
-            case "flac": extraTags = try? await FileMetadataReader.flacTagsBeyondHead(
-                metadataInputData, fileSize: song.fileSize, fetch: fetchRange)
-            default: extraTags = nil
-            }
-            if let extraTags {
+            if let extraTags = await FileMetadataReader.tagsBeyondHead(
+                fileExtension: parserExtension, head: metadataInputData, fileSize: song.fileSize, fetch: fetchRange) {
                 let extra = await FileMetadataReader.RangeReadSession().read(from: extraTags, fileExtension: parserExtension)
                 metadata.mergeLeadingTags(from: extra)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: parserExtension, head: headData,
                 metadataFile: metadataInputData, tail: inspectedTagTail, fileSize: song.fileSize, knownMoov: isoLocated?.moov, fetch: fetchRange) {
                 metadata.mergeEmbeddedFields(fields)
+            }
+            if metadata.genre == nil {
+                metadata.genre = await FileMetadataReader.matroskaGenre(
+                    fileExtension: parserExtension, head: headData, fileSize: song.fileSize, fetch: fetchRange)
             }
             try Task.checkCancellation()
         }

@@ -13,6 +13,10 @@ struct MusicVideoLibraryView: View {
     @State private var playlistSong: Song?
     /// 歌曲模型不在内存里时从曲库目录读的那份 MV(U8b)。
     @State private var catalogVideos: MusicVideoCatalogSource.Answer?
+    /// 这些 MV 的曲风、地区(按歌曲 id);还没算好时为 nil,筛选先不能点。
+    @State private var classifications: [String: MusicVideoClassification]?
+    /// 选中的曲风、地区。离开这一页就清掉:下次进来少了一半 MV,容易以为丢了。
+    @State private var filter = MusicVideoFilter()
     #if os(iOS)
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:工具栏按钮带上标题。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
@@ -25,7 +29,8 @@ struct MusicVideoLibraryView: View {
 
     var body: some View {
         let source = MusicVideoCatalogSource.songs(in: library, catalog: catalogVideos)
-        let songs = sort.sorted(source)
+        let shown = Self.filtered(source, by: filter, classifications: classifications)
+        let songs = sort.sorted(shown)
         ScrollView {
             #if os(macOS)
             MacLibraryHeader(
@@ -38,13 +43,17 @@ struct MusicVideoLibraryView: View {
                 onShuffle: { play(songs, shuffled: true) },
                 makeMoreMenu: { macSortMenu }
             )
+            filterBar(source)
+                .padding(.horizontal, PMSpace.xxxl)
+                .padding(.top, PMSpace.l)
             MusicVideoGrid(songs: songs, minimumCardWidth: 230, play: { song, list in play(song, in: list) }, addToPlaylist: { playlistSong = $0 })
                 .padding(.horizontal, PMSpace.xxxl)
                 .padding(.top, PMSpace.l)
                 .padding(.bottom, 32)
             #else
             VStack(alignment: .leading, spacing: 22) {
-                let featured = Self.featuredSong(in: source)
+                filterBar(source)
+                let featured = Self.featuredSong(in: shown)
                 if let featured {
                     MusicVideoFeatureCard(
                         song: featured,
@@ -68,6 +77,8 @@ struct MusicVideoLibraryView: View {
         .overlay {
             if songs.isEmpty, MusicVideoCatalogSource.isWaiting(in: library, catalog: catalogVideos) {
                 ProgressView()
+            } else if songs.isEmpty, !source.isEmpty {
+                MusicVideoFilterEmptyView { filter = MusicVideoFilter() }
             } else if songs.isEmpty {
                 ContentUnavailableView(
                     "library_music_videos_title",
@@ -80,6 +91,7 @@ struct MusicVideoLibraryView: View {
             AddToPlaylistSheet(song: song)
         }
         .musicVideoCatalogSource($catalogVideos)
+        .musicVideoClassifications($classifications)
         #if os(macOS)
         .background(PMColor.bg.ignoresSafeArea())
         #endif
@@ -120,6 +132,26 @@ struct MusicVideoLibraryView: View {
         "\(count.formatted()) \(String(localized: "music_videos_count"))"
     }
 
+    // MARK: 筛选
+
+    static func filtered(
+        _ songs: [Song], by filter: MusicVideoFilter, classifications: [String: MusicVideoClassification]?
+    ) -> [Song] {
+        guard filter.isActive, let classifications else { return songs }
+        return songs.filter { filter.matches(classifications[$0.id] ?? .unclassified) }
+    }
+
+    /// 放在最上面:下面的大卡和网格都跟着它变。
+    @ViewBuilder
+    private func filterBar(_ songs: [Song]) -> some View {
+        let options = classifications.map { found in
+            MusicVideoFilterOptions(songs.map { found[$0.id] ?? .unclassified }, filter: filter)
+        }
+        if !songs.isEmpty, options.map({ $0.offersStyles || $0.offersRegions }) ?? true {
+            MusicVideoFilterBar(filter: $filter, options: options)
+        }
+    }
+
     /// 顶上那张大卡放最新加进来的那支,不随排序、也不随正在放的变,点了网格里的卡片版面不跳。
     private static func featuredSong(in songs: [Song]) -> Song? {
         songs.max { $0.dateAdded < $1.dateAdded }
@@ -154,11 +186,18 @@ struct MusicVideoLibraryView: View {
         .accessibilityIdentifier("library.musicVideos.playAll")
     }
 
+    /// 「全部 MV」;筛选之后写选的那几档。
+    private var gridTitle: Text {
+        let chosen = [filter.style == .any ? nil : filter.style.titleKey, filter.region == .any ? nil : filter.region.titleKey]
+            .compactMap { $0 }.map { String(localized: String.LocalizationValue($0)) }
+        return chosen.isEmpty ? Text("music_videos_all") : Text(verbatim: chosen.joined(separator: " · "))
+    }
+
     /// 网格上面一行:「全部 MV」和个数,右边排序。
     private func gridHeader(count: Int) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("music_videos_all")
+                gridTitle
                     .font(.title3.weight(.bold))
                 Text(verbatim: countText(count))
                     .font(.caption)

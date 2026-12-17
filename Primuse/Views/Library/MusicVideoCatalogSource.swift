@@ -33,6 +33,30 @@ enum MusicVideoCatalogSource {
         }
     }
 
+    /// `read` 给的那些 MV 各自的曲风、地区,按歌曲 id。目录读不了时为 nil,页面上的筛选先不能点。
+    @MainActor
+    static func classifications(in library: MusicLibrary) async -> [String: MusicVideoClassification]? {
+        guard let reader = library.readableCatalogReader else { return nil }
+        do {
+            let started = Date()
+            let found = try await reader.read { catalog in
+                try catalog.musicVideoClassifications(
+                    rowids: catalog.musicVideoRowList().rowids.prefix(LibraryScale.maxMaterializedRows)
+                )
+            }
+            // 只记各种依据认出了几支,看得出哪一步认得少;不记歌名。
+            func tally(_ evidence: (MusicVideoClassification) -> MusicVideoClassification.Evidence?) -> String {
+                let counts = Dictionary(grouping: found.values, by: { evidence($0)?.rawValue ?? "none" }).mapValues(\.count)
+                return counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            }
+            plog("🎬 MV page: classified \(found.count) in \(Int(Date().timeIntervalSince(started) * 1000)) ms; style \(tally(\.styleEvidence)); region \(tally(\.regionEvidence))")
+            return found
+        } catch {
+            plog("🎬 MV page: classification failed (\(error))")
+            return nil
+        }
+    }
+
     @MainActor
     static func songs(in library: MusicLibrary, catalog answer: Answer?) -> [Song] {
         answer?.songs ?? library.catalogMusicVideoSongs()
@@ -54,27 +78,55 @@ extension View {
     func musicVideoCatalogSource(_ answer: Binding<MusicVideoCatalogSource.Answer?>) -> some View {
         modifier(MusicVideoCatalogSourceModifier(answer: answer))
     }
+
+    /// 把这些 MV 的曲风、地区算进 `classifications`,目录有变化时重算。
+    func musicVideoClassifications(_ classifications: Binding<[String: MusicVideoClassification]?>) -> some View {
+        modifier(MusicVideoClassificationModifier(classifications: classifications))
+    }
+}
+
+/// 目录读得了没有、读到第几版了。
+private struct MusicVideoCatalogKey: Equatable {
+    let isUsable: Bool
+    let catalog: [UInt64]?
+
+    @MainActor
+    init(_ library: MusicLibrary) {
+        isUsable = library.isUsable
+        if let revisions = library.catalogHost?.revisions, revisions.isReadable {
+            catalog = [revisions.songs, revisions.membership, revisions.everything]
+        } else {
+            catalog = nil
+        }
+    }
+}
+
+private struct MusicVideoClassificationModifier: ViewModifier {
+    @Binding var classifications: [String: MusicVideoClassification]?
+    @Environment(MusicLibrary.self) private var library
+
+    func body(content: Content) -> some View {
+        let key = MusicVideoCatalogKey(library)
+        return content.task(id: key) {
+            guard key.isUsable, key.catalog != nil else { return }
+            if classifications != nil {
+                // 比列 MV 重:连着改目录的时候多等一会儿,停下来再算。
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
+            let next = await MusicVideoCatalogSource.classifications(in: library)
+            guard !Task.isCancelled, let next, next != classifications else { return }
+            classifications = next
+        }
+    }
 }
 
 private struct MusicVideoCatalogSourceModifier: ViewModifier {
     @Binding var answer: MusicVideoCatalogSource.Answer?
     @Environment(MusicLibrary.self) private var library
 
-    private struct Key: Equatable {
-        let isUsable: Bool
-        let catalog: [UInt64]?
-    }
-
-    private var key: Key {
-        guard let revisions = library.catalogHost?.revisions, revisions.isReadable else {
-            return Key(isUsable: library.isUsable, catalog: nil)
-        }
-        return Key(isUsable: library.isUsable,
-                   catalog: [revisions.songs, revisions.membership, revisions.everything])
-    }
-
     func body(content: Content) -> some View {
-        let key = key
+        let key = MusicVideoCatalogKey(library)
         return content.task(id: key) {
             guard key.isUsable, key.catalog != nil else { return }
             if answer?.songs != nil {

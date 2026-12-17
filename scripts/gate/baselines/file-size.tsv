@@ -24,13 +24,13 @@ Primuse/Services/Cloud/LibrarySnapshotSync.swift	1800
 Primuse/Services/DLNA/DLNARendererService.swift	3132
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2085
 Primuse/Services/Library/LocalImportService.swift	1383
-Primuse/Services/Library/MetadataBackfillService.swift	8907
+Primuse/Services/Library/MetadataBackfillService.swift	8904
 Primuse/Services/Library/MusicLibrary.swift	15940
 Primuse/Services/Library/ScanService.swift	6767
 Primuse/Services/Library/SpokenWordStore.swift	1278
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
-Primuse/Services/Metadata/FileMetadataReader.swift	2910
+Primuse/Services/Metadata/FileMetadataReader.swift	2872
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1361
 Primuse/Services/Metadata/LyricsWriteback.swift	2863
@@ -199,7 +199,7 @@ PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
 PrimuseTV/Model/TVArtwork.swift	2069
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	10098
-PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1061
+PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1057
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3480
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188

@@ -79,7 +79,7 @@ extension TVLibraryFilter {
 /// 资料库页头上能停焦点的几颗按钮。值由资料库页持有:网格深处按 Menu、从顶栏按下来又没有记住的卡片时,
 /// 焦点都回到 `category`。
 enum TVLibraryHeaderControl: Hashable {
-    case category, albumOrder, artistBrowse, gridColumns
+    case category, albumOrder, artistBrowse, gridColumns, musicVideoStyle, musicVideoRegion
 }
 
 /// 资料库的页头:一行,放在滚动区最上面,往下翻时跟着滚走。
@@ -87,7 +87,7 @@ enum TVLibraryHeaderControl: Hashable {
 /// 左边是「分类」菜单按钮,写着当前分类和数量(它也是这一页的标题);按下弹出系统菜单列出各分类
 /// (照设置里的显隐,MV 只在曲库里有 MV 时出现),有环境音时末尾另起一段「环境音」。菜单里不算数量,
 /// 开菜单不读整库。右边是当前这面墙的菜单:专辑墙的排序、艺人墙的列法,以及两面墙的每行张数
-/// (专辑墙、年份墙还在这里选封面文字)。选完菜单收起,焦点回到按下的那颗按钮上。
+/// (专辑墙、年份墙还在这里选封面文字);MV 页是曲风、地区两颗筛选。选完菜单收起,焦点回到按下的那颗按钮上。
 struct TVLibraryHeader: View {
     @Environment(TVStore.self) private var store
     let filter: TVLibraryFilter
@@ -98,7 +98,7 @@ struct TVLibraryHeader: View {
     var onOpenAmbient: () -> Void
     /// 「只看收藏的」开关变了。
     var onLikedArtistsChanged: () -> Void
-    /// 每行张数马上要变了(资料库页先忘掉记住的卡片,新墙从头排)。
+    /// 每行张数、MV 的筛选马上要变了(资料库页先忘掉记住的卡片,新墙从头排)。
     var onWallColumnsWillChange: () -> Void
 
     @AppStorage(TVLibraryFilterConfiguration.storageKey)
@@ -128,6 +128,23 @@ struct TVLibraryHeader: View {
             if filter.isPosterWall {
                 gridColumnsMenu
             }
+            if filter == .musicVideos, let options = store.musicVideoFilterOptions {
+                if options.offersStyles {
+                    musicVideoFilterMenu(.musicVideoStyle, systemImage: "guitars", options: options.styles, choice: \.style)
+                        .accessibilityIdentifier("tv.library.musicVideoStyle")
+                }
+                if options.offersRegions {
+                    musicVideoFilterMenu(.musicVideoRegion, systemImage: "globe", options: options.regions, choice: \.region)
+                        .accessibilityIdentifier("tv.library.musicVideoRegion")
+                }
+            }
+        }
+        .task(id: filter == .musicVideos ? store.musicVideoClassificationKey : nil) {
+            if filter == .musicVideos { await store.classifyMusicVideos() }
+        }
+        // 换到别的分类就清掉筛选:下次进来少了一半 MV,容易以为丢了。
+        .onChange(of: filter) { old, _ in
+            if old == .musicVideos { store.musicVideoBrowse.filter = MusicVideoFilter() }
         }
         // 网格第一行往上按,落在这一行里离得最近的那颗按钮上。
         .focusSection()
@@ -151,8 +168,8 @@ struct TVLibraryHeader: View {
         case .songs:
             return store.musicSongCount
         case .musicVideos:
-            // 和下面的列表共用一份按修订号缓存的 id,不另查一次库。
-            return store.musicVideoSongIDs.count
+            // 和下面的列表共用一份按修订号缓存的 id,不另查一次库;筛选之后数的是列出来的那几支。
+            return store.shownMusicVideoSongIDs.count
         case .genres, .folders, .years, .recommendations, .ranking:
             return nil
         }
@@ -207,6 +224,32 @@ struct TVLibraryHeader: View {
         .buttonStyle(TVBareButtonStyle())
         .focused(focus, equals: control)
         .focusEffectDisabled()
+    }
+
+    /// MV 页的一颗筛选菜单。不筛时写菜单的名字,选了之后写选的那一档;每一项后面是有几支。
+    private func musicVideoFilterMenu<Value: MusicVideoFilterValue>(
+        _ control: TVLibraryHeaderControl, systemImage: String, options: [MusicVideoFilterOptions.Option<Value>],
+        choice: WritableKeyPath<MusicVideoFilter, MusicVideoFilter.Choice<Value>>
+    ) -> some View {
+        func text(_ key: String) -> String { String(localized: String.LocalizationValue(key)) }
+        let selected = store.musicVideoBrowse.filter[keyPath: choice]
+        return headerMenu(
+            control, title: text(selected == .any ? Value.menuTitleKey : selected.titleKey), systemImage: systemImage
+        ) {
+            Section(text(Value.menuTitleKey)) {
+                ForEach(options, id: \.choice) { option in
+                    Toggle(isOn: Binding(get: { option.choice == selected }, set: { _ in
+                        guard option.choice != selected else { return }
+                        onWallColumnsWillChange()
+                        store.musicVideoBrowse.filter[keyPath: choice] = option.choice
+                    })) {
+                        Text(verbatim: "\(text(option.choice.titleKey)) (\(TVFmt.count(option.count)))")
+                    }
+                }
+            }
+        }
+        .accessibilityLabel(Text(verbatim: text(Value.menuTitleKey)))
+        .accessibilityValue(Text(verbatim: text(selected.titleKey)))
     }
 
     /// 专辑墙的排序方式与合并选项。选了别的排序,网格从头排(见资料库页的 `onChange(of: albumOrderRawValue)`)。

@@ -759,7 +759,7 @@ struct TVLibraryView: View {
             }
         case .musicVideos:
             // MV 按添加先后排、不分字母段;点一首从它开始按 MV 连着放,带同名 MV 的歌也直接出画面。
-            let songIDs = store.musicVideoSongIDs
+            let songIDs = store.shownMusicVideoSongIDs
             TVIndexedGrid(
                 items: TVSongIDItems(ids: songIDs), sections: [],
                 columns: [GridItem(.flexible())], spacing: 10,

@@ -109,10 +109,10 @@ extension TVStore {
         return result
     }
 
-    /// 资料库「MV」页的列表:有 MV 的音乐(独立 MV 与带同名 MV 的歌),新添加的在前。
+    /// 有 MV 的音乐(独立 MV 与带同名 MV 的歌),新添加的在前。资料库「MV」页列的是筛过的 `shownMusicVideoSongIDs`。
     var musicVideoSongIDs: [String] {
         let revision = library.musicVideoContentRevision &+ (library.catalogHost?.revisions.songs ?? 0)
-        if let cache = musicVideoSongIDsCache, cache.revision == revision { return cache.ids }
+        if let cache = musicVideoBrowse.songIDsCache, cache.revision == revision { return cache.ids }
         let ids: [String]
         if let catalog = caughtUpCatalog, let rows = try? catalog.musicVideoRowList().rowids {
             var pairs: [(id: String, added: Date)] = []
@@ -128,7 +128,7 @@ extension TVStore {
         } else {
             ids = library.catalogMusicVideoSongs().sorted { $0.dateAdded > $1.dateAdded }.map(\.id)
         }
-        musicVideoSongIDsCache = (revision, ids)
+        musicVideoBrowse.songIDsCache = (revision, ids)
         return ids
     }
 

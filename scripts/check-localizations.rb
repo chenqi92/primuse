@@ -339,6 +339,15 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Library/LibraryGenreIndex.swift" => [
     /\A\s*(?:"[^"]+", )*"[^"]+",\s*\z/
   ],
+  # Kanji only Japanese uses, and the notes found in music-video file names ("粤语版",
+  # "官方MV"), matched to classify videos by region and genre; never shown.
+  "PrimuseKit/Sources/PrimuseKit/Library/MusicVideoClassifier.swift" => [
+    /\A\s*"\p{Han}+"\.unicodeScalars\s*\z/
+  ],
+  "PrimuseKit/Sources/PrimuseKit/Library/MusicVideoNameReader.swift" => [
+    /\A\s*private static let languageWords = \[(?:"[^"]+"(?:, )?)+\]\s*\z/,
+    /\A\s*(?:"[^"]+", )*"[^"]+",\s*\z/
+  ],
   # Disc-folder names ("碟1", "光盘 2") matched when locating an album folder; never shown.
   "PrimuseKit/Sources/PrimuseKit/Library/LibraryInsightFiles.swift" => [
     /\(cd\|disc\|disk\|dvd\|碟\|光盘\|ディスク\)/

@@ -1251,7 +1251,7 @@ final class TVStore {
         didSet { syncTrackNavigationCommands() }
     }
     var isMusicVideoModeEnabled = false
-    @ObservationIgnored var musicVideoSongIDsCache: (revision: UInt64, ids: [String])?
+    let musicVideoBrowse = TVMusicVideoBrowse()
     /// 有声内容里的视频(视频播客单集、当节目听的视频文件,#365)放画面还是只放声音。这台电视自己记着,
     /// 播放页上切;规则见 `SpokenWordVideoPolicy`,和 iPhone 同一套。
     private(set) var showsSpokenWordVideo = UserDefaults.standard
