@@ -31,6 +31,8 @@ struct TVHomeView: View {
     private var coverDrivenAmbient = AppThemePreferences.defaultCoverDrivenAmbient
     @AppStorage("primuse.ai.recommendationScene.v1")
     private var recommendationSceneRawValue = AIRecommendationScene.automatic.rawValue
+    @AppStorage(TVHomeStyle.storageKey) private var homeStyleRaw: String?
+    private var homeStyle: TVHomeStyle { .resolved(homeStyleRaw) }
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
     @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
     @State private var topGenres: [LibraryGenre]
@@ -153,13 +155,20 @@ struct TVHomeView: View {
                             .tvFont(.caption)
                             .foregroundStyle(TVColor.textMuted)
                     }
+                    if snap.hasRealLibrary, homeStyle != .classic {
+                        TVHomeSpotlight(snapshot: snap, style: homeStyle, links: homeLinks)
+                        if homeStyle == .charts { TVHomeChartsShelf(links: homeLinks) }
+                        else { discoveryMix(expanded: false) }
+                    }
                     if snap.hasRealLibrary, let scheme {
-                        if scheme.showsClassicHero { heroZone(snap) }
-                        else { masthead }
+                        if homeStyle == .classic {
+                            if scheme.showsClassicHero { heroZone(snap) }
+                            else { masthead }
+                        }
                         TVHomeCanvas(scheme: scheme, links: homeLinks)
                     } else {
-                        if snap.hasRealLibrary && !homeSections.isShown(.albumPick) { masthead }
-                        ForEach(homeSections.visibleSections, id: \.self) { section in
+                        if homeStyle == .classic && snap.hasRealLibrary && !homeSections.isShown(.albumPick) { masthead }
+                        ForEach(homeStyle.sections(homeSections.visibleSections), id: \.self) { section in
                             homeSection(section, snap: snap)
                         }
                     }
@@ -211,6 +220,18 @@ struct TVHomeView: View {
             // 居家场景的点亮;场景那一排还没点亮时是空的,挂在它自己身上的任务不会跑。
             ListeningIntentService.shared.refresh(library: store.library)
         }
+        .task(id: recommendationRefreshKey) {
+            guard showsRecommendations, intelligence.shouldShowRemoteRecommendations,
+                  !recommendationCandidates.isEmpty, recommendationAlbumsReady else { return }
+            await aiRecommendation.refresh(
+                scene: recommendationScene,
+                candidates: recommendationCandidates,
+                using: intelligence,
+                unit: recommendationUnit,
+                albumCandidates: recommendationAlbumCandidates,
+                reuseSurface: .tvHome
+            )
+        }
         .task(id: recommendationCandidateRefreshKey) {
             let key = recommendationCandidateRefreshKey
             // 首页关掉了推荐那一排就不必再挑候选。
@@ -243,7 +264,8 @@ struct TVHomeView: View {
     private var homeSections: TVHomeSectionConfiguration { .decode(homeSectionsRawValue) }
 
     private var showsRecommendations: Bool {
-        homeSections.isShown(.recommendations) && !HomeFreeformWorkspace.decode(layoutRawValue).isFreeformActive
+        homeStyle == .recommendations || homePage?.id == TVHomePage.recommendations.id
+            || (homeSections.isShown(.recommendations) && !HomeFreeformWorkspace.decode(layoutRawValue).isFreeformActive)
     }
 
     /// 首次显示还没有流派卡片，读取任务挂在始终存在的首页内容容器上。
@@ -282,6 +304,9 @@ struct TVHomeView: View {
     @ViewBuilder private func homeDestination(_ page: TVHomePage) -> some View {
         switch page {
         case .settings: TVHomeSectionsSettingsView()
+        case .recommendations: discoveryMix(expanded: true)
+        case .ranking(let period, let category):
+            TVHomeRankingPage(period: period, category: category, openPlayer: openPlayer)
         case .genres: TVHomeGenreList(openPlayer: openPlayer)
         case .category(let source, let title, let sort, let play):
             TVHomeCategoryDetail(source: source, title: title, sort: sort, play: play, openPlayer: openPlayer)
@@ -501,12 +526,12 @@ struct TVHomeView: View {
     }
 
     /// 专辑卡在前(混合:两张),智能服务挑的先放、没挑的由本地结果补上,再接歌曲。
-    private var recommendationEntries: [AIRecommendationFeedEntry] {
+    private func recommendationEntries(songs: [TVSong], albums: [AlbumRecommendation]) -> [AIRecommendationFeedEntry] {
         AIRecommendationFeedComposer.compose(
             unit: recommendationUnit,
             intelligentAlbumKeys: aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys,
-            localAlbumKeys: recommendationAlbumPool.map(\.albumID),
-            songIDs: displayedRecommendationSongs.map(\.id)
+            localAlbumKeys: albums.map(\.albumID),
+            songIDs: songs.map(\.id)
         )
     }
 
@@ -537,7 +562,9 @@ struct TVHomeView: View {
             + "\(intelligence.settingsStore.recommendationsEnabled)#\(showsRecommendations)"
     }
 
-    private var recommendationRefreshKey: String {
+    private var recommendationRefreshKey: String? {
+        guard showsRecommendations, intelligence.shouldShowRemoteRecommendations,
+              !recommendationCandidates.isEmpty else { return nil }
         return [
             recommendationSceneRawValue,
             recommendationUnitRawValue,
@@ -557,6 +584,33 @@ struct TVHomeView: View {
         }
     }
 
+    private func discoveryMix(expanded: Bool) -> some View {
+        let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
+        let songs = remote ? displayedRecommendationSongs : []
+        let entries = remote ? recommendationEntries(songs: songs, albums: recommendationAlbumPool) : []
+        let items = entries.compactMap { entry -> TVHomeMixItem? in
+            switch entry {
+            case .album(let id):
+                return store.album(id).map { .album($0, recommendedAlbumReason(id)) }
+            case .song(let id):
+                return songs.first { $0.id == id }.map { .song($0, aiRecommendation.reason(for: id) ?? "") }
+            }
+        }
+        var resolved = items
+        if resolved.isEmpty { resolved = store.recommended.map { .album($0, "") } }
+        if resolved.isEmpty {
+            let snapshot = TVHomeHeroSnapshot.current(store: store)
+            if let album = snapshot.heroAlbum { resolved = [.album(album, "")] }
+            else if let song = snapshot.heroSong { resolved = [.song(song, "")] }
+        }
+        return TVHomeDiscoveryMix(
+            expanded: expanded, links: homeLinks, items: resolved,
+            scene: remote ? recommendationScene : nil,
+            chooseScene: { recommendationSceneRawValue = $0.rawValue },
+            summary: remote ? (aiRecommendation.summaryText ?? aiRecommendation.statusText) : nil
+        )
+    }
+
     private var intelligentRecommendationSection: some View {
         let albumPool = recommendationAlbumPool
         let albumsByID = Dictionary(
@@ -565,12 +619,7 @@ struct TVHomeView: View {
         )
         let songs = displayedRecommendationSongs
         let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = AIRecommendationFeedComposer.compose(
-            unit: recommendationUnit,
-            intelligentAlbumKeys: aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys,
-            localAlbumKeys: albumPool.map(\.albumID),
-            songIDs: songs.map(\.id)
-        )
+        let entries = recommendationEntries(songs: songs, albums: albumPool)
         return VStack(alignment: .leading, spacing: 14) {
             // 和其它排一样一个栏目一道细线,线压在情景按钮上面。
             Rectangle()
@@ -635,17 +684,6 @@ struct TVHomeView: View {
             }
         }
         #endif
-        .task(id: recommendationRefreshKey) {
-            guard recommendationAlbumsReady else { return }
-            await aiRecommendation.refresh(
-                scene: recommendationScene,
-                candidates: recommendationCandidates,
-                using: intelligence,
-                unit: recommendationUnit,
-                albumCandidates: recommendationAlbumCandidates,
-                reuseSurface: .tvHome
-            )
-        }
     }
 
     private func recommendationSceneButton(_ scene: AIRecommendationScene) -> some View {

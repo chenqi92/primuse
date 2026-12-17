@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD แบบไม่สูญเสีย";
 "ext.tv.audio.standard" = "คุณภาพมาตรฐาน";
 "ext.tv.audio.fullSpecs" = "แสดงข้อมูลจำเพาะทั้งหมด";
+
+"ext.tv.homeStyle.title" = "รูปแบบหน้าหลัก";
+"ext.tv.homeStyle.musicScope" = "ทั้งสองรูปแบบใหม่ออกแบบมาสำหรับการฟังเพลง เรามีแผนเพิ่มรูปแบบสำหรับหนังสือเสียง วิทยุ และพอดแคสต์ด้วย";
+"ext.tv.homeStyle.charts" = "ชาร์ตก่อน";
+"ext.tv.homeStyle.recommendations" = "เพลงแนะนำก่อน";
+"ext.tv.homeStyle.classic" = "หน้าหลักแบบเดิม";
+"ext.tv.homeStyle.charts.detail" = "ดูชาร์ตสัปดาห์นี้และเปิดเพลงแนะนำได้ในคลิกเดียว";
+"ext.tv.homeStyle.recommendations.detail" = "ดูเพลงแนะนำและเปิดชาร์ตของคุณได้ในคลิกเดียว";
+"ext.tv.homeStyle.classic.detail" = "ปกใหญ่ทางขวาและการจัดวางแบบเดิม";
+"ext.tv.homeStyle.previous" = "ปกก่อนหน้า";
+"ext.tv.homeStyle.pause" = "หยุดสไลด์ชั่วคราว";
+"ext.tv.homeStyle.resume" = "เล่นสไลด์ต่อ";
+"ext.tv.homeStyle.myCharts" = "ชาร์ตของฉัน";
+"ext.tv.homeStyle.songs" = "เพลงยอดนิยม";
+"ext.tv.homeStyle.artists" = "ศิลปินยอดนิยม";
+"ext.tv.homeStyle.albums" = "อัลบั้มยอดนิยม";

@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD bez strat";
 "ext.tv.audio.standard" = "Standardowa";
 "ext.tv.audio.fullSpecs" = "Pokaż pełne parametry";
+
+"ext.tv.homeStyle.title" = "Styl ekranu głównego";
+"ext.tv.homeStyle.musicScope" = "Oba nowe style powstały z myślą o muzyce. Planujemy też style dla audiobooków, radia i podcastów.";
+"ext.tv.homeStyle.charts" = "Najpierw listy";
+"ext.tv.homeStyle.recommendations" = "Najpierw polecane";
+"ext.tv.homeStyle.classic" = "Klasyczny widok";
+"ext.tv.homeStyle.charts.detail" = "Listy z tego tygodnia i skrót do rekomendacji";
+"ext.tv.homeStyle.recommendations.detail" = "Rekomendacje i skrót do Twoich list";
+"ext.tv.homeStyle.classic.detail" = "Duża okładka po prawej i dotychczasowy układ";
+"ext.tv.homeStyle.previous" = "Poprzednia okładka";
+"ext.tv.homeStyle.pause" = "Wstrzymaj pokaz";
+"ext.tv.homeStyle.resume" = "Wznów pokaz";
+"ext.tv.homeStyle.myCharts" = "Moje rankingi";
+"ext.tv.homeStyle.songs" = "Top utwory";
+"ext.tv.homeStyle.artists" = "Top wykonawcy";
+"ext.tv.homeStyle.albums" = "Top albumy";

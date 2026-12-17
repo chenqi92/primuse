@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD без втрат";
 "ext.tv.audio.standard" = "Стандартна";
 "ext.tv.audio.fullSpecs" = "Показувати всі параметри";
+
+"ext.tv.homeStyle.title" = "Стиль головної";
+"ext.tv.homeStyle.musicScope" = "Обидва нові стилі створено для музики. Також плануємо стилі для аудіокниг, радіо й подкастів.";
+"ext.tv.homeStyle.charts" = "Спочатку чарти";
+"ext.tv.homeStyle.recommendations" = "Спочатку рекомендації";
+"ext.tv.homeStyle.classic" = "Класичний вигляд";
+"ext.tv.homeStyle.charts.detail" = "Чарти тижня та швидкий доступ до розумних рекомендацій";
+"ext.tv.homeStyle.recommendations.detail" = "Розумні рекомендації та швидкий доступ до ваших чартів";
+"ext.tv.homeStyle.classic.detail" = "Велика обкладинка праворуч і звичний порядок розділів";
+"ext.tv.homeStyle.previous" = "Попередня обкладинка";
+"ext.tv.homeStyle.pause" = "Призупинити показ";
+"ext.tv.homeStyle.resume" = "Продовжити показ";
+"ext.tv.homeStyle.myCharts" = "Мої чарти";
+"ext.tv.homeStyle.songs" = "Топ пісень";
+"ext.tv.homeStyle.artists" = "Топ виконавців";
+"ext.tv.homeStyle.albums" = "Топ альбомів";

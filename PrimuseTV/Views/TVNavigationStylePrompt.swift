@@ -75,6 +75,31 @@ enum TVNavigationStylePromptGate {
 
     static func markPrompted() { didPrompt = true }
 
+    /// 两个首次选择器共享一次启动的展示机会。等待期间有可能已在设置选过,弹出前再读一次。
+    static func presentWhenReady(
+        defaults: UserDefaults, navigation: Bool?,
+        ready: () -> Bool, present: (TVLaunchStylePrompt) -> Void
+    ) async {
+        func pending() -> TVLaunchStylePrompt? {
+            #if DEBUG
+            if navigation != nil, TVNavigationLaunch.debugForcesPrompt { return .navigation }
+            if TVDebugLaunch.screen != nil || TVNavigationLaunch.debugStyleOverride != nil { return nil }
+            #endif
+            return TVLaunchStylePrompt.pending(defaults: defaults, navigation: navigation)
+        }
+        guard !didPrompt, let initial = pending() else { return }
+        do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+        for _ in 0..<60 {
+            guard !Task.isCancelled, !didPrompt, pending() == initial else { return }
+            if ready() {
+                markPrompted()
+                present(initial)
+                return
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
     /// 窗口上此刻有弹出的控制器(SwiftUI 之外弹的也算,例如传输层的证书确认)。
     static var windowHasPresentation: Bool {
         UIApplication.shared.connectedScenes

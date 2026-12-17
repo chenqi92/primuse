@@ -138,7 +138,8 @@ struct TVRoot: View {
     @State private var isSwappingShell = false
     /// 侧栏里选中的是「设置」(它不是 `TVTabBarItem`)。
     @State private var sidebarShowsSettings = false
-    @State private var showsStylePrompt = false
+    @State private var stylePrompt: TVLaunchStylePrompt?
+    private var showsStylePrompt: Bool { stylePrompt != nil }
     /// 被用户关掉的页也可能被带过去(设置里的「资料库 / 歌单 / 音乐源」)。停在那一页期间
     /// 顶栏临时把它放回原位,离开就收起。
     @State private var transientTab: Tab?
@@ -271,8 +272,11 @@ struct TVRoot: View {
             .tvFullScreenCover(isPresented: $showOptions) {
                 TVOptionsView().environment(store)
             }
-            .tvFullScreenCover(isPresented: $showsStylePrompt) {
-                TVNavigationStylePrompt(onChoose: choosePromptStyle)
+            .tvFullScreenCover(item: $stylePrompt) { prompt in
+                switch prompt {
+                case .navigation: TVNavigationStylePrompt(onChoose: choosePromptStyle)
+                case .home: TVHomeStylePicker(launch: true, onClose: { stylePrompt = nil }, defaults: store.defaults)
+                }
             }
             .modifier(TVPlaybackPrompts(
                 yieldsToPlayer: true,
@@ -303,8 +307,10 @@ struct TVRoot: View {
                     store.performCommonTransportCommand(command)
                 }
             })
-            .task(id: launchDecision?.shouldPrompt == true) {
-                await promptForNavigationStyleWhenSettled()
+            .task {
+                await TVNavigationStylePromptGate.presentWhenReady(
+                    defaults: store.defaults, navigation: launchDecision?.shouldPrompt,
+                    ready: { canPromptForStyle }, present: { stylePrompt = $0 })
             }
             #if DEBUG
             .task { await runDebugLaunch() }
@@ -451,23 +457,7 @@ struct TVRoot: View {
         }
     }
 
-    /// 升级上来的用户:等界面稳定(约 2.5 秒,App 在前台,没有别的弹层,播放页没开,曲库迁移卡没在显示)
-    /// 再问一次要不要换成新版菜单。一分钟内一直不合适就这次不问,下次启动再问(没有记成问过)。
-    private func promptForNavigationStyleWhenSettled() async {
-        guard launchDecision?.shouldPrompt == true, !TVNavigationStylePromptGate.didPrompt else { return }
-        try? await Task.sleep(for: .milliseconds(2500))
-        for _ in 0..<60 {
-            guard !Task.isCancelled else { return }
-            if canPromptForNavigationStyle {
-                TVNavigationStylePromptGate.markPrompted()
-                showsStylePrompt = true
-                return
-            }
-            try? await Task.sleep(for: .seconds(1))
-        }
-    }
-
-    private var canPromptForNavigationStyle: Bool {
+    private var canPromptForStyle: Bool {
         UIApplication.shared.applicationState == .active
             && !TVPlayerPresentationCenter.shared.isPresented
             && rootModalPresentationCount == 0
@@ -480,7 +470,7 @@ struct TVRoot: View {
     private func choosePromptStyle(_ style: TVNavigationStyle) {
         UserDefaults.standard.set(true, forKey: TVNavigationStyle.promptedKey)
         storedNavigationStyle = style.rawValue
-        showsStylePrompt = false
+        stylePrompt = nil
     }
 
     // MARK: 播放页
@@ -598,6 +588,8 @@ struct TVRoot: View {
                 openRadioLibrary: { navigate(to: .radio) },
                 onModalPresentationChanged: childModalPresentationChanged
             )
+            .environment(\.tvHomeCanRotate, tab == .home && !sidebarShowsSettings
+                         && rootModalPresentationCount == 0 && !hasChildModalPresentation)
         case .library:
             TVLibraryView(
                 openPlayer: { presentPlayer() },

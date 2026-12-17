@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "Kayıpsız CD";
 "ext.tv.audio.standard" = "Standart";
 "ext.tv.audio.fullSpecs" = "Tüm özellikleri göster";
+
+"ext.tv.homeStyle.title" = "Ana ekran stili";
+"ext.tv.homeStyle.musicScope" = "İki yeni stil de müzik için tasarlandı. Sesli kitaplar, radyo ve podcast’ler için de ana ekran stilleri planlıyoruz.";
+"ext.tv.homeStyle.charts" = "Önce listeler";
+"ext.tv.homeStyle.recommendations" = "Önce akıllı öneriler";
+"ext.tv.homeStyle.classic" = "Klasik ana ekran";
+"ext.tv.homeStyle.charts.detail" = "Haftalık listeler ve akıllı önerilere kısayol";
+"ext.tv.homeStyle.recommendations.detail" = "Akıllı öneriler ve listelerinize kısayol";
+"ext.tv.homeStyle.classic.detail" = "Sağda büyük kapak ve mevcut düzeniniz";
+"ext.tv.homeStyle.previous" = "Önceki kapak";
+"ext.tv.homeStyle.pause" = "Slayt gösterisini duraklat";
+"ext.tv.homeStyle.resume" = "Slayt gösterisini sürdür";
+"ext.tv.homeStyle.myCharts" = "Dinleme listelerim";
+"ext.tv.homeStyle.songs" = "En çok dinlenen şarkılar";
+"ext.tv.homeStyle.artists" = "En çok dinlenen sanatçılar";
+"ext.tv.homeStyle.albums" = "En çok dinlenen albümler";

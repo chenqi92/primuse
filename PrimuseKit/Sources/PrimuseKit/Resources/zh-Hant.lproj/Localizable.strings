@@ -1245,3 +1245,19 @@
 "ext.tv.audio.cd" = "CD 無損";
 "ext.tv.audio.standard" = "標準音質";
 "ext.tv.audio.fullSpecs" = "顯示完整規格";
+
+"ext.tv.homeStyle.title" = "首頁風格";
+"ext.tv.homeStyle.musicScope" = "兩種新風格專為音樂設計。有聲書、電台和 Podcast 的首頁風格也在規劃中。";
+"ext.tv.homeStyle.charts" = "聽歌榜優先";
+"ext.tv.homeStyle.recommendations" = "智慧推薦優先";
+"ext.tv.homeStyle.classic" = "經典首頁";
+"ext.tv.homeStyle.charts.detail" = "首頁顯示本週榜單，一鍵開啟智慧推薦";
+"ext.tv.homeStyle.recommendations.detail" = "首頁瀏覽推薦，一鍵開啟聽歌榜";
+"ext.tv.homeStyle.classic.detail" = "右側大封面，沿用原有欄目配置";
+"ext.tv.homeStyle.previous" = "上一張";
+"ext.tv.homeStyle.pause" = "暫停輪播";
+"ext.tv.homeStyle.resume" = "繼續輪播";
+"ext.tv.homeStyle.myCharts" = "我的聽歌榜";
+"ext.tv.homeStyle.songs" = "單曲榜";
+"ext.tv.homeStyle.artists" = "藝人榜";
+"ext.tv.homeStyle.albums" = "專輯榜";

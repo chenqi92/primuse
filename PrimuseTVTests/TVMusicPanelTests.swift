@@ -329,10 +329,20 @@ final class TVMusicPanelTests: XCTestCase {
             catalog?.close()
         }
         let names = ["落日", "山海", "竹径", "远帆", "北岸", "晴空"]
-        let songs = names.enumerated().map { i, title in
-            Song(id: "home-\(i)", title: title, albumTitle: title, artistName: "海湾乐团", duration: 180,
-                 fileFormat: .flac, filePath: "/home/\(i).flac", sourceID: "collection",
-                 genre: i == 0 ? "Jazz" : "Folk; Rock", year: 1991 + i)
+        let artDirectory = MetadataAssetStore.shared.artworkDirectoryURL
+        try FileManager.default.createDirectory(at: artDirectory, withIntermediateDirectories: true)
+        let songs = try names.enumerated().map { i, title -> Song in
+            let file = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() + ".jpg"
+            let url = artDirectory.appendingPathComponent(file)
+            let sample = TVHomeIllustration(tile: i % 4, sample: i < 4).frame(width: 600, height: 600)
+            let art = try XCTUnwrap(ImageRenderer(content: sample).uiImage?.jpegData(compressionQuality: 0.88))
+            try art.write(to: url, options: .withoutOverwriting)
+            addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+            var song = Song(id: "home-\(i)", title: title, albumTitle: title, artistName: "海湾乐团", duration: 180,
+                            fileFormat: .flac, filePath: "/home/\(i).flac", sourceID: "collection",
+                            genre: i == 0 ? "Jazz" : "Folk; Rock", year: 1991 + i)
+            song.coverArtFileName = file
+            return song
         }
         library.addSongs(songs)
         await library.waitForPendingIndex()
@@ -359,6 +369,28 @@ final class TVMusicPanelTests: XCTestCase {
         let listItems = try await store.homeItems(playlist, reader: reader)
         XCTAssertEqual(listItems.compactMap { $0.song?.id }, ["home-2", "home-0", "home-4"])
         try await checkPage(TVHomeView(), named: "DefaultHome", store: store, defaults: defaults)
+        try await checkPage(TVHomeStylePicker(launch: true, defaults: defaults),
+                            named: "HomeStylePicker", store: store, defaults: defaults)
+        let ledger = try ListeningLedger(path: "")
+        let artists = ["海湾乐团", "蓝色公路", "晴岛"]
+        let plays = (0..<24).map { i in
+            let index = i < 11 ? 0 : (i < 19 ? 1 : 2)
+            return ListeningLedger.Play(songID: songs[index].id, title: names[index], artist: artists[index],
+                                        album: names[index], playedAt: Date.now.addingTimeInterval(Double(i - 25)),
+                                        listenedSec: 90, sourceID: "collection")
+        }
+        _ = try ledger.insert(plays)
+        for style in [TVHomeStyle.charts, .recommendations] {
+            defaults.set(style.rawValue, forKey: TVHomeStyle.storageKey)
+            try await checkPage(TVHomeView().environment(\.tvListeningHistory, TVListeningHistory(ledger: ledger)),
+                                named: "Home-" + style.rawValue, store: store, defaults: defaults)
+        }
+        defaults.removeObject(forKey: TVHomeStyle.storageKey)
+        let picks = songs.compactMap { store.song($0.id) }.map { TVHomeMixItem.song($0, "") }
+        XCTAssertEqual(picks.count, songs.count)
+        try await checkPage(RecommendationPage(items: picks), named: "HomePicks", store: store, defaults: defaults)
+        try await checkPage(TVHomeRankingPage(period: .week, category: .artists, openPlayer: {})
+            .environment(\.tvListeningHistory, TVListeningHistory(ledger: ledger)), named: "HomeArtistChart", store: store, defaults: defaults)
         let classic = TVHomeSectionConfiguration(order: TVHomeSectionConfiguration.defaultOrder,
                                                  hidden: Set(TVHomeSection.allCases.filter { $0 != .genres }))
         defaults.set(classic.encoded(), forKey: TVHomeSectionConfiguration.storageKey)
@@ -473,6 +505,19 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertEqual(store.queueSongIDs, before)
         store.engine.stop()
         await library.stopCatalogMirror()
+    }
+
+    private struct RecommendationPage: View {
+        let items: [TVHomeMixItem]
+        @FocusState private var focus: String?
+
+        var body: some View {
+            TVHomeDiscoveryMix(
+                expanded: true,
+                links: TVHomeLinks(focus: $focus, open: { _, _ in }, album: { _, _ in }, player: {}),
+                items: items, scene: .focus, chooseScene: { _ in }, summary: nil
+            )
+        }
     }
 
     private func checkPage<Page: View>(_ page: Page, named name: String, store: TVStore,

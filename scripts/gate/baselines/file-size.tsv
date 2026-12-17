@@ -210,7 +210,7 @@ PrimuseTV/Views/TVLibraryView.swift	2464
 PrimuseTV/Views/TVNowPlayingView.swift	2478
 PrimuseTV/Views/TVPodcastsView.swift	1725
 PrimuseTV/Views/TVRadioManagement.swift	1060
-PrimuseTV/Views/TVRoot.swift	1097
+PrimuseTV/Views/TVRoot.swift	1089
 PrimuseTV/Views/TVSourceFormView.swift	2128
 PrimuseTV/Views/TVSourcesView.swift	1679
 PrimuseTVTests/TVLibraryStateTests.swift	2476

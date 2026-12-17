@@ -45,6 +45,7 @@ struct TVSettingsPickerCovers: ViewModifier {
 
 /// 通用、外观、播放、播放器几类打开的子页。
 struct TVSettingsSubpageCovers: ViewModifier {
+    @Environment(TVStore.self) private var store
     @Bindable var pageState: TVSettingsPageState
     @Environment(MusicIntelligenceService.self) private var intelligence
 
@@ -54,6 +55,7 @@ struct TVSettingsSubpageCovers: ViewModifier {
             .tvFullScreenCover(isPresented: $pageState.showsAppIconPicker) { TVAppIconSettingsView() }
             .tvFullScreenCover(isPresented: $pageState.showsHiddenAppIcons) { TVAppIconSettingsView(hiddenOnly: true) }
             .tvFullScreenCover(isPresented: $pageState.showsTabBarSettings) { TVTabBarSettingsView() }
+            .tvFullScreenCover(isPresented: $pageState.showsHomeStyle) { TVHomeStylePicker(defaults: store.defaults) }
             .tvFullScreenCover(isPresented: $pageState.showsHomeSectionsSettings) {
                 TVHomeSectionsSettingsView().environment(intelligence)
             }

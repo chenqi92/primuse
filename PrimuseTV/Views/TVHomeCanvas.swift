@@ -4,6 +4,8 @@ import PrimuseKit
 
 enum TVHomePage: Identifiable {
     case settings
+    case recommendations
+    case ranking(HomeListeningPeriod, HomeListeningCategory)
     case genres
     case category(HomeFreeformBlockSource, title: String, sort: HomeFreeformSortOrder, play: Bool)
     case playlist(TVPlaylist)
@@ -12,6 +14,8 @@ enum TVHomePage: Identifiable {
     var id: String {
         switch self {
         case .settings: "settings"
+        case .recommendations: "recommendations"
+        case .ranking(let period, let category): "ranking." + period.rawValue + "." + category.rawValue
         case .genres: "genres"
         case .category(_, let title, _, _): "category." + title
         case .playlist(let list): "playlist." + list.id

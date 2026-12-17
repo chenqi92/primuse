@@ -2,6 +2,36 @@ import Foundation
 import GRDB
 
 extension ListeningLedger {
+    public struct ChartPreview: Equatable, Sendable {
+        public let title: String
+        public let playCount: Int
+    }
+
+    /// 首页三张榜卡共享一次时间范围筛选。只读前三名,不查询上期名次、曲目副本与播放队列。
+    public func chartPreviews(
+        period: HomeListeningPeriod, now: Date = Date(), calendar: Calendar = ListeningCalendar.current,
+        configuration: ArtistNameConfiguration = .defaultValue
+    ) throws -> [HomeListeningCategory: [ChartPreview]] {
+        try database.write { db in
+            defer { Self.discardScope(db) }
+            try Self.scope(db, interval: period.interval(now: now, calendar: calendar), all: period == .all)
+            var previews: [HomeListeningCategory: [ChartPreview]] = [:]
+            for category in [HomeListeningCategory.songs, .artists, .albums] {
+                try Task.checkCancellation()
+                try Self.prepareBoard(db, category: category, configuration: configuration, folders: nil)
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT (
+                        SELECT m.title FROM rankMember m JOIN rankScope s ON s.copyID=m.copyID
+                        JOIN listenCopy c ON c.id=m.copyID WHERE m.key=r.key
+                        ORDER BY s.latest DESC,s.plays DESC,c.songID LIMIT 1
+                    ) AS title, r.plays FROM rankedStats r ORDER BY r.plays DESC,r.seconds DESC,r.key LIMIT 3
+                    """)
+                previews[category] = rows.map { ChartPreview(title: $0[0], playCount: $0[1]) }
+            }
+            return previews
+        }
+    }
+
     /// Temporary results live only for the duration of a single queue operation.
     /// All-time song charts use the covering rank index instead of scanning events.
     public func ranks(

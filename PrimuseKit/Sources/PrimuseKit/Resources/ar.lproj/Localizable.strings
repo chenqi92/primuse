@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "جودة CD بلا فقدان";
 "ext.tv.audio.standard" = "جودة قياسية";
 "ext.tv.audio.fullSpecs" = "إظهار المواصفات الكاملة";
+
+"ext.tv.homeStyle.title" = "نمط الرئيسية";
+"ext.tv.homeStyle.musicScope" = "صُمّم النمطان الجديدان للموسيقى. ونخطط أيضًا لأنماط للصفحة الرئيسية للكتب الصوتية والراديو والبودكاست.";
+"ext.tv.homeStyle.charts" = "الترتيب أولاً";
+"ext.tv.homeStyle.recommendations" = "التوصيات الذكية أولاً";
+"ext.tv.homeStyle.classic" = "الرئيسية الكلاسيكية";
+"ext.tv.homeStyle.charts.detail" = "شاهد ترتيب الأسبوع وافتح التوصيات الذكية بضغطة";
+"ext.tv.homeStyle.recommendations.detail" = "تصفح التوصيات وافتح ترتيبك بضغطة";
+"ext.tv.homeStyle.classic.detail" = "غلاف كبير وتخطيط الأقسام الحالي";
+"ext.tv.homeStyle.previous" = "الغلاف السابق";
+"ext.tv.homeStyle.pause" = "إيقاف العرض مؤقتًا";
+"ext.tv.homeStyle.resume" = "استئناف العرض";
+"ext.tv.homeStyle.myCharts" = "ترتيب استماعي";
+"ext.tv.homeStyle.songs" = "أفضل الأغاني";
+"ext.tv.homeStyle.artists" = "أفضل الفنانين";
+"ext.tv.homeStyle.albums" = "أفضل الألبومات";

@@ -1248,3 +1248,19 @@
 "ext.tv.audio.cd" = "CD 무손실";
 "ext.tv.audio.standard" = "표준 음질";
 "ext.tv.audio.fullSpecs" = "전체 사양 보기";
+
+"ext.tv.homeStyle.title" = "홈 스타일";
+"ext.tv.homeStyle.musicScope" = "두 가지 새 스타일은 음악 감상에 맞춰 설계했습니다. 오디오북, 라디오, 팟캐스트용 홈 스타일도 준비할 예정입니다.";
+"ext.tv.homeStyle.charts" = "차트 우선";
+"ext.tv.homeStyle.recommendations" = "스마트 추천 우선";
+"ext.tv.homeStyle.classic" = "클래식 홈";
+"ext.tv.homeStyle.charts.detail" = "이번 주 차트와 스마트 추천 바로가기";
+"ext.tv.homeStyle.recommendations.detail" = "스마트 추천과 내 차트 바로가기";
+"ext.tv.homeStyle.classic.detail" = "오른쪽에 큰 커버를 표시하고 기존 배치를 유지합니다";
+"ext.tv.homeStyle.previous" = "이전 커버";
+"ext.tv.homeStyle.pause" = "슬라이드 쇼 일시 정지";
+"ext.tv.homeStyle.resume" = "슬라이드 쇼 다시 시작";
+"ext.tv.homeStyle.myCharts" = "내 차트";
+"ext.tv.homeStyle.songs" = "인기 곡";
+"ext.tv.homeStyle.artists" = "인기 아티스트";
+"ext.tv.homeStyle.albums" = "인기 앨범";

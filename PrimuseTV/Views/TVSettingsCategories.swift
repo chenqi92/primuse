@@ -73,6 +73,7 @@ final class TVSettingsPageState {
     var showsCommentSettings = false
     var showsMedleySettings = false
     var showsTabBarSettings = false
+    var showsHomeStyle = false
     var showsHomeSectionsSettings = false
     var showsBackdropSettings: Bool
     var showsBackdropCache = false
@@ -104,7 +105,7 @@ extension TVSettingsPageState {
     /// 有子页开着。子页自己都处理 Menu;这是冒泡上来时的兜底。串烧、播放页背景、背景缓存以前不在兜底链条里
     /// (冒泡上来会把设置整个关掉),现在也算上。
     var hasOpenSubpage: Bool {
-        showsHiddenAppIcons || showsAppIconPicker || showsTabBarSettings || showsHomeSectionsSettings
+        showsHiddenAppIcons || showsAppIconPicker || showsTabBarSettings || showsHomeStyle || showsHomeSectionsSettings
             || showsMetadata || showsScraperSettings || showsScrobbleSettings || showsCommentSettings
             || showsTranslationPanel || showsAISettings || showsDiagnostics || showsThemePicker
             || showsEffectPicker || showsMedleySettings || showsBackdropSettings || showsBackdropCache
@@ -118,6 +119,8 @@ extension TVSettingsPageState {
             showsAppIconPicker = false
         } else if showsTabBarSettings {
             showsTabBarSettings = false
+        } else if showsHomeStyle {
+            showsHomeStyle = false
         } else if showsHomeSectionsSettings {
             showsHomeSectionsSettings = false
         } else if showsMetadata {

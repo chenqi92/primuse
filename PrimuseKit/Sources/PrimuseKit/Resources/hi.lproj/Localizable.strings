@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD लॉसलेस";
 "ext.tv.audio.standard" = "मानक गुणवत्ता";
 "ext.tv.audio.fullSpecs" = "पूरी ऑडियो जानकारी दिखाएँ";
+
+"ext.tv.homeStyle.title" = "होम की शैली";
+"ext.tv.homeStyle.musicScope" = "दोनों नई शैलियाँ संगीत के लिए बनाई गई हैं। ऑडियोबुक, रेडियो और पॉडकास्ट के लिए भी होम की नई शैलियाँ लाने की योजना है।";
+"ext.tv.homeStyle.charts" = "पहले चार्ट";
+"ext.tv.homeStyle.recommendations" = "पहले स्मार्ट सुझाव";
+"ext.tv.homeStyle.classic" = "क्लासिक होम";
+"ext.tv.homeStyle.charts.detail" = "सप्ताह के चार्ट देखें और एक क्लिक में स्मार्ट सुझाव खोलें";
+"ext.tv.homeStyle.recommendations.detail" = "स्मार्ट सुझाव देखें और एक क्लिक में अपने चार्ट खोलें";
+"ext.tv.homeStyle.classic.detail" = "दाईं ओर बड़ा कवर और आपका मौजूदा लेआउट";
+"ext.tv.homeStyle.previous" = "पिछला कवर";
+"ext.tv.homeStyle.pause" = "स्लाइड शो रोकें";
+"ext.tv.homeStyle.resume" = "स्लाइड शो फिर चलाएँ";
+"ext.tv.homeStyle.myCharts" = "मेरे चार्ट";
+"ext.tv.homeStyle.songs" = "टॉप गाने";
+"ext.tv.homeStyle.artists" = "टॉप कलाकार";
+"ext.tv.homeStyle.albums" = "टॉप एल्बम";

@@ -1246,3 +1246,19 @@
 "ext.tv.audio.cd" = "CD Lossless";
 "ext.tv.audio.standard" = "Standard";
 "ext.tv.audio.fullSpecs" = "Show Full Specs";
+
+"ext.tv.homeStyle.title" = "Home style";
+"ext.tv.homeStyle.musicScope" = "Both new styles are designed for music. Home styles for audiobooks, radio and podcasts are also planned.";
+"ext.tv.homeStyle.charts" = "Charts first";
+"ext.tv.homeStyle.recommendations" = "Smart picks first";
+"ext.tv.homeStyle.classic" = "Classic home";
+"ext.tv.homeStyle.charts.detail" = "See this week’s charts and open smart picks with one click";
+"ext.tv.homeStyle.recommendations.detail" = "Browse smart picks and open your charts with one click";
+"ext.tv.homeStyle.classic.detail" = "Large cover on the right and your existing layout";
+"ext.tv.homeStyle.previous" = "Previous cover";
+"ext.tv.homeStyle.pause" = "Pause slideshow";
+"ext.tv.homeStyle.resume" = "Resume slideshow";
+"ext.tv.homeStyle.myCharts" = "My charts";
+"ext.tv.homeStyle.songs" = "Top songs";
+"ext.tv.homeStyle.artists" = "Top artists";
+"ext.tv.homeStyle.albums" = "Top albums";

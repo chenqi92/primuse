@@ -18,6 +18,26 @@ struct ListeningLedgerTests {
             kind: kind, duration: 180)
     }
 
+    @Test func chartPreviewsMatchFullChartsWithoutIncludingOtherPeriodsOrPodcasts() throws {
+        let ledger = try ListeningLedger(path: "")
+        let now = start.addingTimeInterval(300)
+        #expect(try ledger.chartPreviews(period: .week, now: now, calendar: calendar).values.allSatisfy(\.isEmpty))
+        let events = ["A", "B", "B", "C", "D", "D", "D"].enumerated().map { play($1, $0) }
+            + (0..<6).map { play("earlier", $0 - 10 * 86_400) }
+            + (0..<8).map { play("episode", $0, kind: .podcast) }
+        _ = try ledger.insert(events, calendar: calendar)
+        for period in HomeListeningPeriod.allCases {
+            let preview = try ledger.chartPreviews(period: period, now: now, calendar: calendar)
+            for category in [HomeListeningCategory.songs, .artists, .albums] {
+                let full = try ledger.ranks(period: period, category: category, limit: 200, now: now, calendar: calendar)
+                #expect(preview[category]?.map(\.title) == full.prefix(3).map(\.title))
+                #expect(preview[category]?.map(\.playCount) == full.prefix(3).map(\.playCount))
+            }
+            if period == .week { #expect(preview[.songs]?.first?.title == "Song D") }
+            if period == .all { #expect(preview[.songs]?.first?.title == "Song earlier") }
+        }
+    }
+
     @Test func clearingCachePreservesHistorySyncAndRankingsAfterRestart() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

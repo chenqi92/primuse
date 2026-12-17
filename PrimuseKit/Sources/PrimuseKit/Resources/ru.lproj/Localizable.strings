@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD без потерь";
 "ext.tv.audio.standard" = "Стандартное";
 "ext.tv.audio.fullSpecs" = "Показывать все параметры";
+
+"ext.tv.homeStyle.title" = "Стиль главной";
+"ext.tv.homeStyle.musicScope" = "Оба новых стиля созданы для музыки. В планах также стили для аудиокниг, радио и подкастов.";
+"ext.tv.homeStyle.charts" = "Сначала чарты";
+"ext.tv.homeStyle.recommendations" = "Сначала рекомендации";
+"ext.tv.homeStyle.classic" = "Классический вид";
+"ext.tv.homeStyle.charts.detail" = "Чарты недели и быстрый доступ к умным рекомендациям";
+"ext.tv.homeStyle.recommendations.detail" = "Умные рекомендации и быстрый доступ к вашим чартам";
+"ext.tv.homeStyle.classic.detail" = "Большая обложка справа и привычное расположение разделов";
+"ext.tv.homeStyle.previous" = "Предыдущая обложка";
+"ext.tv.homeStyle.pause" = "Приостановить показ";
+"ext.tv.homeStyle.resume" = "Продолжить показ";
+"ext.tv.homeStyle.myCharts" = "Мои чарты";
+"ext.tv.homeStyle.songs" = "Топ песен";
+"ext.tv.homeStyle.artists" = "Топ артистов";
+"ext.tv.homeStyle.albums" = "Топ альбомов";

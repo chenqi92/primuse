@@ -1195,3 +1195,19 @@
 "ext.tv.audio.cd" = "CD sin pérdida";
 "ext.tv.audio.standard" = "Estándar";
 "ext.tv.audio.fullSpecs" = "Mostrar especificaciones completas";
+
+"ext.tv.homeStyle.title" = "Estilo de inicio";
+"ext.tv.homeStyle.musicScope" = "Los dos estilos nuevos están diseñados para la música. También planeamos estilos para audiolibros, radio y podcasts.";
+"ext.tv.homeStyle.charts" = "Listas primero";
+"ext.tv.homeStyle.recommendations" = "Recomendaciones primero";
+"ext.tv.homeStyle.classic" = "Inicio clásico";
+"ext.tv.homeStyle.charts.detail" = "Tus listas semanales con acceso directo a las recomendaciones";
+"ext.tv.homeStyle.recommendations.detail" = "Recomendaciones con acceso directo a tus listas";
+"ext.tv.homeStyle.classic.detail" = "Portada grande a la derecha y tu diseño actual";
+"ext.tv.homeStyle.previous" = "Portada anterior";
+"ext.tv.homeStyle.pause" = "Pausar carrusel";
+"ext.tv.homeStyle.resume" = "Reanudar carrusel";
+"ext.tv.homeStyle.myCharts" = "Mis listas de éxitos";
+"ext.tv.homeStyle.songs" = "Top canciones";
+"ext.tv.homeStyle.artists" = "Top artistas";
+"ext.tv.homeStyle.albums" = "Top álbumes";

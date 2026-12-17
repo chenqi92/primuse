@@ -483,10 +483,21 @@ private struct TVFolderRescanStatusLine: View {
 
 /// 排行。点开的那一组歌由资料库页挂出来,从播放页回来才能重开它。
 struct TVRankingBrowser: View {
+    @Environment(\.tvListeningHistory) private var listeningHistory
     @Environment(TVStore.self) private var store
     @State private var period = HomeListeningPeriod.all
     @State private var category = HomeListeningCategory.songs
-    var onOpen: (TVBrowseDestination) -> Void = { _ in }
+    let onOpen: (TVBrowseDestination) -> Void
+    let onCategoryChange: (HomeListeningCategory) -> Void
+
+    init(period: HomeListeningPeriod = .all, category: HomeListeningCategory = .songs,
+         onCategoryChange: @escaping (HomeListeningCategory) -> Void = { _ in },
+         onOpen: @escaping (TVBrowseDestination) -> Void = { _ in }) {
+        _period = State(initialValue: period)
+        _category = State(initialValue: category)
+        self.onCategoryChange = onCategoryChange
+        self.onOpen = onOpen
+    }
 
     @State private var ranks: [HomeListeningRank] = []
     @State private var historyRevision = 0
@@ -546,12 +557,17 @@ struct TVRankingBrowser: View {
             }
         }
         .foregroundStyle(TVColor.text)
+        .onChange(of: period) { _, _ in ranks = [] }
+        .onChange(of: category) { _, value in
+            ranks = []
+            onCategoryChange(value)
+        }
         .task(id: rankingIdentity) {
             let selectedPeriod = period
             let selectedCategory = category
             let folders = selectedCategory == .folders ? await store.makeFolderIndex() : nil
             let configuration = store.library.artistNameConfiguration
-            guard let ledger = try? await PlayHistoryStore.shared.historyDatabase() else { return }
+            guard let ledger = try? await listeningHistory.database() else { return }
             let result = try? await Task.detached(priority: .userInitiated) {
                 try ledger.ranks(period: selectedPeriod, category: selectedCategory, limit: 200,
                                  configuration: configuration, folders: folders)

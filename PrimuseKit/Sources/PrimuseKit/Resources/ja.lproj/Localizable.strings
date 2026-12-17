@@ -1248,3 +1248,19 @@
 "ext.tv.audio.cd" = "CD ロスレス";
 "ext.tv.audio.standard" = "標準音質";
 "ext.tv.audio.fullSpecs" = "詳細な仕様を表示";
+
+"ext.tv.homeStyle.title" = "ホームのスタイル";
+"ext.tv.homeStyle.musicScope" = "新しい2つのスタイルは音楽向けです。オーディオブック、ラジオ、ポッドキャスト向けのホームも計画しています。";
+"ext.tv.homeStyle.charts" = "ランキング優先";
+"ext.tv.homeStyle.recommendations" = "おすすめ優先";
+"ext.tv.homeStyle.classic" = "クラシック";
+"ext.tv.homeStyle.charts.detail" = "今週のランキングを表示し、おすすめをすぐに開けます";
+"ext.tv.homeStyle.recommendations.detail" = "おすすめを表示し、ランキングをすぐに開けます";
+"ext.tv.homeStyle.classic.detail" = "右側に大きなカバーを表示し、従来の配置を維持します";
+"ext.tv.homeStyle.previous" = "前のカバー";
+"ext.tv.homeStyle.pause" = "スライドショーを一時停止";
+"ext.tv.homeStyle.resume" = "スライドショーを再開";
+"ext.tv.homeStyle.myCharts" = "マイランキング";
+"ext.tv.homeStyle.songs" = "曲ランキング";
+"ext.tv.homeStyle.artists" = "アーティストランキング";
+"ext.tv.homeStyle.albums" = "アルバムランキング";

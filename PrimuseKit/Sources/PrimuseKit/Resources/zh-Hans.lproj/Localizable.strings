@@ -1245,3 +1245,19 @@
 "ext.tv.audio.cd" = "CD 无损";
 "ext.tv.audio.standard" = "标准音质";
 "ext.tv.audio.fullSpecs" = "显示完整规格";
+
+"ext.tv.homeStyle.title" = "首页风格";
+"ext.tv.homeStyle.musicScope" = "两种新风格专为音乐设计。有声书、电台和播客的首页风格也在规划中。";
+"ext.tv.homeStyle.charts" = "听歌榜优先";
+"ext.tv.homeStyle.recommendations" = "智能推荐优先";
+"ext.tv.homeStyle.classic" = "经典首页";
+"ext.tv.homeStyle.charts.detail" = "首屏看本周榜单，一键进入智能推荐";
+"ext.tv.homeStyle.recommendations.detail" = "首屏浏览推荐，一键进入听歌榜";
+"ext.tv.homeStyle.classic.detail" = "右侧大封面，沿用原有栏目布局";
+"ext.tv.homeStyle.previous" = "上一张";
+"ext.tv.homeStyle.pause" = "暂停轮播";
+"ext.tv.homeStyle.resume" = "继续轮播";
+"ext.tv.homeStyle.myCharts" = "我的听歌榜";
+"ext.tv.homeStyle.songs" = "单曲榜";
+"ext.tv.homeStyle.artists" = "艺人榜";
+"ext.tv.homeStyle.albums" = "专辑榜";

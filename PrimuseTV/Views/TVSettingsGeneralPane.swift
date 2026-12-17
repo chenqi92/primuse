@@ -5,6 +5,7 @@ import PrimuseKit
 /// 设置 › 通用:导航样式、顶栏菜单(侧栏样式下叫菜单页面)、首页内容、遥控器连按与三击。
 struct TVSettingsGeneralPane: View, TVSettingsRowBuilding {
     let pageState: TVSettingsPageState
+    @AppStorage(TVHomeStyle.storageKey) private var homeStyle: String?
     @AppStorage(TVNavigationStyle.storageKey) private var navigationStyleRawValue: String?
     @AppStorage(TVTabBarConfiguration.storageKey) private var tabBarConfigurationRawValue = ""
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
@@ -19,6 +20,13 @@ struct TVSettingsGeneralPane: View, TVSettingsRowBuilding {
             TVSettingsNavigationStyleRow()
             settingDivider
             menuPagesRow
+            settingDivider
+            navRow(
+                "rectangle.3.group", PMString("ext.tv.homeStyle.title"), TVHomeStyle.resolved(homeStyle).title,
+                note: .text(TVHomeStyle.resolved(homeStyle).summary),
+                action: { pageState.showsHomeStyle = true }
+            )
+            .accessibilityIdentifier("tv.settings.homeStyle")
             settingDivider
             navRow(
                 "rectangle.grid.1x2",
