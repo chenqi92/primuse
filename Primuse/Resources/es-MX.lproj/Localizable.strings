@@ -2006,6 +2006,7 @@
 "local_import_copy_subtitle" = "Guardar una copia para uso sin conexión";
 "local_import_copy_title" = "Copiar a Primuse";
 "local_import_done_message_format" = "Canciones %1$d importadas, elementos %2$d omitidos. Escaneando archivos importados ahora.";
+"local_import_already_added" = "Ya se importó";
 "local_import_done_title" = "Importación completa";
 "local_import_err_title" = "Error de importación";
 "local_import_failed_count_format" = "Error: %d.";

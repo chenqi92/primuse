@@ -483,6 +483,7 @@
 "carplay_ok" = "ОК";
 "base_path" = "Базовый путь";
 "build" = "Сборка";
+"local_import_already_added" = "Уже импортировано";
 "local_import_done_title" = "Импорт завершен.";
 "year" = "Год";
 "keyboard_shortcuts_conflict_title" = "Ярлык уже используется.";

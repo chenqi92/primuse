@@ -2157,8 +2157,8 @@ struct PrimuseApp: App {
                     }
                 }
                 .onOpenURL { url in
-                    if url.isFileURL && url.pathExtension.lowercased() == ListeningSharePackage.fileExtension {
-                        Task { await listeningShare.open(url) }
+                    if url.isFileURL {
+                        Task { await IncomingDocument.open(url, listeningShare: listeningShare) }
                         return
                     }
                     plog("🔗 onOpenURL: scheme=\(url.scheme ?? "?") host=\(url.host ?? "?")")

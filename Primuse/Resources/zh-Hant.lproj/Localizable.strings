@@ -2667,6 +2667,7 @@
 "local_import_progress_cancelling" = "正在安全取消…";
 "local_import_progress_finishing" = "正在完成匯入…";
 "local_import_cancelled" = "匯入已取消";
+"local_import_already_added" = "已匯入過這首歌";
 "local_import_done_title" = "匯入完成";
 "local_import_partial_title" = "部分匯入完成";
 "local_import_provider_title" = "無法讀取原始音訊";

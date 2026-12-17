@@ -2006,6 +2006,7 @@
 "local_import_copy_subtitle" = "ऑफ़लाइन चलाने के लिए कॉपी रखें";
 "local_import_copy_title" = "Primuse पर कॉपी करें";
 "local_import_done_message_format" = "आयातित %1$d गाने, छोड़े गए %2$d आइटम। अभी आयातित फ़ाइलें स्कैन की जा रही हैं.";
+"local_import_already_added" = "पहले ही इंपोर्ट किया गया है";
 "local_import_done_title" = "आयात पूर्ण";
 "local_import_err_title" = "आयात विफल";
 "local_import_failed_count_format" = "विफल: %d।";

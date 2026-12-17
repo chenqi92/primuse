@@ -483,6 +483,7 @@
 "carplay_ok" = "Добре";
 "base_path" = "Базовий шлях";
 "build" = "Збірка";
+"local_import_already_added" = "Уже імпортовано";
 "local_import_done_title" = "Імпорт завершено";
 "year" = "Рік";
 "keyboard_shortcuts_conflict_title" = "Ярлик уже використовується";

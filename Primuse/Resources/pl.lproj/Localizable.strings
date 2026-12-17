@@ -2006,6 +2006,7 @@
 "local_import_copy_subtitle" = "Kopia do odtwarzania offline";
 "local_import_copy_title" = "Skopiuj do Primuse";
 "local_import_done_message_format" = "Zaimportowano utwory %1$d, pominięto elementy %2$d. Skanuję teraz zaimportowane pliki.";
+"local_import_already_added" = "Już zaimportowano";
 "local_import_done_title" = "Import zakończony";
 "local_import_err_title" = "Import nie powiódł się";
 "local_import_failed_count_format" = "Niepowodzenie: %d.";

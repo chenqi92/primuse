@@ -2678,6 +2678,7 @@
 "local_import_progress_cancelling" = "安全にキャンセルしています…";
 "local_import_progress_finishing" = "読み込みを完了しています…";
 "local_import_cancelled" = "読み込みをキャンセルしました";
+"local_import_already_added" = "読み込み済みです";
 "local_import_done_title" = "読み込み完了";
 "local_import_partial_title" = "一部を読み込みました";
 "local_import_provider_title" = "元の音声を読み取れません";

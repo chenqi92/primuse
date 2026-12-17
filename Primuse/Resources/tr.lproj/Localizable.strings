@@ -483,6 +483,7 @@
 "carplay_ok" = "Tamam";
 "base_path" = "Temel Yol";
 "build" = "Yapım";
+"local_import_already_added" = "Zaten içe aktarıldı";
 "local_import_done_title" = "İçe Aktarma Tamamlandı";
 "year" = "Yıl";
 "keyboard_shortcuts_conflict_title" = "Kısayol Zaten Kullanımda";

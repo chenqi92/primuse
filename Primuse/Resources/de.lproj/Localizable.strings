@@ -2677,6 +2677,7 @@
 "local_import_progress_cancelling" = "Wird sicher abgebrochen…";
 "local_import_progress_finishing" = "Import wird abgeschlossen…";
 "local_import_cancelled" = "Import abgebrochen";
+"local_import_already_added" = "Bereits importiert";
 "local_import_done_title" = "Import abgeschlossen";
 "local_import_partial_title" = "Teilweise importiert";
 "local_import_provider_title" = "Originalaudio kann nicht gelesen werden";

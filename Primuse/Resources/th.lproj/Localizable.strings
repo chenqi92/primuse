@@ -2006,6 +2006,7 @@
 "local_import_copy_subtitle" = "เก็บสำเนาไว้เล่นแบบออฟไลน์";
 "local_import_copy_title" = "คัดลอกไปที่ Primuse";
 "local_import_done_message_format" = "นำเข้า %1$d เพลง ข้าม %2$d รายการ กำลังสแกนไฟล์ที่นำเข้าทันที";
+"local_import_already_added" = "นำเข้าแล้ว";
 "local_import_done_title" = "การนำเข้าเสร็จสมบูรณ์";
 "local_import_err_title" = "การนำเข้าล้มเหลว";
 "local_import_failed_count_format" = "ล้มเหลว: %d";

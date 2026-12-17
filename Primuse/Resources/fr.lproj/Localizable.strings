@@ -2677,6 +2677,7 @@
 "local_import_progress_cancelling" = "Annulation sécurisée…";
 "local_import_progress_finishing" = "Finalisation de l'import…";
 "local_import_cancelled" = "Import annulé";
+"local_import_already_added" = "Déjà importé";
 "local_import_done_title" = "Import terminé";
 "local_import_partial_title" = "Import partiel";
 "local_import_provider_title" = "Impossible de lire l’audio original";

@@ -2677,6 +2677,7 @@
 "local_import_progress_cancelling" = "안전하게 취소 중…";
 "local_import_progress_finishing" = "가져오기를 마무리하는 중…";
 "local_import_cancelled" = "가져오기가 취소됨";
+"local_import_already_added" = "이미 가져온 곡입니다";
 "local_import_done_title" = "가져오기 완료";
 "local_import_partial_title" = "일부 가져오기 완료";
 "local_import_provider_title" = "원본 오디오를 읽을 수 없습니다";

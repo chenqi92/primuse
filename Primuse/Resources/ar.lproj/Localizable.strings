@@ -2006,6 +2006,7 @@
 "local_import_copy_subtitle" = "حفظ نسخة للتشغيل دون اتصال";
 "local_import_copy_title" = "انسخ إلى Primuse";
 "local_import_done_message_format" = "تم استيراد %1$d أغنية، تم تخطي %2$d عنصر/عناصر. فحص الملفات المستوردة الآن.";
+"local_import_already_added" = "تم الاستيراد من قبل";
 "local_import_done_title" = "اكتمل الاستيراد";
 "local_import_err_title" = "فشل الاستيراد";
 "local_import_failed_count_format" = "فاشل: %d.";
