@@ -2,6 +2,133 @@ import Foundation
 import Testing
 @testable import PrimuseKit
 
+@Suite("ELRC 行内和声")
+struct ELRCBackingVocalTests {
+    private let duet = """
+    [00:01.000]<00:01.000>星<00:01.500>河<00:02.000>(<00:02.200>风<00:02.500>起<00:02.900>) <00:03.000>泛<00:03.500>舟<00:04.000>（<00:04.100>云<00:04.500>开<00:04.900>）<00:05.000>
+    """
+
+    private func display(_ lines: [LyricLine]) -> [LyricLine] {
+        LyricTrackSelectionPolicy.presenting(
+            lines, selection: .automatic, showsBundledTranslations: true
+        ).lines
+    }
+
+    @Test("主唱中间和末尾的和声各有逐字时间，主唱在两段之间恢复")
+    func interleavedParts() throws {
+        let source = LyricsContentParser.parseText(duet)
+        let lines = display(source)
+        #expect(lines.count == 1)
+        let lead = try #require(lines.first)
+        #expect(lead.id == source.first?.id)
+        #expect(lead.text == "星河 泛舟")
+        #expect(lead.syllables?.map(\.text).joined() == lead.text)
+        #expect(lead.syllables?.map(\.start) == [1, 1.5, 3, 3.5])
+        #expect(lead.syllables?.map(\.end) == [1.5, 2, 3.5, 4])
+        let parts = try #require(lead.background)
+        #expect(parts.map(\.text) == ["风起", "云开"])
+        #expect(parts.map(\.timestamp) == [2.2, 4.1])
+        #expect(parts.map(\.endTime) == [2.9, 4.9])
+        #expect(parts.allSatisfy { $0.isBackingVocal && $0.voice == .secondary && $0.background == nil })
+        #expect(parts.map { $0.syllables?.map(\.start) } == [[2.2, 2.5], [4.1, 4.5]])
+        #expect(!PlayerLyricsDocument(lines).isDuet)
+        let sounding = [2.2, 2.9, 3.5, 4.5, 4.9].map { instant in
+            parts.filter { LyricVoiceTimelinePolicy.isActive($0, at: instant) }.map(\.text)
+        }
+        #expect(sounding == [["风起"], [], [], ["云开"], []])
+        #expect(display(source) == lines)
+        #expect(display(lines) == lines)
+    }
+
+    @Test("缓存的四组和声、紧贴歌词的括号和整曲偏移")
+    func cachedAndOffset() throws {
+        let input = """
+        [offset:250]
+        [00:01.000]<00:01.000>海<00:01.500>(星<00:01.750>光)<00:02.000>浪<00:02.500>（晨<00:02.750>露）<00:03.000>(<00:03.100>啊<00:03.400>)<00:03.500>（<00:03.600>轻<00:03.800>响<00:04.000>）
+        """
+        let source = LyricsContentParser.parse(input)
+        let cached = try JSONDecoder().decode([LyricLine].self, from: JSONEncoder().encode(source))
+        let line = try #require(display(cached).first)
+        let parts = try #require(line.background)
+        #expect(line.text == "海浪")
+        #expect(parts.map(\.text) == ["星光", "晨露", "啊", "轻响"])
+        #expect(Set(parts.map(\.id)).count == 4)
+        #expect(line.timestamp == 0.75)
+        #expect(parts.map(\.timestamp) == [1.25, 2.25, 2.85, 3.35])
+        #expect(parts.last?.endTime == 3.75)
+    }
+
+    @Test("紧靠主唱的开括号和连续两组共用时间点的括号不占用音节")
+    func adjacentMarkers() throws {
+        let input = "[00:01.00]<00:01.00>灯(<00:01.50>微<00:02.00>亮<00:02.50>)(<00:03.00>浮<00:03.50>动)<00:04.00>塔"
+        let lead = try #require(display(LyricsContentParser.parse(input)).first)
+        #expect(lead.text == "灯塔")
+        #expect(lead.syllables?.map(\.end) == [1.5, 4.4])
+        #expect(lead.background?.map(\.text) == ["微亮", "浮动"])
+        #expect(lead.background?.map(\.timestamp) == [1.5, 3])
+    }
+
+    @Test("保留各声部英文单词之间的空格")
+    func keepsSpaces() throws {
+        let input = "[00:01.00]<00:01.00>Sky <00:01.50>(echo <00:02.00>here) <00:02.50>grey<00:03.00> (still <00:03.50>alive)"
+        let lead = try #require(display(LyricsContentParser.parse(input)).first)
+        #expect(lead.text == "Sky grey")
+        #expect(lead.background?.map(\.text) == ["echo here", "still alive"])
+        #expect(lead.background?.first?.syllables?.map(\.text) == ["echo ", "here"])
+    }
+
+    @Test("不改写已标注声部、文字稿或结构化字幕")
+    func respectsStructuredDocuments() throws {
+        let parsed = LyricsContentParser.parse(duet)
+        var line = try #require(parsed.first)
+        for source in [LyricsDocumentSource.transcript, .file("test.ttml"), .file("test.vtt")] {
+            line.documentSource = source
+            #expect(display([line]) == [line])
+        }
+        line.documentSource = nil
+        line.background = [LyricLine(timestamp: 1.5, text: "潮音", isBackingVocal: true)]
+        #expect(display([line]) == [line])
+    }
+
+    @Test("原文编辑和 LRC 回写保留括号和打轴，转换到 TTML 保留每一声部的字尾")
+    func editingAndConversion() throws {
+        let source = LyricsContentParser.parse(duet)
+        let shown = try #require(display(source).first)
+        let editor = LyricsEditorDocument(lyricLines: source)
+        #expect(editor.permitsSourceTextEditing)
+        #expect(editor.serialized() == duet)
+        let lrc = try LyricsFileConverter.convert(duet, to: .lrc)
+        #expect(lrc.output == duet)
+        let ttml = try LyricsFileConverter.convert(duet, to: .ttml)
+        let restored = try #require(LyricsContentParser.parse(ttml.output).first)
+        #expect(restored.text == shown.text)
+        #expect(restored.syllables?.map(\.end) == [1.5, 2, 3.5, 4])
+        #expect(restored.background?.map(\.text) == ["风起", "云开"])
+        #expect(restored.background?.map { $0.syllables?.map(\.start) } == [[2.2, 2.5], [4.1, 4.5]])
+        #expect(restored.background?.map(\.endTime) == [2.9, 4.9])
+    }
+
+    @Test("普通括注、版本、署名、行首角色和损坏的括号保留原文", arguments: [
+        "[00:01.00]萤火（轻响）",
+        "[00:01.00]<00:01.00>海<00:02.00>浪<00:03.00>(回响)",
+        "[00:01.00]<00:01.00>海<00:02.00>(Live <00:03.00>Version)",
+        "[00:01.00]<00:01.00>海<00:02.00>（现<00:03.00>场）",
+        "[00:01.00]<00:01.00>海<00:02.00>（主<00:03.00>题<00:04.00>曲）",
+        "[00:01.00]<00:01.00>海<00:02.00>（合<00:03.00>唱）",
+        "[00:01.00]<00:01.00>作词：<00:02.00>星<00:03.00>(流<00:04.00>萤)",
+        "[00:01.00]<00:01.00>(女<00:02.00>声)<00:03.00>晚风",
+        "[00:01.00]<00:01.00>海<00:02.00>（轻<00:03.00>响)",
+        "[00:01.00]<00:01.00>海<00:02.00>(轻<00:03.00>(响)<00:04.00>)",
+        "[00:01.00]<00:01.00>海<00:02.00>(轻<00:03.00>响)<00:04.00>(",
+        "[00:01.00]<00:01.00>海<00:02.00>(轻<00:01.50>响)"
+    ])
+    func keepsLiteralText(_ input: String) throws {
+        let lines = LyricsContentParser.parse(input)
+        #expect(!lines.isEmpty)
+        #expect(display(lines) == lines)
+    }
+}
+
 @Suite("Lyric group voice & multi-track selection")
 struct LyricTrackSelectionPolicyTests {
     // MARK: - Chorus / Group Voice (`type="group"` / `v1000`)

@@ -332,7 +332,7 @@ public enum LyricTrackSelectionPolicy {
         }
 
         return Presentation(
-            lines: displayed,
+            lines: ELRCBackingVocalPolicy.separatingVocals(in: displayed),
             tracks: catalog.tracks,
             readingTranslationIDs: readingIDs,
             catalog: catalog,

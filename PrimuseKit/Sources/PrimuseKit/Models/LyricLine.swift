@@ -1721,8 +1721,8 @@ public enum LyricsFileConverter {
             let expandedLines = LyricVoiceTimelinePolicy.flattenedLines(validation.lines)
             output = LyricsContentParser.serialize(expandedLines)
         case .ttml:
-            let prepared = prepareForTTML(validation.lines)
-            output = LyricsContentParser.serializeTTML(prepared)
+            let lines = detected == .elrc ? ELRCBackingVocalPolicy.separatingVocals(in: validation.lines) : validation.lines
+            output = LyricsContentParser.serializeTTML(prepareForTTML(lines))
         case .srt:
             let expandedLines = LyricVoiceTimelinePolicy.flattenedLines(validation.lines)
             guard let subRip = LyricsExportPolicy.subRip(expandedLines) else {

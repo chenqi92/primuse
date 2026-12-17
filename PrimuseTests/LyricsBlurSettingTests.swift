@@ -27,8 +27,77 @@ final class LyricsBlurSettingTests: XCTestCase {
         XCTAssertGreaterThan(off, on * 1.2, "Turning the setting on blurs the other rows")
     }
 
-    /// 歌词页画出来以后,相邻像素亮度差的总和:虚化抹平字的边缘,这个数就小。
+    func testBackingVocalStartsBetweenPlayerSamples() async throws {
+        let raw = """
+        [00:09.00]<00:09.00>雾<00:09.50>来<00:10.00>（<00:10.20>清风<00:10.40>吹过<00:10.60>蓝色<00:10.80>海面<00:11.30>）<00:11.60>雾<00:12.00>散
+        [00:13.00]天晴
+        """
+        let lines = LyricTrackSelectionPolicy.presenting(
+            LyricsContentParser.parseText(raw), selection: .automatic, showsBundledTranslations: true
+        ).lines
+        XCTAssertEqual(lines.first?.background?.first?.text, "清风吹过蓝色海面")
+        // 主唱在 10–11.6 秒之间停唱。只给播放器 10 秒这一次采样，
+        // 等插值时钟走到上限，此时只有小字和声应该变亮。
+        try await withLyricsScreen(lines, at: 10, motion: "standard", blursInactiveLyrics: false) { player, _, snapshot in
+            let before = try Self.edgeEnergy(of: XCTUnwrap(snapshot().cgImage))
+            player.isPlaying = true
+            defer { player.isPlaying = false }
+            try await Task.sleep(for: .milliseconds(1200))
+            XCTAssertEqual(player.currentTime, 10)
+            let singing = try Self.edgeEnergy(of: XCTUnwrap(snapshot().cgImage))
+            XCTAssertGreaterThan(singing, before * 1.2)
+        }
+    }
+
+    func testPausedSeekReturnsToTheSameBackingVocalRow() async throws {
+        let raw = """
+        [00:01.00]雾在山间
+        [00:04.00]<00:04.00>云<00:04.50>(风<00:05.00>起)<00:05.50>开<00:06.00>(雨<00:06.50>停)<00:07.00>
+        [00:07.00]木桥轻晃
+        [00:09.00]<00:09.00>星光<00:10.00>(晚<00:10.50>风)<00:11.00>(桨<00:11.50>声)<00:12.00>(轻<00:12.50>唱)<00:13.00>(慢<00:13.50>归)<00:14.00>
+        [00:14.00]清晨的港湾
+        [00:17.00]白帆
+        """
+        let lines = LyricTrackSelectionPolicy.presenting(
+            LyricsContentParser.parseText(raw), selection: .automatic, showsBundledTranslations: true
+        ).lines
+        try await withLyricsScreen(lines, at: 4.7, motion: "standard", blursInactiveLyrics: false) { player, view, _ in
+            @MainActor func firstScroll(in view: UIView) -> UIScrollView? {
+                if let scroll = view as? UIScrollView { return scroll }
+                return view.subviews.lazy.compactMap { firstScroll(in: $0) }.first
+            }
+            let scroll = try XCTUnwrap(firstScroll(in: view))
+            let anchor = scroll.contentOffset.y
+            for time in [7.5, 12.2, 14.5, 6.3] {
+                player.currentTime = time
+                try await Task.sleep(for: .milliseconds(700))
+                if time == 6.3 {
+                    XCTAssertEqual(scroll.contentOffset.y, anchor, accuracy: 1)
+                } else {
+                    XCTAssertGreaterThan(scroll.contentOffset.y, anchor + 20)
+                }
+            }
+        }
+    }
+
     private func edgeEnergy(motion: String, blursInactiveLyrics: Bool) async throws -> Double {
+        let lines = (0..<14).map { index in
+            LyricLine(timestamp: Double(index * 2), text: "Lyric line number \(index) here")
+        }
+        return try await withLyricsScreen(lines, at: 9, motion: motion, blursInactiveLyrics: blursInactiveLyrics) { _, _, snapshot in
+            let image = snapshot()
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "\(motion)-blur-\(blursInactiveLyrics ? "on" : "off")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return try Self.edgeEnergy(of: XCTUnwrap(image.cgImage))
+        }
+    }
+
+    private func withLyricsScreen<T>(
+        _ lines: [LyricLine], at time: TimeInterval, motion: String, blursInactiveLyrics: Bool,
+        inspect: @MainActor (AudioPlayerService, UIView, @MainActor () -> UIImage) async throws -> T
+    ) async throws -> T {
         let suite = "LyricsBlurSettingTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -39,10 +108,7 @@ final class LyricsBlurSettingTests: XCTestCase {
             playbackSettings: PlaybackSettingsStore(defaults: defaults),
             activateAudioSession: { _ in }
         )
-        player.currentTime = 9
-        let lines = (0..<14).map { index in
-            LyricLine(timestamp: Double(index * 2), text: "Lyric line number \(index) here")
-        }
+        player.currentTime = time
         let content = LyricsScrollView(
             document: PlayerLyricsDocument(lines), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
             isResolvingLyrics: false, player: player, songID: "blur-setting-\(motion)",
@@ -73,16 +139,15 @@ final class LyricsBlurSettingTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(900))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let image = UIGraphicsImageRenderer(size: host.view.bounds.size, format: format).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        let renderer = UIGraphicsImageRenderer(size: host.view.bounds.size, format: format)
+        return try await inspect(player, host.view) {
+            renderer.image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
         }
-        let attachment = XCTAttachment(image: image)
-        attachment.name = "\(motion)-blur-\(blursInactiveLyrics ? "on" : "off")"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        return try Self.edgeEnergy(of: XCTUnwrap(image.cgImage))
     }
 
+    /// 相邻像素亮度差的总和。字变亮时增大，虚化抹平边缘时减小。
     private static func edgeEnergy(of image: CGImage) throws -> Double {
         let width = image.width
         let height = image.height

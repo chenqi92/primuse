@@ -232,6 +232,20 @@ public enum ExternalTrackMatchPolicy {
         return neutralKeywords.contains { lowered.contains($0) }
     }
 
+    /// 在一段可能是唱词的括注里，单个英文标签要按整词比，不能把 alive 当成 Live。
+    static func isTitleAnnotation(_ text: String) -> Bool {
+        let label = text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        if label.hasSuffix("版") { return true }
+        let words = label.split { !$0.isLetter && !$0.isNumber }
+        func matches(_ keyword: String) -> Bool {
+            if keyword.allSatisfy({ $0.isASCII && $0.isLetter }) {
+                return words.contains(keyword[...])
+            }
+            return label.contains(keyword)
+        }
+        return neutralKeywords.contains(where: matches) || markerKeywords.values.contains { $0.contains(where: matches) }
+    }
+
     private static let markerKeywords: [VersionMarker: [String]] = [
         .live: ["live", "现场", "現場", "演唱会", "演唱會", "live版"],
         .instrumental: ["instrumental", "伴奏", "纯音乐", "純音樂", "off vocal", "karaoke", "inst.", "消音版"],

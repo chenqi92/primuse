@@ -1,5 +1,106 @@
 import Foundation
 
+/// ELRC 把和声穿插在主唱的时间轴里。只在展示或转换为 TTML 时分声部，
+/// 让缓存、歌词编辑和 LRC 回写仍能拿到原来的括号、字序和时间标记。
+enum ELRCBackingVocalPolicy {
+    static func separatingVocals(in lines: [LyricLine]) -> [LyricLine] {
+        if let source = LyricsDocumentSource.of(lines) {
+            if source.kind == .transcript { return lines }
+            if source.kind == .file, let ext = source.identifier, ext != "lrc", ext != "elrc" { return lines }
+        }
+        var result = lines
+        for index in lines.indices {
+            let line = lines[index]
+            guard line.isSynchronized, !line.isBackingVocal, line.background?.isEmpty != false,
+                  line.endTimestamp == nil, let words = line.syllables, words.count >= 3,
+                  line.text.contains("(") || line.text.contains("（"),
+                  words.first?.endTiming == .inferred,
+                  words.map(\.text).joined() == line.text, !LyricsTextTools.isCreditLine(line.text),
+                  let split = split(line, words: words) else { continue }
+            result[index] = split
+        }
+        return result
+    }
+
+    private static func split(_ line: LyricLine, words: [LyricSyllable]) -> LyricLine? {
+        var lead: [LyricSyllable] = []
+        var vocal: [LyricSyllable] = []
+        var backing: [LyricLine] = []
+        var opening: (index: Int, close: Character)?
+        for (index, word) in words.enumerated() {
+            guard word.start.isFinite, word.end.isFinite, word.start <= word.end,
+                  index == 0 || words[index - 1].start <= word.start else { return nil }
+
+            // 括号可能单独打轴，也可能贴着前后任一声部的字。一个时间片内的
+            // 唱词只能归属一个声部，不能把同一个字的时长分配两次。
+            var consumed = false
+            func append(_ fragment: Substring) -> Bool {
+                guard !fragment.isEmpty else { return true }
+                if fragment.allSatisfy(\.isWhitespace) {
+                    if opening == nil, let last = lead.indices.last, lead[last].text.last?.isWhitespace != true {
+                        lead[last].text += " "
+                    }
+                    return true
+                }
+                guard !consumed else { return false }
+                consumed = true
+                var syllable = word
+                syllable.text = String(fragment)
+                if opening == nil { lead.append(syllable) } else { vocal.append(syllable) }
+                return true
+            }
+
+            var rest = word.text[...]
+            while let boundary = rest.firstIndex(where: { "()（）".contains($0) }) {
+                guard append(rest[..<boundary]) else { return nil }
+                let mark = rest[boundary]
+                rest = rest[rest.index(after: boundary)...]
+                if mark == "(" || mark == "（" {
+                    guard opening == nil, !lead.isEmpty else { return nil }
+                    opening = (index, mark == "(" ? ")" : "）")
+                    continue
+                }
+
+                guard let begin = opening, mark == begin.close, begin.index < index,
+                      let first = vocal.first, let last = vocal.last, last.end > first.start,
+                      first.start < last.start || (first.start > words[begin.index].start && last.start < word.start)
+                else { return nil }
+                let text = vocal.map(\.text).joined()
+                guard text.contains(where: \.isLetter), !isAnnotation(text) else { return nil }
+                // 移走和声后，TTML 不能再从下一个主唱字反推前一字的结束时间。
+                lead[lead.count - 1].endTiming = .explicit
+                backing.append(LyricLine(
+                    id: "\(line.id):bg:\(begin.index)",
+                    timestamp: first.start, text: text, isSynchronized: true,
+                    syllables: vocal, endTimestamp: last.end, voice: .secondary,
+                    languageCode: line.languageCode, isBackingVocal: true
+                ))
+                vocal = []
+                opening = nil
+            }
+            guard append(rest) else { return nil }
+        }
+        guard opening == nil, !backing.isEmpty else { return nil }
+        while lead.last?.text.last?.isWhitespace == true { lead[lead.count - 1].text.removeLast() }
+        let text = lead.map(\.text).joined()
+        guard text.contains(where: \.isLetter) else { return nil }
+        var result = line
+        result.text = text
+        result.syllables = lead
+        result.background = backing
+        result.endTimestamp = max(lead.last?.end ?? line.timestamp, backing.last?.endTime ?? line.timestamp)
+        return result
+    }
+
+    private static func isAnnotation(_ text: String) -> Bool {
+        let label = text.trimmingCharacters(in: .whitespaces).lowercased()
+        return label.contains(":") || label.contains("：")
+            || LyricSpeakerLabelPolicy.isKnownLabel(label)
+            || ["verse", "intro", "outro", "bridge", "interlude"].contains(label)
+            || ExternalTrackMatchPolicy.isTitleAnnotation(label)
+    }
+}
+
 /// Resolves vocal parts from structured lyric agent metadata, separating lead,
 /// duet partner, and chorus/group lines (`type="group"` / `v1000`).
 public enum LyricVoiceResolutionPolicy {

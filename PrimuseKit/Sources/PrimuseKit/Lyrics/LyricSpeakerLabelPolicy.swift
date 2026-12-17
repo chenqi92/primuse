@@ -34,7 +34,11 @@ enum LyricSpeakerLabelPolicy {
         if prefix.count == 1 { return prefix }
 
         let compact = prefix.filter { $0.isLetter || $0.isNumber }
-        return speakerLabels.contains(compact) ? compact : nil
+        return isKnownLabel(compact) ? compact : nil
+    }
+
+    static func isKnownLabel(_ label: String) -> Bool {
+        speakerLabels.contains(label)
     }
 
     private static let speakerLabels: Set<String> = [
