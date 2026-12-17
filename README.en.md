@@ -421,7 +421,9 @@ primuse/
 ├── PrimuseTests/ PrimuseMacTests/ PrimuseTVTests/ CarPlayEditorUITests/
 ├── ShareRelay/                     # Self-hostable relay service for song share links
 ├── Frameworks/FFmpeg/              # iOS/macOS/tvOS FFmpeg XCFrameworks
-├── Vendor/LibNFS/                  # Vendored libnfs source
+├── Vendor/SMBKit/                  # Built-in pure-Swift 6 SMB client
+├── Vendor/NFSKit/                  # Built-in pure-Swift 6 NFSv3/v4 client
+├── Vendor/SFTPKit/                 # Built-in pure-Swift 6 SSHv2/SFTP client
 ├── Config/                         # Entitlements, xcconfig, and Info configuration
 ├── scripts/                        # Build, install, signing, FFmpeg, and screenshot tools, plus the architecture gate (gate/)
 └── project.yml                     # XcodeGen project definition and unified version source
@@ -435,13 +437,9 @@ primuse/
 | FFmpeg 8.1 (bundled dynamic XCFrameworks) | DTS/DTS-CD, multichannel downmix, and compatibility decoding |
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | SQLite library persistence |
 | [Palveni Connect](https://github.com/chenqi92/palveni-connect) 0.2.10 | Remote access tunnels (iOS, macOS, tvOS) |
-| [Citadel](https://github.com/orlandos-nl/Citadel) | SSH/SFTP client |
-| [libnfs](https://github.com/sahlberg/libnfs) 8.0.0 (vendored source, `Vendor/LibNFS`) | NFS client |
-| [swift-crypto](https://github.com/apple/swift-crypto) | Cryptographic and signing operations |
-| [swift-nio](https://github.com/apple/swift-nio) | Asynchronous networking infrastructure |
 | [SwiftDraw](https://github.com/swhitty/SwiftDraw) | SVG station-logo and vector-image rendering |
 
-The SMB 2.0.2–3.1.1 (`Vendor/SMBKit`), FTP/FTPS, and WebDAV clients are built into the project and do not depend on third-party packages.
+The SMB 2.0.2–3.1.1 (`Vendor/SMBKit`), NFSv3/v4 (`Vendor/NFSKit`), SSHv2/SFTP (`Vendor/SFTPKit`), FTP/FTPS, and WebDAV clients are built into the project in pure Swift 6 and do not depend on third-party packages.
 
 System frameworks include MusicKit, CloudKit, AVFoundation, MediaPlayer, CarPlay, WidgetKit, WatchConnectivity, App Intents, Core Spotlight, Translation, and Network.framework.
 

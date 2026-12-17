@@ -1,6 +1,6 @@
 import Foundation
-import NIOCore
 import PrimuseKit
+import SFTPKit
 import XCTest
 @testable import Primuse
 
@@ -321,8 +321,8 @@ final class SourceConnectionRouterTests: XCTestCase {
     func testTransportErrorsFailOverAndClearCurrentDisplayBeforeFallback() async throws {
         let errors: [any Error] = [URLError(.timedOut), URLError(.networkConnectionLost),
                                   NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNRESET)),
-                                  IOError(errnoCode: ECONNREFUSED, reason: "connection refused"),
-                                  ChannelError.connectTimeout(.seconds(1))]
+                                  SFTPError.transportError("connection refused", posixCode: ECONNREFUSED),
+                                  SFTPError.timeout]
         for error in errors {
             let fixture = Fixture()
             _ = try await fixture.read()

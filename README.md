@@ -428,7 +428,8 @@ primuse/
 ├── ShareRelay/                     # 歌曲分享链接的可自部署中继服务
 ├── Frameworks/FFmpeg/              # iOS/macOS/tvOS FFmpeg XCFramework
 ├── Vendor/SMBKit/                  # 内置纯 Swift 6 SMB 客户端
-├── Vendor/LibNFS/                  # 随仓库的 libnfs 源码
+├── Vendor/NFSKit/                  # 内置纯 Swift 6 NFSv3/v4 客户端
+├── Vendor/SFTPKit/                 # 内置纯 Swift 6 SSHv2/SFTP 客户端
 ├── Config/                         # Entitlements、xcconfig 与 Info 配置
 ├── scripts/                        # 构建、安装、签名、FFmpeg、截图工具与架构关卡（gate/）
 └── project.yml                     # XcodeGen 工程定义与统一版本号
@@ -442,13 +443,9 @@ primuse/
 | FFmpeg 8.1（仓库内动态 XCFramework） | DTS/DTS-CD、多声道降混和兼容格式解码 |
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | SQLite 资料库持久化 |
 | [Palveni Connect](https://github.com/chenqi92/palveni-connect) 0.2.10 | 远程访问隧道（iOS、macOS、tvOS） |
-| [Citadel](https://github.com/orlandos-nl/Citadel) | SSH/SFTP 客户端 |
-| [libnfs](https://github.com/sahlberg/libnfs) 8.0.0（源码随仓库，`Vendor/LibNFS`） | NFS 客户端 |
-| [swift-crypto](https://github.com/apple/swift-crypto) | 加密与签名操作 |
-| [swift-nio](https://github.com/apple/swift-nio) | 异步网络基础设施 |
 | [SwiftDraw](https://github.com/swhitty/SwiftDraw) | SVG 电台台标与矢量图像渲染 |
 
-SMB 2.0.2–3.1.1（`Vendor/SMBKit`）、FTP/FTPS 与 WebDAV 客户端为项目内置实现，不依赖第三方包。
+SMB 2.0.2–3.1.1（`Vendor/SMBKit`）、NFSv3/v4（`Vendor/NFSKit`）、SSHv2/SFTP（`Vendor/SFTPKit`）、FTP/FTPS 与 WebDAV 客户端均为项目内置纯 Swift 6 实现，不依赖第三方包。
 
 系统框架包括 MusicKit、CloudKit、AVFoundation、MediaPlayer、CarPlay、WidgetKit、WatchConnectivity、App Intents、Core Spotlight、Translation 和 Network.framework。
 

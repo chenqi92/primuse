@@ -1,7 +1,7 @@
 import Foundation
 import PrimuseKit
 import XCTest
-@testable import Citadel
+import SFTPKit
 @testable import Primuse
 
 /// 扫描的累积表改成与已有的歌共用一份数组(`ScanSongAccumulator`)之后,终态快照必须与原来逐项一样。
@@ -545,11 +545,11 @@ final class ScanFolderFailureMappingTests: XCTestCase {
     }
 
     func testSFTPListingStatusesBecomeASkippedOrMissingFolder() {
-        let denied = SFTPMessage.Status(requestId: 1, errorCode: .permissionDenied, message: "Permission denied", languageTag: "en")
-        let missing = SFTPMessage.Status(requestId: 2, errorCode: .noSuchFile, message: "No such file", languageTag: "en")
+        let denied = SFTPStatusError(code: .permissionDenied, message: "Permission denied", languageTag: "en")
+        let missing = SFTPStatusError(code: .noSuchFile, message: "No such file", languageTag: "en")
         assertDenied(SFTPSource.listingError(denied, path: "/srv/music/lost+found"), "/srv/music/lost+found")
         assertMissing(SFTPSource.listingError(missing, path: "/srv/music/Gone"), "/srv/music/Gone")
-        assertAuthenticationFailed(SFTPSource.listingError(SSHClientError.allAuthenticationOptionsFailed, path: "/"))
+        assertAuthenticationFailed(SFTPSource.listingError(SFTPError.authenticationFailed, path: "/"))
     }
 
     /// FTP 数据连接一时没建起来(超时、425)再试一次;登录被拒(530)、路径不在(550)再试也一样,不重来。

@@ -55,7 +55,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	2618
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1439
-Primuse/Services/Sources/SourceManager.swift	18293
+Primuse/Services/Sources/SourceManager.swift	18282
 Primuse/Services/Sources/SourcesStore.swift	1511
 Primuse/Services/Sources/SubsonicSource.swift	4281
 Primuse/Services/Sources/SynologyScanner.swift	1343
@@ -98,7 +98,7 @@ Primuse/Views/Mac/MacHomeView.swift	2246
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934
-Primuse/Views/Mac/MacSettingsView.swift	10576
+Primuse/Views/Mac/MacSettingsView.swift	10572
 Primuse/Views/Mac/MacSourcesView.swift	1396
 Primuse/Views/Mac/PlayerMoreMenu.swift	2278
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2387
@@ -129,7 +129,7 @@ Primuse/Views/Settings/NowPlayingStylePreview.swift	1221
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207
 Primuse/Views/Settings/PlaylistImportView.swift	3819
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1161
-Primuse/Views/Settings/SettingsView.swift	4282
+Primuse/Views/Settings/SettingsView.swift	4281
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2862

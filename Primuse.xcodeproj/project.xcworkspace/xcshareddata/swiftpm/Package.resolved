@@ -1,310 +1,221 @@
 {
-  "pins" : [
+  "pins": [
     {
-      "identity" : "avfaudioextensions",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/AVFAudioExtensions",
-      "state" : {
-        "revision" : "276deda6780b974be0d3dacf1bb0a890754b9e1b",
-        "version" : "0.5.1"
+      "identity": "avfaudioextensions",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/AVFAudioExtensions",
+      "state": {
+        "revision": "276deda6780b974be0d3dacf1bb0a890754b9e1b",
+        "version": "0.5.1"
       }
     },
     {
-      "identity" : "bigint",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/attaswift/BigInt.git",
-      "state" : {
-        "revision" : "e07e00fa1fd435143a2dcf8b7eec9a7710b2fdfe",
-        "version" : "5.7.0"
+      "identity": "cdumb",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CDUMB",
+      "state": {
+        "revision": "0cceb710cad35b9aaf5bb6b65faf71436b6aa7c3",
+        "version": "2.0.3"
       }
     },
     {
-      "identity" : "cdumb",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CDUMB",
-      "state" : {
-        "revision" : "0cceb710cad35b9aaf5bb6b65faf71436b6aa7c3",
-        "version" : "2.0.3"
+      "identity": "cspeex",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CSpeex",
+      "state": {
+        "revision": "ba33fd93d54d8e7fc93b8a1d27991e756bac7345",
+        "version": "1.2.1"
       }
     },
     {
-      "identity" : "citadel",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/orlandos-nl/Citadel.git",
-      "state" : {
-        "revision" : "69d80d39ca3b0bac5f04551a97af5dd7a827f887"
+      "identity": "cxxaudioringbuffer",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXAudioRingBuffer",
+      "state": {
+        "revision": "266fb309d074f7843c9f125435b5921075c957b5",
+        "version": "0.2.0"
       }
     },
     {
-      "identity" : "cspeex",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CSpeex",
-      "state" : {
-        "revision" : "ba33fd93d54d8e7fc93b8a1d27991e756bac7345",
-        "version" : "1.2.1"
+      "identity": "cxxdispatchsemaphore",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXDispatchSemaphore",
+      "state": {
+        "revision": "cd267c1dffae0e132abe7b63fcee1e1fe357f23d",
+        "version": "0.4.1"
       }
     },
     {
-      "identity" : "cxxaudioringbuffer",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXAudioRingBuffer",
-      "state" : {
-        "revision" : "266fb309d074f7843c9f125435b5921075c957b5",
-        "version" : "0.2.0"
+      "identity": "cxxmessagequeue",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXMessageQueue",
+      "state": {
+        "revision": "0e9d1901f281986822e4ad2d6d6d9b5ecbe3c7db",
+        "version": "0.2.2"
       }
     },
     {
-      "identity" : "cxxdispatchsemaphore",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXDispatchSemaphore",
-      "state" : {
-        "revision" : "cd267c1dffae0e132abe7b63fcee1e1fe357f23d",
-        "version" : "0.4.1"
+      "identity": "cxxmonkeysaudio",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXMonkeysAudio",
+      "state": {
+        "revision": "79cafc4dfccff8b9d3065cbf198f6e171a9409c3",
+        "version": "12.13.0"
       }
     },
     {
-      "identity" : "cxxmessagequeue",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXMessageQueue",
-      "state" : {
-        "revision" : "0e9d1901f281986822e4ad2d6d6d9b5ecbe3c7db",
-        "version" : "0.2.2"
+      "identity": "cxxqueue",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXQueue",
+      "state": {
+        "revision": "b3b39f38e81d1fc5294ae99c81e019e1fe3b8582",
+        "version": "0.1.1"
       }
     },
     {
-      "identity" : "cxxmonkeysaudio",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXMonkeysAudio",
-      "state" : {
-        "revision" : "79cafc4dfccff8b9d3065cbf198f6e171a9409c3",
-        "version" : "12.13.0"
+      "identity": "cxxtaglib",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXTagLib",
+      "state": {
+        "revision": "9e499ea0a69d107791ac0a2fe9d6a59cf401c6f9",
+        "version": "2.3.2"
       }
     },
     {
-      "identity" : "cxxqueue",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXQueue",
-      "state" : {
-        "revision" : "b3b39f38e81d1fc5294ae99c81e019e1fe3b8582",
-        "version" : "0.1.1"
+      "identity": "cxxunfairlock",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/CXXUnfairLock",
+      "state": {
+        "revision": "d134022b339567958b3a941dfa3cd079d31f1030",
+        "version": "0.3.1"
       }
     },
     {
-      "identity" : "cxxtaglib",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXTagLib",
-      "state" : {
-        "revision" : "9e499ea0a69d107791ac0a2fe9d6a59cf401c6f9",
-        "version" : "2.3.2"
+      "identity": "flac-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/flac-binary-xcframework",
+      "state": {
+        "revision": "9005dc2cd455765fb6824eb215c9703429bbe8ff",
+        "version": "0.2.0"
       }
     },
     {
-      "identity" : "cxxunfairlock",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/CXXUnfairLock",
-      "state" : {
-        "revision" : "d134022b339567958b3a941dfa3cd079d31f1030",
-        "version" : "0.3.1"
+      "identity": "grdb.swift",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/groue/GRDB.swift.git",
+      "state": {
+        "revision": "36e30a6f1ef10e4194f6af0cff90888526f0c115",
+        "version": "7.10.0"
       }
     },
     {
-      "identity" : "flac-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/flac-binary-xcframework",
-      "state" : {
-        "revision" : "9005dc2cd455765fb6824eb215c9703429bbe8ff",
-        "version" : "0.2.0"
+      "identity": "lame-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/lame-binary-xcframework",
+      "state": {
+        "revision": "07703e040231d50f2e7f160c670f356f129a00e4",
+        "version": "0.1.2"
       }
     },
     {
-      "identity" : "grdb.swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/groue/GRDB.swift.git",
-      "state" : {
-        "revision" : "36e30a6f1ef10e4194f6af0cff90888526f0c115",
-        "version" : "7.10.0"
+      "identity": "mpc-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/mpc-binary-xcframework",
+      "state": {
+        "revision": "de4b45fa64ed88467806c50217e9da7032a99d80",
+        "version": "0.1.2"
       }
     },
     {
-      "identity" : "lame-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/lame-binary-xcframework",
-      "state" : {
-        "revision" : "07703e040231d50f2e7f160c670f356f129a00e4",
-        "version" : "0.1.2"
+      "identity": "mpg123-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/mpg123-binary-xcframework",
+      "state": {
+        "revision": "acc2c651cbd8fff8bc8cdeb4faf14b35ba81adee",
+        "version": "0.3.1"
       }
     },
     {
-      "identity" : "mpc-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/mpc-binary-xcframework",
-      "state" : {
-        "revision" : "de4b45fa64ed88467806c50217e9da7032a99d80",
-        "version" : "0.1.2"
+      "identity": "ogg-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/ogg-binary-xcframework",
+      "state": {
+        "revision": "48cbf24e7fb5d329b1f5e24cd2e5b048585ff770",
+        "version": "0.1.3"
       }
     },
     {
-      "identity" : "mpg123-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/mpg123-binary-xcframework",
-      "state" : {
-        "revision" : "acc2c651cbd8fff8bc8cdeb4faf14b35ba81adee",
-        "version" : "0.3.1"
+      "identity": "opus-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/opus-binary-xcframework",
+      "state": {
+        "revision": "8e23828b9d88f0ff1ff2d7c4bcb65739a4bdeff8",
+        "version": "0.3.0"
       }
     },
     {
-      "identity" : "ogg-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/ogg-binary-xcframework",
-      "state" : {
-        "revision" : "48cbf24e7fb5d329b1f5e24cd2e5b048585ff770",
-        "version" : "0.1.3"
+      "identity": "palveni-connect",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/chenqi92/palveni-connect",
+      "state": {
+        "revision": "7e0ebf07c4bf08d0f2327493f80a966bd5ad6bb5",
+        "version": "0.2.10"
       }
     },
     {
-      "identity" : "opus-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/opus-binary-xcframework",
-      "state" : {
-        "revision" : "8e23828b9d88f0ff1ff2d7c4bcb65739a4bdeff8",
-        "version" : "0.3.0"
+      "identity": "sfbaudioengine",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/SFBAudioEngine.git",
+      "state": {
+        "revision": "7dea577e74723a182189687ab84d962c4607c3d5",
+        "version": "0.14.0"
       }
     },
     {
-      "identity" : "palveni-connect",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/chenqi92/palveni-connect",
-      "state" : {
-        "revision" : "7e0ebf07c4bf08d0f2327493f80a966bd5ad6bb5",
-        "version" : "0.2.10"
+      "identity": "sndfile-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/sndfile-binary-xcframework",
+      "state": {
+        "revision": "52f73460dc04ba789ad3007ad004faa328b732dd",
+        "version": "0.1.2"
       }
     },
     {
-      "identity" : "sfbaudioengine",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/SFBAudioEngine.git",
-      "state" : {
-        "revision" : "7dea577e74723a182189687ab84d962c4607c3d5",
-        "version" : "0.14.0"
+      "identity": "swiftdraw",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/swhitty/SwiftDraw.git",
+      "state": {
+        "revision": "82699f4bdf2f075793cfa0d392eb27c59b41a3fe",
+        "version": "0.29.0"
       }
     },
     {
-      "identity" : "sndfile-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/sndfile-binary-xcframework",
-      "state" : {
-        "revision" : "52f73460dc04ba789ad3007ad004faa328b732dd",
-        "version" : "0.1.2"
+      "identity": "tta-cpp-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/tta-cpp-binary-xcframework",
+      "state": {
+        "revision": "b68cf8a127936434cae93aa2c613d4b47eb34de4",
+        "version": "0.1.2"
       }
     },
     {
-      "identity" : "swift-asn1",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-asn1.git",
-      "state" : {
-        "revision" : "9f542610331815e29cc3821d3b6f488db8715517",
-        "version" : "1.6.0"
+      "identity": "vorbis-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/vorbis-binary-xcframework",
+      "state": {
+        "revision": "842020eabcebe410e698c68545d6597b2d232e51",
+        "version": "0.1.2"
       }
     },
     {
-      "identity" : "swift-atomics",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-atomics.git",
-      "state" : {
-        "revision" : "b601256eab081c0f92f059e12818ac1d4f178ff7",
-        "version" : "1.3.0"
-      }
-    },
-    {
-      "identity" : "swift-collections",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-collections.git",
-      "state" : {
-        "revision" : "6675bc0ff86e61436e615df6fc5174e043e57924",
-        "version" : "1.4.1"
-      }
-    },
-    {
-      "identity" : "swift-crypto",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-crypto.git",
-      "state" : {
-        "revision" : "95ba0316a9b733e92bb6b071255ff46263bbe7dc",
-        "version" : "3.15.1"
-      }
-    },
-    {
-      "identity" : "swift-log",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-log.git",
-      "state" : {
-        "revision" : "bbd81b6725ae874c69e9b8c8804d462356b55523",
-        "version" : "1.10.1"
-      }
-    },
-    {
-      "identity" : "swift-nio",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-nio.git",
-      "state" : {
-        "revision" : "558f24a4647193b5a0e2104031b71c55d31ff83a",
-        "version" : "2.97.1"
-      }
-    },
-    {
-      "identity" : "swift-nio-ssh",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Joannis/swift-nio-ssh.git",
-      "state" : {
-        "revision" : "791437a67f5394b13060314c778c0f63124803b1",
-        "version" : "0.3.5"
-      }
-    },
-    {
-      "identity" : "swift-system",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-system.git",
-      "state" : {
-        "revision" : "7c6ad0fc39d0763e0b699210e4124afd5041c5df",
-        "version" : "1.6.4"
-      }
-    },
-    {
-      "identity" : "swiftdraw",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swhitty/SwiftDraw.git",
-      "state" : {
-        "revision" : "82699f4bdf2f075793cfa0d392eb27c59b41a3fe",
-        "version" : "0.29.0"
-      }
-    },
-    {
-      "identity" : "tta-cpp-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/tta-cpp-binary-xcframework",
-      "state" : {
-        "revision" : "b68cf8a127936434cae93aa2c613d4b47eb34de4",
-        "version" : "0.1.2"
-      }
-    },
-    {
-      "identity" : "vorbis-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/vorbis-binary-xcframework",
-      "state" : {
-        "revision" : "842020eabcebe410e698c68545d6597b2d232e51",
-        "version" : "0.1.2"
-      }
-    },
-    {
-      "identity" : "wavpack-binary-xcframework",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sbooth/wavpack-binary-xcframework",
-      "state" : {
-        "revision" : "c8c2a9f930349a7209e14f6e5667fc5cc38b6c4b",
-        "version" : "0.2.0"
+      "identity": "wavpack-binary-xcframework",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/sbooth/wavpack-binary-xcframework",
+      "state": {
+        "revision": "c8c2a9f930349a7209e14f6e5667fc5cc38b6c4b",
+        "version": "0.2.0"
       }
     }
   ],
-  "version" : 2
+  "version": 2
 }

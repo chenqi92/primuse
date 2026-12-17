@@ -1,6 +1,6 @@
 import Foundation
-import Citadel
 import PrimuseKit
+import SFTPKit
 
 enum SourceFileMutationError: Error, LocalizedError, Sendable, Equatable {
     case permissionDenied
@@ -58,7 +58,7 @@ enum MetadataWriteFailurePolicy {
         case CloudDriveError.permissionDenied(let permission):
             if case .fileWrite = permission { return .permissionDenied }
             return nil
-        case let status as SFTPMessage.Status where status.errorCode == .permissionDenied:
+        case let status as SFTPStatusError where status.code == .permissionDenied:
             return .permissionDenied
         case let unreadable as RemoteLocationUnreadableError where unreadable.reason == .accessDenied:
             return .permissionDenied

@@ -9689,12 +9689,8 @@ private struct MacLicenseComponent: Identifiable, Hashable {
     static let items: [MacLicenseComponent] = [
         .init(name: "SFBAudioEngine", license: "MIT", use: Lz("Audio decoding engine")),
         .init(name: "FFmpeg 8.1", license: "LGPL 2.1+", use: Lz("DTS / DTS-HD and additional format decoding")),
-        .init(name: "Citadel", license: "MIT", use: Lz("SFTP client")),
-        .init(name: "libnfs", license: "LGPL 2.1", use: Lz("NFS browsing")),
         .init(name: "GRDB.swift", license: "MIT", use: "SQLite + FTS5"),
         .init(name: "SwiftDraw", license: "zlib", use: "SVG"),
-        .init(name: "Swift Collections", license: "Apache 2.0", use: Lz("Data structures")),
-        .init(name: "swift-log", license: "Apache 2.0", use: Lz("Logging")),
         .init(
             name: "Male CNS v1.0 (Janelia FlyEM / Google)",
             license: "CC BY 4.0",

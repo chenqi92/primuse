@@ -8,7 +8,7 @@ import XCTest
 import SwiftUI
 import UIKit
 #endif
-@testable import Citadel
+import SFTPKit
 @testable import Primuse
 
 final class ReadOnlyMetadataWritebackTests: XCTestCase {
@@ -41,7 +41,7 @@ final class ReadOnlyMetadataWritebackTests: XCTestCase {
             POSIXError(.EACCES), POSIXError(.EPERM), POSIXError(.EROFS),
             NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError),
             CloudDriveError.permissionDenied(.fileWrite),
-            SFTPMessage.Status(requestId: 1, errorCode: .permissionDenied, message: "Denied", languageTag: "en")
+            SFTPStatusError(code: .permissionDenied, message: "Denied", languageTag: "en")
         ]
         for error in failures {
             let connector = DeniedMetadataConnector(error: error)

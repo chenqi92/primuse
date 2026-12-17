@@ -2,8 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 import Network
-import NIOCore
 import PrimuseKit
+import SFTPKit
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -2049,19 +2049,8 @@ actor SourceConnectionRouter {
 /// playback chunk retry so both agree on what a dropped connection is.
 enum SourceTransportFailure {
     static func isTransportFailure(_ error: any Error) -> Bool {
-        if let ioError = error as? IOError {
-            return SourceNetworkFailurePolicy.isNetworkFailure(
-                NSError(domain: NSPOSIXErrorDomain, code: Int(ioError.errnoCode))
-            )
-        }
-        if let channelError = error as? ChannelError {
-            switch channelError {
-            case .connectTimeout, .writeHostUnreachable, .eof: return true
-            default: return false
-            }
-        }
-        if let addressError = error as? SocketAddressError, case .unknown = addressError {
-            return true
+        if let sftpError = error as? SFTPError {
+            return sftpError.isConnectionLevelFailure
         }
         return SourceNetworkFailurePolicy.isNetworkFailure(error)
     }

@@ -37,18 +37,12 @@ packages:
   # 纯 Swift 6 原生 SMB 2.0.2–3.1.1 客户端源码随仓库内嵌，由 Xcode 直接编译。
   SMBKit:
     path: Vendor/SMBKit
-  Citadel:
-    url: https://github.com/orlandos-nl/Citadel.git
-    revision: 69d80d39ca3b0bac5f04551a97af5dd7a827f887
-  SwiftCrypto:
-    url: https://github.com/apple/swift-crypto.git
-    from: "3.12.3"
-  SwiftNIO:
-    url: https://github.com/apple/swift-nio.git
-    from: "2.74.0"
-  # libnfs 8.0.0 的源码随仓库(scripts/update-libnfs.sh 导入),由 Xcode 直接编译。
-  LibNFS:
-    path: Vendor/LibNFS
+  # 纯 Swift 6 原生 NFSv3 / NFSv4.0 / NFSv4.1 客户端源码随仓库内嵌，由 Xcode 直接编译。
+  NFSKit:
+    path: Vendor/NFSKit
+  # 纯 Swift 6 零第三方依赖 SSHv2 / SFTP v3 客户端源码随仓库内嵌，由 Xcode 直接编译。
+  SFTPKit:
+    path: Vendor/SFTPKit
   # Palveni Connect(到用户家里节点的隧道):Rust 核心是同版本 GitHub 发布里附带的 XCFramework,
   # 包清单里写着下载地址和校验和。接口随版本变,只认确切版本。
   # 只给 iOS、macOS、tvOS 三个 App 目标链接,PrimuseKit、扩展、小组件、Top Shelf 和手表都不链接。
@@ -202,14 +196,10 @@ targets:
         embed: true
       - package: SMBKit
         product: SMBKit
-      - package: Citadel
-        product: Citadel
-      - package: SwiftCrypto
-        product: Crypto
-      - package: SwiftNIO
-        product: NIOCore
-      - package: LibNFS
-        product: LibNFS
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
       - package: PalveniConnect
         product: PalveniConnect
       - package: SFBAudioEngine
@@ -413,6 +403,10 @@ targets:
       - target: Primuse
       - package: SMBKit
         product: SMBKit
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tests
@@ -466,6 +460,7 @@ targets:
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
       - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/PrimuseSMBKitSourceTests.swift
+      - path: PrimuseTests/PrimuseNFSAndSFTPKitTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
@@ -473,6 +468,10 @@ targets:
       - target: PrimuseMac
       - package: SMBKit
         product: SMBKit
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.mactests
@@ -702,14 +701,10 @@ targets:
         embed: true
       - package: SMBKit
         product: SMBKit
-      - package: Citadel
-        product: Citadel
-      - package: SwiftCrypto
-        product: Crypto
-      - package: SwiftNIO
-        product: NIOCore
-      - package: LibNFS
-        product: LibNFS
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
       - package: PalveniConnect
         product: PalveniConnect
       - package: SFBAudioEngine
@@ -1240,17 +1235,12 @@ targets:
       # 经 connector.fetchRange + AVAssetResourceLoaderDelegate 喂 AVPlayer。
       - package: SMBKit
         product: SMBKit
-      - package: LibNFS
-        product: LibNFS
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
       - package: PalveniConnect
         product: PalveniConnect
-      # SFTP 直连:与 iOS / macOS 用同一套 Citadel + NIOSSH 客户端。
-      - package: Citadel
-        product: Citadel
-      - package: SwiftCrypto
-        product: Crypto
-      - package: SwiftNIO
-        product: NIOCore
       # 非 AVFoundation 原生格式(APE/WavPack/OGG/DSD 等)在 TV 本机解码。
       - package: SFBAudioEngine
         product: SFBAudioEngine
@@ -1417,6 +1407,10 @@ targets:
       - target: PrimuseTV
       - package: SMBKit
         product: SMBKit
+      - package: NFSKit
+        product: NFSKit
+      - package: SFTPKit
+        product: SFTPKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tvtests
