@@ -54,12 +54,27 @@ struct MascotLaunchSequenceTests {
         #expect(sequence.nextDeadline == nil)
     }
 
-    @Test("Not ready after the entrance: idle until ready, then exit at once")
+    private var extendedTiming: MascotLaunchSequence.Timing {
+        var timing = self.timing
+        timing.maximumWait = 2.5
+        return timing
+    }
+
+    @Test("A slow library cannot hold the logo over the home screen")
+    func finishesWithoutReadiness() {
+        var opening = MascotLaunchSequence(style: .animated, startedAt: 0)
+        opening.advance(to: timing.entrance)
+        #expect(opening.phase == .exiting(.timedOut))
+        opening.advance(to: timing.entrance + timing.exit)
+        #expect(opening.isFinished)
+    }
+
+    @Test("With a custom hold, exit as soon as the library is ready")
     func waitsForReady() {
-        var sequence = MascotLaunchSequence(style: .animated, startedAt: 0)
+        var sequence = MascotLaunchSequence(style: .animated, timing: extendedTiming, startedAt: 0)
         sequence.advance(to: timing.entrance)
         #expect(sequence.phase == .waiting)
-        #expect(sequence.nextDeadline == timing.maximumWait)
+        #expect(sequence.nextDeadline == extendedTiming.maximumWait)
         sequence.markReady(at: 1.6)
         #expect(sequence.phase == .exiting(.ready))
         #expect(sequence.exitStartedAt == 1.6)
@@ -68,14 +83,14 @@ struct MascotLaunchSequenceTests {
 
     @Test("Never ready: the exit starts at 2.5 seconds anyway")
     func timesOut() {
-        var sequence = MascotLaunchSequence(style: .animated, startedAt: 0)
+        var sequence = MascotLaunchSequence(style: .animated, timing: extendedTiming, startedAt: 0)
         sequence.advance(to: 2.49)
         #expect(sequence.phase == .waiting)
         sequence.advance(to: 2.6)
         #expect(sequence.phase == .exiting(.timedOut))
         #expect(sequence.exitStartedAt == 2.5)
         // 计时任务醒晚了也只按逻辑时刻算：一次推进到很后面直接结束。
-        var late = MascotLaunchSequence(style: .animated, startedAt: 0)
+        var late = MascotLaunchSequence(style: .animated, timing: extendedTiming, startedAt: 0)
         late.advance(to: 10)
         #expect(late.isFinished)
         // 退场开始后再准备好不改变退场。
@@ -85,14 +100,14 @@ struct MascotLaunchSequenceTests {
 
     @Test("A tap exits immediately during the entrance or the idle loop")
     func tapSkips() {
-        var entering = MascotLaunchSequence(style: .animated, startedAt: 0)
+        var entering = MascotLaunchSequence(style: .animated, timing: extendedTiming, startedAt: 0)
         entering.tap(at: 0.2)
         #expect(entering.phase == .exiting(.tapped))
         #expect(entering.exitStartedAt == 0.2)
         entering.advance(to: 0.2 + timing.exit)
         #expect(entering.isFinished)
 
-        var waiting = MascotLaunchSequence(style: .animated, startedAt: 0)
+        var waiting = MascotLaunchSequence(style: .animated, timing: extendedTiming, startedAt: 0)
         waiting.advance(to: timing.entrance)
         waiting.tap(at: 1.3)
         #expect(waiting.phase == .exiting(.tapped))
@@ -132,7 +147,7 @@ struct MascotLaunchSequenceTests {
     @Test("A frame can be drawn ahead of the timer without changing the stored state")
     func advancedCopy() {
         let sequence = MascotLaunchSequence(style: .animated, startedAt: 0)
-        let ahead = sequence.advanced(to: 2.6)
+        let ahead = sequence.advanced(to: timing.entrance + 0.1)
         #expect(ahead.phase == .exiting(.timedOut))
         #expect(sequence.phase == .entering)
     }
@@ -140,7 +155,7 @@ struct MascotLaunchSequenceTests {
     @Test("The note forms and fades within the existing launch budget")
     func timingMatchesTheSpec() {
         #expect(timing.entrance == 1.28)
-        #expect(timing.maximumWait == 2.5)
+        #expect(timing.maximumWait == timing.entrance)
         #expect(timing.entrance + timing.exit <= 1.53)
     }
 }

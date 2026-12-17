@@ -28,7 +28,6 @@ struct MascotLaunchOverlayHost: ViewModifier {
 /// 开场这一层：按状态机推进，按开场自己的钟（`MascotLaunchClock`）画每一帧。
 private struct MascotLaunchCurtain: View {
     @Binding var sequence: MascotLaunchSequence?
-    @Environment(MusicLibrary.self) private var library
     @State private var gate = MascotLaunchGate.shared
     /// 系统启动图（没有改，仍是系统底色）跟着系统的深浅色，开场第一帧也跟系统走（不跟 App 自己选的外观），两者之间不闪。
     @State private var isDark = MascotLaunchCurtain.systemIsDark()
@@ -52,7 +51,7 @@ private struct MascotLaunchCurtain: View {
         .accessibilityLabel(Text("mascot_launch_label"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { update { $0.tap(at: elapsed) } }
-        .modifier(MascotLaunchDrivers(sequence: $sequence, elapsed: $elapsed, library: library, gate: gate))
+        .modifier(MascotLaunchDrivers(sequence: $sequence, elapsed: $elapsed, gate: gate))
     }
 
     private func update(_ change: (inout MascotLaunchSequence) -> Void) {
@@ -67,25 +66,26 @@ private struct MascotLaunchCurtain: View {
     }
 }
 
-/// 推动状态机的几件事：一帧一帧走开场的钟、等首屏、到点换阶段、深链接收掉、结束移除。
+/// 动画只跟随当前场景的显示刷新，不主动触发曲库读取。
 private struct MascotLaunchDrivers: ViewModifier {
     @Binding var sequence: MascotLaunchSequence?
     @Binding var elapsed: TimeInterval
-    let library: MusicLibrary
     let gate: MascotLaunchGate
     @Environment(\.scenePhase) private var scenePhase
-    /// 场景活跃才算用户看得见开场：系统从启动图换到 App 之前钟不走。
-    @State private var isSceneActive = false
+    @State private var display = MascotLaunchDisplay()
 
     func body(content: Content) -> some View {
         content
             .onAppear(perform: restartClock)
             .onChange(of: scenePhase, initial: true) { _, phase in
-                isSceneActive = phase == .active
-                if phase == .background { finish(fading: false) }
+                if phase == .active {
+                    display.start(sequence: $sequence, elapsed: $elapsed)
+                } else {
+                    display.stop()
+                    if phase == .background { finish(fading: false) }
+                }
             }
-            .task { await waitForFirstScreen() }
-            .task { await runClock() }
+            .onDisappear { display.stop() }
             .onChange(of: gate.directEntryRequests) { _, _ in
                 sequence?.interrupt()
                 finish(fading: true)
@@ -104,29 +104,8 @@ private struct MascotLaunchDrivers: ViewModifier {
         elapsed = 0
     }
 
-    /// 首屏准备好 = 资料库可用（与 `LaunchDiagnostics` 的 homeFirstFrame 同一个信号）。
-    private func waitForFirstScreen() async {
-        if MascotLaunchGate.debugOverride == "hold" { return }
-        let maximumWait = sequence?.timing.maximumWait ?? 2.5
-        guard await library.whenUsable(timeout: .seconds(maximumWait)), !Task.isCancelled else { return }
-        sequence?.markReady(at: elapsed)
-    }
-
-    /// 约 60 帧每秒走一次钟，到点换阶段；宿主只在换阶段时收到新状态。整层移除时任务跟着取消。
-    private func runClock() async {
-        var clock = MascotLaunchClock()
-        while !Task.isCancelled, var current = sequence {
-            let now = clock.tick(at: Date().timeIntervalSinceReferenceDate, isActive: isSceneActive)
-            if now != elapsed { elapsed = now }
-            let phase = current.phase
-            current.advance(to: now)
-            if current.phase != phase { sequence = current }
-            if current.isFinished { return }
-            try? await Task.sleep(for: .seconds(1.0 / 60))
-        }
-    }
-
     private func finish(fading: Bool) {
+        display.stop()
         guard sequence != nil else { return }
         if fading {
             withAnimation(.easeOut(duration: 0.2)) { sequence = nil }
@@ -135,6 +114,38 @@ private struct MascotLaunchDrivers: ViewModifier {
         }
         // 开场整层移除后，VoiceOver 的焦点回到主界面。
         UIAccessibility.post(notification: .screenChanged, argument: nil)
+    }
+}
+
+@MainActor
+private final class MascotLaunchDisplay: NSObject {
+    private var clock = MascotLaunchClock()
+    private var link: CADisplayLink?
+    private var render: ((TimeInterval) -> Void)?
+
+    func start(sequence: Binding<MascotLaunchSequence?>, elapsed: Binding<TimeInterval>) {
+        guard link == nil, sequence.wrappedValue != nil else { return }
+        render = { now in
+            guard var current = sequence.wrappedValue else { return }
+            if now != elapsed.wrappedValue { elapsed.wrappedValue = now }
+            let phase = current.phase
+            current.advance(to: now)
+            if current.phase != phase { sequence.wrappedValue = current }
+        }
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        render = nil
+        clock.tick(at: 0, isActive: false)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        render?(clock.tick(at: link.targetTimestamp, isActive: true))
     }
 }
 

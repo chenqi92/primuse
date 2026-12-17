@@ -57,7 +57,9 @@ extension MascotLaunchGate {
         )
         plog("🐒 Mascot launch plan: \(plan)")
         guard case .play(let style) = plan else { return nil }
-        return MascotLaunchSequence(style: style, startedAt: now)
+        var timing = MascotLaunchSequence.Timing.primuse
+        if Self.debugOverride == "hold" { timing.maximumWait = 2.5 }
+        return MascotLaunchSequence(style: style, timing: timing, startedAt: now)
     }
 
     /// 安全模式的落地页、单元测试和 UI 测试都要立刻可用，不盖开场。

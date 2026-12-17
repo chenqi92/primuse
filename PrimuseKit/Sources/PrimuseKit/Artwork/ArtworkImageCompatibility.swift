@@ -10,16 +10,23 @@ public enum ArtworkImageCompatibility {
     /// even when the transfer ended early. Such a bitmap typically contains a
     /// black lower half or repeated scan blocks and must never enter the cover
     /// cache. Require both the container and its first frame to be complete.
+    /// Validates container headers, frame status, and terminal markers without decoding pixels.
+    public static func hasCompleteContainer(_ data: Data, source: CGImageSource) -> Bool {
+        guard !data.isEmpty,
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetType(source) != nil,
+              hasRequiredTerminalMarker(data),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
+            return false
+        }
+        return true
+    }
+
     public static func isCompleteImage(_ data: Data) -> Bool {
         guard !data.isEmpty,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0,
-              CGImageSourceGetType(source) != nil,
-              hasRequiredTerminalMarker(data) else {
-            return false
-        }
-        guard CGImageSourceGetStatus(source) == .statusComplete,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
+              hasCompleteContainer(data, source: source) else {
             return false
         }
         let decodeOptions: [CFString: Any] = [

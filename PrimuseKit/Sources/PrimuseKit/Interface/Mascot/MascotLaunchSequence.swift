@@ -6,7 +6,7 @@ import Foundation
 /// 整页加载的小猴仍然要选了萌宠图标才出现（见 `MascotMotionMode`）。
 ///
 /// 纯数据，时间（秒，同一时钟）由调用方传进来：
-/// - 入场（`entering`）播完之前不退场；首屏准备好了就在入场结束时退场，没准备好就进待机循环（`waiting`）。
+/// - 默认入场完成就退场，资料库仍在加载时由首页展示自己的加载状态。自定义时序可另留等待时间。
 /// - 待机中首屏准备好了马上退场；从开始算起最多等 `maximumWait` 秒，到点不管准没准备好都退场，
 ///   剩下的加载交给页面自己的加载状态。
 /// - 任何时候点一下立即退场；深链接这类直接进某一页的请求到了就立即结束、不播退场。
@@ -36,7 +36,7 @@ public struct MascotLaunchSequence: Equatable, Sendable {
 
         public static let primuse = Timing(
             entrance: 1.28,
-            maximumWait: 2.5,
+            maximumWait: 1.28,
             exit: 0.25,
             stillHold: 0.3,
             stillFade: 0.25

@@ -2603,17 +2603,12 @@ struct CachedArtworkView: View {
         // ImageIO 没有 SVG 解码器，矢量图走栅格化器。放在 ImageIO 之前是因为
         // 下面那两道完整性检查都是按位图容器写的，SVG 一进去就被判为坏图。
         if SVGImageSupport.looksLikeSVG(data) {
-            guard let image = SVGArtworkRasterizer.makeCGImage(
-                from: data,
-                maximumPixelSize: maxPixel
-            ) else { return nil }
+            guard let image = SVGArtworkRasterizer.makeCGImage(from: data, maximumPixelSize: maxPixel) else { return nil }
             return PlatformImage.fromCGImage(image)
         }
-        guard ArtworkImageCompatibility.isCompleteImage(data),
-              !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else {
-            return nil
-        }
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard !ArtworkImageCompatibility.hasRedundantJPEGSampling(data),
+              let src = CGImageSourceCreateWithData(data as CFData, nil),
+              ArtworkImageCompatibility.hasCompleteContainer(data, source: src) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
@@ -2628,7 +2623,7 @@ struct CachedArtworkView: View {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: longestEdge
         ]
-        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary), cg.width > 0, cg.height > 0 {
             return PlatformImage.fromCGImage(cg)
         }
         return nil

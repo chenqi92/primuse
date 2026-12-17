@@ -38,6 +38,20 @@ struct MascotLaunchClockTests {
         #expect(clock.tick(at: 5.4, isActive: true) == afterStall)
     }
 
+    @Test("A long frame preserves the wave and the next frames catch up before the exit")
+    func recoversFromLaunchHitch() {
+        var clock = MascotLaunchClock()
+        clock.tick(at: 0, isActive: true)
+        clock.tick(at: 0.345, isActive: true)
+        #expect(clock.elapsed == 0.05)
+        for frame in 1...40 {
+            let before = clock.elapsed
+            clock.tick(at: 0.345 + Double(frame) / 60, isActive: true)
+            #expect(clock.elapsed - before <= 0.025001)
+        }
+        #expect(abs(clock.elapsed - (0.345 + 40.0 / 60)) < 1e-9)
+    }
+
     @Test("Pauses while the scene is inactive and resumes without counting the gap")
     func pausesWhileInactive() {
         var clock = MascotLaunchClock()

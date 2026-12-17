@@ -17,6 +17,16 @@ struct ArtworkImageCompatibilityTests {
         #expect(ArtworkImageCompatibility.isCompleteImage(completeJPEG))
         #expect(!ArtworkImageCompatibility.isCompleteImage(Data(completeJPEG.dropLast(2))))
         #expect(!ArtworkImageCompatibility.isCompleteImage(Data("not-image".utf8)))
+
+        let pngSource = try #require(CGImageSourceCreateWithData(completePNG as CFData, nil))
+        #expect(ArtworkImageCompatibility.hasCompleteContainer(completePNG, source: pngSource))
+        let truncatedJPEG = Data(completeJPEG.dropLast(2))
+        if let truncatedSource = CGImageSourceCreateWithData(truncatedJPEG as CFData, nil) {
+            #expect(!ArtworkImageCompatibility.hasCompleteContainer(truncatedJPEG, source: truncatedSource))
+        }
+        let paddedJPEG = completeJPEG + Data([0xAA, 0xBB])
+        let paddedSource = try #require(CGImageSourceCreateWithData(paddedJPEG as CFData, nil))
+        #expect(!ArtworkImageCompatibility.hasCompleteContainer(paddedJPEG, source: paddedSource))
     }
 
     @Test func diagnosticSummarySeparatesTruncationFromTrailingData() throws {

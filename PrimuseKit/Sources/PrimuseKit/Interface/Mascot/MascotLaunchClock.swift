@@ -12,6 +12,7 @@ public struct MascotLaunchClock: Equatable, Sendable {
     public let maximumStep: TimeInterval
     public private(set) var elapsed: TimeInterval = 0
     private var lastTick: TimeInterval?
+    private var remaining: TimeInterval = 0
 
     public init(maximumStep: TimeInterval = defaultMaximumStep) {
         self.maximumStep = maximumStep
@@ -22,7 +23,13 @@ public struct MascotLaunchClock: Equatable, Sendable {
     @discardableResult
     public mutating func tick(at now: TimeInterval, isActive: Bool) -> TimeInterval {
         if isActive, let lastTick {
-            elapsed += min(max(now - lastTick, 0), maximumStep)
+            // 长帧先保留声波过渡，再用后续帧逐步追上显示时间，避免多次掉帧把开场越拖越长。
+            let interval = max(now - lastTick, 0)
+            let step = min(maximumStep, interval + min(remaining, interval * 0.5))
+            remaining = min(0.3, max(0, remaining + interval - step))
+            elapsed += step
+        } else {
+            remaining = 0
         }
         lastTick = isActive ? now : nil
         return elapsed
