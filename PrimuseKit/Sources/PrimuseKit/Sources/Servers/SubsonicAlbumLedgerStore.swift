@@ -36,6 +36,7 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
 
     private let database: DatabaseQueue
     private static let walkKind = "walk"
+    private static let listingKind = "listing"
     private static let deltaKind = "delta"
     private static let chunkSize = 500
 
@@ -72,6 +73,9 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
                 CREATE INDEX ledgerPendingSongs_source ON ledgerPendingSongs (sourceID);
                 """)
         }
+        migrator.registerMigration("v2_paged_album_metadata") { db in
+            try db.execute(sql: "ALTER TABLE ledgerPendingAlbums ADD COLUMN metadata BLOB")
+        }
         try migrator.migrate(database)
     }
 
@@ -88,6 +92,18 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         serverItemCount: Int?,
         signatures: [String: String]?
     ) throws {
+        try begin(sourceID: sourceID, generation: generation, committedGeneration: committedGeneration,
+                  serverItemCount: serverItemCount, signatures: signatures, kind: Self.walkKind)
+    }
+
+    /// 分页未收齐前不能用作歌曲走查的基线。中断或换线路后只丢弃未提交的页。
+    public func beginListing(sourceID: String, generation: String, committedGeneration: String?, serverItemCount: Int?) throws {
+        try begin(sourceID: sourceID, generation: generation, committedGeneration: committedGeneration,
+                  serverItemCount: serverItemCount, signatures: nil, kind: Self.listingKind)
+    }
+
+    private func begin(sourceID: String, generation: String, committedGeneration: String?, serverItemCount: Int?,
+                       signatures: [String: String]?, kind: String) throws {
         try database.write { db in
             if let committedGeneration {
                 _ = try Self.promote(db, sourceID: sourceID, generation: committedGeneration)
@@ -99,7 +115,7 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
                     (sourceID, generation, kind, baseGeneration, valid, serverItemCount, songCount, createdAt)
                     VALUES (?, ?, ?, NULL, ?, ?, NULL, ?)
                     """,
-                arguments: [sourceID, generation, Self.walkKind, signatures != nil, serverItemCount,
+                arguments: [sourceID, generation, kind, signatures != nil, serverItemCount,
                             Date().timeIntervalSince1970]
             )
             for (albumID, signature) in signatures ?? [:] {
@@ -108,6 +124,71 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
                     arguments: [sourceID, albumID, signature]
                 )
             }
+        }
+    }
+
+    private static func checkListing(_ db: Database, sourceID: String, generation: String) throws {
+        guard try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM ledgerPendingHeads WHERE sourceID = ? AND generation = ? AND kind = ?)
+            """, arguments: [sourceID, generation, listingKind]) == true else { throw Failure.staleBase }
+    }
+
+    /// 一页一个事务。主键同时拦住跨页重复、忽略偏移和不同库的同名 ID。
+    /// 增量只返回本页指纹不同的 ID，完整走查把内存缓存以外的补全信息同页落盘。
+    public func appendListing(
+        sourceID: String, generation: String, signatures: [String: String],
+        metadata: [String: ServerCatalogAlbumMetadata] = [:], comparing: Bool
+    ) throws -> Set<String> {
+        try database.write { db in
+            try Self.checkListing(db, sourceID: sourceID, generation: generation)
+            let insert = try db.cachedStatement(sql: """
+                INSERT INTO ledgerPendingAlbums (sourceID, albumID, signature, metadata) VALUES (?, ?, ?, ?)
+                """)
+            let compare = try db.cachedStatement(sql: "SELECT signature FROM ledgerAlbums WHERE sourceID = ? AND albumID = ?")
+            var changed = Set<String>()
+            let encoder = JSONEncoder()
+            for (id, signature) in signatures {
+                let detail = try metadata[id].map { try encoder.encode($0) }
+                try insert.execute(arguments: [sourceID, id, signature, detail])
+                if comparing, try String.fetchOne(compare, arguments: [sourceID, id]) != signature { changed.insert(id) }
+            }
+            return changed
+        }
+    }
+
+    public func finishListing(sourceID: String, generation: String) throws {
+        try database.write { db in
+            try Self.checkListing(db, sourceID: sourceID, generation: generation)
+            try db.execute(sql: "UPDATE ledgerPendingHeads SET kind = ?, valid = 1 WHERE sourceID = ?",
+                           arguments: [Self.walkKind, sourceID])
+        }
+    }
+
+    public func walkMetadata(sourceID: String, generation: String, albumIDs: Set<String>) throws -> [String: ServerCatalogAlbumMetadata] {
+        try database.read { db in
+            guard try Self.pendingWalkIsOpen(db, sourceID: sourceID, generation: generation) else { return [:] }
+            let query = try db.cachedStatement(sql: "SELECT metadata FROM ledgerPendingAlbums WHERE sourceID = ? AND albumID = ?")
+            var result: [String: ServerCatalogAlbumMetadata] = [:]
+            let decoder = JSONDecoder()
+            for id in albumIDs {
+                if let data = try Data.fetchOne(query, arguments: [sourceID, id]) {
+                    result[id] = try decoder.decode(ServerCatalogAlbumMetadata.self, from: data)
+                }
+            }
+            return result
+        }
+    }
+
+    /// 仅在所有专辑页都读完后查旧账本里消失的专辑。多读一条便可判断是否超出逐张确认的预算。
+    public func vanishedAlbums(sourceID: String, generation: String, limit: Int) throws -> [String] {
+        try database.read { db in
+            try Self.checkListing(db, sourceID: sourceID, generation: generation)
+            return try String.fetchAll(db, sql: """
+                SELECT a.albumID FROM ledgerAlbums a WHERE a.sourceID = ?
+                AND NOT EXISTS (SELECT 1 FROM ledgerPendingAlbums p
+                    WHERE p.sourceID = a.sourceID AND p.albumID = a.albumID)
+                ORDER BY a.albumID LIMIT ?
+                """, arguments: [sourceID, max(0, limit)])
         }
     }
 

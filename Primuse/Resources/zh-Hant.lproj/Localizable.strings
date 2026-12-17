@@ -4809,8 +4809,8 @@
 "server_auto_refresh_description" = "開啟 App、回到前景或手動重新整理時檢查伺服器的資料庫狀態，僅在伺服器內容變更時同步本機目錄，不會發起伺服器掃描。";
 "source_auto_refresh_description" = "開啟後，在啟動或回到前景時依所選間隔增量掃描已選目錄。本機目錄也會在檔案變更時更新。";
 "source_auto_refresh_interval" = "重新整理間隔";
-"server_scan_on_launch" = "啟動時請求完整伺服器掃描";
-"server_scan_on_launch_description" = "Primuse 啟動時請求伺服器全量掃描資料庫。需要管理員帳號；不支援或無權限時會自動回退為僅檢查狀態。";
+"server_scan_on_launch" = "啟動時請求伺服器快速掃描";
+"server_scan_on_launch_description" = "啟動時請求伺服器檢查音樂資料庫的變更。需要管理員權限。伺服器不支援或權限不足時，只檢查掃描狀態。";
 "server_refresh_menu_item" = "檢查音樂來源更新";
 "server_refresh_found_changes_format" = "正在重新整理 %@";
 "server_refresh_already_scanning" = "音樂來源正在同步中";

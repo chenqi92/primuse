@@ -456,7 +456,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     /// 服务端的一条进度展开到本机的条目上。书:所在文件得到文件内的位置,它之前的文件算听完,
     /// 之后的不动(播放到那里时自然会写);整本听完则每个文件都算听完。播客:只关系到那一集。
     public func trackProgress(from progress: AudiobookshelfMediaProgress) -> [AudiobookshelfTrackProgress] {
-        guard progress.libraryItemID == id else { return [] }
+        guard progress.libraryItemID == id, progress.currentTime.isFinite, progress.currentTime >= 0 else { return [] }
         switch mediaType {
         case .podcast:
             guard let episodeID = progress.episodeID,
@@ -465,44 +465,24 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
             return [AudiobookshelfTrackProgress(
                 kind: .episode(id: episodeID),
                 fileExtension: episode.audioFile.fileExtension,
-                position: progress.isFinished ? duration : min(progress.currentTime, duration),
+                position: progress.isFinished ? duration : (duration > 0 ? min(progress.currentTime, duration) : progress.currentTime),
                 duration: duration,
                 isFinished: progress.isFinished
             )]
         case .book:
-            let all = tracks
-            guard !all.isEmpty else { return [] }
-            if progress.isFinished {
-                return all.map { track in
-                    AudiobookshelfTrackProgress(
-                        kind: .file(ino: track.ino),
-                        fileExtension: fileExtension(forIno: track.ino) ?? "",
-                        position: track.duration,
-                        duration: track.duration,
-                        isFinished: true
-                    )
-                }
-            }
-            guard let current = filePosition(bookPosition: progress.currentTime) else { return [] }
+            // 利用文件本身的后缀。按 inode 逐章回查在大书上会把一次展开变成平方次比较。
             var result: [AudiobookshelfTrackProgress] = []
-            for track in all {
-                if track.ino == current.ino {
-                    result.append(AudiobookshelfTrackProgress(
-                        kind: .file(ino: track.ino),
-                        fileExtension: fileExtension(forIno: track.ino) ?? "",
-                        position: current.localPosition,
-                        duration: track.duration,
-                        isFinished: false
-                    ))
-                    break
-                }
+            var offset: TimeInterval = 0
+            for (index, file) in audioFiles.enumerated() {
+                let duration = max(0, file.duration)
+                let finished = progress.isFinished || (index + 1 < audioFiles.count && progress.currentTime >= offset + duration)
                 result.append(AudiobookshelfTrackProgress(
-                    kind: .file(ino: track.ino),
-                    fileExtension: fileExtension(forIno: track.ino) ?? "",
-                    position: track.duration,
-                    duration: track.duration,
-                    isFinished: true
+                    kind: .file(ino: file.ino), fileExtension: file.fileExtension,
+                    position: finished ? duration : min(max(0, progress.currentTime - offset), duration),
+                    duration: duration, isFinished: finished
                 ))
+                if !finished { break }
+                offset += duration
             }
             return result
         }
@@ -655,7 +635,9 @@ public struct AudiobookshelfMediaProgress: Sendable, Equatable {
         guard let itemID = absNonemptyString(json["libraryItemId"]) else { return nil }
         self.libraryItemID = itemID
         self.episodeID = absNonemptyString(json["episodeId"])
-        self.currentTime = absDouble(json["currentTime"]) ?? 0
+        guard let seconds = absDouble(json["currentTime"]) ?? ((json["isFinished"] as? Bool) == true ? 0 : nil),
+              seconds.isFinite, seconds >= 0 else { return nil }
+        self.currentTime = seconds
         self.duration = absDouble(json["duration"]) ?? 0
         self.isFinished = (json["isFinished"] as? Bool) ?? false
         self.lastUpdate = absDate(json["lastUpdate"])
@@ -774,6 +756,7 @@ public actor AudiobookshelfServiceClient {
     private let ownedSession: URLSession?
     private var session: Session?
     private var authTask: Task<Session, Error>?
+    private var progressWrites: [String: (id: UUID, task: Task<Void, Error>)] = [:]
 
     public init(
         source: MusicSource,
@@ -836,6 +819,8 @@ public actor AudiobookshelfServiceClient {
 
     public func invalidateSession() {
         session = nil
+        for write in progressWrites.values { write.task.cancel() }
+        progressWrites.removeAll()
         authTask?.cancel()
         authTask = nil
     }
@@ -1334,10 +1319,24 @@ public actor AudiobookshelfServiceClient {
         if let episodeID {
             path += "/\(AudiobookshelfAPIProtocol.encodedPathComponent(episodeID))"
         }
-        var body: [String: Any] = [
-            "currentTime": currentTime,
-            "isFinished": isFinished,
-        ]
+        // 换章前后的文件共用整本书的进度，先等上一条 PATCH 完成，失败也不能阻塞后续更新。
+        let previous = progressWrites[path]?.task
+        let id = UUID()
+        let task = Task { [path] in
+            _ = await previous?.result
+            try Task.checkCancellation()
+            try await writeProgress(path: path, currentTime: currentTime, duration: duration, isFinished: isFinished)
+        }
+        progressWrites[path] = (id, task)
+        defer { if progressWrites[path]?.id == id { progressWrites[path] = nil } }
+        try await task.value
+    }
+
+    private func writeProgress(path: String, currentTime: Double, duration: Double, isFinished: Bool) async throws {
+        // ABS 把显式 false 当成取消听完，会清零重听位置，也会跳过百分比更新。
+        // 由播放器在曲终明确上报完成，避免服务端把最后十秒或整条短音频提前算完。
+        var body: [String: Any] = ["currentTime": currentTime]
+        if isFinished { body["isFinished"] = true } else { body["markAsFinishedTimeRemaining"] = 0 }
         if duration > 0 {
             body["duration"] = duration
             body["progress"] = isFinished ? 1 : min(1, max(0, currentTime / duration))
@@ -1405,7 +1404,7 @@ public actor AudiobookshelfServiceClient {
         return request
     }
 
-    // MARK: Session
+    func socketBearer() async throws -> String { try await currentSession().bearer }
 
     private func currentSession() async throws -> Session {
         if let session { return session }

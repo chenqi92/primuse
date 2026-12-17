@@ -3778,7 +3778,8 @@ final class SourceManager {
     @ObservationIgnored var metadataFileReplacementHandler: ((Song, Song, (old: String, new: String)?) async throws -> Void)?
     @ObservationIgnored var prepareFileRenameHandler: ((String) async throws -> Void)?
     @ObservationIgnored var prepareFileRenamePlayback: ((Song) throws -> ((Song) -> Void))?
-    @ObservationIgnored var automaticOfflineDownloadRemovedHandler: ((String) -> Void)?
+    @ObservationIgnored var automaticOfflineDownloadRemovedHandler: (([String]) -> Void)?
+    @ObservationIgnored private var offlineRemovals: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     /// 这个源此刻有扫描在跑(应用层接上)。自适应线路重探不碰它: 重探会换掉扫描正在用的连接, 在途请求跟着被取消。
     @ObservationIgnored var catalogScanIsActive: ((String) -> Bool)?
     @ObservationIgnored var drimeParentLookup: DrimeSource.ParentLookup?
@@ -9390,7 +9391,7 @@ extension SourceManager {
         offlineDownloadTasks[taskKey] = nil
         deleteAudioCache(for: song)
         setOfflineAudioSnapshot(.notCached, for: song.id)
-        automaticOfflineDownloadRemovedHandler?(song.id)
+        automaticOfflineDownloadRemovedHandler?([song.id])
     }
 
     struct OfflineDownloadItem: Identifiable, Sendable {
@@ -9420,6 +9421,9 @@ extension SourceManager {
     /// 同 `offlineDownloadItems(in:)`,歌从曲库目录流式读:整库(含停用源)或某个源,库内顺序,
     /// 只留路径对得上离线条目的那些,再交给同一套配对与排序。目录不可读或读失败时 nil。
     func catalogOfflineDownloadItems(sourceID: String?) async -> [OfflineDownloadItem]? {
+        for (source, removal) in offlineRemovals where sourceID == nil || sourceID == source {
+            await removal.task.value
+        }
         guard let reader = catalogReaderProvider() else { return nil }
         await AudioCacheManager.shared.restoreOfflineEntriesIfCacheCleared()
         let entries = await AudioCacheManager.shared.offlineDownloadEntries()
@@ -9697,8 +9701,46 @@ extension SourceManager {
 
     /// 移除这些歌的离线下载。还被开着「始终保持离线」的歌单保持着的, 调用方要先
     /// 关掉那些歌单, 否则移除后会被重新下载。
-    func removeOfflineDownloads(_ songs: [Song]) {
-        for song in songs { removeOfflineDownload(song: song) }
+    @discardableResult
+    func removeOfflineDownloads(_ songs: [Song]) -> Task<Void, Never> {
+        let id = UUID(), sources = Set(songs.lazy.map(\.sourceID))
+        let previous = sources.compactMap { offlineRemovals[$0]?.task }
+        let namespaces = Dictionary(uniqueKeysWithValues: sources.map { ($0, MusicSourceSecurityRevision.cacheNamespace(for: $0)) })
+        let task = Task {
+            for removal in previous { await removal.value }
+            var removedIDs: [String] = []
+            for start in stride(from: 0, to: songs.count, by: 128) {
+                let batch = songs[start...].prefix(128).filter {
+                    namespaces[$0.sourceID] == MusicSourceSecurityRevision.cacheNamespace(for: $0.sourceID)
+                }
+                var paths = Set<String>()
+                for song in batch {
+                    let path = audioCacheRelativePath(for: song)
+                    paths.insert(path)
+                    offlineDownloadTasks.removeValue(forKey: path)?.task.cancel()
+                    prepareAudioCacheRemoval(song, path: path)
+                }
+                await Task.detached(priority: .utility) { [paths] in
+                    do { try AudioCacheManager.shared.downloadStore.remove(paths: paths, recordRemoval: true) }
+                    catch { plog("Offline removal: \(LogRedactionPolicy.errorSummary(error))") }
+                    for song in batch {
+                        autoreleasepool {
+                            Self.removeCacheFileFamily(at: Self.audioCacheTargetURL(for: song))
+                            Self.deleteConnectorTempCaches(for: song)
+                        }
+                    }
+                    await AudioCacheManager.shared.removeEntries(paths: Array(paths))
+                }.value
+                for song in batch where namespaces[song.sourceID] == MusicSourceSecurityRevision.cacheNamespace(for: song.sourceID) {
+                    setOfflineAudioSnapshot(.notCached, for: song.id)
+                    removedIDs.append(song.id)
+                }
+            }
+            for source in sources where offlineRemovals[source]?.id == id { offlineRemovals[source] = nil }
+            if !removedIDs.isEmpty { automaticOfflineDownloadRemovedHandler?(removedIDs) }
+        }
+        for source in sources { offlineRemovals[source] = (id, task) }
+        return task
     }
 
     func reconcileAutomaticPlaylistPins(
@@ -9976,6 +10018,8 @@ extension SourceManager {
             await waitForBackgroundAudioCache(for: song)
             guard !Task.isCancelled else { return .cancelled }
         }
+        while let removal = offlineRemovals[song.sourceID] { await removal.task.value }
+        guard !Task.isCancelled else { return .cancelled }
         let handle = offlineDownloadTask(
             for: song,
             requestsOfflineCopy: pinIntent != nil,
@@ -12617,22 +12661,25 @@ extension SourceManager {
         return outcomes
     }
 
-    func deleteAudioCache(for song: Song) {
+    private func prepareAudioCacheRemoval(_ song: Song, path: String) {
         if editorTagRead?.key.songID == song.id { editorTagRead = nil }
-
         backgroundAudioCacheTasks[song.id]?.task.cancel()
-        cancelOfflineCompaction(path: audioCacheRelativePath(for: song))
-        let cacheURL = cacheURL(for: song)
+        cancelOfflineCompaction(path: path)
+        preservingAutomaticRefreshPaths.remove(path)
+        contentChangeProtectionPendingPaths.remove(path)
+        contentChangeInvalidationGenerationByPath[path] = nil
+        blockedUntrustedAudioCachePaths.remove(path)
+    }
+
+    func deleteAudioCache(for song: Song) {
         let relativePath = audioCacheRelativePath(for: song)
+        prepareAudioCacheRemoval(song, path: relativePath)
         // Publish removal before unlinking cache aliases. A conversion lease
         // ending concurrently must not restore or re-publish the removed file.
+        let target = cacheURL(for: song)
         try? AudioCacheManager.shared.downloadStore.remove(relativePath, recordRemoval: true)
-        Self.removeCacheFileFamily(at: cacheURL)
-        deleteConnectorTempCaches(for: song)
-        preservingAutomaticRefreshPaths.remove(relativePath)
-        contentChangeProtectionPendingPaths.remove(relativePath)
-        contentChangeInvalidationGenerationByPath[relativePath] = nil
-        blockedUntrustedAudioCachePaths.remove(relativePath)
+        Self.removeCacheFileFamily(at: target)
+        Self.deleteConnectorTempCaches(for: song)
         Task { await AudioCacheManager.shared.removeEntry(path: relativePath) }
         setOfflineAudioSnapshot(.notCached, for: song.id)
     }
@@ -12892,69 +12939,7 @@ extension SourceManager {
         }
     }
 
-    nonisolated static func removeLegacyWebDAVCaches(for songs: [Song], root: URL) async {
-        let fm = FileManager.default
-        var pacer = CacheCleanupPacer()
-        do {
-            let entries = (try? fm.contentsOfDirectory(
-                at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
-            )) ?? []
-            var remaining = Set<String>()
-            for entry in entries {
-                try await pacer.checkpoint()
-                if (try? entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                    remaining.insert(entry.lastPathComponent)
-                }
-            }
-            for song in songs {
-                guard !remaining.isEmpty else { return }
-                try await pacer.checkpoint()
-                autoreleasepool {
-                    let name = CacheFileNamePolicy.legacySanitized(path: song.filePath)
-                    let matches = AudioCachePathFamily.relativePaths(for: name).intersection(remaining)
-                    guard !matches.isEmpty else { return }
-                    let target = cacheFileURL(root, [name])
-                    CloudPlaybackSource.detachSessionFromCache(partialPath: target.path + ".partial")
-                    for match in matches {
-                        try? fm.removeItem(at: cacheFileURL(root, [match]))
-                        remaining.remove(match)
-                    }
-                }
-            }
-        } catch is CancellationError { return }
-        catch { plog("Source cache cleanup deferred: \(error.localizedDescription)") }
-    }
-
-    private func deleteConnectorTempCaches(for song: Song) {
-        let cacheName = CacheFileNamePolicy.make(path: song.filePath)
-        let legacyName = CacheFileNamePolicy.legacySanitized(path: song.filePath)
-        let temp = FileManager.default.temporaryDirectory
-        let namespace = MusicSourceSecurityRevision.cacheNamespace(for: song.sourceID)
-        func scoped(_ root: String) -> URL {
-            temp.appendingPathComponent(root)
-                .appendingPathComponent(song.sourceID)
-                .appendingPathComponent(namespace)
-        }
-        let candidates = [
-            scoped("primuse_smb_cache").appendingPathComponent(cacheName),
-            scoped("primuse_smb_cache").appendingPathComponent(legacyName),
-            scoped("primuse_ftp_cache").appendingPathComponent(legacyName),
-            scoped("primuse_sftp_cache").appendingPathComponent(cacheName),
-            scoped("primuse_sftp_cache").appendingPathComponent(legacyName),
-            scoped("primuse_webdav_cache").appendingPathComponent(cacheName),
-            temp.appendingPathComponent("primuse_webdav_cache").appendingPathComponent(legacyName),
-            FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
-                .appendingPathComponent("primuse_s3_cache")
-                .appendingPathComponent(song.sourceID)
-                .appendingPathComponent(namespace)
-                .appendingPathComponent(cacheName),
-        ]
-        for url in candidates {
-            Self.removeCacheFileFamily(at: url)
-        }
-    }
-
-    private nonisolated static func removeCacheFileFamily(at url: URL) {
+    nonisolated static func removeCacheFileFamily(at url: URL) {
         // A song can be playing from these files (a tag edit during
         // playback); it finishes from its own copy instead of losing them.
         CloudPlaybackSource.detachSessionFromCache(partialPath: url.path + ".partial")
@@ -13850,7 +13835,7 @@ extension SourceManager {
         prefersCompleteFile: Bool = false,
         queueRank: Int? = nil
     ) -> Task<Void, Never>? {
-        guard !song.isDiscImageTrack, cacheEnabled,
+        guard offlineRemovals[song.sourceID] == nil, !song.isDiscImageTrack, cacheEnabled,
               automaticAudioCachingEnabled,
               audioCacheReadsAreAllowed(for: song.sourceID),
               cachedPlaybackURL(for: song) == nil,

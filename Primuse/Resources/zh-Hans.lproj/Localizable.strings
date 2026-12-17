@@ -4925,8 +4925,8 @@
 "server_auto_refresh_description" = "打开 App、回到前台或手动刷新时检查服务端的资料库状态，仅在服务端内容变化时同步本地目录，不会发起服务端扫描。";
 "source_auto_refresh_description" = "开启后，在启动或回到前台时按所选间隔增量扫描已选目录。本地目录也会在文件变化时更新。";
 "source_auto_refresh_interval" = "刷新间隔";
-"server_scan_on_launch" = "启动时请求完整服务端扫描";
-"server_scan_on_launch_description" = "Primuse 启动时请求服务端全量扫描资料库。需要管理员账号；不支持或无权限时会自动回退为仅检查状态。";
+"server_scan_on_launch" = "启动时请求服务端快速扫描";
+"server_scan_on_launch_description" = "启动时请求服务器检查曲库变化。需要管理员权限。服务器不支持或权限不足时，只检查扫描状态。";
 "server_refresh_menu_item" = "检查音乐源更新";
 "server_refresh_found_changes_format" = "正在刷新 %@";
 "server_refresh_already_scanning" = "音乐源正在同步中";

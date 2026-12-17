@@ -100,6 +100,51 @@ struct SubsonicAlbumLedgerStoreTests {
         #expect(try store.openWalkGeneration(sourceID: "nav") == nil)
     }
 
+    @Test("A six-figure album library can be recorded and compared one page at a time")
+    func largeListing() throws {
+        let store = try makeStore()
+        let metadata = ServerCatalogAlbumMetadata(id: "100000", artist: "Artist", created: nil, libraryID: "library")
+        for comparing in [false, true] {
+            let token = comparing ? "check" : "walk"
+            try store.beginListing(sourceID: "nav", generation: token, committedGeneration: nil, serverItemCount: 100_001)
+            for start in stride(from: 0, through: 100_000, by: 2_000) {
+                let end = min(start + 2_000, 100_001)
+                var page = Dictionary(uniqueKeysWithValues: (start..<end).map { (String($0), "same") })
+                if comparing, start == 0 { page["12"] = nil }
+                if comparing, start == 100_000 { page["100000"] = "new" }
+                let changed = try store.appendListing(sourceID: "nav", generation: token, signatures: page,
+                    metadata: start == 100_000 && !comparing ? ["100000": metadata] : [:], comparing: comparing)
+                #expect(changed == (comparing && start == 100_000 ? ["100000"] : []))
+            }
+            #expect(try store.openWalkGeneration(sourceID: "nav") == nil)
+            if comparing {
+                #expect(try store.vanishedAlbums(sourceID: "nav", generation: token, limit: 10) == ["12"])
+            } else {
+                try store.finishListing(sourceID: "nav", generation: token)
+                #expect(try store.walkMetadata(sourceID: "nav", generation: token, albumIDs: ["100000"])["100000"] == metadata)
+                try store.recordWalk(sourceID: "nav", generation: token, members: [("s", "100000")])
+                #expect(try store.committed(sourceID: "nav", generation: token)?.songCount == 1)
+            }
+        }
+    }
+
+    @Test("A duplicate or an interrupted listing never replaces the committed library")
+    func incompleteListing() throws {
+        let store = try makeStore()
+        try walk(store)
+        try store.beginListing(sourceID: "nav", generation: "incomplete", committedGeneration: "walk-1", serverItemCount: 3)
+        _ = try store.appendListing(sourceID: "nav", generation: "incomplete", signatures: ["al-1": "a"], comparing: false)
+        #expect(throws: (any Error).self) {
+            try store.appendListing(sourceID: "nav", generation: "incomplete", signatures: ["al-1": "b"], comparing: false)
+        }
+        #expect(try store.committed(sourceID: "nav", generation: "incomplete") == nil)
+        try store.beginListing(sourceID: "nav", generation: "retry", committedGeneration: "walk-1", serverItemCount: 3)
+        #expect(throws: SubsonicAlbumLedgerStore.Failure.staleBase) {
+            try store.finishListing(sourceID: "nav", generation: "incomplete")
+        }
+        #expect(try store.committed(sourceID: "nav", generation: "walk-1")?.songCount == 3)
+    }
+
     @Test("Lookups split long id lists into chunks")
     func chunkedLookups() throws {
         let store = try makeStore()

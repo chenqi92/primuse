@@ -23,11 +23,13 @@ extension RoutedSubsonicConnector: IncrementalSongCatalogConnector, AlbumLedgerS
         }
     }
 
-    func albumLedgerSignatures(onPage: AlbumLedgerPageHandler? = nil) async throws -> [String: String]? {
+    func recordAlbumListing(ledger: SubsonicAlbumLedgerStore, generation: String, committed: String?,
+                            serverCount: Int?, onPage: AlbumLedgerPageHandler?) async throws -> Int? {
         try await routing.withRead { connector in
             try await enrichmentContext.prepare(connector)
             guard let provider = connector as? any AlbumLedgerSignatureProviding else { return nil }
-            return try await provider.albumLedgerSignatures(onPage: onPage)
+            return try await provider.recordAlbumListing(ledger: ledger, generation: generation, committed: committed,
+                                                          serverCount: serverCount, onPage: onPage)
         }
     }
 

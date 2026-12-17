@@ -705,7 +705,7 @@ extension SpokenWordStore {
         // Positions and finished marks stay when an item becomes music: only
         // spoken-word playback and the shelf read them, so they lie unused
         // until the item is marked back, and a book marked music by mistake
-        // then continues where it was. The sync cap drops them by age.
+        // then continues where it was.
         guard changed else { return }
         didChange(cloud: .prompt)
     }
@@ -742,6 +742,10 @@ extension SpokenWordStore {
         case .unchanged:
             amount = 0
         }
+        if let stored, AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil,
+           stored.position.isFinite, stored.position >= 0 {
+            return max(0, stored.position - amount)
+        }
         return SpokenWordProgressPolicy.resumePosition(
             stored: stored?.position,
             duration: resolvedDuration(for: song),
@@ -754,16 +758,14 @@ extension SpokenWordStore {
     func rememberPosition(
         _ position: TimeInterval,
         duration: TimeInterval,
-        forSongID songID: String
+        forSongID songID: String, precise: Bool = false
     ) {
-        guard SpokenWordProgressPolicy.shouldRemember(
-            position: position,
-            duration: duration
-        ) else {
+        let active = precise && position.isFinite && position >= 0 && (duration <= 0 || position < duration)
+        guard active || SpokenWordProgressPolicy.shouldRemember(position: position, duration: duration) else {
             // Inside the closing stretch the item counts as heard: the
             // position goes and the item is marked finished, so the book
             // moves on to the next chapter.
-            if duration > 0, position.isFinite,
+            if duration > 0, position.isFinite, position > 0,
                position > duration - SpokenWordProgressPolicy.completionTailThreshold {
                 markFinished(true, songIDs: [songID])
             } else {
@@ -786,23 +788,16 @@ extension SpokenWordStore {
         didChange(cloud: .relaxed, progressOnly: true)
     }
 
-    /// 采纳服务端记的进度(Audiobookshelf 这类自己记进度的源)。和 iCloud 一样按最后写入者获胜:
-    /// 本机对这一条的任何更晚的决定(位置、听完、清掉、取消听完)都留着,服务端更新才按它改。
-    /// 存下的时间戳就用服务端的。返回进度是否改变，或已有记录是否首次得到服务端确认。
-    @discardableResult
-    func adoptServerProgress(
-        songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date
-    ) -> Bool {
-        adoptServerProgress([(songID, position, duration, isFinished, updatedAt)]) > 0
-    }
-
-    typealias ServerProgress = (songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date)
-
-    /// 按原顺序合并一批进度，整批只淘汰一次旧记录、发布一次变更。仅确认时间戳时只需存盘。
-    func adoptServerProgress(_ entries: ArraySlice<ServerProgress>) -> Int {
-        var adopted = 0
+    /// 按服务端顺序合并一批，保留本机更晚的决定。淘汰、通知完成之后再让播放器读取进度。
+    func mergeServerProgress<Record>(
+        _ entries: ArraySlice<Record>, audiobookshelf: Bool,
+        resolve: (Record) -> ServerProgress?, didAdopt: (Record) -> Void
+    ) -> Int {
+        var adopted: [Int] = []
         var changed = false
-        for (songID, position, duration, isFinished, updatedAt) in entries {
+        for index in entries.indices {
+            guard let (songID, position, duration, isFinished, updatedAt) = resolve(entries[index]) else { continue }
+            guard position.isFinite, position >= 0, duration.isFinite, duration >= 0 else { continue }
             let stored = StoredPosition(position: position, duration: duration, updatedAt: updatedAt)
             if let newest = lastChange(forSongID: songID), newest.timeIntervalSinceReferenceDate >= updatedAt.timeIntervalSinceReferenceDate {
                 guard newest == updatedAt, remoteListeningChange(forSongID: songID) == nil else { continue }
@@ -811,29 +806,32 @@ extension SpokenWordStore {
                     : positions[songID] == stored
                 guard matches else { continue }
             } else if isFinished {
-                // 已听完的章节保留重听位置，只有首次听完才清掉位置。
-                guard finishedAt[songID] == nil else { continue }
+                // ABS 的整书时间轴已越过这一章。独立按章上报的服务仍保留本机重听位置。
+                guard finishedAt[songID] == nil || (audiobookshelf && positions[songID] != nil) else { continue }
                 finishedAt[songID] = updatedAt
                 ledger.unfinishedAt.removeValue(forKey: songID)
                 _ = removePosition(songID, at: updatedAt)
                 changed = true
             } else {
-                guard SpokenWordProgressPolicy.shouldRemember(position: position, duration: duration),
+                // ABS 明确指定了所在文件，章节开头的 0 秒也必须覆盖旧位置。
+                guard audiobookshelf || SpokenWordProgressPolicy.shouldRemember(position: position, duration: duration),
                       positions[songID] != stored else { continue }
+                if audiobookshelf { removeFinished(songID, at: updatedAt) }
                 positions[songID] = stored
                 ledger.positionClearedAt.removeValue(forKey: songID)
                 changed = true
             }
             remoteListeningAt[songID] = updatedAt
-            adopted += 1
+            adopted.append(index)
         }
         if changed {
             evictOldestIfNeeded()
             didChange(cloud: .relaxed, progressOnly: true)
-        } else if adopted > 0 {
+        } else if !adopted.isEmpty {
             scheduleSave()
         }
-        return adopted
+        for index in adopted { didAdopt(entries[index]) }
+        return adopted.count
     }
 
     /// 只把仍是最新决定的远端收听记录交给跨设备续播；本机手动标记不会成为换章依据。
@@ -950,6 +948,17 @@ extension SpokenWordStore {
         didChange(cloud: .prompt, progressOnly: true)
     }
 
+    func clearProgress(songIDs: some Sequence<String>) {
+        let now = Date()
+        var changed = false
+        for id in songIDs {
+            if removePosition(id, at: now) { changed = true }
+            if removeFinished(id, at: now) { changed = true }
+            remoteListeningAt.removeValue(forKey: id)
+        }
+        if changed { didChange(cloud: .prompt, progressOnly: true) }
+    }
+
     // MARK: - Per-book speed
 
     /// The speed the listener picked for this book, nil when it follows the
@@ -1005,7 +1014,7 @@ extension SpokenWordStore {
         let state = SpokenWordSyncPolicy.state(from: makeRecords())
         let carried = SpokenWordSyncPolicy.carryingBookState(state, renames: renames)
         guard carried != state else { return }
-        adopt(carried)
+        adopt(SpokenWordSyncPolicy.records(from: carried))
         scheduleCloudPush(.relaxed)
     }
 
@@ -1020,15 +1029,7 @@ extension SpokenWordStore {
             let ordered = positions.sorted { $0.value.updatedAt < $1.value.updatedAt }
             for (songID, _) in ordered.prefix(positions.count - limit) {
                 positions.removeValue(forKey: songID)
-            }
-        }
-        if finishedAt.count > limit * 4 {
-            let ordered = finishedAt.sorted { $0.value < $1.value }
-            for (songID, _) in ordered.prefix(finishedAt.count - limit * 4) {
-                finishedAt.removeValue(forKey: songID)
-                // A replay position left without its finished mark would
-                // read as the item being half heard.
-                positions.removeValue(forKey: songID)
+                if finishedAt[songID] == nil { remoteListeningAt[songID] = nil }
             }
         }
     }
@@ -1096,7 +1097,7 @@ extension SpokenWordStore {
     }
 
     func flush(waitForWrites: Bool = true) {
-        if waitForWrites, pendingCloudUrgency != nil { pushToCloudNow() }
+        if waitForWrites, let urgency = pendingCloudUrgency { scheduleCloudPush(urgency, immediately: true) }
         persistLocally(waitForWrite: waitForWrites)
         if let pending = bookItemFolderSaveTask {
             pending.cancel()
@@ -1123,11 +1124,11 @@ extension SpokenWordStore {
             cloudPushTask?.cancel()
             cloudPushTask = nil
             pendingCloudUrgency = nil
-            let applied = await mergeBeforeBackgroundUpload(read: { UserDefaults.standard.data(forKey: Self.cloudStorageKey) },
-                                                            publish: publish)
-            if !applied { scheduleCloudPush(.prompt) }
-            persistLocally(waitForWrite: false)
+            await reconcileCloud()
+        } else {
+            await cloudPushTask?.value
         }
+        persistLocally(waitForWrite: false)
         await localWrites.finishPendingWrites()
         await bookItemFolderWriteTask?.value
     }
@@ -1141,49 +1142,51 @@ extension SpokenWordStore {
             let remote = SpokenWordSyncPolicy.decode(data) ?? .empty
             let merged = SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: snapshot()), remote)
             let now = Date()
-            return (SpokenWordSyncPolicy.retained(merged, now: now), Self.uploadData(merged, over: remote, now: now))
+            let local = SpokenWordSyncPolicy.records(from: SpokenWordSyncPolicy.retained(merged, now: now))
+            return (local, Self.uploadData(merged, over: remote, now: now), remote)
         }.value
         guard !Task.isCancelled, read() == data, generation == saveGeneration else { return false }
         adopt(result.0)
+        confirmRemotePositions(result.2)
         if let upload = result.1 { publish(upload) }
         return true
     }
 
     /// 进度攒 90 秒，手动操作几秒内提交。
-    private func scheduleCloudPush(_ urgency: CloudUrgency) {
+    private func scheduleCloudPush(_ urgency: CloudUrgency, immediately: Bool = false) {
         guard syncsThroughICloud else { return }
-        if let pending = pendingCloudUrgency, pending >= urgency, cloudPushTask != nil { return }
+        if !immediately, let pending = pendingCloudUrgency, pending >= urgency, cloudPushTask != nil { return }
         pendingCloudUrgency = max(pendingCloudUrgency ?? urgency, urgency)
         cloudPushTask?.cancel()
         let delay = urgency == .prompt ? Self.promptCloudPushDelay : Self.relaxedCloudPushDelay
         cloudPushTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.pushToCloudNow()
+            if !immediately { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let self else { return }
+            pendingCloudUrgency = nil
+            await reconcileCloud()
         }
     }
 
-    /// 先合并云端，保留其他设备写入的记录。
-    private func pushToCloudNow() {
-        cloudPushTask?.cancel()
-        cloudPushTask = nil
-        pendingCloudUrgency = nil
-        guard syncsThroughICloud else { return }
-        let remote = SpokenWordSyncPolicy.decode(
-            UserDefaults.standard.data(forKey: Self.cloudStorageKey)
-        ) ?? .empty
-        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: makeRecords()), remote), over: remote)
+    private func mergeCloudCopy() {
+        guard UserDefaults.standard.data(forKey: Self.cloudStorageKey) != nil else { return }
+        Task { [weak self] in await self?.reconcileCloud() }
     }
 
-    private func mergeCloudCopy() {
-        guard let remote = SpokenWordSyncPolicy.decode(
-            UserDefaults.standard.data(forKey: Self.cloudStorageKey)
-        ) else { return }
-        mergeCloudState(remote)
+    private func reconcileCloud() async {
+        guard syncsThroughICloud else { return }
+        let applied = await mergeBeforeBackgroundUpload(
+            read: { UserDefaults.standard.data(forKey: Self.cloudStorageKey) }, publish: publish
+        )
+        if !applied, !Task.isCancelled { scheduleCloudPush(.prompt) }
     }
 
     func mergeCloudState(_ remote: SpokenWordSyncState) {
-        settle(SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: makeRecords()), remote), over: remote)
+        let merged = SpokenWordSyncPolicy.merge(SpokenWordSyncPolicy.state(from: makeRecords()), remote)
+        adopt(SpokenWordSyncPolicy.records(from: SpokenWordSyncPolicy.retained(merged, now: Date())))
+        confirmRemotePositions(remote)
+    }
+
+    private func confirmRemotePositions(_ remote: SpokenWordSyncState) {
         var confirmed = false
         // 完成标记也可能是手动设置的；只有云端位置与合并后的最新收听记录一致才确认来源。
         for (songID, register) in remote.positions {
@@ -1201,16 +1204,8 @@ extension SpokenWordStore {
         }
     }
 
-    /// 只裁剪上传副本，保留本机完整的分类修正。
-    private func settle(_ merged: SpokenWordSyncState, over remote: SpokenWordSyncState) {
-        let now = Date()
-        adopt(SpokenWordSyncPolicy.retained(merged, now: now))
-        if syncsThroughICloud, let data = Self.uploadData(merged, over: remote, now: now) { publish(data) }
-    }
-
     /// Replaces the local dictionaries with a merged state when it differs.
-    private func adopt(_ merged: SpokenWordSyncState) {
-        let records = SpokenWordSyncPolicy.records(from: merged)
+    private func adopt(_ records: SpokenWordLocalRecords) {
         let nextPositions = records.positions.mapValues {
             StoredPosition(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt)
         }

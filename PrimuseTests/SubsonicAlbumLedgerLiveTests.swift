@@ -25,14 +25,11 @@ final class SubsonicAlbumLedgerLiveTests: XCTestCase {
 
         // 完整走查:开始前读专辑指纹,逐页读歌、套专辑补全,记进账本。
         var clock = ContinuousClock.now
-        let listedSignatures = try await source.albumLedgerSignatures()
-        let signatures = try XCTUnwrap(listedSignatures)
         let currentRevision = try await source.stableSongCatalogRevision()
         let revision = try XCTUnwrap(currentRevision)
-        try ledger.beginWalk(
-            sourceID: sourceID, generation: "live-walk", committedGeneration: nil,
-            serverItemCount: SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision), signatures: signatures
-        )
+        let count = try await source.recordAlbumListing(ledger: ledger, generation: "live-walk", committed: nil,
+            serverCount: SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision))
+        XCTAssertNotNil(count)
         let scanID = UUID()
         try await source.beginCatalogEnrichment(scanID: scanID, revision: revision)
         var scanned: [ConnectorScannedSong] = []
@@ -68,12 +65,14 @@ final class SubsonicAlbumLedgerLiveTests: XCTestCase {
 
         // 当作服务端扫过,并把 25 张专辑的指纹改掉逼它重拉:曲库没动,所以重拉的行要和完整走查的一模一样,
         // 不能删任何歌,账本的歌数仍等于服务端报的歌数。
-        let tampered = Dictionary(uniqueKeysWithValues: signatures.keys.sorted().prefix(25).map { ($0, Optional("tampered")) })
+        let sample = Set(rows.prefix(500).compactMap { $0.serverCatalogAlbum?.id }).sorted().prefix(25)
+        let tampered = Dictionary(uniqueKeysWithValues: sample.map { ($0, Optional("tampered")) })
         try ledger.stageDelta(sourceID: sourceID, baseGeneration: "live-walk", generation: "live-tampered",
                               albumUpdates: tampered, memberUpdates: [:], songCount: committed.songCount)
         var stale = marker
         stale.catalogRevision = "stale|\(rows.count)"
         stale.albumLedgerGeneration = "live-tampered"
+        stale.modifiedSince = .distantFuture
         clock = ContinuousClock.now
         let checked = try await source.songCatalogChanges(since: stale, knownEntries: known, progress: nil)
         let checkedTime = ContinuousClock.now - clock
@@ -101,7 +100,7 @@ final class SubsonicAlbumLedgerLiveTests: XCTestCase {
             XCTAssertEqual(found.marker.itemCount, rows.count)
             deletionCheck = "missing \(missingID.prefix(6)) removed"
         }
-        print("🧪 live Subsonic ledger: \(signatures.count) albums, walk \(rows.count) songs in \(walkTime); "
+        print("🧪 live Subsonic ledger: \(count ?? 0) albums, walk \(rows.count) songs in \(walkTime); "
               + "quiet pass \(quietTime); checked pass refetched \(checked.upserts.count) songs in \(checkedTime); "
               + deletionCheck)
     }

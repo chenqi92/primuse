@@ -71,6 +71,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var catalogRevision: String?
     var catalogPreparationID = UUID()
     var seededAlbumMetadataPreparationID: UUID?
+    var pagedAlbumGeneration: String?
     var albumMetadataTask: Task<Void, Error>?
     private var albumMetadataProgress: (@Sendable (Int) async -> Void)?
     var catalogAlbums: [String: ServerCatalogAlbumMetadata] = [:]
@@ -105,8 +106,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private static let catalogSnapshotMaximumAttempts = 2
 
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
-        let pageSize = try await preferredSongCatalogPageSize()
-        return try await songCatalogPage(from: path, offset: offset, pageSize: pageSize)
+        try await songCatalogPage(from: path, offset: offset, pageSize: preferredSongCatalogPageSize())
     }
 
     func preferredSongCatalogPageSize() async throws -> Int {
@@ -125,7 +125,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         ) else {
             throw PagedSongCatalogError.unavailable
         }
-
         // A scan owns its library scope through terminal verification.
         try await ensureCatalogPreparation()
         try Task.checkCancellation()
@@ -135,11 +134,12 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         } catch SubsonicCompatibilityError.directCatalogUnavailable {
             throw PagedSongCatalogError.unavailable
         }
+        let overflow = try await albumEnrichmentForPage(children)
         let songs = children.compactMap { child -> ConnectorScannedSong? in
             guard child.isVideo != true else { return nil }
             let song = buildSong(from: child, recordsCatalogObservation: true)
             return ConnectorScannedSong(
-                song: song,
+                song: overflow?.applying(to: song) ?? song,
                 displayName: child.title ?? song.title,
                 titleMetadataInspected: ServerCatalogMetadataInspectionPolicy.hasUsableTitle(child.title),
                 folderLocation: libraryFolderLocation(for: child)

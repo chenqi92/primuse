@@ -289,4 +289,66 @@ extension SourceManager {
         plog("🧹 clearQuarantinedAudioCache: freed \(result.freedBytes / 1024 / 1024)MB, failed=\(result.failedCount)")
         return (result.freedBytes, result.failedCount)
     }
+
+    nonisolated static func removeLegacyWebDAVCaches(for songs: [Song], root: URL) async {
+        let fm = FileManager.default
+        var pacer = CacheCleanupPacer()
+        do {
+            let entries = (try? fm.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            )) ?? []
+            var remaining = Set<String>()
+            for entry in entries {
+                try await pacer.checkpoint()
+                if (try? entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    remaining.insert(entry.lastPathComponent)
+                }
+            }
+            for song in songs {
+                guard !remaining.isEmpty else { return }
+                try await pacer.checkpoint()
+                autoreleasepool {
+                    let name = CacheFileNamePolicy.legacySanitized(path: song.filePath)
+                    let matches = AudioCachePathFamily.relativePaths(for: name).intersection(remaining)
+                    guard !matches.isEmpty else { return }
+                    let target = cacheFileURL(root, [name])
+                    CloudPlaybackSource.detachSessionFromCache(partialPath: target.path + ".partial")
+                    for match in matches {
+                        try? fm.removeItem(at: cacheFileURL(root, [match]))
+                        remaining.remove(match)
+                    }
+                }
+            }
+        } catch is CancellationError { return }
+        catch { plog("Source cache cleanup deferred: \(error.localizedDescription)") }
+    }
+
+    nonisolated static func deleteConnectorTempCaches(for song: Song) {
+        let cacheName = CacheFileNamePolicy.make(path: song.filePath)
+        let legacyName = CacheFileNamePolicy.legacySanitized(path: song.filePath)
+        let temp = FileManager.default.temporaryDirectory
+        let namespace = MusicSourceSecurityRevision.cacheNamespace(for: song.sourceID)
+        func scoped(_ root: String) -> URL {
+            temp.appendingPathComponent(root)
+                .appendingPathComponent(song.sourceID)
+                .appendingPathComponent(namespace)
+        }
+        let candidates = [
+            scoped("primuse_smb_cache").appendingPathComponent(cacheName),
+            scoped("primuse_smb_cache").appendingPathComponent(legacyName),
+            scoped("primuse_ftp_cache").appendingPathComponent(legacyName),
+            scoped("primuse_sftp_cache").appendingPathComponent(cacheName),
+            scoped("primuse_sftp_cache").appendingPathComponent(legacyName),
+            scoped("primuse_webdav_cache").appendingPathComponent(cacheName),
+            temp.appendingPathComponent("primuse_webdav_cache").appendingPathComponent(legacyName),
+            FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+                .appendingPathComponent("primuse_s3_cache")
+                .appendingPathComponent(song.sourceID)
+                .appendingPathComponent(namespace)
+                .appendingPathComponent(cacheName),
+        ]
+        for url in candidates where FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) {
+            Self.removeCacheFileFamily(at: url)
+        }
+    }
 }

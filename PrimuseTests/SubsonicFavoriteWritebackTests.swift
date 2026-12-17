@@ -876,7 +876,7 @@ final class SubsonicServerScanTests: XCTestCase {
         )
     }
 
-    func testSuccessfulRequestReturnsScanStatusAndUsesStartScanEndpoint() async throws {
+    func testLaunchRequestsOneQuickServerScanAndReturnsItsStatus() async throws {
         let host = "server-scan-success.invalid"
         SubsonicServerScanURLProtocol.configure(host: host, mode: .success)
         let (source, session) = makeSource(host: host)
@@ -898,13 +898,9 @@ final class SubsonicServerScanTests: XCTestCase {
             "/rest/startScan.view",
         ])
         XCTAssertEqual(requests.last?.httpMethod, "GET")
-        XCTAssertEqual(
-            requests.last?.url.flatMap {
-                URLComponents(url: $0, resolvingAgainstBaseURL: false)?
-                    .queryItems?.first(where: { $0.name == "fullScan" })?.value
-            },
-            "true"
-        )
+        let url = try XCTUnwrap(requests.last?.url)
+        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(query.filter { $0.name == "fullScan" }.map(\.value), ["false"])
     }
 
     func testPermissionFailuresAreCapabilityResults() async throws {

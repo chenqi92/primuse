@@ -29,7 +29,7 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         let library: MusicLibrary
     }
 
-    private func makeRig(_ name: String) throws -> Rig {
+    private func makeRig(_ name: String, routed: Bool = false) throws -> Rig {
         let source = MusicSource(id: "\(name)-abs", name: "Audiobookshelf", type: .audiobookshelf, host: "abs.example.com")
         let (library, _) = try makeLaunchedTwin(name, songs: Self.fixture(prefix: name))
         let root = directory.appendingPathComponent("\(name)-abs-\(UUID().uuidString.prefix(6))", isDirectory: true)
@@ -45,19 +45,31 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             ),
             catalogPaging: .init(pageSongTarget: 4, listBlockSize: 2)
         )
+        let provider: any MusicSourceConnector
+        if routed {
+            let router = SourceConnectionRouter(sourceID: source.id, candidates: [
+                .init(kind: .localAddress, endpoint: nil, connector: connector),
+                .init(kind: .publicAddress, endpoint: nil, connector: connector)
+            ], runtime: SourceConnectionRuntime(), endpointProbe: { _ in }) { _ in }
+            provider = RoutedAudiobookshelfConnector(
+                sourceID: source.id, routing: router, routedSupportsSidecarWriting: false, routedPreferredDeleteBatchSize: 1
+            )
+        } else {
+            provider = connector
+        }
         let scan = ScanService(
             fileManager: ScanStateRootFileManager(root: root),
-            connectorProvider: { _ in connector },
+            connectorProvider: { _ in provider },
             diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
         )
         scan.serverCatalogRemovalModeHandler = { _ in .confirmFirst }
-        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in provider })
         return Rig(source: source, connector: connector, scan: scan, store: store, manager: manager, library: library)
     }
 
-    private func runScan(_ rig: Rig) async throws {
+    private func runScan(_ rig: Rig, mode: SourceSyncMode = .automatic) async throws {
         XCTAssertTrue(rig.scan.scanSource(
-            rig.source, sourceManager: rig.manager, library: rig.library, sourceStore: rig.store,
+            rig.source, mode: mode, sourceManager: rig.manager, library: rig.library, sourceStore: rig.store,
             requestsContinuedProcessing: false
         ))
         await rig.scan.waitForActiveScansToComplete()
@@ -160,6 +172,100 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(resumed, [["P1"], ["P2"], ["P3"], ["B1"]])
     }
 
+    func testUnchangedCatalogAndSingleBookChangesOnlyFetchAffectedDetails() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-delta")
+        try await runScan(rig)
+        let baseline = try await rig.connector.fetchServerCatalogScanStatus(changedSince: nil)
+        await server.resetLog()
+        try await runScan(rig)
+        var batches = await server.expandedBatches
+        XCTAssertEqual(batches, [])
+        XCTAssertEqual(songCount(rig), 20)
+
+        await server.rename("B3", to: "暮春")
+        let edited = try await rig.connector.fetchServerCatalogScanStatus(changedSince: nil)
+        XCTAssertNotEqual(edited.contentRevision, baseline.contentRevision)
+        try await runScan(rig)
+        batches = await server.expandedBatches
+        XCTAssertEqual(batches, [["B3"]])
+        XCTAssertTrue(rig.scan.syncStates[rig.source.id]?.index.contains { $0.value.displayName == "暮春" } == true)
+
+        await server.resetLog()
+        await server.setTracks(of: "P1", to: 7)
+        await server.setTracks(of: "B2", to: 2)
+        try await runScan(rig)
+        batches = await server.expandedBatches
+        XCTAssertEqual(batches.flatMap { $0 }.sorted(), ["B2", "P1"])
+        XCTAssertEqual(songCount(rig), 21)
+        await server.resetLog()
+        await server.replace("B4", with: .init(id: "B9", tracks: 1))
+        try await runScan(rig)
+        batches = await server.expandedBatches
+        XCTAssertEqual(batches, [["B9"]])
+        XCTAssertEqual(songCount(rig), 21)
+        await server.resetLog()
+        await server.removeItem("B9")
+        try await runScan(rig)
+        batches = await server.expandedBatches
+        XCTAssertEqual(batches, [])
+        XCTAssertEqual(songCount(rig), 20)
+    }
+
+    func testPodcastWithoutReportedEpisodeCountOnlyExpandsThatShow() async throws {
+        await seedServer()
+        await server.addLibrary(id: "lib-empty", name: "New", mediaType: "podcast", items: [.init(id: "P0", tracks: 0)])
+        let rig = try makeRig("abs-empty")
+        try await runScan(rig)
+        await server.resetLog()
+        try await runScan(rig)
+        let batches = await server.expandedBatches
+        XCTAssertEqual(batches, [["P0"]])
+        XCTAssertEqual(songCount(rig), 20)
+        await server.setTracks(of: "P0", to: 1)
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 21)
+    }
+
+    func testRefreshAfterInterruptedBookUpdateKeepsUnreadTracksAndRetries() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-retry")
+        try await runScan(rig)
+        await server.resetLog()
+        await server.setTracks(of: "B3", to: 2)
+        await server.removeItem("B4")
+        await server.makeUnreadable("B3")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 20)
+        let priorID = AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: "B4", kind: .file(ino: "B4-0"))
+        XCTAssertNotNil(rig.library.song(id: priorID))
+
+        await server.makeUnreadable(nil)
+        await server.resetLog()
+        try await runScan(rig)
+        let pages = await server.expandedBatches
+        XCTAssertTrue(pages.flatMap { $0 }.contains("B3"))
+        XCTAssertEqual(songCount(rig), 20)
+        XCTAssertNil(rig.library.song(id: priorID))
+        XCTAssertNil(rig.scan.syncStates[rig.source.id]?.index["hierarchy-song:\(priorID)"])
+    }
+
+    func testSocketHintRefreshesOneUnchangedBookOnlyOnce() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-event", routed: true)
+        try await runScan(rig)
+        await server.resetLog()
+        let provider = try XCTUnwrap(rig.manager.connector(for: rig.source) as? any AudiobookshelfCatalogConnector)
+        let endpoint = try await provider.connectedAudiobookshelf()
+        await endpoint.noteChangedItems(["B2", "B2"])
+        try await runScan(rig)
+        try await runScan(rig)
+        let batches = await server.expandedBatches
+        XCTAssertEqual(batches, [["B2"]])
+        XCTAssertEqual(songCount(rig), 20)
+    }
+
+
     func testAPageWithAnUnreadItemRemovesNothingUntilEveryItemIsReadAgain() async throws {
         await seedServer()
         let rig = try makeRig("abs-unread")
@@ -169,7 +275,7 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         // B3 与 B2 同一页:B2 读得到、B3 读不到,这一页只增改不删。
         await server.removeItem("P3")
         await server.makeUnreadable("B3")
-        try await runScan(rig)
+        try await runScan(rig, mode: .deep)
         XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
         XCTAssertEqual(songCount(rig), 20, "a walk that could not read B3 removes nothing, not even P3")
 
@@ -187,7 +293,7 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         await server.removeItem("B4")
         // 走到第二页之后 P1 又下载了两集:条目没变,修订不变。
         await server.afterBatch(2, .setTracks("P1", 7))
-        try await runScan(rig)
+        try await runScan(rig, mode: .deep)
         XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
         XCTAssertEqual(songCount(rig), 21, "B4 is removed and the two new episodes are added")
     }
@@ -200,7 +306,7 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
 
         // 读完前两页之后 B1 被删:书库后面的条目前移一位,这一轮按漂移处理。
         await server.afterBatch(2, .removeItem("B1"))
-        try await runScan(rig)
+        try await runScan(rig, mode: .deep)
         XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
         XCTAssertEqual(songCount(rig), 20, "nothing is removed by a walk that saw the catalogue move")
 
@@ -215,6 +321,7 @@ actor FakeAudiobookshelfServer {
     struct Item: Sendable {
         var id: String
         var tracks: Int
+        var title: String?
         /// 入库先后(毫秒偏移),加库时按顺序给,删掉别的条目也不变。
         var added = 0
     }
@@ -254,6 +361,16 @@ actor FakeAudiobookshelfServer {
     func failExpansion(of itemID: String?) { failing = itemID }
     func makeUnreadable(_ itemID: String?) { unreadable = itemID }
     func resetLog() { expandedBatches = [] }
+    func rename(_ id: String, to title: String) {
+        for i in libraries.indices {
+            if let j = libraries[i].items.firstIndex(where: { $0.id == id }) { libraries[i].items[j].title = title }
+        }
+    }
+    func replace(_ id: String, with replacement: Item) {
+        for i in libraries.indices {
+            if let j = libraries[i].items.firstIndex(where: { $0.id == id }) { libraries[i].items[j] = replacement }
+        }
+    }
     func removeItem(_ itemID: String) { removeItemNow(itemID) }
 
     func removeItemNow(_ itemID: String) {
@@ -356,7 +473,7 @@ actor FakeAudiobookshelfServer {
     }
 
     private static func minified(_ item: Item, library: Library) -> [String: Any] {
-        var media: [String: Any] = ["metadata": ["title": item.id, "authors": [["id": "au-1", "name": "Author"]]]]
+        var media: [String: Any] = ["metadata": ["title": item.title ?? item.id, "authors": [["id": "au-1", "name": "Author"]]]]
         if library.mediaType == "podcast" {
             if item.tracks > 0 { media["numEpisodes"] = item.tracks }
         } else {

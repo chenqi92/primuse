@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -141,7 +142,10 @@ final class PodcastReliabilityTests: XCTestCase {
         let initialFeed = PodcastFeed(title: "Moved Show", items: [
             PodcastFeedItem(guid: "ep1", title: "Ep 1", publishedAt: t0, enclosureURL: URL(string: "https://media.example.com/1.mp3"))
         ])
-        let subscribed = PodcastFeedMerge.subscribe(feed: initialFeed, feedURL: oldURL, now: t0)
+        let subscribed = PodcastFeedMerge.subscribe(feed: initialFeed, feedURL: oldURL, directoryID: 99, now: t0)
+        let check = PodcastRegionGate.Check(country: PodcastAvailabilityService.shared.policy.directoryCountry,
+                                            available: true, checkedAt: Date())
+        defaults.set(try JSONEncoder().encode([subscribed.show.id: check]), forKey: "primuse.podcast.regionChecks.v1")
         struct SeedLibrary: Encodable { var shows: [PodcastShow]; var removed: [String: Date] }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
@@ -170,6 +174,28 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertEqual(updated.feedURL, newURL)
         XCTAssertEqual(updated.id, subscribed.show.id)
         XCTAssertGreaterThan(updated.definitionModifiedAt, t0)
+        let first = try XCTUnwrap(mergedMove.episodes.first)
+        XCTAssertEqual(store.episode(id: first.id)?.episode.title, first.title)
+        movedFeed.items.insert(PodcastFeedItem(guid: "ep2", title: "Ep 2", publishedAt: t0.addingTimeInterval(120),
+            enclosureURL: URL(string: "https://media.example.com/2.mp3")), at: 0)
+        let second = PodcastFeedMerge.refresh(show: updated, existing: mergedMove.episodes,
+                                              feed: movedFeed, now: t0.addingTimeInterval(180))
+        store.apply(second, etag: nil, lastModified: nil, upgradedURL: newURL)
+        XCTAssertEqual(second.episodes.count, 2)
+        for episode in second.episodes { XCTAssertEqual(store.episode(id: episode.id)?.episode, episode) }
+        for _ in 0..<10 {
+            store.setLiked(true, episode: first)
+            store.setLiked(false, episode: first)
+        }
+        let newest = try XCTUnwrap(second.episodes.first { $0.id != first.id })
+        store.setLiked(true, episode: newest)
+        store.flush()
+        await store.persistenceTask?.value
+        let reloaded = PodcastStore(defaults: defaults, directory: directory)
+        reloaded.loadIfNeeded()
+        for _ in 0..<100 where !reloaded.isLoaded { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(reloaded.likedEpisodeIDs, [newest.id])
+        XCTAssertEqual(reloaded.likedEpisodes().first?.episode.title, newest.title)
     }
 
     func testCloudKVSMergingRegistrationPullsRemoteChangesEvenWhenLocalRevisionIsNewer() throws {
@@ -198,7 +224,225 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: key), "remote-copy")
     }
 
+    func testBulkDownloadRemovalKeepsPlayingAndOtherShowsAndPersistsOnlyFinalState() async throws {
+        let root = makeDirectory()
+        var seed: [String: PodcastDownloadStore.Record] = [:]
+        for index in 0..<202 {
+            let id = String(index)
+            let file = id + ".mp3"
+            try Data([7]).write(to: root.appendingPathComponent(file))
+            seed[id] = .init(episodeID: id, showID: index == 201 ? "keep" : "remove",
+                             fileName: file, bytes: 1, downloadedAt: Date(), automatic: index == 1 || index == 201)
+        }
+        let index = root.appendingPathComponent("index.json")
+        try JSONEncoder().encode(seed).write(to: index)
+        let store = PodcastDownloadStore(directory: root)
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .primusePodcastDownloadsDidChange, object: nil, queue: .main
+        ) { note in
+            if note.object as? PodcastDownloadStore === store { changes.withLock { $0 += 1 } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertEqual(store.downloadIDsByShow(), ["keep": ["201"], "remove": ["1"]])
+        XCTAssertEqual(store.downloadIDsByShow(includesManual: true)["remove"]?.count, 201)
+        store.deleteAll(showID: "remove", keeping: ["0"])
+        XCTAssertEqual(changes.withLock { $0 }, 1)
+        XCTAssertEqual(Set(store.records.keys), ["0", "201"])
+        store.deleteEpisodes(["201"])
+        store.deleteAll(showID: "remove", keeping: ["0"])
+        XCTAssertEqual(changes.withLock { $0 }, 2)
+        await store.finishPendingWrites()
+        let saved = try JSONDecoder().decode([String: PodcastDownloadStore.Record].self, from: Data(contentsOf: index))
+        XCTAssertEqual(saved, store.records)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)), ["0.mp3", "index.json"])
+        XCTAssertEqual(PodcastDownloadStore(directory: root).records, saved)
+    }
+
+    func testBookAndLocalPodcastMarksSurviveCloudRoundTripAndClearOnce() async throws {
+        let url = makeDirectory().appendingPathComponent("progress.json")
+        let store = SpokenWordStore(storeURL: url)
+        let ids = (0..<5_200).map { "chapter-\($0)" }
+        store.markFinished(true, songIDs: ["other"])
+        store.markFinished(true, songIDs: ids)
+        XCTAssertEqual(store.finishedAt.count, ids.count + 1)
+        let merged = await store.mergeBeforeBackgroundUpload(read: { nil }, publish: {
+            XCTAssertLessThanOrEqual($0.count, SpokenWordSyncPolicy.uploadByteBudget)
+        })
+        XCTAssertTrue(merged)
+        store.persistLocally()
+        let reloaded = SpokenWordStore(storeURL: url)
+        XCTAssertTrue(ids.allSatisfy { reloaded.isFinished(songID: $0) })
+        for id in ids.prefix(1000) { reloaded.rememberPosition(150, duration: 600, forSongID: id) }
+        let before = reloaded.revision
+        reloaded.clearProgress(songIDs: ids)
+        reloaded.clearProgress(songIDs: ids)
+        XCTAssertEqual(reloaded.revision, before + 1)
+        XCTAssertTrue(reloaded.positions.isEmpty)
+        XCTAssertEqual(Set(reloaded.finishedAt.keys), ["other"])
+        reloaded.persistLocally()
+        let cleared = SpokenWordStore(storeURL: url)
+        XCTAssertFalse(cleared.adoptServerProgress(songID: ids[0], position: 500, duration: 600,
+                                                   isFinished: false, updatedAt: .distantPast))
+        XCTAssertEqual(Set(cleared.finishedAt.keys), ["other"])
+    }
+
     // MARK: - Audiobookshelf Progress Sync
+
+    func testAudiobookshelfBoundaryAndShortPositionsReplaceOnlyOlderProgress() async throws {
+        let store = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("spoken.json"))
+        let path = AudiobookshelfAPIProtocol.trackPath(itemID: "one", kind: .file(ino: "two"), fileExtension: "mp3")
+        let song = Song(id: "c", title: "Second", duration: 60, fileFormat: .mp3, filePath: path, sourceID: "abs")
+        let stamp = Date().addingTimeInterval(-600)
+        func merge(_ seconds: Double, offset: Double, finished: Bool = false) async -> Int? {
+            let record = ServerListeningProgress(songPath: path, position: seconds, duration: 60, isFinished: finished,
+                                                 updatedAt: stamp.addingTimeInterval(offset))
+            return await store.adoptListeningProgress([record], songIDsByPath: [path: song.id], isCurrent: { true })
+        }
+        _ = await merge(60, offset: 1, finished: true)
+        XCTAssertTrue(store.isFinished(songID: song.id))
+        for (index, value) in [0.0, 15, 53].enumerated() {
+            let count = await merge(value, offset: Double(index + 2))
+            XCTAssertEqual(count, 1)
+            XCTAssertFalse(store.isFinished(songID: song.id))
+            XCTAssertEqual(store.resumePosition(for: song, rewind: .unchanged), value)
+            let duplicate = await merge(value, offset: Double(index + 2))
+            XCTAssertEqual(duplicate, 0)
+        }
+        store.rememberPosition(7, duration: 18, forSongID: song.id, precise: true)
+        XCTAssertFalse(store.isFinished(songID: song.id))
+        let late = await merge(0, offset: 10)
+        XCTAssertEqual(late, 0)
+        XCTAssertEqual(store.resumePosition(for: song, rewind: .unchanged), 7)
+    }
+
+    func testShortAudiobookshelfChapterFinishesBeforeFirstAutosaveEvenWhenSleepStopsPlayback() async throws {
+        let player = try makePlayer()
+        let id = UUID().uuidString
+        let path = AudiobookshelfAPIProtocol.trackPath(itemID: id, kind: .file(ino: "1"), fileExtension: "mp3")
+        let chapter = Song(id: id, title: "Chapter", duration: 12, fileFormat: .mp3, filePath: path,
+                           sourceID: "abs", genre: "Audiobook")
+        let store = SpokenWordStore.shared
+        cleanups.append { store.clearProgress(songIDs: [id]) }
+        player.setQueue([chapter], startAt: 0)
+        player.currentSong = chapter
+        player.pendingSpokenWordResumeSongID = nil
+        player.playID = UUID()
+        player.registerPlayIntent()
+        let ticket = player.beginAutomaticAdvanceTransport(itemID: id, reason: "short-chapter")
+        player.duration = chapter.duration
+        player.currentTime = 7
+        player.isPlaying = true
+        player.rememberSpokenWordPosition(force: true)
+        XCTAssertEqual(store.position(forSongID: id)?.position, 7)
+        XCTAssertFalse(store.isFinished(songID: id))
+        player.currentTime = 11.95
+        player.sleepStopAfterSongID = id
+        await player.handleTrackEnd(advanceTicket: ticket, trigger: "decoder-ended", transportIsActive: true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(store.isFinished(songID: id))
+        XCTAssertNil(store.position(forSongID: id))
+        XCTAssertNotEqual(PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID, id)
+    }
+
+    func testScanProgressBatchesFinishedChaptersAndPreservesEveryMark() async throws {
+        let url = makeDirectory().appendingPathComponent("spoken.json")
+        let store = SpokenWordStore(storeURL: url)
+        store.rememberPosition(275, duration: 600, forSongID: "local")
+        let local = try XCTUnwrap(store.position(forSongID: "local"))
+        let stamp = local.updatedAt.addingTimeInterval(-10_000)
+        let count = 5_200
+        var ids = ["local": "local", "next": "next"]
+        var records: [ServerListeningProgress] = []
+        for i in 0..<count {
+            let path = "track-\(i)"
+            ids[path] = "chapter-\(i)"
+            // 一本书里各文件共享更新时间，保留上限会落在同一本书内。
+            records.append(.init(songPath: path, position: 600, duration: 600, isFinished: true,
+                                 updatedAt: stamp.addingTimeInterval(Double(i / 175))))
+        }
+        records.append(.init(songPath: "missing", position: 600, duration: 600, isFinished: true, updatedAt: stamp))
+        records.append(.init(songPath: "local", position: 600, duration: 600, isFinished: true, updatedAt: stamp))
+        records.append(.init(songPath: "next", position: 150, duration: 600, isFinished: false, updatedAt: stamp))
+        let before = store.revision
+        let start = ContinuousClock.now
+        let adopted = await store.adoptListeningProgress(records, songIDsByPath: ids, isCurrent: { true })
+        let changes = store.revision - before
+        print("ABS progress records=\(count) changes=\(changes) elapsed=\(ContinuousClock.now - start)")
+        XCTAssertGreaterThan(try XCTUnwrap(adopted), 0)
+        XCTAssertLessThan(changes, 100)
+        XCTAssertEqual(store.finishedAt.count, count)
+        XCTAssertNotNil(store.finishedAt["chapter-0"])
+        XCTAssertNotNil(store.finishedAt["chapter-5199"])
+        XCTAssertEqual(store.position(forSongID: "local"), local)
+        XCTAssertNil(store.remoteListeningChange(forSongID: "local"))
+        XCTAssertEqual(store.position(forSongID: "next")?.position, 150)
+        let retained = store.finishedAt
+        let repeated = await store.adoptListeningProgress(Array(records.reversed()), songIDsByPath: ids, isCurrent: { true })
+        XCTAssertEqual(repeated, 0)
+        XCTAssertEqual(store.revision, before + changes)
+        XCTAssertEqual(store.finishedAt, retained)
+        store.persistLocally()
+        let reloaded = SpokenWordStore(storeURL: url)
+        XCTAssertEqual(reloaded.finishedAt, retained)
+        XCTAssertEqual(reloaded.remoteListeningChange(forSongID: "next"), stamp)
+    }
+
+    func testBookProgressExcludesPlayingChapterAndStopsWhenRequestChanges() async {
+        let store = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("spoken.json"))
+        let stamp = Date(timeIntervalSince1970: 1_730_000_000)
+        let records = (0..<500).map {
+            ServerListeningProgress(songPath: "file-\($0)", position: 75, duration: 600, isFinished: false, updatedAt: stamp)
+        }
+        let ids = Dictionary(uniqueKeysWithValues: records.map { ($0.songPath, $0.songPath) })
+        let result = await store.adoptListeningProgress(
+            records, songIDsByPath: ids, excludingPath: "file-1", protectedAtStart: "file-2",
+            protectedSongID: { "file-3" }, isCurrent: { store.revision == 0 }
+        )
+        XCTAssertNil(result)
+        XCTAssertEqual(store.revision, 1)
+        XCTAssertEqual(store.position(forSongID: "file-0")?.position, 75)
+        XCTAssertNil(store.position(forSongID: "file-1"))
+        XCTAssertNil(store.position(forSongID: "file-2"))
+        XCTAssertNil(store.position(forSongID: "file-3"))
+        XCTAssertNil(store.position(forSongID: "file-499"))
+    }
+
+    func testAudiobookshelfRefreshChecksSourceBetweenBatchesAndNotifiesOnlyForAdoptedChapters() async throws {
+        let store = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("spoken.json"))
+        let source = MusicSource(id: "abs-sync", name: "ABS", type: .audiobookshelf)
+        let stamp = Date(timeIntervalSince1970: 1_730_000_000)
+        let records = (0..<512).map { i in
+            ServerListeningProgress(songPath: AudiobookshelfAPIProtocol.trackPath(
+                itemID: "book", kind: .file(ino: String(i)), fileExtension: "mp3"
+            ), position: 600, duration: 600, isFinished: true, updatedAt: stamp)
+        }
+        let songs = try records.map { record in
+            Song(id: try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: source.id, trackPath: record.songPath)),
+                 title: "Chapter", duration: 600, fileFormat: .mp3, filePath: record.songPath, sourceID: source.id)
+        }
+        var sources = [source]
+        var adopted: [String] = []
+        var finishes = 0
+        let sync = ServerSpokenWordProgressSyncCoordinator(
+            defaults: try makeDefaults(), store: store, sources: { sources },
+            songs: { _, _ in songs }, fetch: { _ in [] }, fetchAudiobookshelf: { _ in records },
+            protectedSongID: { songs[1].id }, didAdopt: { song in
+                adopted.append(song.id)
+                if adopted.count == 1 { sources = [] }
+            }, didFinishAdopting: { finishes += 1 }
+        )
+        await sync.refresh()
+        XCTAssertEqual(store.revision, 1)
+        XCTAssertFalse(store.isFinished(songID: songs[1].id))
+        XCTAssertFalse(store.isFinished(songID: songs[511].id))
+        XCTAssertEqual(finishes, 0)
+        sources = [source]
+        await sync.refresh(manual: true)
+        XCTAssertEqual(adopted, songs.map(\.id).filter { $0 != songs[1].id })
+        XCTAssertEqual(finishes, 1)
+        XCTAssertLessThan(store.revision, 10)
+    }
 
     func testServerProgressSyncCoordinatorAdoptsAudiobookshelfProgressByBoundedIDsAndProtectsPlayingItem() async throws {
         let defaults = try makeDefaults()
@@ -219,7 +463,9 @@ final class PodcastReliabilityTests: XCTestCase {
         let id2 = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: absSource.id, trackPath: path2))
         let idExcluded = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: absSource.id, trackPath: pathExcluded))
 
-        let song1 = Song(id: id1, title: "Book 1", duration: 3600, fileFormat: .m4a, filePath: path1, sourceID: absSource.id, genre: "Audiobook", serverLibraryID: "lib-main")
+        // 文件类型提示发生变化时，服务端条目和 inode 仍然指向同一章。
+        let oldPath = AudiobookshelfAPIProtocol.trackPath(itemID: "li_1", kind: .file(ino: "1"), fileExtension: "m4a")
+        let song1 = Song(id: id1, title: "Book 1", duration: 3600, fileFormat: .m4a, filePath: oldPath, sourceID: absSource.id, genre: "Audiobook", serverLibraryID: "lib-main")
         let song2 = Song(id: id2, title: "Book 2", duration: 3600, fileFormat: .m4a, filePath: path2, sourceID: absSource.id, genre: "Audiobook", serverLibraryID: "lib-main")
         let songExcluded = Song(id: idExcluded, title: "Hidden Ep", duration: 1800, fileFormat: .mp3, filePath: pathExcluded, sourceID: absSource.id, genre: "Podcast", serverLibraryID: "excluded-lib")
 

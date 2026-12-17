@@ -2,6 +2,54 @@ import Foundation
 import Observation
 import PrimuseKit
 
+extension SpokenWordStore {
+    typealias ServerProgress = (songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date)
+
+    @discardableResult
+    func adoptServerProgress(
+        songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date,
+        audiobookshelf: Bool = false
+    ) -> Bool {
+        adoptServerProgress([(songID, position, duration, isFinished, updatedAt)], audiobookshelf: audiobookshelf) > 0
+    }
+
+    func adoptServerProgress(_ entries: ArraySlice<ServerProgress>, audiobookshelf: Bool = false) -> Int {
+        mergeServerProgress(entries, audiobookshelf: audiobookshelf, resolve: { $0 }, didAdopt: { _ in })
+    }
+
+    /// 即使书库里没有匹配的章节，也按输入条数让出主线程。返回 nil 表示这轮请求已失效。
+    func adoptServerProgressInBatches<Record>(
+        _ records: [Record], audiobookshelf: Bool = false, isCurrent: () -> Bool,
+        resolve: (Record) -> ServerProgress?, didAdopt: (Record) -> Void = { _ in }
+    ) async -> Int? {
+        let batchSize = 128
+        var adopted = 0
+        for start in stride(from: 0, to: records.count, by: batchSize) {
+            if start > 0 { await Task.yield() }
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            let end = min(start + batchSize, records.count)
+            adopted += mergeServerProgress(records[start..<end], audiobookshelf: audiobookshelf, resolve: resolve, didAdopt: didAdopt)
+        }
+        guard !Task.isCancelled, isCurrent() else { return nil }
+        return adopted
+    }
+
+    func adoptListeningProgress(
+        _ records: [ServerListeningProgress], songIDsByPath: [String: String],
+        excludingPath: String? = nil, protectedAtStart: String? = nil, protectedSongID: () -> String? = { nil },
+        didAdopt: (String) -> Void = { _ in }, isCurrent: () -> Bool
+    ) async -> Int? {
+        let isABS = records.first.flatMap { AudiobookshelfAPIProtocol.trackReference(from: $0.songPath) } != nil
+        return await adoptServerProgressInBatches(records, audiobookshelf: isABS, isCurrent: isCurrent, resolve: { record in
+            guard record.songPath != excludingPath, let id = songIDsByPath[record.songPath],
+                  id != protectedAtStart, id != protectedSongID() else { return nil }
+            return (id, record.position, record.duration, record.isFinished, record.updatedAt)
+        }, didAdopt: { record in
+            if let id = songIDsByPath[record.songPath] { didAdopt(id) }
+        })
+    }
+}
+
 /// 进度不随书目数量变化；启动、回前台与手动刷新单独读取，按服务端时间合并。
 /// 同时承接 Ting Reader 与 Audiobookshelf 的有声进度同步，复用冷却、安全指纹校验、分批按 ID 查询与播放中保护。
 @MainActor
@@ -181,22 +229,12 @@ extension ServerSpokenWordProgressSyncCoordinator {
                 return (ref.chapterID, song)
             }, uniquingKeysWith: { first, _ in first }
         )
-        var hasListeningProgress = false
-        for record in records {
-            guard let song = byChapter[record.chapterID],
-                  TingReaderAPIProtocol.trackReference(from: song.filePath)?.bookID == record.bookID,
-                  song.id != protectedAtStart, song.id != protectedSongID() else { continue }
+        await apply(records, source: current, manual: manual, fingerprint: fingerprint, revision: revision,
+                    protectedAtStart: protectedAtStart, songForRecord: { byChapter[$0.chapterID] }) { record, song in
+            guard TingReaderAPIProtocol.trackReference(from: song.filePath)?.bookID == record.bookID else { return nil }
             let progress = record.progress
-            hasListeningProgress = true
-            if store.adoptServerProgress(
-                songID: song.id, position: progress.position, duration: progress.duration,
-                isFinished: progress.isFinished, updatedAt: progress.updatedAt
-            ) {
-                didAdopt(song)
-            }
+            return (song.id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
         }
-        store.persistLocally()
-        if hasListeningProgress { didFinishAdopting() }
     }
 
     private func refreshAudiobookshelf(
@@ -208,45 +246,66 @@ extension ServerSpokenWordProgressSyncCoordinator {
     ) async throws {
         guard let fetchAudiobookshelf else { return }
         let records = try await fetchAudiobookshelf(source)
-        guard validatedCurrentSource(
-            id: source.id,
-            manual: manual,
-            fingerprint: fingerprint,
-            revision: revision
-        ) != nil else { return }
-        let ids = records.compactMap { AudiobookshelfAPIProtocol.songID(sourceID: source.id, trackPath: $0.songPath) }
-        guard let sourceSongs = await resolveSongs(sourceID: source.id, ids: ids) else {
-            lastAttempt[source.id] = nil
-            plog("Audiobookshelf progress refresh skipped: the library cannot read the reported items now")
-            return
+        // ID 只由条目和文件身份决定，扩展名变动不影响匹配。哈希和路径解析离开主线程，
+        // 每次只保留一批曲库模型，避免一部长书独占整轮刷新。
+        func current() -> MusicSource? {
+            validatedCurrentSource(id: source.id, manual: manual, fingerprint: fingerprint, revision: revision)
         }
-        // 同上:读曲库时让出了主线程,再确认一次源。
-        guard let current = validatedCurrentSource(
-            id: source.id,
-            manual: manual,
-            fingerprint: fingerprint,
-            revision: revision
-        ) else { return }
-        let byPath = Dictionary(
-            sourceSongs.compactMap { song -> (String, Song)? in
-                guard song.sourceID == source.id,
-                      !current.excludedServerLibraryIDs.contains(song.serverLibraryID ?? "") else { return nil }
-                return (song.filePath, song)
-            }, uniquingKeysWith: { first, _ in first }
-        )
         var hasListeningProgress = false
-        for progress in records {
-            guard let song = byPath[progress.songPath],
-                  song.id != protectedAtStart, song.id != protectedSongID() else { continue }
-            hasListeningProgress = true
-            if store.adoptServerProgress(
-                songID: song.id, position: progress.position, duration: progress.duration,
-                isFinished: progress.isFinished, updatedAt: progress.updatedAt
-            ) {
-                didAdopt(song)
+        let limit = LibraryScale.maxMaterializedRows
+        for start in stride(from: 0, to: records.count, by: limit) {
+            guard current() != nil else { return }
+            let slice = records[start...].prefix(limit)
+            let matched = await Task.detached(priority: .utility) {
+                slice.compactMap { record -> (String, ServerListeningProgress)? in
+                    guard let id = AudiobookshelfAPIProtocol.songID(sourceID: source.id, trackPath: record.songPath) else { return nil }
+                    return (id, record)
+                }
+            }.value
+            guard current() != nil else { return }
+            guard let batch = await resolveSongs(sourceID: source.id, ids: matched.map(\.0)) else {
+                lastAttempt[source.id] = nil
+                plog("Audiobookshelf progress refresh skipped: the library cannot read the reported items now")
+                return
             }
+            guard let validated = current() else { return }
+            let byID = Dictionary(batch.compactMap { song -> (String, Song)? in
+                guard song.sourceID == source.id,
+                      !validated.excludedServerLibraryIDs.contains(song.serverLibraryID ?? "") else { return nil }
+                return (song.id, song)
+            }, uniquingKeysWith: { first, _ in first })
+            guard await store.adoptServerProgressInBatches(matched, audiobookshelf: true, isCurrent: {
+                current() != nil
+            }, resolve: { id, progress in
+                guard byID[id] != nil, id != protectedAtStart, id != self.protectedSongID() else { return nil }
+                hasListeningProgress = true
+                return (id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
+            }, didAdopt: { id, _ in
+                if let song = byID[id] { self.didAdopt(song) }
+            }) != nil else { return }
         }
-        store.persistLocally()
+        store.persistLocally(waitForWrite: false)
+        if hasListeningProgress { didFinishAdopting() }
+    }
+
+    private func apply<Record>(
+        _ records: [Record], source: MusicSource, manual: Bool, fingerprint: String, revision: Int,
+        protectedAtStart: String?, songForRecord: (Record) -> Song?,
+        progress: (Record, Song) -> SpokenWordStore.ServerProgress?
+    ) async {
+        var hasListeningProgress = false
+        let adopted = await store.adoptServerProgressInBatches(records, audiobookshelf: source.type == .audiobookshelf, isCurrent: {
+            self.validatedCurrentSource(id: source.id, manual: manual, fingerprint: fingerprint, revision: revision) != nil
+        }, resolve: { record in
+            guard let song = songForRecord(record), song.id != protectedAtStart,
+                  song.id != self.protectedSongID(), let entry = progress(record, song) else { return nil }
+            hasListeningProgress = true
+            return entry
+        }, didAdopt: { record in
+            if let song = songForRecord(record) { self.didAdopt(song) }
+        })
+        guard adopted != nil else { return }
+        store.persistLocally(waitForWrite: false)
         if hasListeningProgress { didFinishAdopting() }
     }
 }

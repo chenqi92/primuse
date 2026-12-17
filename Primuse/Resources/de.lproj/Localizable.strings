@@ -4832,8 +4832,8 @@
 "server_auto_refresh_description" = "Beim Öffnen, bei der Rückkehr in den Vordergrund oder beim Aktualisieren prüft Primuse die Mediathek des Servers und synchronisiert den lokalen Katalog nur, wenn sich Serverinhalte geändert haben. Ein Serverscan wird nicht gestartet.";
 "source_auto_refresh_description" = "Wenn aktiviert, werden ausgewählte Ordner beim Start oder bei der Rückkehr in den Vordergrund im gewählten Intervall inkrementell gescannt. Lokale Ordner werden auch bei Dateiänderungen aktualisiert.";
 "source_auto_refresh_interval" = "Aktualisierungsintervall";
-"server_scan_on_launch" = "Beim Start vollständigen Serverscan anfordern";
-"server_scan_on_launch_description" = "Bittet den Server beim Start von Primuse um einen vollständigen Mediathekscan. Ein Administratorkonto ist erforderlich; nicht unterstützte oder abgelehnte Anfragen fallen auf eine reine Statusaktualisierung zurück.";
+"server_scan_on_launch" = "Beim Start schnellen Serverscan anfordern";
+"server_scan_on_launch_description" = "Beim Start fordert Primuse den Server auf, die Mediathek auf Änderungen zu prüfen. Dafür sind Administratorrechte erforderlich. Fehlen diese Rechte oder unterstützt der Server die Anfrage nicht, prüft Primuse nur den Scanstatus.";
 "server_refresh_menu_item" = "Quellen auf Aktualisierungen prüfen";
 "server_refresh_found_changes_format" = "%@ wird aktualisiert";
 "server_refresh_already_scanning" = "Quellen werden bereits synchronisiert";

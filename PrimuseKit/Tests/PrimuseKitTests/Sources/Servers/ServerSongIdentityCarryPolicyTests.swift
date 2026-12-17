@@ -113,6 +113,15 @@ struct NavidromeCanonicalIDPolicyTests {
 }
 
 struct SubsonicSongIdentityCarryPolicyTests {
+    @Test func incrementalLookupOnlyRetainsUnambiguousRequestedKeys() {
+        let rows = [("a", "/songs/OLD.flac"), ("b", "/songs/dup.mp3"), ("c", "/songs/dup.flac"), ("d", "/songs/other.flac")]
+        let matches = SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(
+            entries: rows, matching: ["old", "dup"], canonicalID: { $0.lowercased() }
+        )
+        #expect(matches == ["old": "a"])
+    }
+
+
     private let legacyID = "e3b7fc2ae9447bbec37a13bf916e3cf6"
     private let migratedID = "6VHl3uR4kss6sUPKA8Cwnk"
 

@@ -20,7 +20,7 @@ final class PodcastDownloadStore {
     @ObservationIgnored private var tasks: [Int: (task: URLSessionDownloadTask, episodeID: String, showID: String, ext: String)] = [:]
     @ObservationIgnored private var lastProgressPublish: [String: Date] = [:]
     /// 已经开始(含还在解析地址)的下载。并发上限按它算,`tasks` 要等地址解析完才有。
-    @ObservationIgnored private var active: Set<String> = []
+    @ObservationIgnored private var active: [String: (showID: String, token: UUID)] = [:]
     /// 排队或下载中、由「自动下载」发起的单集。下完写进 `Record.automatic`;
     /// 用户手动点了同一集就从这里拿掉,从此按手动算。
     @ObservationIgnored private var pendingAutomatic: Set<String> = []
@@ -28,14 +28,15 @@ final class PodcastDownloadStore {
 
     let directory: URL
     private let indexURL: URL
+    private let writes = OrderedFileWriter(label: "com.welape.primuse.podcast-downloads")
 
-    private init() {
+    init(directory customDirectory: URL? = nil) {
         #if os(tvOS)
         let base = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         #else
         let base = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
         #endif
-        directory = base.appendingPathComponent("Primuse/Podcasts/Downloads", isDirectory: true)
+        directory = customDirectory ?? base.appendingPathComponent("Primuse/Podcasts/Downloads", isDirectory: true)
         indexURL = directory.appendingPathComponent("index.json")
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
@@ -100,9 +101,19 @@ extension PodcastDownloadStore {
 
     // MARK: - Writing
 
-    /// 自动下载过、还没被用户手动认领的单集:已下载的看记录,排队中的看待定集合。
-    func automaticEpisodeIDs() -> Set<String> {
-        Set(records.values.lazy.filter { $0.automatic == true }.map(\.episodeID)).union(pendingAutomatic)
+    /// 一次按节目分好下载与排队的单集。默认只看自动下载，用户手动认领的也不再清理。
+    func downloadIDsByShow(includesManual: Bool = false) -> [String: Set<String>] {
+        var ids: [String: Set<String>] = [:]
+        for record in records.values where includesManual || record.automatic == true {
+            ids[record.showID, default: []].insert(record.episodeID)
+        }
+        for item in queue where includesManual || pendingAutomatic.contains(item.episode.id) {
+            ids[item.showID, default: []].insert(item.episode.id)
+        }
+        for (id, job) in active where includesManual || pendingAutomatic.contains(id) {
+            ids[job.showID, default: []].insert(id)
+        }
+        return ids
     }
 
     func download(_ episode: PodcastEpisode, automatic: Bool = false) {
@@ -131,45 +142,52 @@ extension PodcastDownloadStore {
     }
 
     func cancel(_ episodeID: String) {
-        queue.removeAll { $0.episode.id == episodeID }
-        for (identifier, entry) in tasks where entry.episodeID == episodeID {
-            entry.task.cancel()
-            tasks.removeValue(forKey: identifier)
-        }
-        states.removeValue(forKey: episodeID)
-        active.remove(episodeID)
-        pendingAutomatic.remove(episodeID)
+        cancelPending([episodeID])
         pump()
     }
 
-    func delete(_ episodeID: String) {
-        cancel(episodeID)
-        guard let record = records.removeValue(forKey: episodeID) else { return }
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(record.fileName))
-        persist()
-        NotificationCenter.default.post(name: .primusePodcastDownloadsDidChange, object: nil)
+    private func cancelPending(_ ids: Set<String>) {
+        queue.removeAll { ids.contains($0.episode.id) }
+        for (identifier, entry) in tasks where ids.contains(entry.episodeID) {
+            entry.task.cancel()
+            tasks.removeValue(forKey: identifier)
+            lastProgressPublish[entry.episodeID] = nil
+        }
+        for id in ids {
+            states[id] = nil
+            active[id] = nil
+        }
+        pendingAutomatic.subtract(ids)
     }
 
-    /// `keeping` 里的单集不删(退订时正在放的那一集)。
+    func delete(_ episodeID: String) { deleteEpisodes([episodeID]) }
+
+    func deleteEpisodes(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        cancelPending(ids)
+        let removed = ids.compactMap { records.removeValue(forKey: $0)?.fileName }
+        pump()
+        guard !removed.isEmpty else { return }
+        persist(removing: removed)
+        NotificationCenter.default.post(name: .primusePodcastDownloadsDidChange, object: self)
+    }
+
     func deleteAll(showID: String? = nil, keeping: Set<String> = []) {
-        let targets = records.values
-            .filter { (showID == nil || $0.showID == showID) && !keeping.contains($0.episodeID) }
-            .map(\.episodeID)
-        for id in targets { delete(id) }
-        if let showID {
-            for item in queue where item.showID == showID { cancel(item.episode.id) }
-        } else {
-            for item in queue { cancel(item.episode.id) }
-        }
+        deleteAll(showIDs: showID.map { [$0] }, keeping: keeping)
+    }
+
+    func deleteAll(showIDs: Set<String>?, keeping: Set<String>) {
+        func matches(_ showID: String) -> Bool { showIDs?.contains(showID) ?? true }
+        var ids = Set(records.values.lazy.filter { matches($0.showID) }.map(\.episodeID))
+        for item in queue where matches(item.showID) { ids.insert(item.episode.id) }
+        for (id, job) in active where matches(job.showID) { ids.insert(id) }
+        deleteEpisodes(ids.subtracting(keeping))
     }
 
     /// 听完的单集删掉下载(设置里默认打开)。
     func deletePlayedDownloads(isFinished: (String) -> Bool) {
         guard UserDefaults.standard.object(forKey: Self.deletePlayedKey) as? Bool ?? true else { return }
-        let played = records.keys.filter(isFinished)
-        guard !played.isEmpty else { return }
-        for id in played { delete(id) }
-        plog("🎙️ Removed \(played.count) played podcast downloads")
+        deleteEpisodes(Set(records.keys.filter(isFinished)))
     }
 
     /// 刷新到新单集时的自动下载。只用 Wi-Fi 的设置开着时,蜂窝网络下先不下。
@@ -195,14 +213,15 @@ extension PodcastDownloadStore {
     private func start(_ episode: PodcastEpisode) {
         let episodeID = episode.id
         states[episodeID] = .downloading(0)
-        active.insert(episodeID)
+        let token = UUID()
+        active[episodeID] = (episode.showID, token)
         Task { @MainActor in
             do {
                 let url = try await PodcastNetwork.reachableURL(for: episode.enclosureURL)
-                guard states[episodeID] != nil else { return }
+                guard active[episodeID]?.token == token else { return }
                 if TrustedHTTPTransport.requiresPlainSocket(for: url) {
                     // 用户放行过的明文主机走 App 自己的明文通道,没有进度,下完一次落盘。
-                    try await downloadOverPlainHTTP(url, episode: episode)
+                    try await downloadOverPlainHTTP(url, episode: episode, token: token)
                     return
                 }
                 var request = URLRequest(url: url)
@@ -211,13 +230,18 @@ extension PodcastDownloadStore {
                 tasks[task.taskIdentifier] = (task, episodeID, episode.showID, episode.audioFileExtension)
                 task.resume()
             } catch {
+                guard active[episodeID]?.token == token else { return }
                 fail(episodeID, error.localizedDescription)
             }
         }
     }
 
-    private func downloadOverPlainHTTP(_ url: URL, episode: PodcastEpisode) async throws {
+    private func downloadOverPlainHTTP(_ url: URL, episode: PodcastEpisode, token: UUID) async throws {
         let (temporary, response) = try await TrustedHTTPTransport.download(from: url, session: session, timeout: 600)
+        guard active[episode.id]?.token == token else {
+            try? FileManager.default.removeItem(at: temporary)
+            return
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             try? FileManager.default.removeItem(at: temporary)
             throw PodcastNetwork.Failure.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0)
@@ -227,14 +251,15 @@ extension PodcastDownloadStore {
     }
 
     private func fail(_ episodeID: String, _ message: String) {
-        active.remove(episodeID)
+        active[episodeID] = nil
         states[episodeID] = .failed(message)
         plog("🎙️ Podcast download failed id=\(episodeID.suffix(8)): \(message)")
         pump()
     }
 
     fileprivate func finish(episodeID: String, showID: String, ext: String, temporaryURL: URL) {
-        let fileName = PodcastIdentity.digest(episodeID) + "." + ext
+        // 清理队列上的旧文件和再次下载的文件不能共用路径。
+        let fileName = PodcastIdentity.digest(episodeID) + "-" + UUID().uuidString + "." + ext
         let destination = directory.appendingPathComponent(fileName)
         do {
             try? FileManager.default.removeItem(at: destination)
@@ -243,7 +268,7 @@ extension PodcastDownloadStore {
             records[episodeID] = Record(episodeID: episodeID, showID: showID, fileName: fileName, bytes: bytes, downloadedAt: Date(),
                                        automatic: pendingAutomatic.remove(episodeID) != nil)
             states.removeValue(forKey: episodeID)
-            active.remove(episodeID)
+            active[episodeID] = nil
             persist()
             NotificationCenter.default.post(name: .primusePodcastDownloadsDidChange, object: nil)
             plog("🎙️ Podcast downloaded id=\(episodeID.suffix(8)) \(bytes / 1024)KB")
@@ -262,11 +287,14 @@ extension PodcastDownloadStore {
     }
 
     fileprivate func completed(taskID: Int, temporaryURL: URL?, statusCode: Int?, error: Error?) {
-        guard let entry = tasks.removeValue(forKey: taskID) else { return }
+        guard let entry = tasks.removeValue(forKey: taskID) else {
+            if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
+            return
+        }
         lastProgressPublish.removeValue(forKey: entry.episodeID)
         if let error {
             if (error as? URLError)?.code == .cancelled {
-                active.remove(entry.episodeID)
+                active[entry.episodeID] = nil
                 return
             }
             fail(entry.episodeID, error.localizedDescription)
@@ -281,13 +309,17 @@ extension PodcastDownloadStore {
         pump()
     }
 
-    private func persist() {
-        let snapshot = records
-        let url = indexURL
-        Task.detached(priority: .utility) {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? data.write(to: url, options: .atomic)
-        }
+    private func persist(removing fileNames: [String] = []) {
+        writes.write(to: indexURL, encode: { [records, directory] in
+            for name in fileNames where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+            return try JSONEncoder().encode(records)
+        })
+    }
+
+    func finishPendingWrites() async {
+        await Task.detached(priority: .utility) { [writes] in writes.drain() }.value
     }
 }
 

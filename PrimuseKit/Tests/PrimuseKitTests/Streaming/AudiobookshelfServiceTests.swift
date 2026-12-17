@@ -211,6 +211,65 @@ struct AudiobookshelfServiceTests {
         #expect(item.serverProgress(for: .file(ino: "99"), position: 1, isFinished: false) == nil)
     }
 
+    @Test func bookPositionRoundTripsAcrossFilesAndExplicitZeroIsNotMissing() throws {
+        let item = try #require(AudiobookshelfCatalogItem(json: Self.bookJSON))
+        for seconds in [0.0, 2.5, 59.9, 60, 63, 75, 179.9] {
+            let progress = try #require(AudiobookshelfMediaProgress(json: [
+                "libraryItemId": "li_book", "currentTime": seconds, "duration": 180, "isFinished": false
+            ]))
+            let tracks = item.trackProgress(from: progress)
+            let current = try #require(tracks.last)
+            #expect(!current.isFinished)
+            let previousFinished = tracks.dropLast().allSatisfy(\.isFinished)
+            #expect(previousFinished)
+            #expect(current.kind == .file(ino: seconds < 60 ? "11" : "12"))
+            let back = try #require(item.serverProgress(for: current.kind, position: current.position, isFinished: false))
+            #expect(back.currentTime == seconds)
+        }
+        #expect(AudiobookshelfMediaProgress(json: ["libraryItemId": "li_book"]) == nil)
+        #expect(AudiobookshelfMediaProgress(json: ["libraryItemId": "li_book", "currentTime": -1]) == nil)
+    }
+
+    @Test func writesSameBookInOrderEvenWhenFirstResponseIsSlow() async throws {
+        let events = AudiobookshelfExpansionRequests()
+        let transport = AudiobookshelfRequestTransport(data: { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/me/progress/book")
+            #expect(request.httpMethod == "PATCH")
+            let data = try #require(request.httpBody)
+            let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let seconds = try #require(json["currentTime"] as? Int)
+            #expect(json["progress"] as? Double == Double(seconds) / 180)
+            if seconds == 180 {
+                #expect(json["isFinished"] as? Bool == true)
+                #expect(json["markAsFinishedTimeRemaining"] == nil)
+            } else {
+                #expect(json["isFinished"] == nil)
+                #expect(json["markAsFinishedTimeRemaining"] as? Int == 0)
+            }
+            await events.append("start \(seconds)")
+            if seconds == 60 { try await Task.sleep(for: .milliseconds(100)) }
+            await events.append("end \(seconds)")
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil))
+            return (Data(), response)
+        }, download: { _ in throw URLError(.unsupportedURL) })
+        let client = AudiobookshelfServiceClient(sourceID: "test", host: "books.invalid",
+            port: nil, useSSL: true, basePath: nil, username: "", secret: "fixture", authType: .apiKey, transport: transport)
+        let first = Task { try await client.updateMediaProgress(itemID: "book", episodeID: nil,
+            currentTime: 60, duration: 180, isFinished: false) }
+        for _ in 0..<100 {
+            if await !events.requests.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await client.updateMediaProgress(itemID: "book", episodeID: nil, currentTime: 75, duration: 180, isFinished: false)
+        try await first.value
+        #expect(await events.requests == ["start 60", "end 60", "start 75", "end 75"])
+        for seconds in [179.0, 180, 49, 0] {
+            try await client.updateMediaProgress(itemID: "book", episodeID: nil, currentTime: seconds,
+                                                 duration: 180, isFinished: seconds == 180)
+        }
+    }
+
     @Test func songIDMatchesCatalogItemAndRecentProgressFiltersAndBounds() throws {
         let bookItem = try #require(AudiobookshelfCatalogItem(json: Self.bookJSON))
         for song in bookItem.makeSongs(sourceID: "abs-1") {

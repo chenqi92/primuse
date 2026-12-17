@@ -372,7 +372,6 @@ extension PodcastStore {
         subscribedShows.append(show)
         replaceEpisodes(for: show.id, with: preview.episodes)
         removed.removeValue(forKey: show.id)
-        rebuildIndex()
         markDirty(showID: show.id, showsChanged: true)
         pushSubscriptions()
         postChange()
@@ -399,10 +398,9 @@ extension PodcastStore {
             removed[show.id] = now
         }
         rebuildIndex()
-        for show in gone {
-            PodcastDownloadStore.shared.deleteAll(showID: show.id, keeping: nowPlayingEpisodeIDs)
-            dirtyShowIDs.insert(show.id)
-        }
+        let ids = Set(gone.map(\.id))
+        PodcastDownloadStore.shared.deleteAll(showIDs: ids, keeping: nowPlayingEpisodeIDs)
+        dirtyShowIDs.formUnion(ids)
         showsDirty = true
         scheduleSave()
         pushSubscriptions()
@@ -665,10 +663,7 @@ extension PodcastStore {
         if feedMoved { show.definitionModifiedAt = max(Date(), current.definitionModifiedAt.addingTimeInterval(1)) }
         let episodesChanged = episodesByShow[show.id] != merged.episodes
         subscribedShows[index] = show
-        if episodesChanged {
-            replaceEpisodes(for: show.id, with: merged.episodes)
-            rebuildIndex()
-        }
+        if episodesChanged { replaceEpisodes(for: show.id, with: merged.episodes) }
         let added = Set(merged.addedEpisodeIDs)
         var autoDownloadTargets = added
         if show.settings.keepOnlyLatestEpisode, !added.isEmpty || episodesChanged {
@@ -702,9 +697,15 @@ extension PodcastStore {
     }
 
     private func purgeKeepLatestDownloads() {
-        for index in subscribedShows.indices where subscribedShows[index].settings.keepOnlyLatestEpisode {
-            enforceKeepOnlyLatest(at: index)
+        let downloads = PodcastDownloadStore.shared
+        let automatic = downloads.downloadIDsByShow()
+        guard !automatic.isEmpty else { return }
+        var ids = Set<String>()
+        for show in subscribedShows where show.settings.keepOnlyLatestEpisode {
+            guard let candidates = automatic[show.id] else { continue }
+            ids.formUnion(keepLatestPlan(for: show, automatic: candidates).downloadEpisodeIDsToRemove)
         }
+        downloads.deleteEpisodes(ids)
     }
 
     /// 「仅保留最新一集」只管自动下载:删掉自动下来的旧集的文件,返回该自动下载的单集。
@@ -712,36 +713,28 @@ extension PodcastStore {
     @discardableResult
     private func enforceKeepOnlyLatest(at index: Int, addedEpisodeIDs: Set<String> = []) -> Set<String> {
         let plan = keepLatestPlan(for: subscribedShows[index], addedEpisodeIDs: addedEpisodeIDs)
-        removeDownloads(plan.downloadEpisodeIDsToRemove)
+        PodcastDownloadStore.shared.deleteEpisodes(plan.downloadEpisodeIDsToRemove)
         return plan.autoDownloadEpisodeIDs
     }
 
     /// `includesManualDownloads`:用户确认过把这档节目已有的较早下载也删掉的那一次(见下面两个入口)。
     private func keepLatestPlan(
-        for show: PodcastShow, addedEpisodeIDs: Set<String> = [], includesManualDownloads: Bool = false
+        for show: PodcastShow, addedEpisodeIDs: Set<String> = [], includesManualDownloads: Bool = false,
+        automatic: Set<String>? = nil
     ) -> PodcastKeepLatestPolicy.Plan {
         let episodes = episodesByShow[show.id] ?? []
-        let downloads = PodcastDownloadStore.shared
-        var candidates = Set(downloads.records.values.lazy.filter { $0.showID == show.id }.map(\.episodeID))
-        for ep in episodes where downloads.states[ep.id] != nil { candidates.insert(ep.id) }
+        let candidates = automatic ?? PodcastDownloadStore.shared.downloadIDsByShow(includesManual: includesManualDownloads)[show.id] ?? []
         let spokenWord = SpokenWordStore.shared
         let inProgress = candidates.filter { !spokenWord.isFinished(songID: $0) && spokenWord.position(forSongID: $0) != nil }
         return PodcastKeepLatestPolicy.evaluate(
             show: show, episodes: episodes,
             downloadedOrQueuedEpisodeIDs: candidates,
-            automaticDownloadEpisodeIDs: downloads.automaticEpisodeIDs(),
+            automaticDownloadEpisodeIDs: includesManualDownloads ? [] : candidates,
             inProgressEpisodeIDs: inProgress,
             includesManualDownloads: includesManualDownloads,
             addedEpisodeIDs: addedEpisodeIDs,
             nowPlayingEpisodeID: nowPlayingEpisodeID()
         )
-    }
-
-    private func removeDownloads(_ episodeIDs: Set<String>) {
-        let downloads = PodcastDownloadStore.shared
-        for id in episodeIDs {
-            if downloads.isDownloaded(id) { downloads.delete(id) } else { downloads.cancel(id) }
-        }
     }
 
     /// 这档节目现在有多少较早单集的下载(不分手动自动;最新一集、正在放的、听到一半的不算)。
@@ -755,7 +748,7 @@ extension PodcastStore {
     /// 用户在那一问里选了删除:这档节目已有的较早下载现在删掉。只删文件,不动已听状态和播放位置。
     func removeOlderDownloadsForKeepLatest(showID: String) {
         guard let show = show(id: showID), show.settings.keepOnlyLatestEpisode else { return }
-        removeDownloads(keepLatestPlan(for: show, includesManualDownloads: true).downloadEpisodeIDsToRemove)
+        PodcastDownloadStore.shared.deleteEpisodes(keepLatestPlan(for: show, includesManualDownloads: true).downloadEpisodeIDsToRemove)
     }
 
     private func purgeUnsubscribedDownloads() {
@@ -766,7 +759,7 @@ extension PodcastStore {
                 && previews[record.showID] == nil && record.episodeID != playing
         }
         guard !leftovers.isEmpty else { return }
-        for record in leftovers { downloads.delete(record.episodeID) }
+        downloads.deleteEpisodes(Set(leftovers.map(\.episodeID)))
         plog("🎙️ Removed \(leftovers.count) downloads of unsubscribed podcasts")
     }
 
@@ -816,10 +809,12 @@ extension PodcastStore {
             }
             episodesByShow.removeValue(forKey: id)
             episodeSearchVersions[id] = previews[id] == nil ? nil : UUID()
-            PodcastDownloadStore.shared.deleteAll(showID: id, keeping: nowPlayingEpisodeIDs)
             dirtyShowIDs.insert(id)
         }
-        rebuildIndex()
+        if !outcome.removedShowIDs.isEmpty {
+            PodcastDownloadStore.shared.deleteAll(showIDs: Set(outcome.removedShowIDs), keeping: nowPlayingEpisodeIDs)
+            rebuildIndex()
+        }
         purgeKeepLatestDownloads()
         if before != subscribedShows || !outcome.removedShowIDs.isEmpty {
             showsDirty = true
@@ -907,7 +902,6 @@ extension PodcastStore {
     }
 
     // MARK: - Liked episodes
-
     func isLiked(episodeID: String) -> Bool { likedEpisodeIDs.contains(episodeID) }
 
     func setLiked(_ liked: Bool, episode: PodcastEpisode) {
@@ -953,14 +947,14 @@ extension PodcastStore {
         return PodcastLikedEpisode(episode: episode, showTitle: show?.title ?? "", showArtworkURL: show?.artworkURL, likedAt: likedAt)
     }
 
-    private func captureLikedSnapshots() {
+    private func captureLikedSnapshots(_ ids: some Sequence<String>) -> Bool {
         var captured = false
-        for (id, likedAt) in likeDocument.liked where likedSnapshots[id] == nil {
-            guard let found = episode(id: id) else { continue }
+        for id in ids where likedSnapshots[id] == nil {
+            guard let likedAt = likeDocument.liked[id], let found = episode(id: id) else { continue }
             likedSnapshots[id] = likedSnapshot(of: found.episode, likedAt: likedAt)
             captured = true
         }
-        if captured { saveLikes() }
+        return captured
     }
 
     private func pushLikes() {
@@ -977,7 +971,7 @@ extension PodcastStore {
             likeDocument = outcome.document
             likedSnapshots = likedSnapshots.filter { likeDocument.liked[$0.key] != nil }
             likedEpisodeIDs = Set(likeDocument.liked.keys)
-            captureLikedSnapshots()
+            _ = captureLikedSnapshots(likedEpisodeIDs)
             saveLikes()
             postChange()
         }
@@ -986,10 +980,10 @@ extension PodcastStore {
 
     private func saveLikes() {
         guard isLoaded else { return }
-        let library = LikedLibrary(document: likeDocument, snapshots: likedSnapshots.values.sorted { $0.likedAt > $1.likedAt })
-        let directory = directory
-        let url = likedURL
-        Task.detached(priority: .utility) {
+        let url = likedURL, previous = persistenceTask
+        persistenceTask = Task.detached(priority: .utility) { [likeDocument, likedSnapshots, directory] in
+            await previous?.value
+            let library = LikedLibrary(document: likeDocument, snapshots: likedSnapshots.values.sorted { $0.likedAt > $1.likedAt })
             guard let data = try? Self.makeEncoder().encode(library) else { return }
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
@@ -997,10 +991,15 @@ extension PodcastStore {
     }
 
     // MARK: - Persistence
-
     private func replaceEpisodes(for showID: String, with episodes: [PodcastEpisode]) {
+        for old in episodesByShow[showID] ?? [] where episodeShowIndex[old.id]?.showID == showID {
+            episodeShowIndex[old.id] = nil
+        }
         episodesByShow[showID] = episodes
         episodeSearchVersions[showID] = UUID()
+        numberingTrust[showID] = nil
+        for (offset, episode) in episodes.enumerated() { episodeShowIndex[episode.id] = (showID, offset) }
+        if isLoaded, !likedEpisodeIDs.isEmpty, captureLikedSnapshots(episodes.lazy.map(\.id)) { saveLikes() }
     }
 
     private func rebuildIndex() {
@@ -1009,7 +1008,7 @@ extension PodcastStore {
             for (position, episode) in episodes.enumerated() { index[episode.id] = (showID, position) }
         }
         episodeShowIndex = index
-        if isLoaded { captureLikedSnapshots() }
+        if isLoaded, captureLikedSnapshots(likedEpisodeIDs) { saveLikes() }
     }
 
     private func markDirty(showID: String?, showsChanged: Bool) {

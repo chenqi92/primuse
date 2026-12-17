@@ -17,8 +17,7 @@ extension ScanService {
         syncStates[sourceID]?.catalogSyncMarker?.albumLedgerGeneration != nil
     }
 
-    /// 新的暂存会话(从第一页走起)开始前读整库专辑指纹,开一份这次走查的账本。读不到指纹也要开(标成作废),
-    /// 好让上一次走查剩下的待定账本不会被这次提交误认。
+    /// 新的暂存会话从第一页开始，专辑列表完整落盘后才允许记录歌曲。
     func beginSubsonicAlbumLedgerWalk(
         source: MusicSource,
         connector: any ResumablePagedSongCatalogConnector,
@@ -28,31 +27,20 @@ extension ScanService {
     ) async {
         guard source.type.isSubsonicFamily, let ledger = subsonicAlbumLedger else { return }
         let sourceID = source.id
-        var signatures: [String: String]?
-        if let provider = connector as? any AlbumLedgerSignatureProviding {
-            do {
-                signatures = try await provider.albumLedgerSignatures { [weak self] in
-                    self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
-                }
-            } catch {
-                if !OperationCancellationPolicy.isCancellation(error) {
-                    plog("Subsonic album ledger: album listing failed source=\(source.id.prefix(8)): \(error.localizedDescription)")
-                }
-            }
-        }
-        guard isCurrentScan(sourceID, generation: generation), !Task.isCancelled else { return }
-        let committed = syncStates[sourceID]?.catalogSyncMarker?.albumLedgerGeneration
-        let serverCount = SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision)
-        let listed = signatures
+        guard let provider = connector as? any AlbumLedgerSignatureProviding,
+              isCurrentScan(sourceID, generation: generation), !Task.isCancelled else { return }
         do {
-            try await Task.detached(priority: .utility) {
-                try ledger.beginWalk(
-                    sourceID: sourceID, generation: stageSessionID, committedGeneration: committed,
-                    serverItemCount: serverCount, signatures: listed
-                )
-            }.value
+            let count = try await provider.recordAlbumListing(
+                ledger: ledger, generation: stageSessionID, committed: syncStates[sourceID]?.catalogSyncMarker?.albumLedgerGeneration,
+                serverCount: SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision)
+            ) { [weak self] in
+                self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
+            }
+            if count == nil { plog("Subsonic album ledger: incomplete album listing source=\(sourceID.prefix(8))") }
         } catch {
-            plog("⚠️ Subsonic album ledger: walk start not recorded source=\(sourceID.prefix(8)): \(error.localizedDescription)")
+            if !OperationCancellationPolicy.isCancellation(error) {
+                plog("Subsonic album ledger: album listing failed source=\(sourceID.prefix(8)): \(error.localizedDescription)")
+            }
         }
     }
 

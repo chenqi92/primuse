@@ -4,16 +4,16 @@ import PrimuseKit
 // 有声书起播、清缓存、章节位置与摘要这几个共用的小方法,从 SpokenWordLibraryView.swift 挪出来单放。
 
 enum SpokenWordBookSupport {
-    @MainActor
+    @MainActor @discardableResult
     static func removeAllCaches(
         _ book: SpokenWordBook,
         songs: [Song],
         sourceManager: SourceManager,
         coordinator: AlwaysDownloadCoordinator
-    ) {
+    ) -> Task<Void, Never> {
         coordinator.setEnabled(false, forBook: book.id, title: book.title, songIDs: songs.map(\.id))
         // 章节尚未下载完整时也可能已有分段缓存，不能只清理 downloadedSongs。
-        sourceManager.removeOfflineDownloads(songs)
+        return sourceManager.removeOfflineDownloads(songs)
     }
 
     @MainActor

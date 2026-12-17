@@ -2,6 +2,41 @@ import Foundation
 import PrimuseKit
 
 extension ServerCatalogAutoRefreshCoordinator {
+    /// 同一来源在一次启动中只需要一次扫描。接手服务器正在执行的扫描时也要记下身份，
+    /// 否则下次轮询看到空闲就会再发一次 startScan。
+    struct LaunchScans {
+        enum Action { case request, followExisting, none }
+
+        private struct Entry {
+            let identity: String
+            var awaitingCompletion = true
+        }
+
+        private var entries: [String: Entry] = [:]
+
+        func isPending(_ sourceID: String, identity: String) -> Bool {
+            entries[sourceID]?.identity != identity
+        }
+
+        func isFollowing(_ sourceID: String) -> Bool {
+            entries[sourceID]?.awaitingCompletion == true
+        }
+
+        mutating func claim(_ sourceID: String, identity: String, isScanning: Bool) -> Action {
+            guard isPending(sourceID, identity: identity) else { return .none }
+            entries[sourceID] = Entry(identity: identity)
+            return isScanning ? .followExisting : .request
+        }
+
+        mutating func finish(_ sourceID: String) {
+            entries[sourceID]?.awaitingCompletion = false
+        }
+
+        mutating func reset(_ sourceID: String) {
+            entries[sourceID] = nil
+        }
+    }
+
     struct SourceMarker: Codable, Sendable {
         var identityFingerprint: String
         var lastAppliedServerScanAt: Date?

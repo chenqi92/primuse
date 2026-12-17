@@ -396,21 +396,12 @@ public enum SpokenWordSyncPolicy {
 
     // MARK: Pruning
 
-    /// What a device keeps of a merged state: expired tombstones go, and
-    /// positions and finished marks keep the bounds the store keeps on its own.
-    /// Kind corrections, speeds and bookmarks are not cut — their caps are for
-    /// the upload, and cutting the device's own copy to them deleted the
-    /// oldest corrections everywhere.
+    /// 完成标记是收听历史。上传上限不能裁掉本地章节，否则大书永远无法听完。
     public static func retained(_ state: SpokenWordSyncState, now: Date) -> SpokenWordSyncState {
         let cutoff = now.addingTimeInterval(-tombstoneLifetime)
-        let finished = capped(dropExpiredTombstones(state.finished, cutoff: cutoff), limit: maximumFinished)
         return SpokenWordSyncState(
-            positions: droppingOrphanedReplays(
-                capped(dropExpiredTombstones(state.positions, cutoff: cutoff), limit: maximumPositions),
-                finishedBefore: state.finished,
-                finishedAfter: finished
-            ),
-            finished: finished,
+            positions: capped(dropExpiredTombstones(state.positions, cutoff: cutoff), limit: maximumPositions),
+            finished: dropExpiredTombstones(state.finished, cutoff: cutoff),
             overrides: dropExpiredTombstones(state.overrides, cutoff: cutoff, keeping: isLibraryKey),
             rates: dropExpiredTombstones(state.rates, cutoff: cutoff),
             bookmarks: dropExpiredTombstones(state.bookmarks, cutoff: cutoff),

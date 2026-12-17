@@ -49,9 +49,7 @@ public struct ServerCatalogSyncMarker: Codable, Equatable, Sendable {
 /// against the set this device holds, which is why every conclusion about
 /// deletion here is gated on having enumerated the catalogue's ids.
 public enum ServerCatalogIncrementalSyncPolicy {
-    /// A verified complete walk stays the backstop. An incremental answer is
-    /// only ever as good as the server's own change reporting, so one complete
-    /// walk is forced whenever the last one is this old.
+    /// Sources without an album ledger still need periodic full reconciliation.
     public static let completeWalkInterval: TimeInterval = 7 * 24 * 60 * 60
 
     /// The first watermark after a complete walk. The walk reads the catalogue
@@ -104,7 +102,11 @@ public enum ServerCatalogIncrementalSyncPolicy {
         if mode == .deep { return .explicitDeepScan }
         if requiresDeepScan { return .deepScanRequired }
         guard let marker, marker.isUsable else { return .noUsableMarker }
-        if requiresAlbumLedger, marker.albumLedgerGeneration == nil { return .noAlbumLedger }
+        if requiresAlbumLedger {
+            guard let generation = marker.albumLedgerGeneration, !generation.isEmpty else { return .noAlbumLedger }
+            // 专辑账本有独立的成员和数量校验，不能仅因时间过去就重拉所有歌曲。
+            return lastFullScanAt == nil ? .completeWalkDue : nil
+        }
         guard let lastFullScanAt else { return .completeWalkDue }
         guard now.timeIntervalSince(lastFullScanAt) < completeWalkInterval else {
             return .completeWalkDue

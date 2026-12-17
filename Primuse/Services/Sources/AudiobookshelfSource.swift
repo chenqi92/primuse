@@ -115,7 +115,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     let sourceID: String
 
     let client: AudiobookshelfServiceClient
-    private let session: URLSession
+    let session: URLSession
     private let serverBaseURL: URL?
     private let audioCacheDirectory: URL
     private let excludedLibraryIDs: Set<String>
@@ -125,7 +125,8 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     private var catalogDriftInLastWalk = false
     var observedLibraries: [ServerLibraryDescriptor]?
     /// 章节、进度换算、文字稿要用的条目只留最近用过的几个(有上限,见 `AudiobookshelfRecentItems`);走查不往里放,没有的用到时再取一次。
-    private var recentItems = AudiobookshelfRecentItems()
+    var recentItems = AudiobookshelfRecentItems()
+    var eventHints: Set<String> = []
     /// 分页走查的布局与精简清单缓存(见 `AudiobookshelfSource+CatalogPaging.swift`)。
     let catalogPaging: AudiobookshelfCatalogPaging.Configuration
     var catalogLayout: AudiobookshelfCatalogLayout?
@@ -229,6 +230,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         connected = false
         verifiedRouteGeneration = nil
         recentItems.removeAll()
+        eventHints.removeAll()
         catalogLayout = nil
         catalogTrackTotal = nil
         await client.invalidateSession()
@@ -345,9 +347,11 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     }
 
     /// 一个条目出的歌(书的每个文件、播客的每一集),整库走查与分页走查共用,带同样的目录层级。
-    func scannedSongs(for item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary) -> [ConnectorScannedSong] {
+    func scannedSongs(for item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary, signature: String? = nil) -> [ConnectorScannedSong] {
         let location = libraryFolderLocation(for: item, library: library)
-        return item.makeSongs(sourceID: sourceID).map { original in
+        let songs = signature.map { item.catalogSongs(sourceID: sourceID, libraryID: library.id, signature: $0) }
+            ?? item.makeSongs(sourceID: sourceID)
+        return songs.map { original in
             var song = original
             if song.serverLibraryID == nil { song.serverLibraryID = library.id }
             let suffix = (song.filePath as NSString).pathExtension
@@ -517,7 +521,7 @@ extension AudiobookshelfSource: ServerCatalogChangeDetectingConnector {
     func fetchServerCatalogScanStatus(changedSince: Date?) async throws -> ServerCatalogScanStatus {
         try await connect()
         let libraries = try await scannedLibraries()
-        let snapshot = try await client.catalogSnapshot(libraries: libraries)
+        let snapshot = try await client.catalogChangeStatus(libraries: libraries)
         return ServerCatalogScanStatus(
             isScanning: false,
             itemCount: Int64(snapshot.itemCount),

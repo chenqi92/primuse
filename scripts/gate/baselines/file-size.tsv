@@ -1,5 +1,5 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
-Primuse/App/AppServices.swift	3331
+Primuse/App/AppServices.swift	3272
 Primuse/App/CarPlaySceneDelegate.swift	2888
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3620
@@ -14,7 +14,7 @@ Primuse/Services/Audio/AudioEngine.swift	2684
 Primuse/Services/Audio/AudioPlayerService+Casting.swift	3101
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1096
-Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1852
+Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1848
 Primuse/Services/Audio/AudioPlayerService.swift	9523
 Primuse/Services/Audio/CloudPlaybackSource.swift	3101
 Primuse/Services/Audio/KaraokeSession.swift	1325
@@ -26,8 +26,8 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2085
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	8904
 Primuse/Services/Library/MusicLibrary.swift	15780
-Primuse/Services/Library/ScanService.swift	6767
-Primuse/Services/Library/SpokenWordStore.swift	1278
+Primuse/Services/Library/ScanService.swift	6765
+Primuse/Services/Library/SpokenWordStore.swift	1273
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
 Primuse/Services/Metadata/FileMetadataReader.swift	2872
@@ -40,7 +40,7 @@ Primuse/Services/Metadata/ScraperManager.swift	1294
 Primuse/Services/Metadata/Scrapers/ConfigurableScraper.swift	1676
 Primuse/Services/Metadata/Scrapers/ScraperConfigStore.swift	1056
 Primuse/Services/Playlist/ServerPlaylistSyncService.swift	1219
-Primuse/Services/Podcast/PodcastStore.swift	1097
+Primuse/Services/Podcast/PodcastStore.swift	1096
 Primuse/Services/Radio/RadioStationsStore.swift	1235
 Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1066
 Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1969
@@ -55,7 +55,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	2618
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1439
-Primuse/Services/Sources/SourceManager.swift	18282
+Primuse/Services/Sources/SourceManager.swift	18267
 Primuse/Services/Sources/SourcesStore.swift	1511
 Primuse/Services/Sources/SubsonicSource.swift	4281
 Primuse/Services/Sources/SynologyScanner.swift	1343
@@ -90,7 +90,7 @@ Primuse/Views/Library/PlaylistDetailView.swift	3301
 Primuse/Views/Library/PlaylistListView.swift	1748
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
 Primuse/Views/Library/SongListView.swift	7202
-Primuse/Views/Library/SpokenWordLibraryView.swift	3054
+Primuse/Views/Library/SpokenWordLibraryView.swift	3053
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1583
@@ -169,7 +169,7 @@ PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017
-PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1587
+PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1586
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
 PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift	1733
 PrimuseKit/Sources/PrimuseKit/Streaming/FnMusicAPIProtocol.swift	1139
@@ -198,9 +198,9 @@ PrimuseTV/Audio/TVAudioEngine.swift	2835
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
 PrimuseTV/Model/TVArtwork.swift	2069
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
-PrimuseTV/Model/TVStore.swift	10098
+PrimuseTV/Model/TVStore.swift	10079
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1057
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3430
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3358
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188
 PrimuseTV/Views/TVAISettingsView.swift	1238
@@ -242,6 +242,6 @@ PrimuseTests/ReadOnlyMetadataWritebackTests.swift	1644
 PrimuseTests/ScrapeOptionsTaskTests.swift	1256
 PrimuseTests/ServerListeningStatsConnectorTests.swift	1922
 PrimuseTests/SharedScraperRequestTests.swift	2902
-PrimuseTests/SubsonicFavoriteWritebackTests.swift	1353
+PrimuseTests/SubsonicFavoriteWritebackTests.swift	1349
 PrimuseTests/SubsonicRatingTests.swift	1389
 PrimuseWidgetExtension/NowPlayingWidget.swift	1988

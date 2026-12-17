@@ -118,16 +118,13 @@ final class ServerCatalogAutoRefreshCoordinator {
     /// does not turn every foreground return into another round trip.
     @ObservationIgnored private var lastProbeStartedAt: [String: Date]
     @ObservationIgnored private var lastFileRefreshAttemptAt: [String: Date]
-    @ObservationIgnored private var serverScanRequestFingerprints: [String: String] = [:]
-    @ObservationIgnored private var serverScanRequestInFlightSourceIDs: Set<String> = []
-    /// An explicitly requested server scan may finish before the next automatic
-    /// interval. Its status follow-up belongs to that request, not a new refresh.
-    @ObservationIgnored private var serverScanFollowUpSourceIDs: Set<String> = []
+    @ObservationIgnored private var launchScans = LaunchScans()
     @ObservationIgnored private var userRequestedRefreshes: [String: UserRequestedRefresh] = [:]
     @ObservationIgnored private var feedbackDismissTask: Task<Void, Never>?
     @ObservationIgnored private var didScheduleColdLaunch = false
     @ObservationIgnored private var didRunColdLaunch = false
-    @ObservationIgnored private var applicationIsActive = false
+    private var applicationIsActive = false
+    private let audiobookUpdates = AudiobookshelfLiveUpdates()
     private var disabledSourceIDs: Set<String>
     private var optedInSourceIDs: Set<String>
     private var fileRefreshIntervalHours: [String: Int]
@@ -168,16 +165,8 @@ final class ServerCatalogAutoRefreshCoordinator {
 }
 
 extension ServerCatalogAutoRefreshCoordinator {
-    /// What one check concluded.
     enum CheckOutcome: Sendable, Equatable {
-        case upToDate
-        case refreshing
-        case alreadyScanning
-        case postponed
-        case failed
-        /// Another check of this source was already on its way.
-        case checking
-        case notChecked
+        case upToDate, refreshing, alreadyScanning, postponed, failed, checking, notChecked
     }
 
     /// One line of feedback for a refresh the person asked for.
@@ -227,7 +216,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             retryTasks.removeValue(forKey: sourceID)?.cancel()
             deferredSourceIDs.remove(sourceID)
             pendingMarkers.removeValue(forKey: sourceID)
-            serverScanFollowUpSourceIDs.remove(sourceID)
+            launchScans.finish(sourceID)
             scanService.cancelQueuedAutomaticRefresh(for: sourceID)
         }
         persistState()
@@ -279,10 +268,10 @@ extension ServerCatalogAutoRefreshCoordinator {
     func setServerScanOnLaunchEnabled(_ enabled: Bool, for sourceID: String) {
         if enabled {
             serverScanOnLaunchSourceIDs.insert(sourceID)
-            serverScanRequestFingerprints.removeValue(forKey: sourceID)
+            launchScans.reset(sourceID)
         } else {
             serverScanOnLaunchSourceIDs.remove(sourceID)
-            serverScanFollowUpSourceIDs.remove(sourceID)
+            launchScans.finish(sourceID)
         }
         persistState()
     }
@@ -338,6 +327,29 @@ extension ServerCatalogAutoRefreshCoordinator {
         checkAllSources(trigger: .foreground)
     }
 
+    private func observeAudiobookshelfUpdates() {
+        audiobookUpdates.observe(sources: { [weak self] in
+            guard let self, applicationIsActive else { return [] }
+            return sourcesStore.sources.filter { $0.type == .audiobookshelf && isCheckable($0) }
+        }, connection: { [weak self] source in
+            guard let self, workEligibility(for: .retry) == .allowed, isCheckable(source),
+                  let connector = sourceManager.connector(for: source) as? any AudiobookshelfCatalogConnector
+            else { throw CancellationError() }
+            let endpoint = try await connector.connectedAudiobookshelf()
+            return (endpoint.client, endpoint.session)
+        }, refresh: { [weak self] source, event in
+            guard let self, isCheckable(source), applicationIsActive else { return true }
+            if case .changed(let ids) = event {
+                guard workEligibility(for: .retry) == .allowed,
+                      let connector = sourceManager.connector(for: source) as? any AudiobookshelfCatalogConnector,
+                      let endpoint = try? await connector.connectedAudiobookshelf() else { return false }
+                await endpoint.noteChangedItems(ids)
+            }
+            let result = await checkSource(source, trigger: .retry, retryCount: 0, liveEvent: event)
+            return result == .upToDate || result == .refreshing || result == .notChecked
+        })
+    }
+
     func startColdLaunchRefresh() {
         guard !didScheduleColdLaunch else { return }
         didScheduleColdLaunch = true
@@ -345,6 +357,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             try? await Task.sleep(for: Self.launchDelay)
             guard !Task.isCancelled, let self else { return }
             self.didRunColdLaunch = true
+            self.observeAudiobookshelfUpdates()
             for source in self.sourcesStore.sources where self.isCheckable(source) {
                 await self.checkSource(source, trigger: .launch, retryCount: 0)
             }
@@ -368,7 +381,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             }
             return ServerCatalogRefreshSummary()
         }
-        let collector = CheckCollector(expected: sources.count)
+        let collector = ServerCatalogCheckCollector(expected: sources.count)
         for source in sources {
             Task { @MainActor [weak self] in
                 let outcome = await self?.checkSource(
@@ -435,9 +448,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         fileRefreshIntervalHours.removeValue(forKey: sourceID)
         serverScanOnLaunchSourceIDs.remove(sourceID)
         immediateCatalogRemovalSourceIDs.remove(sourceID)
-        serverScanRequestFingerprints.removeValue(forKey: sourceID)
-        serverScanRequestInFlightSourceIDs.remove(sourceID)
-        serverScanFollowUpSourceIDs.remove(sourceID)
+        launchScans.reset(sourceID)
         markers.removeValue(forKey: sourceID)
         pendingMarkers.removeValue(forKey: sourceID)
         deferredSourceIDs.remove(sourceID)
@@ -471,7 +482,7 @@ extension ServerCatalogAutoRefreshCoordinator {
     private func checkSource(
         _ capturedSource: MusicSource,
         trigger: ServerCatalogRefreshTrigger,
-        retryCount: Int
+        retryCount: Int, liveEvent: AudiobookshelfLibraryEvent? = nil
     ) async -> CheckOutcome {
         guard applicationIsActive,
               let source = sourcesStore.source(id: capturedSource.id),
@@ -504,8 +515,8 @@ extension ServerCatalogAutoRefreshCoordinator {
         let existingMarker = markers[source.id].flatMap { markerMatches($0) ? $0 : nil }
         let hasPendingLaunchScanRequest = isServerScanOnLaunchEnabled(for: source.id)
             && ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
-            && serverScanRequestFingerprints[source.id] != identityFingerprint
-        if !hasPendingLaunchScanRequest, !serverScanFollowUpSourceIDs.contains(source.id) {
+            && launchScans.isPending(source.id, identity: identityFingerprint)
+        if liveEvent == nil, !hasPendingLaunchScanRequest, !launchScans.isFollowing(source.id) {
             let remainingDelay = ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
                 trigger: trigger,
                 lastScannedAt: source.lastScannedAt,
@@ -546,47 +557,26 @@ extension ServerCatalogAutoRefreshCoordinator {
                 return .postponed
             }
             if isServerScanOnLaunchEnabled(for: source.id),
-               ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type),
-               serverScanRequestFingerprints[source.id] != identityFingerprint {
-                guard !serverScanRequestInFlightSourceIDs.contains(source.id) else {
-                    scheduleRetry(sourceID: source.id, retryCount: retryCount)
+               ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(currentSource.type) {
+                switch launchScans.claim(source.id, identity: identityFingerprint, isScanning: status.isScanning) {
+                case .none:
+                    break
+                case .followExisting:
+                    scheduleRetry(sourceID: source.id, retryCount: 0, minimumDelay: 60)
                     return .postponed
-                }
-                if status.isScanning {
-                    // Scan status does not reveal whether the running job is a
-                    // full scan. Wait for it to settle, then issue this launch's
-                    // explicit fullScan request.
-                    scheduleRetry(
-                        sourceID: source.id,
-                        retryCount: 0,
-                        minimumDelay: 5 * 60
-                    )
-                    return .postponed
-                } else {
-                    // Claim before suspension: MainActor methods are reentrant,
-                    // and foreground/resource callbacks may otherwise send the
-                    // same server mutation twice while this request is in flight.
-                    serverScanRequestFingerprints[source.id] = identityFingerprint
-                    serverScanRequestInFlightSourceIDs.insert(source.id)
-                    serverScanFollowUpSourceIDs.insert(source.id)
-                    let result: ServerCatalogScanRequestResult?
+                case .request:
+                    let result: ServerCatalogScanRequestResult
                     do {
                         result = try await sourceManager.requestServerCatalogScan(
                             for: currentSource
                         )
                     } catch {
-                        // The request may have reached the server even when its
-                        // response was lost. Re-read scan status before any
-                        // catalogue transfer instead of consuming a stale,
-                        // pre-mutation snapshot.
-                        serverScanRequestInFlightSourceIDs.remove(source.id)
                         if let sourceError = error as? SourceError,
                            case .authenticationFailed = sourceError {
                             // Authentication failures are known not to have
                             // started the scan, so a later credential recovery
                             // may safely retry during this launch.
-                            serverScanRequestFingerprints.removeValue(forKey: source.id)
-                            serverScanFollowUpSourceIDs.remove(source.id)
+                            launchScans.reset(source.id)
                             SourceAuthAlert.report(
                                 sourceID: source.id,
                                 message: error.localizedDescription
@@ -598,12 +588,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                             )
                             return .failed
                         }
-                        // A transport failure after sending startScan is
-                        // ambiguous. Keep the per-launch claim so a lost
-                        // response cannot trigger another full scan as soon as
-                        // the first one finishes. The read-only status retry
-                        // below will still refresh the local catalogue when a
-                        // server scan was actually accepted.
+                        // 回包丢失时服务器可能已经接受请求，后续只查状态。
                         plog("⚠️ Navidrome startScan unavailable for \(source.name): \(error.localizedDescription)")
                         scheduleRetry(
                             sourceID: source.id,
@@ -612,7 +597,6 @@ extension ServerCatalogAutoRefreshCoordinator {
                         )
                         return .postponed
                     }
-                    serverScanRequestInFlightSourceIDs.remove(source.id)
                     guard applicationIsActive else {
                         deferredSourceIDs.insert(source.id)
                         return .postponed
@@ -622,7 +606,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                         return .notChecked
                     }
                     guard Self.identityFingerprint(for: latestSource) == identityFingerprint else {
-                        serverScanRequestFingerprints.removeValue(forKey: source.id)
+                        launchScans.reset(source.id)
                         scheduleRetry(sourceID: source.id, retryCount: 0)
                         return .postponed
                     }
@@ -630,7 +614,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                         scheduleRetry(sourceID: source.id, retryCount: retryCount)
                         return .postponed
                     }
-                    if case .accepted? = result {
+                    if case .accepted = result {
                         scheduleRetry(
                             sourceID: source.id,
                             retryCount: 0,
@@ -638,9 +622,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                         )
                         return .postponed
                     }
-                    // nil / unsupported / permissionDenied all fall through to
-                    // the read-only status path below.
-                    serverScanFollowUpSourceIDs.remove(source.id)
+                    launchScans.finish(source.id)
                 }
             }
             let lastAppliedContentRevision = existingMarker?.contentRevision
@@ -666,13 +648,15 @@ extension ServerCatalogAutoRefreshCoordinator {
                 )
                 return .postponed
             }
-            serverScanFollowUpSourceIDs.remove(source.id)
+            launchScans.finish(source.id)
             let changeWindowStart = ServerCatalogChangeWindowPolicy.nextWindowStart(
                 serverObservedAt: status.serverObservedAt,
                 deviceCheckedAt: checkedAt
             )
 
             var needsRefresh = identityChanged || decision == .refresh
+            if currentSource.type == .audiobookshelf, lastAppliedContentRevision == nil { needsRefresh = true }
+            if case .changed = liveEvent { needsRefresh = true }
             // Subsonic 系只认 lastScan。有专辑账本的源直接扫(按专辑增量,只拉变了的专辑,删了的也看得见);
             // 没有的(还没完整走查过一次)先比整库专辑指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉照走。
             let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily && !scanService.hasSubsonicAlbumLedger(for: currentSource.id)
@@ -906,8 +890,8 @@ extension ServerCatalogAutoRefreshCoordinator {
         let intervalDelay: TimeInterval
         if let source = sourcesStore.source(id: sourceID), source.type.isServerLibrary,
            !(isServerScanOnLaunchEnabled(for: sourceID)
-                && serverScanRequestFingerprints[sourceID] != Self.identityFingerprint(for: source)),
-           !serverScanFollowUpSourceIDs.contains(sourceID) {
+                && launchScans.isPending(sourceID, identity: Self.identityFingerprint(for: source))),
+           !launchScans.isFollowing(sourceID) {
             intervalDelay = ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
                 trigger: .retry,
                 lastScannedAt: source.lastScannedAt,
@@ -1063,46 +1047,6 @@ extension ServerCatalogAutoRefreshCoordinator {
         guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path),
               let value = attributes[.systemFreeSize] as? NSNumber else { return 0 }
         return value.int64Value
-    }
-}
-
-/// Gathers the answers of a pull to refresh's parallel checks, and lets the
-/// caller stop waiting at a deadline while the checks themselves carry on.
-@MainActor
-private final class CheckCollector {
-    private let expected: Int
-    private var outcomes: [String: ServerCatalogAutoRefreshCoordinator.CheckOutcome] = [:]
-    private var isFinished = false
-    private var continuation: CheckedContinuation<
-        [String: ServerCatalogAutoRefreshCoordinator.CheckOutcome],
-        Never
-    >?
-
-    init(expected: Int) {
-        self.expected = expected
-    }
-
-    func record(
-        _ outcome: ServerCatalogAutoRefreshCoordinator.CheckOutcome,
-        for sourceID: String
-    ) {
-        guard !isFinished else { return }
-        outcomes[sourceID] = outcome
-        if outcomes.count >= expected { finish() }
-    }
-
-    func finish() {
-        guard !isFinished else { return }
-        isFinished = true
-        continuation?.resume(returning: outcomes)
-        continuation = nil
-    }
-
-    func wait() async -> [String: ServerCatalogAutoRefreshCoordinator.CheckOutcome] {
-        if isFinished { return outcomes }
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-        }
     }
 }
 
@@ -1555,8 +1499,8 @@ final class AppServices {
             [weak serverCatalogAutoRefresh] sourceID in
             serverCatalogAutoRefresh?.catalogRemovalMode(for: sourceID) ?? .confirmFirst
         }
-        manager.automaticOfflineDownloadRemovedHandler = { [weak alwaysDownload] songID in
-            alwaysDownload?.downloadedFileWasRemoved(songID: songID)
+        manager.automaticOfflineDownloadRemovedHandler = { [weak alwaysDownload] ids in
+            alwaysDownload?.downloadedFilesWereRemoved(songIDs: ids)
         }
         scanService.folderTagRereadHandler = metadataBackfill.rereadTags(songIDs:expectedSourceID:progress:)
         scanService.metadataInspectionHandler = { [weak metadataBackfill] songIDs in
@@ -1676,23 +1620,20 @@ final class AppServices {
             }
             // 服务端自己记进度的源(Audiobookshelf):把别的客户端听到的位置带回本机。
             if let manager, let library, await manager.supportsServerListeningProgress(for: source), applyFence() {
+                let protected = { @MainActor in
+                    player?.isPlaying == true || player?.isLoading == true ? player?.currentSong?.id : nil
+                }
+                let initial = protected()
                 let songIDsByPath = await Self.visibleSongIDsByPath(sourceID: source.id, library: library, songModel: songModel)
                 let progress = await manager.fetchServerListeningProgress(for: source, songPaths: Array(songIDsByPath.keys))
-                guard applyFence(), !progress.isEmpty else { return }
-                let follower = player
-                await MainActor.run {
-                    var adopted = 0
-                    for entry in progress {
-                        guard let songID = songIDsByPath[entry.songPath] else { continue }
-                        if SpokenWordStore.shared.adoptServerProgress(
-                            songID: songID, position: entry.position, duration: entry.duration, isFinished: entry.isFinished, updatedAt: entry.updatedAt
-                        ) { adopted += 1 }
-                    }
-                    if adopted > 0 {
-                        plog("🎧 Adopted \(adopted) server listening position(s) from source \(source.id.prefix(8))…")
-                        follower?.followSpokenWordBookIfPaused()
-                    }
-                }
+                guard let adopted = await SpokenWordStore.shared.adoptListeningProgress(
+                    progress, songIDsByPath: songIDsByPath, protectedAtStart: initial,
+                    protectedSongID: protected, didAdopt: { id in
+                        if let song = player?.currentSong, song.id == id { player?.applySyncedSpokenWordPosition(for: song) }
+                    }, isCurrent: applyFence
+                ), adopted > 0 else { return }
+                plog("🎧 Adopted \(adopted) server listening position(s) from source \(source.id.prefix(8))…")
+                player?.followSpokenWordBookIfPaused()
             }
         }
         // 按文件 ID 寻址的网盘, 歌曲路径里没有目录; 专辑艺术家推断和目录上的「有声」

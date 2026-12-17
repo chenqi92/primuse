@@ -57,7 +57,7 @@ final class ListeningFeaturesTests: XCTestCase {
         coordinator.setEnabled(true, forBook: book.id, title: book.title, songIDs: chapters.map(\.id))
         coordinator.setEnabled(true, forBook: "other-book", title: "Other book", songIDs: [other.id])
 
-        SpokenWordBookSupport.removeAllCaches(book, songs: chapters, sourceManager: manager, coordinator: coordinator)
+        await SpokenWordBookSupport.removeAllCaches(book, songs: chapters, sourceManager: manager, coordinator: coordinator).value
 
         XCTAssertFalse(coordinator.isEnabled(forBook: book.id))
         XCTAssertTrue(coordinator.isEnabled(forBook: "other-book"))
@@ -75,7 +75,7 @@ final class ListeningFeaturesTests: XCTestCase {
         )
         XCTAssertFalse(repinned)
         // Repeating the action with automatic download already off is harmless.
-        SpokenWordBookSupport.removeAllCaches(book, songs: chapters, sourceManager: manager, coordinator: coordinator)
+        await SpokenWordBookSupport.removeAllCaches(book, songs: chapters, sourceManager: manager, coordinator: coordinator).value
         for chapter in chapters {
             let url = manager.cacheURL(for: chapter)
             await AudioCacheManager.shared.removeEntry(path: chapter.sourceID + "/" + url.lastPathComponent)

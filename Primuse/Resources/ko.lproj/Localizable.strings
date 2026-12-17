@@ -4832,8 +4832,8 @@
 "server_auto_refresh_description" = "앱을 열거나 다시 앞으로 가져오거나 직접 새로고침할 때 서버의 보관함 상태를 확인하고, 서버 내용이 바뀐 경우에만 로컬 카탈로그를 동기화합니다. 서버 검색을 시작하지는 않습니다.";
 "source_auto_refresh_description" = "켜면 앱 실행 또는 포그라운드 복귀 시 선택한 간격으로 폴더를 증분 스캔합니다. 로컬 폴더는 파일이 변경될 때도 업데이트됩니다.";
 "source_auto_refresh_interval" = "새로 고침 간격";
-"server_scan_on_launch" = "실행 시 서버 전체 검색 요청";
-"server_scan_on_launch_description" = "Primuse 실행 시 서버에 보관함 전체 검색을 요청합니다. 관리자 계정이 필요하며, 지원되지 않거나 거부되면 상태 확인만 하는 새로고침으로 되돌아갑니다.";
+"server_scan_on_launch" = "실행 시 서버에 빠른 스캔 요청";
+"server_scan_on_launch_description" = "Primuse를 실행할 때 서버에 보관함 변경 사항을 확인하도록 요청합니다. 관리자 권한이 필요합니다. 서버에서 지원하지 않거나 권한이 없으면 스캔 상태만 확인합니다.";
 "server_refresh_menu_item" = "소스 업데이트 확인";
 "server_refresh_found_changes_format" = "%@ 새로 고치는 중";
 "server_refresh_already_scanning" = "소스를 이미 동기화하는 중입니다";

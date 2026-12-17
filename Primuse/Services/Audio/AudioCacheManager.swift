@@ -2628,31 +2628,31 @@ private actor AlwaysDownloadWorker {
         return migratedSongCount
     }
 
-    func invalidateCompletedSong(_ songID: String) async {
+    func invalidateCompletedSongs(_ ids: [String]) async {
         loadJournalIfNeeded()
-        journal.completedSignatures.removeValue(forKey: songID)
-        hasUnpersistedJournalChanges = true
-        guard let desired = desiredBySongID[songID] else {
-            journal.jobs.removeValue(forKey: songID)
-            persistJournal()
-            return
-        }
         let now = Date()
-        journal.jobs[songID] = Job(
-            song: AutomaticOfflineJobSongSnapshot(desired.song),
-            playlistIDs: desired.playlistIDs,
-            contentSignature: desired.contentSignature,
-            forceRedownload: false,
-            attemptCount: 0,
-            nextAttemptAt: now,
-            enqueuedAt: now,
-            artifactPath: desired.artifactPath,
-            artifactSignature: desired.artifactSignature,
-            refreshDisposition: AutomaticOfflineRefreshDisposition.none,
-            refreshPrepared: false
-        )
+        var restart = false
+        for songID in ids {
+            journal.completedSignatures.removeValue(forKey: songID)
+            guard let desired = desiredBySongID[songID] else {
+                journal.jobs.removeValue(forKey: songID)
+                continue
+            }
+            restart = true
+            journal.jobs[songID] = Job(
+                song: AutomaticOfflineJobSongSnapshot(desired.song),
+                playlistIDs: desired.playlistIDs,
+                contentSignature: desired.contentSignature,
+                forceRedownload: false, attemptCount: 0,
+                nextAttemptAt: now, enqueuedAt: now,
+                artifactPath: desired.artifactPath, artifactSignature: desired.artifactSignature,
+                refreshDisposition: AutomaticOfflineRefreshDisposition.none,
+                refreshPrepared: false
+            )
+        }
+        hasUnpersistedJournalChanges = true
         persistJournal()
-        await restartRunner(reason: "completed-file-removed")
+        if restart { await restartRunner(reason: "completed-file-removed") }
     }
 
     private func cancelRunner(reason: String) async {
@@ -3468,9 +3468,9 @@ extension AlwaysDownloadCoordinator {
         scheduleReconciliation(reason: "scan-completed")
     }
 
-    func downloadedFileWasRemoved(songID: String) {
+    func downloadedFilesWereRemoved(songIDs: [String]) {
         Task { [weak self] in
-            await self?.worker.invalidateCompletedSong(songID)
+            await self?.worker.invalidateCompletedSongs(songIDs)
         }
     }
 

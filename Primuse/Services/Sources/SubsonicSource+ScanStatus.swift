@@ -72,7 +72,7 @@ extension SubsonicSource {
         do {
             let container: ScanStatusContainer = try await responseJSON(
                 "startScan",
-                query: [URLQueryItem(name: "fullScan", value: "true")]
+                query: [URLQueryItem(name: "fullScan", value: "false")]
             )
             guard container.status == "ok" else {
                 if SubsonicResponseCompatibility.isAuthenticationError(container.error?.code) { throw SourceError.authenticationFailed }

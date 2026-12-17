@@ -4738,8 +4738,8 @@
 "server_auto_refresh_description" = "Ao abrir, ao voltar para o primeiro plano ou ao atualizar, o Primuse verifica a biblioteca do servidor e sincroniza o catálogo local apenas quando o conteúdo do servidor mudou. Não inicia uma varredura no servidor.";
 "source_auto_refresh_description" = "Quando ativado, verifica incrementalmente as pastas selecionadas ao iniciar ou voltar ao primeiro plano, no intervalo escolhido. As pastas locais também são atualizadas quando os arquivos mudam.";
 "source_auto_refresh_interval" = "Intervalo de atualização";
-"server_scan_on_launch" = "Pedir varredura completa do servidor ao abrir";
-"server_scan_on_launch_description" = "Pede ao servidor uma varredura completa da biblioteca quando o Primuse abre. É necessária uma conta de administrador; pedidos sem suporte ou recusados voltam a uma atualização apenas de estado.";
+"server_scan_on_launch" = "Solicitar varredura rápida no servidor ao abrir";
+"server_scan_on_launch_description" = "Ao abrir, o Primuse pede ao servidor que verifique se há alterações na biblioteca. É preciso ter permissão de administrador. Se o servidor não oferecer suporte ou você não tiver permissão, o Primuse verifica apenas o status da varredura.";
 "server_refresh_menu_item" = "Verificar atualizações das fontes";
 "server_refresh_found_changes_format" = "Atualizando %@";
 "server_refresh_already_scanning" = "As fontes já estão sendo sincronizadas";

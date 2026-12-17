@@ -598,6 +598,18 @@ struct ServerCatalogIncrementalSyncFlowTests {
 extension ServerCatalogIncrementalSyncPolicyTests {
     // MARK: - Subsonic album ledger
 
+    @Test func oldAlbumLedgerStillChecksForChangesWithoutForcingACompleteWalk() {
+        var baseline = marker()
+        baseline.albumLedgerGeneration = "walk"
+        let last = Date().addingTimeInterval(-90 * 86400)
+        #expect(Policy.refusal(mode: .automatic, marker: baseline, lastFullScanAt: last,
+                               requiresDeepScan: false, requiresAlbumLedger: true) == nil)
+        #expect(Policy.refusal(mode: .automatic, marker: baseline, lastFullScanAt: last,
+                               requiresDeepScan: true, requiresAlbumLedger: true) == .deepScanRequired)
+        #expect(Policy.refusal(mode: .automatic, marker: baseline, lastFullScanAt: last,
+                               requiresDeepScan: false) == .completeWalkDue)
+    }
+
     @Test func aSubsonicMarkerWithoutAnAlbumLedgerSkipsTheIncrementalAttempt() {
         #expect(Policy.refusal(mode: .automatic, marker: marker(), lastFullScanAt: Date(),
                                requiresDeepScan: false, requiresAlbumLedger: true) == .noAlbumLedger)

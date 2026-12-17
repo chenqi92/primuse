@@ -4738,8 +4738,8 @@
 "server_auto_refresh_description" = "Primuse açıldığında, ön plana döndüğünde veya yenilediğinizde sunucunun kitaplığını denetler ve yerel kataloğu yalnızca sunucudaki içerik değiştiyse eşzamanlar. Sunucuda tarama başlatmaz.";
 "source_auto_refresh_description" = "Etkinleştirildiğinde, seçili klasörler uygulama başlatıldığında veya ön plana döndüğünde seçilen aralıkla artımlı olarak taranır. Yerel klasörler dosyalar değiştiğinde de güncellenir.";
 "source_auto_refresh_interval" = "Yenileme aralığı";
-"server_scan_on_launch" = "Açılışta sunucuda tam tarama iste";
-"server_scan_on_launch_description" = "Primuse açılırken sunucudan kitaplığı baştan sona taramasını ister. Yönetici hesabı gerekir; desteklenmeyen veya reddedilen istekler yalnızca durum denetleyen yenilemeye geri döner.";
+"server_scan_on_launch" = "Açılışta sunucuda hızlı tarama iste";
+"server_scan_on_launch_description" = "Primuse açıldığında sunucudan arşivdeki değişiklikleri kontrol etmesini ister. Bunun için yönetici izni gerekir. Sunucu bu özelliği desteklemiyorsa veya izniniz yoksa Primuse yalnızca tarama durumunu kontrol eder.";
 "server_refresh_menu_item" = "Kaynaklardaki Güncellemeleri Denetle";
 "server_refresh_found_changes_format" = "%@ yenileniyor";
 "server_refresh_already_scanning" = "Kaynaklar zaten eşzamanlanıyor";

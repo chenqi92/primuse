@@ -22,11 +22,16 @@ struct SongCatalogChanges: Sendable {
 
 /// A catalogue that can describe what changed since a previous pass instead of re-transferring every row.
 protocol IncrementalSongCatalogConnector: ResumablePagedSongCatalogConnector {
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], index: SourceSyncIndex, progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
     func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
     func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
 }
 
 extension IncrementalSongCatalogConnector {
+    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], index: SourceSyncIndex, progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
+        try await songCatalogChanges(since: marker, knownEntries: knownEntries, progress: progress)
+    }
+
     func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
         try await songCatalogChanges(since: marker, knownSongs: knownEntries.map { Song(id: $0.id, title: "", fileFormat: .mp3, filePath: $0.filePath, sourceID: sourceID) }, progress: progress)
     }
@@ -41,8 +46,9 @@ typealias SongCatalogChangeProgress = @Sendable (_ checkedCount: Int, _ totalCou
 /// 完整走查开始前给出整库专辑指纹的连接器(Subsonic 系),走查同时记下每首歌在哪张专辑,
 /// 之后的扫描就能按专辑增量(`SubsonicAlbumLedgerStore`)。
 protocol AlbumLedgerSignatureProviding: MusicSourceConnector {
-    /// 整库专辑指纹(专辑 id → 指纹);服务端列不全专辑时返回 nil,这次走查留不下账本。
-    func albumLedgerSignatures(onPage: AlbumLedgerPageHandler?) async throws -> [String: String]?
+    /// 每页写入待定账本，只有完整读到最后一页才返回专辑数。
+    func recordAlbumListing(ledger: SubsonicAlbumLedgerStore, generation: String, committed: String?,
+                            serverCount: Int?, onPage: AlbumLedgerPageHandler?) async throws -> Int?
 }
 
 typealias AlbumLedgerPageHandler = @MainActor @Sendable () -> Void

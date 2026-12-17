@@ -204,15 +204,26 @@ extension TVStore {
     }
 
     /// 服务端整书进度用文件路径对照。归书由目录决定，每批只查这本书的成员。
-    func forEachSpokenWordBookMember(bookID: String, sourceID: String, excludingSongID: String, _ visit: (Song) -> Void) {
-        guard let catalog = caughtUpCatalog,
+    func adoptServerSpokenWordBookProgress(
+        _ records: [String: TVServerSpokenWordProgress], around song: Song,
+        store: SpokenWordStore = .shared, isCurrent: () -> Bool
+    ) async {
+        let isABS = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
+        guard !records.isEmpty, let bookID = spokenWordBookID(forSongID: song.id), let catalog = caughtUpCatalog,
               let ids = try? catalog.spokenWordBookSongIDs(id: bookID) else { return }
+        var adopted = 0
         let batch = LibraryScale.importBatchSize
         for start in stride(from: 0, to: ids.count, by: batch) {
             let slice = Array(ids[start...].prefix(batch))
-            guard let songs = library.sourceVisibleSongs(sourceID, ids: slice) else { return }
-            for song in songs where song.id != excludingSongID { visit(song) }
+            guard !Task.isCancelled, isCurrent(),
+                  let songs = await library.sourceVisibleSongsOffTheMain(song.sourceID, ids: slice) else { return }
+            guard let count = await store.adoptServerProgressInBatches(songs, audiobookshelf: isABS, isCurrent: isCurrent, resolve: { member in
+                guard member.id != song.id, let record = records[member.filePath] else { return nil }
+                return (member.id, record.position, record.duration, record.isFinished, record.updatedAt)
+            }) else { return }
+            adopted += count
         }
+        if adopted > 0 { store.persistLocally(waitForWrite: false) }
     }
 
     func spokenWordPlaybackBook(

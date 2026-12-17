@@ -1093,9 +1093,11 @@ final class TVStore {
     @ObservationIgnored private var serverCatalogLastProbeAt: [String: Date] = [:]
     @ObservationIgnored private var pendingServerCatalogRefreshes: [String: TVServerCatalogMarker] = [:]
     @ObservationIgnored private var serverCatalogCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var checkingServerCatalogs = false
     @ObservationIgnored private var serverCatalogRetryTask: Task<Void, Never>?
     @ObservationIgnored private var didStartServerCatalogChecks = false
-    @ObservationIgnored private var serverCatalogSceneIsActive = false
+    private var serverCatalogSceneIsActive = false
+    private let audiobookUpdates = AudiobookshelfLiveUpdates()
     /// 用 Plex 账号绑定的源上次去 plex.tv 重查地址的时间。见文件末尾的扩展。
     @ObservationIgnored private var plexServerLinkAttemptAt: [String: Date] = [:]
     /// Subsonic 一族的 M4A 等容器按文件头认编码(#199):后台那一轮、正在读的开播歌、
@@ -6274,7 +6276,7 @@ extension TVStore {
                 position: progress.position,
                 duration: progress.duration,
                 isFinished: progress.isFinished,
-                updatedAt: progress.updatedAt
+                updatedAt: progress.updatedAt, audiobookshelf: source.type == .audiobookshelf
             ) {
                 plog("🎧 TV spoken word: adopted server position \(Int(progress.position))s for '\(raw.title)'")
                 // 引擎还没按起点开播(时钟在开头):开播时补的那次定位直接用服务端的位置。
@@ -6287,7 +6289,11 @@ extension TVStore {
                 self.applyPendingServerSpokenWordResumeIfNeeded()
             }
             if let bookProgress {
-                self.adoptServerSpokenWordBookProgress(bookProgress, around: raw)
+                await self.adoptServerSpokenWordBookProgress(bookProgress, around: raw) {
+                    self.nowPlaying.songID == songID && self.serverSpokenWordStateRequestID == requestID
+                }
+                guard !Task.isCancelled, self.nowPlaying.songID == songID,
+                      self.serverSpokenWordStateRequestID == requestID else { return }
                 if self.pendingSpokenWordStartOverride == nil,
                    abs(self.engine.currentTime - anchor) <= Self.serverSpokenWordResumeWindow,
                    let targetID = self.spokenWordFollowTarget() {
@@ -6302,25 +6308,9 @@ extension TVStore {
                     return
                 }
             }
+            self.serverSpokenWordStateSongID = nil
             await self.refreshServerSpokenWordIntroOutro(for: raw, source: source, credential: credential)
         }
-    }
-
-    /// 续播时整本书取回来的进度:当前这一条之外的也记进本机,书架和「在听」跟着更新。
-    private func adoptServerSpokenWordBookProgress(_ records: [String: TVServerSpokenWordProgress], around song: Song) {
-        guard !records.isEmpty, let bookID = spokenWordBookID(forSongID: song.id) else { return }
-        var adopted = 0
-        forEachSpokenWordBookMember(bookID: bookID, sourceID: song.sourceID, excludingSongID: song.id) { member in
-            guard let record = records[member.filePath] else { return }
-            if SpokenWordStore.shared.adoptServerProgress(
-                songID: member.id,
-                position: record.position,
-                duration: record.duration,
-                isFinished: record.isFinished,
-                updatedAt: record.updatedAt
-            ) { adopted += 1 }
-        }
-        if adopted > 0 { SpokenWordStore.shared.persistLocally() }
     }
 
     /// 记下本机换到这一条的时间。
@@ -6786,7 +6776,7 @@ extension TVStore {
         SpokenWordStore.shared.rememberPosition(
             position,
             duration: duration > 0 ? duration : nowPlaying.duration,
-            forSongID: songID
+            forSongID: songID, precise: library.song(id: songID).flatMap { AudiobookshelfAPIProtocol.trackReference(from: $0.filePath) } != nil
         )
         if !wasFinished { reportSpokenWordFinishedToServer(songID: songID) }
         spokenWordLocalTouchAt = Date()
@@ -6805,7 +6795,7 @@ extension TVStore {
     /// 服务端自己记进度的源(Audiobookshelf、Ting Reader):把位置也报上去,别的客户端接着听。
     private func pushServerSpokenWordPosition(songID: String, position: Double, force: Bool) {
         // 换条目后服务端那次读取回来之前不报:这时的位置可能还是本机的旧位置。
-        guard serverSpokenWordStateSongID != songID else { return }
+        guard serverSpokenWordStateSongID != songID || (force && SpokenWordStore.shared.isFinished(songID: songID)) else { return }
         guard let song = library.song(id: songID),
               let source = source(id: song.sourceID),
               source.type == .audiobookshelf || source.type == .tingReader else { return }
@@ -6813,8 +6803,7 @@ extension TVStore {
         lastServerSpokenWordPositionPush = position
         let isFinished = SpokenWordStore.shared.isFinished(songID: songID)
         // 听完后重听:服务端仍记听完,重听到哪里只留在本机和 iCloud;听到结尾那一次照常报。
-        if isFinished, song.duration > 0,
-           position < song.duration - SpokenWordProgressPolicy.completionTailThreshold { return }
+        if isFinished, SpokenWordStore.shared.position(forSongID: songID) != nil { return }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         Task {
             if source.type == .tingReader {
@@ -7290,6 +7279,7 @@ extension TVStore {
             let wasFinished = SpokenWordStore.shared.isFinished(songID: endedID)
             SpokenWordStore.shared.markFinished(true, songIDs: [endedID])
             if !wasFinished { reportSpokenWordFinishedToServer(songID: endedID) }
+            pushServerSpokenWordPosition(songID: endedID, position: duration > 0 ? duration : nowPlaying.duration, force: true)
             spokenWordPositionArmed = false
             if shouldStopForSleep(afterEnding: endedID) {
                 plog("🎧 TV sleep: stopped at the end of '\(nowPlaying.title)'")
@@ -9553,20 +9543,7 @@ extension TVNowPlaying {
 
 // MARK: - 服务器曲库变化检查
 
-/// 电视自己扫过的整库型服务器源(媒体服务器、Subsonic 系、飞牛、道理鱼、Songloft、
-/// 群晖 Audio Station)有没有变:和手机同一套一两个小请求,变了才整源重扫。
-/// 手机同步来的源不在此列 —— 它们的曲库跟着手机的快照走。
-private struct TVServerCatalogMarker: Codable, Sendable {
-    var identityFingerprint: String
-    var lastAppliedServerScanAt: Date?
-    var itemCount: Int64?
-    var contentRevision: String?
-    var changeWindowStart: Date?
-    var lastCheckedAt: Date
-}
-
 extension TVStore {
-    private static let serverCatalogMarkersKey = "tv.serverCatalogAutoRefresh.v1"
     /// 启动后先让同步、首页和续播跑完,再占网络。
     private static let serverCatalogLaunchDelay: Duration = .seconds(8)
     /// 发现有变化但正在播放或已有扫描时,隔这么久再看一次。
@@ -9576,6 +9553,27 @@ extension TVStore {
     func startServerCatalogAutoRefresh() {
         guard !didStartServerCatalogChecks else { return }
         didStartServerCatalogChecks = true
+        audiobookUpdates.observe(sources: { [weak self] in
+            guard let self, serverCatalogSceneIsActive else { return [] }
+            return sourcesStore.sources.filter { $0.type == .audiobookshelf && isServerCatalogCheckable($0) }
+        }, connection: { [weak self] source in
+            guard let self else { throw CancellationError() }
+            let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
+            let client = try await scanner.withRoutedSource(source) { route in
+                let client = AudiobookshelfServiceClient(source: route, credential: credential)
+                _ = try await client.validateConnection()
+                return client
+            }
+            return (client, nil)
+        }, refresh: { [weak self] source, event in
+            guard let self, serverCatalogSceneIsActive, isServerCatalogCheckable(source) else { return true }
+            guard !isPlaying, activeScanSourceID == nil, serverCatalogCheckTask == nil, canMutateLibrary else { return false }
+            guard !checkingServerCatalogs else { return false }
+            if case .changed(let ids) = event { scanner.audiobookEventHints[source.id] = ids }
+            let started = Date()
+            await checkServerCatalogs(liveID: source.id, force: event != .connected)
+            return (serverCatalogMarkers?[source.id]?.lastCheckedAt ?? .distantPast) >= started
+        })
         serverCatalogSceneIsActive = true
         Task { @MainActor [weak self] in await self?.tingReaderProgressSync.refresh() }
         // 先让用账号绑定的 Plex 源跟上服务器的新地址，目录检查要等 8 秒才开始。
@@ -9606,15 +9604,19 @@ extension TVStore {
             && !locallyRemovedSourceIDs.contains(source.id)
     }
 
-    private func checkServerCatalogs() async {
-        var markers = serverCatalogMarkers ?? loadServerCatalogMarkers()
+    private func checkServerCatalogs(liveID: String? = nil, force: Bool = false) async {
+        guard !checkingServerCatalogs else { return }
+        checkingServerCatalogs = true
+        var markers = serverCatalogMarkers ?? TVServerCatalogMarker.load(from: defaults)
         defer {
+            checkingServerCatalogs = false
             if !pendingServerCatalogRefreshes.isEmpty { scheduleServerCatalogRetry() }
         }
-        for source in sourcesStore.sources where isServerCatalogCheckable(source) {
+        for source in sourcesStore.sources where isServerCatalogCheckable(source) && (liveID == nil || source.id == liveID) {
             guard !Task.isCancelled, serverCatalogSceneIsActive else { return }
-            if let pending = pendingServerCatalogRefreshes[source.id] {
+            if liveID == nil, let pending = pendingServerCatalogRefreshes[source.id] {
                 await refreshServerCatalogIfIdle(source, pending: pending)
+                markers = serverCatalogMarkers ?? markers
                 continue
             }
             let identity = serverCatalogIdentity(for: source)
@@ -9622,7 +9624,7 @@ extension TVStore {
             let lastAsked = [marker?.lastCheckedAt, serverCatalogLastProbeAt[source.id]]
                 .compactMap { $0 }
                 .max()
-            if let lastAsked,
+            if liveID == nil, let lastAsked,
                Date().timeIntervalSince(lastAsked) < ServerCatalogAutoRefreshPolicy.checkCooldown {
                 continue
             }
@@ -9638,7 +9640,7 @@ extension TVStore {
                 continue
             }
             let checkedAt = Date()
-            guard let current = sourcesStore.source(id: source.id),
+            guard !Task.isCancelled, serverCatalogSceneIsActive, let current = sourcesStore.source(id: source.id),
                   isServerCatalogCheckable(current),
                   serverCatalogIdentity(for: current) == identity else { continue }
             let decision = ServerCatalogRefreshPolicy.decision(
@@ -9667,10 +9669,11 @@ extension TVStore {
                 lastCheckedAt: checkedAt
             )
             let identityChanged = markers[source.id] != nil && marker == nil
-            guard identityChanged || decision == .refresh else {
+            let needsBaseline = current.type == .audiobookshelf && marker?.contentRevision == nil
+            guard force || needsBaseline || identityChanged || decision == .refresh else {
                 markers[source.id] = next
                 serverCatalogMarkers = markers
-                persistServerCatalogMarkers(markers)
+                TVServerCatalogMarker.persist(markers, to: defaults)
                 continue
             }
             plog("🔄 TV \(current.name): server catalogue changed; refreshing")
@@ -9690,14 +9693,15 @@ extension TVStore {
         let scannedBefore = source.lastScannedAt
         _ = await runServerCatalogScan(source: source)
         pendingServerCatalogRefreshes.removeValue(forKey: source.id)
-        guard let after = sourcesStore.source(id: source.id),
+        guard source.type != .audiobookshelf || !scanner.catalogDriftObserved,
+              let after = sourcesStore.source(id: source.id),
               let scannedAfter = after.lastScannedAt,
               scannedAfter != scannedBefore,
               serverCatalogIdentity(for: after) == pending.identityFingerprint else { return }
-        var markers = serverCatalogMarkers ?? loadServerCatalogMarkers()
+        var markers = serverCatalogMarkers ?? TVServerCatalogMarker.load(from: defaults)
         markers[source.id] = pending
         serverCatalogMarkers = markers
-        persistServerCatalogMarkers(markers)
+        TVServerCatalogMarker.persist(markers, to: defaults)
     }
 
     private func scheduleServerCatalogRetry() {
@@ -9711,7 +9715,6 @@ extension TVStore {
         }
     }
 
-    /// 和手机端同样的一两个小请求,不走查目录。
     private func serverCatalogChangeStatus(
         for source: MusicSource,
         changedSince: Date?
@@ -9732,14 +9735,7 @@ extension TVStore {
             let client = DaoLiYuServiceClient(source: source, credential: credential)
             return totalOnly(try await client.trackPage(skip: 0, take: 1).total)
         case .audiobookshelf:
-            let client = AudiobookshelfServiceClient(source: source, credential: credential)
-            let excluded = Set(source.excludedServerLibraryIDs)
-            let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
-            let snapshot = try await client.catalogSnapshot(libraries: libraries)
-            return ServerCatalogScanStatus(
-                isScanning: false, itemCount: Int64(snapshot.itemCount),
-                lastCompletedScanAt: nil, contentRevision: snapshot.contentRevision
-            )
+            return try await scanner.audiobookshelfStatus(for: source, credential: credential)
         case .tingReader:
             // 统计不分账号,只拿书数、章节数与总时长当内容指纹;它是公开接口,不用登录。
             let stats = try await TingReaderServiceClient(source: source, credential: credential).catalogStats()
@@ -9781,22 +9777,7 @@ extension TVStore {
         }
     }
 
-    private func loadServerCatalogMarkers() -> [String: TVServerCatalogMarker] {
-        guard let data = defaults.data(forKey: Self.serverCatalogMarkersKey) else { return [:] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let markers = (try? decoder.decode([String: TVServerCatalogMarker].self, from: data)) ?? [:]
-        serverCatalogMarkers = markers
-        return markers
-    }
 
-    private func persistServerCatalogMarkers(_ markers: [String: TVServerCatalogMarker]) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(markers) {
-            defaults.set(data, forKey: Self.serverCatalogMarkersKey)
-        }
-    }
 }
 
 // MARK: - Plex 账号绑定的线路刷新

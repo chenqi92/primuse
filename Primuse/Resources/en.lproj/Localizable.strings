@@ -4601,8 +4601,8 @@
 "server_auto_refresh_description" = "When Primuse opens, comes back to the foreground or you refresh, it checks the server's library and syncs the local catalog only when server content has changed. It does not start a server scan.";
 "source_auto_refresh_description" = "When enabled, incrementally scan selected folders on launch or return to the foreground, using the selected interval. Local folders also update when files change.";
 "source_auto_refresh_interval" = "Refresh Interval";
-"server_scan_on_launch" = "Request Full Server Scan on Launch";
-"server_scan_on_launch_description" = "Ask the server to run a full library scan when Primuse launches. An administrator account is required; unsupported or denied requests fall back to a status-only refresh.";
+"server_scan_on_launch" = "Request Quick Server Scan on Launch";
+"server_scan_on_launch_description" = "Ask the server to check for library changes when Primuse launches. Requires administrator privileges. If the server doesn’t support this or you lack permission, Primuse only checks the scan status.";
 "server_refresh_menu_item" = "Check Sources for Updates";
 "server_refresh_found_changes_format" = "Refreshing %@";
 "server_refresh_already_scanning" = "Sources are already syncing";

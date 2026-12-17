@@ -215,7 +215,7 @@ extension AudioPlayerService {
                     position: progress.position,
                     duration: progress.duration,
                     isFinished: progress.isFinished,
-                    updatedAt: progress.updatedAt
+                    updatedAt: progress.updatedAt, audiobookshelf: AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
                ) {
                 // 服务端更新:时钟还没走起来就重新上膛,首个 tick 跳过去。
                 // 听完的一条也可能带着重听的位置,有位置就跳。
@@ -230,7 +230,9 @@ extension AudioPlayerService {
                 plog("🎧 Spoken word: adopted server position \(Int(progress.position))s for '\(song.title)'")
             }
             if let bookProgress {
-                self.adoptServerSpokenWordBookProgress(bookProgress, around: song)
+                await self.adoptServerSpokenWordBookProgress(bookProgress, around: song, requestID: requestID)
+                guard !Task.isCancelled, self.currentSong?.id == songID,
+                      self.serverSpokenWordStateRequestID == requestID else { return }
                 if followsServer,
                    abs(self.currentTime - anchor) <= Self.serverSpokenWordResumeWindow,
                    let target = self.spokenWordFollowTarget() {
@@ -246,6 +248,7 @@ extension AudioPlayerService {
                     return
                 }
             }
+            self.serverSpokenWordStateSongID = nil
             await self.refreshServerSpokenWordIntroOutro(for: song, allowsIntroSeek: followsServer)
             let chapters = await manager.fetchServerChapters(for: song)
             guard !Task.isCancelled, self.currentSong?.id == songID,
@@ -302,7 +305,7 @@ extension AudioPlayerService {
     }
 
     /// 续播时整本书取回来的进度:当前这一条之外的也记进本机,书架和「在听」跟着更新。
-    private func adoptServerSpokenWordBookProgress(_ records: [ServerListeningProgress], around song: Song) {
+    private func adoptServerSpokenWordBookProgress(_ records: [ServerListeningProgress], around song: Song, requestID: UUID) async {
         guard !records.isEmpty else { return }
         let bookID = spokenWordBookID(for: song)
         guard let members = catalogBookMembers(of: song, bookID: bookID) else { return }
@@ -310,18 +313,12 @@ extension AudioPlayerService {
             members.lazy.filter { $0.sourceID == song.sourceID }.map { ($0.filePath, $0.id) },
             uniquingKeysWith: { first, _ in first }
         )
-        var adopted = 0
-        for record in records where record.songPath != song.filePath {
-            guard let songID = idsByPath[record.songPath] else { continue }
-            if SpokenWordStore.shared.adoptServerProgress(
-                songID: songID,
-                position: record.position,
-                duration: record.duration,
-                isFinished: record.isFinished,
-                updatedAt: record.updatedAt
-            ) { adopted += 1 }
-        }
-        if adopted > 0 { SpokenWordStore.shared.persistLocally() }
+        let store = SpokenWordStore.shared
+        guard let adopted = await store.adoptListeningProgress(
+            records, songIDsByPath: idsByPath, excludingPath: song.filePath,
+            isCurrent: { self.currentSong?.id == song.id && self.serverSpokenWordStateRequestID == requestID }
+        ), adopted > 0 else { return }
+        store.persistLocally(waitForWrite: false)
     }
 
     /// 当前这本书在别的设备上(从服务端同步回来的)比本机最后一次动当前这一条更晚被听过的那一条,
@@ -485,11 +482,10 @@ extension AudioPlayerService {
     /// 把位置报给服务端。本机每 15 秒存一次,服务端 30 秒一次;暂停、切换、退后台那几次立刻报。
     /// 换条目后服务端那次读取回来之前不报:这时的位置可能还是本机的旧位置。
     func pushServerSpokenWordPosition(song: Song, position: TimeInterval, duration: TimeInterval, force: Bool) {
-        guard let manager = sourceManager, serverSpokenWordStateSongID != song.id else { return }
         let isFinished = SpokenWordStore.shared.isFinished(songID: song.id)
+        guard let manager = sourceManager, serverSpokenWordStateSongID != song.id || (force && isFinished) else { return }
         // 听完后重听:服务端仍记听完,重听到哪里只留在本机和 iCloud;听到结尾那一次照常报。
-        if isFinished, duration > 0,
-           position < duration - SpokenWordProgressPolicy.completionTailThreshold { return }
+        if isFinished, SpokenWordStore.shared.position(forSongID: song.id) != nil { return }
         if !force, abs(position - lastServerSpokenWordPositionPush) < Self.serverSpokenWordPushInterval { return }
         lastServerSpokenWordPositionPush = position
         Task {
@@ -612,7 +608,7 @@ extension AudioPlayerService {
         SpokenWordStore.shared.rememberPosition(
             position,
             duration: resolvedDuration,
-            forSongID: song.id
+            forSongID: song.id, precise: AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
         )
         // 播到了结尾那一段，这一下把它记成了听完。
         if !wasFinished, SpokenWordStore.shared.isFinished(songID: song.id) {

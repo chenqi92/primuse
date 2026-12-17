@@ -284,28 +284,40 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     }
 
     public func remove(_ path: String, kind: Kind? = nil, recordRemoval: Bool = false) throws {
+        try remove(paths: [path], kind: kind, recordRemoval: recordRemoval)
+    }
+
+    /// 每批只同步一次日志。缺失的缓存不产生下载记录，也不抹掉已有的手动移除标记。
+    public func remove(paths: Set<String>, kind: Kind? = nil, recordRemoval: Bool = false) throws {
+        guard !paths.isEmpty else { return }
         try locked {
             try load()
-            let hadDownload = index.artifacts[path] != nil
-            let kinds = kind.map { [$0.rawValue] } ?? index.artifacts[path].map { Array($0.keys) } ?? []
-            for key in kinds {
-                guard let artifact = index.artifacts[path]?[key] else { continue }
-                if let url = safeURL(artifact.relativePath), FileManager.default.fileExists(atPath: url.path) {
-                    try coordinateWrite(url, options: .forDeleting) { coordinated in
-                        try FileManager.default.removeItem(at: coordinated)
-                    }
+            var changed = Set<String>()
+            var failure: Error?
+            for path in paths {
+                let keys = kind.map { [$0.rawValue] } ?? index.artifacts[path].map { Array($0.keys) } ?? []
+                for key in keys {
+                    guard let artifact = index.artifacts[path]?[key] else { continue }
+                    do {
+                        if let url = safeURL(artifact.relativePath), FileManager.default.fileExists(atPath: url.path) {
+                            try coordinateWrite(url, options: .forDeleting) { coordinated in
+                                try FileManager.default.removeItem(at: coordinated)
+                            }
+                        }
+                        index.artifacts[path]?[key] = nil
+                        changed.insert(path)
+                    } catch { failure = error }
                 }
-                index.artifacts[path]?[key] = nil
-            }
-            if index.artifacts[path]?.isEmpty == true { index.artifacts[path] = nil }
-            if kind == nil {
+                if index.artifacts[path]?.isEmpty == true { index.artifacts[path] = nil }
+                guard kind == nil else { continue }
                 if recordRemoval {
-                    if hadDownload { index.externallyRemoved.insert(path) }
-                } else {
-                    index.externallyRemoved.remove(path)
+                    if changed.contains(path), index.artifacts[path] == nil { index.externallyRemoved.insert(path) }
+                } else if index.externallyRemoved.remove(path) != nil {
+                    changed.insert(path)
                 }
             }
-            try persist(paths: [path])
+            try persist(paths: changed)
+            if let failure { throw failure }
         }
     }
 

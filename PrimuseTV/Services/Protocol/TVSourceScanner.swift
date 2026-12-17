@@ -1052,7 +1052,8 @@ final class TVSourceScanner {
     var metadataIssueCount = 0
     var needsTwoFactor = false
     /// Set by a server-catalogue walk that saw the catalogue move under it.
-    @ObservationIgnored private var catalogDriftObserved = false
+    @ObservationIgnored var catalogDriftObserved = false
+    @ObservationIgnored var audiobookEventHints: [String: Set<String>] = [:]
     private let metadataInspections: TVMetadataInspectionStore
     @ObservationIgnored var readingEnvironment: (Bool) -> MetadataReadingEnvironment
     @ObservationIgnored private let readingMode: () -> MetadataReadingMode
@@ -1493,7 +1494,13 @@ extension TVSourceScanner {
                 }
             } else if source.type == .audiobookshelf {
                 _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanAudiobookshelf(source: routedSource, credential: credential, onSong: accept)
+                    try await self.scanAudiobookshelf(
+                        source: routedSource, credential: credential, existing: existingSongs, reread: rereadMetadata,
+                        keep: { song in
+                            if discoveredIDs.insert(song.id).inserted { songOrder.append(song.id) }
+                            songsByID[song.id] = song
+                        }, onSong: accept
+                    )
                 }
             } else if source.type == .tingReader {
                 _ = try await withRoutedSource(source) { routedSource in
@@ -2767,85 +2774,6 @@ extension TVSourceScanner {
         return songs
     }
 
-    /// Audiobookshelf:按资料库翻页,每本书的每个文件、每个播客的每一集各是一首歌。
-    private func scanAudiobookshelf(
-        source: MusicSource,
-        credential: SourceCredential?,
-        onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
-        let client = AudiobookshelfServiceClient(source: source, credential: credential)
-        let excluded = Set(source.excludedServerLibraryIDs)
-        let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
-        let pageSize = AudiobookshelfServiceClient.pageSize
-        var songs: [Song] = []
-        var items: [String: AudiobookshelfCatalogItem] = [:]
-        var songIDsByPath: [String: String] = [:]
-        for library in libraries {
-            var page = 0
-            var received = 0
-            var walk = CatalogWalkDriftTracker()
-            defer { if walk.driftObserved { catalogDriftObserved = true } }
-            while true {
-                try Task.checkCancellation()
-                let result = try await client.libraryItemsPage(libraryID: library.id, page: page, limit: pageSize)
-                try Task.checkCancellation()
-                walk.observeTotal(result.total)
-                // 有书的详情没取回来:这一轮不完整,只加不删。
-                if result.unexpandedItemCount > 0 { catalogDriftObserved = true }
-                guard result.rawCount <= pageSize else {
-                    throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
-                }
-                if result.rawCount == 0 {
-                    _ = walk.isFinished(offset: received, rawCount: 0, pageSize: pageSize)
-                    break
-                }
-                for item in result.items {
-                    try Task.checkCancellation()
-                    guard walk.admit(item.id) else { continue }
-                    items[item.id] = item
-                    let chapters = await Task.detached(priority: .utility) { item.makeSongs(sourceID: source.id) }.value
-                    for song in chapters {
-                        songs.append(song)
-                        songIDsByPath[song.filePath] = song.id
-                        try await onSong(song)
-                        indexed = songs.count
-                        currentFile = song.title
-                    }
-                }
-                received += result.rawCount
-                guard SubsonicCatalogPagingPolicy.isWithinSongLimit(received) else {
-                    throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.pageOverflow"))
-                }
-                if walk.isFinished(offset: received, rawCount: result.rawCount, pageSize: pageSize) { break }
-                page += 1
-            }
-        }
-        await adoptAudiobookshelfProgress(client: client, items: items, songIDsByPath: songIDsByPath)
-        return songs
-    }
-
-    /// 服务端记的进度(别的客户端听到的位置)带回本机;读不到就算了,不影响扫描。
-    private func adoptAudiobookshelfProgress(
-        client: AudiobookshelfServiceClient,
-        items: [String: AudiobookshelfCatalogItem],
-        songIDsByPath: [String: String]
-    ) async {
-        guard !items.isEmpty, let progress = try? await client.mediaProgress(), !progress.isEmpty else { return }
-        let entries = await Task.detached(priority: .utility) {
-            var entries: [SpokenWordStore.ServerProgress] = []
-            for record in progress {
-                guard let stamp = record.lastUpdate, let item = items[record.libraryItemID] else { continue }
-                for track in item.trackProgress(from: record) {
-                    let path = AudiobookshelfAPIProtocol.trackPath(itemID: item.id, kind: track.kind, fileExtension: track.fileExtension)
-                    guard let songID = songIDsByPath[path] else { continue }
-                    entries.append((songID, track.position, track.duration, track.isFinished, stamp))
-                }
-            }
-            return entries
-        }.value
-        await Self.adoptListeningProgress(entries, service: "Audiobookshelf")
-    }
-
     /// Ting Reader:书目一次取全,再逐本取章节;一章是一首歌。章节列表里带着当前账号每章的位置,
     /// 顺手带回本机。
     private func scanTingReader(
@@ -2888,7 +2816,7 @@ extension TVSourceScanner {
         let batchSize = 128
         for start in stride(from: 0, to: entries.count, by: batchSize) {
             guard !Task.isCancelled else { break }
-            adopted += store.adoptServerProgress(entries[start..<min(start + batchSize, entries.count)])
+            adopted += store.adoptServerProgress(entries[start..<min(start + batchSize, entries.count)], audiobookshelf: service == "Audiobookshelf")
             await Task.yield()
         }
         if adopted > 0 { plog("TV adopted \(adopted) \(service) listening position(s)") }

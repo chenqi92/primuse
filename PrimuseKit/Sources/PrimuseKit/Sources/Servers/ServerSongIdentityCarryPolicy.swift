@@ -160,11 +160,20 @@ public enum SubsonicSongIdentityCarryPolicy {
         paths: [String],
         canonicalID: (String) -> String
     ) -> [String: String] {
+        songIDsByServerSongID(entries: zip(ids, paths), matching: nil, canonicalID: canonicalID)
+    }
+
+    /// 增量只为本轮涉及的服务端 ID 保留映射，同时仍检测同一 ID 被多个本机条目占用的情况。
+    public static func songIDsByServerSongID(
+        entries: some Sequence<(String, String)>, matching: Set<String>?,
+        canonicalID: (String) -> String
+    ) -> [String: String] {
+        if matching?.isEmpty == true { return [:] }
         var result: [String: String] = [:]
-        result.reserveCapacity(ids.count)
+        result.reserveCapacity(matching?.count ?? entries.underestimatedCount)
         var ambiguous = Set<String>()
         func claim(_ key: String, for songID: String) {
-            guard !ambiguous.contains(key) else { return }
+            guard matching?.contains(key) != false, !ambiguous.contains(key) else { return }
             if let current = result[key], current != songID {
                 result[key] = nil
                 ambiguous.insert(key)
@@ -172,7 +181,7 @@ public enum SubsonicSongIdentityCarryPolicy {
                 result[key] = songID
             }
         }
-        for (songID, filePath) in zip(ids, paths) {
+        for (songID, filePath) in entries {
             guard let serverID = serverSongID(fromPath: filePath) else { continue }
             claim(serverID, for: songID)
             let canonical = canonicalID(serverID)

@@ -138,10 +138,13 @@ struct SpokenWordSyncPolicyTests {
         // The oldest mark is the one the cap drops; its replay is recent.
         finished["s0"] = .init(value: true, stamp: at(1))
         let state = SpokenWordSyncState(positions: ["s0": position(100, at(5_000))], finished: finished)
-        for kept in [Policy.retained(state, now: at(6_000)), Policy.pruned(state, now: at(6_000))] {
-            #expect(kept.finished["s0"] == nil)
-            #expect(kept.positions["s0"] == nil)
-        }
+        let local = Policy.retained(state, now: at(6_000))
+        #expect(local.finished["s0"]?.value == true)
+        #expect(local.positions["s0"] == state.positions["s0"])
+        let upload = Policy.pruned(state, now: at(6_000))
+        #expect(upload.finished["s0"] == nil)
+        #expect(upload.positions["s0"] == nil)
+        #expect(Policy.merge(local, upload) == local)
     }
 
     @Test func tieBreakIsCommutative() {

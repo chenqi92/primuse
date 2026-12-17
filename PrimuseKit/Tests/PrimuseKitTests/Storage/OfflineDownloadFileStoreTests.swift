@@ -170,6 +170,26 @@ final class OfflineDownloadFileStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: downloaded.path))
     }
 
+    func testBulkRemovalKeepsOtherBooksAndSkipsUnmanagedFilesAfterRestart() throws {
+        let index = root.appendingPathComponent("Private/index.json")
+        let original = try store.publish(audio(), for: path, kind: .original)
+        let compact = try store.publish(audio("test.m4a"), for: path, kind: .compact)
+        let other = try store.publish(audio("other.mp3"), for: "other", kind: .original)
+        let journal = index.appendingPathExtension("journal")
+        let before = try Data(contentsOf: journal)
+        let missing = Set((0..<5200).map { "empty/\($0).mp3" })
+        try store.remove(paths: missing, recordRemoval: true)
+        XCTAssertEqual(try Data(contentsOf: journal), before)
+        try store.remove(paths: missing.union([path]), recordRemoval: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: compact.path))
+        let reopened = OfflineDownloadFileStore(directory: store.directory, indexURL: index)
+        XCTAssertTrue(reopened.wasExternallyRemoved(path))
+        XCTAssertFalse(reopened.wasExternallyRemoved("empty/1.mp3"))
+        XCTAssertEqual(reopened.fileURL(for: "other", kind: .original), other)
+        XCTAssertEqual(try reopened.paths(), ["other"])
+    }
+
     func testCheckpointAndFollowingJournalBothSurviveRestart() throws {
         let cached = try audio()
         for _ in 0..<256 { try store.publish(cached, for: path, kind: .original) }

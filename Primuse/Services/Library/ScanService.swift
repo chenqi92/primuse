@@ -4295,7 +4295,7 @@ extension ScanService {
             let knownEntries = Array(zip(catalogStart.start.ids, catalogStart.start.paths))
             let changes = try await connector.songCatalogChanges(
                 since: marker,
-                knownEntries: knownEntries,
+                knownEntries: knownEntries, index: previousState.index,
                 progress: { [weak self] checkedCount, totalCount in
                     Task { @MainActor in
                         self?.publishCatalogCheckProgress(
@@ -4370,9 +4370,10 @@ extension ScanService {
                 plog("🗑️ \(source.name): removing \(deletionPlan.confirmedDeletionSongIDs.count) song(s) the server no longer lists")
             }
 
-            // This pass only saw part of the catalogue, so its folder rows are
-            // merged into the committed topology instead of replacing it.
             var mergedIndex = previousState.index
+            if source.type == .audiobookshelf {
+                for id in deletionPlan.confirmedDeletionSongIDs { mergedIndex["hierarchy-song:\(id)"] = nil }
+            }
             for item in changes.hierarchyItems {
                 mergedIndex[item.stableKey] = item
             }
@@ -4438,10 +4439,7 @@ extension ScanService {
             }
             return true
         } catch PagedSongCatalogError.unavailable {
-            // The connector said it cannot answer incrementally — Plex has no
-            // usable change filter, and a server that ignores the one Jellyfin
-            // and Emby take reports it here too. This is the designed answer,
-            // not a failure, so it walks the catalogue without a warning.
+            // Incomplete baselines and unsupported change filters take the verified paged path.
             return fenceIsValid() ? false : true
         } catch {
             // Every other failure — an unreadable answer, a moved catalogue, a

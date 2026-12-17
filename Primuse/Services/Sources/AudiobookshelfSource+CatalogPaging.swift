@@ -114,7 +114,10 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         var songs: [ConnectorScannedSong] = []
         for row in chosen {
             guard let item = row.needsExpandedFetch ? expansion.items[row.id] : row else { continue }
-            songs.append(contentsOf: scannedSongs(for: item, in: library))
+            if let count = row.reportedSongCount, item.reportedSongCount != count {
+                libraryMoved = true
+            }
+            songs.append(contentsOf: scannedSongs(for: item, in: library, signature: row.catalogSignature(in: library)))
         }
         let nextOffset = AudiobookshelfCatalogPaging.nextOffset(
             after: offset, itemCount: chosen.count, totalItems: AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
