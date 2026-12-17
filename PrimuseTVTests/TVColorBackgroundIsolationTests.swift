@@ -77,34 +77,57 @@ final class TVColorBackgroundIsolationTests: XCTestCase {
 
 @MainActor
 final class TVLyricsBackdropTests: XCTestCase {
-    func testSofteningFollowsLyricsAndLeavesArtworkColumnSharp() throws {
+    func testSofteningPreservesDetailAcrossTheLyricsColumn() throws {
         let artwork = try stripes()
         let soft = try XCTUnwrap(PlayerBackdropImaging.softenedBackdrop(from: artwork))
-        func contrast(lyrics: Bool, music: Bool = true) throws -> (left: Int, right: Int) {
-            let view = TVBackdropImageLayer(
-                image: artwork, softenedImage: soft, lyricsOpacity: TVLyricsBackdrop.opacity(hasLyrics: lyrics, isMusic: music),
-                luminance: 0.2, isLight: false, strength: 1
-            ).frame(width: 400, height: 200)
-            let bitmap = try XCTUnwrap(ImageRenderer(content: view).cgImage)
-            var samples = [UInt8](repeating: 0, count: 400)
-            try samples.withUnsafeMutableBytes { bytes in
-                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 400, height: 1, bitsPerComponent: 8,
-                                                       bytesPerRow: 400, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-                context.draw(bitmap, in: CGRect(x: 0, y: 0, width: 400, height: 1))
-            }
-            func span(_ range: Range<Int>) -> Int {
-                Int(samples[range].max() ?? 0) - Int(samples[range].min() ?? 0)
-            }
-            return (span(24..<104), span(296..<376))
+        func contrast(_ samples: [UInt8], at x: Int) -> Int {
+            let band = samples[(x - 12)..<(x + 12)]
+            return Int(band.max() ?? 0) - Int(band.min() ?? 0)
         }
-        let music = try contrast(lyrics: true)
-        let instrumental = try contrast(lyrics: false)
-        let spoken = try contrast(lyrics: true, music: false)
-        XCTAssertGreaterThan(music.left, 75)
-        XCTAssertLessThan(music.right, music.left / 4)
-        XCTAssertGreaterThan(instrumental.right, music.left / 2)
-        XCTAssertEqual(spoken.left, spoken.right, accuracy: 3)
-        XCTAssertEqual(spoken.left, music.left, accuracy: 3)
+        let music = try centerRow(artwork, soft: soft)
+        let instrumental = try centerRow(artwork, soft: soft, lyrics: false)
+        let spoken = try centerRow(artwork, soft: soft, music: false)
+        let left = contrast(music, at: 80)
+        let middle = contrast(music, at: 200)
+        let right = contrast(music, at: 300)
+        XCTAssertGreaterThan(left, 75)
+        XCTAssertEqual(left, contrast(spoken, at: 80), accuracy: 3)
+        XCTAssertLessThan(middle, left - 10)
+        XCTAssertGreaterThan(middle, right + 10)
+        XCTAssertGreaterThan(right, left / 3)
+        XCTAssertLessThan(right, left * 2 / 3)
+        XCTAssertGreaterThan(contrast(music, at: 376), left / 3)
+        XCTAssertGreaterThan(contrast(instrumental, at: 300), left * 3 / 4)
+        XCTAssertEqual(contrast(spoken, at: 300), left, accuracy: 3)
+    }
+
+    func testLyricsGainLocalContrastOnBothAppearances() throws {
+        let gray = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 400, height: 200)).image { renderer in
+            UIColor.gray.setFill()
+            renderer.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        }.cgImage)
+        let dark = try centerRow(gray, soft: gray)
+        let light = try centerRow(gray, soft: gray, isLight: true)
+        XCTAssertLessThan(Int(dark[288]), Int(dark[80]) - 12)
+        XCTAssertGreaterThan(Int(light[288]), Int(light[80]) + 12)
+        XCTAssertLessThan(dark[288], dark[392])
+        XCTAssertGreaterThan(light[288], light[392])
+    }
+
+    private func centerRow(_ artwork: CGImage, soft: CGImage, lyrics: Bool = true,
+                           music: Bool = true, isLight: Bool = false) throws -> [UInt8] {
+        let view = TVBackdropImageLayer(
+            image: artwork, softenedImage: soft, lyricsOpacity: TVLyricsBackdrop.opacity(hasLyrics: lyrics, isMusic: music),
+            luminance: 0.2, isLight: isLight, strength: 1
+        ).frame(width: 400, height: 200)
+        let bitmap = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+        var samples = [UInt8](repeating: 0, count: 400)
+        try samples.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 400, height: 1, bitsPerComponent: 8,
+                                                   bytesPerRow: 400, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            context.draw(bitmap, in: CGRect(x: 0, y: -100, width: 400, height: 200))
+        }
+        return samples
     }
 
     func testRotatingArtPairsEachCachedOriginalWithItsOwnSoftImage() async throws {

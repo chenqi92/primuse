@@ -243,11 +243,15 @@ final class TVStartupOffMainReadTests: XCTestCase {
         let details = await store.loadSpokenWordBook(lastCard, kind: .books)
         XCTAssertEqual(details?.items.map(\.id), later.suffix(2).map(\.id))
         XCTAssertEqual(store.spokenWordPlaybackBook(id: id, kind: .books).book, details)
-        var otherChapters: [String] = []
-        store.forEachSpokenWordBookMember(bookID: id, sourceID: Self.sourceID, excludingSongID: last.id) {
-            otherChapters.append($0.id)
-        }
-        XCTAssertEqual(otherChapters, [later[later.count - 2].id])
+        let other = later[later.count - 2]
+        let otherProgress = SpokenWordStore(storeURL: fixture.directory.appendingPathComponent("other-progress.json"))
+        defer { otherProgress.persistLocally() }
+        let heard = TVServerSpokenWordProgress(position: 600, duration: 600, isFinished: true, updatedAt: Date())
+        await store.adoptServerSpokenWordBookProgress(
+            [last.filePath: heard, other.filePath: heard, split[0].filePath: heard],
+            around: last, store: otherProgress, isCurrent: { true }
+        )
+        XCTAssertEqual(otherProgress.finishedAt, [other.id: heard.updatedAt])
         progress.clearPosition(forSongID: last.id)
         progress.rememberPosition(120, duration: 600, forSongID: split[159].id)
         defer { progress.clearPosition(forSongID: split[159].id) }
@@ -314,10 +318,12 @@ final class TVStartupOffMainReadTests: XCTestCase {
         XCTAssertLessThan(updates, 100)
         XCTAssertEqual(progress.position(forSongID: "local"), local)
         XCTAssertNil(progress.remoteListeningChange(forSongID: "local"))
-        XCTAssertEqual(progress.finishedAt.count, SpokenWordProgressPolicy.maximumRememberedItems * 4)
-        XCTAssertNil(progress.finishedAt["chapter-0"])
+        XCTAssertEqual(progress.finishedAt.count, count)
+        XCTAssertNotNil(progress.finishedAt["chapter-0"])
         XCTAssertNotNil(progress.finishedAt["chapter-\(count - 1)"])
         XCTAssertEqual(progress.position(forSongID: "resume")?.position, 175)
+        await TVSourceScanner.adoptListeningProgress(records, service: "Fixture", store: progress)
+        XCTAssertEqual(progress.revision, revision + updates, "再次同步不应重复发布已经保存的章节")
         XCTAssertFalse(progress.adoptServerProgress(songID: "resume", position: 175, duration: 600,
                                                     isFinished: false, updatedAt: stamp))
         XCTAssertTrue(progress.adoptServerProgress(songID: "local", position: 150, duration: 600,
@@ -327,6 +333,9 @@ final class TVStartupOffMainReadTests: XCTestCase {
         let reloaded = SpokenWordStore(storeURL: url)
         XCTAssertEqual(reloaded.remoteListeningChange(forSongID: "local"), local.updatedAt)
         XCTAssertEqual(reloaded.position(forSongID: "resume")?.position, 175)
+        let boundary: [SpokenWordStore.ServerProgress] = [("resume", 0, 600, false, stamp.addingTimeInterval(1))]
+        await TVSourceScanner.adoptListeningProgress(boundary, service: "Audiobookshelf", store: reloaded)
+        XCTAssertEqual(reloaded.position(forSongID: "resume")?.position, 0)
     }
 
     private struct BookDirectories: TVDirectoryLister {

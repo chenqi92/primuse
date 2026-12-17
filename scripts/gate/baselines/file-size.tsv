@@ -196,7 +196,7 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	1988
 PrimuseTV/Audio/TVAudioEngine.swift	2835
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
-PrimuseTV/Model/TVArtwork.swift	2069
+PrimuseTV/Model/TVArtwork.swift	2059
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	10079
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1057
@@ -206,7 +206,7 @@ PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1188
 PrimuseTV/Views/TVAISettingsView.swift	1238
 PrimuseTV/Views/TVComponents.swift	1272
 PrimuseTV/Views/TVImmersivePlayerView.swift	2060
-PrimuseTV/Views/TVLibraryView.swift	2464
+PrimuseTV/Views/TVLibraryView.swift	2446
 PrimuseTV/Views/TVNowPlayingView.swift	2478
 PrimuseTV/Views/TVPodcastsView.swift	1725
 PrimuseTV/Views/TVRadioManagement.swift	1060

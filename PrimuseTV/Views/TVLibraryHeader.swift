@@ -98,8 +98,8 @@ struct TVLibraryHeader: View {
     var onOpenAmbient: () -> Void
     /// 「只看收藏的」开关变了。
     var onLikedArtistsChanged: () -> Void
-    /// 每行张数、MV 的筛选马上要变了(资料库页先忘掉记住的卡片,新墙从头排)。
-    var onWallColumnsWillChange: () -> Void
+    /// 翻页方式、每行张数或 MV 的筛选马上要变了(资料库页先忘掉记住的卡片,新墙从头排)。
+    var onWallLayoutWillChange: () -> Void
 
     @AppStorage(TVLibraryFilterConfiguration.storageKey)
     private var filterConfigurationRawValue = ""
@@ -113,6 +113,7 @@ struct TVLibraryHeader: View {
     private var wallColumnsSetting = TVBrowseGridMetrics.music.columns
     @AppStorage(TVLibraryCoverTitleMode.storageKey)
     private var coverTitleModeRawValue = TVLibraryCoverTitleMode.default.rawValue
+    @AppStorage(TVAlbumPagePlan.storageKey) private var paged = TVAlbumPagePlan.defaultPaged
     @State private var artistNameSettings = ArtistNameSettingsStore.shared
 
     var body: some View {
@@ -240,7 +241,7 @@ struct TVLibraryHeader: View {
                 ForEach(options, id: \.choice) { option in
                     Toggle(isOn: Binding(get: { option.choice == selected }, set: { _ in
                         guard option.choice != selected else { return }
-                        onWallColumnsWillChange()
+                        onWallLayoutWillChange()
                         store.musicVideoBrowse.filter[keyPath: choice] = option.choice
                     })) {
                         Text(verbatim: "\(text(option.choice.titleKey)) (\(TVFmt.count(option.count)))")
@@ -355,13 +356,23 @@ struct TVLibraryHeader: View {
             title: Self.gridColumnsTitle(current),
             systemImage: "square.grid.3x3"
         ) {
+            if filter != .artists {
+                Section(String(localized: "artist_layout")) {
+                    Toggle(PMString("ext.tv.library.paged"), isOn: Binding(
+                        get: { paged }, set: { _ in setPaging(true) }
+                    ))
+                    Toggle(String(localized: "search_display_continuous"), isOn: Binding(
+                        get: { !paged }, set: { _ in setPaging(false) }
+                    ))
+                }
+            }
             Section(String(localized: "tv_library_grid_columns")) {
                 ForEach(TVBrowseGridMetrics.musicColumnOptions, id: \.self) { count in
                     Toggle(isOn: Binding(
                         get: { count == current },
                         set: { _ in
                             guard count != current else { return }
-                            onWallColumnsWillChange()
+                            onWallLayoutWillChange()
                             wallColumnsSetting = count
                         }
                     )) {
@@ -385,6 +396,12 @@ struct TVLibraryHeader: View {
         .accessibilityLabel(Text("tv_library_grid_columns"))
         .accessibilityValue(Text(Self.gridColumnsTitle(current)))
         .accessibilityIdentifier("tv.library.gridColumns")
+    }
+
+    private func setPaging(_ enabled: Bool) {
+        guard paged != enabled else { return }
+        onWallLayoutWillChange()
+        paged = enabled
     }
 
     private static func gridColumnsTitle(_ count: Int) -> String {

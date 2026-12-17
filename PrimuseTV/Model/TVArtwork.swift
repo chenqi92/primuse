@@ -1147,6 +1147,7 @@ final class TVArtworkRefresh {
 
 /// 封面视图:加载到真实封面就显示,否则用程序化封面占位/兜底。
 struct TVArtworkView: View {
+    @Environment(\.tvAlbumPagePixels) private var pagePixels
     @Environment(TVStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1195,6 +1196,10 @@ struct TVArtworkView: View {
     @State private var paletteAppliedIdentity: String? = nil
     @State private var retryRevision = 0
     @State private var animationPolicyRevision = 0
+
+    private var thumbnailPixels: Int {
+        min(pagePixels ?? 1_536, max(1, Int((max(size, height ?? size) * 2).rounded(.up))))
+    }
 
     private var artworkIdentity: String { resolvedArtworkIdentity(song: sourceArtworkSong, override: albumArtworkOverride) }
 
@@ -1359,9 +1364,10 @@ struct TVArtworkView: View {
 
     var body: some View {
         let h = height ?? size
-        let maxPixels = min(1_536, max(1, Int((max(size, h) * 2).rounded(.up))))
+        let maxPixels = thumbnailPixels
         let resolvedSong = sourceArtworkSong
         let resolvedOverride = albumArtworkOverride
+        let waitingForOwner = pagePixels != nil && albumSong?.id != coverKey && resolvedOverride == .automatic
         let resolvedSongID = requestedSongID ?? resolvedSong?.id
         let resolvedCoverRef = requestedCoverRef ?? resolvedSong?.coverArtFileName
         let currentIdentity = resolvedArtworkIdentity(song: resolvedSong, override: resolvedOverride)
@@ -1393,7 +1399,8 @@ struct TVArtworkView: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
         .tvArtworkOwner(requestedSongID?.isEmpty == false ? nil : .album(coverKey), in: store.library, into: $albumSong)
-        .task(id: currentTaskIdentity) {
+        .task(id: waitingForOwner ? nil : currentTaskIdentity) {
+            guard !waitingForOwner else { return }
             let taskIdentity = currentTaskIdentity
             let identity = currentIdentity
             let songKey = resolvedSongSourceAnimationDiskKey(song: resolvedSong)
@@ -1406,7 +1413,7 @@ struct TVArtworkView: View {
                 return
             }
             if !animationPlaybackPolicy.shouldAnimate, presentationRole == .staticFirstFrame,
-               (size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
+               (pagePixels != nil || size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
                let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
                 activeIdentity = identity; loadedIdentity = identity; paletteAppliedIdentity = identity
                 image = cached; onResolutionChange(true)
@@ -1489,7 +1496,7 @@ struct TVArtworkView: View {
                     songID: songID,
                     coverRef: coverRef,
                     animationCacheKey: songAnimationKey,
-                    maximumPixels: min(1536, Int(max(size, height ?? size) * 2))
+                    maximumPixels: pagePixels != nil ? maxPixels : min(1536, Int(max(size, height ?? size) * 2))
                 ), await accept(
                     data,
                     identity: identity,
@@ -1516,7 +1523,7 @@ struct TVArtworkView: View {
                         if let data = await store.songArtworkData(
                             songID: alternate.id,
                             coverRef: alternate.coverArtFileName,
-                            animationCacheKey: alternateAnimationKey
+                            animationCacheKey: alternateAnimationKey, maximumPixels: pagePixels ?? 1536
                         ), await accept(
                             data,
                             identity: identity,
@@ -1694,25 +1701,8 @@ struct TVArtworkView: View {
         animationCandidateIsOriginal: Bool = false,
         songScoped: Bool = false
     ) async -> Bool {
-        // 按这张卡实际画多大解码(与动态封面同一个算法)。原来一律 1536 像素:首页 240 点的卡
-        // 只要 480 像素,整页近百张卡多解码约十倍像素,A12 上划动首页一直在等解码和上传。
-        let maximumPixelSize = min(1_536, max(1, Int((max(size, height ?? size) * 2).rounded(.up))))
-        let decodeTask = Task.detached(priority: .utility) { () -> CGImage? in
-            guard !Task.isCancelled,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
-                kCGImageSourceShouldCacheImmediately: true,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        }
-        let decoded = await withTaskCancellationHandler {
-            await decodeTask.value
-        } onCancel: {
-            decodeTask.cancel()
-        }
+        let maximumPixelSize = thumbnailPixels
+        let decoded = await TVArtworkLoader.decodeThumbnail(data, maximumPixelSize: maximumPixelSize)
         guard let decoded, activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
@@ -1732,7 +1722,7 @@ struct TVArtworkView: View {
         guard activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
-        guard size >= 220 || presentationRole != .staticFirstFrame else {
+        guard (pagePixels == nil && size >= 220) || presentationRole != .staticFirstFrame else {
             paletteAppliedIdentity = identity
             return true
         }

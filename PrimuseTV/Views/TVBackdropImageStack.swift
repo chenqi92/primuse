@@ -133,16 +133,23 @@ struct TVBackdropImageLayer: View {
             ZStack {
                 artwork(image, size: geometry.size)
                 if let softenedImage {
+                    // 保留原图纹理，歌词下方的明暗对比交给局部渐变。
                     artwork(softenedImage, size: geometry.size)
-                        .overlay(base.opacity(0.12))
                         .mask {
                             LinearGradient(stops: [
                                 .init(color: .clear, location: 0.30),
-                                .init(color: .black.opacity(0.12), location: 0.38),
-                                .init(color: .black.opacity(0.74), location: 0.47),
-                                .init(color: .black.opacity(0.98), location: 0.54),
-                                .init(color: .black, location: 0.62)
+                                .init(color: .black.opacity(0.06), location: 0.42),
+                                .init(color: .black.opacity(0.34), location: 0.64),
+                                .init(color: .black.opacity(0.40), location: 0.76)
                             ], startPoint: .leading, endPoint: .trailing)
+                        }
+                        .overlay {
+                            RadialGradient(
+                                colors: [base.opacity(0.24), base.opacity(0.16), .clear],
+                                center: UnitPoint(x: 0.72, y: 0.45),
+                                startRadius: geometry.size.width * 0.09,
+                                endRadius: geometry.size.width * 0.42
+                            )
                         }
                         .opacity(lyricsOpacity)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: lyricsOpacity)

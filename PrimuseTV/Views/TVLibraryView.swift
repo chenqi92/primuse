@@ -84,6 +84,7 @@ struct TVLibraryView: View {
     private var artistBrowseModeRaw = ArtistBrowseMode.allArtists.rawValue
     @AppStorage(AlbumArtistReleaseFilter.storageKey)
     private var hidesSingleOnlyAlbumArtists = false
+    @AppStorage(TVAlbumPagePlan.storageKey) private var pagesAlbums = TVAlbumPagePlan.defaultPaged
     /// 专辑墙(含年份墙)与艺人墙每行几张,见 `TVBrowseGridMetrics.music(columns:)`。
     @AppStorage(TVBrowseGridMetrics.musicColumnsStorageKey)
     private var wallColumnsSetting = TVBrowseGridMetrics.music.columns
@@ -117,7 +118,7 @@ struct TVLibraryView: View {
             // 这一页左右不让安全区、滚动区压到屏幕底(同 Viozi 的 `tvIgnoresHorizontalSafeArea`):量到的是整屏宽,
             // 页面边距只算 `TVSpace.pageH` 一次;底部安全区(`safeAreaInsets.bottom`)由滚动内容和字母栏自己让出。
             let bottomInset = geo.safeAreaInsets.bottom
-            let indexSections = letterIndexSections
+            let indexSections = isPaged ? [] : letterIndexSections
             let indexBarSpace = indexSections.isEmpty ? 0 : TVLetterIndexBar.width + Self.indexBarGap
             let cell = gridMetrics.cellWidth(pageWidth: geo.size.width - indexBarSpace)
             ScrollViewReader { proxy in
@@ -127,10 +128,12 @@ struct TVLibraryView: View {
                             header
                             pageContent(cell: cell, proxy: proxy)
                         }
+                        .frame(height: isPaged ? max(1, geo.size.height - bottomInset) : nil, alignment: .top)
                         .padding(.horizontal, TVBrowseGridMetrics.edgeInset)
                         // 滚动区压到屏幕底,最后一行仍能滚进底部安全区里。
-                        .padding(.bottom, bottomInset + TVSpace.pageBottom)
+                        .padding(.bottom, isPaged ? 0 : bottomInset + TVSpace.pageBottom)
                     }
+                    .scrollDisabled(isPaged)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .focusSection()
                     .overlay { TVLetterIndexWatermark(bucket: focusedIndexBucket) }
@@ -327,6 +330,8 @@ struct TVLibraryView: View {
     private var albumOrder: LibraryAlbumBrowseOrder { .resolved(albumOrderRawValue) }
     private var artistBrowseMode: ArtistBrowseMode { .resolved(artistBrowseModeRaw) }
 
+    private var isPaged: Bool { pagesAlbums && (filter == .albums || filter == .years) }
+
     /// 专辑墙实际用的排序:「年份」筛选就是按年份排、按年代分段的专辑墙。
     private var wallOrder: LibraryAlbumBrowseOrder { filter == .years ? .year : albumOrder }
 
@@ -446,7 +451,7 @@ struct TVLibraryView: View {
 
     /// 记住的那张卡片在滚动区里的 id(懒网格的格子按条目 id 排);已从曲库消失的不算。
     private var browseAnchorScrollID: String? {
-        guard browseAnchorFocusID != nil else { return nil }
+        guard !isPaged, browseAnchorFocusID != nil else { return nil }
         switch filter {
         case .albums, .years: return browseMemory.albumID
         case .artists: return browseMemory.artistID
@@ -521,7 +526,7 @@ struct TVLibraryView: View {
             onSelect: selectCategory,
             onOpenAmbient: openAmbientSounds,
             onLikedArtistsChanged: resetLetterIndex,
-            onWallColumnsWillChange: {
+            onWallLayoutWillChange: {
                 // 页头在滚动区里,滚去记住的卡片会把拿着焦点的菜单滚出屏幕:墙按新列数从头排。
                 browseMemory.forgetAnchor(for: filter)
                 resetLetterIndex()
@@ -566,38 +571,15 @@ struct TVLibraryView: View {
         switch filter {
         case .albums, .years:
             if let layout = store.albumBrowseLayout(wallOrder) {
-                let captionStyle = TVAlbumCardCaptionStyle(wallMode: .resolved(coverTitleModeRawValue))
-                TVIndexedGrid(
-                    items: layout.items, sections: layout.sections, columns: columns, spacing: gap,
-                    revealingIndex: layout.items.index(ofID: browseMemory.albumID, near: browseMemory.albumIndex),
-                    jumpRequest: gridJumpRequest,
-                    scrollProxy: proxy,
-                    focusItem: { focusedGridItem = Self.albumFocusID($0) },
-                    onSectionFocused: noteFocusedSection,
-                    sectionTitle: Self.albumSectionTitle,
-                    // 首字母分段时墙顶的「A」「#」不画;按年份排时那一段是年代,照画。
-                    showsFirstSectionTitle: !wallOrder.hasLetterIndex,
-                    focusExitToken: gridFocusExitToken
-                ) { index, album, focusChanged in
-                    TVAlbumCard(album: album, width: cell,
-                                subtitleOverride: captionStyle != .singleLine && album.year > 0 ? "\(album.artist) · \(album.year)" : album.artist,
-                                action: openPlayer,
-                                onFocusChanged: { focused in
-                                    focusChanged(focused)
-                                    if focused {
-                                        browseMemory.albumID = album.id
-                                        browseMemory.albumIndex = index
-                                    }
-                                },
-                                onOpen: { selectedAlbum = album },
-                                focusBinding: $focusedGridItem,
-                                focusID: Self.albumFocusID(album.id),
-                                captionStyle: captionStyle)
-                        .accessibilityIdentifier("tv.library.album.\(index)")
-                }
-                // 换排序或每行张数都整面重建:窗口起点、已渲染张数是按旧排序 / 旧列数攒下的。两样都在页头上换,
-                // 换之前已忘掉记住的卡片,墙从头排;换页签回来重建时记住的卡片由 `revealingIndex` 放回。
-                .id("\(wallOrder.rawValue)#\(columns.count)")
+                TVAlbumWall(
+                    layout: layout, metrics: gridMetrics, cell: cell, paged: isPaged,
+                    titles: .resolved(coverTitleModeRawValue), order: wallOrder,
+                    memory: browseMemory, focus: $focusedGridItem, jumpRequest: gridJumpRequest,
+                    scrollProxy: proxy, focusExitToken: gridFocusExitToken,
+                    onSectionFocused: noteFocusedSection, sectionTitle: Self.albumSectionTitle,
+                    open: { selectedAlbum = $0 }, play: openPlayer
+                )
+                .id("\(wallOrder.rawValue)#\(columns.count)#\(isPaged)")
                 .onAppear { revealBrowseAnchor(with: proxy) }
                 .transition(TVPageMotion.contentReveal)
             } else {

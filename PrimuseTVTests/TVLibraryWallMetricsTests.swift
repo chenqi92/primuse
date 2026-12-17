@@ -1,6 +1,7 @@
 #if os(tvOS)
 import Foundation
 import PrimuseKit
+import UIKit
 import XCTest
 @testable import PrimuseTV
 
@@ -33,6 +34,80 @@ final class TVLibraryWallMetricsTests: XCTestCase {
         XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .onFocus), .onFocus)
         XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .always), .singleLine)
         XCTAssertEqual(TVAlbumCardCaptionStyle(wallMode: .resolved("")), .singleLine)
+    }
+
+    func testPagesFitAllRowsAndKeepColumnPreferences() {
+        for height: CGFloat in [620, 820, 934] {
+            for columns in TVBrowseGridMetrics.musicColumnOptions {
+                let size = CGSize(width: 1732, height: height)
+                let plan = TVAlbumPagePlan(size: size, metrics: .music(columns: columns), count: 20_000)
+                let available = height - TVAlbumPagePlan.navigationHeight - TVAlbumPagePlan.navigationGap
+                    - TVAlbumPagePlan.bottomInset
+                XCTAssertEqual(plan.columns, columns)
+                XCTAssertLessThanOrEqual(CGFloat(plan.rows) * (plan.side + plan.gap) - plan.gap, available)
+                XCTAssertLessThanOrEqual(CGFloat(columns) * (plan.side + plan.gap) - plan.gap, size.width)
+                if columns == 6 && height >= 820 { XCTAssertEqual(plan.capacity, 18) }
+            }
+        }
+    }
+
+    func testPageEdgesTrackRowAndClampPartialLastPage() {
+        let size = CGSize(width: 1732, height: 862)
+        let plan = TVAlbumPagePlan(size: size, metrics: .music, count: 43)
+        XCTAssertEqual(plan.pageCount, 3)
+        XCTAssertEqual(plan.crossing(from: 11, forward: true), 24)
+        XCTAssertEqual(plan.crossing(from: 24, forward: false), 11)
+        XCTAssertEqual(plan.crossing(from: 35, forward: true), 42)
+        XCTAssertEqual(plan.crossing(from: 42, forward: false), 29)
+        XCTAssertNil(plan.crossing(from: 42, forward: true))
+        XCTAssertNil(plan.crossing(from: 0, forward: false))
+        XCTAssertEqual(plan.range(2), 36..<43)
+        XCTAssertEqual(plan.range(plan.page(containing: 23)), 18..<36)
+        XCTAssertEqual(plan.page(containing: 1000), 2)
+        XCTAssertTrue(plan.range(-1).isEmpty)
+        XCTAssertTrue(plan.range(3).isEmpty)
+        let empty = TVAlbumPagePlan(size: size, metrics: .music, count: 0)
+        XCTAssertEqual(empty.pageCount, 0)
+        XCTAssertTrue(empty.range(0).isEmpty)
+        XCTAssertNil(empty.crossing(from: 0, forward: true))
+    }
+
+    func testLetterJumpsAndLargeWallsStayWithinOnePage() {
+        let plan = TVAlbumPagePlan(size: CGSize(width: 1732, height: 862), metrics: .music, count: 500_007)
+        for anchor in [0, 17, 18, 37, 1_223, 50_041, 500_006] {
+            let page = plan.page(containing: anchor)
+            let indices = plan.range(page)
+            XCTAssertTrue(indices.contains(anchor))
+            XCTAssertLessThanOrEqual(indices.count, 18)
+            if page > 0 { XCTAssertEqual(plan.range(page - 1).upperBound, indices.lowerBound) }
+            if page + 1 < plan.pageCount { XCTAssertEqual(plan.range(page + 1).lowerBound, indices.upperBound) }
+        }
+    }
+
+    func testPreloadDropsDistantPagesAndBoundsDecodedImages() {
+        for columns in TVBrowseGridMetrics.musicColumnOptions {
+            let size = CGSize(width: 1732, height: 862)
+            let plan = TVAlbumPagePlan(size: size, metrics: .music(columns: columns), count: 50_002)
+            XCTAssertEqual(plan.window(around: 0), 0..<2)
+            XCTAssertEqual(plan.window(around: 100), 99..<102)
+            XCTAssertEqual(plan.window(around: plan.pageCount - 1), (plan.pageCount - 2)..<plan.pageCount)
+            let pixels = plan.thumbnailPixels
+            XCTAssertLessThanOrEqual(pixels, 480)
+            XCTAssertLessThanOrEqual(pixels * pixels * 4 * 3 * plan.capacity, 28 * 1024 * 1024)
+        }
+    }
+
+    func testWallThumbnailsRespectDecodeLimit() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+        }
+        let data = try XCTUnwrap(image.jpegData(compressionQuality: 0.7))
+        let plan = TVAlbumPagePlan(size: CGSize(width: 1732, height: 862), metrics: .music, count: 1000)
+        let thumbnail = await TVArtworkLoader.decodeThumbnail(data, maximumPixelSize: plan.thumbnailPixels)
+        let decoded = try XCTUnwrap(thumbnail)
+        XCTAssertEqual(decoded.width, plan.thumbnailPixels)
+        XCTAssertEqual(decoded.height, plan.thumbnailPixels * 2 / 3, accuracy: 1)
     }
 
     func testSwitchingCategoryForgetsOnlyThatWallsCard() {

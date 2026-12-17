@@ -10,6 +10,8 @@ enum TVAlbumCardCaptionStyle {
     case singleLine
     /// 封面下不写字,焦点落在哪张就在那张封面底部浮出:资料库专辑墙的「聚焦时显示」。
     case onFocus
+    /// 分页时把常显文字叠在封面上,三行都能完整放下。
+    case pageOverlay
 
     /// 资料库专辑墙(含年份墙)按「封面文字」的设置用哪一种。
     init(wallMode: TVLibraryCoverTitleMode) {
@@ -39,7 +41,12 @@ struct TVAlbumCardArtwork: View {
     @State private var pendingLongEnough = false
 
     var body: some View {
-        if style == .onFocus {
+        if style == .pageOverlay {
+            TVArtworkView(album: album, size: width)
+                .overlay {
+                    TVAlbumCardFocusCaption(title: title, subtitle: subtitle, size: width, isVisible: true, compact: true)
+                }
+        } else if style == .onFocus {
             TVArtworkView(album: album, size: width, onResolutionChange: { resolved in
                 if hasArtwork != resolved { hasArtwork = resolved }
             })
@@ -137,6 +144,7 @@ private struct TVAlbumCardFocusCaption: View {
     let subtitle: String
     let size: CGFloat
     let isVisible: Bool
+    var compact = false
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -151,9 +159,9 @@ private struct TVAlbumCardFocusCaption: View {
             .frame(height: size * 0.55)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .tvFont(.cardTitle)
+                    .tvFont(size: compact ? 23 : TVFont.cardTitle.size, weight: .semibold, relativeTo: .headline)
                     .foregroundStyle(.white)
-                    .lineLimit(2)
+                    .lineLimit(compact ? 1 : 2)
                 Text(subtitle)
                     .tvFont(.caption)
                     .foregroundStyle(.white.opacity(0.78))
@@ -168,5 +176,9 @@ private struct TVAlbumCardFocusCaption: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
+
+extension EnvironmentValues {
+    @Entry var tvAlbumPagePixels: Int? = nil
 }
 #endif

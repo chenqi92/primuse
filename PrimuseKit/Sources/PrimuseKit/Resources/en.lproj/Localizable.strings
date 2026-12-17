@@ -158,6 +158,7 @@
 
 // tvOS — Search
 "ext.tv.search.eyebrow"                    = "Search";
+"ext.tv.library.paged"                     = "Horizontal Pages";
 "ext.tv.search.placeholder"                = "Search songs, albums & artists in your library";
 "ext.tv.search.hint"                       = "Select the search field to open the keyboard, or use voice dictation";
 "ext.tv.search.suggestions"                = "Suggestions";
