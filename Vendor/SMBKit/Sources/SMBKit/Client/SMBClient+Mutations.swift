@@ -1,0 +1,600 @@
+import Foundation
+
+extension SMBClient {
+    // MARK: - Directories, Writing, Streaming Upload/Download, Move, Delete, Server-Side Copy, Change Notify
+
+    public func createDirectory(share: String, path: String, withIntermediateDirectories: Bool = true) async throws {
+        let clean = SMBTreeOperations.normalizePath(path)
+        guard !clean.isEmpty else { return }
+
+        if withIntermediateDirectories {
+            let parts = clean.split(separator: "\\")
+            var running = ""
+            for (idx, part) in parts.enumerated() {
+                running += (running.isEmpty ? "" : "\\") + part
+                let isLeaf = (idx == parts.count - 1)
+                do {
+                    try await createSingleDirectory(share: share, normalizedPath: running, openIfExisting: !isLeaf)
+                } catch let err as SMBError {
+                    if case .serverStatus(.objectNameCollision, _) = err { continue }
+                    throw err
+                }
+            }
+        } else {
+            try await createSingleDirectory(share: share, normalizedPath: clean, openIfExisting: false)
+        }
+    }
+
+    private func createSingleDirectory(share: String, normalizedPath: String, openIfExisting: Bool) async throws {
+        try await withShareRetry(share: share) { conn, treeID, _ in
+            let createBody = SMBTreeOperations.buildCreateBody(
+                path: normalizedPath,
+                desiredAccess: SMBTreeOperations.fileListDirectory | SMBTreeOperations.fileReadAttributes | SMBTreeOperations.synchronize,
+                fileAttributes: SMBTreeOperations.attrDirectory,
+                disposition: openIfExisting ? SMBTreeOperations.openIf : SMBTreeOperations.create,
+                createOptions: SMBTreeOperations.directoryFile
+            )
+            let cResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+            )
+            guard cResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(cResp.header.status, command: .create)
+            }
+            let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+            let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
+            _ = try? await conn.sendSingle(
+                SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+            )
+        }
+    }
+
+    public func writeFile(
+        share: String,
+        path: String,
+        data: Data,
+        createIntermediateDirectories: Bool = true,
+        atomic: Bool = false,
+        progress: (@Sendable (Int64) -> Void)? = nil
+    ) async throws {
+        let normalized = SMBTreeOperations.normalizePath(path)
+        if createIntermediateDirectories {
+            let parentParts = normalized.split(separator: "\\").dropLast()
+            if !parentParts.isEmpty {
+                try await createDirectory(share: share, path: parentParts.joined(separator: "\\"), withIntermediateDirectories: true)
+            }
+        }
+
+        if atomic {
+            let tempPath = "\(normalized).smbkit-\(UUID().uuidString.prefix(8)).tmp"
+            do {
+                try await writeDirect(share: share, path: tempPath, data: data, progress: progress)
+                try await moveItem(share: share, from: tempPath, to: normalized, overwrite: true)
+            } catch {
+                try? await removeItem(share: share, path: tempPath, recursive: false)
+                throw error
+            }
+        } else {
+            try await writeDirect(share: share, path: normalized, data: data, progress: progress)
+        }
+    }
+
+    private func writeDirect(
+        share: String,
+        path: String,
+        data: Data,
+        progress: (@Sendable (Int64) -> Void)?
+    ) async throws {
+        try await withShareRetry(share: share) { conn, treeID, info in
+            let createBody = SMBTreeOperations.buildCreateBody(
+                path: path,
+                desiredAccess: SMBTreeOperations.genericWriteAccess | SMBTreeOperations.genericReadAccess,
+                fileAttributes: SMBTreeOperations.attrNormal,
+                disposition: SMBTreeOperations.overwriteIf,
+                createOptions: SMBTreeOperations.nonDirectoryFile
+            )
+            let cResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+            )
+            guard cResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(cResp.header.status, command: .create)
+            }
+            let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+            defer {
+                let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
+                Task {
+                    _ = try? await conn.sendSingle(
+                        SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+                    )
+                }
+            }
+
+            guard !data.isEmpty else {
+                progress?(0)
+                return
+            }
+
+            let maxWrite = info.dialect == .v2_0_2
+                ? min(65_536, Int(info.maxWriteSize))
+                : min(self.configuration.preferredChunkSize, Int(info.maxWriteSize))
+
+            var slices: [(offset: UInt64, chunk: Data)] = []
+            var cursor = 0
+            while cursor < data.count {
+                let step = min(maxWrite, data.count - cursor)
+                let slice = Data(data[(data.startIndex + cursor)..<(data.startIndex + cursor + step)])
+                slices.append((UInt64(cursor), slice))
+                cursor += step
+            }
+
+            let maxInFlight = min(self.configuration.maxPipelineConcurrency, slices.count)
+            try await withThrowingTaskGroup(of: Int.self) { group in
+                var nextIdx = 0
+                for _ in 0..<maxInFlight {
+                    let s = slices[nextIdx]
+                    nextIdx += 1
+                    group.addTask {
+                        let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: s.offset, data: s.chunk)
+                        let wResp = try await conn.sendSingle(
+                            SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                        )
+                        guard wResp.header.status.isSuccess else {
+                            throw SMBError.serverStatus(wResp.header.status, command: .write)
+                        }
+                        return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
+                    }
+                }
+                var writtenTotal: Int64 = 0
+                while let count = try await group.next() {
+                    writtenTotal += Int64(count)
+                    progress?(writtenTotal)
+                    if nextIdx < slices.count {
+                        let s = slices[nextIdx]
+                        nextIdx += 1
+                        group.addTask {
+                            let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: s.offset, data: s.chunk)
+                            let wResp = try await conn.sendSingle(
+                                SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                            )
+                            guard wResp.header.status.isSuccess else {
+                                throw SMBError.serverStatus(wResp.header.status, command: .write)
+                            }
+                            return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
+                        }
+                    }
+                }
+            }
+
+            let flushBody = SMBTreeOperations.buildFlushBody(fileID: fid)
+            _ = try? await conn.sendSingle(
+                SMBPendingRequestSpec(command: .flush, treeID: treeID, body: flushBody, expectedMaxResponsePayload: 128)
+            )
+        }
+    }
+
+    /// Streams a local file of arbitrary size to an SMB share using bounded memory (`maxPipelineConcurrency * chunkSize`).
+    public func uploadFile(
+        from localURL: URL,
+        share: String,
+        path: String,
+        overwrite: Bool = true,
+        createIntermediateDirectories: Bool = false,
+        progress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws {
+        let normalized = SMBTreeOperations.normalizePath(path)
+        if createIntermediateDirectories {
+            let parentParts = normalized.split(separator: "\\").dropLast()
+            if !parentParts.isEmpty {
+                try await createDirectory(share: share, path: parentParts.joined(separator: "\\"), withIntermediateDirectories: true)
+            }
+        }
+
+        let resourceValues = try localURL.resourceValues(forKeys: [.fileSizeKey])
+        let totalSize = Int64(resourceValues.fileSize ?? 0)
+
+        try await withShareRetry(share: share) { conn, treeID, info in
+            let handle = try FileHandle(forReadingFrom: localURL)
+            defer { try? handle.close() }
+
+            let createBody = SMBTreeOperations.buildCreateBody(
+                path: normalized,
+                desiredAccess: SMBTreeOperations.genericWriteAccess | SMBTreeOperations.genericReadAccess,
+                fileAttributes: SMBTreeOperations.attrNormal,
+                disposition: overwrite ? SMBTreeOperations.overwriteIf : SMBTreeOperations.create,
+                createOptions: SMBTreeOperations.nonDirectoryFile
+            )
+            let cResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+            )
+            guard cResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(cResp.header.status, command: .create)
+            }
+            let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+            defer {
+                let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
+                Task {
+                    _ = try? await conn.sendSingle(
+                        SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+                    )
+                }
+            }
+
+            let maxWrite = info.dialect == .v2_0_2
+                ? min(65_536, Int(info.maxWriteSize))
+                : min(self.configuration.preferredChunkSize, Int(info.maxWriteSize))
+            let maxInFlight = self.configuration.maxPipelineConcurrency
+
+            func readNextChunk(from fh: FileHandle, currentOffset: inout UInt64) throws -> (offset: UInt64, data: Data)? {
+                guard let chunk = try fh.read(upToCount: maxWrite), !chunk.isEmpty else {
+                    return nil
+                }
+                let off = currentOffset
+                currentOffset += UInt64(chunk.count)
+                return (off, chunk)
+            }
+
+            var readCursor: UInt64 = 0
+            var reachedEOF = false
+            var writtenTotal: Int64 = 0
+
+            try await withThrowingTaskGroup(of: Int.self) { group in
+                for _ in 0..<maxInFlight {
+                    guard let next = try readNextChunk(from: handle, currentOffset: &readCursor) else {
+                        reachedEOF = true
+                        break
+                    }
+                    group.addTask {
+                        let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: next.offset, data: next.data)
+                        let wResp = try await conn.sendSingle(
+                            SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                        )
+                        guard wResp.header.status.isSuccess else {
+                            throw SMBError.serverStatus(wResp.header.status, command: .write)
+                        }
+                        return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
+                    }
+                }
+
+                while let count = try await group.next() {
+                    try Task.checkCancellation()
+                    writtenTotal += Int64(count)
+                    progress?(writtenTotal, max(totalSize, writtenTotal))
+
+                    if !reachedEOF {
+                        if let next = try readNextChunk(from: handle, currentOffset: &readCursor) {
+                            group.addTask {
+                                let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: next.offset, data: next.data)
+                                let wResp = try await conn.sendSingle(
+                                    SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                                )
+                                guard wResp.header.status.isSuccess else {
+                                    throw SMBError.serverStatus(wResp.header.status, command: .write)
+                                }
+                                return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
+                            }
+                        } else {
+                            reachedEOF = true
+                        }
+                    }
+                }
+            }
+
+            if writtenTotal == 0 {
+                progress?(0, totalSize)
+            }
+
+            let flushBody = SMBTreeOperations.buildFlushBody(fileID: fid)
+            _ = try? await conn.sendSingle(
+                SMBPendingRequestSpec(command: .flush, treeID: treeID, body: flushBody, expectedMaxResponsePayload: 128)
+            )
+        }
+    }
+
+    public func downloadFile(
+        share: String,
+        path: String,
+        to localURL: URL,
+        progress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws {
+        let reader = try await openReader(share: share, path: path)
+        defer { Task { await reader.close() } }
+        let total = await reader.fileSize
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let stagingURL = localURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(localURL.lastPathComponent).\(UUID().uuidString.prefix(8)).part")
+        fm.createFile(atPath: stagingURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: stagingURL)
+
+        do {
+            let windowSize = 4 * 1_048_576 // 4 MiB streaming window
+            var offset: Int64 = 0
+            while offset < total {
+                try Task.checkCancellation()
+                let step = Int(min(Int64(windowSize), total - offset))
+                let chunk = try await reader.read(offset: offset, length: step)
+                try handle.write(contentsOf: chunk)
+                offset += Int64(chunk.count)
+                progress?(offset, total)
+                if chunk.isEmpty { break }
+            }
+            if total == 0 {
+                progress?(0, 0)
+            }
+            try handle.close()
+            if fm.fileExists(atPath: localURL.path) {
+                _ = try fm.replaceItemAt(localURL, withItemAt: stagingURL)
+            } else {
+                try fm.moveItem(at: stagingURL, to: localURL)
+            }
+        } catch {
+            try? handle.close()
+            try? fm.removeItem(at: stagingURL)
+            throw error
+        }
+    }
+
+    public func moveItem(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool = true) async throws {
+        try await withUnicodePathFallback(path: sourcePath) { candidateSource in
+            try await self.moveExactItem(share: share, from: candidateSource, to: destinationPath, overwrite: overwrite)
+        }
+    }
+
+    private func moveExactItem(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool) async throws {
+        try await withShareRetry(share: share) { conn, treeID, _ in
+            let createBody = SMBTreeOperations.buildCreateBody(
+                path: sourcePath,
+                desiredAccess: SMBTreeOperations.deleteAccess | SMBTreeOperations.fileReadAttributes | SMBTreeOperations.synchronize,
+                fileAttributes: 0,
+                disposition: SMBTreeOperations.open
+            )
+            let cResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+            )
+            guard cResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(cResp.header.status, command: .create)
+            }
+            let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+            defer {
+                let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
+                Task {
+                    _ = try? await conn.sendSingle(
+                        SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+                    )
+                }
+            }
+
+            let renameBuf = SMBTreeOperations.buildRenameInfoBuffer(targetPath: destinationPath, replaceIfExists: overwrite)
+            let setBody = SMBTreeOperations.buildSetInfoBody(
+                fileID: fid,
+                fileInfoClass: 0x0A, // FileRenameInformation
+                buffer: renameBuf
+            )
+            let sResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128)
+            )
+            if !sResp.header.status.isSuccess {
+                if overwrite && (sResp.header.status == .objectNameCollision || sResp.header.status == .accessDenied || sResp.header.status == .invalidParameter) {
+                    try? await self.deleteSingleItem(connection: conn, treeID: treeID, path: destinationPath)
+                    let retryBuf = SMBTreeOperations.buildRenameInfoBuffer(targetPath: destinationPath, replaceIfExists: false)
+                    let retryBody = SMBTreeOperations.buildSetInfoBody(fileID: fid, fileInfoClass: 0x0A, buffer: retryBuf)
+                    let retryResp = try await conn.sendSingle(
+                        SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: retryBody, expectedMaxResponsePayload: 128)
+                    )
+                    guard retryResp.header.status.isSuccess else {
+                        throw SMBError.serverStatus(retryResp.header.status, command: .setInfo)
+                    }
+                    return
+                }
+                throw SMBError.serverStatus(sResp.header.status, command: .setInfo)
+            }
+        }
+    }
+
+    public func removeItem(share: String, path: String, recursive: Bool = false) async throws {
+        if recursive {
+            let attrs = try await attributesOfItem(share: share, path: path)
+            if attrs.isDirectory {
+                let children = try await listDirectory(share: share, path: path)
+                for child in children {
+                    try await removeItem(share: share, path: child.path, recursive: child.isDirectory)
+                }
+            }
+        }
+        try await withUnicodePathFallback(path: path) { candidatePath in
+            try await self.withShareRetry(share: share) { conn, treeID, _ in
+                try await self.deleteSingleItem(connection: conn, treeID: treeID, path: candidatePath)
+            }
+        }
+    }
+
+    private func deleteSingleItem(connection: SMBConnection, treeID: UInt32, path: String) async throws {
+        let createBody = SMBTreeOperations.buildCreateBody(
+            path: path,
+            desiredAccess: SMBTreeOperations.deleteAccess | SMBTreeOperations.fileReadAttributes | SMBTreeOperations.synchronize,
+            fileAttributes: 0,
+            disposition: SMBTreeOperations.open
+        )
+        let cResp = try await connection.sendSingle(
+            SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+        )
+        guard cResp.header.status.isSuccess else {
+            throw SMBError.serverStatus(cResp.header.status, command: .create)
+        }
+        let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+
+        let setBody = SMBTreeOperations.buildSetInfoBody(
+            fileID: fid,
+            fileInfoClass: 0x0D, // FileDispositionInformation
+            buffer: SMBTreeOperations.buildDispositionDeleteBuffer()
+        )
+        let sResp = try await connection.sendSingle(
+            SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128)
+        )
+        let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
+        _ = try? await connection.sendSingle(
+            SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+        )
+        guard sResp.header.status.isSuccess else {
+            throw SMBError.serverStatus(sResp.header.status, command: .setInfo)
+        }
+    }
+
+    /// Server-side zero-network copy via `FSCTL_SRV_REQUEST_RESUME_KEY` + `FSCTL_SRV_COPYCHUNK_WRITE`,
+    /// falling back transparently to pipelined client copy when a minimal server does not implement `COPYCHUNK`.
+    @discardableResult
+    public func copyItem(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool = true) async throws -> Bool {
+        do {
+            try await withUnicodePathFallback(path: sourcePath) { candidateSource in
+                try await self.serverSideCopyChunk(share: share, from: candidateSource, to: destinationPath, overwrite: overwrite)
+            }
+            return true
+        } catch let err as SMBError {
+            if case .serverStatus(let st, _) = err,
+               st == .notSupported || st == .invalidDeviceRequest || st == .invalidParameter {
+                let bytes = try await readFile(share: share, path: sourcePath)
+                try await writeFile(share: share, path: destinationPath, data: bytes, atomic: false)
+                return false
+            }
+            throw err
+        }
+    }
+
+    private func serverSideCopyChunk(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool) async throws {
+        try await withShareRetry(share: share) { conn, treeID, _ in
+            let srcCreate = SMBTreeOperations.buildCreateBody(
+                path: sourcePath,
+                desiredAccess: SMBTreeOperations.genericReadAccess,
+                disposition: SMBTreeOperations.open,
+                createOptions: SMBTreeOperations.nonDirectoryFile
+            )
+            let srcResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: srcCreate, expectedMaxResponsePayload: 256)
+            )
+            guard srcResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(srcResp.header.status, command: .create)
+            }
+            let srcOpened = try SMBTreeOperations.parseCreateResponse(srcResp.rawPDU)
+            defer {
+                let cb = SMBTreeOperations.buildCloseBody(fileID: srcOpened.fileID)
+                Task { _ = try? await conn.sendSingle(SMBPendingRequestSpec(command: .close, treeID: treeID, body: cb, expectedMaxResponsePayload: 128)) }
+            }
+
+            let rkReq = SMBTreeOperations.buildIOCTLBody(
+                ctlCode: 0x0014_0078,
+                fileID: srcOpened.fileID,
+                input: Data(),
+                maxOutputResponse: 64
+            )
+            let rkResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .ioctl, treeID: treeID, body: rkReq, expectedMaxResponsePayload: 128)
+            )
+            guard rkResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(rkResp.header.status, command: .ioctl)
+            }
+            let rkOut = try SMBTreeOperations.parseIOCTLResponse(rkResp.rawPDU)
+            guard rkOut.count >= 24 else {
+                throw SMBError.malformedPacket("SRV_REQUEST_RESUME_KEY returned \(rkOut.count) bytes (<24)")
+            }
+            let resumeKey = Data(rkOut.prefix(24))
+
+            let dstCreate = SMBTreeOperations.buildCreateBody(
+                path: destinationPath,
+                desiredAccess: SMBTreeOperations.genericWriteAccess | SMBTreeOperations.genericReadAccess,
+                disposition: overwrite ? SMBTreeOperations.overwriteIf : SMBTreeOperations.create,
+                createOptions: SMBTreeOperations.nonDirectoryFile
+            )
+            let dstResp = try await conn.sendSingle(
+                SMBPendingRequestSpec(command: .create, treeID: treeID, body: dstCreate, expectedMaxResponsePayload: 256)
+            )
+            guard dstResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(dstResp.header.status, command: .create)
+            }
+            let dstID = try SMBTreeOperations.parseCreateResponse(dstResp.rawPDU).fileID
+            defer {
+                let cb = SMBTreeOperations.buildCloseBody(fileID: dstID)
+                Task { _ = try? await conn.sendSingle(SMBPendingRequestSpec(command: .close, treeID: treeID, body: cb, expectedMaxResponsePayload: 128)) }
+            }
+
+            let totalSize = srcOpened.attributes.size
+            guard totalSize > 0 else { return }
+
+            let maxPerChunk: Int64 = 1_048_576
+            let maxChunksPerCall = 16
+            var offset: Int64 = 0
+            while offset < totalSize {
+                var chunks: [(off: UInt64, len: UInt32)] = []
+                while offset < totalSize && chunks.count < maxChunksPerCall {
+                    let step = min(maxPerChunk, totalSize - offset)
+                    chunks.append((UInt64(offset), UInt32(step)))
+                    offset += step
+                }
+                var copyIn = BinaryWriter(capacity: 32 + chunks.count * 24)
+                copyIn.writeBytes(resumeKey)
+                copyIn.writeUInt32LE(UInt32(chunks.count))
+                copyIn.writeUInt32LE(0)
+                for c in chunks {
+                    copyIn.writeUInt64LE(c.off)
+                    copyIn.writeUInt64LE(c.off)
+                    copyIn.writeUInt32LE(c.len)
+                    copyIn.writeUInt32LE(0)
+                }
+                let ccReq = SMBTreeOperations.buildIOCTLBody(
+                    ctlCode: 0x0014_80F2,
+                    fileID: dstID,
+                    input: copyIn.data,
+                    maxOutputResponse: 64
+                )
+                let ccResp = try await conn.sendSingle(
+                    SMBPendingRequestSpec(command: .ioctl, treeID: treeID, body: ccReq, expectedMaxResponsePayload: 128)
+                )
+                guard ccResp.header.status.isSuccess else {
+                    throw SMBError.serverStatus(ccResp.header.status, command: .ioctl)
+                }
+            }
+        }
+    }
+
+    // MARK: - Real-Time Directory Change Notification (`SMB2_CHANGE_NOTIFY` + Structured `SMB2_CANCEL`)
+
+    public func waitForNextDirectoryChange(
+        share: String,
+        path: String = "",
+        watchSubtree: Bool = true
+    ) async throws -> [SMBChangeEvent] {
+        let (conn, treeID, _) = try await resolveShareContext(share: share)
+        let createBody = SMBTreeOperations.buildCreateBody(
+            path: path,
+            desiredAccess: SMBTreeOperations.fileListDirectory | SMBTreeOperations.fileReadAttributes | SMBTreeOperations.synchronize,
+            fileAttributes: SMBTreeOperations.attrDirectory,
+            disposition: SMBTreeOperations.open,
+            createOptions: SMBTreeOperations.directoryFile
+        )
+        let cResp = try await conn.sendSingle(
+            SMBPendingRequestSpec(command: .create, treeID: treeID, body: createBody, expectedMaxResponsePayload: 256)
+        )
+        guard cResp.header.status.isSuccess else {
+            throw SMBError.serverStatus(cResp.header.status, command: .create)
+        }
+        let dirID = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+        defer {
+            let cb = SMBTreeOperations.buildCloseBody(fileID: dirID)
+            Task { _ = try? await conn.sendSingle(SMBPendingRequestSpec(command: .close, treeID: treeID, body: cb, expectedMaxResponsePayload: 128)) }
+        }
+
+        let notifyBody = SMBTreeOperations.buildChangeNotifyBody(fileID: dirID, watchTree: watchSubtree)
+        let nResp = try await conn.sendSingle(
+            SMBPendingRequestSpec(command: .changeNotify, treeID: treeID, body: notifyBody, expectedMaxResponsePayload: 65_536)
+        )
+        if nResp.header.status == .cancelled {
+            throw SMBError.cancelled
+        }
+        if nResp.header.status == .notifyEnumDir {
+            return [SMBChangeEvent(action: .modified, relativePath: "")]
+        }
+        guard nResp.header.status.isSuccess else {
+            throw SMBError.serverStatus(nResp.header.status, command: .changeNotify)
+        }
+        return try SMBTreeOperations.parseChangeNotifyResponse(nResp.rawPDU)
+    }
+}

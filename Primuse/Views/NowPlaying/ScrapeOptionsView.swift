@@ -315,7 +315,11 @@ struct ScrapeOptionsView: View {
                 #if os(macOS)
                 macScopeBar
                 #endif
-                if let binding = Binding($draft), !binding.wrappedValue.fields.isEmpty {
+                if let snapshot = draft, !snapshot.fields.isEmpty {
+                    let binding = Binding(
+                        get: { draft ?? snapshot },
+                        set: { if draft != nil { draft = $0 } }
+                    )
                     if streamingResults {
                         Label { Text("search_running") } icon: { ProgressView().controlSize(.small) }
                             .font(.footnote).foregroundStyle(.secondary)

@@ -68,7 +68,11 @@ struct TVSongMatchView: View {
                         if needsScraperSource || searchParts == .lyrics {
                             scraperSourceHint
                         }
-                        if let binding = Binding($draft), let song {
+                        if let snapshot = draft, let song {
+                            let binding = Binding(
+                                get: { draft ?? snapshot },
+                                set: { if draft != nil { draft = $0 } }
+                            )
                             ScrapeFieldReviewView(draft: binding, images: images) {
                                 TVArtworkView(coverKey: song.albumID ?? song.id, artist: song.artistName ?? "",
                                     album: song.albumTitle ?? "", songID: song.id, coverRef: song.coverArtFileName,

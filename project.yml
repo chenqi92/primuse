@@ -34,9 +34,9 @@ packages:
   GRDB:
     url: https://github.com/groue/GRDB.swift.git
     from: "7.0.0"
-  AMSMB2:
-    url: https://github.com/amosavian/AMSMB2.git
-    from: "4.0.0"
+  # 纯 Swift 6 原生 SMB 2.0.2–3.1.1 客户端源码随仓库内嵌，由 Xcode 直接编译。
+  SMBKit:
+    path: Vendor/SMBKit
   Citadel:
     url: https://github.com/orlandos-nl/Citadel.git
     revision: 69d80d39ca3b0bac5f04551a97af5dd7a827f887
@@ -200,8 +200,8 @@ targets:
       - package: GRDB
         product: GRDB-dynamic
         embed: true
-      - package: AMSMB2
-        embed: true
+      - package: SMBKit
+        product: SMBKit
       - package: Citadel
         product: Citadel
       - package: SwiftCrypto
@@ -411,6 +411,8 @@ targets:
       - path: PrimuseTests
     dependencies:
       - target: Primuse
+      - package: SMBKit
+        product: SMBKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tests
@@ -463,11 +465,14 @@ targets:
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
       - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
+      - path: PrimuseTests/PrimuseSMBKitSourceTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
     dependencies:
       - target: PrimuseMac
+      - package: SMBKit
+        product: SMBKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.mactests
@@ -695,8 +700,8 @@ targets:
       - package: GRDB
         product: GRDB-dynamic
         embed: true
-      - package: AMSMB2
-        embed: true
+      - package: SMBKit
+        product: SMBKit
       - package: Citadel
         product: Citadel
       - package: SwiftCrypto
@@ -1233,8 +1238,8 @@ targets:
         embed: true
       # 协议直连(去 iPhone 中继):SMB / NFS 的 tvOS 原生客户端(WebDAV、FTP 用项目内置的客户端),
       # 经 connector.fetchRange + AVAssetResourceLoaderDelegate 喂 AVPlayer。
-      - package: AMSMB2
-        embed: true
+      - package: SMBKit
+        product: SMBKit
       - package: LibNFS
         product: LibNFS
       - package: PalveniConnect
@@ -1410,6 +1415,8 @@ targets:
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
     dependencies:
       - target: PrimuseTV
+      - package: SMBKit
+        product: SMBKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tvtests

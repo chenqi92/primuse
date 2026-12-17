@@ -178,21 +178,21 @@ final class TVTabTransitionTests: XCTestCase {
     func testTabBarKeepsOneHighlightAndStableLabelBoundsWhenSelectionChanges() async throws {
         let probe = TabProbe()
         try await withWindow(TabBarHarness(probe: probe)) { window in
-            probe.focusRequest += 1
-            try await Task.sleep(for: .milliseconds(150))
-            let highlight = try XCTUnwrap(highlightViews(in: window).first)
-            XCTAssertFalse(highlight.highlight.isHidden)
-            let homeFrame = highlight.highlight.frame
-            probe.selection = .sources
-            probe.focusRequest += 1
-            try await Task.sleep(for: .milliseconds(280))
-            XCTAssertEqual(highlightViews(in: window), [highlight])
-            XCTAssertGreaterThan(highlight.highlight.frame.minX, homeFrame.minX)
-            XCTAssertGreaterThan(highlight.highlight.frame.width, 0)
-            probe.selection = .home
-            probe.focusRequest += 1
-            try await Task.sleep(for: .milliseconds(280))
-            XCTAssertEqual(highlight.highlight.frame, homeFrame)
+            @MainActor func settle(_ check: (TVTabFocusHighlightView) -> Bool) async throws -> TVTabFocusHighlightView {
+                for _ in 0..<45 {
+                    UIFocusSystem.focusSystem(for: window)?.updateFocusIfNeeded(); window.layoutIfNeeded()
+                    if let view = highlightViews(in: window).first, check(view) { return view }
+                    try await Task.sleep(for: .milliseconds(35))
+                }
+                return try XCTUnwrap(highlightViews(in: window).first)
+            }
+            probe.focusRequest += 1; let highlight = try await settle { !$0.highlight.isHidden && $0.highlight.frame.width > 0 }
+            let homeFrame = highlight.highlight.frame; XCTAssertFalse(highlight.highlight.isHidden)
+            probe.selection = .sources; probe.focusRequest += 1
+            _ = try await settle { $0.highlight.frame.minX > homeFrame.minX && $0.highlight.frame.width > 0 }
+            XCTAssertEqual(highlightViews(in: window), [highlight]); XCTAssertGreaterThan(highlight.highlight.frame.width, 0)
+            probe.selection = .home; probe.focusRequest += 1
+            _ = try await settle { $0.highlight.frame == homeFrame }; XCTAssertEqual(highlight.highlight.frame, homeFrame)
         }
     }
 

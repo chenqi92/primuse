@@ -215,5 +215,316 @@ final class TVArtistSelectionTests: XCTestCase {
         try await render("artist-selection-overview", page)
         try await render("artist-selection-covers", ArtistSelectionCoverPicker(library: f.library) { _ in })
     }
+
+    func testFocusedTitleFieldSurvivesCancelRemoteExitDiscardSaveAndNextDraft() async throws {
+        let f = try await fixture(count: 4)
+        defer { f.cleanup() }
+        var seed = f.draft()
+        seed.name = "Original"
+        seed.toggle("track0")
+        try await f.library.saveArtistSelection(seed)
+
+        typealias AXSetter = @convention(c) (Bool) -> Void
+        var axSetters: [AXSetter] = []
+        if let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW) {
+            for symbol in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
+                if let ptr = dlsym(lib, symbol) { axSetters.append(unsafeBitCast(ptr, to: AXSetter.self)) }
+            }
+            axSetters.forEach { $0(true) }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let page = ArtistSelectionsView(artistID: f.artist.id, artistName: f.artist.name, library: f.library) { _ in false }
+            .environment(f.store)
+            .environment(TVThemeState.shared)
+            .environment(TVAppearanceState())
+            .preferredColorScheme(.dark)
+        let host = UIHostingController(rootView: page)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            host.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+            axSetters.forEach { $0(false) }
+        }
+
+        func waitUntil(_ description: String, timeout: Duration = .seconds(5),
+                       failureDetail: () -> String = { "" }, condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + timeout
+            while !condition() {
+                guard ContinuousClock.now < deadline else {
+                    let extra = failureDetail()
+                    XCTFail("Timed out waiting for \(description)\(extra.isEmpty ? "" : " (\(extra))")")
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(35))
+            }
+        }
+        func firstAX(in root: NSObject, matching match: (NSObject) -> Bool) -> NSObject? {
+            var visited = Set<ObjectIdentifier>()
+            func visit(_ node: NSObject) -> NSObject? {
+                guard visited.insert(ObjectIdentifier(node)).inserted else { return nil }
+                if match(node) { return node }
+                let count = node.accessibilityElementCount()
+                if (1..<2_000).contains(count) {
+                    for i in 0..<count {
+                        if let child = node.accessibilityElement(at: i) as? NSObject, let hit = visit(child) { return hit }
+                    }
+                }
+                if let view = node as? UIView {
+                    for sub in view.subviews where !sub.isHidden {
+                        if let hit = visit(sub) { return hit }
+                    }
+                }
+                return nil
+            }
+            return visit(root)
+        }
+        func allViews<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+            var found: [T] = []
+            if let cast = root as? T, !cast.isHidden { found.append(cast) }
+            for sub in root.subviews where !sub.isHidden { found.append(contentsOf: allViews(of: type, in: sub)) }
+            return found
+        }
+        func tap(_ action: String) async throws {
+            var element: NSObject?
+            try await waitUntil("button \(action)") {
+                window.layoutIfNeeded()
+                guard host.presentedViewController?.transitionCoordinator == nil else { return false }
+                element = firstAX(in: window) {
+                    $0.responds(to: NSSelectorFromString("accessibilityIdentifier")) &&
+                        $0.value(forKey: "accessibilityIdentifier") as? String == "artist.selection.\(action)" &&
+                        !$0.accessibilityTraits.contains(.notEnabled)
+                }
+                return element != nil
+            }
+            XCTAssertTrue(try XCTUnwrap(element, action).accessibilityActivate(), action)
+        }
+        func focusItemRect(_ item: UIFocusItem) -> CGRect? {
+            if let view = item as? UIView {
+                return view.convert(view.bounds, to: window)
+            }
+            if let space = item.focusItemContainer?.coordinateSpace {
+                return space.convert(item.frame, to: window.coordinateSpace)
+            }
+            var parent = item.parentFocusEnvironment
+            while let current = parent {
+                if let hostView = current as? UIView {
+                    return hostView.convert(item.frame, to: window)
+                }
+                if let space = current.focusItemContainer?.coordinateSpace {
+                    return space.convert(item.frame, to: window.coordinateSpace)
+                }
+                parent = current.parentFocusEnvironment
+            }
+            return item.frame.isEmpty ? nil : item.frame
+        }
+        func activeAlert() -> UIAlertController? {
+            if let direct = host.presentedViewController as? UIAlertController,
+               direct.transitionCoordinator == nil {
+                return direct
+            }
+            if let nested = host.presentedViewController?.presentedViewController as? UIAlertController,
+               nested.transitionCoordinator == nil {
+                return nested
+            }
+            return nil
+        }
+        func focusedTitleField(expecting expected: String) async throws -> UITextField {
+            let focusSystem = try XCTUnwrap(UIFocusSystem.focusSystem(for: window))
+            var matched: UITextField?
+            try await waitUntil("focused title field '\(expected)'", failureDetail: {
+                let itemDesc = focusSystem.focusedItem.map {
+                    "\(type(of: $0)) rect=\(focusItemRect($0) ?? .zero)"
+                } ?? "nil"
+                let fieldDesc = matched.map {
+                    "rect=\($0.convert($0.bounds, to: window)) canFocus=\($0.canBecomeFocused) canFirst=\($0.canBecomeFirstResponder) isFirst=\($0.isFirstResponder)"
+                } ?? "nil"
+                return "focusedItem=\(itemDesc), field=\(fieldDesc)"
+            }) {
+                host.view.layoutIfNeeded()
+                window.layoutIfNeeded()
+                focusSystem.updateFocusIfNeeded()
+                matched = allViews(of: UITextField.self, in: host.view).first { ($0.text ?? "") == expected }
+                guard let field = matched else { return false }
+                let fieldRect = field.convert(field.bounds, to: window)
+                guard !fieldRect.isEmpty else { return false }
+                let isFocusedOnField = { () -> Bool in
+                    if field.isFirstResponder { return true }
+                    guard let item = focusSystem.focusedItem else { return false }
+                    if let view = item as? UIView,
+                       view === field || field.isDescendant(of: view) || view.isDescendant(of: field) {
+                        return true
+                    }
+                    guard let rect = focusItemRect(item), !rect.isEmpty, rect.height < 300 else { return false }
+                    return rect.insetBy(dx: -12, dy: -12).intersects(fieldRect)
+                }
+                if isFocusedOnField() { return true }
+                focusSystem.requestFocusUpdate(to: field)
+                focusSystem.updateFocusIfNeeded()
+                if !field.isFirstResponder, field.canBecomeFirstResponder {
+                    _ = field.becomeFirstResponder()
+                }
+                return isFocusedOnField()
+            }
+            return try XCTUnwrap(matched)
+        }
+        func sendRemoteExitMenuPress() async {
+            let menuCode = NSNumber(value: UIPress.PressType.menu.rawValue)
+            func menuRecognizers(in view: UIView) -> [UIGestureRecognizer] {
+                let own = (view.gestureRecognizers ?? []).filter {
+                    $0.isEnabled && (
+                        $0.allowedPressTypes.contains(menuCode) ||
+                            NSStringFromClass(type(of: $0)).contains("UIKitGestureRecognizer")
+                    )
+                }
+                return own + view.subviews.flatMap(menuRecognizers(in:))
+            }
+            let recognizers = menuRecognizers(in: window)
+            let responder = (UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIResponder)
+                ?? recognizers.last?.view
+                ?? host.view!
+            let now = ProcessInfo.processInfo.systemUptime
+            let press = MenuExitTestPress(
+                window: window,
+                responder: responder,
+                recognizers: recognizers,
+                timestamp: now
+            )
+            let began = MenuExitTestPressesEvent(press: press, timestamp: now)
+            for gesture in recognizers {
+                gesture.pressesBegan([press], with: began)
+            }
+            press.finish(at: now + 0.02)
+            let ended = MenuExitTestPressesEvent(press: press, timestamp: now + 0.02)
+            for gesture in recognizers {
+                gesture.pressesEnded([press], with: ended)
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(40))
+            window.layoutIfNeeded()
+            if !allViews(of: UITextField.self, in: host.view).isEmpty && host.presentedViewController == nil {
+                let fallbackNow = ProcessInfo.processInfo.systemUptime
+                let fallbackPress = MenuExitTestPress(
+                    window: window,
+                    responder: responder,
+                    recognizers: [],
+                    timestamp: fallbackNow
+                )
+                responder.pressesBegan([fallbackPress], with: MenuExitTestPressesEvent(press: fallbackPress, timestamp: fallbackNow))
+                fallbackPress.finish(at: fallbackNow + 0.02)
+                responder.pressesEnded([fallbackPress], with: MenuExitTestPressesEvent(press: fallbackPress, timestamp: fallbackNow + 0.02))
+            }
+        }
+
+        // 1. 打开编辑器，输入框持有焦点时按取消按钮直接退出回概览。
+        try await tap("edit")
+        _ = try await focusedTitleField(expecting: "Original")
+        try await tap("cancel")
+        try await waitUntil("cancel returned to overview") {
+            allViews(of: UITextField.self, in: host.view).isEmpty
+        }
+
+        // 2. 再次打开，输入框仍有焦点时按遥控器 Menu/返回（onExitCommand）直接退出。
+        try await tap("edit")
+        _ = try await focusedTitleField(expecting: "Original")
+        await sendRemoteExitMenuPress()
+        try await waitUntil("remote exit returned to overview") {
+            allViews(of: UITextField.self, in: host.view).isEmpty
+        }
+
+        // 3. 修改标题后收起系统键盘并按遥控器返回，触发放弃修改弹窗并确认放弃。
+        try await tap("edit")
+        let unsavedField = try await focusedTitleField(expecting: "Original")
+        unsavedField.text = "Unsaved Draft"
+        unsavedField.sendActions(for: .editingChanged)
+        _ = unsavedField.resignFirstResponder()
+        if host.presentedViewController != nil, activeAlert() == nil {
+            host.dismiss(animated: false)
+        }
+        try await waitUntil("keyboard dismissed before remote exit") {
+            host.presentedViewController == nil
+        }
+        await sendRemoteExitMenuPress()
+        try await waitUntil("discard dialog presented") {
+            activeAlert() != nil
+        }
+        let alert = try XCTUnwrap(activeAlert())
+        let discard = try XCTUnwrap(alert.actions.first { $0.style == .destructive })
+        let handler = try XCTUnwrap(discard.value(forKey: "handler") as AnyObject?)
+        (alert.presentingViewController ?? host).dismiss(animated: false)
+        typealias AlertActionBlock = @convention(block) (UIAlertAction) -> Void
+        unsafeBitCast(handler, to: AlertActionBlock.self)(discard)
+
+        // 4. 重新打开确认仍是旧值，修改后保存并立即退出回概览。
+        try await tap("edit")
+        let saveField = try await focusedTitleField(expecting: "Original")
+        saveField.text = "Saved Selection"
+        saveField.sendActions(for: .editingChanged)
+        try await tap("save")
+        try await waitUntil("saved selection persisted") {
+            f.library.artistSelections(for: f.artist.name).map(\.name) == ["Saved Selection"]
+        }
+
+        // 5. 紧接着新建另一份草稿，验证新草稿输入框为空、重新获得焦点且可再次无崩溃退出。
+        try await tap("new")
+        _ = try await focusedTitleField(expecting: "")
+        try await tap("cancel")
+        try await waitUntil("returned to overview") {
+            allViews(of: UITextField.self, in: host.view).isEmpty
+        }
+        XCTAssertEqual(f.library.artistSelections(for: f.artist.name).map(\.name), ["Saved Selection"])
+    }
+}
+
+private final class MenuExitTestPress: UIPress {
+    private weak var targetWindow: UIWindow?
+    private weak var targetResponder: UIResponder?
+    private let attachedRecognizers: [UIGestureRecognizer]
+    private var currentPhase: UIPress.Phase = .began
+    private var currentTimestamp: TimeInterval
+
+    init(window: UIWindow, responder: UIResponder, recognizers: [UIGestureRecognizer], timestamp: TimeInterval) {
+        self.targetWindow = window
+        self.targetResponder = responder
+        self.attachedRecognizers = recognizers
+        self.currentTimestamp = timestamp
+        super.init()
+    }
+
+    override var type: UIPress.PressType { .menu }
+    override var phase: UIPress.Phase { currentPhase }
+    override var timestamp: TimeInterval { currentTimestamp }
+    override var force: CGFloat { currentPhase == .ended ? 0 : 1 }
+    override var window: UIWindow? { targetWindow }
+    override var responder: UIResponder? { targetResponder }
+    override var gestureRecognizers: [UIGestureRecognizer]? { attachedRecognizers }
+
+    func finish(at time: TimeInterval) {
+        currentPhase = .ended
+        currentTimestamp = time
+    }
+}
+
+private final class MenuExitTestPressesEvent: UIPressesEvent {
+    private let singlePress: UIPress
+    private let eventTimestamp: TimeInterval
+
+    init(press: UIPress, timestamp: TimeInterval) {
+        self.singlePress = press
+        self.eventTimestamp = timestamp
+        super.init()
+    }
+
+    override var type: UIEvent.EventType { .presses }
+    override var timestamp: TimeInterval { eventTimestamp }
+    override var allPresses: Set<UIPress> { [singlePress] }
+    override func presses(for gesture: UIGestureRecognizer) -> Set<UIPress> {
+        singlePress.gestureRecognizers?.contains(where: { $0 === gesture }) == true ? [singlePress] : []
+    }
 }
 #endif

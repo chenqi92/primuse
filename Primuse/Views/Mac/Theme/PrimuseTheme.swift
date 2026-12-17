@@ -777,6 +777,7 @@ struct PMWindowChromeConfigurator: NSViewRepresentable {
                 NSWindow.didExitFullScreenNotification,
                 NSWindow.didChangeScreenNotification,
                 NSWindow.didChangeBackingPropertiesNotification,
+                NSWindow.didResizeNotification,
                 NSWindow.didEndLiveResizeNotification,
             ]
             #if DEBUG
@@ -891,6 +892,7 @@ struct PMWindowChromeConfigurator: NSViewRepresentable {
 
             case NSWindow.didChangeScreenNotification,
                  NSWindow.didChangeBackingPropertiesNotification,
+                 NSWindow.didResizeNotification,
                  NSWindow.didEndLiveResizeNotification:
                 requestRepair(force: true)
 
@@ -925,6 +927,7 @@ private enum PMStandardWindowButtonAlignment {
     private static let anchors = NSMapTable<NSWindow, PMStandardWindowButtonAnchorView>
         .weakToWeakObjects()
     private static let suspendedWindows = NSHashTable<NSWindow>.weakObjects()
+    private static let scheduledWindows = NSHashTable<NSWindow>.weakObjects()
     private static let buttonTypes: [NSWindow.ButtonType] = [
         .closeButton,
         .miniaturizeButton,
@@ -933,19 +936,31 @@ private enum PMStandardWindowButtonAlignment {
 
     static func register(_ anchor: PMStandardWindowButtonAnchorView, in window: NSWindow) {
         anchors.setObject(anchor, forKey: window)
-        align(in: window)
+        scheduleAlign(in: window)
     }
 
     static func unregister(_ anchor: PMStandardWindowButtonAnchorView, from window: NSWindow) {
         guard anchors.object(forKey: window) === anchor else { return }
         anchors.removeObject(forKey: window)
+        scheduledWindows.remove(window)
     }
 
     static func setSuspended(_ suspended: Bool, in window: NSWindow) {
         if suspended {
             suspendedWindows.add(window)
+            scheduledWindows.remove(window)
         } else {
             suspendedWindows.remove(window)
+        }
+    }
+
+    static func scheduleAlign(in window: NSWindow) {
+        guard needsAlignment(in: window), !scheduledWindows.contains(window) else { return }
+        scheduledWindows.add(window)
+        DispatchQueue.main.async { [weak window] in
+            guard let window else { return }
+            scheduledWindows.remove(window)
+            align(in: window)
         }
     }
 
@@ -1659,29 +1674,11 @@ private final class PMStandardWindowButtonAnchorView: NSView {
         }
     }
 
-    override func setFrameOrigin(_ newOrigin: NSPoint) {
-        super.setFrameOrigin(newOrigin)
-        alignButtons()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        alignButtons()
-    }
-
-    override func layout() {
-        super.layout()
-        alignButtons()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    private func alignButtons() {
-        guard let window else { return }
-        PMStandardWindowButtonAlignment.align(in: window)
-    }
+    override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); requestAlignment() }
+    override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); requestAlignment() }
+    override func layout() { super.layout(); requestAlignment() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    private func requestAlignment() { if let window { PMStandardWindowButtonAlignment.scheduleAlign(in: window) } }
 }
 
 /// Reserves and anchors the native title-bar button area in custom SwiftUI

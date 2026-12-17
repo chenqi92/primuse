@@ -70,4 +70,69 @@ final class ScrapeWindowSizingTests: XCTestCase {
         ScrapeWindowController.ensureUsableSize(window, defaultSize: defaultSize)
         XCTAssertEqual(window.contentRect(forFrameRect: window.frame).size, defaultSize)
     }
+
+    func testTitleBarAnchorDefersCrossSubtreeButtonMoveOutOfLayoutPass() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        defer {
+            window.contentView = nil
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let chrome = VStack(spacing: 0) {
+            HStack {
+                PMStandardWindowButtonArea()
+                Spacer()
+            }
+            .frame(height: 52)
+            .padding(.horizontal, 14)
+            Spacer()
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(PMWindowChromeConfigurator())
+
+        let host = NSHostingView(rootView: chrome)
+        window.contentView = host
+        let closeButton = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        let titlebarContainer = try XCTUnwrap(closeButton.superview)
+
+        for size in [NSSize(width: 900, height: 760), NSSize(width: 680, height: 540), NSSize(width: 1040, height: 820)] {
+            window.setContentSize(size)
+            host.frame = NSRect(origin: .zero, size: size)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            // 布局收尾当下外层标题栏子树不能被 anchor.layout() 反向标脏。
+            XCTAssertFalse(titlebarContainer.needsLayout, "Anchor layout must not re-dirty NSTitlebarView mid-pass")
+
+            for _ in 0..<10 {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+                window.contentView?.superview?.layoutSubtreeIfNeeded()
+                let midY = titlebarContainer.convert(closeButton.frame, to: nil).midY
+                if abs(midY - (size.height - 26)) <= 1.5 { break }
+            }
+            let buttonMidY = titlebarContainer.convert(closeButton.frame, to: nil).midY
+            XCTAssertEqual(buttonMidY, size.height - 26, accuracy: 1.5)
+        }
+    }
+
+    func testCrashSummaryIncludesExceptionNameReasonAndFrames() {
+        let exception = NSException(
+            name: .internalInconsistencyException,
+            reason: "Layout still needs update after calling -[NSTitlebarView layout]",
+            userInfo: nil
+        )
+        let summary = MacTaskExceptionGuard.crashSummary(prefix: "AppKit _crashOnException:", for: exception)
+        XCTAssertTrue(summary.contains("AppKit _crashOnException:"))
+        XCTAssertTrue(summary.contains("NSInternalInconsistencyException: Layout still needs update"))
+        XCTAssertTrue(summary.contains("Thrown at:"))
+    }
 }

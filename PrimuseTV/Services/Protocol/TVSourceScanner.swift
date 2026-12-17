@@ -1,8 +1,8 @@
 #if os(tvOS)
-import AMSMB2
 import CryptoKit
 import Foundation
 import PrimuseKit
+import SMBKit
 import UIKit
 
 /// 目录项(浏览/扫描用)。
@@ -895,76 +895,45 @@ enum TVServerPathPolicy {
     }
 }
 
-// MARK: - SMB 目录列举(AMSMB2)
+// MARK: - SMB 目录列举(SMBKit)
 
 actor TVSMBLister: TVDirectoryLister {
-    private let serverURL: URL
-    private let credential: URLCredential
+    private let client: SMBClient
     private let configuredShare: String
-    private var manager: SMB2Manager?
-    private var connectedShare: String?
 
-    init?(source: MusicSource, credential cred: SourceCredential?) {
+    init?(
+        source: MusicSource,
+        credential cred: SourceCredential?,
+        transportFactory: (@Sendable () -> any SMBTransport)? = nil
+    ) {
         let host = (source.host ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { return nil }
         let port = source.port ?? 445
         guard let url = SMBURLPolicy.serverURL(connectHost: host, port: port) else { return nil }
-        serverURL = url
-        // 和 iOS 的 SMBSource 一样:用户名去掉两端空白,密码原样用(密码里的空格也是密码)。
         let user = NetworkCredentialPolicy.username(cred?.username ?? source.username ?? "")
         let pass = NetworkCredentialPolicy.password(cred?.password ?? "")
-        let isGuest = user.isEmpty && pass.isEmpty
-        credential = URLCredential(user: isGuest ? "guest" : user, password: pass, persistence: .forSession)
         configuredShare = (source.shareName ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
+        let config = SMBClientConfiguration(
+            host: url.host ?? host,
+            port: UInt16(clamping: url.port ?? port),
+            credential: SMBCredential(username: user, password: pass)
+        )
+        client = SMBClient(configuration: config, transportFactory: transportFactory)
     }
 
-    deinit {
-        // 释放仍连着的会话时 AMSMB2 会在放手的那个线程上同步登出;这里留着的会话
-        // 没有在途请求(卡住的已退役),登出沿用 AMSMB2 原来的等待上限。
-        manager?.timeout = RemoteRequestDeadline.standardStallTimeout
-    }
-
-    private func ensureManager() throws -> SMB2Manager {
-        if let manager { return manager }
-        guard let m = SMB2Manager(url: serverURL, credential: credential) else {
-            throw TVScanError.connectFailed
-        }
-        // 会话本身不放弃请求,时限由 `awaitRequest` 在外面计(见 `RemoteRequestDeadline`)。
-        m.timeout = RemoteRequestDeadline.libraryTimeout
-        manager = m
-        return m
+    func close() async {
+        await client.disconnect()
     }
 
     func list(_ path: String) async throws -> [TVDirEntry] {
-        let m = try ensureManager()
         do {
-            return try await listWhileConnected(path, on: m)
+            return try await listWhileConnected(path)
         } catch {
-            retireManagerIfRequestAbandoned(m, after: error)
             throw RemoteLocationUnreadableError.listingFailure(error, path: path) ?? error
         }
     }
 
-    /// See `SMBSessionDisposalPolicy`: a session whose request was abandoned
-    /// before its reply arrived must not be closed or released, so it is parked
-    /// in the retirement store and simply stops being used. The session is
-    /// passed in because a concurrent listing may already have replaced it.
-    private func retireManagerIfRequestAbandoned(_ session: SMB2Manager, after error: Error) {
-        let nsError = error as NSError
-        guard SMBSessionDisposalPolicy.mayHaveAbandonedRequest(
-                  errorDomain: nsError.domain,
-                  errorCode: nsError.code
-              ) else { return }
-        RemoteRetiredSessions.shared.retire(session)
-        if manager === session {
-            manager = nil
-            connectedShare = nil
-        }
-    }
-
-    /// Every AMSMB2 call goes through here: the session never gives up on a
-    /// request by itself, this stops waiting after AMSMB2's former 60 s and
-    /// reports `ETIMEDOUT`, and `list` then retires the still busy session.
     private static func awaitRequest<T: Sendable>(
         stallTimeout: TimeInterval = RemoteRequestDeadline.standardStallTimeout,
         _ operation: @escaping @Sendable (RemoteRequestDeadline.Activity) async throws -> T
@@ -972,46 +941,27 @@ actor TVSMBLister: TVDirectoryLister {
         try await RemoteRequestDeadline.run(stallTimeout: stallTimeout, operation: operation)
     }
 
-    private func listWhileConnected(_ path: String, on m: SMB2Manager) async throws -> [TVDirEntry] {
+    private func listWhileConnected(_ path: String) async throws -> [TVDirEntry] {
         let (share, rel) = SMBByteReader.resolve(share: configuredShare, path: path)
-        // 服务器根(未指定 share):列出可见共享当作一级目录。
+        let clientRef = client
         if share.isEmpty {
-            let shares = try await Self.awaitRequest { _ in try await m.listShares(enumerateHidden: true) }
+            let shares = try await Self.awaitRequest { _ in
+                try await clientRef.listShares(includeHidden: true)
+            }
             return shares
                 .filter { SMBURLPolicy.isUserVisibleShare($0.name) }
                 .map { TVDirEntry(name: $0.name, isDir: true, size: 0, path: "/\($0.name)") }
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
-        if connectedShare != share {
-            if connectedShare != nil {
-                connectedShare = nil
-                do {
-                    try await Self.awaitRequest { _ in try await m.disconnectShare() }
-                } catch {
-                    // 断开失败本来无所谓,但卡在请求中间的会话不能再拿去连新 share。
-                    let nsError = error as NSError
-                    if SMBSessionDisposalPolicy.mayHaveAbandonedRequest(
-                        errorDomain: nsError.domain,
-                        errorCode: nsError.code
-                    ) {
-                        throw error
-                    }
-                }
-            }
-            try await Self.awaitRequest { _ in try await m.connectShare(name: share) }
-            connectedShare = share
-        }
         return try await Self.awaitRequest(stallTimeout: RemoteRequestDeadline.listingStallTimeout) { _ in
-            let items = try await m.contentsOfDirectory(atPath: rel)
+            let items = try await clientRef.listDirectory(share: share, path: rel)
             return items.compactMap { item -> TVDirEntry? in
-                let name = item[.nameKey] as? String ?? ""
+                let name = item.name
                 guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
-                let isDir = (item[.fileResourceTypeKey] as? URLFileResourceType) == .directory
-                let size = item[.fileSizeKey] as? Int64 ?? 0
-                let modifiedDate = item[.contentModificationDateKey] as? Date
-                let revision = modifiedDate.map {
-                    "smb:\(size):\(Int64($0.timeIntervalSince1970))"
-                }
+                let isDir = item.isDirectory
+                let size = isDir ? 0 : item.size
+                let modifiedDate = item.modificationDate
+                let revision = "smb:\(size):\(Int64(modifiedDate.timeIntervalSince1970))"
                 return TVDirEntry(
                     name: name,
                     isDir: isDir,

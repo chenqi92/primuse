@@ -176,9 +176,21 @@ struct TVTabBar: View {
                 focusedTarget = restored
             }
         }
-        .onChange(of: focusRequest) {
+        .task(id: focusRequest) {
+            guard focusRequest > 0 else { return }
             selectionIntentRevision &+= 1
-            focusedTarget = .tab(active)
+            let target = TVTabBarFocusTarget.tab(active)
+            pendingProgrammaticFocusTarget = target
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            focusedTarget = target
+            for _ in 0..<8 where !Task.isCancelled && focusedTarget != target {
+                try? await Task.sleep(for: .milliseconds(35))
+                guard !Task.isCancelled,
+                      pendingProgrammaticFocusTarget == target || focusedTarget == nil else { break }
+                pendingProgrammaticFocusTarget = target
+                focusedTarget = target
+            }
         }
         .onAppear {
             #if DEBUG

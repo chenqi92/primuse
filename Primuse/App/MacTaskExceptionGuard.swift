@@ -21,7 +21,8 @@ private let taskExceptionLog = Logger(subsystem: "com.welape.yuanyin", category:
 ///
 /// 钩子本身不能带 `@MainActor` 隔离：隔离检查读的正是那条已经失效的登记。
 enum MacTaskExceptionGuard {
-    private static let installation: Void = installReportExceptionHook()
+    private static let installation: Void = installExceptionHooks()
+    private nonisolated(unsafe) static var previousUncaughtHandler: (@convention(c) (NSException) -> Void)?
 
     /// 越早装越好；只装一次。
     static func install() {
@@ -29,6 +30,54 @@ enum MacTaskExceptionGuard {
     }
 
     private typealias ReportExceptionIMP = @convention(c) (AnyObject, Selector, NSException) -> Void
+
+    private static func installExceptionHooks() {
+        installCrashDiagnosticHooks()
+        installReportExceptionHook()
+    }
+
+    /// `_crashOnException:`（约束/布局观察崩溃）与 `objc_exception_rethrow`（显示周期重抛）不经过
+    /// `escapedTaskReport`，系统报告又常裁掉异常原因；在终止前先把异常名、原因与映像偏移落盘。
+    private static func installCrashDiagnosticHooks() {
+        previousUncaughtHandler = NSGetUncaughtExceptionHandler()
+        NSSetUncaughtExceptionHandler { exception in
+            let summary = MacTaskExceptionGuard.crashSummary(
+                prefix: "Uncaught Objective-C exception:",
+                for: exception
+            )
+            taskExceptionLog.fault("\(summary, privacy: .public)")
+            MacLaunchDiagnostics.recordFatalReport(summary)
+            MacTaskExceptionGuard.previousUncaughtHandler?(exception)
+        }
+
+        let crashSelector = NSSelectorFromString("_crashOnException:")
+        guard let metaClass = object_getClass(NSApplication.self),
+              let method = class_getInstanceMethod(metaClass, crashSelector) else { return }
+        let original = unsafeBitCast(method_getImplementation(method), to: ReportExceptionIMP.self)
+        let hook: @convention(block) (AnyObject, NSException) -> Void = { target, exception in
+            let summary = Self.crashSummary(
+                prefix: "AppKit _crashOnException:",
+                for: exception
+            )
+            taskExceptionLog.fault("\(summary, privacy: .public)")
+            MacLaunchDiagnostics.recordFatalReport(summary)
+            original(target, crashSelector, exception)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(hook))
+    }
+
+    static func crashSummary(prefix: String, for exception: NSException) -> String {
+        let reason = (exception.reason ?? "").prefix(600)
+        var lines = [
+            prefix,
+            "\(exception.name.rawValue): \(reason)",
+            "Thrown at:",
+        ]
+        for (index, address) in exception.callStackReturnAddresses.map(\.uintValue).prefix(30).enumerated() {
+            lines.append("\(index) \(describeFrame(address))")
+        }
+        return lines.joined(separator: "\n")
+    }
 
     private static func installReportExceptionHook() {
         guard let runtimeImageBase = concurrencyRuntimeImageBase() else {

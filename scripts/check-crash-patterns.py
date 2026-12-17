@@ -274,6 +274,74 @@ def swipe_destructive_deferred(lines):
                 yield offset + 1
 
 
+@rule("optional-binding-force-unwrap",
+      "Binding($optional) 生成 BindingOperations.ForceUnwrapping;父视图先把可选值置 nil、"
+      "退场中的子视图或焦点输入框再读绑定时直接 SIGTRAP。改由子视图 @State 持有初值,"
+      "或用 Binding(get: { value ?? fallback }, set: ...)",
+      "1.15.2(149) iOS/tvOS yGKvYD7VL BindingOperations.ForceUnwrapping.get")
+def optional_binding_force_unwrap(lines):
+    if not any("Binding" in line and "$" in line for line in lines):
+        return
+    pattern = re.compile(r"\bBinding(?:\s*<[^>\n]+>)?\s*\(\s*\$[\w.]+\s*\)")
+    for number, line in enumerate(code_only(lines), 1):
+        if pattern.search(line):
+            yield number
+
+
+@rule("appkit-layout-window-button-frame",
+      "NSView 的 layout/setFrame*/updateConstraints 栈内同步改 standardWindowButton 坐标,"
+      "会反向弄脏已完成布局的外层 NSTitlebarView 触发窗口布局周期异常;推到下一拍主队列合并对齐",
+      "1.15.0(139)–1.15.1(142) macOS DfEOyGhkJ __NSWindowGetDisplayCycleObserverForLayout")
+def appkit_layout_window_button_frame(lines):
+    if not any("standardWindowButton" in line for line in lines):
+        return
+    text = code_only(lines)
+    func_re = re.compile(r"\bfunc\s+([A-Za-z_]\w*)\s*\(")
+    override_re = re.compile(r"\boverride\s+func\s+(?:layout|setFrameOrigin|setFrameSize|updateConstraints)\s*\(")
+    async_re = re.compile(r"\b(?:DispatchQueue\.main\.async|Task\s*\{)")
+    mutate_re = re.compile(r"\.(?:setFrameOrigin|setFrameSize|setFrame)\s*\(|\.frame(?:\.origin|\.size)?\s*=")
+    sync_bodies = {}
+    for index, code in enumerate(text):
+        match = func_re.search(code)
+        if not match or override_re.search(code):
+            continue
+        end = block_end(text, index)
+        if end is None:
+            continue
+        deferred = set()
+        for offset in range(index, end + 1):
+            if offset not in deferred and async_re.search(text[offset]):
+                close = block_end(text, offset)
+                deferred.update(range(offset, (close if close is not None else offset) + 1))
+        body = [text[offset] for offset in range(index, end + 1) if offset not in deferred]
+        sync_bodies.setdefault(match.group(1), []).extend(body)
+    unsafe = {name for name, body in sync_bodies.items()
+              if any("standardWindowButton" in l for l in body) and any(mutate_re.search(l) for l in body)}
+    while True:
+        call_re = helper_pattern(unsafe)
+        more = {name for name, body in sync_bodies.items() if name not in unsafe
+                and call_re and any(call_re.search(l) for l in body)}
+        if not more:
+            break
+        unsafe |= more
+    call_re = helper_pattern(unsafe)
+    for index, code in enumerate(text):
+        if not override_re.search(code):
+            continue
+        end = block_end(text, index)
+        if end is None:
+            continue
+        deferred = set()
+        for offset in range(index, end + 1):
+            if offset not in deferred and async_re.search(text[offset]):
+                close = block_end(text, offset)
+                deferred.update(range(offset, (close if close is not None else offset) + 1))
+        sync_lines = [text[offset] for offset in range(index, end + 1) if offset not in deferred]
+        direct = any("standardWindowButton" in l for l in sync_lines) and any(mutate_re.search(l) for l in sync_lines)
+        if direct or (call_re and any(call_re.search(l) for l in sync_lines)):
+            yield index + 1
+
+
 FOREACH_RE = re.compile(r"\bForEach\s*\(")
 VIEW_HELPER_RE = re.compile(r"\b(?:func\s+([A-Za-z_]\w*)\s*[(<]|var\s+([A-Za-z_]\w*)\s*:\s*some\s+View\b)")
 
@@ -813,6 +881,17 @@ SELF_TEST = [
     ("swipe-destructive-deferred", ".swipeActions {\n  // crash-pattern: allow swipe-destructive-deferred 当场同步删行\n"
                                    "  Button(role: .destructive) { store.remove(id: item.id) } label: { Text(\"x\") }\n}", False),
     ("swipe-destructive-deferred", ".contextMenu {\n  Button(role: .destructive) { pending = item } label: { Text(\"x\") }\n}", False),
+    ("optional-binding-force-unwrap", "if let binding = Binding($draft) { Editor(draft: binding) }", True),
+    ("optional-binding-force-unwrap", "if let binding = Binding<Draft>($model.draft) { Editor(draft: binding) }", True),
+    ("optional-binding-force-unwrap", "let b = Binding(get: { draft ?? snap }, set: { draft = $0 })", False),
+    ("optional-binding-force-unwrap", "Toggle(isOn: Binding(snapshot: isOn, set: set)) { Text(\"a\") }", False),
+    ("appkit-layout-window-button-frame",
+     "final class V: NSView {\n  override func layout() {\n    super.layout()\n    align()\n  }\n"
+     "  func align() {\n    if let b = window?.standardWindowButton(.closeButton) { b.setFrameOrigin(.zero) }\n  }\n}", True),
+    ("appkit-layout-window-button-frame",
+     "final class V: NSView {\n  override func layout() {\n    super.layout()\n    schedule()\n  }\n"
+     "  func schedule() {\n    DispatchQueue.main.async { self.align() }\n  }\n"
+     "  func align() {\n    if let b = window?.standardWindowButton(.closeButton) { b.setFrameOrigin(.zero) }\n  }\n}", False),
 ]
 
 

@@ -90,7 +90,7 @@ struct ArtistSelectionsView: View {
     let library: MusicLibrary
     let play: (String) -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: ArtistSelectionDraft?
+    @State private var initialDraft: ArtistSelectionDraft?
     @State private var started = false
     @State private var playbackFailed = false
     #if os(tvOS)
@@ -101,20 +101,17 @@ struct ArtistSelectionsView: View {
 
     var body: some View {
         Group {
-            if let binding = Binding($draft) {
-                ArtistSelectionEditor(draft: binding, artistName: artistName, library: library) {
-                    draft = nil
+            if let draft = initialDraft {
+                ArtistSelectionEditor(draft: draft, artistName: artistName, library: library) {
+                    initialDraft = nil
                     if playlists.isEmpty { dismiss() }
                 }
-                .id(binding.wrappedValue.id)
+                .id(draft.id)
             } else {
                 overview
             }
         }
         .artistSelectionPanel()
-        #if !os(tvOS)
-        .interactiveDismissDisabled(draft?.isModified == true)
-        #endif
         .onAppear {
             guard !started else { return }
             started = true
@@ -183,7 +180,7 @@ struct ArtistSelectionsView: View {
     }
 
     private func edit(_ playlist: Playlist?) {
-        draft = ArtistSelectionDraft(artistID: artistID, artistName: artistName, playlist: playlist, library: library)
+        initialDraft = ArtistSelectionDraft(artistID: artistID, artistName: artistName, playlist: playlist, library: library)
     }
 }
 
@@ -222,7 +219,8 @@ extension View {
 }
 
 private struct ArtistSelectionEditor: View {
-    @Binding var draft: ArtistSelectionDraft
+    // 退场时父视图已清空初值，输入框仍可能读取草稿。
+    @State var draft: ArtistSelectionDraft
     let artistName: String
     let library: MusicLibrary
     let finish: () -> Void
@@ -249,6 +247,7 @@ private struct ArtistSelectionEditor: View {
             .onExitCommand(perform: cancel)
             .tvFullScreenCover(isPresented: $choosingArt) { artwork }
             #else
+            .interactiveDismissDisabled(draft.isModified)
             .sheet(isPresented: $choosingArt) { artwork }
             #endif
     }
@@ -283,6 +282,7 @@ private struct ArtistSelectionEditor: View {
                         .disabled(!draft.canSave || !draft.isModified)
                         .accessibilityIdentifier("artist.selection.save")
                     TVPillButton(title: String(localized: "cancel"), systemImage: "xmark", action: cancel)
+                        .accessibilityIdentifier("artist.selection.cancel")
                 }
                 Spacer(minLength: 0)
             }
@@ -297,6 +297,7 @@ private struct ArtistSelectionEditor: View {
         VStack(spacing: 14) {
             HStack {
                 Button("cancel", action: cancel)
+                    .accessibilityIdentifier("artist.selection.cancel")
                 Spacer()
                 Text("artist_selection_title").font(.headline).lineLimit(1)
                 Spacer()

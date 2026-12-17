@@ -3718,10 +3718,8 @@ final class SourceManager {
     /// many times in one render pass. Coalesce that short burst and retry after
     /// a bounded delay so unlocking the device still recovers automatically.
     @ObservationIgnored private var unavailableConnectors: [String: UnavailableConnectorCacheEntry] = [:]
-    /// Sidecar I/O uses a connector separate from playback, but it must remain
-    /// retained. AMSMB2 4.0.3 can crash in its C-context deinitializer after a
-    /// server rejects a write; creating one throwaway connector per song made
-    /// a read-only SMB scrape reliably hit that upstream lifetime bug.
+    /// Sidecar I/O uses a connector separate from playback so sidecar uploads
+    /// never block active playback range requests on stateful cloud connectors.
     @ObservationIgnored private var sidecarConnectors: [String: any MusicSourceConnector] = [:]
     @ObservationIgnored private var sidecarConnectorScopeFingerprints: [String: String] = [:]
     /// 缓存里那个连接器实例是用哪一份源行构建出来的。作用域指纹只描述
@@ -3729,11 +3727,6 @@ final class SourceManager {
     /// 会被烧进实例的字段, 所以换连接器的判断要用这份构建签名。
     @ObservationIgnored private var connectorConstructionSignatures: [String: String] = [:]
     @ObservationIgnored private var sidecarConnectorConstructionSignatures: [String: String] = [:]
-    /// A replaced SMB connector cannot be safely destroyed after a failed C
-    /// request on AMSMB2 4.0.3. Keep the rare retired instance alive until the
-    /// process exits; normal playback and scrape paths remain bounded at one
-    /// active connector per source.
-    @ObservationIgnored private var retiredSMBSidecarConnectors: [any MusicSourceConnector] = []
     let sourcesProvider: @Sendable () async throws -> [MusicSource]
     private let songsProvider: @MainActor () -> [Song]
     /// 曲库目录此刻可读时的读接口(P2d);nil 时照旧用 `songsProvider` 的整库数组。
@@ -5210,11 +5203,7 @@ extension SourceManager {
     }
 
     private func retireSidecarConnector(_ connector: any MusicSourceConnector) {
-        if connector is SMBSource {
-            retiredSMBSidecarConnectors.append(connector)
-        } else {
-            retireConnectorAsynchronously(connector)
-        }
+        retireConnectorAsynchronously(connector)
     }
 
     private nonisolated static func isSameConnector(
@@ -16395,9 +16384,6 @@ extension SourceManager {
         guard !(conn is NoAvailableConnectionSourceConnector) else {
             throw SourceError.connectionFailed(String(localized: "offline_download_failed"))
         }
-        // Retain before the first await. If connect/write fails, the AMSMB2
-        // object must not immediately deinitialize its possibly-invalid C
-        // context while the failure is unwinding.
         sidecarConnectors[source.id] = conn
         sidecarConnectorScopeFingerprints[source.id] = scopeFingerprint
         sidecarConnectorConstructionSignatures[source.id] =
@@ -17969,14 +17955,7 @@ extension SourceManager {
         unavailableConnectors.removeAll()
 
         for (_, connector) in sidecarConnectors {
-            if connector is SMBSource {
-                // See the retention note above: a rejected libsmb2 request
-                // can leave AMSMB2 4.0.3 unsafe to destroy. Remove it from the
-                // reusable cache but keep that rare object alive.
-                retiredSMBSidecarConnectors.append(connector)
-            } else {
-                await connector.disconnect()
-            }
+            await connector.disconnect()
         }
         sidecarConnectors.removeAll()
         sidecarConnectorScopeFingerprints.removeAll()
