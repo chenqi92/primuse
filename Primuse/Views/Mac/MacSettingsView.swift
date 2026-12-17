@@ -9692,9 +9692,8 @@ private struct MacLicenseComponent: Identifiable, Hashable {
         .init(name: "Citadel", license: "MIT", use: Lz("SFTP client")),
         .init(name: "libnfs", license: "LGPL 2.1", use: Lz("NFS browsing")),
         .init(name: "GRDB.swift", license: "MIT", use: "SQLite + FTS5"),
-        .init(name: "Nuke", license: "MIT", use: Lz("Cover image loading and cache")),
+        .init(name: "SwiftDraw", license: "zlib", use: "SVG"),
         .init(name: "Swift Collections", license: "Apache 2.0", use: Lz("Data structures")),
-        .init(name: "KeychainAccess", license: "MIT", use: Lz("Credential storage")),
         .init(name: "swift-log", license: "Apache 2.0", use: Lz("Logging")),
         .init(
             name: "Male CNS v1.0 (Janelia FlyEM / Google)",

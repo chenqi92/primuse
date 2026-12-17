@@ -434,15 +434,14 @@ primuse/
 | [SFBAudioEngine](https://github.com/sbooth/SFBAudioEngine) | High-fidelity audio decoding and DSD support |
 | FFmpeg 8.1 (bundled dynamic XCFrameworks) | DTS/DTS-CD, multichannel downmix, and compatibility decoding |
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | SQLite library persistence |
-| [Palveni Connect](https://github.com/chenqi92/palveni-connect) 0.2.2 | Remote access tunnels (iOS, macOS, tvOS) |
-| [AMSMB2](https://github.com/amosavian/AMSMB2) | SMB/CIFS client |
+| [Palveni Connect](https://github.com/chenqi92/palveni-connect) 0.2.10 | Remote access tunnels (iOS, macOS, tvOS) |
 | [Citadel](https://github.com/orlandos-nl/Citadel) | SSH/SFTP client |
 | [libnfs](https://github.com/sahlberg/libnfs) 8.0.0 (vendored source, `Vendor/LibNFS`) | NFS client |
 | [swift-crypto](https://github.com/apple/swift-crypto) | Cryptographic and signing operations |
 | [swift-nio](https://github.com/apple/swift-nio) | Asynchronous networking infrastructure |
 | [SwiftDraw](https://github.com/swhitty/SwiftDraw) | SVG station-logo and vector-image rendering |
 
-The FTP/FTPS and WebDAV clients are built into the project and do not depend on third-party packages.
+The SMB 2.0.2–3.1.1 (`Vendor/SMBKit`), FTP/FTPS, and WebDAV clients are built into the project and do not depend on third-party packages.
 
 System frameworks include MusicKit, CloudKit, AVFoundation, MediaPlayer, CarPlay, WidgetKit, WatchConnectivity, App Intents, Core Spotlight, Translation, and Network.framework.
 
