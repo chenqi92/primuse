@@ -29,6 +29,9 @@ extension SpokenWordBookItem {
             finishedAt: finishedAt,
             addedAt: Self.addedDate(dateAdded: song.dateAdded, fileModified: song.lastModified)
         )
+        if let playlist = SongloftAudiobookIndex.bookID(song) {
+            serverBookKey = "songloft:\(song.sourceID):\(playlist)"
+        }
     }
 
     /// When a file came into the library: the earlier of its own modification
@@ -40,5 +43,17 @@ extension SpokenWordBookItem {
     static func addedDate(dateAdded: Date, fileModified: Date?) -> Date {
         guard let fileModified, fileModified.timeIntervalSince1970 >= 946_684_800 else { return dateAdded }
         return min(dateAdded, fileModified)
+    }
+}
+
+extension SpokenWordBookGroupingRules.Assignment {
+    func preferringServerBooks(in items: [SpokenWordBookItem]) -> Self {
+        var result = self
+        for item in items {
+            guard let key = item.serverBookKey else { continue }
+            result.bookIDs[item.id] = key
+            result.titles[key] = item.albumTitle
+        }
+        return result
     }
 }

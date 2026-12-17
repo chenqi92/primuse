@@ -125,9 +125,8 @@ struct TVAddToPlaylistRequest: Equatable {
     let songIDs: [String]
 }
 
-/// 「添加到歌单」的选择框:列出自己建的歌单,点哪张加进哪张;也可以直接用这首歌 / 这张专辑的名字新建一张。
-/// 电视上没有别的地方能往自定义歌单里放歌。
 struct TVAddToPlaylistDialog: ViewModifier {
+    @State private var songloftFailure: String?
     @Environment(TVStore.self) private var store
     @Binding var request: TVAddToPlaylistRequest?
 
@@ -139,19 +138,17 @@ struct TVAddToPlaylistDialog: ViewModifier {
             presenting: request
         ) { pending in
             ForEach(store.playlistsAcceptingSongs) { playlist in
-                Button {
-                    store.addSongs(pending.songIDs, toPlaylist: playlist.id)
-                } label: {
-                    Text(verbatim: playlist.name)
-                }
+                Button(playlist.name) { store.addSongs(pending.songIDs, toPlaylist: playlist.id) }
             }
             Button("new_playlist") {
                 store.createPlaylist(named: pending.title, adding: pending.songIDs)
             }
+            TVSongloftPlaylistTargets(store: store, pending: pending, failure: $songloftFailure)
             Button("cancel", role: .cancel) {}
         } message: { pending in
             Text(verbatim: pending.title)
         }
+        .songloftPlaylistFailure($songloftFailure)
     }
 }
 

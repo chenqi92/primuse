@@ -206,7 +206,7 @@ public enum ServerCatalogAutoRefreshPolicy {
     public static func catalogFieldRevision(for type: MusicSourceType) -> Int {
         if type.isSubsonicFamily { return 2 }
         if type == .fnMusic { return 3 }
-        return type == .audiobookshelf ? 1 : 0
+        return type == .audiobookshelf || type == .songloft ? 1 : 0
     }
 
     /// 自动刷新记下的源身份：源的范围指纹加上连接器的字段版本，版本升了就当身份变了，刷新一次。

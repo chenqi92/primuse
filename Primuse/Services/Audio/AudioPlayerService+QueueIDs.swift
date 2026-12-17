@@ -33,8 +33,14 @@ extension AudioPlayerService {
         callerLine: Int = #line
     ) async {
         guard !ids.isEmpty, library != nil else { return }
+        let firstID = ids.indices.contains(index) ? ids[index] : nil
+        let selection = await prepareSongloftStart(
+            item: recentItem, first: nil, firstID: firstID, resume: !startsAtChosenSong && order == .asGiven,
+            shuffled: order == .shuffled, indexOf: { ids.firstIndex(of: $0) }
+        )
+        guard !selection.cancelled else { return }
         switch await prepareQueue(
-            ids: ids, startingAt: index, order: order, playableOnly: playableOnly, keepsRequestedStart: startsAtChosenSong
+            ids: ids, startingAt: selection.index ?? index, order: order, playableOnly: playableOnly, keepsRequestedStart: startsAtChosenSong
         ) {
         case .superseded:
             plog("🎶 Queue request of \(ids.count) ids superseded while preparing")

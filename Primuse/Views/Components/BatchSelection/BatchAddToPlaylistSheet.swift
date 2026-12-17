@@ -177,7 +177,7 @@ struct BatchAddToPlaylistSheet: View {
                     } header: {
                         Text(verbatim: serverSectionTitle)
                     } footer: {
-                        if let sourceID = songs.first?.sourceID, sourcesStore?.source(id: sourceID)?.type.isSubsonicFamily != true {
+                        if let sourceID = songs.first?.sourceID, sourcesStore?.source(id: sourceID).map({ ServerPlaylistWritebackPolicy.supportsRemoving($0.type) }) != true {
                             Text("server_playlist_append_footer")
                         }
                     }

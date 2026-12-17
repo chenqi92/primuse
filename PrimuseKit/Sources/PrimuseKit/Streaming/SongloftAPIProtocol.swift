@@ -85,9 +85,8 @@ public enum SongloftAPIProtocol {
 
     static func date(_ value: String?) -> Date? {
         guard let value else { return nil }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        if let date = try? Date.ISO8601FormatStyle().parse(value) { return date }
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value)
     }
 }
 
@@ -140,7 +139,8 @@ public struct SongloftTrack: Decodable, Sendable {
         return type == "remote" ? .mp3 : nil
     }
 
-    public func makeSong(sourceID: String) -> Song? {
+    public func makeSong(sourceID: String, books: SongloftAudiobookIndex = .empty) -> Song? {
+        let book = books.book(trackID: id)
         guard id > 0, !isRadio, isVideo != true, let audioFormat else { return nil }
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = cleanTitle?.isEmpty == false ? cleanTitle! : filePath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? "Songloft"
@@ -151,10 +151,10 @@ public struct SongloftTrack: Decodable, Sendable {
         return Song(
             id: SongloftAPIProtocol.digest("\(sourceID):songloft:\(id)"),
             title: title,
-            albumTitle: album?.isEmpty == false ? album : nil,
+            albumTitle: book?.name ?? (album?.isEmpty == false ? album : nil),
             artistName: artist?.isEmpty == false ? artist : nil,
             albumArtistName: AlbumGroupingPolicy.resolvedAlbumArtistName(albumArtistName: nil, trackArtistName: artist),
-            trackNumber: track?.split(separator: "/").first.flatMap { Int($0) } ?? (isCue ? cueTrackIndex : nil),
+            trackNumber: book?.ordinal ?? track?.split(separator: "/").first.flatMap { Int($0) } ?? (isCue ? cueTrackIndex : nil),
             duration: max(0, duration ?? 0),
             fileFormat: audioFormat,
             filePath: SongloftAPIProtocol.trackPath(id: id, fileExtension: audioFormat.rawValue),
@@ -163,12 +163,13 @@ public struct SongloftTrack: Decodable, Sendable {
             fileSize: type == "local" && !isCue ? max(0, fileSize ?? 0) : 0,
             bitRate: bitRate.flatMap { $0 > 0 ? $0 : nil },
             sampleRate: sampleRate.flatMap { $0 > 0 ? $0 : nil },
-            genre: genre?.isEmpty == false ? genre : nil,
+            genre: book == nil ? (genre?.isEmpty == false ? genre : nil) : "Audiobook",
             year: year.flatMap { $0 > 0 ? $0 : nil },
             lastModified: modified,
             dateAdded: addedDate ?? .distantPast,
             coverArtFileName: cover,
-            revision: "songloft:\(updatedAt ?? ""):\(fileModifiedAt ?? ""):\(fileSize ?? 0)",
+            revision: catalogRevision(book: book),
+            serverLibraryID: book.map { "songloft:book:\($0.id)" },
             serverDateAdded: addedDate,
             serverFilePath: type == "local" ? filePath : nil
         )
@@ -189,33 +190,37 @@ public struct SongloftTrackPage: Decodable, Sendable {
 /// repeats skipped, and `driftObserved` tells either platform that the result
 /// may add and update songs but must not prune the old library.
 public struct SongloftCatalogPagination: Sendable {
-    private var walk = CatalogWalkDriftTracker()
-    public private(set) var offset = 0
-    public private(set) var admittedIDs: [Int64] = []
-    public init() {}
+    private var total: Int?
+    private var lastID: Int64 = 0
+    public private(set) var offset: Int
+    public private(set) var driftObserved = false
 
-    public var driftObserved: Bool { walk.driftObserved }
+    public init(offset: Int = 0) {
+        self.offset = offset
+    }
 
-    /// The tracks seen for the first time on this page, and whether the walk is done.
+    /// 请求保证按 id 严格递增。只记上一行就能识别偏移移动导致的重复，不保存整库 ID。
     public mutating func accept(
         _ page: SongloftTrackPage,
         requestedLimit: Int
     ) throws -> (finished: Bool, tracks: [SongloftTrack]) {
-        guard page.total >= 0, page.offset == offset, page.limit == requestedLimit,
-              page.tracks.count <= requestedLimit, page.songs != nil || page.total == 0 else {
-            throw SongloftServiceError.invalidResponse
-        }
+        try page.validate(offset: offset, limit: requestedLimit)
+        if let total, total != page.total { driftObserved = true }
+        total = page.total
+        var fresh = [SongloftTrack]()
+        fresh.reserveCapacity(page.tracks.count)
         for track in page.tracks {
-            guard track.id > 0, ["local", "remote", "radio"].contains(track.type) else {
-                throw SongloftServiceError.invalidResponse
+            guard track.id > lastID else {
+                driftObserved = true
+                continue
             }
+            fresh.append(track)
+            lastID = track.id
         }
-        walk.observeTotal(page.total)
-        let fresh = page.tracks.filter { walk.admit(String($0.id)) }
-        admittedIDs.append(contentsOf: fresh.map(\.id))
         offset += page.tracks.count
-        let finished = walk.isFinished(offset: offset, rawCount: page.tracks.count, pageSize: requestedLimit)
-        return (finished, fresh)
+        let short = page.tracks.count < requestedLimit
+        if offset > page.total || (short && offset < page.total) { driftObserved = true }
+        return (short || offset >= page.total || fresh.isEmpty, fresh)
     }
 }
 
@@ -224,6 +229,8 @@ public struct SongloftPlaylist: Decodable, Sendable, Equatable {
     public let name: String
     public let type: String
     public let labels: [String]?
+    public let description: String?
+    public var isAudiobook: Bool { type == "normal" && labels?.contains("audiobook") == true }
     public let songCount: Int
     public let coverUrl: String?
     public let updatedAt: String?
@@ -237,7 +244,7 @@ public struct SongloftPlaylist: Decodable, Sendable, Equatable {
 
 extension SongloftPlaylist {
     private enum CodingKeys: String, CodingKey {
-        case id, name, type, labels, songCount, coverUrl, updatedAt
+        case id, name, type, labels, songCount, coverUrl, updatedAt, description
     }
 
     /// 只有 id 是必须的。缺名字、缺类型、数字写成字符串的歌单照样能镜像,
@@ -255,6 +262,7 @@ extension SongloftPlaylist {
         name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
         // 列表本来就只请求 `type=normal`, 没写类型的按普通歌单算。
         type = (try? container.decodeIfPresent(String.self, forKey: .type)) ?? "normal"
+        description = try? container.decodeIfPresent(String.self, forKey: .description)
         labels = try? container.decodeIfPresent([String].self, forKey: .labels)
         if let count = try? container.decodeIfPresent(Int.self, forKey: .songCount) {
             songCount = max(0, count)

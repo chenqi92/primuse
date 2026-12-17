@@ -137,6 +137,7 @@ extension AudioPlayerService {
     /// no-ops for music. The engine clock and the video pipeline's time
     /// observer both call this every tick.
     func runSpokenWordClockTick() {
+        songloftTick()
         if enforceSelectedChapterSleepIfNeeded() { return }
         if currentItemIsSpokenWord {
             applyPendingSpokenWordResumeIfNeeded()
@@ -238,12 +239,13 @@ extension AudioPlayerService {
 
     private func performTrackEnd(trigger: String) async {
         plog("⏭️ track end trigger=\(trigger) playID=\(playID?.uuidString.prefix(8) ?? "nil") queueGeneration=\(queueGeneration)")
+        if abRepeat.loop == nil { saveSongloft(force: true, ended: true) }
         // 短章节可能在首次定时上报之前播完。以已验过的曲终事件提交书的下一章起点。
         let state = PodcastPlaybackState.shared
         var completing: String?
         if currentItemIsSpokenWord, let song = currentSong, song.appliedPlaybackRange == nil,
            state.positionSaveSuppressedEpisodeID == nil, abRepeat.loop == nil,
-           AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil {
+           SongloftAudiobookIndex.bookID(song) != nil || AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil {
             SpokenWordStore.shared.markFinished(true, songIDs: [song.id])
             pushServerSpokenWordPosition(song: song, position: duration, duration: duration, force: true)
             completing = song.id

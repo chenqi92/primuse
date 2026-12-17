@@ -24,7 +24,7 @@ struct TVPlaylistDetailView: View {
                                count: destination == nil ? nil : ids.count,
                                retry: failed ? { request += 1 } : nil,
                                play: { shuffled in
-            if store.playResolvedQueue(songIDs: ids.skippingDisliked(excluded), shuffled: shuffled) {
+            if store.playResolvedQueue(songIDs: ids.skippingDisliked(excluded), shuffled: shuffled, playlistID: playlist.id) {
                 openPlayer()
             }
         }) {
@@ -48,8 +48,8 @@ struct TVPlaylistDetailView: View {
                 if let song = store.song(ids[index]) {
                     TVSongRow(song: song, ordinal: index + 1, largestOrdinal: ids.count, playInList: { selected in
                         store.playResolvedQueue(songIDs: ids.skippingDisliked(excluded, keeping: selected.id),
-                                                shuffled: store.shuffleEnabled, startingAt: selected.id)
-                    }, action: openPlayer, onFocusChanged: onFocus, focusBinding: $focusedTrack, focusID: "\(index)")
+                                                shuffled: store.shuffleEnabled, startingAt: selected.id, playlistID: playlist.id)
+                    }, action: openPlayer, onFocusChanged: onFocus, focusBinding: $focusedTrack, focusID: "\(index)", serverPlaylistID: playlist.id)
                 }
             }
         }

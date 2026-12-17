@@ -62,7 +62,8 @@ struct SongloftServiceTests {
         let last = try pagination.accept(decodePage(#"{"songs":[{"id":3,"type":"radio"}],"total":3,"offset":2,"limit":2}"#), requestedLimit: 2)
         #expect(last.finished)
         #expect(!pagination.driftObserved)
-        #expect(pagination.admittedIDs == [1, 2, 3])
+        #expect(first.tracks.map(\.id) + last.tracks.map(\.id) == [1, 2, 3])
+        #expect(pagination.offset == 3)
     }
 
     /// A library that moves under the walk ends it with what was read and
@@ -110,11 +111,12 @@ struct SongloftServiceTests {
         #expect(ids == [1])
         let requests = await fixture.requests
         let catalogRequests = requests.filter { $0.url?.path.contains("/songs") == true }
-        #expect(catalogRequests.count == 3)
+        #expect(catalogRequests.count == 5)
+        #expect(catalogRequests.allSatisfy { $0.url?.path.hasSuffix("/songs") == true })
         for request in catalogRequests {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             #expect(query.contains(URLQueryItem(name: "exclude_playlist_labels", value: "none")))
-            #expect(query.contains(URLQueryItem(name: "sort", value: "id")))
+            #expect(query.contains { $0.name == "sort" && ($0.value == "id" || $0.value == "updated_at") })
         }
     }
 
@@ -416,6 +418,12 @@ private actor SongloftFixture {
         switch path {
         case "/songs":
             let limit = query.first { $0.name == "limit" }?.value ?? "500"
+            if mode == .changedIDs && query.contains(URLQueryItem(name: "order", value: "desc")) {
+                idReads += 1
+                if idReads > 2 {
+                    return response(url, json: "{\"songs\":[{\"id\":2,\"type\":\"local\",\"format\":\"flac\"}],\"total\":1,\"offset\":0,\"limit\":\(limit)}")
+                }
+            }
             return response(url, json: mode == .empty
                 ? "{\"songs\":null,\"total\":0,\"offset\":0,\"limit\":\(limit)}"
                 : "{\"songs\":[{\"id\":1,\"type\":\"local\",\"format\":\"flac\"}],\"total\":1,\"offset\":0,\"limit\":\(limit)}")
@@ -423,10 +431,6 @@ private actor SongloftFixture {
             return response(url, json: #"{"id":7,"type":"remote","title":"晴天","artist":"原唱","album":"专辑","duration":180}"#)
         case "/songs/99":
             return response(url, status: 404, json: "{}")
-        case "/songs/ids":
-            idReads += 1
-            return response(url, json: mode == .empty ? #"{"ids":null,"total":0}"#
-                : mode == .changedIDs && idReads > 1 ? #"{"ids":[2],"total":1}"# : #"{"ids":[1],"total":1}"#)
         case "/songs/1/play", "/songs/1/cover":
             let range = request.value(forHTTPHeaderField: "Range") != nil && mode != .ignoredRange
             var fields = ["Content-Type": mode == .htmlAudio ? "text/html" : "audio/flac", "Content-Length": "2"]

@@ -600,7 +600,7 @@ struct MacSidebar: View {
         }
         .disabled(isEmpty || scraperService.isScraping)
 
-        PlaylistRenameButton(playlist: playlist) { renamingPlaylist = playlist }
+        PlaylistRenameButton(playlist: playlist, sourcesStore: sourcesStore) { renamingPlaylist = playlist }
         PlaylistHideButton(playlist: playlist)
 
         if ServerPlaylistCopyService.hasTarget(for: playlist.id, sourcesStore: sourcesStore) {

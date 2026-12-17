@@ -589,9 +589,9 @@ extension AudioPlayerService {
     /// not wait for the autosave window — pause, stop, track change and
     /// leaving the foreground.
     func rememberSpokenWordPosition(force: Bool = false, waitForWrite: Bool = true) {
+        if force { saveSongloft(force: true) }
         guard currentItemIsSpokenWord, let song = currentSong else { return }
-        // A resume seek has not landed yet, so the clock is still reporting
-        // the opening of the file. Writing that would erase the position.
+        // Resume hasn't landed: don't erase it with the opening clock.
         guard pendingSpokenWordResumeSongID == nil else { return }
         guard PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID != song.id else { return }
         let position = currentTime
@@ -608,7 +608,7 @@ extension AudioPlayerService {
         SpokenWordStore.shared.rememberPosition(
             position,
             duration: resolvedDuration,
-            forSongID: song.id, precise: AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
+            forSongID: song.id, precise: songloftSession.active || AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
         )
         // 播到了结尾那一段，这一下把它记成了听完。
         if !wasFinished, SpokenWordStore.shared.isFinished(songID: song.id) {

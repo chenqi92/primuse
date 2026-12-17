@@ -43,16 +43,6 @@ public actor SongloftServiceClient {
         let tokens: Tokens
         var expiresAt: Date
     }
-    private struct IDList: Decodable, Sendable {
-        let ids: [Int64]?
-        let total: Int
-        func validated() throws -> [Int64] {
-            let values = ids ?? []
-            guard total >= 0, values.count == total, Set(values).count == total,
-                  values.allSatisfy({ $0 > 0 }) else { throw SongloftServiceError.invalidResponse }
-            return values
-        }
-    }
     /// 歌单曲目照单全收: 同一首歌可以出现多次, 自报总数对不上(刚删的歌还算着)
     /// 也不作废整份歌单, 只丢掉不可能是曲目的 id。逐项读: 某一项写成 null、小数
     /// 或别的类型只丢它自己, 记进 `unreadableCount`。
@@ -100,7 +90,9 @@ public actor SongloftServiceClient {
     }
 
     public let baseURL: URL?
-    private let username: String
+    let username: String
+    let sourceID: String
+    var playlistWriteIDs: Set<Int64> = []
     private let password: String?
     private let transport: SongloftRequestTransport
     private let ownedSession: URLSession?
@@ -109,7 +101,6 @@ public actor SongloftServiceClient {
     private var sessionGeneration = UUID()
     /// Set by a whole-library `catalog()` walk that saw the library move.
     private var catalogDriftObserved = false
-    private static let maximumCatalogTracks = 10_000_000
 
     /// Whether a whole-library `catalog()` walk since the last call saw the
     /// library move. Such a walk may add and update songs but must not prune.
@@ -122,6 +113,7 @@ public actor SongloftServiceClient {
         baseURL = SongloftAPIProtocol.serverBaseURL(
             host: source.host ?? "", port: source.port, useSSL: source.useSsl, basePath: source.basePath
         )
+        sourceID = source.id
         username = credential?.username ?? source.username ?? ""
         password = credential?.password
         if let transport {
@@ -169,7 +161,7 @@ public actor SongloftServiceClient {
         if let type { query.append(URLQueryItem(name: "type", value: type)) }
         let page: SongloftTrackPage = try await json(path: "/songs", query: query)
         if offset == 0, keyword == nil, type == nil { playlistTrackCache.removeAll(keepingCapacity: true) }
-        for track in page.songs ?? [] { playlistTrackCache[track.id] = track.playlistTrack }
+        for track in page.tracks { cachePlaylistTrack(track) }
         return page
     }
 
@@ -177,43 +169,28 @@ public actor SongloftServiceClient {
         guard id > 0 else { throw SongloftServiceError.invalidResponse }
         let result: SongloftTrack = try await json(path: "/songs/\(id)")
         guard result.id == id else { throw SongloftServiceError.invalidResponse }
-        playlistTrackCache[id] = result.playlistTrack
+        cachePlaylistTrack(result)
         return result
     }
 
     public func catalog(type: String? = nil) -> AsyncThrowingStream<SongloftTrack, Error> {
-        AsyncThrowingStream { continuation in
-            let producer = Task {
-                do {
-                    let expected = try await self.catalogIDs(type: type)
-                    var pagination = SongloftCatalogPagination()
-                    while true {
-                        try Task.checkCancellation()
-                        let page = try await self.trackPage(offset: pagination.offset, type: type)
-                        let outcome = try pagination.accept(page, requestedLimit: SongloftAPIProtocol.pageSize)
-                        for track in outcome.tracks {
-                            try Task.checkCancellation()
-                            continuation.yield(track)
-                        }
-                        if outcome.finished { break }
-                        guard pagination.offset <= Self.maximumCatalogTracks else {
-                            throw SongloftServiceError.invalidResponse
-                        }
-                    }
-                    // The id listings before and after bracket the walk: a
-                    // walk that does not match both read a moving library.
-                    let closingIDs = try await self.catalogIDs(type: type)
-                    let moved = pagination.driftObserved
-                        || pagination.admittedIDs != expected
-                        || closingIDs != expected
-                    if moved, type == nil { self.catalogDriftObserved = true }
-                    try Task.checkCancellation()
-                    continuation.finish()
-                } catch { continuation.finish(throwing: error) }
-            }
-            continuation.onTermination = { @Sendable _ in producer.cancel() }
-        }
+        catalog(type: type) { $0 }
     }
+
+    /// 按消费者的速度翻页。即使写入曲库比请求慢，也只暂存尚未消费完的一页。
+    public func catalog<T: Sendable>(
+        type: String? = nil, transform: @escaping @Sendable (SongloftTrack) throws -> T?
+    ) -> AsyncThrowingStream<T, Error> {
+        let cursor = SongloftCatalogCursor(client: self, type: type)
+        return AsyncThrowingStream(unfolding: {
+            while let track = try await cursor.next() {
+                if let output = try transform(track) { return output }
+            }
+            return nil
+        })
+    }
+
+    func recordCatalogDrift() { catalogDriftObserved = true }
 
     private static let catalogQuery = [
         URLQueryItem(name: "sort", value: "id"),
@@ -221,14 +198,6 @@ public actor SongloftServiceClient {
         // Hidden playlists must not silently remove otherwise valid songs from a whole-library scan.
         URLQueryItem(name: "exclude_playlist_labels", value: "none"),
     ]
-
-    private func catalogIDs(type: String?) async throws -> [Int64] {
-        let query = Self.catalogQuery + (type.map { [URLQueryItem(name: "type", value: $0)] } ?? [])
-        let result: IDList = try await json(path: "/songs/ids", query: query)
-        let ids = try result.validated()
-        guard ids == ids.sorted() else { throw SongloftServiceError.invalidResponse }
-        return ids
-    }
 
     public func playlists() async throws -> [SongloftPlaylist] {
         try await playlistIndex().playlists
@@ -281,11 +250,35 @@ public actor SongloftServiceClient {
 
     private var playlistTrackCache: [Int64: ExternalPlaylistTrack] = [:]
 
-    public func playlistTracks(ids: [Int64]) async throws -> [ExternalPlaylistTrack] {
+    private func cachePlaylistTrack(_ track: SongloftTrack) {
+        if playlistTrackCache.count >= SongloftAPIProtocol.pageSize * 2 {
+            playlistTrackCache.removeAll(keepingCapacity: true)
+        }
+        playlistTrackCache[track.id] = track.playlistTrack
+    }
+
+    public func playlistTracks(ids: [Int64], playlistID: Int64? = nil) async throws -> [ExternalPlaylistTrack] {
+        if let playlistID, !ids.isEmpty, ids.contains(where: { playlistTrackCache[$0] == nil }) {
+            do {
+                return try await orderedPlaylistTracks(playlistID: playlistID, ids: ids)
+            } catch let error where OperationCancellationPolicy.isCancellation(error) {
+                throw CancellationError()
+            } catch SongloftServiceError.badServerResponse(404), SongloftServiceError.badServerResponse(405),
+                    SongloftServiceError.invalidResponse {
+                // 老版本或歌单刚改过，仍按已经取到的成员顺序补齐元数据。
+            }
+        }
+        // 列表改动或批量端点不可用时仍保留每个成员 ID，限制逐首补查，避免大歌单触发成千上万次请求。
+        var remainingDetails = 64
         var tracks: [ExternalPlaylistTrack] = []
         for id in ids {
             try Task.checkCancellation()
             if let cached = playlistTrackCache[id] { tracks.append(cached); continue }
+            guard remainingDetails > 0 else {
+                tracks.append(ExternalPlaylistTrack(title: "", artists: [], externalID: String(id)))
+                continue
+            }
+            remainingDetails -= 1
             do {
                 tracks.append(try await track(id: id).playlistTrack)
             } catch let error where OperationCancellationPolicy.isCancellation(error) {
@@ -312,6 +305,8 @@ public actor SongloftServiceClient {
 
     /// 加到歌单末尾, 收藏(`setFavorite`)用的就是这个接口。去重与回读确认由调用方做。
     public func addSongs(_ songIDs: [Int64], toPlaylist id: Int64) async throws {
+        guard playlistWriteIDs.insert(id).inserted else { throw SongloftPlaylistWriteError.changed }
+        defer { playlistWriteIDs.remove(id) }
         guard id > 0, !songIDs.isEmpty, songIDs.allSatisfy({ $0 > 0 }) else {
             throw SongloftServiceError.invalidResponse
         }
@@ -384,10 +379,8 @@ public actor SongloftServiceClient {
 
     public func reportPlayback(trackPath: String, submission: Bool) async throws {
         guard let id = SongloftAPIProtocol.trackID(from: trackPath) else { throw SongloftServiceError.invalidResponse }
-        _ = try await data(path: "/songs/\(id)/played", method: "POST", query: [
-            URLQueryItem(name: "type", value: submission ? "finish" : "play"),
-            URLQueryItem(name: "source", value: "primuse"),
-        ])
+        let playlistID = submission ? nil : SongloftPlaybackContext.playlistID(sourceID: sourceID, trackID: id)
+        try await reportPlayback(trackID: id, submission: submission, playlistID: playlistID)
     }
 
     private static let originalAudioQuery = [URLQueryItem(name: "normalize", value: "0")]
@@ -475,17 +468,18 @@ public actor SongloftServiceClient {
         catch SongloftServiceError.badServerResponse(404) { return nil }
     }
 
-    private func json<T: Decodable & Sendable>(path: String, query: [URLQueryItem] = []) async throws -> T {
+    func json<T: Decodable & Sendable>(path: String, query: [URLQueryItem] = []) async throws -> T {
         let (body, _) = try await data(path: path, query: query)
         do { return try SongloftAPIProtocol.decoder().decode(T.self, from: body) }
         catch { throw SongloftServiceError.invalidResponse }
     }
 
-    private func data(path: String, method: String = "GET", query: [URLQueryItem] = [],
+    func data(path: String, method: String = "GET", query: [URLQueryItem] = [],
                       headers: [String: String] = [:], body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         for attempt in 0...1 {
             var request = try await request(path: path, query: query)
             request.httpMethod = method
+            if path.hasSuffix("/playback-progress") { request.timeoutInterval = 5 }
             request.httpBody = body
             if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }

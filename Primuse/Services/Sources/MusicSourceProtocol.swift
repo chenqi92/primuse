@@ -2173,7 +2173,7 @@ enum ServerPlaylistReorderResult: Sendable {
     case changed(ServerPlaylist)
 }
 
-/// 服务器歌单换先后(#449, Subsonic 系)。只换先后, 交上去的必须是服务器眼下明细的一个排列,
+/// 服务器歌单换先后。只换先后, 交上去的必须是服务器眼下明细的一个排列,
 /// 写完回读核对; 不支持的写法由连接器自己退回别的写法, 不让调用方分辨服务器版本。
 protocol ServerPlaylistReorderingConnector: MusicSourceConnector {
     /// 排序前读一次明细, 先后原样; 有读不出的条目时报错, 不拿残缺的明细去重写。
@@ -2200,7 +2200,7 @@ enum ServerPlaylistReorderError: LocalizedError, Equatable {
 }
 
 /// 在服务端新建一个空歌单(Subsonic `createPlaylist`、Emby / Jellyfin `POST /Playlists`、
-/// Audio Station `create`)。加歌仍走 `appendToServerPlaylist`, 去重、分批与回读确认都在那一步;
+/// Songloft `POST /playlists`、Audio Station `create`)。加歌仍走 `appendToServerPlaylist`, 去重、分批与回读确认都在那一步;
 /// 返回的歌单 id 与 `fetchServerPlaylists` 里的同一套, 能直接派生本地镜像。
 protocol ServerPlaylistCreatingConnector: ServerPlaylistAppendingConnector {
     func createServerPlaylist(named name: String) async throws -> ServerPlaylist
@@ -2211,7 +2211,7 @@ enum ServerPlaylistAppendError: LocalizedError, Equatable {
     case readOnly
     /// 请求成功了, 但回读的歌单里没有刚加的歌。
     case notConfirmed
-    /// 这类服务器不能从 Primuse 新建歌单(Plex、Songloft、飞牛、道理鱼)。
+    /// 这类服务器不能从 Primuse 新建歌单(Plex、飞牛、道理鱼)。
     case creationUnsupported
 
     var errorDescription: String? {

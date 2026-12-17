@@ -2088,15 +2088,12 @@ extension AudioPlayerService {
         caller: String = #fileID,
         callerLine: Int = #line
     ) async {
-        await play(
-            queue: songs,
-            startingAt: index,
-            startsAtChosenSong: startsAtChosenSong,
-            preparedContinuation: nil,
-            recentItem: recentItem,
-            caller: caller,
-            callerLine: callerLine
-        )
+        let selection = await prepareSongloftStart(
+            item: recentItem, first: songs.indices.contains(index) ? songs[index] : nil,
+            resume: !startsAtChosenSong, shuffled: false, indexOf: { id in songs.firstIndex { $0.id == id } })
+        guard !selection.cancelled else { return }
+        await play(queue: songs, startingAt: selection.index ?? index, startsAtChosenSong: startsAtChosenSong,
+                   preparedContinuation: nil, recentItem: recentItem, caller: caller, callerLine: callerLine)
     }
 
     func play(prepared: PreparedQueueRequest<Song>, startsAtChosenSong: Bool = false, recentItem: RecentPlaybackItem? = nil,
@@ -2144,6 +2141,7 @@ extension AudioPlayerService {
                 : .prepareNewSelection,
             preparedContinuation: preparedContinuation
         )
+        songloftQueueInstalled(selectedSong)
         if let recentItem, listeningSpace(of: selectedSong) == .music {
             RecentPlaybackStore.shared.record(recentItem)
         }

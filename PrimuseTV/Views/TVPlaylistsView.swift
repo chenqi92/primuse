@@ -315,8 +315,9 @@ struct TVPlaylistCard: View {
                         UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
                     }
                 }
-                if store.canRename(playlist) {
-                    Button("playlist_rename", systemImage: "pencil") {
+                let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
+                if serverEdit || store.canRename(playlist) {
+                    Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
                         showsRename = true
                     }
                 }
@@ -359,6 +360,22 @@ struct TVPlaylistNameView: View {
     let mode: Mode
     @State private var name: String
     @FocusState private var fieldFocused: Bool
+    @State private var remote: SongloftPlaylistTarget?
+    @State private var editing: SongloftPlaylistEdit?
+    @State private var audiobook = false
+    @State private var failure: String?
+    @State private var saving = false
+
+    private var serverID: String? {
+        guard case .rename(let playlist) = mode,
+              ServerPlaylistIdentity.isMirrorPlaylist(playlist.id) else { return nil }
+        return playlist.id
+    }
+
+    private var title: String {
+        if serverID != nil { return String(localized: "edit") }
+        return isCreating ? String(localized: "new_playlist") : String(localized: "playlist_rename_title")
+    }
 
     init(mode: Mode) {
         self.mode = mode
@@ -380,7 +397,7 @@ struct TVPlaylistNameView: View {
             TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.35)
             TVColor.bg.opacity(0.5).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 24) {
-                Text(isCreating ? String(localized: "new_playlist") : String(localized: "playlist_rename_title"))
+                Text(verbatim: title)
                     .tvFont(.sectionTitle)
                     .foregroundStyle(TVColor.text)
                     .lineLimit(2)
@@ -396,6 +413,12 @@ struct TVPlaylistNameView: View {
                             .accessibilityLabel(Text("playlist_name"))
                     }
                 }
+                .disabled(saving || (serverID != nil && editing == nil))
+                if editing?.canMarkAudiobook == true {
+                    TVSwitchRow(icon: "book", title: String(localized: "home_section_audiobooks"), isOn: $audiobook)
+                        .disabled(saving)
+                }
+                if let failure { Text(verbatim: failure).tvFont(.caption).foregroundStyle(.red) }
                 HStack(spacing: 18) {
                     TVPillButton(
                         title: isCreating ? String(localized: "create") : PMString("ext.tv.sources.form.save"),
@@ -403,10 +426,10 @@ struct TVPlaylistNameView: View {
                         style: .solid,
                         action: save
                     )
-                    .disabled(trimmedName.isEmpty)
+                    .disabled(trimmedName.isEmpty || saving || (serverID != nil && editing == nil))
                     TVPillButton(title: PMString("ext.tv.sources.cancel"), systemImage: "xmark") {
                         dismiss()
-                    }
+                    }.disabled(saving)
                 }
                 .padding(.top, 8)
             }
@@ -414,11 +437,37 @@ struct TVPlaylistNameView: View {
             .frame(width: 900, alignment: .leading)
             .tvPanel(radius: 22)
         }
-        .onExitCommand { dismiss() }
+        .onExitCommand { if !saving { dismiss() } }
+        .task(id: serverID) {
+            guard let serverID, editing == nil else { return }
+            do {
+                guard let target = SongloftPlaylistTarget.find(serverID, in: store.sourcesStore) else {
+                    throw ServerPlaylistAppendError.readOnly
+                }
+                let loaded = try await store.loadSongloftEdit(target)
+                remote = target
+                editing = loaded
+                name = loaded.playlist.name
+                audiobook = loaded.playlist.isAudiobook
+            } catch { failure = SourceErrorPresentation.userFacingDescription(error) }
+        }
     }
 
     private func save() {
-        guard !trimmedName.isEmpty else { return }
+        guard !trimmedName.isEmpty, !saving else { return }
+        if serverID != nil {
+            guard let remote, let editing else { return }
+            saving = true
+            failure = nil
+            Task {
+                defer { saving = false }
+                do {
+                    try await store.saveSongloftEdit(remote, editing: editing, name: trimmedName, audiobook: audiobook)
+                    dismiss()
+                } catch { failure = SourceErrorPresentation.userFacingDescription(error) }
+            }
+            return
+        }
         switch mode {
         case .create:
             store.createPlaylist(named: trimmedName)

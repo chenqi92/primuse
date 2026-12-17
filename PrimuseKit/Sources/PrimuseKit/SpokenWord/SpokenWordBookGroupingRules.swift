@@ -212,7 +212,7 @@ enum SpokenWordBookGroupingRules {
             if let start = folders[index]?.rangeStart { assignment.derivedRanges[item.id] = start }
             if adopted[index], let title = fileChapterTitle(item.fileName) { assignment.displayTitles[item.id] = title }
         }
-        return assignment
+        return assignment.preferringServerBooks(in: items)
     }
 
     /// Share of a folder's tagged files one book must hold for its untagged
@@ -277,8 +277,8 @@ enum SpokenWordBookGroupingRules {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// The key an item gets from its own tags and path alone.
     static func standaloneKey(for item: SpokenWordBookItem) -> String {
+        if let key = item.serverBookKey { return key }
         if let album = album(of: item) {
             return albumUnitKey(album: album.key, author: normalized(item.albumArtist))
         }

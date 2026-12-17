@@ -655,7 +655,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             )
 
             var needsRefresh = identityChanged || decision == .refresh
-            if currentSource.type == .audiobookshelf, lastAppliedContentRevision == nil { needsRefresh = true }
+            if [.audiobookshelf, .songloft].contains(currentSource.type), lastAppliedContentRevision == nil { needsRefresh = true }
             if case .changed = liveEvent { needsRefresh = true }
             // Subsonic 系只认 lastScan。有专辑账本的源直接扫(按专辑增量,只拉变了的专辑,删了的也看得见);
             // 没有的(还没完整走查过一次)先比整库专辑指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉照走。

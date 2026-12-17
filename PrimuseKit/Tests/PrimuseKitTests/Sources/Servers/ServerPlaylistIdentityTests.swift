@@ -318,12 +318,12 @@ struct ServerPlaylistWritebackPolicyTests {
 
     @Test("Only sources with a confirmed create call can make a new server playlist")
     func supportsCreatingSources() {
-        for type in [MusicSourceType.subsonic, .navidrome, .airsonic, .gonic, .emby, .jellyfin, .synologyAudioStation] {
+        for type in [MusicSourceType.subsonic, .navidrome, .airsonic, .gonic, .emby, .jellyfin, .songloft, .synologyAudioStation] {
             #expect(ServerPlaylistWritebackPolicy.supportsCreating(type))
             #expect(ServerPlaylistWritebackPolicy.supports(type))
         }
         // 这几家只能往已有的歌单里加。
-        for type in [MusicSourceType.plex, .songloft, .fnMusic, .daoliyu, .tingReader, .smb] {
+        for type in [MusicSourceType.plex, .fnMusic, .daoliyu, .tingReader, .smb] {
             #expect(!ServerPlaylistWritebackPolicy.supportsCreating(type))
         }
     }

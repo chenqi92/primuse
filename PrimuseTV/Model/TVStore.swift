@@ -1145,6 +1145,9 @@ final class TVStore {
     var canonicalQueue: [String] = []
     var queueCanonicalIndices: [Int] = []
     /// 超大请求里还没装进队列的部分(见 `TVQueueInstallation`)。
+    @ObservationIgnored let songloftSession = SongloftPlaybackSession()
+    @ObservationIgnored var songloftSinglePlay = false
+    @ObservationIgnored var songloftStart: (songID: String, position: Double)?
     @ObservationIgnored private var queueContinuation: QueueContinuation?
     /// 音乐队列播完后自动续上的相似歌曲(#166),队列页在它们上面加一条分隔。
     // crash-pattern: allow song-id-collection-property 仅保存当前激活播放队列末尾自动续播追加的相似歌曲 ID，切新队列即清空
@@ -1276,7 +1279,7 @@ final class TVStore {
     private(set) var spokenWordChapterRepeat: SpokenWordChapterRepeatTarget?
     @ObservationIgnored private var pendingSpokenWordChapterRepeat: SpokenWordChapterRepeatTarget?
     /// 这一条已经真正开始出声:之前时钟报的是解码器起点,写进去会把保存的位置抹掉。
-    @ObservationIgnored private var spokenWordPositionArmed = false
+    @ObservationIgnored private(set) var spokenWordPositionArmed = false
     /// 续播目标还没落地(引擎没按起点开播时,开播后再补一次定位)。
     @ObservationIgnored private var pendingSpokenWordResume: (songID: String, position: Double)?
     /// 有声内容暂停的那一刻;继续时按停了多久往回退(智能回退)。停着时自己挪过位置就作废。
@@ -1311,7 +1314,7 @@ final class TVStore {
     @ObservationIgnored let topShelfLibraryCache = TVTopShelfLibraryCache()
     @ObservationIgnored let homeLibrarySummaryCache = TVHomeLibrarySummary()
     /// 下一条从这里开始而不是记住的位置:目录里点了另一条里的书签。
-    @ObservationIgnored private var pendingSpokenWordStartOverride: (songID: String, position: Double)?
+    @ObservationIgnored var pendingSpokenWordStartOverride: (songID: String, position: Double)?
 
     @ObservationIgnored var likedAlbumsCache: (library: Int, favorites: Int, albums: [Album])?
     @ObservationIgnored var likedArtistsCache:
@@ -4109,7 +4112,7 @@ extension TVStore {
                 return
             }
             pendingDeepLink = nil
-            _ = playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID)
+            _ = playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID, resume: true)
             return
         }
         guard hasRealLibrary else { return }
@@ -6119,10 +6122,10 @@ extension TVStore {
     /// 把一本有声书按章节顺序作为队列播放,从 `itemID`(缺省为续听的那一章)开始。
     /// 听完的一章重听时仍算听完,从重听停下的地方(没有就从头)接着。队列不随机:章节必须按顺序听。
     @discardableResult
-    func playSpokenWordBook(songIDs: [String], startingAt itemID: String?) -> Bool {
+    func playSpokenWordBook(songIDs: [String], startingAt itemID: String?, resume: Bool = false) -> Bool {
         guard let first = songIDs.first else { return false }
         let startID = itemID.flatMap { songIDs.contains($0) ? $0 : nil } ?? first
-        return playResolvedQueue(songIDs: songIDs, shuffled: false, startingAt: startID)
+        return playResolvedQueue(songIDs: songIDs, shuffled: false, startingAt: itemID == nil ? nil : startID, book: true, resumeBook: resume)
     }
 
     /// 正在播放页的「上一个」键:有声内容后退 15 秒,其余照旧上一首 / 上一台。
@@ -6758,6 +6761,7 @@ extension TVStore {
     /// 记下有声内容听到哪里。`force` 用于暂停、停止、换条、跳过和退到后台;
     /// 其余时候按 15 秒间隔写。
     private func rememberSpokenWordPosition(force: Bool = false) {
+        if songloftSession.active { saveSongloft(force: force) }
         guard currentItemIsSpokenWord, spokenWordPositionArmed, hasNowPlaying, !isLiveRadio else { return }
         let songID = nowPlaying.songID
         guard !songID.isEmpty else { return }
@@ -6776,7 +6780,7 @@ extension TVStore {
         SpokenWordStore.shared.rememberPosition(
             position,
             duration: duration > 0 ? duration : nowPlaying.duration,
-            forSongID: songID, precise: library.song(id: songID).flatMap { AudiobookshelfAPIProtocol.trackReference(from: $0.filePath) } != nil
+            forSongID: songID, precise: songloftSession.active || library.song(id: songID).flatMap { AudiobookshelfAPIProtocol.trackReference(from: $0.filePath) } != nil
         )
         if !wasFinished { reportSpokenWordFinishedToServer(songID: songID) }
         spokenWordLocalTouchAt = Date()
@@ -7104,10 +7108,12 @@ extension TVStore {
     /// Siri 等系统入口已经解析出确定的歌曲顺序时直接采用该队列，避免再按
     /// 单曲所属专辑重建随机队列而丢失语音请求的范围与顺序。
     @discardableResult
-    func playResolvedQueue(songIDs: [String], shuffled: Bool, startingAt songID: String? = nil) -> Bool {
+    func playResolvedQueue(songIDs: [String], shuffled: Bool, startingAt songID: String? = nil,
+                           playlistID: String? = nil, preparedSongloft: Bool = false, book: Bool = false, resumeBook: Bool = false) -> Bool {
         // 专辑 / 歌单 / 全部播放 / Siri 都从这里进:用户自己开始播放,挂着的深链作废。
         pendingDeepLink = nil
         guard !hasPendingSnapshotRecovery else { return false }
+        if !preparedSongloft, prepareSongloftQueue(songIDs, playlistID: playlistID, shuffled: shuffled, selected: songID, book: book, resumeBook: resumeBook) { return true }
         var resolved = songIDs.filter(isVisibleSong)
         guard !resolved.isEmpty else { return false }
         endMedley()
@@ -7218,14 +7224,6 @@ extension TVStore {
         }
     }
 
-    /// 播放歌单**自身**的曲目:用歌单全部歌曲建队列、从首曲开始,续播留在歌单内
-    /// (而非退化为封面所属专辑或整库)。智能歌单使用与其他端相同的规则引擎。
-    @discardableResult
-    func play(playlist: TVPlaylist) -> Bool {
-        let ids = playlistTrackIDs(playlist)
-        return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
-    }
-
     /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。
     @discardableResult
     func playAll(shuffle: Bool) -> Bool {
@@ -7296,6 +7294,7 @@ extension TVStore {
                 return
             }
         }
+        if songloftSinglePlay && songloftSession.active && repeatMode == .off && !shuffleEnabled { pausePlayback(); return }
         if currentPodcastEpisodeID != nil {
             advancePodcastQueue()
             return
@@ -8138,7 +8137,8 @@ extension TVStore {
         scheduleAutoContinuationIfNeeded()
         // 换条之前先记下上一条有声内容听到哪了,时钟马上就要归零。
         rememberSpokenWordPosition(force: true)
-        let spokenWordStart = spokenWordStartTime(for: song, requested: resumeTime, isRecovery: isRecovery)
+        let requested = selectSongloftItem(song.id, requested: resumeTime)
+        let spokenWordStart = spokenWordStartTime(for: song, requested: requested, isRecovery: isRecovery)
         // The listener's playback range: the song opens at its start (or
         // resumes inside it) and ends at its end.
         let rangedSong = playbackRangeSong(forSongID: song.id)
@@ -8650,6 +8650,7 @@ extension TVStore {
     }
 
     private func handlePlaybackEnded() {
+        saveSongloft(force: true, complete: repeatMode == .off && queueIndex + 1 == queue.count && queueContinuation == nil)
         finishListeningSession()
         persistPlaybackSession()
         if isLiveRadio {
@@ -9669,7 +9670,7 @@ extension TVStore {
                 lastCheckedAt: checkedAt
             )
             let identityChanged = markers[source.id] != nil && marker == nil
-            let needsBaseline = current.type == .audiobookshelf && marker?.contentRevision == nil
+            let needsBaseline = (current.type == .audiobookshelf || current.type == .songloft) && marker?.contentRevision == nil
             guard force || needsBaseline || identityChanged || decision == .refresh else {
                 markers[source.id] = next
                 serverCatalogMarkers = markers
@@ -9693,7 +9694,7 @@ extension TVStore {
         let scannedBefore = source.lastScannedAt
         _ = await runServerCatalogScan(source: source)
         pendingServerCatalogRefreshes.removeValue(forKey: source.id)
-        guard source.type != .audiobookshelf || !scanner.catalogDriftObserved,
+        guard (source.type != .audiobookshelf && source.type != .songloft) || !scanner.catalogDriftObserved,
               let after = sourcesStore.source(id: source.id),
               let scannedAfter = after.lastScannedAt,
               scannedAfter != scannedBefore,
@@ -9746,8 +9747,7 @@ extension TVStore {
                 contentRevision: stats.contentRevision
             )
         case .songloft:
-            let client = SongloftServiceClient(source: source, credential: credential)
-            return totalOnly(try await client.trackPage(offset: 0, limit: 1).total)
+            return try await scanner.songloftStatus(for: source, credential: credential)
         case .synologyAudioStation:
             let client = SynologyAudioStationClient(
                 source: source,

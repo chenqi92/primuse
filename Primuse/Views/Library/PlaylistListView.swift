@@ -396,7 +396,7 @@ struct PlaylistListView: View {
                     }
                     .contextMenu {
                         favoriteToggleButton(for: playlist)
-                        PlaylistRenameButton(playlist: playlist) { renamingPlaylist = playlist }
+                        PlaylistRenameButton(playlist: playlist, sourcesStore: sourcesStore) { renamingPlaylist = playlist }
                         groupMoveMenu(references: [PlaylistGrouping.reference(id: playlist.id)])
                         PlaylistHideButton(playlist: playlist, allowsHiding: !isHiddenScope)
                         serverMediaShareButton(for: playlist)
@@ -1419,7 +1419,7 @@ struct PlaylistListView: View {
         .disabled(isEmpty || scraperService.isScraping)
 
         favoriteToggleButton(for: playlist)
-        PlaylistRenameButton(playlist: playlist) { renamingPlaylist = playlist }
+        PlaylistRenameButton(playlist: playlist, sourcesStore: sourcesStore) { renamingPlaylist = playlist }
         groupMoveMenu(references: [PlaylistGrouping.reference(id: playlist.id)])
         PlaylistHideButton(playlist: playlist, allowsHiding: !isHiddenScope)
         serverMediaShareButton(for: playlist)
@@ -1700,17 +1700,14 @@ private struct SmartPlaylistDestinationModifier: ViewModifier {
 
 // MARK: - 重命名
 
-/// 长按、右键菜单和歌单页「⋯」里的「重命名」。只有自己建的歌单才有:镜像歌单、文件夹歌单和
-/// 「我喜欢」的名字归它们的来源管(`MusicLibrary.allowsRename`)。电视上另有面板(看板 PRIM-35)。
 struct PlaylistRenameButton: View {
     let playlist: Playlist
+    let sourcesStore: SourcesStore
     let action: () -> Void
 
     var body: some View {
-        if MusicLibrary.allowsRename(playlist) {
-            Button(action: action) {
-                Label("playlist_rename", systemImage: "pencil")
-            }
+        if let title = PlaylistRenameButton.title(for: playlist, sourcesStore: sourcesStore) {
+            Button(title, systemImage: "pencil", action: action)
         }
     }
 }
@@ -1725,7 +1722,7 @@ private struct PlaylistRenameAlert: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("playlist_rename_title", isPresented: Binding(
-                get: { playlist != nil },
+                get: { playlist.map(MusicLibrary.allowsRename) ?? false },
                 set: { if !$0 { playlist = nil } }
             )) {
                 TextField("playlist_name", text: $name)
@@ -1735,6 +1732,7 @@ private struct PlaylistRenameAlert: ViewModifier {
                     playlist = nil
                 }
             }
+            .songloftPlaylistEditor($playlist)
             .onChange(of: playlist?.id) { _, _ in
                 name = playlist?.name ?? ""
             }

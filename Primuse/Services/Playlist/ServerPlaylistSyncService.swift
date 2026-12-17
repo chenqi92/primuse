@@ -177,7 +177,7 @@ enum ServerPlaylistRemovalService {
     static func source(for playlistID: String, sourcesStore: SourcesStore) -> MusicSource? {
         guard ServerPlaylistIdentity.isMirrorPlaylist(playlistID) else { return nil }
         return sourcesStore.sources.first {
-            $0.isEnabled && !$0.isDeleted && $0.type.isSubsonicFamily &&
+            $0.isEnabled && !$0.isDeleted && ServerPlaylistWritebackPolicy.supportsRemoving($0.type) &&
                 ServerPlaylistWritebackPolicy.serverPlaylistID(fromMirrorPlaylistID: playlistID, sourceID: $0.id) != nil
         }
     }

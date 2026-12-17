@@ -326,7 +326,7 @@ struct TVSpokenWordView: View {
         playTask?.cancel()
         playTask = Task {
             guard let book = await store.loadSpokenWordBook(card, kind: .books), !Task.isCancelled else { return }
-            if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID) {
+            if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID, resume: true) {
                 openPlayer()
             }
         }
@@ -591,7 +591,7 @@ struct TVSpokenWordBookDetailView: View {
                         systemImage: "play.fill",
                         style: .solid
                     ) {
-                        play(book, from: isPodcast ? nil : book.resumeItemID)
+                        play(book, from: isPodcast ? nil : book.resumeItemID, resume: !isPodcast)
                     }
                     if isPodcast {
                         podcastListControls(settings)
@@ -848,7 +848,7 @@ struct TVSpokenWordBookDetailView: View {
         }
     }
 
-    private func play(_ book: SpokenWordBook, from itemID: String?) {
+    private func play(_ book: SpokenWordBook, from itemID: String?, resume: Bool = false) {
         let songIDs: [String]
         let startID: String?
         if isLocalPodcast {
@@ -865,7 +865,7 @@ struct TVSpokenWordBookDetailView: View {
             songIDs = book.items.map(\.id)
             startID = itemID
         }
-        guard store.playSpokenWordBook(songIDs: songIDs, startingAt: startID) else { return }
+        guard store.playSpokenWordBook(songIDs: songIDs, startingAt: startID, resume: resume) else { return }
         openPlayer()
     }
 }

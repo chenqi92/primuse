@@ -1974,8 +1974,8 @@ struct TVSongOrdinal: View {
     }
 }
 
-/// 歌曲行 — 封面 + 标题/艺术家 + 时长。
 struct TVSongRow: View {
+    @State private var playlistFailure: String?
     @Environment(TVStore.self) private var store
     @State private var pendingRemoval: TVLibraryRemovalRequest?
     @State private var pendingPlaylistAdd: TVAddToPlaylistRequest?
@@ -1995,15 +1995,13 @@ struct TVSongRow: View {
     /// 父视图的焦点绑定(见 `TVFocusButton`):字母栏跳转、回到歌曲页时把焦点放到这一行。
     var focusBinding: FocusState<String?>.Binding? = nil
     var focusID: String? = nil
-
+    var serverPlaylistID: String? = nil
     var body: some View {
         let album = store.albumOf(song)
         let isCurrent = store.hasNowPlaying && store.currentSongID == song.id
         let disliked = store.isDisliked(song.id)
         TVFocusButton(radius: TVRadius.card, scale: 1.02, lift: 0,
                       action: {
-                          // 列表内点歌保持该列表为队列,并沿用当前随机开关;
-                          // 没给列表时按可见曲库顺序续播。
                           if playsMusicVideo { store.prefersMusicVideoForNextPlay() }
                           if let playInList {
                               Task { @MainActor in
@@ -2066,11 +2064,13 @@ struct TVSongRow: View {
             TVDeferredMenuContent {
                 TVSongLikeMenuItem(store: store, songID: song.id)
                 Button("add_to_playlist", systemImage: "text.badge.plus") { pendingPlaylistAdd = TVAddToPlaylistRequest(title: song.title, songIDs: [song.id]) }
+                TVSongloftMemberButtons(store: store, song: song, playlistID: serverPlaylistID, failure: $playlistFailure)
                 Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) { pendingRemoval = TVLibraryRemovalRequest(title: song.title, songIDs: [song.id]) }
             }
         }
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
+        .songloftPlaylistFailure($playlistFailure)
     }
 }
 

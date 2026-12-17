@@ -146,7 +146,7 @@ struct ServerCatalogAutoRefreshPolicyTests {
                 3
             } else if type.isSubsonicFamily {
                 2
-            } else if type == .audiobookshelf {
+            } else if type == .audiobookshelf || type == .songloft {
                 1
             } else {
                 0

@@ -424,6 +424,7 @@ targets:
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
       - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
+      - path: PrimuseTests/SongloftHistoryConnectorTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
       - path: PrimuseTests/HighFidelityDirectProcessingTests.swift
       - path: PrimuseTests/SmartShufflePlayerTests.swift
@@ -1034,6 +1035,8 @@ targets:
       - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SubsonicSource+AlbumIncrementalSync.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
+      - path: Primuse/Services/Sources/SongloftSource+History.swift
+      - path: Primuse/Services/Sources/SongloftSource+Playlists.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
       - path: Primuse/Services/Sources/MediaServerFlexibleDecoding.swift
       - path: Primuse/Services/Sources/MediaServerSource+CollectionPlayableSongs.swift

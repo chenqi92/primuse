@@ -14,14 +14,14 @@ public enum ServerListeningStatsCapability: String, Codable, Equatable, Sendable
 public extension MusicSourceType {
     var serverListeningStatsCapability: ServerListeningStatsCapability {
         switch self {
-        case .airsonic, .gonic, .zspace,
+        case .airsonic, .gonic, .zspace, .songloft,
              .jellyfin, .emby:
             return .aggregate
         case .subsonic, .navidrome, .plex:
             return .eventHistoryWithAggregateFallback
         case .synology, .qnap, .ugreen, .fnos,
              .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
-             .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader,
+             .fnMusic, .daoliyu, .audiobookshelf, .synologyAudioStation, .tingReader,
              .baiduPan, .aliyunDrive, .googleDrive, .oneDrive,
              .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud, .infiniCloud,
              .appleMusic, .local, .appleMusicLibrary:
@@ -31,7 +31,7 @@ public extension MusicSourceType {
 }
 
 public enum ServerListeningStatsTemporalDetail: String, Codable, Equatable, Sendable {
-    /// Only all-time per-track counters are known.
+    /// Only per-track counters retained by the service are known.
     case aggregate
     /// Each play has a server-provided timestamp.
     case events

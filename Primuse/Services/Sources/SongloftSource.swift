@@ -5,11 +5,14 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     ServerPlaylistConnector, ServerPlaylistAppendingConnector, ServerFavoriteConnector, ServerScrobblingConnector,
     ServerRadioConnector, ServerRadioStreamResolvingConnector {
     let sourceID: String
-    private let client: SongloftServiceClient
+    let client: SongloftServiceClient
     private let session: URLSession
     private let audioCacheDirectory: URL
     private var connected = false
     private var verifiedRouteGeneration: UInt64?
+    #if !os(tvOS)
+    var catalogLayout: SongloftCatalogLayout?
+    #endif
 
     init(sourceID: String, host: String, port: Int?, useSSL: Bool, basePath: String?,
          username: String, password: String, alternateTLSValidationHostname: String? = nil,
@@ -70,6 +73,9 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
 
     func disconnect() async {
         connected = false
+        #if !os(tvOS)
+        catalogLayout = nil
+        #endif
         verifiedRouteGeneration = nil
         await client.invalidateSession()
     }
@@ -80,25 +86,31 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     }
 
     func scanSongs(from path: String) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        try await scanCatalog { $0 }
+    }
+
+    private func scanCatalog<Row: Sendable>(
+        _ transform: @escaping @Sendable (ConnectorScannedSong) -> Row
+    ) async throws -> AsyncThrowingStream<Row, Error> {
         try await connect()
-        return AsyncThrowingStream { continuation in
-            let producer = Task {
-                do {
-                    let root = try? await self.client.libraryRoot()
-                    for try await track in await self.client.catalog() {
-                        try Task.checkCancellation()
-                        guard !track.isRadio, track.isVideo != true else { continue }
-                        guard let song = track.makeSong(sourceID: self.sourceID) else { throw SongloftServiceError.invalidResponse }
-                        continuation.yield(ConnectorScannedSong(
-                            song: song, displayName: song.title, titleMetadataInspected: track.hasUsableTitle,
-                            folderLocation: Self.folderLocation(track: track, root: root)
-                        ))
-                    }
-                    continuation.finish()
-                } catch { continuation.finish(throwing: error) }
-            }
-            continuation.onTermination = { @Sendable _ in producer.cancel() }
+        let books = try await client.audiobookIndex()
+        let root = try? await client.libraryRoot()
+        return await client.catalog { [sourceID] track in
+            try Self.scannedSong(track: track, books: books, root: root, sourceID: sourceID).map(transform)
         }
+    }
+
+    static func scannedSong(
+        track: SongloftTrack, books: SongloftAudiobookIndex, root: String?, sourceID: String
+    ) throws -> ConnectorScannedSong? {
+        guard !track.isRadio, track.isVideo != true else { return nil }
+        guard let song = track.makeSong(sourceID: sourceID, books: books) else {
+            throw SongloftServiceError.invalidResponse
+        }
+        return ConnectorScannedSong(
+            song: song, displayName: song.title, titleMetadataInspected: track.hasUsableTitle,
+            folderLocation: folderLocation(track: track, root: root)
+        )
     }
 
     private static func folderLocation(track: SongloftTrack, root: String?) -> ConnectorLibraryFolderLocation {
@@ -114,20 +126,10 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     }
 
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
-        let songs = try await scanSongs(from: path)
-        return AsyncThrowingStream { continuation in
-            let producer = Task {
-                do {
-                    for try await item in songs {
-                        try Task.checkCancellation()
-                        continuation.yield(RemoteFileItem(name: item.displayName, path: item.song.filePath,
-                            isDirectory: false, size: item.song.fileSize, modifiedDate: item.song.lastModified,
-                            revision: item.song.revision))
-                    }
-                    continuation.finish()
-                } catch { continuation.finish(throwing: error) }
-            }
-            continuation.onTermination = { @Sendable _ in producer.cancel() }
+        try await scanCatalog { item in
+            RemoteFileItem(name: item.displayName, path: item.song.filePath,
+                isDirectory: false, size: item.song.fileSize, modifiedDate: item.song.lastModified,
+                revision: item.song.revision)
         }
     }
 
@@ -207,8 +209,9 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
                 let mirrored = ServerPlaylist(id: String(playlist.id),
                     name: playlist.name.isEmpty ? String(playlist.id) : playlist.name,
                     coverArtReference: playlist.coverReference, trackIDs: ids.map(String.init),
-                    tracks: try await client.playlistTracks(ids: ids),
-                    reportedTrackCount: playlist.songCount)
+                    tracks: try await client.playlistTracks(ids: ids, playlistID: playlist.id),
+                    reportedTrackCount: playlist.songCount, isReadOnly: playlist.labels?.contains("built_in") == true,
+                    descriptionText: playlist.description)
                 playlists.append(mirrored)
                 await progress(mirrored)
             } catch is CancellationError { throw CancellationError() }
@@ -226,7 +229,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     func appendToServerPlaylist(id: String, itemIDs: [String]) async throws -> ServerPlaylist {
         guard let playlistID = Int64(id), playlistID > 0 else { throw ServerPlaylistAppendError.readOnly }
         let playlist = try await client.playlist(id: playlistID)
-        guard playlist.type == "normal", !playlist.isFavorite else { throw ServerPlaylistAppendError.readOnly }
+        guard playlist.id == playlistID, playlist.type == "normal", playlist.labels?.contains("built_in") != true else { throw ServerPlaylistAppendError.readOnly }
         let current = try await client.playlistSongIDs(id: playlistID)
         var seen = Set(current)
         let missing = itemIDs.compactMap { Int64($0) }.filter { $0 > 0 && seen.insert($0).inserted }
@@ -245,12 +248,14 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
             }
             trackIDs = try await client.playlistSongIDs(id: playlistID)
             guard Set(trackIDs).isSuperset(of: missing) else { throw ServerPlaylistAppendError.notConfirmed }
+            if playlist.isAudiobook { SongloftAudiobookIndex.invalidate(sourceID: sourceID) }
         }
         return ServerPlaylist(id: id,
             name: playlist.name.isEmpty ? id : playlist.name,
             coverArtReference: playlist.coverReference, trackIDs: trackIDs.map(String.init),
-            tracks: try await client.playlistTracks(ids: trackIDs),
-            reportedTrackCount: trackIDs.count)
+            tracks: try await client.playlistTracks(ids: trackIDs, playlistID: playlistID),
+            reportedTrackCount: trackIDs.count, isReadOnly: playlist.labels?.contains("built_in") == true,
+            descriptionText: playlist.description)
     }
 
     func fetchServerFavorites() async throws -> ServerFavoriteSnapshot {
@@ -264,7 +269,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
         return ServerFavoriteSnapshot(itemIDs: confirmed.ids.map(String.init), isComplete: confirmed.unreadableCount == 0)
     }
 
-    /// 开始放记一次 play,听满记一次 finish。服务器不收播放时间,补报时记成补报那一刻。
+    /// Songloft 仅在 play 携带播放上下文时记录历史，finish 只通知插件。
     func scrobble(songPath: String, submission: Bool, playedAt _: Date) async throws {
         try await client.reportPlayback(trackPath: songPath, submission: submission)
     }
@@ -291,15 +296,13 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
 }
 
 extension SongloftSource: ServerCatalogChangeDetectingConnector {
-    /// The catalogue total from a one-row page. It sees rows arriving or
-    /// leaving; an edited tag waits for the next scan.
     func fetchServerCatalogScanStatus(changedSince: Date?) async throws -> ServerCatalogScanStatus {
         try await connect()
-        let total = try await client.trackPage(offset: 0, limit: 1).total
+        let hint = try await client.audiobookRevisionHint()
+        let status = try await client.catalogSnapshot(books: hint)
         return ServerCatalogScanStatus(
-            isScanning: false,
-            itemCount: Int64(total),
-            lastCompletedScanAt: nil
+            isScanning: false, itemCount: Int64(status.total),
+            lastCompletedScanAt: nil, contentRevision: status.revision
         )
     }
 }
@@ -319,7 +322,11 @@ extension SongloftSource: ServerSongSearchingConnector {
         var seen = Set<Int64>()
         return page.tracks.compactMap { track -> Song? in
             guard !track.isRadio, track.isVideo != true, seen.insert(track.id).inserted else { return nil }
+            #if os(tvOS)
             return track.makeSong(sourceID: sourceID)
+            #else
+            return track.makeSong(sourceID: sourceID, books: catalogLayout?.books ?? .empty)
+            #endif
         }.prefix(capped).map { $0 }
     }
 }
@@ -331,5 +338,19 @@ extension SongloftSource: ServerSongPathProvidingConnector {
         let track = try await client.track(id: id)
         guard track.type == "local" else { return nil }
         return SongPathPresentationPolicy.providerPath(track.filePath)
+    }
+}
+
+extension SongloftSource: SongloftProgressAccess {
+    func playlistProgress(id: Int64) async throws -> SongloftProgress {
+        try await client.playlistProgress(id: id)
+    }
+
+    func setPlaylistProgress(id: Int64, update: SongloftProgressWrite) async throws -> SongloftProgress {
+        try await client.setPlaylistProgress(id: id, update: update)
+    }
+
+    func clearPlaylistProgress(id: Int64) async throws {
+        try await client.clearPlaylistProgress(id: id)
     }
 }

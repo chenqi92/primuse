@@ -199,6 +199,7 @@ public enum SpokenWordChapterSleepPolicy {
 /// library's `Song`: the grouping is pure and runs wherever it is handed a
 /// list.
 public struct SpokenWordBookItem: Hashable, Sendable {
+    var serverBookKey: String?
     public var id: String
     public var title: String
     public var albumTitle: String?

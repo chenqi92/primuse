@@ -80,7 +80,7 @@ extension PlaylistDetailView {
         guard !queue.isEmpty else { return }
         if shuffled { player.shuffleEnabled = true }
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+        Task { await player.play(queue: queue, startingAt: 0, startsAtChosenSong: shuffled, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
     }
 
     func playSong(_ song: Song) {

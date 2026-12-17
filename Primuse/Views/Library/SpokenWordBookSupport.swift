@@ -58,7 +58,7 @@ enum SpokenWordBookSupport {
         if let position {
             player.pendingSpokenWordSeekOverride = (target.id, max(0, position))
         }
-        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: itemID != nil || position != nil || SongloftAudiobookIndex.bookID(target) == nil) }
     }
 
     /// The queue index playing `book` starts at: `itemID`, or where the

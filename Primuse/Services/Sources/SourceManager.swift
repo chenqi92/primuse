@@ -16526,7 +16526,7 @@ extension SourceManager {
     }
 
     func removeSongs(_ songs: [Song], fromServerPlaylist id: String, source: MusicSource) async throws -> ServerPlaylistRemovalResult {
-        guard source.type.isSubsonicFamily, !songs.isEmpty else { throw CancellationError() }
+        guard ServerPlaylistWritebackPolicy.supportsRemoving(source.type), !songs.isEmpty else { throw CancellationError() }
         let itemIDs = try songs.map { song in
             guard song.sourceID == source.id,
                   let itemID = ServerPlaylistWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: source.type)
@@ -16550,7 +16550,7 @@ extension SourceManager {
 
     /// 重排服务器歌单前读一次明细(#449)。源在请求途中被停用、删除或换了账户时按取消处理。
     func serverPlaylistForReordering(id: String, source: MusicSource) async throws -> ServerPlaylist {
-        guard source.type.isSubsonicFamily else { throw CancellationError() }
+        guard ServerPlaylistWritebackPolicy.supportsRemoving(source.type) else { throw CancellationError() }
         let scope = Self.audioCacheScopeSignature(for: source)
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope),
               let provider = connector(for: source) as? any ServerPlaylistReorderingConnector else { throw CancellationError() }
@@ -16566,7 +16566,7 @@ extension SourceManager {
         orderedTrackIDs: [String],
         source: MusicSource
     ) async throws -> ServerPlaylistReorderResult {
-        guard source.type.isSubsonicFamily else { throw CancellationError() }
+        guard ServerPlaylistWritebackPolicy.supportsRemoving(source.type) else { throw CancellationError() }
         let scope = Self.audioCacheScopeSignature(for: source)
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope),
               let provider = connector(for: source) as? any ServerPlaylistReorderingConnector else { throw CancellationError() }
@@ -16955,7 +16955,7 @@ extension SourceManager {
         return provider
     }
 
-    private func sourceScopeIsCurrent(
+    func sourceScopeIsCurrent(
         sourceID: String,
         expectedScope: String
     ) async -> Bool {

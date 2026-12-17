@@ -7,8 +7,7 @@ import Foundation
 /// (`PUT /playlists/{id}/items`), Songloft (`POST /playlists/{id}/songs`),
 /// Synology Audio Station (`updatesongs` at offset -1), fnMusic (`/playlist/add-track`) and
 /// DaoLiYu (`POST /playlists/{id}/tracks/batch`).
-/// The rest of a mirror stays read-only: removals and reorders
-/// would be overwritten by the next sync. Song IDs are only meaningful on the
+/// Song IDs are only meaningful on the
 /// server they came from, so a song can go into a mirror of its own source only.
 public enum ServerPlaylistWritebackPolicy {
     /// Airsonic/gonic mirror getStarred2 as a pseudo playlist; it is not a
@@ -25,25 +24,19 @@ public enum ServerPlaylistWritebackPolicy {
         }
     }
 
-    /// Sources that can also create an empty playlist: the Subsonic family
-    /// (`createPlaylist`), Emby/Jellyfin (`POST /Playlists`) and Audio Station
-    /// (`create`). Plex needs at least one item to create one, and Songloft,
-    /// fnMusic and DaoLiYu have no confirmed create call; those only take songs
-    /// into a playlist that already exists on the server.
+    /// Servers accepting an empty playlist before any members are appended.
     public static func supportsCreating(_ sourceType: MusicSourceType) -> Bool {
         switch sourceType {
-        case .subsonic, .navidrome, .airsonic, .gonic, .zspace, .emby, .jellyfin, .synologyAudioStation:
+        case .subsonic, .navidrome, .airsonic, .gonic, .zspace, .emby, .jellyfin, .songloft, .synologyAudioStation:
             return true
         default:
             return false
         }
     }
 
-    /// Sources that can take songs back out of a playlist: only the Subsonic
-    /// family (`updatePlaylist` with `songIndexToRemove`). The rest append only,
-    /// so a "keep in sync" link to them never deletes (`PlaylistServerLink`).
+    /// Mirror links can remove members only when the connector can confirm the resulting order.
     public static func supportsRemoving(_ sourceType: MusicSourceType) -> Bool {
-        sourceType.isSubsonicFamily
+        sourceType.isSubsonicFamily || sourceType == .songloft
     }
 
     /// Server playlist ID behind a local mirror of `sourceID`, or nil when the

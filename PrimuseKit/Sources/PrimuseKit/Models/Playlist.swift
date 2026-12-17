@@ -518,7 +518,7 @@ public struct PlaylistCloudSyncEnvelope: Codable, Sendable, Equatable {
 public enum PlaylistDescriptionPolicy {
     public static func supportsServerWriteback(_ type: MusicSourceType) -> Bool {
         switch type {
-        case .subsonic, .navidrome, .airsonic, .gonic, .zspace, .jellyfin, .emby, .plex: true
+        case .subsonic, .navidrome, .airsonic, .gonic, .zspace, .jellyfin, .emby, .plex, .songloft: true
         default: false
         }
     }

@@ -14,7 +14,7 @@ struct PlaylistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AudioPlayerService.self) var player
     @Environment(MusicLibrary.self) var library
-    @Environment(SourceManager.self) private var sourceManager
+    @Environment(SourceManager.self) var sourceManager
     @Environment(SourcesStore.self) var sourcesStore
     @Environment(ScanService.self) var scanService: ScanService?
     @State var isRestoringFolderOrder = false
@@ -77,6 +77,7 @@ struct PlaylistDetailView: View {
     /// 收藏的顺序就是收藏歌单的账：头部那颗心看它。
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
+    @State private var songloftHistory: SongloftPlaylistHistoryTarget?
     @State private var showCopyToServer = false
     @State private var showsDescriptionEditor = false
     @State private var descriptionExpanded = false
@@ -570,12 +571,9 @@ struct PlaylistDetailView: View {
                 songs: songs
             )
         }
-        .sheet(item: $serverMediaShareTarget) { target in
-            ServerMediaShareSheet(target: target)
-        }
-        .sheet(isPresented: $showCopyToServer) {
-            PlaylistCopyToServerSheet(playlistIDs: [playlist.id])
-        }
+        .sheet(item: $serverMediaShareTarget) { ServerMediaShareSheet(target: $0) }
+        .sheet(item: $songloftHistory) { SongloftPlaylistHistorySheet(target: $0, play: playSong) }
+        .sheet(isPresented: $showCopyToServer) { PlaylistCopyToServerSheet(playlistIDs: [playlist.id]) }
         .onChange(of: scraperService.completionRevision) { _, _ in
             showScrapeCompletion()
         }
@@ -956,7 +954,7 @@ struct PlaylistDetailView: View {
                     Label("library_insight_editor_summary", systemImage: "text.alignleft")
                 }
             }
-            PlaylistRenameButton(playlist: currentPlaylist ?? playlist) {
+            PlaylistRenameButton(playlist: currentPlaylist ?? playlist, sourcesStore: sourcesStore) {
                 renamingPlaylist = currentPlaylist ?? playlist
             }
             Button {
@@ -970,17 +968,16 @@ struct PlaylistDetailView: View {
                 Label("scrape_missing_metadata", systemImage: "wand.and.stars")
             }
             .disabled(songs.isEmpty || scraperService.isScraping)
+            if !sourceManager.isGlobalOfflineMode, let history = songloftHistoryTarget {
+                Button("stats_style_history", systemImage: "clock.arrow.circlepath") { songloftHistory = history }
+            }
             if let target = playlistServerMediaShareTarget {
-                Button {
-                    serverMediaShareTarget = target
-                } label: {
+                Button { serverMediaShareTarget = target } label: {
                     Label("server_share_action", systemImage: "link.badge.plus")
                 }
             }
             if canCopyToServer {
-                Button {
-                    showCopyToServer = true
-                } label: {
+                Button { showCopyToServer = true } label: {
                     Label("server_playlist_copy_action", systemImage: "server.rack")
                 }
                 .disabled(songs.isEmpty)
@@ -1804,8 +1801,8 @@ struct PlaylistDetailView: View {
                 showsDescriptionEditor = true
             })
         }
-        if MusicLibrary.allowsRename(shownPlaylist) {
-            middle.append(.init(icon: "pencil", title: String(localized: "playlist_rename")) {
+        if let title = PlaylistRenameButton.title(for: shownPlaylist, sourcesStore: sourcesStore) {
+            middle.append(.init(icon: "pencil", title: title) {
                 renamingPlaylist = shownPlaylist
             })
         }
@@ -1854,11 +1851,13 @@ struct PlaylistDetailView: View {
                             enabled: !songs.isEmpty && !scraperService.isScraping) {
             startPlaylistScrape()
         })
+        if !sourceManager.isGlobalOfflineMode, let history = songloftHistoryTarget {
+            middle.append(.init(icon: "clock.arrow.circlepath", title: String(localized: "stats_style_history")) {
+                songloftHistory = history
+            })
+        }
         if let target = playlistServerMediaShareTarget {
-            middle.append(.init(
-                icon: "link.badge.plus",
-                title: String(localized: "server_share_action")
-            ) {
+            middle.append(.init(icon: "link.badge.plus", title: String(localized: "server_share_action")) {
                 serverMediaShareTarget = target
             })
         }

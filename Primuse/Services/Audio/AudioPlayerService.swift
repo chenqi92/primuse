@@ -312,6 +312,9 @@ final class AudioPlayerService {
 
     /// Navigation chrome needs presence, not every track's metadata changes.
     private(set) var hasCurrentSong = false
+    @ObservationIgnored let songloftSession = SongloftPlaybackSession()
+    @ObservationIgnored var songloftStart: (songID: String?, position: Double)?
+    @ObservationIgnored var songloftInitialMode: String?
     var currentSong: Song? {
         didSet {
             let hasSong = currentSong != nil
@@ -327,6 +330,7 @@ final class AudioPlayerService {
                 // A-B 是这一首里的一段,换了歌就不再算数。
                 if abRepeat != .off { abRepeat = .off }
                 retainReplayGainSnapshot(for: currentSong)
+                songloftSession.select(currentSong)
                 handleSpokenWordItemChange(to: currentSong)
                 // A station replaces the current song without touching the
                 // queue; keep the music it interrupted.
@@ -344,6 +348,7 @@ final class AudioPlayerService {
                 schedulePlaybackMetadataReadIfNeeded()
             }
             if isPlaying != oldValue {
+                if !isPlaying { saveSongloft(force: true) }
                 noteSpokenWordPlayingChanged()
                 syncMusicHapticsState()
                 if sleepTimerEndDate != nil { syncSleepTimerShakeExtender() }
@@ -368,13 +373,7 @@ final class AudioPlayerService {
     var radioSubtitleText: String?
     var radioStreamFormat: RadioStreamFormat = .automatic
     var radioBitRate: Int?
-    /// 「歌播完了但 queue 没下一首」的状态 —— Apple Music / Spotify 风格的
-    /// "已播完待重播"。currentSong / queue / currentIndex 全保留, 只是
-    /// 引擎停了 + currentTime = 0 + isPlaying = false。用户点 play 会从头
-    /// 重放当前曲。这个状态存在的意义: 别让 currentSong 变 nil ——
-    /// 否则 NowPlayingView / 刮削 sheet / mini player 全是空白屏 (因为
-    /// 它们都靠 currentSong 渲染)。
-    ///
+    /// 队尾保留当前项，播放器、刮削和详情仍可用。再次播放时从头开始。
     /// 触发: handleTrackEnd .off + nextSongInQueue() == nil
     /// 退出: play(song:) / stop() / resume() (resume 会把当前歌重新 play)
     var isAtTrackEnd = false

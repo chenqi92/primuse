@@ -1054,6 +1054,7 @@ final class TVSourceScanner {
     /// Set by a server-catalogue walk that saw the catalogue move under it.
     @ObservationIgnored var catalogDriftObserved = false
     @ObservationIgnored var audiobookEventHints: [String: Set<String>] = [:]
+    @ObservationIgnored var songloftBaselines: [String: TVSongloftBaseline] = [:]
     private let metadataInspections: TVMetadataInspectionStore
     @ObservationIgnored var readingEnvironment: (Bool) -> MetadataReadingEnvironment
     @ObservationIgnored private let readingMode: () -> MetadataReadingMode
@@ -1490,7 +1491,13 @@ extension TVSourceScanner {
                 }
             } else if source.type == .songloft {
                 _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanSongloft(source: routedSource, credential: credential, onSong: accept)
+                    try await self.scanSongloft(
+                        source: routedSource, credential: credential, existing: existingSongs, reread: rereadMetadata,
+                        keep: { song in
+                            if discoveredIDs.insert(song.id).inserted { songOrder.append(song.id) }
+                            songsByID[song.id] = song
+                        }, onSong: accept
+                    )
                 }
             } else if source.type == .audiobookshelf {
                 _ = try await withRoutedSource(source) { routedSource in
@@ -2664,24 +2671,6 @@ extension TVSourceScanner {
            await driftReporter.takeCatalogDriftObservation() {
             catalogDriftObserved = true
         }
-        return songs
-    }
-
-    private func scanSongloft(
-        source: MusicSource,
-        credential: SourceCredential?,
-        onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
-        let client = SongloftServiceClient(source: source, credential: credential)
-        var songs: [Song] = []
-        for try await track in await client.catalog() {
-            try Task.checkCancellation()
-            guard !track.isRadio, track.isVideo != true else { continue }
-            guard let song = track.makeSong(sourceID: source.id) else { throw SongloftServiceError.invalidResponse }
-            songs.append(song)
-            try await onSong(song)
-        }
-        if await client.takeCatalogDriftObservation() { catalogDriftObserved = true }
         return songs
     }
 
