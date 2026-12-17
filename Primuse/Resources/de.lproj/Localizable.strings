@@ -776,6 +776,9 @@
 "gapless_desc" = "Nahtloser Übergang zwischen Titeln ohne stille Pause.";
 "auto_continue_similar" = "Ähnliche Titel weiterspielen";
 "auto_continue_similar_footer" = "Wenn die Warteschlange endet, laufen Titel aus deiner Mediathek weiter, die den letzten ähneln. Sie erscheinen in der Warteschlange unter „Autoplay“. Hörbücher, Radio und Wiederholen sind nicht betroffen.";
+"music_hold_seek" = "Gedrückt halten zum Spulen";
+"music_hold_seek_smooth" = "Gleichmäßig";
+"music_hold_seek_accelerate" = "Beschleunigen";
 "previous_restarts_current_song" = "Zurück startet den Titel zuerst neu";
 "previous_restarts_current_song_footer" = "Läuft ein Titel schon länger als 3 Sekunden, startet „Zurück“ ihn zuerst neu; ein zweiter Druck springt zum vorherigen Titel. Ausgeschaltet springt „Zurück“ immer direkt zum vorherigen Titel.";
 "player_tap_artwork_opens_lyrics" = "Tippen aufs Cover zeigt Liedtext";

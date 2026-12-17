@@ -1335,6 +1335,9 @@
 "gapless_desc" = "Parçalar arasında herhangi bir sessizlik boşluğu olmadan sorunsuz geçiş yapın.";
 "auto_continue_similar" = "Benzer şarkılarla devam et";
 "auto_continue_similar_footer" = "Sıra bittiğinde kitaplığındaki, son çalınanlara benzeyen şarkılar çalmaya devam eder. Sırada “Otomatik oynatma” altında görünürler. Sesli kitaplar, radyo ve tekrar bundan etkilenmez.";
+"music_hold_seek" = "Müzikte basılı tutarak sarma";
+"music_hold_seek_smooth" = "Akıcı";
+"music_hold_seek_accelerate" = "Hızlanarak";
 "previous_restarts_current_song" = "Önceki önce şarkıyı baştan başlatır";
 "previous_restarts_current_song_footer" = "Şarkı 3 saniyeden uzun çaldıysa Önceki önce onu baştan başlatır, ikinci basış önceki şarkıya geçer. Kapatırsanız Önceki her zaman doğrudan önceki şarkıya geçer.";
 "player_tap_artwork_opens_lyrics" = "Kapağa dokununca şarkı sözleri";

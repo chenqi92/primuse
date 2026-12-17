@@ -7060,7 +7060,7 @@ struct NowPlayingView: View {
 
     private func transportBackward() {
         // 按住快退松手时，按钮自己的点按也会到这里，这一下不再切歌。
-        guard !transportHoldScrub.consumesTap() else { return }
+        guard !transportHoldScrub.consumesTap(forward: false) else { return }
         PMHaptics.transportTapped()
         if usesSpokenWordTransport {
             player.skipSpokenWordBackward()
@@ -7070,7 +7070,7 @@ struct NowPlayingView: View {
     }
 
     private func transportForward() {
-        guard !transportHoldScrub.consumesTap() else { return }
+        guard !transportHoldScrub.consumesTap(forward: true) else { return }
         #if DEBUG && os(iOS)
         PlayerUIUpdateDiagnostics.begin("next")
         #endif
@@ -11804,7 +11804,7 @@ struct NowPlayingView: View {
             isPlaying: player.isPlaying,
             hasLyrics: !lyrics.isEmpty,
             isVoiceOverRunning: voiceOverEnabled,
-            isScrubbing: transportHoldScrub.previewTime != nil,
+            isScrubbing: transportHoldScrub.session != nil,
             isCollapsed: isLyricsChromeCollapsed
         )
     }
@@ -14369,6 +14369,7 @@ struct ProgressSlider: View {
     }
     /// 波浪只在播放时流动,暂停时抚平成直线。
     let isPlaying: Bool
+    let isHoldingTransport: Bool
     let onPreview: (TimeInterval?) -> Void
     let onSeek: (TimeInterval) -> Void
 
@@ -14380,6 +14381,7 @@ struct ProgressSlider: View {
         fillGradient: [Color] = [],
         trackStyle: TrackStyle = .standard,
         isPlaying: Bool = false,
+        isHoldingTransport: Bool = false,
         onPreview: @escaping (TimeInterval?) -> Void = { _ in },
         onSeek: @escaping (TimeInterval) -> Void
     ) {
@@ -14390,6 +14392,7 @@ struct ProgressSlider: View {
         self.fillGradient = fillGradient
         self.baseTrackStyle = trackStyle
         self.isPlaying = isPlaying
+        self.isHoldingTransport = isHoldingTransport
         self.onPreview = onPreview
         self.onSeek = onSeek
     }
@@ -14417,7 +14420,7 @@ struct ProgressSlider: View {
               scrubSession.interactionID == interactionID else { return nil }
         return scrubSession.preview
     }
-    private var isDragging: Bool { activePreview != nil }
+    private var isDragging: Bool { activePreview != nil || isHoldingTransport }
     /// 按住或正在拖:轨道加粗、圆点放大。
     private var isActive: Bool { isPressing || isDragging }
     private var displayValue: TimeInterval { (activePreview ?? value).sanitizedDuration }
@@ -14700,7 +14703,7 @@ struct ProgressSlider: View {
             updateScrubEdge(preview: preview)
         }
         .onChange(of: isDragging) { _, dragging in
-            if dragging { dragFeedbackToken += 1 }
+            if dragging && !isHoldingTransport { dragFeedbackToken += 1 }
         }
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: dragFeedbackToken)
@@ -20522,104 +20525,6 @@ final class NowPlayingSurfaceMotion {
     var isHeld: Bool { isDragging || isDismissing }
 }
 
-// MARK: - 按住快退 / 快进
-
-/// 音乐的上一首 / 下一首按住不放 = 快退 / 快进。按住时只在进度条上走预览位置，松手才真正跳一次：
-/// 播放器每次跳转都要停下、从新位置重新解码，按住期间连着跳会让播放键一直转圈、声音一顿一顿。
-/// 按得越久走得越快。
-@MainActor @Observable
-fileprivate final class TransportHoldScrub {
-    private(set) var previewTime: TimeInterval?
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var songID: String?
-    @ObservationIgnored private var endedAt = Date.distantPast
-
-    /// 每秒走过多少秒的歌：先慢后快，长歌也不用按太久。
-    nonisolated static func rate(heldFor seconds: TimeInterval) -> TimeInterval {
-        switch seconds {
-        case ..<1.5: 6
-        case ..<3.5: 15
-        default: 30
-        }
-    }
-
-    func begin(forward: Bool, player: AudioPlayerService) {
-        guard task == nil, let song = player.currentSong else { return }
-        let duration = player.duration
-        guard duration > 0 else { return }
-        songID = song.id
-        let start = min(max(0, player.currentTime), duration)
-        previewTime = start
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-        let beganAt = Date()
-        task = Task { [weak self] in
-            var position = start
-            var lastTick = beganAt
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, let self else { return }
-                let now = Date()
-                let step = Self.rate(heldFor: now.timeIntervalSince(beganAt)) * now.timeIntervalSince(lastTick)
-                lastTick = now
-                // 快进停在结尾前一秒：真跳到结尾等于直接切歌，不是「快进」。
-                position = min(max(0, position + (forward ? step : -step)), max(0, duration - 1))
-                self.previewTime = position
-            }
-        }
-    }
-
-    func end(player: AudioPlayerService) {
-        guard let task else { return }
-        task.cancel()
-        self.task = nil
-        endedAt = Date()
-        let target = previewTime
-        previewTime = nil
-        // 按住期间自己播完换了歌，预览的是上一首的位置，不跳。
-        guard let target, player.currentSong?.id == songID else { return }
-        player.seek(to: target)
-    }
-
-    /// 按住后松手，按钮自己的点按也会触发；这一下吃掉，不再切歌。
-    func consumesTap() -> Bool {
-        if task != nil { return true }
-        guard Date().timeIntervalSince(endedAt) < 0.6 else { return false }
-        endedAt = .distantPast
-        return true
-    }
-}
-
-/// 挂在上一首 / 下一首键上。和按钮的点按同时识别：短按照常切歌，按满 0.45 秒开始快退 / 快进，
-/// 松手(或手势被打断)时结束。
-fileprivate struct TransportHoldScrubGesture: ViewModifier {
-    let forward: Bool
-    let isEnabled: Bool
-    let scrub: TransportHoldScrub
-    let player: AudioPlayerService
-    @GestureState private var isHolding = false
-
-    func body(content: Content) -> some View {
-        content
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.45, maximumDistance: 24)
-                    .sequenced(before: DragGesture(minimumDistance: 0))
-                    .updating($isHolding) { value, state, _ in
-                        if case .second(true, _) = value { state = true }
-                    },
-                including: isEnabled ? .all : .subviews
-            )
-            .onChange(of: isHolding) { _, holding in
-                if holding {
-                    scrub.begin(forward: forward, player: player)
-                } else {
-                    scrub.end(player: player)
-                }
-            }
-    }
-}
-
 fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
     var fillTint: Color?
     /// 有声书墨黑 / 暖白版式保留自己的配色,不跟「封面取色」。
@@ -20672,14 +20577,20 @@ fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
     /// 时间标签 0.5 秒跳一次, 正好是数字翻页动画还撑得住的频率上限, 所以按整秒
     /// 驱动而不是按浮点进度。拖动时数字是跟手的, 翻页追不上, 这段期间给 nil。
     private var animatedSecond: Int? {
-        guard previewTime == nil, holdScrub?.previewTime == nil else { return nil }
+        guard previewTime == nil, holdScrub?.session == nil else { return nil }
         return clockTime.sanitizedDuration.rounded(.down).finiteInt()
     }
 
     var body: some View {
-        let holdPreviewTime = holdScrub?.previewTime
+        let session = holdScrub?.session.flatMap { $0.matches(player) ? $0 : nil }
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: session == nil || !surfaceIsAwake)) { _ in
+            progressBar(holdPreviewTime: session?.position(at: CACurrentMediaTime()))
+        }
+    }
+
+    private func progressBar(holdPreviewTime: TimeInterval?) -> some View {
         let displayedTime = previewTime ?? holdPreviewTime ?? clockTime
-        Group {
+        return Group {
             if player.isLiveRadio {
                 HStack(spacing: 7) {
                     Circle().fill(.red).frame(width: 7, height: 7)
@@ -20707,6 +20618,7 @@ fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
                             motion: PlayerAppearancePreferences.progressMotion(rawValue: progressMotionRawValue)
                         ),
                         isPlaying: player.isPlaying,
+                        isHoldingTransport: holdPreviewTime != nil,
                         onPreview: {
                             previewTime = $0
                             scrubbingChange?($0 != nil)

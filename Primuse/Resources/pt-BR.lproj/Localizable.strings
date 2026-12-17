@@ -1490,6 +1490,9 @@
 "gapless_desc" = "Transição perfeita entre faixas sem qualquer intervalo de silêncio.";
 "auto_continue_similar" = "Continuar com músicas parecidas";
 "auto_continue_similar_footer" = "Quando a fila termina, músicas da sua biblioteca parecidas com as últimas continuam tocando. Elas aparecem na fila em “Reprodução automática”. Audiolivros, rádio e repetição não são afetados.";
+"music_hold_seek" = "Segure para avançar ou voltar na música";
+"music_hold_seek_smooth" = "Suave";
+"music_hold_seek_accelerate" = "Acelerar";
 "previous_restarts_current_song" = "Anterior volta primeiro ao início";
 "previous_restarts_current_song_footer" = "Quando uma música já tocou mais de 3 segundos, Anterior primeiro a recomeça e um segundo toque vai para a música anterior. Desative para ir sempre direto para a música anterior.";
 "player_tap_artwork_opens_lyrics" = "Tocar na capa mostra a letra";

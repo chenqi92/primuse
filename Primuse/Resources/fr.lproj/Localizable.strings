@@ -776,6 +776,9 @@
 "gapless_desc" = "Enchaînez les morceaux en continu, sans silence entre eux.";
 "auto_continue_similar" = "Continuer avec des titres similaires";
 "auto_continue_similar_footer" = "Quand la file d’attente se termine, des titres de votre bibliothèque proches des derniers écoutés prennent le relais. Ils apparaissent sous « Lecture automatique » dans la file. Les livres audio, la radio et la répétition ne sont pas concernés.";
+"music_hold_seek" = "Appui long pour avancer ou reculer";
+"music_hold_seek_smooth" = "Fluide";
+"music_hold_seek_accelerate" = "Accéléré";
 "previous_restarts_current_song" = "Précédent revient d’abord au début";
 "previous_restarts_current_song_footer" = "Quand un morceau joue depuis plus de 3 secondes, Précédent le reprend d’abord au début ; un second appui passe au morceau précédent. Désactivez l’option pour toujours passer directement au morceau précédent.";
 "player_tap_artwork_opens_lyrics" = "Toucher la pochette pour les paroles";

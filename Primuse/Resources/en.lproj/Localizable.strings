@@ -495,6 +495,9 @@
 "gapless_desc" = "Seamlessly transition between tracks without any silence gap.";
 "auto_continue_similar" = "Keep Playing Similar Songs";
 "auto_continue_similar_footer" = "When the queue ends, songs from your library like the last few keep the music going. They appear under \"Autoplay\" in the queue. Audiobooks, radio and repeat are not affected.";
+"music_hold_seek" = "Hold to Seek in Music";
+"music_hold_seek_smooth" = "Smooth";
+"music_hold_seek_accelerate" = "Accelerate";
 "previous_restarts_current_song" = "Previous Restarts the Song First";
 "previous_restarts_current_song_footer" = "After a song has played for 3 seconds, Previous first starts it over and a second press goes to the previous song. Turn this off to always go straight to the previous song.";
 "player_tap_artwork_opens_lyrics" = "Tap Artwork for Lyrics";

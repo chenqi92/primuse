@@ -80,7 +80,6 @@ Primuse/Views/Mac/MacHomeView.swift	MacHomeView.Model	1
 Primuse/Views/Mac/MacSettingsView.swift	MacSettingsNavigationModel	2
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	ImmersiveDiscPosition	7
 Primuse/Views/NowPlaying/NowPlayingView.swift	NowPlayingSurfaceMotion	1
-Primuse/Views/NowPlaying/NowPlayingView.swift	TransportHoldScrub	4
 Primuse/Views/NowPlaying/ScrapeOptionsView.swift	ScrapeOptionsTask	4
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	SpokenWordTranscriptDismissDrag	6
 Primuse/Views/Podcast/PodcastDiscoverView.swift	PodcastDirectorySearch	3

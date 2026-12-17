@@ -495,6 +495,9 @@
 "gapless_desc" = "曲目之间无缝衔接，消除静音间隙。";
 "auto_continue_similar" = "播完后继续播放相似歌曲";
 "auto_continue_similar_footer" = "队列播完后，按最后几首歌从曲库里接着播放相似的歌曲，它们在队列里排在「以下为自动续播」下面。有声书、电台和循环播放不受影响。";
+"music_hold_seek" = "音乐长按快进与快退";
+"music_hold_seek_smooth" = "平滑";
+"music_hold_seek_accelerate" = "逐渐加速";
 "previous_restarts_current_song" = "上一首先回到开头";
 "previous_restarts_current_song_footer" = "一首歌放过 3 秒后按上一首，先从头播放这首，再按一次才回到上一首。关掉后按上一首一律直接切到上一首。";
 "player_tap_artwork_opens_lyrics" = "点封面切到歌词";

@@ -2,6 +2,34 @@ import XCTest
 
 @MainActor
 final class FullscreenOrientationUITests: XCTestCase {
+    func testMusicHoldSeeksInBothDirectionsWithoutChangingTracks() throws {
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
+        let arguments = orientationArguments(effect: "kineticLyrics", placesToggle: false)
+        let slider = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND value CONTAINS %@", "Playback", " / "
+        )).firstMatch
+        func seconds() throws -> Int {
+            let value = try XCTUnwrap(slider.value as? String)
+            let elapsed = try XCTUnwrap(value.split(separator: " ").first)
+            return try elapsed.split(separator: ":").reduce(0) { try $0 * 60 + XCTUnwrap(Int($1)) }
+        }
+        for accelerated in [false, true] {
+            app.launchArguments = arguments + ["-playback.acceleratesMusicHoldSeek", accelerated ? "YES" : "NO"]
+            app.launch()
+            XCTAssertTrue(slider.waitForExistence(timeout: 20), app.debugDescription)
+            let start = try seconds()
+            app.buttons["Next track"].firstMatch.press(forDuration: 3)
+            let forward = try seconds()
+            XCTAssertEqual(forward - start, accelerated ? 15 : 8, accuracy: 3)
+            app.buttons["Previous track"].firstMatch.press(forDuration: 3)
+            XCTAssertEqual(try seconds(), start, accuracy: 3)
+            XCTAssertTrue(app.staticTexts["Transition Evidence"].firstMatch.exists)
+            app.terminate()
+        }
+    }
+
     func testPlayerCarouselHeaderFollowsSwipedPages() {
         let app = orientationApp()
         app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
@@ -277,6 +305,8 @@ final class FullscreenOrientationUITests: XCTestCase {
             app.launchArguments = []
             XCUIDevice.shared.orientation = .portrait
             app.launch()
+            let home = app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["首页", "Home"])).firstMatch
+            if home.waitForExistence(timeout: 10), !home.isSelected { home.tap() }
             XCTAssertTrue(app.buttons["home.spaceFilter.music"].waitForExistence(timeout: 30))
         }
     }
