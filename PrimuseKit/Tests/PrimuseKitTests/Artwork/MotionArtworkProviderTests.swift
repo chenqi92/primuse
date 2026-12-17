@@ -12,8 +12,8 @@ struct MotionArtworkProviderTests {
             upc: "00602445882142",
             isrcs: ["USUM72208968", "USUM72208969"],
             musicBrainzReleaseID: "b846a592-3f86-4c47-9b22-b73c55d43a8e",
-            albumArtist: "Beyoncé",
-            albumTitle: "Renaissance",
+            albumArtist: "Téstora",
+            albumTitle: "Sample Days",
             releaseYear: 2022,
             trackCount: 16,
             storefront: "us"
@@ -192,13 +192,13 @@ struct MotionArtworkProviderTests {
     @Test("Metadata fallback normalizes case, width, accents, punctuation, and whitespace")
     func normalizedArtistAndTitleFallback() {
         let input = MotionArtworkLookupInput(
-            albumArtist: "Ｂｅｙｏｎｃé & JAY-Z",
-            albumTitle: "Everything Is Love"
+            albumArtist: "Ｔéｓｔｏｒａ & TES-T",
+            albumTitle: "Some Sample Title"
         )
         let candidate = makeCandidate(
             "metadata",
-            artist: "beyonce jay z",
-            title: "EVERYTHING-IS-LOVE"
+            artist: "testora tes t",
+            title: "SOME-SAMPLE-TITLE"
         )
 
         #expect(resolve(input, [candidate]) == .matched(candidate))

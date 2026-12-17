@@ -7,12 +7,12 @@ struct CueTrackLyricsSidecarPolicyTests {
     private typealias Track = CueTrackLyricsSidecarPolicy.Track
 
     private static let album: [Track] = [
-        Track(number: 1, title: "晴天", performer: "周杰伦"),
-        Track(number: 2, title: "七里香", performer: "周杰伦"),
-        Track(number: 3, title: "稻香", performer: "周杰伦"),
-        Track(number: 4, title: "夜曲", performer: "周杰伦"),
-        Track(number: 5, title: "青花瓷", performer: "周杰伦"),
-        Track(number: 6, title: "告白气球", performer: "周杰伦"),
+        Track(number: 1, title: "某首歌", performer: "陈试声"),
+        Track(number: 2, title: "灯塔", performer: "陈试声"),
+        Track(number: 3, title: "纸船", performer: "陈试声"),
+        Track(number: 4, title: "晚风", performer: "陈试声"),
+        Track(number: 5, title: "纸灯笼", performer: "陈试声"),
+        Track(number: 6, title: "纸船气球", performer: "陈试声"),
     ]
 
     @Test("Every common per-track naming finds its track")
@@ -20,21 +20,21 @@ struct CueTrackLyricsSidecarPolicyTests {
         let result = assign(
             [
                 "CDImage.wav", "CDImage.cue",
-                "01 晴天.lrc",
-                "02. 七里香.lrc",
-                "03 - 周杰伦 - 稻香.lrc",
-                "周杰伦 - 夜曲.lrc",
-                "青花瓷.lrc",
+                "01 某首歌.lrc",
+                "02. 灯塔.lrc",
+                "03 - 陈试声 - 纸船.lrc",
+                "陈试声 - 晚风.lrc",
+                "纸灯笼.lrc",
                 "06.lrc",
             ],
             tracks: Self.album
         )
         #expect(result == [
-            1: "01 晴天.lrc",
-            2: "02. 七里香.lrc",
-            3: "03 - 周杰伦 - 稻香.lrc",
-            4: "周杰伦 - 夜曲.lrc",
-            5: "青花瓷.lrc",
+            1: "01 某首歌.lrc",
+            2: "02. 灯塔.lrc",
+            3: "03 - 陈试声 - 纸船.lrc",
+            4: "陈试声 - 晚风.lrc",
+            5: "纸灯笼.lrc",
             6: "06.lrc",
         ])
     }
@@ -44,17 +44,17 @@ struct CueTrackLyricsSidecarPolicyTests {
         let result = assign(
             [
                 "CDImage.flac",
-                "1_晴天.lrc",
-                "002-七里香.lrc",
-                "03稻香.lrc",
-                "夜曲 - 周杰伦.lrc",
+                "1_某首歌.lrc",
+                "002-灯塔.lrc",
+                "03纸船.lrc",
+                "晚风 - 陈试声.lrc",
             ],
             tracks: Self.album
         )
-        #expect(result[1] == "1_晴天.lrc")
-        #expect(result[2] == "002-七里香.lrc")
-        #expect(result[3] == "03稻香.lrc")
-        #expect(result[4] == "夜曲 - 周杰伦.lrc")
+        #expect(result[1] == "1_某首歌.lrc")
+        #expect(result[2] == "002-灯塔.lrc")
+        #expect(result[3] == "03纸船.lrc")
+        #expect(result[4] == "晚风 - 陈试声.lrc")
     }
 
     @Test("Image-prefixed and Track-prefixed numbers match")
@@ -97,10 +97,10 @@ struct CueTrackLyricsSidecarPolicyTests {
     @Test("The image's own same-name lyrics are album-level, never a track's")
     func albumLevelDocumentIsExcluded() {
         let names = [
-            "CDImage.wav", "CDImage.cue", "CDImage.lrc", "CDImage.en.vtt", "01 晴天.lrc",
+            "CDImage.wav", "CDImage.cue", "CDImage.lrc", "CDImage.en.vtt", "01 某首歌.lrc",
         ]
         let candidates = CueTrackLyricsSidecarPolicy.candidateIndices(in: names).map { names[$0] }
-        #expect(candidates == ["01 晴天.lrc"])
+        #expect(candidates == ["01 某首歌.lrc"])
 
         // Even unfiltered, the album document is not handed to a track.
         let tracks = [Track(number: 1, title: "CDImage", performer: nil)]
@@ -119,8 +119,8 @@ struct CueTrackLyricsSidecarPolicyTests {
         let result = assign(
             [
                 "CDImage.wav", "CDImage.cue",
-                "晴天.flac", "晴天.lrc",
-                "七里香.mp4", "七里香.lrc",
+                "某首歌.flac", "某首歌.lrc",
+                "灯塔.mp4", "灯塔.lrc",
                 "Bonus.it.flac", "Bonus.it.vtt",
             ],
             tracks: Self.album + [Track(number: 7, title: "Bonus", performer: nil)]
@@ -182,8 +182,8 @@ struct CueTrackLyricsSidecarPolicyTests {
         #expect(CueTrackLyricsSidecarPolicy.isPlaceholderTitle("第3轨"))
         #expect(CueTrackLyricsSidecarPolicy.isPlaceholderTitle("トラック 12"))
         #expect(CueTrackLyricsSidecarPolicy.isPlaceholderTitle("04"))
-        #expect(!CueTrackLyricsSidecarPolicy.isPlaceholderTitle("Tracks of My Tears"))
-        #expect(!CueTrackLyricsSidecarPolicy.isPlaceholderTitle("晴天"))
+        #expect(!CueTrackLyricsSidecarPolicy.isPlaceholderTitle("Tracks Across the Harbor"))
+        #expect(!CueTrackLyricsSidecarPolicy.isPlaceholderTitle("某首歌"))
     }
 
     @Test("Characters a file system rejects are tolerated")
@@ -208,18 +208,18 @@ struct CueTrackLyricsSidecarPolicyTests {
     func unicodeNormalization() {
         let tracks = [
             Track(number: 1, title: "Café", performer: nil),
-            Track(number: 2, title: "夜に駆ける", performer: "YOASOBI"),
+            Track(number: 2, title: "夜に試す", performer: "TESTORA"),
             Track(number: 3, title: "がんばれ", performer: nil),
             Track(number: 4, title: "HELLO", performer: nil),
         ]
         let decomposedCafe = "01 Cafe\u{301}.lrc"
         let decomposedGanbare = "03 \u{304B}\u{3099}ん\u{306F}\u{3099}れ.lrc"
         let result = assign(
-            [decomposedCafe, "０２　ＹＯＡＳＯＢＩ－夜に駆ける.lrc", decomposedGanbare, "04 hello.LRC"],
+            [decomposedCafe, "０２　ＴＥＳＴＯＲＡ－夜に試す.lrc", decomposedGanbare, "04 hello.LRC"],
             tracks: tracks
         )
         #expect(result[1] == decomposedCafe)
-        #expect(result[2] == "０２　ＹＯＡＳＯＢＩ－夜に駆ける.lrc")
+        #expect(result[2] == "０２　ＴＥＳＴＯＲＡ－夜に試す.lrc")
         #expect(result[3] == decomposedGanbare)
         #expect(result[4] == "04 hello.LRC")
     }
@@ -263,14 +263,14 @@ struct CueTrackLyricsSidecarPolicyTests {
     @Test("The result does not depend on listing order")
     func deterministic() {
         let names = [
-            "CDImage.wav", "01 晴天.lrc", "01. 晴天.lrc", "01 晴天.ttml", "晴天.lrc",
-            "02 七里香.srt", "02 七里香.vtt", "七里香.lrc",
+            "CDImage.wav", "01 某首歌.lrc", "01. 某首歌.lrc", "01 某首歌.ttml", "某首歌.lrc",
+            "02 灯塔.srt", "02 灯塔.vtt", "灯塔.lrc",
         ]
         let expected = assign(names, tracks: Self.album)
         // The numbered form is the stronger match even as a subtitle; read
         // priority only orders files of the same strength.
-        #expect(expected[1] == "01 晴天.lrc")
-        #expect(expected[2] == "02 七里香.vtt")
+        #expect(expected[1] == "01 某首歌.lrc")
+        #expect(expected[2] == "02 灯塔.vtt")
         for seed in 0..<8 {
             var generator = SeededGenerator(seed: UInt64(seed + 1))
             let shuffled = names.shuffled(using: &generator)
@@ -281,7 +281,7 @@ struct CueTrackLyricsSidecarPolicyTests {
     @Test("A new per-track document is named so the policy recognizes it")
     func newDocumentNames() {
         let tracks = [
-            Track(number: 1, title: "晴天", performer: "周杰伦"),
+            Track(number: 1, title: "某首歌", performer: "陈试声"),
             Track(number: 2, title: "What?", performer: nil),
             Track(number: 3, title: nil, performer: nil),
             Track(number: 4, title: "Track 04", performer: nil),
@@ -292,7 +292,7 @@ struct CueTrackLyricsSidecarPolicyTests {
             CueTrackLyricsSidecarPolicy.newDocumentFileName(for: $0, audioBaseName: "CDImage")
         }
         #expect(names == [
-            "01 晴天.lrc",
+            "01 某首歌.lrc",
             "02 What_.lrc",
             "CDImage - 03.lrc",
             "CDImage - 04.lrc",
@@ -327,16 +327,16 @@ struct CueTrackLyricsSidecarPolicyTests {
     @Test("Stored references are classified by name alone")
     func trackDocumentReferences() {
         let audio = "/Music/Album/CDImage.wav"
-        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/01 晴天.lrc", audioPath: audio))
-        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/01 晴天.en.vtt", audioPath: audio))
+        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/01 某首歌.lrc", audioPath: audio))
+        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/01 某首歌.en.vtt", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/CDImage.lrc", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Album/cdimage.en.vtt", audioPath: audio))
-        #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Other/01 晴天.lrc", audioPath: audio))
+        #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("/Music/Other/01 某首歌.lrc", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("0a1b2c3d.json", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("F1D2E3C4B5A6", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument("https://x/01.lrc", audioPath: audio))
         #expect(!CueTrackLyricsSidecarPolicy.referencesTrackDocument(nil, audioPath: audio))
-        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("01 晴天.lrc", audioPath: "CDImage.wav"))
+        #expect(CueTrackLyricsSidecarPolicy.referencesTrackDocument("01 某首歌.lrc", audioPath: "CDImage.wav"))
     }
 
     // MARK: - Helpers

@@ -9,7 +9,7 @@ import Testing
 struct LibraryCatalogAlbumVersionTests {
     static let unknownArtist = "Unknown Artist"
 
-    static func song(_ id: String, album: String = "藕断丝连", artist: String = "王力宏", version: String? = nil,
+    static func song(_ id: String, album: String = "纸船夜航", artist: String = "王试宏", version: String? = nil,
                      path: String? = nil, track: Int? = nil) -> Song {
         var song = Song(id: id, title: "t\(id)", albumTitle: album, artistName: artist, albumArtistName: artist,
                         trackNumber: track, duration: 200, fileFormat: .flac,
@@ -36,15 +36,15 @@ struct LibraryCatalogAlbumVersionTests {
         try catalog.setGroupingConfiguration(LibraryGroupingConfiguration(unknownArtist: Self.unknownArtist))
         let songs = [
             Self.song("a1", track: 1), Self.song("a2", track: 2),
-            Self.song("b1", version: "豪华版", path: "Music/藕断丝连 豪华版/b1.flac"),
-            Self.song("b2", version: "  豪华版 ", path: "Music/藕断丝连 豪华版/b2.flac"),
+            Self.song("b1", version: "豪华版", path: "Music/纸船夜航 豪华版/b1.flac"),
+            Self.song("b2", version: "  豪华版 ", path: "Music/纸船夜航 豪华版/b2.flac"),
             Self.song("c1", version: "Vinyl", path: "Music/LP/c1.flac"),
             Self.song("c2", version: "VINYL", path: "Music/LP/c2.flac"),
             Self.song("c3", version: "vinyl ", path: "Music/LP/c3.flac"),
         ]
         // 一首一首写:增量维护。
         for song in songs { try catalog.apply(upserts: [song]) }
-        let expected = ["藕断丝连|-|2", "藕断丝连|Vinyl|3", "藕断丝连|豪华版|2"]
+        let expected = ["纸船夜航|-|2", "纸船夜航|Vinyl|3", "纸船夜航|豪华版|2"]
         #expect(try Self.summary(catalog) == expected)
 
         // 每首歌入库时填的专辑 id 就是目录里它那张专辑的 id,专辑的歌数与这些 id 数得一样。
@@ -63,7 +63,7 @@ struct LibraryCatalogAlbumVersionTests {
 
         // 后来读到了版本:这首从普通版挪到豪华版;再去掉版本,又回来。
         try catalog.apply(upserts: [Self.song("a2", version: "豪华版", track: 2)])
-        #expect(try Self.summary(catalog) == ["藕断丝连|-|1", "藕断丝连|Vinyl|3", "藕断丝连|豪华版|3"])
+        #expect(try Self.summary(catalog) == ["纸船夜航|-|1", "纸船夜航|Vinyl|3", "纸船夜航|豪华版|3"])
         try catalog.apply(upserts: [Self.song("a2", track: 2)])
         #expect(try Self.summary(catalog) == expected)
     }
@@ -77,11 +77,11 @@ struct LibraryCatalogAlbumVersionTests {
         try catalog.apply(upserts: songs)
         let albums = try Self.albums(catalog)
         #expect(Set(albums.map(\.id)) == [
-            LibraryGroupingReference.hashID("王力宏:藕断丝连"), LibraryGroupingReference.hashID("Artist:Hits"),
+            LibraryGroupingReference.hashID("王试宏:纸船夜航"), LibraryGroupingReference.hashID("Artist:Hits"),
         ])
         #expect(albums.allSatisfy { $0.version == nil && $0.displayTitle == $0.title })
         #expect(songs.map(\.albumID) == [
-            LibraryGroupingReference.hashID("王力宏:藕断丝连"), LibraryGroupingReference.hashID("Artist:Hits"),
+            LibraryGroupingReference.hashID("王试宏:纸船夜航"), LibraryGroupingReference.hashID("Artist:Hits"),
             LibraryGroupingReference.hashID("Artist:Hits"),
         ])
     }
@@ -140,10 +140,10 @@ struct LibraryCatalogAlbumVersionTests {
         let schemaVersion = try catalog.pool.read { db in try LibraryCatalog.metaValue("schemaVersion", in: db) }
         #expect(schemaVersion == String(LibraryCatalogSchema.schemaVersion))
         #expect(try catalog.groupingNeedsRebuild == false)
-        #expect(try Self.summary(catalog) == ["藕断丝连|-|2"])
+        #expect(try Self.summary(catalog) == ["纸船夜航|-|2"])
         #expect(try catalog.song(id: "1") == oldSongs[0])
 
         try catalog.apply(upserts: [Self.song("3", version: "豪华版", track: 1)])
-        #expect(try Self.summary(catalog) == ["藕断丝连|-|2", "藕断丝连|豪华版|1"])
+        #expect(try Self.summary(catalog) == ["纸船夜航|-|2", "纸船夜航|豪华版|1"])
     }
 }

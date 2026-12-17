@@ -154,9 +154,9 @@ struct OpenListServiceClientTests {
     @Test func playbackLinkUsesTheSiblingListingSignAndTheAccountRoot() async throws {
         let server = OpenListFakeServer()
         let client = server.client(username: "admin", password: "123456")
-        let link = try await client.playbackLink(for: "/Music/Album/01 晴天.flac")
+        let link = try await client.playbackLink(for: "/Music/Album/01 某首歌.flac")
         #expect(link.url.absoluteString
-            == "https://pan.example.com/ol/d/team/Music/Album/01%20%E6%99%B4%E5%A4%A9.flac?sign=sig-01%20%E6%99%B4%E5%A4%A9.flac")
+            == "https://pan.example.com/ol/d/team/Music/Album/01%20%E6%9F%90%E9%A6%96%E6%AD%8C.flac?sign=sig-01%20%E6%9F%90%E9%A6%96%E6%AD%8C.flac")
         #expect(link.headers["User-Agent"] == "pan.baidu.com")
         #expect(link.provider == "BaiduNetdisk")
 
@@ -185,7 +185,7 @@ struct OpenListServiceClientTests {
         let removed = try #require(await server.firstRemove())
         #expect(removed.dir == "/Music/Album" && removed.names == ["02.flac"])
         await server.setRemoveForbidden(true)
-        await #expect(throws: OpenListServiceError.permissionDenied) { try await client.removeFile("/Music/Album/01 晴天.flac") }
+        await #expect(throws: OpenListServiceError.permissionDenied) { try await client.removeFile("/Music/Album/01 某首歌.flac") }
     }
 
     // MARK: - 电视端解析
@@ -195,7 +195,7 @@ struct OpenListServiceClientTests {
         let resolver = OpenListStreamResolver(transport: server.transport())
         let source = MusicSource(id: "ol", name: "OpenList", type: .openList, host: "https://pan.example.com", port: nil,
                                  useSsl: true, username: "admin", basePath: "/ol")
-        let song = Song(id: "s", title: "晴天", fileFormat: .flac, filePath: "/Music/Album/02.flac", sourceID: "ol")
+        let song = Song(id: "s", title: "某首歌", fileFormat: .flac, filePath: "/Music/Album/02.flac", sourceID: "ol")
         let resolved = try await resolver.resolve(for: song, source: source, credential: SourceCredential(username: "admin", password: "123456"))
         // 源没填端口时 `MusicSource` 记下 OpenList 的默认 HTTPS 端口 5245，地址带了 scheme 也照用记下的端口（和别的源一致）。
         #expect(resolved.url.absoluteString == "https://pan.example.com:5245/ol/d/team/Music/Album/02.flac?sign=sig-02.flac")
@@ -382,7 +382,7 @@ private actor OpenListFakeServer {
         case "/Big":
             names = (0..<largeFolderCount).map { ("track-\($0).flac", false) }
         case "/Music/Album":
-            names = [("01 晴天.flac", false), ("02.flac", false), ("cover.jpg", false)]
+            names = [("01 某首歌.flac", false), ("02.flac", false), ("cover.jpg", false)]
             provider = "BaiduNetdisk"
         case "/Locked/Album":
             names = [("01.flac", false)]

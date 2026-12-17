@@ -28,14 +28,14 @@ final class MusicScraperFallbackTests: XCTestCase {
     func testSubsonicTransportPathUsesServerMetadataTitle() {
         let song = Song(
             id: "song-hash",
-            title: "撕夜",
-            artistName: "雷婷",
+            title: "试夜",
+            artistName: "雷试音",
             fileFormat: .flac,
             filePath: "/songs/VSWDr067Y5zWkIPHJz0VJp.flac",
             sourceID: "navidrome"
         )
 
-        XCTAssertEqual(MusicScraperService.scrapeFallbackTitle(for: song), "撕夜")
+        XCTAssertEqual(MusicScraperService.scrapeFallbackTitle(for: song), "试夜")
     }
 
     @MainActor
@@ -44,8 +44,8 @@ final class MusicScraperFallbackTests: XCTestCase {
         let scraper = MusicScraperService(sourceManager: SourceManager(sourcesProvider: { [source] }))
         let song = Song(
             id: "song-hash",
-            title: "天真的少年",
-            artistName: "小海",
+            title: "纸船旅人",
+            artistName: "小测",
             fileFormat: .flac,
             filePath: "/items/823881.flac",
             sourceID: source.id
@@ -53,21 +53,21 @@ final class MusicScraperFallbackTests: XCTestCase {
 
         let title = await scraper.suggestedScrapeTitle(for: song)
         let query = await scraper.suggestedSearchQuery(for: song)
-        XCTAssertEqual(title, "天真的少年")
-        XCTAssertEqual(query, "天真的少年 小海")
+        XCTAssertEqual(title, "纸船旅人")
+        XCTAssertEqual(query, "纸船旅人 小测")
     }
 
     func testCompactCloudIdentifierUsesScannedDisplayTitle() {
         let song = Song(
             id: "song-hash",
-            title: "最美的地方",
-            artistName: "乐桐",
+            title: "远湾晨光",
+            artistName: "唐示",
             fileFormat: .flac,
             filePath: "/opaque/CeMfBqxKq3Svgbx7DSBg6X.flac",
             sourceID: "cloud"
         )
 
-        XCTAssertEqual(MusicScraperService.scrapeFallbackTitle(for: song), "最美的地方")
+        XCTAssertEqual(MusicScraperService.scrapeFallbackTitle(for: song), "远湾晨光")
     }
 
     func testReadableFilenameRemainsAvailableForStructuredScraping() {

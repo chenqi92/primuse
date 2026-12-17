@@ -61,15 +61,15 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
             fileExtension: "mp3", fallbackTitle: "File name"
         )
         for metadata in [local, remote, tailOnly] {
-            XCTAssertEqual(metadata.title, "雨一直下")
-            XCTAssertEqual(metadata.artist, "张宇")
-            XCTAssertEqual(metadata.albumTitle, "大人的情\u{FFFD}")
+            XCTAssertEqual(metadata.title, "纸船夜航")
+            XCTAssertEqual(metadata.artist, "向测")
+            XCTAssertEqual(metadata.albumTitle, "某张专辑\u{FFFD}")
             XCTAssertTrue(TextEncodingRepair.hasUnrecoverableReplacement(in: metadata.albumTitle ?? ""))
         }
     }
 
     /// Device log 2026-10-02: scraping a Baidu song read its GBK title tag as
-    /// EUC-KR 「쥣산쐴庫」 and stamped it as a user edit, so the library's
+    /// EUC-KR 「냄밟족構」 and stamped it as a user edit, so the library's
     /// file-name repair could never fix it afterwards.
     func testScrapeReadSettlesLegacyTagBytesWithTheFileName() async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -81,44 +81,44 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         }
         var body = Data()
         let frames: [(String, [UInt8])] = [
-            ("TIT2", [0xC1, 0xE9, 0xBB, 0xEA, 0xBE, 0xA1, 0xCD, 0xB7]),
-            ("TPE1", [0xD5, 0xC5, 0xBB, 0xDD, 0xC3, 0xC3]),
+            ("TIT2", [0xB3, 0xBF, 0xB9, 0xE2, 0xC1, 0xB7, 0xCF, 0xB0]),
+            ("TPE1", [0xD5, 0xC5, 0xC0, 0xFD, 0xC3, 0xC3]),
         ]
         for (key, bytes) in frames {
             let payload = Data([0]) + Data(bytes)
             body += Data(key.utf8) + syncSafe(payload.count) + Data([0, 0]) + payload
         }
-        let url = directory.appendingPathComponent("张惠妹 - 灵魂尽头.mp3")
+        let url = directory.appendingPathComponent("张例妹 - 晨光练习.mp3")
         try (Data([0x49, 0x44, 0x33, 4, 0, 0]) + syncSafe(body.count) + body).write(to: url)
         let service = MetadataService()
 
         let named = await service.loadMetadata(
             for: url, allowOnlineFetch: false, trustedSource: false,
-            fallbackTitle: "张惠妹 - 灵魂尽头", discoverSidecars: false
+            fallbackTitle: "张例妹 - 晨光练习", discoverSidecars: false
         )
-        XCTAssertEqual(named.title, "灵魂尽头")
-        XCTAssertEqual(named.embeddedTitle, "灵魂尽头")
-        XCTAssertEqual(named.artist, "张惠妹")
+        XCTAssertEqual(named.title, "晨光练习")
+        XCTAssertEqual(named.embeddedTitle, "晨光练习")
+        XCTAssertEqual(named.artist, "张例妹")
 
         let unrelated = await service.loadMetadata(
             for: url, allowOnlineFetch: false, trustedSource: false,
-            fallbackTitle: "张惠妹 - 听海", discoverSidecars: false
+            fallbackTitle: "张例妹 - 试听", discoverSidecars: false
         )
-        XCTAssertNotEqual(unrelated.title, "听海", "an unrelated file name must not replace the tag")
+        XCTAssertNotEqual(unrelated.title, "试听", "an unrelated file name must not replace the tag")
     }
 
     func testLoadedTruncatedAlbumRetainsMissingCharacterEvidence() {
-        for album in ["澶т汉鐨勬儏姝?ARTIST=寮犲畤", "澶т汉鐨勬儏姝"] {
-            var cached = song(id: "truncated-album", metadata: .init(artist: "张宇", albumTitle: album))
+        for album in ["鏌愬紶涓撹緫姝?ARTIST=鍚戞祴", "鏌愬紶涓撹緫姝"] {
+            var cached = song(id: "truncated-album", metadata: .init(artist: "向测", albumTitle: album))
             cached.albumPinyin = "obsolete"
             XCTAssertTrue(MusicLibrary.repairLegacyChineseMetadataText(in: &cached))
-            XCTAssertEqual(cached.albumTitle, "大人的情\u{FFFD}")
+            XCTAssertEqual(cached.albumTitle, "某张专辑\u{FFFD}")
             XCTAssertNil(cached.albumPinyin)
             XCTAssertFalse(MusicLibrary.repairLegacyChineseMetadataText(in: &cached))
-            XCTAssertEqual(cached.albumTitle, "大人的情\u{FFFD}")
+            XCTAssertEqual(cached.albumTitle, "某张专辑\u{FFFD}")
             // 装载时修完紧接着补派生 ID，里面会再跑一遍文件名修复。
             MusicLibrary.fillDerivedIDs(&cached)
-            XCTAssertEqual(cached.albumTitle, "大人的情\u{FFFD}")
+            XCTAssertEqual(cached.albumTitle, "某张专辑\u{FFFD}")
         }
     }
 
@@ -175,15 +175,15 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
             for separator in ["?", "\0", "\u{FFFD}"] {
                 let data = tagFixture(
                     format: format, key: format == "mp3" ? "TPE2" : "ALBUMARTIST",
-                    singer: "张宇", album: "闆ㄤ竴鐩翠笅\(separator)ARTIST=寮犲畤"
+                    singer: "向测", album: "绾歌埞澶滆埅\(separator)ARTIST=鍚戞祴"
                 )
                 let url = directory.appendingPathComponent("album.\(format)")
                 try data.write(to: url)
                 let local = await FileMetadataReader.read(from: url)
                 let range = await FileMetadataReader.read(from: data, fileExtension: format)
                 for metadata in [local, range] {
-                    XCTAssertEqual(metadata.albumTitle, "雨一直下")
-                    XCTAssertEqual(metadata.artist, "张宇")
+                    XCTAssertEqual(metadata.albumTitle, "纸船夜航")
+                    XCTAssertEqual(metadata.artist, "向测")
                     XCTAssertEqual(metadata.albumArtist, "Various Artists")
                 }
             }
@@ -192,12 +192,12 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
 
     func testLoadedAlbumRepairInvalidatesSearchTextAndPreservesUserEdits() {
         var original = song(id: "damaged-album", metadata: .init(
-            artist: "张宇", albumTitle: "闆ㄤ竴鐩翠笅?ARTIST=寮犲畤"
+            artist: "向测", albumTitle: "绾歌埞澶滆埅?ARTIST=鍚戞祴"
         ))
         original.albumPinyin = "obsolete"
         var repaired = original
         XCTAssertTrue(MusicLibrary.repairLegacyChineseMetadataText(in: &repaired))
-        XCTAssertEqual(repaired.albumTitle, "雨一直下")
+        XCTAssertEqual(repaired.albumTitle, "纸船夜航")
         XCTAssertNil(repaired.albumPinyin)
         XCTAssertFalse(MusicLibrary.repairLegacyChineseMetadataText(in: &repaired))
 
@@ -633,18 +633,18 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         XCTAssertEqual(MusicLibrary.computeAlbumsAndArtists(songs: songs).albums.count, 2)
     }
 
-    /// #338:《纵横四海》没有专辑艺人标签,合唱那首按曲目艺人自成一张。
+    /// #338:《纸船夜航》没有专辑艺人标签,合唱那首按曲目艺人自成一张。
     func testDuetWithoutAlbumArtistJoinsTheSoloAlbum() {
         // 扫描时逐首算的专辑 ID 还是拆开的,整库重建要把合唱那首纠正过来。
-        let songs = ["李荣浩", "李荣浩", "李荣浩 & 张惠妹"].enumerated().map { index, singer in
-            var row = song(id: "\(index)", metadata: .init(artist: singer, albumTitle: "纵横四海"))
+        let songs = ["李试浩", "李试浩", "李试浩 & 张例妹"].enumerated().map { index, singer in
+            var row = song(id: "\(index)", metadata: .init(artist: singer, albumTitle: "纸船夜航"))
             MusicLibrary.fillDerivedIDs(&row)
             return row
         }
         XCTAssertEqual(Set(songs.compactMap(\.albumID)).count, 2)
         let result = MusicLibrary.computeAlbumsAndArtists(songs: songs)
         XCTAssertEqual(result.albums.count, 1)
-        XCTAssertEqual(result.albums.first?.artistName, "李荣浩")
+        XCTAssertEqual(result.albums.first?.artistName, "李试浩")
         XCTAssertEqual(result.albums.first?.songCount, 3)
         XCTAssertEqual(result.albumIDCorrections.keys.sorted(), ["2"])
     }
@@ -664,12 +664,12 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
             return row
         }
         let apart = [
-            row("1", "RAF Camora", albumArtist: "RAF Camora", tagged: "RAF Camora", album: "raf"),
-            row("2", "RAF Camora feat. Bonez MC", albumArtist: "RAF Camora", tagged: "RAF Camora", album: "raf"),
-            row("11", "2 Engel & Charlie", albumArtist: "2 Engel & Charlie", tagged: "2 Engel & Charlie", album: "engel"),
+            row("1", "TST Vamora", albumArtist: "TST Vamora", tagged: "TST Vamora", album: "vamora"),
+            row("2", "TST Vamora feat. Testez MC", albumArtist: "TST Vamora", tagged: "TST Vamora", album: "vamora"),
+            row("11", "2 Muster & Charlie", albumArtist: "2 Muster & Charlie", tagged: "2 Muster & Charlie", album: "muster"),
         ]
         let separated = MusicLibrary.computeAlbumsAndArtists(songs: apart)
-        XCTAssertEqual(Set(separated.albums.map(\.artistName)), ["RAF Camora", "2 Engel & Charlie"])
+        XCTAssertEqual(Set(separated.albums.map(\.artistName)), ["TST Vamora", "2 Muster & Charlie"])
         XCTAssertTrue(separated.albumIDCorrections.isEmpty)
 
         let partlyTagged = [
@@ -691,8 +691,8 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         var splitConfiguration = ArtistNameConfiguration.defaultValue
         splitConfiguration.mergesCollaborativeAlbums = false
         let library = MusicLibrary(storageDirectory: directory, artistNameConfiguration: splitConfiguration)
-        let originals = ["A-Lin", "陈立农", "黄子弘凡"].enumerated().map { index, guest in
-            var row = song(id: "\(index)", metadata: .init(artist: "吉克隽逸 & \(guest)", albumTitle: "归程"))
+        let originals = ["A-Tes", "陈样农", "黄测一帆"].enumerated().map { index, guest in
+            var row = song(id: "\(index)", metadata: .init(artist: "纪试逸 & \(guest)", albumTitle: "归程"))
             row.sourceID = index == 0 ? "baidu" : "smb"
             row.filePath = "/folder/\(index)/track.mp3"
             row.trackNumber = index + 1
@@ -706,7 +706,7 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
         for _ in 0..<200 where library.albums.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(library.albums.count, 1)
         let merged = try XCTUnwrap(library.albums.first)
-        XCTAssertEqual(merged.artistName, "吉克隽逸")
+        XCTAssertEqual(merged.artistName, "纪试逸")
         XCTAssertEqual(library.songs(forAlbum: merged.id).count, 3)
         XCTAssertEqual(Set(library.songs.compactMap(\.artistName)), Set(originals.compactMap(\.artistName)))
         XCTAssertEqual(Set(library.songs.compactMap(\.albumArtistName)), Set(originals.compactMap(\.albumArtistName)))
@@ -723,14 +723,14 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
     func testCollaborationAlbumIncrementalInferenceMatchesFullLibraryAcrossSources() {
         var configuration = ArtistNameConfiguration.defaultValue
         configuration.mergesCollaborativeAlbums = true
-        var first = song(id: "first", metadata: .init(artist: "吉克隽逸 & A-Lin", albumTitle: "归程"))
+        var first = song(id: "first", metadata: .init(artist: "纪试逸 & A-Tes", albumTitle: "归程"))
         first.sourceID = "baidu"
-        var second = song(id: "second", metadata: .init(artist: "吉克隽逸 & 陈立农", albumTitle: "归程"))
+        var second = song(id: "second", metadata: .init(artist: "纪试逸 & 陈样农", albumTitle: "归程"))
         second.sourceID = "smb"
         let songs = [first, second]
         let full = MusicLibrary.inferredAlbumArtists(for: songs, folders: .empty, configuration: configuration)
         let incremental = MusicLibrary.inferredAlbumArtists(for: [second], among: songs, folders: .empty, configuration: configuration)
-        XCTAssertEqual(incremental, [second.id: "吉克隽逸"])
+        XCTAssertEqual(incremental, [second.id: "纪试逸"])
         XCTAssertEqual(incremental[second.id], full[second.id])
         XCTAssertEqual(MusicLibrary.computeAlbumsAndArtists(songs: songs, configuration: configuration).albums.count, 1)
     }
@@ -868,9 +868,9 @@ final class FileAlbumArtistLibraryTests: XCTestCase {
     }
 
     private func truncatedAlbumTagFixture() -> (head: Data, tail: Data) {
-        let title = Data("雨一直下".utf8)
-        let artist = Data("张宇".utf8)
-        let album = Data("大人的情".utf8) + Data([0xE6, 0xAD]) + Data("?ARTIST=张宇".utf8)
+        let title = Data("纸船夜航".utf8)
+        let artist = Data("向测".utf8)
+        let album = Data("某张专辑".utf8) + Data([0xE6, 0xAD]) + Data("?ARTIST=向测".utf8)
         func syncSafe(_ size: Int) -> Data {
             Data([21, 14, 7, 0].map { UInt8((size >> $0) & 0x7F) })
         }
@@ -952,13 +952,13 @@ final class ArtistNameLibraryTests: XCTestCase {
 
     func testIndexedCatalogPreservesChinesePinyinInitialsAndFuzzyRanking() async {
         let albums = [
-            Album(id: "chinese", title: "七里香", artistName: "周杰伦"),
+            Album(id: "chinese", title: "灯塔谣", artistName: "陈试声"),
             Album(id: "latin", title: "Moonlight", artistName: "Artist"),
             Album(id: "accent", title: "Café live", artistName: "Someone"),
             Album(id: "other", title: "Other", artistName: "Else")
         ]
         let index = LibraryCatalogSearchIndex()
-        for query in ["七里", "qilixiang", "qlx", "zhoujielun", "zjl", "mnlt", "cafe", "unmatched"] {
+        for query in ["灯塔", "dengtayao", "dty", "chenshisheng", "css", "mnlt", "cafe", "unmatched"] {
             let expected = TestOnlySearchCatalogReference.albums(query: query, visibleAlbums: albums, relatedAlbums: [])
             let actual = await index.search(query: query, albums: albums, artists: [])
             XCTAssertEqual(actual.albums.map(\.id), expected.map(\.id), query)
@@ -970,13 +970,13 @@ final class ArtistNameLibraryTests: XCTestCase {
     }
 
     func testLiteralCatalogResultsRemainAvailableBeforeAndAfterPinyinExpansion() async {
-        let albums = [Album(id: "literal", title: "qlx live"), Album(id: "pinyin", title: "七里香")]
+        let albums = [Album(id: "literal", title: "dty live"), Album(id: "pinyin", title: "灯塔谣")]
         let index = LibraryCatalogSearchIndex()
-        let literal = await index.search(query: "qlx", albums: albums, artists: [], includePinyin: false)
+        let literal = await index.search(query: "dty", albums: albums, artists: [], includePinyin: false)
         XCTAssertEqual(literal.albums.map(\.id), ["literal"])
-        let expanded = await index.search(query: "qlx", albums: albums, artists: [])
+        let expanded = await index.search(query: "dty", albums: albums, artists: [])
         XCTAssertEqual(Set(expanded.albums.map(\.id)), ["literal", "pinyin"])
-        let warm = await index.search(query: "qlx", albums: albums, artists: [], includePinyin: false)
+        let warm = await index.search(query: "dty", albums: albums, artists: [], includePinyin: false)
         XCTAssertEqual(warm.albums.map(\.id), expanded.albums.map(\.id))
         let preparations = await index.preparationCount
         XCTAssertEqual(preparations, 2)
@@ -997,16 +997,16 @@ final class ArtistNameLibraryTests: XCTestCase {
 
     func testIndexedArtistsPreserveLiteralAndSemanticMatching() async {
         let artists = [
-            Artist(id: "latin", name: "Earth, Wind & Fire"),
+            Artist(id: "latin", name: "River, Stone & Lantern"),
             Artist(id: "accent", name: "Café"),
-            Artist(id: "chinese", name: "周杰伦")
+            Artist(id: "chinese", name: "陈试声")
         ]
         let index = LibraryCatalogSearchIndex()
-        for query in ["&", "wind", "周杰伦", "cafe", "  "] {
+        for query in ["&", "stone", "陈试声", "cafe", "  "] {
             let actual = await index.search(query: query, albums: [], artists: artists)
             XCTAssertEqual(actual.artists.map(\.id), TestOnlySearchCatalogReference.artists(query: query, visibleArtists: artists).map(\.id))
         }
-        let semantic = await index.search(query: "fire earth", albums: [], artists: artists, semanticArtists: true)
+        let semantic = await index.search(query: "lantern river", albums: [], artists: artists, semanticArtists: true)
         XCTAssertEqual(semantic.artists.map(\.id), ["latin"])
     }
 
@@ -1052,8 +1052,8 @@ final class ArtistNameLibraryTests: XCTestCase {
             displaySeparator: " + "
         )
         let song = makeSong(
-            artistName: "AC/DC & Simon & Garfunkel",
-            sourceArtistNames: ["AC/DC", "Simon & Garfunkel"]
+            artistName: "XY/ZW & Vale & Sol",
+            sourceArtistNames: ["XY/ZW", "Vale & Sol"]
         )
 
         let result = MusicLibrary.computeAlbumsAndArtists(
@@ -1061,7 +1061,7 @@ final class ArtistNameLibraryTests: XCTestCase {
             configuration: configuration
         )
 
-        XCTAssertEqual(Set(result.artists.map(\.name)), ["AC/DC", "Simon & Garfunkel"])
+        XCTAssertEqual(Set(result.artists.map(\.name)), ["XY/ZW", "Vale & Sol"])
     }
 
     @MainActor
@@ -1077,13 +1077,13 @@ final class ArtistNameLibraryTests: XCTestCase {
         let library = MusicLibrary(storageDirectory: directory,
                                    artistNameConfiguration: settings.configuration)
         let songs = [
-            makeSong(id: "comma", artistName: "蒋志光，罗大佑", albumArtistName: "香港群星"),
+            makeSong(id: "comma", artistName: "蒋示远，罗样川", albumArtistName: "香港群星"),
             makeSong(id: "ampersand", artistName: "Artist＆Guest", albumArtistName: "Album & Artist")
         ]
         library.addSongs(songs, affectedSourceIDs: ["source"])
         await library.waitForPendingIndex()
-        XCTAssertEqual(Set(library.visibleArtists.map(\.name)), ["蒋志光，罗大佑", "Artist＆Guest"])
-        XCTAssertEqual(library.artistDisplayName(for: songs[0]), "蒋志光，罗大佑")
+        XCTAssertEqual(Set(library.visibleArtists.map(\.name)), ["蒋示远，罗样川", "Artist＆Guest"])
+        XCTAssertEqual(library.artistDisplayName(for: songs[0]), "蒋示远，罗样川")
 
         XCTAssertTrue(settings.addSeparator(","))
         XCTAssertTrue(settings.addSeparator("&"))
@@ -1092,11 +1092,11 @@ final class ArtistNameLibraryTests: XCTestCase {
         }
         XCTAssertEqual(library.artistNameConfiguration, settings.configuration)
         await library.waitForPendingIndex()
-        let expectedNames: Set<String> = ["蒋志光", "罗大佑", "Artist", "Guest"]
+        let expectedNames: Set<String> = ["蒋示远", "罗样川", "Artist", "Guest"]
         XCTAssertEqual(Set(library.visibleArtists.map(\.name)), expectedNames)
-        XCTAssertEqual(library.artistDisplayName(for: songs[0]), "蒋志光 / 罗大佑")
+        XCTAssertEqual(library.artistDisplayName(for: songs[0]), "蒋示远 / 罗样川")
         XCTAssertEqual(library.artistDisplayName(for: songs[1]), "Artist / Guest")
-        XCTAssertEqual(library.songs(forArtist: MusicLibrary.hashID("罗大佑")).map(\.id), ["comma"])
+        XCTAssertEqual(library.songs(forArtist: MusicLibrary.hashID("罗样川")).map(\.id), ["comma"])
         XCTAssertEqual(library.songs(forArtist: MusicLibrary.hashID("guest")).map(\.id), ["ampersand"])
         for song in songs {
             let stored = try XCTUnwrap(library.songs.first { $0.id == song.id })
@@ -1375,7 +1375,7 @@ final class ArtistNameLibraryTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = MusicLibrary(storageDirectory: directory)
-        let solo = makeSong(id: "solo", artistName: "Beyoncé", albumTitle: "Solo")
+        let solo = makeSong(id: "solo", artistName: "Vélora", albumTitle: "Solo")
         let compilation = makeSong(
             id: "compilation", artistName: "Guest", albumArtistName: "Various Artists", albumTitle: "Collection"
         )
@@ -1386,14 +1386,14 @@ final class ArtistNameLibraryTests: XCTestCase {
 
         let soloAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Solo" })
         let compilationAlbum = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Collection" })
-        XCTAssertEqual(library.linkedArtist(for: soloAlbum)?.name, "Beyoncé")
+        XCTAssertEqual(library.linkedArtist(for: soloAlbum)?.name, "Vélora")
         let compilationArtist = try XCTUnwrap(library.linkedArtist(for: compilationAlbum))
         XCTAssertEqual(compilationArtist.name, "Various Artists")
         XCTAssertEqual(library.songs(forArtist: compilationArtist.id).map(\.id), [compilation.id])
 
         var legacyAlbum = soloAlbum
         legacyAlbum.artistID = "obsolete-id"
-        legacyAlbum.artistName = "  BEYONCE  "
+        legacyAlbum.artistName = "  VELORA  "
         XCTAssertEqual(library.linkedArtist(for: legacyAlbum)?.id, soloAlbum.artistID)
         legacyAlbum = compilationAlbum
         legacyAlbum.artistID = nil
@@ -1415,28 +1415,28 @@ final class ArtistNameLibraryTests: XCTestCase {
         configuration.separators.append("&")
         let library = MusicLibrary(storageDirectory: directory, artistNameConfiguration: configuration)
         let songs = [
-            makeSong(id: "solo", artistName: "多多 poi", albumArtistName: "多多 poi",
-                     albumTitle: "别让我担心", filePath: "/solo/song.flac"),
-            makeSong(id: "duet", artistName: "多多 poi & 刘照坤 Jock",
-                     sourceArtistNames: ["多多 poi", "刘照坤 Jock"],
-                     albumArtistName: "多多 poi & 刘照坤 Jock", albumTitle: "你呀你呀",
+            makeSong(id: "solo", artistName: "测测 tes", albumArtistName: "测测 tes",
+                     albumTitle: "纸船不回头", filePath: "/solo/song.flac"),
+            makeSong(id: "duet", artistName: "测测 tes & 刘演舟 Kade",
+                     sourceArtistNames: ["测测 tes", "刘演舟 Kade"],
+                     albumArtistName: "测测 tes & 刘演舟 Kade", albumTitle: "灯塔呀灯塔",
                      sourceID: "collaboration", filePath: "/duet/song.flac"),
-            makeSong(id: "second", artistName: "多多 poi / 宴宁",
-                     sourceArtistNames: ["多多 poi", "宴宁"],
-                     albumArtistName: "多多 poi / 宴宁", albumTitle: "门的另一端",
+            makeSong(id: "second", artistName: "测测 tes / 沐样",
+                     sourceArtistNames: ["测测 tes", "沐样"],
+                     albumArtistName: "测测 tes / 沐样", albumTitle: "晚风另一端",
                      filePath: "/second/song.flac")
         ]
         library.addSongs(songs, affectedSourceIDs: ["source", "collaboration"])
         await library.waitForPendingIndex()
 
-        let expectedNames: Set<String> = ["多多 poi", "刘照坤 Jock", "宴宁"]
-        let leadID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("多多 poi"))
-        let guestID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("刘照坤 Jock"))
-        let duet = try XCTUnwrap(library.visibleAlbums.first { $0.title == "你呀你呀" })
-        let solo = try XCTUnwrap(library.visibleAlbums.first { $0.title == "别让我担心" })
+        let expectedNames: Set<String> = ["测测 tes", "刘演舟 Kade", "沐样"]
+        let leadID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("测测 tes"))
+        let guestID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("刘演舟 Kade"))
+        let duet = try XCTUnwrap(library.visibleAlbums.first { $0.title == "灯塔呀灯塔" })
+        let solo = try XCTUnwrap(library.visibleAlbums.first { $0.title == "纸船不回头" })
         let albumIDs = Set(library.visibleAlbums.map(\.id))
         XCTAssertEqual(albumIDs.count, 3)
-        XCTAssertEqual(library.artistDisplayName(for: songs[1]), "多多 poi / 刘照坤 Jock")
+        XCTAssertEqual(library.artistDisplayName(for: songs[1]), "测测 tes / 刘演舟 Kade")
         XCTAssertEqual(Set(library.browsableArtists(.allArtists).map(\.name)), expectedNames)
         XCTAssertEqual(Set(library.browsableArtists(.albumArtists).map(\.name)), expectedNames)
         XCTAssertEqual(library.visibleAlbumArtist(id: leadID)?.albumCount, 3)
@@ -1452,7 +1452,7 @@ final class ArtistNameLibraryTests: XCTestCase {
 
         library.updateArtistNameConfiguration(.defaultValue)
         await library.waitForPendingIndex()
-        XCTAssertTrue(library.browsableArtists(.albumArtists).contains { $0.name == "多多 poi & 刘照坤 Jock" })
+        XCTAssertTrue(library.browsableArtists(.albumArtists).contains { $0.name == "测测 tes & 刘演舟 Kade" })
         XCTAssertEqual(Set(library.visibleAlbums.map(\.id)), albumIDs)
         library.updateArtistNameConfiguration(configuration)
         await library.waitForPendingIndex()
@@ -1461,7 +1461,7 @@ final class ArtistNameLibraryTests: XCTestCase {
         XCTAssertEqual(Set(library.visibleAlbums.map(\.id)), albumIDs)
 
         library.updateDisabledSourceIDs(["collaboration"])
-        XCTAssertEqual(Set(library.browsableArtists(.albumArtists).map(\.name)), ["多多 poi", "宴宁"])
+        XCTAssertEqual(Set(library.browsableArtists(.albumArtists).map(\.name)), ["测测 tes", "沐样"])
         XCTAssertEqual(library.visibleAlbumArtist(id: leadID)?.albumCount, 2)
         XCTAssertFalse(library.isAlbum(duet, creditedToArtist: leadID))
         library.updateDisabledSourceIDs([])
@@ -1538,28 +1538,28 @@ final class ArtistNameLibraryTests: XCTestCase {
         let songs = [
             makeSong(
                 id: "pap-1",
-                artistName: "Bonez MC • RAF Camora",
-                sourceArtistNames: ["Bonez MC", "RAF Camora"],
-                albumArtistName: "Bonez MC • RAF Camora",
-                sourceAlbumArtistNames: ["Bonez MC", "RAF Camora"],
-                albumTitle: "Palmen aus Plastik 2",
+                artistName: "Testez MC • TST Vamora",
+                sourceArtistNames: ["Testez MC", "TST Vamora"],
+                albumArtistName: "Testez MC • TST Vamora",
+                sourceAlbumArtistNames: ["Testez MC", "TST Vamora"],
+                albumTitle: "Pixel aus Papier 2",
                 filePath: "/pap/1.m4a"
             ),
             makeSong(
                 id: "pap-2",
-                artistName: "Bonez MC • RAF Camora • Gzuz",
-                sourceArtistNames: ["Bonez MC", "RAF Camora", "Gzuz"],
-                albumArtistName: "Bonez MC • RAF Camora",
-                sourceAlbumArtistNames: ["Bonez MC", "RAF Camora"],
-                albumTitle: "Palmen aus Plastik 2",
+                artistName: "Testez MC • TST Vamora • Gast",
+                sourceArtistNames: ["Testez MC", "TST Vamora", "Gast"],
+                albumArtistName: "Testez MC • TST Vamora",
+                sourceAlbumArtistNames: ["Testez MC", "TST Vamora"],
+                albumTitle: "Pixel aus Papier 2",
                 filePath: "/pap/2.m4a"
             ),
             makeSong(
                 id: "legacy-bullet",
-                artistName: "Bonez MC • RAF Camora",
-                sourceArtistNames: ["Bonez MC", "RAF Camora"],
-                albumArtistName: "Bonez MC • RAF Camora",
-                albumTitle: "Palmen aus Plastik 1",
+                artistName: "Testez MC • TST Vamora",
+                sourceArtistNames: ["Testez MC", "TST Vamora"],
+                albumArtistName: "Testez MC • TST Vamora",
+                albumTitle: "Pixel aus Papier 1",
                 filePath: "/pap1/1.m4a"
             ),
             makeSong(
@@ -1572,77 +1572,77 @@ final class ArtistNameLibraryTests: XCTestCase {
             ),
             makeSong(
                 id: "chinese-middot",
-                artistName: "约翰·列侬",
-                albumArtistName: "约翰·列侬",
-                albumTitle: "Imagine",
-                filePath: "/lennon/1.flac"
+                artistName: "诺拉·示例",
+                albumArtistName: "诺拉·示例",
+                albumTitle: "Paper Lanterns",
+                filePath: "/nora/1.flac"
             ),
             makeSong(
                 id: "band",
-                artistName: "Simon & Garfunkel",
-                albumArtistName: "Simon & Garfunkel",
-                albumTitle: "Bridge Over Troubled Water",
-                filePath: "/sg/1.flac"
+                artistName: "Vale & Sol",
+                albumArtistName: "Vale & Sol",
+                albumTitle: "Glass Over Quiet Water",
+                filePath: "/vs/1.flac"
             ),
         ]
         library.addSongs(songs, affectedSourceIDs: ["source"])
         await library.waitForPendingIndex()
 
-        let pap2 = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Palmen aus Plastik 2" })
-        let pap1 = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Palmen aus Plastik 1" })
+        let pap2 = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Pixel aus Papier 2" })
+        let pap1 = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Pixel aus Papier 1" })
         let jointLP = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Joint LP" })
-        let imagine = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Imagine" })
-        let bridge = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Bridge Over Troubled Water" })
+        let lanterns = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Paper Lanterns" })
+        let quietWater = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Glass Over Quiet Water" })
 
         // Same album with different track participants stays grouped as one album.
         XCTAssertEqual(pap2.songCount, 2)
-        XCTAssertEqual(pap2.sourceArtistNames, ["Bonez MC", "RAF Camora"])
+        XCTAssertEqual(pap2.sourceArtistNames, ["Testez MC", "TST Vamora"])
 
-        let bonezID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("Bonez MC"))
-        let rafID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("RAF Camora"))
-        let gzuzID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("Gzuz"))
+        let testezID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("Testez MC"))
+        let vamoraID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("TST Vamora"))
+        let gastID = MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey("Gast"))
 
-        // Both album artists get Palmen aus Plastik 1 & 2 under Albums; guest Gzuz gets Appears on.
-        XCTAssertTrue(library.isAlbum(pap2, creditedToArtist: bonezID))
-        XCTAssertTrue(library.isAlbum(pap2, creditedToArtist: rafID))
-        XCTAssertFalse(library.isAlbum(pap2, creditedToArtist: gzuzID))
-        XCTAssertTrue(library.isAlbum(pap1, creditedToArtist: bonezID))
-        XCTAssertTrue(library.isAlbum(pap1, creditedToArtist: rafID))
+        // Both album artists get Pixel aus Papier 1 & 2 under Albums; guest Gast gets Appears on.
+        XCTAssertTrue(library.isAlbum(pap2, creditedToArtist: testezID))
+        XCTAssertTrue(library.isAlbum(pap2, creditedToArtist: vamoraID))
+        XCTAssertFalse(library.isAlbum(pap2, creditedToArtist: gastID))
+        XCTAssertTrue(library.isAlbum(pap1, creditedToArtist: testezID))
+        XCTAssertTrue(library.isAlbum(pap1, creditedToArtist: vamoraID))
 
-        let bonezPartition = ArtistAlbumShelfPolicy.partition(
+        let testezPartition = ArtistAlbumShelfPolicy.partition(
             albums: library.visibleAlbums,
-            artistID: bonezID,
-            displayName: "Bonez MC",
-            songAlbumIDs: Set(library.songs(forArtist: bonezID).compactMap(\.albumID)),
-            isCredited: { library.isAlbum($0, creditedToArtist: bonezID) }
+            artistID: testezID,
+            displayName: "Testez MC",
+            songAlbumIDs: Set(library.songs(forArtist: testezID).compactMap(\.albumID)),
+            isCredited: { library.isAlbum($0, creditedToArtist: testezID) }
         )
-        let rafPartition = ArtistAlbumShelfPolicy.partition(
+        let vamoraPartition = ArtistAlbumShelfPolicy.partition(
             albums: library.visibleAlbums,
-            artistID: rafID,
-            displayName: "RAF Camora",
-            songAlbumIDs: Set(library.songs(forArtist: rafID).compactMap(\.albumID)),
-            isCredited: { library.isAlbum($0, creditedToArtist: rafID) }
+            artistID: vamoraID,
+            displayName: "TST Vamora",
+            songAlbumIDs: Set(library.songs(forArtist: vamoraID).compactMap(\.albumID)),
+            isCredited: { library.isAlbum($0, creditedToArtist: vamoraID) }
         )
-        let gzuzPartition = ArtistAlbumShelfPolicy.partition(
+        let gastPartition = ArtistAlbumShelfPolicy.partition(
             albums: library.visibleAlbums,
-            artistID: gzuzID,
-            displayName: "Gzuz",
-            songAlbumIDs: Set(library.songs(forArtist: gzuzID).compactMap(\.albumID)),
-            isCredited: { library.isAlbum($0, creditedToArtist: gzuzID) }
+            artistID: gastID,
+            displayName: "Gast",
+            songAlbumIDs: Set(library.songs(forArtist: gastID).compactMap(\.albumID)),
+            isCredited: { library.isAlbum($0, creditedToArtist: gastID) }
         )
-        XCTAssertEqual(Set(bonezPartition.releases.map(\.id)), [pap1.id, pap2.id])
-        XCTAssertTrue(bonezPartition.appearsOn.isEmpty)
-        XCTAssertEqual(Set(rafPartition.releases.map(\.id)), [pap1.id, pap2.id])
-        XCTAssertTrue(rafPartition.appearsOn.isEmpty)
-        XCTAssertTrue(gzuzPartition.releases.isEmpty)
-        XCTAssertEqual(gzuzPartition.appearsOn.map(\.id), [pap2.id])
+        XCTAssertEqual(Set(testezPartition.releases.map(\.id)), [pap1.id, pap2.id])
+        XCTAssertTrue(testezPartition.appearsOn.isEmpty)
+        XCTAssertEqual(Set(vamoraPartition.releases.map(\.id)), [pap1.id, pap2.id])
+        XCTAssertTrue(vamoraPartition.appearsOn.isEmpty)
+        XCTAssertTrue(gastPartition.releases.isEmpty)
+        XCTAssertEqual(gastPartition.appearsOn.map(\.id), [pap2.id])
 
         // Album detail links expose each album artist individually, without breaking real bands or mid-dot names.
-        XCTAssertEqual(library.linkedArtists(for: pap2).map(\.name), ["Bonez MC", "RAF Camora"])
-        XCTAssertEqual(library.linkedArtists(for: pap1).map(\.name), ["Bonez MC", "RAF Camora"])
+        XCTAssertEqual(library.linkedArtists(for: pap2).map(\.name), ["Testez MC", "TST Vamora"])
+        XCTAssertEqual(library.linkedArtists(for: pap1).map(\.name), ["Testez MC", "TST Vamora"])
         XCTAssertEqual(library.linkedArtists(for: jointLP).map(\.name), ["Artist A", "Artist B"])
-        XCTAssertEqual(library.linkedArtists(for: imagine).map(\.name), ["约翰·列侬"])
-        XCTAssertEqual(library.linkedArtists(for: bridge).map(\.name), ["Simon & Garfunkel"])
+        XCTAssertEqual(library.linkedArtists(for: lanterns).map(\.name), ["诺拉·示例"])
+        XCTAssertEqual(library.linkedArtists(for: quietWater).map(\.name), ["Vale & Sol"])
 
         _ = await library.persistNowAndWait()
     }
@@ -1914,8 +1914,8 @@ final class AlbumArtistDerivationEquivalenceTests: XCTestCase {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((state >> 33) % UInt64(bound))
         }
-        let artists = ["周杰伦", "林俊杰", "Jay Chou", "jay chou ", "陈奕迅", "王菲", "Various Artists", "A、B", "C/D", "E feat. F", ""]
-        let albums = ["范特西", "叶惠美", "Greatest Hits", " Greatest Hits", "OST", "", "Live"]
+        let artists = ["陈试声", "林试杰", "Sean Tester", "sean tester ", "林小测", "王样例", "Various Artists", "A、B", "C/D", "E feat. F", ""]
+        let albums = ["月光练习曲", "暮色航线", "Greatest Hits", " Greatest Hits", "OST", "", "Live"]
         return (0..<count).map { index in
             let artist = artists[next(artists.count)]
             let albumArtist = next(3) == 0 ? nil : artists[next(artists.count)]

@@ -28,11 +28,11 @@ struct SourceFileBrowserPolicyTests {
     @Test("Folders and songs sort naturally; system folders and dot files stay hidden")
     func groupingAndOrder() {
         let listing = SourceFileBrowserPolicy.listing(of: [
-            file("10 晴天.flac"), file("2 七里香.mp3"), folder("周杰伦"), folder("@eaDir"),
-            folder("#recycle"), file(".DS_Store"), folder("五月天"), file("notes.txt"),
+            file("10 某首歌.flac"), file("2 灯塔.mp3"), folder("陈试声"), folder("@eaDir"),
+            folder("#recycle"), file(".DS_Store"), folder("测试五人"), file("notes.txt"),
         ])
-        #expect(listing.folders.map(\.name) == ["五月天", "周杰伦"].sorted { $0.localizedStandardCompare($1) == .orderedAscending })
-        #expect(listing.audioFiles.map(\.entry.name) == ["2 七里香.mp3", "10 晴天.flac"])
+        #expect(listing.folders.map(\.name) == ["测试五人", "陈试声"].sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        #expect(listing.audioFiles.map(\.entry.name) == ["2 灯塔.mp3", "10 某首歌.flac"])
         #expect(listing.audioFiles.map(\.format) == [.mp3, .flac])
         #expect(listing.otherFileCount == 1)
     }
@@ -40,37 +40,37 @@ struct SourceFileBrowserPolicyTests {
     @Test("Lyrics and covers attach to the song with the same name")
     func sidecarsAttach() throws {
         let listing = SourceFileBrowserPolicy.listing(of: [
-            file("稻香.flac"), file("稻香.lrc"), file("稻香.TTML"), file("稻香-cover.jpg"),
-            file("晴天.m4a"), file("cover.jpg"), file("晴天.txt"),
+            file("纸船.flac"), file("纸船.lrc"), file("纸船.TTML"), file("纸船-cover.jpg"),
+            file("某首歌.m4a"), file("cover.jpg"), file("某首歌.txt"),
         ])
-        let daoxiang = try #require(listing.audioFiles.first { $0.entry.name == "稻香.flac" })
-        #expect(daoxiang.lyrics.map(\.name) == ["稻香.lrc", "稻香.TTML"])
-        #expect(daoxiang.cover?.name == "稻香-cover.jpg")
-        let qingtian = try #require(listing.audioFiles.first { $0.entry.name == "晴天.m4a" })
-        #expect(qingtian.lyrics.isEmpty)
-        #expect(qingtian.cover == nil)
-        // cover.jpg 是文件夹封面、晴天.txt 不是歌词扩展名:都算其他文件。
+        let zhichuan = try #require(listing.audioFiles.first { $0.entry.name == "纸船.flac" })
+        #expect(zhichuan.lyrics.map(\.name) == ["纸船.lrc", "纸船.TTML"])
+        #expect(zhichuan.cover?.name == "纸船-cover.jpg")
+        let mouge = try #require(listing.audioFiles.first { $0.entry.name == "某首歌.m4a" })
+        #expect(mouge.lyrics.isEmpty)
+        #expect(mouge.cover == nil)
+        // cover.jpg 是文件夹封面、某首歌.txt 不是歌词扩展名:都算其他文件。
         #expect(listing.otherFileCount == 2)
     }
 
     @Test("Same-name songs in two formats both show the shared lyrics")
     func sharedLyrics() {
         let listing = SourceFileBrowserPolicy.listing(of: [
-            file("稻香.flac"), file("稻香.mp3"), file("稻香.lrc"),
+            file("纸船.flac"), file("纸船.mp3"), file("纸船.lrc"),
         ])
-        #expect(listing.audioFiles.allSatisfy { $0.lyrics.map(\.name) == ["稻香.lrc"] })
+        #expect(listing.audioFiles.allSatisfy { $0.lyrics.map(\.name) == ["纸船.lrc"] })
         #expect(listing.otherFileCount == 0)
     }
 
     @Test("Library index counts songs under every enclosing folder")
     func libraryIndexCounts() {
         let index = SourceFileBrowserPolicy.LibraryIndex(songPaths: [
-            "/音乐/华语/周杰伦/稻香.flac",
-            "/音乐/华语/周杰伦/晴天.flac",
-            "/音乐/华语/五月天/倔强.mp3",
+            "/音乐/华语/陈试声/纸船.flac",
+            "/音乐/华语/陈试声/某首歌.flac",
+            "/音乐/华语/测试五人/试听歌.mp3",
             "/音乐/古典/cd.ape", "/音乐/古典/cd.ape",
         ], countsFolders: true)
-        #expect(index.songCount(inFolder: "/音乐/华语/周杰伦") == 2)
+        #expect(index.songCount(inFolder: "/音乐/华语/陈试声") == 2)
         #expect(index.songCount(inFolder: "/音乐/华语/") == 3)
         #expect(index.songCount(inFolder: "/音乐") == 5)
         #expect(index.songCount(inFolder: "/") == 5)
@@ -103,8 +103,8 @@ struct SourceFolderRelocationPolicyTests {
         let new = "/音乐/华语流行"
         #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/华语", from: old, to: new) == "/音乐/华语流行")
         #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/华语/", from: old, to: new) == "/音乐/华语流行")
-        #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/华语/周杰伦/稻香.flac", from: old, to: new)
-            == "/音乐/华语流行/周杰伦/稻香.flac")
+        #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/华语/陈试声/纸船.flac", from: old, to: new)
+            == "/音乐/华语流行/陈试声/纸船.flac")
         #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/华语经典/a.flac", from: old, to: new) == nil)
         #expect(SourceFolderRelocationPolicy.relocatedPath("/音乐/a.flac", from: old, to: new) == nil)
         #expect(SourceFolderRelocationPolicy.relocatedPath("Music/Jazz/a.flac", from: "Music/Jazz/", to: "Music/Swing")
@@ -113,7 +113,7 @@ struct SourceFolderRelocationPolicyTests {
 
     @Test("Folder names are trimmed and must stay in the same folder")
     func folderNames() {
-        #expect(SourceFolderRelocationPolicy.validatedFolderName("  周杰伦 ") == "周杰伦")
+        #expect(SourceFolderRelocationPolicy.validatedFolderName("  陈试声 ") == "陈试声")
         #expect(SourceFolderRelocationPolicy.validatedFolderName("") == nil)
         #expect(SourceFolderRelocationPolicy.validatedFolderName("..") == nil)
         #expect(SourceFolderRelocationPolicy.validatedFolderName("a/b") == nil)
@@ -127,7 +127,7 @@ struct SourceFolderRelocationPolicyTests {
     func scanRoots() {
         #expect(SourceFolderRelocationPolicy.touchesScanRoots("/音乐", selections: ["/音乐/华语"], sourceType: .smb))
         #expect(SourceFolderRelocationPolicy.touchesScanRoots("/音乐/华语", selections: ["/音乐/华语"], sourceType: .smb))
-        #expect(!SourceFolderRelocationPolicy.touchesScanRoots("/音乐/华语/周杰伦", selections: ["/音乐/华语"], sourceType: .smb))
+        #expect(!SourceFolderRelocationPolicy.touchesScanRoots("/音乐/华语/陈试声", selections: ["/音乐/华语"], sourceType: .smb))
     }
 
     @Test("The scan index follows the renamed folder and keeps song IDs")
@@ -143,24 +143,24 @@ struct SourceFolderRelocationPolicyTests {
         var state = SourceSyncState(sourceID: "s", scopeFingerprint: "f")
         let entries = [
             item("/音乐/华语", parent: "/音乐", directory: true),
-            item("/音乐/华语/稻香.flac", parent: "/音乐/华语", directory: false, songs: ["song-1"]),
-            item("/音乐/华语经典/晴天.flac", parent: "/音乐/华语经典", directory: false, songs: ["song-2"]),
+            item("/音乐/华语/纸船.flac", parent: "/音乐/华语", directory: false, songs: ["song-1"]),
+            item("/音乐/华语经典/某首歌.flac", parent: "/音乐/华语经典", directory: false, songs: ["song-2"]),
         ]
         for entry in entries { state.index[entry.stableKey] = entry }
-        state.missingStableKeys["path:/音乐/华语/稻香.flac"] = 1
+        state.missingStableKeys["path:/音乐/华语/纸船.flac"] = 1
         state.pendingDirectories = ["/音乐/华语"]
 
         let moved = SourceFolderRelocationPolicy.relocate(&state, from: "/音乐/华语", to: "/音乐/流行")
 
         #expect(moved == 2)
-        #expect(state.index["path:/音乐/华语/稻香.flac"] == nil)
-        let song = state.index["path:/音乐/流行/稻香.flac"]
+        #expect(state.index["path:/音乐/华语/纸船.flac"] == nil)
+        let song = state.index["path:/音乐/流行/纸船.flac"]
         #expect(song?.songIDs == ["song-1"])
         #expect(song?.parentPath == "/音乐/流行")
         #expect(song?.sidecarFingerprint == nil)
         #expect(state.index["path:/音乐/流行"]?.displayName == "流行")
-        #expect(state.index["path:/音乐/华语经典/晴天.flac"]?.songIDs == ["song-2"])
-        #expect(state.identityAliases["path:/音乐/华语/稻香.flac"] == "path:/音乐/流行/稻香.flac")
+        #expect(state.index["path:/音乐/华语经典/某首歌.flac"]?.songIDs == ["song-2"])
+        #expect(state.identityAliases["path:/音乐/华语/纸船.flac"] == "path:/音乐/流行/纸船.flac")
         #expect(state.missingStableKeys.isEmpty)
         #expect(state.pendingDirectories == ["/音乐/流行"])
     }
@@ -209,33 +209,33 @@ struct SourceFileMovePlanTests {
     @Test("Same-name lyrics and covers move with the song")
     func sidecarsFollow() throws {
         let moves = try SourceFileMovePlan.moves(
-            audioPath: "/音乐/华语/稻香.flac",
-            sourceEntries: [file("稻香.flac"), file("稻香.lrc"), file("稻香-cover.jpg"),
-                            file("晴天.flac"), file("cover.jpg"), file("稻香.txt")],
-            destinationDirectory: "/音乐/周杰伦",
-            destinationNames: ["晴天.flac"]
+            audioPath: "/音乐/华语/纸船.flac",
+            sourceEntries: [file("纸船.flac"), file("纸船.lrc"), file("纸船-cover.jpg"),
+                            file("某首歌.flac"), file("cover.jpg"), file("纸船.txt")],
+            destinationDirectory: "/音乐/陈试声",
+            destinationNames: ["某首歌.flac"]
         )
         #expect(moves == [
-            .init(from: "/音乐/华语/稻香.flac", to: "/音乐/周杰伦/稻香.flac"),
-            .init(from: "/音乐/华语/稻香.lrc", to: "/音乐/周杰伦/稻香.lrc"),
-            .init(from: "/音乐/华语/稻香-cover.jpg", to: "/音乐/周杰伦/稻香-cover.jpg"),
+            .init(from: "/音乐/华语/纸船.flac", to: "/音乐/陈试声/纸船.flac"),
+            .init(from: "/音乐/华语/纸船.lrc", to: "/音乐/陈试声/纸船.lrc"),
+            .init(from: "/音乐/华语/纸船-cover.jpg", to: "/音乐/陈试声/纸船-cover.jpg"),
         ])
     }
 
     @Test("A name already in the destination stops the whole move")
     func collision() {
-        #expect(throws: SourceFileMovePlan.Failure.collision("稻香.lrc")) {
+        #expect(throws: SourceFileMovePlan.Failure.collision("纸船.lrc")) {
             try SourceFileMovePlan.moves(
-                audioPath: "/音乐/华语/稻香.flac",
-                sourceEntries: [file("稻香.flac"), file("稻香.lrc")],
-                destinationDirectory: "/音乐/周杰伦/",
-                destinationNames: ["稻香.LRC"]
+                audioPath: "/音乐/华语/纸船.flac",
+                sourceEntries: [file("纸船.flac"), file("纸船.lrc")],
+                destinationDirectory: "/音乐/陈试声/",
+                destinationNames: ["纸船.LRC"]
             )
         }
         #expect(throws: SourceFileMovePlan.Failure.cue) {
             try SourceFileMovePlan.moves(
-                audioPath: "/音乐/华语/稻香.flac",
-                sourceEntries: [file("稻香.flac"), file("album.cue")],
+                audioPath: "/音乐/华语/纸船.flac",
+                sourceEntries: [file("纸船.flac"), file("album.cue")],
                 destinationDirectory: "/音乐", destinationNames: []
             )
         }
@@ -313,7 +313,7 @@ struct SourceFileMovePlanTests {
         #expect(SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐/流行"))
         #expect(SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/"))
         #expect(!SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐"))
-        #expect(!SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐/华语/周杰伦"))
+        #expect(!SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐/华语/陈试声"))
         #expect(!SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐/华语"))
     }
 }

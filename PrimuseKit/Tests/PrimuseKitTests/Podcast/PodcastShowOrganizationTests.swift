@@ -83,19 +83,19 @@ struct PodcastShowOrganizationTests {
     @Test("Search matches title, author, folder and tags; every word has to hit")
     func search() {
         let shows = [
-            show("a", title: "不合时宜", author: "王磬", folder: "人文", tags: ["对谈"]),
-            show("b", title: "The Daily", author: "The New York Times", folder: "News", tags: ["morning"]),
-            show("c", title: "Hardcore History", author: "Dan Carlin"),
+            show("a", title: "纸船夜话", author: "王示磬", folder: "人文", tags: ["对谈"]),
+            show("b", title: "The Daily Sample", author: "The Sample Times", folder: "News", tags: ["morning"]),
+            show("c", title: "Harbor History", author: "Dan Testwick"),
         ]
         func ids(_ text: String) -> [String] {
             PodcastShowOrganization.filtered(shows, with: PodcastShowFilter(searchText: text)).map(\.id)
         }
         #expect(ids("daily") == ["b"])
-        #expect(ids("carlin") == ["c"])
+        #expect(ids("testwick") == ["c"])
         #expect(ids("人文") == ["a"])
         #expect(ids("MORNING") == ["b"])
         #expect(ids("news times") == ["b"])
-        #expect(ids("news carlin").isEmpty)
+        #expect(ids("news testwick").isEmpty)
         #expect(ids("   ") == ["a", "b", "c"])
 
         let tokens = RadioStationOrganization.searchTokens("对谈")

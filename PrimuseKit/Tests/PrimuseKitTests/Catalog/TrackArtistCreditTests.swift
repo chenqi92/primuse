@@ -7,7 +7,7 @@ struct TrackArtistCreditTests {
     @Test func explicitCreditsReachOnlyTheirRecording() throws {
         let roles = ["Lead Voice - Vocals", "Lead Voice - Chorus", "Guest - Vocals", "malformed"]
         let embedded = EmbeddedTagMetadataParser.metadata(fromTagValues: [
-            "ARTIST": ["Character (CV: Lead Voice)", "Dios/シグナルP"],
+            "ARTIST": ["Character (CV: Lead Voice)", "Testo/サンプルP"],
             "featuring": ["Guest", "Guest"], "Personnel": roles,
         ])
         #expect(embedded.artistCredits == [.init(name: "Guest", role: "Featuring"),
@@ -32,7 +32,7 @@ struct TrackArtistCreditTests {
         #expect(try ids(on: "Lead Voice") == ["vocal"])
         #expect(try ids(on: "Guest") == ["vocal"])
         #expect(try ids(on: "Character (CV: Lead Voice)").count == 2)
-        #expect(try ids(on: "Dios/シグナルP").count == 2)
+        #expect(try ids(on: "Testo/サンプルP").count == 2)
         #expect(try ids(on: "Character").isEmpty)
         #expect(try ids(on: "Title Guest").isEmpty)
         #expect(try catalog.artistSongRowList(artistID: "source-artist").rowids.count == 2)
@@ -52,13 +52,13 @@ struct TrackArtistCreditTests {
 
     /// 单个原生值可能是旧式拼接标签(本地文件里的「A/B」),照样按分隔符拆;名字本身带分隔符的靠保护名单。
     @Test func aSingleSourceArtistFollowsSeparatorsUnlessProtected() {
-        #expect(ArtistNameParser.names(rawName: "周杰伦/费玉清", sourceNames: ["周杰伦/费玉清"]) == ["周杰伦", "费玉清"])
+        #expect(ArtistNameParser.names(rawName: "陈试声/费样清", sourceNames: ["陈试声/费样清"]) == ["陈试声", "费样清"])
         #expect(ArtistNameParser.names(rawName: "A / B") == ["A", "B"])
         #expect(ArtistNameParser.names(rawName: "AC/DC (Live)", sourceNames: ["AC/DC (Live)"]) == ["AC/DC (Live)"])
         var configuration = ArtistNameConfiguration.defaultValue
-        configuration.protectedNames.append("Dios/シグナルP")
-        #expect(ArtistNameParser.names(rawName: "Dios/シグナルP", sourceNames: ["Dios/シグナルP"], configuration: configuration)
-                    == ["Dios/シグナルP"])
+        configuration.protectedNames.append("Testo/サンプルP")
+        #expect(ArtistNameParser.names(rawName: "Testo/サンプルP", sourceNames: ["Testo/サンプルP"], configuration: configuration)
+                    == ["Testo/サンプルP"])
     }
 
     @Test func sourceIdentitiesAndDisplayCreditSurviveFileTagRefresh() throws {

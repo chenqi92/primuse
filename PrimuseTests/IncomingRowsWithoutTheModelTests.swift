@@ -391,7 +391,7 @@ final class IncomingRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
         var first: [Song] = (1...3).map { n in
             Self.row("s7f-n\(n)", "New \(n)", album: "Fresh", artist: "Nova", path: "/Music/Nova/Fresh/\(n).flac", size: 100 + Int64(n))
         }
-        first.append(Self.row("s7f-n4", "夜曲", album: "十一月", artist: "周", path: "/Music/周/十一月/夜曲.flac"))
+        first.append(Self.row("s7f-n4", "晚风", album: "纸船集", artist: "陈", path: "/Music/陈/纸船集/晚风.flac"))
         var again = first[0]
         again.genre = "Rock"
         first.append(again)

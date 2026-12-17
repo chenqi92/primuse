@@ -148,15 +148,15 @@ struct SongPathPresentationPolicyTests {
     func pathPrefilterIsConservative() {
         let paths = [
             "https://user:password@example.com/音乐/Song%20Name.flac?X-Amz-Signature=secret#token",
-            "/private/var/mobile/Containers/Data/Application/UUID/Documents/周杰伦/晴天.flac",
+            "/private/var/mobile/Containers/Data/Application/UUID/Documents/陈试声/某首歌.flac",
             "/Users/private-name/Music/Café/Track.flac",
-            "C:\\Music\\陈奕迅\\十年.mp3",
+            "C:\\Music\\林小测\\某年.mp3",
             "/songs/tr-100.flac",
             "/Music/Line\nBreak/歌.m4a",
             "nfs::\(base64URL("/volume/Music"))::\(base64URL("/现场/Track.flac"))",
             "   /Music/前后空白.flac  ",
         ]
-        let queries = ["音", "音乐", "周", "晴天", "Ca", "café", "C", "陈", "年", "tr", "10", "Do",
+        let queries = ["音", "音乐", "陈", "某首歌", "Ca", "café", "C", "林", "年", "tr", "10", "Do",
                        "Doc", "~/", "/", "u/", "e B", "歌", "现场", "空白", "Mu", "%", "zz"]
         for path in paths {
             let display = SongPathPresentationPolicy.displayPath(filePath: path, sourceID: "src")
@@ -171,9 +171,9 @@ struct SongPathPresentationPolicyTests {
 
     @Test("Path prefilter skips ASCII paths for Han queries and plain misses")
     func pathPrefilterRejectsCheaply() {
-        #expect(!SongPathPresentationPolicy.displayPathMayContain(filePath: "/songs/tr-100.flac", query: "晴天"))
+        #expect(!SongPathPresentationPolicy.displayPathMayContain(filePath: "/songs/tr-100.flac", query: "某首歌"))
         #expect(!SongPathPresentationPolicy.displayPathMayContain(filePath: "/Music/Album/Track.flac", query: "zq"))
-        #expect(SongPathPresentationPolicy.displayPathMayContain(filePath: "/Music/晴天.flac", query: "晴天"))
+        #expect(SongPathPresentationPolicy.displayPathMayContain(filePath: "/Music/某首歌.flac", query: "某首歌"))
         // 百分号编码和 NFS 令牌要解出来才知道, 不预筛。
         #expect(SongPathPresentationPolicy.displayPathMayContain(filePath: "/Music/%E6%99%B4.flac", query: "晴"))
         #expect(SongPathPresentationPolicy.displayPathMayContain(filePath: "nfs::abc::def", query: "晴"))
@@ -335,7 +335,7 @@ struct SongUserMetadataPolicyTests {
     func scrapeChangesAreStampedAndSurviveTagRereads() {
         let original = song(title: "01 track", duration: 180)
         var scraped = original
-        scraped.title = "晴天"
+        scraped.title = "某首歌"
         scraped.year = 2003
         let editedAt = Date(timeIntervalSince1970: 1_790_000_000)
 
@@ -348,7 +348,7 @@ struct SongUserMetadataPolicyTests {
         reread.year = nil
         reread.userMetadataEditedAt = nil
         let merged = SongUserMetadataPolicy.preservingUserEdits(from: stamped, in: reread)
-        #expect(merged.title == "晴天")
+        #expect(merged.title == "某首歌")
         #expect(merged.year == 2003)
 
         var coverOnly = original
@@ -358,7 +358,7 @@ struct SongUserMetadataPolicyTests {
 
     @Test("Lyrics-only or unchanged scrapes stay unstamped")
     func unchangedScrapeIsNotStamped() {
-        let original = song(title: "晴天", duration: 180)
+        let original = song(title: "某首歌", duration: 180)
         var lyricsOnly = original
         lyricsOnly.lyricsFileName = "lyrics-hash.json"
         lyricsOnly.duration = 181

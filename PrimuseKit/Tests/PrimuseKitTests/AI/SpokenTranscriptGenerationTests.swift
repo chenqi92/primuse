@@ -81,12 +81,12 @@ struct SpokenTranscriptLanguagePolicyTests {
         ) == ["en-US", "zh-Hans-CN"])
         #expect(SpokenTranscriptLanguagePolicy.candidates(
             declaredLanguage: nil,
-            title: "三言二拍之吴衙内邻舟赴约",
+            title: "纸船夜航之河岸来信",
             preferredLanguages: ["en-GB"]
         ) == ["zh-CN", "en-GB"])
-        #expect(SpokenTranscriptLanguagePolicy.scriptHint(for: "ハイキュー!! ラジオ") == "ja-JP")
+        #expect(SpokenTranscriptLanguagePolicy.scriptHint(for: "テストラ!! ラジオ") == "ja-JP")
         #expect(SpokenTranscriptLanguagePolicy.scriptHint(for: "오늘의 뉴스") == "ko-KR")
-        #expect(SpokenTranscriptLanguagePolicy.scriptHint(for: "The Daily") == nil)
+        #expect(SpokenTranscriptLanguagePolicy.scriptHint(for: "The Sample Hour") == nil)
     }
 
     @Test("Language tags from feeds are tidied")

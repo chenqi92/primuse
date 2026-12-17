@@ -146,50 +146,50 @@ struct SongRadioMixTests {
 struct SongRadioGroupingTests {
     @Test("Featured and co-credited artists count as the first artist")
     func primaryArtist() {
-        let key = SongRadioGrouping.artistKey("周杰伦")
+        let key = SongRadioGrouping.artistKey("陈试声")
         #expect(key != nil)
-        #expect(SongRadioGrouping.artistKey("周杰伦 feat. 费玉清") == key)
-        #expect(SongRadioGrouping.artistKey("周杰伦/费玉清") == key)
-        #expect(SongRadioGrouping.artistKey("周杰伦、费玉清") == key)
+        #expect(SongRadioGrouping.artistKey("陈试声 feat. 费样清") == key)
+        #expect(SongRadioGrouping.artistKey("陈试声/费样清") == key)
+        #expect(SongRadioGrouping.artistKey("陈试声、费样清") == key)
         #expect(SongRadioGrouping.artistKey("  ") == nil)
         #expect(SongRadioGrouping.artistKey(nil) == nil)
     }
 
     @Test("A compilation title is not one album across artists")
     func albumKeyIncludesOwner() {
-        let adele = SongRadioGrouping.albumKey(album: "Greatest Hits", albumArtist: nil, artist: "Adele")
-        let queen = SongRadioGrouping.albumKey(album: "Greatest Hits", albumArtist: nil, artist: "Queen")
-        #expect(adele != nil)
-        #expect(adele != queen)
-        let viaAlbumArtist = SongRadioGrouping.albumKey(album: "Hits", albumArtist: "Various", artist: "Adele")
-        let other = SongRadioGrouping.albumKey(album: "Hits", albumArtist: "Various", artist: "Queen")
+        let testora = SongRadioGrouping.albumKey(album: "Greatest Hits", albumArtist: nil, artist: "Testora")
+        let trio = SongRadioGrouping.albumKey(album: "Greatest Hits", albumArtist: nil, artist: "Glass Trio")
+        #expect(testora != nil)
+        #expect(testora != trio)
+        let viaAlbumArtist = SongRadioGrouping.albumKey(album: "Hits", albumArtist: "Various", artist: "Testora")
+        let other = SongRadioGrouping.albumKey(album: "Hits", albumArtist: "Various", artist: "Glass Trio")
         #expect(viaAlbumArtist == other)
-        #expect(SongRadioGrouping.albumKey(album: "", albumArtist: nil, artist: "Adele") == nil)
+        #expect(SongRadioGrouping.albumKey(album: "", albumArtist: nil, artist: "Testora") == nil)
     }
 }
 
 @Suite("Last.fm similar tracks are matched to library songs")
 struct SimilarTrackLibraryMatcherTests {
     private let library: [SimilarTrackLibraryMatcher.LibrarySong] = [
-        .init(id: "s1", title: "晴天", artist: "周杰伦"),
-        .init(id: "s2", title: "七里香 (Live)", artist: "周杰伦/费玉清"),
-        .init(id: "s3", title: "江南", artist: "林俊杰"),
-        .init(id: "s4", title: "Hello - Remastered", artist: "ADELE"),
-        .init(id: "s5", title: "一千年以后", artist: "林俊杰"),
-        .init(id: "s6", title: "她说", artist: "林俊杰"),
+        .init(id: "s1", title: "某首歌", artist: "陈试声"),
+        .init(id: "s2", title: "灯塔 (Live)", artist: "陈试声/费样清"),
+        .init(id: "s3", title: "河岸", artist: "林试杰"),
+        .init(id: "s4", title: "Hello - Remastered", artist: "TESTORA"),
+        .init(id: "s5", title: "月光练习曲", artist: "林试杰"),
+        .init(id: "s6", title: "暮色航线", artist: "林试杰"),
         .init(id: "s7", title: "无关", artist: nil),
-        .init(id: "s8", title: "Someone Like You", artist: "Adele feat. Someone"),
+        .init(id: "s8", title: "Some Sample Title", artist: "Testora feat. Someone"),
     ]
 
     @Test("Version notes, case, co-credits and traditional script still match")
     func matchesTracks() {
         let result = SimilarTrackLibraryMatcher.match(
             tracks: [
-                .init(title: "七里香", artist: "周杰倫"),
-                .init(title: "Hello", artist: "Adele"),
-                .init(title: "江南", artist: "林俊傑"),
-                .init(title: "不存在", artist: "林俊杰"),
-                .init(title: "晴天", artist: "Someone Else"),
+                .init(title: "灯塔", artist: "陳試聲"),
+                .init(title: "Hello", artist: "Testora"),
+                .init(title: "河岸", artist: "林試杰"),
+                .init(title: "不存在", artist: "林试杰"),
+                .init(title: "某首歌", artist: "Someone Else"),
             ],
             artists: [],
             songs: library
@@ -201,7 +201,7 @@ struct SimilarTrackLibraryMatcherTests {
     func artistSongs() {
         let result = SimilarTrackLibraryMatcher.match(
             tracks: [],
-            artists: ["林俊傑", "Adele", "Nobody"],
+            artists: ["林試杰", "Testora", "Nobody"],
             songs: library,
             songsPerArtist: 2,
             ordering: { id in id == "s6" ? 0 : 1 }

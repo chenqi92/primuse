@@ -140,8 +140,8 @@ struct PlaylistOperationAvailabilityTests {
     }
 
     @Test func aGrayEntryLightsUpInPlaceWhenTheImportedSongIsIt() {
-        let existing = [song("a", "Amber", ["Ben"]), pending("x", "Xanadu", ["Olivia"], 240), song("c", "Cedar", ["Cy"])]
-        let incoming = [song("x1", "Xanadu", ["Olivia"], 241), song("x2", "Xanadu", ["Olivia"], 240)]
+        let existing = [song("a", "Amber", ["Ben"]), pending("x", "Xylem", ["Olivia"], 240), song("c", "Cedar", ["Cy"])]
+        let incoming = [song("x1", "Xylem", ["Olivia"], 241), song("x2", "Xylem", ["Olivia"], 240)]
         let plan = Policy.plan(existing: existing, incoming: incoming)
         #expect(plan.memberIDs == ["a", "x1", "c"])
         #expect(plan.resolvedPendingCount == 1)
@@ -151,9 +151,9 @@ struct PlaylistOperationAvailabilityTests {
     }
 
     @Test func grayEntriesAreNotRepeated() {
-        let existing = [song("y", "Yesterday", ["The Beatles"], 125), pending("old", "Zephyr", ["Kai"])]
+        let existing = [song("y", "Yarrow", ["The Mock Quartet"], 125), pending("old", "Zephyr", ["Kai"])]
         let incoming = [
-            pending("1", "Yesterday"),
+            pending("1", "Yarrow"),
             pending("2", "Zephyr", ["Kai"]),
             pending("3", "Nocturne", ["Lu"]),
             pending("4", "Nocturne", ["Lu"]),

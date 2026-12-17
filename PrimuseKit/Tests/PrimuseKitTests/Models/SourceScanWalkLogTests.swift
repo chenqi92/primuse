@@ -21,7 +21,7 @@ enum WalkTestFixtures {
         var keys: [String] = []
         for index in 0..<count {
             switch index % 7 {
-            case 0: keys.append("path:/music/周杰伦\(index / 7)/范特西/\(index).flac")
+            case 0: keys.append("path:/music/陈试声\(index / 7)/示例集/\(index).flac")
             case 1: keys.append("path:/music/album \(index)/cover.jpg")
             case 2: keys.append("baidu:\(1_000 + index)")
             case 3: keys.append("pc\(index)")

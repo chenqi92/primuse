@@ -738,7 +738,7 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
 
     @MainActor
     func testRightToLeftSyllablesPreserveCompletePersianWords() throws {
-        let syllableTexts = ["انگار ", "نه ", "از ", "یه ", "شهر ", "دور"]
+        let syllableTexts = ["مثل ", "یه ", "ماه ", "در ", "شب ", "آرام"]
         let text = syllableTexts.joined()
         let line = LyricLine(
             timestamp: 0,
@@ -790,7 +790,7 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
 
     @MainActor
     func testHighlightedPersianWordsMatchInactiveGlyphCoverageAcrossWrapping() throws {
-        let syllableTexts = ["منو ", "عِشقای ", "چِرکی ", "Primuse ", "میتواند ", "بالعالم"]
+        let syllableTexts = ["منو ", "دِلای ", "سِپید ", "Primuse ", "میتواند ", "بالعالم"]
         let line = LyricLine(
             timestamp: 0,
             text: syllableTexts.joined(),
@@ -1507,7 +1507,7 @@ final class PlayerTypographyAndTrackTests: XCTestCase {
             @Environment(\.lyricsTypeface) var typeface
             var body: some View {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("穿过人海，与你相遇")
+                    Text("越过灯河，与风相逢")
                         .font(typeface.font(size: 26, weight: .semibold))
                     Text("A song for every moment")
                         .font(typeface.font(size: 18, weight: .medium))

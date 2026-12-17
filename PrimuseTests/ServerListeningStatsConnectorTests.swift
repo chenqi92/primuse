@@ -1329,7 +1329,7 @@ final class ServerLibraryFolderHierarchyTests: XCTestCase {
             fallbackComponents: [
                 ConnectorLibraryFolderComponent(
                     stableID: "artist:c-sharp",
-                    displayName: "C# / AC/DC"
+                    displayName: "C# / XY/ZW"
                 ),
                 ConnectorLibraryFolderComponent(
                     stableID: "album:question",
@@ -1339,10 +1339,10 @@ final class ServerLibraryFolderHierarchyTests: XCTestCase {
         )
 
         XCTAssertEqual(location.rootDisplayName, "Music #1")
-        XCTAssertEqual(location.components.map(\.displayName), ["C# / AC/DC", "What? Hits"])
+        XCTAssertEqual(location.components.map(\.displayName), ["C# / XY/ZW", "What? Hits"])
         XCTAssertNotEqual(
-            ConnectorLibraryFolderHierarchy.stableNameIdentity("Beyoncé"),
-            ConnectorLibraryFolderHierarchy.stableNameIdentity("Beyonce")
+            ConnectorLibraryFolderHierarchy.stableNameIdentity("Vélora"),
+            ConnectorLibraryFolderHierarchy.stableNameIdentity("Velora")
         )
     }
 
@@ -1570,15 +1570,15 @@ final class ServerPlaylistCopyServiceTests: XCTestCase {
         let library = MusicLibrary(storageDirectory: directory)
         let server = MusicSource(id: "copy-server-\(UUID().uuidString)", name: "Navidrome", type: .navidrome)
         library.addSongs([
-            Song(id: "am-1", title: "Yellow (Remastered 2011)", artistName: "Coldplay", duration: 269,
+            Song(id: "am-1", title: "Yellow (Remastered 2011)", artistName: "Paper Satellites", duration: 269,
                  fileFormat: .m4a, filePath: "am/1", sourceID: "apple-music"),
-            Song(id: "am-2", title: "Fix You", artistName: "Coldplay", duration: 295,
+            Song(id: "am-2", title: "Second Sample", artistName: "Paper Satellites", duration: 295,
                  fileFormat: .m4a, filePath: "am/2", sourceID: "apple-music"),
             Song(id: "am-3", title: "Nowhere To Be Found", artistName: "Nobody", duration: 200,
                  fileFormat: .m4a, filePath: "am/3", sourceID: "apple-music"),
-            Song(id: "srv-1", title: "Yellow", artistName: "Coldplay", duration: 268,
+            Song(id: "srv-1", title: "Yellow", artistName: "Paper Satellites", duration: 268,
                  fileFormat: .flac, filePath: "/songs/n1.flac", sourceID: server.id),
-            Song(id: "srv-2", title: "Fix You", artistName: "Coldplay", duration: 296,
+            Song(id: "srv-2", title: "Second Sample", artistName: "Paper Satellites", duration: 296,
                  fileFormat: .flac, filePath: "/songs/n2.flac", sourceID: server.id),
         ])
         await library.waitForPendingIndex()
@@ -1688,7 +1688,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         XCTAssertTrue(snapshot.failedPlaylistIDs.isEmpty)
         XCTAssertEqual(playlist.tracks[0].artists, ["原唱", "嘉宾"])
         if type == .airsonic || type == .gonic {
-            XCTAssertEqual(snapshot.playlists.last?.tracks.first?.title, "晴天")
+            XCTAssertEqual(snapshot.playlists.last?.tracks.first?.title, "某首歌")
         }
         try await lifecycle(playlist, type: type)
         await connector.disconnect()
@@ -1705,12 +1705,12 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
                 case "/Users/user/Items":
                     body = #"{"Items":[{"Id":"playlist","Name":"歌单"}],"TotalRecordCount":1}"#
                 case "/Playlists/playlist/Items":
-                    body = #"{"Items":[{"Id":"missing","Name":"晴天","Artists":["原唱","嘉宾"],"Album":"专辑","RunTimeTicks":1800000000},{"Id":"known","Name":"已入库"},{"Id":"id-only"}],"TotalRecordCount":3}"#
+                    body = #"{"Items":[{"Id":"missing","Name":"某首歌","Artists":["原唱","嘉宾"],"Album":"专辑","RunTimeTicks":1800000000},{"Id":"known","Name":"已入库"},{"Id":"id-only"}],"TotalRecordCount":3}"#
                 case "", "/": body = #"{"MediaContainer":{"machineIdentifier":"fixture"}}"#
                 case "/playlists":
                     body = #"{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[{"ratingKey":"playlist","title":"歌单","playlistType":"audio"}]}}"#
                 case "/playlists/playlist/items":
-                    body = #"{"MediaContainer":{"size":3,"totalSize":3,"Metadata":[{"ratingKey":"missing","title":"晴天","originalTitle":"原唱 / 嘉宾","grandparentTitle":"合集歌手","parentTitle":"专辑","duration":180000},{"ratingKey":"known","title":"已入库"},{"ratingKey":"id-only"}]}}"#
+                    body = #"{"MediaContainer":{"size":3,"totalSize":3,"Metadata":[{"ratingKey":"missing","title":"某首歌","originalTitle":"原唱 / 嘉宾","grandparentTitle":"合集歌手","parentTitle":"专辑","duration":180000},{"ratingKey":"known","title":"已入库"},{"ratingKey":"id-only"}]}}"#
                 default: throw URLError(.unsupportedURL)
                 }
                 return try Self.response(request, body)
@@ -1734,7 +1734,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
                 case "/api/v1/auth/login": body = #"{"access_token":"test","refresh_token":"test","expires_in":3600}"#
                 case "/api/v1/playlists": body = #"{"playlists":[{"id":3,"name":"歌单","type":"normal","song_count":3}],"total":1,"offset":0,"limit":500}"#
                 case "/api/v1/playlists/3/song-ids": body = #"{"ids":[7,1,9],"total":3}"#
-                case "/api/v1/songs/7": body = #"{"id":7,"type":"remote","title":"晴天","artist":"原唱","album":"专辑","duration":180}"#
+                case "/api/v1/songs/7": body = #"{"id":7,"type":"remote","title":"某首歌","artist":"原唱","album":"专辑","duration":180}"#
                 case "/api/v1/songs/1": body = #"{"id":1,"type":"local","title":"已入库"}"#
                 default: return try Self.response(request, "{}", status: 404)
                 }
@@ -1755,7 +1755,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
                 case "/api/tracks": body = #"{"items":[],"total":0}"#
                 case "/api/playlists/web/mine": body = #"[{"id":"playlist","name":"歌单"}]"#
                 case "/api/playlists/playlist/track-ids": body = #"{"items":["missing","known","id-only"]}"#
-                case "/api/tracks/missing": body = #"{"id":"missing","title":"晴天","artistName":"原唱","albumTitle":"专辑","durationSeconds":180}"#
+                case "/api/tracks/missing": body = #"{"id":"missing","title":"某首歌","artistName":"原唱","albumTitle":"专辑","durationSeconds":180}"#
                 case "/api/tracks/known": body = #"{"id":"known","title":"已入库"}"#
                 default: return try Self.response(request, "{}", status: 404)
                 }
@@ -1776,7 +1776,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
                 case "/api/libraries": body = "[]"
                 case "/api/playlists": body = #"[{"id":"playlist","title":"书单","book_ids":["book"]}]"#
                 case "/api/books/book/chapters":
-                    body = #"[{"id":"missing","book_id":"book","title":"晴天","path":"/book/one.mp3","duration":180},{"id":"known","book_id":"book","title":"已入库","path":"/book/two.mp3","duration":190},{"id":"last","book_id":"book","path":"/book/末章.mp3"}]"#
+                    body = #"[{"id":"missing","book_id":"book","title":"某首歌","path":"/book/one.mp3","duration":180},{"id":"known","book_id":"book","title":"已入库","path":"/book/two.mp3","duration":190},{"id":"last","book_id":"book","path":"/book/末章.mp3"}]"#
                 default: throw URLError(.unsupportedURL)
                 }
                 return try Self.response(request, body)
@@ -1799,7 +1799,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         let snapshot = try await SynologyAudioStationPlaylistMirrorSnapshot.collect(index: {
             SynologyAudioStationPlaylistIndex(playlists: summaries, unreadableCount: 0)
         }, tracks: { _ in [
-            ExternalPlaylistTrack(title: "晴天", artists: ["原唱"], album: "专辑", duration: 180, externalID: "music_missing"),
+            ExternalPlaylistTrack(title: "某首歌", artists: ["原唱"], album: "专辑", duration: 180, externalID: "music_missing"),
             ExternalPlaylistTrack(title: "已入库", artists: [], externalID: "music_known"),
             ExternalPlaylistTrack(title: "", artists: [], externalID: "music_id-only"),
         ] })
@@ -1812,14 +1812,14 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
     }
 
     func testEveryExternalPlatformKeepsAmbiguousTracksPending() {
-        let original = Song(id: "original", title: "晴天", albumTitle: "专辑", artistName: "原唱", duration: 180,
+        let original = Song(id: "original", title: "某首歌", albumTitle: "专辑", artistName: "原唱", duration: 180,
                             fileFormat: .flac, filePath: "/original.flac", sourceID: "local")
-        let cover = Song(id: "cover", title: "晴天", albumTitle: "专辑", artistName: "翻唱", duration: 180,
+        let cover = Song(id: "cover", title: "某首歌", albumTitle: "专辑", artistName: "翻唱", duration: 180,
                          fileFormat: .flac, filePath: "/cover.flac", sourceID: "local")
-        var live = original; live.id = "live"; live.title = "晴天 (Live)"
+        var live = original; live.id = "live"; live.title = "某首歌 (Live)"
         var duplicate = original; duplicate.id = "duplicate"; duplicate.sourceID = "other"
         for platform in ExternalPlaylistPlatform.allCases {
-            let entry = PlaylistPendingEntry(title: "晴天", artists: ["原唱"], album: "专辑", duration: 180,
+            let entry = PlaylistPendingEntry(title: "某首歌", artists: ["原唱"], album: "专辑", duration: 180,
                                              origin: platform.rawValue)
             let tracks = [entry.id: entry]
             XCTAssertTrue(MusicLibrary.matchPendingEntries(tracks, against: [cover, live], keyCache: nil).resolved.isEmpty, platform.rawValue)
@@ -1836,14 +1836,14 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
         library.addSongs([
-            Song(id: "original", title: "晴天", artistName: "原唱", fileFormat: .flac, filePath: "/a/晴天.flac", sourceID: "a"),
-            Song(id: "cover", title: "晴天", artistName: "翻唱", fileFormat: .flac, filePath: "/b/晴天.flac", sourceID: "b"),
+            Song(id: "original", title: "某首歌", artistName: "原唱", fileFormat: .flac, filePath: "/a/某首歌.flac", sourceID: "a"),
+            Song(id: "cover", title: "某首歌", artistName: "翻唱", fileFormat: .flac, filePath: "/b/某首歌.flac", sourceID: "b"),
             Song(id: "only-cover", title: "另一首", artistName: "翻唱", fileFormat: .flac, filePath: "/b/另一首.flac", sourceID: "b"),
             Song(id: "known", title: "已入库", artistName: "原唱", fileFormat: .flac, filePath: "/known.flac", sourceID: "a"),
         ])
         await library.waitForPendingIndex()
         let file = root.appendingPathComponent("list.m3u8")
-        try "#EXTM3U\n#EXTINF:180,晴天\n晴天.flac\n#EXTINF:180,原唱 - 已入库\nknown.flac\n#EXTINF:180,原唱 - 另一首\n另一首.flac\n".write(to: file, atomically: true, encoding: .utf8)
+        try "#EXTM3U\n#EXTINF:180,某首歌\n某首歌.flac\n#EXTINF:180,原唱 - 已入库\nknown.flac\n#EXTINF:180,原唱 - 另一首\n另一首.flac\n".write(to: file, atomically: true, encoding: .utf8)
         let preview = try PlaylistImporter.parseAndMatch(fileURL: file, library: library)
         XCTAssertEqual(preview.entries.count, 3)
         XCTAssertNil(preview.entries[0].matchedSong)
@@ -1856,7 +1856,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         _ = await library.persistNowAndWait()
     }
 
-    private func lifecycle(_ playlist: ServerPlaylist, type: MusicSourceType, expectedTitle: String = "晴天") async throws {
+    private func lifecycle(_ playlist: ServerPlaylist, type: MusicSourceType, expectedTitle: String = "某首歌") async throws {
         XCTAssertEqual(playlist.trackIDs.count, 3, type.rawValue)
         guard playlist.trackIDs.count == 3 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PlaylistPending-\(UUID().uuidString)")
@@ -1907,8 +1907,8 @@ private final class PendingSubsonicURLProtocol: URLProtocol, @unchecked Sendable
         switch request.url!.path {
         case "/rest/ping.view": body = #"{"status":"ok"}"#
         case "/rest/getPlaylists.view": body = #"{"status":"ok","playlists":{"playlist":[{"id":"playlist","name":"歌单","songCount":3}]}}"#
-        case "/rest/getPlaylist.view": body = #"{"status":"ok","playlist":{"id":"playlist","name":"歌单","entry":[{"id":"missing","title":"晴天","artists":[{"name":"原唱"},{"name":"嘉宾"}],"album":"专辑","duration":"180"},{"id":"known","title":"已入库"},{"id":"id-only","title":null}]}}"#
-        case "/rest/getStarred2.view": body = #"{"status":"ok","starred2":{"song":[{"id":"missing","title":"晴天","artist":"原唱","duration":180}]}}"#
+        case "/rest/getPlaylist.view": body = #"{"status":"ok","playlist":{"id":"playlist","name":"歌单","entry":[{"id":"missing","title":"某首歌","artists":[{"name":"原唱"},{"name":"嘉宾"}],"album":"专辑","duration":"180"},{"id":"known","title":"已入库"},{"id":"id-only","title":null}]}}"#
+        case "/rest/getStarred2.view": body = #"{"status":"ok","starred2":{"song":[{"id":"missing","title":"某首歌","artist":"原唱","duration":180}]}}"#
         default:
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
         }

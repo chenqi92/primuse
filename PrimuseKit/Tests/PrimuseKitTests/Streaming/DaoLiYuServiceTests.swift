@@ -328,7 +328,7 @@ import Testing
             case "/api/playlists/pl_2/track-ids":
                 reply = (500, "{}")
             case "/api/tracks/trk_1":
-                reply = (200, #"{"id":"trk_1","title":"晴天","artistName":"原唱","albumTitle":"专辑","durationSeconds":180}"#)
+                reply = (200, #"{"id":"trk_1","title":"某首歌","artistName":"原唱","albumTitle":"专辑","durationSeconds":180}"#)
             case "/api/tracks/trk_2":
                 reply = (404, "{}")
             default:
@@ -350,7 +350,7 @@ import Testing
     let playlist = try #require(snapshot.playlists.first)
     #expect(playlist.trackIDs == ["trk_1", "trk_2"])
     #expect(playlist.tracks.map(\.externalID) == ["trk_1", "trk_2"])
-    #expect(playlist.tracks[0].title == "晴天")
+    #expect(playlist.tracks[0].title == "某首歌")
     #expect(playlist.tracks[0].artists == ["原唱"])
     #expect(playlist.tracks[0].album == "专辑")
     #expect(playlist.tracks[0].duration == 180)

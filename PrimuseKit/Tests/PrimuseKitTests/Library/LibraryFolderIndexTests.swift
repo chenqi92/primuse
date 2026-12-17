@@ -7,7 +7,7 @@ struct LibraryFolderPathPolicyTests {
     @Test("Native media filenames do not change their containing directory", arguments: [
         "Normal.flac", "Live #1.flac", "Why?.flac", "Live@Home.flac",
         "A%2FB.flac", "A%252FB.flac", "Why%3F.flac", "Live%40Home.flac",
-        "100%.flac", "A\\B.flac", "雨一直下.flac", " Cafe\u{301}.flac ",
+        "100%.flac", "A\\B.flac", "雨夜纸船.flac", " Cafe\u{301}.flac ",
         "Live\n2026.flac", "Live:Studio.flac",
     ])
     func nativeFilenamesKeepTheirDirectory(_ filename: String) {
@@ -188,7 +188,7 @@ struct LibraryFolderPathPolicyTests {
         ))
         let relativeDisplayName = LibraryFolderSourceDescriptor(source: MusicSource(
             id: "relative-name",
-            name: "AC/DC Archive",
+            name: "XY/ZW Archive",
             type: .smb
         ))
 
@@ -197,7 +197,7 @@ struct LibraryFolderPathPolicyTests {
         #expect(ordinary.displayName == "Home NAS")
         #expect(absoluteLocal.displayName == MusicSourceType.local.displayName)
         #expect(windowsLocal.displayName == MusicSourceType.smb.displayName)
-        #expect(relativeDisplayName.displayName == "AC/DC Archive")
+        #expect(relativeDisplayName.displayName == "XY/ZW Archive")
     }
 
     @Test("Missing directories and opaque provider paths stay uncategorized")
@@ -271,9 +271,9 @@ struct LibraryFolderIndexTests {
     @Test("A book's range folders sort by their numbers and its chapters read as on the shelf")
     func bookFoldersSortNaturallyAndChaptersFollowShelf() throws {
         let source = LibraryFolderSourceDescriptor(sourceID: "nas", displayName: "NAS", scanRoots: ["/"], pathSemantics: .hierarchical, pathEncoding: .native)
-        var late = testSong(id: "late", title: "怒海潜沙", path: "/书/1-50/02 怒海潜沙.mp3", sourceID: "nas")
+        var late = testSong(id: "late", title: "南岸灯塔", path: "/书/1-50/02 南岸灯塔.mp3", sourceID: "nas")
         late.trackNumber = 1
-        var early = testSong(id: "early", title: "七星鲁王宫", path: "/书/1-50/01 七星鲁王宫.mp3", sourceID: "nas")
+        var early = testSong(id: "early", title: "青石小镇", path: "/书/1-50/01 青石小镇.mp3", sourceID: "nas")
         early.trackNumber = 1
         let songs = [
             late, early,
@@ -674,19 +674,19 @@ struct LibraryFolderIndexTests {
             items: [
                 LibraryFolderProviderItemDescriptor(
                     path: artistID,
-                    displayName: "周杰伦",
+                    displayName: "陈试声",
                     parentPath: rootID,
                     isDirectory: true
                 ),
                 LibraryFolderProviderItemDescriptor(
                     path: albumID,
-                    displayName: "范特西",
+                    displayName: "某张专辑",
                     parentPath: artistID,
                     isDirectory: true
                 ),
                 LibraryFolderProviderItemDescriptor(
                     path: "file-in-album",
-                    displayName: "爱在西元前.flac",
+                    displayName: "某首歌.flac",
                     parentPath: albumID,
                     isDirectory: false
                 ),
@@ -719,10 +719,10 @@ struct LibraryFolderIndexTests {
             $0.kind == .uncategorized
         })
         let artist = try #require(index.children(of: root.id).first {
-            $0.displayName == "周杰伦"
+            $0.displayName == "陈试声"
         })
         let album = try #require(index.children(of: artist.id).first {
-            $0.displayName == "范特西"
+            $0.displayName == "某张专辑"
         })
 
         #expect(root.displayName == "云端音乐")
@@ -747,19 +747,19 @@ struct LibraryFolderIndexTests {
             items: [
                 LibraryFolderProviderItemDescriptor(
                     path: "album-a",
-                    displayName: "范特西",
+                    displayName: "某张专辑",
                     parentPath: "0",
                     isDirectory: true
                 ),
                 LibraryFolderProviderItemDescriptor(
                     path: "song-in-album",
-                    displayName: "爱在西元前.flac",
+                    displayName: "某首歌.flac",
                     parentPath: "album-a",
                     isDirectory: false
                 ),
                 LibraryFolderProviderItemDescriptor(
                     path: "song-in-b",
-                    displayName: "打上花火.flac",
+                    displayName: "ためしの歌.flac",
                     parentPath: "folder-b",
                     isDirectory: false
                 ),
@@ -784,7 +784,7 @@ struct LibraryFolderIndexTests {
         let album = try #require(
             roots
                 .flatMap { index.children(of: $0.id) }
-                .first { $0.displayName == "范特西" }
+                .first { $0.displayName == "某张专辑" }
         )
         #expect(index.directSongIDs(in: album.id) == ["album-song"])
         let japanese = try #require(roots.first { $0.displayName == "日语" })
@@ -809,13 +809,13 @@ struct LibraryFolderIndexTests {
                 items: [
                     LibraryFolderProviderItemDescriptor(
                         path: "album-a",
-                        displayName: "范特西",
+                        displayName: "某张专辑",
                         parentPath: "",
                         isDirectory: true
                     ),
                     LibraryFolderProviderItemDescriptor(
                         path: "song-in-album",
-                        displayName: "爱在西元前.flac",
+                        displayName: "某首歌.flac",
                         parentPath: "album-a",
                         isDirectory: false
                     ),

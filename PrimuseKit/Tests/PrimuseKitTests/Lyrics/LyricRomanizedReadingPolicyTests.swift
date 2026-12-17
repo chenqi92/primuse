@@ -103,12 +103,12 @@ struct LyricRomanizedReadingPolicyTests {
 
     @Test func pinyinColumnIsARomanization() {
         let sources = [
-            "我们的爱情", "像一场梦", "你是我的眼", "带我领略四季的变换",
-            "月亮代表我的心", "天空很蓝", "永远在一起", "再见我的爱",
+            "我们的爱情", "像一场梦", "你是我的灯", "纸船掠过湖面的微光",
+            "月光照亮我的船", "天空很蓝", "永远在一起", "再见我的爱",
         ]
         let pinyin = [
-            "wo men de ai qing", "xiang yi chang meng", "ni shi wo de yan", "dai wo ling lve si ji de bian huan",
-            "yue liang dai biao wo de xin", "tian kong hen lan", "yong yuan zai yi qi", "zai jian wo de ai",
+            "wo men de ai qing", "xiang yi chang meng", "ni shi wo de deng", "zhi chuan lve guo hu mian de wei guang",
+            "yue guang zhao liang wo de chuan", "tian kong hen lan", "yong yuan zai yi qi", "zai jian wo de ai",
         ]
         let lines = Self.document(sources, pinyin)
         #expect(lines.count == 8)
@@ -153,7 +153,7 @@ struct LyricRomanizedReadingPolicyTests {
         #expect(ratio("Kyō no yume wo shinjite", .japanese) == 1)
         #expect(ratio("wo men de ai qing", .chinese) == 1)
         #expect(ratio("saranghae geudaeyeo", .korean) == 1)
-        #expect((ratio("I want to hold your hand tonight", .japanese) ?? 1) < 0.5)
+        #expect((ratio("I want to hold my lantern tonight", .japanese) ?? 1) < 0.5)
         #expect((ratio("Thank you and goodbye", .korean) ?? 1) < 0.5)
         #expect((ratio("the world is beautiful", .chinese) ?? 1) < 0.5)
         // 夹着原文文字的行不是读音行。

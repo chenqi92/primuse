@@ -26,13 +26,13 @@ struct SiriListeningCatalogTests {
     @Test("A book can be named with its author")
     func bookNames() throws {
         let item = try #require(SiriListeningCatalog.namedItems(books: [
-            SpokenWordBook(id: "b", title: "三体", author: "刘慈欣", items: [], resumeItemID: nil, lastListenedAt: nil),
+            SpokenWordBook(id: "b", title: "纸灯记", author: "刘示文", items: [], resumeItemID: nil, lastListenedAt: nil),
         ]).first)
-        #expect(item.name == "三体")
-        #expect(item.aliases.contains("三体 刘慈欣"))
+        #expect(item.name == "纸灯记")
+        #expect(item.aliases.contains("纸灯记 刘示文"))
 
         let resolved = SiriNamedMediaResolver.resolve(
-            query: "三体",
+            query: "纸灯记",
             namespace: "audiobook",
             items: [item]
         )
@@ -106,7 +106,7 @@ struct SiriListeningCatalogTests {
         #expect(!SiriRequestNeeds.libraryForPlayback(SiriMediaSearchQuery(kind: .podcast, mediaName: "x"), identifierGroups: []))
         #expect(SiriRequestNeeds.libraryForPlayback(SiriMediaSearchQuery(kind: .audiobook), identifierGroups: []))
         #expect(!SiriRequestNeeds.libraryForResolution(SiriMediaSearchQuery(kind: .audiobook), identifiers: []))
-        #expect(SiriRequestNeeds.libraryForResolution(SiriMediaSearchQuery(kind: .audiobook, mediaName: "三体"), identifiers: []))
+        #expect(SiriRequestNeeds.libraryForResolution(SiriMediaSearchQuery(kind: .audiobook, mediaName: "纸灯记"), identifiers: []))
         #expect(SiriMediaSearchResolver.resolve(
             query: SiriMediaSearchQuery(kind: .podcast, mediaName: "x"),
             songs: []

@@ -261,8 +261,8 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
         for genre in ["ASMR", "Audiobook ASMR"] {
             var item = song()
             item.genre = genre
-            item.lyricsFileName = "/Music/Night Changes.lrc"
-            let fixture = connector(["Night Changes.lrc": lines])
+            item.lyricsFileName = "/Music/Night Sample.lrc"
+            let fixture = connector(["Night Sample.lrc": lines])
             let source = MusicSource(id: "source", name: "Lyrics fixture", type: .webdav, host: "fixture.invalid")
             let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
             let loaded = await LyricsLoader.load(for: item, sourceManager: manager, sourceType: .webdav,
@@ -625,7 +625,7 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     @MainActor
     func testCatalogListsOnlineAndEmbeddedAlongsideSidecarsAndEditorFollowsPick() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc])
+        let fixture = connector(["Night Sample.lrc": lrc])
         let source = MusicSource(id: "source", name: "Fixture", type: .webdav, host: "fixture.invalid")
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
         let sourcesDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -708,7 +708,7 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     @MainActor
     func testEditorPublishesExistingLyricsWithoutAnEditOrSourceWrite() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": Data("[00:01.00]Existing source lyrics\n[00:03.00]Second line\n".utf8)])
+        let fixture = connector(["Night Sample.lrc": Data("[00:01.00]Existing source lyrics\n[00:03.00]Second line\n".utf8)])
         let source = MusicSource(id: "source", name: "Fixture", type: .webdav, host: "fixture.invalid")
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
         let loaded = expectation(description: "Lyrics reach the player without pressing Save")
@@ -764,20 +764,20 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     private let yrc = Data("[1000,1000](1000,1000,0)YRC\n".utf8)
 
     private func song() -> Song {
-        Song(id: "song-\(UUID().uuidString)", title: "Night Changes", fileFormat: .flac,
-             filePath: "/Music/Night Changes.flac", sourceID: "source", fileSize: 1)
+        Song(id: "song-\(UUID().uuidString)", title: "Night Sample", fileFormat: .flac,
+             filePath: "/Music/Night Sample.flac", sourceID: "source", fileSize: 1)
     }
 
     private func connector(_ files: [String: Data]) -> LyricsDocumentFixtureConnector {
         var all = files
-        all["Night Changes.flac"] = Data([0])
+        all["Night Sample.flac"] = Data([0])
         all["cover.jpg"] = Data([1])
         return LyricsDocumentFixtureConnector(directory: "/Music", files: all)
     }
 
     func testRequestsResolveTheListenersChoice() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc, "Night Changes.ttml": ttml, "Night Changes.yrc": yrc])
+        let fixture = connector(["Night Sample.lrc": lrc, "Night Sample.ttml": ttml, "Night Sample.yrc": yrc])
 
         // Two writable documents and no pick: a save cannot tell which one is meant.
         do {
@@ -789,25 +789,25 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
         let catalog = try await LyricsSidecarTargetPolicy.resolve(
             for: song, using: fixture, request: .catalog(pinned: nil)
         )
-        XCTAssertEqual(catalog.fileName, "Night Changes.lrc")
+        XCTAssertEqual(catalog.fileName, "Night Sample.lrc")
         XCTAssertEqual(catalog.documents.map(\.name),
-                       ["Night Changes.lrc", "Night Changes.ttml", "Night Changes.yrc"])
+                       ["Night Sample.lrc", "Night Sample.ttml", "Night Sample.yrc"])
 
         let pinned = try await LyricsSidecarTargetPolicy.resolve(
-            for: song, using: fixture, request: .current(pinned: "Night Changes.ttml")
+            for: song, using: fixture, request: .current(pinned: "Night Sample.ttml")
         )
-        XCTAssertEqual(pinned.fileName, "Night Changes.ttml")
-        XCTAssertEqual(pinned.existingPath, "/Music/Night Changes.ttml")
+        XCTAssertEqual(pinned.fileName, "Night Sample.ttml")
+        XCTAssertEqual(pinned.existingPath, "/Music/Night Sample.ttml")
         XCTAssertEqual(pinned.existingSize, Int64(ttml.count))
 
         let named = try await LyricsSidecarTargetPolicy.resolve(
-            for: song, using: fixture, request: .named("Night Changes.yrc")
+            for: song, using: fixture, request: .named("Night Sample.yrc")
         )
         XCTAssertTrue(named.exists)
-        XCTAssertEqual(named.fileName, "Night Changes.yrc")
+        XCTAssertEqual(named.fileName, "Night Sample.yrc")
 
         let missing = try await LyricsSidecarTargetPolicy.resolve(
-            for: song, using: fixture, request: .named("Night Changes.qrc")
+            for: song, using: fixture, request: .named("Night Sample.qrc")
         )
         XCTAssertFalse(missing.exists)
     }
@@ -916,17 +916,17 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     @MainActor
     func testChineseLRCAppearsAfterOriginalWasCachedAndChecked() async throws {
         var song = song()
-        song.lyricsFileName = "/Music/Night Changes.lrc"
+        song.lyricsFileName = "/Music/Night Sample.lrc"
         let primary = "[00:02.00]Silver folds at dawn\n[00:08.00]Glass bells sail away"
         let (manager, store) = recheckFixture([
-            "Night Changes.lrc": Data(primary.utf8),
-            "Night Changes.zh.lrc": Data("[00:02.00]银光折入黎明\n[00:08.00]玻璃铃扬帆远去".utf8),
+            "Night Sample.lrc": Data(primary.utf8),
+            "Night Sample.zh.lrc": Data("[00:02.00]银光折入黎明\n[00:08.00]玻璃铃扬帆远去".utf8),
         ])
-        let cached = LyricsParser.parseDocument(primary, fileName: "Night Changes.lrc")
+        let cached = LyricsParser.parseDocument(primary, fileName: "Night Sample.lrc")
         let songID = song.id
         defer { Task { await store.invalidateCaches(forSongIDs: [songID]) } }
         _ = await store.cacheLyrics(cached, forSongID: songID, force: true)
-        await store.recordSourceRecheck(reference: "/Music/Night Changes.lrc", forSongID: songID)
+        await store.recordSourceRecheck(reference: "/Music/Night Sample.lrc", forSongID: songID)
         let refreshed = await LyricsLoader.recheckSourceDocument(for: song, sourceManager: manager, cachedDocument: cached)
         XCTAssertEqual(refreshed?.map { $0.manualTranslation?.text }, ["银光折入黎明", "玻璃铃扬帆远去"])
         let stored = await store.cachedLyrics(forSongID: songID)
@@ -936,27 +936,27 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
 
     func testSeveralFilesWithoutAPickReadTheFinerTimedOne() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc, "Night Changes.yrc": yrc])
+        let fixture = connector(["Night Sample.lrc": lrc, "Night Sample.yrc": yrc])
 
         // 没人选过: 逐字的 .yrc 胜过逐行的 .lrc, 播放、来源页与保存都按它。
         await LyricsLoader.refreshAutomaticDocumentPick(for: song, connector: fixture)
         XCTAssertEqual(
             LyricsDocumentPinStore.shared.effectiveFileName(forSongID: song.id),
-            "Night Changes.yrc"
+            "Night Sample.yrc"
         )
         XCTAssertNil(LyricsDocumentPinStore.shared.pinnedFileName(forSongID: song.id))
         let current = try await LyricsSidecarTargetPolicy.resolve(
             for: song, using: fixture, request: .current(for: song)
         )
-        XCTAssertEqual(current.fileName, "Night Changes.yrc")
+        XCTAssertEqual(current.fileName, "Night Sample.yrc")
 
         // 用户在来源页选了别的, 以用户的为准。
-        LyricsDocumentPinStore.shared.pin("Night Changes.lrc", forSongID: song.id)
+        LyricsDocumentPinStore.shared.pin("Night Sample.lrc", forSongID: song.id)
         defer { LyricsDocumentPinStore.shared.clearPin(forSongID: song.id) }
         let picked = try await LyricsSidecarTargetPolicy.resolve(
             for: song, using: fixture, request: .current(for: song)
         )
-        XCTAssertEqual(picked.fileName, "Night Changes.lrc")
+        XCTAssertEqual(picked.fileName, "Night Sample.lrc")
     }
 
     /// #208: 早先读标签存下的逐行内嵌歌词盖住了歌旁边的歌词文件, 只比时间轴粗细永远换不掉。
@@ -964,8 +964,8 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     @MainActor
     func testLineTimedEmbeddedCacheYieldsToTheReferencedFile() async throws {
         var song = song()
-        song.lyricsFileName = "/Music/Night Changes.lrc"
-        let (manager, store) = recheckFixture(["Night Changes.lrc": lrc])
+        song.lyricsFileName = "/Music/Night Sample.lrc"
+        let (manager, store) = recheckFixture(["Night Sample.lrc": lrc])
         let songID = song.id
         defer { Task { await store.invalidateCaches(forSongIDs: [songID]) } }
         let embedded = [LyricLine(timestamp: 3, text: "From the embedded tag")]
@@ -987,7 +987,7 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
     func testScrapedCacheOnlyYieldsToFinerTiming() async throws {
         var song = song()
         song.lyricsFileName = "\(song.id).json"
-        let (manager, store) = recheckFixture(["Night Changes.lrc": lrc])
+        let (manager, store) = recheckFixture(["Night Sample.lrc": lrc])
         let songID = song.id
         defer { Task { await store.invalidateCaches(forSongIDs: [songID]) } }
         let scraped = [LyricLine(timestamp: 3, text: "Scraped online")]
@@ -1014,16 +1014,16 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
 
     func testPickedReadOnlyFileNeverOverwritesAnotherSource() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.ttml": ttml, "Night Changes.yrc": yrc])
-        LyricsDocumentPinStore.shared.pin("Night Changes.yrc", forSongID: song.id)
+        let fixture = connector(["Night Sample.ttml": ttml, "Night Sample.yrc": yrc])
+        LyricsDocumentPinStore.shared.pin("Night Sample.yrc", forSongID: song.id)
         defer { LyricsDocumentPinStore.shared.clearPin(forSongID: song.id) }
 
         do {
             _ = try await SidecarWriteService.shared.preflightLyricsWrite(for: song, using: fixture)
             XCTFail("expected the replacement name to collide with the existing TTML")
         } catch let collision as LyricsSidecarReplacementCollision {
-            XCTAssertEqual(collision.documentName, "Night Changes.yrc")
-            XCTAssertEqual(collision.replacementName, "Night Changes.ttml")
+            XCTAssertEqual(collision.documentName, "Night Sample.yrc")
+            XCTAssertEqual(collision.replacementName, "Night Sample.ttml")
         }
         let written = await fixture.writtenPaths
         XCTAssertTrue(written.isEmpty)
@@ -1031,41 +1031,41 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
 
     func testPickedReadOnlyFileWithoutSiblingStillSavesBesideIt() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc, "Night Changes.yrc": yrc])
-        LyricsDocumentPinStore.shared.pin("Night Changes.yrc", forSongID: song.id)
+        let fixture = connector(["Night Sample.lrc": lrc, "Night Sample.yrc": yrc])
+        LyricsDocumentPinStore.shared.pin("Night Sample.yrc", forSongID: song.id)
         defer { LyricsDocumentPinStore.shared.clearPin(forSongID: song.id) }
 
         // `.yrc` is saved as `.ttml`; the `.lrc` is another name and stays out of it.
         let preflight = try await SidecarWriteService.shared.preflightLyricsWrite(for: song, using: fixture)
-        XCTAssertEqual(preflight.fileName, "Night Changes.ttml")
+        XCTAssertEqual(preflight.fileName, "Night Sample.ttml")
         XCTAssertFalse(preflight.replacesExistingFile)
         XCTAssertTrue(preflight.hasLyricsDocument)
     }
 
     func testRawSaveRewritesOnlyThatFileByteForByte() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc, "Night Changes.yrc": yrc])
+        let fixture = connector(["Night Sample.lrc": lrc, "Night Sample.yrc": yrc])
         let edited = Data("[1000,1500](1000,1500,0)Edited\n".utf8)
 
         let target = try await SidecarWriteService.shared.lyricsDocumentTarget(
-            named: "Night Changes.yrc", for: song, using: fixture
+            named: "Night Sample.yrc", for: song, using: fixture
         )
         let receipt = try await SidecarWriteService.shared.writeLyricsDocument(
             edited, to: target, expecting: yrc, using: fixture
         )
         XCTAssertEqual(receipt.readback, edited)
         let files = await fixture.files
-        XCTAssertEqual(files["Night Changes.yrc"], edited)
-        XCTAssertEqual(files["Night Changes.lrc"], lrc)
+        XCTAssertEqual(files["Night Sample.yrc"], edited)
+        XCTAssertEqual(files["Night Sample.lrc"], lrc)
         let written = await fixture.writtenPaths
-        XCTAssertEqual(written, ["/Music/Night Changes.yrc"])
+        XCTAssertEqual(written, ["/Music/Night Sample.yrc"])
     }
 
     func testRawSaveRefusesAFileChangedSinceItWasOpened() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.ttml": ttml])
+        let fixture = connector(["Night Sample.ttml": ttml])
         let target = try await SidecarWriteService.shared.lyricsDocumentTarget(
-            named: "Night Changes.ttml", for: song, using: fixture
+            named: "Night Sample.ttml", for: song, using: fixture
         )
         do {
             _ = try await SidecarWriteService.shared.writeLyricsDocument(
@@ -1073,7 +1073,7 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
             )
             XCTFail("expected a stale baseline to be refused")
         } catch SidecarWriteService.LyricsDocumentWriteError.changedElsewhere(let name) {
-            XCTAssertEqual(name, "Night Changes.ttml")
+            XCTAssertEqual(name, "Night Sample.ttml")
         }
         let written = await fixture.writtenPaths
         XCTAssertTrue(written.isEmpty)
@@ -1081,14 +1081,14 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
 
     func testRawSaveOfAVanishedFileIsRefused() async throws {
         let song = song()
-        let fixture = connector(["Night Changes.lrc": lrc])
+        let fixture = connector(["Night Sample.lrc": lrc])
         do {
             _ = try await SidecarWriteService.shared.lyricsDocumentTarget(
-                named: "Night Changes.ttml", for: song, using: fixture
+                named: "Night Sample.ttml", for: song, using: fixture
             )
             XCTFail("expected a missing file to be refused")
         } catch SidecarWriteService.LyricsDocumentWriteError.documentMissing(let name) {
-            XCTAssertEqual(name, "Night Changes.ttml")
+            XCTAssertEqual(name, "Night Sample.ttml")
         }
     }
 }
@@ -1407,12 +1407,12 @@ final class LyricsUserVersionTests: XCTestCase {
     }
 
     func testDeletingTheFileInUseSwitchesToTheNextOne() async throws {
-        let song = Song(id: "song-\(UUID().uuidString)", title: "Night Changes", fileFormat: .flac,
-                        filePath: "/Music/Night Changes.flac", sourceID: "source", fileSize: 1)
+        let song = Song(id: "song-\(UUID().uuidString)", title: "Night Sample", fileFormat: .flac,
+                        filePath: "/Music/Night Sample.flac", sourceID: "source", fileSize: 1)
         let lrc = Data("[00:01.00]From the LRC\n".utf8)
         let yrc = Data("[1000,1000](1000,1000,0)YRC\n".utf8)
         let fixture = LyricsDocumentFixtureConnector(directory: "/Music", files: [
-            "Night Changes.flac": Data([0]), "Night Changes.lrc": lrc, "Night Changes.yrc": yrc,
+            "Night Sample.flac": Data([0]), "Night Sample.lrc": lrc, "Night Sample.yrc": yrc,
         ])
         let source = MusicSource(id: "source", name: "Fixture", type: .webdav, host: "fixture.invalid")
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
@@ -1431,13 +1431,13 @@ final class LyricsUserVersionTests: XCTestCase {
         guard case .documents(let first) = await LyricsDocumentCatalog.load(
             for: song, sourceManager: manager, sourcesStore: sourcesStore
         ) else { return XCTFail("Expected the lyric files") }
-        let lrcEntry = try XCTUnwrap(first.entries.first { $0.name == "Night Changes.lrc" })
+        let lrcEntry = try XCTUnwrap(first.entries.first { $0.name == "Night Sample.lrc" })
         try await LyricsDocumentCatalog.activate(lrcEntry, for: song, sourceManager: manager)
         guard case .documents(let listed) = await LyricsDocumentCatalog.load(
             for: song, sourceManager: manager, sourcesStore: sourcesStore
         ) else { return XCTFail("Expected the lyric files") }
         let active = try XCTUnwrap(listed.entries.first { $0.isActive && $0.candidate == nil })
-        XCTAssertEqual(active.name, "Night Changes.lrc")
+        XCTAssertEqual(active.name, "Night Sample.lrc")
 
         let plan = await LyricsDocumentCatalog.deletionPlan(
             for: active, in: listed, song: song, sourceManager: manager
@@ -1451,8 +1451,8 @@ final class LyricsUserVersionTests: XCTestCase {
         XCTAssertTrue(outcome.succeeded, outcome.errorMessage ?? "")
         XCTAssertFalse(outcome.cleared)
         let files = await fixture.files
-        XCTAssertNil(files["Night Changes.lrc"])
-        XCTAssertEqual(files["Night Changes.yrc"], yrc)
+        XCTAssertNil(files["Night Sample.lrc"])
+        XCTAssertEqual(files["Night Sample.yrc"], yrc)
         let cached = await store.cachedLyrics(forSongID: song.id)
         XCTAssertEqual(cached?.map(\.text), ["YRC"])
     }
@@ -1558,11 +1558,11 @@ final class LyricsUserVersionTests: XCTestCase {
     }
 
     func testDeletingTheOnlyFileClearsInsteadOfRestoringIt() async throws {
-        let song = Song(id: "song-\(UUID().uuidString)", title: "Night Changes", fileFormat: .flac,
-                        filePath: "/Music/Night Changes.flac", sourceID: "source", fileSize: 1)
+        let song = Song(id: "song-\(UUID().uuidString)", title: "Night Sample", fileFormat: .flac,
+                        filePath: "/Music/Night Sample.flac", sourceID: "source", fileSize: 1)
         let lrc = Data("[00:01.00]Only file\n".utf8)
         let fixture = LyricsDocumentFixtureConnector(directory: "/Music", files: [
-            "Night Changes.flac": Data([0]), "Night Changes.lrc": lrc,
+            "Night Sample.flac": Data([0]), "Night Sample.lrc": lrc,
         ])
         let source = MusicSource(id: "source", name: "Fixture", type: .webdav, host: "fixture.invalid")
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
@@ -1580,7 +1580,7 @@ final class LyricsUserVersionTests: XCTestCase {
         guard case .documents(let first) = await LyricsDocumentCatalog.load(
             for: song, sourceManager: manager, sourcesStore: sourcesStore
         ) else { return XCTFail("Expected the lyric file") }
-        let lrcEntry = try XCTUnwrap(first.entries.first { $0.name == "Night Changes.lrc" })
+        let lrcEntry = try XCTUnwrap(first.entries.first { $0.name == "Night Sample.lrc" })
         try await LyricsDocumentCatalog.activate(lrcEntry, for: song, sourceManager: manager)
         guard case .documents(let listed) = await LyricsDocumentCatalog.load(
             for: song, sourceManager: manager, sourcesStore: sourcesStore

@@ -5,7 +5,7 @@ import Foundation
 /// apart from the rest, so the row reads "36 | 【神作｜宿环】".
 ///
 /// Only a number that a separator or an opening bracket closes off is split
-/// away. One that runs straight into the words ("3体", "1984") is part of
+/// away. One that runs straight into the words ("3楼", "3012") is part of
 /// the title, and a title that is nothing but a number stays whole.
 ///
 /// A compound number — numbers joined by a hyphen or a dot ("2-4 风起",

@@ -23,7 +23,7 @@ struct LibraryFolderCatalogSongOrderTests {
             var song = song
             song.albumTitle = rng.pick(["Blue", "blue", "Café", "Cafe\u{301}", "第一季", ""] as [String?] + [nil])
             song.albumID = song.albumTitle.map { "album-\($0)-\(rng.int(0...1))" }
-            song.artistName = rng.pick(["Ada", "ada", "Ben", "周杰伦", ""] as [String?] + [nil])
+            song.artistName = rng.pick(["Ada", "ada", "Ben", "陈试声", ""] as [String?] + [nil])
             song.genre = rng.pick(["Ambient", "Rock", "rock", "古典", "", "  "] as [String?] + [nil])
             song.dateAdded = Date(timeIntervalSince1970: Double(rng.int(0...5)))
             song.lastModified = rng.maybe(70) { Date(timeIntervalSince1970: Double($0.int(0...4))) }

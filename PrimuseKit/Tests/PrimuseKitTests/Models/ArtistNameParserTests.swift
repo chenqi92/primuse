@@ -3,10 +3,10 @@ import Testing
 @testable import PrimuseKit
 
 @Test func splitsDefaultSemicolonArtistText() {
-    let names = ArtistNameParser.names(rawName: "周杰伦; 潘儿")
+    let names = ArtistNameParser.names(rawName: "陈试声; 林测")
 
-    #expect(names == ["周杰伦", "潘儿"])
-    #expect(ArtistNameParser.displayName(rawName: "周杰伦; 潘儿") == "周杰伦 / 潘儿")
+    #expect(names == ["陈试声", "林测"])
+    #expect(ArtistNameParser.displayName(rawName: "陈试声; 林测") == "陈试声 / 林测")
 }
 
 @Test func acceptsFullWidthDefaultSeparatorAndDeduplicatesNames() {
@@ -16,13 +16,13 @@ import Testing
 }
 
 @Test func splitsDefaultSlashAndIdeographicCommaArtistText() {
-    #expect(ArtistNameParser.names(rawName: "周杰伦/费玉清") == ["周杰伦", "费玉清"])
-    #expect(ArtistNameParser.names(rawName: "周杰伦、费玉清") == ["周杰伦", "费玉清"])
+    #expect(ArtistNameParser.names(rawName: "陈试声/林试杰") == ["陈试声", "林试杰"])
+    #expect(ArtistNameParser.names(rawName: "陈试声、林试杰") == ["陈试声", "林试杰"])
 }
 
 @Test func defaultProtectedNameKeepsSlashedBandTogether() {
     #expect(ArtistNameParser.names(rawName: "AC/DC") == ["AC/DC"])
-    #expect(ArtistNameParser.names(rawName: "AC/DC/周杰伦") == ["AC/DC", "周杰伦"])
+    #expect(ArtistNameParser.names(rawName: "AC/DC/陈试声") == ["AC/DC", "陈试声"])
 }
 
 @Test func configuredSeparatorsMatchWidthVariants() {
@@ -31,8 +31,8 @@ import Testing
         protectedNames: [],
         displaySeparator: " / "
     )
-    #expect(ArtistNameParser.names(rawName: "蒋志光，罗大佑", configuration: configuration)
-        == ["蒋志光", "罗大佑"])
+    #expect(ArtistNameParser.names(rawName: "蒋试光，罗样佑", configuration: configuration)
+        == ["蒋试光", "罗样佑"])
     #expect(ArtistNameParser.names(rawName: "Artist＆Guest", configuration: configuration)
         == ["Artist", "Guest"])
     #expect(ArtistNameParser.names(rawName: "Ａ／Ｂ", configuration: configuration) == ["Ａ", "Ｂ"])
@@ -62,10 +62,10 @@ import Testing
 
 @Test func widthMatchingHonorsProtectedNamesAndUnconfiguredSymbols() {
     let configuration = ArtistNameConfiguration(
-        separators: ["&", ","], protectedNames: ["接个吻，开一枪"], displaySeparator: " / "
+        separators: ["&", ","], protectedNames: ["点个灯，划一船"], displaySeparator: " / "
     )
-    #expect(ArtistNameParser.names(rawName: "接个吻,开一枪＆Guest", configuration: configuration)
-        == ["接个吻,开一枪", "Guest"])
+    #expect(ArtistNameParser.names(rawName: "点个灯,划一船＆Guest", configuration: configuration)
+        == ["点个灯,划一船", "Guest"])
     #expect(ArtistNameParser.names(rawName: "Artist、Guest", configuration: configuration)
         == ["Artist、Guest"])
     #expect(ArtistNameParser.names(rawName: "Artist/Guest", configuration: configuration)
@@ -88,30 +88,30 @@ import Testing
     )
 
     let names = ArtistNameParser.names(
-        rawName: "AC/DC & Simon & Garfunkel",
-        sourceNames: ["AC/DC", "Simon & Garfunkel"],
+        rawName: "XY/ZW & Nora & The Samples",
+        sourceNames: ["XY/ZW", "Nora & The Samples"],
         configuration: configuration
     )
 
-    #expect(names == ["AC/DC", "Simon & Garfunkel"])
+    #expect(names == ["XY/ZW", "Nora & The Samples"])
     #expect(ArtistNameParser.displayName(
         rawName: nil,
-        sourceNames: ["AC/DC", "Simon & Garfunkel"],
+        sourceNames: ["XY/ZW", "Nora & The Samples"],
         configuration: configuration
-    ) == "AC/DC + Simon & Garfunkel")
+    ) == "XY/ZW + Nora & The Samples")
 }
 
 @Test func protectedNameWinsBeforeConfiguredSeparator() {
     let configuration = ArtistNameConfiguration(
         separators: ["/", ";"],
-        protectedNames: ["AC/DC"],
+        protectedNames: ["XY/ZW"],
         displaySeparator: " / "
     )
 
     #expect(ArtistNameParser.names(
-        rawName: "AC/DC; Guest",
+        rawName: "XY/ZW; Guest",
         configuration: configuration
-    ) == ["AC/DC", "Guest"])
+    ) == ["XY/ZW", "Guest"])
 }
 
 @Test func matchesLongestRuleFirstAndIgnoresEmptyFragments() {
@@ -143,12 +143,12 @@ import Testing
 @Test func artistConfigurationNormalizesAndRoundTrips() throws {
     let value = ArtistNameConfiguration(
         separators: [" ; ", ";", "；", ""],
-        protectedNames: [" AC/DC ", "ac/dc", ""],
+        protectedNames: [" XY/ZW ", "xy/zw", ""],
         displaySeparator: " · "
     ).normalized()
 
     #expect(value.separators == [";", "；"])
-    #expect(value.protectedNames == ["AC/DC"])
+    #expect(value.protectedNames == ["XY/ZW"])
     #expect(value.displaySeparator == " · ")
 
     let data = try JSONEncoder().encode(value)
@@ -168,7 +168,7 @@ import Testing
 }
 
 @Test func collaborationAlbumSettingDefaultsOnAndCanBeDisabledAndPersisted() throws {
-    let data = Data(#"{"schemaVersion":1,"separators":["|"],"protectedNames":["AC/DC"],"displaySeparator":" + "}"#.utf8)
+    let data = Data(#"{"schemaVersion":1,"separators":["|"],"protectedNames":["XY/ZW"],"displaySeparator":" + "}"#.utf8)
     var value = try JSONDecoder().decode(ArtistNameConfiguration.self, from: data)
     #expect(value.mergesCollaborativeAlbums)
     #expect(value.separators == ["|"])
@@ -177,13 +177,13 @@ import Testing
     let restored = try JSONDecoder().decode(ArtistNameConfiguration.self, from: value.encodedData())
     #expect(!restored.mergesCollaborativeAlbums)
     #expect(restored.cacheSignature != originalSignature)
-    #expect(restored.protectedNames == ["AC/DC"])
+    #expect(restored.protectedNames == ["XY/ZW"])
     value.mergesCollaborativeAlbums = true
     #expect(value.cacheSignature == originalSignature)
 }
 
 @Test func sameNamedAlbumSettingDefaultsOffAndInvalidatesCachedGrouping() throws {
-    let data = Data(#"{"schemaVersion":1,"separators":["|"],"protectedNames":["AC/DC"],"displaySeparator":" + ","mergesCollaborativeAlbums":true}"#.utf8)
+    let data = Data(#"{"schemaVersion":1,"separators":["|"],"protectedNames":["XY/ZW"],"displaySeparator":" + ","mergesCollaborativeAlbums":true}"#.utf8)
     var value = try JSONDecoder().decode(ArtistNameConfiguration.self, from: data)
     #expect(!value.mergesSameNamedAlbums)
     let originalSignature = value.cacheSignature

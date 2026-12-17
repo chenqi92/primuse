@@ -5,11 +5,11 @@ import Testing
 struct SiriMediaSearchResolverTests {
     @Test("Exact song title ranks ahead of longer variants")
     func exactSongWins() throws {
-        let exact = song(id: "exact", title: "晴天", artist: "周杰伦")
-        let live = song(id: "live", title: "晴天 Live", artist: "周杰伦")
+        let exact = song(id: "exact", title: "某首歌", artist: "陈试声")
+        let live = song(id: "live", title: "某首歌 Live", artist: "陈试声")
 
         let result = try #require(SiriMediaSearchResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .song, mediaName: "晴天"),
+            query: SiriMediaSearchQuery(kind: .song, mediaName: "某首歌"),
             songs: [live, exact]
         ))
 
@@ -20,14 +20,14 @@ struct SiriMediaSearchResolverTests {
 
     @Test("Artist constraint disambiguates songs with the same title")
     func artistConstraint() throws {
-        let first = song(id: "first", title: "唯一", artist: "王力宏")
-        let second = song(id: "second", title: "唯一", artist: "告五人")
+        let first = song(id: "first", title: "某一首歌", artist: "王试宏")
+        let second = song(id: "second", title: "某一首歌", artist: "测五人")
 
         let result = try #require(SiriMediaSearchResolver.resolve(
             query: SiriMediaSearchQuery(
                 kind: .song,
-                mediaName: "唯一",
-                artistName: "告五人"
+                mediaName: "某一首歌",
+                artistName: "测五人"
             ),
             songs: [first, second]
         ))
@@ -175,15 +175,15 @@ struct SiriMediaSearchResolverTests {
 
     @Test("Pinyin metadata can match a spoken Latin query")
     func pinyinMatch() throws {
-        var qingtian = song(id: "qingtian", title: "晴天", artist: "周杰伦")
-        qingtian.titlePinyin = "qing tian"
+        var moushouge = song(id: "moushouge", title: "某首歌", artist: "陈试声")
+        moushouge.titlePinyin = "mou shou ge"
 
         let result = try #require(SiriMediaSearchResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .song, mediaName: "qing tian"),
-            songs: [qingtian]
+            query: SiriMediaSearchQuery(kind: .song, mediaName: "mou shou ge"),
+            songs: [moushouge]
         ))
 
-        #expect(result.queue.map(\.id) == ["qingtian"])
+        #expect(result.queue.map(\.id) == ["moushouge"])
     }
 
     @Test("Play music without a name returns the playable library")
@@ -239,7 +239,7 @@ struct SiriMediaSearchResolverTests {
 
     @Test("Songs with several genres resolve under each one")
     func multiGenreSongsResolveUnderEachGenre() throws {
-        var both = song(id: "both", title: "Evil Food Eater Conchita")
+        var both = song(id: "both", title: "Placeholder Feast")
         both.genre = "J-Pop; Vocaloid"
         var jpop = song(id: "jpop", title: "Plain")
         jpop.genre = "J-Pop"
@@ -356,13 +356,13 @@ struct SiriMediaSearchResolverTests {
     func untypedRequestFindsBookBeforeItsChapters() throws {
         let music = [song(id: "music", title: "Dreams")]
         let chapters = [
-            song(id: "c1", title: "三体 第01集", album: "三体"),
-            song(id: "c2", title: "三体 第02集", album: "三体"),
+            song(id: "c1", title: "纸灯记 第01集", album: "纸灯记"),
+            song(id: "c2", title: "纸灯记 第02集", album: "纸灯记"),
         ]
-        let books = [SiriNamedMediaItem(id: "book", name: "三体")]
+        let books = [SiriNamedMediaItem(id: "book", name: "纸灯记")]
 
         let target = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "三体"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "纸灯记"),
             songs: music,
             radioItems: [],
             bookItems: books,
@@ -377,11 +377,11 @@ struct SiriMediaSearchResolverTests {
 
     @Test("Music answers a name first; a chapter title reaches the spoken-word items")
     func untypedRequestPrefersMusicOverSpokenWordItems() throws {
-        let music = [song(id: "music", title: "报菜名 (Live)")]
-        let pieces = [song(id: "piece", title: "报菜名", album: "相声集")]
+        let music = [song(id: "music", title: "讲纸船 (Live)")]
+        let pieces = [song(id: "piece", title: "讲纸船", album: "相声集")]
 
         let musicTarget = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "报菜名"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "讲纸船"),
             songs: music,
             radioItems: [],
             spokenWordCandidates: pieces
@@ -393,7 +393,7 @@ struct SiriMediaSearchResolverTests {
         #expect(songs.queue.first?.id == "music")
 
         let spokenTarget = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "报菜名"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "讲纸船"),
             songs: [],
             radioItems: [],
             spokenWordCandidates: pieces
@@ -407,11 +407,11 @@ struct SiriMediaSearchResolverTests {
 
     @Test("An exact book title beats a station whose name only starts with it")
     func untypedRequestSettlesStationAndBookByFit() throws {
-        let stations = [SiriNamedMediaItem(id: "station", name: "三体广播剧")]
-        let books = [SiriNamedMediaItem(id: "book", name: "三体")]
+        let stations = [SiriNamedMediaItem(id: "station", name: "纸灯记广播剧")]
+        let books = [SiriNamedMediaItem(id: "book", name: "纸灯记")]
 
         let target = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "三体"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "纸灯记"),
             songs: [],
             radioItems: stations,
             bookItems: books
@@ -422,7 +422,7 @@ struct SiriMediaSearchResolverTests {
         }
 
         let station = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "三体广播剧"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "纸灯记广播剧"),
             songs: [],
             radioItems: stations,
             bookItems: books
@@ -498,11 +498,11 @@ struct SiriMediaSearchResolverTests {
 
     @Test("The relaxed song tier still wins over a station that only resembles the name")
     func untypedRequestRelaxedSongBeatsWeakStation() throws {
-        let songs = [song(id: "mikham", title: "Mikham")]
-        let stations = [SiriNamedMediaItem(id: "station", name: "Best Play Mikham Hits")]
+        let songs = [song(id: "tesham", title: "Tesham")]
+        let stations = [SiriNamedMediaItem(id: "station", name: "Best Play Tesham Hits")]
 
         let target = try #require(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "play mikham"),
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "play tesham"),
             songs: songs,
             radioItems: stations
         ))
@@ -511,14 +511,14 @@ struct SiriMediaSearchResolverTests {
             Issue.record("expected a song, got \(target)")
             return
         }
-        #expect(resolution.queue.map(\.id) == ["mikham"])
+        #expect(resolution.queue.map(\.id) == ["tesham"])
     }
 
     @Test("A station that only resembles the name is offered for confirmation")
     func untypedRequestWeakStationNeedsConfirmation() throws {
         let target = try #require(SiriUntypedRequestResolver.resolve(
             query: SiriMediaSearchQuery(kind: .music, mediaName: "Classic"),
-            songs: [song(id: "other", title: "Yesterday")],
+            songs: [song(id: "other", title: "First Sample")],
             radioItems: [SiriNamedMediaItem(id: "station", name: "Smooth Classic Radio")]
         ))
 
@@ -533,22 +533,22 @@ struct SiriMediaSearchResolverTests {
     @Test("Nothing by that name resolves to nothing")
     func untypedRequestNoMatch() {
         #expect(SiriUntypedRequestResolver.resolve(
-            query: SiriMediaSearchQuery(kind: .music, mediaName: "Bohemian"),
-            songs: [song(id: "other", title: "Yesterday")],
+            query: SiriMediaSearchQuery(kind: .music, mediaName: "Placeholder"),
+            songs: [song(id: "other", title: "First Sample")],
             radioItems: [SiriNamedMediaItem(id: "station", name: "Jazz FM")]
         ) == nil)
     }
 
     @Test("Song tiers can be asked for separately")
     func songMatchTiers() {
-        let songs = [song(id: "mikham", title: "Mikham")]
-        let query = SiriMediaSearchQuery(kind: .song, mediaName: "play mikham")
+        let songs = [song(id: "tesham", title: "Tesham")]
+        let query = SiriMediaSearchQuery(kind: .song, mediaName: "play tesham")
 
         #expect(SiriMediaSearchResolver.resolve(query: query, songs: songs, songMatching: .strictOnly) == nil)
         #expect(SiriMediaSearchResolver.resolve(query: query, songs: songs, songMatching: .relaxedOnly)?
-            .queue.map(\.id) == ["mikham"])
+            .queue.map(\.id) == ["tesham"])
         #expect(SiriMediaSearchResolver.resolve(query: query, songs: songs)?
-            .queue.map(\.id) == ["mikham"])
+            .queue.map(\.id) == ["tesham"])
     }
 
     @Test("Requests that name nothing do not wait for the library during resolution")
@@ -556,11 +556,11 @@ struct SiriMediaSearchResolverTests {
         #expect(!SiriRequestNeeds.libraryForResolution(SiriMediaSearchQuery(kind: .music), identifiers: []))
         #expect(!SiriRequestNeeds.libraryForResolution(SiriMediaSearchQuery(kind: .album), identifiers: []))
         #expect(SiriRequestNeeds.libraryForResolution(
-            SiriMediaSearchQuery(kind: .music, mediaName: "晴天"),
+            SiriMediaSearchQuery(kind: .music, mediaName: "某首歌"),
             identifiers: []
         ))
         #expect(SiriRequestNeeds.libraryForResolution(
-            SiriMediaSearchQuery(kind: .album, mediaName: "范特西"),
+            SiriMediaSearchQuery(kind: .album, mediaName: "纸船集"),
             identifiers: []
         ))
         #expect(!SiriRequestNeeds.libraryForResolution(

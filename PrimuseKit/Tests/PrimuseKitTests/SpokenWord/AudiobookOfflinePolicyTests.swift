@@ -67,8 +67,8 @@ struct AudiobookOfflinePolicyTests {
     @Test("Records survive encoding and junk reads as none")
     func records() throws {
         let records = [
-            "book-1": AudiobookOfflinePolicy.Record(title: "三体", songIDs: ["s1", "s2"]),
-            "book-2": AudiobookOfflinePolicy.Record(title: "Dune", songIDs: []),
+            "book-1": AudiobookOfflinePolicy.Record(title: "雾港", songIDs: ["s1", "s2"]),
+            "book-2": AudiobookOfflinePolicy.Record(title: "Dustmere", songIDs: []),
         ]
         let data = try #require(AudiobookOfflinePolicy.encode(records))
         #expect(AudiobookOfflinePolicy.decode(data) == records)

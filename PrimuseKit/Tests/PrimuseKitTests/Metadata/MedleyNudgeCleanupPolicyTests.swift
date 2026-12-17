@@ -214,8 +214,8 @@ struct TagCleanupPolicyTests {
 
     @Test("Advertisement brackets are removed")
     func advertisements() {
-        let result = proposals([TagCleanupSong(id: "1", title: "晴天【www.music123.com】", artist: "周杰伦")])
-        #expect(result.contains { $0.field == .title && $0.newValue == "晴天" && $0.reason == .advertisement })
+        let result = proposals([TagCleanupSong(id: "1", title: "某首歌【www.music123.com】", artist: "陈试声")])
+        #expect(result.contains { $0.field == .title && $0.newValue == "某首歌" && $0.reason == .advertisement })
     }
 
     @Test("Ordinary brackets survive")
@@ -247,39 +247,39 @@ struct TagCleanupPolicyTests {
 
     @Test("A number that is the whole title is kept")
     func numericTitle() {
-        #expect(proposals([TagCleanupSong(id: "1", title: "1999", artist: "Prince")]).isEmpty)
-        #expect(proposals([TagCleanupSong(id: "1", title: "7 Rings", artist: "A", trackNumber: 1)]).isEmpty)
+        #expect(proposals([TagCleanupSong(id: "1", title: "1999", artist: "Nora Sample")]).isEmpty)
+        #expect(proposals([TagCleanupSong(id: "1", title: "7 Lanterns", artist: "A", trackNumber: 1)]).isEmpty)
     }
 
     @Test("Artist - Title is split when the artist is missing")
     func artistInTitle() {
-        let result = proposals([TagCleanupSong(id: "1", title: "Adele - Hello")])
+        let result = proposals([TagCleanupSong(id: "1", title: "Testora - Hello")])
         #expect(result.contains { $0.field == .title && $0.newValue == "Hello" })
-        #expect(result.contains { $0.field == .artist && $0.newValue == "Adele" })
+        #expect(result.contains { $0.field == .artist && $0.newValue == "Testora" })
     }
 
     @Test("A hyphen inside a name is not a separator, and a different artist blocks the split")
     func hyphenSafe() {
-        #expect(proposals([TagCleanupSong(id: "1", title: "Jay-Z Anthem", artist: "X")]).isEmpty)
+        #expect(proposals([TagCleanupSong(id: "1", title: "Tes-T Anthem", artist: "X")]).isEmpty)
         #expect(proposals([TagCleanupSong(id: "1", title: "Intro - Reprise", artist: "Band")]).isEmpty)
     }
 
     @Test("Album spellings that differ only by case unify to the common one")
     func unify() {
         let result = proposals([
-            TagCleanupSong(id: "1", title: "a", artist: "X", album: "Abbey Road"),
-            TagCleanupSong(id: "2", title: "b", artist: "X", album: "Abbey Road"),
-            TagCleanupSong(id: "3", title: "c", artist: "X", album: "abbey road"),
+            TagCleanupSong(id: "1", title: "a", artist: "X", album: "Paper Harbor"),
+            TagCleanupSong(id: "2", title: "b", artist: "X", album: "Paper Harbor"),
+            TagCleanupSong(id: "3", title: "c", artist: "X", album: "paper harbor"),
         ])
-        #expect(result == [TagCleanupProposal(songID: "3", field: .album, oldValue: "abbey road",
-                                              newValue: "Abbey Road", reason: .unifiedSpelling)])
+        #expect(result == [TagCleanupProposal(songID: "3", field: .album, oldValue: "paper harbor",
+                                              newValue: "Paper Harbor", reason: .unifiedSpelling)])
     }
 
     @Test("Different albums are never unified")
     func differentAlbums() {
         let result = proposals([
-            TagCleanupSong(id: "1", title: "a", artist: "X", album: "Help!"),
-            TagCleanupSong(id: "2", title: "b", artist: "X", album: "Help"),
+            TagCleanupSong(id: "1", title: "a", artist: "X", album: "Sample!"),
+            TagCleanupSong(id: "2", title: "b", artist: "X", album: "Sample"),
         ])
         #expect(result.isEmpty)
     }
@@ -301,47 +301,47 @@ struct TagCleanupPolicyTests {
     @Test("A title that repeats the artist is recovered from the file name")
     func titleFromFileName() {
         let result = proposals([TagCleanupSong(
-            id: "1", title: "王菲 (1)", artist: "王菲 (1)", album: "只爱陌生人",
-            fileName: "/Music/百年孤寂 - 王菲.mp3"
+            id: "1", title: "王样例 (1)", artist: "王样例 (1)", album: "某张专辑",
+            fileName: "/Music/纸船夜航 - 王样例.mp3"
         )])
         #expect(Set(result) == [
-            TagCleanupProposal(songID: "1", field: .title, oldValue: "王菲 (1)",
-                               newValue: "百年孤寂", reason: .titleFromFileName),
-            TagCleanupProposal(songID: "1", field: .artist, oldValue: "王菲 (1)",
-                               newValue: "王菲", reason: .copyCounter),
+            TagCleanupProposal(songID: "1", field: .title, oldValue: "王样例 (1)",
+                               newValue: "纸船夜航", reason: .titleFromFileName),
+            TagCleanupProposal(songID: "1", field: .artist, oldValue: "王样例 (1)",
+                               newValue: "王样例", reason: .copyCounter),
         ])
     }
 
     @Test("Without file name evidence a repeated title is only flagged")
     func repeatedTitleWithoutEvidence() {
-        let song = TagCleanupSong(id: "1", title: "王菲", artist: "王菲", fileName: "track.mp3")
+        let song = TagCleanupSong(id: "1", title: "王样例", artist: "王样例", fileName: "track.mp3")
         #expect(proposals([song]).isEmpty)
         #expect(TagCleanupPolicy.needsAttention(song))
         #expect(!TagCleanupPolicy.needsAttention(
-            TagCleanupSong(id: "2", title: "红豆", artist: "王菲", fileName: "红豆.mp3")
+            TagCleanupSong(id: "2", title: "试听", artist: "王样例", fileName: "试听.mp3")
         ))
     }
 
     @Test("A copy counter on the title goes when the file name has the bare title")
     func titleCopyCounter() {
         let result = proposals([TagCleanupSong(
-            id: "1", title: "红豆 (1)", artist: "王菲", fileName: "王菲 - 红豆.flac"
+            id: "1", title: "试听 (1)", artist: "王样例", fileName: "王样例 - 试听.flac"
         )])
-        #expect(result == [TagCleanupProposal(songID: "1", field: .title, oldValue: "红豆 (1)",
-                                              newValue: "红豆", reason: .copyCounter)])
+        #expect(result == [TagCleanupProposal(songID: "1", field: .title, oldValue: "试听 (1)",
+                                              newValue: "试听", reason: .copyCounter)])
         #expect(proposals([TagCleanupSong(
-            id: "2", title: "红豆 (1)", artist: "王菲", fileName: "红豆 (1).flac"
+            id: "2", title: "试听 (1)", artist: "王样例", fileName: "试听 (1).flac"
         )]).isEmpty)
     }
 
     @Test("An artist copy joins the plain spelling in the same selection, albums do not")
     func artistCopyCounterAcrossSelection() {
         let result = proposals([
-            TagCleanupSong(id: "1", title: "红豆", artist: "王菲", album: "Hits"),
-            TagCleanupSong(id: "2", title: "流年", artist: "王菲 (1)", album: "Hits (2)"),
+            TagCleanupSong(id: "1", title: "试听", artist: "王样例", album: "Hits"),
+            TagCleanupSong(id: "2", title: "某一首歌", artist: "王样例 (1)", album: "Hits (2)"),
         ])
-        #expect(result == [TagCleanupProposal(songID: "2", field: .artist, oldValue: "王菲 (1)",
-                                              newValue: "王菲", reason: .copyCounter)])
+        #expect(result == [TagCleanupProposal(songID: "2", field: .artist, oldValue: "王样例 (1)",
+                                              newValue: "王样例", reason: .copyCounter)])
         #expect(proposals([
             TagCleanupSong(id: "1", title: "Song", artist: "Band (1994)"),
             TagCleanupSong(id: "2", title: "Song 2", artist: "Band"),
@@ -374,8 +374,8 @@ struct TagCleanupPolicyTests {
 @Suite("Tag cleanup AI exchange")
 struct TagCleanupAIExchangeTests {
     private let songs = [
-        TagCleanupSong(id: "id-a", title: "hello world", artist: "adele", album: "25", year: 2015, trackNumber: 1, fileName: "01 Hello.flac"),
-        TagCleanupSong(id: "id-b", title: "When We Were Young", artist: "Adele", album: "25"),
+        TagCleanupSong(id: "id-a", title: "hello world", artist: "testora", album: "31", year: 2015, trackNumber: 1, fileName: "01 Hello.flac"),
+        TagCleanupSong(id: "id-b", title: "When The Tide Returns", artist: "Testora", album: "31"),
     ]
 
     @Test("The payload uses tokens, not song ids")
@@ -392,8 +392,8 @@ struct TagCleanupAIExchangeTests {
         let output = """
         Sure! {"changes":[
           {"id":"s0","field":"title","value":"Hello World","reason":"大小写"},
-          {"id":"s0","field":"artist","value":"Adele","reason":"与列表统一"},
-          {"id":"s1","field":"album","value":"25","reason":"no-op"},
+          {"id":"s0","field":"artist","value":"Testora","reason":"与列表统一"},
+          {"id":"s1","field":"album","value":"31","reason":"no-op"},
           {"id":"s9","field":"title","value":"x"},
           {"id":"s1","field":"mood","value":"sad"},
           {"id":"s0","field":"year","value":"99999"},

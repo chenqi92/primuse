@@ -20,10 +20,10 @@ struct AppleMusicCatalogContinuationPolicyTests {
 
     @Test("Song keys ignore case, width, accents and version notes")
     func songKeysIgnoreDecoration() {
-        #expect(Policy.songKey(title: "Café (Remastered 2011)", artist: "BEYONCÉ")
-            == Policy.songKey(title: "cafe", artist: "Beyonce"))
-        #expect(Policy.titleKey("晴天（Live）") == Policy.titleKey("晴天"))
-        #expect(Policy.titleKey("【MV】夜曲") == Policy.titleKey("夜曲"))
+        #expect(Policy.songKey(title: "Café (Remastered 2011)", artist: "TÉSTORA")
+            == Policy.songKey(title: "cafe", artist: "Testora"))
+        #expect(Policy.titleKey("某首歌（Live）") == Policy.titleKey("某首歌"))
+        #expect(Policy.titleKey("【MV】晚风") == Policy.titleKey("晚风"))
     }
 
     @Test("A title made only of brackets keeps its text")
@@ -34,28 +34,28 @@ struct AppleMusicCatalogContinuationPolicyTests {
     @Test("A Last.fm track matches the catalog result with the same title and artist")
     func matchesTitleAndArtist() {
         let results = [
-            Candidate(id: "1", title: "Hello", artist: "Lionel Richie"),
-            Candidate(id: "2", title: "Hello", artist: "Adele"),
+            Candidate(id: "1", title: "Hello", artist: "Kieran Vale"),
+            Candidate(id: "2", title: "Hello", artist: "Testora"),
         ]
-        #expect(Policy.matchIndex(title: "Hello", artist: "Adele", in: results) == 1)
+        #expect(Policy.matchIndex(title: "Hello", artist: "Testora", in: results) == 1)
     }
 
     @Test("A featured or joint credit still matches the lead artist")
     func jointCreditMatches() {
-        let results = [Candidate(id: "1", title: "Shallow", artist: "Lady Gaga & Bradley Cooper")]
-        #expect(Policy.matchIndex(title: "Shallow", artist: "Lady Gaga", in: results) == 0)
+        let results = [Candidate(id: "1", title: "Paper Tide", artist: "Nora Sample & Mira Sol")]
+        #expect(Policy.matchIndex(title: "Paper Tide", artist: "Nora Sample", in: results) == 0)
     }
 
     @Test("A result by another artist is never taken as the match")
     func otherArtistDoesNotMatch() {
-        let results = [Candidate(id: "1", title: "Hello", artist: "Lionel Richie")]
-        #expect(Policy.matchIndex(title: "Hello", artist: "Adele", in: results) == nil)
+        let results = [Candidate(id: "1", title: "Hello", artist: "Kieran Vale")]
+        #expect(Policy.matchIndex(title: "Hello", artist: "Testora", in: results) == nil)
     }
 
     @Test("A different title is never taken as the match")
     func otherTitleDoesNotMatch() {
-        let results = [Candidate(id: "1", title: "Someone Like You", artist: "Adele")]
-        #expect(Policy.matchIndex(title: "Hello", artist: "Adele", in: results) == nil)
+        let results = [Candidate(id: "1", title: "Placeholder Waltz", artist: "Testora")]
+        #expect(Policy.matchIndex(title: "Hello", artist: "Testora", in: results) == nil)
     }
 
     @Test("Last.fm matches come first, then artists' top songs in turns")
@@ -110,11 +110,11 @@ struct AppleMusicCatalogContinuationPolicyTests {
 
     @Test("An artist photo needs exactly one catalog artist with the same name")
     func artistPhotoMatchIsExactAndUnique() {
-        #expect(Policy.uniqueArtistMatchIndex(name: "Beyoncé", in: ["Destiny's Child", "BEYONCE"]) == 1)
-        #expect(Policy.uniqueArtistMatchIndex(name: "周杰伦", in: ["周杰伦 & 费玉清", "周杰伦"]) == 1)
+        #expect(Policy.uniqueArtistMatchIndex(name: "Téstora", in: ["Sample's Child", "TESTORA"]) == 1)
+        #expect(Policy.uniqueArtistMatchIndex(name: "陈试声", in: ["陈试声 & 费拟清", "陈试声"]) == 1)
         // 名字只是包含关系的不是同一位艺人。
-        #expect(Policy.uniqueArtistMatchIndex(name: "Jay", in: ["Jay Chou", "Jay-Z"]) == nil)
-        #expect(Policy.uniqueArtistMatchIndex(name: "陈", in: ["陈奕迅"]) == nil)
+        #expect(Policy.uniqueArtistMatchIndex(name: "Sean", in: ["Sean Tester", "Sean-T"]) == nil)
+        #expect(Policy.uniqueArtistMatchIndex(name: "林", in: ["林小测"]) == nil)
         // 同名的不止一位时分不清是谁。
         #expect(Policy.uniqueArtistMatchIndex(name: "Anna", in: ["Anna", "ANNA"]) == nil)
         #expect(Policy.uniqueArtistMatchIndex(name: "  ", in: [""]) == nil)

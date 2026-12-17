@@ -5,7 +5,7 @@ import Testing
 @Suite("Playlist CSV export")
 struct PlaylistCSVExportTests {
     @Test func plainFieldsStayAsTheyAre() {
-        #expect(PlaylistCSVExport.field("晴天") == "晴天")
+        #expect(PlaylistCSVExport.field("某首歌") == "某首歌")
         #expect(PlaylistCSVExport.field("") == "")
         #expect(PlaylistCSVExport.field(" leading and trailing ") == " leading and trailing ")
     }
@@ -31,12 +31,12 @@ struct PlaylistCSVExportTests {
 
     @Test func documentStartsWithTheUTF8ByteOrderMark() throws {
         let data = PlaylistCSVExport.document([
-            .init(title: "晴天", artist: "周杰伦", album: "叶惠美", duration: 269),
+            .init(title: "某首歌", artist: "陈试声", album: "某张专辑", duration: 269),
             .init(title: "He said \"hi\"", artist: "X", album: nil, duration: 60),
         ])
         #expect(data.prefix(3) == Data([0xEF, 0xBB, 0xBF]))
         let text = try #require(String(data: data.dropFirst(3), encoding: .utf8))
-        #expect(text == "Title,Artist,Album,Duration,ISRC\r\n晴天,周杰伦,叶惠美,269,\r\n\"He said \"\"hi\"\"\",X,,60,\r\n")
+        #expect(text == "Title,Artist,Album,Duration,ISRC\r\n某首歌,陈试声,某张专辑,269,\r\n\"He said \"\"hi\"\"\",X,,60,\r\n")
         // 只有表头的空歌单也是一份合法的表格。
         #expect(PlaylistCSVExport.document([]) == PlaylistCSVExport.byteOrderMark + Data("Title,Artist,Album,Duration,ISRC\r\n".utf8))
     }

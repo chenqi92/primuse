@@ -115,7 +115,7 @@ final class DLNAOpenHomeAndPrebufferTests: XCTestCase {
 
         // 3. Playlist:1 Insert two Hi-Res tracks, verify IdArray and ReadList
         let didl1 = """
-        &lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;1&quot;&gt;&lt;dc:title&gt;Prelude&lt;/dc:title&gt;&lt;upnp:artist&gt;Bach&lt;/upnp:artist&gt;&lt;res protocolInfo=&quot;http-get:*:audio/flac:*&quot; sampleFrequency=&quot;96000&quot; bitsPerSample=&quot;24&quot; duration=&quot;0:03:12&quot;&gt;http://127.0.0.1:59999/1.flac&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;
+        &lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;1&quot;&gt;&lt;dc:title&gt;Prelude&lt;/dc:title&gt;&lt;upnp:artist&gt;J. S. Muster&lt;/upnp:artist&gt;&lt;res protocolInfo=&quot;http-get:*:audio/flac:*&quot; sampleFrequency=&quot;96000&quot; bitsPerSample=&quot;24&quot; duration=&quot;0:03:12&quot;&gt;http://127.0.0.1:59999/1.flac&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;
         """
         let (ins1Code, ins1Body) = try await postSOAP(
             baseURL: baseURL,

@@ -18,21 +18,21 @@ struct ServerCatalogAlbumIdentityTests {
     @Test func extractsServerAlbumIdentifierFromCatalogReferenceOrFallbackAlbumID() {
         let withRef = Song(
             id: "s1",
-            title: "晴天",
+            title: "某首歌",
             albumID: "local-group-id",
-            albumTitle: "叶惠美",
+            albumTitle: "某张专辑",
             fileFormat: .mp3,
             filePath: "/items/101.mp3",
             sourceID: "emby-1",
-            serverCatalogAlbum: ServerCatalogAlbumReference(id: "alb-777", taggedArtist: "周杰伦")
+            serverCatalogAlbum: ServerCatalogAlbumReference(id: "alb-777", taggedArtist: "陈试声")
         )
         #expect(ServerCatalogAlbumIdentity.serverAlbumID(for: withRef) == "alb-777")
 
         let fallbackOnly = Song(
             id: "s2",
-            title: "以父之名",
+            title: "某一首歌",
             albumID: "alb-888",
-            albumTitle: "叶惠美",
+            albumTitle: "某张专辑",
             fileFormat: .mp3,
             filePath: "/songs/102.mp3",
             sourceID: "sub-1"

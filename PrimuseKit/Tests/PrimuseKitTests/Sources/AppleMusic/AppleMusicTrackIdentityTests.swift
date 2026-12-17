@@ -8,16 +8,16 @@ struct AppleMusicTrackIdentityTests {
         let library = AppleMusicTrackIdentity(
             itemID: "i.library-song",
             alternateIDs: ["1592372522"],
-            title: "变心的翅膀",
-            artist: "陈明真",
-            album: "变心的翅膀",
+            title: "试听的纸船",
+            artist: "陈样真",
+            album: "试听的纸船",
             duration: 256
         )
         let playback = AppleMusicTrackIdentity(
             itemID: "1592372522",
-            title: "變心的翅膀",
-            artist: "陳明真",
-            album: "變心的翅膀",
+            title: "試聽的紙船",
+            artist: "陳樣真",
+            album: "試聽的紙船",
             duration: 256
         )
 
@@ -31,16 +31,16 @@ struct AppleMusicTrackIdentityTests {
     func normalizesArtistPunctuation() {
         let library = AppleMusicTrackIdentity(
             itemID: "i.library-song",
-            title: "笨小孩",
-            artist: "刘德华, 吴宗宪 & 柯受良",
-            album: "The Melody Andy, Vol. 8",
+            title: "纸船谣",
+            artist: "刘拟声, 吴样宪 & 柯示良",
+            album: "The Melody Sample, Vol. 8",
             duration: 241
         )
         let playback = AppleMusicTrackIdentity(
             itemID: "catalog-song",
-            title: "笨小孩",
-            artist: "刘德华、吴宗宪、柯受良",
-            album: "The Melody Andy Vol. 8",
+            title: "纸船谣",
+            artist: "刘拟声、吴样宪、柯示良",
+            album: "The Melody Sample Vol. 8",
             duration: 241.4
         )
 

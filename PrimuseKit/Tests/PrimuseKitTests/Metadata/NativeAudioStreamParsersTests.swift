@@ -141,16 +141,16 @@ struct NativeAudioStreamParsersTests {
 
     @Test func aacMovieReportsAudioPropertiesAndITunesTags() throws {
         let cover = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
-        let items = textItem("\u{A9}nam", "晴天")
-            + textItem("\u{A9}ART", "周杰伦", "Lara")
-            + textItem("aART", "周杰伦")
-            + textItem("\u{A9}alb", "叶惠美")
+        let items = textItem("\u{A9}nam", "某首歌")
+            + textItem("\u{A9}ART", "陈试声", "Lara")
+            + textItem("aART", "陈试声")
+            + textItem("\u{A9}alb", "某张专辑")
             + textItem("\u{A9}day", "2003-07-31")
             + box("trkn", dataAtom(type: 0, Data([0, 0, 0, 3, 0, 11, 0, 0])))
             + box("disk", dataAtom(type: 0, Data([0, 0, 0, 1, 0, 2])))
             + box("gnre", dataAtom(type: 0, Data([0, 14])))
             + box("covr", dataAtom(type: 13, cover))
-            + textItem("\u{A9}lyr", "[00:01.00]故事的小黄花")
+            + textItem("\u{A9}lyr", "[00:01.00]河边的小纸灯")
         let data = movie(
             sampleEntry: audioSampleEntry("mp4a", rate: 44_100, child: esds(audioSpecificConfig: aacLC441)),
             udta: iTunesTags(items)
@@ -163,16 +163,16 @@ struct NativeAudioStreamParsersTests {
         #expect(parsed.bitDepth == nil)
         // 100 个样本 × 1000 字节 / 120 秒。
         #expect(parsed.averageBitRate == Int((100_000.0 * 8 / 120).rounded()))
-        #expect(parsed.titles == ["晴天"])
-        #expect(parsed.artists == ["周杰伦", "Lara"])
-        #expect(parsed.albumArtist == "周杰伦")
-        #expect(parsed.albumTitle == "叶惠美")
+        #expect(parsed.titles == ["某首歌"])
+        #expect(parsed.artists == ["陈试声", "Lara"])
+        #expect(parsed.albumArtist == "陈试声")
+        #expect(parsed.albumTitle == "某张专辑")
         #expect(parsed.releaseDate == "2003-07-31")
         #expect(parsed.trackNumber == 3)
         #expect(parsed.discNumber == 1)
         #expect(parsed.predefinedGenreCode == 14)
         #expect(parsed.coverArtData == cover)
-        #expect(parsed.lyrics == "[00:01.00]故事的小黄花")
+        #expect(parsed.lyrics == "[00:01.00]河边的小纸灯")
     }
 
     @Test func audioVividUsesTheConfigurationEvenWhenTheOuterHeaderSaysStereo16() throws {

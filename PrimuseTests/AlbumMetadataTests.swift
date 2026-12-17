@@ -133,8 +133,8 @@ final class AlbumMetadataTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = MusicLibrary.makePreparing(storageDirectory: directory)
         var local = song("local", title: "Intro", track: 1)
-        local.albumTitle = "The Dark Side of the Moon"
-        local.artistName = "Pink Floyd"
+        local.albumTitle = "The Quiet Side of the Harbor"
+        local.artistName = "Harbor Band"
         for size in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
             let window = try show(AlbumMetadataView(songs: [local]).environment(library), size: size)
             defer { window.isHidden = true; window.rootViewController = nil }

@@ -79,11 +79,11 @@ struct ScrapeApplyPolicyTests {
 
     @Test("Album completion in overwrite mode keeps a CUE track's identity")
     func cueIdentitySurvivesOverwrite() {
-        var original = fields(title: "Track 3", artist: "崔健", album: "红旗下的蛋", track: 3)
-        original.albumArtist = "崔健"
+        var original = fields(title: "Track 3", artist: "崔测", album: "某张专辑", track: 3)
+        original.albumArtist = "崔测"
         original.discNumber = 1
         var merged = original
-        merged.title = "红旗下的蛋 (Full Album)"
+        merged.title = "某张专辑 (Full Album)"
         merged.artist = "Various"
         merged.albumTitle = "Best Of"
         merged.albumArtist = "Various"
@@ -94,9 +94,9 @@ struct ScrapeApplyPolicyTests {
 
         let protected = ScrapeCueIdentityPolicy.protectingCueIdentity(merged, original: original)
         #expect(protected.title == "Track 3")
-        #expect(protected.artist == "崔健")
-        #expect(protected.albumTitle == "红旗下的蛋")
-        #expect(protected.albumArtist == "崔健")
+        #expect(protected.artist == "崔测")
+        #expect(protected.albumTitle == "某张专辑")
+        #expect(protected.albumArtist == "崔测")
         #expect(protected.trackNumber == 3)
         #expect(protected.discNumber == 1)
         #expect(protected.year == 1994)

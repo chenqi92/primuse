@@ -39,8 +39,8 @@ public enum PinyinTransformer {
         return value.isEmpty ? nil : value
     }
 
-    /// 拼音首字母缩写, 给"zjl"匹配"周杰伦"这种用法。
-    /// "周杰伦" → "zjl"; "Beyond 海阔天空" → "beyond hkts"。
+    /// 拼音首字母缩写, 给"css"匹配"陈试声"这种用法。
+    /// "陈试声" → "css"; "Testora 纸船夜航" → "tzcyh"。
     public static func initials(_ input: String) -> String? {
         guard let full = pinyin(input) else { return nil }
         let parts = full.split(separator: " ")

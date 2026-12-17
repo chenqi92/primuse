@@ -161,19 +161,19 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         XCTAssertEqual(page.songs.count, 2)
         let tagged = try XCTUnwrap(page.songs.first { $0.song.title == "Joint Track" }?.song)
         let untagged = try XCTUnwrap(page.songs.first { $0.song.title == "Untagged Cut" }?.song)
-        XCTAssertEqual(tagged.albumArtistName, "Bonez MC • RAF Camora")
-        XCTAssertEqual(tagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])
-        XCTAssertEqual(tagged.sourceArtistNames, ["Bonez MC", "RAF Camora"])
-        XCTAssertEqual(tagged.contentMetadata?.artistCredits?.compactMap(\.sourceArtistID), ["ar-bonez", "ar-raf"])
-        XCTAssertEqual(tagged.displayArtistName(), "Bonez MC • RAF Camora")
+        XCTAssertEqual(tagged.albumArtistName, "Testo MC • VZT Testora")
+        XCTAssertEqual(tagged.sourceAlbumArtistNames, ["Testo MC", "VZT Testora"])
+        XCTAssertEqual(tagged.sourceArtistNames, ["Testo MC", "VZT Testora"])
+        XCTAssertEqual(tagged.contentMetadata?.artistCredits?.compactMap(\.sourceArtistID), ["ar-testo", "ar-vzt"])
+        XCTAssertEqual(tagged.displayArtistName(), "Testo MC • VZT Testora")
 
         let enrichment = try await source.finishCatalogEnrichment(scanID: id, progress: nil)
         let enrichedTagged = try XCTUnwrap(enrichment?.applying(to: tagged))
         let enrichedUntagged = try XCTUnwrap(enrichment?.applying(to: untagged))
         XCTAssertEqual(enrichedTagged.contentMetadata?.artistCredits, tagged.contentMetadata?.artistCredits)
-        XCTAssertEqual(enrichedTagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])
-        XCTAssertEqual(enrichedUntagged.albumArtistName, "Bonez MC • RAF Camora")
-        XCTAssertEqual(enrichedUntagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])
+        XCTAssertEqual(enrichedTagged.sourceAlbumArtistNames, ["Testo MC", "VZT Testora"])
+        XCTAssertEqual(enrichedUntagged.albumArtistName, "Testo MC • VZT Testora")
+        XCTAssertEqual(enrichedUntagged.sourceAlbumArtistNames, ["Testo MC", "VZT Testora"])
         await source.endCatalogEnrichment(scanID: id)
     }
 
@@ -329,32 +329,32 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
             if multiAlbumArtists {
                 if albums {
                     body = ["searchResult3": ["album": offset == 0 ? [[
-                        "id": "pap-2",
-                        "name": "Palmen aus Plastik 2",
-                        "artist": "Bonez MC • RAF Camora",
-                        "artists": [["id": "ar-bonez", "name": "Bonez MC"], ["id": "ar-raf", "name": "RAF Camora"]],
+                        "id": "lap-2",
+                        "name": "Lampen aus Papier 2",
+                        "artist": "Testo MC • VZT Testora",
+                        "artists": [["id": "ar-testo", "name": "Testo MC"], ["id": "ar-vzt", "name": "VZT Testora"]],
                         "created": "2020-01-01T00:00:00Z"
                     ]] : []]]
                 } else {
                     body = ["searchResult3": ["song": offset == 0 ? [
                         [
                             "id": "song-joint",
-                            "albumId": "pap-2",
-                            "album": "Palmen aus Plastik 2",
+                            "albumId": "lap-2",
+                            "album": "Lampen aus Papier 2",
                             "title": "Joint Track",
-                            "artist": "Bonez MC • RAF Camora",
-                            "displayArtist": "Bonez MC • RAF Camora",
-                            "artists": [["id": "ar-bonez", "name": "Bonez MC"], ["id": "ar-raf", "name": "RAF Camora"]],
-                            "displayAlbumArtist": "Bonez MC • RAF Camora",
-                            "albumArtists": [["id": "ar-bonez", "name": "Bonez MC"], ["id": "ar-raf", "name": "RAF Camora"]],
+                            "artist": "Testo MC • VZT Testora",
+                            "displayArtist": "Testo MC • VZT Testora",
+                            "artists": [["id": "ar-testo", "name": "Testo MC"], ["id": "ar-vzt", "name": "VZT Testora"]],
+                            "displayAlbumArtist": "Testo MC • VZT Testora",
+                            "albumArtists": [["id": "ar-testo", "name": "Testo MC"], ["id": "ar-vzt", "name": "VZT Testora"]],
                             "suffix": "m4a"
                         ],
                         [
                             "id": "song-untagged",
-                            "albumId": "pap-2",
-                            "album": "Palmen aus Plastik 2",
+                            "albumId": "lap-2",
+                            "album": "Lampen aus Papier 2",
                             "title": "Untagged Cut",
-                            "artist": "Bonez MC",
+                            "artist": "Testo MC",
                             "suffix": "m4a"
                         ]
                     ] : []]]

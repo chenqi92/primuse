@@ -65,7 +65,7 @@ struct LibraryCatalogSourceFilesTests {
                 #expect(try catalog.songs(sourceID: sourceID, filePaths: [String]()) == [], "\(context): nothing listed")
 
                 // 「播放这个文件夹」。
-                for folder in ["/", "", "Music", "Music/晴天", "/abs", "/abs/path", "a", "a/", "nfs::server", "/nowhere"] {
+                for folder in ["/", "", "Music", "Music/某首歌", "/abs", "/abs/path", "a", "a/", "nfs::server", "/nowhere"] {
                     let rowids = try #require(try catalog.sourceFolderQueueRowids(sourceID: sourceID, folder: folder))
                     #expect(try catalog.songs(rowids: rowids).map(\.id) == Self.underFolder(songs, folder), "\(context): queue \(folder)")
                 }

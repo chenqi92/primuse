@@ -581,7 +581,7 @@ public enum LibraryInsightAIExchange {
         return paragraphs[0] + "\n" + paragraphs[1...].joined(separator: " ")
     }
 
-    /// 超长时截在 600 字以内最后一个句末;「.!?」后面要跟空白才算句末(「2.5」「Mr.Children」不算),
+    /// 超长时截在 600 字以内最后一个句末;「.!?」后面要跟空白才算句末(「2.5」「Mr.Lanterns」不算),
     /// 句末后紧跟的引号括号一并保留。没有句末就硬截并补「…」。
     private static func truncatedSummary(_ text: String) -> String {
         guard text.count > maximumSummaryLength else { return text }

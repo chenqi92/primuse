@@ -30,7 +30,7 @@ final class StreamingSnapshotReceiveTests: XCTestCase {
         index: Int,
         sourceID: String,
         albumTitle: String? = nil,
-        artistName: String = "周杰伦"
+        artistName: String = "陈试声"
     ) -> Song {
         let album = albumTitle ?? "专辑 \(index / 4)"
         return Song(

@@ -50,11 +50,11 @@ struct LyricsAPIServerPolicyRequestURLTests {
     @Test func encodesChineseTitle() throws {
         let url = try #require(LyricsAPIServerPolicy.requestURL(
             address: "https://example.com/api",
-            title: "晴天", artist: "周杰伦", album: nil, duration: nil
+            title: "某首歌", artist: "陈试声", album: nil, duration: nil
         ))
-        #expect(url.absoluteString.contains("title=%E6%99%B4%E5%A4%A9"))
-        #expect(items(url).first { $0.name == "title" }?.value == "晴天")
-        #expect(items(url).first { $0.name == "artist" }?.value == "周杰伦")
+        #expect(url.absoluteString.contains("title=%E6%9F%90%E9%A6%96%E6%AD%8C"))
+        #expect(items(url).first { $0.name == "title" }?.value == "某首歌")
+        #expect(items(url).first { $0.name == "artist" }?.value == "陈试声")
     }
 
     @Test func encodesPlusSign() throws {
@@ -199,7 +199,7 @@ struct LyricsAPIServerPolicyClassifyTests {
     // MARK: TTML 与逐字格式
 
     /// Apple / AMLL 风格：整份 TTML 只有一行。
-    private static let singleLineTTML = #"<?xml version="1.0" encoding="utf-8"?><tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:10.000" end="00:12.000" ttm:agent="v1"><span begin="00:10.000" end="00:11.000">故</span><span begin="00:11.000" end="00:12.000">事</span></p><p begin="00:13.000" end="00:15.000"><span begin="00:13.000" end="00:14.000">的</span><span begin="00:14.000" end="00:15.000">花</span></p></div></body></tt>"#
+    private static let singleLineTTML = #"<?xml version="1.0" encoding="utf-8"?><tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:10.000" end="00:12.000" ttm:agent="v1"><span begin="00:10.000" end="00:11.000">纸</span><span begin="00:11.000" end="00:12.000">船</span></p><p begin="00:13.000" end="00:15.000"><span begin="00:13.000" end="00:14.000">夜</span><span begin="00:14.000" end="00:15.000">航</span></p></div></body></tt>"#
 
     private static let yrcDocument = """
     {"t":0,"c":[{"tx":"作词: 某人"}]}
@@ -213,7 +213,7 @@ struct LyricsAPIServerPolicyClassifyTests {
         guard case .lyrics(let lrc?, _) = classified else { return }
         // 下游按内容认格式：放进 lrc 的 TTML 照样读成逐字歌词。
         let lines = LyricsContentParser.parseText(lrc)
-        #expect(lines.map(\.text) == ["故事", "的花"])
+        #expect(lines.map(\.text) == ["纸船", "夜航"])
         #expect(LyricsTimingLevel(lines: lines) == .word)
     }
 

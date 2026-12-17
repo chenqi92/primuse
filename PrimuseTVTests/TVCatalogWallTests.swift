@@ -35,9 +35,9 @@ final class TVCatalogWallTests: XCTestCase {
             deferredMaintenanceAllowed: { true },
             catalogMirroring: .enabled(startDelay: .zero)
         )
-        let artists = ["周杰伦", "Beyond", "beyond", "陈奕迅", "Ólafur Arnalds", "", "AC/DC", "王菲"]
-        let titles = ["晴天", "Love", "北京", "Zebra", "七里香", "apple", "10", "Ångström", "夜曲"]
-        let songTitles = ["晴天", "love", "Love", "", "北京", "zebra", "七里香", "Apple", "10 Days", "Ångström", "夜曲"]
+        let artists = ["陈试声", "Testora", "testora", "林小测", "Ólöf Testdóttir", "", "AC/DC", "王样例"]
+        let titles = ["某首歌", "Love", "北京", "Zebra", "灯塔", "apple", "10", "Ångström", "晚风"]
+        let songTitles = ["某首歌", "love", "Love", "", "北京", "zebra", "灯塔", "Apple", "10 Days", "Ångström", "晚风"]
         var songs: [Song] = []
         for index in 0..<300 {
             let artist = distinctCollections ? "Artist \(index)" : artists[index % artists.count]
@@ -237,8 +237,8 @@ final class TVCatalogWallTests: XCTestCase {
                      fileFormat: .flac, filePath: "/Music/B/02.flac", sourceID: "tv-smb"),
                 Song(id: "s-3", title: "Subsonic Song", albumTitle: "Nav", artistName: "Band", duration: 210,
                      fileFormat: .mp3, filePath: "/songs/3", sourceID: "tv-nav"),
-                Song(id: "b-1", title: "Chapter 1", albumTitle: "Dune", artistName: "Reader", duration: 900,
-                     fileFormat: .m4a, filePath: "/items/dune/01.m4b", sourceID: "tv-abs"),
+                Song(id: "b-1", title: "Chapter 1", albumTitle: "Sample Chronicle", artistName: "Reader", duration: 900,
+                     fileFormat: .m4a, filePath: "/items/sample-chronicle/01.m4b", sourceID: "tv-abs"),
             ], affectedSourceIDs: ["tv-smb", "tv-nav", "tv-abs"])
             guard case .success = await seed.persistNowAndWait() else {
                 return XCTFail("Failed to persist TV seed library")

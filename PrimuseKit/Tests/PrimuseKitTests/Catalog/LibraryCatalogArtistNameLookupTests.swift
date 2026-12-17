@@ -40,10 +40,10 @@ struct LibraryCatalogArtistNameLookupTests {
     func batchedLookupMatchesVisibleArtistsInOrder() throws {
         let temporary = try TemporaryCatalog()
         try temporary.catalog.apply(upserts: [
-            Self.makeSong(id: "s1", artist: "Nirvana"),
-            Self.makeSong(id: "s2", artist: "Björk"),
-            Self.makeSong(id: "s3", artist: "Kurt Cobain"),
-            Self.makeSong(id: "s4", artist: "Dave Grohl"),
+            Self.makeSong(id: "s1", artist: "Harbor Band"),
+            Self.makeSong(id: "s2", artist: "Sjöla"),
+            Self.makeSong(id: "s3", artist: "Kieran Vale"),
+            Self.makeSong(id: "s4", artist: "Mira Sol"),
             Self.makeSong(id: "s5", artist: "Hidden Band", sourceID: "B"),
             Self.makeSong(id: "s6", artist: "Podcast Host", sourceID: "A", genre: "Podcast"),
             Self.makeSong(id: "s7", artist: "Various Artists"),
@@ -52,39 +52,39 @@ struct LibraryCatalogArtistNameLookupTests {
         try temporary.catalog.setSourceEnabled(false, sourceID: "B")
 
         let seed = try #require(try temporary.catalog.visibleArtist(
-            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Nirvana"))
+            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Harbor Band"))
         ))
 
         let matches = try temporary.catalog.matchingVisibleArtists(
             candidateNames: [
-                "Nirvana",
+                "Harbor Band",
                 "Not In Library",
-                "  kurt   cobain  ",
+                "  kieran   vale  ",
                 "Hidden Band",
                 "Podcast Host",
                 "Various Artists",
                 "Unknown Artist",
-                "bjork",
-                "BJÖRK",
-                "DAVE GROHL",
+                "sjola",
+                "SJÖLA",
+                "MIRA SOL",
             ],
             excludingArtistID: seed.id,
             excludingArtistName: seed.name,
             limit: 12
         )
 
-        #expect(matches.map(\.name) == ["Kurt Cobain", "Björk", "Dave Grohl"])
+        #expect(matches.map(\.name) == ["Kieran Vale", "Sjöla", "Mira Sol"])
         for artist in matches {
             #expect(try temporary.catalog.visibleArtist(id: artist.id) == artist)
         }
 
         let limited = try temporary.catalog.matchingVisibleArtists(
-            candidateNames: ["Kurt Cobain", "bjork", "Dave Grohl"],
+            candidateNames: ["Kieran Vale", "sjola", "Mira Sol"],
             excludingArtistID: seed.id,
             excludingArtistName: seed.name,
             limit: 2
         )
-        #expect(limited.map(\.name) == ["Kurt Cobain", "Björk"])
+        #expect(limited.map(\.name) == ["Kieran Vale", "Sjöla"])
     }
 
     @Test("Batched lookup caps candidate processing at 50 and runs a single index-backed query")

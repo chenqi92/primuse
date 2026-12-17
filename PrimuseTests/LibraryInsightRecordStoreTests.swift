@@ -20,8 +20,8 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         LibraryInsightRecord(
             id: "album-intro-test",
             kind: .album,
-            albumTitle: "First Love",
-            artistName: "Utada",
+            albumTitle: "First Sample",
+            artistName: "Tameshi",
             summary: deleted ? "" : summary,
             tags: deleted ? [] : ["Pop"],
             isUserEdited: true,
@@ -118,14 +118,14 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         sourcesStore.add(subsonicSource)
         let connector = StubInsightConnector(
             sourceID: subsonicSource.id,
-            subsonicBiography: "<p>宇多田光，创作歌手。</p><a href=\"https://www.last.fm\">Read more on Last.fm</a>"
+            subsonicBiography: "<p>试野歌，创作歌手。</p><a href=\"https://www.last.fm\">Read more on Last.fm</a>"
         )
         let sourceManager = SourceManager(
             sourcesProvider: { [subsonicSource] },
             connectorFactory: { _ in connector }
         )
 
-        let subject = LibraryInsightSubject.artist(name: "宇多田ヒカル", genres: [], albums: [], tracks: [])
+        let subject = LibraryInsightSubject.artist(name: "試野うた", genres: [], albums: [], tracks: [])
         let store = LibraryInsightStore.shared
         let emptyKey = LibraryInsightWriteback.importTaskKey(for: subject, store: store, songs: [])
 
@@ -144,9 +144,9 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
 
         // Off-main song read completes and delivers the artist's tracks.
         let song = Song(
-            id: "song-utada-1",
-            title: "First Love",
-            artistName: "宇多田ヒカル",
+            id: "song-shino-1",
+            title: "First Sample",
+            artistName: "試野うた",
             duration: 257,
             fileFormat: .flac,
             filePath: "subsonic://track-1",
@@ -165,7 +165,7 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         )
 
         let imported = try XCTUnwrap(store.record(for: subject, in: library))
-        XCTAssertEqual(imported.summary, "宇多田光，创作歌手。")
+        XCTAssertEqual(imported.summary, "试野歌，创作歌手。")
         XCTAssertEqual(imported.importedFrom, "Navidrome")
         let finalReads = await connector.subsonicReadCount
         XCTAssertEqual(finalReads, 1)
@@ -192,11 +192,11 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
             sourcesProvider: { [source] },
             connectorFactory: { _ in connector }
         )
-        let subject = LibraryInsightSubject.artist(name: "サカナクション", genres: [], albums: [], tracks: [])
+        let subject = LibraryInsightSubject.artist(name: "テストラ", genres: [], albums: [], tracks: [])
         let song = Song(
-            id: "song-sakanaction-1",
-            title: "新宝島",
-            artistName: "サカナクション",
+            id: "song-testora-1",
+            title: "試し島",
+            artistName: "テストラ",
             duration: 305,
             fileFormat: .flac,
             filePath: "jellyfin://item-1",
@@ -251,11 +251,11 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
             connectorFactory: { $0.id == emptySource.id ? emptyConnector : richConnector }
         )
 
-        let subject = LibraryInsightSubject.artist(name: "椎名林檎", genres: [], albums: [], tracks: [])
+        let subject = LibraryInsightSubject.artist(name: "試野ゆき", genres: [], albums: [], tracks: [])
         let firstSong = Song(
-            id: "song-ringo-1",
-            title: "丸の内サディスティック",
-            artistName: "椎名林檎",
+            id: "song-yuki-1",
+            title: "紙船サンプル",
+            artistName: "試野ゆき",
             duration: 235,
             fileFormat: .flac,
             filePath: "subsonic://a-1",
@@ -272,9 +272,9 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         XCTAssertNil(LibraryInsightStore.shared.record(for: subject, in: library))
 
         let secondSong = Song(
-            id: "song-ringo-2",
-            title: "ギブス",
-            artistName: "椎名林檎",
+            id: "song-yuki-2",
+            title: "ためし",
+            artistName: "試野ゆき",
             duration: 328,
             fileFormat: .flac,
             filePath: "subsonic://b-1",
@@ -337,7 +337,7 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
 
         let connector = StubInsightConnector(
             sourceID: source.id,
-            mediaServerOverview: "Utada Hikaru's debut studio album released in 1999."
+            mediaServerOverview: "Tameshi Uta's debut studio album released in 1999."
         )
         let sourceManager = SourceManager(
             sourcesProvider: { [source] },
@@ -345,14 +345,14 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         )
 
         let subject = LibraryInsightBatchItem.album(
-            Album(id: "album-first-love", title: "First Love", artistName: "Utada")
+            Album(id: "album-first-sample", title: "First Sample", artistName: "Tameshi")
         ).subject
         let track = Song(
             id: "jf-album-track-1",
-            title: "Automatic",
-            albumTitle: "First Love",
-            artistName: "Utada",
-            albumArtistName: "Utada",
+            title: "Second Sample",
+            albumTitle: "First Sample",
+            artistName: "Tameshi",
+            albumArtistName: "Tameshi",
             duration: 312,
             fileFormat: .flac,
             filePath: "item-album-track-1",
@@ -386,7 +386,7 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         let recordID = LibraryInsightStore.shared.recordID(for: subject)
         XCTAssertEqual(
             library.storedLibraryInsightRecord(id: recordID)?.summary,
-            "Utada Hikaru's debut studio album released in 1999."
+            "Tameshi Uta's debut studio album released in 1999."
         )
         await library.catalogHost?.mirror.stop()
     }
@@ -398,13 +398,13 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
         let library = MusicLibrary(storageDirectory: directory)
         let playingSong = Song(
             id: "restored-song-1",
-            title: "First Love",
-            albumTitle: "First Love",
-            artistName: "Utada",
-            albumArtistName: "Utada",
+            title: "First Sample",
+            albumTitle: "First Sample",
+            artistName: "Tameshi",
+            albumArtistName: "Tameshi",
             duration: 257,
             fileFormat: .flac,
-            filePath: "/music/first-love.flac",
+            filePath: "/music/first-sample.flac",
             sourceID: "local-1"
         )
 
@@ -433,8 +433,8 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
 
-        XCTAssertEqual(recorder.links.album?.title, "First Love")
-        XCTAssertEqual(recorder.links.artists.map(\.name), ["Utada"])
+        XCTAssertEqual(recorder.links.album?.title, "First Sample")
+        XCTAssertEqual(recorder.links.artists.map(\.name), ["Tameshi"])
         await library.catalogHost?.mirror.stop()
     }
 }

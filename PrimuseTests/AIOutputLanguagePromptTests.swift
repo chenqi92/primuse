@@ -21,8 +21,8 @@ final class AIOutputLanguagePromptTests: XCTestCase {
             languageCode: "es",
             preferences: [],
             candidates: [
-                AIRecommendationCandidate(songID: "song-0", title: "Mi patria en mis zapatos", artist: "El Último de la Fila"),
-                AIRecommendationCandidate(songID: "song-1", title: "No es extraño", artist: "Burning"),
+                AIRecommendationCandidate(songID: "song-0", title: "Mi muestra en la ventana", artist: "La Muestra Única"),
+                AIRecommendationCandidate(songID: "song-1", title: "Un sueño de prueba", artist: "Don Prueba"),
             ],
             maximumResults: 2,
             minimumResults: 1

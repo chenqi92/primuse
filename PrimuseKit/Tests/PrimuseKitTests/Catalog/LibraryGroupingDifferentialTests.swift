@@ -367,29 +367,29 @@ struct LibraryGroupingDifferentialTests {
     // MARK: - Random library operations
 
     static let sources = ["nas", "smb", "server", "drive", "local"]
-    static let albumTitles = ["鸣潮 原声带", "Greatest Hits", "Greatest Hits ", "greatest hits", "叶惠美", "OST", "Live", "Dune 01", "三体 第12集", "Untitled",
-                              "Summer (EP)", "Hits - Single", "Live at Budokan", "十周年演唱会"]
+    static let albumTitles = ["纸船夜航 原声带", "Greatest Hits", "Greatest Hits ", "greatest hits", "晨光集", "OST", "Live", "Paperhaven 01", "纸灯记 第12集", "Untitled",
+                              "Summer (EP)", "Hits - Single", "Live at Harbor Hall", "十周年演唱会"]
     /// 发行类型标签(RC-a):认得出的、认不出的、空的、两种并存的。
     static let releaseTypes = ["Album", "Single", "EP", "Live", "单曲", "Compilation", "", "album; live", "迷你专辑"]
     static let artistPool = [
-        "周杰伦", "Taylor Swift", "RAF Camora", "RAF Camora feat. Bonez MC", "Bonez MC", "A & B", "A", "B",
-        "陈奕迅;王菲", "王菲", "AC/DC", "Various Artists", "鸣潮先约电台", "Composer Y", "Label X", "Artist C", "",
+        "陈试声", "Nora Sample", "QRV Testa", "QRV Testa feat. Testez MC", "Testez MC", "A & B", "A", "B",
+        "林小测;王样例", "王样例", "AC/DC", "Various Artists", "纸船夜航电台", "Composer Y", "Label X", "Artist C", "",
         // 同一个艺人(分组键相同)的不同写法:艺人名取首次署名的写法。
-        "taylor swift", "TAYLOR  SWIFT", "Ｂｏｎｅｚ MC", "Beyoncé", "Beyonce", "王菲 & 陈奕迅",
+        "nora sample", "NORA  SAMPLE", "Ｔｅｓｔｅｚ MC", "Téstora", "Testora", "王样例 & 林小测",
     ]
 
     /// 艺人图:普通文件名,或扫描生成的「自动艺人图」(按艺人名给图;合唱曲给每个艺人各一张)。
     static func artistArtwork(_ rng: inout CatalogTestRandom) -> String? {
         guard rng.chance(25) else { return nil }
         if rng.chance(40) { return "artist\(rng.int(0...2)).jpg" }
-        let names = (0..<rng.int(1...3)).map { _ in rng.pick(["Taylor Swift", "王菲", "Bonez MC", "A", "B", "Beyonce", "nobody"]) }
+        let names = (0..<rng.int(1...3)).map { _ in rng.pick(["Nora Sample", "王样例", "Testez MC", "A", "B", "Testora", "nobody"]) }
         return AutomaticArtistArtworkReference.make(entries: names.map { name in
             .init(normalizedArtistName: SourceArtistArtworkCatalog.normalizedArtistName(name),
                   reference: "auto/\(name).jpg", cacheDiscriminator: "c\(rng.int(0...3))")
         })
     }
     static let genrePool = ["Pop", "Rock/Pop", "Jazz; Blues", "有声书", "Audiobook", "Podcast", "Ambient", "相声", "pop", "Ｐｏｐ"]
-    static let directories = ["Music/OST", "Music/OST/CD 2", "Music/Pop", "Music/Hits", "有声书/三体", "有声书/Dune", "", "Music"]
+    static let directories = ["Music/OST", "Music/OST/CD 2", "Music/Pop", "Music/Hits", "有声书/纸灯记", "有声书/Paperhaven", "", "Music"]
 
     static func makeSong(_ rng: inout CatalogTestRandom, serial: Int, configuration: LibraryGroupingConfiguration) -> Song {
         let source = rng.pick(sources)
@@ -776,23 +776,23 @@ struct LibraryGroupingDifferentialTests {
     @Test("#470: structured multi-album-artist collaborations match the reference across incremental apply and rebuild")
     func structuredMultiAlbumArtists() throws {
         try Self.scenario([
-            Self.song("1", source: "subsonic", path: "/songs/1", album: "Palmen aus Plastik 2",
-                      artist: "Bonez MC • RAF Camora", albumArtist: "Bonez MC • RAF Camora",
-                      sourceArtists: ["Bonez MC", "RAF Camora"],
-                      sourceAlbumArtists: ["Bonez MC", "RAF Camora"],
+            Self.song("1", source: "subsonic", path: "/songs/1", album: "Muster aus Papier 2",
+                      artist: "Testez MC • QRV Testa", albumArtist: "Testez MC • QRV Testa",
+                      sourceArtists: ["Testez MC", "QRV Testa"],
+                      sourceAlbumArtists: ["Testez MC", "QRV Testa"],
                       year: 2018, track: 1,
-                      server: .init(id: "pap-2", taggedArtist: "Bonez MC • RAF Camora")),
-            Self.song("2", source: "subsonic", path: "/songs/2", album: "Palmen aus Plastik 2",
-                      artist: "Bonez MC", albumArtist: "Bonez MC • RAF Camora",
-                      sourceAlbumArtists: ["Bonez MC", "RAF Camora"],
+                      server: .init(id: "map-2", taggedArtist: "Testez MC • QRV Testa")),
+            Self.song("2", source: "subsonic", path: "/songs/2", album: "Muster aus Papier 2",
+                      artist: "Testez MC", albumArtist: "Testez MC • QRV Testa",
+                      sourceAlbumArtists: ["Testez MC", "QRV Testa"],
                       year: 2018, track: 2,
-                      server: .init(id: "pap-2", taggedArtist: "Bonez MC • RAF Camora")),
-            Self.song("3", source: "subsonic", path: "/songs/3", album: "Palmen aus Plastik 2",
-                      artist: "Bonez MC • RAF Camora • Gzuz", albumArtist: "Bonez MC • RAF Camora",
-                      sourceArtists: ["Bonez MC", "RAF Camora", "Gzuz"],
-                      sourceAlbumArtists: ["Bonez MC", "RAF Camora"],
+                      server: .init(id: "map-2", taggedArtist: "Testez MC • QRV Testa")),
+            Self.song("3", source: "subsonic", path: "/songs/3", album: "Muster aus Papier 2",
+                      artist: "Testez MC • QRV Testa • Zesto", albumArtist: "Testez MC • QRV Testa",
+                      sourceArtists: ["Testez MC", "QRV Testa", "Zesto"],
+                      sourceAlbumArtists: ["Testez MC", "QRV Testa"],
                       year: 2018, track: 3,
-                      server: .init(id: "pap-2", taggedArtist: "Bonez MC • RAF Camora")),
+                      server: .init(id: "map-2", taggedArtist: "Testez MC • QRV Testa")),
             Self.song("4", source: "nas", path: "/ost/1.flac", album: "OST", artist: "Composer A",
                       albumArtist: "Various Artists", track: 1),
             Self.song("5", source: "nas", path: "/ost/2.flac", album: "OST", artist: "Composer B & C",
@@ -805,9 +805,9 @@ struct LibraryGroupingDifferentialTests {
     @Test("OST folder: untagged siblings adopt the explicit album artist; the majority absorbs the minority")
     func ostFolder() throws {
         try Self.scenario([
-            Self.song("1", path: "/music/ost/1.flac", album: "鸣潮 原声带", artist: "鸣潮先约电台", albumArtist: "鸣潮先约电台"),
-            Self.song("2", path: "/music/ost/2.flac", album: "鸣潮 原声带", artist: "Composer Y"),
-            Self.song("3", path: "/music/ost/3.flac", album: "鸣潮 原声带", artist: "Composer Z"),
+            Self.song("1", path: "/music/ost/1.flac", album: "纸船夜航 原声带", artist: "纸船夜航电台", albumArtist: "纸船夜航电台"),
+            Self.song("2", path: "/music/ost/2.flac", album: "纸船夜航 原声带", artist: "Composer Y"),
+            Self.song("3", path: "/music/ost/3.flac", album: "纸船夜航 原声带", artist: "Composer Z"),
             Self.song("4", path: "/music/other/4.flac", album: "别的专辑", artist: "别人"),
             Self.song("5", path: "/music/vote/5.flac", album: "Vote", artist: "Main"),
             Self.song("6", path: "/music/vote/6.flac", album: "Vote", artist: "Main"),
@@ -818,22 +818,22 @@ struct LibraryGroupingDifferentialTests {
     @Test("Flat server source: one explicit tag decides; a different year stays apart; duets fold")
     func flatSource() throws {
         try Self.scenario([
-            Self.song("1", source: "server", path: "/songs", album: "纵横四海", artist: "A", albumArtist: "Label X", year: 2021, track: 1),
-            Self.song("2", source: "server", path: "/songs", album: "纵横四海", artist: "B", year: 2021, track: 2),
-            Self.song("3", source: "server", path: "/songs", album: "纵横四海", artist: "C", year: 1999, track: 1),
-            Self.song("4", source: "server", path: "/songs", album: "Duets", artist: "RAF Camora", track: 1),
-            Self.song("5", source: "server", path: "/songs", album: "Duets", artist: "RAF Camora feat. Bonez MC", track: 2),
+            Self.song("1", source: "server", path: "/songs", album: "远湾四季", artist: "A", albumArtist: "Label X", year: 2021, track: 1),
+            Self.song("2", source: "server", path: "/songs", album: "远湾四季", artist: "B", year: 2021, track: 2),
+            Self.song("3", source: "server", path: "/songs", album: "远湾四季", artist: "C", year: 1999, track: 1),
+            Self.song("4", source: "server", path: "/songs", album: "Duets", artist: "QRV Testa", track: 1),
+            Self.song("5", source: "server", path: "/songs", album: "Duets", artist: "QRV Testa feat. Testez MC", track: 2),
         ], label: "flat")
     }
 
     @Test("#462: same-titled server albums stay apart; #333: tagged artist inside a server album")
     func serverAlbums() throws {
         try Self.scenario([
-            Self.song("1", source: "server", path: "/songs/1", album: "raf", artist: "RAF Camora", year: 2021, track: 1,
+            Self.song("1", source: "server", path: "/songs/1", album: "qrv", artist: "QRV Testa", year: 2021, track: 1,
                       server: .init(id: "al-1", taggedArtist: nil)),
-            Self.song("2", source: "server", path: "/songs/2", album: "raf", artist: "RAF Camora feat. Bonez MC", year: 2021, track: 2,
-                      server: .init(id: "al-1", taggedArtist: "RAF Camora")),
-            Self.song("3", source: "server", path: "/songs/3", album: "raf", artist: "2 Engel & Charlie", year: 2026, track: 1,
+            Self.song("2", source: "server", path: "/songs/2", album: "qrv", artist: "QRV Testa feat. Testez MC", year: 2021, track: 2,
+                      server: .init(id: "al-1", taggedArtist: "QRV Testa")),
+            Self.song("3", source: "server", path: "/songs/3", album: "qrv", artist: "2 Sample & Charlie", year: 2026, track: 1,
                       server: .init(id: "al-2", taggedArtist: nil)),
             Self.song("4", source: "server", path: "/songs/4", album: "ost", artist: "Guest A", track: 1,
                       server: .init(id: "al-3", taggedArtist: "Label X")),

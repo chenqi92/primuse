@@ -5,12 +5,12 @@ import GRDB
 enum CatalogSongFactory {
     static let words = [
         "Love", "night", "Moon", "Ångström", "Élan", "über", "Zebra", "apple", "Apple", "APPLE", "10", "2",
-        "晴天", "稻香", "七里香", "夜曲", "北京", "东风破", "아리랑", "さくら", "カタカナ", "Москва", "شمس",
-        "😀", "Beyond", "Ｆｕｌｌ", "e\u{301}", "\u{E9}", "file10", "file2", "  padded ", "", "intro", "Intro",
+        "某首歌", "纸船", "灯塔", "晚风", "北京", "河岸灯", "예시곡", "さくら", "カタカナ", "Москва", "شمس",
+        "😀", "Testora", "Ｆｕｌｌ", "e\u{301}", "\u{E9}", "file10", "file2", "  padded ", "", "intro", "Intro",
     ]
     static let artists = [
-        "周杰伦", "Taylor Swift", "AC/DC", "A/B", "陈奕迅;王菲", "Beyond", "beyond", "Various Artists",
-        "王菲 / 那英", "Ólafur Arnalds", "", "  ", "李宗盛、林忆莲", "The Beatles", "坂本龍一",
+        "陈试声", "Nora Sample", "AC/DC", "A/B", "林小测;王样例", "Testora", "testora", "Various Artists",
+        "王样例 / 孙示英", "Ólöf Testdóttir", "", "  ", "李样盛、林测莲", "The Mock Quartet", "試野龍一",
     ]
     static let genres = ["Pop", "Rock", "Audiobook", "有声书", "相声", "Jazz; Blues", "Ambient", "Podcast", ""]
     static let formats = AudioFormat.allCases
@@ -54,7 +54,7 @@ enum CatalogSongFactory {
     /// 覆盖 `Song` 的每个字段。`exotic` 打开 NaN/-0.0/无穷与 NUL 字符(JSON 编码不了这些值)。
     static func randomSong(_ rng: inout CatalogTestRandom, index: Int, exotic: Bool) -> Song {
         let sourceID = rng.pick(["src-smb", "src-nas", "primuse.appleMusic.system", "src-サーバ", "src-webdav"])
-        let directory = rng.pick(["Music/晴天", "Music/Beyond/1991", "", "a//b", "/abs/path", "nfs::server/x"])
+        let directory = rng.pick(["Music/某首歌", "Music/Testora/1991", "", "a//b", "/abs/path", "nfs::server/x"])
         let fileName = "\(rng.int(1...20)) \(text(&rng)).\(rng.pick(["flac", "mp3", "m4a", "m4b", "iso", "mkv"]))"
         let filePath = rng.chance(5) ? "" : (rng.chance(5) ? "https://host/stream/\(index).mp3" : "\(directory)/\(fileName)")
         let duration = exotic && rng.chance(10) ? double(&rng, exotic: true) : Double(rng.int(0...600_000)) / 1_000

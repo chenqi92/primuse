@@ -33,20 +33,20 @@ enum SourceSyncIndexFixtures {
         var index: [String: SourceSyncIndexedItem] = [:]
         func add(_ value: SourceSyncIndexedItem) { index[value.stableKey] = value }
         add(item("path:/music", path: "/Music", name: "Music", parent: "/", directory: true, modified: date, seen: 3))
-        add(item("path:/music/周杰伦", path: "/Music/周杰伦", name: "周杰伦", parent: "/Music", directory: true, seen: 3))
-        add(item("path:/music/周杰伦/范特西", path: "/Music/周杰伦/范特西", name: "范特西",
-                 parent: "/Music/周杰伦", directory: true, seen: 3))
+        add(item("path:/music/陈试声", path: "/Music/陈试声", name: "陈试声", parent: "/Music", directory: true, seen: 3))
+        add(item("path:/music/陈试声/示例集", path: "/Music/陈试声/示例集", name: "示例集",
+                 parent: "/Music/陈试声", directory: true, seen: 3))
         for track in 1...12 {
-            let file = "/Music/周杰伦/范特西/\(String(format: "%02d", track)) 歌 \(track).flac"
+            let file = "/Music/陈试声/示例集/\(String(format: "%02d", track)) 歌 \(track).flac"
             add(item("path:\(file.lowercased())", path: file, name: (file as NSString).lastPathComponent,
-                     parent: "/Music/周杰伦/范特西", songs: [MusicIDs.song(track)], size: 30_000_000 + Int64(track),
+                     parent: "/Music/陈试声/示例集", songs: [MusicIDs.song(track)], size: 30_000_000 + Int64(track),
                      modified: date.addingTimeInterval(Double(track)), revision: track % 3 == 0 ? "etag-\(track)" : nil,
                      sidecar: track % 2 == 0 ? "lrc:\(track)|cover" : nil, seen: 3))
         }
-        add(item("path:/music/周杰伦/周杰伦.jpg", path: "/Music/周杰伦/周杰伦.jpg", name: "周杰伦.jpg",
-                 parent: "/Music/周杰伦", size: 52_000, modified: date, seen: 3))
-        add(item("path:/music/周杰伦/范特西/cover.jpg", path: "/Music/周杰伦/范特西/cover.jpg", name: "cover.jpg",
-                 parent: "/Music/周杰伦/范特西", size: 1, seen: 2))
+        add(item("path:/music/陈试声/陈试声.jpg", path: "/Music/陈试声/陈试声.jpg", name: "陈试声.jpg",
+                 parent: "/Music/陈试声", size: 52_000, modified: date, seen: 3))
+        add(item("path:/music/陈试声/示例集/cover.jpg", path: "/Music/陈试声/示例集/cover.jpg", name: "cover.jpg",
+                 parent: "/Music/陈试声/示例集", size: 1, seen: 2))
         return index
     }
 
@@ -64,7 +64,7 @@ enum SourceSyncIndexFixtures {
             )
             let albumFolder = "server-folder:" + MusicIDs.hex(20_000 + album)
             index["hierarchy-folder:\(albumFolder)"] = item(
-                "hierarchy-folder:\(albumFolder)", path: albumFolder, name: "七里香 专辑 \(album)",
+                "hierarchy-folder:\(albumFolder)", path: albumFolder, name: "灯塔谣 专辑 \(album)",
                 parent: artistFolder, directory: true
             )
         }
@@ -73,7 +73,7 @@ enum SourceSyncIndexFixtures {
             let albumFolder = "server-folder:" + MusicIDs.hex(20_000 + song % albums)
             index["hierarchy-song:\(id)"] = item(
                 "hierarchy-song:\(id)", path: "/songs/\(MusicIDs.hex(song)).flac",
-                name: "晴天（第\(song)首） Live Version", parent: albumFolder, songs: [id],
+                name: "试听（第\(song)首） Live Version", parent: albumFolder, songs: [id],
                 size: 30_000_000 + Int64(song), modified: date.addingTimeInterval(Double(song)),
                 revision: song % 5 == 0 ? "rev-\(song)" : nil, seen: 1
             )
@@ -99,9 +99,9 @@ enum SourceSyncIndexFixtures {
 
     /// 有声书:书名目录(NFD 写法的「é」)、分章文件、目录与 stableKey 不同的一行。
     static func spokenWord() -> [String: SourceSyncIndexedItem] {
-        let book = "/Books/Les Mise\u{301}rables"
+        let book = "/Books/Les Re\u{301}cits Fictifs"
         var index: [String: SourceSyncIndexedItem] = [
-            book: item(book, name: "Les Mise\u{301}rables", parent: "/Books", directory: true, seen: 2),
+            book: item(book, name: "Les Re\u{301}cits Fictifs", parent: "/Books", directory: true, seen: 2),
             "/Books": item("/Books", name: "有声书", parent: "/", directory: true, seen: 2),
         ]
         for chapter in 1...20 {
@@ -121,11 +121,11 @@ enum SourceSyncIndexFixtures {
     static func cloud() -> [String: SourceSyncIndexedItem] {
         var index: [String: SourceSyncIndexedItem] = [
             "0AKr8-root": item("0AKr8-root", name: "My Drive", parent: nil, directory: true),
-            "1folderAAA": item("1folderAAA", name: "陈奕迅 - U87", parent: "0AKr8-root", directory: true, revision: "v9"),
+            "1folderAAA": item("1folderAAA", name: "林小测 - S42", parent: "0AKr8-root", directory: true, revision: "v9"),
         ]
         for file in 0..<15 {
             let id = "1fileXYZ\(file)_" + MusicIDs.hex(file).prefix(20)
-            index[id] = item(id, name: "\(String(format: "%02d", file)) 浮夸.mp3", parent: "1folderAAA",
+            index[id] = item(id, name: "\(String(format: "%02d", file)) 雾灯.mp3", parent: "1folderAAA",
                              songs: [MusicIDs.song(700 + file)], size: 8_000_000, modified: date,
                              revision: "md5:\(MusicIDs.hex(file))", seen: 9)
         }
@@ -224,10 +224,10 @@ struct SourceSyncIndexTests {
     @Test("Stored strings keep their exact bytes, including decomposed Unicode")
     func keepsExactBytes() throws {
         let index = SourceSyncIndex(SourceSyncIndexFixtures.spokenWord())
-        let book = "/Books/Les Mise\u{301}rables"
+        let book = "/Books/Les Re\u{301}cits Fictifs"
         let folder = try #require(index[book])
         #expect(Array(folder.path.utf8) == Array(book.utf8))
-        #expect(Array((folder.displayName ?? "").utf8) == Array("Les Mise\u{301}rables".utf8))
+        #expect(Array((folder.displayName ?? "").utf8) == Array("Les Re\u{301}cits Fictifs".utf8))
         let chapter = try #require(index["\(book)/Chapitre 3.m4b"])
         #expect(Array((chapter.parentPath ?? "").utf8) == Array(book.utf8))
         let alias = try #require(index["legacy-alias"])
@@ -236,8 +236,8 @@ struct SourceSyncIndexTests {
 
     @Test("Lookups follow String equality, like a dictionary")
     func lookupsUseCanonicalEquivalence() {
-        let decomposed = "/Books/Les Mise\u{301}rables"
-        let precomposed = "/Books/Les Mis\u{E9}rables"
+        let decomposed = "/Books/Les Re\u{301}cits Fictifs"
+        let precomposed = "/Books/Les R\u{E9}cits Fictifs"
         #expect(decomposed == precomposed)
         let item = SourceSyncIndexFixtures.item(decomposed, parent: nil, directory: true)
         var index: SourceSyncIndex = [decomposed: item]
@@ -557,7 +557,7 @@ struct SourceSyncIndexFootprintMeasurement {
             for album in 0..<albums {
                 let path = "server-folder:" + hex(8, album)
                 index["hierarchy-folder:\(path)"] = SourceSyncIndexedItem(
-                    stableKey: "hierarchy-folder:\(path)", path: path, displayName: "七里香 专辑 \(album)",
+                    stableKey: "hierarchy-folder:\(path)", path: path, displayName: "灯塔谣 专辑 \(album)",
                     parentPath: "server-folder:" + hex(7, album % artists), isDirectory: true,
                     size: 0, modifiedDate: nil, revision: nil
                 )
@@ -566,7 +566,7 @@ struct SourceSyncIndexFootprintMeasurement {
                 let id = String(hex(9, song).prefix(32))
                 index["hierarchy-song:\(id)"] = SourceSyncIndexedItem(
                     stableKey: "hierarchy-song:\(id)", path: "/songs/\(hex(1, song)).flac",
-                    displayName: "晴天（第\(song)首） Live Version",
+                    displayName: "试听（第\(song)首） Live Version",
                     parentPath: "server-folder:" + hex(8, song * albums / songs), isDirectory: false,
                     songIDs: [id], size: 30_000_000, modifiedDate: Date(timeIntervalSince1970: Double(song)),
                     revision: nil, seenEpoch: 1

@@ -7,7 +7,7 @@ import Testing
 @Suite("Scan start index on the catalog")
 struct ScanStartIndexTests {
     private static let source = "nas"
-    private static let directories = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/周杰伦", "/Other"]
+    private static let directories = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/陈试声", "/Other"]
 
     private static func library() -> [Song] {
         var rng = CatalogTestRandom(seed: 7)

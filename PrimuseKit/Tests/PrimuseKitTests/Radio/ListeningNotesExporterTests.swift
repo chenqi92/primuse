@@ -9,9 +9,9 @@ struct ListeningNotesExporterTests {
         let heardAt = Date(timeIntervalSince1970: 1_730_000_000)
         let entries = [
             RadioHeardTitle(
-                text: "Daft Punk - Digital Love",
-                artist: "Daft Punk",
-                title: "Digital Love",
+                text: "Glass Trio - Placeholder Waltz",
+                artist: "Glass Trio",
+                title: "Placeholder Waltz",
                 heardAt: heardAt
             ),
             RadioHeardTitle(
@@ -29,7 +29,7 @@ struct ListeningNotesExporterTests {
         )
         #expect(md.contains("# FIP"))
         #expect(md.contains("<https://icecast.radiofrance.fr/fip-hifi.aac>"))
-        #expect(md.contains("- **Daft Punk** — Digital Love *(2024-10-27 03:33)*"))
+        #expect(md.contains("- **Glass Trio** — Placeholder Waltz *(2024-10-27 03:33)*"))
         #expect(md.contains("- Evening Jazz Hour *(2024-10-27 03:33)*"))
     }
 

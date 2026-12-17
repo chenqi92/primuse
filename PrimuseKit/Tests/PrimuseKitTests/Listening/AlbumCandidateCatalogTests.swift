@@ -12,7 +12,7 @@ struct AlbumCandidateCatalogTests {
         var songs: [Song] = []
         for index in 0..<360 {
             let album = random.chance(92) ? "Album \(random.int(0...40))" : nil
-            let artist = random.pick(["Ada", "Ben", "周杰伦", "Carla", "Duo、Trio", "  ", ""])
+            let artist = random.pick(["Ada", "Ben", "陈试声", "Carla", "Duo、Trio", "  ", ""])
             var song = Song(
                 id: "album-candidate-\(seed)-\(index)",
                 title: "Song \(index)",

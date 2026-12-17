@@ -136,8 +136,8 @@ final class KaraokeStageRenderingTests: XCTestCase {
         let take = KaraokeQuickSingController.Take(
             id: UUID(),
             songID: "song-1",
-            songTitle: "夜曲",
-            artistName: "周杰伦",
+            songTitle: "晚风",
+            artistName: "陈试声",
             songStartTime: 42,
             duration: 18,
             scoreResult: .init(score: 92, grade: .s, isPitchJudged: true, voicedFrames: 180),

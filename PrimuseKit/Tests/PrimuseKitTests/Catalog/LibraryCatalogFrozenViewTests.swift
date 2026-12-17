@@ -114,7 +114,7 @@ struct LibraryCatalogFrozenViewTests {
             "drive-1": SpokenWordBookItemFolders(
                 fileParents: ["file-1": "dir-a", "file-2": "dir-a"],
                 directoryParents: ["dir-a": "root"],
-                names: ["dir-a": "Dune", "file-1": "01.m4b", "file-2": "02.m4b"],
+                names: ["dir-a": "Paperhaven", "file-1": "01.m4b", "file-2": "02.m4b"],
                 rootNames: ["root": "Audiobooks"]
             )
         ]

@@ -150,8 +150,8 @@ struct ChladniPlateSimulationTests {
             #expect(value == second.unit())
             #expect(value >= 0 && value < 1)
         }
-        #expect(ImmersiveRandom.seed(for: "晴天") == ImmersiveRandom.seed(for: "晴天"))
-        #expect(ImmersiveRandom.seed(for: "晴天") != ImmersiveRandom.seed(for: "七里香"))
+        #expect(ImmersiveRandom.seed(for: "某首歌") == ImmersiveRandom.seed(for: "某首歌"))
+        #expect(ImmersiveRandom.seed(for: "某首歌") != ImmersiveRandom.seed(for: "灯塔"))
     }
 
     @Test func modeTableRunsFromSimpleToBusy() {

@@ -36,46 +36,46 @@ struct LibraryFindPolicyTests {
     }
 
     @Test func matchesTitleArtistAndAlbumIgnoringCaseAndWidth() {
-        let track = song(title: "Yellow", artist: "Coldplay", album: "Parachutes")
+        let track = song(title: "Yellow Kite", artist: "Paper Satellites", album: "Parasol Days")
         #expect(matches("yel", track))
-        #expect(matches("COLDPLAY", track))
+        #expect(matches("SATELLITES", track))
         #expect(matches("ｐａｒａ", track))
-        #expect(!matches("viva", track))
+        #expect(!matches("orbit", track))
     }
 
     @Test func ignoresDiacritics() {
-        #expect(matches("cafe", song(title: "Café del Mar")))
-        #expect(matches("Beyoncé", song(title: "Halo", artist: "Beyonce")))
+        #expect(matches("cafe", song(title: "Café Sample")))
+        #expect(matches("Téstora", song(title: "Sample Song", artist: "Testora")))
     }
 
     @Test func everyWordMustMatchButWordsMaySpanFields() {
-        let track = song(title: "晴天", artist: "周杰伦", album: "叶惠美")
-        #expect(matches("周杰伦 晴天", track))
-        #expect(matches("晴天   叶惠美", track))
-        #expect(!matches("周杰伦 七里香", track))
+        let track = song(title: "某首歌", artist: "陈试声", album: "某张专辑")
+        #expect(matches("陈试声 某首歌", track))
+        #expect(matches("某首歌   某张专辑", track))
+        #expect(!matches("陈试声 灯塔", track))
     }
 
     @Test func matchesAlbumArtistAndEverySourceArtist() {
         let track = song(
-            title: "Under Pressure",
-            artist: "Queen & David Bowie",
-            albumArtist: "Queen",
-            sourceArtists: ["Queen", "David Bowie"]
+            title: "Pressure Sample",
+            artist: "Glass Trio & Kieran Vale",
+            albumArtist: "Glass Trio",
+            sourceArtists: ["Glass Trio", "Kieran Vale"]
         )
-        #expect(matches("bowie", track))
-        #expect(matches("queen", track))
+        #expect(matches("vale", track))
+        #expect(matches("trio", track))
     }
 
     @Test func wordsMatchAsSubstrings() {
-        let track = song(title: "海阔天空", artist: "Beyond", album: "乐与怒")
-        #expect(matches("天空", track))
-        #expect(matches("beyond 天空", track))
-        #expect(!matches("haikuo", track))
+        let track = song(title: "纸船夜航", artist: "Testora", album: "某张专辑")
+        #expect(matches("夜航", track))
+        #expect(matches("testora 夜航", track))
+        #expect(!matches("zhichuan", track))
     }
 
     @Test func pendingEntriesMatchTitleArtistsAndAlbum() {
-        let entry = PlaylistPendingEntry(title: "Clocks", artists: ["Coldplay"], album: "A Rush of Blood")
-        let byArtist = Policy.query("coldplay")!
+        let entry = PlaylistPendingEntry(title: "Tin Clocks", artists: ["Paper Satellites"], album: "Glass Rush Sample")
+        let byArtist = Policy.query("satellites")!
         let byAlbum = Policy.query("rush")!
         let other = Policy.query("yellow")!
         #expect(Policy.matches(byArtist, pending: entry))

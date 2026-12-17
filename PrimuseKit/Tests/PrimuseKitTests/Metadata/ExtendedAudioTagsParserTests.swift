@@ -14,7 +14,7 @@ struct ExtendedAudioTagsParserTests {
             id3COMM(version: 4, language: "jpn", description: "", text: "Recorded live in Tokyo"),
             id3Text(version: 4, id: "TMOO", text: "Dreamy"),
             id3Text(version: 4, id: "TLAN", text: "Japanese"),
-            id3Text(version: 4, id: "TCOM", text: "坂本龍一"),
+            id3Text(version: 4, id: "TCOM", text: "試野龍一"),
             id3Text(version: 4, id: "TBPM", text: "132"),
         ]
         let mp3 = makeID3Tag(version: 4, frames: frames) + Data([0xFF, 0xFB, 0x90, 0x64])
@@ -23,7 +23,7 @@ struct ExtendedAudioTagsParserTests {
         #expect(parsed?.comment == "Recorded live in Tokyo")
         #expect(parsed?.mood == "Dreamy")
         #expect(parsed?.language == "Japanese")
-        #expect(parsed?.composer == "坂本龍一")
+        #expect(parsed?.composer == "試野龍一")
         #expect(parsed?.bpm == 132)
     }
 
@@ -32,13 +32,13 @@ struct ExtendedAudioTagsParserTests {
         let frames = [
             id3COMM(version: 3, language: "eng", description: "iTunNORM", text: " 00000512 00000512 00001234 00001234 00010000 00010000 00007FFF 00007FFF 00000100 00000100"),
             id3COMM(version: 3, language: "eng", description: "", text: "00000512 00000512 00001234 00001234 00010000 00010000 00007FFF 00007FFF 00000100"),
-            id3Text(version: 3, id: "TCOM", text: "梶浦由記"),
+            id3Text(version: 3, id: "TCOM", text: "試浦由記"),
         ]
         let mp3 = makeID3Tag(version: 3, frames: frames)
         let parsed = EmbeddedTagMetadataParser.parse(head: mp3, fileExtension: "mp3")
 
         #expect(parsed?.comment == nil)
-        #expect(parsed?.composer == "梶浦由記")
+        #expect(parsed?.composer == "試浦由記")
     }
 
     @Test("ID3v2.3 UTF-16 BOM COMM, TXXX Mood/Language fallbacks, WAV id3 chunk and DSF metadata")
@@ -47,7 +47,7 @@ struct ExtendedAudioTagsParserTests {
             id3COMM(version: 3, language: "zho", description: "", text: "模拟母带重制"),
             id3TXXX(version: 3, description: "Mood", text: "Nostalgic"),
             id3TXXX(version: 3, description: "LANGUAGE", text: "Mandarin"),
-            id3Text(version: 3, id: "TCOM", text: "周杰伦"),
+            id3Text(version: 3, id: "TCOM", text: "陈试声"),
             id3Text(version: 3, id: "TBPM", text: "96.4"),
         ])
 
@@ -64,7 +64,7 @@ struct ExtendedAudioTagsParserTests {
         #expect(wavParsed?.comment == "模拟母带重制")
         #expect(wavParsed?.mood == "Nostalgic")
         #expect(wavParsed?.language == "Mandarin")
-        #expect(wavParsed?.composer == "周杰伦")
+        #expect(wavParsed?.composer == "陈试声")
         #expect(wavParsed?.bpm == 96)
 
         var dsf = Data("DSD ".utf8)
@@ -75,7 +75,7 @@ struct ExtendedAudioTagsParserTests {
         let dsfParsed = EmbeddedTagMetadataParser.parse(head: dsf, fileExtension: "dsf")
         #expect(dsfParsed?.comment == "模拟母带重制")
         #expect(dsfParsed?.mood == "Nostalgic")
-        #expect(dsfParsed?.composer == "周杰伦")
+        #expect(dsfParsed?.composer == "陈试声")
         #expect(dsfParsed?.bpm == 96)
     }
 
@@ -98,7 +98,7 @@ struct ExtendedAudioTagsParserTests {
             "mood=Chill",
             "Mood=Late Night",
             "LaNgUaGe=English",
-            "composer=Nujabes",
+            "composer=Kieran Vale",
             "TEMPO=90",
         ])
         let flac = makeFLAC(vorbisPayload: flacBlock)
@@ -106,18 +106,18 @@ struct ExtendedAudioTagsParserTests {
         #expect(flacParsed?.comment == "24-bit vinyl transfer")
         #expect(flacParsed?.mood == "Chill; Late Night")
         #expect(flacParsed?.language == "English")
-        #expect(flacParsed?.composer == "Nujabes")
+        #expect(flacParsed?.composer == "Kieran Vale")
         #expect(flacParsed?.bpm == 90)
 
         let opusVorbis = vorbisCommentPayload([
             "DESCRIPTION=Opus liner notes",
             "BPM=174 BPM",
-            "COMPOSER=Pendulum",
+            "COMPOSER=Mira Sol",
         ])
         let opus = makeSingleSegmentOggPage(Data("OpusTags".utf8) + opusVorbis)
         let opusParsed = EmbeddedTagMetadataParser.parse(head: opus, fileExtension: "opus")
         #expect(opusParsed?.comment == "Opus liner notes")
-        #expect(opusParsed?.composer == "Pendulum")
+        #expect(opusParsed?.composer == "Mira Sol")
         #expect(opusParsed?.bpm == 174)
     }
 
@@ -125,7 +125,7 @@ struct ExtendedAudioTagsParserTests {
     func parsesMP4IlstAtomsInHeadAndTail() {
         let ilst = mp4Box("ilst",
             mp4TextItem("\u{00A9}cmt", "Studio master note")
-            + mp4TextItem("\u{00A9}wrt", "菅野よう子")
+            + mp4TextItem("\u{00A9}wrt", "試田よう子")
             + mp4TempoItem(142)
             + mp4FreeformItem(mean: "com.apple.iTunes", name: "iTunNORM", value: " 000003E8 000003E8")
             + mp4FreeformItem(mean: "com.apple.itunes", name: "mood", value: "Energetic")
@@ -137,14 +137,14 @@ struct ExtendedAudioTagsParserTests {
 
         let headFirst = EmbeddedTagMetadataParser.parse(head: ftyp + moov + mdat, fileExtension: "m4a")
         #expect(headFirst?.comment == "Studio master note")
-        #expect(headFirst?.composer == "菅野よう子")
+        #expect(headFirst?.composer == "試田よう子")
         #expect(headFirst?.bpm == 142)
         #expect(headFirst?.mood == "Energetic")
         #expect(headFirst?.language == "Japanese")
 
         let tailMoov = EmbeddedTagMetadataParser.parse(head: ftyp + mdat, tail: Data(count: 32) + moov, fileExtension: "m4a")
         #expect(tailMoov?.comment == "Studio master note")
-        #expect(tailMoov?.composer == "菅野よう子")
+        #expect(tailMoov?.composer == "試田よう子")
         #expect(tailMoov?.bpm == 142)
         #expect(tailMoov?.mood == "Energetic")
         #expect(tailMoov?.language == "Japanese")

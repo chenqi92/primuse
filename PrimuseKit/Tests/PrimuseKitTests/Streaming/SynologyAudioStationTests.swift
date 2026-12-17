@@ -153,7 +153,7 @@ struct SynologyAudioStationTests {
         #expect(flac.bitRate == 883 && flac.sampleRate == 44100 && flac.fileSize == 30255188)
         #expect(flac.trackNumber == 3 && flac.discNumber == 4 && flac.year == 1990 && flac.duration == 262)
         #expect(flac.genre == "90年代")
-        #expect(flac.albumTitle == "You're the only one" && flac.artistName == "王菲" && flac.albumArtistName == "王菲")
+        #expect(flac.albumTitle == "You're the sample one" && flac.artistName == "王样例" && flac.albumArtistName == "王样例")
         #expect(flac.coverArtFileName == "synology-audiostation:cover:song:music_6908:30255188")
         #expect(SynologyAudioStationAPI.songID(fromTrackPath: flac.filePath) == "music_6908")
         #expect(ServerPlaylistIdentity.serverItemID(fromFilePath: flac.filePath) == "music_6908")
@@ -177,7 +177,7 @@ struct SynologyAudioStationTests {
 
         // 没有艺人标签时不编造;标题照用服务端给的。
         let untagged = try #require(byID["music_7026"]?.makeSong(sourceID: "nas-a"))
-        #expect(untagged.artistName == nil && untagged.albumArtistName == nil && untagged.title == "17岁-刘德华")
+        #expect(untagged.artistName == nil && untagged.albumArtistName == nil && untagged.title == "17岁-刘拟声")
 
         #expect(byID["music_6884"]?.genre == "粤语; Pop")
     }
@@ -185,9 +185,9 @@ struct SynologyAudioStationTests {
     @Test func folderPlacementUsesTheSharedFolderAsLibraryRoot() throws {
         let song = try #require(try Fixtures.catalogSongs().first { $0.id == "music_6908" })
         let placement = song.folderPlacement
-        #expect(placement.providerFilePath == "/music/王菲/1990-《You're the only one》/王菲 - 然后某天.flac")
+        #expect(placement.providerFilePath == "/music/王样例/1990-《You're the sample one》/王样例 - 某天纸船.flac")
         #expect(placement.libraryRoot == "/music")
-        #expect(placement.artistName == "王菲" && placement.albumName == "You're the only one")
+        #expect(placement.artistName == "王样例" && placement.albumName == "You're the sample one")
         #expect(SynologyAudioStationAPI.libraryRoot(forNASPath: "/homes/alice/music/A/b.flac") == "/homes/alice/music")
         #expect(SynologyAudioStationAPI.libraryRoot(forNASPath: "/music/b.flac") == "/music")
         #expect(SynologyAudioStationAPI.libraryRoot(forNASPath: "b.flac") == nil)
@@ -227,7 +227,7 @@ struct SynologyAudioStationTests {
     @Test func unknownFormatsAndUnindexedEntriesDoNotBecomeSongs() throws {
         #expect(try decodeSong(#"{"id":"music_9","path":"/music/a.xyz","additional":{"song_audio":{"container":"xyz"}}}"#).makeSong(sourceID: "a") == nil)
         // 歌单里尚未入库的条目:id 就是 NAS 路径。
-        let unindexed = try decodeSong(#"{"id":"music_/volume1/music/日语/刘小慧 - 初恋情人.flac","path":"/music/日语/刘小慧 - 初恋情人.flac","title":"刘小慧 - 初恋情人.flac","additional":{"song_audio":{"container":"","filesize":0}}}"#)
+        let unindexed = try decodeSong(#"{"id":"music_/volume1/music/日语/刘测慧 - 初见纸船.flac","path":"/music/日语/刘测慧 - 初见纸船.flac","title":"刘测慧 - 初见纸船.flac","additional":{"song_audio":{"container":"","filesize":0}}}"#)
         #expect(!unindexed.isCatalogSong)
         #expect(unindexed.makeSong(sourceID: "a") == nil)
         #expect(unindexed.coverReference == nil)
@@ -336,7 +336,7 @@ struct SynologyAudioStationTests {
             baseURL: base, endpoint: cover, sid: "sid"
         ))
         #expect(songCover.query == "api=SYNO.AudioStation.Cover&version=3&method=getsongcover&id=music_6906&library=all&_sid=sid")
-        let albumReference = SynologyAudioStationCoverReference.album(name: "You're the only one / 1990 & +", albumArtist: "王菲")
+        let albumReference = SynologyAudioStationCoverReference.album(name: "You're the sample one / 1990 & +", albumArtist: "王样例")
         #expect(SynologyAudioStationCoverReference(rawValue: albumReference.rawValue) == albumReference)
         #expect(!albumReference.rawValue.contains("/") && !albumReference.rawValue.contains("+"))
         let albumCover = try #require(SynologyAudioStationAPI.url(
@@ -344,8 +344,8 @@ struct SynologyAudioStationTests {
         ))
         let albumQuery = try #require(albumCover.query)
         #expect(!albumQuery.contains("output_default"))
-        #expect(formDecode(albumQuery)["album_name"] == "You're the only one / 1990 & +")
-        #expect(formDecode(albumQuery)["album_artist_name"] == "王菲")
+        #expect(formDecode(albumQuery)["album_name"] == "You're the sample one / 1990 & +")
+        #expect(formDecode(albumQuery)["album_artist_name"] == "王样例")
         #expect(albumQuery.hasSuffix("&_sid=sid"))
     }
 
@@ -382,7 +382,7 @@ struct SynologyAudioStationTests {
         }
         #expect(page.total == 7 && page.playlists.count == 7)
         #expect(page.playlists.filter(\.isSystem).map(\.name) == ["__SYNO_AUDIO_SHARED_SONGS__"])
-        let smart = try #require(page.playlists.first { $0.id == "playlist_personal_smart/ぐされ" })
+        let smart = try #require(page.playlists.first { $0.id == "playlist_personal_smart/ためし" })
         #expect(smart.isSmart && smart.isReadOnly)
         let shared = try #require(page.playlists.first { $0.id == "playlist_shared_normal/1" })
         #expect(shared.isShared && !shared.isReadOnly && shared.name == "热门")
@@ -616,7 +616,7 @@ struct SynologyAudioStationTests {
         #expect(playlists.count == 6)
         #expect(!playlists.contains { $0.isSystem })
         let ids = try await client.playlistTrackIDs(id: "playlist_personal_normal/开车", pageSize: 2)
-        #expect(ids == ["music_6906", "music_/volume1/music/日语/刘小慧 - 初恋情人.flac", "music_6906"])
+        #expect(ids == ["music_6906", "music_/volume1/music/日语/刘测慧 - 初见纸船.flac", "music_6906"])
         let pages = await fixture.requests.filter { formDecode($0.url?.query ?? "")["method"] == "getinfo" }.map { formDecode($0.url?.query ?? "") }
         #expect(pages.map { $0["songs_offset"] ?? "" } == ["0", "2"])
         #expect(pages.allSatisfy { $0["id"] == "playlist_personal_normal/开车" && $0["additional"] == "songs_song_tag,songs_song_audio,songs_song_rating" })
@@ -684,14 +684,14 @@ struct SynologyAudioStationTests {
         let snapshot = try await AudioStationFixture().client().playlistMirrorSnapshot()
         #expect(snapshot.failedPlaylistIDs.isEmpty)
         #expect(snapshot.isIndexComplete)
-        #expect(snapshot.playlists.map(\.name) == ["开车", "放松", "欢快周杰伦", "粤语", "热门", "ぐされ"])
+        #expect(snapshot.playlists.map(\.name) == ["开车", "放松", "欢快陈试声", "粤语", "热门", "ためし"])
         // 智能歌单照样镜像，但标出来，不当成加歌目标。
         #expect(snapshot.playlists.map(\.isSmart) == [false, false, false, false, false, true])
         let drive = try #require(snapshot.playlists.first)
         #expect(drive.id == "as-d4b060dbc3d0aa6ecdd0f9194ff41a3d")
-        #expect(drive.trackIDs == ["music_6906", "music_/volume1/music/日语/刘小慧 - 初恋情人.flac", "music_6906"])
+        #expect(drive.trackIDs == ["music_6906", "music_/volume1/music/日语/刘测慧 - 初见纸船.flac", "music_6906"])
         #expect(drive.tracks.map(\.externalID) == drive.trackIDs.map(Optional.some))
-        #expect(drive.tracks[1].title == "刘小慧 - 初恋情人.flac")
+        #expect(drive.tracks[1].title == "刘测慧 - 初见纸船.flac")
     }
 
     @Test func playlistMirrorSnapshotKeepsFailedPlaylistsApart() async throws {
@@ -827,7 +827,7 @@ struct SynologyAudioStationTests {
             try await client.updatePlaylistSongs(id: "playlist_personal_normal/开车", offset: 0, limit: 0, songIDs: ["music_6906"])
         }
         await #expect(throws: SynologyAudioStationError.operationNotPermitted) {
-            try await client.appendToPlaylist(id: "playlist_personal_smart/ぐされ", songIDs: ["music_6906"])
+            try await client.appendToPlaylist(id: "playlist_personal_smart/ためし", songIDs: ["music_6906"])
         }
         await #expect(throws: SynologyAudioStationError.invalidResponse) {
             try await client.appendToPlaylist(id: "playlist_personal_normal/开车", songIDs: ["music_/volume1/a.flac"])
@@ -844,7 +844,7 @@ struct SynologyAudioStationTests {
         let fixture = AudioStationFixture()
         let client = fixture.client()
         #expect(try await client.rating(id: "music_6906") == nil)
-        #expect(try await client.songPath(id: "music_6906") == "/music/王菲/1990-《You're the only one》/王菲 - 美丽的震荡.flac")
+        #expect(try await client.songPath(id: "music_6906") == "/music/王样例/1990-《You're the sample one》/王样例 - 美丽的纸船.flac")
         #expect(try await client.songPath(id: "not-a-catalog-id") == nil)
         #expect(try await client.setRating(id: "music_6906", rating: 5) == 5)
         #expect(try await client.rating(id: "music_6906") == 5)
@@ -1090,7 +1090,7 @@ private actor AudioStationFixture {
         case "getinfo":
             let id = params["id"] ?? ""
             let path = id == "music_6906"
-                ? #","path":"/music/王菲/1990-《You're the only one》/王菲 - 美丽的震荡.flac""#
+                ? #","path":"/music/王样例/1990-《You're the sample one》/王样例 - 美丽的纸船.flac""#
                 : ""
             return json(url, #"{"data":{"songs":[{"id":"\#(id)"\#(path),"additional":{"song_rating":{"rating":\#(ratings[id] ?? 0)}}}]},"success":true}"#)
         case "setrating":
@@ -1108,7 +1108,7 @@ private actor AudioStationFixture {
         case "getinfo":
             let id = params["id"] ?? ""
             let entries = [#"{"id":"music_6906","path":"/music/a.flac","title":"a"}"#,
-                           #"{"id":"music_/volume1/music/日语/刘小慧 - 初恋情人.flac","path":"/music/日语/刘小慧 - 初恋情人.flac","title":"刘小慧 - 初恋情人.flac"}"#,
+                           #"{"id":"music_/volume1/music/日语/刘测慧 - 初见纸船.flac","path":"/music/日语/刘测慧 - 初见纸船.flac","title":"刘测慧 - 初见纸船.flac"}"#,
                            #"{"id":"music_6906","path":"/music/a.flac","title":"a"}"#]
             let offset = Int(params["songs_offset"] ?? "") ?? 0
             let limit = Int(params["songs_limit"] ?? "") ?? 0
@@ -1198,24 +1198,24 @@ private enum Fixtures {
 
     static let info = #"{"data":{"ame_status":{"ame_major_version":4,"has_aac":false,"has_license":true,"is_aac_activated":false,"is_ame_broken":false,"is_ame_install":true,"need_aac_transcoding":false},"browse_personal_library":"all","dsd_decode_capability":true,"enable_equalizer":false,"enable_personal_library":false,"enable_user_home":true,"has_music_share":true,"is_manager":true,"playing_queue_max":8192,"privilege":{"playlist_edit":true,"remote_player":true,"sharing":true,"tag_edit":true,"upnp_browse":true},"remote_controller":false,"same_subnet":true,"serial_number":"0000000000000","settings":{"audio_show_virtual_library":true,"disable_upnp":false,"enable_download":true,"prefer_using_html5":true,"transcode_to_mp3":true},"sid":"FAKE-SID","support_bluetooth":false,"support_usb":false,"support_virtual_library":true,"transcode_capability":["wav","mp3"],"version":5516,"version_string":"7.2.0-5516"},"success":true}"#
 
-    static let playlistList = #"{"data":{"offset":0,"playlists":[{"id":"playlist_personal_normal/__SYNO_AUDIO_SHARED_SONGS__","library":"personal","name":"__SYNO_AUDIO_SHARED_SONGS__","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/开车","library":"personal","name":"开车","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/放松","library":"personal","name":"放松","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/欢快周杰伦","library":"personal","name":"欢快周杰伦","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/粤语","library":"personal","name":"粤语","sharing_status":"none","type":"normal"},{"id":"playlist_shared_normal/1","library":"shared","name":"热门","path":"/music/playlists","sharing_status":"none","type":"normal"},{"id":"playlist_personal_smart/ぐされ","library":"personal","name":"ぐされ","sharing_status":"valid","type":"smart"}],"total":7},"success":true}"#
+    static let playlistList = #"{"data":{"offset":0,"playlists":[{"id":"playlist_personal_normal/__SYNO_AUDIO_SHARED_SONGS__","library":"personal","name":"__SYNO_AUDIO_SHARED_SONGS__","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/开车","library":"personal","name":"开车","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/放松","library":"personal","name":"放松","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/欢快陈试声","library":"personal","name":"欢快陈试声","sharing_status":"none","type":"normal"},{"id":"playlist_personal_normal/粤语","library":"personal","name":"粤语","sharing_status":"none","type":"normal"},{"id":"playlist_shared_normal/1","library":"shared","name":"热门","path":"/music/playlists","sharing_status":"none","type":"normal"},{"id":"playlist_personal_smart/ためし","library":"personal","name":"ためし","sharing_status":"valid","type":"smart"}],"total":7},"success":true}"#
 
-    static let tagEditorArray = #"[{"audioInfos":[{"album":"叶惠美","path":"/music/周杰伦/2003-叶惠美/周杰伦 - 东风破.FLAC","title":"东风破"}],"lyrics":"[00:00.00]东风破","codePage":"SYNO_NO_CODE_PAGE_CONVERT"}]"#
+    static let tagEditorArray = #"[{"audioInfos":[{"album":"叶样美","path":"/music/陈试声/2003-叶样美/陈试声 - 南风渡.FLAC","title":"南风渡"}],"lyrics":"[00:00.00]南风渡","codePage":"SYNO_NO_CODE_PAGE_CONVERT"}]"#
 
     static let catalogPage = #"{"data":{"offset":0,"songs":[\#(catalogEntries.joined(separator: ","))],"total":1505},"success":true}"#
 
     static let catalogEntries = [
-        #"{"additional":{"song_audio":{"bitrate":883000,"channel":2,"codec":"flac","container":"flac","duration":262,"filesize":30255188,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"You're the only one","album_artist":"王菲","artist":"王菲","comment":"","composer":"","disc":4,"genre":"90年代; 90年代","track":3,"year":1990}},"id":"music_6908","path":"/music/王菲/1990-《You're the only one》/王菲 - 然后某天.flac","title":"然后某天","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":979000,"channel":2,"codec":"flac","container":"flac","duration":281,"filesize":35447117,"frequency":44100},"song_rating":{"rating":5},"song_tag":{"album":"粤语","album_artist":"刘小慧","artist":"刘小慧","comment":"","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_5961","path":"/music/刘小慧/刘小慧 - 初恋情人.flac","title":"初恋情人","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":320000,"channel":2,"codec":"wma","container":"wma","duration":207,"filesize":8344877,"frequency":44100},"song_rating":{"rating":4},"song_tag":{"album":"星辰大海","album_artist":"黄霄雲","artist":"黄霄雲","comment":"","composer":"","disc":0,"genre":"Blues","track":0,"year":0}},"id":"music_6148","path":"/music/喜欢/黄霄雲 - 星辰大海.wma","title":"星辰大海","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":0,"channel":2,"codec":"ape","container":"ape","duration":314,"filesize":33268000,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"嗯","album_artist":"李荣浩","artist":"李荣浩","comment":"酷我音乐","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_6467","path":"/music/李荣浩/嗯/李荣浩-就这样.ape","title":"就这样","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":929000,"channel":2,"codec":"flac","container":"flac","duration":204,"filesize":23876446,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"七里香","album_artist":"周杰伦","artist":"周杰伦","comment":"","composer":"","disc":1,"genre":"Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, W","track":5,"year":2004}},"id":"music_6021","path":"/music/周杰伦/2004-七里香/周杰伦 - 将军.FLAC","title":"将军","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":760000,"channel":2,"codec":"flac","container":"flac","duration":265,"filesize":26352878,"frequency":48000},"song_rating":{"rating":5},"song_tag":{"album":"王菲-单曲","album_artist":"王菲","artist":"王菲","comment":"","composer":"","disc":0,"genre":"粤语; Pop","track":0,"year":2021}},"id":"music_6884","path":"/music/王菲/如愿-王菲.flac","title":"如愿-王菲","type":"file"}"#,
-        #"{"additional":{"song_audio":{"bitrate":128000,"channel":2,"codec":"mp3","container":"mp3","duration":240,"filesize":3847039,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"粤语","album_artist":"","artist":"","comment":"","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_7026","path":"/music/粤语/17岁-刘德华.mp3","title":"17岁-刘德华","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":883000,"channel":2,"codec":"flac","container":"flac","duration":262,"filesize":30255188,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"You're the sample one","album_artist":"王样例","artist":"王样例","comment":"","composer":"","disc":4,"genre":"90年代; 90年代","track":3,"year":1990}},"id":"music_6908","path":"/music/王样例/1990-《You're the sample one》/王样例 - 某天纸船.flac","title":"某天纸船","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":979000,"channel":2,"codec":"flac","container":"flac","duration":281,"filesize":35447117,"frequency":44100},"song_rating":{"rating":5},"song_tag":{"album":"粤语","album_artist":"刘测慧","artist":"刘测慧","comment":"","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_5961","path":"/music/刘测慧/刘测慧 - 初见纸船.flac","title":"初见纸船","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":320000,"channel":2,"codec":"wma","container":"wma","duration":207,"filesize":8344877,"frequency":44100},"song_rating":{"rating":4},"song_tag":{"album":"星河纸船","album_artist":"黄试雲","artist":"黄试雲","comment":"","composer":"","disc":0,"genre":"Blues","track":0,"year":0}},"id":"music_6148","path":"/music/喜欢/黄试雲 - 星河纸船.wma","title":"星河纸船","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":0,"channel":2,"codec":"ape","container":"ape","duration":314,"filesize":33268000,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"哦","album_artist":"李样浩","artist":"李样浩","comment":"酷我音乐","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_6467","path":"/music/李样浩/哦/李样浩-那样吧.ape","title":"那样吧","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":929000,"channel":2,"codec":"flac","container":"flac","duration":204,"filesize":23876446,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"灯塔","album_artist":"陈试声","artist":"陈试声","comment":"","composer":"","disc":1,"genre":"Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, World, & Country; Pop; Folk, W","track":5,"year":2004}},"id":"music_6021","path":"/music/陈试声/2004-灯塔/陈试声 - 船长.FLAC","title":"船长","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":760000,"channel":2,"codec":"flac","container":"flac","duration":265,"filesize":26352878,"frequency":48000},"song_rating":{"rating":5},"song_tag":{"album":"王样例-单曲","album_artist":"王样例","artist":"王样例","comment":"","composer":"","disc":0,"genre":"粤语; Pop","track":0,"year":2021}},"id":"music_6884","path":"/music/王样例/纸愿-王样例.flac","title":"纸愿-王样例","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":128000,"channel":2,"codec":"mp3","container":"mp3","duration":240,"filesize":3847039,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"粤语","album_artist":"","artist":"","comment":"","composer":"","disc":0,"genre":"","track":0,"year":0}},"id":"music_7026","path":"/music/粤语/17岁-刘拟声.mp3","title":"17岁-刘拟声","type":"file"}"#,
     ]
 
     static let pagedSongs = [
-        #"{"additional":{"song_audio":{"bitrate":909000,"channel":2,"codec":"flac","container":"flac","duration":275,"filesize":32562676,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"You're the only one","album_artist":"王菲","artist":"王菲","comment":"","composer":"","disc":4,"genre":"90年代","track":1,"year":1990}},"id":"music_6906","path":"/music/王菲/1990-《You're the only one》/王菲 - 美丽的震荡.flac","title":"美丽的震荡","type":"file"}"#,
+        #"{"additional":{"song_audio":{"bitrate":909000,"channel":2,"codec":"flac","container":"flac","duration":275,"filesize":32562676,"frequency":44100},"song_rating":{"rating":0},"song_tag":{"album":"You're the sample one","album_artist":"王样例","artist":"王样例","comment":"","composer":"","disc":4,"genre":"90年代","track":1,"year":1990}},"id":"music_6906","path":"/music/王样例/1990-《You're the sample one》/王样例 - 美丽的纸船.flac","title":"美丽的纸船","type":"file"}"#,
         catalogEntries[0],
         catalogEntries[1],
     ]

@@ -60,15 +60,15 @@ struct SpokenWordBookFolderPlacementTests {
 
     @Test("Two picked folders that each hold a 第一部 are two books")
     func sameSubfolderInTwoScanRoots() {
-        // Picked: 三体 and 鬼吹灯, neither with a row in the scan index.
+        // Picked: 雾港 and 荒灯记, neither with a row in the scan index.
         let folders = SpokenWordBookItemFolders(
             fileParents: ["a1": "d-a1", "a2": "d-a1", "b1": "d-b1", "b2": "d-b1", "c1": "d-b2"],
-            directoryParents: ["d-a1": "r-santi", "d-b1": "r-gui", "d-b2": "r-gui"],
+            directoryParents: ["d-a1": "r-wugang", "d-b1": "r-huang", "d-b2": "r-huang"],
             names: [
                 "d-a1": "第一部", "d-b1": "第一部", "d-b2": "第二部",
                 "a1": "01.mp3", "a2": "02.mp3", "b1": "01.mp3", "b2": "02.mp3", "c1": "01.mp3",
             ],
-            rootNames: ["r-santi": "三体", "r-gui": "鬼吹灯"]
+            rootNames: ["r-wugang": "雾港", "r-huang": "荒灯记"]
         )
         var cache: [String: String] = [:]
         #expect(folders.path(ofFile: "a1", directoryPaths: &cache) == "d-a1/第一部/01.mp3")
@@ -87,20 +87,20 @@ struct SpokenWordBookFolderPlacementTests {
 
     @Test("A book's disc folders stay one book when its name is shared")
     func sharedNameKeepsDiscsTogether() {
-        // 三体/第一部/{CD1, CD2} and 鬼吹灯/第一部/CD1: the CD1 folders read alike, and so do
-        // both 第一部, while 三体's CD2 reads like nothing else.
+        // 雾港/第一部/{CD1, CD2} and 荒灯记/第一部/CD1: the CD1 folders read alike, and so do
+        // both 第一部, while 雾港's CD2 reads like nothing else.
         let folders = SpokenWordBookItemFolders(
             fileParents: ["a1": "d-a-cd1", "a2": "d-a-cd2", "b1": "d-b-cd1"],
             directoryParents: [
-                "d-a": "r-santi", "d-a-cd1": "d-a", "d-a-cd2": "d-a",
-                "d-b": "r-gui", "d-b-cd1": "d-b",
+                "d-a": "r-wugang", "d-a-cd1": "d-a", "d-a-cd2": "d-a",
+                "d-b": "r-huang", "d-b-cd1": "d-b",
             ],
             names: [
                 "d-a": "第一部", "d-a-cd1": "CD1", "d-a-cd2": "CD2",
                 "d-b": "第一部", "d-b-cd1": "CD1",
                 "a1": "01.mp3", "a2": "01.mp3", "b1": "01.mp3",
             ],
-            rootNames: ["r-santi": "三体", "r-gui": "鬼吹灯"]
+            rootNames: ["r-wugang": "雾港", "r-huang": "荒灯记"]
         )
         var cache: [String: String] = [:]
         #expect(folders.path(ofFile: "a2", directoryPaths: &cache) == "d-a/第一部/CD2/01.mp3")
@@ -113,26 +113,26 @@ struct SpokenWordBookFolderPlacementTests {
 
     @Test("Picked folders of one name, and a picked folder named like another's subfolder, stay apart")
     func sameNamedScanRoots() {
-        // r-1 and r-2 are both called 三体 and hold the files themselves; r-books holds a
-        // 三体 of its own, and two folders called 合集 sit side by side in it.
+        // r-1 and r-2 are both called 雾港 and hold the files themselves; r-books holds a
+        // 雾港 of its own, and two folders called 合集 sit side by side in it.
         let folders = SpokenWordBookItemFolders(
-            fileParents: ["a1": "r-1", "a2": "r-1", "b1": "r-2", "c1": "d-santi", "x1": "d-x", "y1": "d-y"],
-            directoryParents: ["d-santi": "r-books", "d-x": "r-books", "d-y": "r-books"],
+            fileParents: ["a1": "r-1", "a2": "r-1", "b1": "r-2", "c1": "d-wugang", "x1": "d-x", "y1": "d-y"],
+            directoryParents: ["d-wugang": "r-books", "d-x": "r-books", "d-y": "r-books"],
             names: [
-                "d-santi": "三体", "d-x": "合集", "d-y": "合集",
+                "d-wugang": "雾港", "d-x": "合集", "d-y": "合集",
                 "a1": "01.mp3", "a2": "02.mp3", "b1": "01.mp3", "c1": "01.mp3", "x1": "01.mp3", "y1": "01.mp3",
             ],
-            rootNames: ["r-1": "三体", "r-2": "三体", "r-books": "有声书"]
+            rootNames: ["r-1": "雾港", "r-2": "雾港", "r-books": "有声书"]
         )
         var cache: [String: String] = [:]
-        #expect(folders.path(ofFile: "a1", directoryPaths: &cache) == "r-1/三体/01.mp3")
-        #expect(folders.path(ofFile: "b1", directoryPaths: &cache) == "r-2/三体/01.mp3")
-        #expect(folders.path(ofFile: "c1", directoryPaths: &cache) == "d-santi/三体/01.mp3")
+        #expect(folders.path(ofFile: "a1", directoryPaths: &cache) == "r-1/雾港/01.mp3")
+        #expect(folders.path(ofFile: "b1", directoryPaths: &cache) == "r-2/雾港/01.mp3")
+        #expect(folders.path(ofFile: "c1", directoryPaths: &cache) == "d-wugang/雾港/01.mp3")
         #expect(folders.path(ofFile: "y1", directoryPaths: &cache) == "d-y/合集/01.mp3")
 
         let result = books(["a1", "a2", "b1", "c1", "x1", "y1"], folders: folders)
         #expect(Set(result.map { $0.items.map(\.id) }) == [["a1", "a2"], ["b1"], ["c1"], ["x1"], ["y1"]])
-        #expect(result.filter { $0.title == "三体" }.count == 3)
+        #expect(result.filter { $0.title == "雾港" }.count == 3)
     }
 
     // MARK: - UPnP / DLNA
@@ -159,12 +159,12 @@ struct SpokenWordBookFolderPlacementTests {
         let rows = [
             folder("server-root:music", "Music", parent: nil),
             folder("server-folder:books", "有声书", parent: "server-root:music"),
-            folder("server-folder:santi", "三体", parent: "server-folder:books"),
-            folder("server-folder:gui", "鬼吹灯", parent: "server-folder:books"),
-            song(1, in: "server-folder:santi", title: "第1集"),
-            song(2, in: "server-folder:santi", title: "第2集"),
-            song(3, in: "server-folder:gui", title: "第1集"),
-            song(4, in: "server-folder:gui", title: "第2集"),
+            folder("server-folder:wugang", "雾港", parent: "server-folder:books"),
+            folder("server-folder:huang", "荒灯记", parent: "server-folder:books"),
+            song(1, in: "server-folder:wugang", title: "第1集"),
+            song(2, in: "server-folder:wugang", title: "第2集"),
+            song(3, in: "server-folder:huang", title: "第1集"),
+            song(4, in: "server-folder:huang", title: "第2集"),
         ]
         return Dictionary(uniqueKeysWithValues: rows.map { ($0.stableKey, $0) })
     }
@@ -192,13 +192,13 @@ struct SpokenWordBookFolderPlacementTests {
     func upnpGroupsByContainer() {
         let folders = SpokenWordFolderTopology(syncIndex: upnpIndex()).bookItemFolders
         var cache: [String: String] = [:]
-        #expect(folders.path(ofFile: Self.mediaItems + "3.mp3", directoryPaths: &cache) == "Music/有声书/鬼吹灯/第1集")
+        #expect(folders.path(ofFile: Self.mediaItems + "3.mp3", directoryPaths: &cache) == "Music/有声书/荒灯记/第1集")
 
         let result = books(
             upnpItemIDs, folders: folders, source: "upnp", reportedCatalogSourceIDs: ["upnp"], titles: upnpTitles
         )
         #expect(result.count == 2)
-        #expect(Set(result.map(\.title)) == ["三体", "鬼吹灯"])
+        #expect(Set(result.map(\.title)) == ["雾港", "荒灯记"])
         #expect(Set(result.map { $0.items.map(\.id) }) == [
             [Self.mediaItems + "1.mp3", Self.mediaItems + "2.mp3"],
             [Self.mediaItems + "3.mp3", Self.mediaItems + "4.mp3"],
@@ -208,7 +208,7 @@ struct SpokenWordBookFolderPlacementTests {
         let untitled = SpokenWordFolderTopology(syncIndex: upnpIndex(namingItems: false)).bookItemFolders
         var untitledCache: [String: String] = [:]
         let path = untitled.path(ofFile: Self.mediaItems + "1.mp3", directoryPaths: &untitledCache)
-        #expect(path?.hasPrefix("Music/有声书/三体/") == true)
+        #expect(path?.hasPrefix("Music/有声书/雾港/") == true)
         #expect(path?.split(separator: "/").count == 4)
     }
 
@@ -226,10 +226,10 @@ struct SpokenWordBookFolderPlacementTests {
         #expect(SpokenWordBookGrouping.books(from: items, catalogSourceIDs: ["upnp"]).count == 4)
         // …and tagged ones go by their album.
         let tagged = upnpItemIDs.enumerated().map { offset, id in
-            item(id, title: upnpTitles[id], album: offset < 2 ? "三体" : "鬼吹灯", path: id, source: "upnp")
+            item(id, title: upnpTitles[id], album: offset < 2 ? "雾港" : "荒灯记", path: id, source: "upnp")
         }
         let byAlbum = SpokenWordBookGrouping.books(from: tagged, catalogSourceIDs: ["upnp"])
-        #expect(Set(byAlbum.map(\.title)) == ["三体", "鬼吹灯"])
+        #expect(Set(byAlbum.map(\.title)) == ["雾港", "荒灯记"])
     }
 
     @Test("A UPnP file its scan never placed names no folder, while a drive's keeps its id")
@@ -273,10 +273,10 @@ struct SpokenWordBookFolderPlacementTests {
                 "d-a": "有声书\\备份", "d-b": "第一部\n续\r", "root": "我的网盘",
                 "f\t1": "01.mp3", "f2": "", "shared": "既是目录也是文件.mp3", "lone": "孤儿.mp3",
             ],
-            rootNames: ["root": "", "other-root": "鬼吹灯"]
+            rootNames: ["root": "", "other-root": "荒灯记"]
         )
         var upnpFiles: [String: String] = [:]
-        var upnpNames: [String: String] = ["server-root:music": "Music", "server-folder:a": "三体", "server-folder:b": "鬼吹灯"]
+        var upnpNames: [String: String] = ["server-root:music": "Music", "server-folder:a": "雾港", "server-folder:b": "荒灯记"]
         for number in 1...40 {
             let id = Self.mediaItems + "\(number).mp3"
             upnpFiles[id] = number <= 20 ? "server-folder:a" : "server-folder:b"
@@ -310,13 +310,13 @@ struct SpokenWordBookFolderPlacementTests {
             SpokenWordBookItemFoldersArchive.decode(Data(text.utf8))
         }
         let written = decode(
-            "primuse-book-folders 1\nS\tdrive\nD\td-a\t\t三体\nR\t0\t三体\nF\t0\tf1\t0\t01.mp3\nF\t1\t2\t0\n"
+            "primuse-book-folders 1\nS\tdrive\nD\td-a\t\t雾港\nR\t0\t雾港\nF\t0\tf1\t0\t01.mp3\nF\t1\t2\t0\n"
         )
         #expect(written == ["drive": SpokenWordBookItemFolders(
             fileParents: ["f1": "d-a", "f2": "d-a"],
             directoryParents: [:],
-            names: ["d-a": "三体", "f1": "01.mp3"],
-            rootNames: ["d-a": "三体"]
+            names: ["d-a": "雾港", "f1": "01.mp3"],
+            rootNames: ["d-a": "雾港"]
         )])
 
         #expect(SpokenWordBookItemFoldersArchive.decode(Data()) == nil)

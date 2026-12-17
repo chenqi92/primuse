@@ -3333,7 +3333,7 @@ extension TVSourceScanner {
         )
     }
 
-    /// 去掉文件名开头的音轨号(1-3 位数字 + 可选分隔符):"03 七里香" → "七里香"。
+    /// 去掉文件名开头的音轨号(1-3 位数字 + 可选分隔符):"03 灯塔" → "灯塔"。
     /// 4 位以上数字(如年份 1989)不当音轨号。
     static func stripTrackNumber(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)

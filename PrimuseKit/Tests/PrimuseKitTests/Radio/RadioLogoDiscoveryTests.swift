@@ -2,16 +2,16 @@ import Foundation
 import Testing
 @testable import PrimuseKit
 
-/// 样本全部来自 2026-09-12 对公开电台的真实抓包，不是编出来的形状。
+/// 样本的写法全部来自 2026-09-12 对公开电台的真实抓包，不是编出来的形状；艺人和歌名换成了虚构的。
 @Suite("Radio ICY metadata")
 struct RadioICYMetadataParserTests {
 
     @Test("SomaFM 把台标放在 StreamUrl 里")
     func parsesSomaFM() {
         let metadata = RadioICYMetadataParser.parse(
-            "StreamTitle='Red Eye Express - Aqua (Garagee Remix)';StreamUrl='https://somafm.com/logos/512/groovesalad512.jpg';"
+            "StreamTitle='Harbor Band - Lagoon (Sampler Remix)';StreamUrl='https://somafm.com/logos/512/groovesalad512.jpg';"
         )
-        #expect(metadata.streamTitle == "Red Eye Express - Aqua (Garagee Remix)")
+        #expect(metadata.streamTitle == "Harbor Band - Lagoon (Sampler Remix)")
         #expect(metadata.artworkURL == "https://somafm.com/logos/512/groovesalad512.jpg")
         #expect(metadata.homepageURL == nil)
     }
@@ -52,9 +52,9 @@ struct RadioICYMetadataParserTests {
     @Test("值里的撇号不会截断标题")
     func survivesApostrophe() {
         let metadata = RadioICYMetadataParser.parse(
-            "StreamTitle='Don't Stop Believin' - Journey';StreamUrl='';"
+            "StreamTitle='Don't Stop Samplin' - Paper Satellites';StreamUrl='';"
         )
-        #expect(metadata.streamTitle == "Don't Stop Believin' - Journey")
+        #expect(metadata.streamTitle == "Don't Stop Samplin' - Paper Satellites")
     }
 
     @Test("NUL 填充与 Latin-1 兜底")
@@ -186,15 +186,15 @@ struct RadioStreamTitleParserTests {
 
     @Test("拆出艺术家和曲名")
     func splitsTrack() {
-        let title = RadioStreamTitleParser.parse("Red Eye Express - Aqua (Garagee Remix)")
-        #expect(title?.artist == "Red Eye Express")
-        #expect(title?.title == "Aqua (Garagee Remix)")
+        let title = RadioStreamTitleParser.parse("Harbor Band - Lagoon (Sampler Remix)")
+        #expect(title?.artist == "Harbor Band")
+        #expect(title?.title == "Lagoon (Sampler Remix)")
         #expect(title?.looksLikeTrack == true)
     }
 
     @Test("名字里的连字符不当分隔符")
     func keepsHyphenatedNames() {
-        #expect(RadioStreamTitleParser.parse("Jay-Z - Empire State of Mind")?.artist == "Jay-Z")
+        #expect(RadioStreamTitleParser.parse("Tes-T - Paper Lanterns Sample")?.artist == "Tes-T")
     }
 
     @Test("台宣和广告不拆，但原文保留给界面显示")
@@ -211,8 +211,8 @@ struct RadioStreamTitleParserTests {
 
     @Test("乐队名里的点不会被当成域名")
     func doesNotMistakeBandNamesForDomains() {
-        #expect(RadioStreamTitleParser.parse("Mr.Kitty - After Dark")?.looksLikeTrack == true)
-        #expect(RadioStreamTitleParser.parse("R.E.M. - Losing My Religion")?
+        #expect(RadioStreamTitleParser.parse("Mr.Sample - Paper Night")?.looksLikeTrack == true)
+        #expect(RadioStreamTitleParser.parse("T.S.T. - Finding Some Sample")?
             .looksLikeTrack == true)
     }
 
@@ -386,31 +386,31 @@ struct RadioLiveMetadataTests {
     func buildsFromICY() {
         let metadata = RadioLiveMetadata(
             icy: RadioICYMetadataParser.parse(
-                "StreamTitle='Paul Brown - The Funky Joint ';StreamArtwork='https://x.com/c.jpg';"
+                "StreamTitle='Kieran Vale - The Sample Joint ';StreamArtwork='https://x.com/c.jpg';"
             )
         )
-        #expect(metadata.title?.artist == "Paul Brown")
-        #expect(metadata.title?.title == "The Funky Joint")
+        #expect(metadata.title?.artist == "Kieran Vale")
+        #expect(metadata.title?.title == "The Sample Joint")
         #expect(metadata.artworkURL == "https://x.com/c.jpg")
-        #expect(metadata.displayText == "Paul Brown - The Funky Joint")
+        #expect(metadata.displayText == "Kieran Vale - The Sample Joint")
     }
 
     @Test("重复推送不会灌满历史")
     func dedupesHistory() {
         let first = RadioLiveMetadata(
-            icy: RadioICYMetadataParser.parse("StreamTitle='Air - La Femme d'Argent';")
+            icy: RadioICYMetadataParser.parse("StreamTitle='Mira Sol - La Dame d'Essai';")
         )
         var history = RadioTitleHistoryPolicy.appending(first, to: [])
         history = RadioTitleHistoryPolicy.appending(first, to: history)
         #expect(history.count == 1)
 
         let second = RadioLiveMetadata(
-            icy: RadioICYMetadataParser.parse("StreamTitle='Cee Lo Green - Fool for You';")
+            icy: RadioICYMetadataParser.parse("StreamTitle='Nora Sample - Paper for You';")
         )
         history = RadioTitleHistoryPolicy.appending(second, to: history)
         #expect(history.count == 2)
         // 最新的在最前，播放页直接按顺序渲染
-        #expect(history.first?.title.artist == "Cee Lo Green")
+        #expect(history.first?.title.artist == "Nora Sample")
     }
 
     @Test("没有标题的元数据不进历史")

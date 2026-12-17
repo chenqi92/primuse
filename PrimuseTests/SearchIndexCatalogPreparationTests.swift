@@ -31,8 +31,8 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
             song.dateAdded = Date(timeIntervalSince1970: 1_700_100_000 + Double(songs.count))
             songs.append(song)
         }
-        add("yequ", "夜曲", artist: "周杰伦", album: "十一月的萧邦", lyrics: "一群嗜血的蚂蚁\n被腐肉所吸引", path: "/Music/周杰伦/夜曲.flac")
-        add("qingtian", "晴天", artist: "周杰伦", album: "叶惠美", lyrics: "故事的小黄花\n从出生那年就飘着", path: "/Music/周杰伦/晴天.flac")
+        add("wanfeng", "晚风", artist: "陈试声", album: "纸船集", lyrics: "窗边泛黄的纸鹤\n停在旧书页上", path: "/Music/陈试声/晚风.flac")
+        add("moushouge", "某首歌", artist: "陈试声", album: "某张专辑", lyrics: "门前的小纸伞\n从黄昏撑到天明", path: "/Music/陈试声/某首歌.flac")
         add("night", "Night Drive", artist: "Ben", album: "Roads", lyrics: "neon lights along the highway\nwe keep driving",
             path: "/Music/Ben/Roads/night.flac")
         add("rainb", "Rain Song", artist: "Ada", album: "Weather", lyrics: "rainfall on the window", path: "/Share/Ada/rain.flac",
@@ -49,7 +49,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
     }
 
     private static let queries = [
-        "blue", "comp", "mixtape", "ada", "夜曲", "yequ", "yq", "zhoujielun", "zjl", "蚂蚁", "mayi", "小黄花", "xiaohuanghua",
+        "blue", "comp", "mixtape", "ada", "晚风", "wanfeng", "wf", "chenshisheng", "css", "纸鹤", "zhihe", "小纸伞", "xiaozhisan",
         "neon", "highway", "rainfall", "chorus", "bulkline 77", "piliang", "批量", "Bulk Track 1000", "Music/Ben", "Roads",
         "chapter", "renamed", "freshly", "lyricfilefixture", "新歌",
     ]
@@ -176,7 +176,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
                  fileFormat: .flac, filePath: "/Music/New/2.flac", sourceID: Self.sourceA),
         ]
         library.addSongs(added, affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
-        let deleted = [try XCTUnwrap(library.song(id: "\(prefix)-yequ")), try XCTUnwrap(library.song(id: "\(prefix)-bulk-0700"))]
+        let deleted = [try XCTUnwrap(library.song(id: "\(prefix)-wanfeng")), try XCTUnwrap(library.song(id: "\(prefix)-bulk-0700"))]
         _ = library.deleteSongs(deleted)
         try library.removeSongsFromThisDevice([try XCTUnwrap(library.song(id: "\(prefix)-bulk-0014"))])
         guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted the changes") }
@@ -276,7 +276,7 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         _ = try await releaseWhenSettled(library, "release")
         let first = try await catalogPreparation(fromCatalog, library)
         guard case .reconciled = first else { return XCTFail("first preparation: \(first)") }
-        let gone = try XCTUnwrap(library.song(id: "\(prefix)-qingtian"))
+        let gone = try XCTUnwrap(library.song(id: "\(prefix)-moushouge"))
         _ = library.deleteSongs([gone])
         guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted") }
         await assertShadowMatches(library, "after the delete")

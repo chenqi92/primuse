@@ -106,8 +106,8 @@ import Testing
     }
 
     @Test func fileNameIsSafe() {
-        #expect(AudioClipExportPolicy.fileName(title: "晴天", artist: "周杰伦") == "晴天 - 周杰伦.m4a")
-        #expect(AudioClipExportPolicy.fileName(title: "AC/DC: Live?", artist: nil) == "AC DC Live.m4a")
+        #expect(AudioClipExportPolicy.fileName(title: "某首歌", artist: "陈试声") == "某首歌 - 陈试声.m4a")
+        #expect(AudioClipExportPolicy.fileName(title: "XY/ZW: Live?", artist: nil) == "XY ZW Live.m4a")
         #expect(AudioClipExportPolicy.fileName(title: "  ...  ", artist: "  ") == "Primuse.m4a")
         #expect(AudioClipExportPolicy.fileName(title: "Line\nBreak", artist: "") == "Line Break.m4a")
         let long = AudioClipExportPolicy.fileName(title: String(repeating: "a", count: 200), artist: "b")

@@ -337,7 +337,7 @@ public enum VideoTitleInterpretation {
         return result.trimmingCharacters(in: .whitespaces)
     }
 
-    /// 「周杰伦 - Topic」「ShakiraVEVO」是自动生成的歌手频道，频道名就是歌手。
+    /// 「陈试声 - Topic」「MiraSolVEVO」是自动生成的歌手频道，频道名就是歌手。
     static func channelArtist(_ channel: String) -> String? {
         let trimmed = channel.trimmingCharacters(in: .whitespaces)
         if trimmed.hasSuffix(" - Topic") { return String(trimmed.dropLast(" - Topic".count)) }

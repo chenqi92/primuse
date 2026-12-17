@@ -48,7 +48,7 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
 
     func testSongTitleCellRendersShortAndMediumTitlesWithoutEllipsisAndKeepsTrailingBadgesAdjacent() throws {
         _ = NSApplication.shared
-        let samples = ["潮汐", "王菲", "月牙湾", "今生今世", "让我欢喜让我忧", "A.I.N.Y. 爱你"]
+        let samples = ["潮汐", "纸船", "试音湾", "暮色航线", "晚风吹进小纸船", "T.E.S.T. 试听"]
         for title in samples {
             for isCompact in [false, true] {
                 for isEmphasized in [false, true] {
@@ -103,7 +103,7 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
         }
 
         let narrow = MacSongTitleCellView(frame: NSRect(x: 0, y: 0, width: 72, height: 36))
-        narrow.configure(title: "让我欢喜让我忧", isEmphasized: false, isExplicit: true, isLiked: true, isCompact: false)
+        narrow.configure(title: "晚风吹进小纸船", isEmphasized: false, isExplicit: true, isLiked: true, isCompact: false)
         narrow.layoutSubtreeIfNeeded()
         XCTAssertLessThanOrEqual(narrow.heartIconFrame.maxX, 72.01)
         XCTAssertEqual(narrow.titleLabelFrame.width, 72 - (13 + 5 + 11 + 5), accuracy: 0.01)
@@ -349,7 +349,7 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
         }
 
         let song = Song(
-            id: "s1", title: "心如刀割", albumTitle: "Album", artistName: "文静宁",
+            id: "s1", title: "暮色航线", albumTitle: "Album", artistName: "文静宁",
             duration: 355, fileFormat: .wav, filePath: "/s1.wav", sourceID: "local"
         )
         let library = MusicLibrary(storageDirectory: tempDir.appendingPathComponent("Lib"))

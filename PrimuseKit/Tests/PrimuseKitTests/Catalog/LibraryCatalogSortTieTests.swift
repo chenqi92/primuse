@@ -63,13 +63,13 @@ struct LibraryCatalogSortTieTests {
     /// 文件名与专辑内标题按字节判并列,靠的就是这一条。
     @Test("Tie comparisons follow the collations")
     func comparisons() {
-        #expect("Ｂｅｙｏｎｄ".localizedCompare("Beyond") == .orderedSame)
-        #expect("Be\u{1}yond".localizedCompare("Beyond") == .orderedSame)
+        #expect("Ｔｅｓｔｏｒａ".localizedCompare("Testora") == .orderedSame)
+        #expect("Te\u{1}stora".localizedCompare("Testora") == .orderedSame)
         #expect("e\u{301}".localizedCompare("\u{E9}") == .orderedSame)
-        #expect("beyond".localizedCompare("Beyond") != .orderedSame)
+        #expect("testora".localizedCompare("Testora") != .orderedSame)
         for (lhs, rhs) in [
             ("01 Intro.flac", "01 intro.flac"), ("01 Intro.flac", "1 Intro.flac"), ("e\u{301}", "\u{E9}"),
-            ("Ａ", "A"), ("a\u{1}b", "ab"), ("a b", "a  b"), ("abc", "abc\u{200B}"), ("晴天", "晴天 "),
+            ("Ａ", "A"), ("a\u{1}b", "ab"), ("a b", "a  b"), ("abc", "abc\u{200B}"), ("某首歌", "某首歌 "),
         ] {
             #expect(lhs.localizedStandardCompare(rhs) != .orderedSame, "\(lhs.debugDescription) vs \(rhs.debugDescription)")
         }

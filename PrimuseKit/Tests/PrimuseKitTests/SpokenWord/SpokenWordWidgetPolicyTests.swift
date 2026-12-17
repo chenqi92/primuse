@@ -70,9 +70,9 @@ struct SpokenWordWidgetPolicyTests {
 
     @Test("Cover names are stable, distinct and file-name safe")
     func coverNames() {
-        let a = SpokenWordWidgetPolicy.coverFileName(forBookID: "book:三体\u{1F}刘慈欣")
-        #expect(a == SpokenWordWidgetPolicy.coverFileName(forBookID: "book:三体\u{1F}刘慈欣"))
-        #expect(a != SpokenWordWidgetPolicy.coverFileName(forBookID: "book:三体\u{1F}"))
+        let a = SpokenWordWidgetPolicy.coverFileName(forBookID: "book:雾港\u{1F}刘试欣")
+        #expect(a == SpokenWordWidgetPolicy.coverFileName(forBookID: "book:雾港\u{1F}刘试欣"))
+        #expect(a != SpokenWordWidgetPolicy.coverFileName(forBookID: "book:雾港\u{1F}"))
         #expect(a.hasPrefix(SpokenWordWidgetPolicy.coverFilePrefix))
         #expect(a.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") })
     }

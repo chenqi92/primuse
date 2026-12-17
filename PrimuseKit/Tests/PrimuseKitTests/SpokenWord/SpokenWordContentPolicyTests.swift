@@ -7,11 +7,11 @@ struct SpokenWordContentPolicyTests {
     @Test("An .m4b container is an audiobook on its own")
     func audiobookContainer() {
         #expect(
-            SpokenWordContentPolicy.classify(filePath: "/Books/Dune.m4b", genre: nil)
+            SpokenWordContentPolicy.classify(filePath: "/Books/Dustmere.m4b", genre: nil)
                 == .spokenWord
         )
         #expect(
-            SpokenWordContentPolicy.classify(filePath: "/Books/Dune.M4B", genre: nil)
+            SpokenWordContentPolicy.classify(filePath: "/Books/Dustmere.M4B", genre: nil)
                 == .spokenWord
         )
     }
@@ -88,7 +88,7 @@ struct SpokenWordContentPolicyTests {
     func userOverrideWins() {
         #expect(
             SpokenWordContentPolicy.classify(
-                filePath: "/Books/Dune.m4b",
+                filePath: "/Books/Dustmere.m4b",
                 genre: "Audiobook",
                 userOverride: .music
             ) == .music

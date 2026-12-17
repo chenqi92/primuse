@@ -88,7 +88,7 @@ final class LibraryFavoritesStoreTests: XCTestCase {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let store = makeStore(url)
-        let album = Album(id: "a1", title: "Fantasy", artistName: "Jay Chou")
+        let album = Album(id: "a1", title: "Moonlight Etude", artistName: "Sean Tester")
         let posted = expectation(forNotification: .primuseLibraryFavoritesDidChange, object: nil) { note in
             (note.userInfo?["ids"] as? [String]) == [store.favoriteID(for: album)]
                 && note.userInfo?["origin"] == nil
@@ -102,7 +102,7 @@ final class LibraryFavoritesStoreTests: XCTestCase {
         let reloaded = makeStore(url)
         XCTAssertTrue(reloaded.isLiked(album))
         // Same name, different case and a new album id: still the same favorite.
-        XCTAssertTrue(reloaded.isLiked(Album(id: "a2", title: "fantasy", artistName: "JAY CHOU")))
+        XCTAssertTrue(reloaded.isLiked(Album(id: "a2", title: "moonlight etude", artistName: "SEAN TESTER")))
 
         reloaded.toggle(album)
         XCTAssertFalse(reloaded.isLiked(album))
@@ -127,12 +127,12 @@ final class LibraryFavoritesStoreTests: XCTestCase {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let store = makeStore(url)
-        store.setLiked(true, artistNamed: "Adele")
-        let id = store.favoriteID(forArtistNamed: "Adele")
+        store.setLiked(true, artistNamed: "Testora")
+        let id = store.favoriteID(forArtistNamed: "Testora")
         let local = try! XCTUnwrap(store.entry(id: id))
 
         let staleTombstone = LibraryFavorite(
-            kind: .artist, albumTitle: "", artistName: "Adele",
+            kind: .artist, albumTitle: "", artistName: "Testora",
             likedAt: local.likedAt, modifiedAt: local.modifiedAt.addingTimeInterval(-60),
             deletedAt: local.modifiedAt.addingTimeInterval(-60)
         )
@@ -140,10 +140,10 @@ final class LibraryFavoritesStoreTests: XCTestCase {
         remoteNote.isInverted = true
         store.applyRemote(staleTombstone)
         wait(for: [remoteNote], timeout: 0.2)
-        XCTAssertTrue(store.isLiked(artistNamed: "Adele"))
+        XCTAssertTrue(store.isLiked(artistNamed: "Testora"))
 
         let freshTombstone = LibraryFavorite(
-            kind: .artist, albumTitle: "", artistName: "Adele",
+            kind: .artist, albumTitle: "", artistName: "Testora",
             likedAt: local.likedAt, modifiedAt: local.modifiedAt.addingTimeInterval(60),
             deletedAt: local.modifiedAt.addingTimeInterval(60)
         )
@@ -152,7 +152,7 @@ final class LibraryFavoritesStoreTests: XCTestCase {
         }
         store.applyRemote(freshTombstone)
         wait(for: [applied], timeout: 1)
-        XCTAssertFalse(store.isLiked(artistNamed: "Adele"))
+        XCTAssertFalse(store.isLiked(artistNamed: "Testora"))
 
         store.removeRemote(id: id)
         XCTAssertNil(store.entry(id: id))
@@ -160,8 +160,8 @@ final class LibraryFavoritesStoreTests: XCTestCase {
 
     func testArtistQueriesKeepFollowingLocalAndRemoteChangesAfterCaching() throws {
         let store = LibraryFavoritesStore(fileURL: nil)
-        let artist = Artist(id: "original", name: "Beyoncé")
-        let renamed = Artist(id: "normalized", name: "BEYONCE")
+        let artist = Artist(id: "original", name: "Vélora")
+        let renamed = Artist(id: "normalized", name: "VELORA")
         XCTAssertFalse(store.isLiked(artist))
         XCTAssertFalse(store.isLiked(renamed))
 
@@ -287,15 +287,15 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
         let (store, connector, service, _, url) = makeFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         await connector.setFavorites([
-            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Fantasy", artistName: "Jay Chou"),
-            ServerCollectionFavorite(kind: .artist, itemID: "ar-1", albumTitle: "", artistName: "Adele"),
+            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Moonlight Etude", artistName: "Sean Tester"),
+            ServerCollectionFavorite(kind: .artist, itemID: "ar-1", albumTitle: "", artistName: "Testora"),
         ])
         store.setLiked(true, album: Album(id: "x", title: "Local Only", artistName: "Someone"))
 
         await service.syncAllNow()
 
-        XCTAssertTrue(store.isLiked(Album(id: "y", title: "fantasy", artistName: "jay chou")))
-        XCTAssertTrue(store.isLiked(artistNamed: "Adele"))
+        XCTAssertTrue(store.isLiked(Album(id: "y", title: "moonlight etude", artistName: "sean tester")))
+        XCTAssertTrue(store.isLiked(artistNamed: "Testora"))
         let calls = await connector.setCalls
         XCTAssertTrue(calls.isEmpty, "the first sync never pushes existing local likes")
         XCTAssertEqual(service.baseline(for: "nav")?.keys.count, 2)
@@ -305,12 +305,12 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
         let (store, connector, service, _, url) = makeFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         await connector.setFavorites([
-            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Fantasy", artistName: "Jay Chou"),
+            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Moonlight Etude", artistName: "Sean Tester"),
         ])
         await service.syncAllNow()
 
         try await Task.sleep(for: .milliseconds(20))
-        let liked = Album(id: "z", title: "25", artistName: "Adele")
+        let liked = Album(id: "z", title: "25", artistName: "Testora")
         store.setLiked(true, album: liked)
         await service.syncAllNow()
         var calls = await connector.setCalls
@@ -321,7 +321,7 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
         let remaining = await connector.favorites.filter { $0.itemID != "al-1" }
         await connector.setFavorites(remaining)
         await service.syncAllNow()
-        XCTAssertFalse(store.isLiked(Album(id: "y", title: "Fantasy", artistName: "Jay Chou")))
+        XCTAssertFalse(store.isLiked(Album(id: "y", title: "Moonlight Etude", artistName: "Sean Tester")))
         XCTAssertTrue(store.isLiked(liked))
 
         // A failed push is retried on the next pass.
@@ -349,7 +349,7 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
         await service.syncAllNow()
 
         try await Task.sleep(for: .milliseconds(20))
-        let liked = Album(id: "z", title: "25", artistName: "Adele")
+        let liked = Album(id: "z", title: "25", artistName: "Testora")
         store.setLiked(true, album: liked)
         answer.canAnswer = false
         await service.syncAllNow()
@@ -379,19 +379,19 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
             model.loaded = true
         }
         await connector.setFavorites([
-            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Fantasy", artistName: "Jay Chou"),
+            ServerCollectionFavorite(kind: .album, itemID: "al-1", albumTitle: "Moonlight Etude", artistName: "Sean Tester"),
         ])
         await service.refresh(source: source, applyFence: { true }, acquireSongModel: acquire)
-        XCTAssertTrue(store.isLiked(Album(id: "y", title: "Fantasy", artistName: "Jay Chou")), "imported without the model")
+        XCTAssertTrue(store.isLiked(Album(id: "y", title: "Moonlight Etude", artistName: "Sean Tester")), "imported without the model")
         await service.refresh(source: source, applyFence: { true }, acquireSongModel: acquire)
         let removed = await connector.favorites.filter { $0.itemID != "al-1" }
         await connector.setFavorites(removed)
         await service.refresh(source: source, applyFence: { true }, acquireSongModel: acquire)
-        XCTAssertFalse(store.isLiked(Album(id: "y", title: "Fantasy", artistName: "Jay Chou")), "a server removal lands too")
+        XCTAssertFalse(store.isLiked(Album(id: "y", title: "Moonlight Etude", artistName: "Sean Tester")), "a server removal lands too")
         XCTAssertEqual(model.acquisitions, 0, "first, unchanged and server-only rounds take no hold")
 
         try await Task.sleep(for: .milliseconds(20))
-        let liked = Album(id: "z", title: "25", artistName: "Adele")
+        let liked = Album(id: "z", title: "25", artistName: "Testora")
         store.setLiked(true, album: liked)
         await service.refresh(source: source, applyFence: { true }, acquireSongModel: acquire)
         XCTAssertEqual(model.acquisitions, 1, "a like to push takes the model once")
@@ -410,8 +410,8 @@ final class ServerCollectionFavoriteSyncServiceTests: XCTestCase {
         await service.syncAllNow()
 
         try await Task.sleep(for: .milliseconds(20))
-        store.setLiked(true, album: Album(id: "a", title: "25", artistName: "Adele"))
-        let late = Album(id: "b", title: "21", artistName: "Adele")
+        store.setLiked(true, album: Album(id: "a", title: "25", artistName: "Testora"))
+        let late = Album(id: "b", title: "21", artistName: "Testora")
         await connector.setOnSet { await MainActor.run { store.setLiked(true, album: late) } }
         await service.syncAllNow()
         await connector.setOnSet(nil)
@@ -445,7 +445,7 @@ private actor FakeCollectionFavoriteConnector: ServerCollectionFavoriteConnector
     func serverCollectionMembership(songItemID: String) async throws -> ServerCollectionMembership {
         ServerCollectionMembership(
             albumID: "server-album-of-\(songItemID)",
-            artists: [ServerArtistReference(id: "server-artist", name: "Adele")]
+            artists: [ServerArtistReference(id: "server-artist", name: "Testora")]
         )
     }
 
@@ -454,7 +454,7 @@ private actor FakeCollectionFavoriteConnector: ServerCollectionFavoriteConnector
         await onSet?()
         setCalls.append(SetCall(kind: kind, itemID: itemID, isFavorite: isFavorite))
         if isFavorite {
-            favorites.append(ServerCollectionFavorite(kind: kind, itemID: itemID, albumTitle: "25", artistName: "Adele"))
+            favorites.append(ServerCollectionFavorite(kind: kind, itemID: itemID, albumTitle: "25", artistName: "Testora"))
         } else {
             favorites.removeAll { $0.itemID == itemID }
         }

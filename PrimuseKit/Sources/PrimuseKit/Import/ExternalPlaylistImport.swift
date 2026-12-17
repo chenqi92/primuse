@@ -925,7 +925,7 @@ public enum ExternalPlaylistTextParser {
         return ExternalPlaylistTrack(title: title, artists: artists)
     }
 
-    /// 去掉行首的「12. 」「12、」「(12) 」「12 」序号。纯数字的歌名（"1989"）不动。
+    /// 去掉行首的「12. 」「12、」「(12) 」「12 」序号。纯数字的歌名（"4096"）不动。
     private static func strippedNumbering(_ line: String) -> String {
         var index = line.startIndex
         var sawParen = false

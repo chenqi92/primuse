@@ -31,8 +31,8 @@ struct ListeningHistoryResolutionTests {
     private func song(
         _ id: String,
         title: String,
-        artist: String? = "Stray Kids",
-        album: String? = "SUIATSU",
+        artist: String? = "Testfive",
+        album: String? = "TAMESHI",
         duration: TimeInterval = 180,
         sourceID: String = "primuse.appleMusic.system",
         filePath: String? = nil,
@@ -54,18 +54,18 @@ struct ListeningHistoryResolutionTests {
     }
 
     @Test func multiVersionAlbumExactTitleResolvesBoostVersionWithoutDuration() {
-        let original = song("iphone-orig", title: "SUIATSU", duration: 190)
-        let deep = song("iphone-deep", title: "SUIATSU (Deep Version)", duration: 225)
-        let boost = song("iphone-boost", title: "SUIATSU (Boost Version)", duration: 165)
+        let original = song("iphone-orig", title: "TAMESHI", duration: 190)
+        let deep = song("iphone-deep", title: "TAMESHI (Deep Version)", duration: 225)
+        let boost = song("iphone-boost", title: "TAMESHI (Boost Version)", duration: 165)
         let library = [original, deep, boost]
 
         let macPlay = HomeListeningEvent(
             songID: "mac-boost",
             playedAt: date(25),
             listenedSeconds: 165,
-            songTitle: "SUIATSU (Boost Version)",
-            artistName: "Stray Kids",
-            albumTitle: "SUIATSU",
+            songTitle: "TAMESHI (Boost Version)",
+            artistName: "Testfive",
+            albumTitle: "TAMESHI",
             songDuration: nil,
             sourceID: "primuse.appleMusic.system"
         )
@@ -90,24 +90,24 @@ struct ListeningHistoryResolutionTests {
     }
 
     @Test func distinctMissingVersionsWithoutDurationStaySeparateInRanking() {
-        let original = song("iphone-orig", title: "SUIATSU", duration: 190)
-        let boost = song("iphone-boost", title: "SUIATSU (Boost Version)", duration: 165)
+        let original = song("iphone-orig", title: "TAMESHI", duration: 190)
+        let boost = song("iphone-boost", title: "TAMESHI (Boost Version)", duration: 165)
         let library = [original, boost]
 
         let events = [
             HomeListeningEvent(
                 songID: "mac-orig", playedAt: date(25), listenedSeconds: 190,
-                songTitle: "SUIATSU", artistName: "Stray Kids", albumTitle: "SUIATSU",
+                songTitle: "TAMESHI", artistName: "Testfive", albumTitle: "TAMESHI",
                 songDuration: nil, sourceID: "primuse.appleMusic.system"
             ),
             HomeListeningEvent(
                 songID: "mac-boost", playedAt: date(26), listenedSeconds: 165,
-                songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids", albumTitle: "SUIATSU",
+                songTitle: "TAMESHI (Boost Version)", artistName: "Testfive", albumTitle: "TAMESHI",
                 songDuration: nil, sourceID: "primuse.appleMusic.system"
             ),
             HomeListeningEvent(
                 songID: "mac-boost", playedAt: date(27), listenedSeconds: 165,
-                songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids", albumTitle: "SUIATSU",
+                songTitle: "TAMESHI (Boost Version)", artistName: "Testfive", albumTitle: "TAMESHI",
                 songDuration: nil, sourceID: "primuse.appleMusic.system"
             ),
         ]
@@ -122,32 +122,32 @@ struct ListeningHistoryResolutionTests {
             calendar: calendar
         )
         #expect(ranks.count == 2)
-        #expect(ranks[0].title == "SUIATSU (Boost Version)")
+        #expect(ranks[0].title == "TAMESHI (Boost Version)")
         #expect(ranks[0].distinctSongIDs(preferring: { $0.hasPrefix("iphone-") }) == ["iphone-boost"])
-        #expect(ranks[1].title == "SUIATSU")
+        #expect(ranks[1].title == "TAMESHI")
         #expect(ranks[1].distinctSongIDs(preferring: { $0.hasPrefix("iphone-") }) == ["iphone-orig"])
     }
 
     @Test func sameSourcePathResolvesDifferentSongIDEvenBeforeTagsBackfill() {
         let untaggedOnPhone = song(
             "iphone-fsid",
-            title: "07 SUIATSU (Boost Version)",
+            title: "07 TAMESHI (Boost Version)",
             artist: nil,
             album: nil,
             duration: 0,
             sourceID: "baidu-1",
-            filePath: "/Music/Stray Kids/07 SUIATSU (Boost Version).flac"
+            filePath: "/Music/Testfive/07 TAMESHI (Boost Version).flac"
         )
         let macEvent = HomeListeningEvent(
             songID: "mac-legacy-path-id",
             playedAt: date(26),
             listenedSeconds: 165,
-            songTitle: "SUIATSU (Boost Version)",
-            artistName: "Stray Kids",
-            albumTitle: "SUIATSU",
+            songTitle: "TAMESHI (Boost Version)",
+            artistName: "Testfive",
+            albumTitle: "TAMESHI",
             songDuration: 165,
             sourceID: "baidu-1",
-            filePath: "/Music/Stray Kids/07 SUIATSU (Boost Version).flac"
+            filePath: "/Music/Testfive/07 TAMESHI (Boost Version).flac"
         )
 
         #expect(
@@ -162,20 +162,20 @@ struct ListeningHistoryResolutionTests {
 
     @Test func cueSheetMultiTrackPathRequiresTitleConfirmationAndRejectsUnmatchedTrack() {
         let track1 = song(
-            "cue-1", title: "SUIATSU", duration: 190,
-            sourceID: "nas-1", filePath: "/Albums/SUIATSU/Disc.flac",
-            cueSheetPath: "/Albums/SUIATSU/Disc.cue", cueStartTime: 0
+            "cue-1", title: "TAMESHI", duration: 190,
+            sourceID: "nas-1", filePath: "/Albums/TAMESHI/Disc.flac",
+            cueSheetPath: "/Albums/TAMESHI/Disc.cue", cueStartTime: 0
         )
         let track7 = song(
-            "cue-7", title: "SUIATSU (Boost Version)", duration: 165,
-            sourceID: "nas-1", filePath: "/Albums/SUIATSU/Disc.flac",
-            cueSheetPath: "/Albums/SUIATSU/Disc.cue", cueStartTime: 1000
+            "cue-7", title: "TAMESHI (Boost Version)", duration: 165,
+            sourceID: "nas-1", filePath: "/Albums/TAMESHI/Disc.flac",
+            cueSheetPath: "/Albums/TAMESHI/Disc.cue", cueStartTime: 1000
         )
 
         let boostEvent = HomeListeningEvent(
             songID: "mac-cue-7", playedAt: date(26), listenedSeconds: 165,
-            songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids", albumTitle: "SUIATSU",
-            sourceID: "nas-1", filePath: "/Albums/SUIATSU/Disc.flac"
+            songTitle: "TAMESHI (Boost Version)", artistName: "Testfive", albumTitle: "TAMESHI",
+            sourceID: "nas-1", filePath: "/Albums/TAMESHI/Disc.flac"
         )
         #expect(
             ListeningSongIdentity.libraryCandidates(events: [boostEvent], songs: [track1, track7])
@@ -184,8 +184,8 @@ struct ListeningHistoryResolutionTests {
 
         let unrelatedEvent = HomeListeningEvent(
             songID: "mac-cue-9", playedAt: date(26), listenedSeconds: 180,
-            songTitle: "Other Track", artistName: "Stray Kids", albumTitle: "SUIATSU",
-            sourceID: "nas-1", filePath: "/Albums/SUIATSU/Disc.flac"
+            songTitle: "Other Track", artistName: "Testfive", albumTitle: "TAMESHI",
+            sourceID: "nas-1", filePath: "/Albums/TAMESHI/Disc.flac"
         )
         #expect(ListeningSongIdentity.libraryCandidates(events: [unrelatedEvent], songs: [track1, track7]).isEmpty)
         // Even if only one CUE track is present in the library, never match a different track on that sheet.
@@ -230,21 +230,21 @@ struct ListeningHistoryResolutionTests {
 
     @Test func normalizedAlbumMatchesTraditionalSimplifiedAndEPSuffixWhileRejectingOtherAlbum() {
         let simplified = song(
-            "iphone-cn", title: "好心分手", artist: "卢巧音", album: "天演论", duration: 181, sourceID: "nas-1"
+            "iphone-cn", title: "某首歌", artist: "卢试音", album: "样例论", duration: 181, sourceID: "nas-1"
         )
         let traditionalEvent = HomeListeningEvent(
             songID: "mac-tc", playedAt: date(26), listenedSeconds: 180,
-            songTitle: "好心分手", artistName: "盧巧音", albumTitle: "天演論"
+            songTitle: "某首歌", artistName: "盧試音", albumTitle: "樣例論"
         )
         #expect(
             ListeningSongIdentity.libraryCandidates(events: [traditionalEvent], songs: [simplified])
                 == ["mac-tc": ["iphone-cn"]]
         )
 
-        let epSong = song("iphone-ep", title: "SUIATSU", artist: "Stray Kids", album: "SUIATSU", duration: 190)
+        let epSong = song("iphone-ep", title: "TAMESHI", artist: "Testfive", album: "TAMESHI", duration: 190)
         let epEvent = HomeListeningEvent(
             songID: "mac-ep", playedAt: date(26), listenedSeconds: 190,
-            songTitle: "SUIATSU", artistName: "Stray Kids", albumTitle: "SUIATSU - EP"
+            songTitle: "TAMESHI", artistName: "Testfive", albumTitle: "TAMESHI - EP"
         )
         #expect(
             ListeningSongIdentity.libraryCandidates(events: [epEvent], songs: [epSong])
@@ -253,7 +253,7 @@ struct ListeningHistoryResolutionTests {
 
         let wrongAlbumEvent = HomeListeningEvent(
             songID: "mac-other", playedAt: date(26), listenedSeconds: 190,
-            songTitle: "SUIATSU", artistName: "Stray Kids", albumTitle: "Different Album"
+            songTitle: "TAMESHI", artistName: "Testfive", albumTitle: "Different Album"
         )
         #expect(ListeningSongIdentity.libraryCandidates(events: [wrongAlbumEvent], songs: [epSong]).isEmpty)
     }
@@ -327,11 +327,11 @@ struct ListeningHistoryResolutionTests {
 
     @Test func candidateFilterRequirementsExcludesDisabledSourcesForPathsWhileKeepingMetadataTitles() {
         let disabledSong = song(
-            "disabled-1", title: "SUIATSU (Boost Version)",
+            "disabled-1", title: "TAMESHI (Boost Version)",
             sourceID: "source-disabled", filePath: "/Music/Boost.flac"
         )
         let enabledSong = song(
-            "enabled-1", title: "SUIATSU (Boost Version)",
+            "enabled-1", title: "TAMESHI (Boost Version)",
             sourceID: "source-enabled", filePath: "/Other/Boost.flac"
         )
         let untaggedDisabled = song(
@@ -340,7 +340,7 @@ struct ListeningHistoryResolutionTests {
         )
         let event = HomeListeningEvent(
             songID: "mac-1", playedAt: date(26), listenedSeconds: 165,
-            songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids", albumTitle: "SUIATSU",
+            songTitle: "TAMESHI (Boost Version)", artistName: "Testfive", albumTitle: "TAMESHI",
             sourceID: "source-disabled", filePath: "/Music/Boost.flac"
         )
 

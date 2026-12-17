@@ -942,7 +942,7 @@ public struct SynologyAudioStationInfo: Decodable, Equatable, Sendable {
 public struct SynologyAudioStationSong: Decodable, Equatable, Sendable {
     public let id: String
     public let title: String?
-    /// NAS 上的真实路径,例如 `/music/王菲/…/美丽的震荡.flac`。
+    /// NAS 上的真实路径,例如 `/music/王样例/…/美丽的纸船.flac`。
     public let path: String?
     public let type: String?
     public let album: String?

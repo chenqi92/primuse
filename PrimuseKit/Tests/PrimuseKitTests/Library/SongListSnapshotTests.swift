@@ -250,8 +250,8 @@ struct SongListSnapshotTests {
 
     @Test("Chinese and English titles share alphabetical order and index offsets in both directions")
     func mixedTitleOrderAndIndex() {
-        let songs = ["晴天", "Bell", "安静", "Yellow", "本意", "北京"].map { song(id: $0, title: $0) }
-        let expected = ["安静", "北京", "Bell", "本意", "晴天", "Yellow"]
+        let songs = ["清晨", "Bell", "安静", "Yellow", "本意", "北京"].map { song(id: $0, title: $0) }
+        let expected = ["安静", "北京", "Bell", "本意", "清晨", "Yellow"]
         for order in [LibrarySongSortOrder.title, .titleDescending] {
             let ids = order.isAscending ? expected : Array(expected.reversed())
             let snapshot = SongListSnapshotBuilder.build(songs: songs, order: order)
@@ -265,8 +265,8 @@ struct SongListSnapshotTests {
     @Test("Songs sharing a long title prefix sort by the reading of the suffix")
     func longMixedTitleOrder() {
         let prefix = "Recordings from the winter sessions — "
-        let songs = ["Yellow", "晴天", "安静", "Blue"].map { song(id: $0, title: prefix + $0) }
-        #expect(sortedIDs(songs, by: .title) == ["安静", "Blue", "晴天", "Yellow"])
+        let songs = ["Yellow", "清晨", "安静", "Blue"].map { song(id: $0, title: prefix + $0) }
+        #expect(sortedIDs(songs, by: .title) == ["安静", "Blue", "清晨", "Yellow"])
     }
 
     @Test("Sorts every supported metadata field")

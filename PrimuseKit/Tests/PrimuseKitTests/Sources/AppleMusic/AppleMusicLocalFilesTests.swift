@@ -136,17 +136,17 @@ struct AppleMusicLocalFilesTests {
     @Test("Metadata matching needs title, artist and duration to agree")
     func matchesMetadataStrictly() {
         let index = AppleMusicLocalFileMatchIndex([
-            file(1, "晴天", "周杰伦", "叶惠美", 269.4),
-            file(2, "晴天", "Cover Band", "Covers", 269.0),
+            file(1, "某首歌", "陈试声", "某张专辑", 269.4),
+            file(2, "某首歌", "Cover Band", "Covers", 269.0),
         ])
-        #expect(index.persistentID(title: "晴天", artist: "周杰伦", album: nil, duration: 270.5) == 1)
-        #expect(index.persistentID(title: " 晴天 ", artist: "周杰伦", album: "叶惠美", duration: 269) == 1)
+        #expect(index.persistentID(title: "某首歌", artist: "陈试声", album: nil, duration: 270.5) == 1)
+        #expect(index.persistentID(title: " 某首歌 ", artist: "陈试声", album: "某张专辑", duration: 269) == 1)
         // Duration disagrees: a different recording.
-        #expect(index.persistentID(title: "晴天", artist: "周杰伦", album: nil, duration: 240) == nil)
+        #expect(index.persistentID(title: "某首歌", artist: "陈试声", album: nil, duration: 240) == nil)
         // Title alone never decides.
-        #expect(index.persistentID(title: "晴天", artist: nil, album: nil, duration: 269) == nil)
-        #expect(index.persistentID(title: "晴天", artist: "Someone", album: nil, duration: 269) == nil)
-        #expect(index.persistentID(title: "晴天", artist: "周杰伦", album: nil, duration: nil) == nil)
+        #expect(index.persistentID(title: "某首歌", artist: nil, album: nil, duration: 269) == nil)
+        #expect(index.persistentID(title: "某首歌", artist: "Someone", album: nil, duration: 269) == nil)
+        #expect(index.persistentID(title: "某首歌", artist: "陈试声", album: nil, duration: nil) == nil)
     }
 
     @Test("Duplicate imports resolve by album or not at all")

@@ -215,8 +215,8 @@ public enum TextEncodingRepair {
         // 远好过误改。
         guard han >= 2 else { return false }
         if hardRareHan >= 1 { return true }
-        // 港台、日韩字库里的字(眞的愛你、羣星、佢哋、能不能勇敢説愛)只凭字表分不出真假:
-        // 读坏的「寮犲畤」和它们一样。要找得到当初是怎么读坏的才算。
+        // 港台、日韩字库里的字(眞的試過、羣星、佢哋、纸船也説愛)只凭字表分不出真假:
+        // 读坏的「鍚戞祴」和它们一样。要找得到当初是怎么读坏的才算。
         return regionalRareHan >= 1 && hasMisreadEvidence(text)
     }
 
@@ -354,7 +354,7 @@ public enum TextEncodingRepair {
     /// 从若干候选编码中解出最可信的文本。合法 UTF-8 具有结构自校验, 应直接
     /// 采用；ISO-8859-1 则是 ID3 编码字节 0 的标准含义, 只有出现连续乱码字节簇
     /// 且其他候选显著更合理时才覆盖。这样既兼容误声明的 GBK/Shift_JIS 等标签,
-    /// 也不会把 Björk / Mylène 之类的合法西文按 CJK 绝对分数误解码。
+    /// 也不会把 Görna / Mylène 之类的合法西文按 CJK 绝对分数误解码。
     public static func bestDecoding(of data: Data, encodings: [String.Encoding]) -> String? {
         bestDecoding(of: data, encodings: encodings, preservingNullSeparators: false)
     }

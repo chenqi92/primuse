@@ -526,13 +526,13 @@ struct EmbeddedTagMetadataParserTests {
             Data("Band".utf8),
             try #require("晚风".data(using: gbk)),
             try #require("[00:01.00]晚风吹过旧街口\n[00:05.00]路灯照亮你回头".data(using: gbk)),
-            Data([0x42, 0x6A, 0xF6, 0x72, 0x6B]),
+            Data([0x54, 0x6A, 0xF6, 0x72, 0x6B]),
         ]
         let decoded = TextEncodingRepair.decodeTagValues(values)
         #expect(decoded[0] == "Band")
         #expect(decoded[1] == "晚风")
         #expect(decoded[2]?.hasPrefix("[00:01.00]晚风吹过") == true)
-        #expect(TextEncodingRepair.decodeTagValues([values[3]]) == ["Björk"])
+        #expect(TextEncodingRepair.decodeTagValues([values[3]]) == ["Tjörk"])
     }
 
     @Test func parsesASFDescriptionsAttributesAndPicture() {
@@ -804,16 +804,16 @@ struct EmbeddedTagMetadataParserTests {
 
     @Test func decodesLegacyRIFFInfoFieldsTogether() throws {
         var info = Data("INFO".utf8)
-        for (id, value) in [("INAM", "告白气球"), ("IART", "周杰伦"),
-                            ("IPRD", "CARNIVAL(2024来日纪念)CD1")] {
+        for (id, value) in [("INAM", "纸船气球"), ("IART", "陈试声"),
+                            ("IPRD", "LANTERNS(2024来日纪念)CD1")] {
             let bytes = try #require(value.data(using: TextEncodingRepair.gb18030))
             info.append(makeRIFFChunk(id, bytes + Data([0])))
         }
         let wave = makeRIFFWave(chunks: [makeRIFFChunk("LIST", info)])
         let parsed = EmbeddedTagMetadataParser.parse(head: wave, fileExtension: "wav")
-        #expect(parsed?.title == "告白气球")
-        #expect(parsed?.artist == "周杰伦")
-        #expect(parsed?.albumTitle == "CARNIVAL(2024来日纪念)CD1")
+        #expect(parsed?.title == "纸船气球")
+        #expect(parsed?.artist == "陈试声")
+        #expect(parsed?.albumTitle == "LANTERNS(2024来日纪念)CD1")
     }
 
     @Test func skipsOversizedWaveChunkAndRejectsOutOfBoundsLengths() async throws {

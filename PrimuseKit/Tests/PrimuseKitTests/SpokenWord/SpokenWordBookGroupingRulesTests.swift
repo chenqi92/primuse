@@ -32,9 +32,9 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("A different narrator per episode does not split the book")
     func trackArtistDoesNotSplit() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "三体", artist: "主播甲", track: 1, path: "a/1.mp3"),
-            item("2", album: "三体", artist: "主播甲&主播乙", track: 2, path: "b/2.mp3"),
-            item("3", album: "三体", artist: "主播乙", track: 3, path: "3.mp3"),
+            item("1", album: "雾港", artist: "主播甲", track: 1, path: "a/1.mp3"),
+            item("2", album: "雾港", artist: "主播甲&主播乙", track: 2, path: "b/2.mp3"),
+            item("3", album: "雾港", artist: "主播乙", track: 3, path: "3.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books[0].items.map(\.id) == ["1", "2", "3"])
@@ -44,23 +44,23 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Chapter numbering on the album is stripped")
     func numberedAlbums() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "三体 第01集", path: "x/1.mp3"),
-            item("2", album: "三体 第02集", path: "y/2.mp3"),
-            item("3", album: "三体-第十二集", path: "z/3.mp3"),
-            item("4", album: "Dune 01", path: "p/4.mp3"),
-            item("5", album: "Dune - Part 2", path: "q/5.mp3"),
-            item("6", album: "Dune (3)", path: "r/6.mp3"),
-            item("7", album: "Dune Chapter 4", path: "s/7.mp3"),
+            item("1", album: "雾港 第01集", path: "x/1.mp3"),
+            item("2", album: "雾港 第02集", path: "y/2.mp3"),
+            item("3", album: "雾港-第十二集", path: "z/3.mp3"),
+            item("4", album: "Dustmere 01", path: "p/4.mp3"),
+            item("5", album: "Dustmere - Part 2", path: "q/5.mp3"),
+            item("6", album: "Dustmere (3)", path: "r/6.mp3"),
+            item("7", album: "Dustmere Chapter 4", path: "s/7.mp3"),
         ])
         #expect(books.count == 2)
-        #expect(Set(books.map(\.title)) == ["三体", "Dune"])
+        #expect(Set(books.map(\.title)) == ["雾港", "Dustmere"])
     }
 
     @Test("Volume numbers are kept: they are separate books")
     func volumesStayApart() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "三体 第一部", path: "a/1.mp3"),
-            item("2", album: "三体 第二部", path: "b/2.mp3"),
+            item("1", album: "雾港 第一部", path: "a/1.mp3"),
+            item("2", album: "雾港 第二部", path: "b/2.mp3"),
             item("3", album: "Book 2", path: "c/3.mp3"),
             item("4", album: "Room 101", path: "d/4.mp3"),
         ])
@@ -72,31 +72,31 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Untagged files in one folder are one book named after the folder")
     func untaggedFolder() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("2", title: "002", path: "有声书/明朝那些事儿/002.mp3"),
-            item("1", title: "001", path: "有声书/明朝那些事儿/001.mp3"),
-            item("3", title: "003", path: "有声书/明朝那些事儿/003.mp3"),
-            item("x", title: "001", path: "有声书/鬼吹灯/001.mp3"),
+            item("2", title: "002", path: "有声书/纸镇那些事儿/002.mp3"),
+            item("1", title: "001", path: "有声书/纸镇那些事儿/001.mp3"),
+            item("3", title: "003", path: "有声书/纸镇那些事儿/003.mp3"),
+            item("x", title: "001", path: "有声书/荒灯记/001.mp3"),
         ])
         #expect(books.count == 2)
-        let ming = books.first { $0.title == "明朝那些事儿" }
-        #expect(ming?.items.map(\.id) == ["1", "2", "3"])
+        let zhen = books.first { $0.title == "纸镇那些事儿" }
+        #expect(zhen?.items.map(\.id) == ["1", "2", "3"])
     }
 
     @Test("A chapter title copied into the album counts as no album")
     func albumCopiesChapterTitle() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", title: "第1章 科学边界", album: "第1章 科学边界", path: "三体/1.mp3"),
-            item("2", title: "第2章 台球", album: "第2章 台球", path: "三体/2.mp3"),
-            item("3", title: "03 射手和农场主", album: "03 射手和农场主", path: "三体/3.mp3"),
+            item("1", title: "第1章 雾中边界", album: "第1章 雾中边界", path: "雾港/1.mp3"),
+            item("2", title: "第2章 棋局", album: "第2章 棋局", path: "雾港/2.mp3"),
+            item("3", title: "03 灯塔和守夜人", album: "03 灯塔和守夜人", path: "雾港/3.mp3"),
         ])
         #expect(books.count == 1)
-        #expect(books[0].title == "三体")
+        #expect(books[0].title == "雾港")
     }
 
     @Test("An unnumbered single-file book whose album repeats its title stays itself")
     func singleFileBooks() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", title: "Dune", album: "Dune", path: "Books/Dune.m4b"),
+            item("1", title: "Dustmere", album: "Dustmere", path: "Books/Dustmere.m4b"),
             item("2", title: "Emma", album: "Emma", path: "Books/Emma.m4b"),
         ])
         #expect(books.count == 2)
@@ -105,33 +105,33 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Untagged files join the one album their folder holds")
     func looseFilesJoinFolderAlbum() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "鬼吹灯", track: 1, path: "鬼吹灯/01.mp3"),
-            item("2", album: "鬼吹灯", track: 2, path: "鬼吹灯/02.mp3"),
-            item("3", title: "03", path: "鬼吹灯/03.mp3"),
+            item("1", album: "荒灯记", track: 1, path: "荒灯记/01.mp3"),
+            item("2", album: "荒灯记", track: 2, path: "荒灯记/02.mp3"),
+            item("3", title: "03", path: "荒灯记/03.mp3"),
         ])
         #expect(books.count == 1)
-        #expect(books[0].title == "鬼吹灯")
+        #expect(books[0].title == "荒灯记")
         #expect(books[0].items.map(\.id) == ["1", "2", "3"])
     }
 
     @Test("A folder of several tagged books keeps them apart")
     func flatFolderOfBooks() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "Dune", track: 1, path: "Books/d1.mp3"),
-            item("2", album: "Dune", track: 2, path: "Books/d2.mp3"),
+            item("1", album: "Dustmere", track: 1, path: "Books/d1.mp3"),
+            item("2", album: "Dustmere", track: 2, path: "Books/d2.mp3"),
             item("3", album: "Emma", track: 1, path: "Books/e1.mp3"),
             item("4", title: "loose", path: "Books/loose.mp3"),
         ])
         #expect(books.count == 3)
-        #expect(books.first { $0.title == "Dune" }?.items.count == 2)
+        #expect(books.first { $0.title == "Dustmere" }?.items.count == 2)
     }
 
     @Test("Album artists that differ inside one folder are still one book")
     func albumArtistVariantsInFolder() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "Dune", albumArtist: "Frank Herbert", track: 1, path: "Dune/1.mp3"),
-            item("2", album: "Dune", albumArtist: "Frank Herbert; Scott Brick", track: 2, path: "Dune/2.mp3"),
-            item("3", album: "Dune", track: 3, path: "Dune/3.mp3"),
+            item("1", album: "Dustmere", albumArtist: "Frank Testwood", track: 1, path: "Dustmere/1.mp3"),
+            item("2", album: "Dustmere", albumArtist: "Frank Testwood; Scott Mockley", track: 2, path: "Dustmere/2.mp3"),
+            item("3", album: "Dustmere", track: 3, path: "Dustmere/3.mp3"),
         ])
         #expect(books.count == 1)
     }
@@ -139,8 +139,8 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Items without an album artist take the only one their album has")
     func missingAlbumArtist() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "Dune", albumArtist: "Frank Herbert", path: "a/1.mp3"),
-            item("2", album: "Dune", path: "b/2.mp3"),
+            item("1", album: "Dustmere", albumArtist: "Frank Testwood", path: "a/1.mp3"),
+            item("2", album: "Dustmere", path: "b/2.mp3"),
         ])
         #expect(books.count == 1)
     }
@@ -148,10 +148,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Disc folders count as their parent and order before tracks")
     func discFolders() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("d2t1", album: "Dune", track: 1, path: "Dune/CD2/01.mp3"),
-            item("d1t2", album: "Dune", track: 2, path: "Dune/CD1/02.mp3"),
-            item("d1t1", album: "Dune", track: 1, path: "Dune/CD1/01.mp3"),
-            item("d2t2", title: "02", path: "Dune/Disc 2/02.mp3"),
+            item("d2t1", album: "Dustmere", track: 1, path: "Dustmere/CD2/01.mp3"),
+            item("d1t2", album: "Dustmere", track: 2, path: "Dustmere/CD1/02.mp3"),
+            item("d1t1", album: "Dustmere", track: 1, path: "Dustmere/CD1/01.mp3"),
+            item("d2t2", title: "02", path: "Dustmere/Disc 2/02.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books[0].items.map(\.id) == ["d1t1", "d1t2", "d2t1", "d2t2"])
@@ -178,8 +178,8 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("bookIDs agrees with the books")
     func bookIDsMatchBooks() {
         let items = [
-            item("1", album: "鬼吹灯", path: "鬼吹灯/01.mp3"),
-            item("2", title: "02", path: "鬼吹灯/02.mp3"),
+            item("1", album: "荒灯记", path: "荒灯记/01.mp3"),
+            item("2", title: "02", path: "荒灯记/02.mp3"),
             item("3", title: "x", path: "x.mp3"),
         ]
         let ids = SpokenWordBookGrouping.bookIDs(for: items)
@@ -193,11 +193,11 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Two recordings in their own folders, tagged alike, are two books")
     func versionsInFoldersSplit() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("a1", title: "第1集", album: "三体", albumArtist: "刘慈欣", track: 1, path: "三体 张三版/01.mp3"),
-            item("a2", title: "第2集", album: "三体", albumArtist: "刘慈欣", track: 2, path: "三体 张三版/02.mp3"),
-            item("a3", title: "第3集", album: "三体", albumArtist: "刘慈欣", track: 3, path: "三体 张三版/03.mp3"),
-            item("b1", title: "第1集", album: "三体", albumArtist: "刘慈欣", track: 1, path: "李四演播/01.mp3"),
-            item("b2", title: "第2集", album: "三体", albumArtist: "刘慈欣", track: 2, path: "李四演播/02.mp3"),
+            item("a1", title: "第1集", album: "雾港", albumArtist: "刘试欣", track: 1, path: "雾港 张三版/01.mp3"),
+            item("a2", title: "第2集", album: "雾港", albumArtist: "刘试欣", track: 2, path: "雾港 张三版/02.mp3"),
+            item("a3", title: "第3集", album: "雾港", albumArtist: "刘试欣", track: 3, path: "雾港 张三版/03.mp3"),
+            item("b1", title: "第1集", album: "雾港", albumArtist: "刘试欣", track: 1, path: "李四演播/01.mp3"),
+            item("b2", title: "第2集", album: "雾港", albumArtist: "刘试欣", track: 2, path: "李四演播/02.mp3"),
         ])
         #expect(books.count == 2)
         let larger = books.first { $0.items.count == 3 }
@@ -205,18 +205,18 @@ struct SpokenWordBookGroupingRulesTests {
         #expect(larger?.items.map(\.id) == ["a1", "a2", "a3"])
         #expect(smaller?.items.map(\.id) == ["b1", "b2"])
         // The part with the larger folder keeps the id the whole book had.
-        #expect(larger?.id == "book:三体\u{1F}刘慈欣")
-        #expect(larger?.title == "三体 张三版")
-        #expect(smaller?.title == "三体 \u{00B7} 李四演播")
+        #expect(larger?.id == "book:雾港\u{1F}刘试欣")
+        #expect(larger?.title == "雾港 张三版")
+        #expect(smaller?.title == "雾港 \u{00B7} 李四演播")
     }
 
     @Test("Recordings without track numbers clash on their episode titles")
     func versionsWithoutTracksSplit() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("a1", title: "第一回", album: "红楼梦", path: "A/1.mp3"),
-            item("a2", title: "第二回", album: "红楼梦", path: "A/2.mp3"),
-            item("b1", title: "第一回", album: "红楼梦", path: "B/1.mp3"),
-            item("b2", title: "第二回", album: "红楼梦", path: "B/2.mp3"),
+            item("a1", title: "第一回", album: "石桥梦", path: "A/1.mp3"),
+            item("a2", title: "第二回", album: "石桥梦", path: "A/2.mp3"),
+            item("b1", title: "第一回", album: "石桥梦", path: "B/1.mp3"),
+            item("b2", title: "第二回", album: "石桥梦", path: "B/2.mp3"),
         ])
         #expect(books.count == 2)
     }
@@ -224,10 +224,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Folders that continue the numbering stay one book")
     func continuingFoldersStay() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "三体", track: 1, path: "三体/001-002/1.mp3"),
-            item("2", album: "三体", track: 2, path: "三体/001-002/2.mp3"),
-            item("3", album: "三体", track: 3, path: "三体/003-004/3.mp3"),
-            item("4", album: "三体", track: 4, path: "三体/003-004/4.mp3"),
+            item("1", album: "雾港", track: 1, path: "雾港/001-002/1.mp3"),
+            item("2", album: "雾港", track: 2, path: "雾港/001-002/2.mp3"),
+            item("3", album: "雾港", track: 3, path: "雾港/003-004/3.mp3"),
+            item("4", album: "雾港", track: 4, path: "雾港/003-004/4.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books[0].items.map(\.id) == ["1", "2", "3", "4"])
@@ -236,10 +236,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Volumes told apart by disc number stay one book")
     func discTaggedVolumesStay() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("v1c1", title: "第一章", album: "Dune", disc: 1, track: 1, path: "Dune/Vol 1/1.mp3"),
-            item("v1c2", title: "第二章", album: "Dune", disc: 1, track: 2, path: "Dune/Vol 1/2.mp3"),
-            item("v2c1", title: "第一章", album: "Dune", disc: 2, track: 1, path: "Dune/Vol 2/1.mp3"),
-            item("v2c2", title: "第二章", album: "Dune", disc: 2, track: 2, path: "Dune/Vol 2/2.mp3"),
+            item("v1c1", title: "第一章", album: "Dustmere", disc: 1, track: 1, path: "Dustmere/Vol 1/1.mp3"),
+            item("v1c2", title: "第二章", album: "Dustmere", disc: 1, track: 2, path: "Dustmere/Vol 1/2.mp3"),
+            item("v2c1", title: "第一章", album: "Dustmere", disc: 2, track: 1, path: "Dustmere/Vol 2/1.mp3"),
+            item("v2c2", title: "第二章", album: "Dustmere", disc: 2, track: 2, path: "Dustmere/Vol 2/2.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books[0].items.map(\.id) == ["v1c1", "v1c2", "v2c1", "v2c2"])
@@ -248,10 +248,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("A single stray copy elsewhere does not split the book")
     func strayCopyStays() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", album: "Dune", track: 1, path: "Dune/1.mp3"),
-            item("2", album: "Dune", track: 2, path: "Dune/2.mp3"),
-            item("3", album: "Dune", track: 3, path: "Dune/3.mp3"),
-            item("copy", album: "Dune", track: 1, path: "Downloads/1.mp3"),
+            item("1", album: "Dustmere", track: 1, path: "Dustmere/1.mp3"),
+            item("2", album: "Dustmere", track: 2, path: "Dustmere/2.mp3"),
+            item("3", album: "Dustmere", track: 3, path: "Dustmere/3.mp3"),
+            item("copy", album: "Dustmere", track: 1, path: "Downloads/1.mp3"),
         ])
         #expect(books.count == 1)
     }
@@ -259,10 +259,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Bare-number titles are no place: range folders restarting 01 stay whole")
     func bareNumberTitlesStay() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", title: "01", album: "鬼吹灯", path: "鬼吹灯/1-2/01.mp3"),
-            item("2", title: "02", album: "鬼吹灯", path: "鬼吹灯/1-2/02.mp3"),
-            item("3", title: "01", album: "鬼吹灯", path: "鬼吹灯/3-4/01.mp3"),
-            item("4", title: "02", album: "鬼吹灯", path: "鬼吹灯/3-4/02.mp3"),
+            item("1", title: "01", album: "荒灯记", path: "荒灯记/1-2/01.mp3"),
+            item("2", title: "02", album: "荒灯记", path: "荒灯记/1-2/02.mp3"),
+            item("3", title: "01", album: "荒灯记", path: "荒灯记/3-4/01.mp3"),
+            item("4", title: "02", album: "荒灯记", path: "荒灯记/3-4/02.mp3"),
         ])
         #expect(books.count == 1)
     }
@@ -270,11 +270,11 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Untagged episodes of each recording follow their own folder")
     func looseEpisodesFollowTheirFolder() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("a1", title: "第1集", album: "三体", track: 1, path: "A/01.mp3"),
-            item("a2", title: "第2集", album: "三体", track: 2, path: "A/02.mp3"),
+            item("a1", title: "第1集", album: "雾港", track: 1, path: "A/01.mp3"),
+            item("a2", title: "第2集", album: "雾港", track: 2, path: "A/02.mp3"),
             item("a3", title: "第3集", path: "A/03.mp3"),
-            item("b1", title: "第1集", album: "三体", track: 1, path: "B/01.mp3"),
-            item("b2", title: "第2集", album: "三体", track: 2, path: "B/02.mp3"),
+            item("b1", title: "第1集", album: "雾港", track: 1, path: "B/01.mp3"),
+            item("b2", title: "第2集", album: "雾港", track: 2, path: "B/02.mp3"),
             item("b3", title: "第3集", path: "B/03.mp3"),
         ])
         #expect(books.count == 2)
@@ -284,10 +284,10 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("bookIDs agrees with split books")
     func splitBookIDsMatchBooks() {
         let items = [
-            item("a1", title: "第1集", album: "三体", track: 1, path: "A/01.mp3"),
-            item("a2", title: "第2集", album: "三体", track: 2, path: "A/02.mp3"),
-            item("b1", title: "第1集", album: "三体", track: 1, path: "B/01.mp3"),
-            item("b2", title: "第2集", album: "三体", track: 2, path: "B/02.mp3"),
+            item("a1", title: "第1集", album: "雾港", track: 1, path: "A/01.mp3"),
+            item("a2", title: "第2集", album: "雾港", track: 2, path: "A/02.mp3"),
+            item("b1", title: "第1集", album: "雾港", track: 1, path: "B/01.mp3"),
+            item("b2", title: "第2集", album: "雾港", track: 2, path: "B/02.mp3"),
         ]
         let ids = SpokenWordBookGrouping.bookIDs(for: items)
         let books = SpokenWordBookGrouping.books(from: items)
@@ -302,8 +302,8 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("A server catalogue's made-up paths are no folder")
     func catalogPathsNameNoFolder() {
         let items = [
-            item("1", album: "三体", albumArtist: "张三", track: 1, path: "/songs/aa1.mp3", source: "navidrome"),
-            item("2", album: "三体", albumArtist: "李四", track: 1, path: "/songs/bb2.mp3", source: "navidrome"),
+            item("1", album: "雾港", albumArtist: "张三", track: 1, path: "/songs/aa1.mp3", source: "navidrome"),
+            item("2", album: "雾港", albumArtist: "李四", track: 1, path: "/songs/bb2.mp3", source: "navidrome"),
             item("3", title: "访谈", path: "/songs/cc3.mp3", source: "navidrome"),
             item("4", title: "花絮", path: "/songs/dd4.mp3", source: "navidrome"),
         ]
@@ -316,15 +316,15 @@ struct SpokenWordBookGroupingRulesTests {
         let asCatalogue = SpokenWordBookGroupingRules.assign(items, catalogSourceIDs: ["navidrome"])
         #expect(asCatalogue.bookIDs["1"] != asCatalogue.bookIDs["2"])
         #expect(asCatalogue.bookIDs["3"] != asCatalogue.bookIDs["4"])
-        #expect(asCatalogue.bookIDs["1"] == "book:三体\u{1F}张三")
+        #expect(asCatalogue.bookIDs["1"] == "book:雾港\u{1F}张三")
     }
 
     @Test("A server catalogue's chapters go by title, not by item id")
     func catalogueChaptersFollowTitles() {
         let items = [
-            item("1", title: "10 终章", album: "三体", path: "/songs/0f3a.mp3", source: "navidrome"),
-            item("2", title: "02 疯狂年代", album: "三体", path: "/songs/9c1d.mp3", source: "navidrome"),
-            item("3", title: "01 科学边界", album: "三体", path: "/songs/d27e.mp3", source: "navidrome"),
+            item("1", title: "10 终章", album: "雾港", path: "/songs/0f3a.mp3", source: "navidrome"),
+            item("2", title: "02 喧嚣年代", album: "雾港", path: "/songs/9c1d.mp3", source: "navidrome"),
+            item("3", title: "01 雾中边界", album: "雾港", path: "/songs/d27e.mp3", source: "navidrome"),
         ]
         let catalogue = SpokenWordBookGrouping.books(from: items, catalogSourceIDs: ["navidrome"])
         #expect(catalogue.count == 1)
@@ -332,8 +332,8 @@ struct SpokenWordBookGroupingRulesTests {
 
         // A real path still decides first.
         let nas = [
-            item("a", title: "第二章", album: "球状闪电", path: "/书/01.mp3"),
-            item("b", title: "第一章", album: "球状闪电", path: "/书/02.mp3"),
+            item("a", title: "第二章", album: "环形雷雨", path: "/书/01.mp3"),
+            item("b", title: "第一章", album: "环形雷雨", path: "/书/02.mp3"),
         ]
         let byPath = SpokenWordBookGrouping.books(from: nas, catalogSourceIDs: ["navidrome"])
         #expect(byPath.first?.items.map(\.id) == ["a", "b"])
@@ -355,9 +355,9 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Range and disc folders still order a book that goes by its names")
     func foldersOrderBeforeNames() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("b1", album: "鬼吹灯", path: "鬼吹灯/Disc 2/第1集.mp3"),
-            item("a2", album: "鬼吹灯", track: 2, path: "鬼吹灯/CD 1/第2集.mp3"),
-            item("a1", album: "鬼吹灯", path: "鬼吹灯/CD 1/第1集.mp3"),
+            item("b1", album: "荒灯记", path: "荒灯记/Disc 2/第1集.mp3"),
+            item("a2", album: "荒灯记", track: 2, path: "荒灯记/CD 1/第2集.mp3"),
+            item("a1", album: "荒灯记", path: "荒灯记/CD 1/第1集.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books.first?.items.map(\.id) == ["a1", "a2", "b1"])
@@ -391,19 +391,19 @@ struct SpokenWordBookGroupingRulesTests {
         func chapter(_ title: String, _ path: String) -> Int? {
             SpokenWordBookGroupingRules.renamedChapter(of: item("x", title: title, path: path))
         }
-        #expect(chapter("第4969集 狐女1 (凡人仙界篇)", "书/关彦之 - 第1集 狐女（1）_HQ.mp3") == 1)
+        #expect(chapter("第4969集 灯影1 (纸人云界篇)", "书/关样之 - 第1集 灯影（1）_HQ.mp3") == 1)
         #expect(chapter("第４９６９集", "书/第１集.mp3") == 1)
-        #expect(chapter("第201集 线索（1）", "书/关彦之 - 第201集 线索（1）_HQ.mp3") == nil)
+        #expect(chapter("第201集 雾信（1）", "书/关样之 - 第201集 雾信（1）_HQ.mp3") == nil)
         #expect(chapter("第3集", "书/第003集.mp3") == nil)
         // Different counters, or a number on one side only, say nothing.
         #expect(chapter("第1章 开端", "书/第12集.mp3") == nil)
-        #expect(chapter("狐女", "书/第1集 狐女.mp3") == nil)
+        #expect(chapter("灯影", "书/第1集 灯影.mp3") == nil)
         #expect(chapter("第1集", "书/01.mp3") == nil)
     }
 
     @Test("Files renamed from another release join their folder's book, in file order")
     func renamedFilesJoinTheirFolder() {
-        let single = "凡人修仙传之仙界篇|关彦之", omnibus = "凡人修仙传|精编版|关彦之"
+        let single = "纸人渡舟传之云界篇|关样之", omnibus = "纸人渡舟传|精编版|关样之"
         var items: [SpokenWordBookItem] = []
         for number in 1...6 {
             // The single edition; chapters 1, 2, 5 and 6 are files copied from
@@ -412,27 +412,27 @@ struct SpokenWordBookGroupingRulesTests {
             let folder = number <= 4 ? "1-4" : "5-8"
             items.append(item(
                 "s\(number)",
-                title: renamed ? "第\(4968 + number)集 (凡人仙界篇)" : "第\(number)集",
-                album: renamed ? omnibus : single, artist: "关彦之",
+                title: renamed ? "第\(4968 + number)集 (纸人云界篇)" : "第\(number)集",
+                album: renamed ? omnibus : single, artist: "关样之",
                 track: renamed ? 4968 + number : number,
-                path: "有声书/仙界篇-关彦之/\(folder)/关彦之 - 第\(number)集_HQ.mp3"
+                path: "有声书/云界篇-关样之/\(folder)/关样之 - 第\(number)集_HQ.mp3"
             ))
         }
         for number in 4969...4974 {
             items.append(item(
-                "o\(number)", title: "第\(number)集 (凡人仙界篇)", album: omnibus, artist: "关彦之", track: number,
-                path: "有声书/凡人修仙传-关彦之/4501-5000/第\(number)集 (凡人仙界篇).mp3"
+                "o\(number)", title: "第\(number)集 (纸人云界篇)", album: omnibus, artist: "关样之", track: number,
+                path: "有声书/纸人渡舟传-关样之/4501-5000/第\(number)集 (纸人云界篇).mp3"
             ))
         }
         // A theme song beside the range folders is an album of its own and
         // draws none of the renamed chapters.
-        items.append(item("theme", title: "主题曲《归仙》", album: "归仙", path: "有声书/仙界篇-关彦之/主题曲.mp3"))
+        items.append(item("theme", title: "主题曲《渡云谣》", album: "渡云谣", path: "有声书/云界篇-关样之/主题曲.mp3"))
         let books = SpokenWordBookGrouping.books(from: items)
         #expect(books.count == 3)
         #expect(books.first { $0.items.contains { $0.id == "theme" } }?.items.count == 1)
         let singleBook = books.first { $0.items.contains { $0.id == "s3" } }
         #expect(singleBook?.items.map(\.id) == ["s1", "s2", "s3", "s4", "s5", "s6"])
-        #expect(singleBook?.title == "凡人修仙传之仙界篇|关彦之")
+        #expect(singleBook?.title == "纸人渡舟传之云界篇|关样之")
         let omnibusBook = books.first { $0.items.contains { $0.id == "o4969" } }
         #expect(omnibusBook?.items.map(\.id) == ["o4969", "o4970", "o4971", "o4972", "o4973", "o4974"])
         #expect(omnibusBook?.title == omnibus)
@@ -442,7 +442,7 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("Renamed files follow only an album whose chapters their folder confirms")
     func renamedFilesNeedConfirmedChapters() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("theme", title: "主题曲", album: "归仙", path: "书/主题曲.mp3"),
+            item("theme", title: "主题曲", album: "渡云谣", path: "书/主题曲.mp3"),
             item("1", title: "第4969集", album: "合集", track: 4969, path: "书/第1集.mp3"),
             item("2", title: "第4970集", album: "合集", track: 4970, path: "书/第2集.mp3"),
         ])
@@ -452,30 +452,30 @@ struct SpokenWordBookGroupingRulesTests {
 
     @Test("A shorter album tag and untagged files still join the folder's book")
     func decoratedTitlesAndUntaggedFilesJoin() {
-        let longAlbum = "凡人修仙传之仙界篇|关彦之领衔|再塑经典|精品有声剧"
-        let omnibus = "凡人修仙传|精编版|关彦之"
-        let root = "有声书/凡人修仙传之仙界篇-关彦之"
+        let longAlbum = "纸人渡舟传之云界篇|关样之领衔|再塑经典|精品有声剧"
+        let omnibus = "纸人渡舟传|精编版|关样之"
+        let root = "有声书/纸人渡舟传之云界篇-关样之"
         var items: [SpokenWordBookItem] = []
         for number in 1...12 {
-            let path = "\(root)/1-500/关彦之 - 第\(number)集 标题\(number)_HQ.mp3"
+            let path = "\(root)/1-500/关样之 - 第\(number)集 标题\(number)_HQ.mp3"
             switch number {
             case 3:
                 // Same book, its album tag without the decoration.
-                items.append(item("s3", title: "第3集 相依", album: "凡人修仙传之仙界篇", artist: "关彦之", path: path))
+                items.append(item("s3", title: "第3集 同舟", album: "纸人渡舟传之云界篇", artist: "关样之", path: path))
             case 1, 2:
-                items.append(item("s\(number)", title: "第\(4968 + number)集 (凡人仙界篇)", album: omnibus,
-                                  artist: "关彦之", track: 4968 + number, path: path))
+                items.append(item("s\(number)", title: "第\(4968 + number)集 (纸人云界篇)", album: omnibus,
+                                  artist: "关样之", track: 4968 + number, path: path))
             case 4...8:
                 items.append(item("s\(number)", title: "第\(number)集 标题\(number)", album: longAlbum,
-                                  artist: "关彦之", track: number, path: path))
+                                  artist: "关样之", track: number, path: path))
             default:
                 // No usable album tag.
                 items.append(item("s\(number)", title: "第\(number)集 标题\(number)", artist: "qb2", path: path))
             }
         }
         for number in 4969...4972 {
-            items.append(item("o\(number)", title: "第\(number)集", album: omnibus, artist: "关彦之", track: number,
-                              path: "有声书/凡人修仙传-关彦之/4501-5000/第\(number)集.mp3"))
+            items.append(item("o\(number)", title: "第\(number)集", album: omnibus, artist: "关样之", track: number,
+                              path: "有声书/纸人渡舟传-关样之/4501-5000/第\(number)集.mp3"))
         }
         let books = SpokenWordBookGrouping.books(from: items)
         #expect(books.count == 2)
@@ -489,25 +489,25 @@ struct SpokenWordBookGroupingRulesTests {
 
     @Test("Book placement carries the renamed files' titles for lists outside the shelf")
     func bookPlacementCarriesRenamedTitles() {
-        let longAlbum = "凡人修仙传之仙界篇|关彦之领衔|再塑经典|精品有声剧"
-        let omnibus = "凡人修仙传|精编版|关彦之"
-        let root = "有声书/凡人修仙传之仙界篇-关彦之"
+        let longAlbum = "纸人渡舟传之云界篇|关样之领衔|再塑经典|精品有声剧"
+        let omnibus = "纸人渡舟传|精编版|关样之"
+        let root = "有声书/纸人渡舟传之云界篇-关样之"
         var items: [SpokenWordBookItem] = []
         for number in 1...12 {
-            let path = "\(root)/1-500/关彦之 - 第\(number)集 标题\(number)_HQ.mp3"
+            let path = "\(root)/1-500/关样之 - 第\(number)集 标题\(number)_HQ.mp3"
             switch number {
             case 1, 2:
                 // Copied from the omnibus edition and renamed; the tags still count that edition.
-                items.append(item("s\(number)", title: "第\(4968 + number)集 (凡人仙界篇)", album: omnibus,
-                                  artist: "关彦之", track: 4968 + number, path: path))
+                items.append(item("s\(number)", title: "第\(4968 + number)集 (纸人云界篇)", album: omnibus,
+                                  artist: "关样之", track: 4968 + number, path: path))
             default:
                 items.append(item("s\(number)", title: "第\(number)集 标题\(number)", album: longAlbum,
-                                  artist: "关彦之", track: number, path: path))
+                                  artist: "关样之", track: number, path: path))
             }
         }
         for number in 4969...4972 {
-            items.append(item("o\(number)", title: "第\(number)集", album: omnibus, artist: "关彦之", track: number,
-                              path: "有声书/凡人修仙传-关彦之/4501-5000/第\(number)集.mp3"))
+            items.append(item("o\(number)", title: "第\(number)集", album: omnibus, artist: "关样之", track: number,
+                              path: "有声书/纸人渡舟传-关样之/4501-5000/第\(number)集.mp3"))
         }
         let placement = SpokenWordBookGrouping.bookPlacement(for: items)
         #expect(placement.bookIDs == SpokenWordBookGrouping.bookIDs(for: items))
@@ -520,7 +520,7 @@ struct SpokenWordBookGroupingRulesTests {
 
     @Test("Untagged files join a book nearly every tagged file shares, not one of two")
     func untaggedFilesJoinOnlyADominantBook() {
-        var items = (1...20).map { (number: Int) in item("a\(number)", album: "三体", track: number, path: "书/a\(number).mp3") }
+        var items = (1...20).map { (number: Int) in item("a\(number)", album: "雾港", track: number, path: "书/a\(number).mp3") }
         items.append(item("theme", title: "主题曲", album: "主题曲合集", path: "书/主题曲.mp3"))
         items.append(item("loose", title: "番外", path: "书/番外.mp3"))
         let books = SpokenWordBookGrouping.books(from: items)
@@ -528,10 +528,10 @@ struct SpokenWordBookGroupingRulesTests {
         #expect(books.first { $0.items.contains { $0.id == "theme" } }?.items.count == 1)
 
         let mixed = [
-            item("x1", album: "三体", track: 1, path: "下载/x1.mp3"),
-            item("x2", album: "三体", track: 2, path: "下载/x2.mp3"),
-            item("y1", album: "球状闪电", track: 1, path: "下载/y1.mp3"),
-            item("y2", album: "球状闪电", track: 2, path: "下载/y2.mp3"),
+            item("x1", album: "雾港", track: 1, path: "下载/x1.mp3"),
+            item("x2", album: "雾港", track: 2, path: "下载/x2.mp3"),
+            item("y1", album: "环形雷雨", track: 1, path: "下载/y1.mp3"),
+            item("y2", album: "环形雷雨", track: 2, path: "下载/y2.mp3"),
             item("z", title: "访谈", path: "下载/z.mp3"),
         ]
         let apart = SpokenWordBookGrouping.books(from: mixed)
@@ -541,13 +541,13 @@ struct SpokenWordBookGroupingRulesTests {
 
     @Test("Decoration after a separator is the same book; a volume is not")
     func decoratedTitleDetection() {
-        #expect(SpokenWordBookGroupingRules.isDecoratedTitle("凡人修仙传之仙界篇|关彦之领衔", of: "凡人修仙传之仙界篇"))
-        #expect(SpokenWordBookGroupingRules.isDecoratedTitle("dune - read by scott brick", of: "dune"))
-        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("三体 - 第二部", of: "三体"))
-        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("dune (2)", of: "dune"))
-        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("三体2", of: "三体"))
-        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("三体全集", of: "三体"))
-        #expect(SpokenWordBookGroupingRules.fileChapterTitle("书/关彦之 - 第1集 狐女（1）_HQ.mp3") == "第1集 狐女（1）")
+        #expect(SpokenWordBookGroupingRules.isDecoratedTitle("纸人渡舟传之云界篇|关样之领衔", of: "纸人渡舟传之云界篇"))
+        #expect(SpokenWordBookGroupingRules.isDecoratedTitle("dustmere - read by scott mockley", of: "dustmere"))
+        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("雾港 - 第二部", of: "雾港"))
+        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("dustmere (2)", of: "dustmere"))
+        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("雾港2", of: "雾港"))
+        #expect(!SpokenWordBookGroupingRules.isDecoratedTitle("雾港全集", of: "雾港"))
+        #expect(SpokenWordBookGroupingRules.fileChapterTitle("书/关样之 - 第1集 灯影（1）_HQ.mp3") == "第1集 灯影（1）")
         #expect(SpokenWordBookGroupingRules.fileChapterTitle("书/第12回 [MQ].m4a") == "第12回")
         #expect(SpokenWordBookGroupingRules.fileChapterTitle("书/01 Intro.mp3") == nil)
     }
@@ -555,60 +555,60 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("A folder renamed throughout is renumbered on purpose and keeps its tags")
     func renumberedFolderKeepsTags() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("1", title: "第1集", album: "三体", track: 1, path: "三体/第101集.mp3"),
-            item("2", title: "第2集", album: "三体", track: 2, path: "三体/第102集.mp3"),
-            item("3", title: "第3集", album: "三体", track: 3, path: "三体/第103集.mp3"),
+            item("1", title: "第1集", album: "雾港", track: 1, path: "雾港/第101集.mp3"),
+            item("2", title: "第2集", album: "雾港", track: 2, path: "雾港/第102集.mp3"),
+            item("3", title: "第3集", album: "雾港", track: 3, path: "雾港/第103集.mp3"),
         ])
-        #expect(books.map(\.id) == ["book:三体\u{1F}"])
+        #expect(books.map(\.id) == ["book:雾港\u{1F}"])
         #expect(books.first?.items.map(\.id) == ["1", "2", "3"])
     }
 
     @Test("Range folders count as their parent and keep their order when tracks restart")
     func rangeFoldersOrderByRange() {
         let books = SpokenWordBookGrouping.books(from: [
-            item("b1", album: "鬼吹灯", track: 1, path: "鬼吹灯/101-200/101.mp3"),
-            item("b2", album: "鬼吹灯", track: 2, path: "鬼吹灯/101-200/102.mp3"),
-            item("a1", album: "鬼吹灯", track: 1, path: "鬼吹灯/1-100/001.mp3"),
-            item("a2", album: "鬼吹灯", track: 2, path: "鬼吹灯/1-100/002.mp3"),
+            item("b1", album: "荒灯记", track: 1, path: "荒灯记/101-200/101.mp3"),
+            item("b2", album: "荒灯记", track: 2, path: "荒灯记/101-200/102.mp3"),
+            item("a1", album: "荒灯记", track: 1, path: "荒灯记/1-100/001.mp3"),
+            item("a2", album: "荒灯记", track: 2, path: "荒灯记/1-100/002.mp3"),
         ])
         #expect(books.count == 1)
         #expect(books.first?.items.map(\.id) == ["a1", "a2", "b1", "b2"])
-        #expect(books.first?.title == "鬼吹灯")
+        #expect(books.first?.title == "荒灯记")
     }
 
     // MARK: - Item-id cloud drives
 
-    /// 有声书/仙界篇/1-500/{f1,f2}, 有声书/合集/4501-5000/{c1,c2}; the root has no row.
+    /// 有声书/云界篇/1-500/{f1,f2}, 有声书/合集/4501-5000/{c1,c2}; the root has no row.
     private let driveFolders = SpokenWordBookItemFolders(
         fileParents: ["f1": "d-range", "f2": "d-range", "c1": "d-all-range", "c2": "d-all-range"],
         directoryParents: [
-            "d-books": "root", "d-xianjie": "d-books", "d-range": "d-xianjie",
+            "d-books": "root", "d-yunjie": "d-books", "d-range": "d-yunjie",
             "d-all": "d-books", "d-all-range": "d-all",
         ],
         names: [
-            "d-books": "有声书", "d-xianjie": "仙界篇-关彦之", "d-range": "1-500",
+            "d-books": "有声书", "d-yunjie": "云界篇-关样之", "d-range": "1-500",
             "d-all": "合集", "d-all-range": "4501-5000",
-            "f1": "关彦之 - 第1集 狐女（1）.mp3", "f2": "关彦之 - 第2集 狐女（2）.mp3",
-            "c1": "第4969集 狐女1.mp3", "c2": "第4970集 狐女2.mp3",
+            "f1": "关样之 - 第1集 灯影（1）.mp3", "f2": "关样之 - 第2集 灯影（2）.mp3",
+            "c1": "第4969集 灯影1.mp3", "c2": "第4970集 灯影2.mp3",
         ]
     )
 
     @Test("An item-id drive's file is read as the path of names its scan saw")
     func itemIDDrivePath() {
         var cache: [String: String] = [:]
-        #expect(driveFolders.path(ofFile: "f2", directoryPaths: &cache) == "有声书/仙界篇-关彦之/1-500/关彦之 - 第2集 狐女（2）.mp3")
-        #expect(driveFolders.path(ofFile: "c1", directoryPaths: &cache) == "有声书/合集/4501-5000/第4969集 狐女1.mp3")
-        #expect(cache["d-range"] == "有声书/仙界篇-关彦之/1-500")
+        #expect(driveFolders.path(ofFile: "f2", directoryPaths: &cache) == "有声书/云界篇-关样之/1-500/关样之 - 第2集 灯影（2）.mp3")
+        #expect(driveFolders.path(ofFile: "c1", directoryPaths: &cache) == "有声书/合集/4501-5000/第4969集 灯影1.mp3")
+        #expect(cache["d-range"] == "有声书/云界篇-关样之/1-500")
         #expect(driveFolders.path(ofFile: "unscanned", directoryPaths: &cache) == nil)
 
         // A nameless folder below the root keeps its id; a "/" in a name stays one component.
         let odd = SpokenWordBookItemFolders(
             fileParents: ["f": "d2"],
             directoryParents: ["d1": "root", "d2": "d1"],
-            names: ["d1": "AC/DC 有声", "f": "01.mp3"]
+            names: ["d1": "XY/ZW 有声", "f": "01.mp3"]
         )
         var oddCache: [String: String] = [:]
-        #expect(odd.path(ofFile: "f", directoryPaths: &oddCache) == "AC\u{2215}DC 有声/d2/01.mp3")
+        #expect(odd.path(ofFile: "f", directoryPaths: &oddCache) == "XY\u{2215}ZW 有声/d2/01.mp3")
 
         // A provider listing a folder as its own ancestor still ends.
         let loop = SpokenWordBookItemFolders(
@@ -622,7 +622,7 @@ struct SpokenWordBookGroupingRulesTests {
     func itemIDDriveVersionsSplit() {
         var cache: [String: String] = [:]
         func driveItem(_ id: String, title: String, track: Int) -> SpokenWordBookItem {
-            item(id, title: title, album: "凡人修仙传", artist: "关彦之", track: track,
+            item(id, title: title, album: "纸人渡舟传", artist: "关样之", track: track,
                  path: driveFolders.path(ofFile: id, directoryPaths: &cache) ?? id, source: "drive")
         }
         let items = [
@@ -633,7 +633,7 @@ struct SpokenWordBookGroupingRulesTests {
         #expect(books.count == 2)
         #expect(Set(books.map { $0.items.map(\.id) }) == [["f1", "f2"], ["c1", "c2"]])
         // "1-500" counts as the folder above it, which names the part.
-        #expect(Set(books.map(\.title)) == ["凡人修仙传 · 仙界篇-关彦之", "凡人修仙传 · 合集"])
+        #expect(Set(books.map(\.title)) == ["纸人渡舟传 · 云界篇-关样之", "纸人渡舟传 · 合集"])
 
         // Without the scanned folders the file ids name none, and the two interleave.
         let unplaced = items.map { item -> SpokenWordBookItem in
@@ -660,21 +660,21 @@ struct SpokenWordBookGroupingRulesTests {
 
     @Test("Untagged files lying in the scanned folder itself are one book named after it")
     func itemIDDriveFilesInScanRoot() {
-        // 三体 is what the user picked: the scan index has no row for it.
+        // 雾港 is what the user picked: the scan index has no row for it.
         let folders = SpokenWordBookItemFolders(
             fileParents: ["e2": "d-santi", "e1": "d-santi", "e3": "d-santi", "loose": "0"],
             directoryParents: [:],
             names: ["e1": "第1集.mp3", "e2": "第2集.mp3", "e3": "第3集.mp3", "loose": "readme.mp3"],
-            rootNames: ["d-santi": "三体"]
+            rootNames: ["d-santi": "雾港"]
         )
         var cache: [String: String] = [:]
-        #expect(folders.path(ofFile: "e1", directoryPaths: &cache) == "三体/第1集.mp3")
+        #expect(folders.path(ofFile: "e1", directoryPaths: &cache) == "雾港/第1集.mp3")
         // A drive's own root ("0" for the whole of 123) is no picked folder and names nothing.
         #expect(folders.path(ofFile: "loose", directoryPaths: &cache) == "readme.mp3")
 
         let books = driveBooks([("e2", nil), ("e1", nil), ("e3", nil)], folders: folders)
         #expect(books.count == 1)
-        #expect(books.first?.title == "三体")
+        #expect(books.first?.title == "雾港")
         #expect(books.first?.items.map(\.id) == ["e1", "e2", "e3"])
 
         // Without the root's name every file stood alone.
@@ -693,15 +693,15 @@ struct SpokenWordBookGroupingRulesTests {
                 "d-cd1": "CD1", "d-cd2": "CD2",
                 "c1": "01.mp3", "c2": "02.mp3", "c3": "01.mp3", "c4": "02.mp3",
             ],
-            rootNames: ["d-book": "白鹿原"]
+            rootNames: ["d-book": "青石原"]
         )
         var cache: [String: String] = [:]
-        #expect(folders.path(ofFile: "c3", directoryPaths: &cache) == "白鹿原/CD2/01.mp3")
+        #expect(folders.path(ofFile: "c3", directoryPaths: &cache) == "青石原/CD2/01.mp3")
 
         let entries: [(id: String, track: Int?)] = [("c3", 1), ("c2", 2), ("c4", 2), ("c1", 1)]
         let books = driveBooks(entries, folders: folders)
         #expect(books.count == 1)
-        #expect(books.first?.title == "白鹿原")
+        #expect(books.first?.title == "青石原")
         #expect(books.first?.items.map(\.id) == ["c1", "c2", "c3", "c4"])
 
         var unnamed = folders
@@ -718,12 +718,12 @@ struct SpokenWordBookGroupingRulesTests {
                 "d-1": "1-50", "d-51": "51-100",
                 "a1": "001.mp3", "a2": "002.mp3", "b1": "051.mp3", "b2": "052.mp3",
             ],
-            rootNames: ["d-book": "鬼吹灯"]
+            rootNames: ["d-book": "荒灯记"]
         )
         let entries: [(id: String, track: Int?)] = [("b1", 1), ("b2", 2), ("a1", 1), ("a2", 2)]
         let books = driveBooks(entries, folders: folders)
         #expect(books.count == 1)
-        #expect(books.first?.title == "鬼吹灯")
+        #expect(books.first?.title == "荒灯记")
         #expect(books.first?.items.map(\.id) == ["a1", "a2", "b1", "b2"])
 
         var unnamed = folders
@@ -745,7 +745,7 @@ struct SpokenWordBookGroupingRulesTests {
         func books(_ folders: SpokenWordBookItemFolders, tagged: Bool) -> [SpokenWordBook] {
             var cache: [String: String] = [:]
             return SpokenWordBookGrouping.books(from: ["f1", "f2", "c1", "c2"].enumerated().map { offset, id in
-                item(id, title: "第\(offset % 2 + 1)集", album: tagged ? "凡人修仙传" : nil, track: offset % 2 + 1,
+                item(id, title: "第\(offset % 2 + 1)集", album: tagged ? "纸人渡舟传" : nil, track: offset % 2 + 1,
                      path: folders.path(ofFile: id, directoryPaths: &cache) ?? id, source: "drive")
             })
         }
@@ -774,9 +774,9 @@ struct SpokenWordBookGroupingRulesTests {
     @Test("A book tagged the plain way keeps the id it had before")
     func stableIDs() {
         let items = [
-            item("1", album: "Dune", albumArtist: "Frank Herbert", path: "Dune/1.mp3"),
-            item("2", album: "Dune", albumArtist: "Frank Herbert", path: "Dune/2.mp3"),
+            item("1", album: "Dustmere", albumArtist: "Frank Testwood", path: "Dustmere/1.mp3"),
+            item("2", album: "Dustmere", albumArtist: "Frank Testwood", path: "Dustmere/2.mp3"),
         ]
-        #expect(SpokenWordBookGrouping.books(from: items).map(\.id) == ["book:dune\u{1F}frank herbert"])
+        #expect(SpokenWordBookGrouping.books(from: items).map(\.id) == ["book:dustmere\u{1F}frank testwood"])
     }
 }

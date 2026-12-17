@@ -553,10 +553,10 @@ struct LyricTrackSelectionPolicyTests {
 
     @Test("Pretty-printed word-level TTML restores Korean/Latin word spaces while keeping CJK and syllable-split spans tight")
     func handlesPrettyPrintedInterSpanWhitespaceAndDivAgentInheritance() throws {
-        // Mirrors Issue #456 sample 02 (`Everytime.ttml`): pretty-printed spans without intra-span spaces,
+        // Mirrors Issue #456 sample 02: pretty-printed spans without intra-span spaces,
         // `div`-level `ttm:agent` inheritance + `<p>` override, `v1`/`v2`/`v1000`, and English lines
         // whose head `<translation>` and `<transliteration>` repeat the English text verbatim.
-        let everytimeTTML = """
+        let sample02TTML = """
         <?xml version="1.0" encoding="UTF-8"?>
         <tt xmlns="http://www.w3.org/ns/ttml"
             xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
@@ -571,9 +571,9 @@ struct LyricTrackSelectionPolicyTests {
               <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
                 <translations>
                   <translation type="subtitle" xml:lang="zh-Hans">
-                    <text for="L1">Oh, every time I see you</text>
-                    <text for="L2">每当我凝视你的眼睛</text>
-                    <text for="L3">我们永远都会在一起</text>
+                    <text for="L1">Oh, lanterns glow along the pier</text>
+                    <text for="L2">每当那只小船离开岸边</text>
+                    <text for="L3">我们一起去灯塔吧</text>
                     <text for="L4">请记住 Oh, oh, oh, oh</text>
                   </translation>
                 </translations>
@@ -581,21 +581,21 @@ struct LyricTrackSelectionPolicyTests {
                   <transliteration automaticallyCreated="true" xml:lang="ko-Latn">
                     <text for="L1">
                       <span xmlns="http://www.w3.org/ns/ttml" begin="0.515" end="1.323">Oh,</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="1.323" end="2.555">every</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="2.555" end="3.213">time</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.213" end="3.570">I</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.570" end="4.874">see</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="4.874" end="5.664">you</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="1.323" end="2.555">lanterns</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="2.555" end="3.213">glow</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.213" end="3.570">along</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="3.570" end="4.874">the</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="4.874" end="5.664">pier</span>
                     </text>
                     <text for="L2">
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="5.848" end="6.555">geu dae</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="6.555" end="7.067">nu neul</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="7.067" end="7.401">bol</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="5.848" end="6.555">ja geun</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="6.555" end="7.067">bae ga</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="7.067" end="7.401">gal</span>
                       <span xmlns="http://www.w3.org/ns/ttml" begin="7.401" end="8.800">ttae myeon</span>
                     </text>
                     <text for="L3">
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="10.000" end="11.000">eon je na</span>
-                      <span xmlns="http://www.w3.org/ns/ttml" begin="11.000" end="12.000">u ri</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="10.000" end="11.000">deung dae ro</span>
+                      <span xmlns="http://www.w3.org/ns/ttml" begin="11.000" end="12.000">ga ja</span>
                     </text>
                     <text for="L4">
                       <span xmlns="http://www.w3.org/ns/ttml" begin="12.500" end="13.500">gi eok hae</span>
@@ -611,23 +611,23 @@ struct LyricTrackSelectionPolicyTests {
             <div begin="0.515" end="8.800" itunes:songPart="Chorus" ttm:agent="v2">
               <p begin="0.515" end="5.664" itunes:key="L1">
                 <span begin="0.515" end="1.323">Oh,</span>
-                <span begin="1.323" end="2.555">every</span>
-                <span begin="2.555" end="3.213">time</span>
-                <span begin="3.213" end="3.570">I</span>
-                <span begin="3.570" end="4.874">see</span>
-                <span begin="4.874" end="5.664">you</span>
+                <span begin="1.323" end="2.555">lanterns</span>
+                <span begin="2.555" end="3.213">glow</span>
+                <span begin="3.213" end="3.570">along</span>
+                <span begin="3.570" end="4.874">the</span>
+                <span begin="4.874" end="5.664">pier</span>
               </p>
               <p begin="5.848" end="8.800" itunes:key="L2">
-                <span begin="5.848" end="6.555">그대</span>
-                <span begin="6.555" end="7.067">눈을</span>
-                <span begin="7.067" end="7.401">볼</span>
+                <span begin="5.848" end="6.555">작은</span>
+                <span begin="6.555" end="7.067">배가</span>
+                <span begin="7.067" end="7.401">갈</span>
                 <span begin="7.401" end="8.800">때면</span>
               </p>
             </div>
             <div begin="10.000" end="15.500" itunes:songPart="Chorus" ttm:agent="v1000">
               <p begin="10.000" end="12.000" itunes:key="L3">
-                <span begin="10.000" end="11.000">언제나</span>
-                <span begin="11.000" end="12.000">우리</span>
+                <span begin="10.000" end="11.000">등대로</span>
+                <span begin="11.000" end="12.000">가자</span>
               </p>
               <p begin="12.500" end="15.500" itunes:key="L4" ttm:agent="v1">
                 <span begin="12.500" end="13.500">기억해</span>
@@ -639,23 +639,23 @@ struct LyricTrackSelectionPolicyTests {
         </tt>
         """
 
-        let lines = LyricsContentParser.parseText(everytimeTTML)
+        let lines = LyricsContentParser.parseText(sample02TTML)
         #expect(lines.count == 4)
         #expect(lines.map(\.voice) == [.secondary, .secondary, .group, .primary])
-        #expect(lines[0].text == "Oh, every time I see you")
-        #expect(lines[0].syllables?.map(\.text) == ["Oh, ", "every ", "time ", "I ", "see ", "you"])
-        #expect(lines[1].text == "그대 눈을 볼 때면")
-        #expect(lines[1].syllables?.map(\.text) == ["그대 ", "눈을 ", "볼 ", "때면"])
-        #expect(lines[1].romanization == "geu dae nu neul bol ttae myeon")
-        #expect(lines[1].romanizationSyllables?.map(\.text) == ["geu dae ", "nu neul ", "bol ", "ttae myeon"])
-        #expect(lines[2].text == "언제나 우리")
+        #expect(lines[0].text == "Oh, lanterns glow along the pier")
+        #expect(lines[0].syllables?.map(\.text) == ["Oh, ", "lanterns ", "glow ", "along ", "the ", "pier"])
+        #expect(lines[1].text == "작은 배가 갈 때면")
+        #expect(lines[1].syllables?.map(\.text) == ["작은 ", "배가 ", "갈 ", "때면"])
+        #expect(lines[1].romanization == "ja geun bae ga gal ttae myeon")
+        #expect(lines[1].romanizationSyllables?.map(\.text) == ["ja geun ", "bae ga ", "gal ", "ttae myeon"])
+        #expect(lines[2].text == "등대로 가자")
         #expect(lines[3].text == "기억해 Oh, oh")
 
         // Duplicate English transliteration and translation on English-only lines stay hidden on screen.
         let line0Items = LyricCompanionTextPolicy.items(for: lines[0], translatedText: lines[0].manualTranslation?.text)
         #expect(line0Items.isEmpty)
         let line2Items = LyricCompanionTextPolicy.items(for: lines[1], translatedText: lines[1].manualTranslation?.text)
-        #expect(line2Items.map(\.text) == ["geu dae nu neul bol ttae myeon", "每当我凝视你的眼睛"])
+        #expect(line2Items.map(\.text) == ["ja geun bae ga gal ttae myeon", "每当那只小船离开岸边"])
         #expect(line2Items[0].isWordLevel)
 
         // Pretty-printed CJK Han/Kana never receives spaces across XML newlines.
@@ -695,7 +695,7 @@ struct LyricTrackSelectionPolicyTests {
 
     @Test("Cantonese TTML resolves v2000 type=other overlapping vocals, out-of-order Jyutping, and x-bg replacements")
     func parsesCantoneseV2000OverlapAndJyutpingReplacementTracks() throws {
-        // Mirrors Issue #456 sample 03 (`海阔天空.ttml`): `v1` + `v2000` (`type="other"`),
+        // Mirrors Issue #456 sample 03: `v1` + `v2000` (`type="other"`),
         // NBSP between phrases, untimed outer `x-bg` with timed inner syllables, out-of-order
         // `zh-Latn-jyutping` transliteration, and overlapping climax lines L27 (`v1`) + L28 (`v2000`).
         let cantoneseTTML = """
@@ -712,16 +712,16 @@ struct LyricTrackSelectionPolicyTests {
               <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
                 <translations>
                   <translation type="replacement" xml:lang="zh-Hans">
-                    <text for="L4"><span begin="33.920" end="36.636">天空海阔你与我</span>\u{00A0}<span begin="37.047" end="38.824">可会变</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(谁没</span><span begin="39.099" end="40.184">在变)</span></span></text>
-                    <text for="L27"><span begin="205.621" end="210.134">只你共我</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
-                    <text for="L28"><span begin="211.067" end="216.676">原谅我这一生不羁放纵爱自由</span></text>
+                    <text for="L4"><span begin="33.920" end="36.636">纸船飘过旧码头</span>\u{00A0}<span begin="37.047" end="38.824">会记得</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(灯还</span><span begin="39.099" end="40.184">亮着)</span></span></text>
+                    <text for="L27"><span begin="205.621" end="210.134">你我同行</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
+                    <text for="L28"><span begin="211.067" end="216.676">愿这盏灯火照亮每一条归家路</span></text>
                   </translation>
                 </translations>
                 <transliterations>
                   <transliteration xml:lang="zh-Latn-jyutping">
-                    <text for="L28"><span begin="211.067" end="216.676">jyun loeng ngo ze jat sang bat gei fong zung oi zi jau</span></text>
-                    <text for="L4"><span begin="33.920" end="36.636">tin hung hoi fut nei jyu ngo</span> <span begin="37.047" end="38.824">ho wui bin</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(seoi mut</span> <span begin="39.099" end="40.184">zoi bin)</span></span></text>
-                    <text for="L27"><span begin="205.621" end="210.134">zi nei gung ngo</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
+                    <text for="L28"><span begin="211.067" end="216.676">jyun ze zaan dang fo ziu loeng mui jat tiu gwai gaa lou</span></text>
+                    <text for="L4"><span begin="33.920" end="36.636">zi syun piu gwo gau maa tau</span> <span begin="37.047" end="38.824">wui gei dak</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(dang waan</span> <span begin="39.099" end="40.184">loeng zoek)</span></span></text>
+                    <text for="L27"><span begin="205.621" end="210.134">nei ngo tung hang</span> <span begin="210.134" end="211.856">Oh, yeah</span></text>
                   </transliteration>
                 </transliterations>
               </iTunesMetadata>
@@ -729,11 +729,11 @@ struct LyricTrackSelectionPolicyTests {
           </head>
           <body>
             <div>
-              <p begin="33.920" end="40.184" itunes:key="L4" ttm:agent="v1"><span begin="33.920" end="36.636">天空海闊你與我</span> <span begin="37.047" end="38.824">可會變</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(誰沒</span><span begin="39.099" end="40.184">在變)</span></span></p>
-              <p begin="205.621" end="211.856" itunes:key="L27" ttm:agent="v1"><span begin="205.621" end="210.134">只你共我</span> <span begin="210.134" end="211.856">Oh, yeah</span></p>
+              <p begin="33.920" end="40.184" itunes:key="L4" ttm:agent="v1"><span begin="33.920" end="36.636">紙船飄過舊碼頭</span> <span begin="37.047" end="38.824">會記得</span> <span ttm:role="x-bg"><span begin="38.256" end="39.099">(燈還</span><span begin="39.099" end="40.184">亮著)</span></span></p>
+              <p begin="205.621" end="211.856" itunes:key="L27" ttm:agent="v1"><span begin="205.621" end="210.134">你我同行</span> <span begin="210.134" end="211.856">Oh, yeah</span></p>
             </div>
             <div begin="211.067" end="216.676" ttm:agent="v2000">
-              <p begin="211.067" end="216.676" itunes:key="L28"><span begin="211.067" end="216.676">原諒我這一生不羈放縱愛自由</span></p>
+              <p begin="211.067" end="216.676" itunes:key="L28"><span begin="211.067" end="216.676">願這盞燈火照亮每一條歸家路</span></p>
             </div>
           </body>
         </tt>
@@ -762,13 +762,13 @@ struct LyricTrackSelectionPolicyTests {
             selection: LyricTrackSelection(replacementTrackID: zhHansID),
             showsBundledTranslations: true
         )
-        #expect(presented.lines[0].text == "天空海阔你与我\u{00A0}可会变")
+        #expect(presented.lines[0].text == "纸船飘过旧码头\u{00A0}会记得")
         #expect(presented.lines[0].syllables?.count == 2)
-        #expect(presented.lines[0].background?.first?.text == "(谁没在变)")
-        #expect(presented.lines[0].background?.first?.syllables?.map(\.text) == ["(谁没", "在变)"])
-        #expect(presented.lines[0].background?.first?.romanization == "(seoi mut zoi bin)")
+        #expect(presented.lines[0].background?.first?.text == "(灯还亮着)")
+        #expect(presented.lines[0].background?.first?.syllables?.map(\.text) == ["(灯还", "亮着)"])
+        #expect(presented.lines[0].background?.first?.romanization == "(dang waan loeng zoek)")
         #expect(presented.lines[0].background?.first?.romanizationSyllables?.count == 2)
-        #expect(presented.lines[2].text == "原谅我这一生不羁放纵爱自由")
+        #expect(presented.lines[2].text == "愿这盏灯火照亮每一条归家路")
 
         // Round-trip through TTML serializer preserves replacement, Jyutping, backing vocals, and voice roles.
         let serialized = LyricsContentParser.serializeTTML(lines)

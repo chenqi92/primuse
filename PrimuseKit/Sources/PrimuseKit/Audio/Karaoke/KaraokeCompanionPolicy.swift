@@ -64,7 +64,7 @@ public enum KaraokeCompanionPolicy {
         containsMarker(song.title) || containsMarker(song.fileStem)
     }
 
-    /// Abbreviations that are ordinary words elsewhere ("Mr. Brightside"):
+    /// Abbreviations that are ordinary words elsewhere ("Mr. Placeholder"):
     /// only a marker when they end the text or fill a bracket.
     static let trailingMarkers: [String] = ["mr", "inst", "inst."]
 

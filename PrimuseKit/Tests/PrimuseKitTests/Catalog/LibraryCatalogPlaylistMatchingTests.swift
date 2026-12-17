@@ -40,9 +40,9 @@ struct LibraryCatalogPlaylistMatchingTests {
             Self.song(String(format: "m%04d", index), title: index % 50 == 0 ? "Night Drive" : "Title \(index)",
                       artist: index % 100 == 0 ? "Kai" : "Other \(index)", duration: 200, source: index % 4 == 0 ? "b" : "a")
         }
-        // 全角括号里的是注记:标题主体与「夜曲」相同。
-        songs.append(Self.song("m-trad", title: "夜曲（第3首）", artist: "周", duration: 240))
-        songs.append(Self.song("m-trad-other", title: "夜曲", artist: "别人", duration: 90))
+        // 全角括号里的是注记:标题主体与「晚风」相同。
+        songs.append(Self.song("m-trad", title: "晚风（第3首）", artist: "陈", duration: 240))
+        songs.append(Self.song("m-trad-other", title: "晚风", artist: "别人", duration: 90))
         songs.append(Self.song("m-server-1", title: "Other", path: "/songs/item-1.mp3", source: "nav"))
         songs.append(Self.song("m-server-1b", title: "Other copy", path: "/songs/item-1.mp3", source: "nav"))
         songs.append(Self.song("m-server-2", title: "Other 2", path: "/songs/item-2.mp3", source: "nav"))
@@ -55,7 +55,7 @@ struct LibraryCatalogPlaylistMatchingTests {
             serverItems: ["nav": ["item-1"]],
             subjects: [
                 .init(title: "Night Drive", artists: ["Kai"], duration: 200),
-                .init(title: "夜曲", artists: ["周"], duration: 240),
+                .init(title: "晚风", artists: ["陈"], duration: 240),
             ]
         )
         let read = try catalog.readingOneVersion { version in

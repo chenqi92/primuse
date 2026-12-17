@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Audiobook files are tagged badly more often than music is: a downloader
 /// copies each chapter's title into the album field, numbers the album
-/// ("Dune 01", "三体 第12集"), puts a different narrator into the artist of
+/// ("Dustmere 01", "雾港 第12集"), puts a different narrator into the artist of
 /// every episode, or leaves the album empty. Grouping by the album and the
 /// track artist, as music does, then shows one book as dozens. The rules:
 ///
@@ -261,8 +261,8 @@ enum SpokenWordBookGroupingRules {
     )
 
     /// The title a renamed file's name gives it: from its chapter number on,
-    /// without download-quality marks ("关彦之 - 第1集 狐女（1）_HQ" →
-    /// "第1集 狐女（1）").
+    /// without download-quality marks ("关样之 - 第1集 灯影（1）_HQ" →
+    /// "第1集 灯影（1）").
     static func fileChapterTitle(_ path: String) -> String? {
         let stem = fileStem(path)
         let range = NSRange(stem.startIndex..., in: stem)
@@ -429,8 +429,8 @@ enum SpokenWordBookGroupingRules {
         let tagged = (item.albumTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tagged.isEmpty else { return nil }
         // Rule 1: a numbered chapter title copied into the album names the
-        // chapter, not the book. An unnumbered one ("Dune" on a single-file
-        // Dune) is a real title and stays.
+        // chapter, not the book. An unnumbered one ("Dustmere" on a single-file
+        // Dustmere) is a real title and stays.
         if normalized(tagged) == normalized(item.title), looksLikeChapter(item.title) {
             return nil
         }
@@ -446,7 +446,7 @@ enum SpokenWordBookGroupingRules {
     private static let chapterCounter = "[\u{96C6}\u{56DE}\u{7AE0}\u{8BB2}\u{8B1B}\u{671F}\u{8282}\u{7BC0}\u{8BDD}\u{8A71}]"
     private static let chapterWord = "(?<![A-Za-z])(?:ep|episode|chapter|chap|ch|part|pt|track|disc|cd)\\.?\\s*[0-9]+"
 
-    /// "Dune 01", "Dune - Part 3", "三体 第12集", "Dune (4)" → the title
+    /// "Dustmere 01", "Dustmere - Part 3", "雾港 第12集", "Dustmere (4)" → the title
     /// without the number.
     private static let trailingNumber = try! NSRegularExpression(
         pattern: "[\\s\\-_\u{00B7}:\u{FF1A}|,\u{FF0C}\u{3001}.]*(?:"
@@ -684,7 +684,7 @@ public struct SpokenWordBookItemFolders: Equatable, Sendable {
         self.rootNames = rootNames
     }
 
-    /// The file spelled as a path of names ("有声书/三体/1-50/第1集.mp3"), or
+    /// The file spelled as a path of names ("有声书/雾港/1-50/第1集.mp3"), or
     /// nil when the scan never placed it. `directoryPaths` memoises folders.
     func path(ofFile fileID: String, directoryPaths: inout [String: String]) -> String? {
         guard let parent = fileParents[fileID] else { return nil }

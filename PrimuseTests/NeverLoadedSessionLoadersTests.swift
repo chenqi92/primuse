@@ -98,15 +98,15 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         var songs = Self.fixture(prefix: "clf")
         for track in 1...2 {
             songs.append(Song(
-                id: "clf-wy-\(track)", title: "Wish \(track)", albumTitle: "Wish You Were Here", artistName: "Floyd",
-                albumArtistName: "Floyd", trackNumber: track, discNumber: 1, duration: 300, fileFormat: .mp3,
+                id: "clf-wy-\(track)", title: "Sample \(track)", albumTitle: "Sample Days", artistName: "Kieran",
+                albumArtistName: "Kieran", trackNumber: track, discNumber: 1, duration: 300, fileFormat: .mp3,
                 filePath: "/songs/clf-wy-\(track).mp3", sourceID: Self.sourceA
             ))
         }
         let reference = try makeLaunchedTwin("clf-loaded", songs: songs).library
         let candidate = try makeLaunchedTwin("clf-released", songs: songs).library
         let liveSet = try XCTUnwrap(reference.visibleAlbums.first { $0.title == "Live Set" })
-        let floydAlbum = try XCTUnwrap(reference.visibleAlbums.first { $0.title == "Wish You Were Here" })
+        let kieranAlbum = try XCTUnwrap(reference.visibleAlbums.first { $0.title == "Sample Days" })
         let before = try await releaseForReal(candidate)
         let source = MusicSource(id: Self.sourceA, name: "Navidrome", type: .navidrome)
 
@@ -130,10 +130,10 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
             let acquired = Reasons()
             await service.refresh(source: source, applyFence: { true }) { acquired.values.append($0) }
             try await Task.sleep(for: .milliseconds(20))
-            favorites.setLiked(true, album: floydAlbum)
+            favorites.setLiked(true, album: kieranAlbum)
             favorites.setLiked(true, album: liveSet)
             favorites.setLiked(true, album: Album(id: "nowhere", title: "Not In This Library", artistName: "Nobody"))
-            favorites.setLiked(true, artistNamed: "Floyd")
+            favorites.setLiked(true, artistNamed: "Kieran")
             favorites.setLiked(true, artistNamed: "Ada")
             await service.refresh(source: source, applyFence: { true }) { acquired.values.append($0) }
             let pushed = await connector.setCalls
@@ -146,7 +146,7 @@ final class NeverLoadedSessionLoadersTests: LibraryReleasedTwinTestCase {
         let referenceRounds = try await rounds(reference, "clf-loaded", catalogOnly: false)
         let candidateRounds = try await rounds(candidate, "clf-released", catalogOnly: true)
         XCTAssertEqual(referenceRounds.pushed.map(\.itemID).sorted(),
-                       ["server-album-of-clf-wy-1", "server-artist-floyd"], "two of the five are on this source")
+                       ["server-album-of-clf-wy-1", "server-artist-kieran"], "two of the five are on this source")
         XCTAssertEqual(candidateRounds.pushed, referenceRounds.pushed, "the same server calls in the same order")
         XCTAssertEqual(candidateRounds.baseline, referenceRounds.baseline, "the same baseline")
         XCTAssertEqual(candidateRounds.acquired, [], "no hold")
@@ -325,7 +325,7 @@ private actor CollectionConnector: ServerCollectionFavoriteConnector {
         ServerCollectionMembership(
             albumID: "server-album-of-\(songItemID)",
             artists: [
-                ServerArtistReference(id: "server-artist-floyd", name: "Floyd"),
+                ServerArtistReference(id: "server-artist-kieran", name: "Kieran"),
                 ServerArtistReference(id: "server-artist-ada", name: "Ada"),
             ]
         )
@@ -335,9 +335,9 @@ private actor CollectionConnector: ServerCollectionFavoriteConnector {
         setCalls.append(SetCall(kind: kind, itemID: itemID, isFavorite: isFavorite))
         if isFavorite {
             let names: (album: String, artist: String) = switch itemID {
-            case "server-artist-floyd": ("", "Floyd")
+            case "server-artist-kieran": ("", "Kieran")
             case "server-artist-ada": ("", "Ada")
-            default: ("Wish You Were Here", "Floyd")
+            default: ("Sample Days", "Kieran")
             }
             favorites.append(ServerCollectionFavorite(kind: kind, itemID: itemID, albumTitle: names.album, artistName: names.artist))
         } else {

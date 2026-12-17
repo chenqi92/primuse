@@ -14,16 +14,16 @@ struct SongStorageGoldenTests {
             exact: #"{"albumArtistName":"歌手","albumID":"al","albumPinyin":"zhuan ji","albumTitle":"专辑","artistArtworkFileName":"ar.jpg","artistID":"ar","artistName":"歌手","artistPinyin":"ge shou","audioCodec":"alac","audioVariants":["lossless"],"bitDepth":24,"bitRate":1411,"contentMetadata":{"copyright":"℗ 2001","iTunesAdvisory":1,"isFileInspectionComplete":true,"releaseType":"album"},"coverArtFileName":"c.jpg","cueEndTime":99,"cueSheetPath":"a.cue","cueStartTime":12,"dateAdded":721692900,"discNumber":1,"duration":245.5,"effectiveBitDepth":16,"fileFormat":"flac","filePath":"\/a\/b.flac","fileSize":1234,"genre":"Pop","id":"id","isExternal":true,"lastModified":721692800,"lyricsFileName":"b.lrc","lyricsText":"歌词","mvPath":"b.mp4","replayGainAlbumGain":-7,"replayGainAlbumPeak":1,"replayGainTrackGain":-6.5,"replayGainTrackPeak":0.98,"revision":"etag","sampleRate":96000,"serverAlbumDateAdded":621692800,"serverCatalogAlbum":{"id":"catalog-album-1","taggedArtist":"Tagged Album Artist"},"serverDateAdded":621692900,"serverLibraryID":"library-1","serverPlayCount":42,"sourceArtistNames":["歌手","Guest"],"sourceID":"src","title":"标题","titlePinyin":"biao ti","trackNumber":3,"userMetadataEditedAt":721693000,"year":2001}"#
         ),
         "subsonic": (
-            store: #"{"albumArtistName":"周杰伦","albumID":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","albumTitle":"晴天 专辑 12","artistArtworkFileName":"subsonic-artist\/2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f","artistID":"1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e","artistName":"周杰伦; Guest Singer","audioCodec":"flac","bitDepth":16,"bitRate":1000,"coverArtFileName":"subsonic-cover\/mf-9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b_65f1a2b3","dateAdded":"2023-12-05T08:13:09Z","discNumber":1,"duration":269,"fileFormat":"flac","filePath":"\/songs\/9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b.flac","fileSize":33625000,"genre":"流行","id":"0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e","isExternal":false,"lastModified":"2023-12-05T08:13:09Z","replayGainAlbumGain":-7.1,"replayGainAlbumPeak":0.99,"replayGainTrackGain":-6.5,"replayGainTrackPeak":0.98,"sampleRate":44100,"serverAlbumDateAdded":"2023-03-08T20:26:40Z","serverCatalogAlbum":{"id":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","taggedArtist":"周杰伦"},"serverDateAdded":"2023-12-05T08:13:09Z","serverLibraryID":"1","serverPlayCount":7,"sourceArtistNames":["周杰伦","Guest Singer"],"sourceID":"navidrome-source","title":"夜曲（第12首） Live Version","trackNumber":12,"year":2006}"#,
-            exact: #"{"albumArtistName":"周杰伦","albumID":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","albumTitle":"晴天 专辑 12","artistArtworkFileName":"subsonic-artist\/2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f","artistID":"1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e","artistName":"周杰伦; Guest Singer","audioCodec":"flac","bitDepth":16,"bitRate":1000,"coverArtFileName":"subsonic-cover\/mf-9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b_65f1a2b3","dateAdded":723456789.5,"discNumber":1,"duration":269,"fileFormat":"flac","filePath":"\/songs\/9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b.flac","fileSize":33625000,"genre":"流行","id":"0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e","isExternal":false,"lastModified":723456789.123456,"replayGainAlbumGain":-7.1,"replayGainAlbumPeak":0.99,"replayGainTrackGain":-6.5,"replayGainTrackPeak":0.98,"sampleRate":44100,"serverAlbumDateAdded":700000000.25,"serverCatalogAlbum":{"id":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","taggedArtist":"周杰伦"},"serverDateAdded":723456789.5,"serverLibraryID":"1","serverPlayCount":7,"sourceArtistNames":["周杰伦","Guest Singer"],"sourceID":"navidrome-source","title":"夜曲（第12首） Live Version","trackNumber":12,"year":2006}"#
+            store: #"{"albumArtistName":"陈试声","albumID":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","albumTitle":"某首歌 专辑 12","artistArtworkFileName":"subsonic-artist\/2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f","artistID":"1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e","artistName":"陈试声; Guest Singer","audioCodec":"flac","bitDepth":16,"bitRate":1000,"coverArtFileName":"subsonic-cover\/mf-9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b_65f1a2b3","dateAdded":"2023-12-05T08:13:09Z","discNumber":1,"duration":269,"fileFormat":"flac","filePath":"\/songs\/9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b.flac","fileSize":33625000,"genre":"流行","id":"0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e","isExternal":false,"lastModified":"2023-12-05T08:13:09Z","replayGainAlbumGain":-7.1,"replayGainAlbumPeak":0.99,"replayGainTrackGain":-6.5,"replayGainTrackPeak":0.98,"sampleRate":44100,"serverAlbumDateAdded":"2023-03-08T20:26:40Z","serverCatalogAlbum":{"id":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","taggedArtist":"陈试声"},"serverDateAdded":"2023-12-05T08:13:09Z","serverLibraryID":"1","serverPlayCount":7,"sourceArtistNames":["陈试声","Guest Singer"],"sourceID":"navidrome-source","title":"晚风（第12首） Live Version","trackNumber":12,"year":2006}"#,
+            exact: #"{"albumArtistName":"陈试声","albumID":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","albumTitle":"某首歌 专辑 12","artistArtworkFileName":"subsonic-artist\/2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f","artistID":"1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e","artistName":"陈试声; Guest Singer","audioCodec":"flac","bitDepth":16,"bitRate":1000,"coverArtFileName":"subsonic-cover\/mf-9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b_65f1a2b3","dateAdded":723456789.5,"discNumber":1,"duration":269,"fileFormat":"flac","filePath":"\/songs\/9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b.flac","fileSize":33625000,"genre":"流行","id":"0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e","isExternal":false,"lastModified":723456789.123456,"replayGainAlbumGain":-7.1,"replayGainAlbumPeak":0.99,"replayGainTrackGain":-6.5,"replayGainTrackPeak":0.98,"sampleRate":44100,"serverAlbumDateAdded":700000000.25,"serverCatalogAlbum":{"id":"5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d","taggedArtist":"陈试声"},"serverDateAdded":723456789.5,"serverLibraryID":"1","serverPlayCount":7,"sourceArtistNames":["陈试声","Guest Singer"],"sourceID":"navidrome-source","title":"晚风（第12首） Live Version","trackNumber":12,"year":2006}"#
         ),
         "mediaServer": (
             store: #"{"albumArtistName":"Paper Satellites","albumID":"album-1","albumTitle":"Paper Satellites","artistID":"artist-1","artistName":"Paper Satellites","audioCodec":"mp3","bitRate":320,"coverArtFileName":"jellyfin-cover\/album-1","dateAdded":"2020-01-06T10:41:40Z","discNumber":1,"duration":181.25,"fileFormat":"mp3","filePath":"\/items\/jellyfin-item-1.mp3","fileSize":7200000,"genre":"Electronic","id":"jellyfin-item-1","lastModified":"2020-01-06T10:40:00Z","sampleRate":48000,"serverDateAdded":"2020-01-06T10:41:40Z","serverLibraryID":"f137a2dd21bbc1b99aa5c0f6bf02a805","serverPlayCount":3,"sourceID":"jellyfin-source","title":"Orbit Window","trackNumber":2,"year":2019}"#,
             exact: #"{"albumArtistName":"Paper Satellites","albumID":"album-1","albumTitle":"Paper Satellites","artistID":"artist-1","artistName":"Paper Satellites","audioCodec":"mp3","bitRate":320,"coverArtFileName":"jellyfin-cover\/album-1","dateAdded":600000100,"discNumber":1,"duration":181.25,"fileFormat":"mp3","filePath":"\/items\/jellyfin-item-1.mp3","fileSize":7200000,"genre":"Electronic","id":"jellyfin-item-1","lastModified":600000000.75,"sampleRate":48000,"serverDateAdded":600000100,"serverLibraryID":"f137a2dd21bbc1b99aa5c0f6bf02a805","serverPlayCount":3,"sourceID":"jellyfin-source","title":"Orbit Window","trackNumber":2,"year":2019}"#
         ),
         "legacyPinyin": (
-            store: #"{"albumPinyin":"mo jie zuo","albumTitle":"魔杰座","artistName":"周杰伦","artistPinyin":"zhou jie lun","dateAdded":"2017-07-14T02:40:00Z","duration":0,"fileFormat":"m4a","filePath":"\/music\/稻香.m4a","fileSize":0,"id":"legacy","sourceID":"local","title":"稻香","titlePinyin":"dao xiang"}"#,
-            exact: #"{"albumPinyin":"mo jie zuo","albumTitle":"魔杰座","artistName":"周杰伦","artistPinyin":"zhou jie lun","dateAdded":521692800,"duration":0,"fileFormat":"m4a","filePath":"\/music\/稻香.m4a","fileSize":0,"id":"legacy","sourceID":"local","title":"稻香","titlePinyin":"dao xiang"}"#
+            store: #"{"albumPinyin":"mou zhang zhuan ji","albumTitle":"某张专辑","artistName":"陈试声","artistPinyin":"chen shi sheng","dateAdded":"2017-07-14T02:40:00Z","duration":0,"fileFormat":"m4a","filePath":"\/music\/纸船.m4a","fileSize":0,"id":"legacy","sourceID":"local","title":"纸船","titlePinyin":"zhi chuan"}"#,
+            exact: #"{"albumPinyin":"mou zhang zhuan ji","albumTitle":"某张专辑","artistName":"陈试声","artistPinyin":"chen shi sheng","dateAdded":521692800,"duration":0,"fileFormat":"m4a","filePath":"\/music\/纸船.m4a","fileSize":0,"id":"legacy","sourceID":"local","title":"纸船","titlePinyin":"zhi chuan"}"#
         ),
         "minimal": (
             store: #"{"dateAdded":"1970-01-01T00:00:00Z","duration":0,"fileFormat":"mp3","filePath":"\/e","fileSize":0,"id":"e","sourceID":"s","title":"t"}"#,
@@ -78,13 +78,13 @@ struct SongStorageGoldenTests {
         let song = SongGoldenFixtures.subsonic()
         #expect(song.serverDateAdded == Date(timeIntervalSinceReferenceDate: 723_456_789.5))
         #expect(song.serverAlbumDateAdded == Date(timeIntervalSinceReferenceDate: 700_000_000.25))
-        #expect(song.serverCatalogAlbum == ServerCatalogAlbumReference(id: "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", taggedArtist: "周杰伦"))
+        #expect(song.serverCatalogAlbum == ServerCatalogAlbumReference(id: "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", taggedArtist: "陈试声"))
         #expect(song.serverLibraryID == "1")
         #expect(song.isExternal == false)
         let legacy = SongGoldenFixtures.legacyPinyin()
-        #expect(legacy.titlePinyin == "dao xiang")
-        #expect(legacy.artistPinyin == "zhou jie lun")
-        #expect(legacy.albumPinyin == "mo jie zuo")
+        #expect(legacy.titlePinyin == "zhi chuan")
+        #expect(legacy.artistPinyin == "chen shi sheng")
+        #expect(legacy.albumPinyin == "mou zhang zhuan ji")
         #expect(SongGoldenFixtures.mediaServer().serverLibraryID == "f137a2dd21bbc1b99aa5c0f6bf02a805")
     }
 }
@@ -116,10 +116,10 @@ enum SongGoldenFixtures {
     /// What `SubsonicSource` writes for a Navidrome track (fractional dates on purpose).
     static func subsonic() -> Song {
         Song(
-            id: "0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e", title: "夜曲（第12首） Live Version",
+            id: "0f3c2a91d7e44b6c8a5e1d2f3b4c5d6e", title: "晚风（第12首） Live Version",
             albumID: "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", artistID: "1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e",
-            albumTitle: "晴天 专辑 12", artistName: "周杰伦; Guest Singer", sourceArtistNames: ["周杰伦", "Guest Singer"],
-            albumArtistName: "周杰伦", trackNumber: 12, discNumber: 1, duration: 269, fileFormat: .flac,
+            albumTitle: "某首歌 专辑 12", artistName: "陈试声; Guest Singer", sourceArtistNames: ["陈试声", "Guest Singer"],
+            albumArtistName: "陈试声", trackNumber: 12, discNumber: 1, duration: 269, fileFormat: .flac,
             filePath: "/songs/9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b.flac", sourceID: "navidrome-source", fileSize: 33_625_000,
             bitRate: 1_000, sampleRate: 44_100, bitDepth: 16, genre: "流行", year: 2_006,
             lastModified: Date(timeIntervalSinceReferenceDate: 723_456_789.123_456), dateAdded: Date(timeIntervalSinceReferenceDate: 723_456_789.5),
@@ -130,7 +130,7 @@ enum SongGoldenFixtures {
             serverLibraryID: "1", audioCodec: .flac,
             serverDateAdded: Date(timeIntervalSinceReferenceDate: 723_456_789.5),
             serverAlbumDateAdded: Date(timeIntervalSinceReferenceDate: 700_000_000.25),
-            serverCatalogAlbum: ServerCatalogAlbumReference(id: "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", taggedArtist: "周杰伦"),
+            serverCatalogAlbum: ServerCatalogAlbumReference(id: "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", taggedArtist: "陈试声"),
             isExternal: false
         )
     }
@@ -150,9 +150,9 @@ enum SongGoldenFixtures {
 
     /// A row from the old library tables, still carrying pinyin.
     static func legacyPinyin() -> Song {
-        Song(id: "legacy", title: "稻香", albumTitle: "魔杰座", artistName: "周杰伦", fileFormat: .m4a,
-             filePath: "/music/稻香.m4a", sourceID: "local", dateAdded: Date(timeIntervalSince1970: 1_500_000_000),
-             titlePinyin: "dao xiang", artistPinyin: "zhou jie lun", albumPinyin: "mo jie zuo")
+        Song(id: "legacy", title: "纸船", albumTitle: "某张专辑", artistName: "陈试声", fileFormat: .m4a,
+             filePath: "/music/纸船.m4a", sourceID: "local", dateAdded: Date(timeIntervalSince1970: 1_500_000_000),
+             titlePinyin: "zhi chuan", artistPinyin: "chen shi sheng", albumPinyin: "mou zhang zhuan ji")
     }
 
     static func minimal() -> Song {

@@ -296,7 +296,7 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
             fileFormat: .flac, filePath: "/Music/Disc1/01.flac", sourceID: "nas",
             bitRate: 1411, sampleRate: 96_000, genre: "Rock", year: 2020
         )
-        songA.composer = "Hans Zimmer"
+        songA.composer = "Kieran Vale"
         songA.comment = "Remastered 24bit"
         songA.mood = "Energetic Uplifting"
         songA.language = "English"
@@ -308,7 +308,7 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
             fileFormat: .flac, filePath: "/Music/Disc2/02.flac", sourceID: "nas",
             bitRate: 900, sampleRate: 44_100, genre: "Metal", year: 2018
         )
-        songB.composer = "Joe Hisaishi"
+        songB.composer = "Juno Sample"
         songB.comment = "Live Acoustic"
         songB.mood = "Sad Melancholic"
         songB.language = "Japanese"
@@ -320,7 +320,7 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
             fileFormat: .mp3, filePath: "/Music/Disc2/03.mp3", sourceID: "nas",
             bitRate: 320, sampleRate: 48_000, genre: "Metal", year: 2022
         )
-        songC.composer = "Ramin Djawadi"
+        songC.composer = "Ravi Placeholder"
         songC.comment = "Studio Cut"
         songC.mood = "Aggressive"
         songC.language = "Instrumental"
@@ -345,9 +345,9 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
         try assertRule(.init(field: .albumArtist, op: .notContains, value: "singer"), expected: ["a", "c"])
 
         // 2. composer
-        try assertRule(.init(field: .composer, op: .contains, value: "zimmer"), expected: ["a"])
-        try assertRule(.init(field: .composer, op: .equals, value: "joe hisaishi"), expected: ["b"])
-        try assertRule(.init(field: .composer, op: .notEquals, value: "joe hisaishi"), expected: ["a", "c"])
+        try assertRule(.init(field: .composer, op: .contains, value: "vale"), expected: ["a"])
+        try assertRule(.init(field: .composer, op: .equals, value: "juno sample"), expected: ["b"])
+        try assertRule(.init(field: .composer, op: .notEquals, value: "juno sample"), expected: ["a", "c"])
 
         // 3. comment
         try assertRule(.init(field: .comment, op: .contains, value: "24bit"), expected: ["a"])

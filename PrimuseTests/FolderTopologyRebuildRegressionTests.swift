@@ -113,8 +113,8 @@ final class FolderTopologyRebuildRegressionTests: XCTestCase {
                 Song(
                     id: "abs-ch-1",
                     title: "第一章",
-                    albumTitle: "三体",
-                    artistName: "刘慈欣",
+                    albumTitle: "远湾纪事",
+                    artistName: "刘试文",
                     fileFormat: .m4a,
                     filePath: "/items/book-1/tracks/0.m4b",
                     sourceID: source.id
@@ -294,9 +294,9 @@ private actor StubAudiobookshelfConnector: SongScanningConnector, CatalogDriftRe
         observedDrift = reportsDrift
         let song = Song(
             id: "\(sourceID)-book-1-ch-1",
-            title: "第一章 科学边界",
-            albumTitle: "三体",
-            artistName: "刘慈欣",
+            title: "第一章 雾港初晴",
+            albumTitle: "远湾纪事",
+            artistName: "刘试文",
             duration: 1_800,
             fileFormat: .m4a,
             filePath: "/items/book-1/tracks/0.m4b",
@@ -308,15 +308,15 @@ private actor StubAudiobookshelfConnector: SongScanningConnector, CatalogDriftRe
             rootDisplayName: "有声书",
             providerFilePath: nil,
             fallbackComponents: [
-                ConnectorLibraryFolderComponent(stableID: "author:liucixin", displayName: "刘慈欣"),
-                ConnectorLibraryFolderComponent(stableID: "item:book-1", displayName: "三体"),
+                ConnectorLibraryFolderComponent(stableID: "author:liushiwen", displayName: "刘试文"),
+                ConnectorLibraryFolderComponent(stableID: "item:book-1", displayName: "远湾纪事"),
             ]
         )
         return AsyncThrowingStream { continuation in
             continuation.yield(
                 ConnectorScannedSong(
                     song: song,
-                    displayName: "第一章 科学边界.m4b",
+                    displayName: "第一章 雾港初晴.m4b",
                     titleMetadataInspected: true,
                     folderLocation: location
                 )

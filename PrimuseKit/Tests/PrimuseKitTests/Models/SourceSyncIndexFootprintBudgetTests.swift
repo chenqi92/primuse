@@ -10,9 +10,9 @@ struct SMBCommittedIndexFixture {
     static let genres = ["华语流行", "日本 J-Pop", "欧美 Rock", "古典 Classical",
                          "爵士 Jazz", "原声 Soundtrack", "民谣 Folk", "电子 Electronic"]
     static let surnames = ["周", "林", "陈", "王", "张", "李", "刘", "杨", "黄", "吴", "赵", "孙"]
-    static let given = ["杰伦", "俊杰", "奕迅", "菲", "学友", "宇春", "绮贞", "楚生", "鹏", "若昀", "子棋", "雨生"]
-    static let titles = ["晴天", "七里香", "夜曲", "稻香", "青花瓷", "以父之名", "简单爱", "告白气球",
-                         "说好的幸福呢", "听妈妈的话", "彩虹", "安静"]
+    static let given = ["试声", "试杰", "小测", "例", "测友", "样春", "拟贞", "演生", "示", "测昀", "试棋", "样生"]
+    static let titles = ["纸灯", "灯塔路", "晚风", "纸船", "白陶杯", "暮色航线", "试听歌", "纸船夜航",
+                         "晚风里的纸船", "月光练习曲", "河岸", "夜航"]
     static let songsPerAlbum = 11
     static let albumsPerArtist = 13
     static let root = "/Volumes/音乐库"

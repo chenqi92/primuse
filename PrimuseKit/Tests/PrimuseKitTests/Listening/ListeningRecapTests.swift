@@ -32,10 +32,10 @@ struct ListeningRecapTests {
 
     @Test func totalsCountOnlyTheInterval() {
         let events = [
-            Self.event("a", artist: "Faye", album: "Eyes", at: Self.date(2026, 10, 2, 9)),
-            Self.event("a", artist: "Faye", album: "Eyes", at: Self.date(2026, 10, 2, 21)),
-            Self.event("b", artist: " faye ", album: "eyes", at: Self.date(2026, 10, 3, 10)),
-            Self.event("c", artist: "Jay", album: "Fantasy", at: Self.date(2026, 10, 5, 10), seconds: 600),
+            Self.event("a", artist: "Mira", album: "Lamps", at: Self.date(2026, 10, 2, 9)),
+            Self.event("a", artist: "Mira", album: "Lamps", at: Self.date(2026, 10, 2, 21)),
+            Self.event("b", artist: " mira ", album: "lamps", at: Self.date(2026, 10, 3, 10)),
+            Self.event("c", artist: "Sean", album: "Sample Days", at: Self.date(2026, 10, 5, 10), seconds: 600),
             Self.event("d", artist: "Old", album: "Before", at: Self.date(2026, 9, 20, 10)),
         ]
         let recap = ListeningRecapBuilder.build(
@@ -64,7 +64,7 @@ struct ListeningRecapTests {
             Self.event("a", artist: "群星", album: "Hits", at: Self.date(2026, 10, 2, 10)),
             Self.event("a", artist: "群星", album: "Hits", at: Self.date(2026, 10, 2, 11)),
             Self.event("b", artist: "Various Artists", album: "Mix", at: Self.date(2026, 10, 3, 9)),
-            Self.event("c", artist: "Faye", album: "Eyes", at: Self.date(2026, 10, 4, 9)),
+            Self.event("c", artist: "Mira", album: "Lamps", at: Self.date(2026, 10, 4, 9)),
         ]
         let recap = ListeningRecapBuilder.build(
             events: events,
@@ -249,7 +249,7 @@ struct ListeningMoodTests {
     @Test func signalsLookAtTheLastThirtyDays() {
         var events: [ListeningRecapEvent] = []
         for index in 0..<20 {
-            events.append(Self.event("s\(index % 5)", daysAgo: Double(index), hour: 1, artist: index % 2 == 0 ? "Jay" : "Faye"))
+            events.append(Self.event("s\(index % 5)", daysAgo: Double(index), hour: 1, artist: index % 2 == 0 ? "Sean" : "Mira"))
         }
         events.append(Self.event("old", daysAgo: 45))
         let signals = ListeningMoodSignals.make(events: events, traits: [:], now: Self.now, calendar: Self.calendar)
@@ -348,13 +348,13 @@ struct ListeningMoodTests {
         #expect(ListeningMoodAIExchange.request(for: signals, languageCode: "zh-Hans") == nil)
 
         signals.plays = 40
-        signals.topArtists = ["周杰伦", "周杰伦", " ", "A", "B", "C", "D", "E"]
+        signals.topArtists = ["陈试声", "陈试声", " ", "A", "B", "C", "D", "E"]
         signals.topGenres = ["Pop", "pop", "Rock", "Jazz", "Folk"]
-        signals.topSongs = [.init(title: String(repeating: "x", count: 300), artist: "Jay"), .init(title: " ", artist: "")]
+        signals.topSongs = [.init(title: String(repeating: "x", count: 300), artist: "Sean"), .init(title: " ", artist: "")]
         signals.peakDaypart = .lateNight
         signals.medianReleaseYear = 3000
         let request = try #require(ListeningMoodAIExchange.request(for: signals, languageCode: "zh-Hans"))
-        #expect(request.topArtists == ["周杰伦", "A", "B", "C", "D"])
+        #expect(request.topArtists == ["陈试声", "A", "B", "C", "D"])
         #expect(request.topGenres == ["Pop", "Rock", "Jazz"])
         #expect(request.topSongs.count == 1)
         #expect(request.topSongs.first?.title.count == 160)

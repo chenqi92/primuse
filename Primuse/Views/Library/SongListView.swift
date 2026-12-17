@@ -957,7 +957,7 @@ extension SongListCache {
         var rows: [SongListRowIdentity] = []
         var playableCount = 0
         rows.reserveCapacity(candidates.rows.count)
-        // 搜索词按空白分词, 每个词落在歌名、艺人、专辑任一处即可(「周杰伦 晴天」)。
+        // 搜索词按空白分词, 每个词落在歌名、艺人、专辑任一处即可(「陈试声 某首歌」)。
         let findQuery = LibraryFindPolicy.query(query)
         for row in candidates.rows {
             if let includedSongIDs, !includedSongIDs.contains(row.id) { continue }

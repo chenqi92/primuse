@@ -17,12 +17,12 @@ struct SiriCandidateSongsTests {
         mutating func chance(_ percent: Int) -> Bool { int(100) < percent }
     }
 
-    private static let titles = ["晴天", "Love Story", "love story", "Lové Story", "夜曲", "Yesterday", "Yesterdays",
-                                 "Hello", "Hello Again", "七里香", "Mikham", "Jazz", "Jazz FM", "Blue Bird", "Blue"]
-    private static let artists = ["周杰伦", "Taylor Swift", "taylor swift", "The Beatles", "Beatles", "Adele", "告五人"]
-    private static let albums = ["叶惠美", "Fearless", "fearless", "Abbey Road", "25", "Hello", "Love"]
+    private static let titles = ["某首歌", "Kite Story", "kite story", "Kité Story", "晚风", "Sampleday", "Sampledays",
+                                 "Hello", "Hello Again", "灯塔", "Tesham", "Jazz", "Jazz FM", "Blue Lamp", "Blue"]
+    private static let artists = ["陈试声", "Nora Sample", "nora sample", "The Mock Quartet", "Mock Quartet", "Testora", "测五人"]
+    private static let albums = ["晨光集", "Lanterns", "lanterns", "Harbor Lane", "26", "Hello", "Love"]
     private static let genres = ["Pop", "Rock/Pop", "Jazz", "Mandopop", "Rock", "R&B"]
-    private static let pinyin = ["qing tian", "ye qu", "zhou jie lun", "ye hui mei", nil, nil]
+    private static let pinyin = ["mou shou ge", "wan feng", "chen shi sheng", "chen guang ji", nil, nil]
 
     private static func library(seed: UInt64) -> [Song] {
         var random = Generator(state: seed)
@@ -158,16 +158,16 @@ struct SiriCandidateSongsTests {
     @Test("A named request keeps only the songs that can match")
     func namedRequestsStayNarrow() throws {
         let songs = Self.library(seed: 9)
-        let query = SiriMediaSearchQuery(kind: .song, mediaName: "七里香")
+        let query = SiriMediaSearchQuery(kind: .song, mediaName: "灯塔")
         let candidates = try SiriMediaSearchResolver.candidateSongs(query: query) { body in
             for song in songs { try body(song) }
         }
         #expect(!candidates.isEmpty)
         #expect(candidates.count < songs.count / 3)
-        let allNamed = candidates.allSatisfy { $0.title.contains("七里香") }
+        let allNamed = candidates.allSatisfy { $0.title.contains("灯塔") }
         #expect(allNamed)
 
-        let album = SiriMediaSearchQuery(kind: .album, albumName: "Abbey Road")
+        let album = SiriMediaSearchQuery(kind: .album, albumName: "Harbor Lane")
         var passes = 0
         let albumSongs = try SiriMediaSearchResolver.candidateSongs(query: album) { body in
             passes += 1
@@ -175,7 +175,7 @@ struct SiriCandidateSongsTests {
         }
         #expect(passes == 2, "albums: one pass for the groups, one for their songs")
         #expect(!albumSongs.isEmpty)
-        let allOnTheAlbum = albumSongs.allSatisfy { $0.albumTitle == "Abbey Road" }
+        let allOnTheAlbum = albumSongs.allSatisfy { $0.albumTitle == "Harbor Lane" }
         #expect(allOnTheAlbum)
 
         let everything = try SiriMediaSearchResolver.candidateSongs(query: SiriMediaSearchQuery(kind: .music)) { body in

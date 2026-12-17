@@ -510,7 +510,7 @@ public enum TagCleanupPolicy {
     }
 
     /// "Artist - Title" → ("Artist", "Title"); only on a spaced hyphen, the
-    /// form download sites use, so "Jay-Z" or "Up-Tempo" stay intact.
+    /// form download sites use, so "Tes-T" or "Up-Tempo" stay intact.
     static func splitArtistTitle(_ value: String) -> (String, String)? {
         let parts = value.components(separatedBy: " - ")
         guard parts.count == 2 else { return nil }

@@ -62,9 +62,9 @@ final class MacGenreLibraryViewRegressionTests: XCTestCase {
         library.addSongs([
             Song(
                 id: "obs-1",
-                title: "Blue Train",
-                albumTitle: "Blue Train",
-                artistName: "John Coltrane",
+                title: "Placeholder Waltz",
+                albumTitle: "Placeholder Waltz",
+                artistName: "Kieran Vale",
                 duration: 180,
                 fileFormat: .flac,
                 filePath: "/music/obs-1.flac",
@@ -116,9 +116,9 @@ final class MacGenreLibraryViewRegressionTests: XCTestCase {
         library.addSongs([
             Song(
                 id: "genre-jazz-1",
-                title: "So What",
-                albumTitle: "Kind of Blue",
-                artistName: "Miles Davis",
+                title: "Quiet Sample",
+                albumTitle: "Blue Sample Sessions",
+                artistName: "Mira Sol",
                 duration: 240,
                 fileFormat: .flac,
                 filePath: "/music/jazz-1.flac",
@@ -127,9 +127,9 @@ final class MacGenreLibraryViewRegressionTests: XCTestCase {
             ),
             Song(
                 id: "genre-rock-1",
-                title: "Everlong",
-                albumTitle: "The Colour and the Shape",
-                artistName: "Foo Fighters",
+                title: "Sample Days",
+                albumTitle: "Paper Lanterns Sample",
+                artistName: "Harbor Band",
                 duration: 250,
                 fileFormat: .flac,
                 filePath: "/music/rock-1.flac",
@@ -226,9 +226,9 @@ final class MacGenreLibraryViewRegressionTests: XCTestCase {
         library.addSongs([
             Song(
                 id: "genre-synth-1",
-                title: "Nightcall",
-                albumTitle: "OutRun",
-                artistName: "Kavinsky",
+                title: "Night Sample",
+                albumTitle: "Neon Sample Drive",
+                artistName: "Nora Sample",
                 duration: 258,
                 fileFormat: .flac,
                 filePath: "/music/synth-1.flac",

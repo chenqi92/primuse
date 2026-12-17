@@ -84,15 +84,15 @@ struct SubsonicSearch3PolicyTests {
     @Test("Album deduplicator removes local source albums, title+artist matches, and duplicates")
     func albumDeduplication() {
         let hitA = ServerSearchAlbumHit(
-            albumID: "alb-1", title: "Fantasy", artistName: "Jay Chou",
+            albumID: "alb-1", title: "Sample Days", artistName: "Sean Tester",
             sourceID: "s1", sourceName: "Navidrome", sourceType: .navidrome
         )
         let hitADup = ServerSearchAlbumHit(
-            albumID: "alb-99", title: "fantasy", artistName: "jay chou",
+            albumID: "alb-99", title: "sample days", artistName: "sean tester",
             sourceID: "s2", sourceName: "OpenSubsonic", sourceType: .subsonic
         )
         let hitB = ServerSearchAlbumHit(
-            albumID: "alb-2", title: "Octave", artistName: "Jay Chou",
+            albumID: "alb-2", title: "First Sample", artistName: "Sean Tester",
             sourceID: "s1", sourceName: "Navidrome", sourceType: .navidrome
         )
         let hitLocal = ServerSearchAlbumHit(
@@ -104,7 +104,7 @@ struct SubsonicSearch3PolicyTests {
             [hitLocal, hitA, hitADup, hitB],
             localSourceAlbumKeys: [ServerSearchResultDeduplicator.sourceAlbumKey(sourceID: "s1", albumID: "alb-3")],
             localTitleArtistKeys: [
-                ServerSearchResultDeduplicator.normalizedAlbumTitleArtistKey(title: "Octave", artistName: "Jay Chou")!
+                ServerSearchResultDeduplicator.normalizedAlbumTitleArtistKey(title: "First Sample", artistName: "Sean Tester")!
             ]
         )
         #expect(filtered.map(\.albumID) == ["alb-1"])
@@ -137,8 +137,8 @@ struct SubsonicSearch3PolicyTests {
         <?xml version="1.0" encoding="UTF-8"?>
         <subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1">
           <searchResult3>
-            <album id="netease/alb-1" name="叶惠美" artist="周杰伦" songCount="11" year="2003"/>
-            <song id="netease/1974443814" title="晴天" album="叶惠美" artist="周杰伦" duration="269" suffix="flac" isDir="false"/>
+            <album id="netease/alb-1" name="某张专辑" artist="陈试声" songCount="11" year="2003"/>
+            <song id="netease/1974443814" title="某首歌" album="某张专辑" artist="陈试声" duration="269" suffix="flac" isDir="false"/>
           </searchResult3>
         </subsonic-response>
         """.utf8)
@@ -155,8 +155,8 @@ struct SubsonicSearch3PolicyTests {
           "subsonic-response": {
             "status": "ok",
             "searchResult3": {
-              "albums": [{"id": 77, "name": 1989, "artists": ["Taylor Swift"], "created": 1715000000}],
-              "songs": [{"id": "qq/99.1", "title": 1989, "artists": ["Taylor Swift"], "duration": 231.8, "created": 1715000000}]
+              "albums": [{"id": 77, "name": 2031, "artists": ["Nora Sample"], "created": 1715000000}],
+              "songs": [{"id": "qq/99.1", "title": 2031, "artists": ["Nora Sample"], "duration": 231.8, "created": 1715000000}]
             }
           }
         }
@@ -166,10 +166,10 @@ struct SubsonicSearch3PolicyTests {
         let jsonResp = jsonObj?["subsonic-response"] as? [String: Any]
         let result3 = jsonResp?["searchResult3"] as? [String: Any]
         let firstSong = (result3?["song"] as? [[String: Any]])?.first
-        #expect(firstSong?["title"] as? String == "1989")
+        #expect(firstSong?["title"] as? String == "2031")
         #expect(firstSong?["created"] as? String == "1715000000")
         let normalizedArtists = firstSong?["artists"] as? [[String: Any]]
-        #expect(normalizedArtists?.first?["name"] as? String == "Taylor Swift")
+        #expect(normalizedArtists?.first?["name"] as? String == "Nora Sample")
 
         struct FloatHolder: Decodable {
             let duration: Int?

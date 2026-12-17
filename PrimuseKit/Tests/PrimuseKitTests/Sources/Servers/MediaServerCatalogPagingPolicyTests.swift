@@ -286,26 +286,26 @@ struct PlexTrackArtistPolicyTests {
         #expect(
             PlexTrackArtistPolicy.trackArtist(
                 originalTitle: nil,
-                grandparentTitle: "Bruce Springsteen",
-                filePath: "/share/Music/The Ties That Bind/03-01 - Born To Run.flac"
-            ) == "Bruce Springsteen"
+                grandparentTitle: "Kieran Vale",
+                filePath: "/share/Music/Paper Lanterns Sample/03-01 - Placeholder Waltz.flac"
+            ) == "Kieran Vale"
         )
         #expect(
             PlexTrackArtistPolicy.trackArtist(
                 originalTitle: " ",
-                grandparentTitle: "等什么君",
-                filePath: "/music/别人 - 慕夏.mp3"
-            ) == "等什么君"
+                grandparentTitle: "唐试君",
+                filePath: "/music/别人 - 试听歌.mp3"
+            ) == "唐试君"
         )
     }
 
     @Test func ownTrackArtistWinsOverAlbumArtist() {
         #expect(
             PlexTrackArtistPolicy.trackArtist(
-                originalTitle: "Patti Smith",
+                originalTitle: "Mira Sol",
                 grandparentTitle: "Various Artists",
-                filePath: "/music/01 - Because The Night.flac"
-            ) == "Patti Smith"
+                filePath: "/music/01 - Some Sample Title.flac"
+            ) == "Mira Sol"
         )
     }
 
@@ -313,23 +313,23 @@ struct PlexTrackArtistPolicyTests {
         // 另给的曲目艺人编码坏了：专辑艺人是群星，文件名更接近。
         #expect(
             PlexTrackArtistPolicy.trackArtist(
-                originalTitle: "等什??",
+                originalTitle: "唐试??",
                 grandparentTitle: "Various Artists",
-                filePath: "/mnt/docker/TestMedia/PrimuseMusic/等什么君 - 慕夏.mp3"
-            ) == "等什么君"
+                filePath: "/mnt/docker/TestMedia/PrimuseMusic/唐试君 - 试听歌.mp3"
+            ) == "唐试君"
         )
         #expect(
             PlexTrackArtistPolicy.trackArtist(
                 originalTitle: nil,
                 grandparentTitle: "对面??",
-                filePath: "/mnt/docker/TestMedia/PrimuseMusic/等什么君 - 慕夏.mp3"
-            ) == "等什么君"
+                filePath: "/mnt/docker/TestMedia/PrimuseMusic/唐试君 - 试听歌.mp3"
+            ) == "唐试君"
         )
         #expect(
             PlexTrackArtistPolicy.trackArtist(
                 originalTitle: nil,
                 grandparentTitle: nil,
-                filePath: "/music/03-01 - Born To Run.flac"
+                filePath: "/music/03-01 - Placeholder Waltz.flac"
             ) == nil
         )
     }

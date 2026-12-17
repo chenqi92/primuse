@@ -229,7 +229,7 @@ struct SourceSyncStateTests {
         let currentItem = SourceSyncIndexedItem(
             stableKey: "opaque-item-id",
             path: "opaque-item-id",
-            displayName: "周杰伦",
+            displayName: "陈试声",
             parentPath: "opaque-parent-id",
             isDirectory: true,
             size: 0,
@@ -266,7 +266,7 @@ struct SourceSyncStateTests {
         let folder = SourceSyncIndexedItem(
             stableKey: "folder-id",
             path: "folder-id",
-            displayName: "范特西",
+            displayName: "示例集",
             parentPath: "root-id",
             isDirectory: true,
             size: 0,
@@ -417,12 +417,12 @@ struct SourceArtistArtworkCatalogTests {
     @Test("Nearest exact same-name image wins for every credited artist")
     func nearestAncestorAndContributorResolution() throws {
         let index = makeIndex([
-            item(path: "/Music/Adele", name: "Adele", parent: "/Music", directory: true),
-            item(path: "/Music/Adele/25", name: "25", parent: "/Music/Adele", directory: true),
-            item(path: "/Music/Adele/Adele.jpg", name: "Adele.jpg", parent: "/Music/Adele", revision: "artist-v1"),
-            item(path: "/Music/Adele/Guest.png", name: "Guest.png", parent: "/Music/Adele", revision: "guest-v1"),
-            item(path: "/Music/Adele/25/Adele.png", name: "Adele.png", parent: "/Music/Adele/25", revision: "artist-v2"),
-            item(path: "/Music/Adele/25/track.flac", name: "track.flac", parent: "/Music/Adele/25", songIDs: ["song"]),
+            item(path: "/Music/Testora", name: "Testora", parent: "/Music", directory: true),
+            item(path: "/Music/Testora/25", name: "25", parent: "/Music/Testora", directory: true),
+            item(path: "/Music/Testora/Testora.jpg", name: "Testora.jpg", parent: "/Music/Testora", revision: "artist-v1"),
+            item(path: "/Music/Testora/Guest.png", name: "Guest.png", parent: "/Music/Testora", revision: "guest-v1"),
+            item(path: "/Music/Testora/25/Testora.png", name: "Testora.png", parent: "/Music/Testora/25", revision: "artist-v2"),
+            item(path: "/Music/Testora/25/track.flac", name: "track.flac", parent: "/Music/Testora/25", songIDs: ["song"]),
         ])
         let catalog = SourceArtistArtworkCatalog(sourceID: "source", index: index)
         let persisted = try JSONDecoder().decode(
@@ -431,14 +431,14 @@ struct SourceArtistArtworkCatalogTests {
         )
         let encoded = try #require(catalog.automaticReference(
             forSongID: "song",
-            artistNames: ["Adèle", "Guest"]
+            artistNames: ["Tèstora", "Guest"]
         ))
         let resolved = try #require(AutomaticArtistArtworkReference.resolve(encoded))
 
         #expect(persisted == catalog)
-        #expect(resolved.entry(forArtistName: "Adele")?.reference == "/Music/Adele/25/Adele.png")
-        #expect(resolved.entry(forArtistName: "Guest")?.reference == "/Music/Adele/Guest.png")
-        #expect(resolved.entry(forArtistName: "Adele")?.cacheDiscriminator.contains("artist-v2") == true)
+        #expect(resolved.entry(forArtistName: "Testora")?.reference == "/Music/Testora/25/Testora.png")
+        #expect(resolved.entry(forArtistName: "Guest")?.reference == "/Music/Testora/Guest.png")
+        #expect(resolved.entry(forArtistName: "Testora")?.cacheDiscriminator.contains("artist-v2") == true)
     }
 
     @Test("Generic, song-cover, hidden, and sibling images are rejected")
@@ -891,29 +891,29 @@ struct BaiduSnapshotReconciliationTests {
     func listedArtistImageSettlesSnapshot() throws {
         let audio = baiduIndexedItem(
             key: "baidu:42",
-            path: "/Music/5566/A.flac",
-            parent: "/Music/5566",
+            path: "/Music/283 Club/A.flac",
+            parent: "/Music/283 Club",
             songIDs: ["song-a"]
         )
         let image = baiduIndexedItem(
             key: "baidu:43",
-            path: "/Music/5566/5566.jpg",
-            parent: "/Music/5566",
+            path: "/Music/283 Club/283 Club.jpg",
+            parent: "/Music/283 Club",
             revision: "md5-image"
         )
 
         let result = try BaiduSnapshotDiffPolicy.plan(
             previousIndex: [audio.stableKey: audio, image.stableKey: image],
             currentItems: [
-                baiduIndexedItem(key: "baidu:42", path: audio.path, parent: "/Music/5566"),
+                baiduIndexedItem(key: "baidu:42", path: audio.path, parent: "/Music/283 Club"),
                 baiduIndexedItem(
                     key: "baidu:43",
                     path: image.path,
-                    parent: "/Music/5566",
+                    parent: "/Music/283 Club",
                     revision: "md5-image"
                 ),
             ],
-            liveDirectories: ["/Music", "/Music/5566"],
+            liveDirectories: ["/Music", "/Music/283 Club"],
             missingStableKeys: [image.stableKey: 1]
         )
 
@@ -928,23 +928,23 @@ struct BaiduSnapshotReconciliationTests {
     func vanishedArtistImageNeedsNoConfirmation() throws {
         let audio = baiduIndexedItem(
             key: "baidu:42",
-            path: "/Music/5566/A.flac",
-            parent: "/Music/5566",
+            path: "/Music/283 Club/A.flac",
+            parent: "/Music/283 Club",
             songIDs: ["song-a"]
         )
         let image = baiduIndexedItem(
             key: "baidu:43",
-            path: "/Music/5566/5566.jpg",
-            parent: "/Music/5566",
+            path: "/Music/283 Club/283 Club.jpg",
+            parent: "/Music/283 Club",
             revision: "md5-image"
         )
 
         let result = try BaiduSnapshotDiffPolicy.plan(
             previousIndex: [audio.stableKey: audio, image.stableKey: image],
             currentItems: [
-                baiduIndexedItem(key: "baidu:42", path: audio.path, parent: "/Music/5566"),
+                baiduIndexedItem(key: "baidu:42", path: audio.path, parent: "/Music/283 Club"),
             ],
-            liveDirectories: ["/Music", "/Music/5566"]
+            liveDirectories: ["/Music", "/Music/283 Club"]
         )
 
         #expect(result.reconciliation == nil)
@@ -952,7 +952,7 @@ struct BaiduSnapshotReconciliationTests {
         #expect(result.deletedStableKeys.isEmpty)
         #expect(result.reconciledIndex[image.stableKey] == nil)
         #expect(result.reconciledIndex[audio.stableKey]?.songIDs == ["song-a"])
-        #expect(result.changedParentPaths == ["/Music/5566"])
+        #expect(result.changedParentPaths == ["/Music/283 Club"])
     }
 
     @Test("A post-snapshot directory omission cannot prune an unconfirmed item")

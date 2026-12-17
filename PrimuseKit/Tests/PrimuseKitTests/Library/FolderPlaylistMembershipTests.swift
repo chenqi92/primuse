@@ -132,7 +132,7 @@ struct FolderPlaylistMembershipTests {
         var rng = CatalogTestRandom(seed: seed)
         let temporary = try TemporaryCatalog()
         let source = MusicSource(id: "nas", name: "NAS", type: .webdav, extraConfig: "[\"/Music\", \"/Audio\"]")
-        let folders = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/Live-old", "/Music/周杰伦", "/music/live",
+        let folders = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/Live-old", "/Music/陈试声", "/music/live",
                        "/Audio/Books/第一季", "/Other", "/Music/A%2FB"]
         var songs: [Song] = []
         for index in 0..<320 {

@@ -4,17 +4,17 @@ import Testing
 @Suite("Search suggestions before anything is typed")
 struct RecentArtistSuggestionsTests {
     @Test func keepsTheNewestFirstAndDropsRepeats() {
-        let names = RecentArtistSuggestions.names(from: ["周杰伦", "王菲", "周杰伦", "Beyond", "王菲"])
-        #expect(names == ["周杰伦", "王菲", "Beyond"])
+        let names = RecentArtistSuggestions.names(from: ["陈试声", "王样例", "陈试声", "Testora", "王样例"])
+        #expect(names == ["陈试声", "王样例", "Testora"])
     }
 
     @Test func comparesWithoutCaseOrSurroundingSpaces() {
-        let names = RecentArtistSuggestions.names(from: ["Beyond ", "beyond", " BEYOND", "Adele"])
-        #expect(names == ["Beyond", "Adele"])
+        let names = RecentArtistSuggestions.names(from: ["Testora ", "testora", " TESTORA", "Arvessa"])
+        #expect(names == ["Testora", "Arvessa"])
     }
 
     @Test func skipsBlankNames() {
-        #expect(RecentArtistSuggestions.names(from: ["", "   ", "\n", "Adele"]) == ["Adele"])
+        #expect(RecentArtistSuggestions.names(from: ["", "   ", "\n", "Arvessa"]) == ["Arvessa"])
     }
 
     @Test func stopsAtTheLimitWithoutReadingTheRest() {

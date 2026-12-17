@@ -25,14 +25,14 @@ struct AudiobookshelfTrackOrderTests {
                 "duration": 600.0,
                 "trackNumFromMeta": 1,
                 "metadata": ["filename": "\(name).mp3", "relPath": "\(name).mp3", "ext": ".mp3", "size": 1000 + number],
-                "metaTags": ["tagTitle": "三体"],
+                "metaTags": ["tagTitle": "纸塔"],
             ]
         }
         return [
             "id": "li_book", "libraryId": "lib_books", "mediaType": "book",
             "media": [
                 "duration": Double(count) * 600,
-                "metadata": ["title": "三体", "authors": [["id": "au_1", "name": "刘慈欣"]]],
+                "metadata": ["title": "纸塔", "authors": [["id": "au_1", "name": "刘试欣"]]],
                 "audioFiles": files,
             ],
         ]

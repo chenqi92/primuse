@@ -686,10 +686,10 @@ final class CrossPlatformRequirementRegressionTests: XCTestCase {
             playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
             activateAudioSession: { _ in }
         )
-        let seed = Song(id: "outro-flac", title: "Outro", albumID: "a1", albumTitle: "Hurry Up", artistName: "M83", duration: 240, fileFormat: .flac, filePath: "/nas1/Outro.flac", sourceID: "s1")
-        let dupLossy = Song(id: "outro-mp3", title: "Outro", albumID: "a2", albumTitle: "Hurry Up", artistName: "M83", duration: 240, fileFormat: .mp3, filePath: "/nas2/Outro.mp3", sourceID: "s2")
-        let dupRemaster = Song(id: "outro-remaster", title: "Outro (Remastered)", albumID: "a3", albumTitle: "Hurry Up", artistName: "M83", duration: 241, fileFormat: .flac, filePath: "/nas2/Outro2.flac", sourceID: "s2")
-        let distinct = Song(id: "midnight-city", title: "Midnight City", albumID: "a1", albumTitle: "Hurry Up", artistName: "M83", duration: 243, fileFormat: .flac, filePath: "/nas1/Midnight.flac", sourceID: "s1")
+        let seed = Song(id: "outro-flac", title: "Outro", albumID: "a1", albumTitle: "Orbit Window", artistName: "Testora", duration: 240, fileFormat: .flac, filePath: "/nas1/Outro.flac", sourceID: "s1")
+        let dupLossy = Song(id: "outro-mp3", title: "Outro", albumID: "a2", albumTitle: "Orbit Window", artistName: "Testora", duration: 240, fileFormat: .mp3, filePath: "/nas2/Outro.mp3", sourceID: "s2")
+        let dupRemaster = Song(id: "outro-remaster", title: "Outro (Remastered)", albumID: "a3", albumTitle: "Orbit Window", artistName: "Testora", duration: 241, fileFormat: .flac, filePath: "/nas2/Outro2.flac", sourceID: "s2")
+        let distinct = Song(id: "second-sample", title: "Second Sample", albumID: "a1", albumTitle: "Orbit Window", artistName: "Testora", duration: 243, fileFormat: .flac, filePath: "/nas1/SecondSample.flac", sourceID: "s1")
 
         player.setQueue([seed], startAt: 0)
         XCTAssertFalse(player.appendAutoContinuation(songs: [dupLossy, dupRemaster]))

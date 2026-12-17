@@ -1233,7 +1233,7 @@ public enum MediaMetadataTextRepair {
     }
 
     /// A tag read with the wrong legacy charset can still be valid text —
-    /// GBK bytes taken for EUC-KR are Hangul (「灵魂尽头」→「쥣산쐴庫」) — so
+    /// GBK bytes taken for EUC-KR are Hangul (「晨光练习」→「냄밟족構」) — so
     /// `isSuspicious` lets it through. A file name (without extension) that
     /// spells the re-decoded bytes settles it, as `repairFileBackedMetadata`
     /// does for library rows. Either side of "A - B" may hold the title.

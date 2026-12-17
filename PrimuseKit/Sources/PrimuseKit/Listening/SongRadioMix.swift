@@ -203,7 +203,7 @@ public struct SimilarTrackLibraryMatcher {
         }
     }
 
-    /// 一个艺人字段里写了几位艺人时拆开;「Simon & Garfunkel」这样的组合名不拆。
+    /// 一个艺人字段里写了几位艺人时拆开;「Vale & Sol」这样的组合名不拆。
     static func artistParts(_ artist: String) -> [String] {
         let primary = SongDiscoveryMatching.primaryArtist(artist)
         let separators = CharacterSet(charactersIn: "/、;；")

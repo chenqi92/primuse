@@ -271,13 +271,13 @@ struct SongCompactStorageTests {
         tagged.comment = "  Remastered at Abbey Road  "
         tagged.mood = "Melancholic"
         tagged.language = "Japanese"
-        tagged.composer = "久石譲"
+        tagged.composer = "試野譲"
         tagged.bpm = 128
 
         #expect(tagged.comment == "Remastered at Abbey Road")
         #expect(tagged.mood == "Melancholic")
         #expect(tagged.language == "Japanese")
-        #expect(tagged.composer == "久石譲")
+        #expect(tagged.composer == "試野譲")
         #expect(tagged.bpm == 128)
         #expect(base.comment == nil && base.mood == nil && base.language == nil && base.composer == nil && base.bpm == nil)
 
@@ -288,7 +288,7 @@ struct SongCompactStorageTests {
         #expect(loaded.comment == "Remastered at Abbey Road")
         #expect(loaded.mood == "Melancholic")
         #expect(loaded.language == "Japanese")
-        #expect(loaded.composer == "久石譲")
+        #expect(loaded.composer == "試野譲")
         #expect(loaded.bpm == 128)
 
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601

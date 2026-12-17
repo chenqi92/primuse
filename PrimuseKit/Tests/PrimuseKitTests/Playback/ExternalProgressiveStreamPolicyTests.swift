@@ -16,7 +16,7 @@ struct ExternalProgressiveStreamPolicyTests {
     ) -> Song {
         Song(
             id: id,
-            title: "Paranoid",
+            title: "Placeholder Waltz",
             duration: duration,
             fileFormat: format,
             filePath: filePath,
@@ -65,7 +65,7 @@ struct ExternalProgressiveStreamPolicyTests {
             fileSize: 32_500_000,
             format: .flac,
             isExternal: false,
-            serverFilePath: "Music/Black Sabbath/Paranoid.flac"
+            serverFilePath: "Music/Harbor Band/Placeholder Waltz.flac"
         )
         #expect(!ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(localSubsonic))
         #expect(ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: localSubsonic) == 32_500_000)
@@ -74,7 +74,7 @@ struct ExternalProgressiveStreamPolicyTests {
 
         #expect(ExternalProgressiveStreamPolicy.isRemoteStreamPath("https://upstream.example/music/1974443814.mp3"))
         #expect(ExternalProgressiveStreamPolicy.isRemoteStreamPath("/library/bridge/song.strm"))
-        #expect(!ExternalProgressiveStreamPolicy.isRemoteStreamPath("Music/Black Sabbath/Paranoid.flac"))
+        #expect(!ExternalProgressiveStreamPolicy.isRemoteStreamPath("Music/Harbor Band/Placeholder Waltz.flac"))
 
         let embyRemoteBridge = Self.makeSong(
             filePath: "/items/1974443814.mp3",

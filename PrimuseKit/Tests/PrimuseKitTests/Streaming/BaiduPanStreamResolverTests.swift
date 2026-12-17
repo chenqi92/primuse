@@ -94,7 +94,7 @@ struct BaiduPanStreamResolverTests {
     @Test("server_filename fallback matches NFC/NFD decomposed Traditional Chinese and accented names")
     func fsIdMatchesNFCNormalizedFilenames() async throws {
         // Decomposed NFD / CJK compatibility ideograph vs precomposed NFC scalar sequences.
-        let rawName = "謝謝你的愛 - 劉德華 (\u{F990}曲 Cafe\u{0301}).flac"
+        let rawName = "紙船的回聲 - 劉擬聲 (\u{F990}曲 Cafe\u{0301}).flac"
         let nfcTraditional = rawName.precomposedStringWithCanonicalMapping
         let nfdTraditional = rawName.decomposedStringWithCanonicalMapping
         #expect(Array(nfcTraditional.unicodeScalars) != Array(nfdTraditional.unicodeScalars))
@@ -135,7 +135,7 @@ struct BaiduPanStreamResolverTests {
         let source = MusicSource(id: UUID().uuidString, name: "Baidu", type: .baiduPan)
         let song = Song(
             id: "s-nfc",
-            title: "謝謝你的愛",
+            title: "紙船的回聲",
             fileFormat: .flac,
             filePath: "/華語經典/\(nfdTraditional)",
             sourceID: source.id
@@ -155,7 +155,7 @@ struct BaiduPanStreamResolverTests {
         }
 
         let source = MusicSource(id: "baidu-src-12345678", name: "Baidu", type: .baiduPan)
-        let song = Song(id: "s1", title: "謝謝你的愛", fileFormat: .flac, filePath: "/Music/謝謝你的愛.flac", sourceID: source.id)
+        let song = Song(id: "s1", title: "紙船的回聲", fileFormat: .flac, filePath: "/Music/紙船的回聲.flac", sourceID: source.id)
 
         // 1. Missing credential
         let missingLogs = LogBox()
@@ -184,7 +184,7 @@ struct BaiduPanStreamResolverTests {
                 }
                 let listBody = mode == "fsid"
                     ? #"{"errno":0,"list":[{"server_filename":"other.flac","fs_id":1}]}"#
-                    : #"{"errno":0,"list":[{"server_filename":"謝謝你的愛.flac","fs_id":1}]}"#
+                    : #"{"errno":0,"list":[{"server_filename":"紙船的回聲.flac","fs_id":1}]}"#
                 return (200, [:], Data(listBody.utf8))
             }
             defer { BaiduRedirectTestProtocol.unregister(id: fixtureID) }

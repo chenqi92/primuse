@@ -3,66 +3,66 @@ import Testing
 
 struct MetadataTitleResolutionPolicyTests {
     @Test("Artist duplicated into title is recovered from either filename order", arguments: [
-        "走在冷风中 (Live) - 刘思涵",
-        "刘思涵 - 走在冷风中 (Live)",
-        "走在冷风中 (Live) — 刘思涵",
-        "刘思涵 _ 走在冷风中 (Live)",
+        "站在旧码头 (Live) - 刘测涵",
+        "刘测涵 - 站在旧码头 (Live)",
+        "站在旧码头 (Live) — 刘测涵",
+        "刘测涵 _ 站在旧码头 (Live)",
     ])
     func duplicatedArtistTitle(fileStem: String) {
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "刘思涵", artist: "刘思涵", fileStem: fileStem
-        ) == "走在冷风中 (Live)")
+            title: "刘测涵", artist: "刘测涵", fileStem: fileStem
+        ) == "站在旧码头 (Live)")
     }
 
     @Test("Filename evidence must independently match the artist", arguments: [
-        "刘思涵", "刘思涵 - 刘思涵", "01 - 刘思涵", "12345678",
-        "走在冷风中 (Live) - 其他歌手", "损坏�标题 - 刘思涵", " - 刘思涵",
+        "刘测涵", "刘测涵 - 刘测涵", "01 - 刘测涵", "12345678",
+        "站在旧码头 (Live) - 其他歌手", "损坏�标题 - 刘测涵", " - 刘测涵",
     ])
     func rejectsAmbiguousFilename(fileStem: String) {
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "刘思涵", artist: "刘思涵", fileStem: fileStem
+            title: "刘测涵", artist: "刘测涵", fileStem: fileStem
         ) == nil)
     }
 
     @Test("Valid embedded titles and missing artists remain authoritative")
     func preservesValidTitles() {
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "正确标签", artist: "刘思涵", fileStem: "文件名 - 刘思涵"
+            title: "正确标签", artist: "刘测涵", fileStem: "文件名 - 刘测涵"
         ) == nil)
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "刘思涵", artist: nil, fileStem: "文件名 - 刘思涵"
+            title: "刘测涵", artist: nil, fileStem: "文件名 - 刘测涵"
         ) == nil)
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "  ANNE-MARIE ", artist: "Anne-Marie", fileStem: "2002 (Live) - Anne-Marie"
+            title: "  MIRA-SOL ", artist: "Mira-Sol", fileStem: "2002 (Live) - Mira-Sol"
         ) == "2002 (Live)")
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "刘思涵", artist: "刘思涵", fileStem: "走在冷风中 - Live - 刘思涵"
-        ) == "走在冷风中 - Live")
+            title: "刘测涵", artist: "刘测涵", fileStem: "站在旧码头 - Live - 刘测涵"
+        ) == "站在旧码头 - Live")
     }
 
     @Test("A copy counter duplicated into both tags is recovered", arguments: [
-        ("百年孤寂 - 王菲", "王菲 (1)"),
-        ("王菲 - 百年孤寂", "王菲 (2)"),
-        ("百年孤寂 - 王菲", "王菲（1）"),
-        ("百年孤寂 - 王菲 (1)", "王菲 (1)"),
+        ("纸船夜航 - 王样例", "王样例 (1)"),
+        ("王样例 - 纸船夜航", "王样例 (2)"),
+        ("纸船夜航 - 王样例", "王样例（1）"),
+        ("纸船夜航 - 王样例 (1)", "王样例 (1)"),
     ])
     func copyCounterDuplicatedIntoTags(fileStem: String, tag: String) {
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
             title: tag, artist: tag, fileStem: fileStem
-        ) == "百年孤寂")
+        ) == "纸船夜航")
     }
 
     @Test("Only a filename-confirmed bare artist drops the copy counter")
     func copyCounterArtistCorrection() {
         #expect(MetadataTitleResolutionPolicy.artistCorrectingDuplicatedArtist(
-            title: "王菲 (1)", artist: "王菲 (1)", fileStem: "百年孤寂 - 王菲"
-        ) == "王菲")
+            title: "王样例 (1)", artist: "王样例 (1)", fileStem: "纸船夜航 - 王样例"
+        ) == "王样例")
         // The filename carries the counter itself: nothing proves it is noise.
         #expect(MetadataTitleResolutionPolicy.artistCorrectingDuplicatedArtist(
-            title: "王菲 (1)", artist: "王菲 (1)", fileStem: "百年孤寂 - 王菲 (1)"
+            title: "王样例 (1)", artist: "王样例 (1)", fileStem: "纸船夜航 - 王样例 (1)"
         ) == nil)
         #expect(MetadataTitleResolutionPolicy.artistCorrectingDuplicatedArtist(
-            title: "刘思涵", artist: "刘思涵", fileStem: "走在冷风中 - 刘思涵"
+            title: "刘测涵", artist: "刘测涵", fileStem: "站在旧码头 - 刘测涵"
         ) == nil)
         // Years are not copy counters.
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
@@ -70,7 +70,7 @@ struct MetadataTitleResolutionPolicyTests {
         ) == nil)
         // Distinct title tag stays authoritative.
         #expect(MetadataTitleResolutionPolicy.titleCorrectingDuplicatedArtist(
-            title: "百年孤寂", artist: "王菲 (1)", fileStem: "百年孤寂 - 王菲"
+            title: "纸船夜航", artist: "王样例 (1)", fileStem: "纸船夜航 - 王样例"
         ) == nil)
     }
 
@@ -179,8 +179,8 @@ struct MetadataTitleResolutionPolicyTests {
             isCueTrack: false
         ))
         #expect(!MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
-            currentTitle: "阿刁 (Live)",
-            filePath: "阿刁.m4a",
+            currentTitle: "阿样 (Live)",
+            filePath: "阿样.m4a",
             duration: 321.3,
             isStandaloneVideo: false,
             userEdited: false,

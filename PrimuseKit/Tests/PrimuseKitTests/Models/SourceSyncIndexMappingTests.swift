@@ -21,8 +21,8 @@ struct SyncIndexSeededGenerator: RandomNumberGenerator {
 /// SMB 一类目录源的随机索引:深层中文/日文/越南文路径、NFD 写法的名字、目录行、
 /// 多首歌一行(CUE)、没有歌的旁挂文件、各种可选字段。
 enum RandomSyncIndexFixture {
-    static let words = ["周杰伦", "范特西", "七里香", "晴天", "Les Mise\u{301}rables", "Tiến Lên", "ジャズ",
-                        "가요", "Live 2024", "Disc 1", "精选 [FLAC]", "A–Z “best”", "Ελληνικά", "Кино"]
+    static let words = ["陈试声", "示例集", "灯塔", "某首歌", "Les Re\u{301}cits Fictifs", "Tiến Lên", "ジャズ",
+                        "가요", "Live 2024", "Disc 1", "精选 [FLAC]", "A–Z “best”", "Ελληνικά", "Тест"]
 
     static func make(entries: Int, seed: UInt64) -> [String: SourceSyncIndexedItem] {
         var random = SyncIndexSeededGenerator(seed: seed)
@@ -134,11 +134,11 @@ struct SourceSyncIndexMappingTests {
         #expect(SourceSyncKeyHash.hash(of: "") == 0xA4AB_2EEA)
         #expect(SourceSyncKeyHash.hash(of: "a") == 0x57DB_4C68)
         #expect(SourceSyncKeyHash.hash(of: "12345678") == 0xDB71_9FB1)
-        #expect(SourceSyncKeyHash.hash(of: "path:/music/周杰伦/晴天.flac") == 0x39F7_0B21)
+        #expect(SourceSyncKeyHash.hash(of: "path:/music/陈试声/某首歌.flac") == 0x1CD8_9098)
         #expect(SourceSyncKeyHash.hash(of: "hierarchy-song:0123456789abcdef0123456789abcdef") == 0x99D4_42A9)
         #expect(SourceSyncKeyHash.hash(of: "Tiến Lên") == 0x3A16_B544)
         let equivalent: [(String, String)] = [
-            ("/Books/Les Mise\u{301}rables", "/Books/Les Mis\u{E9}rables"),
+            ("/Books/Les Re\u{301}cits Fictifs", "/Books/Les R\u{E9}cits Fictifs"),
             ("\u{212A}elvin", "Kelvin"),
             ("か\u{3099}", "が"),
             ("\u{1100}\u{1161}", "가"),
@@ -149,11 +149,11 @@ struct SourceSyncIndexMappingTests {
             #expect(left == right)
             #expect(SourceSyncKeyHash.hash(of: left) == SourceSyncKeyHash.hash(of: right), "\(left)")
         }
-        #expect(SourceSyncKeyHash.hash(of: "/Books/Les Mis\u{E9}rables") == 0xF22F_7712)
+        #expect(SourceSyncKeyHash.hash(of: "/Books/Les R\u{E9}cits Fictifs") == 0x242C_8352)
         // 前缀 + 后缀两段算的与整串算的相同。
-        let suffix = Array("/music/周杰伦/晴天.flac".utf8)
+        let suffix = Array("/music/陈试声/某首歌.flac".utf8)
         suffix.withUnsafeBufferPointer { bytes in
-            #expect(SourceSyncKeyHash.hash(prefix: Array("path:".utf8), suffix: bytes) == 0x39F7_0B21)
+            #expect(SourceSyncKeyHash.hash(prefix: Array("path:".utf8), suffix: bytes) == 0x1CD8_9098)
         }
     }
 
@@ -243,8 +243,8 @@ struct SourceSyncIndexMappingTests {
         let url = directory.appendingPathComponent("equivalence.index")
         _ = try writeMappable(SourceSyncIndex(SourceSyncIndexFixtures.spokenWord()), to: url)
         let mapped = try SourceSyncIndex.mapFile(at: url)
-        #expect(mapped["/Books/Les Mis\u{E9}rables"]?.displayName == "Les Mise\u{301}rables")
-        let precomposedKey = "/Books/Les Mis\u{E9}rables/Chapitre 3.m4b"
+        #expect(mapped["/Books/Les R\u{E9}cits Fictifs"]?.displayName == "Les Re\u{301}cits Fictifs")
+        let precomposedKey = "/Books/Les R\u{E9}cits Fictifs/Chapitre 3.m4b"
         #expect(mapped[precomposedKey]?.songIDs == [MusicIDs.song(903)])
     }
 
@@ -641,7 +641,7 @@ struct SourceSyncIndexMappingTests {
         // 2000 行里混着 NFD 写法(要规范化)的键,抽查每隔几行才看一行。
         var dictionary = SourceSyncIndexFixtures.server(songs: 2_000)
         for book in 0..<40 {
-            let key = "/Books/Les Mise\u{301}rables \(book)"
+            let key = "/Books/Les Re\u{301}cits Fictifs \(book)"
             dictionary[key] = SourceSyncIndexFixtures.item(key, parent: "/Books", directory: true)
         }
         let url = directory.appendingPathComponent("mixed.index")
@@ -668,8 +668,8 @@ struct SourceSyncIndexMappingTests {
     func duplicateKeysAreRejectedWhenMapped() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let precomposed = "/Books/Les Mis\u{E9}rables"
-        let decomposed = "/Books/Les Mise\u{301}rables"
+        let precomposed = "/Books/Les R\u{E9}cits Fictifs"
+        let decomposed = "/Books/Les Re\u{301}cits Fictifs"
         let cases: [(String, String, String)] = [
             ("same-bytes", "path:/music/a.flac", "path:/music/a.flac"),
             ("canonically-equivalent", precomposed, decomposed),

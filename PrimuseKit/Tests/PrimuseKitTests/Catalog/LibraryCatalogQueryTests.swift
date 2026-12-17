@@ -184,7 +184,7 @@ struct LibraryCatalogQueryTests {
     @Test("Prefix upper bounds cover exactly the strings that start with the prefix")
     func prefixBounds() {
         #expect(LibraryCatalogPath.upperBound(forPrefix: "a/b/") == "a/b0")
-        #expect(LibraryCatalogPath.upperBound(forPrefix: "晴") > "晴天")
+        #expect(LibraryCatalogPath.upperBound(forPrefix: "某") > "某首歌")
         #expect(LibraryCatalogPath.upperBound(forPrefix: "x\u{10FFFF}") == "y")
     }
 

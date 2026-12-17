@@ -20,7 +20,7 @@ struct LibraryCatalogSongListPageTests {
             songs[index] = songs[index].withoutAppliedPlaybackRange
             songs[index].id = String(format: "%04x-%d", rng.int(0...0xFFFF), index)
             if exoticIDs, rng.chance(6) {
-                songs[index].id = rng.pick(["id-e\u{301}-\(index)", "id-\u{E9}-\(index)", "Ｉ\(index)", "晴天-\(index)", "id-f\(index)"])
+                songs[index].id = rng.pick(["id-e\u{301}-\(index)", "id-\u{E9}-\(index)", "Ｉ\(index)", "某首歌-\(index)", "id-f\(index)"])
             }
         }
         for index in songs.indices.reversed() {
@@ -94,8 +94,8 @@ struct LibraryCatalogSongListPageTests {
         let catalog = fixture.temporary.catalog
         let songByID = Dictionary(uniqueKeysWithValues: fixture.songs.map { ($0.id, $0) })
         let queries = [
-            "apple", "APPLE", "ａｐｐｌｅ", "Angstrom", "ÅNGSTRÖM", "e", "\u{E9}", "e\u{301}", "晴天", "晴天 周杰伦",
-            "beyond 1991", "tail", "  love   night ", "taylor", "王菲", "カタカナ", "nothing-matches-this", "😀",
+            "apple", "APPLE", "ａｐｐｌｅ", "Angstrom", "ÅNGSTRÖM", "e", "\u{E9}", "e\u{301}", "某首歌", "某首歌 陈试声",
+            "testora 1991", "tail", "  love   night ", "nora", "王样例", "カタカナ", "nothing-matches-this", "😀",
         ]
         for order in [LibrarySongSortOrder.title, .artistDescending, .dateAdded] {
             let base = try catalog.songRowList(order: order, scope: .everything)

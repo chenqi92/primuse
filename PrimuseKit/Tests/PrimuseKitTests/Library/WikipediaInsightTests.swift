@@ -6,9 +6,9 @@ struct WikipediaInsightTests {
     private func json(_ text: String) -> Data { Data(text.utf8) }
 
     @Test func searchURLsQuoteNamesAsPhrases() throws {
-        let artist = try #require(WikipediaInsightPolicy.artistSearchURL(name: #"AC/DC "Live""#))
+        let artist = try #require(WikipediaInsightPolicy.artistSearchURL(name: #"XY/ZW "Live""#))
         let query = URLComponents(url: artist, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "query" }?.value
-        #expect(query == #"artist:"AC/DC \"Live\"""#)
+        #expect(query == #"artist:"XY/ZW \"Live\"""#)
         #expect(artist.host == "musicbrainz.org")
         let album = try #require(WikipediaInsightPolicy.releaseGroupSearchURL(title: "Album", artist: "Artist"))
         let albumQuery = URLComponents(url: album, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "query" }?.value
@@ -16,12 +16,12 @@ struct WikipediaInsightTests {
     }
 
     @Test func onlyAUniqueExactArtistNameIsAccepted() {
-        let data = json(#"{"artists":[{"id":"a1","name":"Nirvana"},{"id":"a2","name":"Nirvana UK"}]}"#)
+        let data = json(#"{"artists":[{"id":"a1","name":"Testora"},{"id":"a2","name":"Testora UK"}]}"#)
         let candidates = WikipediaInsightPolicy.artistCandidates(fromSearch: data)
-        #expect(WikipediaInsightPolicy.uniqueArtistID(name: "nirvana", in: candidates) == "a1")
-        let twins = json(#"{"artists":[{"id":"a1","name":"Nirvana"},{"id":"a2","name":"Nirvana"}]}"#)
+        #expect(WikipediaInsightPolicy.uniqueArtistID(name: "testora", in: candidates) == "a1")
+        let twins = json(#"{"artists":[{"id":"a1","name":"Testora"},{"id":"a2","name":"Testora"}]}"#)
         #expect(WikipediaInsightPolicy.uniqueArtistID(
-            name: "Nirvana", in: WikipediaInsightPolicy.artistCandidates(fromSearch: twins)) == nil)
+            name: "Testora", in: WikipediaInsightPolicy.artistCandidates(fromSearch: twins)) == nil)
     }
 
     @Test func releaseGroupNeedsTitleAndArtistCredit() {
@@ -42,24 +42,24 @@ struct WikipediaInsightTests {
           {"type":"official homepage","url":{"resource":"https://example.com/Q1"}},
           {"type":"wikidata","ended":true,"url":{"resource":"https://www.wikidata.org/wiki/Q5"}},
           {"type":"wikidata","url":{"resource":"https://evil.example/wiki/Q7"}},
-          {"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q11649"}}
+          {"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q24680"}}
         ]}
         """#)
-        #expect(WikipediaInsightPolicy.wikidataID(fromRelations: data) == "Q11649")
+        #expect(WikipediaInsightPolicy.wikidataID(fromRelations: data) == "Q24680")
         #expect(WikipediaInsightPolicy.relationsURL(entity: "artist", id: "not-an-id") == nil)
         #expect(WikipediaInsightPolicy.sitelinksURL(wikidataID: "Q1&x=1") == nil)
     }
 
     @Test func articleFollowsInterfaceLanguageThenEnglish() throws {
-        let data = json(#"{"entities":{"Q1":{"sitelinks":{"enwiki":{"title":"Nirvana (band)"},"zhwiki":{"title":"涅槃乐队"}}}}}"#)
+        let data = json(#"{"entities":{"Q1":{"sitelinks":{"enwiki":{"title":"Testora (band)"},"zhwiki":{"title":"测试乐团"}}}}}"#)
         let zh = try #require(WikipediaInsightPolicy.article(fromSitelinks: data, wikidataID: "Q1", languageCode: "zh-Hant"))
-        #expect(zh == .init(site: "zh", title: "涅槃乐队", variant: "zh-TW"))
+        #expect(zh == .init(site: "zh", title: "测试乐团", variant: "zh-TW"))
         let ja = try #require(WikipediaInsightPolicy.article(fromSitelinks: data, wikidataID: "Q1", languageCode: "ja"))
-        #expect(ja == .init(site: "en", title: "Nirvana (band)", variant: nil))
+        #expect(ja == .init(site: "en", title: "Testora (band)", variant: nil))
         let url = try #require(WikipediaInsightPolicy.summaryURL(for: ja))
-        #expect(url.absoluteString == "https://en.wikipedia.org/api/rest_v1/page/summary/Nirvana_(band)")
-        let slash = try #require(WikipediaInsightPolicy.summaryURL(for: .init(site: "en", title: "AC/DC", variant: nil)))
-        #expect(slash.absoluteString == "https://en.wikipedia.org/api/rest_v1/page/summary/AC%2FDC")
+        #expect(url.absoluteString == "https://en.wikipedia.org/api/rest_v1/page/summary/Testora_(band)")
+        let slash = try #require(WikipediaInsightPolicy.summaryURL(for: .init(site: "en", title: "XY/ZW", variant: nil)))
+        #expect(slash.absoluteString == "https://en.wikipedia.org/api/rest_v1/page/summary/XY%2FZW")
     }
 
     @Test func summaryRejectsDisambiguationAndForeignLinks() {

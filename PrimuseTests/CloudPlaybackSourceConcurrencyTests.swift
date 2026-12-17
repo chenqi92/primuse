@@ -492,7 +492,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let connector = WebDAVSource(sourceID: source.id, host: host, port: base.port, useSsl: false,
                                      username: "", password: "")
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let song = Song(id: UUID().uuidString, title: "林俊杰 · 一千年以后（演唱会大文件测试）",
+        let song = Song(id: UUID().uuidString, title: "林试杰 · 某首歌（演唱会大文件测试）",
                         duration: 900, fileFormat: .wav, filePath: "/music.wav", sourceID: source.id,
                         fileSize: size, cueStartTime: 270.64, cueEndTime: 1170.64)
         let player = AudioPlayerService(sourceManager: manager, playbackSettings: settings,
@@ -3034,7 +3034,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let sourceID = "cloud-title-\(UUID().uuidString)"
         let source = MusicSource(id: sourceID, name: "Cloud title fixture", type: .pan123)
-        let fileName = "走在冷风中 (Live) - 刘思涵.mp3"
+        let fileName = "晚风里的纸船 (Live) - 苏样晴.mp3"
         let payload = Self.duplicatedArtistTitleFixture()
         let localURL = directory.appendingPathComponent("cached.mp3")
         try payload.write(to: localURL)
@@ -3045,7 +3045,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
         await library.whenReady()
         let song = Song(
-            id: "title-\(UUID().uuidString)", title: "走在冷风中 (Live) - 刘思涵",
+            id: "title-\(UUID().uuidString)", title: "晚风里的纸船 (Live) - 苏样晴",
             fileFormat: .mp3, filePath: "12345678", sourceID: sourceID, fileSize: Int64(payload.count)
         )
         library.addSongs([song], affectedSourceIDs: [sourceID])
@@ -3072,18 +3072,18 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         backfill.start()
         await backfill.waitUntilIdle()
         await library.waitForPendingIndex()
-        XCTAssertEqual(library.song(id: song.id)?.title, "走在冷风中 (Live)")
-        XCTAssertEqual(library.song(id: song.id)?.artistName, "刘思涵")
+        XCTAssertEqual(library.song(id: song.id)?.title, "晚风里的纸船 (Live)")
+        XCTAssertEqual(library.song(id: song.id)?.artistName, "苏样晴")
 
         indexedFileName = fileName
         var previouslyMisread = try XCTUnwrap(library.song(id: song.id))
-        previouslyMisread.title = "刘思涵"
+        previouslyMisread.title = "苏样晴"
         library.addSongs([previouslyMisread], affectedSourceIDs: [sourceID])
         await library.waitForPendingIndex()
         for _ in 0..<2 {
             let result = await backfill.rereadTags(songID: song.id, expectedSourceID: sourceID)
             guard case .completed = result else { return XCTFail("Tag read did not complete: \(result)") }
-            XCTAssertEqual(library.song(id: song.id)?.title, "走在冷风中 (Live)")
+            XCTAssertEqual(library.song(id: song.id)?.title, "晚风里的纸船 (Live)")
             XCTAssertEqual(library.song(id: song.id)?.filePath, "12345678")
         }
         XCTAssertEqual(try Data(contentsOf: localURL), payload)
@@ -3146,8 +3146,8 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
     func testScrapingKeepsCorrectedTitleAcrossLocalAndRemoteReads() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let fileName = "走在冷风中 (Live) - 刘思涵.mp3"
-        let expectedTitle = "走在冷风中 (Live)"
+        let fileName = "晚风里的纸船 (Live) - 苏样晴.mp3"
+        let expectedTitle = "晚风里的纸船 (Live)"
         let payload = Self.duplicatedArtistTitleFixture()
         let localURL = directory.appendingPathComponent("cached.mp3")
         try payload.write(to: localURL)
@@ -3176,8 +3176,8 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         )
         for metadata in [local, remote] {
             XCTAssertEqual(metadata.title, expectedTitle)
-            XCTAssertEqual(metadata.artist, "刘思涵")
-            XCTAssertEqual(metadata.embeddedTitle, "刘思涵", "Filename inference must not become an embedded tag")
+            XCTAssertEqual(metadata.artist, "苏样晴")
+            XCTAssertEqual(metadata.embeddedTitle, "苏样晴", "Filename inference must not become an embedded tag")
         }
 
         // Local and streaming URLs enter the same branches used by cached and uncached cloud songs.
@@ -3190,13 +3190,13 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
             let scraper = MusicScraperService(sourceManager: manager, sourceFileName: { _ in fileName })
             var song = Song(
-                id: "title-\(UUID().uuidString)", title: expectedTitle, artistName: "刘思涵",
+                id: "title-\(UUID().uuidString)", title: expectedTitle, artistName: "苏样晴",
                 fileFormat: .mp3, filePath: "12345678", sourceID: sourceID, fileSize: Int64(payload.count)
             )
             let fallback = await scraper.suggestedScrapeTitle(for: song)
             let query = await scraper.suggestedSearchQuery(for: song)
-            XCTAssertEqual(fallback, "走在冷风中 (Live) - 刘思涵")
-            XCTAssertEqual(query, "走在冷风中 (Live) 刘思涵")
+            XCTAssertEqual(fallback, "晚风里的纸船 (Live) - 苏样晴")
+            XCTAssertEqual(query, "晚风里的纸船 (Live) 苏样晴")
 
             for onlyFillMissing in [true, false] {
                 settings.onlyFillMissingFields = onlyFillMissing
@@ -3207,16 +3207,16 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
                         song, forceRescrape: forceRescrape, storeAssets: false
                     )
                     XCTAssertEqual(result?.song.title, expectedTitle)
-                    XCTAssertEqual(result?.song.artistName, "刘思涵")
+                    XCTAssertEqual(result?.song.artistName, "苏样晴")
                     if forceRescrape || !onlyFillMissing {
-                        song.title = "刘思涵"
+                        song.title = "苏样晴"
                         let repaired = try await scraper.processedSongWithAssets(
                             song, forceRescrape: forceRescrape, storeAssets: false
                         )
                         XCTAssertEqual(repaired?.song.title, expectedTitle)
                         XCTAssertEqual(repaired?.song.filePath, song.filePath)
                         let manualQuery = await scraper.suggestedSearchQuery(for: song)
-                        XCTAssertEqual(manualQuery, "走在冷风中 (Live) 刘思涵")
+                        XCTAssertEqual(manualQuery, "晚风里的纸船 (Live) 苏样晴")
                     }
                 }
             }
@@ -3232,7 +3232,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
 
     fileprivate static func duplicatedArtistTitleFixture() -> Data {
         var body = Data()
-        for (key, value) in [("TIT2", "刘思涵"), ("TPE1", "刘思涵"), ("TALB", "拥抱你")] {
+        for (key, value) in [("TIT2", "苏样晴"), ("TPE1", "苏样晴"), ("TALB", "某张专辑")] {
             let text = Data([1]) + value.data(using: .utf16)!
             body += Data(key.utf8)
             body += Data([24, 16, 8, 0].map { UInt8((text.count >> $0) & 0xFF) })
@@ -3254,7 +3254,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let alias = directory.appendingPathComponent("alias", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
         let source = LocalFileSource(sourceID: UUID().uuidString, basePath: alias)
-        let path = "/2002 - Anne-Marie.lrc"
+        let path = "/2031 - Nora-Sample.lrc"
         let original = Data("[00:01]original lyrics with a longer ending".utf8)
         let replacement = Data("[00:01]updated".utf8)
         try await source.writeFile(data: original, to: path)

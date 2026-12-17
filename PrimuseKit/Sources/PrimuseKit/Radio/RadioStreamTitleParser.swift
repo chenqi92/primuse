@@ -22,7 +22,7 @@ public struct RadioStreamTitle: Equatable, Sendable {
 
 public enum RadioStreamTitleParser {
     /// 「艺术家 - 曲名」里出现过的各种破折号与竖线。顺序有意义：
-    /// 先试两侧带空格的形态，避免把 `Jay-Z` 这种名字里的连字符当成分隔符。
+    /// 先试两侧带空格的形态，避免把 `Tes-T` 这种名字里的连字符当成分隔符。
     private static let separators = [" - ", " – ", " — ", " -- ", " | ", " / ", "-", "–"]
 
     /// 判断「开头那一段是不是域名」时只认两侧带空格的分隔符。
@@ -41,7 +41,7 @@ public enum RadioStreamTitleParser {
     /// 台宣常写成 `品牌域名 - 一句广告词`。把域名当艺术家拿去查歌词，
     /// 查回来的一定是错的，所以整条按非曲目处理。
     ///
-    /// 只认白名单里的顶级域，免得把 `Mr.Kitty`、`R.E.M.` 这类乐队名误伤。
+    /// 只认白名单里的顶级域，免得把 `Mr.Sample`、`T.S.T.` 这类乐队名误伤。
     private static let advertisementTopLevelDomains: Set<String> = [
         "com", "net", "org", "info", "biz", "live", "radio", "online", "fm", "tv",
         "io", "app", "shop", "store", "de", "fr", "es", "it", "nl", "pl", "ru",

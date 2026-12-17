@@ -113,7 +113,7 @@ struct AlbumGroupingPolicyTests {
             albumArtistName: "abc", trackArtistName: "ABC"
         ))
         #expect(!AlbumGroupingPolicy.isTrackArtistFallback(
-            albumArtistName: "Key Sounds Label", trackArtistName: "折戸伸治"
+            albumArtistName: "Key Sounds Label", trackArtistName: "試野伸治"
         ))
         #expect(!AlbumGroupingPolicy.isTrackArtistFallback(
             albumArtistName: nil, trackArtistName: "ABC"
@@ -127,21 +127,21 @@ struct AlbumGroupingPolicyTests {
     @Test("服务端并成一张的专辑，曲目艺术家退回值跟服务端专辑走")
     func serverAlbumArtistReplacesTrackFallback() {
         let tracks = [
-            ("Tori Kelly", "Tori Kelly"),
-            ("Taron Egerton", "Taron Egerton"),
-            ("Scarlett Johansson", "Scarlett Johansson"),
+            ("Nora Sample", "Nora Sample"),
+            ("Kieran Vale", "Kieran Vale"),
+            ("Mira Sol", "Mira Sol"),
         ]
         let resolved = tracks.map { own, track in
             AlbumGroupingPolicy.serverCatalogAlbumArtistName(
                 trackAlbumArtistName: own,
-                serverAlbumArtistName: "Taron Egerton",
+                serverAlbumArtistName: "Kieran Vale",
                 trackArtistName: track
             )
         }
-        #expect(resolved == ["Taron Egerton", "Taron Egerton", "Taron Egerton"])
+        #expect(resolved == ["Kieran Vale", "Kieran Vale", "Kieran Vale"])
         let identities = Set(resolved.compactMap {
             AlbumGroupingPolicy.identity(
-                albumTitle: "Sing(欢乐好声音)",
+                albumTitle: "Sample(试听原声)",
                 albumVersion: nil,
                 albumArtistName: $0,
                 trackArtistName: nil,
@@ -154,29 +154,29 @@ struct AlbumGroupingPolicyTests {
     @Test("真有专辑艺术家标签、服务端没给或只差大小写时不动")
     func serverAlbumArtistKeepsExplicitAndEquivalentValues() {
         #expect(AlbumGroupingPolicy.serverCatalogAlbumArtistName(
-            trackAlbumArtistName: "Queen",
-            serverAlbumArtistName: "ABBA",
-            trackArtistName: "Freddie Mercury"
-        ) == "Queen")
+            trackAlbumArtistName: "Harbor Band",
+            serverAlbumArtistName: "Glass Trio",
+            trackArtistName: "Ellis Muster"
+        ) == "Harbor Band")
         #expect(AlbumGroupingPolicy.serverCatalogAlbumArtistName(
-            trackAlbumArtistName: "Adele",
-            serverAlbumArtistName: "adele ",
-            trackArtistName: "Adele"
-        ) == "Adele")
+            trackAlbumArtistName: "Testora",
+            serverAlbumArtistName: "testora ",
+            trackArtistName: "Testora"
+        ) == "Testora")
         #expect(AlbumGroupingPolicy.serverCatalogAlbumArtistName(
-            trackAlbumArtistName: "Adele",
+            trackAlbumArtistName: "Testora",
             serverAlbumArtistName: nil,
-            trackArtistName: "Adele"
-        ) == "Adele")
+            trackArtistName: "Testora"
+        ) == "Testora")
         #expect(AlbumGroupingPolicy.serverCatalogAlbumArtistName(
             trackAlbumArtistName: nil,
             serverAlbumArtistName: "Various Artists",
-            trackArtistName: "Tori Kelly"
+            trackArtistName: "Nora Sample"
         ) == "Various Artists")
         #expect(AlbumGroupingPolicy.serverCatalogAlbumArtistName(
             trackAlbumArtistName: nil,
             serverAlbumArtistName: "  ",
-            trackArtistName: "Tori Kelly"
+            trackArtistName: "Nora Sample"
         ) == nil)
     }
 }

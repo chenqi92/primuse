@@ -55,7 +55,7 @@ struct TingReaderServiceTests {
         #expect(TingReaderAPIProtocol.trackReference(from: "/tingreader/books/book-1/chapters/chap-9.bin") != nil)
         #expect(TingReaderAPIProtocol.trackReference(from: "/audiobookshelf/items/li_1/files/42.m4b") == nil)
 
-        for cover in ["/app/storage/三体/cover.jpg", "https://imagev2.example.com/a.jpg#referer=https://example.com"] {
+        for cover in ["/app/storage/纸塔/cover.jpg", "https://imagev2.example.com/a.jpg#referer=https://example.com"] {
             let encoded = TingReaderAPIProtocol.coverReference(bookID: "book-1", libraryID: "lib:1", coverPath: cover)
             #expect(!encoded.contains("/"))
             let decoded = try #require(TingReaderAPIProtocol.coverReference(from: encoded))
@@ -90,15 +90,15 @@ struct TingReaderServiceTests {
     @Test("Books and chapters parse; chapters become songs grouped under the book")
     func catalogueMapping() throws {
         let book = try #require(TingReaderBook(json: try Self.object(Self.bookJSON)))
-        #expect(book.title == "三体")
-        #expect(book.author == "刘慈欣")
-        #expect(book.narrator == "冯雪松")
+        #expect(book.title == "纸塔")
+        #expect(book.author == "刘试欣")
+        #expect(book.narrator == "冯测松")
         #expect(book.year == 2008)
         #expect(book.createdAt != nil)
         #expect(book.skip == .off)
         #expect(TingReaderBook(json: ["id": "b", "skip_intro": 45, "skip_outro": "20"])?.skip
             == SpokenWordIntroOutro(introSeconds: 45, outroSeconds: 20))
-        #expect(TingReaderBook(json: ["id": "b", "title": " ", "path": "/app/storage/鬼吹灯/"])?.title == "鬼吹灯")
+        #expect(TingReaderBook(json: ["id": "b", "title": " ", "path": "/app/storage/夜航记/"])?.title == "夜航记")
         #expect(TingReaderBook(json: ["id": "b"])?.title == "b")
         let chapters = try Self.array(Self.chaptersJSON).compactMap(TingReaderChapter.init(json:))
         #expect(chapters.count == 3)
@@ -108,17 +108,17 @@ struct TingReaderServiceTests {
 
         let catalogBook = TingReaderCatalogBook(book: book, chapters: chapters)
         let songs = catalogBook.makeSongs(sourceID: "src")
-        #expect(songs.map(\.title) == ["第一章 科学边界", "02 射手和农场主", "番外 1"])
+        #expect(songs.map(\.title) == ["第一章 试验边界", "02 船长和守灯人", "番外 1"])
         #expect(songs.map(\.trackNumber) == [1, 2, 3])
-        #expect(songs.allSatisfy { $0.albumTitle == "三体" && $0.albumID == "book-1" })
-        #expect(songs.allSatisfy { $0.artistName == "冯雪松" && $0.albumArtistName == "刘慈欣" })
+        #expect(songs.allSatisfy { $0.albumTitle == "纸塔" && $0.albumID == "book-1" })
+        #expect(songs.allSatisfy { $0.artistName == "冯测松" && $0.albumArtistName == "刘试欣" })
         #expect(songs.allSatisfy { $0.serverLibraryID == "lib-1" && $0.sourceID == "src" })
         #expect(songs[0].filePath == "/tingreader/books/book-1/chapters/ch-1.mp3")
         #expect(songs[0].serverFilePath == chapters[0].path)
         #expect(songs[1].fileFormat == .m4a)
         #expect(songs[2].filePath.hasSuffix(".bin"))
         let cover = try #require(songs[0].coverArtFileName.flatMap(TingReaderAPIProtocol.coverReference(from:)))
-        #expect(cover.path == "/app/storage/三体/cover.jpg")
+        #expect(cover.path == "/app/storage/纸塔/cover.jpg")
         #expect(cover.libraryID == "lib-1")
 
         // 章节挪到别的书(合并书籍)时歌曲 id 不变,进度跟着走。
@@ -210,7 +210,7 @@ struct TingReaderServiceTests {
             try await client.fetchRange(trackPath: "/tingreader/books/book-1/chapters/feed.mp3", offset: 0, length: 2)
         }
 
-        let reference = TingReaderAPIProtocol.coverReference(bookID: "book-1", libraryID: "lib-1", coverPath: "/app/storage/三体/cover.jpg")
+        let reference = TingReaderAPIProtocol.coverReference(bookID: "book-1", libraryID: "lib-1", coverPath: "/app/storage/纸塔/cover.jpg")
         let cover = try await client.coverData(reference: reference, maximumBytes: 1_000)
         #expect(cover == Data([0xFF, 0xD8]))
         #expect(try await client.coverData(reference: reference, maximumBytes: 1) == nil)
@@ -228,7 +228,7 @@ struct TingReaderServiceTests {
         let requests = await fixture.requests
         let coverRequest = try #require(requests.first { $0.url?.path == "/ting/api/proxy/cover" })
         let query = URLComponents(url: try #require(coverRequest.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
-        #expect(query.first { $0.name == "path" }?.value == "/app/storage/三体/cover.jpg")
+        #expect(query.first { $0.name == "path" }?.value == "/app/storage/纸塔/cover.jpg")
         #expect(query.first { $0.name == "library_id" }?.value == "lib-1")
         #expect(query.first { $0.name == "book_id" }?.value == "book-1")
 
@@ -281,20 +281,20 @@ struct TingReaderServiceTests {
     // MARK: - Fixtures
 
     static let bookJSON = #"""
-    {"id":"book-1","library_id":"lib-1","title":"三体","author":"刘慈欣","narrator":"冯雪松",
-     "cover_url":"/app/storage/三体/cover.jpg","genre":"科幻","year":2008,"skip_intro":0,"skip_outro":0,
-     "path":"/app/storage/三体","hash":"h","tags":null,"created_at":"2026-01-02 03:04:05","library_type":"local",
+    {"id":"book-1","library_id":"lib-1","title":"纸塔","author":"刘试欣","narrator":"冯测松",
+     "cover_url":"/app/storage/纸塔/cover.jpg","genre":"科幻","year":2008,"skip_intro":0,"skip_outro":0,
+     "path":"/app/storage/纸塔","hash":"h","tags":null,"created_at":"2026-01-02 03:04:05","library_type":"local",
      "is_favorite":false,"progress_percent":40.0,"manual_corrected":false}
     """#
 
     static let chaptersJSON = #"""
-    [{"id":"ch-1","book_id":"book-1","title":"第一章 科学边界","path":"/app/storage/三体/01.mp3","duration":1800,
+    [{"id":"ch-1","book_id":"book-1","title":"第一章 试验边界","path":"/app/storage/纸塔/01.mp3","duration":1800,
       "chapter_index":1,"is_extra":0,"created_at":"2026-01-02 03:04:05","progress_position":1790.5,
       "progress_updated_at":"2026-10-09T12:34:56.123456789+00:00"},
-     {"id":"ch-2","book_id":"book-1","title":null,"path":"/app/storage/三体/02 射手和农场主.m4a","duration":1800,
+     {"id":"ch-2","book_id":"book-1","title":null,"path":"/app/storage/纸塔/02 船长和守灯人.m4a","duration":1800,
       "chapter_index":2,"is_extra":0,"created_at":"2026-01-02 03:04:05","progress_position":600,
       "progress_updated_at":"2026-10-09T12:00:00+00:00"},
-     {"id":"ch-3","book_id":"book-1","title":"番外 1","path":"/app/storage/三体/extra.strm","duration":300,
+     {"id":"ch-3","book_id":"book-1","title":"番外 1","path":"/app/storage/纸塔/extra.strm","duration":300,
       "chapter_index":1,"is_extra":1,"created_at":"2026-01-02 03:04:05","progress_position":null,
       "progress_updated_at":null}]
     """#

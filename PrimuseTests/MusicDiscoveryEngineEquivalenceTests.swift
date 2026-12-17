@@ -25,10 +25,10 @@ final class MusicDiscoveryEngineEquivalenceTests: XCTestCase {
     }
 
     private func makeLibrary(count: Int) -> [Song] {
-        let artists: [String?] = ["周杰伦", "Adele", "adele ", "Beyoncé", "BEYONCE", nil, "", "林俊杰", "Queen", "  "]
-        let albums: [String?] = ["叶惠美", "25", "Dangerously in Love", nil, "", "Greatest Hits", "范特西", "Night"]
+        let artists: [String?] = ["陈试声", "Testora", "testora ", "Exemplé", "EXEMPLE", nil, "", "林试杰", "Glass Trio", "  "]
+        let albums: [String?] = ["纸船集", "27", "Placidly in Love", nil, "", "Greatest Hits", "晚风集", "Night"]
         let genres: [String?] = ["Pop", "pop", "Rock", nil, "", "Mandopop", "R&B"]
-        let titles = ["Dream", "晴天", "Hello", "dream", "Crazy in Love", "江南", "Bohemian Rhapsody", "Dream"]
+        let titles = ["Dream", "某首歌", "Hello", "dream", "Sampled in Love", "纸船", "Placeholder Waltz", "Dream"]
         return (0..<count).map { index in
             Song(
                 // Every 997th id repeats its predecessor: duplicate ids exist in real libraries.
@@ -70,7 +70,7 @@ final class MusicDiscoveryEngineEquivalenceTests: XCTestCase {
         ]
         let weekIDs = Set(playable.prefix(40).map(\.id))
         let monthIDs = Set(playable.prefix(300).map(\.id))
-        let topArtists: Set<String> = ["adele", "周杰伦", "nobody"]
+        let topArtists: Set<String> = ["testora", "陈试声", "nobody"]
         for seeds in seedSets {
             for limit in [0, 1, 6, 12, 40] {
                 // The engine now skips unplayable songs itself; the old one was
@@ -263,10 +263,10 @@ final class MusicDiscoveryEngineEquivalenceTests: XCTestCase {
                 dateAdded: now.addingTimeInterval(-400 * 86_400)
             )
         }
-        var songs = (1...12).map { song("seed-album-\($0)", artist: "周杰伦", album: "叶惠美", year: 2003) }
-        songs += (1...6).map { song("same-artist-\($0)", artist: "周杰伦", album: "七里香", year: 2004) }
-        let others = ["林俊杰", "陶喆", "王力宏", "孙燕姿", "蔡依林", "潘玮柏", "梁静茹",
-                      "S.H.E", "五月天", "张韶涵", "萧亚轩", "光良"]
+        var songs = (1...12).map { song("seed-album-\($0)", artist: "陈试声", album: "纸船集", year: 2003) }
+        songs += (1...6).map { song("same-artist-\($0)", artist: "陈试声", album: "灯塔", year: 2004) }
+        let others = ["林试杰", "陶测", "王示宏", "孙样姿", "蔡试音", "潘拟柏", "梁示茹",
+                      "T.S.T", "测试五人", "张演涵", "萧例轩", "光测"]
         for artist in others {
             songs += (1...5).map { song("\(artist)-\($0)", artist: artist, album: "\(artist) 专辑", year: 2003) }
         }
@@ -284,9 +284,9 @@ final class MusicDiscoveryEngineEquivalenceTests: XCTestCase {
         XCTAssertEqual(radio.count, 24)
         XCTAssertEqual(Set(radio.map(\.id)).count, 24)
         let tail = radio.dropFirst()
-        XCTAssertLessThanOrEqual(tail.filter { $0.albumTitle == "叶惠美" }.count, 1)
-        XCTAssertLessThanOrEqual(radio.filter { $0.artistName == "周杰伦" }.count, 6)
-        for artist in Set(tail.compactMap(\.artistName)) where artist != "周杰伦" {
+        XCTAssertLessThanOrEqual(tail.filter { $0.albumTitle == "纸船集" }.count, 1)
+        XCTAssertLessThanOrEqual(radio.filter { $0.artistName == "陈试声" }.count, 6)
+        for artist in Set(tail.compactMap(\.artistName)) where artist != "陈试声" {
             XCTAssertLessThanOrEqual(tail.filter { $0.artistName == artist }.count, 3, artist)
         }
         // 最后几首可能只剩同一位艺人,拉不开。

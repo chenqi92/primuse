@@ -283,7 +283,7 @@ final class FnMusicSourceTests: XCTestCase {
     }
 
     func testLibraryIdentityEncodingPreservesExistingIDs() {
-        for input in ["", "Artist:Album", "陈奕迅:十年", "a\u{0}b", String(repeating: "音乐", count: 500)] {
+        for input in ["", "Artist:Album", "林小测:某首歌", "a\u{0}b", String(repeating: "音乐", count: 500)] {
             let expected = SHA256.hash(data: Data(input.utf8)).prefix(16)
                 .map { String(format: "%02x", $0) }.joined()
             XCTAssertEqual(MusicLibrary.hashID(input), expected)
@@ -697,7 +697,7 @@ final class FnMusicSourceTests: XCTestCase {
         let catalogue = MusicSource(id: UUID().uuidString, name: "Catalogue", type: .subsonic)
         let writable = MusicSource(id: UUID().uuidString, name: "Files", type: .fnMusic)
         let sources = [catalogue, writable]
-        let songs = ["春光乍泄", "消愁-LIVE"].enumerated().flatMap { index, title in
+        let songs = ["纸船夜航", "灯塔-LIVE"].enumerated().flatMap { index, title in
             sources.enumerated().map { sourceIndex, source in
                 Song(id: "\(index)-\(sourceIndex)", title: title, artistName: "Fixture Artist", duration: 240,
                      fileFormat: sourceIndex == 0 ? .m4a : .flac,
@@ -1371,10 +1371,10 @@ final class FnMusicSourceTests: XCTestCase {
     func testFeiniuMissingTracksKeepTheirOrderAndResolveAfterImportWithoutResync() async throws {
         try await withPlaylistSyncFixture { library, source, manager, host in
             let rows: [[String: Any]] = [
-                ["guid": "missing", "title": "晴天", "artists": [["name": "原唱"]],
+                ["guid": "missing", "title": "某首歌", "artists": [["name": "原唱"]],
                  "album": ["name": "专辑"], "duration": 180000],
                 ["guid": "song", "title": "Song"],
-                ["guid": "live", "title": "晴天 (Live)", "artists": ["原唱"], "duration": 210000],
+                ["guid": "live", "title": "某首歌 (Live)", "artists": ["原唱"], "duration": 210000],
             ]
             FnMusicSourceURLProtocol.setPlaylistTracks(rows, playlistID: "playlist", host: host)
             let fetched = try await manager.fetchServerPlaylists(for: source)
@@ -1388,7 +1388,7 @@ final class FnMusicSourceTests: XCTestCase {
             XCTAssertEqual(library.entries(forPlaylist: id).map(\.id), originalIDs)
             XCTAssertEqual(library.songs(forPlaylist: id).map(\.id), ["song"], "灰色条目不进入播放列表")
             let pending = try XCTUnwrap(library.pendingEntry(id: originalIDs[0]))
-            XCTAssertEqual(pending.title, "晴天")
+            XCTAssertEqual(pending.title, "某首歌")
             XCTAssertEqual(pending.artists, ["原唱"])
             XCTAssertEqual(pending.album, "专辑")
             XCTAssertEqual(pending.duration, 180)

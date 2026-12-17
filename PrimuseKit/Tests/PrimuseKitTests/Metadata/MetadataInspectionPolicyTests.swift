@@ -442,14 +442,14 @@ struct MetadataInspectionPolicyTests {
 
         // 有声书：内嵌仅 300×300 时，保留书籍目录下的 cover.jpg；内嵌已是 960×960 时不拦内嵌图。
         #expect(SourceImageCoverPrecedencePolicy.preservesSourceCover(
-            "/Books/24个比利·比利战争/cover.jpg",
-            songFilePath: "/Books/24个比利·比利战争/01-发刊词.m4a",
+            "/Books/纸船夜航·灯塔篇/cover.jpg",
+            songFilePath: "/Books/纸船夜航·灯塔篇/01-发刊词.m4a",
             genre: "Audiobook",
             embeddedCoverData: thumb300
         ))
         #expect(!SourceImageCoverPrecedencePolicy.preservesSourceCover(
-            "/Books/24个比利·比利战争/cover.jpg",
-            songFilePath: "/Books/24个比利·比利战争/01-发刊词.m4a",
+            "/Books/纸船夜航·灯塔篇/cover.jpg",
+            songFilePath: "/Books/纸船夜航·灯塔篇/01-发刊词.m4a",
             genre: "Audiobook",
             embeddedCoverData: cover960
         ))

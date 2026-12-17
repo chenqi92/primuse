@@ -243,8 +243,8 @@ struct SpokenWordBookGroupingTests {
 
     private func chapter(
         _ id: String,
-        album: String? = "Dune",
-        author: String? = "Frank Herbert",
+        album: String? = "Dustmere",
+        author: String? = "Frank Testwood",
         disc: Int? = nil,
         track: Int?,
         duration: TimeInterval = 3600,
@@ -276,8 +276,8 @@ struct SpokenWordBookGroupingTests {
             chapter("b", track: 2),
         ])
         #expect(books.count == 1)
-        #expect(books[0].title == "Dune")
-        #expect(books[0].author == "Frank Herbert")
+        #expect(books[0].title == "Dustmere")
+        #expect(books[0].author == "Frank Testwood")
         #expect(books[0].items.map(\.id) == ["a", "b", "c"])
     }
 
@@ -309,8 +309,8 @@ struct SpokenWordBookGroupingTests {
     @Test("Album matching ignores case, width and surrounding space")
     func albumMatchingIsLenient() {
         let books = SpokenWordBookGrouping.books(from: [
-            chapter("a", album: "dune ", track: 1),
-            chapter("b", album: "DUNE", track: 2),
+            chapter("a", album: "dustmere ", track: 1),
+            chapter("b", album: "DUSTMERE", track: 2),
         ])
         #expect(books.count == 1)
     }
@@ -338,9 +338,9 @@ struct SpokenWordBookGroupingTests {
     func discThenTrackThenFile() {
         // Names without numbers leave the order to the tags.
         let books = SpokenWordBookGrouping.books(from: [
-            chapter("d2t1", disc: 2, track: 1, file: "Muad'Dib.m4b"),
-            chapter("d1t2", disc: 1, track: 2, file: "Arrakis.m4b"),
-            chapter("d1t1", disc: 1, track: 1, file: "Atreides.m4b"),
+            chapter("d2t1", disc: 2, track: 1, file: "Mor'Vane.m4b"),
+            chapter("d1t2", disc: 1, track: 2, file: "Arvenhold.m4b"),
+            chapter("d1t1", disc: 1, track: 1, file: "Atholmere.m4b"),
             chapter("f10", track: nil, file: "Part 10.mp3"),
             chapter("f2", track: nil, file: "Part 2.mp3"),
         ])
@@ -466,7 +466,7 @@ struct SpokenWordBookGroupingTests {
     func archivedBooksLeaveContinueSurfaces() throws {
         let books = SpokenWordBookGrouping.books(from: [
             chapter("a1", track: 1, position: 100, updated: 50),
-            chapter("b1", album: "Emma", author: "Jane Austen", track: 1, position: 100, updated: 40),
+            chapter("b1", album: "Emma", author: "Jane Testwell", track: 1, position: 100, updated: 40),
         ])
         let archivedID = try #require(books.first { $0.items.contains { $0.id == "a1" } }).id
         let archived: Set<String> = [archivedID]

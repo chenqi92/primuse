@@ -15,10 +15,10 @@ struct AlbumVersionTests {
     @Test("Without a version the album id is byte for byte the one computed before versions existed")
     func emptyVersionKeepsTheLegacyAlbumID() throws {
         for version in [nil, "", "   ", "\n"] as [String?] {
-            let identity = try #require(Self.identity(" 藕断丝连 ", "王力宏", version: version))
+            let identity = try #require(Self.identity(" 纸船夜航 ", "王试宏", version: version))
             #expect(identity.albumVersion == nil)
             // 固定值(「专辑艺人:标题」的 SHA-256 前 16 字节):哈希写法一变,已有曲库的专辑 id 就全变了。
-            #expect(identity.albumID == "6053d89dec570da5fc6eeac808913027")
+            #expect(identity.albumID == "52b53145d928ffe5fe9887bec49bb9b4")
         }
         let hits = try #require(Self.identity("Hits", "Artist", version: nil))
         #expect(hits.albumID == "6f73d24f21a7197da758b9d8114bd430")
@@ -51,20 +51,20 @@ struct AlbumVersionTests {
 
     @Test("Display: Chinese uses full-width brackets, other languages half-width with a space; no repeat")
     func displayTitle() throws {
-        #expect(AlbumVersionPolicy.displayTitle("藕断丝连", version: nil) == "藕断丝连")
-        #expect(AlbumVersionPolicy.displayTitle("藕断丝连", version: "  ") == "藕断丝连")
-        let shown = AlbumVersionPolicy.displayTitle("藕断丝连", version: " 豪华版 ")
-        #expect(shown.hasPrefix("藕断丝连") && shown.contains("豪华版") && shown != "藕断丝连")
+        #expect(AlbumVersionPolicy.displayTitle("纸船夜航", version: nil) == "纸船夜航")
+        #expect(AlbumVersionPolicy.displayTitle("纸船夜航", version: "  ") == "纸船夜航")
+        let shown = AlbumVersionPolicy.displayTitle("纸船夜航", version: " 豪华版 ")
+        #expect(shown.hasPrefix("纸船夜航") && shown.contains("豪华版") && shown != "纸船夜航")
         // 标题末尾已经写着版本:不再重复;只是开头相同的词不算。
         #expect(AlbumVersionPolicy.displayTitle("Hits (Deluxe Edition)", version: "deluxe edition") == "Hits (Deluxe Edition)")
         #expect(AlbumVersionPolicy.displayTitle("Deluxe Life", version: "Deluxe") != "Deluxe Life")
 
-        let expected = ["zh-Hans": "藕断丝连（豪华版）", "zh-Hant": "藕断丝连（豪华版）", "en": "藕断丝连 (豪华版)", "ja": "藕断丝连 (豪华版)"]
+        let expected = ["zh-Hans": "纸船夜航（豪华版）", "zh-Hant": "纸船夜航（豪华版）", "en": "纸船夜航 (豪华版)", "ja": "纸船夜航 (豪华版)"]
         for (language, text) in expected {
             let path = try #require(Bundle.primuseKit.path(forResource: language, ofType: "lproj"))
             let bundle = try #require(Bundle(path: path))
             let format = bundle.localizedString(forKey: "album_title_with_version", value: nil, table: nil)
-            #expect(String(format: format, "藕断丝连", "豪华版") == text, "\(language)")
+            #expect(String(format: format, "纸船夜航", "豪华版") == text, "\(language)")
         }
 
         var song = Song(id: "s", title: "t", albumTitle: "Hits", fileFormat: .flac, filePath: "/a.flac", sourceID: "src")

@@ -275,13 +275,13 @@ struct IncrementalSongStoreTests {
     func sourceArtistNamesRoundTrip() throws {
         try withStore { store in
             var song = makeSong(id: "collaboration", path: "/collaboration.flac", title: "Together")
-            song.artistName = "AC/DC / Simon & Garfunkel"
-            song.sourceArtistNames = ["AC/DC", "Simon & Garfunkel"]
+            song.artistName = "XY/ZW / Nora & The Samples"
+            song.sourceArtistNames = ["XY/ZW", "Nora & The Samples"]
             try store.replaceAll(with: [song])
 
             let loaded = try #require(try store.loadSongs().first)
             #expect(loaded.artistName == song.artistName)
-            #expect(loaded.sourceArtistNames == ["AC/DC", "Simon & Garfunkel"])
+            #expect(loaded.sourceArtistNames == ["XY/ZW", "Nora & The Samples"])
         }
     }
 

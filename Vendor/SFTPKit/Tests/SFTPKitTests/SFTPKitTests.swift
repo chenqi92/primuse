@@ -527,7 +527,7 @@ struct SFTPKitTests {
         }
         try payload.write(to: localIn)
 
-        let remoteBin = "\(runRoot)/01 - 晴天 (Café) - \(tag).flac"
+        let remoteBin = "\(runRoot)/01 - 某首歌 (Café) - \(tag).flac"
         try await client.upload(from: localIn, to: remoteBin)
 
         let attrs = try await client.stat(remoteBin)

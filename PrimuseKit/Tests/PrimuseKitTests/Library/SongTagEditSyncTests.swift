@@ -4,9 +4,9 @@ import Testing
 
 struct SongTagEditSyncTests {
     private func song(
-        title: String = "夜曲",
-        artist: String? = "周杰伦",
-        album: String? = "十一月的萧邦",
+        title: String = "晚风",
+        artist: String? = "陈试声",
+        album: String? = "纸船集",
         year: Int? = 2005,
         cover: String? = "0123456789abcdef0123456789abcdef.jpg",
         editedAt: Date? = nil
@@ -16,11 +16,11 @@ struct SongTagEditSyncTests {
             title: title,
             albumTitle: album,
             artistName: artist,
-            albumArtistName: "周杰伦",
+            albumArtistName: "陈试声",
             trackNumber: 1,
             duration: 226,
             fileFormat: .flac,
-            filePath: "/music/夜曲.flac",
+            filePath: "/music/晚风.flac",
             sourceID: "nas",
             fileSize: 4_000_000,
             bitRate: 900,
@@ -35,14 +35,14 @@ struct SongTagEditSyncTests {
 
     @Test("A local edit records only the fields that changed, at the edit clock")
     func recordsChangedFields() throws {
-        var edited = song(title: "夜曲 (Live)", year: 2006)
+        var edited = song(title: "晚风 (Live)", year: 2006)
         edited.userMetadataEditedAt = Date(timeIntervalSince1970: 1_000)
         let clock = SongTagEditPolicy.editClock(existing: nil, at: Date(timeIntervalSince1970: 1_000))
         let edit = try #require(SongTagEditPolicy.recordingEdit(
             previous: song(), updated: edited, existing: nil, clock: clock
         ))
         #expect(Set(edit.fields.keys) == ["title", "year"])
-        #expect(edit[.title]?.text == "夜曲 (Live)")
+        #expect(edit[.title]?.text == "晚风 (Live)")
         #expect(edit[.year]?.number == 2006)
         #expect(edit[.title]?.modifiedAt == 1_000)
     }
@@ -50,11 +50,11 @@ struct SongTagEditSyncTests {
     @Test("Edits on two devices to different fields both survive the merge")
     func mergesDifferentFields() {
         var phone = SongTagEdit(songID: "song-1")
-        phone[.title] = SongTagEditValue(text: "夜曲 (Live)", modifiedAt: 100)
+        phone[.title] = SongTagEditValue(text: "晚风 (Live)", modifiedAt: 100)
         var mac = SongTagEdit(songID: "song-1")
         mac[.genre] = SongTagEditValue(text: "流行", modifiedAt: 50)
         let merged = SongTagEditPolicy.merged(phone, mac)
-        #expect(merged[.title]?.text == "夜曲 (Live)")
+        #expect(merged[.title]?.text == "晚风 (Live)")
         #expect(merged[.genre]?.text == "流行")
         #expect(merged == SongTagEditPolicy.merged(mac, phone))
     }
@@ -78,7 +78,7 @@ struct SongTagEditSyncTests {
     @Test("Restoring file tags drops earlier edits on every device, later edits stay")
     func restoreDropsEarlierEdits() {
         var phone = SongTagEdit(songID: "song-1")
-        phone[.title] = SongTagEditValue(text: "夜曲 (Live)", modifiedAt: 100)
+        phone[.title] = SongTagEditValue(text: "晚风 (Live)", modifiedAt: 100)
         phone[.genre] = SongTagEditValue(text: "流行", modifiedAt: 120)
         let restored = SongTagEditPolicy.restoring(
             existing: phone, songID: "song-1", at: Date(timeIntervalSince1970: 90)
@@ -108,19 +108,19 @@ struct SongTagEditSyncTests {
     @Test("Applying an edit sets the fields, clears changed pinyin and stamps the edit marker")
     func applyingFields() {
         var edit = SongTagEdit(songID: "song-1")
-        edit[.title] = SongTagEditValue(text: "夜曲 (Live)", modifiedAt: 1_000)
-        edit[.artist] = SongTagEditValue(text: "Jay Chou", names: nil, modifiedAt: 900)
+        edit[.title] = SongTagEditValue(text: "晚风 (Live)", modifiedAt: 1_000)
+        edit[.artist] = SongTagEditValue(text: "Sean Tester", names: nil, modifiedAt: 900)
         edit[.year] = SongTagEditValue(number: nil, modifiedAt: 800)
         var base = song()
-        base.titlePinyin = "yequ"
-        base.sourceArtistNames = ["周杰伦"]
+        base.titlePinyin = "wanfeng"
+        base.sourceArtistNames = ["陈试声"]
         let applied = SongTagEditPolicy.applyingTextFields(edit, to: base)
-        #expect(applied.title == "夜曲 (Live)")
+        #expect(applied.title == "晚风 (Live)")
         #expect(applied.titlePinyin == nil)
-        #expect(applied.artistName == "Jay Chou")
+        #expect(applied.artistName == "Sean Tester")
         #expect(applied.sourceArtistNames == nil)
         #expect(applied.year == nil)
-        #expect(applied.albumTitle == "十一月的萧邦")
+        #expect(applied.albumTitle == "纸船集")
         #expect(applied.userMetadataEditedAt == Date(timeIntervalSince1970: 1_000))
 
         // 标记已经更晚(本机后来又改过)时不往回改。
@@ -179,7 +179,7 @@ struct SongTagEditSyncTests {
 
     @Test("Edits made before sync existed are recorded whole, without inventing a removed cover")
     func legacyEdit() throws {
-        let edited = song(title: "夜曲 (Live)", cover: nil, editedAt: Date(timeIntervalSince1970: 700))
+        let edited = song(title: "晚风 (Live)", cover: nil, editedAt: Date(timeIntervalSince1970: 700))
         let edit = try #require(SongTagEditPolicy.legacyEdit(for: edited, cover: nil))
         #expect(edit[.cover] == nil)
         #expect(edit[.title]?.modifiedAt == 700)
@@ -190,7 +190,7 @@ struct SongTagEditSyncTests {
 
     @Test("A legacy row whose title is still the file name does not send that title")
     func legacyEditSkipsFileNameTitle() throws {
-        let unread = song(title: "夜曲", artist: nil, album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
+        let unread = song(title: "晚风", artist: nil, album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
         let edit = try #require(SongTagEditPolicy.legacyEdit(for: unread, cover: nil))
         #expect(edit[.title] == nil)
         #expect(Set(edit.fields.keys) == ["albumArtist", "trackNumber"])
@@ -200,20 +200,20 @@ struct SongTagEditSyncTests {
     func codableRoundTrip() throws {
         var edit = SongTagEdit(songID: "song-1", restoredAt: 10)
         edit[.cover] = SongTagEditValue(cover: .image(original: contentKey, portable: nil), modifiedAt: 20)
-        edit[.title] = SongTagEditValue(text: "夜曲", modifiedAt: 30)
-        edit.fields["composer"] = SongTagEditValue(text: "方文山", modifiedAt: 40)
+        edit[.title] = SongTagEditValue(text: "晚风", modifiedAt: 30)
+        edit.fields["composer"] = SongTagEditValue(text: "方试文", modifiedAt: 40)
         let decoded = try JSONDecoder().decode(SongTagEdit.self, from: JSONEncoder().encode(edit))
         #expect(decoded == edit)
         let merged = SongTagEditPolicy.merged(decoded, SongTagEdit(songID: "song-1"))
-        #expect(merged.fields["composer"]?.text == "方文山")
+        #expect(merged.fields["composer"]?.text == "方试文")
         // 套用时不认识的字段不动这一行。
-        #expect(SongTagEditPolicy.applyingTextFields(merged, to: song()).title == "夜曲")
+        #expect(SongTagEditPolicy.applyingTextFields(merged, to: song()).title == "晚风")
     }
 
     @Test("A legacy row named Artist - Title does not send the names taken from the file name")
     func legacyEditSkipsFileNameArtist() throws {
-        var unread = song(title: "夜曲", artist: "周杰伦", album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
-        unread.filePath = "/music/周杰伦 - 夜曲.mp3"
+        var unread = song(title: "晚风", artist: "陈试声", album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
+        unread.filePath = "/music/陈试声 - 晚风.mp3"
         let edit = try #require(SongTagEditPolicy.legacyEdit(for: unread, cover: nil))
         #expect(edit[.title] == nil)
         #expect(edit[.artist] == nil)
@@ -221,8 +221,8 @@ struct SongTagEditSyncTests {
 
     @Test("A legacy row that took a disc-track prefix as its artist does not send it")
     func legacyEditSkipsDiscTrackPrefixArtist() throws {
-        var unread = song(title: "夜曲", artist: "03-01", album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
-        unread.filePath = "/music/03-01 - 夜曲.flac"
+        var unread = song(title: "晚风", artist: "03-01", album: nil, year: nil, editedAt: Date(timeIntervalSince1970: 700))
+        unread.filePath = "/music/03-01 - 晚风.flac"
         let edit = try #require(SongTagEditPolicy.legacyEdit(for: unread, cover: nil))
         #expect(edit[.title] == nil)
         #expect(edit[.artist] == nil)

@@ -94,11 +94,11 @@ struct ListeningSpaceSearchPolicyTests {
 
     private var shelf: [SpokenWordBook] {
         SpokenWordBookGrouping.books(from:
-            book("The Three Kingdoms", author: "Shan Tianfang", items: [
-                ("t1", "Episode 1", "/books/tk/001.mp3"),
-                ("t2", "Peach Garden Oath", "/books/tk/002.mp3"),
+            book("The Paper Kingdoms", author: "Lin Yanshi", items: [
+                ("t1", "Episode 1", "/books/pk/001.mp3"),
+                ("t2", "Willow Garden Vow", "/books/pk/002.mp3"),
             ])
-            + book("Kingdom Come", author: "Someone", items: [("k1", "Part 1", "/k/1.m4b")])
+            + book("Kingdom Sample", author: "Someone", items: [("k1", "Part 1", "/k/1.m4b")])
             + book("Lectures", author: "Prof. Kingdom", items: [("l1", "Intro", "/l/intro.mp3")])
             + book("Radio Plays", author: "BBC", items: [
                 ("r1", "Act One", "/r/act1.mp3"),
@@ -110,13 +110,13 @@ struct ListeningSpaceSearchPolicyTests {
     @Test func bookRanksTitleThenAuthorThenItem() {
         let matches = Policy.matchBooks(query: "kingdom", in: shelf)
         let titles = matches.compactMap { match in shelf.first { $0.id == match.bookID }?.title }
-        #expect(titles == ["Kingdom Come", "The Three Kingdoms", "Lectures", "Radio Plays"])
+        #expect(titles == ["Kingdom Sample", "The Paper Kingdoms", "Lectures", "Radio Plays"])
         #expect(matches.map(\.field) == [.title, .title, .author, .item])
         #expect(matches.last?.matchedItemID == "r2")
     }
 
     @Test func bookMatchesItemTitleAndReportsItem() {
-        let matches = Policy.matchBooks(query: "peach garden", in: shelf)
+        let matches = Policy.matchBooks(query: "willow garden", in: shelf)
         #expect(matches.count == 1)
         #expect(matches.first?.field == .item)
         #expect(matches.first?.matchedItemID == "t2")
@@ -147,7 +147,7 @@ struct ListeningSpaceSearchPolicyTests {
     }
 
     @Test func bookMatchesTitleAndAuthorWords() {
-        let matches = Policy.matchBooks(query: "three tianfang", in: shelf)
+        let matches = Policy.matchBooks(query: "paper yanshi", in: shelf)
         #expect(matches.count == 1)
         #expect(matches.first?.field == .words)
     }

@@ -230,7 +230,7 @@ final class TVUserFlowPolicyTests: XCTestCase {
 
     func testTVS3PathPolicyPreservesLeadingAndTrailingSpaces() {
         XCTAssertEqual(TVS3PathPolicy.browsePath(forKey: " Intro .flac "), "/ Intro .flac ")
-        XCTAssertEqual(TVS3PathPolicy.prefix(for: "/2 live Crew "), "2 live Crew /")
+        XCTAssertEqual(TVS3PathPolicy.prefix(for: "/2 mock Crew "), "2 mock Crew /")
         XCTAssertEqual(TVS3PathPolicy.prefix(for: "/"), "")
     }
 
@@ -251,8 +251,8 @@ final class TVUserFlowPolicyTests: XCTestCase {
 final class TVLibraryInsightEditingTests: XCTestCase {
     private var subjects: [LibraryInsightSubject] {
         [
-            .album(title: "Blue Train", artist: "John Coltrane", year: 1957, genres: [], tracks: []),
-            .artist(name: "John Coltrane", genres: [], albums: [], tracks: [])
+            .album(title: "Placeholder Waltz", artist: "Kieran Vale", year: 1957, genres: [], tracks: []),
+            .artist(name: "Kieran Vale", genres: [], albums: [], tracks: [])
         ]
     }
 

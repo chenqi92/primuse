@@ -118,7 +118,7 @@ final class SiriRadioIntentRoutingTests: XCTestCase {
         second.title = "不能再作为短歌名建议"
         let renamed = await cache.songs(for: shortcutInputs(), from: [first, second])
         XCTAssertEqual(renamed?.map(\.id), ["first"])
-        second.title = "晴天"
+        second.title = "晴窗"
         let prioritized = await cache.songs(for: shortcutInputs(token: token, priority: ["second"], limit: 1), from: [first, second])
         XCTAssertEqual(prioritized?.map(\.id), ["second"])
         let removed = await cache.songs(for: shortcutInputs(token: token, visibleRevision: 2), from: [])
@@ -226,7 +226,7 @@ final class SiriRadioIntentRoutingTests: XCTestCase {
     }
 
     private func shortcutSong(_ id: String) -> Song {
-        Song(id: id, title: "晴天", fileFormat: .m4a, filePath: "Music/\(id).m4a", sourceID: "local",
+        Song(id: id, title: "晴窗", fileFormat: .m4a, filePath: "Music/\(id).m4a", sourceID: "local",
              dateAdded: Date(timeIntervalSince1970: 0))
     }
 
@@ -239,23 +239,23 @@ final class SiriRadioIntentRoutingTests: XCTestCase {
 
     func testSongShortcutKeepsSearchTitleAndBoundsArtwork() async throws {
         let started = ProcessInfo.processInfo.systemUptime
-        let song = Song(id: "shortcut-presentation", title: "绿光", albumTitle: "风筝",
-                        artistName: "孙燕姿", duration: 245, fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture")
+        let song = Song(id: "shortcut-presentation", title: "晨灯", albumTitle: "纸鸢",
+                        artistName: "孙样姿", duration: 245, fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture")
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let cover = UIGraphicsImageRenderer(size: CGSize(width: 1024, height: 512), format: format).image { context in
             UIColor.systemTeal.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 1024, height: 512))
         }.pngData()
-        let entity = PrimuseLibrarySongEntity(song, artistDisplayName: "孙燕姿", coverData: cover, showsArtwork: true)
+        let entity = PrimuseLibrarySongEntity(song, artistDisplayName: "孙样姿", coverData: cover, showsArtwork: true)
         XCTAssertEqual(entity.id, song.id)
-        XCTAssertEqual(entity.title, "绿光")
-        XCTAssertEqual(entity.subtitle, "孙燕姿 — 风筝 · 4:05")
+        XCTAssertEqual(entity.title, "晨灯")
+        XCTAssertEqual(entity.subtitle, "孙样姿 — 纸鸢 · 4:05")
         let thumbnail = try XCTUnwrap(entity.artworkData.flatMap { UIImage(data: $0) })
         XCTAssertEqual(thumbnail.size, CGSize(width: 128, height: 64))
         XCTAssertNotEqual(entity.displayRepresentation.image, DisplayRepresentation.Image(systemName: "music.note"))
 
-        let hidden = PrimuseLibrarySongEntity(song, artistDisplayName: "孙燕姿", coverData: cover, showsArtwork: false)
+        let hidden = PrimuseLibrarySongEntity(song, artistDisplayName: "孙样姿", coverData: cover, showsArtwork: false)
         XCTAssertNil(hidden.artworkData)
         XCTAssertEqual(hidden.displayRepresentation.image, DisplayRepresentation.Image(systemName: "music.note"))
         // Let the hosted app clear its startup sentinel before XCTest exits.
@@ -264,10 +264,10 @@ final class SiriRadioIntentRoutingTests: XCTestCase {
     }
 
     func testSongShortcutHandlesMissingDetailsAndInvalidArtwork() {
-        let song = Song(id: "shortcut-incomplete", title: "晴天", duration: .nan,
+        let song = Song(id: "shortcut-incomplete", title: "晴窗", duration: .nan,
                         fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture")
         let entity = PrimuseLibrarySongEntity(song, artistDisplayName: nil, coverData: Data("bad image".utf8), showsArtwork: true)
-        XCTAssertEqual(entity.title, "晴天")
+        XCTAssertEqual(entity.title, "晴窗")
         XCTAssertTrue(entity.subtitle.isEmpty)
         XCTAssertNil(entity.artworkData)
         XCTAssertNil(entity.displayRepresentation.subtitle)

@@ -19,8 +19,8 @@ struct LibraryInsightTests {
 
     @Test func albumRequestIsClippedDedupedAndCapped() throws {
         let subject = LibraryInsightSubject.album(
-            title: "  First   Love ",
-            artist: "宇多田ヒカル",
+            title: "  First   Sample ",
+            artist: "試野うた",
             year: 20011,
             genres: ["J-Pop", "j-pop", "", "R&B", "A", "B", "C", "D"],
             tracks: (0..<50).map { "Track \($0)" } + [String(repeating: "x", count: 300)]
@@ -29,7 +29,7 @@ struct LibraryInsightTests {
         #expect(request.kind == .album)
         #expect(request.artist == nil)
         let album = try #require(request.album)
-        #expect(album.title == "First Love")
+        #expect(album.title == "First Sample")
         #expect(album.year == nil)
         #expect(album.genres == ["J-Pop", "R&B", "A", "B", "C"])
         #expect(album.tracks.count == 40)
@@ -44,7 +44,7 @@ struct LibraryInsightTests {
         let albums = (0..<25).map { LibraryInsightSubject.AlbumReference(title: "Album \($0)", year: 1990 + $0) }
             + [.init(title: "album 1", year: nil), .init(title: " ", year: 2000)]
         let subject = LibraryInsightSubject.artist(
-            name: "Utada", genres: ["Pop"], albums: albums, tracks: (0..<30).map { "Song \($0)" }
+            name: "Shino", genres: ["Pop"], albums: albums, tracks: (0..<30).map { "Song \($0)" }
         )
         let request = try #require(LibraryInsightAIExchange.request(for: subject, languageCode: "en"))
         let artist = try #require(request.artist)
@@ -106,7 +106,7 @@ struct LibraryInsightTests {
         #expect(cut.summary.count == 600)
         #expect(cut.summary.hasSuffix("。"))
 
-        let decimals = String(repeating: "Version 2.5 of Mr.Children", count: 30)
+        let decimals = String(repeating: "Version 2.5 of Mr.Lanterns", count: 30)
         let noFalseStop = try LibraryInsightAIExchange.validated(known: true, summary: decimals, tags: [])
         #expect(noFalseStop.summary.hasSuffix("…"))
 
@@ -121,10 +121,10 @@ struct LibraryInsightTests {
     }
 
     @Test func recordIDsFollowFoldedNamesOnly() {
-        let a = LibraryInsightSubject.album(title: "First Love", artist: "Ｕｔａｄａ", year: nil, genres: [], tracks: [])
-        let b = LibraryInsightSubject.album(title: " first love", artist: "utada", year: 1999, genres: ["Pop"], tracks: ["x"])
+        let a = LibraryInsightSubject.album(title: "First Sample", artist: "Ｓｈｉｎｏ", year: nil, genres: [], tracks: [])
+        let b = LibraryInsightSubject.album(title: " first sample", artist: "shino", year: 1999, genres: ["Pop"], tracks: ["x"])
         #expect(a.recordID() == b.recordID())
-        let artist = LibraryInsightSubject.artist(name: "Utada", genres: [], albums: [], tracks: [])
+        let artist = LibraryInsightSubject.artist(name: "Shino", genres: [], albums: [], tracks: [])
         #expect(artist.recordID() != a.recordID())
         #expect(LibraryInsightAIExchange.normalizedLanguageCode("zh-HK") == "zh-Hant")
         #expect(LibraryInsightAIExchange.normalizedLanguageCode("zh_CN") == "zh-Hans")
@@ -136,7 +136,7 @@ struct LibraryInsightTests {
         #expect(genres == ["Pop", "Rock"])
     }
 
-    private let subject = LibraryInsightSubject.album(title: "First Love", artist: "Utada", year: nil, genres: [], tracks: [])
+    private let subject = LibraryInsightSubject.album(title: "First Sample", artist: "Shino", year: nil, genres: [], tracks: [])
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func userTextIsNormalized() {

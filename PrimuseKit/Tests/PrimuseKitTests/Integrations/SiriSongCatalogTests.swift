@@ -41,7 +41,7 @@ struct SiriSongCatalogTests {
     }
 
     @Test func excludesUnplayableEmptyAndUnsafeEntries() {
-        var unplayable = song("empty", "晴天")
+        var unplayable = song("empty", "某首歌")
         unplayable.filePath = ""
         let selected = SiriSongCatalog.shortcuts(
             from: [song("blank", "  "), song("file:///private/song", "山海"), unplayable, song("good", " 山海 ")],
@@ -83,7 +83,7 @@ struct SiriSongCatalogTests {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return Int((state >> 33) % UInt64(upperBound))
         }
-        let titles = ["初晴", "晴天", "海", "山海间", "不能再作为短歌名", "Hi", "Love Story", "  ", "夜曲"]
+        let titles = ["初晴", "某首歌", "海", "山海间", "不能再作为短歌名", "Hi", "Kite Story", "  ", "晚风"]
         for round in 0..<40 {
             let songs: [Song] = (0..<(20 + next(300))).map { index in
                 var value = song("s\(seed)-\(round)-\(index)", titles[next(titles.count)])
@@ -141,7 +141,7 @@ struct SiriSongCatalogTests {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return Int((state >> 33) % UInt64(upperBound))
         }
-        let titles = ["初晴", "晴天", "海", "山海间", "不能再作为短歌名", "Hi", "Love Story", "  ", "夜\0", " 微风\n", "夜曲"]
+        let titles = ["初晴", "某首歌", "海", "山海间", "不能再作为短歌名", "Hi", "Kite Story", "  ", "夜\0", " 微风\n", "晚风"]
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         var undecidable = 0
@@ -180,7 +180,7 @@ struct SiriSongCatalogTests {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         let songs: [Song] = (0..<3_000).map { index in
-            var value = song(String(format: "big-%05d", index), index % 3 == 0 ? "晴天" : "Syn Long Title \(index)")
+            var value = song(String(format: "big-%05d", index), index % 3 == 0 ? "某首歌" : "Syn Long Title \(index)")
             value.dateAdded = Date(timeIntervalSince1970: TimeInterval(index / 2))
             return value
         }
@@ -201,7 +201,7 @@ struct SiriSongCatalogTests {
     /// 按加入时间读走 `song_sort_dateAdded`(倒着读、不排序),优先的按 id 的唯一索引找;都不整表扫描。
     @Test func catalogSelectionStatementsUseTheIndexes() throws {
         let temporary = try TemporaryCatalog()
-        try temporary.catalog.apply(upserts: (0..<50).map { song("plan-\($0)", $0 % 2 == 0 ? "晴天" : "Syn Long") })
+        try temporary.catalog.apply(upserts: (0..<50).map { song("plan-\($0)", $0 % 2 == 0 ? "某首歌" : "Syn Long") })
         final class Statements: @unchecked Sendable {
             private let lock = NSLock()
             private var seen: [String] = []

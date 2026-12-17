@@ -85,8 +85,8 @@ struct OpenListAPIProtocolTests {
 
     @Test func pathSegmentsArePercentEncodedOneByOne() {
         #expect(OpenListAPIProtocol.encodedPath("/") == "/")
-        #expect(OpenListAPIProtocol.encodedPath("/百度网盘/周杰伦 - 晴天.flac")
-            == "/%E7%99%BE%E5%BA%A6%E7%BD%91%E7%9B%98/%E5%91%A8%E6%9D%B0%E4%BC%A6%20-%20%E6%99%B4%E5%A4%A9.flac")
+        #expect(OpenListAPIProtocol.encodedPath("/百度网盘/陈试声 - 某首歌.flac")
+            == "/%E7%99%BE%E5%BA%A6%E7%BD%91%E7%9B%98/%E9%99%88%E8%AF%95%E5%A3%B0%20-%20%E6%9F%90%E9%A6%96%E6%AD%8C.flac")
         #expect(OpenListAPIProtocol.encodedPath("/a+b/c#d?e%f&g") == "/a%2Bb/c%23d%3Fe%25f%26g")
         #expect(OpenListAPIProtocol.encodedPath("/A-Z_a.z~0") == "/A-Z_a.z~0")
     }
@@ -147,7 +147,7 @@ struct OpenListAPIProtocolTests {
     @Test func listingMapsObjectsDatesSignsAndProvider() throws {
         let listing = try #require(OpenListAPIProtocol.parseListing(Data(Self.albumListing.utf8)))
         #expect(listing.total == 4 && listing.provider == "BaiduNetdisk" && listing.canWrite)
-        #expect(listing.objects.map(\.name) == ["CD1", "01 晴天.flac", "cover.jpg"])
+        #expect(listing.objects.map(\.name) == ["CD1", "01 某首歌.flac", "cover.jpg"])
         let folder = listing.objects[0]
         #expect(folder.isDirectory && folder.sign == nil && folder.size == 0)
         let song = listing.objects[1]
@@ -173,7 +173,7 @@ struct OpenListAPIProtocolTests {
 
     @Test func fileInfoCarriesRawURLSignAndProvider() throws {
         let info = try #require(OpenListAPIProtocol.parseFile(Data(Self.fileInfo.utf8)))
-        #expect(info.object.name == "01 晴天.flac" && info.object.sign == "Qm9vbXRvd24=:0")
+        #expect(info.object.name == "01 某首歌.flac" && info.object.sign == "Qm9vbXRvd24=:0")
         #expect(info.rawURL?.host == "d.pcs.baidu.com")
         #expect(info.provider == "BaiduNetdisk")
         let failed = Data(#"{"code":500,"message":"object not found","data":null}"#.utf8)
@@ -231,14 +231,14 @@ struct OpenListAPIProtocolTests {
     static let albumListing = #"""
     {"code":200,"message":"success","data":{"content":[
       {"name":"CD1","size":0,"is_dir":true,"modified":"2024-05-01T12:34:56+08:00","created":"2024-05-01T12:34:56+08:00","sign":"","thumb":"","type":1,"hashinfo":"null","hash_info":null},
-      {"name":"01 晴天.flac","size":31457280,"is_dir":false,"modified":"2024-05-01T12:34:56.000+08:00","created":"0001-01-01T00:00:00Z","sign":"Qm9vbXRvd24=:0","thumb":"","type":3,"hashinfo":"{\"md5\":\"0cc175b9c0f1b6a831c399e269772661\"}","hash_info":{"md5":"0cc175b9c0f1b6a831c399e269772661"}},
+      {"name":"01 某首歌.flac","size":31457280,"is_dir":false,"modified":"2024-05-01T12:34:56.000+08:00","created":"0001-01-01T00:00:00Z","sign":"Qm9vbXRvd24=:0","thumb":"","type":3,"hashinfo":"{\"md5\":\"0cc175b9c0f1b6a831c399e269772661\"}","hash_info":{"md5":"0cc175b9c0f1b6a831c399e269772661"}},
       {"name":"cover.jpg","size":20480,"is_dir":false,"modified":"0001-01-01T00:00:00Z","created":"0001-01-01T00:00:00Z","sign":"","thumb":"","type":5,"hashinfo":"{}","hash_info":{}},
       {"name":"../escape","size":1,"is_dir":false,"modified":"2024-05-01T12:34:56+08:00","created":"2024-05-01T12:34:56+08:00","sign":"","thumb":"","type":0,"hashinfo":"null","hash_info":null}
     ],"total":4,"readme":"","header":"","write":true,"write_content_bypass":false,"provider":"BaiduNetdisk"}}
     """#
 
     static let fileInfo = #"""
-    {"code":200,"message":"success","data":{"name":"01 晴天.flac","size":31457280,"is_dir":false,"modified":"2024-05-01T12:34:56+08:00","created":"2024-05-01T12:34:56+08:00","sign":"Qm9vbXRvd24=:0","thumb":"","type":3,"hashinfo":"null","hash_info":null,"raw_url":"https://d.pcs.baidu.com/file/abc?fid=1&dstime=1714538096","readme":"","header":"","provider":"BaiduNetdisk","related":null}}
+    {"code":200,"message":"success","data":{"name":"01 某首歌.flac","size":31457280,"is_dir":false,"modified":"2024-05-01T12:34:56+08:00","created":"2024-05-01T12:34:56+08:00","sign":"Qm9vbXRvd24=:0","thumb":"","type":3,"hashinfo":"null","hash_info":null,"raw_url":"https://d.pcs.baidu.com/file/abc?fid=1&dstime=1714538096","readme":"","header":"","provider":"BaiduNetdisk","related":null}}
     """#
 
     static let me = #"""

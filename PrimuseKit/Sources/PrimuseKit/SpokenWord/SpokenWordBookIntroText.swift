@@ -175,7 +175,7 @@ public enum SpokenWordBookIntroText {
         return result.count > maximumCharacters ? String(result.prefix(maximumCharacters)) + "…" : result
     }
 
-    /// 只认 ASCII 字母开头的标签：「<三体>」这类书名号写法照原样留着。
+    /// 只认 ASCII 字母开头的标签：「<雾港>」这类书名号写法照原样留着。
     private static func strippedHTML(_ text: String) -> String {
         text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: "</(p|div|li|h[1-6])\\s*>", with: "\n", options: [.regularExpression, .caseInsensitive])
@@ -691,7 +691,7 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
         )
     }
 
-    /// 书名前缀 `【白夜剧场】24个比利·比利战争` 与演播者/作者重名时剥掉前缀，不让上下两行重复出现同一名字。
+    /// 书名前缀 `【纸灯剧场】24个提姆·提姆战争` 与演播者/作者重名时剥掉前缀，不让上下两行重复出现同一名字。
     private static func strippedRedundantLeadingCreditBadge(from title: String, credits: [String]) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !credits.isEmpty else { return trimmed }

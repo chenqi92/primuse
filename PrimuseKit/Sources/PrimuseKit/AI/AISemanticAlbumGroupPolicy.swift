@@ -19,7 +19,7 @@ public enum AISemanticAlbumGroupPolicy {
     /// 拉丁文字的词按整词认,`deep` 里的 `ep` 不算。
     static let latinAlbumCueWords: Set<String> = ["album", "albums", "lp", "ep"]
     /// 搜索词里包含一个专辑名时,专辑名至少要这么长(字符)才算高度匹配 ——
-    /// 再短的(「21」「红豆」)更可能只是碰巧出现在一句话里。
+    /// 再短的(「24」「灯塔」)更可能只是碰巧出现在一句话里。
     static let containedTitleMinimumLength = 4
 
     public static func groupOrder(query: String, albumTitles: [String]) -> [AISemanticResultGroup] {
@@ -50,12 +50,12 @@ public enum AISemanticAlbumGroupPolicy {
     static func closelyMatches(query: String, title: String) -> Bool {
         guard !title.isEmpty else { return false }
         if query == title { return true }
-        // 「播放 Abbey Road 整张」这类:专辑名整个出现在搜索词里,且占了一半以上或者足够长。
+        // 「播放 Harbor Lane 整张」这类:专辑名整个出现在搜索词里,且占了一半以上或者足够长。
         if query.contains(title),
            title.count >= containedTitleMinimumLength || title.count * 2 >= query.count {
             return true
         }
-        // 只打了专辑名的大半(「abbey roa」)。
+        // 只打了专辑名的大半(「harbor lan」)。
         if query.count >= 2, title.contains(query), query.count * 10 >= title.count * 6 {
             return true
         }

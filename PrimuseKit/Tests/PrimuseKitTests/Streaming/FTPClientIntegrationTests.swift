@@ -529,7 +529,7 @@ struct FTPClientIntegrationTests {
             var options = LoopbackFTPServer.Options()
             options.advertisesUTF8 = false
             options.usesGB18030Names = true
-            let name = "周杰伦 - 晴天.flac"
+            let name = "陈试声 - 某首歌.flac"
             let path = "/音乐/" + name
             let encodedPath = try #require(path.data(using: LoopbackFTPServer.gb18030))
             #expect(String(data: encodedPath, encoding: .utf8) == nil, "the fixture must not be valid UTF-8")

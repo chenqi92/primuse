@@ -233,10 +233,10 @@ struct WeightedShufflePolicyTests {
         #expect(resolver.artistKey(artistName: "Various Artists", artistID: "va") == nil)
         #expect(resolver.artistKey(artistName: "群星", artistID: "qx") == nil)
         #expect(resolver.artistKey(artistName: "  ", artistID: "blank") == nil)
-        #expect(resolver.artistKey(artistName: "Adele", artistID: nil) == nil)
-        #expect(resolver.artistKey(artistName: "Adele", artistID: "") == nil)
-        #expect(resolver.artistKey(artistName: "Adele", artistID: "adele-id") == "adele-id")
-        #expect(resolver.artistKey(artistName: "Adele", artistID: "adele-id") == "adele-id")
+        #expect(resolver.artistKey(artistName: "Testora", artistID: nil) == nil)
+        #expect(resolver.artistKey(artistName: "Testora", artistID: "") == nil)
+        #expect(resolver.artistKey(artistName: "Testora", artistID: "testora-id") == "testora-id")
+        #expect(resolver.artistKey(artistName: "Testora", artistID: "testora-id") == "testora-id")
     }
 }
 

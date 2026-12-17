@@ -5,7 +5,7 @@ import Foundation
 /// 身份检查才能当作这张专辑的封面;一条都过不了就宁可没有封面。
 public enum AlbumArtworkMatchPolicy {
     public enum MatchStrength: Int, Sendable, Comparable {
-        /// 专辑名一侧是另一侧加上版本后缀(「Thriller」对「Thriller 25」)。
+        /// 专辑名一侧是另一侧加上版本后缀(「Lanterns」对「Lanterns 25」)。
         case prefix = 1
         /// 去掉版本标注后专辑名完全相同。
         case exact = 2

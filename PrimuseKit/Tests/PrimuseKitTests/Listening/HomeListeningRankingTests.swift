@@ -130,12 +130,12 @@ struct HomeListeningRankingTests {
     @Test func artistRankingSkipsCompilationCredits() {
         let songs = [
             "a": song("a", artist: "群星"), "b": song("b", artist: "Various Artists"),
-            "c": song("c", artist: "王菲"), "d": song("d", artist: "华语群星"),
+            "c": song("c", artist: "王样例"), "d": song("d", artist: "华语群星"),
         ]
         let events = [event("a", day: 1), event("a", day: 2), event("a", day: 3), event("b", day: 3),
                       event("d", day: 4), event("c", day: 4)]
         let ranks = HomeListeningRanking.ranks(events: events, songs: songs, folders: nil, period: .all, category: .artists, now: date(5), calendar: calendar)
-        #expect(ranks.map(\.title) == ["王菲"])
+        #expect(ranks.map(\.title) == ["王样例"])
         // 专辑榜照常列合辑,副标题还是原来的署名。
         let albums = HomeListeningRanking.ranks(events: events, songs: songs, folders: nil, period: .all, category: .albums, now: date(5), calendar: calendar)
         #expect(albums.first?.subtitle == "群星")
@@ -244,7 +244,7 @@ struct HomeListeningRankingTests {
 
     @Test func rebuiltLibraryRestoresArtworkAndPlaybackWithoutChangingHistoryOrTrends() {
         var currentSong = song("new")
-        currentSong.title = "Paper Moon"
+        currentSong.title = "Paper Harbor"
         currentSong.coverArtFileName = "cover.jpg"
         let events = [28, 1, 2].map { day in
             HomeListeningEvent(
@@ -271,7 +271,7 @@ struct HomeListeningRankingTests {
     /// 封面和播放才有着落。名次、次数、升降都只看记录，不跟着变。
     @Test func backgroundHistoryCandidatesRestoreArtworkWhenNoHistoryIDIsInTheLibrary() {
         var local = song("reinstalled")
-        local.title = "Paper Moon"
+        local.title = "Paper Harbor"
         local.coverArtFileName = "cover.jpg"
         let events = [28, 1, 2].map { day in
             HomeListeningEvent(
@@ -317,10 +317,10 @@ struct HomeListeningRankingTests {
 
     @Test func historyRecoveryRejectsWrongArtistVersionAlbumAndDuration() {
         var correct = song("correct")
-        correct.title = "Paper Moon"
+        correct.title = "Paper Harbor"
         correct.duration = 180
         var wrongArtist = correct; wrongArtist.id = "artist"; wrongArtist.artistName = "Someone else"
-        var live = correct; live.id = "live"; live.title = "Paper Moon (Live)"
+        var live = correct; live.id = "live"; live.title = "Paper Harbor (Live)"
         var wrongAlbum = correct; wrongAlbum.id = "album"; wrongAlbum.albumTitle = "Other album"
         var long = correct; long.id = "long"; long.duration = 210
         let event = HomeListeningEvent(songID: "old", playedAt: date(1), listenedSeconds: 120,

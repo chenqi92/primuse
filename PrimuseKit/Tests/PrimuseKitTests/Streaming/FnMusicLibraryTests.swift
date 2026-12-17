@@ -8,15 +8,15 @@ struct FnMusicLibraryTests {
         let fixture = FnMusicLibraryFixture()
         fixture.setPage("/playlist/list", page: 1, list: [["guid": "p", "name": "List"]], total: 1)
         fixture.setPage("/track/playlist-detail/list", playlist: "p", page: 1, list: [
-            ["guid": "one", "title": "晴天", "artists": [["name": "歌手"]],
+            ["guid": "one", "title": "某首歌", "artists": [["name": "歌手"]],
              "album": ["name": "专辑"], "audioSpec": ["duration": 180000]],
-            ["trackGUID": "two", "name": "晴天 (Live)", "artists": ["歌手", "嘉宾"], "duration": 210000],
+            ["trackGUID": "two", "name": "某首歌 (Live)", "artists": ["歌手", "嘉宾"], "duration": 210000],
             ["guid": "id-only"],
         ], total: 3)
         let (client, _, _) = fixture.clients()
         let playlist = try await client.library.playlist(id: "p")
         #expect(playlist.trackIDs == ["one", "two", "id-only"])
-        #expect(playlist.tracks.map(\.title) == ["晴天", "晴天 (Live)", ""])
+        #expect(playlist.tracks.map(\.title) == ["某首歌", "某首歌 (Live)", ""])
         #expect(playlist.tracks.map(\.externalID) == ["one", "two", "id-only"])
         #expect(playlist.tracks[0].artists == ["歌手"])
         #expect(playlist.tracks[0].album == "专辑")

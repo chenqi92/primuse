@@ -27,7 +27,7 @@ final class S3ListParserTests: XCTestCase {
                 <Size>0</Size>
             </Contents>
             <CommonPrefixes>
-                <Prefix>2 live Crew/</Prefix>
+                <Prefix>2 mock Crew/</Prefix>
             </CommonPrefixes>
         </ListBucketResult>
         """.utf8), prefix: "")
@@ -40,8 +40,8 @@ final class S3ListParserTests: XCTestCase {
         XCTAssertNotNil(file.modifiedDate)
         XCTAssertEqual(file.revision, "\"85f30635602dc09bd85957a6e82a2c21\"")
         let folder = try XCTUnwrap(page.entries.first { $0.isDirectory })
-        XCTAssertEqual(folder.path, "2 live Crew/")
-        XCTAssertEqual(folder.name, "2 live Crew")
+        XCTAssertEqual(folder.path, "2 mock Crew/")
+        XCTAssertEqual(folder.name, "2 mock Crew")
         XCTAssertFalse(page.isTruncated)
     }
 
@@ -59,10 +59,10 @@ final class S3ListParserTests: XCTestCase {
         XCTAssertEqual(page.nextContinuationToken, "1ueGcxLPRx1Tr")
     }
 
-    /// B2 上 `... -The Truth + Kamasutra/` 每次都 403：线上发的是原样 `+`，服务端读成空格，
+    /// B2 上 `... -The Sample + Paperfold/` 每次都 403：线上发的是原样 `+`，服务端读成空格，
     /// 和按 `%2B` 算的签名对不上。签名用的查询串必须和服务端按表单规则解出来的一致。
     func testListRequestSignsTheSameQueryTheServerDecodes() throws {
-        let prefix = "Prince/1. Studio/1998 - Crystal Ball -The Truth + Kamasutra/"
+        let prefix = "Testora/1. Studio/1998 - Glass Lantern -The Sample + Paperfold/"
         let token = "1ueGcxLPRx1Tr+Ab/Cd=="
         let url = try XCTUnwrap(S3Source.listObjectsURL(
             bucketURL: try XCTUnwrap(URL(string: "https://s3.us-west-004.backblazeb2.com/music")),
@@ -85,7 +85,7 @@ final class S3ListParserTests: XCTestCase {
         XCTAssertEqual(serverDecoded["delimiter"], "/")
 
         let canonical = S3Source.canonicalQueryString(for: url)
-        XCTAssertTrue(canonical.contains("prefix=Prince%2F1.%20Studio%2F1998%20-%20Crystal%20Ball%20-The%20Truth%20%2B%20Kamasutra%2F"))
+        XCTAssertTrue(canonical.contains("prefix=Testora%2F1.%20Studio%2F1998%20-%20Glass%20Lantern%20-The%20Sample%20%2B%20Paperfold%2F"))
         XCTAssertTrue(canonical.contains("continuation-token=1ueGcxLPRx1Tr%2BAb%2FCd%3D%3D"))
     }
 

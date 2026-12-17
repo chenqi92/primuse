@@ -435,7 +435,7 @@ final class ListeningFeaturesTests: XCTestCase {
         let defaults = try makeDefaults()
         let library = MusicLibrary(storageDirectory: makeDirectory())
         let player = try makePlayer(library: library)
-        let titles = ["非常疑犯", "侯海洋基层风云", "冯天奇闹通州", "三言二拍"]
+        let titles = ["雾港疑案", "陈试声小镇风云", "王样例闹港湾", "纸船夜话"]
         let songs = (0..<8).map { index in
             var item = song("continue-layout-\(index)", genre: "Audiobook")
             item.albumTitle = titles[index / 2]
@@ -1754,7 +1754,7 @@ final class ListeningFeaturesTests: XCTestCase {
         let store = SpokenWordStore(storeURL: url)
         store.updateFolderTagSources([source])
         store.setFolderKind(.spokenWord, sourceID: source.id, path: "/Books")
-        let chapter = song("chapter", path: "/Books/Three Body/01.mp3")
+        let chapter = song("chapter", path: "/Books/Glass Harbor/01.mp3")
         let theme = song("theme", path: "/Books/OST/Disc 1/theme.mp3")
 
         let child = try XCTUnwrap(DirectoryFolderTag.forFolder(
@@ -1831,13 +1831,13 @@ final class ListeningFeaturesTests: XCTestCase {
         store.updateFolderTopologies([source.id: SpokenWordFolderTopology(
             fileParents: ["file-id": "range"],
             directoryParents: ["range": "book", "book": "root"],
-            names: ["range": "1-500", "book": "仙界篇", "file-id": "第1集.mp3"]
+            names: ["range": "1-500", "book": "港湾篇", "file-id": "第1集.mp3"]
         )])
-        XCTAssertEqual(SpokenWordBookItem(song: chapter).fileName, "仙界篇/1-500/第1集.mp3")
+        XCTAssertEqual(SpokenWordBookItem(song: chapter).fileName, "港湾篇/1-500/第1集.mp3")
         XCTAssertNotEqual(store.classificationSnapshot.itemFoldersRevision, before)
         // A scan index not loaded yet keeps the folders last reported.
         store.updateFolderTopologies([:])
-        XCTAssertEqual(SpokenWordBookItem(song: chapter).fileName, "仙界篇/1-500/第1集.mp3")
+        XCTAssertEqual(SpokenWordBookItem(song: chapter).fileName, "港湾篇/1-500/第1集.mp3")
     }
 
     func testCloudPodcastFolderCacheSurvivesRestartWithoutScanIndex() async throws {
@@ -1884,21 +1884,21 @@ final class ListeningFeaturesTests: XCTestCase {
         let now = Date()
         let books = SpokenWordBookGrouping.books(from: [
             SpokenWordBookItem(
-                id: "1", title: "01", albumTitle: "Dune", albumArtist: "Frank Herbert", duration: 600,
-                fileName: "/dune/01.mp3", sourceID: "s", position: 60, positionUpdatedAt: now
+                id: "1", title: "01", albumTitle: "Paper Orbit", albumArtist: "Kieran Vale", duration: 600,
+                fileName: "/orbit/01.mp3", sourceID: "s", position: 60, positionUpdatedAt: now
             ),
             SpokenWordBookItem(
-                id: "2", title: "01", albumTitle: "Emma", albumArtist: "Jane Austen", duration: 600,
-                fileName: "/emma/01.mp3", sourceID: "s", position: 60, positionUpdatedAt: now
+                id: "2", title: "01", albumTitle: "Harbor Letters", albumArtist: "Mira Sol", duration: 600,
+                fileName: "/harbor/01.mp3", sourceID: "s", position: 60, positionUpdatedAt: now
             ),
         ])
-        let dune = try XCTUnwrap(books.first { $0.items.contains { $0.id == "1" } })
-        let snapshot = SpokenWordLibrarySnapshot(books: books, archivedBookIDs: [dune.id])
-        XCTAssertEqual(snapshot.archived.map(\.id), [dune.id])
-        XCTAssertFalse(snapshot.allEntries.contains { $0.id == dune.id })
-        XCTAssertFalse(snapshot.inProgress.contains { $0.0.id == dune.id })
-        XCTAssertNotEqual(snapshot.nowListening?.id, dune.id)
-        XCTAssertNotNil(snapshot.entriesByID[dune.id])
+        let orbit = try XCTUnwrap(books.first { $0.items.contains { $0.id == "1" } })
+        let snapshot = SpokenWordLibrarySnapshot(books: books, archivedBookIDs: [orbit.id])
+        XCTAssertEqual(snapshot.archived.map(\.id), [orbit.id])
+        XCTAssertFalse(snapshot.allEntries.contains { $0.id == orbit.id })
+        XCTAssertFalse(snapshot.inProgress.contains { $0.0.id == orbit.id })
+        XCTAssertNotEqual(snapshot.nowListening?.id, orbit.id)
+        XCTAssertNotNil(snapshot.entriesByID[orbit.id])
     }
 
     func testBookmarksAndFinishedMarksPersistAndOldFilesStillLoad() throws {
@@ -3124,9 +3124,9 @@ extension ListeningFeaturesTests {
         let header = LyricLine(id: "title", timestamp: 0, text: "English Nights (Live) - The Travelers",
                               manualTranslation: .init(text: "用户写下的标题译文", languageCode: "zh-Hans", source: .localEditor))
         let lyrics = [header,
-                      LyricLine(id: "credit1", timestamp: 1, text: "Lyrics by: Christopher Alexander"),
-                      LyricLine(id: "credit2", timestamp: 2, text: "Produced by William Anderson"),
-                      LyricLine(id: "credit3", timestamp: 3, text: "Guitar solo: Michael Thompson"),
+                      LyricLine(id: "credit1", timestamp: 1, text: "Lyrics by: Kieran Vale"),
+                      LyricLine(id: "credit2", timestamp: 2, text: "Produced by Nora Sample"),
+                      LyricLine(id: "credit3", timestamp: 3, text: "Guitar solo: Mira Sol"),
                       LyricLine(id: "body", timestamp: 20, text: "今天我们一起走在回家的路上")]
         let result = try await service.prepare(
             lyrics: lyrics, targetLanguageCode: "zh-Hans", enabled: true,
@@ -3140,13 +3140,13 @@ extension ListeningFeaturesTests {
 
     func testLyricsPreparationKeepsForeignSungLinesAfterExcludingMetadata() async throws {
         let service = LyricsTranslationPreparer()
-        let lyrics = [LyricLine(id: "title", timestamp: 0, text: "全世界谁倾听你(Live)-林宥嘉(Yoga Lin)"),
-                      LyricLine(id: "credit", timestamp: 1, text: "作曲：ASKA"),
+        let lyrics = [LyricLine(id: "title", timestamp: 0, text: "晚风里的纸船(Live)-林测嘉(Tess Lin)"),
+                      LyricLine(id: "credit", timestamp: 1, text: "作曲：TESTORA"),
                       LyricLine(id: "chinese", timestamp: 10, text: "今天我们一起走在回家的路上"),
                       LyricLine(id: "english", timestamp: 20, text: "Small boats cross blue bays")]
         let result = try await service.prepare(
             lyrics: lyrics, targetLanguageCode: "zh-Hans", enabled: true,
-            songContext: .init(title: "全世界谁倾听你", artist: "林宥嘉")
+            songContext: .init(title: "晚风里的纸船", artist: "林测嘉")
         )
         XCTAssertEqual(result.groups.map(\.sourceLanguageCode), ["en"])
         XCTAssertEqual(result.groups.flatMap(\.candidates).map(\.id), ["english"])
@@ -3168,7 +3168,7 @@ extension ListeningFeaturesTests {
 
     func testLyricsPreparationExcludesProductionRolesWithEnglishNames() async throws {
         let service = LyricsTranslationPreparer()
-        let credits = ["配唱制作人：kent王健", "录音室：1803 Studio", "混音室：Hot Music Studio",
+        let credits = ["配唱制作人：tess王样例", "录音室：1803 Studio", "混音室：Hot Music Studio",
                        "制作团队：KingStar音乐社团", "企划营销：梦童娱乐"]
         let lyrics = credits.enumerated().map {
             LyricLine(id: "credit\($0.offset)", timestamp: 10 + Double($0.offset), text: $0.element)

@@ -8,16 +8,16 @@ import Testing
 @Suite("Album and artist search text in the search database", .serialized)
 struct LibraryCollectionSearchStoreTests {
     static let titles = [
-        "七里香", "七里香 ", "夜曲", "Moonlight", "moonlight", "Café live", "Cafe\u{301} live", "Other", "qlx live",
-        "Earth, Wind & Fire", "AC/DC", "周杰伦精选", "Ünïcode", "独立专辑名称", "Ångström", "第一季", "1999", "",
+        "灯塔夜", "灯塔夜 ", "晚风", "Moonlight", "moonlight", "Café live", "Cafe\u{301} live", "Other", "dty live",
+        "Paper, Salt & Glass", "XY/ZW", "陈试声精选", "Ünïcode", "独立专辑名称", "Ångström", "第一季", "1999", "",
     ]
     static let artists = [
-        "周杰伦", "周杰倫", "Artist", "Someone", "Else", "Earth, Wind & Fire", "Café", "Cafe\u{301}", "AC/DC",
-        "Beyond", "beyond", "", "王菲 / 那英", "Ólafur Arnalds",
+        "陈试声", "陳試聲", "Artist", "Someone", "Else", "Paper, Salt & Glass", "Café", "Cafe\u{301}", "XY/ZW",
+        "Testora", "testora", "", "王样例 / 孙示英", "Ólöf Testdóttir",
     ]
     static let queries = [
-        "七里", "qilixiang", "qlx", "zhoujielun", "zjl", "mnlt", "cafe", "café", "unmatched", "&", "wind", "fire earth",
-        "周杰伦", "  ", "ac/dc", "AC", "moon light", "1999", "o", "e", "第一", "dyj", "Ångström", "angstrom",
+        "灯塔", "dengtaye", "dty", "chenshisheng", "css", "mnlt", "cafe", "café", "unmatched", "&", "salt", "glass paper",
+        "陈试声", "  ", "xy/zw", "XY", "moon light", "1999", "o", "e", "第一", "dyj", "Ångström", "angstrom",
     ]
 
     static func albums(_ rng: inout CatalogTestRandom, count: Int, round: Int) -> [Album] {
@@ -236,11 +236,11 @@ struct LibraryCollectionSearchStoreTests {
         let store = try LibraryCollectionSearchStore.temporary()
         var kept: [Album] = []
         for round in 0..<30 {
-            var albums = (0..<45).map { Album(id: "t\(round)-\($0)", title: "Title \(round)-\($0) 七里香", artistName: "A\(round)") }
+            var albums = (0..<45).map { Album(id: "t\(round)-\($0)", title: "Title \(round)-\($0) 灯塔夜", artistName: "A\(round)") }
             if round % 7 == 0 { albums += kept }
             if round == 3 { kept = Array(albums.prefix(10)) }
             let artists = (0..<5).map { Artist(id: "x\(round)-\($0)", name: "Artist \(round)-\($0)") }
-            for query in ["qlx", "七里", "title"] {
+            for query in ["dty", "灯塔", "title"] {
                 let includePinyin = rng.chance(50)
                 let expected = reference.search(query: query, albums: albums, artists: artists, includePinyin: includePinyin)
                 let actual = try store.search(query: query, albums: albums, artists: artists, includePinyin: includePinyin)
@@ -254,11 +254,11 @@ struct LibraryCollectionSearchStoreTests {
 
     @Test("The App's literal-then-pinyin expectations hold")
     func literalThenPinyin() throws {
-        let albums = [Album(id: "literal", title: "qlx live"), Album(id: "pinyin", title: "七里香")]
+        let albums = [Album(id: "literal", title: "dty live"), Album(id: "pinyin", title: "灯塔夜")]
         let store = try LibraryCollectionSearchStore.temporary()
-        #expect(try store.search(query: "qlx", albums: albums, artists: [], includePinyin: false).albums.map(\.id) == ["literal"])
-        #expect(Set(try store.search(query: "qlx", albums: albums, artists: []).albums.map(\.id)) == ["literal", "pinyin"])
-        let warm = try store.search(query: "qlx", albums: albums, artists: [], includePinyin: false)
+        #expect(try store.search(query: "dty", albums: albums, artists: [], includePinyin: false).albums.map(\.id) == ["literal"])
+        #expect(Set(try store.search(query: "dty", albums: albums, artists: []).albums.map(\.id)) == ["literal", "pinyin"])
+        let warm = try store.search(query: "dty", albums: albums, artists: [], includePinyin: false)
         #expect(Set(warm.albums.map(\.id)) == ["literal", "pinyin"])
         #expect(store.preparationCount == 2)
     }

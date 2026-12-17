@@ -35,9 +35,9 @@ public enum SourceFileBrowserPolicy {
         public let entry: Entry
         /// 扩展名认出来的格式;`.m4b` 这类别名照 `AudioFormat.from(fileExtension:)` 归并。
         public let format: AudioFormat?
-        /// 同名的歌词文件(`稻香.lrc`、`稻香.ttml`…),按读取优先级排。
+        /// 同名的歌词文件(`纸船.lrc`、`纸船.ttml`…),按读取优先级排。
         public let lyrics: [Entry]
-        /// 同名的封面(`稻香.jpg`、`稻香-cover.png`)。
+        /// 同名的封面(`纸船.jpg`、`纸船-cover.png`)。
         public let cover: Entry?
     }
 
@@ -122,7 +122,7 @@ public enum SourceFileBrowserPolicy {
         listing.folders.sort(by: nameOrder)
         audio.sort(by: nameOrder)
 
-        // 一个歌词/封面只挂给同名的那一首;两首同名不同格式(稻香.flac、稻香.mp3)都显示它。
+        // 一个歌词/封面只挂给同名的那一首;两首同名不同格式(纸船.flac、纸船.mp3)都显示它。
         let stems = Dictionary(grouping: audio.indices) { stemKey(audio[$0].name) }
         var lyricsByAudio: [Int: [Entry]] = [:]
         var coverByAudio: [Int: Entry] = [:]
@@ -238,7 +238,7 @@ public enum SourceFileBrowserPolicy {
             return key.isEmpty ? "/" : key
         }
 
-        /// `/音乐/华语/稻香.flac` → `/音乐/华语`、`/音乐`、`/`;
+        /// `/音乐/华语/纸船.flac` → `/音乐/华语`、`/音乐`、`/`;
         /// S3 那种不带开头斜杠的 `Music/a.flac` → `Music`、`/`。
         static func enclosingFolders(of path: String) -> [String] {
             var folders: [String] = []

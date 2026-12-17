@@ -8,8 +8,8 @@ import Testing
 struct DiscoveryFeatureTableTests {
     // MARK: - Seeded library
 
-    static let albumTitles = ["Café", "CAFE\u{301}", "cafe", " Night ", "夜曲", "夜曲 ", "", "Ünïcode", "unicode", "Blue"]
-    static let artists = ["周杰伦", "周杰倫", "Beyond", "BEYOND", " beyond", "Ólafur", "olafur", "", "AC/DC"]
+    static let albumTitles = ["Café", "CAFE\u{301}", "cafe", " Night ", "晚风", "晚风 ", "", "Ünïcode", "unicode", "Blue"]
+    static let artists = ["陈试声", "陳試聲", "Testora", "TESTORA", " testora", "Ólöf", "olof", "", "XY/ZW"]
     static let genres = ["Pop", "pop; Rock", "Rock/Pop", "", "有声书", "Jazz, Blues", "Électro"]
     static let folders = ["Music/A", "music/a", "Music/Á", "", ".", "/", "Volumes/share/Rock", "a//b", "x/./y"]
 

@@ -799,7 +799,7 @@ final class CloudKVSSyncTests: XCTestCase {
 
     func testFavoriteBookFromICloudTriggersServerReconciliation() async throws {
         let liked = LibraryPinStorage.likedSongsPin
-        let book = QuickAccessPinReference(kind: .book, itemID: "book:三体\u{1F}刘慈欣")
+        let book = QuickAccessPinReference(kind: .book, itemID: "book:远湾纪事\u{1F}刘试文")
         let phone = try makeFavoritesDevice(defaults: defaults, pins: [liked])
         try await waitForCloudFavorites { $0.members[liked.id] != nil }
         let mac = try makeFavoritesDevice(pins: [liked])

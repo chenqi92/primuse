@@ -7,8 +7,8 @@ import Testing
 @Suite("Listening intents over the library catalog")
 struct ListeningCatalogStreamTests {
     private static let genres = ["Jazz", "Rock", "Pop", "华语流行", "Classical", "Electronic", "Hip-Hop", "Folk", "R&B", nil]
-    private static let artists = ["Ada", "Ben", "周杰伦", "The Night", "Carla", "Duo、Trio", "Various Artists"]
-    private static let albums = ["Blue Room", "Night Ferry", "夜曲", "Harbour", "Zero", "Live 1999", "Remasters"]
+    private static let artists = ["Ada", "Ben", "陈试声", "The Night", "Carla", "Duo、Trio", "Various Artists"]
+    private static let albums = ["Blue Room", "Night Ferry", "晚风", "Harbour", "Zero", "Live 1999", "Remasters"]
 
     private static func library(seed: UInt64) -> [Song] {
         var random = CatalogTestRandom(seed: seed)

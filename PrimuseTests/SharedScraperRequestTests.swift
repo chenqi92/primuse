@@ -1093,9 +1093,9 @@ final class SharedScraperRequestTests: XCTestCase {
         XCTAssertEqual(lookup("小海"), ["小海", "Singer"], "A title-only query keeps the song's artist")
         XCTAssertEqual(lookup("小海 (Live) singer"), ["小海 (Live)", "Singer"], "Artist suffix is matched case-insensitively")
         XCTAssertEqual(lookup("小海 (Live)"), ["小海 (Live)", "Singer"])
-        XCTAssertEqual(lookup("周杰伦 - 稻香 (Remix摇滚版)", artist: nil), ["稻香 (Remix摇滚版)", "周杰伦"])
-        XCTAssertEqual(lookup("调查中 - Live", artist: nil), ["调查中 - Live", nil])
-        XCTAssertEqual(MusicScraperService.searchQuery(title: "01. 调查中 (Live)【无损】", artist: "周深"), "调查中 (Live) 周深")
+        XCTAssertEqual(lookup("陈试声 - 纸船 (Remix摇滚版)", artist: nil), ["纸船 (Remix摇滚版)", "陈试声"])
+        XCTAssertEqual(lookup("寻光中 - Live", artist: nil), ["寻光中 - Live", nil])
+        XCTAssertEqual(MusicScraperService.searchQuery(title: "01. 寻光中 (Live)【无损】", artist: "林测"), "寻光中 (Live) 林测")
         XCTAssertEqual(lookup("别的歌 Singer"), ["别的歌", "Singer"])
         XCTAssertEqual(lookup("Other Artist - 别的歌"), ["别的歌", "Other Artist"])
         XCTAssertEqual(lookup("完全不同", artist: nil), ["完全不同", nil])
@@ -1135,7 +1135,7 @@ final class SharedScraperRequestTests: XCTestCase {
             case "/v1/lyrics/search" where items.contains(where: { $0.name == "artistName" }):
                 return .init(body: SharedScraperRequestTests.amllSearchBody([]))
             case "/v1/lyrics/search":
-                return .init(body: SharedScraperRequestTests.amllSearchBody([(7, "晴天", "周杰伦")]))
+                return .init(body: SharedScraperRequestTests.amllSearchBody([(7, "某首歌", "陈试声")]))
             case "/v1/lyrics/get" where items.first(where: { $0.name == "id" })?.value == "7":
                 return .init(body: SharedScraperRequestTests.amllLyricsBody(id: 7, lastLineEnd: "03:20.000"))
             default:
@@ -1146,7 +1146,7 @@ final class SharedScraperRequestTests: XCTestCase {
         let amll = AMLLScraper(session: fixture.session, requestExecutor: RequestExecutor())
         let manager = ScraperManager(scraperFactory: { _ in amll })
         // 曲库里写的是繁体歌手名：接口按歌手搜不到，只按歌名搜出来后本地认出是同一位。
-        let result = await manager.scrapeMetadata(title: "晴天", artist: "周杰倫", album: nil, duration: 269,
+        let result = await manager.scrapeMetadata(title: "某首歌", artist: "陳試聲", album: nil, duration: 269,
             needs: .init(metadata: false, cover: false, lyrics: true),
             settings: .init(sources: [.init(id: "amll", type: .amll, isEnabled: true, priority: 0)]))
         XCTAssertEqual(result.lyrics?.count, 2)
@@ -1157,10 +1157,10 @@ final class SharedScraperRequestTests: XCTestCase {
 
     func testAMLLAutomaticLookupPreservesRecordingVersionThroughManager() async {
         for (input, expected, artist) in [
-            ("01. 调查中 (Live)【无损】", "调查中 (Live)", "周深"),
-            ("周杰伦 - 稻香 (Remix摇滚版)", "稻香 (Remix摇滚版)", "周杰伦"),
-            ("调查中（Live）", "调查中（Live）", "周深"),
-            ("调查中 [Live]", "调查中 [Live]", "周深")
+            ("01. 寻光中 (Live)【无损】", "寻光中 (Live)", "林测"),
+            ("陈试声 - 纸船 (Remix摇滚版)", "纸船 (Remix摇滚版)", "陈试声"),
+            ("寻光中（Live）", "寻光中（Live）", "林测"),
+            ("寻光中 [Live]", "寻光中 [Live]", "林测")
         ] {
             let fixture = ScraperHTTPFixture { request in
                 let components = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
@@ -1184,12 +1184,12 @@ final class SharedScraperRequestTests: XCTestCase {
 
     func testAMLLLiveQueryDoesNotAcceptStudioLyricsThroughManager() async {
         let fixture = ScraperHTTPFixture { _ in
-            .init(body: Self.amllSearchBody([(7, "调查中", "周深")]))
+            .init(body: Self.amllSearchBody([(7, "寻光中", "林测")]))
         }
         defer { fixture.close() }
         let amll = AMLLScraper(session: fixture.session, requestExecutor: RequestExecutor())
         let manager = ScraperManager(scraperFactory: { _ in amll })
-        let result = await manager.scrapeMetadata(title: "调查中 (Live)", artist: "周深", album: nil, duration: 240,
+        let result = await manager.scrapeMetadata(title: "寻光中 (Live)", artist: "林测", album: nil, duration: 240,
             needs: .init(metadata: false, cover: false, lyrics: true),
             settings: .init(sources: [.init(id: "amll", type: .amll, isEnabled: true, priority: 0)]))
         XCTAssertNil(result.lyrics)
@@ -1222,18 +1222,18 @@ final class SharedScraperRequestTests: XCTestCase {
                 return .init(body: Self.amllLyricsBody(id: 7, lastLineEnd: "03:20.000"))
             }
             let hasArtist = components?.queryItems?.contains { $0.name == "artistName" } ?? false
-            return .init(body: Self.amllSearchBody(hasArtist ? [] : [(7, "晴天", "周杰伦")]))
+            return .init(body: Self.amllSearchBody(hasArtist ? [] : [(7, "某首歌", "陈试声")]))
         }
         defer { fixture.close() }
         let scraper = AMLLScraper(session: fixture.session, requestExecutor: RequestExecutor())
         let manager = ScraperManager(scraperFactory: { _ in scraper })
-        let automatic = try await scraper.fetchLyrics(title: "晴天", artist: "Jay Chou", album: nil, duration: 269)
+        let automatic = try await scraper.fetchLyrics(title: "某首歌", artist: "Sean Tester", album: nil, duration: 269)
         XCTAssertNil(automatic, "An unverified alias must not silently bypass automatic identity matching")
-        let candidates = await manager.manualLyricsCandidates(title: "晴天", artist: "Jay Chou", album: nil, duration: 269,
+        let candidates = await manager.manualLyricsCandidates(title: "某首歌", artist: "Sean Tester", album: nil, duration: 269,
             settings: .init(sources: [.init(id: "amll", type: .amll, isEnabled: true, priority: 0)]))
         XCTAssertEqual(candidates.count, 1)
-        XCTAssertEqual(candidates.first?.item.artist, "周杰伦")
-        XCTAssertEqual(candidates.first?.item.title, "晴天")
+        XCTAssertEqual(candidates.first?.item.artist, "陈试声")
+        XCTAssertEqual(candidates.first?.item.title, "某首歌")
         XCTAssertEqual(candidates.first?.item.externalId, "amll:7")
         XCTAssertEqual(candidates.first?.lyrics.count, 2)
         XCTAssertTrue(candidates.first?.lyrics.allSatisfy(\.isWordLevel) ?? false)
@@ -1781,21 +1781,21 @@ final class ScraperTitleOnlyMatchTests: XCTestCase {
     }
 
     func testVersionNoteKeepsTheOriginalSongFromMatching() {
-        let written = "The Final Countdown (&TEAM ver.)"
+        let written = "The Paper Countdown (&TEST ver.)"
         let cleaned = ScraperManager.cleanTitle(written)
         XCTAssertFalse(ScraperManager.isConfidentAutoMatch(
-            item("The Final Countdown"), title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
+            item("The Paper Countdown"), title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
         ))
         XCTAssertNil(ScraperManager.bestMatch(
-            in: [item("The Final Countdown")], title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
+            in: [item("The Paper Countdown")], title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
         ))
     }
 
     func testSameVersionNoteStillMatches() {
-        let written = "04. The Final Countdown（&TEAM Ver.）"
+        let written = "04. The Paper Countdown（&TEST Ver.）"
         let cleaned = ScraperManager.cleanTitle(written)
         XCTAssertTrue(ScraperManager.isConfidentAutoMatch(
-            item("The Final Countdown (&TEAM ver.)"), title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
+            item("The Paper Countdown (&TEST ver.)"), title: cleaned, artist: nil, durationMs: nil, writtenTitle: written
         ))
     }
 
@@ -1806,14 +1806,14 @@ final class ScraperTitleOnlyMatchTests: XCTestCase {
     }
 
     func testArtistEvidenceStillDecidesWhenPresent() {
-        let written = "The Final Countdown (&TEAM ver.)"
+        let written = "The Paper Countdown (&TEST ver.)"
         let cleaned = ScraperManager.cleanTitle(written)
         XCTAssertFalse(ScraperManager.isConfidentAutoMatch(
-            item("The Final Countdown", artist: "Europe"), title: cleaned, artist: "&TEAM", durationMs: nil,
+            item("The Paper Countdown", artist: "Harbor Band"), title: cleaned, artist: "&TEST", durationMs: nil,
             writtenTitle: written
         ))
         XCTAssertTrue(ScraperManager.isConfidentAutoMatch(
-            item("The Final Countdown (&TEAM ver.)", artist: "&TEAM"), title: cleaned, artist: "&TEAM",
+            item("The Paper Countdown (&TEST ver.)", artist: "&TEST"), title: cleaned, artist: "&TEST",
             durationMs: nil, writtenTitle: written
         ))
     }

@@ -26,7 +26,7 @@ final class HomeAudiobooksSelectionTests: XCTestCase {
 
     func testTheSameShelfIsResolvedOnceAndMatchesAFreshResolve() {
         let cache = ObservedDerivation<HomeAudiobooksSection.SelectionInputs, [SpokenWordLibrarySnapshot.Entry]>()
-        let shelf = snapshot(["Dune", "Emma", "Ulysses"])
+        let shelf = snapshot(["Dusk Ledger", "Ember Notes", "Undertow Sample"])
         let fresh = resolve(shelf, generation: nil, cache: cache)
 
         XCTAssertEqual(resolve(shelf, generation: 1, cache: cache), fresh)
@@ -40,8 +40,8 @@ final class HomeAudiobooksSelectionTests: XCTestCase {
 
     func testANewShelfGenerationIsResolvedAgain() {
         let cache = ObservedDerivation<HomeAudiobooksSection.SelectionInputs, [SpokenWordLibrarySnapshot.Entry]>()
-        XCTAssertEqual(resolve(snapshot(["Dune"]), generation: 1, cache: cache), ["Dune"])
-        let next = snapshot(["Dune", "Emma"])
+        XCTAssertEqual(resolve(snapshot(["Dusk Ledger"]), generation: 1, cache: cache), ["Dusk Ledger"])
+        let next = snapshot(["Dusk Ledger", "Ember Notes"])
         XCTAssertEqual(resolve(next, generation: 2, cache: cache), resolve(next, generation: nil, cache: cache))
         XCTAssertEqual(cache.computeCount, 2)
     }

@@ -5,13 +5,13 @@ import Testing
 struct LibraryInsightFilesTests {
     @Test func newAlbumDocumentHasTitleArtistReviewAndStyles() throws {
         let document = try #require(LibraryInsightNFO.updatedDocument(
-            existing: nil, kind: .album, title: "First Love", artist: "宇多田ヒカル",
+            existing: nil, kind: .album, title: "First Sample", artist: "試野うた",
             summary: "1999 年的出道专辑 & 代表作。", tags: ["J-Pop", "R&B"]
         ))
         #expect(document.hasPrefix("<?xml"))
         #expect(document.contains("<album>"))
-        #expect(document.contains("<title>First Love</title>"))
-        #expect(document.contains("<artist>宇多田ヒカル</artist>"))
+        #expect(document.contains("<title>First Sample</title>"))
+        #expect(document.contains("<artist>試野うた</artist>"))
         #expect(document.contains("<review>1999 年的出道专辑 &amp; 代表作。</review>"))
         #expect(document.contains("<style>R&amp;B</style>"))
         let read = try #require(LibraryInsightNFO.read(document, kind: .album))
@@ -73,11 +73,11 @@ struct LibraryInsightFilesTests {
 
     @Test func artistDocumentUsesBiography() throws {
         let document = try #require(LibraryInsightNFO.updatedDocument(
-            existing: nil, kind: .artist, title: "", artist: "Utada",
+            existing: nil, kind: .artist, title: "", artist: "Shino",
             summary: "Singer-songwriter.", tags: ["J-Pop"]
         ))
         #expect(document.contains("<artist>"))
-        #expect(document.contains("<name>Utada</name>"))
+        #expect(document.contains("<name>Shino</name>"))
         #expect(document.contains("<biography>Singer-songwriter.</biography>"))
         let read = try #require(LibraryInsightNFO.read(document, kind: .artist))
         #expect(read.summary == "Singer-songwriter.")
@@ -91,15 +91,15 @@ struct LibraryInsightFilesTests {
     }
 
     @Test func albumFolderNeedsAOneAlbumFolder() {
-        let tracks = ["/Music/Utada/First Love/01.flac", "/Music/Utada/First Love/02.flac"]
+        let tracks = ["/Music/Shino/First Sample/01.flac", "/Music/Shino/First Sample/02.flac"]
         #expect(LibraryInsightFolderPolicy.albumFolder(trackPaths: tracks, otherAlbumTrackPaths: [])
-            == "/Music/Utada/First Love")
+            == "/Music/Shino/First Sample")
         #expect(LibraryInsightFolderPolicy.albumFolder(
-            trackPaths: tracks, otherAlbumTrackPaths: ["/Music/Utada/First Love/bonus.flac"]
+            trackPaths: tracks, otherAlbumTrackPaths: ["/Music/Shino/First Sample/bonus.flac"]
         ) == nil)
         #expect(LibraryInsightFolderPolicy.albumFolder(
-            trackPaths: tracks, otherAlbumTrackPaths: ["/Music/Utada/Distance/01.flac"]
-        ) == "/Music/Utada/First Love")
+            trackPaths: tracks, otherAlbumTrackPaths: ["/Music/Shino/Second Sample/01.flac"]
+        ) == "/Music/Shino/First Sample")
 
         let discs = ["/Music/A/Box/CD1/01.flac", "/Music/A/Box/Disc 2/01.flac"]
         #expect(LibraryInsightFolderPolicy.albumFolder(trackPaths: discs, otherAlbumTrackPaths: []) == "/Music/A/Box")
@@ -112,37 +112,37 @@ struct LibraryInsightFilesTests {
 
     @Test func artistFolderMustBeNamedAfterTheArtist() {
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/Music/Utada/First Love", "/Music/Utada/Distance"], artistName: "utada"
-        ) == "/Music/Utada")
+            albumFolders: ["/Music/Shino/First Sample", "/Music/Shino/Second Sample"], artistName: "shino"
+        ) == "/Music/Shino")
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/Music/Utada"], artistName: "Utada"
-        ) == "/Music/Utada")
+            albumFolders: ["/Music/Shino"], artistName: "Shino"
+        ) == "/Music/Shino")
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/Music/First Love"], artistName: "Utada"
+            albumFolders: ["/Music/First Sample"], artistName: "Shino"
         ) == nil)
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/Music/Utada/A", "/Other/Utada/B"], artistName: "Utada"
+            albumFolders: ["/Music/Shino/A", "/Other/Shino/B"], artistName: "Shino"
         ) == nil)
-        #expect(LibraryInsightFolderPolicy.filePath(in: "/Music/Utada", kind: .artist) == "/Music/Utada/artist.nfo")
+        #expect(LibraryInsightFolderPolicy.filePath(in: "/Music/Shino", kind: .artist) == "/Music/Shino/artist.nfo")
     }
 
     /// A local source that is the artist's own folder: its albums sit at
     /// `/Album`, and the folder's name is not part of any path.
     @Test func pickedArtistFolderMatchesByItsOwnName() {
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/First Love", "/Distance"], artistName: "Utada", rootFolderName: "utada"
+            albumFolders: ["/First Sample", "/Second Sample"], artistName: "Shino", rootFolderName: "shino"
         ) == "/")
         #expect(LibraryInsightFolderPolicy.filePath(in: "/", kind: .artist) == "/artist.nfo")
         // Without the picked folder's name, or with another name, nothing is written.
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/First Love"], artistName: "Utada"
+            albumFolders: ["/First Sample"], artistName: "Shino"
         ) == nil)
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/First Love"], artistName: "Utada", rootFolderName: "Music"
+            albumFolders: ["/First Sample"], artistName: "Shino", rootFolderName: "Music"
         ) == nil)
         // Albums one level deeper still resolve to their own artist folder.
         #expect(LibraryInsightFolderPolicy.artistFolder(
-            albumFolders: ["/Utada/First Love"], artistName: "Utada", rootFolderName: "Music"
-        ) == "/Utada")
+            albumFolders: ["/Shino/First Sample"], artistName: "Shino", rootFolderName: "Music"
+        ) == "/Shino")
     }
 }

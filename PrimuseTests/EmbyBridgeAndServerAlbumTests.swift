@@ -182,11 +182,11 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                           "Items": [
                             {
                               "Id": 1974443814,
-                              "Name": "七里香",
-                              "Album": "七里香",
+                              "Name": "灯塔",
+                              "Album": "灯塔",
                               "AlbumId": 88001,
-                              "AlbumArtist": "周杰伦",
-                              "ArtistItems": [{"Name": "周杰伦", "Id": 6452}],
+                              "AlbumArtist": "陈试声",
+                              "ArtistItems": [{"Name": "陈试声", "Id": 6452}],
                               "RunTimeTicks": 2990000000.0,
                               "DateCreated": "2026-05-01 12:30:00",
                               "Path": "https://upstream.invalid/stream/1974443814.mp3",
@@ -220,10 +220,10 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                           "Items": [
                             {
                               "Id": 55001,
-                              "Name": "晴天",
-                              "Album": "叶惠美",
+                              "Name": "某首歌",
+                              "Album": "暮色航线",
                               "AlbumId": 77001,
-                              "ArtistItems": [{"Name": "周杰伦", "Id": 6452}],
+                              "ArtistItems": [{"Name": "陈试声", "Id": 6452}],
                               "RunTimeTicks": 2690000000.5,
                               "DateCreated": "2026-06-01T08:00:00.1234567Z",
                               "MediaSources": [{"Id": 9001, "Container": "flac", "Size": "31457280"}]
@@ -240,10 +240,10 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                       "Items": [
                         {
                           "Id": 1974443999,
-                          "Name": "夜曲",
-                          "Album": "十一月的萧邦",
+                          "Name": "晚风",
+                          "Album": "纸船集",
                           "AlbumId": 88002,
-                          "Artists": ["周杰伦"],
+                          "Artists": ["陈试声"],
                           "RunTimeTicks": 2260000000,
                           "Path": "https://upstream.invalid/stream/1974443999.flac"
                         }
@@ -260,14 +260,14 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
         XCTAssertNotNil(revision)
         let page = try await source.songCatalogPage(from: "/", offset: 0)
         XCTAssertEqual(page.songs.count, 1)
-        XCTAssertEqual(page.songs.first?.song.title, "晴天")
+        XCTAssertEqual(page.songs.first?.song.title, "某首歌")
         XCTAssertEqual(page.songs.first?.song.fileFormat, .flac)
         XCTAssertEqual(page.songs.first?.song.serverCatalogAlbum?.id, "77001")
 
         let favorites = try await source.fetchServerFavorites()
         XCTAssertEqual(favorites.itemIDs, ["1974443814"])
         let favSong = try XCTUnwrap(favorites.playableSongs["1974443814"])
-        XCTAssertEqual(favSong.title, "七里香")
+        XCTAssertEqual(favSong.title, "灯塔")
         XCTAssertEqual(favSong.serverCatalogAlbum?.id, "88001")
         XCTAssertEqual(favSong.isExternal, true)
         XCTAssertTrue(ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(favSong))
@@ -275,7 +275,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
         let playlists = try await source.fetchServerPlaylists { _ in }
         XCTAssertEqual(playlists.playlists.count, 1)
         let plSong = try XCTUnwrap(playlists.playlists.first?.playableSongs["1974443999"])
-        XCTAssertEqual(plSong.title, "夜曲")
+        XCTAssertEqual(plSong.title, "晚风")
         XCTAssertEqual(plSong.fileFormat, .flac)
         XCTAssertEqual(plSong.isExternal, true)
     }
@@ -326,7 +326,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                             return Self.jsonResponse(url: url, body: """
                             {
                               "Items": [
-                                {"Id": 9901, "Name": "范特西", "AlbumArtist": "周杰伦", "ProductionYear": 2001, "ChildCount": 3, "ImageTags": {"Primary": "tag1"}}
+                                {"Id": 9901, "Name": "月光练习曲", "AlbumArtist": "陈试声", "ProductionYear": 2001, "ChildCount": 3, "ImageTags": {"Primary": "tag1"}}
                               ]
                             }
                             """)
@@ -334,7 +334,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                         return Self.jsonResponse(url: url, body: """
                         {
                           "Items": [
-                            {"Id": 990102, "Name": "双截棍", "Album": "范特西", "AlbumId": 9901, "Artists": ["周杰伦"], "IndexNumber": 9, "RunTimeTicks": 1980000000}
+                            {"Id": 990102, "Name": "试听歌", "Album": "月光练习曲", "AlbumId": 9901, "Artists": ["陈试声"], "IndexNumber": 9, "RunTimeTicks": 1980000000}
                           ]
                         }
                         """)
@@ -347,9 +347,9 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                         return Self.jsonResponse(url: url, body: """
                         {
                           "Items": [
-                            {"Id": 990103, "Name": "安静", "Album": "范特西", "AlbumId": 9901, "Artists": ["周杰伦"], "IndexNumber": 10, "ParentIndexNumber": 1, "RunTimeTicks": 3340000000},
-                            {"Id": 990101, "Name": "爱在西元前", "Album": "范特西", "AlbumId": 9901, "Artists": ["周杰伦"], "IndexNumber": 1, "ParentIndexNumber": 1, "RunTimeTicks": 2340000000},
-                            {"Id": 990102, "Name": "双截棍", "Album": "范特西", "AlbumId": 9901, "Artists": ["周杰伦"], "IndexNumber": 9, "ParentIndexNumber": 1, "RunTimeTicks": 1980000000}
+                            {"Id": 990103, "Name": "某一首歌", "Album": "月光练习曲", "AlbumId": 9901, "Artists": ["陈试声"], "IndexNumber": 10, "ParentIndexNumber": 1, "RunTimeTicks": 3340000000},
+                            {"Id": 990101, "Name": "晚风里的纸船", "Album": "月光练习曲", "AlbumId": 9901, "Artists": ["陈试声"], "IndexNumber": 1, "ParentIndexNumber": 1, "RunTimeTicks": 2340000000},
+                            {"Id": 990102, "Name": "试听歌", "Album": "月光练习曲", "AlbumId": 9901, "Artists": ["陈试声"], "IndexNumber": 9, "ParentIndexNumber": 1, "RunTimeTicks": 1980000000}
                           ]
                         }
                         """)
@@ -359,15 +359,15 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
             }
         )
 
-        let payload = try await source.searchServerCatalog(query: "范特西", songLimit: 10, albumLimit: 5)
-        XCTAssertEqual(payload.songs.map(\.title), ["双截棍"])
+        let payload = try await source.searchServerCatalog(query: "月光练习曲", songLimit: 10, albumLimit: 5)
+        XCTAssertEqual(payload.songs.map(\.title), ["试听歌"])
         XCTAssertEqual(payload.albums.count, 1)
         XCTAssertEqual(payload.albums.first?.albumID, "9901")
-        XCTAssertEqual(payload.albums.first?.title, "范特西")
+        XCTAssertEqual(payload.albums.first?.title, "月光练习曲")
         XCTAssertEqual(payload.albums.first?.songCount, 3)
 
         let fullTracks = try await source.fetchServerAlbumSongs(albumID: "9901")
-        XCTAssertEqual(fullTracks.map(\.title), ["爱在西元前", "双截棍", "安静"])
+        XCTAssertEqual(fullTracks.map(\.title), ["晚风里的纸船", "试听歌", "某一首歌"])
     }
 
     // MARK: - 4. Emby 本地已收藏单曲不遮蔽 `/Search/Hints` 在线结果且保留完整远端专辑
@@ -421,7 +421,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                 }
                 if path.hasSuffix("/Users/u1/Items") {
                     // Case-sensitive Emby bridge: only responds to PascalCase `SearchTerm`, and `/Items` only knows the 1 locally favorited track.
-                    guard query("SearchTerm") == "周杰伦" else {
+                    guard query("SearchTerm") == "陈试声" else {
                         return Self.jsonResponse(url: url, body: #"{"Items":[],"TotalRecordCount":0}"#)
                     }
                     if query("IncludeItemTypes") == "MusicAlbum" {
@@ -430,23 +430,23 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                     return Self.jsonResponse(url: url, body: """
                     {
                       "Items": [
-                        {"Id": "1974443814", "Name": "晴天", "Album": "叶惠美", "AlbumId": "77001", "Artists": ["周杰伦"], "RunTimeTicks": 2690000000}
+                        {"Id": "1974443814", "Name": "某首歌", "Album": "暮色航线", "AlbumId": "77001", "Artists": ["陈试声"], "RunTimeTicks": 2690000000}
                       ],
                       "TotalRecordCount": 1
                     }
                     """)
                 }
                 if path.hasSuffix("/Search/Hints") {
-                    guard query("SearchTerm") == "周杰伦" else {
+                    guard query("SearchTerm") == "陈试声" else {
                         return Self.jsonResponse(url: url, body: #"{"SearchHints":[]}"#)
                     }
                     return Self.jsonResponse(url: url, body: """
                     {
                       "SearchHints": [
-                        {"ItemId": "1974443814", "Name": "晴天", "Type": "Audio", "Album": "叶惠美", "AlbumId": "77001", "Artists": ["周杰伦"], "RunTimeTicks": 2690000000},
-                        {"ItemId": "1974443815", "Name": "以父之名", "Type": "Audio", "Album": "叶惠美", "AlbumId": "77001", "Artists": ["周杰伦"], "RunTimeTicks": 3420000000},
-                        {"ItemId": "1974443816", "Name": "东风破", "Type": "Audio", "Album": "叶惠美", "AlbumId": "77001", "Artists": ["周杰伦"], "RunTimeTicks": 3150000000},
-                        {"ItemId": "77001", "Name": "叶惠美", "Type": "MusicAlbum", "AlbumArtist": "周杰伦", "ProductionYear": 2003, "ChildCount": 11, "PrimaryImageTag": "cov77"}
+                        {"ItemId": "1974443814", "Name": "某首歌", "Type": "Audio", "Album": "暮色航线", "AlbumId": "77001", "Artists": ["陈试声"], "RunTimeTicks": 2690000000},
+                        {"ItemId": "1974443815", "Name": "潮汐练习", "Type": "Audio", "Album": "暮色航线", "AlbumId": "77001", "Artists": ["陈试声"], "RunTimeTicks": 3420000000},
+                        {"ItemId": "1974443816", "Name": "河岸灯火", "Type": "Audio", "Album": "暮色航线", "AlbumId": "77001", "Artists": ["陈试声"], "RunTimeTicks": 3150000000},
+                        {"ItemId": "77001", "Name": "暮色航线", "Type": "MusicAlbum", "AlbumArtist": "陈试声", "ProductionYear": 2003, "ChildCount": 11, "PrimaryImageTag": "cov77"}
                       ],
                       "TotalRecordCount": 4
                     }
@@ -456,22 +456,22 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
             }
         )
 
-        // Seed MusicLibrary with ONLY 1 favorited `.flac` song from the 11-track album "叶惠美",
+        // Seed MusicLibrary with ONLY 1 favorited `.flac` song from the 11-track album "暮色航线",
         // while `/Search/Hints` returns the same item without container metadata (defaulting to `.mp3`).
         do {
             let library = MusicLibrary(storageDirectory: storageDir)
             let localFavID = await connector.hash("\(sourceID):/items/1974443814.flac")
             let localFavSong = Song(
                 id: localFavID,
-                title: "晴天",
-                albumTitle: "叶惠美",
-                artistName: "周杰伦",
-                albumArtistName: "周杰伦",
+                title: "某首歌",
+                albumTitle: "暮色航线",
+                artistName: "陈试声",
+                albumArtistName: "陈试声",
                 duration: 269,
                 fileFormat: .flac,
                 filePath: "/items/1974443814.flac",
                 sourceID: sourceID,
-                serverCatalogAlbum: ServerCatalogAlbumReference(id: "77001", taggedArtist: "周杰伦")
+                serverCatalogAlbum: ServerCatalogAlbumReference(id: "77001", taggedArtist: "陈试声")
             )
             library.addSongs([localFavSong], affectedSourceIDs: [sourceID])
             await library.waitForPendingIndex()
@@ -483,7 +483,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                 perSourceTimeout: .seconds(5)
             )
             service.search(
-                query: "周杰伦",
+                query: "陈试声",
                 sources: [musicSource],
                 connectorProvider: { _ in connector },
                 isLocalSongIndexed: { song in
@@ -522,7 +522,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
             }
 
             XCTAssertEqual(service.failedSourceCount, 0)
-            XCTAssertEqual(service.hits.map(\.song.title), ["以父之名", "东风破"])
+            XCTAssertEqual(service.hits.map(\.song.title), ["潮汐练习", "河岸灯火"])
             XCTAssertEqual(service.albumHits.map(\.albumID), ["77001"])
             XCTAssertEqual(service.albumHits.first?.songCount, 11)
             service.clear()
@@ -551,10 +551,10 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                     "status": "ok",
                     "searchResult3": {
                       "albums": [
-                        {"id": "netease/alb-77", "name": "叶惠美", "artists": ["周杰伦"], "songCount": 11, "year": 2003, "created": 1715000000}
+                        {"id": "netease/alb-77", "name": "暮色航线", "artists": ["陈试声"], "songCount": 11, "year": 2003, "created": 1715000000}
                       ],
                       "songs": [
-                        {"id": "netease/1974443815", "title": 1989, "album": "叶惠美", "albumId": "netease/alb-77", "artists": ["周杰伦"], "duration": 234.6, "suffix": "flac", "created": 1715000000}
+                        {"id": "netease/1974443815", "title": 1989, "album": "暮色航线", "albumId": "netease/alb-77", "artists": ["陈试声"], "duration": 234.6, "suffix": "flac", "created": 1715000000}
                       ]
                     }
                   }
@@ -569,9 +569,9 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                 let xml = """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <subsonic-response status="ok" version="1.16.1">
-                  <album id="netease/alb-77" name="叶惠美" artist="周杰伦" songCount="2">
-                    <song id="netease/1974443814" title="晴天" album="叶惠美" albumId="netease/alb-77" artist="周杰伦" track="3" discNumber="1" duration="269" suffix="flac"/>
-                    <song id="netease/1974443815" title="1989" album="叶惠美" albumId="netease/alb-77" artist="周杰伦" track="4" discNumber="1" duration="235" suffix="flac"/>
+                  <album id="netease/alb-77" name="暮色航线" artist="陈试声" songCount="2">
+                    <song id="netease/1974443814" title="某首歌" album="暮色航线" albumId="netease/alb-77" artist="陈试声" track="3" discNumber="1" duration="269" suffix="flac"/>
+                    <song id="netease/1974443815" title="1989" album="暮色航线" albumId="netease/alb-77" artist="陈试声" track="4" discNumber="1" duration="235" suffix="flac"/>
                   </album>
                 </subsonic-response>
                 """
@@ -599,17 +599,17 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
             albumCatalogStore: nil
         )
 
-        let payload = try await connector.searchServerCatalog(query: "周杰伦", songLimit: 10, albumLimit: 5)
+        let payload = try await connector.searchServerCatalog(query: "陈试声", songLimit: 10, albumLimit: 5)
         XCTAssertEqual(payload.songs.count, 1)
         XCTAssertEqual(payload.songs.first?.title, "1989")
-        XCTAssertEqual(payload.songs.first?.artistName, "周杰伦")
+        XCTAssertEqual(payload.songs.first?.artistName, "陈试声")
         XCTAssertEqual(payload.songs.first?.serverCatalogAlbum?.id, "netease/alb-77")
         XCTAssertEqual(SubsonicStreamResolver.songID(from: payload.songs.first?.filePath ?? ""), "netease/1974443815")
         XCTAssertEqual(payload.albums.map(\.albumID), ["netease/alb-77"])
         XCTAssertEqual(payload.albums.first?.songCount, 11)
 
         let albumSongs = try await connector.fetchServerAlbumSongs(albumID: "netease/alb-77")
-        XCTAssertEqual(albumSongs.map(\.title), ["晴天", "1989"])
+        XCTAssertEqual(albumSongs.map(\.title), ["某首歌", "1989"])
     }
 
     // MARK: - 6. SYQ 真机实网全链路验收（按环境变量显式开启，常规回归自动跳过）

@@ -133,10 +133,10 @@ struct LibraryCatalogNameSortKeysTests {
 
     @Test("Names the system comparison treats as the same get the same key: width, composed forms, ignorable controls")
     func equalKeys() {
-        #expect(LibrarySortKey.compare("\u{FF22}eyond", "Beyond") == .orderedSame)
-        #expect(LibrarySortKey.compare("Be\u{1}yond", "Beyond") == .orderedSame)
+        #expect(LibrarySortKey.compare("\u{FF34}estora", "Testora") == .orderedSame)
+        #expect(LibrarySortKey.compare("Te\u{1}stora", "Testora") == .orderedSame)
         #expect(LibrarySortKey.compare("e\u{301}", "\u{E9}") == .orderedSame)
-        #expect(LibrarySortKey.compare(" Beyond ", "Beyond") == .orderedSame)
+        #expect(LibrarySortKey.compare(" Testora ", "Testora") == .orderedSame)
         // 长名字只看前 256 个字符。
         let prefix = String(repeating: "a", count: LibrarySortKey.maximumScalars)
         #expect(LibrarySortKey.compare(prefix + "x", prefix + "y") == .orderedSame)

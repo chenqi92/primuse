@@ -22,7 +22,7 @@ struct ConnectorCatalogSyncStatePolicyTests {
             "hierarchy-folder:\(folderPath)": SourceSyncIndexedItem(
                 stableKey: "hierarchy-folder:\(folderPath)",
                 path: folderPath,
-                displayName: "三体",
+                displayName: "雾港",
                 parentPath: rootPath,
                 isDirectory: true,
                 size: 0,
@@ -90,7 +90,7 @@ struct ConnectorCatalogSyncStatePolicyTests {
         let authorItem = SourceSyncIndexedItem(
             stableKey: "hierarchy-folder:\(authorPath)",
             path: authorPath,
-            displayName: "刘慈欣",
+            displayName: "刘试欣",
             parentPath: rootPath,
             isDirectory: true,
             size: 0,
@@ -100,7 +100,7 @@ struct ConnectorCatalogSyncStatePolicyTests {
         let skippedFolderItem = SourceSyncIndexedItem(
             stableKey: "hierarchy-folder:\(skippedBookPath)",
             path: skippedBookPath,
-            displayName: "球状闪电",
+            displayName: "环形雷雨",
             parentPath: authorPath,
             isDirectory: true,
             size: 0,
@@ -160,7 +160,7 @@ struct ConnectorCatalogSyncStatePolicyTests {
         let walkedFolderItem = SourceSyncIndexedItem(
             stableKey: "hierarchy-folder:\(walkedBookPath)",
             path: walkedBookPath,
-            displayName: "三体",
+            displayName: "雾港",
             parentPath: rootPath,
             isDirectory: true,
             size: 0,
@@ -208,8 +208,8 @@ struct ConnectorCatalogSyncStatePolicyTests {
         #expect(!SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: .audiobookshelf, state: state))
         #expect(state.index["hierarchy-song:walked-ch1"] != nil)
         #expect(state.index["hierarchy-song:skipped-ch1"] != nil)
-        #expect(state.index["hierarchy-folder:\(skippedBookPath)"]?.displayName == "球状闪电")
-        #expect(state.index["hierarchy-folder:\(authorPath)"]?.displayName == "刘慈欣")
+        #expect(state.index["hierarchy-folder:\(skippedBookPath)"]?.displayName == "环形雷雨")
+        #expect(state.index["hierarchy-folder:\(authorPath)"]?.displayName == "刘试欣")
         #expect(state.index["hierarchy-song:gone-ch1"] == nil)
         #expect(state.cursors == ["/": "committed-cursor"])
         #expect(state.lastFullScanAt == previousFullScanAt)

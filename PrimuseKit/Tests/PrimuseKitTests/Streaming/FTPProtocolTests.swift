@@ -168,7 +168,7 @@ struct FTPProtocolTests {
     #if canImport(Darwin)
     @Test("GBK file names from servers without UTF8 round-trip through GB18030")
     func gb18030Names() throws {
-        let name = "周杰伦 - 晴天.mp3"
+        let name = "陈试声 - 某首歌.mp3"
         let encoded = try #require(FTPTextEncoding.gb18030.encode(name))
         #expect(String(data: encoded, encoding: .utf8) == nil)
         #expect(FTPTextEncoding.detect(encoded) == .gb18030)

@@ -92,7 +92,7 @@ struct ScraperStageRoutingPolicyTests {
 
     @Test("Response preview truncates multibyte Chinese and emoji cleanly without '?' or replacement characters")
     func responsePreviewTruncatesOnCharacterBoundary() {
-        let chinese = String(repeating: "夜曲周杰伦专辑十一月的萧邦", count: 30)
+        let chinese = String(repeating: "晚风陈试声专辑旧码头的纸船", count: 30)
         let raw = Data(chinese.utf8)
 
         // Slicing raw bytes at 200 cuts mid-UTF-8 scalar (200 % 3 == 2), where String(data:encoding:.utf8) fails.
@@ -110,6 +110,6 @@ struct ScraperStageRoutingPolicyTests {
         let trimmedPreview = ScraperStageRoutingPolicy.responsePreview(cutMidCharacter, maxCharacters: 200)
         #expect(trimmedPreview != "?")
         #expect(!trimmedPreview.contains("\u{FFFD}"))
-        #expect(trimmedPreview.hasPrefix("夜曲周杰伦"))
+        #expect(trimmedPreview.hasPrefix("晚风陈试声"))
     }
 }

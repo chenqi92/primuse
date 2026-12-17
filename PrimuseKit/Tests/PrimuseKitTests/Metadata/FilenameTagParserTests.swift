@@ -9,23 +9,23 @@ struct FilenameTagParserTests {
 
     @Test("Artist first splits on the first separator")
     func artistFirst() {
-        let tags = FilenameTagParser.parse("孙露 _ 一定要爱你 _ 2.mp3", pattern: .artistFirst)
-        #expect(tags.artist == "孙露")
-        #expect(tags.title == "一定要爱你")
+        let tags = FilenameTagParser.parse("孙样露 _ 纸船要回来 _ 2.mp3", pattern: .artistFirst)
+        #expect(tags.artist == "孙样露")
+        #expect(tags.title == "纸船要回来")
     }
 
     @Test("Title first uses the tail as artist")
     func titleFirst() {
-        let tags = FilenameTagParser.parse("一定要爱你 - 孙露.mp3", pattern: .titleFirst)
-        #expect(tags.artist == "孙露")
-        #expect(tags.title == "一定要爱你")
+        let tags = FilenameTagParser.parse("纸船要回来 - 孙样露.mp3", pattern: .titleFirst)
+        #expect(tags.artist == "孙样露")
+        #expect(tags.title == "纸船要回来")
     }
 
     @Test("Leading track number is stripped and returned")
     func trackAndTitle() {
-        let tags = FilenameTagParser.parse("01. 一定要爱你.mp3", pattern: .trackAndTitle)
+        let tags = FilenameTagParser.parse("01. 纸船要回来.mp3", pattern: .trackAndTitle)
         #expect(tags.trackNumber == 1)
-        #expect(tags.title == "一定要爱你")
+        #expect(tags.title == "纸船要回来")
     }
 
     @Test("Whole-name fallback keeps the stem")
@@ -45,14 +45,14 @@ struct FilenameTagParserTests {
 
     @Test("Parenthesised duplicate counters are dropped from the title")
     func stripsParenthesisedCounter() {
-        let tags = FilenameTagParser.parse("一定要爱你 (2).mp3", pattern: .titleOnly)
-        #expect(tags.title == "一定要爱你")
+        let tags = FilenameTagParser.parse("纸船要回来 (2).mp3", pattern: .titleOnly)
+        #expect(tags.title == "纸船要回来")
     }
 
     @Test("A bare `_ 2` suffix is dropped only when separated")
     func stripsSeparatedCounter() {
-        let tags = FilenameTagParser.parse("孙露 _ 一定要爱你 _ 2.mp3", pattern: .artistFirst)
-        #expect(tags.title == "一定要爱你")
+        let tags = FilenameTagParser.parse("孙样露 _ 纸船要回来 _ 2.mp3", pattern: .artistFirst)
+        #expect(tags.title == "纸船要回来")
     }
 
     @Test("Numeric titles like 1994 survive untouched")
@@ -63,8 +63,8 @@ struct FilenameTagParserTests {
 
     @Test("Path components and extensions are stripped")
     func normalizesStem() {
-        let tags = FilenameTagParser.parse("/music/孙露/吻到心伤透.mp3", pattern: .titleOnly)
-        #expect(tags.title == "吻到心伤透")
+        let tags = FilenameTagParser.parse("/music/孙样露/灯下等船来.mp3", pattern: .titleOnly)
+        #expect(tags.title == "灯下等船来")
     }
 
     // MARK: - 批量
@@ -72,9 +72,9 @@ struct FilenameTagParserTests {
     @Test("Suggests artistFirst when the head column is stable across files")
     func suggestsArtistFirst() {
         let pattern = FilenameTagParser.suggestedPattern(for: [
-            "孙露 _ 一定要爱你.mp3",
-            "孙露 _ 月满西楼.mp3",
-            "孙露 _ 千年缘.mp3",
+            "孙样露 _ 纸船要回来.mp3",
+            "孙样露 _ 月照纸船.mp3",
+            "孙样露 _ 千灯渡.mp3",
         ])
         #expect(pattern == .artistFirst)
     }
@@ -82,9 +82,9 @@ struct FilenameTagParserTests {
     @Test("Suggests titleFirst when the tail column is the stable one")
     func suggestsTitleFirst() {
         let pattern = FilenameTagParser.suggestedPattern(for: [
-            "A1 - 孙露.mp3",
-            "A2 - 孙露.mp3",
-            "A3 - 孙露.mp3",
+            "A1 - 孙样露.mp3",
+            "A2 - 孙样露.mp3",
+            "A3 - 孙样露.mp3",
         ])
         #expect(pattern == .titleFirst)
     }
@@ -101,20 +101,20 @@ struct FilenameTagParserTests {
     @Test("Neighbouring artists are ranked by frequency")
     func neighbouringArtistsRanking() {
         let artists = FilenameTagParser.neighbouringArtists(from: [
-            "孙露 _ 一定要爱你.mp3",
-            "雷婷 _ 丁香花.mp3",
-            "孙露 _ 月满西楼.mp3",
-            "孙露 _ 千年缘.mp3",
+            "孙样露 _ 纸船要回来.mp3",
+            "雷测 _ 白纸鸢.mp3",
+            "孙样露 _ 月照纸船.mp3",
+            "孙样露 _ 千灯渡.mp3",
         ])
-        #expect(artists.first == "孙露")
-        #expect(artists.contains("雷婷"))
+        #expect(artists.first == "孙样露")
+        #expect(artists.contains("雷测"))
     }
 
     // MARK: - 候选
 
     @Test("Candidates deduplicate across rules")
     func candidatesDeduplicate() {
-        let candidates = FilenameTagParser.candidates(for: "孙露 _ 一定要爱你 _ 2.mp3")
+        let candidates = FilenameTagParser.candidates(for: "孙样露 _ 纸船要回来 _ 2.mp3")
         let keys = Set(candidates.map { "\($0.tags.artist ?? "")·\($0.tags.title)" })
         #expect(keys.count == candidates.count)
     }

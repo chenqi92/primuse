@@ -11,9 +11,9 @@ struct QuickAccessCandidatePolicyTests {
     }
 
     private let items = [
-        Item(id: "b", title: "Blue Train", subtitle: "John Coltrane"),
-        Item(id: "a", title: "Kind of Blue", subtitle: "Miles Davis"),
-        Item(id: "c", title: "Giant Steps", subtitle: nil),
+        Item(id: "b", title: "Blue Paper Train", subtitle: "Kieran Vale"),
+        Item(id: "a", title: "Mostly Blue Sample", subtitle: "Miles Sample"),
+        Item(id: "c", title: "Paper Steps", subtitle: nil),
     ]
 
     private func filtered(pinned: Set<String>, query: String) -> [Item] {
@@ -53,7 +53,7 @@ struct QuickAccessCandidatePolicyTests {
     func matchesIgnoresCaseAndPadding() {
         #expect(QuickAccessCandidatePolicy.matches(query: "", fields: ["anything"]))
         #expect(QuickAccessCandidatePolicy.matches(query: "  ", fields: [nil]))
-        #expect(QuickAccessCandidatePolicy.matches(query: " TRAIN ", fields: ["Blue Train"]))
-        #expect(!QuickAccessCandidatePolicy.matches(query: "train", fields: [nil, "Giant Steps"]))
+        #expect(QuickAccessCandidatePolicy.matches(query: " TRAIN ", fields: ["Blue Paper Train"]))
+        #expect(!QuickAccessCandidatePolicy.matches(query: "train", fields: [nil, "Paper Steps"]))
     }
 }

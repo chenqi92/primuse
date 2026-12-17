@@ -68,7 +68,7 @@ final class SpokenWordCatalogBooksTests: XCTestCase {
         try Data("  \r\n".utf8).write(to: root.appendingPathComponent("desc.txt"))
         let abs = """
         ;ABMETADATA2
-        title=24个比利·比利战争
+        title=12个纸灯·纸灯夜话
 
         [DESCRIPTION]
         来自 metadata.abs 的有声书简介。
@@ -143,13 +143,13 @@ final class SpokenWordCatalogBooksTests: XCTestCase {
 
         let chapterURL = folder.appendingPathComponent("01-发刊词.m4a")
         try Data().write(to: chapterURL)
-        try Data("《24个比利》来自 desc.txt 的导读正文。".utf8).write(to: folder.appendingPathComponent("desc.txt"))
-        try Data("白夜剧场\r\n".utf8).write(to: folder.appendingPathComponent("reader.txt"))
+        try Data("《12个纸灯》来自 desc.txt 的导读正文。".utf8).write(to: folder.appendingPathComponent("desc.txt"))
+        try Data("纸船剧场\r\n".utf8).write(to: folder.appendingPathComponent("reader.txt"))
         let abs = """
         ;ABMETADATA2
-        title=【白夜剧场】24个比利·比利战争
-        subtitle=狂销千万册纪实经典，多重人格分裂的另类体验
-        authors=丹尼尔·凯斯
+        title=【纸船剧场】12个纸灯·纸灯夜话
+        subtitle=一部虚构的长篇样例，十二盏纸灯的夜间故事
+        authors=诺拉·示例
         publishedYear=2022
         genres=Audiobook, 灵异悬疑
         tags=人格分裂, 影视原著, 新品限免
@@ -163,10 +163,10 @@ final class SpokenWordCatalogBooksTests: XCTestCase {
         try Data(abs.utf8).write(to: folder.appendingPathComponent("metadata.abs"))
 
         let merged = try XCTUnwrap(SpokenWordBookIntroLoader.sidecarMetadata(nextTo: chapterURL))
-        XCTAssertEqual(merged.intro, "《24个比利》来自 desc.txt 的导读正文。")
-        XCTAssertEqual(merged.subtitle, "狂销千万册纪实经典，多重人格分裂的另类体验")
-        XCTAssertEqual(merged.authors, ["丹尼尔·凯斯"])
-        XCTAssertEqual(merged.narrators, ["白夜剧场"])
+        XCTAssertEqual(merged.intro, "《12个纸灯》来自 desc.txt 的导读正文。")
+        XCTAssertEqual(merged.subtitle, "一部虚构的长篇样例，十二盏纸灯的夜间故事")
+        XCTAssertEqual(merged.authors, ["诺拉·示例"])
+        XCTAssertEqual(merged.narrators, ["纸船剧场"])
         XCTAssertEqual(merged.publishedYear, 2022)
         XCTAssertEqual(merged.genres, ["Audiobook", "灵异悬疑"])
         XCTAssertEqual(merged.tags, ["人格分裂", "影视原著", "新品限免"])
@@ -191,18 +191,18 @@ final class SpokenWordCatalogBooksTests: XCTestCase {
                 switch url.path {
                 case "/api/libraries":
                     return response(Data(#"{"libraries":[]}"#.utf8))
-                case "/api/items/billy":
+                case "/api/items/ledger":
                     return response(Data(#"""
-                    {"id":"billy","libraryId":"lib","mediaType":"book",
-                     "media":{"metadata":{"title":"【白夜剧场】24个比利·比利战争",
-                                          "authors":[{"id":"a1","name":"丹尼尔·凯斯"}],
-                                          "narrators":["白夜剧场"],
+                    {"id":"ledger","libraryId":"lib","mediaType":"book",
+                     "media":{"metadata":{"title":"【纸船剧场】12个纸灯·纸灯夜话",
+                                          "authors":[{"id":"a1","name":"诺拉·示例"}],
+                                          "narrators":["纸船剧场"],
                                           "publishedYear":"2022",
                                           "genres":["Audiobook","灵异悬疑"]},
                               "audioFiles":[{"ino":"11","index":1,"duration":60,"metadata":{"filename":"01.m4a","ext":".m4a","size":100}}]},
                      "libraryFiles":[{"ino":"88","metadata":{"filename":"metadata.abs","relPath":"metadata.abs","size":120}}]}
                     """#.utf8))
-                case "/api/items/billy/file/88":
+                case "/api/items/ledger/file/88":
                     return response(Data(absBody.utf8))
                 default:
                     return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
@@ -222,10 +222,10 @@ final class SpokenWordCatalogBooksTests: XCTestCase {
             transport: transport
         )
 
-        let meta = try await source.bookMetadata(for: "/audiobookshelf/items/billy/files/11.m4a")
+        let meta = try await source.bookMetadata(for: "/audiobookshelf/items/ledger/files/11.m4a")
         let resolved = try XCTUnwrap(meta)
-        XCTAssertEqual(resolved.authors, ["丹尼尔·凯斯"])
-        XCTAssertEqual(resolved.narrators, ["白夜剧场"])
+        XCTAssertEqual(resolved.authors, ["诺拉·示例"])
+        XCTAssertEqual(resolved.narrators, ["纸船剧场"])
         XCTAssertEqual(resolved.publishedYear, 2022)
         XCTAssertEqual(resolved.genres, ["Audiobook", "灵异悬疑"])
         XCTAssertEqual(resolved.subtitle, "旁路副标题")

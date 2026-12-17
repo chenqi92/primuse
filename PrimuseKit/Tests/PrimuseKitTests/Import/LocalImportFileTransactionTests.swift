@@ -32,7 +32,7 @@ struct LocalImportFileTransactionTests {
                 try payload(index: index).write(to: source)
                 let proposedName: String
                 switch index % 5 {
-                case 0: proposedName = "第\(index)首-夜曲.wav"
+                case 0: proposedName = "第\(index)首-晚风.wav"
                 case 1: proposedName = "Cafe\u{301}-🎵-\(index).wav"
                 case 2: proposedName = String(repeating: "很长的名字", count: 40) + "-\(index).wav"
                 default: proposedName = "同名歌曲.wav"

@@ -22,12 +22,12 @@ struct LibraryCatalogSortParityTests {
             // 少量非 NFC 的 id:id 兜底要按 Swift 的字符串比较。
             if rng.chance(3) { songs[index].id = "id-e\u{301}-\(index)" }
             // 制造并列:同名、同年、同时长、同加入时间。
-            if rng.chance(20) { songs[index].title = rng.pick(["Intro", "intro", "晴天", "e\u{301}", "\u{E9}"]) }
+            if rng.chance(20) { songs[index].title = rng.pick(["Intro", "intro", "某首歌", "e\u{301}", "\u{E9}"]) }
             if rng.chance(15) { songs[index].dateAdded = Date(timeIntervalSinceReferenceDate: 1_000) }
             if rng.chance(15) { songs[index].duration = 200 }
-            if rng.chance(20) { songs[index].albumTitle = rng.pick(["Greatest Hits", "greatest hits", "叶惠美"]) }
+            if rng.chance(20) { songs[index].albumTitle = rng.pick(["Greatest Hits", "greatest hits", "晨光集"]) }
             // 字节不同、`localizedCompare` 判等的艺人名(全角、可忽略的控制字符)与同名艺人一组。
-            if rng.chance(12) { songs[index].artistName = rng.pick(["Beyond", "Ｂｅｙｏｎｄ", "Be\u{1}yond", "beyond"]) }
+            if rng.chance(12) { songs[index].artistName = rng.pick(["Testora", "Ｔｅｓｔｏｒａ", "Te\u{1}stora", "testora"]) }
             // 同一张专辑的同一碟、同一轨、同一标题;专辑 id 有组合字符的两种写法(Swift 判等)。
             if rng.chance(10) {
                 songs[index].albumTitle = "Greatest Hits"
@@ -59,7 +59,7 @@ struct LibraryCatalogSortParityTests {
             if rng.chance(30) { playCounts[song.id] = rng.int(0...5) }
             if rng.chance(25) { downloaded.insert(song.id) }
         }
-        let sourceNames = ["src-smb": "家里的 NAS", "src-nas": "Beyond 盘", "src-サーバ": "家里的 NAS"]
+        let sourceNames = ["src-smb": "家里的 NAS", "src-nas": "Testora 盘", "src-サーバ": "家里的 NAS"]
         var indexItems: [String: SourceSyncIndexedItem] = [:]
         for song in songs where song.sourceID == "src-webdav" && rng.chance(60) {
             indexItems["path:" + song.filePath + song.id] = SourceSyncIndexedItem(
@@ -179,7 +179,7 @@ struct LibraryCatalogSortParityTests {
         let byID = Dictionary(uniqueKeysWithValues: fixture.songs.map { ($0.id, $0) })
         for order in [LibrarySongSortOrder.artist, .artistDescending, .format, .yearDescending, .album, .fileName] {
             let expected = SongListSnapshotBuilder.build(songs: fixture.songs, order: order, sortValues: fixture.sortValues)
-            for text in ["beyond", "Same", "晴天"] {
+            for text in ["testora", "Same", "某首歌"] {
                 let query = try #require(LibraryFindPolicy.query(text))
                 let found = try catalog.songRowList(catalog.songRowList(order: order, scope: .everything), matching: query)
                 let ids = try catalog.songIDs(atRowids: Array(found.rowids)).map { $0 ?? "?" }

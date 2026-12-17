@@ -51,7 +51,7 @@ struct ServerSearchPolicyTests {
             sources: [disabledSongloft, webdav]
         ))
         #expect(ServerSearchAvailabilityPolicy.normalizedQuery("   \n ") == nil)
-        #expect(ServerSearchAvailabilityPolicy.normalizedQuery("  晴天  ") == "晴天")
+        #expect(ServerSearchAvailabilityPolicy.normalizedQuery("  某首歌  ") == "某首歌")
     }
 
     @Test("Per-source server search toggle enables or disables individual sources independently of global default")
@@ -159,11 +159,11 @@ struct ServerSearchPolicyTests {
                   "items": [
                     {
                       "id": "trk-9",
-                      "title": "夜曲",
+                      "title": "晚风",
                       "duration": 226,
                       "fileExtension": "flac",
-                      "artists": [{"artist": {"name": "周杰伦"}}],
-                      "album": {"id": "alb-1", "title": "十一月的萧邦"}
+                      "artists": [{"artist": {"name": "陈试声"}}],
+                      "album": {"id": "alb-1", "title": "纸船集"}
                     }
                   ]
                 }
@@ -182,15 +182,15 @@ struct ServerSearchPolicyTests {
             transport: transport
         )
 
-        let tracks = try await client.searchTracks(query: "夜曲", limit: 10)
+        let tracks = try await client.searchTracks(query: "晚风", limit: 10)
         #expect(tracks.count == 1)
         #expect(tracks.first?.id == "trk-9")
-        #expect(tracks.first?.title == "夜曲")
+        #expect(tracks.first?.title == "晚风")
 
         let searchReq = try #require(recorded.value.last)
         let items = URLComponents(url: try #require(searchReq.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
         #expect(searchReq.url?.path == "/api/tracks")
-        #expect(items.first(where: { $0.name == "search" })?.value == "夜曲")
+        #expect(items.first(where: { $0.name == "search" })?.value == "晚风")
         #expect(items.first(where: { $0.name == "take" })?.value == "10")
     }
 
@@ -229,8 +229,8 @@ struct ServerSearchPolicyTests {
                 } else if api == "SYNO.AudioStation.Song", method == "list" {
                     json = """
                     {"success":true,"data":{"total":1,"offset":0,"songs":[
-                      {"id":"music_77","title":"青花瓷","path":"/music/qhc.flac",
-                       "additional":{"song_tag":{"artist":"周杰伦","album":"我很忙"},
+                      {"id":"music_77","title":"灯塔","path":"/music/dt.flac",
+                       "additional":{"song_tag":{"artist":"陈试声","album":"某张专辑"},
                                      "song_audio":{"duration":239,"bitrate":950000,"frequency":44100,"filesize":30000000}}}
                     ]}}
                     """
@@ -251,16 +251,16 @@ struct ServerSearchPolicyTests {
             transport: transport
         )
 
-        let songs = try await client.searchSongs(keyword: "青花瓷", limit: 15)
+        let songs = try await client.searchSongs(keyword: "灯塔", limit: 15)
         #expect(songs.count == 1)
         #expect(songs.first?.id == "music_77")
-        #expect(songs.first?.makeSong(sourceID: "syno-1")?.title == "青花瓷")
+        #expect(songs.first?.makeSong(sourceID: "syno-1")?.title == "灯塔")
 
         let songCalls = recorded.value.filter { $0.url?.path.contains("song.cgi") == true }
         #expect(songCalls.count == 2)
         let secondQuery = URLComponents(url: try #require(songCalls.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
         #expect(secondQuery.first(where: { $0.name == "method" })?.value == "list")
-        #expect(secondQuery.first(where: { $0.name == "keyword" })?.value == "青花瓷")
+        #expect(secondQuery.first(where: { $0.name == "keyword" })?.value == "灯塔")
     }
 
     @Test("FnMusicServiceClient.searchTracks queries /search/track and caps results")

@@ -256,17 +256,17 @@ final class SearchExperienceUITests: XCTestCase {
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 25))
         field.tap()
-        field.typeText("夜曲\n")
+        field.typeText("晚风\n")
         let collapsed = app.buttons["search.reopen"]
         XCTAssertTrue(collapsed.waitForExistence(timeout: 5))
-        XCTAssertTrue(collapsed.label.contains("夜曲"))
+        XCTAssertTrue(collapsed.label.contains("晚风"))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertFalse(field.exists)
         attach(app, "search-standard-submitted")
         collapsed.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "夜曲")
+        XCTAssertEqual(field.value as? String, "晚风")
         attach(app, "search-standard-reopened")
     }
 
@@ -278,13 +278,13 @@ final class SearchExperienceUITests: XCTestCase {
         let field = app.textFields["minimal.search.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 25))
         field.tap()
-        field.typeText("夜曲\n")
+        field.typeText("晚风\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "夜曲")
+        XCTAssertEqual(field.value as? String, "晚风")
         attach(app, "search-minimal-submitted")
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "夜曲")
+        XCTAssertEqual(field.value as? String, "晚风")
         attach(app, "search-minimal-reopened")
         app.buttons["minimal.search.cancel"].tap()
         XCTAssertTrue(app.buttons["minimal.search"].waitForExistence(timeout: 5))

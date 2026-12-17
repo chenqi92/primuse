@@ -4,11 +4,11 @@ import Testing
 
 @Test func keepsSerializedArtistSuffixOutsideTheID3AlbumValue() {
     let metadata = ID3TextMetadataParser.parse(makeID3v24Tag([
-        textFrameV24("TALB", "闆ㄤ竴鐩翠笅\0ARTIST=寮犲"),
-        textFrameV24("TPE1", "张宇"),
+        textFrameV24("TALB", "鏌愬紶涓撹緫\0ARTIST=鏋楁"),
+        textFrameV24("TPE1", "林测"),
     ]))
-    #expect(metadata?.albumTitle == "雨一直下")
-    #expect(metadata?.artist == "张宇")
+    #expect(metadata?.albumTitle == "某张专辑")
+    #expect(metadata?.artist == "林测")
 }
 
 @Test func readsEveryID3v24GenreAndLegacyGenreReferences() throws {
@@ -117,17 +117,17 @@ func standardAlbumArtistOverridesCustomFieldsRegardlessOfOrder(customFirst: Bool
 
 @Test func parsesID3v23TextFramesWithoutAudioPayload() {
     let tag = makeID3v23Tag([
-        textFrame("TIT2", "夜空中最亮的星"),
-        textFrame("TPE1", "逃跑计划"),
-        textFrame("TALB", "世界"),
+        textFrame("TIT2", "夜空里的纸船"),
+        textFrame("TPE1", "测试乐团"),
+        textFrame("TALB", "纸船集"),
         textFrame("TRCK", "3/12"),
         textFrame("TYER", "2011"),
     ])
 
     let metadata = ID3TextMetadataParser.parse(tag)
-    #expect(metadata?.title == "夜空中最亮的星")
-    #expect(metadata?.artist == "逃跑计划")
-    #expect(metadata?.albumTitle == "世界")
+    #expect(metadata?.title == "夜空里的纸船")
+    #expect(metadata?.artist == "测试乐团")
+    #expect(metadata?.albumTitle == "纸船集")
     #expect(metadata?.trackNumber == 3)
     #expect(metadata?.year == 2011)
 }
@@ -143,12 +143,12 @@ func standardAlbumArtistOverridesCustomFieldsRegardlessOfOrder(customFirst: Bool
 }
 
 @Test func recoversUTF8TextWhenV24FrameSizeUsesCharacterCount() {
-    let title = malformedV24TextFrame("TIT2", "对面的女孩看过来")
-    let artist = textFrameV24("TPE1", "任贤齐")
+    let title = malformedV24TextFrame("TIT2", "河对岸的灯亮起来")
+    let artist = textFrameV24("TPE1", "任样齐")
     let metadata = ID3TextMetadataParser.parse(makeID3v24Tag([title, artist]))
 
-    #expect(metadata?.title == "对面的女孩看过来")
-    #expect(metadata?.artist == "任贤齐")
+    #expect(metadata?.title == "河对岸的灯亮起来")
+    #expect(metadata?.artist == "任样齐")
     #expect(!MediaMetadataTextRepair.isSuspicious(metadata?.title))
 }
 
@@ -185,14 +185,14 @@ func standardAlbumArtistOverridesCustomFieldsRegardlessOfOrder(customFirst: Bool
     let gb18030 = legacyTextFrame("TIT2", bytes: [0xD6, 0xD0, 0xCE, 0xC4])
     let big5 = legacyTextFrame(
         "TPE1",
-        bytes: [0xA7, 0x69, 0xA5, 0xD5, 0xAE, 0xF0, 0xB2, 0x79]
+        bytes: [0xAF, 0xC8, 0xB2, 0xEE, 0xAE, 0xF0, 0xB2, 0x79]
     )
-    let latin1 = legacyTextFrame("TALB", bytes: [0x42, 0x6A, 0xF6, 0x72, 0x6B])
+    let latin1 = legacyTextFrame("TALB", bytes: [0x54, 0x6A, 0xF6, 0x72, 0x6B])
     let metadata = ID3TextMetadataParser.parse(makeID3v23Tag([gb18030, big5, latin1]))
 
     #expect(metadata?.title == "中文")
-    #expect(metadata?.artist == "告白氣球")
-    #expect(metadata?.albumTitle == "Björk")
+    #expect(metadata?.artist == "紙船氣球")
+    #expect(metadata?.albumTitle == "Tjörk")
 }
 
 @Test func parsesFourByteGB18030ScalarWithoutGuessingValidUTF8() {
@@ -213,16 +213,16 @@ func standardAlbumArtistOverridesCustomFieldsRegardlessOfOrder(customFirst: Bool
 @Test func parsesLegacyID3v1TailFromIndependentRawBytes() {
     let tag = makeID3v1Tag(
         title: [0xD6, 0xD0, 0xCE, 0xC4],
-        artist: [0xA7, 0x69, 0xA5, 0xD5, 0xAE, 0xF0, 0xB2, 0x79],
-        album: [0x42, 0x6A, 0xF6, 0x72, 0x6B],
+        artist: [0xAF, 0xC8, 0xB2, 0xEE, 0xAE, 0xF0, 0xB2, 0x79],
+        album: [0x54, 0x6A, 0xF6, 0x72, 0x6B],
         year: Array("1998".utf8),
         track: 7
     )
     let metadata = ID3TextMetadataParser.parse(Data(repeating: 0xAA, count: 256) + tag)
 
     #expect(metadata?.title == "中文")
-    #expect(metadata?.artist == "告白氣球")
-    #expect(metadata?.albumTitle == "Björk")
+    #expect(metadata?.artist == "紙船氣球")
+    #expect(metadata?.albumTitle == "Tjörk")
     #expect(metadata?.year == 1998)
     #expect(metadata?.trackNumber == 7)
 }

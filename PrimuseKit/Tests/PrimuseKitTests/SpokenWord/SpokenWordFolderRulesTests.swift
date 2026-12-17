@@ -10,10 +10,10 @@ struct SpokenWordFolderRulesTests {
 
     @Test("Keys round-trip and can never be mistaken for a song id")
     func keys() {
-        let key = SpokenWordFolderTag.overrideKey(sourceID: "nas", path: "/Books/三体")
+        let key = SpokenWordFolderTag.overrideKey(sourceID: "nas", path: "/Books/雾港")
         #expect(SpokenWordFolderTag.isFolderKey(key))
         #expect(SpokenWordFolderTag.parse(overrideKey: key)?.sourceID == "nas")
-        #expect(SpokenWordFolderTag.parse(overrideKey: key)?.path == "/Books/三体")
+        #expect(SpokenWordFolderTag.parse(overrideKey: key)?.path == "/Books/雾港")
         #expect(SpokenWordFolderTag.parse(overrideKey: "a1b2c3") == nil)
         #expect(!SpokenWordFolderTag.isFolderKey("a1b2c3"))
         #expect(SpokenWordFolderTag.parse(overrideKey: SpokenWordFolderTag.overrideKey(sourceID: "", path: "/x")) == nil)
@@ -73,7 +73,7 @@ struct SpokenWordFolderRulesTests {
         ])
         let rules = SpokenWordFolderRules(folderTags: tags, sources: [descriptor("nas", .smb)])
         #expect(rules.kind(sourceID: "nas", filePath: "/Books/01.mp3") == .spokenWord)
-        #expect(rules.kind(sourceID: "nas", filePath: "/Books/Three Body/Disc 1/01.mp3") == .spokenWord)
+        #expect(rules.kind(sourceID: "nas", filePath: "/Books/Fog Harbor/Disc 1/01.mp3") == .spokenWord)
         #expect(rules.kind(sourceID: "nas", filePath: "/Books/Soundtrack/01.mp3") == .music)
         #expect(rules.kind(sourceID: "nas", filePath: "/Books/Soundtrack/Deluxe/02.flac") == .music)
         #expect(rules.kind(sourceID: "nas", filePath: "/Books/Soundtrack2/01.mp3") == .spokenWord)
@@ -121,8 +121,8 @@ struct SpokenWordFolderRulesTests {
     @Test("On an item-id cloud drive a music subfolder stops the parent tag at every depth below it")
     func cloudMusicSubfolder() {
         let topology = SpokenWordFolderTopology(
-            fileParents: ["ch1": "santi", "intro": "books", "ost1": "ost", "ost2": "bonus"],
-            directoryParents: ["santi": "books", "ost": "books", "bonus": "ost", "books": "root"]
+            fileParents: ["ch1": "wugang", "intro": "books", "ost1": "ost", "ost2": "bonus"],
+            directoryParents: ["wugang": "books", "ost": "books", "bonus": "ost", "books": "root"]
         )
         let kinds = topology.fileKinds(in: ["books": .spokenWord, "ost": .music])
         #expect(kinds == ["ch1": .spokenWord, "intro": .spokenWord, "ost1": .music, "ost2": .music])
@@ -132,7 +132,7 @@ struct SpokenWordFolderRulesTests {
     @Test("A folder without its own tag shows the nearest tagged parent, by path or by the folders passed")
     func tagStateFollowsNearestParent() {
         let tags: [String: ListeningContentKind] = ["/Books/": .spokenWord, "/Books/OST": .music]
-        let child = SpokenWordFolderTagState.resolve(path: "/Books/Three Body", ancestors: [], sourceType: .smb, tags: tags)
+        let child = SpokenWordFolderTagState.resolve(path: "/Books/Fog Harbor", ancestors: [], sourceType: .smb, tags: tags)
         #expect(child == SpokenWordFolderTagState(own: nil, inherited: .spokenWord, inheritedFrom: "/Books/"))
         #expect(child.kind == .spokenWord)
         #expect(child.followsParent)
@@ -162,21 +162,21 @@ struct SpokenWordFolderRulesTests {
             "books-id": .spokenWord, SpokenWordFolderTag.libraryPath(libraryID: "books-id"): .podcast,
         ]
         let cloudChild = SpokenWordFolderTagState.resolve(
-            path: "santi-id", ancestors: ["/", "books-id"], sourceType: .googleDrive, tags: cloudTags
+            path: "wugang-id", ancestors: ["/", "books-id"], sourceType: .googleDrive, tags: cloudTags
         )
         #expect(cloudChild.inheritedFrom == "books-id")
         #expect(cloudChild.kind == .spokenWord)
         #expect(SpokenWordFolderTagState.resolve(
-            path: "santi-id", ancestors: ["/", "music-id"], sourceType: .googleDrive, tags: cloudTags
+            path: "wugang-id", ancestors: ["/", "music-id"], sourceType: .googleDrive, tags: cloudTags
         ) == SpokenWordFolderTagState(own: nil))
         // 整个源标成有声(根)覆盖一切,但比任何目录都远。
         let wholeSource = SpokenWordFolderTagState.resolve(
-            path: "santi-id", ancestors: ["/", "books-id"], sourceType: .googleDrive,
+            path: "wugang-id", ancestors: ["/", "books-id"], sourceType: .googleDrive,
             tags: ["/": .podcast, "books-id": .spokenWord]
         )
         #expect(wholeSource.inheritedFrom == "books-id")
         #expect(SpokenWordFolderTagState.resolve(
-            path: "santi-id", ancestors: [], sourceType: .googleDrive, tags: ["/": .podcast]
+            path: "wugang-id", ancestors: [], sourceType: .googleDrive, tags: ["/": .podcast]
         ).inheritedFrom == "/")
     }
 
@@ -259,7 +259,7 @@ struct SpokenWordFolderRulesTests {
     @Test("Songs under a tagged folder match; siblings and look-alike names do not")
     func matching() {
         let rules = SpokenWordFolderRules(folders: ["nas": ["/Books"]], sources: [descriptor("nas", .smb)])
-        #expect(rules.containsSong(sourceID: "nas", filePath: "/Books/Three Body/01.mp3"))
+        #expect(rules.containsSong(sourceID: "nas", filePath: "/Books/Fog Harbor/01.mp3"))
         #expect(rules.containsSong(sourceID: "nas", filePath: "/Books/intro.mp3"))
         #expect(!rules.containsSong(sourceID: "nas", filePath: "/Music/song.flac"))
         #expect(!rules.containsSong(sourceID: "nas", filePath: "/Books2/x.mp3"))
@@ -314,25 +314,25 @@ struct SpokenWordFolderRulesTests {
 
     @Test("Files under a tagged cloud folder match through every level of subfolder; siblings do not")
     func cloudFolderTopology() {
-        // root(扫描目录) ─┬─ books ─┬─ 三体 ── ch1.mp3, ch2.mp3
+        // root(扫描目录) ─┬─ books ─┬─ 雾港 ── ch1.mp3, ch2.mp3
         //                 │         └─ intro.mp3
         //                 └─ music ── song.flac, loose.mp3 直接在 root 下
         let index = [
             item("books", parent: "root", directory: true),
-            item("santi", parent: "books", directory: true),
+            item("wugang", parent: "books", directory: true),
             item("music", parent: "root", directory: true),
-            item("ch1", parent: "santi", directory: false),
-            item("ch2", parent: "santi", directory: false),
+            item("ch1", parent: "wugang", directory: false),
+            item("ch2", parent: "wugang", directory: false),
             item("intro", parent: "books", directory: false),
             item("song", parent: "music", directory: false),
             item("loose", parent: "root", directory: false),
         ].reduce(into: [String: SourceSyncIndexedItem]()) { $0[$1.stableKey] = $1 }
         let topology = SpokenWordFolderTopology(syncIndex: index)
-        #expect(topology.directoryParents == ["books": "root", "santi": "books", "music": "root"])
+        #expect(topology.directoryParents == ["books": "root", "wugang": "books", "music": "root"])
         #expect(topology.files(inside: ["books"]) == ["ch1", "ch2", "intro"])
-        #expect(topology.files(inside: ["santi"]) == ["ch1", "ch2"])
+        #expect(topology.files(inside: ["wugang"]) == ["ch1", "ch2"])
         #expect(topology.files(inside: ["root"]) == ["ch1", "ch2", "intro", "song", "loose"])
-        #expect(topology.files(inside: ["santi", "music"]) == ["ch1", "ch2", "song"])
+        #expect(topology.files(inside: ["wugang", "music"]) == ["ch1", "ch2", "song"])
         #expect(topology.files(inside: []).isEmpty)
         #expect(topology.files(inside: ["unknown-folder"]).isEmpty)
 
@@ -366,23 +366,23 @@ struct SpokenWordFolderRulesTests {
     @Test("Scanned folders reach book grouping by name; the whole source is no folder")
     func cloudScanRootNames() {
         let roots = SpokenWordFolderTopology.scanRootNames(
-            scannedDirectories: ["/", "", "d-santi", "d-gui"],
-            displayNames: ["d-santi": " 三体 ", "d-other": "别的"]
+            scannedDirectories: ["/", "", "d-wugang", "d-huang"],
+            displayNames: ["d-wugang": " 雾港 ", "d-other": "别的"]
         )
-        #expect(roots == ["d-santi": "三体", "d-gui": ""])
+        #expect(roots == ["d-wugang": "雾港", "d-huang": ""])
 
         let topology = SpokenWordFolderTopology(
-            fileParents: ["f": "d-santi", "g": "d-gui"],
+            fileParents: ["f": "d-wugang", "g": "d-huang"],
             directoryParents: [:],
             names: ["f": "01.mp3", "g": "01.mp3"],
             rootNames: roots
         )
         #expect(topology.bookItemFolders.rootNames == roots)
         var cache: [String: String] = [:]
-        #expect(topology.bookItemFolders.path(ofFile: "f", directoryPaths: &cache) == "三体/01.mp3")
-        #expect(topology.bookItemFolders.path(ofFile: "g", directoryPaths: &cache) == "d-gui/01.mp3")
+        #expect(topology.bookItemFolders.path(ofFile: "f", directoryPaths: &cache) == "雾港/01.mp3")
+        #expect(topology.bookItemFolders.path(ofFile: "g", directoryPaths: &cache) == "d-huang/01.mp3")
         // Classification never needed the roots' names.
-        #expect(topology.files(inside: ["d-santi"]) == ["f"])
+        #expect(topology.files(inside: ["d-wugang"]) == ["f"])
     }
 
     @Test("A server library tag matches by the library id stamped on the song, never by path")

@@ -32,16 +32,16 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
     /// 别的设备上的三条记录,歌曲 ID 本机都没有。
     private func makeFixture(_ name: String) async throws -> Fixture {
         let orig = Song(
-            id: "ios-orig", title: "SUIATSU", albumTitle: "SUIATSU", artistName: "Stray Kids",
-            duration: 190, fileFormat: .flac, filePath: "/Music/Stray Kids/01.flac", sourceID: Self.sourceA
+            id: "ios-orig", title: "TAMESHI", albumTitle: "TAMESHI", artistName: "Paper Satellites",
+            duration: 190, fileFormat: .flac, filePath: "/Music/Paper Satellites/01.flac", sourceID: Self.sourceA
         )
         let deep = Song(
-            id: "ios-deep", title: "SUIATSU (Deep Version)", albumTitle: "SUIATSU", artistName: "Stray Kids",
-            duration: 225, fileFormat: .flac, filePath: "/Music/Stray Kids/06.flac", sourceID: Self.sourceA
+            id: "ios-deep", title: "TAMESHI (Deep Version)", albumTitle: "TAMESHI", artistName: "Paper Satellites",
+            duration: 225, fileFormat: .flac, filePath: "/Music/Paper Satellites/06.flac", sourceID: Self.sourceA
         )
         let boost = Song(
-            id: "ios-boost", title: "SUIATSU (Boost Version)", albumTitle: "SUIATSU", artistName: "Stray Kids",
-            duration: 165, fileFormat: .flac, filePath: "/Music/Stray Kids/07.flac", sourceID: Self.sourceA
+            id: "ios-boost", title: "TAMESHI (Boost Version)", albumTitle: "TAMESHI", artistName: "Paper Satellites",
+            duration: 165, fileFormat: .flac, filePath: "/Music/Paper Satellites/07.flac", sourceID: Self.sourceA
         )
         let untagged = Song(
             id: "ios-untagged", title: "08", albumTitle: nil, artistName: nil,
@@ -60,8 +60,8 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
             library: library,
             songs: songs,
             boostEntry: PlayHistoryStore.Entry(
-                songID: "mac-boost-id", songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids",
-                albumTitle: "SUIATSU", playedAt: now, listenedSec: 160, sourceID: Self.sourceA,
+                songID: "mac-boost-id", songTitle: "TAMESHI (Boost Version)", artistName: "Paper Satellites",
+                albumTitle: "TAMESHI", playedAt: now, listenedSec: 160, sourceID: Self.sourceA,
                 content: .init(kind: .music, filePath: "/MacOnly/07.flac", sourceID: Self.sourceA)
             ),
             pathOnlyEntry: PlayHistoryStore.Entry(
@@ -81,15 +81,15 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
         let legacyJSON = Data("""
         {
           "songID": "mac-legacy",
-          "songTitle": "SUIATSU (Boost Version)",
-          "artistName": "Stray Kids",
-          "albumTitle": "SUIATSU",
+          "songTitle": "TAMESHI (Boost Version)",
+          "artistName": "Paper Satellites",
+          "albumTitle": "TAMESHI",
           "playedAt": 1795700000,
           "listenedSec": 165,
           "sourceID": "primuse.appleMusic.system",
           "content": {
             "kind": "music",
-            "filePath": "/Music/SUIATSU/07.flac",
+            "filePath": "/Music/TAMESHI/07.flac",
             "sourceID": "primuse.appleMusic.system"
           }
         }
@@ -99,12 +99,12 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
         let decoded = try decoder.decode(PlayHistoryStore.Entry.self, from: legacyJSON)
         XCTAssertNil(decoded.content?.duration)
         XCTAssertEqual(decoded.listeningEvent.sourceID, "primuse.appleMusic.system")
-        XCTAssertEqual(decoded.listeningEvent.filePath, "/Music/SUIATSU/07.flac")
+        XCTAssertEqual(decoded.listeningEvent.filePath, "/Music/TAMESHI/07.flac")
 
         let store = try makeStore("history-duration")
         let song = Song(
-            id: "mac-boost", title: "SUIATSU (Boost Version)", albumTitle: "SUIATSU", artistName: "Stray Kids",
-            duration: 165, fileFormat: .flac, filePath: "/Music/SUIATSU/07.flac", sourceID: Self.sourceA
+            id: "mac-boost", title: "TAMESHI (Boost Version)", albumTitle: "TAMESHI", artistName: "Paper Satellites",
+            duration: 165, fileFormat: .flac, filePath: "/Music/TAMESHI/07.flac", sourceID: Self.sourceA
         )
         store.record(song: song, startedAt: Date(timeIntervalSince1970: 1_795_700_100), listenedSec: 160)
         store.flush()
@@ -114,7 +114,7 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(entry.content?.duration, 165)
         XCTAssertEqual(entry.listeningEvent.songDuration, 165)
         XCTAssertEqual(entry.listeningEvent.sourceID, Self.sourceA)
-        XCTAssertEqual(entry.listeningEvent.filePath, "/Music/SUIATSU/07.flac")
+        XCTAssertEqual(entry.listeningEvent.filePath, "/Music/TAMESHI/07.flac")
     }
 
     /// 放掉之后内存里那张表是空的、内存那一路答不了(返回 nil):答得与装着时一样,只能是从目录答的。
@@ -244,12 +244,12 @@ final class PlayHistoryResolutionTests: LibraryReleasedTwinTestCase {
     /// 车机的排行榜用补认出来的本机副本:别的设备上播的歌也能点开播。
     func testCarPlayRankingPlaysTheLocalCopyOfAnotherDevicesPlay() {
         let local = Song(
-            id: "ios-boost", title: "SUIATSU (Boost Version)", albumTitle: "SUIATSU", artistName: "Stray Kids",
-            duration: 165, fileFormat: .flac, filePath: "/Music/Stray Kids/07.flac", sourceID: Self.sourceA
+            id: "ios-boost", title: "TAMESHI (Boost Version)", albumTitle: "TAMESHI", artistName: "Paper Satellites",
+            duration: 165, fileFormat: .flac, filePath: "/Music/Paper Satellites/07.flac", sourceID: Self.sourceA
         )
         let play = HomeListeningEvent(
             songID: "mac-boost-id", playedAt: Date(timeIntervalSince1970: 1_795_700_000), listenedSeconds: 160,
-            songTitle: "SUIATSU (Boost Version)", artistName: "Stray Kids", albumTitle: "SUIATSU"
+            songTitle: "TAMESHI (Boost Version)", artistName: "Paper Satellites", albumTitle: "TAMESHI"
         )
         var input = CarPlayEditorCatalog.Input(
             songs: [local], albums: [], playlists: [], memberships: [:], stations: [],

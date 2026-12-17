@@ -1249,22 +1249,22 @@ struct SubsonicAlbumCatalogStoreTests {
 
         let jointMeta = ServerCatalogAlbumMetadata(
             id: "joint-album",
-            artist: "Bonez MC • RAF Camora",
-            artists: ["Bonez MC", "RAF Camora"],
+            artist: "Mockz MC • TST Samora",
+            artists: ["Mockz MC", "TST Samora"],
             created: Date(timeIntervalSince1970: 200),
             libraryID: "2"
         )
         let untaggedTrack = Song(
             id: "joint-song", title: "Track", albumID: "local-joint",
-            artistName: "Bonez MC", albumArtistName: "Bonez MC",
+            artistName: "Mockz MC", albumArtistName: "Mockz MC",
             duration: 1, fileFormat: .m4a, filePath: "/songs/joint.m4a", sourceID: "source",
             serverCatalogAlbum: .init(id: jointMeta.id, taggedArtist: nil)
         )
         let enrichedJoint = ServerCatalogEnrichment(albums: [jointMeta.id: jointMeta]).applying(to: untaggedTrack)
-        #expect(enrichedJoint.albumArtistName == "Bonez MC • RAF Camora")
-        #expect(enrichedJoint.sourceAlbumArtistNames == ["Bonez MC", "RAF Camora"])
+        #expect(enrichedJoint.albumArtistName == "Mockz MC • TST Samora")
+        #expect(enrichedJoint.sourceAlbumArtistNames == ["Mockz MC", "TST Samora"])
         let roundTripped = try JSONDecoder().decode(Song.self, from: JSONEncoder().encode(enrichedJoint))
-        #expect(roundTripped.sourceAlbumArtistNames == ["Bonez MC", "RAF Camora"])
+        #expect(roundTripped.sourceAlbumArtistNames == ["Mockz MC", "TST Samora"])
     }
 
     @Test func cachedDateParsingKeepsExistingPrecisionAndOffsets() {

@@ -8,24 +8,24 @@ struct ArtistMetadataTests {
     @Test func matchingArtistIDsPrefersPrimaryNamesAndFallsBackToAliases() {
         let primaryData = json(#"""
         {"artists":[
-          {"id":"11111111-1111-1111-1111-111111111111","name":"Nirvana","aliases":[{"name":"Nirvana US"}]},
-          {"id":"22222222-2222-2222-2222-222222222222","name":"Nirvana","disambiguation":"UK band"},
-          {"id":"33333333-3333-3333-3333-333333333333","name":"Other","aliases":[{"name":"Nirvana"}]}
+          {"id":"11111111-1111-1111-1111-111111111111","name":"Testora","aliases":[{"name":"Testora US"}]},
+          {"id":"22222222-2222-2222-2222-222222222222","name":"Testora","disambiguation":"UK band"},
+          {"id":"33333333-3333-3333-3333-333333333333","name":"Other","aliases":[{"name":"Testora"}]}
         ]}
         """#)
         let candidates = ArtistMetadataPolicy.artistCandidates(fromSearch: primaryData)
-        #expect(ArtistMetadataPolicy.matchingArtistIDs(name: "Nirvana", in: candidates) == [
+        #expect(ArtistMetadataPolicy.matchingArtistIDs(name: "Testora", in: candidates) == [
             "11111111-1111-1111-1111-111111111111",
             "22222222-2222-2222-2222-222222222222",
         ])
 
         let aliasOnlyData = json(#"""
         {"artists":[
-          {"id":"44444444-4444-4444-4444-444444444444","name":"周杰倫","aliases":[{"name":"Jay Chou"},{"name":"周杰伦"}]}
+          {"id":"44444444-4444-4444-4444-444444444444","name":"陳試聲","aliases":[{"name":"Sean Tester"},{"name":"陈试声"}]}
         ]}
         """#)
         let aliasCandidates = ArtistMetadataPolicy.artistCandidates(fromSearch: aliasOnlyData)
-        #expect(ArtistMetadataPolicy.matchingArtistIDs(name: "Jay Chou", in: aliasCandidates) == [
+        #expect(ArtistMetadataPolicy.matchingArtistIDs(name: "Sean Tester", in: aliasCandidates) == [
             "44444444-4444-4444-4444-444444444444",
         ])
     }
@@ -35,15 +35,15 @@ struct ArtistMetadataTests {
         let uk = "22222222-2222-2222-2222-222222222222"
         let releaseGroupData = json(#"""
         {"release-groups":[
-          {"id":"g1","title":"Nevermind","artist-credit":[{"name":"Nirvana","artist":{"id":"11111111-1111-1111-1111-111111111111","name":"Nirvana"}}]},
-          {"id":"g2","title":"Nevermind (Live)","artist-credit":[{"name":"Nirvana","artist":{"id":"11111111-1111-1111-1111-111111111111","name":"Nirvana"}}]},
-          {"id":"g3","title":"Different Album","artist-credit":[{"name":"Nirvana","artist":{"id":"22222222-2222-2222-2222-222222222222","name":"Nirvana"}}]}
+          {"id":"g1","title":"Sample Days","artist-credit":[{"name":"Testora","artist":{"id":"11111111-1111-1111-1111-111111111111","name":"Testora"}}]},
+          {"id":"g2","title":"Sample Days (Live)","artist-credit":[{"name":"Testora","artist":{"id":"11111111-1111-1111-1111-111111111111","name":"Testora"}}]},
+          {"id":"g3","title":"Different Album","artist-credit":[{"name":"Testora","artist":{"id":"22222222-2222-2222-2222-222222222222","name":"Testora"}}]}
         ]}
         """#)
         let confirmed = ArtistMetadataPolicy.releaseGroupArtistIDs(
             fromSearch: releaseGroupData,
-            matchingAlbumTitle: "Nevermind",
-            artistName: "Nirvana"
+            matchingAlbumTitle: "Sample Days",
+            artistName: "Testora"
         )
         #expect(confirmed == [us])
         #expect(ArtistMetadataPolicy.disambiguatedArtistID(
@@ -66,20 +66,20 @@ struct ArtistMetadataTests {
             .init(title: " ", year: nil),
             .init(title: "Unknown Album", year: nil),
             .init(title: "OK", year: 1995),
-            .init(title: "In Utero", year: 1993),
-            .init(title: "in utero (Deluxe Edition)", year: 2013),
-            .init(title: "MTV Unplugged in New York", year: 1994),
-            .init(title: "Nevermind", year: 1991),
+            .init(title: "In Sample", year: 1993),
+            .init(title: "in sample (Deluxe Edition)", year: 2013),
+            .init(title: "Unplugged in Paper Harbor", year: 1994),
+            .init(title: "Sample Days", year: 1991),
         ]
         let picked = ArtistMetadataPolicy.representativeAlbumTitles(from: albums, limit: 3)
-        #expect(picked == ["MTV Unplugged in New York", "Nevermind", "In Utero"])
+        #expect(picked == ["Unplugged in Paper Harbor", "Sample Days", "In Sample"])
     }
 
     @Test func parsesStructuredArtistProfileMembersAndExcludesBandcampStoreLink() throws {
         let detailData = json(#"""
         {
-          "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
-          "name": "Nirvana",
+          "id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "name": "Testora",
           "type": "Group",
           "country": "US",
           "begin-area": {"name": "Aberdeen"},
@@ -87,8 +87,8 @@ struct ArtistMetadataTests {
           "disambiguation": "90s US grunge band",
           "life-span": {"begin": "1987-01", "end": "1994-04-05", "ended": true},
           "aliases": [
-            {"name": "Nirvana", "primary": true},
-            {"name": "ニルヴァーナ", "primary": true},
+            {"name": "Testora", "primary": true},
+            {"name": "テストラ", "primary": true},
             {"name": "Old Name", "ended": true}
           ],
           "relations": [
@@ -99,7 +99,7 @@ struct ArtistMetadataTests {
               "end": "1994",
               "ended": true,
               "attributes": ["guitar", "lead vocals", "original"],
-              "artist": {"id": "aaaa1111-1111-1111-1111-111111111111", "name": "Kurt Cobain"}
+              "artist": {"id": "aaaa1111-1111-1111-1111-111111111111", "name": "Kieran Vale"}
             },
             {
               "type": "member of band",
@@ -108,7 +108,7 @@ struct ArtistMetadataTests {
               "end": "1994",
               "ended": true,
               "attributes": ["drums"],
-              "artist": {"id": "bbbb2222-2222-2222-2222-222222222222", "name": "Dave Grohl"}
+              "artist": {"id": "bbbb2222-2222-2222-2222-222222222222", "name": "Mira Sol"}
             },
             {
               "type": "member of band",
@@ -117,31 +117,31 @@ struct ArtistMetadataTests {
               "attributes": [],
               "artist": {"id": "cccc3333-3333-3333-3333-333333333333", "name": "Supergroup"}
             },
-            {"type": "wikidata", "url": {"resource": "https://www.wikidata.org/wiki/Q11649"}},
-            {"type": "official homepage", "url": {"resource": "https://www.nirvana.com"}},
-            {"type": "bandcamp", "url": {"resource": "https://nirvana.bandcamp.com"}},
-            {"type": "discogs", "url": {"resource": "https://www.discogs.com/artist/125246"}}
+            {"type": "wikidata", "url": {"resource": "https://www.wikidata.org/wiki/Q4115189"}},
+            {"type": "official homepage", "url": {"resource": "https://www.testora.example"}},
+            {"type": "bandcamp", "url": {"resource": "https://testora.bandcamp.com"}},
+            {"type": "discogs", "url": {"resource": "https://www.discogs.com/artist/100001"}}
           ]
         }
         """#)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let profile = try #require(ArtistMetadataPolicy.parseArtistProfile(
             fromDetail: detailData,
-            recordID: "artist:nirvana",
-            fallbackName: "Nirvana",
+            recordID: "artist:testora",
+            fallbackName: "Testora",
             updatedAt: now
         ))
 
-        #expect(profile.musicBrainzID == "5b11f4ce-a62d-471e-81fc-a69a8278c7da")
-        #expect(profile.wikidataID == "Q11649")
+        #expect(profile.musicBrainzID == "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+        #expect(profile.wikidataID == "Q4115189")
         #expect(profile.entityType == .group)
         #expect(profile.countryCode == "US")
         #expect(profile.origin == "Aberdeen, United States")
         #expect(profile.lifeSpan?.beginYear == "1987")
         #expect(profile.lifeSpan?.endYear == "1994")
         #expect(profile.lifeSpan?.ended == true)
-        #expect(profile.aliases == ["ニルヴァーナ"])
-        #expect(profile.members.map(\.name) == ["Kurt Cobain", "Dave Grohl"])
+        #expect(profile.aliases == ["テストラ"])
+        #expect(profile.members.map(\.name) == ["Kieran Vale", "Mira Sol"])
         #expect(profile.members.first?.attributes == ["guitar", "lead vocals"])
         #expect(profile.memberOf.map(\.name) == ["Supergroup"])
 
@@ -151,7 +151,7 @@ struct ArtistMetadataTests {
     }
 
     @Test func artistDetailURLValidatesUUIDFormatAndOmitsNonCC0TagsAndGenres() throws {
-        let url = try #require(ArtistMetadataPolicy.artistDetailURL(mbid: "5b11f4ce-a62d-471e-81fc-a69a8278c7da"))
+        let url = try #require(ArtistMetadataPolicy.artistDetailURL(mbid: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"))
         let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         let inc = try #require(query.first(where: { $0.name == "inc" })?.value)
         let incParts = Set(inc.split(separator: "+").map(String.init))
@@ -162,9 +162,9 @@ struct ArtistMetadataTests {
     }
 
     @Test func wikipediaArticleURLBuildsSafeHTTPSLink() throws {
-        let article = WikipediaInsightPolicy.Article(site: "en", title: "AC/DC (band)", variant: nil)
+        let article = WikipediaInsightPolicy.Article(site: "en", title: "XY/ZW (band)", variant: nil)
         let url = try #require(ArtistMetadataPolicy.wikipediaArticleURL(for: article))
-        #expect(url.absoluteString == "https://en.wikipedia.org/wiki/AC%2FDC_(band)")
+        #expect(url.absoluteString == "https://en.wikipedia.org/wiki/XY%2FZW_(band)")
         #expect(ArtistMetadataPolicy.wikipediaArticleURL(for: .init(site: "evil.com/x", title: "Test", variant: nil)) == nil)
     }
 

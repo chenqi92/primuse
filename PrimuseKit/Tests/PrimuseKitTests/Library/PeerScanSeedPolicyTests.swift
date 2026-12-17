@@ -13,14 +13,14 @@ struct PeerScanSeedPolicyTests {
     ) -> Song {
         Song(
             id: id,
-            title: "夜曲",
-            albumTitle: "十一月的萧邦",
-            artistName: "周杰伦",
-            albumArtistName: "周杰伦",
+            title: "晚风",
+            albumTitle: "纸船集",
+            artistName: "陈试声",
+            albumArtistName: "陈试声",
             trackNumber: 1,
             duration: 226,
             fileFormat: .flac,
-            filePath: "/music/夜曲.flac",
+            filePath: "/music/晚风.flac",
             sourceID: "nas",
             fileSize: size,
             bitRate: 900,
@@ -43,10 +43,10 @@ struct PeerScanSeedPolicyTests {
     ) -> Song {
         Song(
             id: id,
-            title: "夜曲",
+            title: "晚风",
             duration: 0,
             fileFormat: .flac,
-            filePath: "/music/夜曲.flac",
+            filePath: "/music/晚风.flac",
             sourceID: "nas",
             fileSize: size,
             lastModified: modified ?? self.modified,
@@ -162,8 +162,8 @@ struct PeerScanSeedPolicyTests {
         seed.albumID = "peer-album"
         seed.artistID = "peer-artist"
         let adopted = PeerScanSeedPolicy.adopting(seed, onto: base)
-        #expect(adopted.title == "夜曲")
-        #expect(adopted.albumTitle == "十一月的萧邦")
+        #expect(adopted.title == "晚风")
+        #expect(adopted.albumTitle == "纸船集")
         #expect(adopted.duration == 226)
         #expect(adopted.sampleRate == 44_100)
         #expect(adopted.lastModified == modified)
@@ -176,11 +176,11 @@ struct PeerScanSeedPolicyTests {
         #expect(adopted.lyricsFileName == seed.lyricsFileName)
 
         var sidecarLyrics = base
-        sidecarLyrics.lyricsFileName = "/music/夜曲.lrc"
-        #expect(PeerScanSeedPolicy.adopting(seed, onto: sidecarLyrics).lyricsFileName == "/music/夜曲.lrc")
+        sidecarLyrics.lyricsFileName = "/music/晚风.lrc"
+        #expect(PeerScanSeedPolicy.adopting(seed, onto: sidecarLyrics).lyricsFileName == "/music/晚风.lrc")
 
         var pathLyricsSeed = seed
-        pathLyricsSeed.lyricsFileName = "/elsewhere/夜曲.lrc"
+        pathLyricsSeed.lyricsFileName = "/elsewhere/晚风.lrc"
         #expect(PeerScanSeedPolicy.adopting(pathLyricsSeed, onto: base).lyricsFileName == nil)
     }
 
@@ -206,7 +206,7 @@ struct PeerScanSeedPolicyTests {
     func cachedLyrics() {
         #expect(PeerScanSeedPolicy.hasCachedLyrics(readSong()))
         var sidecar = readSong()
-        sidecar.lyricsFileName = "/music/夜曲.lrc"
+        sidecar.lyricsFileName = "/music/晚风.lrc"
         #expect(!PeerScanSeedPolicy.hasCachedLyrics(sidecar))
         var none = readSong()
         none.lyricsFileName = nil

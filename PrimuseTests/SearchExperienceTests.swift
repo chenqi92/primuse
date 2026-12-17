@@ -11,7 +11,7 @@ final class SearchExperienceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = MusicLibrary(storageDirectory: directory)
         let manager = SourceManager(sourcesProvider: { [] })
-        let album = Album(id: "recommendation", title: "夜曲", artistName: "周杰伦", songCount: 12)
+        let album = Album(id: "recommendation", title: "晚风", artistName: "陈试声", songCount: 12)
         for scheme in [ColorScheme.light, .dark] {
             for width in [CGFloat(80), 142] {
                 let plain = ImageRenderer(content: AlbumCardView(album: album, showsSongCount: true)
@@ -270,10 +270,10 @@ final class SearchExperienceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = MusicLibrary(storageDirectory: directory)
-        let song = Song(id: "counting", title: "Counting Stars", albumTitle: "Native", artistName: "OneRepublic",
-                        fileFormat: .mp3, filePath: "/Native/counting.mp3", sourceID: "source")
-        let other = Song(id: "apologize", title: "Apologize", albumTitle: "Dreaming", artistName: "OneRepublic",
-                         fileFormat: .mp3, filePath: "/Dreaming/apologize.mp3", sourceID: "source")
+        let song = Song(id: "counting", title: "Counting Lanterns", albumTitle: "Paper Coast", artistName: "Harbor Band",
+                        fileFormat: .mp3, filePath: "/Paper Coast/counting.mp3", sourceID: "source")
+        let other = Song(id: "second", title: "Second Sample", albumTitle: "Daydream Sample", artistName: "Harbor Band",
+                         fileFormat: .mp3, filePath: "/Daydream Sample/second.mp3", sourceID: "source")
         library.addSongs([song, other], affectedSourceIDs: ["source"])
         await library.waitForPendingIndex()
         let holding = library.createPlaylist(name: "Road Trip")
@@ -292,7 +292,7 @@ final class SearchExperienceTests: XCTestCase {
         XCTAssertEqual(results.first?.locatedSongID, song.id)
         XCTAssertEqual(results.first?.section, .playlists)
 
-        let lyricsOnly = [LibrarySearchResult(song: song, matchKind: .lyrics, score: 100, lyricSnippet: "stars", lyricTimestamp: nil)]
+        let lyricsOnly = [LibrarySearchResult(song: song, matchKind: .lyrics, score: 100, lyricSnippet: "lanterns", lyricTimestamp: nil)]
         let fromLyrics = await SearchPlaylistMembershipLookup.results(enabled: true, matches: lyricsOnly, library: library, excluding: [])
         XCTAssertTrue(fromLyrics.isEmpty, "Only the songs section feeds the playlist lookup")
         let hidden = await SearchPlaylistMembershipLookup.results(enabled: false, matches: matches, library: library, excluding: [])

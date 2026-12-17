@@ -7,7 +7,7 @@ import XCTest
 final class FolderPlaylistTests: XCTestCase {
     func testRescanRepairsArtistDuplicatedTitleWithoutChangingFileOrUserEdits() async throws {
         let item = RemoteFileItem(
-            name: "走在冷风中 (Live) - 刘思涵.mp3", path: "12345678",
+            name: "站在旧码头 (Live) - 刘测涵.mp3", path: "12345678",
             isDirectory: false, size: 9765573, modifiedDate: nil, providerID: "12345678",
             parentPath: "0"
         )
@@ -19,10 +19,10 @@ final class FolderPlaylistTests: XCTestCase {
         }
         var original = try XCTUnwrap(initial.first)
         let index = await scanner.syncIndexSnapshot()
-        original.title = "刘思涵"
-        original.artistName = "刘思涵"
+        original.title = "刘测涵"
+        original.artistName = "刘测涵"
         original.duration = 214.9
-        original.titlePinyin = "liu si han"
+        original.titlePinyin = "liu ce han"
         for userEdited in [false, true] {
             original.userMetadataEditedAt = userEdited ? Date() : nil
             var rescanned: [Song] = []
@@ -32,8 +32,8 @@ final class FolderPlaylistTests: XCTestCase {
                 rescanned = update.songs
             }
             let song = try XCTUnwrap(rescanned.first)
-            XCTAssertEqual(song.title, userEdited ? "刘思涵" : "走在冷风中 (Live)")
-            XCTAssertEqual(song.artistName, "刘思涵")
+            XCTAssertEqual(song.title, userEdited ? "刘测涵" : "站在旧码头 (Live)")
+            XCTAssertEqual(song.artistName, "刘测涵")
             XCTAssertEqual(song.id, original.id)
             XCTAssertEqual(song.filePath, "12345678")
             if !userEdited { XCTAssertNil(song.titlePinyin) }
@@ -44,8 +44,8 @@ final class FolderPlaylistTests: XCTestCase {
             scanEpoch: 1
         )
         let updated = try XCTUnwrap(incremental.songs.first)
-        XCTAssertEqual(updated.title, "走在冷风中 (Live)")
-        XCTAssertEqual(updated.artistName, "刘思涵")
+        XCTAssertEqual(updated.title, "站在旧码头 (Live)")
+        XCTAssertEqual(updated.artistName, "刘测涵")
         XCTAssertEqual(updated.duration, 214.9)
         XCTAssertEqual(updated.id, original.id)
     }

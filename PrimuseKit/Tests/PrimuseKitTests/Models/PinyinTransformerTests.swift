@@ -4,7 +4,7 @@ import Testing
 
 struct PinyinTransformerTests {
     @Test func repeatedAndConcurrentTransformsPreserveResults() async {
-        let inputs = ["周杰伦", "Beyond 海阔天空", "Café", "あいう", "  周杰伦  ", "", "ABC 123"]
+        let inputs = ["陈试声", "Testora 纸船夜航", "Café", "あいう", "  陈试声  ", "", "ABC 123"]
         func reference(_ input: String) -> String? {
             let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = NSMutableString(string: trimmed)
@@ -23,6 +23,6 @@ struct PinyinTransformerTests {
                 }
             }
         }
-        #expect(PinyinTransformer.initials("周杰伦") == "zjl")
+        #expect(PinyinTransformer.initials("陈试声") == "css")
     }
 }

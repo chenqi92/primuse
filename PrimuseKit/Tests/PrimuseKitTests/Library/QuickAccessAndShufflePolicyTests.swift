@@ -651,17 +651,17 @@ struct PlayerDisplayTitlePolicyTests {
     func storedTitleWins() {
         for type in [MusicSourceType.navidrome, .smb, .jellyfin] {
             #expect(PlayerDisplayTitlePolicy.title(
-                stored: " 能不能勇敢説愛 ", filePath: "/songs/7ks3qIZVGziFdMHAAWyaHa.flac", sourceType: type
-            ) == "能不能勇敢説愛")
+                stored: " 纸船也説愛 ", filePath: "/songs/7ks3qIZVGziFdMHAAWyaHa.flac", sourceType: type
+            ) == "纸船也説愛")
         }
     }
 
     @Test("A missing title falls back to a real file name only")
     func fileNameFallback() {
         #expect(PlayerDisplayTitlePolicy.title(
-            stored: "Unknown", filePath: "/Music/周杰伦 - 晴天.flac", sourceType: .smb
-        ) == "晴天")
-        #expect(PlayerDisplayTitlePolicy.title(stored: "", filePath: "/Music/晴天.flac", sourceType: .webdav) == "晴天")
+            stored: "Unknown", filePath: "/Music/陈试声 - 某首歌.flac", sourceType: .smb
+        ) == "某首歌")
+        #expect(PlayerDisplayTitlePolicy.title(stored: "", filePath: "/Music/某首歌.flac", sourceType: .webdav) == "某首歌")
         // 曲库型服务器、ID 寻址网盘、Apple Music / 播客(不在音乐源列表里)的路径是条目 ID。
         #expect(PlayerDisplayTitlePolicy.title(
             stored: "Unknown", filePath: "/songs/7ks3qIZVGziFdMHAAWyaHa.flac", sourceType: .navidrome

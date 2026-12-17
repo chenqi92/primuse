@@ -6,33 +6,33 @@ import Testing
 struct LibraryBrowseIndexTests {
     @Test("Latin, Chinese, Japanese and accented names share one A–Z sequence")
     func mixedScriptsInterleaveByReading() {
-        #expect(LibraryCollationPolicy.indexLetter(for: "Beyond") == "B")
+        #expect(LibraryCollationPolicy.indexLetter(for: "Bexora") == "B")
         #expect(LibraryCollationPolicy.indexLetter(for: "北京") == "B")
-        #expect(LibraryCollationPolicy.indexLetter(for: "周杰伦") == "Z")
+        #expect(LibraryCollationPolicy.indexLetter(for: "周试声") == "Z")
         #expect(LibraryCollationPolicy.indexLetter(for: "  élan") == "E")
-        #expect(LibraryCollationPolicy.indexLetter(for: "Ｍｕｓｅ") == "M")
+        #expect(LibraryCollationPolicy.indexLetter(for: "Ｍｉｒａ") == "M")
         #expect(LibraryCollationPolicy.indexLetter(for: "さくら") == "S")
-        #expect(LibraryCollationPolicy.indexLetter(for: "Земфира") == "Z")
+        #expect(LibraryCollationPolicy.indexLetter(for: "Зоя Пример") == "Z")
         #expect(LibraryCollationPolicy.indexLetter(for: "1989") == "#")
         #expect(LibraryCollationPolicy.indexLetter(for: "(Untitled)") == "#")
         #expect(LibraryCollationPolicy.indexLetter(for: "") == "#")
 
-        let names = ["Zebra", "北京", "Beyond", "1989", "Abba", "陈奕迅", "Coldplay"]
+        let names = ["Zebra", "北京", "Bexora", "1989", "Alto Sample", "陈小测", "Cobalt Lanterns"]
         let sorted = names.sorted { LibraryCollationPolicy.key(for: $0) < LibraryCollationPolicy.key(for: $1) }
-        #expect(sorted == ["Abba", "北京", "Beyond", "陈奕迅", "Coldplay", "Zebra", "1989"])
+        #expect(sorted == ["Alto Sample", "北京", "Bexora", "陈小测", "Cobalt Lanterns", "Zebra", "1989"])
     }
 
     @Test("Artist order groups each artist's albums and orders them by release year")
     func artistOrderGroupsByArtistThenYear() {
         let albums = [
-            album("jay-2", title: "叶惠美", artist: "周杰伦", year: 2003),
-            album("adele-25", title: "25", artist: "Adele", year: 2015),
-            album("jay-1", title: "范特西", artist: "周杰伦", year: 2001),
-            album("jay-x", title: "Live", artist: "周杰伦", year: nil),
-            album("adele-21", title: "21", artist: "Adele", year: 2011),
+            album("zhou-2", title: "纸船集", artist: "周试声", year: 2003),
+            album("avessa-2", title: "Second Sample", artist: "Avessa", year: 2015),
+            album("zhou-1", title: "某张专辑", artist: "周试声", year: 2001),
+            album("zhou-x", title: "Live", artist: "周试声", year: nil),
+            album("avessa-1", title: "First Sample", artist: "Avessa", year: 2011),
             album("unknown", title: "Demo", artist: "Unknown Artist", year: 1999),
-            album("blur", title: "Parklife", artist: "Blur", year: 1994),
-            album("beijing", title: "北京一夜", artist: "北京乐队", year: 1990),
+            album("birch", title: "Parkside", artist: "Birch", year: 1994),
+            album("beijing", title: "北京夜航", artist: "北京乐队", year: 1990),
         ]
 
         let layout = LibraryAlbumBrowseLayoutBuilder.layout(
@@ -42,7 +42,7 @@ struct LibraryBrowseIndexTests {
         )
 
         #expect(layout.items.map(\.id) == [
-            "adele-21", "adele-25", "beijing", "blur", "jay-1", "jay-2", "jay-x", "unknown",
+            "avessa-1", "avessa-2", "beijing", "birch", "zhou-1", "zhou-2", "zhou-x", "unknown",
         ])
         #expect(layout.sections == [
             LibraryBrowseSection(bucket: "A", range: 0..<2),
@@ -84,10 +84,10 @@ struct LibraryBrowseIndexTests {
     @Test("Title, year and recently-added orders")
     func otherOrders() {
         let albums = [
-            album("t", title: "The Wall", artist: "Pink Floyd", year: 1979),
-            album("h", title: "红豆", artist: "王菲", year: 1998),
-            album("n", title: "1999", artist: "Prince", year: nil),
-            album("a", title: "Abbey Road", artist: "The Beatles", year: 1969),
+            album("t", title: "The Paper Tide", artist: "Harbor Band", year: 1979),
+            album("h", title: "红灯塔", artist: "王样例", year: 1998),
+            album("n", title: "1999", artist: "Orbit Window", year: nil),
+            album("a", title: "Amber Lanes", artist: "The Mock Quartet", year: 1969),
         ]
 
         let title = LibraryAlbumBrowseLayoutBuilder.layout(albums: albums, order: .title)
@@ -117,10 +117,10 @@ struct LibraryBrowseIndexTests {
     @Test("The year wall runs newest first in decade sections; odd years count as unknown")
     func yearWallSections() {
         let albums = [
-            album("b", title: "B", artist: "Blur", year: 1994),
-            album("a", title: "A", artist: "Adele", year: 1994),
-            album("c", title: "C", artist: "Coldplay", year: 2000),
-            album("d", title: "D", artist: "Dido", year: 1999),
+            album("b", title: "B", artist: "Birch", year: 1994),
+            album("a", title: "A", artist: "Avessa", year: 1994),
+            album("c", title: "C", artist: "Cobalt Lanterns", year: 2000),
+            album("d", title: "D", artist: "Della Sample", year: 1999),
             album("m", title: "M", artist: "Miles", year: 1959),
             album("x", title: "X", artist: "Xiu", year: nil),
             album("y", title: "Y", artist: "Yes", year: 98),
@@ -143,9 +143,9 @@ struct LibraryBrowseIndexTests {
     func artistWallLayout() {
         let artists = [
             Artist(id: "u", name: "未知艺术家"),
-            Artist(id: "z", name: "张学友"),
-            Artist(id: "a", name: "Adele"),
-            Artist(id: "w", name: "王菲"),
+            Artist(id: "z", name: "张测友"),
+            Artist(id: "a", name: "Avessa"),
+            Artist(id: "w", name: "王样例"),
         ]
         let layout = LibraryArtistBrowseLayoutBuilder.layout(artists: artists, unknownArtistName: "未知艺术家")
         #expect(layout.items.map(\.id) == ["a", "w", "z", "u"])
@@ -156,11 +156,11 @@ struct LibraryBrowseIndexTests {
     func songListLayout() {
         let songs = [
             titledSong("blank", title: "  ", artist: "X"),
-            titledSong("ye2", title: "夜曲", artist: "周杰伦"),
-            titledSong("hey", title: "Hey Jude", artist: "The Beatles"),
-            titledSong("ye1", title: "夜曲", artist: "Chopin"),
-            titledSong("num", title: "1979", artist: "Smashing Pumpkins"),
-            titledSong("hai", title: "海阔天空", artist: "Beyond"),
+            titledSong("ye2", title: "夜灯", artist: "周试声"),
+            titledSong("hey", title: "Hey Sample", artist: "The Mock Quartet"),
+            titledSong("ye1", title: "夜灯", artist: "C. Muster"),
+            titledSong("num", title: "1979", artist: "Glass Trio"),
+            titledSong("hai", title: "海湾灯塔", artist: "Bexora"),
         ]
         let layout = LibrarySongBrowseLayoutBuilder.layout(songs: songs)
         #expect(layout.items == ["hai", "hey", "ye1", "ye2", "num", "blank"])
@@ -277,11 +277,11 @@ struct LibraryIndexRailModelTests {
     @Test("Every letter gets a cell; empty letters jump to the next section and # follows Z")
     func entriesCoverTheWholeAlphabet() {
         let artists = [
-            Artist(id: "adele", name: "Adele"),
-            Artist(id: "abba", name: "ABBA"),
+            Artist(id: "avessa", name: "Avessa"),
+            Artist(id: "alto", name: "ALTO SAMPLE"),
             Artist(id: "beijing", name: "北京乐队"),
-            Artist(id: "beyond", name: "Beyond"),
-            Artist(id: "jay", name: "周杰伦"),
+            Artist(id: "bexora", name: "Bexora"),
+            Artist(id: "zhou", name: "周试声"),
             Artist(id: "1989", name: "1989"),
         ]
         let layout = LibraryArtistBrowseLayoutBuilder.layout(artists: artists)
@@ -295,14 +295,14 @@ struct LibraryIndexRailModelTests {
         #expect(byLabel["C"] == LibraryIndexRailEntry(label: "C", target: 4, count: 0))
         #expect(byLabel["Z"] == LibraryIndexRailEntry(label: "Z", target: 4, count: 1))
         #expect(byLabel["#"] == LibraryIndexRailEntry(label: "#", target: 5, count: 1))
-        #expect(layout.items[4].id == "jay")
+        #expect(layout.items[4].id == "zhou")
     }
 
     @Test("Letters after the last section fall back to it")
     func trailingEmptyLettersJumpBack() {
         let layout = LibraryArtistBrowseLayoutBuilder.layout(artists: [
-            Artist(id: "a", name: "Adele"),
-            Artist(id: "m", name: "Muse"),
+            Artist(id: "a", name: "Avessa"),
+            Artist(id: "m", name: "Mira Sol"),
         ])
         let model = LibraryIndexRailModel(sections: layout.sections)
         #expect(model.entries.count == 26)
@@ -312,11 +312,11 @@ struct LibraryIndexRailModelTests {
     @Test("A list position maps back to its letter")
     func currentLetterFollowsTheTopRow() {
         let layout = LibraryArtistBrowseLayoutBuilder.layout(artists: [
-            Artist(id: "a1", name: "Adele"),
-            Artist(id: "a2", name: "Air"),
-            Artist(id: "b1", name: "Blur"),
-            Artist(id: "d1", name: "Daft Punk"),
-            Artist(id: "d2", name: "Doves"),
+            Artist(id: "a1", name: "Avessa"),
+            Artist(id: "a2", name: "Aldo Sample"),
+            Artist(id: "b1", name: "Birch"),
+            Artist(id: "d1", name: "Drift Lanterns"),
+            Artist(id: "d2", name: "Dovra"),
         ])
         let model = LibraryIndexRailModel(sections: layout.sections)
         #expect(model.label(containing: 0) == "A")
@@ -329,8 +329,8 @@ struct LibraryIndexRailModelTests {
     @Test("A single letter or a year layout is not worth a rail")
     func railNeedsTwoLetters() {
         let single = LibraryArtistBrowseLayoutBuilder.layout(artists: [
-            Artist(id: "a1", name: "Adele"),
-            Artist(id: "a2", name: "Air"),
+            Artist(id: "a1", name: "Avessa"),
+            Artist(id: "a2", name: "Aldo Sample"),
         ])
         #expect(!LibraryIndexRailModel(sections: single.sections).isUseful)
 

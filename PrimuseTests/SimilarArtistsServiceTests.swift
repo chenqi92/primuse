@@ -86,14 +86,14 @@ final class SimilarArtistsServiceTests: XCTestCase {
         XCTAssertFalse(SimilarArtistsPreferences.isEnabled(defaults: defaults))
 
         let fixture = MockLastFmSimilarFixture(
-            body: #"{"similarartists":{"artist":[{"name":"Portishead","match":"0.95"}]}}"#
+            body: #"{"similarartists":{"artist":[{"name":"Mira Sol","match":"0.95"}]}}"#
         )
         let service = SimilarArtistsService(api: fixture.api())
         let library = try await makeLibrary(songs: [
-            makeSong(id: "s1", artist: "Radiohead"),
-            makeSong(id: "s2", artist: "Portishead"),
+            makeSong(id: "s1", artist: "Orbit Window"),
+            makeSong(id: "s2", artist: "Mira Sol"),
         ])
-        let seed = try XCTUnwrap(library.visibleArtist(named: "Radiohead"))
+        let seed = try XCTUnwrap(library.visibleArtist(named: "Orbit Window"))
         let conditions = SimilarArtistsNetworkConditions(
             isFeatureEnabled: SimilarArtistsPreferences.isEnabled(defaults: defaults),
             isOfflineMode: false,
@@ -117,23 +117,23 @@ final class SimilarArtistsServiceTests: XCTestCase {
     func testMockLastFmResponseMatchesLocalLibraryArtistsOffMainActor() async throws {
         let library = try await makeLibrary(
             songs: [
-                makeSong(id: "s1", artist: "Radiohead"),
-                makeSong(id: "s2", artist: "Portishead"),
-                makeSong(id: "s3", artist: "Björk"),
-                makeSong(id: "s4", artist: "Massive Attack"),
+                makeSong(id: "s1", artist: "Orbit Window"),
+                makeSong(id: "s2", artist: "Mira Sol"),
+                makeSong(id: "s3", artist: "Tösta"),
+                makeSong(id: "s4", artist: "Lantern Assembly"),
                 makeSong(id: "s5", artist: "Hidden Artist", sourceID: "src-disabled"),
                 makeSong(id: "s6", artist: "Podcast Host", genre: "Podcast"),
                 makeSong(id: "s7", artist: "Various Artists"),
             ],
             disabledSourceIDs: ["src-disabled"]
         )
-        let seed = try XCTUnwrap(library.visibleArtist(named: "Radiohead"))
+        let seed = try XCTUnwrap(library.visibleArtist(named: "Orbit Window"))
         let reader = try XCTUnwrap(library.readableCatalogReader)
 
         let ranOffMain = try await reader.read { catalog in
             let isOffMain = !Thread.isMainThread
             let found = try catalog.matchingVisibleArtists(
-                candidateNames: ["Portishead", "bjork"],
+                candidateNames: ["Mira Sol", "tosta"],
                 excludingArtistID: seed.id,
                 excludingArtistName: seed.name,
                 limit: 12
@@ -141,19 +141,19 @@ final class SimilarArtistsServiceTests: XCTestCase {
             return (isOffMain, found.map(\.name))
         }
         XCTAssertTrue(ranOffMain.0, "Catalog lookup must execute off the main thread")
-        XCTAssertEqual(ranOffMain.1, ["Portishead", "Björk"])
+        XCTAssertEqual(ranOffMain.1, ["Mira Sol", "Tösta"])
 
         let body = """
         {"similarartists":{"artist":[
-            {"name":"Radiohead","match":"1.0","url":"https://www.last.fm/music/Radiohead"},
+            {"name":"Orbit Window","match":"1.0","url":"https://www.last.fm/music/Orbit+Window"},
             {"name":"Not In Library","match":"0.95","url":"https://www.last.fm/music/Not+In+Library"},
-            {"name":"Portishead","match":"0.91","url":"https://www.last.fm/music/Portishead"},
+            {"name":"Mira Sol","match":"0.91","url":"https://www.last.fm/music/Mira+Sol"},
             {"name":"Hidden Artist","match":"0.88"},
             {"name":"Podcast Host","match":"0.85"},
             {"name":"Various Artists","match":"0.82"},
-            {"name":"bjork","match":"0.79","url":"https://www.last.fm/music/Bjork"},
-            {"name":"BJÖRK","match":"0.76"},
-            {"name":"Massive Attack","match":"0.71","url":"https://www.last.fm/music/Massive+Attack"}
+            {"name":"tosta","match":"0.79","url":"https://www.last.fm/music/Tosta"},
+            {"name":"TÖSTA","match":"0.76"},
+            {"name":"Lantern Assembly","match":"0.71","url":"https://www.last.fm/music/Lantern+Assembly"}
         ]}}
         """
         let fixture = MockLastFmSimilarFixture(body: body)
@@ -164,11 +164,11 @@ final class SimilarArtistsServiceTests: XCTestCase {
             reader: reader,
             conditions: Self.online
         )
-        XCTAssertEqual(matched.map(\.name), ["Portishead", "Björk", "Massive Attack"])
+        XCTAssertEqual(matched.map(\.name), ["Mira Sol", "Tösta", "Lantern Assembly"])
         XCTAssertEqual(fixture.requests.count, 1)
         let queryItems = URLComponents(url: try XCTUnwrap(fixture.requests.first?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(queryItems.first(where: { $0.name == "method" })?.value, "artist.getSimilar")
-        XCTAssertEqual(queryItems.first(where: { $0.name == "artist" })?.value, "Radiohead")
+        XCTAssertEqual(queryItems.first(where: { $0.name == "artist" })?.value, "Orbit Window")
 
         let cachedLimited = await service.matchingLibraryArtists(
             for: seed,
@@ -176,7 +176,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
             conditions: Self.online,
             resultLimit: 2
         )
-        XCTAssertEqual(cachedLimited.map(\.name), ["Portishead", "Björk"])
+        XCTAssertEqual(cachedLimited.map(\.name), ["Mira Sol", "Tösta"])
         XCTAssertEqual(fixture.requests.count, 1, "Second lookup must serve from cache")
     }
 
@@ -271,7 +271,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
         let service = SimilarArtistsService(
             fetchSimilar: { artist, _ in
                 requests.withValue { $0.append(artist) }
-                return [SimilarArtistsService.Entry(name: "Portishead", match: 0.9, lastFmURL: nil)]
+                return [SimilarArtistsService.Entry(name: "Mira Sol", match: 0.9, lastFmURL: nil)]
             }
         )
 
@@ -283,15 +283,15 @@ final class SimilarArtistsServiceTests: XCTestCase {
         ]
 
         for conditions in gatedConditions {
-            let result = await service.similarArtists(for: "Radiohead", conditions: conditions)
+            let result = await service.similarArtists(for: "Orbit Window", conditions: conditions)
             XCTAssertTrue(result.isEmpty)
         }
         XCTAssertEqual(requests.value.count, 0)
         let cooldownCount = await service.failureCooldownCount
         XCTAssertEqual(cooldownCount, 0, "Network- or offline-gated skips must not poison failure cooldown")
 
-        let fetchedOnline = await service.similarArtists(for: "Radiohead", conditions: Self.online)
-        XCTAssertEqual(fetchedOnline.map(\.name), ["Portishead"])
+        let fetchedOnline = await service.similarArtists(for: "Orbit Window", conditions: Self.online)
+        XCTAssertEqual(fetchedOnline.map(\.name), ["Mira Sol"])
         XCTAssertEqual(requests.value.count, 1)
 
         // Cached entry remains readable in Offline Mode or without network, with zero extra calls.
@@ -301,8 +301,8 @@ final class SimilarArtistsServiceTests: XCTestCase {
             allowsAutomaticInternetRequests: true,
             isConstrained: false
         )
-        let cachedInOfflineMode = await service.similarArtists(for: "Radiohead", conditions: offlineMode)
-        XCTAssertEqual(cachedInOfflineMode.map(\.name), ["Portishead"])
+        let cachedInOfflineMode = await service.similarArtists(for: "Orbit Window", conditions: offlineMode)
+        XCTAssertEqual(cachedInOfflineMode.map(\.name), ["Mira Sol"])
         XCTAssertEqual(requests.value.count, 1)
 
         let noNetwork = SimilarArtistsNetworkConditions(
@@ -311,8 +311,8 @@ final class SimilarArtistsServiceTests: XCTestCase {
             allowsAutomaticInternetRequests: false,
             isConstrained: false
         )
-        let cachedWithoutNetwork = await service.similarArtists(for: "Radiohead", conditions: noNetwork)
-        XCTAssertEqual(cachedWithoutNetwork.map(\.name), ["Portishead"])
+        let cachedWithoutNetwork = await service.similarArtists(for: "Orbit Window", conditions: noNetwork)
+        XCTAssertEqual(cachedWithoutNetwork.map(\.name), ["Mira Sol"])
         XCTAssertEqual(requests.value.count, 1)
 
         // Disabling the opt-in hides cached entries immediately too.
@@ -322,7 +322,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
             allowsAutomaticInternetRequests: true,
             isConstrained: false
         )
-        let hiddenWhenDisabled = await service.similarArtists(for: "Radiohead", conditions: disabled)
+        let hiddenWhenDisabled = await service.similarArtists(for: "Orbit Window", conditions: disabled)
         XCTAssertTrue(hiddenWhenDisabled.isEmpty)
     }
 
@@ -338,7 +338,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
                     started.fulfill()
                     try await Task.sleep(for: .seconds(30))
                 }
-                return [SimilarArtistsService.Entry(name: "Portishead", match: 0.9, lastFmURL: nil)]
+                return [SimilarArtistsService.Entry(name: "Mira Sol", match: 0.9, lastFmURL: nil)]
             }
         )
 
@@ -349,7 +349,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
         XCTAssertEqual(requests.value.count, 0)
 
         let task = Task {
-            await service.similarArtists(for: "Radiohead", conditions: Self.online)
+            await service.similarArtists(for: "Orbit Window", conditions: Self.online)
         }
         await fulfillment(of: [started], timeout: 3)
         task.cancel()
@@ -359,8 +359,8 @@ final class SimilarArtistsServiceTests: XCTestCase {
         XCTAssertEqual(cooldownCount, 0)
 
         shouldSleep.withValue { $0 = false }
-        let retried = await service.similarArtists(for: "Radiohead", conditions: Self.online)
-        XCTAssertEqual(retried.map(\.name), ["Portishead"])
+        let retried = await service.similarArtists(for: "Orbit Window", conditions: Self.online)
+        XCTAssertEqual(retried.map(\.name), ["Mira Sol"])
         XCTAssertEqual(requests.value.count, 2)
     }
 
@@ -381,19 +381,19 @@ final class SimilarArtistsServiceTests: XCTestCase {
                     throw CancellationError()
                 }
                 return [
-                    SimilarArtistsService.Entry(name: "Portishead", match: 0.95, lastFmURL: nil),
-                    SimilarArtistsService.Entry(name: "Björk", match: 0.85, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Mira Sol", match: 0.95, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Tösta", match: 0.85, lastFmURL: nil),
                 ]
             }
         )
 
         let firstWaiter = Task {
-            await service.similarArtists(for: "Radiohead", conditions: Self.online)
+            await service.similarArtists(for: "Orbit Window", conditions: Self.online)
         }
         await fulfillment(of: [started], timeout: 3)
 
         let restartedWaiter = Task {
-            await service.similarArtists(for: "Radiohead", conditions: Self.online)
+            await service.similarArtists(for: "Orbit Window", conditions: Self.online)
         }
         let joinDeadline = ContinuousClock.now + .seconds(3)
         while await service.inFlightWaiterCount < 2, ContinuousClock.now < joinDeadline {
@@ -412,7 +412,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
 
         gate.open()
         let restartedResult = await restartedWaiter.value
-        XCTAssertEqual(restartedResult.map(\.name), ["Portishead", "Björk"])
+        XCTAssertEqual(restartedResult.map(\.name), ["Mira Sol", "Tösta"])
         XCTAssertEqual(requests.value.count, 1, "Restarted waiter must reuse the original in-flight fetch")
         let cacheCount = await service.cacheCount
         let cooldownCount = await service.failureCooldownCount
@@ -425,7 +425,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
             let started = expectation(description: "Iteration \(iteration) started")
             let callCount = LockedBox<Int>(0)
             let gate = AsyncTestGate()
-            let artistName = "Radiohead \(iteration)"
+            let artistName = "Orbit Window \(iteration)"
 
             let service = SimilarArtistsService(
                 fetchSimilar: { _, _ in
@@ -438,8 +438,8 @@ final class SimilarArtistsServiceTests: XCTestCase {
                         try await gate.wait()
                     }
                     return [
-                        SimilarArtistsService.Entry(name: "Portishead", match: 0.92, lastFmURL: nil),
-                        SimilarArtistsService.Entry(name: "Björk", match: 0.81, lastFmURL: nil),
+                        SimilarArtistsService.Entry(name: "Mira Sol", match: 0.92, lastFmURL: nil),
+                        SimilarArtistsService.Entry(name: "Tösta", match: 0.81, lastFmURL: nil),
                     ]
                 }
             )
@@ -461,7 +461,7 @@ final class SimilarArtistsServiceTests: XCTestCase {
             XCTAssertTrue(firstResult.isEmpty)
             XCTAssertEqual(
                 restartedResult.map(\.name),
-                ["Portishead", "Björk"],
+                ["Mira Sol", "Tösta"],
                 "Restarted waiter must never receive someone else's .cancelled (iteration \(iteration))"
             )
             let cooldownCount = await service.failureCooldownCount
@@ -482,11 +482,11 @@ final class SimilarArtistsServiceTests: XCTestCase {
     func testLoaderModifierFiresTaskWhenEnabledRespectsOfflineModeAndSurvivesInFlightRestart() async throws {
         let (defaults, _) = try makeDefaults()
         let library = try await makeLibrary(songs: [
-            makeSong(id: "s1", artist: "Radiohead"),
-            makeSong(id: "s2", artist: "Portishead"),
-            makeSong(id: "s3", artist: "Björk"),
+            makeSong(id: "s1", artist: "Orbit Window"),
+            makeSong(id: "s2", artist: "Mira Sol"),
+            makeSong(id: "s3", artist: "Tösta"),
         ])
-        let seed = try XCTUnwrap(library.visibleArtist(named: "Radiohead"))
+        let seed = try XCTUnwrap(library.visibleArtist(named: "Orbit Window"))
         let started = expectation(description: "Initial loader fetch started")
         let gate = AsyncTestGate()
         let requestCount = LockedBox<Int>(0)
@@ -501,9 +501,9 @@ final class SimilarArtistsServiceTests: XCTestCase {
                     try await gate.wait()
                 }
                 return [
-                    SimilarArtistsService.Entry(name: "Portishead", match: 0.9, lastFmURL: nil),
-                    SimilarArtistsService.Entry(name: "bjork", match: 0.8, lastFmURL: nil),
-                    SimilarArtistsService.Entry(name: "Massive Attack", match: 0.7, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Mira Sol", match: 0.9, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "tosta", match: 0.8, lastFmURL: nil),
+                    SimilarArtistsService.Entry(name: "Lantern Assembly", match: 0.7, lastFmURL: nil),
                 ]
             }
         )
@@ -548,14 +548,14 @@ final class SimilarArtistsServiceTests: XCTestCase {
         // so .task(id:) restarts, then release the gate and verify the shelf still populates cleanly.
         sourceManager.setGlobalOfflineMode(false)
         await fulfillment(of: [started], timeout: 5)
-        await library.addSongsAndWaitForCatalog([makeSong(id: "s4", artist: "Massive Attack", sourceID: "src-b")])
+        await library.addSongsAndWaitForCatalog([makeSong(id: "s4", artist: "Lantern Assembly", sourceID: "src-b")])
         gate.open()
 
         let deadline = ContinuousClock.now + .seconds(5)
-        while recorder.latestNames != ["Portishead", "Björk", "Massive Attack"], ContinuousClock.now < deadline {
+        while recorder.latestNames != ["Mira Sol", "Tösta", "Lantern Assembly"], ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(recorder.latestNames, ["Portishead", "Björk", "Massive Attack"])
+        XCTAssertEqual(recorder.latestNames, ["Mira Sol", "Tösta", "Lantern Assembly"])
         let requestsAfterPopulate = requestCount.value
         XCTAssertGreaterThanOrEqual(requestsAfterPopulate, 1)
 

@@ -9,15 +9,15 @@ struct ReleaseDateBrowseLayoutTests {
     @Test("Decades run newest first, then earlier, then unknown; years newest first inside a decade")
     func decadeAndYearOrder() {
         let albums = [
-            album("adele-25", "25", "Adele", 2015),
-            album("jay-1", "范特西", "周杰伦", 2001),
-            album("blur", "Parklife", "Blur", 1994),
-            album("adele-21", "21", "Adele", 2011),
-            album("jay-2", "叶惠美", "周杰伦", 2003),
-            album("miles", "Kind of Blue", "Miles Davis", 1959),
+            album("arvessa-2", "Second Sample", "Arvessa", 2015),
+            album("chen-1", "纸船集", "陈试声", 2001),
+            album("birch", "Park Sample", "Birch Sample", 1994),
+            album("arvessa-1", "First Sample", "Arvessa", 2011),
+            album("chen-2", "某张专辑", "陈试声", 2003),
+            album("miles", "Mostly Blue Sample", "Miles Sample", 1959),
             album("demo", "Demo", "Band", nil),
-            album("beatles", "Abbey Road", "The Beatles", 1969),
-            album("taylor", "1989", "Taylor Swift", 2014),
+            album("quartet", "Orbit Window", "The Mock Quartet", 1969),
+            album("nora", "Sample Days", "Nora Sample", 2014),
         ]
         let layout = ReleaseDateBrowseLayoutBuilder.layout(albums: albums, currentYear: currentYear)
 
@@ -37,9 +37,9 @@ struct ReleaseDateBrowseLayoutTests {
     @Test("Inside one year albums follow the artist order of the album wall")
     func sameYearSortsByArtist() {
         let albums = [
-            album("z", "Zeta", "周杰伦", 2003),
-            album("a", "Alpha", "Adele", 2003),
-            album("b", "Beta", "Beyond", 2003),
+            album("z", "Zeta", "陈试声", 2003),
+            album("a", "Alpha", "Arvessa", 2003),
+            album("b", "Beta", "Beacon Sample", 2003),
             album("u", "Untitled", "Unknown Artist", 2003),
         ]
         let layout = ReleaseDateBrowseLayoutBuilder.layout(
@@ -106,22 +106,22 @@ struct ReleaseDateBrowseLayoutTests {
     @Test("Filtering keeps order, drops emptied years and decades, and recounts the chart")
     func filteredLayout() {
         let albums = [
-            album("adele-25", "25", "Adele", 2015),
-            album("adele-21", "21", "Adele", 2011),
-            album("jay-1", "范特西", "周杰伦", 2001),
-            album("jay-2", "叶惠美", "周杰伦", 2003),
-            album("blur", "Parklife", "Blur", 1994),
+            album("arvessa-2", "Second Sample", "Arvessa", 2015),
+            album("arvessa-1", "First Sample", "Arvessa", 2011),
+            album("chen-1", "纸船集", "陈试声", 2001),
+            album("chen-2", "某张专辑", "陈试声", 2003),
+            album("birch", "Park Sample", "Birch Sample", 1994),
         ]
         let layout = ReleaseDateBrowseLayoutBuilder.layout(albums: albums, currentYear: currentYear)
-        let jay = layout.filtered { $0.artistName == "周杰伦" }
+        let chen = layout.filtered { $0.artistName == "陈试声" }
 
-        #expect(jay.decades.map(\.era) == [.decade(2000)])
-        #expect(jay.decades[0].years.map(\.year) == [2003, 2001])
-        #expect(jay.decades[0].albumCount == 2)
-        #expect(jay.albumCount == 2)
-        #expect(jay.chartBars.map(\.era) == layout.chartBars.map(\.era))
-        #expect(jay.chartBars.first { $0.era == .decade(2010) }?.albumCount == 0)
-        #expect(jay.chartBars.first { $0.era == .decade(2000) }?.albumCount == 2)
+        #expect(chen.decades.map(\.era) == [.decade(2000)])
+        #expect(chen.decades[0].years.map(\.year) == [2003, 2001])
+        #expect(chen.decades[0].albumCount == 2)
+        #expect(chen.albumCount == 2)
+        #expect(chen.chartBars.map(\.era) == layout.chartBars.map(\.era))
+        #expect(chen.chartBars.first { $0.era == .decade(2010) }?.albumCount == 0)
+        #expect(chen.chartBars.first { $0.era == .decade(2000) }?.albumCount == 2)
 
         let none = layout.filtered { _ in false }
         #expect(none.decades.isEmpty)
@@ -140,7 +140,7 @@ struct ReleaseDateBrowseLayoutTests {
             state ^= state << 17
             return Int(state % UInt64(bound))
         }
-        let artists = ["Adele", "adele", "周杰伦", "Blur", "Unknown Artist", "", "Beyond", "北京", "Ａｄｅｌｅ"]
+        let artists = ["Arvessa", "arvessa", "陈试声", "Birch Sample", "Unknown Artist", "", "Beacon Sample", "北京", "Ａｒｖｅｓｓａ"]
         let years: [Int?] = [nil, 0, 87, 999, 1000, 1685, 1959, 1960, 1969, 1994, 2003, 2003, 2015, 2026, 2027, 2028, 20150101]
         for count in [0, 1, 7, 160] {
             let albums = (0..<count).map { index in
@@ -161,7 +161,7 @@ struct ReleaseDateBrowseLayoutTests {
             assertOutline(outline, ordered: ordered, equals: expected, context)
 
             // 「在本页里找」:目录那一侧筛掉一部分键再重切分段,与 `filtered` 一样(分布图在找的时候不显示,不比)。
-            func isKept(_ album: Album) -> Bool { album.artistName?.lowercased() == "adele" || album.year == 2003 }
+            func isKept(_ album: Album) -> Bool { album.artistName?.lowercased() == "arvessa" || album.year == 2003 }
             let kept = ordered.indices.filter { isKept(ordered[$0]) }
             let filteredOutline = ReleaseDateBrowseOutline(
                 sections: LibraryBrowseLayout<Album>.sections(order.sections, keeping: kept), currentYear: currentYear

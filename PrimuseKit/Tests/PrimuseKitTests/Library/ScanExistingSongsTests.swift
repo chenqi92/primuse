@@ -7,7 +7,7 @@ import Testing
 @Suite("Scan existing songs on the catalog")
 struct ScanExistingSongsTests {
     private static let source = "nas"
-    private static let directories = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/Live-old", "/Music/周杰伦", "/Other"]
+    private static let directories = ["/Music", "/Music/Live", "/Music/Live/Disc 2", "/Music/Live-old", "/Music/陈试声", "/Other"]
 
     private static func library(seed: UInt64) -> [Song] {
         var rng = CatalogTestRandom(seed: seed)

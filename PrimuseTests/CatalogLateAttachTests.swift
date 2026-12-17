@@ -120,10 +120,10 @@ final class CatalogLateAttachTests: XCTestCase {
     }
 
     private static func collaborationSongs() -> [Song] {
-        ["A-Lin", "陈立农", "黄子弘凡"].enumerated().map { index, guest in
-            let artist = "吉克隽逸 & \(guest)"
+        ["A-Tes", "陈拟农", "黄示弘例"].enumerated().map { index, guest in
+            let artist = "林小测 & \(guest)"
             var row = Song(
-                id: "\(index)", title: "\(index)", albumTitle: "归程",
+                id: "\(index)", title: "\(index)", albumTitle: "纸船夜航",
                 artistName: artist,
                 albumArtistName: AlbumGroupingPolicy.resolvedAlbumArtistName(
                     albumArtistName: nil, trackArtistName: artist

@@ -257,21 +257,21 @@ final class LibrarySearchProjectionSnapshotTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         var songs = (0..<250).map { i in
-            Song(id: "album-\(i)", title: "曲目 \(i)", albumTitle: "路过人间",
+            Song(id: "album-\(i)", title: "曲目 \(i)", albumTitle: "路过纸船",
                  fileFormat: .m4a, filePath: "/\(i).m4a", sourceID: "local")
         }
         songs += [
-            Song(id: "partial", title: "01 人间烟火", fileFormat: .m4a, filePath: "/p.m4a", sourceID: "local"),
-            Song(id: "exact", title: "人间", artistName: "王菲", fileFormat: .m4a, filePath: "/e.m4a", sourceID: "local")
+            Song(id: "partial", title: "01 纸船夜航", fileFormat: .m4a, filePath: "/p.m4a", sourceID: "local"),
+            Song(id: "exact", title: "纸船", artistName: "王样例", fileFormat: .m4a, filePath: "/e.m4a", sourceID: "local")
         ]
         let index = LibrarySearchIndex(storageDirectory: directory)
-        let indexed = await index.search(query: "人间", songs: songs, albums: [], metadataRevisionKey: "fixture")
+        let indexed = await index.search(query: "纸船", songs: songs, albums: [], metadataRevisionKey: "fixture")
         let hits = try XCTUnwrap(indexed).output.songResults
         XCTAssertEqual(hits.count, 120)
         XCTAssertEqual(hits.prefix(2).map(\.id), ["exact", "partial"])
         XCTAssertTrue(hits.allSatisfy { $0.matchKind == .metadata })
 
-        let scoped = LibrarySearchWorker.compute(query: "人间", songs: songs, albums: [], cache: .init(),
+        let scoped = LibrarySearchWorker.compute(query: "纸船", songs: songs, albums: [], cache: .init(),
                                                  songLimit: 2)
         XCTAssertEqual(scoped.songResults.map(\.id), ["exact", "partial"])
     }

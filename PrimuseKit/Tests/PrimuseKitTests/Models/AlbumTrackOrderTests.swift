@@ -128,14 +128,14 @@ struct AlbumTrackOrderTests {
 
     @Test("A folder holding files renamed from another release goes by file name")
     func folderWithRenamedFilesFollowsNames() {
-        let folder = "/有声书/仙界篇-关彦之/1-500/"
+        let folder = "/有声书/仙途篇-关测声/1-500/"
         let songs = [
-            song("201", disc: nil, track: 201, title: "第201集 线索（1）", path: folder + "关彦之 - 第201集 线索（1）_HQ.mp3"),
-            song("202", disc: nil, track: 202, title: "第202集 线索（2）", path: folder + "关彦之 - 第202集 线索（2）_HQ.mp3"),
+            song("201", disc: nil, track: 201, title: "第201集 灯语（1）", path: folder + "关测声 - 第201集 灯语（1）_HQ.mp3"),
+            song("202", disc: nil, track: 202, title: "第202集 灯语（2）", path: folder + "关测声 - 第202集 灯语（2）_HQ.mp3"),
             // Copied from the omnibus edition and renamed; its tags still count that edition.
-            song("1", disc: nil, track: 4969, title: "第4969集 狐女1 (凡人仙界篇)", path: folder + "关彦之 - 第1集 狐女（1）_HQ.mp3"),
-            song("2", disc: nil, track: 4970, title: "第4970集 狐女2 (凡人仙界篇)", path: folder + "关彦之 - 第2集 狐女（2）_HQ.mp3"),
-            song("203", disc: nil, track: 203, title: "第203集 天选", path: folder + "关彦之 - 第203集 天选_HQ.mp3"),
+            song("1", disc: nil, track: 4969, title: "第4969集 纸鹤1 (试听仙途篇)", path: folder + "关测声 - 第1集 纸鹤（1）_HQ.mp3"),
+            song("2", disc: nil, track: 4970, title: "第4970集 纸鹤2 (试听仙途篇)", path: folder + "关测声 - 第2集 纸鹤（2）_HQ.mp3"),
+            song("203", disc: nil, track: 203, title: "第203集 夜渡", path: folder + "关测声 - 第203集 夜渡_HQ.mp3"),
         ]
         #expect(LibraryFolderTrackOrder.sorted(songs).map(\.id) == ["1", "2", "201", "202", "203"])
         #expect(LibraryFolderTrackOrder.sortedIDs(at: [4, 0, 3, 2, 1], in: songs) == ["1", "2", "201", "202", "203"])
@@ -165,9 +165,9 @@ struct AlbumTrackOrderTests {
             song("d", disc: nil, track: 1, title: "归途", path: book + "1-12 归途.mp3"),
         ]
         let repeated = [
-            song("143", disc: nil, track: 1, title: "鬼吹灯 143", path: "/有声书/鬼吹灯/第143集.mp3"),
-            song("001", disc: nil, track: 1, title: "鬼吹灯 1", path: "/有声书/鬼吹灯/第001集.mp3"),
-            song("016", disc: nil, track: 2, title: "鬼吹灯 16", path: "/有声书/鬼吹灯/第016集.mp3"),
+            song("143", disc: nil, track: 1, title: "夜航记 143", path: "/有声书/夜航记/第143集.mp3"),
+            song("001", disc: nil, track: 1, title: "夜航记 1", path: "/有声书/夜航记/第001集.mp3"),
+            song("016", disc: nil, track: 2, title: "夜航记 16", path: "/有声书/夜航记/第016集.mp3"),
         ]
         for (songs, expected) in [(missing, ["a", "b", "d", "c"]), (repeated, ["001", "016", "143"])] {
             #expect(LibraryFolderTrackOrder.sorted(songs, catalogSourceIDs: []).map(\.id) == expected)
@@ -209,14 +209,14 @@ struct AlbumTrackOrderTests {
 
     @Test("A folder of audiobook chapters reads in the order the shelf gives the book")
     func spokenWordFolderFollowsShelfOrder() {
-        let book = "/有声书/盗墓笔记/"
+        let book = "/有声书/河岸笔记/"
         // A chapter named without a number keeps the folder on its tags, which
         // leave two chapters sharing track 1 and count "00" as a track: the
         // shelf breaks the tie by file name and puts track 0 first, where track
         // order went by title and read "00" as no track at all.
         let songs = [
-            song("b", disc: nil, track: 1, title: "怒海潜沙", path: book + "02 怒海潜沙.mp3"),
-            song("a", disc: nil, track: 1, title: "七星鲁王宫", path: book + "01 七星鲁王宫.mp3"),
+            song("b", disc: nil, track: 1, title: "雾港来信", path: book + "02 雾港来信.mp3"),
+            song("a", disc: nil, track: 1, title: "灯塔下的船", path: book + "01 灯塔下的船.mp3"),
             song("intro", disc: nil, track: nil, title: "楔子", path: book + "楔子.mp3"),
             song("c", disc: nil, track: 0, title: "片花", path: book + "00 片花.mp3"),
         ]

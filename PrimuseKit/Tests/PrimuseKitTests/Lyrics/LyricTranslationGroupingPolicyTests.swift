@@ -131,7 +131,7 @@ struct LyricTranslationGroupingPolicyTests {
 
     @Test func shortLocalizedCreditFallsBackFromNoisyTurkishDetection() {
         let source = LyricTranslationGroupingPolicy.reconciledLineLanguageCode(
-            text: "作曲 : ASKA",
+            text: "作曲 : A-TES",
             detectedLanguageCode: "tr",
             confidence: 0.555,
             alternativeConfidence: 0.20,
@@ -142,7 +142,7 @@ struct LyricTranslationGroupingPolicyTests {
     }
 
     @Test func mixedScriptSongHeaderDoesNotRequestTranslationForChineseLyrics() {
-        let title = "全世界谁倾听你(Live)-林宥嘉(Yoga Lin)"
+        let title = "谁在试听这首歌(Live)-林样嘉(Tess Lin)"
         let source = LyricTranslationGroupingPolicy.reconciledLineLanguageCode(
             text: title,
             detectedLanguageCode: "it",
@@ -973,8 +973,8 @@ struct LyricTranslationGroupingPolicyTests {
         #expect(!covers("yume no naka de", "zh-Hans"))
         #expect(covers("yume no naka de", "en"))
         #expect(covers("yume no naka de", "vi"))
-        #expect(covers("두고 봐", "ko"))
-        #expect(!covers("두고 봐", "zh-Hans"))
+        #expect(covers("노 저어", "ko"))
+        #expect(!covers("노 저어", "zh-Hans"))
         // 带文字子标签的目标按子标签认。
         #expect(covers("Zdravo", "sr-Latn"))
         #expect(!covers("Zdravo", "sr-Cyrl"))
@@ -1579,12 +1579,12 @@ struct LyricBilingualWordLevelPairingTests {
     /// 逐字歌词工具常把译文整句写成一个时间块，解析出来是一个音节盖住整行，
     /// 它只是带了结束时间的整行译文。
     private let lineTimedTranslationLRC = """
-    [00:17.12]<00:17.12>疼<00:17.50>く <00:17.80>指<00:18.20>先<00:19.00>
-    [00:17.12]<00:17.12>指尖刺痛<00:19.00>
-    [00:20.00]<00:20.00>脳<00:20.30>内 <00:20.60>熱<00:21.00>く<00:21.80>
-    [00:20.00]<00:20.00>颅内滚烫<00:21.80>
-    [00:22.00]<00:22.00>め<00:22.20>ぐ<00:22.40>る <00:22.80>想<00:23.20>像<00:24.00>
-    [00:22.00]<00:22.00>旋转的想象<00:24.00>
+    [00:17.12]<00:17.12>灯<00:17.50>る <00:17.80>窓<00:18.20>辺<00:19.00>
+    [00:17.12]<00:17.12>点亮的窗边<00:19.00>
+    [00:20.00]<00:20.00>夜<00:20.30>空 <00:20.60>青<00:21.00>く<00:21.80>
+    [00:20.00]<00:20.00>夜空湛蓝<00:21.80>
+    [00:22.00]<00:22.00>ゆ<00:22.20>れ<00:22.40>る <00:22.80>波<00:23.20>音<00:24.00>
+    [00:22.00]<00:22.00>摇曳的波声<00:24.00>
     """
 
     @Test("整句一个时间块的译文并入逐字原文")
@@ -1592,7 +1592,7 @@ struct LyricBilingualWordLevelPairingTests {
         let lines = LyricsContentParser.parse(lineTimedTranslationLRC)
 
         #expect(lines.count == 3)
-        #expect(lines.map { $0.manualTranslation?.text } == ["指尖刺痛", "颅内滚烫", "旋转的想象"])
+        #expect(lines.map { $0.manualTranslation?.text } == ["点亮的窗边", "夜空湛蓝", "摇曳的波声"])
         #expect(lines.allSatisfy { ($0.syllables?.count ?? 0) > 1 })
         #expect(Set(lines.map(\.timestamp)).count == lines.count)
     }
@@ -1606,7 +1606,7 @@ struct LyricBilingualWordLevelPairingTests {
         let lines = LyricBilingualPairingPolicy.normalizingCachedLines(unpaired)
 
         #expect(lines.count == 3)
-        #expect(lines.map { $0.manualTranslation?.text } == ["指尖刺痛", "颅内滚烫", "旋转的想象"])
+        #expect(lines.map { $0.manualTranslation?.text } == ["点亮的窗边", "夜空湛蓝", "摇曳的波声"])
     }
 
     /// 纯行级的双语 LRC 是既有能力，放宽原文侧不能把它弄坏。
@@ -1741,8 +1741,8 @@ struct LyricBilingualMixedDocumentPairingTests {
         [00:12.00]사랑해 그대여
         [00:12.00]saranghae geudaeyeo
         [00:12.00]我爱你 亲爱的
-        [00:15.00]바람이 스쳐가
-        [00:15.00]barami seuchyeoga
+        [00:15.00]물결이 춤춰가
+        [00:15.00]mulgyeori chumchwoga
         [00:15.00]风轻轻吹过
         [00:18.00]밤이 깊어가
         [00:18.00]bami gipeoga
@@ -1867,19 +1867,19 @@ struct LyricCachedMixedScriptPairingTests {
 
     static let mixedRows = [
         """
-        [01:01.364]줄게 [01:01.859]내 [01:02.028]galaxy[01:03.199]
-        [01:01.364]jul ge  nae  galaxy
-        [01:01.364]把我的宇宙给你
+        [01:01.364]줄게 [01:01.859]내 [01:02.028]lantern[01:03.199]
+        [01:01.364]jul ge  nae  lantern
+        [01:01.364]把我的灯笼给你
         """,
         """
-        [01:07.027]Cause [01:07.223]I'm [01:07.487]your [01:07.655]pilot [01:08.525]네 [01:08.808]곁에[01:09.740]
-        [01:07.027]Cause I'm your pilot ni  gyeo te
-        [01:07.027]因为我是你身旁的飞行员
+        [01:07.027]Cause [01:07.223]I'm [01:07.487]your [01:07.655]hero [01:08.525]네 [01:08.808]곁에[01:09.740]
+        [01:07.027]Cause I'm your hero ni  gyeo te
+        [01:07.027]因为我是你身旁的英雄
         """,
         """
-        [01:28.507]두고 [01:28.819]봐 [01:29.451]Babe[01:30.818]
-        [01:28.507]du go  bwa  Babe
-        [01:28.507]走着瞧吧 宝贝
+        [01:28.507]노 [01:28.819]저어 [01:29.451]Babe[01:30.818]
+        [01:28.507]no  jeo eo  Babe
+        [01:28.507]划起桨吧 宝贝
         """,
     ]
 
@@ -1947,7 +1947,7 @@ struct LyricCachedMixedScriptPairingTests {
     @Test("Word-timed companion voices are not absorbed as translations")
     func preservesTimedCompanionVoice() {
         let voices = establishedPairs + LyricsContentParser.parse("""
-        [01:01.364]줄게 [01:01.859]내 [01:02.028]galaxy[01:03.199]
+        [01:01.364]줄게 [01:01.859]내 [01:02.028]lantern[01:03.199]
         [01:01.364]Another [01:02.028]voice[01:03.199]
         [01:01.364]另一声部
         """, options: .literal)
@@ -1961,26 +1961,26 @@ struct LyricCachedMixedScriptPairingTests {
 struct LyricMixedScriptSourcePairingTests {
 
     /// K-pop 歌词里夹英文单词是常态。此前原文必须有七成以上是同一种文字才
-    /// 参与配对，「두고 봐 Babe」达不到，于是译文留成独立一行，高亮落在译文上，
+    /// 参与配对，「노 저어 Babe」达不到，于是译文留成独立一行，高亮落在译文上，
     /// 原文一直不亮。
     @Test("韩语夹英文的原文也配对")
     func pairsKoreanSourceWithEmbeddedEnglish() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]nol bo nun nun bi chi
-        [00:06.00]看着你的眼神
-        [00:09.00]두고 봐 Babe
-        [00:09.00]du go bwa Babe
-        [00:09.00]走着瞧吧 宝贝
-        [00:12.00]흐린 공간속에서
-        [00:12.00]he lin gong gan so ge so
-        [00:12.00]在模糊的空间里
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]bae ttui un jeo nyeo gi
+        [00:06.00]放小船的傍晚
+        [00:09.00]노 저어 Babe
+        [00:09.00]no jeo eo Babe
+        [00:09.00]划起桨吧 宝贝
+        [00:12.00]희미한 항구에서
+        [00:12.00]hui mi han hang gu e seo
+        [00:12.00]在朦胧的港口里
         """)
 
         #expect(lines.count == 3)
-        #expect(lines[1].text == "두고 봐 Babe")
-        #expect(lines[1].manualTranslation?.text == "du go bwa Babe")
-        #expect(lines[1].alternateManualTranslations.map(\.text) == ["走着瞧吧 宝贝"])
+        #expect(lines[1].text == "노 저어 Babe")
+        #expect(lines[1].manualTranslation?.text == "no jeo eo Babe")
+        #expect(lines[1].alternateManualTranslations.map(\.text) == ["划起桨吧 宝贝"])
         // 每个时间戳只剩一行，高亮不会再落到注音或译文上。
         #expect(Set(lines.map(\.timestamp)).count == lines.count)
     }
@@ -1990,20 +1990,20 @@ struct LyricMixedScriptSourcePairingTests {
     @Test("英文占多数的混合原文不会让整篇放弃配对")
     func pairsWhenEmbeddedEnglishOutnumbersTheSourceScript() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00]줄게 내 galaxy
-        [00:06.00]jul ge nae galaxy
-        [00:06.00]把我的宇宙给你
-        [00:09.00]내 맘 속 shooting star
-        [00:09.00]nae mam sok shooting star
-        [00:09.00]我心里的流星
-        [00:12.00]흐린 공간속에서
-        [00:12.00]he lin gong gan so ge so
-        [00:12.00]在模糊的空间里
+        [00:06.00]줄게 내 lantern
+        [00:06.00]jul ge nae lantern
+        [00:06.00]把我的灯笼给你
+        [00:09.00]내 배 위 drifting star
+        [00:09.00]nae bae wi drifting star
+        [00:09.00]我船上的流星
+        [00:12.00]희미한 항구에서
+        [00:12.00]hui mi han hang gu e seo
+        [00:12.00]在朦胧的港口里
         """)
 
         #expect(lines.count == 3)
         #expect(lines.allSatisfy { $0.allManualTranslations.count == 2 })
-        #expect(lines[0].text == "줄게 내 galaxy")
+        #expect(lines[0].text == "줄게 내 lantern")
     }
 
     @Test("日文夹英文、中文夹英文同样配对")
@@ -2041,20 +2041,20 @@ struct LyricMixedScriptSourcePairingTests {
     @Test("短感叹词与符号行跟着整篇结构")
     func adoptsRowsWithoutScriptEvidence() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]看着你的眼神
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]放小船的傍晚
         [00:09.00]아
         [00:09.00]啊
         [00:12.00]1, 2, 3
         [00:12.00]一二三
-        [00:15.00]흐린 공간속에서
-        [00:15.00]在模糊的空间里
-        [00:18.00]바람이 스쳐가
+        [00:15.00]희미한 항구에서
+        [00:15.00]在朦胧的港口里
+        [00:18.00]물결이 춤춰가
         [00:18.00]风轻轻吹过
         """)
 
         #expect(lines.count == 5)
-        #expect(lines.map(\.text) == ["널 보는 눈빛이", "아", "1, 2, 3", "흐린 공간속에서", "바람이 스쳐가"])
+        #expect(lines.map(\.text) == ["배 띄운 저녁이", "아", "1, 2, 3", "희미한 항구에서", "물결이 춤춰가"])
         #expect(lines[1].manualTranslation?.text == "啊")
         #expect(lines[2].manualTranslation?.text == "一二三")
     }
@@ -2107,35 +2107,35 @@ struct LyricMixedScriptSourcePairingTests {
     @Test("行首括号的和声不再当成注记")
     func treatsABracketedPrefixAsOrdinaryLyrics() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00](Hey) 두고 봐 Babe
-        [00:06.00]走着瞧吧 宝贝
-        [00:09.00]널 보는 눈빛이
-        [00:09.00]看着你的眼神
-        [00:12.00](Oh) 흐린 공간속에서
-        [00:12.00]在模糊的空间里
-        [00:15.00]바람이 스쳐가
+        [00:06.00](Hey) 노 저어 Babe
+        [00:06.00]划起桨吧 宝贝
+        [00:09.00]배 띄운 저녁이
+        [00:09.00]放小船的傍晚
+        [00:12.00](Oh) 희미한 항구에서
+        [00:12.00]在朦胧的港口里
+        [00:15.00]물결이 춤춰가
         [00:15.00]风轻轻吹过
         """)
 
         #expect(lines.count == 4)
-        #expect(lines[0].text == "(Hey) 두고 봐 Babe")
-        #expect(lines[0].manualTranslation?.text == "走着瞧吧 宝贝")
+        #expect(lines[0].text == "(Hey) 노 저어 Babe")
+        #expect(lines[0].manualTranslation?.text == "划起桨吧 宝贝")
     }
 
     /// 手抄的双语文件常把译文整句写进括号里。
     @Test("括号包住的译文也能并进原文")
     func pairsABracketedTranslationRow() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]（看着你的眼神）
-        [00:09.00]흐린 공간속에서
-        [00:09.00]（在模糊的空间里）
-        [00:12.00]바람이 스쳐가
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]（放小船的傍晚）
+        [00:09.00]희미한 항구에서
+        [00:09.00]（在朦胧的港口里）
+        [00:12.00]물결이 춤춰가
         [00:12.00]（风轻轻吹过）
         """)
 
         #expect(lines.count == 3)
-        #expect(lines[0].manualTranslation?.text == "（看着你的眼神）")
+        #expect(lines[0].manualTranslation?.text == "（放小船的傍晚）")
     }
 
     /// 整行都在括号里的注记不能当原文：它不是被唱出来的那一句。
@@ -2144,17 +2144,17 @@ struct LyricMixedScriptSourcePairingTests {
         let lines = LyricsContentParser.parse("""
         [00:06.00](Guitar solo)
         [00:06.00]（吉他独奏）
-        [00:09.00]널 보는 눈빛이
-        [00:09.00]看着你的眼神
-        [00:12.00]흐린 공간속에서
-        [00:12.00]在模糊的空间里
+        [00:09.00]배 띄운 저녁이
+        [00:09.00]放小船的傍晚
+        [00:12.00]희미한 항구에서
+        [00:12.00]在朦胧的港口里
         """)
 
         #expect(lines.count == 4)
         #expect(lines[0].text == "(Guitar solo)")
         #expect(lines[0].manualTranslation == nil)
         #expect(lines[1].text == "（吉他独奏）")
-        #expect(lines[2].manualTranslation?.text == "看着你的眼神")
+        #expect(lines[2].manualTranslation?.text == "放小船的傍晚")
     }
 
     /// 「原文 + 注音 + 中译 + 英译」四行共用一个时间戳的文件（动漫歌常见）。
@@ -2195,16 +2195,16 @@ struct LyricMixedScriptSourcePairingTests {
     @Test("整篇三行结构里少一条注音的那句也配对")
     func pairsAShorterClusterInsideAProvenStructure() {
         let lines = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]nol bo nun nun bi chi
-        [00:06.00]看着你的眼神
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]bae ttui un jeo nyeo gi
+        [00:06.00]放小船的傍晚
         [00:09.00]Sometimes I feel alone
         [00:09.00]有时候我觉得孤单
-        [00:12.00]흐린 공간속에서
-        [00:12.00]he lin gong gan so ge so
-        [00:12.00]在模糊的空间里
-        [00:15.00]바람이 스쳐가
-        [00:15.00]ba ra mi seu chyeo ga
+        [00:12.00]희미한 항구에서
+        [00:12.00]hui mi han hang gu e seo
+        [00:12.00]在朦胧的港口里
+        [00:15.00]물결이 춤춰가
+        [00:15.00]mul gyeo ri chum chwo ga
         [00:15.00]风轻轻吹过
         """)
 
@@ -2237,23 +2237,23 @@ struct LyricMixedScriptSourcePairingTests {
     @Test("重复行与双声部仍然不配对")
     func stillRefusesRepeatsAndDuets() {
         let repeated = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]널 보는 눈빛이
-        [00:09.00]흐린 공간속에서
-        [00:09.00]흐린 공간속에서
-        [00:12.00]바람이 스쳐가
-        [00:12.00]바람이 스쳐가
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]배 띄운 저녁이
+        [00:09.00]희미한 항구에서
+        [00:09.00]희미한 항구에서
+        [00:12.00]물결이 춤춰가
+        [00:12.00]물결이 춤춰가
         """)
         #expect(repeated.count == 6)
         #expect(repeated.allSatisfy { $0.manualTranslation == nil })
 
         let duet = LyricsContentParser.parse("""
-        [00:06.00]널 보는 눈빛이
-        [00:06.00]바람이 스쳐가
-        [00:09.00]흐린 공간속에서
+        [00:06.00]배 띄운 저녁이
+        [00:06.00]물결이 춤춰가
+        [00:09.00]희미한 항구에서
         [00:09.00]밤이 깊어가
         [00:12.00]사랑해 그대여
-        [00:12.00]두고 봐 그대여
+        [00:12.00]노 저어 그대여
         """)
         #expect(duet.count == 6)
         #expect(duet.allSatisfy { $0.manualTranslation == nil })

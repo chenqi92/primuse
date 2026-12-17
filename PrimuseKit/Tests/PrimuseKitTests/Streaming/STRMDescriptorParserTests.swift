@@ -6,7 +6,7 @@ struct STRMDescriptorParserTests {
     @Test func parsesOpenListURLAndExtinfWithoutPersistingAssumptions() throws {
         let data = Data("""
         #EXTM3U
-        #EXTINF:245,陈奕迅 - 红玫瑰
+        #EXTINF:245,林小测 - 白纸船
         #KODIPROP:mimetype=audio/flac
         https://openlist.example/d/%E9%9F%B3%E4%B9%90/file?id=secret
         """.utf8)
@@ -14,8 +14,8 @@ struct STRMDescriptorParserTests {
         let descriptor = try STRMDescriptorParser.parse(data)
         #expect(descriptor.format == .flac)
         #expect(descriptor.duration == 245)
-        #expect(descriptor.artist == "陈奕迅")
-        #expect(descriptor.title == "红玫瑰")
+        #expect(descriptor.artist == "林小测")
+        #expect(descriptor.title == "白纸船")
         #expect(descriptor.contentRevision.hasPrefix("strm:"))
         guard case .remote(let url) = descriptor.target else {
             Issue.record("Expected an HTTP target")

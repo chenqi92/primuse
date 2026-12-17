@@ -63,12 +63,12 @@ struct SongDiscoveryTests {
     }
 
     @Test func matchingIgnoresCaseWidthVersionSuffixAndFeaturing() {
-        #expect(SongDiscoveryMatching.titleKey("First Love (Remastered 2014)") == SongDiscoveryMatching.titleKey("first  love"))
+        #expect(SongDiscoveryMatching.titleKey("First Sample (Remastered 2014)") == SongDiscoveryMatching.titleKey("first  sample"))
         #expect(SongDiscoveryMatching.titleKey("Song - Live") == SongDiscoveryMatching.titleKey("Song"))
         #expect(SongDiscoveryMatching.titleKey("(Intro)") == SongDiscoveryMatching.titleKey("(Intro)"))
         #expect(!SongDiscoveryMatching.titleKey("(Intro)").isEmpty)
         #expect(SongDiscoveryMatching.artistKey("Ａｌｐｈａ ft. Beta") == SongDiscoveryMatching.artistKey("alpha"))
-        #expect(SongDiscoveryMatching.primaryArtist("Simon & Garfunkel") == "Simon & Garfunkel")
+        #expect(SongDiscoveryMatching.primaryArtist("Vale & Sol") == "Vale & Sol")
     }
 
     @Test func requestAppliesCapsAndTruncation() {
@@ -100,8 +100,8 @@ struct SongDiscoveryTests {
     @Test func reasonsInAnotherScriptAreDroppedButTheSongStays() throws {
         let output = """
         {"songs":[
-          {"title":"Mientelas","artist":"Burning","reason":"摇滚曲风带来充满活力的驾驶氛围。"},
-          {"title":"Toda la noche en la calle","artist":"Amaral","reason":"Pop rock enérgico como Amaral."}
+          {"title":"Prueba lenta","artist":"Los Ejemplos","reason":"摇滚曲风带来充满活力的驾驶氛围。"},
+          {"title":"Toda la tarde de prueba","artist":"Don Prueba","reason":"Pop rock enérgico como Don Prueba."}
         ]}
         """
         let spanish = SongDiscoveryAIExchange.request(
@@ -109,16 +109,16 @@ struct SongDiscoveryTests {
             taste: SongDiscoveryTaste(genres: [.init(name: "Pop", weight: 3)]), avoid: []
         )
         let suggestions = try SongDiscoveryAIExchange.suggestions(from: output, request: spanish, currentYear: 2026)
-        #expect(suggestions.map(\.title) == ["Mientelas", "Toda la noche en la calle"])
-        #expect(suggestions.map(\.reason) == ["", "Pop rock enérgico como Amaral."])
+        #expect(suggestions.map(\.title) == ["Prueba lenta", "Toda la tarde de prueba"])
+        #expect(suggestions.map(\.reason) == ["", "Pop rock enérgico como Don Prueba."])
     }
 
     @Test func freeFormAnswersAreValidatedItemByItem() throws {
         let output = """
         Here you go:
         {"songs":[
-          {"title":"Automatic","artist":"宇多田ヒカル","album":"First Love","year":1998,"reason":"像你常听的"},
-          {"title":"automatic","artist":"宇多田ヒカル","year":"1998"},
+          {"title":"Paper Signal","artist":"試野うた","album":"First Sample","year":1998,"reason":"像你常听的"},
+          {"title":"paper signal","artist":"試野うた","year":"1998"},
           {"title":"Link","artist":"See https://example.com"},
           {"title":"","artist":"Nobody"},
           {"title":"Old","artist":"Someone","year":1700,"reason":"  多余   空白  "},
@@ -127,12 +127,12 @@ struct SongDiscoveryTests {
         """
         let built = request(avoid: [SongDiscoveryPair(title: "Skip me (Live)", artist: "avoided")])
         let suggestions = try SongDiscoveryAIExchange.suggestions(from: output, request: built, currentYear: 2026)
-        #expect(suggestions.map(\.title) == ["Automatic", "Old"])
-        #expect(suggestions[0].album == "First Love")
+        #expect(suggestions.map(\.title) == ["Paper Signal", "Old"])
+        #expect(suggestions[0].album == "First Sample")
         #expect(suggestions[0].year == 1998)
         #expect(suggestions[1].year == nil)
         #expect(suggestions[1].reason == "多余 空白")
-        #expect(suggestions[0].copyText == "Automatic - 宇多田ヒカル")
+        #expect(suggestions[0].copyText == "Paper Signal - 試野うた")
     }
 
     @Test func countCapsTheAnswer() throws {
@@ -160,25 +160,25 @@ struct SongDiscoveryTests {
 
     @Test func libraryMatcherDropsOwnedSongsAndMarksKnownArtists() {
         let suggestions = [
-            SongDiscoverySuggestion(title: "Automatic", artist: "Utada"),
-            SongDiscoverySuggestion(title: "Traveling", artist: "Utada"),
+            SongDiscoverySuggestion(title: "Paper Signal", artist: "Testora"),
+            SongDiscoverySuggestion(title: "Orbit Window", artist: "Testora"),
             SongDiscoverySuggestion(title: "New One", artist: "Stranger"),
         ]
         var matcher = SongDiscoveryLibraryMatcher(suggestions: suggestions)
-        matcher.consider(title: "Automatic (Remastered)", artist: "utada feat. Someone")
-        matcher.consider(title: "Other", artist: "Utada")
+        matcher.consider(title: "Paper Signal (Remastered)", artist: "testora feat. Someone")
+        matcher.consider(title: "Other", artist: "Testora")
         matcher.consider(title: "New One", artist: "Somebody Else")
         matcher.consider(title: "Untagged", artist: nil)
         let filtered = matcher.filtered(suggestions)
-        #expect(filtered.map(\.title) == ["Traveling", "New One"])
+        #expect(filtered.map(\.title) == ["Orbit Window", "New One"])
         #expect(filtered[0].artistInLibrary)
         #expect(!filtered[1].artistInLibrary)
     }
 
     @Test func traditionalAndSimplifiedSpellingsCountAsTheSameSong() {
-        let suggestions = [SongDiscoverySuggestion(title: "後來", artist: "劉若英")]
+        let suggestions = [SongDiscoverySuggestion(title: "燈塔", artist: "劉試英")]
         var matcher = SongDiscoveryLibraryMatcher(suggestions: suggestions)
-        matcher.consider(title: "后来", artist: "刘若英")
+        matcher.consider(title: "灯塔", artist: "刘试英")
         #expect(matcher.filtered(suggestions).isEmpty)
     }
 

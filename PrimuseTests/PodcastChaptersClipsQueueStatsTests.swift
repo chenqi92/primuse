@@ -197,11 +197,11 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
         let history = PlayHistoryStore(storeURL: historyURL, defaults: defaults)
         let audiobook = Song(
             id: "single-m4b-\(UUID().uuidString)",
-            title: "Dune",
-            artistName: "Frank Herbert",
+            title: "Sample Chronicle",
+            artistName: "Kieran Vale",
             duration: 72_000,
             fileFormat: .m4a,
-            filePath: "/books/dune.m4b",
+            filePath: "/books/sample-chronicle.m4b",
             sourceID: "local-books",
             genre: "Audiobook"
         )

@@ -41,7 +41,7 @@ struct AIOutputLanguageTests {
     func rejectsOtherScripts() {
         // Reasons from #571: a Spanish interface received Chinese.
         #expect(!AIOutputLanguage.accepts("旋律流畅，非常适合驾车途中聆听的经典流行风格。", languageCode: "es"))
-        #expect(!AIOutputLanguage.accepts("延续 Linkin Park 的硬核风格", languageCode: "es"))
+        #expect(!AIOutputLanguage.accepts("延续 Harbor Band 的硬核风格", languageCode: "es"))
         #expect(!AIOutputLanguage.accepts("爽やかなロックで通勤にぴったり", languageCode: "zh-Hans"))
         #expect(!AIOutputLanguage.accepts("드라이브에 어울리는 곡", languageCode: "ja"))
         #expect(!AIOutputLanguage.accepts("适合开车时听", languageCode: "ko"))
@@ -51,8 +51,8 @@ struct AIOutputLanguageTests {
     @Test("Text in the requested script passes, names included")
     func acceptsMatchingScripts() {
         #expect(AIOutputLanguage.accepts("Toque de rock clásico en castellano.", languageCode: "es"))
-        #expect(AIOutputLanguage.accepts("Balada suave de 宇多田ヒカル para relajarse", languageCode: "es"))
-        #expect(AIOutputLanguage.accepts("适合 Red Hot Chili Peppers 的乐迷", languageCode: "zh-Hans"))
+        #expect(AIOutputLanguage.accepts("Balada suave de 試野うた para relajarse", languageCode: "es"))
+        #expect(AIOutputLanguage.accepts("适合 Paper Satellites 的乐迷", languageCode: "zh-Hans"))
         #expect(AIOutputLanguage.accepts("東京の夜に似合うサウンド", languageCode: "ja"))
         #expect(AIOutputLanguage.accepts("Подходит для поездки", languageCode: "ru"))
         // Latin text cannot be told apart from names; the prompt handles it.

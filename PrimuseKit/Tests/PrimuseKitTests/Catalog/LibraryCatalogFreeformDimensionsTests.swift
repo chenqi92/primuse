@@ -45,9 +45,9 @@ struct LibraryCatalogFreeformDimensionsTests {
 
         var s1 = Song(
             id: "s1",
-            title: "晴天",
-            albumTitle: "叶惠美",
-            artistName: "周杰伦",
+            title: "某首歌",
+            albumTitle: "晨光集",
+            artistName: "陈试声",
             duration: 269,
             fileFormat: .flac,
             filePath: "/Mandopop/a.flac",
@@ -58,9 +58,9 @@ struct LibraryCatalogFreeformDimensionsTests {
 
         var s2 = Song(
             id: "s2",
-            title: "富士山下",
-            albumTitle: "What's Going On",
-            artistName: "陈奕迅",
+            title: "河岸来信",
+            albumTitle: "What's the Sample",
+            artistName: "林小测",
             duration: 259,
             fileFormat: .flac,
             filePath: "/Cantopop/b.flac",
@@ -102,9 +102,9 @@ struct LibraryCatalogFreeformDimensionsTests {
 
         var mandoTagSong = Song(
             id: "mando-tag",
-            title: "七里香",
-            albumTitle: "七里香",
-            artistName: "周杰伦",
+            title: "灯塔",
+            albumTitle: "灯塔",
+            artistName: "陈试声",
             duration: 299,
             fileFormat: .flac,
             filePath: "/Music/Track1.flac",
@@ -117,9 +117,9 @@ struct LibraryCatalogFreeformDimensionsTests {
 
         let mandoGenreSong = Song(
             id: "mando-genre",
-            title: "吻别",
-            albumTitle: "吻别",
-            artistName: "张学友",
+            title: "暮色航线",
+            albumTitle: "暮色航线",
+            artistName: "张测友",
             duration: 304,
             fileFormat: .mp3,
             filePath: "/Music/Classic/Track2.mp3",
@@ -131,12 +131,12 @@ struct LibraryCatalogFreeformDimensionsTests {
 
         var cantoSong = Song(
             id: "canto-1",
-            title: "海阔天空",
-            albumTitle: "乐与怒",
-            artistName: "Beyond",
+            title: "晚风里的纸船",
+            albumTitle: "远湾集",
+            artistName: "Testora",
             duration: 326,
             fileFormat: .alac,
-            filePath: "/Music/Cantonese/Beyond.m4a",
+            filePath: "/Music/Cantonese/Testora.m4a",
             sourceID: "src-main",
             sampleRate: 48_000,
             genre: "Rock",

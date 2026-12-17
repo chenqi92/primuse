@@ -5,9 +5,9 @@ import Testing
 @Suite struct CarriedSongMarksPolicyTests {
     private func entry(
         id: String = "old",
-        title: String = "晴天",
-        artists: [String] = ["周杰伦"],
-        album: String? = "叶惠美",
+        title: String = "某首歌",
+        artists: [String] = ["陈试声"],
+        album: String? = "纸船集",
         duration: Double? = 269,
         fileSize: Int64? = nil,
         fileName: String? = nil,
@@ -22,9 +22,9 @@ import Testing
     }
 
     private func candidate(
-        title: String = "晴天",
-        artists: [String] = ["周杰伦"],
-        album: String? = "叶惠美",
+        title: String = "某首歌",
+        artists: [String] = ["陈试声"],
+        album: String? = "纸船集",
         duration: Double? = 269,
         fileSize: Int64? = nil,
         fileName: String? = nil
@@ -36,14 +36,14 @@ import Testing
         // 重新刮削后繁简、括号附注变了，时长差在 3 秒内：仍是同一首。
         let index = CarriedSongMarksPolicy.select(
             for: entry(),
-            among: [candidate(title: "晴天 (Remastered)", artists: ["周杰倫"], album: "葉惠美", duration: 270)]
+            among: [candidate(title: "某首歌 (Remastered)", artists: ["陳試聲"], album: "紙船集", duration: 270)]
         )
         #expect(index == 0)
     }
 
     @Test func otherVersionsAreNeverClaimed() {
-        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(title: "晴天 (Live)")]) == nil)
-        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(title: "晴天 (伴奏)")]) == nil)
+        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(title: "某首歌 (Live)")]) == nil)
+        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(title: "某首歌 (伴奏)")]) == nil)
         // 时长差超过 3 秒：只够「可能是」，不自动认领。
         #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(duration: 276)]) == nil)
         // 歌手对不上。
@@ -51,10 +51,10 @@ import Testing
     }
 
     @Test func albumMustAgreeWhenBothSidesHaveOne() {
-        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(album: "最伟大的作品精选")]) == nil)
+        #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(album: "暮色航线精选")]) == nil)
         // 有一边不知道专辑时不拿专辑否决。
         #expect(CarriedSongMarksPolicy.select(for: entry(), among: [candidate(album: nil)]) == 0)
-        #expect(CarriedSongMarksPolicy.select(for: entry(album: nil), among: [candidate(album: "叶惠美")]) == 0)
+        #expect(CarriedSongMarksPolicy.select(for: entry(album: nil), among: [candidate(album: "纸船集")]) == 0)
     }
 
     @Test func missingDurationOrArtistIsNotEnough() {
@@ -65,11 +65,11 @@ import Testing
 
     @Test func severalCopiesAreSeparatedBySizeThenNameOrLeftWaiting() {
         let copies = [
-            candidate(fileSize: 30_000_000, fileName: "01 晴天.flac"),
-            candidate(fileSize: 9_000_000, fileName: "01 晴天.mp3"),
+            candidate(fileSize: 30_000_000, fileName: "01 某首歌.flac"),
+            candidate(fileSize: 9_000_000, fileName: "01 某首歌.mp3"),
         ]
         #expect(CarriedSongMarksPolicy.select(for: entry(fileSize: 9_000_000), among: copies) == 1)
-        #expect(CarriedSongMarksPolicy.select(for: entry(fileSize: 1, fileName: "01 晴天.flac"), among: copies) == 0)
+        #expect(CarriedSongMarksPolicy.select(for: entry(fileSize: 1, fileName: "01 某首歌.flac"), among: copies) == 0)
         // 分不出是哪一份就不认，条目继续等。
         #expect(CarriedSongMarksPolicy.select(for: entry(), among: copies) == nil)
     }
@@ -97,7 +97,7 @@ import Testing
 
     @Test func restoringNeverOverridesTheTargetsOwnMarks() {
         let marks = CarriedSongMarks(
-            id: "old", title: "晴天", artists: ["周杰伦"], rating: 5, comment: "副歌那段",
+            id: "old", title: "某首歌", artists: ["陈试声"], rating: 5, comment: "副歌那段",
             origin: .removedSource
         )
         let fresh = CarriedSongMarksPolicy.restoredReview(entry: marks, existingRating: nil, existingComment: nil)
@@ -112,12 +112,12 @@ import Testing
     }
 
     @Test func fileNameIsTheLastPathComponentLowercased() {
-        #expect(CarriedSongMarks.fileName(fromPath: "/Music/Jay/01 晴天.FLAC") == "01 晴天.flac")
+        #expect(CarriedSongMarks.fileName(fromPath: "/Music/Sean/01 某首歌.FLAC") == "01 某首歌.flac")
         #expect(CarriedSongMarks.fileName(fromPath: "") == nil)
     }
 
     @Test func pendingEntryDecodesWithoutFormerSongID() throws {
-        let legacy = #"{"id":"pending:a","title":"晴天","artists":["周杰伦"],"createdAt":0}"#
+        let legacy = #"{"id":"pending:a","title":"某首歌","artists":["陈试声"],"createdAt":0}"#
         let decoder = JSONDecoder()
         let entry = try decoder.decode(PlaylistPendingEntry.self, from: Data(legacy.utf8))
         #expect(entry.formerSongID == nil)

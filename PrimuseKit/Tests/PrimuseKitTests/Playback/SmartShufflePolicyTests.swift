@@ -407,7 +407,7 @@ struct SmartShufflePolicyTests {
         var badMeta = Song(
             id: "song-2",
             title: "Bad",
-            artistName: "Miles Davis",
+            artistName: "Kieran Vale",
             duration: 180,
             fileFormat: .mp3,
             filePath: "/remote/webdav/2.mp3",
@@ -417,7 +417,7 @@ struct SmartShufflePolicyTests {
         )
         badMeta.replayGainTrackGain = .nan
         let desc2 = SmartShuffleTrackDescriptor.make(from: badMeta, resolver: &resolver)
-        #expect(desc2.artistKey == "name:miles davis")
+        #expect(desc2.artistKey == "name:kieran vale")
         #expect(desc2.genreKey == nil)
         #expect(desc2.year == nil)
         #expect(desc2.loudnessDB == nil)

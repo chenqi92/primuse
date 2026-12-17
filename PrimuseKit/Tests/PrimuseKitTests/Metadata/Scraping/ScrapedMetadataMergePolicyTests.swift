@@ -150,8 +150,8 @@ struct AlbumArtworkMatchPolicyTests {
             requestedAlbum: "Demo Album 01",
             requestedArtist: "Artist 2",
             candidates: [
-                (album: "Nothing Compares 2 U", artist: "Prince"),
-                (album: "Sweeney Todd", artist: "Stephen Sondheim"),
+                (album: "Paper Lanterns 2 U", artist: "Kieran Vale"),
+                (album: "Glass Harbor", artist: "Glass Trio"),
                 (album: "Album", artist: "Artist"),
             ]
         )
@@ -161,23 +161,23 @@ struct AlbumArtworkMatchPolicyTests {
     @Test("Edition suffixes still match, and an exact title beats a longer edition")
     func editionSuffixesMatch() {
         #expect(Policy.matchStrength(
-            requestedAlbum: "Abbey Road",
-            requestedArtist: "The Beatles",
-            candidateAlbum: "Abbey Road (Remastered)",
-            candidateArtist: "The Beatles"
+            requestedAlbum: "Harbor Road",
+            requestedArtist: "The Mock Quartet",
+            candidateAlbum: "Harbor Road (Remastered)",
+            candidateArtist: "The Mock Quartet"
         ) == .exact)
         #expect(Policy.matchStrength(
-            requestedAlbum: "Divide",
-            requestedArtist: "Ed Sheeran",
-            candidateAlbum: "Divide - Deluxe Edition",
-            candidateArtist: "Ed Sheeran"
+            requestedAlbum: "Sample Days",
+            requestedArtist: "Ellis Mock",
+            candidateAlbum: "Sample Days - Deluxe Edition",
+            candidateArtist: "Ellis Mock"
         ) == .exact)
         let index = Policy.bestMatchIndex(
-            requestedAlbum: "Thriller",
-            requestedArtist: "Michael Jackson",
+            requestedAlbum: "Lanterns",
+            requestedArtist: "Nora Sample",
             candidates: [
-                (album: "Thriller 25 Super Deluxe", artist: "Michael Jackson"),
-                (album: "Thriller", artist: "Michael Jackson"),
+                (album: "Lanterns 25 Super Deluxe", artist: "Nora Sample"),
+                (album: "Lanterns", artist: "Nora Sample"),
             ]
         )
         #expect(index == 1)
@@ -187,15 +187,15 @@ struct AlbumArtworkMatchPolicyTests {
     func artistConflictRejects() {
         #expect(Policy.matchStrength(
             requestedAlbum: "Greatest Hits",
-            requestedArtist: "Queen",
+            requestedArtist: "Harbor Band",
             candidateAlbum: "Greatest Hits",
-            candidateArtist: "ABBA"
+            candidateArtist: "Paper Satellites"
         ) == nil)
         #expect(Policy.matchStrength(
             requestedAlbum: "Greatest Hits",
-            requestedArtist: "Queen",
+            requestedArtist: "Harbor Band",
             candidateAlbum: "Greatest Hits",
-            candidateArtist: "Queen & David Bowie"
+            candidateArtist: "Harbor Band & Mira Sol"
         ) == .exact)
     }
 
@@ -206,11 +206,11 @@ struct AlbumArtworkMatchPolicyTests {
             requestedAlbum: "Album 31",
             requestedArtist: nil,
             candidateAlbum: "Album 31",
-            candidateArtist: "Meditational State"
+            candidateArtist: "Orbit Window"
         ) == nil)
         #expect(Policy.matchStrength(
             requestedAlbum: "Greatest Hits",
-            requestedArtist: "Queen",
+            requestedArtist: "Harbor Band",
             candidateAlbum: "Greatest Hits",
             candidateArtist: nil
         ) == .exact)
@@ -225,10 +225,10 @@ struct AlbumArtworkMatchPolicyTests {
             candidateArtist: "Someone"
         ) == nil)
         #expect(Policy.matchStrength(
-            requestedAlbum: "Thriller",
-            requestedArtist: "Michael Jackson",
-            candidateAlbum: "Thriller 25",
-            candidateArtist: "Michael Jackson"
+            requestedAlbum: "Lanterns",
+            requestedArtist: "Nora Sample",
+            candidateAlbum: "Lanterns 25",
+            candidateArtist: "Nora Sample"
         ) == .prefix)
         #expect(Policy.matchStrength(
             requestedAlbum: "Demo Album 01",

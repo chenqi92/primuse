@@ -87,13 +87,13 @@ struct LyricsDocumentSourcesTests {
     @Test("Every document of the song is listed in a stable format order")
     func listsEveryDocument() {
         let names = [
-            "Night Changes.yrc", "cover.jpg", "Night Changes.flac", "Night Changes.ttml",
-            "Night Changes.lrc", "Night Changes.elrc", "Other.lrc", "Night Changes.txt",
+            "Night Lanterns.yrc", "cover.jpg", "Night Lanterns.flac", "Night Lanterns.ttml",
+            "Night Lanterns.lrc", "Night Lanterns.elrc", "Other.lrc", "Night Lanterns.txt",
         ]
-        let listed = LyricsSidecarSelectionPolicy.documents(baseName: "Night Changes", names: names)
+        let listed = LyricsSidecarSelectionPolicy.documents(baseName: "Night Lanterns", names: names)
             .map { names[$0] }
         #expect(listed == [
-            "Night Changes.lrc", "Night Changes.ttml", "Night Changes.elrc", "Night Changes.yrc",
+            "Night Lanterns.lrc", "Night Lanterns.ttml", "Night Lanterns.elrc", "Night Lanterns.yrc",
         ])
     }
 

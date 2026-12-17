@@ -8,7 +8,7 @@ struct LyricTranslationContentPolicyTests {
     }
 
     @Test(arguments: [
-        "作词：ASKA", "作詞 / 作曲：ASKA", "词曲：Someone", "编曲 Someone", "編曲：Someone",
+        "作词：A-TES", "作詞 / 作曲：A-TES", "词曲：Someone", "编曲 Someone", "編曲：Someone",
         "Lyrics by: Someone", "Lyrics by Someone", "Music and lyrics: Someone", "Written by Someone",
         "Executive producer: Someone", "Produced by Someone", "Mixed by: Someone", "Mastered by Someone",
         "Guitar solo: Someone", "Backing vocals: Someone", "录音师：Someone", "制作统筹：Someone",
@@ -33,25 +33,25 @@ struct LyricTranslationContentPolicyTests {
 
     @Test func extendedProductionCreditsAreExcludedThroughoutTheIntro() {
         let credits = [
-            "蒋家驹 (蒋蒋) - 悲歌一首", "作词：蒋家驹", "作曲：蒋家驹", "编曲：邱沐阳",
-            "录音：浔浔、kent王健", "混音：殇小谨", "吉他：邱沐阳", "和声：kent王健、皎月",
-            "和声编写：kent王健、皎月", "制作人：kent王健", "配唱制作人：kent王健",
+            "蒋试驹 (驹驹) - 纸船悲歌", "作词：蒋试驹", "作曲：蒋试驹", "编曲：邱试阳",
+            "录音：测测、kent王样", "混音：殇小测", "吉他：邱试阳", "和声：kent王样、示月",
+            "和声编写：kent王样、示月", "制作人：kent王样", "配唱制作人：kent王样",
             "录音室：1803 Studio", "混音室：Hot Music Studio", "制作团队：KingStar音乐社团",
-            "企划营销：梦童娱乐", "监制：三千", "OP：千和世纪",
+            "企划营销：梦童娱乐", "监制：三测", "OP：千和世纪",
         ]
         let intro = credits.enumerated().map { line("credit\($0.offset)", $0.element, at: Double($0.offset)) }
         let body = [line("zh", "我们一起走在回家的路上", at: 19), line("en", "Small boats cross blue bays", at: 25)]
-        let song = LyricTranslationSongContext(title: "悲歌一首", artist: "蒋家驹[蒋蒋]")
+        let song = LyricTranslationSongContext(title: "纸船悲歌", artist: "蒋试驹[驹驹]")
         #expect(LyricTranslationContentPolicy.contentLines(in: intro + body, song: song) == body)
     }
 
     @Test(arguments: [
-        "全世界谁倾听你(Live)-林宥嘉(Yoga Lin)",
-        "林宥嘉（Yoga Lin） — 全世界谁倾听你（Live）",
+        "谁在试听这首歌(Live)-林样嘉(Tess Lin)",
+        "林样嘉（Tess Lin） — 谁在试听这首歌（Live）",
     ])
     func matchesSongIdentityInsteadOfGuessingHeaderLanguage(_ title: String) {
         let lines = [line("title", title), line("lyric", "小纸船停在蓝色的岸边", at: 30)]
-        let song = LyricTranslationSongContext(title: "全世界谁倾听你", artist: "林宥嘉")
+        let song = LyricTranslationSongContext(title: "谁在试听这首歌", artist: "林样嘉")
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["lyric"])
     }
 
@@ -68,8 +68,8 @@ struct LyricTranslationContentPolicyTests {
     }
 
     @Test func separateHeaderFieldsRequireCorroborationAndKeepLaterChoruses() {
-        let song = LyricTranslationSongContext(title: "Hello", artist: "Adele")
-        let lines = [line("title", "Hello"), line("artist", "Adele", at: 1), line("credit", "Lyrics by: Adele", at: 2),
+        let song = LyricTranslationSongContext(title: "Hello", artist: "Testora")
+        let lines = [line("title", "Hello"), line("artist", "Testora", at: 1), line("credit", "Lyrics by: Testora", at: 2),
                      line("chorus", "Hello", at: 10), line("verse", "I drew a paper boat beside the bridge", at: 15)]
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["chorus", "verse"])
         let bareChorus = [line("chorus", "Hello"), line("verse", "I drew a paper boat beside the bridge", at: 15)]
@@ -77,22 +77,22 @@ struct LyricTranslationContentPolicyTests {
     }
 
     @Test func repeatedTitleAtStartIsNotRemovedWithHeader() {
-        let song = LyricTranslationSongContext(title: "Hello", artist: "Adele")
-        let lines = [line("title", "Hello"), line("artist", "Adele"), line("chorus", "Hello"), line("verse", "How are you?", at: 10)]
+        let song = LyricTranslationSongContext(title: "Hello", artist: "Testora")
+        let lines = [line("title", "Hello"), line("artist", "Testora"), line("chorus", "Hello"), line("verse", "How are you?", at: 10)]
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["chorus", "verse"])
     }
 
     @Test func shortDocumentDoesNotTreatItsOnlyChorusAsAFooter() {
-        let song = LyricTranslationSongContext(title: "Hello", artist: "Adele")
-        for header in [[line("title", "Hello"), line("artist", "Adele")], [line("pair", "Adele - Hello")]] {
+        let song = LyricTranslationSongContext(title: "Hello", artist: "Testora")
+        for header in [[line("title", "Hello"), line("artist", "Testora")], [line("pair", "Testora - Hello")]] {
             let lines = header + [line("chorus", "Hello")]
             #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["chorus"])
         }
     }
 
     @Test func punctuationAndHyphensInsideNamesRemainMatchable() {
-        let song = LyricTranslationSongContext(title: "Re-entry", artist: "Jay-Z")
-        let lines = [line("title", "Re-entry - Jay-Z"), line("verse", "你好世界", at: 10)]
+        let song = LyricTranslationSongContext(title: "Re-entry", artist: "Tes-T")
+        let lines = [line("title", "Re-entry - Tes-T"), line("verse", "你好世界", at: 10)]
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["verse"])
     }
 
@@ -110,19 +110,19 @@ struct LyricTranslationContentPolicyTests {
     }
 
     @Test func wordTimingAndSecondaryVoicesProtectUnlabelledSungText() {
-        let song = LyricTranslationSongContext(title: "Hello", artist: "Adele")
+        let song = LyricTranslationSongContext(title: "Hello", artist: "Testora")
         var timed = line("timed", "Hello")
         timed.syllables = [.init(text: "Hello", start: 0, end: 1)]
-        var background = line("background", "Adele")
+        var background = line("background", "Testora")
         background.voice = .secondary
-        let lines = [line("credit", "Lyrics by: Adele"), timed, background]
+        let lines = [line("credit", "Lyrics by: Testora"), timed, background]
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["timed", "background"])
     }
 
     @Test func trailingCreditsAreExcludedWithoutDroppingLastSungTitle() {
-        let song = LyricTranslationSongContext(title: "Hello", artist: "Adele")
+        let song = LyricTranslationSongContext(title: "Hello", artist: "Testora")
         let lines = [line("verse", "How are you?", at: 10), line("chorus", "Hello", at: 20),
-                     line("pair", "Adele - Hello", at: 25), line("credit", "Produced by: Someone", at: 30)]
+                     line("pair", "Testora - Hello", at: 25), line("credit", "Produced by: Someone", at: 30)]
         #expect(LyricTranslationContentPolicy.contentLines(in: lines, song: song).map(\.id) == ["verse", "chorus"])
     }
 

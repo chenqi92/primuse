@@ -179,14 +179,14 @@ final class SiriMediaArtworkTests: XCTestCase {
 
     func testSongDonationCarriesArtworkWithoutChangingItsParameters() throws {
         let song = Song(
-            id: "siri-artwork-song", title: "晴天", albumID: "siri-artwork-album", albumTitle: "叶惠美",
+            id: "siri-artwork-song", title: "某首歌", albumID: "siri-artwork-album", albumTitle: "纸船集",
             fileFormat: .m4a, filePath: "Music/song.m4a", sourceID: "local", dateAdded: Date(timeIntervalSince1970: 0)
         )
         let fixture = try XCTUnwrap(pngData(width: 64, height: 64, draw: Self.gradient))
         let jpeg = try XCTUnwrap(SiriMediaArtwork.thumbnailJPEG(from: fixture))
 
-        let plain = SiriMediaInteractionDonor.songIntent(song, artistName: "周杰伦", artwork: nil)
-        let covered = SiriMediaInteractionDonor.songIntent(song, artistName: "周杰伦", artwork: INImage(imageData: jpeg))
+        let plain = SiriMediaInteractionDonor.songIntent(song, artistName: "陈试声", artwork: nil)
+        let covered = SiriMediaInteractionDonor.songIntent(song, artistName: "陈试声", artwork: INImage(imageData: jpeg))
 
         XCTAssertNil(plain.mediaItems?.first?.artwork)
         XCTAssertNil(plain.mediaContainer?.artwork)
@@ -195,7 +195,7 @@ final class SiriMediaArtworkTests: XCTestCase {
         for intent in [plain, covered] {
             XCTAssertEqual(intent.mediaItems?.map(\.identifier), ["song:siri-artwork-song"])
             XCTAssertEqual(intent.mediaItems?.first?.type, .song)
-            XCTAssertEqual(intent.mediaItems?.first?.artist, "周杰伦")
+            XCTAssertEqual(intent.mediaItems?.first?.artist, "陈试声")
             XCTAssertEqual(intent.mediaContainer?.identifier, "album:siri-artwork-album")
             XCTAssertEqual(intent.mediaContainer?.type, .album)
             assertOnlyDeclaredParameters(intent, shuffled: false)

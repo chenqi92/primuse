@@ -44,9 +44,9 @@ final class SongCommentServiceTests: XCTestCase {
     private func sampleSong() -> Song {
         Song(
             id: "comment-test-song-1",
-            title: "夜空中最亮的星",
-            albumTitle: "世界",
-            artistName: "逃跑计划",
+            title: "纸船上最远的灯",
+            albumTitle: "某张专辑",
+            artistName: "测试乐团",
             duration: 252,
             fileFormat: .flac,
             filePath: "/music/star.flac",

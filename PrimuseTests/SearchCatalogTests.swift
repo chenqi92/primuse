@@ -115,11 +115,11 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
     /// 夹具之外两首中文歌:歌名不在专辑名、艺人名里,给短汉字查询(要逐首扫的那一支)。
     static func songMatchFixture(prefix: String) -> [Song] {
         var songs = catalogFixture(prefix: prefix)
-        for (offset, (title, album)) in [("夜曲", "十一月的萧邦"), ("稻香", "魔杰座")].enumerated() {
+        for (offset, (title, album)) in [("晚风", "纸船集"), ("灯塔", "某张专辑")].enumerated() {
             var song = Song(
-                id: "\(prefix)-han-\(offset)", title: title, albumTitle: album, artistName: "周杰伦", albumArtistName: "周杰伦",
+                id: "\(prefix)-han-\(offset)", title: title, albumTitle: album, artistName: "陈试声", albumArtistName: "陈试声",
                 trackNumber: 1, discNumber: 1, duration: 240, fileFormat: .flac,
-                filePath: "/Music/Jay/\(album)/\(offset).flac", sourceID: sourceA, genre: "Mandopop", year: 2005
+                filePath: "/Music/Sean/\(album)/\(offset).flac", sourceID: sourceA, genre: "Mandopop", year: 2005
             )
             song.dateAdded = Date(timeIntervalSince1970: 1_700_300_000 + Double(offset))
             songs.append(song)
@@ -127,8 +127,8 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         return songs
     }
 
-    /// 只有歌名命中的(Mixtape、Live Set、Clips、十一月的萧邦、魔杰座)、专辑名也命中的、没有专辑的、什么都不中的。
-    static let songMatchQueries = ["comp", "cue", "zebra", "mango", "loose", "co", "cu", "夜曲", "夜", "稻香", "blue", "hit", "1", "zz-none"]
+    /// 只有歌名命中的(Mixtape、Live Set、Clips、纸船集、某张专辑)、专辑名也命中的、没有专辑的、什么都不中的。
+    static let songMatchQueries = ["comp", "cue", "zebra", "mango", "loose", "co", "cu", "晚风", "晚", "灯塔", "blue", "hit", "1", "zz-none"]
     /// 全部命中种类,以及关掉元数据与模糊命中(专辑块开着时照样要搜元数据)。
     static let songMatchKinds: [Set<LibrarySearchMatchKind>] = [LibrarySearchMatchKind.all, [.path, .lyrics]]
 
@@ -173,7 +173,7 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
     }
 
     private func assertSongMatchFixtureIsUseful(_ expected: [String: [String]], _ library: MusicLibrary) throws {
-        for (query, album) in [("comp", "Mixtape"), ("cue", "Live Set"), ("夜曲", "十一月的萧邦")] {
+        for (query, album) in [("comp", "Mixtape"), ("cue", "Live Set"), ("晚风", "纸船集")] {
             let id = try XCTUnwrap(library.visibleAlbums.first { $0.title == album }?.id, album)
             for kinds in Self.songMatchKinds {
                 XCTAssertEqual(expected["\(query) kinds=\(kinds.count) group pinyin=true"]?.contains(id), true,

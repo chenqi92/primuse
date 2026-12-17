@@ -7,9 +7,9 @@ struct ImmersiveKineticLyricsPolicyTests {
     typealias Policy = ImmersiveKineticLyricsPolicy
 
     @Test func splitsIdeographsPerCharacterAndWordsWithTheirSpacing() {
-        #expect(Policy.units(in: "晴天的雨，") == ["晴", "天", "的", "雨，"])
+        #expect(Policy.units(in: "纸船的雨，") == ["纸", "船", "的", "雨，"])
         #expect(Policy.units(in: "Boats at sea") == ["Boats ", "at ", "sea"])
-        #expect(Policy.units(in: "アイドル") == ["ア", "イ", "ド", "ル"])
+        #expect(Policy.units(in: "テストラ") == ["テ", "ス", "ト", "ラ"])
         // 词中间的撇号、连字符不断开；开头的标点并进第一段。
         #expect(Policy.units(in: "don't rock-n-roll") == ["don't ", "rock-n-roll"])
         #expect(Policy.units(in: "「你好」") == ["「你", "好」"])
@@ -35,13 +35,13 @@ struct ImmersiveKineticLyricsPolicyTests {
 
     @Test func wordTimedLyricsKeepTheirOwnTiming() {
         let syllables = [
-            LyricSyllable(text: "晴", start: 1, end: 1.3),
-            LyricSyllable(text: "天", start: 1.3, end: 2.4),
+            LyricSyllable(text: "纸", start: 1, end: 1.3),
+            LyricSyllable(text: "船", start: 1.3, end: 2.4),
         ]
-        let tokens = Policy.tokens(text: "晴天", syllables: syllables, lineStart: 0, lineEnd: 9)
+        let tokens = Policy.tokens(text: "纸船", syllables: syllables, lineStart: 0, lineEnd: 9)
         #expect(tokens == [
-            Policy.Token(text: "晴", start: 1, end: 1.3),
-            Policy.Token(text: "天", start: 1.3, end: 2.4),
+            Policy.Token(text: "纸", start: 1, end: 1.3),
+            Policy.Token(text: "船", start: 1.3, end: 2.4),
         ])
     }
 

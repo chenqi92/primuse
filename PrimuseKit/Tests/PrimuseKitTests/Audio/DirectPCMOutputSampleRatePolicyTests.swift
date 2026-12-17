@@ -211,19 +211,19 @@ struct ContinuousTransitionSampleRatePolicyTests {
     @Test("Albums match by id, or by title and album artist when ids are missing")
     func albumIdentity() {
         typealias Key = ContinuousTransitionSampleRatePolicy.AlbumKey
-        let byID = Key(albumID: "a1", albumTitle: "Kind of Blue", albumArtist: "Miles Davis")
+        let byID = Key(albumID: "a1", albumTitle: "Placeholder Waltz", albumArtist: "Kieran Vale")
         #expect(ContinuousTransitionSampleRatePolicy.isSameAlbum(
             byID, Key(albumID: " A1 ", albumTitle: "Other", albumArtist: nil)
         ))
         #expect(!ContinuousTransitionSampleRatePolicy.isSameAlbum(
-            byID, Key(albumID: "a2", albumTitle: "Kind of Blue", albumArtist: "Miles Davis")
+            byID, Key(albumID: "a2", albumTitle: "Placeholder Waltz", albumArtist: "Kieran Vale")
         ))
-        let titled = Key(albumID: nil, albumTitle: "Café Tacvba", albumArtist: "Café Tacvba")
+        let titled = Key(albumID: nil, albumTitle: "Café Sample", albumArtist: "Café Sample")
         #expect(ContinuousTransitionSampleRatePolicy.isSameAlbum(
-            titled, Key(albumID: "x", albumTitle: "cafe tacvba", albumArtist: "CAFE TACVBA")
+            titled, Key(albumID: "x", albumTitle: "cafe sample", albumArtist: "CAFE SAMPLE")
         ))
         #expect(!ContinuousTransitionSampleRatePolicy.isSameAlbum(
-            titled, Key(albumID: nil, albumTitle: "Café Tacvba", albumArtist: "Other")
+            titled, Key(albumID: nil, albumTitle: "Café Sample", albumArtist: "Other")
         ))
         #expect(!ContinuousTransitionSampleRatePolicy.isSameAlbum(
             Key(albumID: nil, albumTitle: " ", albumArtist: "A"),

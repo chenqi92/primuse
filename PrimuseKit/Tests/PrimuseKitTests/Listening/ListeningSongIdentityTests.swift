@@ -30,20 +30,20 @@ struct ListeningSongIdentityTests {
     @Test func sameSongOnTwoSourcesIsOneRankWithBothCopies() {
         // 网盘那份是繁体标签、带附注，NAS 那份是简体，时长差 1 秒。
         let songs = [
-            "cloud": song("cloud", title: "雨季開始了 (電視劇插曲)", artist: "張芯瑜", duration: 245, source: "baidu"),
-            "nas": song("nas", title: "雨季开始了", artist: "张芯瑜", duration: 246, source: "nas"),
-            "other": song("other", title: "阿诗玛", artist: "朱婧汐", duration: 240, source: "nas"),
+            "cloud": song("cloud", title: "紙船啟航了 (電視劇插曲)", artist: "張試瑜", duration: 245, source: "baidu"),
+            "nas": song("nas", title: "纸船启航了", artist: "张试瑜", duration: 246, source: "nas"),
+            "other": song("other", title: "试听歌", artist: "林小测", duration: 240, source: "nas"),
         ]
         let events = [
-            play("cloud", "雨季開始了 (電視劇插曲)", "張芯瑜", day: 1),
-            play("nas", "雨季开始了", "张芯瑜", day: 2), play("nas", "雨季开始了", "张芯瑜", day: 3),
-            play("other", "阿诗玛", "朱婧汐", day: 2), play("other", "阿诗玛", "朱婧汐", day: 3),
+            play("cloud", "紙船啟航了 (電視劇插曲)", "張試瑜", day: 1),
+            play("nas", "纸船启航了", "张试瑜", day: 2), play("nas", "纸船启航了", "张试瑜", day: 3),
+            play("other", "试听歌", "林小测", day: 2), play("other", "试听歌", "林小测", day: 3),
         ]
         for input in [events, Array(events.reversed())] {
             let ranks = HomeListeningRanking.ranks(events: input, songs: songs, folders: nil, period: .all,
                                                    category: .songs, now: date(5), calendar: calendar)
             #expect(ranks.count == 2)
-            #expect(ranks.first?.title == "雨季开始了")
+            #expect(ranks.first?.title == "纸船启航了")
             #expect(ranks.first?.playCount == 3)
             #expect(ranks.first?.listenedSeconds == 600)
             #expect(ranks.first?.songGroups == [["nas", "cloud"]])
@@ -54,11 +54,11 @@ struct ListeningSongIdentityTests {
 
     @Test func versionsArtistsAndLengthsKeepSongsApart() {
         let keys = ListeningSongIdentity.groupKeys([
-            member("studio", "Hello", "Adele", 295),
-            member("live", "Hello (Live)", "Adele", 296),
+            member("studio", "Hello", "Testora", 295),
+            member("live", "Hello (Live)", "Testora", 296),
             member("cover", "Hello", "Someone Else", 295),
-            member("edit", "Hello", "Adele", 240),
-            member("near", "Hello", "Adele", 302),
+            member("edit", "Hello", "Testora", 240),
+            member("near", "Hello", "Testora", 302),
             member("anonymous", "Hello", "", 295),
         ])
         // 时长差 7 秒算「可能是」，不并；差 55 秒直接否决；没有歌手的只剩歌名，也不并。
@@ -67,8 +67,8 @@ struct ListeningSongIdentityTests {
 
     @Test func missingLengthsFallBackToTitleAndArtist() {
         let keys = ListeningSongIdentity.groupKeys([
-            member("b", "Hello", "Adele", nil),
-            member("a", "Hello", "Adele / Somebody", 295),
+            member("b", "Hello", "Testora", nil),
+            member("a", "Hello", "Testora / Somebody", 295),
         ])
         #expect(keys == ["a": "a", "b": "a"])
     }

@@ -5,7 +5,7 @@ import Foundation
 ///
 /// A folder of one album whose files lack an album-artist tag falls apart
 /// into one "album" per track artist: the OST folder where most files say
-/// "鸣潮先约电台" and a few name the individual composer becomes several
+/// "雾港电台" and a few name the individual composer becomes several
 /// same-titled albums. The folder is the missing signal, and a source whose
 /// paths carry real folders is judged folder by folder, majority included.
 ///
@@ -694,8 +694,8 @@ public enum AlbumArtistInferencePolicy {
 
     /// Track ID → the credit a co-credited track folds into, for a scope the
     /// rules above leave split (#338). An album without album-artist tags
-    /// keys each track by its own artist, so the duet on 李荣浩's 《纵横四海》,
-    /// credited 「李荣浩 & 张惠妹」, became a same-titled album of its own.
+    /// keys each track by its own artist, so the duet on 李试浩's 《纸船夜航》,
+    /// credited 「李试浩 & 张例妹」, became a same-titled album of its own.
     ///
     /// A credit folds into a base credit of the scope — one that contains no
     /// other credit there, the solo artist or the band — whose artists are a
@@ -788,7 +788,7 @@ public enum AlbumArtistInferencePolicy {
     }
 
     /// The artists one credit string names, split on the separators a
-    /// collaboration is written with: 「李荣浩 & 张惠妹」, 「A feat. B」,
+    /// collaboration is written with: 「李试浩 & 张例妹」, 「A feat. B」,
     /// 「A (ft. B)」, 「A、B」, 「A x B」. Only used to compare credits inside
     /// one album title; artist pages keep their own splitting rules.
     static func creditNames(in credit: String) -> [String] {

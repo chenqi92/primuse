@@ -556,10 +556,10 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         let library = makeLibrary(disabledSourceIDs: [disabledSource])
         var random = SmartPlaylistParityGenerator(state: 7)
         let titles = ["Blue", "blue moon", "Écho", "Night Ferry", "夜曲", "Harbour", "Rain", "Zebra", "alpha"]
-        let artists = ["Ada", "Ada、Ben", "ben", "The Night", "周杰伦", "Carla feat. Ada"]
-        let albums = ["Blue Room", "Mixtape", "Harbour Lights", "夜的第七章", "Zero"]
+        let artists = ["Ada", "Ada、Ben", "ben", "The Night", "周试声", "Carla feat. Ada"]
+        let albums = ["Blue Room", "Mixtape", "Harbour Lights", "夜航纸船", "Zero"]
         let genres = ["Pop", "Rock/Pop", "Jazz", "Electronic", "Mandopop"]
-        let composers = ["Zimmer", "Hisaishi", "Sakamoto", "Bach"]
+        let composers = ["Zample", "Hitameshi", "Shiyano", "Bellmuster"]
         let moods = ["Chill", "Sad", "Energetic", "Romantic"]
         let languages = ["English", "Mandarin", "Japanese", "Instrumental"]
         let comments = ["Remaster", "Live", "24bit Studio", "Demo"]
@@ -616,7 +616,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
             case .artistName: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(artists + ["ada"]))
             case .albumTitle: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(albums + ["room"]))
             case .albumArtist: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(artists + ["ada"]))
-            case .composer: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(composers + ["zimmer"]))
+            case .composer: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(composers + ["zample"]))
             case .genre: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(genres + ["pop"]))
             case .mood: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(moods + ["sad"]))
             case .language: return SmartPlaylistRule(field: field, op: random.pick(textOps), value: random.pick(languages + ["english"]))
@@ -760,7 +760,7 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
     func testSiriCandidatesAndShortcutsFromTheCatalogMatchTheWholeLibrary() async throws {
         let library = makeLibrary()
         var songs = Self.fixture()
-        for (index, title) in ["晴天", "夜曲", "海", "Hi", "初晴", "山海间"].enumerated() {
+        for (index, title) in ["晴窗", "晚风", "海", "Hi", "初晴", "山海间"].enumerated() {
             var song = Song(id: "short-\(index)", title: title, albumTitle: "Short", artistName: "Ada", duration: 200,
                             fileFormat: .flac, filePath: "/Music/Short/\(index).flac", sourceID: Self.sourceA)
             song.dateAdded = Date(timeIntervalSince1970: 1_800_000_000 + Double(index % 3))

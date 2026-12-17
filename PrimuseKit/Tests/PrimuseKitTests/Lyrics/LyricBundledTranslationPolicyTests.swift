@@ -35,12 +35,12 @@ struct LyricBundledTranslationPolicyTests {
         "心中的光", "曾做着梦", "相信着走下去吧", "谢谢 再见",
     ]
     private static let englishSources = [
-        "Legends never die", "When the world is calling you", "Can you hear them screaming out your name",
-        "They become a part of you", "Every time you bleed for reaching greatness", "Relentless you survive",
+        "Lanterns never fade", "When the harbor lights call you", "Can you hear the paper boats drifting home",
+        "They become a song for you", "Every night you walk along the shore", "The tide returns",
     ]
     private static let englishChinese = [
-        "传奇永不湮灭", "这个世界需要你", "你能听见世人皆唤你名吗",
-        "镌刻传奇于己", "每次你为伟大而流血", "坚韧不拔 你终将幸存",
+        "灯笼永不熄灭", "港口灯火在唤你", "你能听见纸船漂流回家吗",
+        "化作为你的歌", "每晚你沿着海岸漫步", "潮水退去 终会再回来",
     ]
 
     private static func document(_ columns: [String]...) -> [LyricLine] {

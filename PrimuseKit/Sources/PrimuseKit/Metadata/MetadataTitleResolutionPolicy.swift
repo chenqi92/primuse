@@ -31,7 +31,7 @@ public enum MetadataTitleResolutionPolicy {
     }
 
     /// Download tools that rename duplicates write the copy counter into both
-    /// tags ("王菲 (1)"). When the filename confirms the bare artist, the
+    /// tags ("王样例 (1)"). When the filename confirms the bare artist, the
     /// counter is dropped from the artist too; otherwise the tag stays as-is.
     public static func artistCorrectingDuplicatedArtist(
         title: String?,
@@ -81,7 +81,7 @@ public enum MetadataTitleResolutionPolicy {
         return nil
     }
 
-    /// "王菲 (1)" → "王菲"; one- or two-digit counters only, so a year such as
+    /// "王样例 (1)" → "王样例"; one- or two-digit counters only, so a year such as
     /// "(1994)" is never mistaken for a copy number.
     static func strippingCopyCounter(_ value: String) -> String? {
         guard let match = value.wholeMatch(of: /(.+?)\s*[(（]\d{1,2}[)）]/) else { return nil }

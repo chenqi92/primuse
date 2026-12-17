@@ -25,13 +25,13 @@ struct SpokenWordPartTitleLabelTests {
     }
 
     @Test func numberRunningIntoWordsStaysInTitle() {
-        #expect(SpokenWordPartTitleLabel("3体") == SpokenWordPartTitleLabel(title: "3体"))
+        #expect(SpokenWordPartTitleLabel("3楼") == SpokenWordPartTitleLabel(title: "3楼"))
         #expect(SpokenWordPartTitleLabel("36集 风起") == SpokenWordPartTitleLabel(title: "36集 风起"))
-        #expect(SpokenWordPartTitleLabel("2001: A Space Odyssey").number == "2001")
+        #expect(SpokenWordPartTitleLabel("2001: A Sample Voyage").number == "2001")
     }
 
     @Test func numberAloneIsTheTitle() {
-        #expect(SpokenWordPartTitleLabel("1984") == SpokenWordPartTitleLabel(title: "1984"))
+        #expect(SpokenWordPartTitleLabel("3012") == SpokenWordPartTitleLabel(title: "3012"))
         #expect(SpokenWordPartTitleLabel("12 . ") == SpokenWordPartTitleLabel(title: "12 ."))
     }
 

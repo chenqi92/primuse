@@ -33,9 +33,9 @@ final class DuplicateDetectorTests: XCTestCase {
         // Fresh WebDAV rows: title inferred from the filename, no artist,
         // no album and no duration yet. Different files must stay apart.
         let songs = [
-            song("a", title: "01. Intro", size: 588 * 1024, path: "/50 Cent/01. Intro.flac"),
-            song("b", title: "01. Intro", size: 2_500 * 1024, path: "/James Bay/01. Intro.mp3"),
-            song("c", title: "01. Intro", size: 1_200 * 1024, path: "/BMTH/01. Intro.mp3"),
+            song("a", title: "01. Intro", size: 588 * 1024, path: "/283 Club/01. Intro.flac"),
+            song("b", title: "01. Intro", size: 2_500 * 1024, path: "/Kieran Vale/01. Intro.mp3"),
+            song("c", title: "01. Intro", size: 1_200 * 1024, path: "/PSTX/01. Intro.mp3"),
         ]
         XCTAssertTrue(DuplicateDetector.detect(in: songs).isEmpty)
     }
@@ -72,8 +72,8 @@ final class DuplicateDetectorTests: XCTestCase {
 
     func testTaggedVersionsInDifferentFormatsRemainDuplicates() {
         let songs = [
-            song("flac", title: "Tired of Being Alone", artist: "Al Green", duration: 176.4, format: .flac, size: 30_000_000),
-            song("mp3", title: "Tired of Being Alone", artist: "al green", duration: 177.1, format: .mp3, size: 7_000_000),
+            song("flac", title: "Some Sample Title", artist: "Mira Sol", duration: 176.4, format: .flac, size: 30_000_000),
+            song("mp3", title: "Some Sample Title", artist: "mira sol", duration: 177.1, format: .mp3, size: 7_000_000),
         ]
         let groups = DuplicateDetector.detect(in: songs)
         XCTAssertEqual(groups.count, 1)
@@ -89,8 +89,8 @@ final class DuplicateDetectorTests: XCTestCase {
         XCTAssertEqual(DuplicateDetector.detect(in: sameAlbumArtist).count, 1)
 
         let differentAlbums = [
-            song("a", title: "Intro", album: "Get Rich Or Die Tryin'", duration: 60, size: 1),
-            song("b", title: "Intro", album: "Electric Light", duration: 60, size: 2),
+            song("a", title: "Intro", album: "Sample Days And Nights Rollin'", duration: 60, size: 1),
+            song("b", title: "Intro", album: "Orbit Window", duration: 60, size: 2),
         ]
         XCTAssertTrue(DuplicateDetector.detect(in: differentAlbums).isEmpty)
 

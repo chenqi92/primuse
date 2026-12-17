@@ -90,8 +90,8 @@ final class LibraryDisplayConfigurationTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = MusicLibrary(storageDirectory: root)
-        let songs = ["李荣浩", "李荣浩", "李荣浩 & 张惠妹"].enumerated().map { index, artist in
-            Song(id: "\(index)", title: "Track \(index)", albumTitle: "纵横四海",
+        let songs = ["李测浩", "李测浩", "李测浩 & 张演梅"].enumerated().map { index, artist in
+            Song(id: "\(index)", title: "Track \(index)", albumTitle: "纸船夜航",
                  artistName: artist, albumArtistName: artist, duration: 180,
                  fileFormat: .mp3, filePath: "\(index).mp3", sourceID: "server")
         }
@@ -209,15 +209,15 @@ final class LibraryDisplayConfigurationTests: XCTestCase {
         #endif
 
         let albums = [
-            Album(id: "a", title: "Zebra", artistName: "Beyond", year: 1993, songCount: 10),
-            Album(id: "b", title: "北京故事", artistName: "崔健", year: 1994, songCount: 8),
-            Album(id: "c", title: "Apple", artistName: "崔健", year: 1989, songCount: 12),
-            Album(id: "d", title: "海阔天空", artistName: "Beyond", year: 1991, songCount: 3),
+            Album(id: "a", title: "Zebra", artistName: "Bestora", year: 1993, songCount: 10),
+            Album(id: "b", title: "白纸船", artistName: "崔样例", year: 1994, songCount: 8),
+            Album(id: "c", title: "Apple", artistName: "崔样例", year: 1989, songCount: 12),
+            Album(id: "d", title: "海边纸灯", artistName: "Bestora", year: 1991, songCount: 3),
         ]
         func order(_ order: AlbumGridOrder) -> [String] {
             AlbumGridOrder.sorted(albums, order: order, songs: [], unknownArtistName: "未知艺术家").map(\.id)
         }
-        // 中文按拼音和拉丁字母交错：Beyond、崔健各自归集，同一位按年份从早到晚。
+        // 中文按拼音和拉丁字母交错：Bestora、崔样例各自归集，同一位按年份从早到晚。
         XCTAssertEqual(order(.artist), ["d", "a", "c", "b"])
         XCTAssertEqual(order(.title), ["c", "b", "d", "a"])
         XCTAssertEqual(order(.year), ["b", "a", "d", "c"])
@@ -3818,8 +3818,8 @@ final class SongListAppearanceLayoutTests: XCTestCase {
         let manager = SourceManager(sourcesProvider: { [] }, songsProvider: { [] })
         defer { try? FileManager.default.removeItem(at: directory) }
         await library.whenReady()
-        let song = Song(id: "timeline-layout", title: "A Time of Quiet Between the Storms", albumTitle: "Interstellar",
-                        artistName: "Hans Zimmer", duration: 180, fileFormat: .flac, filePath: "",
+        let song = Song(id: "timeline-layout", title: "A Pause of Quiet Between the Tides", albumTitle: "Orbit Window",
+                        artistName: "Kieran Vale", duration: 180, fileFormat: .flac, filePath: "",
                         sourceID: "timeline-layout")
         func host(_ view: some View, width: CGFloat, typeSize: DynamicTypeSize,
                   direction: LayoutDirection = .leftToRight, emphasis: Double = 0) -> UIHostingController<AnyView> {

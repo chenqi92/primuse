@@ -2283,7 +2283,7 @@ final class LibraryPortableArtworkTests: XCTestCase {
     func testUnchangedServerFileRefreshesCoverAndKeepsExplicitSelection() async throws {
         let sourceID = UUID().uuidString
         let connector = ServerCoverFixtureConnector(sourceID: sourceID)
-        let incoming = Song(id: "song", title: "成都", fileFormat: .mp3, filePath: "/song.mp3",
+        let incoming = Song(id: "song", title: "纸船", fileFormat: .mp3, filePath: "/song.mp3",
                             sourceID: sourceID, coverArtFileName: "subsonic-cover/new")
         await connector.setCatalog([incoming])
         for reference in ["subsonic-cover/old", "scraped-" + String(repeating: "a", count: 64) + ".jpg",
@@ -2991,7 +2991,7 @@ extension LibraryPortableArtworkTests {
             owner: LibraryArtworkOwner(kind: .artist, id: artist.id))
         defer { if let file { try? FileManager.default.removeItem(at: file) } }
         let cases: [(String, String, DynamicTypeSize)] = [
-            ("short-default", "Adele", .large),
+            ("short-default", "Testora", .large),
             ("long-default", "A Very Long Artist Name With Multiple Collaborators", .large),
             ("long-accessibility2", "A Very Long Artist Name With Multiple Collaborators", .accessibility2),
         ]

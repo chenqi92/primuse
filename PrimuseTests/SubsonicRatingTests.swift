@@ -642,7 +642,7 @@ final class SubsonicArtistArtworkRecoveryTests: XCTestCase {
         let fixture = try ArtistArtworkFixture(mode: .alias)
         let connector = source(fixture)
         let reference = try XCTUnwrap(SubsonicArtistArtworkRequest(
-            artistID: nil, artistName: "Tsai Chin", songPath: "/songs/mixed.mp3"
+            artistID: nil, artistName: "Tsai Yangqin", songPath: "/songs/mixed.mp3"
         ).reference)
         let data = try await connector.fetchArtworkData(for: reference, maximumBytes: 1_048_576, purpose: .thumbnail)
         XCTAssertEqual(data, fixture.photo)
@@ -686,7 +686,7 @@ final class SubsonicArtistArtworkRecoveryTests: XCTestCase {
 
     func testContextUsesMatchingSourceAndInvalidatesLegacyCache() throws {
         let reference = try XCTUnwrap(SourceOwnedArtworkReference.make(sourceID: "s", reference: "subsonic-artist/chinese"))
-        let artist = Artist(id: "local", name: "蔡琴", thumbnailPath: reference)
+        let artist = Artist(id: "local", name: "蔡样琴", thumbnailPath: reference)
         var song = Song(id: "song", title: "song", fileFormat: .mp3, filePath: "/songs/song.mp3", sourceID: "s")
         song.artistArtworkFileName = "subsonic-artist/chinese"
         let enriched = try XCTUnwrap(SubsonicArtistArtworkRequest.contextualReference(artist: artist, song: song))
@@ -701,7 +701,7 @@ final class SubsonicArtistArtworkRecoveryTests: XCTestCase {
     }
 
     private func request() -> String {
-        SubsonicArtistArtworkRequest(artistID: "chinese", artistName: "蔡琴", songPath: "/songs/mixed.mp3").reference!
+        SubsonicArtistArtworkRequest(artistID: "chinese", artistName: "蔡样琴", songPath: "/songs/mixed.mp3").reference!
     }
 
     private func source(_ fixture: ArtistArtworkFixture) -> SubsonicSource {
@@ -757,14 +757,14 @@ private final class ArtistArtworkFixture: @unchecked Sendable {
             return (200, real ? "image/png" : "image/webp", real ? photo : Self.star)
         }
         var body: [String: Any] = ["status": "ok", "version": "1.16.1", "type": "navidrome"]
-        let artist: [String: Any] = ["id": "chinese", "name": "蔡琴"]
+        let artist: [String: Any] = ["id": "chinese", "name": "蔡样琴"]
         var song: [String: Any] = ["id": "mixed", "artistId": "chinese", "artists": [artist],
-            "albumArtists": [["id": "english", "name": "Tsai Chin"]], "albumId": "album"]
+            "albumArtists": [["id": "english", "name": "Tsai Yangqin"]], "albumId": "album"]
         if mode == .collaboration { song["artists"] = [artist, ["id": "guest", "name": "Guest"]] }
         if mode == .unrelated { song["artists"] = [["id": "unrelated", "name": "Other"]] }
         switch method {
         case "getArtist.view":
-            var result: [String: Any] = ["id": id, "name": id == "english" ? "Tsai Chin" : "蔡琴"]
+            var result: [String: Any] = ["id": id, "name": id == "english" ? "Tsai Yangqin" : "蔡样琴"]
             if mode != .cold && mode != .info && mode != .smallInfo { result["coverArt"] = id }
             if mode == .broken { result["artistImageUrl"] = "https://\(host)/image/photo" }
             body["artist"] = result

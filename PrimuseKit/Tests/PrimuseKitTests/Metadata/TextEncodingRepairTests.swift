@@ -16,7 +16,7 @@ private func mojibake(
 // MARK: - 单字节误读 (旧实现已覆盖的方向, 防回归)
 
 @Test func repairsSimplifiedChineseReadAsLatin1() throws {
-    let original = "我的歌声里"
+    let original = "我的小船上"
     let broken = try #require(mojibake(original, wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
 
     #expect(broken != original)
@@ -24,7 +24,7 @@ private func mojibake(
 }
 
 @Test func repairsUTF8ReadAsLatin1() throws {
-    let original = "邓丽君"
+    let original = "王样例"
     let broken = try #require(mojibake(original, wrote: .utf8, read: .isoLatin1))
 
     #expect(TextEncodingRepair.repaired(broken) == original)
@@ -34,7 +34,7 @@ private func mojibake(
 
 @Test func repairsUTF8ReadAsGBK() throws {
     // 汉字数取偶数, 12 个 UTF-8 字节才能被 GBK 成对读完、不留落单字节。
-    let original = "我的歌声"
+    let original = "我的小船"
     let broken = try #require(mojibake(original, wrote: .utf8, read: TextEncodingRepair.gb18030))
 
     // 这类乱码一个扩展拉丁字符都没有 —— 旧的 A1-FF 计数器看不见它。
@@ -44,7 +44,7 @@ private func mojibake(
 }
 
 @Test func repairsLongerUTF8ReadAsGBK() throws {
-    let original = "夜空中最亮的星"
+    let original = "海上明亮的灯塔"
     guard let broken = mojibake(original, wrote: .utf8, read: TextEncodingRepair.gb18030) else {
         // 奇数字节会留下落单尾字节, GBK 可能整串拒解 —— 那就不存在这种乱码。
         return
@@ -56,7 +56,7 @@ private func mojibake(
 // MARK: - CP1252 的 0x80-0x9F 区 (旧实现漏检整个区间)
 
 @Test func repairsCP1252SmartQuoteMojibake() throws {
-    let original = "Don\u{2019}t Stop Believin\u{2019}"
+    let original = "Don\u{2019}t Stop Samplin\u{2019}"
     let broken = try #require(mojibake(original, wrote: .utf8, read: .windowsCP1252))
 
     // "â€™" 里只有 â 落在 A1-FF, 旧阈值(>=2)因此永远不触发。
@@ -69,7 +69,7 @@ private func mojibake(
 // MARK: - 日语 / 韩语
 
 @Test func repairsJapaneseShiftJISReadAsLatin1() throws {
-    let original = "君の名は"
+    let original = "空の色は"
     let broken = try #require(mojibake(original, wrote: .shiftJIS, read: .isoLatin1))
 
     #expect(TextEncodingRepair.repaired(broken) == original)
@@ -91,7 +91,7 @@ private func mojibake(
 }
 
 @Test func repairsKoreanEUCKRReadAsLatin1() throws {
-    let original = "강남스타일"
+    let original = "노래스타일"
     let broken = try #require(mojibake(original, wrote: TextEncodingRepair.eucKR, read: .isoLatin1))
 
     #expect(TextEncodingRepair.repaired(broken) == original)
@@ -100,26 +100,26 @@ private func mojibake(
 // MARK: - 保守性: 合法文本不能被改写
 
 @Test func leavesLegitimateWesternTextAlone() {
-    for text in ["Beyoncé", "Motörhead", "café", "Björk", "Sigur Rós", "Mylène Farmer"] {
+    for text in ["Renée Sample", "Mötorsample", "café", "Görna", "Prófur Rós", "Mylène Sample"] {
         #expect(TextEncodingRepair.repaired(text) == nil, "误改了 \(text)")
     }
 }
 
 @Test func leavesLegitimateWesternTextWithSeveralAccentsAlone() {
-    let text = "Björk Guðmundsdóttir"
+    let text = "Görna Guðprófsdóttir"
 
     #expect(TextEncodingRepair.looksCorrupted(text) == false)
     #expect(TextEncodingRepair.repaired(text) == nil)
 }
 
 @Test func leavesLegitimateCJKTextAlone() {
-    for text in ["我的歌声里", "君の名は", "강남스타일", "告白氣球", "夜に駆ける"] {
+    for text in ["我的小船上", "空の色は", "노래스타일", "紙船夜航", "風に駆ける"] {
         #expect(TextEncodingRepair.repaired(text) == nil, "误改了 \(text)")
     }
 }
 
 @Test func leavesPlainASCIITextAlone() {
-    for text in ["What??", "Don't Stop", "Track 01", "R.E.M."] {
+    for text in ["What??", "Don't Stop", "Track 01", "T.S.T."] {
         #expect(TextEncodingRepair.repaired(text) == nil, "误改了 \(text)")
     }
 }
@@ -127,8 +127,8 @@ private func mojibake(
 @Test func japaneseAndHongKongStandardKanjiAreNotTreatedAsMojibake() {
     // 説、駆、気、桜、図、鉄是日文新字体,啓、眞、羣、綫是港台写法,嘅、佢、啱、揾是粤语用字,
     // 髑髏、躑躅是日文生僻字:都不在 GB2312、Big5 里,但都是正经字,也找不到「读坏」的还原。
-    for text in ["能不能勇敢説愛", "夜に駆ける", "天気の子", "千本桜", "図書館", "鉄道", "啓示",
-                 "眞的愛你", "羣星", "綫上", "佢哋", "啱啱", "揾到", "嘅歌", "髑髏", "躑躅"] {
+    for text in ["纸船也説愛", "風に駆ける", "天気の歌", "八重桜", "図書館", "鉄道", "啓示",
+                 "眞的試過", "羣星", "綫上", "佢哋", "啱啱", "揾到", "嘅歌", "髑髏", "躑躅"] {
         #expect(TextEncodingRepair.looksCorrupted(text) == false, "误判了 \(text)")
         #expect(TextEncodingRepair.requiresRawByteVerification(text) == false, "误判了 \(text)")
         #expect(ServerCatalogMetadataInspectionPolicy.hasUsableTitle(text), "误判了 \(text)")
@@ -137,16 +137,16 @@ private func mojibake(
 }
 
 @Test func gbkReadingOfUTF8StaysCorruptedWhenItsOddCharacterIsRareJapaneseKanji() {
-    // 「张宇」的 UTF-8 字节当 GBK 读成「寮犲畤」:「犲」在 JIS 第二水准,不能因为日文里有就放过。
-    #expect(TextEncodingRepair.looksCorrupted("寮犲畤"))
+    // 「向测」的 UTF-8 字节当 GBK 读成「鍚戞祴」:「戞」在 JIS 第二水准,不能因为日文里有就放过。
+    #expect(TextEncodingRepair.looksCorrupted("鍚戞祴"))
 }
 
 @Test func misreadsWhoseOddCharactersAreRegionalStandardKanjiStillLookCorrupted() throws {
     // 读坏后冒出的字恰好也是港台、日韩字库里的字:靠「编回去再读得通」认出来。
     for (original, wrote, read) in [
         ("揾到", String.Encoding.utf8, TextEncodingRepair.gb18030),
-        ("说散就散", .utf8, TextEncodingRepair.gb18030),
-        ("世界に一つだけの花", .shiftJIS, TextEncodingRepair.gb18030),
+        ("说画就画", .utf8, TextEncodingRepair.gb18030),
+        ("海に一つだけの船", .shiftJIS, TextEncodingRepair.gb18030),
     ] {
         let broken = try #require(mojibake(original, wrote: wrote, read: read))
         #expect(broken != original)
@@ -155,23 +155,23 @@ private func mojibake(
 }
 
 @Test func privateUseLeftoversNextToHanStillLookCorrupted() {
-    // UTF-8 的「光年之外」被当 GB18030 读出来时,末尾残片落在私用区。
-    #expect(TextEncodingRepair.looksCorrupted("鍏夊勾涔嬪\u{E63B}"))
+    // UTF-8 的「海岸之外」被当 GB18030 读出来时,末尾残片落在私用区。
+    #expect(TextEncodingRepair.looksCorrupted("娴峰哺涔嬪\u{E63B}"))
     #expect(TextEncodingRepair.looksCorrupted("Track \u{E000}") == false)
 }
 
 // MARK: - UTF-16 字节序颠倒
 
 @Test func repairsByteSwappedUTF16WithReversedBOM() {
-    let broken = byteSwappedUTF16("Disco Inferno")
+    let broken = byteSwappedUTF16("Sample Inferno")
 
     #expect(broken.hasPrefix("\u{FFFE}"))
     #expect(TextEncodingRepair.looksCorrupted(broken))
-    #expect(TextEncodingRepair.repaired(broken) == "Disco Inferno")
+    #expect(TextEncodingRepair.repaired(broken) == "Sample Inferno")
 }
 
 @Test func repairsByteSwappedUTF16AcrossScriptsAndSurrogatePairs() {
-    for original in ["青花瓷", "강남스타일", "君の名は", "Music 🎵"] {
+    for original in ["白瓷杯", "노래스타일", "空の色は", "Music 🎵"] {
         let broken = byteSwappedUTF16(original)
         #expect(TextEncodingRepair.repaired(broken) == original)
     }
@@ -188,16 +188,16 @@ private func mojibake(
 // MARK: - 不可恢复字符
 
 @Test func partiallyRestoresOnlyStructurallyIncompleteUTF8Tails() throws {
-    let prefix = Data("大人的情".utf8)
+    let prefix = Data("纸船的情".utf8)
     for tail: [UInt8] in [[0xC2], [0xE6, 0xAD], [0xE0, 0xA0], [0xED, 0x9F],
                           [0xF0, 0x90], [0xF4, 0x8F, 0xBF]] {
         let mojibake = try #require(String(data: prefix + Data(tail), encoding: .isoLatin1))
-        #expect(TextEncodingRepair.partiallyRepairedUTF8(mojibake) == "大人的情\u{FFFD}")
+        #expect(TextEncodingRepair.partiallyRepairedUTF8(mojibake) == "纸船的情\u{FFFD}")
     }
 }
 
 @Test func rejectsInvalidUTF8AndPreservesCompleteTextDuringPartialRepair() throws {
-    let prefix = Data("大人的情".utf8)
+    let prefix = Data("纸船的情".utf8)
     for tail: [UInt8] in [[0x80], [0xC0], [0xC1], [0xE0, 0x80], [0xED, 0xA0],
                           [0xF0, 0x80], [0xF4, 0x90], [0xF5, 0x80], [0xE6, 0xAD, 0x8C]] {
         let mojibake = try #require(String(data: prefix + Data(tail), encoding: .isoLatin1))
@@ -207,7 +207,7 @@ private func mojibake(
         data: Data([0xFF]) + prefix + Data([0xE6, 0xAD]), encoding: .isoLatin1
     ))
     #expect(TextEncodingRepair.partiallyRepairedUTF8(middleDamage) == nil)
-    for text in ["大人的情歌", "告白氣球", "龘歌", "Björk", "Music 🎵", "大人的情\u{FFFD}"] {
+    for text in ["纸船的情歌", "紙船夜航", "龘歌", "Görna", "Music 🎵", "纸船的情\u{FFFD}"] {
         #expect(TextEncodingRepair.partiallyRepairedUTF8(text) == nil)
     }
 }
@@ -225,21 +225,21 @@ private func mojibake(
 
 @Test func decodesID3FrameWithMisdeclaredGBKEncoding() throws {
     // 老工具常把 GBK 字节写进帧里, 却把编码字节留成 0 (标准里是 ISO-8859-1)。
-    let original = "十年"
+    let original = "小船"
     let payload = try #require(original.data(using: TextEncodingRepair.gb18030))
 
     #expect(TextEncodingRepair.decodeID3Text(payload, encodingByte: 0) == original)
 }
 
 @Test func decodesID3FrameWithMisdeclaredShiftJISEncoding() throws {
-    let original = "残酷な天使のテーゼ"
+    let original = "眠れる海辺のテーマ"
     let payload = try #require(original.data(using: .shiftJIS))
 
     #expect(TextEncodingRepair.decodeID3Text(payload, encodingByte: 0) == original)
 }
 
 @Test func decodesID3FrameWithLegitimateLatin1Text() throws {
-    for original in ["Björk", "Mylène Farmer", "François"] {
+    for original in ["Görna", "Mylène Sample", "François"] {
         let payload = try #require(original.data(using: .isoLatin1))
         #expect(TextEncodingRepair.decodeID3Text(payload, encodingByte: 0) == original)
     }
@@ -253,7 +253,7 @@ private func mojibake(
 }
 
 @Test func bestDecodingPrefersStructurallyValidUTF8() throws {
-    let original = "Björk Guðmundsdóttir"
+    let original = "Görna Guðprófsdóttir"
     let payload = try #require(original.data(using: .utf8))
 
     #expect(
@@ -265,14 +265,14 @@ private func mojibake(
 }
 
 @Test func decodesID3FrameWithCorrectUTF8Declaration() throws {
-    let original = "小幸运"
+    let original = "小纸船"
     let payload = try #require(original.data(using: .utf8))
 
     #expect(TextEncodingRepair.decodeID3Text(payload, encodingByte: 3) == original)
 }
 
 @Test func decodesID3FrameWithUTF16Declaration() throws {
-    let original = "青花瓷"
+    let original = "白瓷杯"
     let payload = try #require(original.data(using: .utf16))
 
     #expect(TextEncodingRepair.decodeID3Text(payload, encodingByte: 1) == original)
@@ -284,11 +284,11 @@ private func mojibake(
 
 @Test func rewriteEncodingUsesOwnedLosslessConversion() {
     let cases: [(String, String.Encoding, [UInt8])] = [
-        ("Björk", .isoLatin1, [0x42, 0x6A, 0xF6, 0x72, 0x6B]),
+        ("Görna", .isoLatin1, [0x47, 0xF6, 0x72, 0x6E, 0x61]),
         ("Don’t", .windowsCP1252, [0x44, 0x6F, 0x6E, 0x92, 0x74]),
-        ("十年", TextEncodingRepair.gb18030, [0xCA, 0xAE, 0xC4, 0xEA]),
+        ("小船", TextEncodingRepair.gb18030, [0xD0, 0xA1, 0xB4, 0xAC]),
         ("測試", TextEncodingRepair.big5, [0xB4, 0xFA, 0xB8, 0xD5]),
-        ("君の名", .shiftJIS, [0x8C, 0x4E, 0x82, 0xCC, 0x96, 0xBC]),
+        ("空の色", .shiftJIS, [0x8B, 0xF3, 0x82, 0xCC, 0x90, 0x46]),
         ("강남", TextEncodingRepair.eucKR, [0xB0, 0xAD, 0xB3, 0xB2]),
     ]
 
@@ -302,8 +302,8 @@ private func mojibake(
     // The isolated iOS reproduction uses an encoding-3 TALB frame and an
     // encoding-1 TCOM frame. Keep the real media heads outside the repository;
     // these small synthetic frames preserve both decoder/rewrite routes.
-    let mojibake = "Donâ€™t Stop Believinâ€™"
-    let repaired = "Don’t Stop Believin’"
+    let mojibake = "Donâ€™t Stop Samplinâ€™"
+    let repaired = "Don’t Stop Samplin’"
     let utf8Frame = id3v24TextTag(
         id: "TALB",
         encodingByte: 3,
@@ -327,7 +327,7 @@ private func mojibake(
     let latin1Frame = id3v24TextTag(
         id: "TALB",
         encodingByte: 0,
-        payload: Data([0x42, 0x6A, 0xF6, 0x72, 0x6B])
+        payload: Data([0x47, 0xF6, 0x72, 0x6E, 0x61])
     )
     let inputs = [utf8Frame, utf16Frame, gb18030Frame, big5Frame, latin1Frame]
     #expect(ID3TextMetadataParser.parse(utf8Frame)?.albumTitle == repaired)
@@ -393,7 +393,7 @@ private func byteSwappedUTF16(_ text: String) -> String {
 
 @Test func scoresCommonHanAboveRareHan() throws {
     // "Han -> Han" 乱码的特征是生僻字扎堆; 常用字应当得分明显更高。
-    let clean = "我的歌声"
+    let clean = "我的小船"
     let garbled = try #require(mojibake(clean, wrote: .utf8, read: TextEncodingRepair.gb18030))
 
     #expect(TextEncodingRepair.plausibility(clean) > TextEncodingRepair.plausibility(garbled))
@@ -404,15 +404,15 @@ private func byteSwappedUTF16(_ text: String) -> String {
 // MARK: - 手动修正
 
 @Test func offersManualFixForGarbledFields() throws {
-    let title = try #require(mojibake("十年", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
-    let artist = try #require(mojibake("陈奕迅", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
+    let title = try #require(mojibake("小船", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
+    let artist = try #require(mojibake("林小测", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
 
     let fixes = TextEncodingRepair.availableFixes(for: [title, artist, "", ""])
     let winner = try #require(fixes.first)
 
     // 整批应用: 选一次, 每个字段一起改。
-    #expect(winner.fields[0] == "十年")
-    #expect(winner.fields[1] == "陈奕迅")
+    #expect(winner.fields[0] == "小船")
+    #expect(winner.fields[1] == "林小测")
     // 空字段原样返回, 字段数与输入对齐, 调用方可以按位置回填。
     #expect(winner.fields.count == 4)
     #expect(winner.fields[2].isEmpty)
@@ -420,19 +420,19 @@ private func byteSwappedUTF16(_ text: String) -> String {
 }
 
 @Test func ranksBetterManualFixesFirst() throws {
-    let garbled = try #require(mojibake("夜空中最亮的星", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
+    let garbled = try #require(mojibake("海上明亮的灯塔", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
     let fixes = TextEncodingRepair.availableFixes(for: [garbled])
 
     #expect(fixes.count >= 2, "应当列出多套方案供人工比较")
     // 排序是降序的, 正确那套排第一。
-    #expect(fixes.first?.fields[0] == "夜空中最亮的星")
+    #expect(fixes.first?.fields[0] == "海上明亮的灯塔")
     for (earlier, later) in zip(fixes, fixes.dropFirst()) {
         #expect(earlier.scoreDelta >= later.scoreDelta)
     }
 }
 
 @Test func manualFixesAreDistinctAndNonEmpty() throws {
-    let garbled = try #require(mojibake("告白气球", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
+    let garbled = try #require(mojibake("纸船夜航", wrote: TextEncodingRepair.gb18030, read: .isoLatin1))
     let fixes = TextEncodingRepair.availableFixes(for: [garbled])
 
     #expect(Set(fixes.map(\.id)).count == fixes.count, "id 必须唯一, 否则 ForEach 会错乱")
@@ -460,8 +460,8 @@ private func byteSwappedUTF16(_ text: String) -> String {
 @Test func prefersFileNameOverGarbledTag() {
     // 用户实际遇到的场景: 列表显示乱码, 刮削搜索框(走文件名)却是正常的。
     #expect(
-        MediaMetadataTextRepair.preferred(embedded: "对面??", fromFileName: "对面的女孩看过来")
-            == "对面的女孩看过来"
+        MediaMetadataTextRepair.preferred(embedded: "对面??", fromFileName: "对面的纸船漂过来")
+            == "对面的纸船漂过来"
     )
 }
 
@@ -474,13 +474,13 @@ private func byteSwappedUTF16(_ text: String) -> String {
     #expect(
         MediaMetadataTextRepair.preferred(
             embedded: damagedHeader,
-            fromFileName: "陈洁仪 - 心动"
-        ) == "陈洁仪 - 心动"
+            fromFileName: "林小测 - 某首歌"
+        ) == "林小测 - 某首歌"
     )
 }
 
 @Test func repairsReversibleHeaderBeforeUsingFileNameFallback() throws {
-    let original = "我的歌声"
+    let original = "我的小船"
     let reversible = try #require(
         mojibake(original, wrote: .utf8, read: TextEncodingRepair.gb18030)
     )
@@ -488,7 +488,7 @@ private func byteSwappedUTF16(_ text: String) -> String {
     #expect(
         MediaMetadataTextRepair.preferred(
             embedded: reversible,
-            fromFileName: "曲婉婷 - 我的歌声"
+            fromFileName: "林小测 - 我的小船"
         ) == original
     )
 }
@@ -508,23 +508,23 @@ private func byteSwappedUTF16(_ text: String) -> String {
 @Test func prefersTagWhenTagIsClean() {
     // 标签好使就用标签 —— 它比文件名精确(文件名常带音质/厂牌等噪音)。
     #expect(
-        MediaMetadataTextRepair.preferred(embedded: "慕夏", fromFileName: "等什么君 - 慕夏")
-            == "慕夏"
+        MediaMetadataTextRepair.preferred(embedded: "某首歌", fromFileName: "林小测 - 某首歌")
+            == "某首歌"
     )
 }
 
 @Test func keepsGarbledTagWhenFileNameIsAlsoGarbled() {
     // 两边都坏时保留标签原文: 至少让用户看见, 也还能用手动编码修正去救。
     #expect(
-        MediaMetadataTextRepair.preferred(embedded: "对面??", fromFileName: "女孩??")
+        MediaMetadataTextRepair.preferred(embedded: "对面??", fromFileName: "纸船??")
             == "对面??"
     )
 }
 
 @Test func fallsBackToFileNameWhenTagMissing() {
-    #expect(MediaMetadataTextRepair.preferred(embedded: nil, fromFileName: "慕夏") == "慕夏")
-    #expect(MediaMetadataTextRepair.preferred(embedded: "   ", fromFileName: "慕夏") == "慕夏")
-    #expect(MediaMetadataTextRepair.preferred(embedded: "慕夏", fromFileName: nil) == "慕夏")
+    #expect(MediaMetadataTextRepair.preferred(embedded: nil, fromFileName: "某首歌") == "某首歌")
+    #expect(MediaMetadataTextRepair.preferred(embedded: "   ", fromFileName: "某首歌") == "某首歌")
+    #expect(MediaMetadataTextRepair.preferred(embedded: "某首歌", fromFileName: nil) == "某首歌")
     #expect(MediaMetadataTextRepair.preferred(embedded: nil, fromFileName: nil) == nil)
 }
 
@@ -533,10 +533,10 @@ private func byteSwappedUTF16(_ text: String) -> String {
 @Suite("Sidecar text file decoding")
 struct SidecarTextFileDecodingTests {
     private let lyrics = """
-    [ti:晴天]
-    [00:12.30]故事的小黄花
-    [00:15.80]从出生那年就飘着
-    [00:19.20]童年的荡秋千
+    [ti:纸船]
+    [00:12.30]河边的小纸船
+    [00:15.80]从清晨那时就漂着
+    [00:19.20]晚风里的旧秋千
     """
 
     @Test("UTF-8 with and without BOM")
@@ -565,11 +565,11 @@ struct SidecarTextFileDecodingTests {
         #expect(decodedGBK.text == lyrics)
         #expect(decodedGBK.encodingName == "GBK")
 
-        let traditional = "[00:12.30]故事的小黃花\n[00:15.80]從出生那年就飄著"
+        let traditional = "[00:12.30]河邊的小紙船\n[00:15.80]從清晨那時就漂著"
         let big5 = try #require(traditional.data(using: TextEncodingRepair.big5))
         #expect(TextEncodingRepair.decodeTextFile(big5)?.text == traditional)
 
-        let japanese = "[00:10.00]さくら さくら\n[00:14.00]やよいの空は"
+        let japanese = "[00:10.00]ためし ためし\n[00:14.00]ゆうべの空は"
         let sjis = try #require(japanese.data(using: .shiftJIS))
         #expect(TextEncodingRepair.decodeTextFile(sjis)?.text == japanese)
     }
@@ -590,7 +590,7 @@ struct SidecarTextFileDecodingTests {
 
     @Test("Western text in Latin-1 keeps its accents")
     func latin1() throws {
-        let text = "[00:01.00]Mylène Farmer — Désenchantée"
+        let text = "[00:01.00]Mylène Sample — Rêverie dorée"
         let data = try #require(text.data(using: .isoLatin1, allowLossyConversion: true))
         let decoded = try #require(TextEncodingRepair.decodeTextFile(data))
         #expect(decoded.text.contains("Mylène"))
@@ -633,8 +633,8 @@ struct MediaFileSignatureTests {
         let lrc = Data("[00:01.00]ftyp 不是开头\n[00:02.00]ID3 也不是".utf8)
         #expect(!MediaFileSignature.matches(lrc))
         #expect(TextEncodingRepair.decodeTextFile(lrc)?.text.hasPrefix("[00:01.00]") == true)
-        let gbk = try #require("[00:01.00]我的歌声里".data(using: TextEncodingRepair.gb18030))
-        #expect(TextEncodingRepair.decodeTextFile(gbk)?.text == "[00:01.00]我的歌声里")
+        let gbk = try #require("[00:01.00]我的小船上".data(using: TextEncodingRepair.gb18030))
+        #expect(TextEncodingRepair.decodeTextFile(gbk)?.text == "[00:01.00]我的小船上")
         let utf16 = try #require("\u{FEFF}[00:01.00]hello".data(using: .utf16LittleEndian))
         #expect(TextEncodingRepair.decodeTextFile(utf16)?.text == "[00:01.00]hello")
     }
@@ -646,7 +646,7 @@ struct MediaFileSignatureTests {
         #expect(MediaFileSignature.matchesDecodedText(" ftypM4A M4A isomiso2Åmoovlmvhd"))
         #expect(MediaFileSignature.matchesDecodedText("$ftypM4B M4B mp42isom"))
         #expect(MediaFileSignature.matchesDecodedText("ID3\u{03}\u{1F}v TIT2"))
-        #expect(!MediaFileSignature.matchesDecodedText("第一回 吴衙内邻舟赴约"))
+        #expect(!MediaFileSignature.matchesDecodedText("第一回 河边纸船夜访"))
         #expect(!MediaFileSignature.matchesDecodedText("ID3 was the tag format of the day"))
         #expect(!MediaFileSignature.matchesDecodedText("I wrote ftyp on the board"))
     }

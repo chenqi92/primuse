@@ -40,15 +40,15 @@ struct AlbumArtistBrowsingTests {
     @Test("Each album counts once under its album artist; guests on a compilation drop out")
     func compilationGuestsDropOut() {
         let trackArtists = [
-            artist("a-adele", "Adele", albums: 0, songs: 9, thumbnail: "adele.jpg"),
+            artist("a-testora", "Testora", albums: 0, songs: 9, thumbnail: "testora.jpg"),
             artist("b-guest", "Guest", albums: 0, songs: 1),
-            artist("j-jay", "周杰伦", albums: 2, songs: 21),
+            artist("c-chen", "陈试声", albums: 2, songs: 21),
         ]
         let albums = [
             album("hits", title: "Hits", artistID: "v-various", artistName: "Various Artists", songs: 15),
-            album("fantasy", title: "范特西", artistID: "j-jay", artistName: "周杰伦", songs: 10),
-            album("25", title: "25", artistID: "a-adele", artistName: "Adele", songs: 11),
-            album("yhm", title: "叶惠美", artistID: "j-jay", artistName: "周杰伦", songs: 11),
+            album("some", title: "某张专辑", artistID: "c-chen", artistName: "陈试声", songs: 10),
+            album("days", title: "Sample Days", artistID: "a-testora", artistName: "Testora", songs: 11),
+            album("boats", title: "纸船集", artistID: "c-chen", artistName: "陈试声", songs: 11),
         ]
 
         let index = AlbumArtistIndexBuilder.build(
@@ -60,19 +60,19 @@ struct AlbumArtistBrowsingTests {
         )
 
         #expect(index.artists.count == 3)
-        #expect(Set(index.artists.map(\.name)) == Set(["Adele", "Various Artists", "周杰伦"]))
-        let jay = index.artists.first { $0.id == "j-jay" }
-        #expect(jay?.albumCount == 2)
-        #expect(jay?.songCount == 21)
-        #expect(index.artists.first { $0.id == "a-adele" }?.thumbnailPath == "adele.jpg")
+        #expect(Set(index.artists.map(\.name)) == Set(["Testora", "Various Artists", "陈试声"]))
+        let chen = index.artists.first { $0.id == "c-chen" }
+        #expect(chen?.albumCount == 2)
+        #expect(chen?.songCount == 21)
+        #expect(index.artists.first { $0.id == "a-testora" }?.thumbnailPath == "testora.jpg")
         #expect(index.artists.first { $0.id == "v-various" }?.songCount == 15)
         #expect(index.albumIDsByAlbumOnlyArtistID == ["v-various": ["hits"]])
     }
 
     @Test("A shared artist keeps the track artist's spelling so the list matches the artist page")
     func sharedArtistKeepsTrackSpelling() {
-        let trackArtists = [artist("x", "The Beatles", albums: 1, songs: 12)]
-        let albums = [album("abbey", title: "Abbey Road", artistID: "x", artistName: "the beatles", songs: 17)]
+        let trackArtists = [artist("x", "The Mock Quartet", albums: 1, songs: 12)]
+        let albums = [album("road", title: "Sample Road", artistID: "x", artistName: "the mock quartet", songs: 17)]
 
         let index = AlbumArtistIndexBuilder.build(
             albums: albums,
@@ -82,7 +82,7 @@ struct AlbumArtistBrowsingTests {
             artistID: ArtistIdentityPolicy.groupingKey
         )
 
-        #expect(index.artists.map(\.name) == ["The Beatles"])
+        #expect(index.artists.map(\.name) == ["The Mock Quartet"])
         // The artist page lists the 12 songs they perform, not the album's 17.
         #expect(index.artists.first?.songCount == 12)
         #expect(index.albumIDsByAlbumOnlyArtistID.isEmpty)
@@ -91,17 +91,17 @@ struct AlbumArtistBrowsingTests {
     @Test("Album-only artists are merged into the existing order without disturbing it")
     func albumOnlyArtistsMergeIntoOrder() {
         let trackArtists = [
-            artist("1", "Abba", albums: 1, songs: 1),
-            artist("2", "Coldplay", albums: 1, songs: 1),
-            artist("3", "Muse", albums: 1, songs: 1),
+            artist("1", "Alto Sample", albums: 1, songs: 1),
+            artist("2", "Cobalt Lanterns", albums: 1, songs: 1),
+            artist("3", "Mira Sol", albums: 1, songs: 1),
         ]
         let albums = [
-            album("m", title: "M", artistID: "3", artistName: "Muse", songs: 1),
+            album("m", title: "M", artistID: "3", artistName: "Mira Sol", songs: 1),
             album("z", title: "Z", artistID: "9", artistName: "Zed & Friends", songs: 2),
-            album("a", title: "A", artistID: "1", artistName: "Abba", songs: 1),
-            album("b", title: "B", artistID: "8", artistName: "Blur & Gorillaz", songs: 3),
-            album("b2", title: "B2", artistID: "8", artistName: "Blur & Gorillaz", songs: 4),
-            album("c", title: "C", artistID: "2", artistName: "Coldplay", songs: 1),
+            album("a", title: "A", artistID: "1", artistName: "Alto Sample", songs: 1),
+            album("b", title: "B", artistID: "8", artistName: "Birch & Glass", songs: 3),
+            album("b2", title: "B2", artistID: "8", artistName: "Birch & Glass", songs: 4),
+            album("c", title: "C", artistID: "2", artistName: "Cobalt Lanterns", songs: 1),
         ]
 
         let index = AlbumArtistIndexBuilder.build(
@@ -112,7 +112,7 @@ struct AlbumArtistBrowsingTests {
             artistID: ArtistIdentityPolicy.groupingKey
         )
 
-        #expect(index.artists.map(\.name) == ["Abba", "Blur & Gorillaz", "Coldplay", "Muse", "Zed & Friends"])
+        #expect(index.artists.map(\.name) == ["Alto Sample", "Birch & Glass", "Cobalt Lanterns", "Mira Sol", "Zed & Friends"])
         #expect(index.artists.first { $0.id == "8" }?.albumCount == 2)
         #expect(index.artists.first { $0.id == "8" }?.songCount == 7)
         #expect(index.albumIDsByAlbumOnlyArtistID["8"] == ["b", "b2"])
@@ -180,19 +180,19 @@ struct AlbumArtistBrowsingTests {
 
     @Test("Protected names and source-backed groups remain single artists")
     func genuineGroupsKeepTheirIdentity() {
-        let knownGroup = artist("native-band", "Simon & Garfunkel", albums: 1, songs: 3)
+        let knownGroup = artist("native-band", "Vale & Sol", albums: 1, songs: 3)
         let index = AlbumArtistIndexBuilder.build(
             albums: [
                 album("native", title: "Native", artistID: knownGroup.id, artistName: knownGroup.name, songs: 3),
-                album("protected", title: "Protected", artistID: "acdc", artistName: "AC/DC", songs: 2),
+                album("protected", title: "Protected", artistID: "xyzw", artistName: "XY/ZW", songs: 2),
                 album("compilation", title: "Compilation", artistID: "various", artistName: "Various Artists", songs: 8)
             ],
             trackArtists: [knownGroup], trackArtistsByID: [knownGroup.id: knownGroup],
-            configuration: .init(separators: ["&", "/"], protectedNames: ["AC/DC"], displaySeparator: " / "),
+            configuration: .init(separators: ["&", "/"], protectedNames: ["XY/ZW"], displaySeparator: " / "),
             artistID: ArtistIdentityPolicy.groupingKey
         )
-        #expect(Set(index.artists.map(\.name)) == ["AC/DC", "Simon & Garfunkel", "Various Artists"])
-        #expect(index.albumIDsByAlbumOnlyArtistID == ["acdc": ["protected"], "various": ["compilation"]])
+        #expect(Set(index.artists.map(\.name)) == ["XY/ZW", "Vale & Sol", "Various Artists"])
+        #expect(index.albumIDsByAlbumOnlyArtistID == ["xyzw": ["protected"], "various": ["compilation"]])
     }
 
     @Test("Artist page albums split into releases and appearances, newest first")
@@ -237,33 +237,33 @@ struct AlbumArtistBrowsingTests {
     func structuredMultiAlbumArtistsAssignToEveryCreditedArtist() throws {
         let songs = [
             Song(
-                id: "track-1", title: "Palmen aus Plastik",
-                albumTitle: "Palmen aus Plastik 2",
-                artistName: "Bonez MC • RAF Camora",
-                sourceArtistNames: ["Bonez MC", "RAF Camora"],
-                albumArtistName: "Bonez MC • RAF Camora",
+                id: "track-1", title: "Lampen aus Papier",
+                albumTitle: "Lampen aus Papier 2",
+                artistName: "Vexo MC • NOX Sampleta",
+                sourceArtistNames: ["Vexo MC", "NOX Sampleta"],
+                albumArtistName: "Vexo MC • NOX Sampleta",
                 trackNumber: 1, duration: 180, fileFormat: .m4a,
                 filePath: "/songs/1.m4a", sourceID: "navidrome",
-                sourceAlbumArtistNames: ["Bonez MC", "RAF Camora"]
+                sourceAlbumArtistNames: ["Vexo MC", "NOX Sampleta"]
             ),
             Song(
                 id: "track-2", title: "Solo Cut",
-                albumTitle: "Palmen aus Plastik 2",
-                artistName: "Bonez MC",
-                albumArtistName: "Bonez MC • RAF Camora",
+                albumTitle: "Lampen aus Papier 2",
+                artistName: "Vexo MC",
+                albumArtistName: "Vexo MC • NOX Sampleta",
                 trackNumber: 2, duration: 190, fileFormat: .m4a,
                 filePath: "/songs/2.m4a", sourceID: "navidrome",
-                sourceAlbumArtistNames: ["Bonez MC", "RAF Camora"]
+                sourceAlbumArtistNames: ["Vexo MC", "NOX Sampleta"]
             ),
             Song(
                 id: "track-3", title: "Guest Feature",
-                albumTitle: "Palmen aus Plastik 2",
-                artistName: "Bonez MC • RAF Camora • Gzuz",
-                sourceArtistNames: ["Bonez MC", "RAF Camora", "Gzuz"],
-                albumArtistName: "Bonez MC • RAF Camora",
+                albumTitle: "Lampen aus Papier 2",
+                artistName: "Vexo MC • NOX Sampleta • Qzix",
+                sourceArtistNames: ["Vexo MC", "NOX Sampleta", "Qzix"],
+                albumArtistName: "Vexo MC • NOX Sampleta",
                 trackNumber: 3, duration: 200, fileFormat: .m4a,
                 filePath: "/songs/3.m4a", sourceID: "navidrome",
-                sourceAlbumArtistNames: ["Bonez MC", "RAF Camora"]
+                sourceAlbumArtistNames: ["Vexo MC", "NOX Sampleta"]
             ),
         ]
 
@@ -276,8 +276,8 @@ struct AlbumArtistBrowsingTests {
         #expect(derived.albums.count == 1)
         let jointAlbum = try #require(derived.albums.first)
         #expect(jointAlbum.songCount == 3)
-        #expect(jointAlbum.artistName == "Bonez MC • RAF Camora")
-        #expect(jointAlbum.sourceArtistNames == ["Bonez MC", "RAF Camora"])
+        #expect(jointAlbum.artistName == "Vexo MC • NOX Sampleta")
+        #expect(jointAlbum.sourceArtistNames == ["Vexo MC", "NOX Sampleta"])
 
         let artistsByID = Dictionary(uniqueKeysWithValues: derived.artists.map { ($0.id, $0) })
         let index = AlbumArtistIndexBuilder.build(
@@ -287,35 +287,35 @@ struct AlbumArtistBrowsingTests {
             configuration: .defaultValue,
             artistID: { LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey($0)) }
         )
-        #expect(Set(index.artists.map(\.name)) == ["Bonez MC", "RAF Camora"])
+        #expect(Set(index.artists.map(\.name)) == ["Vexo MC", "NOX Sampleta"])
         #expect(index.albumIDsByAlbumOnlyArtistID.isEmpty)
 
-        let bonezID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Bonez MC"))
-        let rafID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("RAF Camora"))
-        let gzuzID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Gzuz"))
+        let vexoID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Vexo MC"))
+        let noxID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("NOX Sampleta"))
+        let qzixID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Qzix"))
 
-        let bonezPartition = ArtistAlbumShelfPolicy.partition(
-            albums: derived.albums, artistID: bonezID, displayName: "Bonez MC",
+        let vexoPartition = ArtistAlbumShelfPolicy.partition(
+            albums: derived.albums, artistID: vexoID, displayName: "Vexo MC",
             songAlbumIDs: [jointAlbum.id],
-            isCredited: { index.albumIDsByArtistID[bonezID]?.contains($0.id) == true }
+            isCredited: { index.albumIDsByArtistID[vexoID]?.contains($0.id) == true }
         )
-        let rafPartition = ArtistAlbumShelfPolicy.partition(
-            albums: derived.albums, artistID: rafID, displayName: "RAF Camora",
+        let noxPartition = ArtistAlbumShelfPolicy.partition(
+            albums: derived.albums, artistID: noxID, displayName: "NOX Sampleta",
             songAlbumIDs: [jointAlbum.id],
-            isCredited: { index.albumIDsByArtistID[rafID]?.contains($0.id) == true }
+            isCredited: { index.albumIDsByArtistID[noxID]?.contains($0.id) == true }
         )
-        let gzuzPartition = ArtistAlbumShelfPolicy.partition(
-            albums: derived.albums, artistID: gzuzID, displayName: "Gzuz",
+        let qzixPartition = ArtistAlbumShelfPolicy.partition(
+            albums: derived.albums, artistID: qzixID, displayName: "Qzix",
             songAlbumIDs: [jointAlbum.id],
-            isCredited: { index.albumIDsByArtistID[gzuzID]?.contains($0.id) == true }
+            isCredited: { index.albumIDsByArtistID[qzixID]?.contains($0.id) == true }
         )
 
-        #expect(bonezPartition.releases.map(\.id) == [jointAlbum.id])
-        #expect(bonezPartition.appearsOn.isEmpty)
-        #expect(rafPartition.releases.map(\.id) == [jointAlbum.id])
-        #expect(rafPartition.appearsOn.isEmpty)
-        #expect(gzuzPartition.releases.isEmpty)
-        #expect(gzuzPartition.appearsOn.map(\.id) == [jointAlbum.id])
+        #expect(vexoPartition.releases.map(\.id) == [jointAlbum.id])
+        #expect(vexoPartition.appearsOn.isEmpty)
+        #expect(noxPartition.releases.map(\.id) == [jointAlbum.id])
+        #expect(noxPartition.appearsOn.isEmpty)
+        #expect(qzixPartition.releases.isEmpty)
+        #expect(qzixPartition.appearsOn.map(\.id) == [jointAlbum.id])
     }
 
     @Test("Inferred album grouping preserves multi-participant albums without leaking overridden source album artists")
@@ -360,17 +360,17 @@ struct AlbumArtistBrowsingTests {
 
     @Test("Legacy bullet display fallback only splits known track artists and never splits Chinese middle dots")
     func legacyBulletDisplayFallbackProtectsChineseMidDotAndUnknownGroups() {
-        let bonez = artist("bonez", "Bonez MC", albums: 0, songs: 3)
-        let raf = artist("raf", "RAF Camora", albums: 0, songs: 3)
-        let lennon = artist("lennon", "约翰·列侬", albums: 1, songs: 4)
-        let trackArtists = [bonez, raf, lennon]
+        let vexo = artist("vexo", "Vexo MC", albums: 0, songs: 3)
+        let nox = artist("nox", "NOX Sampleta", albums: 0, songs: 3)
+        let nora = artist("nora", "诺拉·示例", albums: 1, songs: 4)
+        let trackArtists = [vexo, nox, nora]
         let byID = Dictionary(uniqueKeysWithValues: trackArtists.map { ($0.id, $0) })
 
         let albums = [
-            album("joint", title: "Palmen aus Plastik", artistID: "bonez • raf", artistName: "Bonez MC • RAF Camora", songs: 10),
-            album("unknown-pair", title: "Mystery", artistID: "bonez • ghost", artistName: "Bonez MC • Ghost", songs: 5),
-            album("lennon-lp", title: "Imagine", artistID: "lennon", artistName: "约翰·列侬", songs: 4),
-            album("lennon-album-only", title: "Anthology", artistID: "约翰·列侬", artistName: "约翰·列侬", songs: 2),
+            album("joint", title: "Lampen aus Papier", artistID: "vexo • nox", artistName: "Vexo MC • NOX Sampleta", songs: 10),
+            album("unknown-pair", title: "Mystery", artistID: "vexo • ghost", artistName: "Vexo MC • Ghost", songs: 5),
+            album("nora-lp", title: "Sample Days", artistID: "nora", artistName: "诺拉·示例", songs: 4),
+            album("nora-album-only", title: "Second Sample", artistID: "诺拉·示例", artistName: "诺拉·示例", songs: 2),
         ]
 
         let index = AlbumArtistIndexBuilder.build(
@@ -380,18 +380,18 @@ struct AlbumArtistBrowsingTests {
             configuration: .defaultValue,
             artistID: { name in
                 switch name {
-                case "Bonez MC": return "bonez"
-                case "RAF Camora": return "raf"
-                case "约翰·列侬": return "lennon"
+                case "Vexo MC": return "vexo"
+                case "NOX Sampleta": return "nox"
+                case "诺拉·示例": return "nora"
                 default: return ArtistIdentityPolicy.groupingKey(name)
                 }
             }
         )
-        #expect(index.albumIDsByArtistID["bonez"] == ["joint"])
-        #expect(index.albumIDsByArtistID["raf"] == ["joint"])
-        #expect(index.albumIDsByArtistID["bonez • raf"] == nil)
-        #expect(index.albumIDsByAlbumOnlyArtistID["bonez • ghost"] == ["unknown-pair"])
-        #expect(index.albumIDsByArtistID["lennon"] == ["lennon-lp"])
+        #expect(index.albumIDsByArtistID["vexo"] == ["joint"])
+        #expect(index.albumIDsByArtistID["nox"] == ["joint"])
+        #expect(index.albumIDsByArtistID["vexo • nox"] == nil)
+        #expect(index.albumIDsByAlbumOnlyArtistID["vexo • ghost"] == ["unknown-pair"])
+        #expect(index.albumIDsByArtistID["nora"] == ["nora-lp"])
     }
 
     private func album(_ id: String, title: String, artistID: String?, artistName: String?, songs: Int) -> Album {

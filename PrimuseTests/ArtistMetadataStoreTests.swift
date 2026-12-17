@@ -76,10 +76,10 @@ final class ArtistMetadataStoreTests: XCTestCase {
             }
         )
 
-        let fetched = await store.fetchProfile(artistName: "Nirvana", albums: [])
+        let fetched = await store.fetchProfile(artistName: "Glass Trio", albums: [])
         XCTAssertFalse(fetched)
-        XCTAssertNil(store.record(forArtistName: "Nirvana"))
-        XCTAssertNil(store.failure(forArtistName: "Nirvana"))
+        XCTAssertNil(store.record(forArtistName: "Glass Trio"))
+        XCTAssertNil(store.failure(forArtistName: "Glass Trio"))
         let recorded = await counter.urls
         XCTAssertTrue(recorded.isEmpty)
     }
@@ -94,10 +94,10 @@ final class ArtistMetadataStoreTests: XCTestCase {
                 await counter.record(url)
                 let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 if url.host == "musicbrainz.org", path == "ws/2/artist" {
-                    return (Data(#"{"artists":[{"id":"\#(mbid)","name":"Radiohead"}]}"#.utf8), Self.response(url: url))
+                    return (Data(#"{"artists":[{"id":"\#(mbid)","name":"Orbit Window"}]}"#.utf8), Self.response(url: url))
                 }
                 if url.host == "musicbrainz.org", path == "ws/2/artist/\(mbid)" {
-                    return (Data(#"{"id":"\#(mbid)","name":"Radiohead","type":"Group"}"#.utf8), Self.response(url: url))
+                    return (Data(#"{"id":"\#(mbid)","name":"Orbit Window","type":"Group"}"#.utf8), Self.response(url: url))
                 }
                 return (Data("{}".utf8), Self.response(url: url))
             },
@@ -111,13 +111,13 @@ final class ArtistMetadataStoreTests: XCTestCase {
             ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true),
         ] {
             let ok = await store.fetchProfile(
-                artistName: "Radiohead",
+                artistName: "Orbit Window",
                 albums: [],
                 gate: gate
             )
             XCTAssertFalse(ok)
             if gate != .blocked(.disabled) {
-                XCTAssertNotNil(store.failure(forArtistName: "Radiohead"))
+                XCTAssertNotNil(store.failure(forArtistName: "Orbit Window"))
             }
             XCTAssertEqual(store.retryAfterCount, 0, "Network policy blocks must not arm a retry cooldown")
         }
@@ -132,12 +132,12 @@ final class ArtistMetadataStoreTests: XCTestCase {
         )
         XCTAssertEqual(lowDataGate, .allowed)
         let fetched = await store.fetchProfile(
-            artistName: "Radiohead",
+            artistName: "Orbit Window",
             albums: [],
             gate: lowDataGate
         )
         XCTAssertTrue(fetched)
-        XCTAssertEqual(store.record(forArtistName: "Radiohead")?.musicBrainzID, mbid)
+        XCTAssertEqual(store.record(forArtistName: "Orbit Window")?.musicBrainzID, mbid)
         let fetchedURLs = await counter.urls
         XCTAssertFalse(fetchedURLs.isEmpty)
     }
@@ -165,16 +165,16 @@ final class ArtistMetadataStoreTests: XCTestCase {
             )
         }
         try setupCatalog.apply(upserts: [
-            makeSong("s1", "Nirvana", "A", "Rock"),
-            makeSong("s2", "Kurt Cobain", "A", "Rock"),
-            makeSong("s3", "Björk", "A", "Electronic"),
+            makeSong("s1", "Glass Trio", "A", "Rock"),
+            makeSong("s2", "Kieran Vale", "A", "Rock"),
+            makeSong("s3", "Tösta", "A", "Electronic"),
             makeSong("s4", "Hidden Member", "B", "Rock"),
             makeSong("s5", "Podcast Member", "A", "Podcast"),
             makeSong("s6", "Various Artists", "A", "Rock"),
         ])
         try setupCatalog.setSourceEnabled(false, sourceID: "B")
         let seed = try XCTUnwrap(try setupCatalog.visibleArtist(
-            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Nirvana"))
+            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Glass Trio"))
         ))
         setupCatalog.close()
 
@@ -191,9 +191,9 @@ final class ArtistMetadataStoreTests: XCTestCase {
 
         let resolved = await ArtistMetadataSectionView.resolveRelationArtists(
             names: [
-                "Nirvana",
-                "  kurt   cobain  ",
-                "BJORK",
+                "Glass Trio",
+                "  kieran   vale  ",
+                "TOSTA",
                 "Not In Library",
                 "Hidden Member",
                 "Podcast Member",
@@ -205,12 +205,12 @@ final class ArtistMetadataStoreTests: XCTestCase {
         )
 
         XCTAssertEqual(Set(resolved.keys), [
-            ArtistIdentityPolicy.groupingKey("Kurt Cobain"),
-            ArtistIdentityPolicy.groupingKey("Björk"),
+            ArtistIdentityPolicy.groupingKey("Kieran Vale"),
+            ArtistIdentityPolicy.groupingKey("Tösta"),
         ])
-        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("Kurt Cobain")]?.name, "Kurt Cobain")
-        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("bjork")]?.name, "Björk")
-        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Nirvana")])
+        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("Kieran Vale")]?.name, "Kieran Vale")
+        XCTAssertEqual(resolved[ArtistIdentityPolicy.groupingKey("tosta")]?.name, "Tösta")
+        XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Glass Trio")])
         XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Hidden Member")])
         XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Podcast Member")])
         XCTAssertNil(resolved[ArtistIdentityPolicy.groupingKey("Various Artists")])
@@ -242,18 +242,18 @@ final class ArtistMetadataStoreTests: XCTestCase {
                 if url.host == "musicbrainz.org", path == "ws/2/artist" {
                     let body = """
                     {"artists":[
-                      {"id":"\(usMBID)","name":"Nirvana"},
-                      {"id":"\(ukMBID)","name":"Nirvana","disambiguation":"UK band"}
+                      {"id":"\(usMBID)","name":"Glass Trio"},
+                      {"id":"\(ukMBID)","name":"Glass Trio","disambiguation":"UK band"}
                     ]}
                     """
                     return (Data(body.utf8), Self.response(url: url))
                 }
                 if url.host == "musicbrainz.org", path == "ws/2/release-group" {
-                    XCTAssertTrue(query.contains("Nevermind"))
+                    XCTAssertTrue(query.contains("Lanternfall"))
                     let body = """
                     {"release-groups":[
-                      {"id":"g1","title":"Nevermind","artist-credit":[
-                        {"name":"Nirvana","artist":{"id":"\(usMBID)","name":"Nirvana"}}
+                      {"id":"g1","title":"Lanternfall","artist-credit":[
+                        {"name":"Glass Trio","artist":{"id":"\(usMBID)","name":"Glass Trio"}}
                       ]}
                     ]}
                     """
@@ -267,7 +267,7 @@ final class ArtistMetadataStoreTests: XCTestCase {
                     let body = """
                     {
                       "id":"\(usMBID)",
-                      "name":"Nirvana",
+                      "name":"Glass Trio",
                       "type":"Group",
                       "country":"US",
                       "begin-area":{"name":"Aberdeen"},
@@ -275,10 +275,10 @@ final class ArtistMetadataStoreTests: XCTestCase {
                       "life-span":{"begin":"1987","end":"1994","ended":true},
                       "relations":[
                         {"type":"member of band","direction":"backward","ended":true,"attributes":["vocals"],
-                         "artist":{"id":"aaaa1111-1111-1111-1111-111111111111","name":"Kurt Cobain"}},
+                         "artist":{"id":"aaaa1111-1111-1111-1111-111111111111","name":"Kieran Vale"}},
                         {"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q11649"}},
-                        {"type":"official homepage","url":{"resource":"https://www.nirvana.com"}},
-                        {"type":"bandcamp","url":{"resource":"https://nirvana.bandcamp.com"}},
+                        {"type":"official homepage","url":{"resource":"https://www.glasstrio.example"}},
+                        {"type":"bandcamp","url":{"resource":"https://glasstrio.bandcamp.com"}},
                         {"type":"discogs","url":{"resource":"https://www.discogs.com/artist/125246"}}
                       ]
                     }
@@ -287,7 +287,7 @@ final class ArtistMetadataStoreTests: XCTestCase {
                 }
                 if url.host == "www.wikidata.org" {
                     let body = """
-                    {"entities":{"Q11649":{"sitelinks":{"enwiki":{"title":"Nirvana (band)"}}}}}
+                    {"entities":{"Q11649":{"sitelinks":{"enwiki":{"title":"Glass Trio (band)"}}}}}
                     """
                     return (Data(body.utf8), Self.response(url: url))
                 }
@@ -304,14 +304,14 @@ final class ArtistMetadataStoreTests: XCTestCase {
             persistDebounce: .zero
         )
         let ok = await store.fetchProfile(
-            artistName: "Nirvana",
-            albums: [.init(title: "Nevermind", year: 1991)]
+            artistName: "Glass Trio",
+            albums: [.init(title: "Lanternfall", year: 1991)]
         )
         XCTAssertTrue(ok)
-        let record = try XCTUnwrap(store.record(forArtistName: "Nirvana"))
+        let record = try XCTUnwrap(store.record(forArtistName: "Glass Trio"))
         XCTAssertEqual(record.musicBrainzID, usMBID)
         XCTAssertEqual(record.origin, "Aberdeen, United States")
-        XCTAssertEqual(record.members.map(\.name), ["Kurt Cobain"])
+        XCTAssertEqual(record.members.map(\.name), ["Kieran Vale"])
         XCTAssertEqual(
             Set(record.links.map(\.kind)),
             [.officialHomepage, .wikipedia, .wikidata, .musicBrainz, .discogs]
@@ -323,10 +323,10 @@ final class ArtistMetadataStoreTests: XCTestCase {
 
         let reloaded = ArtistMetadataStore(storageURL: storageURL, client: client)
         XCTAssertFalse(reloaded.hasLoadedDiskCache, "init must not synchronously load disk cache on MainActor")
-        XCTAssertNil(reloaded.record(forArtistName: "Nirvana"))
+        XCTAssertNil(reloaded.record(forArtistName: "Glass Trio"))
         await reloaded.ensureLoaded()
         XCTAssertTrue(reloaded.hasLoadedDiskCache)
-        XCTAssertEqual(reloaded.record(forArtistName: "Nirvana")?.musicBrainzID, usMBID)
+        XCTAssertEqual(reloaded.record(forArtistName: "Glass Trio")?.musicBrainzID, usMBID)
     }
 
     func testDiskCacheLoadsOffMainActorAndPreservesNewerInMemoryRecords() async throws {
@@ -335,20 +335,20 @@ final class ArtistMetadataStoreTests: XCTestCase {
         let storageURL = dir.appendingPathComponent("artist-metadata.json")
 
         let unknownArtist = String(localized: "unknown_artist")
-        let nirvanaID = LibraryInsightSubject.artist(name: "Nirvana", genres: [], albums: [], tracks: [])
+        let glassTrioID = LibraryInsightSubject.artist(name: "Glass Trio", genres: [], albums: [], tracks: [])
             .recordID(unknownArtistName: unknownArtist)
-        let radioheadID = LibraryInsightSubject.artist(name: "Radiohead", genres: [], albums: [], tracks: [])
+        let orbitWindowID = LibraryInsightSubject.artist(name: "Orbit Window", genres: [], albums: [], tracks: [])
             .recordID(unknownArtistName: unknownArtist)
         let stale = ArtistMetadataRecord(
-            id: nirvanaID,
-            artistName: "Nirvana",
+            id: glassTrioID,
+            artistName: "Glass Trio",
             musicBrainzID: "11111111-1111-1111-1111-111111111111",
             origin: "Old Origin",
             updatedAt: Date(timeIntervalSince1970: 1_000)
         )
         let other = ArtistMetadataRecord(
-            id: radioheadID,
-            artistName: "Radiohead",
+            id: orbitWindowID,
+            artistName: "Orbit Window",
             musicBrainzID: "22222222-2222-2222-2222-222222222222",
             origin: "Oxford",
             updatedAt: Date(timeIntervalSince1970: 2_000)
@@ -377,8 +377,8 @@ final class ArtistMetadataStoreTests: XCTestCase {
         XCTAssertFalse(store.hasLoadedDiskCache)
         let loading = Task { await store.ensureLoaded() }
         let fresher = ArtistMetadataRecord(
-            id: store.recordID(forArtistName: "Nirvana"),
-            artistName: "Nirvana",
+            id: store.recordID(forArtistName: "Glass Trio"),
+            artistName: "Glass Trio",
             musicBrainzID: "33333333-3333-3333-3333-333333333333",
             origin: "Aberdeen",
             updatedAt: Date(timeIntervalSince1970: 3_000)
@@ -390,8 +390,8 @@ final class ArtistMetadataStoreTests: XCTestCase {
         let ranOnMain = await loadThreadState.wasOnMainThread
         XCTAssertEqual(ranOnMain, false)
         XCTAssertTrue(store.hasLoadedDiskCache)
-        XCTAssertEqual(store.record(forArtistName: "Nirvana")?.origin, "Aberdeen")
-        XCTAssertEqual(store.record(forArtistName: "Radiohead")?.origin, "Oxford")
+        XCTAssertEqual(store.record(forArtistName: "Glass Trio")?.origin, "Aberdeen")
+        XCTAssertEqual(store.record(forArtistName: "Orbit Window")?.origin, "Oxford")
     }
 
     func testUnifiedMusicBrainzQuotaSerializesProfilesAndScraperAndShares503Backoff() async throws {

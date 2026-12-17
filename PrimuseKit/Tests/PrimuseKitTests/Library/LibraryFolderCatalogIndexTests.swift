@@ -9,13 +9,13 @@ struct LibraryFolderCatalogIndexTests {
     static let directoryComponents = [
         "Music", "music", "MUSIC", "Classical", "Rock", "rock", "Café", "Cafe\u{301}", "A%20B", "A%2FB", "100%",
         "@eaDir", "#Tag", "Why?", "Caches", "cache", ".", "..", " Spaced ", "Library", "Live Sets", "Live%20Sets",
-        "Volumes", "Share", "share", "Audio", "周杰伦", "第一季", "a:b", "C:", "tmp", "private", "var", "folders",
+        "Volumes", "Share", "share", "Audio", "陈试声", "第一季", "a:b", "C:", "tmp", "private", "var", "folders",
         "home", "Users", "1-50", "51-100", "101-150",
     ]
     static let fileNames = [
         "01 Song.flac", "02 Song.flac", "10 Song.flac", "2 Song.flac", "Live @ Home.flac", "100%.mp3", "A%2FB.mp3",
         "Why?.mp3", "#1.mp3", "a:b.mp3", "cache", "Caches", ".", "..", "folders", "tmp", " song.mp3", "song.mp3 ",
-        "第1集.mp3", "第2集 改.mp3", "第10集.mp3", "A\\B.mp3", "Classical", "music", "x.flac", "song", "雨一直下.flac",
+        "第1集.mp3", "第2集 改.mp3", "第10集.mp3", "A\\B.mp3", "Classical", "music", "x.flac", "song", "雨夜纸船.flac",
         "Cafe\u{301}.flac", "track\u{200B}.flac", "Live\n.flac", ".hidden.flac", "Disc 1.flac", "1-03 Title.flac",
         "Share", "Audio", "03 Song.flac", "03 Song.flac",
     ]

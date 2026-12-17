@@ -55,8 +55,8 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
             Self.serverSong("twin-a-2", album: "Twin", artist: "Zoë", track: 2),
             Self.serverSong("both-c-1", album: "Both", artist: "Ben", track: 1, source: Self.sourceC),
             Self.serverSong("both-a-2", album: "Both", artist: "Ben", track: 2),
-            Self.serverSong("wish-1", album: "Wish", artist: "Floyd", track: 1),
-            Self.serverSong("wish-2", album: "Wish", artist: "Floyd", track: 2),
+            Self.serverSong("lanterns-1", album: "Lanterns", artist: "Kieran", track: 1),
+            Self.serverSong("lanterns-2", album: "Lanterns", artist: "Kieran", track: 2),
             Self.serverSong("gone-1", album: "Gone", artist: "Ghost", track: 1),
         ]
         let storage = try await fixtureDirectory("clf", songs: Self.fixture(prefix: "clf") + extra)
@@ -91,11 +91,11 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
             }
         }
 
-        // 1. 第一轮:服务端收藏着「Gone」与艺人 Floyd —— 记进本机,不发写请求。
+        // 1. 第一轮:服务端收藏着「Gone」与艺人 Kieran —— 记进本机,不发写请求。
         for rig in rigs {
             await rig.connector.seed([
                 ServerCollectionFavorite(kind: .album, itemID: "server-album-of-gone-1", albumTitle: "Gone", artistName: "Ghost"),
-                ServerCollectionFavorite(kind: .artist, itemID: "server-artist-floyd", albumTitle: "", artistName: "Floyd"),
+                ServerCollectionFavorite(kind: .artist, itemID: "server-artist-kieran", albumTitle: "", artistName: "Kieran"),
             ])
         }
         var requests = await round("first round")
@@ -108,11 +108,11 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         assertSame(requests, "unchanged")
         XCTAssertEqual(requests[0], ["fetch"])
 
-        // 3. 服务端多收藏了「Wish」,取消了 Floyd。
+        // 3. 服务端多收藏了「Lanterns」,取消了 Kieran。
         for rig in rigs {
             await rig.connector.seed([
                 ServerCollectionFavorite(kind: .album, itemID: "server-album-of-gone-1", albumTitle: "Gone", artistName: "Ghost"),
-                ServerCollectionFavorite(kind: .album, itemID: "server-album-of-wish-1", albumTitle: "Wish", artistName: "Floyd"),
+                ServerCollectionFavorite(kind: .album, itemID: "server-album-of-lanterns-1", albumTitle: "Lanterns", artistName: "Kieran"),
             ])
         }
         requests = await round("server added and removed")

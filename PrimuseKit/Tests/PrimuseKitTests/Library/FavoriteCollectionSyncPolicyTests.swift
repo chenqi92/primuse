@@ -10,7 +10,7 @@ struct FavoriteCollectionSyncPolicyTests {
     private let liked = "playlist:primuse.system.liked"
     private let road = "playlist:road-trip"
     private let jazz = "playlist:jazz"
-    private let book = "book:book:三体\u{1F}刘慈欣"
+    private let book = "book:book:远湾纪事\u{1F}刘试欣"
     private let folder = "folder:nas\u{1F}folder\u{1F}music/live"
     private let localFolder = "folder:phone\u{1F}folder\u{1F}inbox"
     private let album = "album:abc123"
@@ -33,7 +33,7 @@ struct FavoriteCollectionSyncPolicyTests {
 
     @Test("条目 id 还原成收藏条目，书 id 里的冒号不拆")
     func pinIdentifierRoundTrip() {
-        let pin = QuickAccessPinReference(kind: .book, itemID: "book:三体\u{1F}刘慈欣")
+        let pin = QuickAccessPinReference(kind: .book, itemID: "book:远湾纪事\u{1F}刘试欣")
         #expect(QuickAccessPinReference(id: pin.id) == pin)
         #expect(QuickAccessPinReference(id: "unknown:x") == nil)
         #expect(QuickAccessPinReference(id: "no-colon") == nil)

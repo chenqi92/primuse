@@ -144,15 +144,15 @@ struct DrimeAPIProtocolTests {
 
     @Test("Upload metadata preserves Unicode and rejects header injection")
     func uploadMetadata() throws {
-        let cover = try #require(DrimeAPIProtocol.uploadMetadata(for: "周杰伦-cover.jpg"))
+        let cover = try #require(DrimeAPIProtocol.uploadMetadata(for: "陈试声-cover.jpg"))
         #expect(cover.fileExtension == "jpg")
         #expect(cover.mimeType == "image/jpeg")
 
-        let lyrics = try #require(DrimeAPIProtocol.uploadMetadata(for: "晴天.lrc"))
+        let lyrics = try #require(DrimeAPIProtocol.uploadMetadata(for: "某首歌.lrc"))
         #expect(lyrics.fileExtension == "lrc")
         #expect(lyrics.mimeType == "text/plain; charset=utf-8")
 
-        let ttml = try #require(DrimeAPIProtocol.uploadMetadata(for: "晴天.ttml"))
+        let ttml = try #require(DrimeAPIProtocol.uploadMetadata(for: "某首歌.ttml"))
         #expect(ttml.fileExtension == "ttml")
         #expect(ttml.mimeType == "application/ttml+xml")
 

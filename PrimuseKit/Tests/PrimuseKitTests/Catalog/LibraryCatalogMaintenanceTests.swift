@@ -322,7 +322,7 @@ struct LibraryCatalogMaintenanceTests {
     func streamingVerdictMatches() {
         var rng = CatalogTestRandom(seed: 4_106)
         let albums = ["OST", " OST", "OST ", "Best of", "Live", "e\u{301}cho", "\u{E9}cho", ""]
-        let artists = ["Hans Zimmer", "hans zimmer", "John Williams", "A & B", "A", "B", "Various Artists", ""]
+        let artists = ["Kieran Vale", "kieran vale", "Mira Sol", "A & B", "A", "B", "Various Artists", ""]
         for _ in 0..<200 {
             let tracks = (0..<rng.int(0...80)).map { index in
                 AlbumArtistInferencePolicy.Track(

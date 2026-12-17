@@ -44,7 +44,7 @@ struct LibraryOrganizationTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AlbumReleaseCategoryStore(defaults: defaults)
         let titles = ["Show", "Blue - Single", "Live at Wembley", "Show (Live) - EP", "Olive", "Live Forever",
-                      "Night Live", "演唱会", "夜曲 单曲", "Tour (Live)"]
+                      "Night Live", "演唱会", "晚风 单曲", "Tour (Live)"]
         let typeSets: [[String?]] = [[], [nil], [""], ["album"], ["ep", nil], ["live", "album"], ["ep; live"], ["mixtape"]]
         var changedByPadding = 0
         for title in titles {
@@ -119,9 +119,9 @@ struct LibraryOrganizationTests {
     }
 
     @Test func nativeNamesAndProtectedBandRemainWhole() {
-        let original = song(artist: "English B; AC/DC; Earth, Wind & Fire", native: ["English B", "AC/DC", "Earth, Wind & Fire"])
+        let original = song(artist: "English B; AC/DC; Salt, Paper & Lantern", native: ["English B", "AC/DC", "Salt, Paper & Lantern"])
         let merged = ArtistMergePolicy.applying(to: original, names: ["English B"], canonicalName: "中文A")
-        #expect(merged.sourceArtistNames == ["中文A", "AC/DC", "Earth, Wind & Fire"])
+        #expect(merged.sourceArtistNames == ["中文A", "AC/DC", "Salt, Paper & Lantern"])
         #expect(ArtistMergePolicy.applying(to: song(artist: "AC/DC"), names: ["AC"], canonicalName: "Other").artistName == "AC/DC")
     }
 

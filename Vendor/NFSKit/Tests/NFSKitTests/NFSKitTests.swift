@@ -12,7 +12,7 @@ struct NFSKitTests {
         w.writeUInt32(0x1234_5678)
         w.writeUInt64(0x9ABC_DEF0_1122_3344)
         w.writeBool(true)
-        w.writeString("音乐库/陈绮贞 - 旅行的意义.flac")
+        w.writeString("音乐库/陈试声 - 纸船的旅程.flac")
         w.writeOpaque(Data([0xAA, 0xBB, 0xCC]))
         #expect(w.data.count % 4 == 0)
 
@@ -20,7 +20,7 @@ struct NFSKitTests {
         #expect(try r.readUInt32() == 0x1234_5678)
         #expect(try r.readUInt64() == 0x9ABC_DEF0_1122_3344)
         #expect(try r.readBool() == true)
-        #expect(try r.readString() == "音乐库/陈绮贞 - 旅行的意义.flac")
+        #expect(try r.readString() == "音乐库/陈试声 - 纸船的旅程.flac")
         #expect(try r.readOpaque() == Data([0xAA, 0xBB, 0xCC]))
         #expect(r.remainingCount == 0)
         #expect(throws: NFSError.self) { _ = try r.readUInt32() }

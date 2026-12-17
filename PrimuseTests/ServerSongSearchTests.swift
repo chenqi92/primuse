@@ -102,12 +102,12 @@ struct ServerSongSearchTests {
                 }
                 let keyword = query.first(where: { $0.name == "keyword" })?.value
                 let body: String
-                if keyword == "晴天" {
+                if keyword == "某首歌" {
                     body = """
                     {"songs":[
-                      {"id":10,"type":"local","title":"晴天","artist":"周杰伦","album":"叶惠美","duration":269,"format":"flac"},
-                      {"id":11,"type":"radio","title":"晴天电台","format":"mp3"},
-                      {"id":12,"type":"local","title":"晴天MV","format":"mp4","is_video":true}
+                      {"id":10,"type":"local","title":"某首歌","artist":"陈试声","album":"暮色航线","duration":269,"format":"flac"},
+                      {"id":11,"type":"radio","title":"某首歌电台","format":"mp3"},
+                      {"id":12,"type":"local","title":"某首歌MV","format":"mp4","is_video":true}
                     ],"total":3,"limit":10,"offset":0}
                     """
                 } else {
@@ -128,9 +128,9 @@ struct ServerSongSearchTests {
             transport: transport
         )
 
-        let songs = try await connector.searchServerSongs(query: "晴天", limit: 10)
+        let songs = try await connector.searchServerSongs(query: "某首歌", limit: 10)
         #expect(songs.count == 1)
-        #expect(songs.first?.title == "晴天")
+        #expect(songs.first?.title == "某首歌")
         #expect(songs.first?.filePath == "/songloft/songs/10.flac")
     }
 
@@ -157,12 +157,12 @@ struct ServerSongSearchTests {
                 let parent = items.first(where: { $0.name == "ParentId" })?.value ?? ""
                 requestedParents.withLock { $0.append(parent) }
                 let term = items.first(where: { $0.name == "searchTerm" })?.value ?? ""
-                if parent == "lib-music", term == "稻香" {
+                if parent == "lib-music", term == "纸船" {
                     body = """
                     {"TotalRecordCount":1,"Items":[
-                      {"Id":"item-42","Name":"稻香","Album":"魔杰座","Artists":["周杰伦"],
-                       "RunTimeTicks":2230000000,"Path":"/music/daoxiang.flac",
-                       "MediaSources":[{"Container":"flac","Size":25000000,"Path":"/music/daoxiang.flac"}]}
+                      {"Id":"item-42","Name":"纸船","Album":"某张专辑","Artists":["陈试声"],
+                       "RunTimeTicks":2230000000,"Path":"/music/zhichuan.flac",
+                       "MediaSources":[{"Container":"flac","Size":25000000,"Path":"/music/zhichuan.flac"}]}
                     ]}
                     """
                 } else {
@@ -191,9 +191,9 @@ struct ServerSongSearchTests {
             requestDataLoader: loader
         )
 
-        let songs = try await connector.searchServerSongs(query: "稻香", limit: 15)
+        let songs = try await connector.searchServerSongs(query: "纸船", limit: 15)
         #expect(songs.count == 1)
-        #expect(songs.first?.title == "稻香")
+        #expect(songs.first?.title == "纸船")
         #expect(songs.first?.serverLibraryID == "lib-music")
         #expect(requestedParents.value == ["lib-music"])
     }
@@ -220,9 +220,9 @@ struct ServerSongSearchTests {
                     // Single-object song + integer ID + mixed video/dir items tested via array
                     body = """
                     {"subsonic-response":{"status":"ok","searchResult3":{
-                      "album":{"id":88,"name":"范特西","artist":"周杰伦","year":"2001","coverArt":88},
+                      "album":{"id":88,"name":"月光练习曲","artist":"陈试声","year":"2001","coverArt":88},
                       "song":[
-                        {"id":501,"title":"爱在西元前","artist":"周杰伦","album":"范特西","suffix":"flac","duration":234,"isDir":false,"isVideo":false},
+                        {"id":501,"title":"晚风里的纸船","artist":"陈试声","album":"月光练习曲","suffix":"flac","duration":234,"isDir":false,"isVideo":false},
                         {"id":502,"title":"MV视频","suffix":"mp4","isVideo":true},
                         {"id":503,"title":"文件夹","isDir":true}
                       ]
@@ -231,7 +231,7 @@ struct ServerSongSearchTests {
                 } else if q == "仅专辑命中" {
                     body = """
                     {"subsonic-response":{"status":"ok","searchResult3":{
-                      "album":{"id":"alb-only","name":"叶惠美","artist":"周杰伦"},
+                      "album":{"id":"alb-only","name":"暮色航线","artist":"陈试声"},
                       "song":[]
                     }}}
                     """
@@ -241,8 +241,8 @@ struct ServerSongSearchTests {
             } else if path.hasSuffix("/getAlbum.view") {
                 body = """
                 {"subsonic-response":{"status":"ok","album":{
-                  "id":"alb-only","name":"叶惠美","artist":"周杰伦",
-                  "song":{"id":"trk-77","title":"晴天","artist":"周杰伦","album":"叶惠美","suffix":"flac","duration":269}
+                  "id":"alb-only","name":"暮色航线","artist":"陈试声",
+                  "song":{"id":"trk-77","title":"某首歌","artist":"陈试声","album":"暮色航线","suffix":"flac","duration":269}
                 }}}
                 """
             } else if path.hasSuffix("/search2.view") {
@@ -276,12 +276,12 @@ struct ServerSongSearchTests {
         )
 
         let direct = try await connector.searchServerCatalog(query: "单曲测试", songLimit: 10, albumLimit: 5)
-        #expect(direct.songs.map(\.title) == ["爱在西元前"])
-        #expect(direct.albums.map(\.title) == ["范特西"])
+        #expect(direct.songs.map(\.title) == ["晚风里的纸船"])
+        #expect(direct.albums.map(\.title) == ["月光练习曲"])
         #expect(direct.albums.first?.coverArtReference == "subsonic-cover/88")
 
         let expanded = try await connector.searchServerSongs(query: "仅专辑命中", limit: 10)
-        #expect(expanded.map(\.title) == ["晴天"])
+        #expect(expanded.map(\.title) == ["某首歌"])
     }
 
     @Test("A revoked key stops library search and lyric fallback at the rejected endpoint")
@@ -370,7 +370,7 @@ struct ServerSongSearchTests {
             if path.hasSuffix("/search3.view") {
                 let body = """
                 {"subsonic-response":{"status":"ok","searchResult3":{"song":{
-                  "id":9001,"title":"夜曲","artist":"周杰伦","album":"十一月的萧邦","year":2005,"track":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
+                  "id":9001,"title":"晚风","artist":"陈试声","album":"纸船集","year":2005,"track":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
                 }}}}
                 """
                 return (Data(body.utf8), http)
@@ -378,7 +378,7 @@ struct ServerSongSearchTests {
             if path.hasSuffix("/getSong.view") {
                 let body = """
                 {"subsonic-response":{"status":"ok","song":{
-                  "id":"9001","title":"夜曲","artist":"周杰伦","displayAlbumArtist":"周杰伦","album":"十一月的萧邦","year":2005,"track":1,"discNumber":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
+                  "id":"9001","title":"晚风","artist":"陈试声","displayAlbumArtist":"陈试声","album":"纸船集","year":2005,"track":1,"discNumber":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
                 }}}
                 """
                 return (Data(body.utf8), http)
@@ -397,15 +397,15 @@ struct ServerSongSearchTests {
             return (Data(#"{"subsonic-response":{"status":"ok"}}"#.utf8), http)
         }
 
-        let search = try await scraper.search(query: "夜曲", artist: "周杰伦", album: "十一月的萧邦", limit: 5)
+        let search = try await scraper.search(query: "晚风", artist: "陈试声", album: "纸船集", limit: 5)
         #expect(search.items.count == 1)
         let item = try #require(search.items.first)
-        #expect(item.title == "夜曲")
+        #expect(item.title == "晚风")
         #expect(item.coverUrl?.contains("secret") == false)
         #expect(item.coverUrl?.hasPrefix("opensubsonic-scraper://") == true)
 
         let detail = try await scraper.getDetail(externalId: item.externalId)
-        #expect(detail?.album == "十一月的萧邦")
+        #expect(detail?.album == "纸船集")
         #expect(detail?.discNumber == 1)
 
         let lyrics = try await scraper.getLyrics(externalId: item.externalId)
