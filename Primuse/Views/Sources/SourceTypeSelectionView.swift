@@ -13,33 +13,27 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(SourcesStore.self) var sourceStore
     let submitIntent: AddSourceSubmitIntent
-    /// 上次没填完的那张表。有它就一出现直接打开那一种的表单。
     let restoredDraft: AddSourceDraftRestoration.Pending?
+    let initialPalveniPrefill: PalveniConnectSourcePrefill?
     let onAdd: (MusicSource) throws -> Void
     let onConnectionStart: (MusicSource) -> Void
     let onConnectionFinish: (MusicSource) -> Void
     let onConnectionCancel: (MusicSource) -> Void
-    let connectionContent: (
-        MusicSource,
-        Binding<[String]>?,
-        ((Bool) -> Void)?
-    ) -> ConnectionContent
+    let connectionContent: (MusicSource, Binding<[String]>?, ((Bool) -> Void)?) -> ConnectionContent
 
     init(
         submitIntent: AddSourceSubmitIntent = .save,
         restoredDraft: AddSourceDraftRestoration.Pending? = nil,
+        initialPalveniPrefill: PalveniConnectSourcePrefill? = nil,
         onAdd: @escaping (MusicSource) throws -> Void,
         onConnectionStart: @escaping (MusicSource) -> Void,
         onConnectionFinish: @escaping (MusicSource) -> Void,
         onConnectionCancel: @escaping (MusicSource) -> Void,
-        @ViewBuilder connectionContent: @escaping (
-            MusicSource,
-            Binding<[String]>?,
-            ((Bool) -> Void)?
-        ) -> ConnectionContent
+        @ViewBuilder connectionContent: @escaping (MusicSource, Binding<[String]>?, ((Bool) -> Void)?) -> ConnectionContent
     ) {
         self.submitIntent = submitIntent
         self.restoredDraft = restoredDraft
+        self.initialPalveniPrefill = initialPalveniPrefill
         self.onAdd = onAdd
         self.onConnectionStart = onConnectionStart
         self.onConnectionFinish = onConnectionFinish
@@ -52,20 +46,21 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                 _addTarget = State(initialValue: .type(type))
                 _activeRestoredDraft = State(initialValue: restoredDraft)
             }
+        } else if let initialPalveniPrefill {
+            _addTarget = State(initialValue: .palveniConnect(initialPalveniPrefill))
         }
     }
 
-    /// 选类型 / 选发现到的设备都只是弹同一个 AddSourceView。合并成单一 item 驱动
-    /// 一个 .sheet —— 早先用两个 .sheet(item:) 叠在同一 view 上, 而该 view 因持续
-    /// 读取 discoveryService(发现服务边扫边刷新)频繁重建, 触发 SwiftUI"同一视图多个
-    /// sheet"缺陷, 把正在填的配置表单误 dismiss 回选择页。
+    /// 合并成单一 item 驱动一个 .sheet,避免发现服务刷新时多个 sheet 互相收掉。
     enum AddSourceTarget: Identifiable {
         case type(MusicSourceType)
         case device(DiscoveredDevice)
+        case palveniConnect(PalveniConnectSourcePrefill)
         var id: String {
             switch self {
             case .type(let type): return "type-\(type.rawValue)"
             case .device(let device): return "device-\(device.id)"
+            case .palveniConnect(let prefill): return "palveni-\(prefill.id)"
             }
         }
 
@@ -73,6 +68,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             switch self {
             case .type(let type): return type
             case .device(let device): return device.sourceType
+            case .palveniConnect(let prefill): return prefill.sourceType
             }
         }
     }
@@ -246,9 +242,14 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                     prefillDevice: device,
                     submitIntent: submitIntent,
                     onValidatedMediaServerSave: addValidatedMediaServerSource
-                ) { source in
-                    addSourceAndAdvance(source)
-                }
+                ) { source in addSourceAndAdvance(source) }
+            case .palveniConnect(let prefill):
+                AddSourceView(
+                    sourceType: prefill.sourceType,
+                    prefillPalveniConnect: prefill,
+                    submitIntent: submitIntent,
+                    onValidatedMediaServerSave: addValidatedMediaServerSource
+                ) { source in addSourceAndAdvance(source) }
             }
         }
     }
@@ -284,6 +285,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
                     macDiscoverySection
+                    PalveniConnectPickerDiscoverySection { addTarget = .palveniConnect($0) }
 
                     macProtocolSection(
                         title: "Apple",
@@ -788,12 +790,10 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     private var iosList: some View {
         List {
             iosDiscoverySection
+            PalveniConnectPickerDiscoverySection { addTarget = .palveniConnect($0) }
             if let localImportProgress {
                 iosLocalImportProgressSection(localImportProgress)
             }
-
-            // Apple Music 订阅资料库单独置顶。添加它等于授权并开始同步,
-            // 已经添加过就不再列出来。
             if !appleSectionTypes.isEmpty {
                 Section(header: Text(verbatim: "Apple")) {
                     ForEach(appleSectionTypes, id: \.self) { type in

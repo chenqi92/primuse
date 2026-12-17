@@ -16,10 +16,10 @@ struct MacSourcesView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var showAddSource = false
+    @State private var pendingPalveniPrefill: PalveniConnectSourcePrefill?
     @State private var editingSource: MusicSource?
     @State private var connectingRequest: SourceConnectionSheetRequest?
-    /// 连接失败页点了「修改地址」之后要编辑的那个源。等连接 sheet 完全关掉
-    /// (onDismiss) 再呈现编辑表单, 两个 sheet 不重叠。
+    /// 连接失败页点了「修改地址」后等连接 sheet 关闭再呈现编辑表单。
     @State private var pendingAddressEditSource: MusicSource?
     @State private var diagnosingSource: MusicSource?
     @State private var inspectingMetadataSource: MusicSource?
@@ -45,26 +45,18 @@ struct MacSourcesView: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .sheet(isPresented: $showAddSource) {
+        .sheet(isPresented: $showAddSource, onDismiss: { pendingPalveniPrefill = nil }) {
             SourceTypeSelectionView(
                 submitIntent: .continueToConnection,
+                initialPalveniPrefill: pendingPalveniPrefill,
                 onAdd: { source in
-                    if MediaServerSourceCreationPolicy.requiresPreflight(
-                        for: source.type,
-                        isEditing: false
-                    ) {
+                    if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
                         try sourceStore.addDurably(source)
                     } else {
                         sourceStore.add(source)
                     }
-                    // Local 已通过 basePath 限定扫描范围，不需要再次选择目录；
-                    // 保存后立即扫描，和 iOS 的新增来源流程保持一致。
-                    if MediaServerSourceCreationPolicy.requiresPreflight(
-                        for: source.type,
-                        isEditing: false
-                    ) {
-                        runScan(source)
-                    } else if source.type == .local {
+                    if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false)
+                        || source.type == .local {
                         runScan(source)
                     }
                 },
@@ -236,17 +228,27 @@ struct MacSourcesView: View {
 
     @ViewBuilder
     private var content: some View {
+        let palveniCard = MacPalveniConnectSourcesCard(sources: sources) { prefill in
+            pendingPalveniPrefill = prefill
+            showAddSource = true
+        }
         if sources.isEmpty {
-            ContentUnavailableView(
-                "no_sources",
-                systemImage: "externaldrive.badge.plus",
-                description: Text("no_sources_desc").font(.callout)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: PMSpace.m14) {
+                palveniCard
+                    .padding(.horizontal, PMSpace.xxxl)
+                    .padding(.top, PMSpace.l)
+                ContentUnavailableView(
+                    "no_sources",
+                    systemImage: "externaldrive.badge.plus",
+                    description: Text("no_sources_desc").font(.callout)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(PMColor.bg.ignoresSafeArea())
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: PMSpace.m14) {
-                    MacPalveniConnectSourcesCard(sources: sources)
+                    palveniCard
                     ScanStateScope {
                         if !attentionSources.isEmpty {
                             attentionBanner
@@ -566,11 +568,7 @@ struct MacSourcesView: View {
                 )
             }
             Divider()
-            Button(role: .destructive) {
-                // 与卡片操作行的删除 pill 统一走二次确认对话框,
-                // 右键误点不会直接触发软删除。
-                sourceToDelete = source
-            } label: {
+            Button(role: .destructive) { sourceToDelete = source } label: {
                 Label("delete", systemImage: "trash")
             }
         }
@@ -728,8 +726,7 @@ struct MacSourcesView: View {
         }
     }
 
-    /// 按账本内容出现, 不按源类型: WebDAV 类型上支持删除, 具体挂载却可能
-    /// 没权限, 按类型判断会漏掉最典型的那一种。
+    /// 按账本内容出现, 不按源类型。
     @ViewBuilder
     private func macLocalRemovalsButton(_ source: MusicSource) -> some View {
         let count = library.locallyRemovedCount(forSourceID: source.id)

@@ -11,6 +11,7 @@ import UIKit
 /// 给哪几种方式见 `PalveniConnectSignInOptions`)、账号与数据中转额度、这台设备的名字、节点列表,以及加节点
 /// (输入节点上显示的代码,或生成一次性加入密钥)。默认控制端上同意过一键开启时,页底可以查看或撤回这份同意。
 struct PalveniConnectSettingsView: View {
+    var onAddSource: ((PalveniConnectSourcePrefill) -> Void)? = nil
     @Environment(MusicIntelligenceService.self) private var intelligence
 
     @State private var serverText = ""
@@ -192,6 +193,27 @@ struct PalveniConnectSettingsView: View {
         node.services.map { $0.name.isEmpty ? $0.id : $0.name }.joined(separator: " · ")
     }
 
+    private func candidateTypes(for item: ConnectService) -> [MusicSourceType] {
+        PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: item.id,
+            serviceName: item.name,
+            kind: item.kind
+        )
+    }
+
+    private func startAdding(_ item: ConnectService, on node: ConnectNode, as type: MusicSourceType) {
+        guard let onAddSource, let controlURL = service.controlURL else { return }
+        onAddSource(PalveniConnectServiceKindPolicy.makePrefill(
+            controlURL: controlURL,
+            nodeID: node.id,
+            nodeName: node.name,
+            serviceID: item.id,
+            serviceName: item.name,
+            serviceKind: item.kind,
+            sourceType: type
+        ))
+    }
+
     // MARK: - iOS
 
     #if !os(macOS)
@@ -326,7 +348,7 @@ struct PalveniConnectSettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if !node.services.isEmpty {
+                    if !node.services.isEmpty, onAddSource == nil {
                         Text(verbatim: servicesSummary(node))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -334,12 +356,56 @@ struct PalveniConnectSettingsView: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+                if onAddSource != nil {
+                    ForEach(node.services, id: \.id) { item in
+                        iosNodeServiceRow(item, on: node)
+                    }
+                }
             }
             Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodesRetryingDirectPaths() } }
                 .disabled(service.isLoadingNodes)
         } header: {
             Text("palveni_connect_nodes_section")
         }
+    }
+
+    @ViewBuilder
+    private func iosNodeServiceRow(_ item: ConnectService, on node: ConnectNode) -> some View {
+        let candidates = candidateTypes(for: item)
+        let title = item.name.isEmpty ? item.id : item.name
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title)
+                    .font(.subheadline)
+                Text(verbatim: item.kind)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if service.controlURL != nil, !candidates.isEmpty {
+                if candidates.count == 1, let only = candidates.first {
+                    Button {
+                        startAdding(item, on: node, as: only)
+                    } label: {
+                        Label("add_source", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Menu {
+                        ForEach(candidates, id: \.self) { type in
+                            Button(type.displayName) {
+                                startAdding(item, on: node, as: type)
+                            }
+                        }
+                    } label: {
+                        Label("add_source", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+        }
+        .padding(.leading, 14)
     }
 
     private var addNodeSection: some View {
@@ -546,7 +612,7 @@ struct PalveniConnectSettingsView: View {
                         node.name,
                         hint: node.shared
                             ? String(format: String(localized: "palveni_connect_node_shared_by_format"), node.ownerName)
-                            : (node.services.isEmpty ? nil : servicesSummary(node)),
+                            : (onAddSource == nil && !node.services.isEmpty ? servicesSummary(node) : nil),
                         divider: index > 0
                     ) {
                         HStack(spacing: 6) {
@@ -557,10 +623,39 @@ struct PalveniConnectSettingsView: View {
                                 .foregroundStyle(PMColor.textMuted)
                         }
                     }
+                    if onAddSource != nil {
+                        ForEach(node.services, id: \.id) { item in
+                            macNodeServiceRow(item, on: node)
+                        }
+                    }
                 }
                 MacSTRow("", divider: !service.nodes.isEmpty || showsAddNodeGuide) {
                     Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodesRetryingDirectPaths() } }
                         .disabled(service.isLoadingNodes)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func macNodeServiceRow(_ item: ConnectService, on node: ConnectNode) -> some View {
+        let candidates = candidateTypes(for: item)
+        let title = item.name.isEmpty ? item.id : item.name
+        MacSTRow(title, hint: item.kind, divider: true) {
+            if service.controlURL != nil, !candidates.isEmpty {
+                if candidates.count == 1, let only = candidates.first {
+                    Button("add_source") {
+                        startAdding(item, on: node, as: only)
+                    }
+                } else {
+                    Menu("add_source") {
+                        ForEach(candidates, id: \.self) { type in
+                            Button(type.displayName) {
+                                startAdding(item, on: node, as: type)
+                            }
+                        }
+                    }
+                    .fixedSize()
                 }
             }
         }

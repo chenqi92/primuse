@@ -136,8 +136,151 @@ public enum PalveniConnectServiceKindPolicy {
             .map(\.service)
     }
 
+    /// 从节点服务直接新建音乐源时推荐的源类型列表:能唯一识别协议或产品时只返回那一种,
+    /// 通用 `http`/`https`/`tcp` 等有多种可能时返回全部匹配的候选供用户点选。
+    public static func candidateTypes(
+        serviceID: String,
+        serviceName: String,
+        kind: String,
+        among allowedTypes: [MusicSourceType] = MusicSourceType.allCases
+    ) -> [MusicSourceType] {
+        let allowed = allowedTypes.filter { !$0.isAwaitingPublicAPI && !kinds(for: $0).isEmpty }
+        guard !allowed.isEmpty else { return [] }
+        let normalized = normalizedKind(kind)
+        let haystack = "\(serviceID) \(serviceName)".lowercased()
+        func keep(_ candidates: [MusicSourceType]) -> [MusicSourceType] {
+            candidates.filter { allowed.contains($0) }
+        }
+
+        switch normalized {
+        case "smb", "cifs": return keep([.smb])
+        case "sftp", "ssh": return keep([.sftp])
+        case "nfs": return keep([.nfs])
+        case "webdav": return keep([.webdav])
+        case "openlist", "alist": return keep([.openList])
+        case "s3", "minio": return keep([.s3])
+        case "navidrome": return keep([.navidrome])
+        case "airsonic": return keep([.airsonic])
+        case "gonic": return keep([.gonic])
+        case "zspace": return keep([.zspace])
+        case "jellyfin": return keep([.jellyfin])
+        case "emby": return keep([.emby])
+        case "plex": return keep([.plex])
+        case "audiostation": return keep([.synologyAudioStation])
+        case "synology", "dsm": return keep([.synology, .synologyAudioStation])
+        case "qnap": return keep([.qnap])
+        case "ugreen": return keep([.ugreen])
+        case "fnmusic": return keep([.fnMusic])
+        case "daoliyu": return keep([.daoliyu])
+        case "songloft": return keep([.songloft])
+        case "audiobookshelf", "abs": return keep([.audiobookshelf])
+        case "tingreader": return keep([.tingReader])
+        case "subsonic", "opensubsonic":
+            if let specific = inferredSubsonicType(in: haystack, exactName: serviceName) {
+                let kept = keep([specific])
+                if !kept.isEmpty { return kept }
+            }
+            return keep([.navidrome, .subsonic, .airsonic, .gonic, .zspace])
+        default:
+            break
+        }
+
+        if ["http", "https", "tcp"].contains(normalized) {
+            let inferred = inferredProductTypes(in: haystack)
+            let kept = keep(inferred)
+            if !kept.isEmpty { return kept }
+        }
+
+        return allowed.filter { matches(kind: normalized, for: $0) }
+    }
+
+    public static func makePrefill(
+        controlURL: String,
+        nodeID: String,
+        nodeName: String,
+        serviceID: String,
+        serviceName: String,
+        serviceKind: String,
+        sourceType: MusicSourceType
+    ) -> PalveniConnectSourcePrefill {
+        let usesTLS = defaultUsesTLS(kind: serviceKind, for: sourceType)
+        let trimmedService = serviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNode = nodeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String
+        if !trimmedService.isEmpty, !trimmedNode.isEmpty,
+           trimmedService.caseInsensitiveCompare(trimmedNode) != .orderedSame {
+            resolvedName = "\(trimmedNode) · \(trimmedService)"
+        } else if !trimmedService.isEmpty {
+            resolvedName = trimmedService
+        } else if !trimmedNode.isEmpty {
+            resolvedName = trimmedNode
+        } else {
+            resolvedName = sourceType.displayName
+        }
+        let binding = PalveniConnectBinding(
+            controlURL: PalveniConnectServerAddress.normalizedOrNil(controlURL) ?? controlURL,
+            nodeID: nodeID,
+            nodeName: nodeName,
+            serviceID: serviceID,
+            serviceName: serviceName,
+            scheme: usesTLS ? "https" : "http"
+        )
+        return PalveniConnectSourcePrefill(sourceType: sourceType, name: resolvedName, binding: binding)
+    }
+
+    private static func inferredSubsonicType(in haystack: String, exactName: String) -> MusicSourceType? {
+        if haystack.contains("navidrome") { return .navidrome }
+        if haystack.contains("airsonic") { return .airsonic }
+        if haystack.contains("gonic") { return .gonic }
+        if haystack.contains("zspace") { return .zspace }
+        if exactName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "subsonic" { return .subsonic }
+        return nil
+    }
+
+    private static func inferredProductTypes(in haystack: String) -> [MusicSourceType] {
+        if haystack.contains("navidrome") { return [.navidrome] }
+        if haystack.contains("airsonic") { return [.airsonic] }
+        if haystack.contains("gonic") { return [.gonic] }
+        if haystack.contains("zspace") { return [.zspace] }
+        if haystack.contains("subsonic") { return [.subsonic] }
+        let hasJellyfin = haystack.contains("jellyfin")
+        let hasEmby = haystack.contains("emby")
+        if hasJellyfin && hasEmby { return [.jellyfin, .emby] }
+        if hasJellyfin { return [.jellyfin] }
+        if hasEmby { return [.emby] }
+        if haystack.contains("plex") { return [.plex] }
+        if haystack.contains("audiobookshelf") { return [.audiobookshelf] }
+        if haystack.contains("tingreader") { return [.tingReader] }
+        if haystack.contains("songloft") { return [.songloft] }
+        if haystack.contains("daoliyu") { return [.daoliyu] }
+        if haystack.contains("openlist") || haystack.contains("alist") { return [.openList] }
+        if haystack.contains("webdav") { return [.webdav] }
+        if haystack.contains("fnmusic") || haystack.contains("\u{98DE}\u{725B}\u{97F3}\u{4E50}") { return [.fnMusic] }
+        if haystack.contains("audiostation") || haystack.contains("audio station") { return [.synologyAudioStation] }
+        if haystack.contains("synology") || haystack.contains("dsm") { return [.synology, .synologyAudioStation] }
+        if haystack.contains("qnap") { return [.qnap] }
+        if haystack.contains("ugreen") { return [.ugreen] }
+        if haystack.contains("minio") { return [.s3] }
+        return []
+    }
+
     private static func normalizedKind(_ kind: String) -> String {
         kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+/// 从 Palveni Connect 节点服务一键唤起新建音乐源表单时的预填参数。
+public struct PalveniConnectSourcePrefill: Identifiable, Hashable, Sendable {
+    public var sourceType: MusicSourceType
+    public var name: String
+    public var binding: PalveniConnectBinding
+
+    public var id: String { "\(sourceType.rawValue)|\(binding.nodeID)|\(binding.serviceID)" }
+
+    public init(sourceType: MusicSourceType, name: String, binding: PalveniConnectBinding) {
+        self.sourceType = sourceType
+        self.name = name
+        self.binding = binding
     }
 }
 

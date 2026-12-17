@@ -28,11 +28,8 @@ enum TVSourceEditPolicy {
 struct TVSourceTypePicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(TVStore.self) private var store
-    /// (类型, 可选预填 host/port/name/SSL) —— 内网发现的设备会带预填。
-    let onPick: (
-        MusicSourceType,
-        (host: String, port: Int, name: String, useSsl: Bool?)?
-    ) -> Void
+    var onPickPalveni: ((PalveniConnectSourcePrefill) -> Void)? = nil
+    let onPick: (MusicSourceType, (host: String, port: Int, name: String, useSsl: Bool?)?) -> Void
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 24), count: 5)
 
@@ -54,21 +51,21 @@ struct TVSourceTypePicker: View {
                         .tvFont(.meta).foregroundStyle(TVColor.textFaint)
                         .frame(maxWidth: 1100, alignment: .leading).padding(.bottom, 36)
 
-                    // 内网自动发现的设备(Bonjour)优先展示。
                     if !locallyAddableDevices.isEmpty {
                         TVEyebrow(text: PMString("ext.tv.sources.discovered")).padding(.bottom, 14)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
                             ForEach(locallyAddableDevices) { d in
                                 typeCard(icon: d.sourceType.iconName, label: d.name,
-                                         hint: "\(d.host):\(d.port)",
-                                         badge: Self.shortProtocol(d.sourceType),
-                                         accentIcon: true,
-                                         isEnabled: true) {
+                                         hint: "\(d.host):\(d.port)", badge: Self.shortProtocol(d.sourceType),
+                                         accentIcon: true, isEnabled: true) {
                                     onPick(d.sourceType, (d.host, d.port, d.name, d.preferredUseSsl))
                                 }
                             }
                         }
                         .padding(.bottom, 34)
+                    }
+                    if let onPickPalveni {
+                        TVPalveniConnectTypePickerSection(columns: columns, onPick: onPickPalveni)
                     }
 
                     TVEyebrow(text: PMString("ext.tv.sources.allTypes")).padding(.bottom, 14)
@@ -195,6 +192,7 @@ struct TVSourceFormView: View {
     var prefillPort: Int? = nil
     var prefillName: String? = nil
     var prefillUseSsl: Bool? = nil
+    var prefillPalveniConnect: PalveniConnectBinding? = nil
     let onSaved: (MusicSource, Bool) -> Void
 
     @State private var name = ""
@@ -297,18 +295,22 @@ struct TVSourceFormView: View {
         SourceAddressFormPolicy.read(addressRows.map(\.draft), sourceType: type)
     }
 
-    /// 至少有一条能用的地址,而且没有哪一行写坏了(含高级选项里的端口)。
+    private var hasUsablePalveniConnectRoute: Bool {
+        TVPalveniConnectSourceField.isOffered(for: type)
+            && (type != .nfs || editing?.nfsVersion != .v3)
+            && palveniConnectBinding?.isUsable == true
+    }
+
+    /// 至少有一条能用的线路(地址或 Palveni Connect),而且没有哪一行写坏了。
     private var addressFormIsValid: Bool {
         let reading = addressReading
-        guard reading.isSubmittable, !addressRows.contains(where: \.hasInvalidManualPort) else { return false }
+        guard reading.isSubmittable(hasUsablePalveniConnect: hasUsablePalveniConnectRoute),
+              !addressRows.contains(where: \.hasInvalidManualPort) else { return false }
         guard let selectedAddressRowID else { return true }
         guard let index = addressRows.firstIndex(where: { $0.id == selectedAddressRowID }) else { return false }
         return reading.placement.slots[index] != nil
     }
 
-    /// 这个源当前是不是走厂商中转。地址框里填了 QuickConnect ID / FN ID 就是 ——
-    /// 用它而不是 `remoteUsesVendor`,是因为那两个 mode 要等到提交时才被写回,
-    /// 而访问码这类字段必须在用户打字的当下就出现。
     private var usesVendorRemoteAccess: Bool {
         supportsAdaptiveConnections
             ? addressReading.placement.usesVendorRemoteAccess
@@ -996,7 +998,8 @@ struct TVSourceFormView: View {
             default: pathText = e.basePath ?? ""
             }
         } else {
-            host = prefillHost ?? (type == .s3 ? "s3.amazonaws.com" : "")
+            palveniConnectBinding = prefillPalveniConnect
+            host = prefillHost ?? (type == .s3 && prefillPalveniConnect == nil ? "s3.amazonaws.com" : "")
             useSsl = prefillUseSsl ?? type.defaultSSL
             portText = String(prefillPort ?? type.defaultPort(useSsl: useSsl))
             name = prefillName ?? type.displayName
@@ -1013,7 +1016,7 @@ struct TVSourceFormView: View {
                         sourceType: type
                     )
                 )]
-            } else if type == .s3 {
+            } else if type == .s3, prefillPalveniConnect == nil {
                 addressRows = [TVSourceAddressRow(address: "s3.amazonaws.com")]
             }
             // 这两个 mode 只是个起点:自适应连接的源最终走不走厂商中转,由
@@ -1174,17 +1177,12 @@ struct TVSourceFormView: View {
         }
 
         let reading = addressReading
-        guard reading.isSubmittable else { return }
+        guard reading.isSubmittable(hasUsablePalveniConnect: hasUsablePalveniConnectRoute) else { return }
 
-        // 逐行判断要不要探:编辑已有源时没动过的那几行原样留着 —— 否则在外网
-        // 给源补一条备用地址,会连带去探那条此刻动不了的内网地址。
         let probing = Set<UUID>(
             zip(
                 addressRows,
-                SourceAddressFormPolicy.rowsRequiringProbe(
-                    drafts: addressRows.map(\.draft),
-                    baseline: addressBaseline
-                )
+                SourceAddressFormPolicy.rowsRequiringProbe(drafts: addressRows.map(\.draft), baseline: addressBaseline)
             ).compactMap { row, needsProbe in
                 guard needsProbe, selectedAddressRowID == nil || selectedAddressRowID == row.id else { return nil }
                 return row.id
@@ -1223,7 +1221,8 @@ struct TVSourceFormView: View {
                 return
             }
             if let warning = reading.saveWarning(
-                rowIDs: addressRows.map(\.id), selected: outcome.selected, failedAttempts: addressProbe.attempts
+                rowIDs: addressRows.map(\.id), selected: outcome.selected, failedAttempts: addressProbe.attempts,
+                hasUsablePalveniConnect: hasUsablePalveniConnectRoute
             ) {
                 if intent == .save { addressSaveWarning = warning; return }
                 if outcome.selected.isEmpty { testResult = warning; return }

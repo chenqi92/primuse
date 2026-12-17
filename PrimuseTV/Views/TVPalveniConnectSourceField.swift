@@ -9,7 +9,9 @@ struct TVPalveniConnectSourceField: View {
     @Binding var binding: PalveniConnectBinding?
     let sourceType: MusicSourceType
 
+    @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var showsPicker = false
+    @State private var showsSettings = false
 
     private var service: PalveniConnectService { .shared }
 
@@ -42,6 +44,11 @@ struct TVPalveniConnectSourceField: View {
                             ? "palveni_connect_source_choose" : "palveni_connect_source_change"),
                         systemImage: "point.3.filled.connected.trianglepath.dotted"
                     ) { showsPicker = true }
+                } else {
+                    TVPillButton(
+                        title: String(localized: "palveni_connect_sign_in"),
+                        systemImage: "person.badge.key"
+                    ) { showsSettings = true }
                 }
                 if binding != nil {
                     TVPillButton(title: String(localized: "palveni_connect_source_remove"), systemImage: "minus.circle") {
@@ -59,6 +66,166 @@ struct TVPalveniConnectSourceField: View {
         .tvFullScreenCover(isPresented: $showsPicker) {
             TVPalveniConnectServicePicker(sourceType: sourceType, current: binding) { binding = $0 }
         }
+        .tvFullScreenCover(isPresented: $showsSettings) {
+            TVPalveniConnectSettingsView().environment(intelligence)
+        }
+    }
+}
+
+/// Apple TV「选择服务类型」页顶部的 Palveni Connect 服务直达区:
+/// 已登录时列出节点上的兼容服务,未登录或还没有节点时可当场打开设置页登录、配对。
+struct TVPalveniConnectTypePickerSection: View {
+    let columns: [GridItem]
+    let onPick: (PalveniConnectSourcePrefill) -> Void
+
+    @Environment(MusicIntelligenceService.self) private var intelligence
+    @State private var showsSettings = false
+    @State private var pendingSettingsPrefill: PalveniConnectSourcePrefill?
+    @State private var pendingChoice: ServiceEntry?
+
+    private struct ServiceEntry: Identifiable {
+        let node: ConnectNode
+        let item: ConnectService
+        let candidates: [MusicSourceType]
+        var id: String { "\(node.id)/\(item.id)" }
+        var displayName: String { item.name.isEmpty ? item.id : item.name }
+    }
+
+    private var service: PalveniConnectService { .shared }
+
+    private var entries: [ServiceEntry] {
+        guard service.isSignedIn else { return [] }
+        return service.nodes.flatMap { node in
+            node.services.compactMap { item in
+                let candidates = PalveniConnectServiceKindPolicy.candidateTypes(
+                    serviceID: item.id,
+                    serviceName: item.name,
+                    kind: item.kind,
+                    among: TVStore.addableTypes
+                )
+                guard !candidates.isEmpty else { return nil }
+                return ServiceEntry(node: node, item: item, candidates: candidates)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TVEyebrow(text: String(localized: "palveni_connect_title"))
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                if !entries.isEmpty {
+                    ForEach(entries) { entry in
+                        serviceCard(entry)
+                    }
+                }
+                manageCard
+            }
+        }
+        .padding(.bottom, 34)
+        .tvFullScreenCover(isPresented: $showsSettings, onDismiss: {
+            if let prefill = pendingSettingsPrefill {
+                pendingSettingsPrefill = nil
+                onPick(prefill)
+            }
+        }) {
+            TVPalveniConnectSettingsView { prefill in
+                pendingSettingsPrefill = prefill
+            }
+            .environment(intelligence)
+        }
+        .confirmationDialog(
+            String(localized: "select_source_type"),
+            isPresented: Binding(
+                get: { pendingChoice != nil },
+                set: { if !$0 { pendingChoice = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingChoice
+        ) { entry in
+            ForEach(entry.candidates, id: \.self) { type in
+                Button(type.displayName) {
+                    pendingChoice = nil
+                    select(entry, type: type)
+                }
+            }
+            Button(String(localized: "cancel"), role: .cancel) { pendingChoice = nil }
+        }
+        .task(id: service.isSignedIn) {
+            service.start()
+            if service.isSignedIn { await service.refreshNodes() }
+        }
+    }
+
+    private func serviceCard(_ entry: ServiceEntry) -> some View {
+        let badge = entry.candidates.count == 1 ? entry.candidates[0].displayName : entry.item.kind.uppercased()
+        return TVFocusButton(radius: 16, scale: 1.08, lift: 10, action: {
+            if entry.candidates.count == 1, let only = entry.candidates.first {
+                select(entry, type: only)
+            } else {
+                pendingChoice = entry
+            }
+        }) { focused in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    TVSourceTypeIcon(
+                        type: entry.candidates.count == 1 ? entry.candidates.first : nil,
+                        symbol: "point.3.filled.connected.trianglepath.dotted",
+                        size: 52, glyphSize: 24, cornerRadius: 12,
+                        foreground: TVColor.onBrand, fill: TVColor.brand
+                    )
+                    Spacer(minLength: 0)
+                    Text(verbatim: badge).tvFont(.meta, weight: .heavy).lineLimit(1)
+                        .foregroundStyle(TVColor.onBrand)
+                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .background(TVColor.brand, in: Capsule())
+                }
+                Spacer(minLength: 16)
+                Text(verbatim: entry.displayName).tvFont(.rowTitle, weight: .bold)
+                    .foregroundStyle(TVColor.text).lineLimit(1)
+                Text(verbatim: entry.node.name).tvFont(.meta, design: .monospaced)
+                    .foregroundStyle(TVColor.textMuted).lineLimit(1)
+            }
+            .padding(22).frame(height: 178, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
+            .background(focused ? TVColor.cardElev : TVColor.card)
+        }
+        .disabled(service.controlURL == nil)
+    }
+
+    private var manageCard: some View {
+        TVFocusButton(radius: 16, scale: 1.08, lift: 10, action: { showsSettings = true }) { focused in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    TVSourceTypeIcon(
+                        type: nil,
+                        symbol: "point.3.filled.connected.trianglepath.dotted",
+                        size: 52, glyphSize: 24, cornerRadius: 12,
+                        foreground: focused ? TVColor.onBrand : TVColor.text,
+                        fill: focused ? TVColor.brand : TVColor.surfaceStrong
+                    )
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 16)
+                Text(String(localized: "palveni_connect_sources_header")).tvFont(.rowTitle, weight: .bold)
+                    .foregroundStyle(TVColor.text).lineLimit(1)
+                Text(verbatim: TVPalveniConnectSettingsView.summary).tvFont(.meta)
+                    .foregroundStyle(TVColor.textMuted).lineLimit(1)
+            }
+            .padding(22).frame(height: 178, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
+            .background(focused ? TVColor.cardElev : TVColor.card)
+        }
+    }
+
+    private func select(_ entry: ServiceEntry, type: MusicSourceType) {
+        guard let controlURL = service.controlURL else { return }
+        onPick(PalveniConnectServiceKindPolicy.makePrefill(
+            controlURL: controlURL,
+            nodeID: entry.node.id,
+            nodeName: entry.node.name,
+            serviceID: entry.item.id,
+            serviceName: entry.item.name,
+            serviceKind: entry.item.kind,
+            sourceType: type
+        ))
     }
 }
 

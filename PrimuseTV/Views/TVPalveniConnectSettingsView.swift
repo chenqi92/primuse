@@ -7,6 +7,14 @@ import SwiftUI
 /// 是「开启远程访问」,账号密码收在下面一行里;自建控制端只有账号密码)、账号与数据中转额度、节点列表、加节点、
 /// 这台设备的名字,以及一键开启的同意(第一次开启前弹出,同意过之后可以查看、撤回)。
 struct TVPalveniConnectSettingsView: View {
+    private struct PendingServicePick: Identifiable {
+        let node: ConnectNode
+        let item: ConnectService
+        let candidates: [MusicSourceType]
+        var id: String { "\(node.id)/\(item.id)" }
+    }
+
+    var onAddSource: ((PalveniConnectSourcePrefill) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicIntelligenceService.self) private var intelligence
 
@@ -19,6 +27,7 @@ struct TVPalveniConnectSettingsView: View {
     @State private var deviceNameText = ""
     @State private var confirmsSignOut = false
     @State private var confirmsDeleteAccount = false
+    @State private var pendingServicePick: PendingServicePick?
     /// 一键开启、关联之前的同意页;同意过之后点开是说明页,可以撤回。
     @State private var consentRequest: TVPalveniConnectConsentRequest?
 
@@ -93,6 +102,23 @@ struct TVPalveniConnectSettingsView: View {
         }
         .fullScreenCover(item: $consentRequest) { request in
             TVPalveniConnectConsentScreen(request: request)
+        }
+        .confirmationDialog(
+            String(localized: "select_source_type"),
+            isPresented: Binding(
+                get: { pendingServicePick != nil },
+                set: { if !$0 { pendingServicePick = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingServicePick
+        ) { pick in
+            ForEach(pick.candidates, id: \.self) { type in
+                Button(type.displayName) {
+                    pendingServicePick = nil
+                    finishAdding(pick.item, on: pick.node, as: type)
+                }
+            }
+            Button(String(localized: "cancel"), role: .cancel) { pendingServicePick = nil }
         }
         .accessibilityIdentifier("tv.palveniConnect.settings")
     }
@@ -318,6 +344,32 @@ struct TVPalveniConnectSettingsView: View {
                     tint: node.online ? TVColor.ok : TVColor.textMuted,
                     text: nodeLine(node)
                 )
+                if onAddSource != nil {
+                    ForEach(node.services, id: \.id) { item in
+                        let candidates = PalveniConnectServiceKindPolicy.candidateTypes(
+                            serviceID: item.id,
+                            serviceName: item.name,
+                            kind: item.kind,
+                            among: TVStore.addableTypes
+                        )
+                        if !candidates.isEmpty {
+                            TVAIDivider()
+                            TVAIActionRow(
+                                icon: "plus.circle.fill",
+                                title: item.name.isEmpty ? item.id : item.name,
+                                subtitle: item.kind,
+                                value: String(localized: "add_source"),
+                                isEnabled: service.controlURL != nil
+                            ) {
+                                if candidates.count == 1, let only = candidates.first {
+                                    finishAdding(item, on: node, as: only)
+                                } else {
+                                    pendingServicePick = PendingServicePick(node: node, item: item, candidates: candidates)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             TVAIDivider()
             TVAIActionRow(
@@ -417,9 +469,26 @@ struct TVPalveniConnectSettingsView: View {
         if node.shared {
             parts.append(String(format: String(localized: "palveni_connect_node_shared_by_format"), node.ownerName))
         }
-        let services = node.services.map { $0.name.isEmpty ? $0.id : $0.name }
-        if !services.isEmpty { parts.append(services.joined(separator: ", ")) }
+        if onAddSource == nil {
+            let services = node.services.map { $0.name.isEmpty ? $0.id : $0.name }
+            if !services.isEmpty { parts.append(services.joined(separator: ", ")) }
+        }
         return parts.joined(separator: " · ")
+    }
+
+    private func finishAdding(_ item: ConnectService, on node: ConnectNode, as type: MusicSourceType) {
+        guard let onAddSource, let controlURL = service.controlURL else { return }
+        let prefill = PalveniConnectServiceKindPolicy.makePrefill(
+            controlURL: controlURL,
+            nodeID: node.id,
+            nodeName: node.name,
+            serviceID: item.id,
+            serviceName: item.name,
+            serviceKind: item.kind,
+            sourceType: type
+        )
+        dismiss()
+        onAddSource(prefill)
     }
 
     private func expiryText(_ key: ConnectEnrollKey) -> String {

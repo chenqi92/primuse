@@ -48,9 +48,9 @@ struct AddSourceView: View {
     let sourceType: MusicSourceType
     var editingSource: MusicSource?
     var prefillDevice: DiscoveredDevice?
+    var prefillPalveniConnect: PalveniConnectSourcePrefill? = nil
     var submitIntent: AddSourceSubmitIntent = .save
     var onValidatedMediaServerSave: ((MusicSource) throws -> Void)? = nil
-    /// 上次没填完、进程又被系统结束的那张表，打开时原样填回。
     var restoredDraft: AddSourceDraftRestoration.Pending? = nil
     var onSave: (MusicSource) -> Void
 
@@ -251,10 +251,7 @@ struct AddSourceView: View {
         return !gatewayPassword.isEmpty || hasStored
     }
 
-    /// 钥匙串里有没有这个源的密钥。**不要在 body 里直接查钥匙串** ——
-    /// `SecItemCopyMatching` 是一次同步的 securityd 往返(读不到时还要查两遍,
-    /// 并且不进内存缓存),而这个判断被 `canSave` 带进每一次界面更新里:
-    /// 编辑页上敲一个字、动一下焦点就要敲好几次钥匙串。
+    /// 钥匙串里有没有这个源的密钥。初始化时只读一次,避免在 body 里同步查钥匙串。
     private func storedSecretExists(for source: MusicSource) -> Bool {
         guard isInitialized else { return Self.readStoredSecretExists(for: source.id) }
         return editingSourceHasStoredSecret
@@ -331,24 +328,14 @@ struct AddSourceView: View {
                 #endif
             }
         }
-        // 自适应连接的表单里已经没有 SSL 开关了 —— 协议跟着地址走。这两条
-        // 跟随规则只服务于老的单地址表单;留着会在写回探测结果时把刚定下来的
-        // 端口当成"上一个默认值"改掉。
+        // 自适应连接的表单里协议跟着地址走;下面两条仅服务于旧单地址表单。
         .onChange(of: useSsl) { oldValue, newValue in
             guard !supportsAdaptiveConnections else { return }
-            updateDefaultPortForSSLChange(
-                port: $port,
-                from: oldValue,
-                to: newValue
-            )
+            updateDefaultPortForSSLChange(port: $port, from: oldValue, to: newValue)
         }
         .onChange(of: publicUseSsl) { oldValue, newValue in
             guard !supportsAdaptiveConnections else { return }
-            updateDefaultPortForSSLChange(
-                port: $publicPort,
-                from: oldValue,
-                to: newValue
-            )
+            updateDefaultPortForSSLChange(port: $publicPort, from: oldValue, to: newValue)
         }
         // 地址一改,正在跑的那一轮探测和它的结论就都作废 —— 留着会让用户以为
         // 新地址也试过了,而那一轮拿回来的端点对应的已经是旧输入。只盯真正影响
@@ -1637,6 +1624,15 @@ struct AddSourceView: View {
             if sourceType == .fnMusic {
                 fnMusicConnectionMode = .address
             }
+            if sourceType == .plex {
+                authType = .apiKey
+            } else if [.local, .appleMusicLibrary, .nfs, .upnp].contains(sourceType) {
+                authType = .none
+            }
+        } else if let prefill = prefillPalveniConnect {
+            name = prefill.name
+            palveniConnectBinding = prefill.binding
+            if sourceType == .s3 { basePath = "us-east-1" }
             if sourceType == .plex {
                 authType = .apiKey
             } else if [.local, .appleMusicLibrary, .nfs, .upnp].contains(sourceType) {

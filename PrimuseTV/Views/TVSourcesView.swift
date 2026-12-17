@@ -269,8 +269,11 @@ struct TVSourcesView: View {
         .tvFullScreenCover(isPresented: $showsMetadata, onDismiss: restorePrimaryFocus) {
             TVMetadataMaintenanceView().environment(store)
         }
-        .tvFullScreenCover(isPresented: $showsPalveniConnect, onDismiss: restorePrimaryFocus) {
-            TVPalveniConnectSettingsView().environment(intelligence)
+        .tvFullScreenCover(isPresented: $showsPalveniConnect, onDismiss: finishTypePickerDismissal) {
+            TVPalveniConnectSettingsView { prefill in
+                pendingSourceForm = TVSourceForm(prefill: prefill)
+            }
+            .environment(intelligence)
         }
         // 不用 .sheet:tvOS 的 sheet 自带一层系统卡片底,和弹框自己的面板叠成双层背景。
         .tvFullScreenCover(item: $credentialEditor, onDismiss: restorePrimaryFocus) { src in
@@ -286,14 +289,13 @@ struct TVSourcesView: View {
             TVLocalRemovalsView(source: source).environment(store)
         }
         .tvFullScreenCover(isPresented: $typePicker, onDismiss: finishTypePickerDismissal) {
-            TVSourceTypePicker { type, prefill in
+            TVSourceTypePicker(onPickPalveni: { prefill in
+                pendingSourceForm = TVSourceForm(prefill: prefill)
+                typePicker = false
+            }) { type, prefill in
                 pendingSourceForm = TVSourceForm(
-                    editing: nil,
-                    type: type,
-                    prefillHost: prefill?.host,
-                    prefillPort: prefill?.port,
-                    prefillName: prefill?.name,
-                    prefillUseSsl: prefill?.useSsl
+                    editing: nil, type: type, prefillHost: prefill?.host,
+                    prefillPort: prefill?.port, prefillName: prefill?.name, prefillUseSsl: prefill?.useSsl
                 )
                 typePicker = false
             }
@@ -302,12 +304,9 @@ struct TVSourcesView: View {
         .tvFullScreenCover(item: $sourceForm, onDismiss: finishSourceFormDismissal) { form in
             TVSourceFormView(editing: form.editing, type: form.type,
                              prefillHost: form.prefillHost, prefillPort: form.prefillPort,
-                             prefillName: form.prefillName,
-                             prefillUseSsl: form.prefillUseSsl) { savedSource, isNew in
-                if TVSourceSaveContinuationPolicy.destination(
-                    isNewSource: isNew,
-                    type: savedSource.type
-                ) == .scan {
+                             prefillName: form.prefillName, prefillUseSsl: form.prefillUseSsl,
+                             prefillPalveniConnect: form.prefillPalveniConnect) { savedSource, isNew in
+                if TVSourceSaveContinuationPolicy.destination(isNewSource: isNew, type: savedSource.type) == .scan {
                     pendingScanAfterSave = savedSource
                 }
             }

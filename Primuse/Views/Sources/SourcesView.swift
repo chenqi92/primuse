@@ -623,6 +623,7 @@ struct SourcesContentView: View {
     @Environment(MusicScraperService.self) private var scraperService
     @Environment(MetadataBackfillService.self) private var backfill
     @State private var showAddSource = false
+    @State private var pendingPalveniPrefill: PalveniConnectSourcePrefill?
     @State private var showTransfer = false
     @State private var editingSource: MusicSource?
     /// 上次没填完、进程被系统结束的源表单, 分别交给添加流程和编辑页。
@@ -664,13 +665,7 @@ struct SourcesContentView: View {
     #endif
 
     var body: some View {
-        Group {
-            if sources.isEmpty {
-                emptyView.pmAppearFade(.contentAppear)
-            } else {
-                sourceList.pmAppearFade(.contentAppear)
-            }
-        }
+        sourceList.pmAppearFade(.contentAppear)
             .navigationTitle("sources_title")
             .toolbarTitleDisplayMode(.inlineLarge)
             .pmVerticalBarTitleEdge()
@@ -731,10 +726,14 @@ struct SourcesContentView: View {
                 }
             }
             .sheet(isPresented: $showTransfer) { NavigationStack { WiFiTransferView() } }
-            .sheet(isPresented: $showAddSource, onDismiss: { restoredNewSourceDraft = nil }) {
+            .sheet(isPresented: $showAddSource, onDismiss: {
+                restoredNewSourceDraft = nil
+                pendingPalveniPrefill = nil
+            }) {
                 SourceTypeSelectionView(
                     submitIntent: .continueToConnection,
                     restoredDraft: restoredNewSourceDraft,
+                    initialPalveniPrefill: pendingPalveniPrefill,
                     onAdd: { source in
                         if MediaServerSourceCreationPolicy.requiresPreflight(
                             for: source.type,
@@ -954,28 +953,11 @@ struct SourcesContentView: View {
         )
     }
 
-    private var emptyView: some View {
-        ContentUnavailableView {
-            Label("no_sources", systemImage: "externaldrive.badge.plus")
-        } description: { Text("no_sources_desc") } actions: {
-            Button { showAddSource = true } label: {
-                Label("add_source", systemImage: "plus.circle.fill")
-                    .font(.body).fontWeight(.semibold)
-                    .frame(maxWidth: 240).padding(.vertical, 4)
-            }
-            .buttonStyle(.borderedProminent)
-            .prominentLabelOnAccent()
-        }
-    }
-
     private var sourceList: some View {
-        // CloudDirectoryNameStore 不是可观察对象, 目录名变化只能靠这个令牌把 body 拉回来重算。
-        // 卡片是本视图的私有方法, 父 body 一重算目录名就跟着重取, 所以令牌在这里读到即可,
-        // 不必再拼进每张卡片的 .id ── 那样任意一个源改名都会销毁重建所有源卡片。
+        // CloudDirectoryNameStore 不是可观察对象, 目录名变化靠令牌触发重算。
         _ = cloudDirectoryNameRefreshID
         let activeSourceCacheIDs = sourceManager.activeOfflineSourceCacheSourceIDs
         let accountSourceIDs = SourceCardPresentationPolicy.sourceIDsShowingAccount(sources)
-        // 每个源单独一段,读起来是一张张卡片;分区标题挂在这一类的第一张上。
         let hasRemoteSources = sources.contains { OfflineModeState.supportsOfflineMode(for: $0.type) }
         return List {
             if hasRemoteSources {
@@ -983,7 +965,15 @@ struct SourcesContentView: View {
                     globalOfflineModeRow
                 }
             }
-            PalveniConnectSourcesSection(sources: sources)
+            PalveniConnectSourcesSection(sources: sources) { prefill in
+                pendingPalveniPrefill = prefill
+                showAddSource = true
+            }
+            #if os(iOS)
+            if sources.isEmpty {
+                SourcesEmptyListSection { showAddSource = true }
+            }
+            #endif
             ForEach(groupedSources, id: \.0) { category, items in
                 ForEach(items) { source in
                     Section {

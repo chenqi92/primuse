@@ -11,7 +11,9 @@ struct PalveniConnectSourceBindingSection: View {
     @Binding var binding: PalveniConnectBinding?
     let sourceType: MusicSourceType
 
+    @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var showsPicker = false
+    @State private var showsSettings = false
 
     var body: some View {
         content
@@ -68,6 +70,9 @@ struct PalveniConnectSourceBindingSection: View {
                     }
                 } else {
                     macNote("palveni_connect_source_sign_in_hint")
+                    macRow {
+                        Button("palveni_connect_sign_in") { showsSettings = true }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,6 +80,9 @@ struct PalveniConnectSourceBindingSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $showsPicker) { picker }
+        .sheet(isPresented: $showsSettings) {
+            MacPalveniConnectSettingsSheet().environment(intelligence)
+        }
         .task(id: service.isSignedIn) { await refreshNodesIfStale() }
     }
 
@@ -124,6 +132,8 @@ struct PalveniConnectSourceBindingSection: View {
                 Text("palveni_connect_source_sign_in_hint")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Button("palveni_connect_sign_in") { showsSettings = true }
+                    .sheet(isPresented: $showsSettings) { iosSettingsSheet }
             }
             if binding != nil {
                 Button("palveni_connect_source_remove", role: .destructive) { self.binding = nil }
@@ -139,6 +149,20 @@ struct PalveniConnectSourceBindingSection: View {
     private var footerKey: LocalizedStringKey {
         sourceType == .nfs ? "palveni_connect_source_footer_nfs" : "palveni_connect_source_footer"
     }
+
+    #if !os(macOS)
+    private var iosSettingsSheet: some View {
+        NavigationStack {
+            PalveniConnectSettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("done") { showsSettings = false }
+                    }
+                }
+        }
+        .environment(intelligence)
+    }
+    #endif
 
     /// 各节点和它上面类型对得上的服务;没取到节点时说在取或者还没有节点。
     @ViewBuilder

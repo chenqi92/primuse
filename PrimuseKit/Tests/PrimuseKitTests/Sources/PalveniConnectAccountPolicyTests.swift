@@ -171,4 +171,76 @@ struct PalveniConnectAccountPolicyTests {
         )
         #expect(binding.originalHost == "jellyfin.home.arpa")
     }
+
+    // MARK: - 从节点服务直接新建数据源预填
+
+    @Test func candidateTypesResolveSpecificAndGenericServices() {
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "smb", serviceName: "Files", kind: "SMB"
+        ) == [.smb])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "music", serviceName: "Navidrome", kind: "subsonic"
+        ) == [.navidrome])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "music", serviceName: "Subsonic", kind: "subsonic"
+        ) == [.subsonic])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "music", serviceName: "Music Library", kind: "subsonic"
+        ) == [.navidrome, .subsonic, .airsonic, .gonic, .zspace])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "web-1", serviceName: "Home Jellyfin", kind: "https"
+        ) == [.jellyfin])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "alist", serviceName: "AList", kind: "http"
+        ) == [.openList])
+
+        let genericWeb = PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "proxy", serviceName: "Reverse Proxy", kind: "https"
+        )
+        #expect(genericWeb.contains(.navidrome))
+        #expect(genericWeb.contains(.jellyfin))
+        #expect(genericWeb.contains(.webdav))
+        #expect(!genericWeb.contains(.smb))
+        #expect(!genericWeb.contains(.ugreen))
+        #expect(!genericWeb.contains(.fnos))
+        #expect(!genericWeb.contains(.googleDrive))
+
+        let tvSubset = PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "proxy", serviceName: "Reverse Proxy", kind: "https",
+            among: [.smb, .navidrome, .plex]
+        )
+        #expect(tvSubset == [.navidrome, .plex])
+    }
+
+    @Test func makePrefillProducesUsablePureTunnelBinding() {
+        let webPrefill = PalveniConnectServiceKindPolicy.makePrefill(
+            controlURL: "connect.example.com/",
+            nodeID: "node-1",
+            nodeName: "Home NAS",
+            serviceID: "jf",
+            serviceName: "Jellyfin",
+            serviceKind: "https",
+            sourceType: .jellyfin
+        )
+        #expect(webPrefill.name == "Home NAS · Jellyfin")
+        #expect(webPrefill.binding.controlURL == "https://connect.example.com")
+        #expect(webPrefill.binding.scheme == "https")
+        #expect(webPrefill.binding.isUsable)
+
+        let emptyReading = SourceAddressFormPolicy.read([.init()], sourceType: webPrefill.sourceType)
+        #expect(!emptyReading.isSubmittable)
+        #expect(emptyReading.isSubmittable(hasUsablePalveniConnect: webPrefill.binding.isUsable))
+
+        let smbPrefill = PalveniConnectServiceKindPolicy.makePrefill(
+            controlURL: "https://connect.example.com",
+            nodeID: "node-1",
+            nodeName: "Home NAS",
+            serviceID: "smb",
+            serviceName: "Home NAS",
+            serviceKind: "https",
+            sourceType: .smb
+        )
+        #expect(smbPrefill.name == "Home NAS")
+        #expect(smbPrefill.binding.scheme == "http")
+    }
 }
