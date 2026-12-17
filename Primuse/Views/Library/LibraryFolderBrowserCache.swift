@@ -349,6 +349,10 @@ extension LibraryFolderBrowserCache {
         return model
     }
 
+    func prefetch(in nodeID: LibraryFolderNodeID, visibleRange: Range<Int>) {
+        catalogAnswers[CatalogSlot(nodeID: nodeID, scope: .visible)]?.rows?.prefetch(visibleRange: visibleRange)
+    }
+
     private func catalogSongIDs(in nodeID: LibraryFolderNodeID, scope: QueryScope, context: CatalogContext) -> [String] {
         _ = catalogRevision
         guard let index = indexReference else { return [] }

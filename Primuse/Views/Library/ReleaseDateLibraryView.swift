@@ -58,7 +58,7 @@ struct ReleaseDateLibraryView: View {
         } ?? fullLayout
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     #if os(macOS)
                     // 和专辑、电台页同一种页头: 32pt 标题(字距 -0.5)、顶 28, 查找框同一档高度。
                     HStack(alignment: .center, spacing: PMSpace.m) {

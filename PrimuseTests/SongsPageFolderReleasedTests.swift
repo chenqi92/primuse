@@ -177,6 +177,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
                 _ = cache.orderedSongIDs(in: node, scope: .visible, listCache: SongListCache())
                 try await waitUntil("rows of \(node)") { cache.hasCatalogAnswer(in: node, scope: .visible) }
                 let ids = cache.orderedSongIDs(in: node, scope: .visible, listCache: SongListCache())
+                cache.prefetch(in: node, visibleRange: 0..<ids.count)
                 for (position, id) in ids.enumerated() {
                     try await waitUntil("row \(position) of \(node)") {
                         cache.catalogRowModel(in: node, at: position, id: id) != nil
@@ -390,6 +391,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
 
         let before = try await releaseForReal(library)
         await rows.refresh(ids: ids, library: library)
+        rows.prefetch(visibleRange: 0..<ids.count)
         let paged = try XCTUnwrap(rows.rows, "rows are paged from the catalog")
         for (position, id) in ids.enumerated() {
             let item = await paged.waitForItem(at: position)

@@ -352,23 +352,34 @@ struct SearchCollectionDetailView: View {
                 .padding(.vertical, 12)
                 Divider().padding(.leading, 20)
                 ForEach(Array(ids.enumerated()), id: \.element) { index, songID in
-                    // 模型在内存里照原来按 id 取(不登记观察);放掉了取按页物化的那一行,不逐行读目录。
-                    if let song = pagedRows.song(at: index, id: songID, library: library) {
-                        SongRowView(song: song, isPlaying: player.currentSong?.id == song.id,
-                                    trackNumber: index + 1, largestTrackNumber: ids.count,
-                                    context: SongRowView.context(for: song, sourcesStore: sourcesStore, backfill: backfill))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .songLocationRow(songID)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                guard let index = ids.firstIndex(of: songID) else { return }
-                                Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false, startsAtChosenSong: true) }
-                            }
+                    VStack(spacing: 0) {
+                        if let song = pagedRows.song(at: index, id: songID, library: library) {
+                            SongRowView(song: song, isPlaying: player.currentSong?.id == song.id,
+                                        trackNumber: index + 1, largestTrackNumber: ids.count,
+                                        context: SongRowView.context(for: song, sourcesStore: sourcesStore, backfill: backfill))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .songLocationRow(songID)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    guard let index = ids.firstIndex(of: songID) else { return }
+                                    Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false, startsAtChosenSong: true) }
+                                }
+                        } else {
+                            Color.clear
+                                .frame(height: 60)
+                                .accessibilityHidden(true)
+                        }
                         Divider().padding(.leading, 66)
                     }
+                    .id(index)
                 }
             }
+            .scrollTargetLayout()
+        }
+        .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { positions in
+            guard let top = positions.min(), let bottom = positions.max() else { return }
+            pagedRows.prefetch(visibleRange: top..<(bottom + 1))
         }
         .task(id: result.id) {
             songIDs = result.songIDs(in: library)

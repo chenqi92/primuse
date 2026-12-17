@@ -1,4 +1,5 @@
 import AppKit
+import os
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -853,6 +854,23 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
         }
         XCTAssertGreaterThan(model.loadedGeneration, baselineGeneration)
         await host.mirror.stop()
+    }
+
+    func testSongRowDeferredMenuAndLatestAvoidEagerWorkDuringRowBuild() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let song = Song(id: "deferred-1", title: "Deferred Track", artistName: "Artist",
+                        duration: 120, fileFormat: .flac, filePath: "/deferred.flac", sourceID: "src-1")
+        let observed = OSAllocatedUnfairLock(initialState: false)
+        let resolved = withObservationTracking { SongRowLatest.song(song, library: library) } onChange: { observed.withLock { $0 = true } }
+        XCTAssertEqual(resolved, song)
+        library.visibleSongCollectionRevision &+= 1
+        XCTAssertFalse(observed.withLock { $0 })
+        var evaluations = 0
+        let deferred = SongRowDeferredMenuContent { evaluations += 1; return EmptyView() }
+        XCTAssertEqual(evaluations, 0); _ = deferred.body; XCTAssertEqual(evaluations, 1)
     }
 
     private func findDescendant<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {

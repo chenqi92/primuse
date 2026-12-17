@@ -38,6 +38,10 @@ extension SearchCollectionRows {
         return library.unobservedVisibleSong(id: id)
     }
 
+    func prefetch(visibleRange: Range<Int>) {
+        rows?.prefetch(visibleRange: visibleRange)
+    }
+
     /// 按这一页的 id 准备行。读不了目录时不建(行退回按 id 取)。
     func refresh(ids: [String], library: MusicLibrary) async {
         guard let host = library.catalogHost, host.revisions.isReadable else {

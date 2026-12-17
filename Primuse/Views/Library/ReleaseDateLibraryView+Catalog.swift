@@ -149,7 +149,7 @@ struct ReleaseDateCatalogPage: View {
     private func content(_ model: LibraryListModel<ReleaseDateCatalogQuery>, outline: ReleaseDateBrowseOutline) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     #if os(macOS)
                     HStack(alignment: .center, spacing: PMSpace.m) {
                         Text("library_release_date_title")
@@ -280,6 +280,10 @@ struct ReleaseDateCatalogPage: View {
         .padding(.horizontal, horizontalInset)
         .padding(.top, 6)
         .padding(.bottom, 18)
+        .onAppear {
+            let end = min(year.range.upperBound, year.range.lowerBound + 48)
+            model.prefetch(visibleRange: year.range.lowerBound..<end)
+        }
     }
 
     @ViewBuilder

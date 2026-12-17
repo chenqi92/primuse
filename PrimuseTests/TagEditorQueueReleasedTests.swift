@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -63,8 +64,27 @@ final class TagEditorQueueReleasedTests: LibraryReadyCatalogFixture {
         let blueAnswer = await SongTagEditorQueue.queue(for: anchors[0], library: library)
         let blue = try XCTUnwrap(blueAnswer)
         XCTAssertEqual(blue, (loaded["\(prefix)-blue-1"] ?? []).compactMap { loadedSongs[$0] })
-        // 行的正文与内容分级角标:放掉时用行自己的那首,不按 id 再读一遍目录(模型在内存里时照原来取最新的)。
-        XCTAssertEqual(SongRowLatest.song(anchors[0], library: library), anchors[0])
+        // 行的正文与内容分级角标:直接用行上已经物化的那首,不读目录也不观察整库修订号。
+        let observedCollectionRevision = OSAllocatedUnfairLock(initialState: false)
+        let rowSong = withObservationTracking {
+            SongRowLatest.song(anchors[0], library: library)
+        } onChange: {
+            observedCollectionRevision.withLock { $0 = true }
+        }
+        XCTAssertEqual(rowSong, anchors[0])
+        library.visibleSongCollectionRevision &+= 1
+        XCTAssertFalse(
+            observedCollectionRevision.withLock { $0 },
+            "SongRowLatest.song must not subscribe to visibleSongCollectionRevision"
+        )
+        var menuBuildCount = 0
+        let deferred = SongRowDeferredMenuContent {
+            menuBuildCount += 1
+            return EmptyView()
+        }
+        XCTAssertEqual(menuBuildCount, 0, "Deferred song row menu must not evaluate content on construction")
+        _ = deferred.body
+        XCTAssertEqual(menuBuildCount, 1)
         #if os(iOS)
         // 行本身:放掉之后画一屏歌曲行(含标签、内容分级、离线角标),不装模型、不读整库数组。
         let services = AppServices.shared
@@ -103,4 +123,29 @@ final class TagEditorQueueReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(released, loaded)
         assertNoLoadAndNoArrayRead(library, since: before, "tag editor queue after an unloaded launch")
     }
+
+    #if os(iOS)
+    func testMinimalCollapsibleHeaderActionsCollapsesAtFourOrMore() async throws {
+        let findState = MinimalPageFindState()
+        findState.register(prompt: "filter_songs_placeholder")
+        var observed: [Int: Bool] = [:]
+        let window = try host(
+            VStack {
+                ForEach([2, 3, 4], id: \.self) { count in
+                    MinimalCollapsibleHeaderActions(otherActionCount: count) {
+                        EmptyView()
+                    } primary: { collapses in
+                        Color.clear.frame(width: 1, height: 1).onAppear { observed[count] = collapses }
+                    }
+                }
+            }
+            .environment(findState)
+        )
+        defer { unhost(window) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(observed[2], false, "3 total actions must stay expanded")
+        XCTAssertEqual(observed[3], true, "4 total actions must collapse")
+        XCTAssertEqual(observed[4], true, "5 total actions must collapse")
+    }
+    #endif
 }
