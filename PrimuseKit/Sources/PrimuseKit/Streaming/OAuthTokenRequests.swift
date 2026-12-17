@@ -1,5 +1,32 @@
 import Foundation
 
+/// 阿里云盘首次导入、连接器续期和独立播放解析器共用同一组授权字段。
+public struct AliyunRefreshRequest: Equatable, Sendable {
+    public let clientID: String
+    public let clientSecret: String?
+    public let refreshToken: String
+
+    public init?(clientID: String, clientSecret: String? = nil, refreshToken: String) {
+        let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !id.isEmpty, !token.isEmpty else { return nil }
+        self.clientID = id
+        self.clientSecret = secret.isEmpty ? nil : secret
+        self.refreshToken = token
+    }
+
+    public func urlRequest() throws -> URLRequest {
+        var body = ["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": clientID]
+        body["client_secret"] = clientSecret
+        var request = URLRequest(url: URL(string: "https://openapi.alipan.com/oauth/access_token")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try SafeJSONSerialization.data(withJSONObject: body)
+        return request
+    }
+}
+
 /// Token issuance shares a client quota across authorization and refresh.
 public struct OAuthTokenRequests: Sendable {
     private let registry: RequestQuotaRegistry

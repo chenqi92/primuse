@@ -101,6 +101,38 @@ struct CloudResolverRequestTests {
         #expect(await count.value == 1)
     }
 
+    @Test(arguments: ["", "custom-secret"])
+    func aliyunPlaybackUsesOnlyTheConfiguredClientAndRotatesItsToken(secret: String) async throws {
+        let fixture = CloudResolverFixture { request in
+            let json = try JSONDecoder().decode([String: String].self, from: Self.requestBody(of: request))
+            #expect(request.url?.host == "openapi.alipan.com")
+            if request.url?.path == "/oauth/access_token" {
+                #expect(json["grant_type"] == "refresh_token")
+                #expect(json["client_id"] == "client")
+                #expect(json["client_secret"] == (secret.isEmpty ? nil : secret))
+                #expect(json["refresh_token"] == "r+/=&")
+                return (200, [:], Data(#"{"access_token":"fresh","refresh_token":"rotated","expires_in":7200}"#.utf8))
+            }
+            #expect(request.url?.path == "/adrive/v1.0/openFile/getDownloadUrl")
+            #expect(json == ["drive_id": "music", "file_id": "track"])
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fresh")
+            return (200, [:], Data(#"{"url":"https://cdn.invalid/track.flac"}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "Drive", type: .aliyunDrive)
+        let credential = SourceCredential(refreshToken: "r+/=&", clientID: "client", clientSecret: secret,
+                                          extra: ["drive_id": "music"])
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let saved = CloudRefreshRecorder()
+        await resolver.setCredentialRefreshHandler { id, refresh in await saved.append(id, refresh) }
+        let song = Song(id: "s1", title: "Track", fileFormat: .flac, filePath: "track", sourceID: source.id)
+        let result = try await resolver.resolve(for: song, source: source, credential: credential)
+        #expect(result.url.host == "cdn.invalid")
+        #expect(fixture.requests.count == 2)
+        let records = await saved.values
+        #expect(records.first?.1.credential.refreshToken == "rotated")
+        #expect(records.first?.1.credential.extra["drive_id"] == "music")
+    }
+
     @Test func guangyaTokenRefreshSendsClientAndStableDeviceHeaders() async throws {
         let fixture = CloudResolverFixture { request in
             if request.url?.host == "openapi-account.guangyapan.com" {

@@ -6,9 +6,11 @@ public enum CloudSignInAgainMethod: Equatable, Sendable {
     case companion
     /// 115 网盘:可选填 Refresh Token 直接换发,或用(内置 / 已存 / 手填的)App ID 扫码登录。
     case pan115
+    /// 阿里云盘即使已有客户端凭据，也保留手动导入的选择。
+    case aliyunDrive
     /// 扫码 / 设备码,client 现成(内置的,或这个源已有的)。
     case deviceCode
-    /// 没有内置 client 也没存过的(阿里云盘):先填开放平台的 client,再扫码。
+    /// 没有内置 client 也没存过的:先填开放平台的 client,再扫码。
     case clientThenDeviceCode
     /// Drime:填 API 令牌。
     case apiToken
@@ -27,6 +29,7 @@ public enum CloudSignInAgainPolicy {
     ) -> CloudSignInAgainMethod? {
         if usesCompanion { return .companion }
         if type == .pan115 { return .pan115 }
+        if type == .aliyunDrive { return .aliyunDrive }
         if type == .drime { return .apiToken }
         if usesDeviceCode {
             return hasBuiltInClient || hasStoredClient ? .deviceCode : .clientThenDeviceCode

@@ -1033,10 +1033,14 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         let (data, http) = try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
             try await self.helper.makeAuthorizedRequest(url: URL(string: "\(Self.apiBase)/adrive/v1.0/user/getDriveInfo")!, method: "POST", body: Data("{}".utf8), contentType: "application/json", accessToken: tok)
         }
-        guard http.statusCode == 200 else { throw CloudDriveError.apiError(http.statusCode, "Failed to get drive info") }
+        return try Self.driveID(data: data, response: http)
+    }
+
+    static func driveID(data: Data, response: HTTPURLResponse) throws -> String {
+        guard response.statusCode == 200 else { throw CloudDriveError.apiError(response.statusCode, "Failed to get drive info") }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
         if let id = json["resource_drive_id"] as? String, !id.isEmpty { return id }
-        guard let id = json["default_drive_id"] as? String else { throw CloudDriveError.invalidResponse }
+        guard let id = json["default_drive_id"] as? String, !id.isEmpty else { throw CloudDriveError.invalidResponse }
         return id
     }
 
@@ -1051,19 +1055,9 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     private nonisolated func refreshToken(_ tokens: CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens {
         guard let rt = tokens.refreshToken else { throw CloudDriveError.tokenRefreshFailed("No refresh token") }
         let creds = try await helper.tokenManager.requireAppCredentials()
-        guard !creds.clientId.isEmpty else { throw CloudDriveError.tokenRefreshFailed("No client ID") }
-        let body: [String: String] = ["grant_type": "refresh_token", "refresh_token": rt, "client_id": creds.clientId, "client_secret": creds.clientSecret ?? ""]
-        let bodyData = try SafeJSONSerialization.data(withJSONObject: body)
-        var request = URLRequest(url: URL(string: "\(Self.oauthBase)/access_token")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = bodyData
-        let (data, response) = try await helper.tokenRequest(request, clientID: creds.clientId, session: URLSession.shared)
-        let json = try CloudDriveHelper.tokenRefreshJSON(data: data, response: response)
-        guard let at = json["access_token"] as? String else {
-            throw CloudDriveHelper.tokenRefreshFailure(statusCode: (response as? HTTPURLResponse)?.statusCode)
-        }
-        return .init(accessToken: at, refreshToken: json["refresh_token"] as? String ?? rt, expiresAt: Date().addingTimeInterval(json["expires_in"] as? TimeInterval ?? 7200), extra: tokens.extra)
+        guard let input = AliyunRefreshRequest(clientID: creds.clientId, clientSecret: creds.clientSecret, refreshToken: rt)
+        else { throw CloudDriveError.notAuthenticated }
+        return try await helper.exchangeAliyunToken(input, previous: tokens)
     }
 
     static func oauthConfig(clientId: String, clientSecret: String?) -> CloudOAuthConfig {

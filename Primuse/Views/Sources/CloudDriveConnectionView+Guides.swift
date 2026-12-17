@@ -74,6 +74,131 @@ extension CloudDriveConnectionView {
         }
     }
 
+    var authSubtitle: String {
+        switch source.type {
+        case .drime: return String(localized: "drime_auth_subtitle")
+        case .pan115: return String(localized: "pan115_auth_subtitle")
+        case .aliyunDrive: return String(localized: "auth_method")
+        default: return String(localized: "cloud_oauth_browser_subtitle")
+        }
+    }
+
+    struct AliyunLogin {
+        var usesToken = false
+        var token = ""
+        var pending: CloudTokenManager.AliyunAuthorization?
+    }
+
+    var aliyunLoginView: some View {
+        VStack(spacing: 12) {
+            Picker("auth_method", selection: $aliyunLogin.usesToken) {
+                Text("cloud_auth_button").tag(false)
+                Text(verbatim: "Refresh Token").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 430)
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .disabled(isAuthorizing)
+            .onChange(of: aliyunLogin.usesToken) { _, _ in errorMessage = "" }
+            if aliyunLogin.usesToken {
+                aliyunTokenForm
+            } else if step == .needsSetup {
+                setupGuideView
+            } else {
+                authPromptView
+            }
+        }
+    }
+
+    private var aliyunTokenForm: some View {
+        let input = AliyunRefreshRequest(clientID: setupClientID, clientSecret: setupClientSecret,
+                                          refreshToken: aliyunLogin.token)
+        return ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.blue.gradient)
+                VStack(spacing: 12) {
+                    TextField("cloud_client_id_or_app_key", text: $setupClientID)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                    RevealableSecureField(title: "Refresh Token", text: $aliyunLogin.token)
+                    RevealableSecureField(title: "cloud_client_secret_optional", text: $setupClientSecret)
+                }
+                .textFieldStyle(.roundedBorder)
+                .disabled(isAuthorizing)
+                Button {
+                    if let input { connectAliyun(input) }
+                } label: {
+                    if isAuthorizing { ProgressView() }
+                    else { Label("connect", systemImage: "link.badge.plus").frame(maxWidth: 240) }
+                }
+                .buttonStyle(.borderedProminent)
+                .prominentLabelOnAccent()
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isAuthorizing || input == nil)
+                if !errorMessage.isEmpty {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+            .frame(maxWidth: 430)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .task {
+            let saved = await CloudTokenManager(sourceID: source.id).getAppCredentials()
+            if setupClientID.isEmpty { setupClientID = saved?.clientId ?? currentSource.username ?? "" }
+        }
+    }
+
+    private func connectAliyun(_ input: AliyunRefreshRequest) {
+        guard !isAuthorizing else { return }
+        isAuthorizing = true
+        errorMessage = ""
+        authorizationTask = Task {
+            defer { isAuthorizing = false }
+            do {
+                let manager = CloudTokenManager(sourceID: source.id)
+                let grant = try await manager.authorizeAliyun(input, pending: aliyunLogin.pending)
+                try Task.checkCancellation()
+                aliyunLogin.pending = grant
+                let verified = try await grant.resolvingDrive()
+                try Task.checkCancellation()
+                aliyunLogin.pending = verified
+                try sourceManager.credentialsWillChange(for: source.id)
+                do {
+                    try await manager.saveAliyunAuthorization(verified)
+                    try sourceManager.credentialsDidChange(for: source.id)
+                } catch {
+                    sourceManager.credentialsChangeOutcomeUncertain(for: source.id)
+                    throw error
+                }
+                aliyunLogin.pending = nil
+                aliyunLogin.token = ""
+                setupClientSecret = ""
+                try Task.checkCancellation()
+                if let creationStage {
+                    creationStage.draft.wrappedValue.username = input.clientID
+                } else if currentSource.username != input.clientID {
+                    sourcesStore.update(source.id) { $0.username = input.clientID }
+                }
+                await sourceManager.refreshConnector(for: source.id, force: true)
+                await linkMountToCloudAccount()
+                try await finishAuthorization()
+            } catch {
+                guard !Task.isCancelled, !OperationCancellationPolicy.isCancellation(error) else { return }
+                errorMessage = (error as? CloudDriveError).map(credentialMessage) ?? error.localizedDescription
+                if aliyunLogin.token.isEmpty { step = .failed }
+            }
+        }
+    }
+
     /// 没有内置凭据、也还没填过自己客户端的网盘（如阿里云盘）：照指引申请好，客户端 ID / 密钥直接填在这一页。
     var setupGuideView: some View {
         ScrollView {

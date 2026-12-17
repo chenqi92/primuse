@@ -317,6 +317,84 @@ actor CloudTokenManager {
         var clientSecret: String?
     }
 
+    struct AliyunAuthorization: Sendable {
+        let sourceID: String
+        let input: AliyunRefreshRequest
+        let credentials: AppCredentials
+        private(set) var tokens: Tokens
+
+        /// 独立播放解析器从凭据读取 drive_id，不能沿用上一个账号的盘。
+        func resolvingDrive(session: URLSession = .shared) async throws -> Self {
+            guard tokens.extra?["drive_id"] == nil else { return self }
+            let helper = CloudDriveHelper(sourceID: sourceID)
+            let (data, response) = try await helper.makeAuthorizedRequest(
+                url: URL(string: "https://openapi.alipan.com/adrive/v1.0/user/getDriveInfo")!,
+                method: "POST", body: Data("{}".utf8), contentType: "application/json",
+                accessToken: tokens.accessToken, session: session
+            )
+            var grant = self
+            grant.tokens.extra = ["drive_id": try AliyunDriveSource.driveID(data: data, response: response)]
+            return grant
+        }
+    }
+
+    /// 手填的令牌是一次性的。保存失败时只重试写入，不重复消耗它。
+    func authorizeAliyun(
+        _ input: AliyunRefreshRequest, pending: AliyunAuthorization?, session: URLSession = .shared
+    ) async throws -> AliyunAuthorization {
+        if let pending, pending.sourceID == sourceID, pending.input == input { return pending }
+        let existing = try readableAppCredentials()
+        let secret = input.clientSecret ?? (existing?.clientId == input.clientID ? existing?.clientSecret : nil)
+        guard let request = AliyunRefreshRequest(
+            clientID: input.clientID, clientSecret: secret, refreshToken: input.refreshToken
+        ) else { throw CloudDriveError.notAuthenticated }
+        try Task.checkCancellation()
+        let tokens = try await CloudDriveHelper(sourceID: sourceID).exchangeAliyunToken(request, session: session)
+        return AliyunAuthorization(sourceID: sourceID, input: input,
+            credentials: .init(clientId: request.clientID, clientSecret: request.clientSecret), tokens: tokens)
+    }
+
+    private func readableAppCredentials() throws -> AppCredentials? {
+        switch lookupAppCredentials() {
+        case .found(let credentials): return credentials
+        case .notFound: return nil
+        case .temporarilyUnavailable(let status): throw CloudDriveError.credentialTemporarilyUnavailable(status)
+        case .failed(let status): throw CloudDriveError.credentialReadFailed(status)
+        }
+    }
+
+    func saveAliyunAuthorization(_ grant: AliyunAuthorization) throws {
+        guard grant.sourceID == sourceID, grant.tokens.extra?["drive_id"]?.isEmpty == false else {
+            throw CloudDriveError.notAuthenticated
+        }
+        let old = try readableAppCredentials()
+        let changed = old?.clientId != grant.credentials.clientId || old?.clientSecret != grant.credentials.clientSecret
+        let owned = CloudCredentialOwnership.ownsChain(sourceID: sourceID)
+        func restoreClient() {
+            guard changed else { return }
+            if let old { saveAppCredentials(old) } else { deleteAppCredentials() }
+        }
+        if changed, !saveAppCredentials(grant.credentials) {
+            restoreClient()
+            throw CloudDriveError.tokenPersistenceFailed
+        }
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID)
+        guard saveTokens(grant.tokens) else {
+            // 写入新令牌后清理旧钥匙串项失败也会返回 false，回读确认后才能回滚客户端。
+            volatileTokens = nil
+            switch lookupTokens() {
+            case .found(let stored) where stored.refreshToken == grant.tokens.refreshToken:
+                break
+            case .notFound, .found:
+                CloudCredentialOwnership.setOwnsChain(owned, sourceID: sourceID)
+                restoreClient()
+            case .temporarilyUnavailable, .failed:
+                break
+            }
+            throw CloudDriveError.tokenPersistenceFailed
+        }
+    }
+
     func lookupAppCredentials() -> LookupResult<AppCredentials> {
         switch keychainRead(key: appCredentialsKey) {
         case .found(let data):

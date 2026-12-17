@@ -305,6 +305,30 @@ struct CloudDriveHelper: Sendable {
         }
     }
 
+    func exchangeAliyunToken(
+        _ input: AliyunRefreshRequest,
+        previous: CloudTokenManager.Tokens? = nil,
+        session: URLSession = .shared
+    ) async throws -> CloudTokenManager.Tokens {
+        let (data, response) = try await tokenRequest(input.urlRequest(), clientID: input.clientID, session: session)
+        let json = try Self.tokenRefreshJSON(data: data, response: response)
+        guard let access = (json["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !access.isEmpty else {
+            throw Self.tokenRefreshFailure(statusCode: (response as? HTTPURLResponse)?.statusCode)
+        }
+        let rotated = (json["refresh_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 首次导入会消耗原令牌，没拿到可续期的新令牌时不能覆盖旧账号。
+        let next = rotated.flatMap { $0.isEmpty ? nil : $0 } ?? previous?.refreshToken
+        guard let next, previous != nil || next != input.refreshToken else { throw CloudDriveError.invalidResponse }
+        let seconds = (json["expires_in"] as? TimeInterval)
+            ?? (json["expires_in"] as? String).flatMap(TimeInterval.init) ?? 7200
+        guard seconds.isFinite, seconds > 0 else { throw CloudDriveError.invalidResponse }
+        return .init(
+            accessToken: access, refreshToken: next, expiresAt: Date().addingTimeInterval(seconds),
+            tokenType: json["token_type"] as? String ?? previous?.tokenType, extra: previous?.extra
+        )
+    }
+
     static func formURLEncodedBody(_ items: [URLQueryItem]) -> Data? {
         var components = URLComponents()
         components.queryItems = items

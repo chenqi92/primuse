@@ -4,6 +4,16 @@ import Testing
 
 @Suite("OAuth token request quotas", .serialized, .timeLimit(.minutes(1)))
 struct OAuthTokenRequestTests {
+    @Test func aliyunRequiresBothFieldsAndOmitsBlankSecret() throws {
+        #expect(AliyunRefreshRequest(clientID: "  ", refreshToken: "r") == nil)
+        #expect(AliyunRefreshRequest(clientID: "id", refreshToken: " \n") == nil)
+        let input = try #require(AliyunRefreshRequest(clientID: " id ", clientSecret: " ", refreshToken: "  r+/=\n"))
+        let request = try input.urlRequest()
+        let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+        #expect(body == ["client_id": "id", "refresh_token": "r+/=", "grant_type": "refresh_token"])
+        #expect(request.url?.absoluteString == "https://openapi.alipan.com/oauth/access_token")
+    }
+
     @Test(arguments: [429, 503], ["3600", "86400"])
     func tokenIssuanceKeepsLongCooldownAcrossInstances(status: Int, delay: String) async throws {
         let fixture = OAuthTokenFixture(status: status, headers: ["Retry-After": delay])

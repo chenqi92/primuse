@@ -22,6 +22,8 @@ struct TVCloudSignInAgainView: View {
     @State private var clientID = ""
     @State private var clientSecret = ""
     @State private var pan115Auth = TVPan115AuthState()
+    @State private var aliyun = TVAliyunLogin()
+    @State private var signInTask: Task<Void, Never>?
     @State private var saving = false
     @State private var saveFailed = false
 
@@ -68,6 +70,7 @@ struct TVCloudSignInAgainView: View {
             }
         }
         .onAppear(perform: start)
+        .onDisappear { if aliyun.usesToken { signInTask?.cancel() } }
         .alert(PMString("ext.tv.sources.saveFailed"), isPresented: $saveFailed) {
             Button(PMString("ext.tv.sources.ok"), role: .cancel) {}
         } message: {
@@ -104,12 +107,9 @@ struct TVCloudSignInAgainView: View {
                     Text(PMString("ext.tv.sources.form.cloudAPITokenHint"))
                         .tvFont(.meta).foregroundStyle(TVColor.textFaint)
                 } else {
-                    TVFormField(label: PMString("ext.tv.sources.form.cloudClientID"), text: $clientID, mono: true, autofocus: true)
-                    if TVPan115AuthFormPolicy.requiresClientSecret(for: source.type) {
-                        TVFormField(label: PMString("ext.tv.sources.form.cloudClientSecret"), text: $clientSecret, secure: true)
-                    }
-                    Text(PMString("ext.tv.sources.form.cloudClientHint"))
-                        .tvFont(.meta).foregroundStyle(TVColor.textFaint)
+                    TVCloudClientFields(type: source.type, clientID: $clientID, secret: $clientSecret,
+                                        aliyun: $aliyun, autofocus: true)
+                        .disabled(saving)
                 }
                 HStack(spacing: 16) {
                     TVPillButton(
@@ -130,13 +130,14 @@ struct TVCloudSignInAgainView: View {
     }
 
     private var submitUsesQRCode: Bool {
+        if method == .aliyunDrive { return !aliyun.usesToken }
         if method == .pan115 { return effectivePan115Method == .qrCode }
         return method == .clientThenDeviceCode
     }
 
     private var submitButtonTitle: String {
         if submitUsesQRCode { return PMString("ext.tv.sources.form.cloudSignIn") }
-        if method == .pan115 { return String(localized: "connect") }
+        if method == .pan115 || method == .aliyunDrive { return String(localized: "connect") }
         return PMString("ext.tv.sources.form.save")
     }
 
@@ -152,6 +153,9 @@ struct TVCloudSignInAgainView: View {
             )
         }
         if method == .apiToken { return filled(apiToken) }
+        if method == .aliyunDrive {
+            return aliyun.canConnect(clientID: clientID, secret: clientSecret)
+        }
         guard filled(clientID) else { return false }
         return !TVPan115AuthFormPolicy.requiresClientSecret(for: source.type) || filled(clientSecret)
     }
@@ -162,6 +166,12 @@ struct TVCloudSignInAgainView: View {
         switch method {
         case .companion?:
             stage = .companion
+        case .aliyunDrive?:
+            let stored = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
+            clientID = stored.clientID ?? ""
+            aliyun.savedClientID = stored.clientID
+            aliyun.savedSecret = stored.clientSecret
+            stage = .form
         case .pan115?:
             let stored = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
             clientID = BuiltInCloudCredentials.credentials(for: .pan115)?.clientId ?? stored.clientID ?? ""
@@ -183,8 +193,16 @@ struct TVCloudSignInAgainView: View {
     }
 
     private func submit() {
+        guard canSubmit, !saving else { return }
         saving = true
-        Task { @MainActor in
+        signInTask = Task { @MainActor in
+            if method == .aliyunDrive, aliyun.usesToken {
+                let ok = await TVAliyunLogin.connect(sourceID: source.id, clientID: clientID,
+                                                      secret: clientSecret, state: $aliyun)
+                saving = false
+                if ok && !Task.isCancelled { finish() }
+                return
+            }
             if method == .pan115, effectivePan115Method == .refreshToken {
                 let ok = await TVPan115AuthRunner.exchangeAndPersist(sourceID: source.id, state: $pan115Auth)
                 saving = false
@@ -196,7 +214,7 @@ struct TVCloudSignInAgainView: View {
                 type: source.type,
                 apiToken: apiToken,
                 clientID: clientID,
-                clientSecret: clientSecret
+                clientSecret: method == .aliyunDrive ? aliyun.secret(for: clientID, entered: clientSecret) : clientSecret
             )
             saving = false
             if submitUsesQRCode {
@@ -214,6 +232,93 @@ struct TVCloudSignInAgainView: View {
     private func finish(googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil) {
         store.didSignInAgainOnThisTV(sourceID: source.id, googleDriveAccessMode: googleDriveAccessMode)
         dismiss()
+    }
+}
+
+struct TVAliyunLogin {
+    var usesToken = false
+    var token = ""
+    var savedClientID: String?
+    var savedSecret: String?
+    var pending: CloudTokenManager.AliyunAuthorization?
+    var isExchanging = false
+    var errorMessage: String?
+
+    func secret(for clientID: String, entered: String) -> String {
+        if entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           clientID.trimmingCharacters(in: .whitespacesAndNewlines) == savedClientID {
+            return savedSecret ?? ""
+        }
+        return entered
+    }
+
+    func canConnect(clientID: String, secret: String) -> Bool {
+        if usesToken { return AliyunRefreshRequest(clientID: clientID, refreshToken: token) != nil }
+        return !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !self.secret(for: clientID, entered: secret).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @MainActor
+    static func connect(sourceID: String, clientID: String, secret: String, state: Binding<Self>) async -> Bool {
+        let form = state.wrappedValue
+        guard !form.isExchanging, let input = AliyunRefreshRequest(
+            clientID: clientID, clientSecret: form.secret(for: clientID, entered: secret), refreshToken: form.token
+        ) else { return false }
+        state.wrappedValue.isExchanging = true
+        state.wrappedValue.errorMessage = nil
+        defer { state.wrappedValue.isExchanging = false }
+        do {
+            let manager = CloudTokenManager(sourceID: sourceID)
+            let grant = try await manager.authorizeAliyun(input, pending: form.pending)
+            try Task.checkCancellation()
+            state.wrappedValue.pending = grant
+            let verified = try await grant.resolvingDrive()
+            try Task.checkCancellation()
+            state.wrappedValue.pending = verified
+            try await manager.saveAliyunAuthorization(verified)
+            return true
+        } catch {
+            if !OperationCancellationPolicy.isCancellation(error) {
+                state.wrappedValue.errorMessage = TVSourceErrorText.message(error: error)
+            }
+            return false
+        }
+    }
+}
+
+struct TVCloudClientFields: View {
+    let type: MusicSourceType
+    @Binding var clientID: String
+    @Binding var secret: String
+    @Binding var aliyun: TVAliyunLogin
+    var autofocus = false
+
+    var body: some View {
+        let tokenLogin = type == .aliyunDrive && aliyun.usesToken
+        if type == .aliyunDrive {
+            Picker(String(localized: "auth_method"), selection: $aliyun.usesToken) {
+                Text(String(localized: "pan115_qr_login")).tag(false)
+                Text(verbatim: "Refresh Token").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 720)
+            .onChange(of: aliyun.usesToken) { _, _ in aliyun.errorMessage = nil }
+        }
+        TVFormField(label: PMString("ext.tv.sources.form.cloudClientID"), text: $clientID, mono: true, autofocus: autofocus)
+        if tokenLogin {
+            TVFormField(label: "Refresh Token", text: $aliyun.token, secure: true)
+        }
+        if TVPan115AuthFormPolicy.requiresClientSecret(for: type) {
+            let keep = type == .aliyunDrive && clientID == aliyun.savedClientID && aliyun.savedSecret?.isEmpty == false
+            let label = tokenLogin ? String(localized: "cloud_client_secret_optional") : PMString("ext.tv.sources.form.cloudClientSecret")
+            TVFormField(label: keep ? "\(label) · \(PMString("ext.tv.sources.form.passwordKeep"))" : label,
+                        text: $secret, secure: true)
+        }
+        if !tokenLogin {
+            Text(PMString("ext.tv.sources.form.cloudClientHint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+        } else if let message = aliyun.errorMessage {
+            Label(message, systemImage: "exclamationmark.triangle.fill").tvFont(.meta).foregroundStyle(TVColor.warn)
+        }
     }
 }
 #endif

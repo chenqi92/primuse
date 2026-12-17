@@ -33,6 +33,16 @@ struct CloudCredentialOwnershipPolicyTests {
         #expect(merged.extra["drive_id"] == "device-drive")
     }
 
+    @Test("A device login with its own Client ID must not inherit another app's secret")
+    func deviceClientWithoutSecret() {
+        let device = SourceCredential(token: "access", refreshToken: "rotated", clientID: "own")
+        let synced = SourceCredential(clientID: "different", clientSecret: "other-secret")
+        let result = CloudCredentialOwnershipPolicy.overlaying(keychain: device, onto: synced, ownsChain: true)
+        #expect(result.clientID == "own")
+        #expect(result.clientSecret == nil)
+        #expect(result.refreshToken == "rotated")
+    }
+
     @Test("Empty Keychain fields never erase what the bundle has")
     func emptyKeychainKeepsBundle() {
         let merged = CloudCredentialOwnershipPolicy.overlaying(

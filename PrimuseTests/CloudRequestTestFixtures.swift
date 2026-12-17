@@ -4,6 +4,94 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
+final class AliyunTokenLoginTests: XCTestCase {
+    func testImportRotatesOnceAndRetriesPersistenceWithoutExchangingAgain() async throws {
+        let fixture = CloudHTTPFixture(responses: [
+            .init(status: 200, body: Data(#"{"access_token":"now","refresh_token":"next","expires_in":"7200","token_type":"Bearer"}"#.utf8)),
+            .init(status: 200, body: Data("{}".utf8)),
+            .init(status: 200, body: Data(#"{"resource_drive_id":"music","default_drive_id":"other"}"#.utf8))
+        ])
+        let session = fixture.session()
+        defer {
+            session.invalidateAndCancel()
+            fixture.remove()
+            _ = CloudTokenManager.deleteStoredCredentials(for: fixture.id)
+        }
+        let manager = CloudTokenManager(sourceID: fixture.id)
+        let input = try XCTUnwrap(AliyunRefreshRequest(clientID: "  sample ", refreshToken: "  abc+/=&\n"))
+        let grant = try await manager.authorizeAliyun(input, pending: nil, session: session)
+        let retry = try await manager.authorizeAliyun(input, pending: grant, session: session)
+        XCTAssertEqual(fixture.requests.count, 1)
+        let request = try XCTUnwrap(fixture.requests.first)
+        XCTAssertEqual(request.url?.absoluteString, "https://openapi.alipan.com/oauth/access_token")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let before = await manager.getTokens()
+        XCTAssertNil(before)
+        do {
+            _ = try await retry.resolvingDrive(session: session)
+            XCTFail("Accepted missing drive")
+        } catch CloudDriveError.invalidResponse {}
+        let verified = try await retry.resolvingDrive(session: session)
+        let ready = try await verified.resolvingDrive(session: session)
+        XCTAssertEqual(fixture.requests.map { $0.url?.path }, [
+            "/oauth/access_token", "/adrive/v1.0/user/getDriveInfo", "/adrive/v1.0/user/getDriveInfo"
+        ])
+        XCTAssertEqual(fixture.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer now")
+        try await manager.saveAliyunAuthorization(ready)
+        let reopened = CloudTokenManager(sourceID: fixture.id)
+        let credentials = try await reopened.requireAppCredentials()
+        XCTAssertEqual(credentials.clientId, "sample")
+        XCTAssertNil(credentials.clientSecret)
+        let saved = try await reopened.requireTokens()
+        XCTAssertEqual(saved.accessToken, "now")
+        XCTAssertEqual(saved.refreshToken, "next")
+        XCTAssertEqual(saved.tokenType, "Bearer")
+        XCTAssertEqual(saved.extra?["drive_id"], "music")
+        XCTAssertGreaterThan(try XCTUnwrap(saved.expiresAt).timeIntervalSinceNow, 7100)
+    }
+
+    func testNewClientCannotInheritSecretOrReplaceTokensOnRejection() async throws {
+        let fixture = CloudHTTPFixture(responses: [
+            .init(status: 400, body: Data(#"{"error":"invalid_grant"}"#.utf8)),
+            .init(status: 200, body: Data(#"{"access_token":"unusable"}"#.utf8)),
+            .init(status: 200, body: Data(#"{"access_token":" ","refresh_token":"unusable"}"#.utf8)),
+            .init(status: 200, body: Data(#"{"access_token":"new","refresh_token":"rotated"}"#.utf8)),
+            .init(status: 200, body: Data(#"{"access_token":"other","refresh_token":"rotated-again"}"#.utf8))
+        ])
+        let session = fixture.session()
+        defer {
+            session.invalidateAndCancel()
+            fixture.remove()
+            _ = CloudTokenManager.deleteStoredCredentials(for: fixture.id)
+        }
+        let manager = CloudTokenManager(sourceID: fixture.id)
+        let old = CloudTokenManager.AppCredentials(clientId: "old", clientSecret: "old-secret")
+        let seededClient = await manager.saveAppCredentials(old)
+        let seededTokens = await manager.saveTokens(.init(accessToken: "old-access", refreshToken: "old-refresh"))
+        XCTAssertTrue(seededClient && seededTokens)
+        let input = try XCTUnwrap(AliyunRefreshRequest(clientID: "other", refreshToken: "import"))
+        for _ in 0..<3 {
+            do {
+                _ = try await manager.authorizeAliyun(input, pending: nil, session: session)
+                XCTFail("Accepted rejected or incomplete authorization")
+            } catch is CloudDriveError {}
+            let existing = try await manager.requireAppCredentials()
+            let tokens = try await manager.requireTokens()
+            XCTAssertEqual(existing.clientId, "old")
+            XCTAssertEqual(existing.clientSecret, "old-secret")
+            XCTAssertEqual(tokens.refreshToken, "old-refresh")
+        }
+        let same = try XCTUnwrap(AliyunRefreshRequest(clientID: "old", refreshToken: "same-client"))
+        let pending = try await manager.authorizeAliyun(same, pending: nil, session: session)
+        XCTAssertEqual(pending.credentials.clientSecret, "old-secret")
+        let changed = try await manager.authorizeAliyun(input, pending: pending, session: session)
+        XCTAssertNil(changed.credentials.clientSecret)
+        XCTAssertEqual(changed.tokens.refreshToken, "rotated-again")
+        XCTAssertEqual(fixture.requests.count, 5)
+    }
+}
+
 final class CloudHTTPFixture: @unchecked Sendable {
     struct Response: Sendable {
         let status: Int

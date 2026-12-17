@@ -36,6 +36,7 @@ struct CloudDriveConnectionView: View {
     @State var authorizationTask: Task<Void, Never>? = nil
     @State var setupClientID = ""
     @State var setupClientSecret = ""
+    @State var aliyunLogin = AliyunLogin()
 
     private struct Pan115Authorization {
         let tokens: CloudTokenManager.Tokens
@@ -66,7 +67,7 @@ struct CloudDriveConnectionView: View {
         connectionContent
             .onDisappear {
                 pan115AuthTask?.cancel()
-                if creationStage != nil { authorizationTask?.cancel() }
+                if creationStage != nil || aliyunLogin.usesToken { authorizationTask?.cancel() }
             }
             .alert(
                 String(localized: "gdrive_migration_confirm_title"),
@@ -119,20 +120,12 @@ struct CloudDriveConnectionView: View {
         switch step {
         case .checking:
             checkingView
-        case .needsSetup:
-            if source.type == .drime {
-                drimeTokenSetupView
-            } else if source.type == .pan115 {
-                pan115SetupView
-            } else {
-                setupGuideView
-            }
-        case .readyToAuth:
-            if source.type == .pan115 {
-                pan115SetupView
-            } else {
-                authPromptView
-            }
+        case .needsSetup, .readyToAuth:
+            if source.type == .aliyunDrive { aliyunLoginView }
+            else if source.type == .pan115 { pan115SetupView }
+            else if step == .readyToAuth { authPromptView }
+            else if source.type == .drime { drimeTokenSetupView }
+            else { setupGuideView }
         case .authorizing:
             if source.type == .pan115 {
                 pan115AuthorizingView
@@ -151,7 +144,7 @@ struct CloudDriveConnectionView: View {
     private var macAuthChrome: some View {
         CloudDriveSheetChrome(
             title: "\(source.type.displayName) · \(source.type == .drime ? "API" : "OAuth")",
-            subtitle: String(localized: source.type == .drime ? "drime_auth_subtitle" : source.type == .pan115 ? "pan115_auth_subtitle" : "cloud_oauth_browser_subtitle")
+            subtitle: authSubtitle
         ) {
             stepContent
         } actions: {
@@ -161,10 +154,6 @@ struct CloudDriveConnectionView: View {
         .onAppear { checkStatus() }
     }
     #endif
-
-    // MARK: - Checking View
-
-    // MARK: - Setup Guide View
 
     private var drimeTokenSetupView: some View {
         VStack(spacing: 22) {
@@ -380,7 +369,7 @@ struct CloudDriveConnectionView: View {
 
     // MARK: - Auth Prompt View
 
-    private var authPromptView: some View {
+    var authPromptView: some View {
         #if os(macOS)
         VStack(spacing: 20) {
             Spacer()
@@ -539,6 +528,8 @@ struct CloudDriveConnectionView: View {
                         } else {
                             pmWithAnimation(.pageSwitch) { step = .needsSetup }
                         }
+                    } else if source.type == .aliyunDrive {
+                        checkStatus(forceSignIn: true)
                     } else if source.type == .drime {
                         pmWithAnimation(.pageSwitch) { step = .needsSetup }
                     } else if CloudReauthorizationPolicy.showsAccountChoice(
@@ -574,7 +565,7 @@ struct CloudDriveConnectionView: View {
 
     // MARK: - Logic
 
-    func checkStatus() {
+    func checkStatus(forceSignIn: Bool = false) {
         // 离开转圈态的每一步都带动画, 进来时也得带 —— 否则一点「重新检查」就硬跳。
         pmWithAnimation(.pageSwitch) { step = .checking }
         errorMessage = ""
@@ -583,7 +574,7 @@ struct CloudDriveConnectionView: View {
         Task {
             let tokenManager = CloudTokenManager(sourceID: source.id)
 
-            if requestReauthorization {
+            if requestReauthorization || forceSignIn {
                 do {
                     if source.type == .pan115 {
                         pan115ClientID = try await resolvedCredentials(using: tokenManager)?.clientId ?? ""
@@ -633,7 +624,8 @@ struct CloudDriveConnectionView: View {
             if !currentSource.usesExternalFilePicker {
                 // Check if we already have valid tokens
                 switch await tokenManager.lookupTokens() {
-                case .found(let tokens) where !tokens.isExpired || (source.type == .pan115 && tokens.refreshToken?.isEmpty == false):
+                case .found(let tokens) where !tokens.isExpired ||
+                    ([.pan115, .aliyunDrive].contains(source.type) && tokens.refreshToken?.isEmpty == false):
                     do {
                         try await prepareDirectoryBrowser()
                     } catch {
@@ -1143,7 +1135,7 @@ struct CloudDriveConnectionView: View {
     /// `SourcesStore.update` (which bumps modifiedAt + triggers
     /// CloudKit push). Failure is non-fatal: the mount keeps
     /// `cloudAccountID == nil` and the next OAuth attempt re-tries.
-    private func linkMountToCloudAccount() async {
+    func linkMountToCloudAccount() async {
         let conn = sourceManager.connector(for: connectorSource)
         guard let oauthConn = conn as? OAuthCloudSource else {
             plog("⚠️ Account link: connector for \(source.type.rawValue) doesn't implement OAuthCloudSource")

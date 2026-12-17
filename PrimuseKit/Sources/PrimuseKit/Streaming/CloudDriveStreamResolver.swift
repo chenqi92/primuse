@@ -649,9 +649,9 @@ public actor CloudDriveStreamResolver: StreamResolver {
         let req: URLRequest
         switch type {
         case .aliyunDrive:
-            req = Self.jsonRequest(url: URL(string: "https://openapi.alipan.com/oauth/access_token")!, token: nil,
-                                   body: ["grant_type": "refresh_token", "refresh_token": rt,
-                                          "client_id": cid, "client_secret": cred.clientSecret ?? ""])
+            guard let input = AliyunRefreshRequest(clientID: cid, clientSecret: cred.clientSecret, refreshToken: rt)
+            else { throw StreamResolveError.missingCredential }
+            req = try input.urlRequest()
         case .oneDrive:
             req = Self.formRequest(url: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!,
                                    fields: ["grant_type": "refresh_token", "refresh_token": rt,

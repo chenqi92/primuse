@@ -216,6 +216,8 @@ struct TVSourceFormView: View {
     @State private var cloudClientSecret = ""
     @State private var cloudAPIToken = ""
     @State private var pan115Auth = TVPan115AuthState()
+    @State private var aliyun = TVAliyunLogin()
+    @State private var cloudSaveTask: Task<Void, Never>?
     @State private var cloudAuthRequest: CloudAuthRequest?
     @State private var newSourceID = UUID().uuidString
     @State private var otpDraft: MusicSource?
@@ -264,10 +266,10 @@ struct TVSourceFormView: View {
     private var needsCustomCloudClient: Bool {
         editing == nil && type != .pan115 && usesCloudAuthorization && !usesCloudAPIToken && !hasBuiltInCloudClient
     }
-    /// 该云盘本次提交是否走扫码 / 设备码授权。115 按当前选中的登录方式定;编辑其它已有网盘只存名称与同步开关。
     private var usesCloudDeviceAuth: Bool {
         if type == .pan115 { return effectivePan115Method == .qrCode }
         guard editing == nil else { return false }
+        if type == .aliyunDrive { return !aliyun.usesToken }
         return usesCloudAuthorization && CloudDeviceAuthSupport.providers.contains(type)
     }
     private var supportsAdaptiveConnections: Bool { type.supportsAdaptiveConnections }
@@ -331,6 +333,7 @@ struct TVSourceFormView: View {
                 return editing != nil || !cloudAPIToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             if editing != nil { return true }
+            if type == .aliyunDrive { return aliyun.canConnect(clientID: cloudClientID, secret: cloudClientSecret) }
             if needsCustomCloudClient {
                 guard !cloudClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
                 return !TVPan115AuthFormPolicy.requiresClientSecret(for: type)
@@ -378,7 +381,7 @@ struct TVSourceFormView: View {
     private var canTestConnection: Bool { type.requiresHost && canSave }
     /// 探测跑着的时候不让再按一次:第二轮会把上一轮刚定下来的端点丢掉。
     private var canSubmitNow: Bool {
-        canSave && !addressProbe.isProbing && !isResolvingInfiniCloud && !pan115Auth.isExchanging
+        canSave && !addressProbe.isProbing && !isResolvingInfiniCloud && !pan115Auth.isExchanging && !aliyun.isExchanging
     }
     /// 取出来放在这里,免得按钮的 label 里出现三层嵌套三元 —— 那种表达式在
     /// Apple 端的类型检查里是超时常客。
@@ -432,7 +435,7 @@ struct TVSourceFormView: View {
             HStack(alignment: .top, spacing: 90) {
                 ScrollView(.vertical, showsIndicators: false) {
                     leftFields
-                        .disabled(isResolvingInfiniCloud || pan115Auth.isExchanging)
+                        .disabled(isResolvingInfiniCloud || pan115Auth.isExchanging || aliyun.isExchanging)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.horizontal, 14)
                         .padding(.top, 12)
@@ -448,7 +451,10 @@ struct TVSourceFormView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onAppear(perform: prefill)
-        .onDisappear(perform: cancelAddressProbe)
+        .onDisappear {
+            cancelAddressProbe()
+            if aliyun.usesToken { cloudSaveTask?.cancel() }
+        }
         #if DEBUG
         // 截图用：TV_PLEX_SIGNIN=1 打开就进 Plex 登录页（真连 plex.tv 拿代码），=servers 显示演示服务器清单。
         .task {
@@ -716,20 +722,7 @@ struct TVSourceFormView: View {
             Text(editing != nil ? String(localized: "drime_token_edit_hint") : PMString("ext.tv.sources.form.cloudAPITokenHint"))
                 .tvFont(.meta).foregroundStyle(TVColor.textFaint)
         } else if needsCustomCloudClient {
-            TVFormField(
-                label: PMString("ext.tv.sources.form.cloudClientID"),
-                text: $cloudClientID,
-                mono: true
-            )
-            if TVPan115AuthFormPolicy.requiresClientSecret(for: type) {
-                TVFormField(
-                    label: PMString("ext.tv.sources.form.cloudClientSecret"),
-                    text: $cloudClientSecret,
-                    secure: true
-                )
-            }
-            Text(PMString("ext.tv.sources.form.cloudClientHint"))
-                .tvFont(.meta).foregroundStyle(TVColor.textFaint)
+            TVCloudClientFields(type: type, clientID: $cloudClientID, secret: $cloudClientSecret, aliyun: $aliyun)
         }
         if type != .pan115, usesCloudDeviceAuth {
             HStack(spacing: 12) {
@@ -923,7 +916,7 @@ struct TVSourceFormView: View {
                     // 探测期间按钮会变成不可用,焦点会被系统挪走 —— 所以进行中的
                     // 指示必须留在按钮自己身上,和「测试连接」一个样子。
                     Group {
-                        if addressProbe.isProbing || pan115Auth.isExchanging { ProgressView().tint(TVColor.brand) }
+                        if addressProbe.isProbing || pan115Auth.isExchanging || aliyun.isExchanging { ProgressView().tint(TVColor.brand) }
                         else { Text(saveButtonTitle) }
                     }
                         .tvFont(.meta, weight: .bold)
@@ -1465,10 +1458,14 @@ struct TVSourceFormView: View {
         dismiss()
     }
 
-    /// 云盘:先把 client 凭据 / API token / 115 Refresh Token 落进与 iPhone 共用格式的钥匙串,
-    /// 再决定是弹扫码授权页,还是直接落库。
     private func saveCloudDrive(_ src: MusicSource) {
-        Task { @MainActor in
+        cloudSaveTask = Task { @MainActor in
+            if type == .aliyunDrive, editing == nil, aliyun.usesToken {
+                if await TVAliyunLogin.connect(sourceID: src.id, clientID: cloudClientID, secret: cloudClientSecret, state: $aliyun) {
+                    if !Task.isCancelled { commitCloudDrive(src) }
+                }
+                return
+            }
             if type == .pan115, effectivePan115Method == .refreshToken {
                 let trimmed = pan115Auth.refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
                 if editing != nil, trimmed.isEmpty {

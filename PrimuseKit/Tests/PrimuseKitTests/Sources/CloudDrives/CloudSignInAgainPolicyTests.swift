@@ -17,10 +17,10 @@ struct CloudSignInAgainPolicyTests {
         ) == .pan115)
         #expect(CloudSignInAgainPolicy.method(
             for: .aliyunDrive, usesCompanion: false, usesDeviceCode: true, hasBuiltInClient: false, hasStoredClient: true
-        ) == .deviceCode)
+        ) == .aliyunDrive)
         #expect(CloudSignInAgainPolicy.method(
             for: .aliyunDrive, usesCompanion: false, usesDeviceCode: true, hasBuiltInClient: false, hasStoredClient: false
-        ) == .clientThenDeviceCode)
+        ) == .aliyunDrive)
         #expect(CloudSignInAgainPolicy.method(
             for: .drime, usesCompanion: false, usesDeviceCode: false, hasBuiltInClient: false, hasStoredClient: false
         ) == .apiToken)

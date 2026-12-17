@@ -17,8 +17,14 @@ public enum CloudCredentialOwnershipPolicy {
         }
         apply(&result.token, keychain.token)
         apply(&result.refreshToken, keychain.refreshToken)
-        apply(&result.clientID, keychain.clientID)
-        apply(&result.clientSecret, keychain.clientSecret)
+        if ownsChain, let id = keychain.clientID, !id.isEmpty, id != base.clientID {
+            // 电视用另一个客户端登录时，不能把同步来的应用密钥拼到新的 Client ID 上。
+            result.clientID = id
+            result.clientSecret = keychain.clientSecret
+        } else {
+            apply(&result.clientID, keychain.clientID)
+            apply(&result.clientSecret, keychain.clientSecret)
+        }
         for (key, value) in keychain.extra where !value.isEmpty && (ownsChain || result.extra[key] == nil) {
             result.extra[key] = value
         }
