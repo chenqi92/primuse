@@ -8376,9 +8376,12 @@
 "comments_server_name" = "الاسم";
 "comments_server_name_placeholder" = "اختياري";
 "comments_server_address" = "عنوان URL";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "يدعم معاملات الاستعلام أو العناصر النائبة مثل {{title}} و{{artist}} و{{album}} و{{duration}} و{{sort}} و{{page}} و{{limit}}.";
-"comments_server_invalid_address" = "يجب أن يبدأ العنوان بـ http:// أو https://";
+"comments_server_invalid_address" = "أدخل نطاقًا أو عنوان IP أو رابطًا كاملًا صالحًا.";
+"comments_server_auth_none" = "بدون";
+"comments_server_auth_basic" = "اسم المستخدم وكلمة المرور (Basic)";
+"comments_server_auth_conflict" = "اضبط Authorization في موضع واحد فقط.";
 "comments_server_auth" = "ترويسة Authorization";
 "comments_server_auth_placeholder" = "اختياري";
 "comments_server_auth_footer" = "تُرسل كترويسة Authorization وتُحفظ بأمان في سلسلة المفاتيح.";

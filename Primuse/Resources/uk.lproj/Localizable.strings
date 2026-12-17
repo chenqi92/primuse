@@ -8376,9 +8376,12 @@
 "comments_server_name" = "Назва";
 "comments_server_name_placeholder" = "Необов'язково";
 "comments_server_address" = "URL-адреса";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Підтримує параметри запиту або шаблони {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}} і {{limit}}.";
-"comments_server_invalid_address" = "Адреса має починатися з http:// або https://";
+"comments_server_invalid_address" = "Введіть дійсний домен, IP-адресу або повну URL-адресу.";
+"comments_server_auth_none" = "Немає";
+"comments_server_auth_basic" = "Логін і пароль (Basic)";
+"comments_server_auth_conflict" = "Укажіть Authorization лише в одному місці.";
 "comments_server_auth" = "Заголовок Authorization";
 "comments_server_auth_placeholder" = "Необов'язково";
 "comments_server_auth_footer" = "Надсилається в заголовку Authorization та зберігається у В'язці ключів.";

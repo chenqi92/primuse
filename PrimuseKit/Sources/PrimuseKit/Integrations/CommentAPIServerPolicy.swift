@@ -2,12 +2,13 @@ import Foundation
 
 /// 用户自行配置的评论 API 服务（纯客户端协议，不内置任何第三方服务地址）。
 /// 地址原样保存（仅去除首尾空白），不做 https 升级也不限制主机；
-/// `authorization` 仅在内存草稿或从钥匙串补回时存在，落盘与同步前一律剥离。
+/// 凭据仅在内存草稿或从钥匙串补回时存在，落盘与同步前一律剥离。
 public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
     public var id: String
     public var name: String
     public var address: String
     public var authorization: String?
+    public var customHeaders: [SourceCustomHeader] = []
     public var isEnabled: Bool
     /// 选了 Palveni Connect 节点上的服务时,请求经隧道发到这个服务,地址里只用路径和参数。
     public var palveniConnect: PalveniConnectBinding?
@@ -17,6 +18,7 @@ public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
         name: String = "",
         address: String,
         authorization: String? = nil,
+        customHeaders: [SourceCustomHeader] = [],
         isEnabled: Bool = true,
         palveniConnect: PalveniConnectBinding? = nil
     ) {
@@ -24,6 +26,7 @@ public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
         self.name = name
         self.address = address
         self.authorization = authorization
+        self.customHeaders = customHeaders
         self.isEnabled = isEnabled
         self.palveniConnect = palveniConnect
     }
@@ -49,6 +52,102 @@ public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
         if !trimmed.isEmpty { return trimmed }
         return CommentAPIServerPolicy.displayHost(for: address) ?? address
     }
+
+    public var hasCredentials: Bool {
+        !(authorization ?? "").isEmpty || !customHeaders.isEmpty
+    }
+
+    public var hasValidHeaders: Bool {
+        guard SourceCustomHeaders.violations(for: customHeaders).isEmpty else { return false }
+        guard let authorization, !authorization.isEmpty else { return true }
+        return authorization.rangeOfCharacter(from: .controlCharacters) == nil
+            && !customHeaders.contains { $0.name.lowercased() == "authorization" }
+    }
+}
+
+/// 只拆出开头的协议，保留模板、转义和查询串原文。存储与请求仍使用完整网址。
+public struct CommentServerAddressDraft: Equatable, Sendable {
+    public enum Scheme: String, Sendable {
+        case https, http
+    }
+
+    public var scheme: Scheme = .https {
+        didSet { prefix = scheme.rawValue + "://" }
+    }
+    private var prefix = "https://"
+    public private(set) var text = ""
+
+    public init(address: String = "") {
+        edit(address)
+    }
+
+    public mutating func edit(_ input: String) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let separator = trimmed.range(of: "://"),
+              let parsed = Scheme(rawValue: trimmed[..<separator.lowerBound].lowercased()) else {
+            text = input
+            return
+        }
+        scheme = parsed
+        prefix = String(trimmed[..<separator.upperBound])
+        text = String(trimmed[separator.upperBound...])
+    }
+
+    public var address: String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let authority = value.prefix { !"/?#".contains($0) }
+        // URLComponents 会把 http:/host 或 ftp://host 的协议当作主机名加空端口。
+        guard !authority.hasSuffix(":"), value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        if let port = URLComponents(string: prefix + authority)?.port, !(1...65535).contains(port) { return nil }
+        return CommentAPIServerPolicy.normalizedAddress(prefix + value)
+    }
+}
+
+/// Basic 仍用原有 Authorization 钥匙串项。只拆分能逐字还原的值，其他值按原文编辑。
+public struct CommentServerAuthorizationDraft: Equatable, Sendable {
+    public enum Method: Sendable {
+        case none, authorization, basic
+    }
+
+    public var method: Method = .none
+    public var rawValue = ""
+    public var username = ""
+    public var password = ""
+
+    public init(authorization: String? = nil) {
+        guard let authorization, !authorization.isEmpty else { return }
+        if authorization.hasPrefix("Basic "),
+           let data = Data(base64Encoded: String(authorization.dropFirst(6))),
+           let pair = String(data: data, encoding: .utf8),
+           let separator = pair.firstIndex(of: ":") {
+            method = .basic
+            username = String(pair[..<separator])
+            password = String(pair[pair.index(after: separator)...])
+            if self.authorization == authorization { return }
+            username = ""
+            password = ""
+        }
+        method = .authorization
+        rawValue = authorization
+    }
+
+    public var authorization: String? {
+        switch method {
+        case .none:
+            return nil
+        case .authorization:
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return value
+        case .basic:
+            guard !username.trimmingCharacters(in: .whitespaces).isEmpty, !password.isEmpty,
+                  !username.contains(":"), username.rangeOfCharacter(from: .controlCharacters) == nil,
+                  password.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
+        }
+    }
+
+    public var isValid: Bool { method == .none || authorization != nil }
 }
 
 /// 评论排序方式。

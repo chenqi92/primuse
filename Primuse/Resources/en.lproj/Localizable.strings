@@ -8238,9 +8238,12 @@
 "comments_server_name" = "Name";
 "comments_server_name_placeholder" = "Optional";
 "comments_server_address" = "Endpoint URL";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Supports query parameters or placeholders such as {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}}, and {{limit}}.";
-"comments_server_invalid_address" = "Address must start with http:// or https://";
+"comments_server_invalid_address" = "Enter a valid domain, IP address, or full URL.";
+"comments_server_auth_none" = "None";
+"comments_server_auth_basic" = "Username and password (Basic)";
+"comments_server_auth_conflict" = "Set Authorization in only one place.";
 "comments_server_auth" = "Authorization Header";
 "comments_server_auth_placeholder" = "Optional";
 "comments_server_auth_footer" = "Sent as the Authorization request header and stored securely in the Keychain.";

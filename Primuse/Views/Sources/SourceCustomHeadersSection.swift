@@ -21,6 +21,14 @@ extension SourceCustomHeadersDraft {
         var value = ""
     }
 
+    /// 其他服务自行管理凭据时，只复用行编辑和校验。
+    convenience init(headers: [SourceCustomHeader]) {
+        self.init()
+        didLoad = true
+        stored = headers
+        rows = headers.map { Row(name: $0.name, value: $0.value) }
+    }
+
     /// 编辑已有的源时读出已存的头;新建的源从空开始。只读一次。
     func load(sourceID: String?) {
         guard !didLoad else { return }

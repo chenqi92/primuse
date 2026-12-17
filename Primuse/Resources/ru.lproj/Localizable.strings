@@ -8376,9 +8376,12 @@
 "comments_server_name" = "Название";
 "comments_server_name_placeholder" = "Необязательно";
 "comments_server_address" = "URL-адрес";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Поддерживает параметры запроса или шаблоны {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}} и {{limit}}.";
-"comments_server_invalid_address" = "Адрес должен начинаться с http:// или https://";
+"comments_server_invalid_address" = "Введите корректный домен, IP-адрес или полный URL.";
+"comments_server_auth_none" = "Нет";
+"comments_server_auth_basic" = "Логин и пароль (Basic)";
+"comments_server_auth_conflict" = "Укажите Authorization только в одном месте.";
 "comments_server_auth" = "Заголовок Authorization";
 "comments_server_auth_placeholder" = "Необязательно";
 "comments_server_auth_footer" = "Отправляется в заголовке Authorization и хранится в Связке ключей.";

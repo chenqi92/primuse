@@ -5,7 +5,7 @@ import PrimuseKit
 /// 用户自填的评论 API 服务器列表。
 ///
 /// 独立 UserDefaults 键 + CloudKVS 同步，与 `LyricsAPIServerSettings` 一致：
-/// 落盘与同步的 JSON 仅存名称、地址与开关，`Authorization` 凭据一律隔离在钥匙串
+/// 落盘与同步的 JSON 仅存服务配置，Authorization 和自定义请求头一律隔离在钥匙串
 /// (`CommentAPIServerCredentialStore`) 中，落盘前强制剥离。
 struct CommentAPIServerSettings: Codable, Sendable {
     static let defaultsKey = "primuse_comment_api_servers_v1"
@@ -32,15 +32,15 @@ struct CommentAPIServerSettings: Codable, Sendable {
         var copy = self
         for index in copy.servers.indices {
             copy.servers[index].authorization = nil
+            copy.servers[index].customHeaders = []
         }
         return copy
     }
 
     func hydratingCredentials() -> CommentAPIServerSettings {
         var copy = self
-        for index in copy.servers.indices where (copy.servers[index].authorization ?? "").isEmpty {
-            copy.servers[index].authorization =
-                CommentAPIServerCredentialStore.authorization(for: copy.servers[index].id)
+        for index in copy.servers.indices {
+            copy.servers[index] = CommentAPIServerCredentialStore.hydrating(copy.servers[index])
         }
         return copy
     }
@@ -55,28 +55,60 @@ struct CommentAPIServerSettings: Codable, Sendable {
     }
 }
 
-/// 评论 API 服务的 Authorization 凭据存取（钥匙串隔离，不进明文 UserDefaults/KVS）。
+/// 自定义头用独立的钥匙串项，旧客户端仍可按原格式读写 Authorization。
 enum CommentAPIServerCredentialStore {
     static func account(for serverID: String) -> String {
         "comments.apiServer.\(serverID).authorization"
     }
 
-    static func authorization(for serverID: String) -> String? {
-        KeychainService.getPassword(for: account(for: serverID))
+    static func headersAccount(for serverID: String) -> String {
+        "comments.apiServer.\(serverID).headers"
     }
 
-    @discardableResult
-    static func save(_ authorization: String?, for serverID: String) -> Bool {
-        let account = account(for: serverID)
-        guard let trimmed = authorization?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return KeychainService.deletePassword(for: account) }
-        return KeychainService.setPassword(trimmed, for: account)
+    static func hydrating(
+        _ server: CommentAPIServer,
+        read: (String) -> String? = KeychainService.getPassword(for:)
+    ) -> CommentAPIServer {
+        var copy = server
+        if let authorization = read(account(for: server.id)) {
+            copy.authorization = authorization
+        }
+        if let encoded = read(headersAccount(for: server.id)) {
+            copy.customHeaders = SourceCustomHeaders.decode(encoded)
+        }
+        return copy
+    }
+
+    static func save(
+        _ server: CommentAPIServer,
+        replacing previous: CommentAPIServer? = nil,
+        write: (String?, String) -> Bool = write(_:for:)
+    ) -> Bool {
+        guard server.hasValidHeaders else { return false }
+        let headersChanged = server.customHeaders != (previous?.customHeaders ?? [])
+        let headersKey = headersAccount(for: server.id)
+        if headersChanged, !write(SourceCustomHeaders.encode(server.customHeaders), headersKey) {
+            return false
+        }
+        if server.authorization != previous?.authorization,
+           !write(server.authorization, account(for: server.id)) {
+            if headersChanged {
+                _ = write(SourceCustomHeaders.encode(previous?.customHeaders ?? []), headersKey)
+            }
+            return false
+        }
+        return true
+    }
+
+    private static func write(_ value: String?, for key: String) -> Bool {
+        guard let value else { return KeychainService.deletePassword(for: key) }
+        return KeychainService.setPassword(value, for: key)
     }
 
     @discardableResult
     static func remove(for serverID: String) -> Bool {
-        KeychainService.deletePassword(for: account(for: serverID))
+        let removed = KeychainService.deletePassword(for: account(for: serverID))
+        return KeychainService.deletePassword(for: headersAccount(for: serverID)) && removed
     }
 }
 
@@ -136,6 +168,7 @@ final class CommentAPIServerStore {
         name: String,
         address: String,
         authorization: String?,
+        customHeaders: [SourceCustomHeader] = [],
         isEnabled: Bool = true,
         palveniConnect: PalveniConnectBinding? = nil
     ) -> Bool {
@@ -144,13 +177,11 @@ final class CommentAPIServerStore {
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             address: normalized,
             authorization: Self.normalizedAuthorization(authorization),
+            customHeaders: SourceCustomHeaders.normalized(customHeaders),
             isEnabled: isEnabled,
             palveniConnect: palveniConnect
         )
-        if let authorization = server.authorization,
-           !CommentAPIServerCredentialStore.save(authorization, for: server.id) {
-            plog("⚠️ [CommentsAPI] credential save failed for server \(server.id.prefix(8))…")
-        }
+        guard CommentAPIServerCredentialStore.save(server) else { return false }
         servers.append(server)
         return true
     }
@@ -161,6 +192,7 @@ final class CommentAPIServerStore {
         name: String,
         address: String,
         authorization: String?,
+        customHeaders: [SourceCustomHeader]? = nil,
         isEnabled: Bool? = nil,
         palveniConnect: PalveniConnectBinding?? = nil
     ) -> Bool {
@@ -168,14 +200,11 @@ final class CommentAPIServerStore {
               let normalized = CommentAPIServerPolicy.normalizedAddress(address)
         else { return false }
         var server = servers[index]
-        let authorization = Self.normalizedAuthorization(authorization)
-        if authorization != server.authorization,
-           !CommentAPIServerCredentialStore.save(authorization, for: id) {
-            plog("⚠️ [CommentsAPI] credential save failed for server \(id.prefix(8))…")
-        }
         server.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         server.address = normalized
-        server.authorization = authorization
+        server.authorization = Self.normalizedAuthorization(authorization)
+        if let customHeaders { server.customHeaders = SourceCustomHeaders.normalized(customHeaders) }
+        guard CommentAPIServerCredentialStore.save(server, replacing: servers[index]) else { return false }
         if let isEnabled { server.isEnabled = isEnabled }
         if let palveniConnect { server.palveniConnect = palveniConnect }
         servers[index] = server

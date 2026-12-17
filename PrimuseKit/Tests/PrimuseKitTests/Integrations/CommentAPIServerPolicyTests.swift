@@ -4,6 +4,91 @@ import Testing
 
 @Suite("CommentAPIServerPolicy address & requestURL")
 struct CommentAPIServerPolicyURLTests {
+    @Test("编辑已有网址时保留协议、模板与已转义的参数，切换协议只改开头")
+    func editAddress() throws {
+        let path = "192.168.1.5:3000/comments/{{sort}}?q={{title}}&a=%2B&next=https://example.org"
+        var draft = CommentServerAddressDraft(address: "HTTP://" + path)
+        #expect(draft.scheme == .http)
+        #expect(draft.text == path)
+        #expect(draft.address == "HTTP://" + path)
+        draft.scheme = .https
+        #expect(draft.address == "https://" + path)
+        draft.edit(" http://[::1]:8080/api?q={{title}} ")
+        #expect(draft.scheme == .http)
+        #expect(draft.text == "[::1]:8080/api?q={{title}}")
+        let address = try #require(draft.address)
+        let url = try #require(CommentAPIServerPolicy.requestURL(
+            address: address, title: "A&B", artist: nil, album: nil, duration: nil
+        ))
+        #expect(url.absoluteString == "http://[::1]:8080/api?q=A%26B")
+    }
+
+    @Test("省略协议时使用已选协议，完整链接覆盖选择，拒绝空地址和错误协议")
+    func enterAddress() {
+        var draft = CommentServerAddressDraft()
+        #expect(draft.address == nil)
+        draft.edit(" example.com/comments ")
+        #expect(draft.address == "https://example.com/comments")
+        draft.scheme = .http
+        draft.edit("nas:8080/api")
+        #expect(draft.address == "http://nas:8080/api")
+        draft.edit("https://example.org/v1")
+        #expect(draft.scheme == .https)
+        #expect(draft.address == "https://example.org/v1")
+        for input in [
+            " ", "ftp://example.com", "http://", "https://http://example.org", "{{title}}.example.org",
+            "http:/example.com", "example.com:0/api", "example.com:65536", "nas:8080/api\nname"
+        ] {
+            draft.edit(input)
+            #expect(draft.address == nil)
+        }
+    }
+
+    @Test("Basic 能还原用户名及含冒号、空格的密码，旧的任意 Authorization 不被改写")
+    func editAuthorization() throws {
+        for raw in ["Bearer abc.def", "Key some-token", "Basic not-base64", "Basic Zm9v"] {
+            let draft = CommentServerAuthorizationDraft(authorization: raw)
+            #expect(draft.method == .authorization)
+            #expect(draft.authorization == raw)
+        }
+        var draft = CommentServerAuthorizationDraft()
+        #expect(draft.isValid && draft.authorization == nil)
+        draft.method = .basic
+        #expect(!draft.isValid)
+        draft.username = "user"
+        draft.password = "pass"
+        #expect(draft.authorization == "Basic dXNlcjpwYXNz")
+        draft.password = " 密:码 "
+        let saved = try #require(draft.authorization)
+        #expect(CommentServerAuthorizationDraft(authorization: saved) == draft)
+        draft.username = "user:name"
+        #expect(!draft.isValid)
+        draft.method = .authorization
+        draft.rawValue = "Bearer value\r\nX-Test: abc"
+        #expect(!draft.isValid)
+        draft.method = .none
+        #expect(draft.isValid && draft.authorization == nil)
+    }
+
+    @Test("自定义头不进入评论配置，拒绝重复认证和非法头")
+    func validateCommentHeaders() throws {
+        var server = CommentAPIServer(address: "https://example.org", customHeaders: [
+            SourceCustomHeader(name: "X-Token", value: "private-value")
+        ])
+        #expect(server.hasCredentials && server.hasValidHeaders)
+        let encoded = try JSONEncoder().encode(server)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("private-value"))
+        server.authorization = "Bearer token"
+        #expect(server.hasValidHeaders)
+        for name in ["AUTHORIZATION", "x-token", "Host", "Bad Name"] {
+            var invalid = server
+            invalid.customHeaders.append(SourceCustomHeader(name: name, value: "value"))
+            #expect(!invalid.hasValidHeaders)
+        }
+        server.customHeaders[0].value = "x\r\nInjected: test"
+        #expect(!server.hasValidHeaders)
+    }
+
     @Test("normalizedAddress accepts http/https, ports, existing queries, and placeholders")
     func normalizedAddressValid() {
         #expect(CommentAPIServerPolicy.normalizedAddress("https://example.com/comments") == "https://example.com/comments")
@@ -238,6 +323,9 @@ struct SongCommentModerationAndIntegrationTests {
     func lanSettingsTransferAllowsComments() {
         #expect(LANSettingsTransferPolicy.category(forValueKey: LANSettingsTransferPolicy.commentAPIServersKey) == .commentServers)
         #expect(LANSettingsTransferPolicy.category(forSecretAccount: "comments.apiServer.abc123.authorization") == .commentServers)
+        #expect(LANSettingsTransferPolicy.category(forSecretAccount: "comments.apiServer.abc123.headers") == .commentServers)
+        #expect(LANSettingsTransferPolicy.category(forSecretAccount: "comments.apiServer..headers") == nil)
+        #expect(LANSettingsTransferPolicy.category(forSecretAccount: "comments.apiServer.abc123.password") == nil)
     }
 
     @Test("compactLikeCount formats positive counts and hides zero or negative values")

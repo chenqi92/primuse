@@ -173,11 +173,11 @@ struct CommentAPIServersView: View {
                                  : server.name)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(server.isEnabled ? .primary : .secondary)
-                            if let authorization = server.authorization, !authorization.isEmpty {
+                            if server.hasCredentials {
                                 Image(systemName: "lock.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                    .accessibilityLabel(Text("comments_server_auth"))
+                                    .accessibilityLabel(Text("credentials"))
                             }
                         }
                         Text(verbatim: server.address)
@@ -280,10 +280,11 @@ struct CommentAPIServersView: View {
                          : server.name)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(server.isEnabled ? PMColor.text : PMColor.textMuted)
-                    if let auth = server.authorization, !auth.isEmpty {
+                    if server.hasCredentials {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(PMColor.textFaint)
+                            .accessibilityLabel(Text("credentials"))
                     }
                 }
                 Text(verbatim: server.address)
@@ -415,41 +416,45 @@ private struct CommentAPIServerEditorTarget: Identifiable {
 }
 
 /// 新增 / 编辑评论 API 服务表单（iOS 与 macOS 共用）。
-private struct CommentAPIServerEditorSheet: View {
+struct CommentAPIServerEditorSheet: View {
     let original: CommentAPIServer?
     let store: CommentAPIServerStore
     let player: AudioPlayerService
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
-    @State private var address: String
-    @State private var authorization: String
+    @State private var addressDraft: CommentServerAddressDraft
+    @State private var auth: CommentServerAuthorizationDraft
+    @State private var headers: SourceCustomHeadersDraft
     @State private var palveniConnect: PalveniConnectBinding?
+    @State private var saveFailed = false
     @State private var probeResult: SongCommentProbeResult?
     @State private var isProbing = false
     @State private var probeTask: Task<Void, Never>?
+    @FocusState private var addressIsFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(original: CommentAPIServer?, store: CommentAPIServerStore, player: AudioPlayerService) {
         self.original = original
         self.store = store
         self.player = player
         _name = State(initialValue: original?.name ?? "")
-        _address = State(initialValue: original?.address ?? "")
-        _authorization = State(initialValue: original?.authorization ?? "")
+        _addressDraft = State(initialValue: CommentServerAddressDraft(address: original?.address ?? ""))
+        _auth = State(initialValue: CommentServerAuthorizationDraft(authorization: original?.authorization))
+        _headers = State(initialValue: SourceCustomHeadersDraft(headers: original?.customHeaders ?? []))
         _palveniConnect = State(initialValue: original?.palveniConnect)
     }
 
-    private var normalizedAddress: String? {
-        CommentAPIServerPolicy.normalizedAddress(address)
+    private var hasAuthorizationConflict: Bool {
+        auth.method != .none && headers.headers.contains { $0.name.lowercased() == "authorization" }
     }
 
-    private var trimmedAuthorization: String? {
-        let value = authorization.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+    private var canSubmit: Bool {
+        addressDraft.address != nil && auth.isValid && headers.isValid && !hasAuthorizationConflict
     }
 
     private var showsInvalidAddress: Bool {
-        normalizedAddress == nil && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        addressDraft.address == nil && !addressDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -461,8 +466,8 @@ private struct CommentAPIServerEditorSheet: View {
                 onClose: close
             )
             formContent
-                .formStyle(.grouped)
                 .frame(maxHeight: .infinity)
+                .tint(PMColor.brand)
             MacSheetFooter {
                 Button("cancel", action: close)
                     .buttonStyle(.macSheet)
@@ -470,7 +475,7 @@ private struct CommentAPIServerEditorSheet: View {
                 Button("save", action: save)
                     .buttonStyle(.macSheetPrimary)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(normalizedAddress == nil)
+                    .disabled(!canSubmit)
             }
         }
         .frame(width: 520, height: 560)
@@ -485,11 +490,14 @@ private struct CommentAPIServerEditorSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("cancel") { close() }
+                        Button("cancel", systemImage: "xmark", action: close)
+                            .labelStyle(.iconOnly)
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("save") { save() }
-                            .disabled(normalizedAddress == nil)
+                        Button("save", systemImage: "checkmark", action: save)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canSubmit)
                     }
                 }
         }
@@ -498,72 +506,303 @@ private struct CommentAPIServerEditorSheet: View {
     }
 
     private var formContent: some View {
-        Form {
-            Section {
-                TextField("comments_server_name_placeholder", text: $name)
-            } header: {
-                Text("comments_server_name")
+        ScrollView {
+            VStack(spacing: 16) {
+                card { addressSection }
+                card { authenticationSection }
+                card {
+                    headersSection
+                    Divider().padding(.leading, 40)
+                    CommentServerPalveniConnectSection(binding: $palveniConnect, address: addressDraft.address ?? "")
+                }
+                connectionTest
             }
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        #if os(iOS)
+        .background(Color(uiColor: .systemGroupedBackground))
+        #endif
+        .onChange(of: addressDraft) { invalidateProbe() }
+        .onChange(of: auth) { invalidateProbe() }
+        .onChange(of: headers.rows) { invalidateProbe() }
+        .onChange(of: palveniConnect) { invalidateProbe() }
+        .alert("credential_save_failed_title", isPresented: $saveFailed) {
+            Button("ok", role: .cancel) {}
+        }
+    }
 
-            Section {
-                TextField("comments_server_address_placeholder", text: $address)
-                    #if os(iOS)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .font(.body.monospaced())
-            } header: {
-                SettingsInfoHeader("comments_server_address") {
-                    Text("comments_server_address_hint")
+    private func card(@ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            #if os(macOS)
+            .pmCard(cornerRadius: 12, overOpaqueBackground: true)
+            #else
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            #endif
+    }
+
+    @ViewBuilder private var addressSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    addressTitle.fixedSize()
+                    Spacer(minLength: 0)
+                    schemePicker.frame(width: 146)
                 }
-            } footer: {
-                if showsInvalidAddress {
-                    Text("comments_server_invalid_address")
-                        .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 10) {
+                    addressTitle
+                    schemePicker
                 }
             }
-
-            Section {
-                TextField("comments_server_auth_placeholder", text: $authorization)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-            } header: {
-                SettingsInfoHeader("comments_server_auth") {
-                    Text("comments_server_auth_footer")
+            TextField("comments_server_address_placeholder", text: Binding(
+                get: { addressDraft.text }, set: { addressDraft.edit($0) }
+            ), axis: .vertical)
+            .focused($addressIsFocused)
+            .accessibilityLabel(Text("comments_server_address"))
+            .lineLimit(1...5)
+            .font(.callout)
+            .lineSpacing(3)
+            #if os(iOS)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
+            .environment(\.layoutDirection, .leftToRight)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if addressIsFocused || showsInvalidAddress {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(showsInvalidAddress ? AnyShapeStyle(.red) : AnyShapeStyle(.tint), lineWidth: 1.5)
+                        .allowsHitTesting(false)
                 }
             }
-
-            CommentServerPalveniConnectSection(binding: $palveniConnect, address: address)
-
-            Section {
-                Button {
-                    runProbe()
-                } label: {
-                    HStack {
-                        Text("comments_server_test")
-                        Spacer()
-                        if isProbing {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .disabled(player.currentSong == nil || normalizedAddress == nil || isProbing)
-
-                if let probeResult {
-                    probeResultText(probeResult)
-                        .font(.footnote)
-                }
-            } footer: {
-                if player.currentSong == nil {
-                    Text("comments_server_test_needs_song")
-                }
+            .contentShape(Rectangle())
+            .onTapGesture { addressIsFocused = true }
+            if showsInvalidAddress {
+                errorText("comments_server_invalid_address")
             }
         }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        fieldRow("comments_server_name") {
+            TextField("comments_server_name_placeholder", text: $name)
+        }
+    }
+
+    private var addressTitle: some View {
+        HStack(spacing: 10) {
+            CommentSettingSymbol(name: "link")
+            SettingsInfoHeader("comments_server_address") {
+                Text("comments_server_address_hint")
+            }
+            .font(.body.weight(.semibold))
+        }
+    }
+
+    private var schemePicker: some View {
+        Picker("source_address_transport", selection: $addressDraft.scheme) {
+            Text(verbatim: "HTTPS").tag(CommentServerAddressDraft.Scheme.https)
+            Text(verbatim: "HTTP").tag(CommentServerAddressDraft.Scheme.http)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+    }
+
+    private func fieldRow(_ title: LocalizedStringKey, @ViewBuilder field: () -> some View) -> some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                             : AnyLayout(HStackLayout(spacing: 16))
+        return layout {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            field()
+                .accessibilityLabel(Text(title))
+                .multilineTextAlignment(stacked ? .leading : .trailing)
+                .frame(minWidth: 96, maxWidth: .infinity)
+        }
+        .font(.callout)
+        .padding(.vertical, stacked ? 10 : 4)
+        .frame(minHeight: 46)
+    }
+
+    @ViewBuilder private var authenticationSection: some View {
+        Menu {
+            Picker("auth_method", selection: $auth.method) {
+                Text("comments_server_auth_none").tag(CommentServerAuthorizationDraft.Method.none)
+                Text(verbatim: "Authorization").tag(CommentServerAuthorizationDraft.Method.authorization)
+                Text("comments_server_auth_basic").tag(CommentServerAuthorizationDraft.Method.basic)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 10) {
+                CommentSettingSymbol(name: "key.fill")
+                Text("auth_method").font(.body.weight(.semibold))
+                Spacer(minLength: 0)
+                Group {
+                    switch auth.method {
+                    case .none: Text("comments_server_auth_none")
+                    case .authorization: Text(verbatim: "Authorization")
+                    case .basic: Text("comments_server_auth_basic")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        switch auth.method {
+        case .none:
+            EmptyView()
+        case .authorization:
+            Divider()
+            HStack(spacing: 10) {
+                #if os(iOS)
+                RevealableSecureField(title: "comments_server_auth", text: $auth.rawValue, textContentType: nil)
+                #else
+                RevealableSecureField(title: "comments_server_auth", text: $auth.rawValue)
+                #endif
+                SettingsInfoButton { Text("comments_server_auth_footer") }
+            }
+            .font(.callout)
+            .frame(minHeight: 48)
+        case .basic:
+            Divider()
+            fieldRow("username") {
+                TextField("", text: $auth.username)
+                    .textContentType(.username)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+            }
+            Divider()
+            fieldRow("password") {
+                RevealableSecureField(title: "", text: $auth.password)
+            }
+        }
+        if hasAuthorizationConflict {
+            errorText("comments_server_auth_conflict").padding(.bottom, 10)
+        } else if auth.method == .basic, !auth.username.isEmpty, !auth.password.isEmpty, !auth.isValid {
+            errorText("auth_username_password_invalid").padding(.bottom, 10)
+        }
+    }
+
+    private func errorText(_ key: LocalizedStringKey) -> some View {
+        Text(key).font(.footnote).foregroundStyle(.red)
+    }
+
+    private var headersSection: some View {
+        @Bindable var draft = headers
+        let names = headers.headers.map(\.name).joined(separator: ", ")
+        return CommentServerOption(
+            title: "custom_headers_title", symbol: "list.bullet.rectangle",
+            summary: names, hasError: !headers.isValid || hasAuthorizationConflict
+        ) {
+            ForEach($draft.rows) { $row in
+                headerFields($row)
+            }
+            HStack {
+                if headers.canAddRow {
+                    Button { headers.addRow() } label: {
+                        Label("custom_headers_add", systemImage: "plus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Spacer()
+                SettingsInfoButton { Text("custom_headers_footer") }
+            }
+            .frame(minHeight: 36)
+        }
+    }
+
+    private func headerFields(_ row: Binding<SourceCustomHeadersDraft.Row>) -> some View {
+        let id = row.wrappedValue.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                fieldRow("custom_header_name_placeholder") {
+                    TextField("", text: row.name)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                        .autocorrectionDisabled()
+                }
+                Button(role: .destructive) { headers.removeRow(id) } label: {
+                    Image(systemName: "minus.circle").frame(width: 28, height: 28)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("delete"))
+            }
+            Divider()
+            fieldRow("custom_header_value_placeholder") {
+                #if os(iOS)
+                RevealableSecureField(title: "", text: row.value, textContentType: nil)
+                #else
+                RevealableSecureField(title: "", text: row.value)
+                #endif
+            }
+            if let violation = headers.violation(for: id) {
+                errorText(LocalizedStringKey(violation.localizationKey)).padding(.bottom, 10)
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var connectionTest: some View {
+        let available = player.currentSong != nil && canSubmit
+        return VStack(spacing: 8) {
+            Button(action: runProbe) {
+                HStack(spacing: 8) {
+                    if isProbing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "waveform")
+                    }
+                    Text("comments_server_test")
+                }
+                .font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(.foreground.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(available ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .disabled(!available || isProbing)
+            if let probeResult {
+                probeResultText(probeResult).font(.footnote)
+            } else if player.currentSong == nil {
+                Text("comments_server_test_needs_song")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func invalidateProbe() {
+        probeTask?.cancel()
+        isProbing = false
+        probeResult = nil
     }
 
     @ViewBuilder
@@ -589,12 +828,13 @@ private struct CommentAPIServerEditorSheet: View {
     }
 
     private func runProbe() {
-        guard let song = player.currentSong, let normalized = normalizedAddress else { return }
+        guard canSubmit, let song = player.currentSong, let normalized = addressDraft.address else { return }
         let server = CommentAPIServer(
             id: original?.id ?? UUID().uuidString,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             address: normalized,
-            authorization: trimmedAuthorization,
+            authorization: auth.authorization,
+            customHeaders: headers.headers,
             palveniConnect: palveniConnect
         )
         let query = SongCommentQuery(song: song)
@@ -610,30 +850,92 @@ private struct CommentAPIServerEditorSheet: View {
     }
 
     private func save() {
-        guard let normalized = normalizedAddress else { return }
+        guard canSubmit, let normalized = addressDraft.address else { return }
         let saved: Bool
         if let original {
             saved = store.update(
                 id: original.id,
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization,
+                authorization: auth.authorization,
+                customHeaders: headers.headers,
                 palveniConnect: palveniConnect
             )
         } else {
             saved = store.add(
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization,
+                authorization: auth.authorization,
+                customHeaders: headers.headers,
                 palveniConnect: palveniConnect
             )
         }
-        if saved { close() }
+        if saved { close() } else { saveFailed = true }
     }
 
     private func close() {
         probeTask?.cancel()
         dismiss()
+    }
+}
+
+struct CommentSettingSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.subheadline.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .foregroundStyle(.tint)
+            .frame(width: 30, height: 30)
+            .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityHidden(true)
+    }
+}
+
+struct CommentServerOption<Content: View>: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let summary: String
+    var hasError = false
+    @ViewBuilder let content: () -> Content
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                CommentSettingSymbol(name: symbol)
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                if hasError {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                } else if !expanded && !summary.isEmpty {
+                    Text(verbatim: summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(Text(expanded ? "library_release_date_expanded" : "library_release_date_collapsed"))
+        if expanded {
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .font(.callout)
+                .padding(.bottom, 10)
+        }
     }
 }
 

@@ -46,8 +46,12 @@ enum LANSettingsExporter {
                 guard defaults.object(forKey: key) != nil else { continue }
                 let settings = CommentAPIServerSettings.load(defaults: defaults)
                 for server in settings.hydratingCredentials().servers {
-                    guard let authorization = server.authorization, !authorization.isEmpty else { continue }
-                    secrets[CommentAPIServerCredentialStore.account(for: server.id)] = authorization
+                    if let authorization = server.authorization, !authorization.isEmpty {
+                        secrets[CommentAPIServerCredentialStore.account(for: server.id)] = authorization
+                    }
+                    if let headers = SourceCustomHeaders.encode(server.customHeaders) {
+                        secrets[CommentAPIServerCredentialStore.headersAccount(for: server.id)] = headers
+                    }
                 }
                 if let encoded = try? JSONEncoder().encode(settings.strippingCredentials()) {
                     bundle.values[key] = LANSettingsBundle.encodeValue(encoded)

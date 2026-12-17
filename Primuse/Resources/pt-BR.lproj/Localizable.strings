@@ -8376,9 +8376,12 @@
 "comments_server_name" = "Nome";
 "comments_server_name_placeholder" = "Opcional";
 "comments_server_address" = "URL do endpoint";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Suporta parâmetros de consulta ou espaços reservados como {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}} e {{limit}}.";
-"comments_server_invalid_address" = "O endereço deve começar com http:// ou https://";
+"comments_server_invalid_address" = "Insira um domínio, endereço IP ou URL completo válido.";
+"comments_server_auth_none" = "Nenhuma";
+"comments_server_auth_basic" = "Usuário e senha (Basic)";
+"comments_server_auth_conflict" = "Configure Authorization em apenas um lugar.";
 "comments_server_auth" = "Cabeçalho Authorization";
 "comments_server_auth_placeholder" = "Opcional";
 "comments_server_auth_footer" = "Enviado no cabeçalho Authorization e armazenado com segurança nas Chaves.";

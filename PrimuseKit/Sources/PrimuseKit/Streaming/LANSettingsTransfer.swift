@@ -187,7 +187,7 @@ public enum LANSettingsTransferPolicy {
         valueCategories[key]
     }
 
-    /// 秘密只认这几类钥匙串账户:自定义刮削源的 Cookie、歌词 API 服务的 Authorization、
+    /// 秘密只认这几类钥匙串账户:自定义刮削源的 Cookie、歌词与评论 API 服务的请求头、
     /// AI 服务商密钥、百度翻译的 APP ID 与密钥、听歌记录账号。源凭据走 `CredentialBundle`,
     /// 本机专用的中继凭据等一概不在其列。
     public static func category(forSecretAccount account: String) -> LANSettingsCategory? {
@@ -199,9 +199,11 @@ public enum LANSettingsTransferPolicy {
            account.count > "lyrics.apiServer.".count + ".authorization".count {
             return .lyricsServers
         }
-        if account.hasPrefix("comments.apiServer."), account.hasSuffix(".authorization"),
-           account.count > "comments.apiServer.".count + ".authorization".count {
-            return .commentServers
+        if account.hasPrefix("comments.apiServer.") {
+            for suffix in [".authorization", ".headers"]
+            where account.hasSuffix(suffix) && account.count > "comments.apiServer.".count + suffix.count {
+                return .commentServers
+            }
         }
         if account.hasPrefix("ai.provider."), account.hasSuffix(".apiKey"),
            account.count > "ai.provider.".count + ".apiKey".count {

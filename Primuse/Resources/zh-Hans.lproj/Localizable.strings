@@ -8563,9 +8563,12 @@
 "comments_server_name" = "名称";
 "comments_server_name_placeholder" = "可选";
 "comments_server_address" = "接口地址";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "支持自动附带查询参数，或使用 {{title}}、{{artist}}、{{album}}、{{duration}}、{{sort}}、{{page}}、{{limit}} 占位符。";
-"comments_server_invalid_address" = "地址需要以 http:// 或 https:// 开头";
+"comments_server_invalid_address" = "请输入有效的域名、IP 或完整网址";
+"comments_server_auth_none" = "无";
+"comments_server_auth_basic" = "账号密码（Basic）";
+"comments_server_auth_conflict" = "请只在一处设置 Authorization。";
 "comments_server_auth" = "Authorization 请求头";
 "comments_server_auth_placeholder" = "可选";
 "comments_server_auth_footer" = "填写后会原样作为 Authorization 请求头发送，并仅保存在钥匙串中。";

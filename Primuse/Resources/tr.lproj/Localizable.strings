@@ -8376,9 +8376,12 @@
 "comments_server_name" = "Ad";
 "comments_server_name_placeholder" = "İsteğe bağlı";
 "comments_server_address" = "Uç Nokta URL'si";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Sorgu parametrelerini veya {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}}, {{limit}} yer tutucularını destekler.";
-"comments_server_invalid_address" = "Adres http:// veya https:// ile başlamalıdır";
+"comments_server_invalid_address" = "Geçerli bir alan adı, IP adresi veya tam URL girin.";
+"comments_server_auth_none" = "Yok";
+"comments_server_auth_basic" = "Kullanıcı adı ve parola (Basic)";
+"comments_server_auth_conflict" = "Authorization değerini yalnızca bir yerde ayarlayın.";
 "comments_server_auth" = "Authorization Üst Bilgisi";
 "comments_server_auth_placeholder" = "İsteğe bağlı";
 "comments_server_auth_footer" = "Authorization üst bilgisi olarak gönderilir ve Anahtar Zinciri'nde güvenli biçimde saklanır.";

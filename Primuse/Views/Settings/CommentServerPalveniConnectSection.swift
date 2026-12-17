@@ -6,7 +6,6 @@ import SwiftUI
 /// 评论请求就经隧道发到这个服务,地址里的路径和参数照用。没登录或隧道此刻连不上时照评论地址直接连。
 ///
 /// 比音乐源那一节轻:不按服务类型筛选,没有「显示全部服务」的弹框,也不排线路先后。
-/// iOS 上挂在 Section 上的修饰符会分到每一行,刷新节点只挂在第一行上(见 `PalveniConnectSourceBindingSection`)。
 struct CommentServerPalveniConnectSection: View {
     @Binding var binding: PalveniConnectBinding?
     /// 表单里正在填的评论地址:选服务时照它的协议决定经隧道用不用 HTTPS。
@@ -15,7 +14,10 @@ struct CommentServerPalveniConnectSection: View {
     private var service: PalveniConnectService { .shared }
 
     var body: some View {
-        Section {
+        CommentServerOption(
+            title: "palveni_connect_title", symbol: "point.3.connected.trianglepath.dotted",
+            summary: binding?.displayDescription ?? ""
+        ) {
             if service.isSignedIn {
                 nodeRows
                 if let binding, !isListed(binding) {
@@ -35,12 +37,14 @@ struct CommentServerPalveniConnectSection: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            if binding != nil {
-                Button("palveni_connect_source_remove", role: .destructive) { self.binding = nil }
-            }
-        } header: {
-            SettingsInfoHeader("palveni_connect_title") {
-                Text("comments_server_connect_footer")
+            if binding != nil || service.isSignedIn {
+                HStack {
+                    if binding != nil {
+                        Button("palveni_connect_source_remove", role: .destructive) { self.binding = nil }
+                    }
+                    Spacer()
+                    SettingsInfoButton { Text("comments_server_connect_footer") }
+                }
             }
         }
     }

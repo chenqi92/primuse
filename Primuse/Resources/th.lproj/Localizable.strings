@@ -8376,9 +8376,12 @@
 "comments_server_name" = "ชื่อ";
 "comments_server_name_placeholder" = "ไม่บังคับ";
 "comments_server_address" = "URL ปลายทาง";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "รองรับพารามิเตอร์คิวรีหรือตัวแปร {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}} และ {{limit}}";
-"comments_server_invalid_address" = "ที่อยู่ต้องขึ้นต้นด้วย http:// หรือ https://";
+"comments_server_invalid_address" = "ป้อนโดเมน ที่อยู่ IP หรือ URL แบบเต็มที่ถูกต้อง";
+"comments_server_auth_none" = "ไม่มี";
+"comments_server_auth_basic" = "ชื่อผู้ใช้และรหัสผ่าน (Basic)";
+"comments_server_auth_conflict" = "ตั้งค่า Authorization เพียงจุดเดียว";
 "comments_server_auth" = "ส่วนหัว Authorization";
 "comments_server_auth_placeholder" = "ไม่บังคับ";
 "comments_server_auth_footer" = "ส่งเป็นส่วนหัว Authorization และจัดเก็บอย่างปลอดภัยในพวงกุญแจ";

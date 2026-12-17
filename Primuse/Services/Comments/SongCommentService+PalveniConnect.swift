@@ -11,28 +11,29 @@ extension SongCommentService {
         server: CommentAPIServer,
         session: URLSession
     ) async throws -> (Data, URLResponse) {
+        let delegate = server.hasCredentials ? CommentRedirectDelegate(server: server) : nil
         guard let originalURL = request.url, let binding = server.usablePalveniConnectBinding else {
-            return try await session.data(for: request)
+            return try await session.data(for: request, delegate: delegate)
         }
         for attempt in 0..<2 {
             guard let port = await tunnelPort(for: binding),
                   let tunneledURL = CommentAPIServerPolicy.tunneledRequestURL(originalURL, binding: binding, port: port)
             else {
-                return try await session.data(for: request)
+                return try await session.data(for: request, delegate: delegate)
             }
             var routed = request
             routed.url = tunneledURL
             let tlsSession = tunnelTLSSession(originalURL: originalURL, tunneledURL: tunneledURL, binding: binding)
             defer { tlsSession?.finishTasksAndInvalidate() }
             do {
-                return try await (tlsSession ?? session).data(for: routed)
+                return try await (tlsSession ?? session).data(for: routed, delegate: delegate)
             } catch {
                 guard attempt == 0, PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(error) else { throw error }
                 plog("💬 [CommentsAPI] Palveni Connect loopback listener was gone; reopening")
                 await PalveniConnectEndpointPool.shared.invalidateLoopbackPort(port, for: binding)
             }
         }
-        return try await session.data(for: request)
+        return try await session.data(for: request, delegate: delegate)
     }
 
     /// 此刻登录着绑定所在的控制端、节点没说不在线时开隧道(或复用已开的),拿本机回环端口。
@@ -67,5 +68,33 @@ extension SongCommentService {
             ),
             delegateQueue: nil
         )
+    }
+}
+
+/// 以实际发出请求的端点为准（可能是隧道端口），跨站跳转不携带评论凭据。
+final class CommentRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let fields: [String]
+
+    init(server: CommentAPIServer) {
+        fields = ["Authorization"] + server.customHeaders.map(\.name)
+    }
+
+    func redirected(_ request: URLRequest, from previous: URLRequest?) -> URLRequest {
+        var next = request
+        let allowed = previous?.url.map { HTTPRedirectSecurityPolicy.allows(from: $0, to: request.url) } ?? false
+        for field in fields {
+            next.setValue(allowed ? previous?.value(forHTTPHeaderField: field) : nil, forHTTPHeaderField: field)
+        }
+        return next
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(redirected(request, from: task.currentRequest))
     }
 }

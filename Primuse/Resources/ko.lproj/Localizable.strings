@@ -8470,9 +8470,12 @@
 "comments_server_name" = "이름";
 "comments_server_name_placeholder" = "선택 사항";
 "comments_server_address" = "엔드포인트 URL";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "쿼리 매개변수 자동 추가 또는 {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}}, {{limit}} 자리 표시자를 지원합니다.";
-"comments_server_invalid_address" = "주소는 http:// 또는 https://로 시작해야 합니다";
+"comments_server_invalid_address" = "유효한 도메인, IP 주소 또는 전체 URL을 입력하세요.";
+"comments_server_auth_none" = "없음";
+"comments_server_auth_basic" = "사용자 이름 및 암호(Basic)";
+"comments_server_auth_conflict" = "Authorization은 한 곳에서만 설정하세요.";
 "comments_server_auth" = "Authorization 헤더";
 "comments_server_auth_placeholder" = "선택 사항";
 "comments_server_auth_footer" = "Authorization 요청 헤더로 전송되며 키체인에 안전하게 저장됩니다.";

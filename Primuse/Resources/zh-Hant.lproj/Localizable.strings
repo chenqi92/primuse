@@ -8447,9 +8447,12 @@
 "comments_server_name" = "名稱";
 "comments_server_name_placeholder" = "選填";
 "comments_server_address" = "介面網址";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "支援自動附加查詢參數，或使用 {{title}}、{{artist}}、{{album}}、{{duration}}、{{sort}}、{{page}}、{{limit}} 預留位置。";
-"comments_server_invalid_address" = "網址必須以 http:// 或 https:// 開頭";
+"comments_server_invalid_address" = "請輸入有效的網域、IP 或完整網址";
+"comments_server_auth_none" = "無";
+"comments_server_auth_basic" = "帳號密碼（Basic）";
+"comments_server_auth_conflict" = "請只在一處設定 Authorization。";
 "comments_server_auth" = "Authorization 標頭";
 "comments_server_auth_placeholder" = "選填";
 "comments_server_auth_footer" = "填寫後將原樣作為 Authorization 標頭傳送，並安全儲存於鑰匙圈。";

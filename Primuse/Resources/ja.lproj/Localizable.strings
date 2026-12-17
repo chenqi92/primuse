@@ -8471,9 +8471,12 @@
 "comments_server_name" = "名前";
 "comments_server_name_placeholder" = "任意";
 "comments_server_address" = "エンドポイント URL";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "クエリパラメータの自動付与、または {{title}}、{{artist}}、{{album}}、{{duration}}、{{sort}}、{{page}}、{{limit}} プレースホルダに対応します。";
-"comments_server_invalid_address" = "URL は http:// または https:// で始まる必要があります";
+"comments_server_invalid_address" = "有効なドメイン、IPアドレス、または完全なURLを入力してください。";
+"comments_server_auth_none" = "なし";
+"comments_server_auth_basic" = "ユーザー名とパスワード（Basic）";
+"comments_server_auth_conflict" = "Authorization は 1 か所だけで設定してください。";
 "comments_server_auth" = "Authorization ヘッダ";
 "comments_server_auth_placeholder" = "任意";
 "comments_server_auth_footer" = "Authorization リクエストヘッダとして送信され、キーチェーンに安全に保存されます。";

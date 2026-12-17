@@ -223,6 +223,95 @@ final class SongCommentServiceTests: XCTestCase {
         }
     }
 
+    func testBasicAndCustomHeadersAreSentForProbeFirstPageAndPagination() async throws {
+        let host = "comments-\(UUID().uuidString.lowercased()).invalid"
+        let recorder = CommentRequestRecorder()
+        let session = makeMockSession(host: host) { request in
+            recorder.record(request)
+            guard request.value(forHTTPHeaderField: "Authorization") == "Basic dXNlcjpwYXNz",
+                  request.value(forHTTPHeaderField: "X-API-Key") == "demo",
+                  request.value(forHTTPHeaderField: "X-Client") == "phone" else { return (401, Data(), [:]) }
+            return (200, Data(#"{"total":1,"comments":[{"id":"1","content":"ok"}]}"#.utf8), [:])
+        }
+        defer { session.invalidateAndCancel() }
+        var auth = CommentServerAuthorizationDraft()
+        auth.method = .basic
+        auth.username = "user"
+        auth.password = "pass"
+        var server = CommentAPIServer(
+            address: "https://\(host)/comments",
+            authorization: auth.authorization,
+            customHeaders: [.init(name: "X-API-Key", value: "demo"), .init(name: "X-Client", value: "phone")]
+        )
+        let query = SongCommentQuery(song: sampleSong())
+        let result = await SongCommentService.probe(server: server, query: query, session: session)
+        XCTAssertEqual(result, .found(total: 1, loadedCount: 1))
+        let service = SongCommentService(session: session)
+        let first = try await service.fetchFirstPage(query: query, servers: [server])
+        XCTAssertEqual(first?.page.visibleCount, 1)
+        let second = try await service.fetchNextPage(server: server, query: query, sort: .hot, page: 2, cursor: nil)
+        XCTAssertEqual(second.visibleCount, 1)
+        XCTAssertEqual(recorder.count, 3)
+        server.customHeaders[0].value = "changed"
+        do {
+            _ = try await service.fetchFirstPage(query: query, servers: [server])
+            XCTFail("An authenticated cache entry must not be reused after credentials change")
+        } catch SongCommentClientError.httpStatus(401) {}
+        XCTAssertEqual(recorder.count, 4)
+        server.customHeaders.append(.init(name: "authorization", value: "duplicate"))
+        let invalid = await SongCommentService.probe(server: server, query: query, session: session)
+        guard case .failed = invalid else { return XCTFail("Expected a validation error") }
+        XCTAssertEqual(recorder.count, 4)
+    }
+
+    func testRedirectKeepsCommentCredentialsOnlyOnTheConfiguredEndpoint() throws {
+        let server = CommentAPIServer(
+            address: "https://api.example.com/comments", authorization: "Bearer demo",
+            customHeaders: [.init(name: "X-Token", value: "key")]
+        )
+        let policy = CommentRedirectDelegate(server: server)
+        var original = URLRequest(url: try XCTUnwrap(URL(string: server.address)))
+        original.setValue(server.authorization, forHTTPHeaderField: "Authorization")
+        original.setValue("key", forHTTPHeaderField: "X-Token")
+        let same = URLRequest(url: try XCTUnwrap(URL(string: "https://api.example.com/other")))
+        let next = policy.redirected(same, from: original)
+        XCTAssertEqual(next.value(forHTTPHeaderField: "Authorization"), server.authorization)
+        XCTAssertEqual(next.value(forHTTPHeaderField: "X-Token"), "key")
+        for destination in ["https://elsewhere.example.com", "http://api.example.com", "https://api.example.com:8080"] {
+            var proposed = original
+            proposed.url = try XCTUnwrap(URL(string: destination))
+            let stripped = policy.redirected(proposed, from: original)
+            XCTAssertNil(stripped.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(stripped.value(forHTTPHeaderField: "X-Token"))
+        }
+    }
+
+    func testCredentialEditsRetainLegacyAuthorizationAndRollbackFailedWrites() throws {
+        typealias Credentials = CommentAPIServerCredentialStore
+        let original = CommentAPIServer(address: "http://nas:3000/api?title={{title}}")
+        let oldAccount = "comments.apiServer.\(original.id).authorization"
+        var secrets = [oldAccount: "Bearer legacy"]
+        let read = { (key: String) in secrets[key] }
+        let write = { (value: String?, key: String) in secrets[key] = value; return true }
+        let old = Credentials.hydrating(original, read: read)
+        XCTAssertEqual(old.authorization, "Bearer legacy")
+        var updated = old
+        updated.customHeaders = [.init(name: "X-Token", value: "test-key")]
+        XCTAssertTrue(Credentials.save(updated, replacing: old, write: write))
+        XCTAssertEqual(Credentials.hydrating(original, read: read), updated)
+        var replacement = updated
+        replacement.authorization = "Basic dXNlcjpwYXNz"
+        replacement.customHeaders = []
+        XCTAssertFalse(Credentials.save(replacement, replacing: updated) { value, key in
+            key != oldAccount && write(value, key)
+        })
+        XCTAssertEqual(Credentials.hydrating(original, read: read), updated)
+        XCTAssertTrue(Credentials.save(replacement, replacing: updated, write: write))
+        XCTAssertEqual(Credentials.hydrating(original, read: read), replacement)
+        XCTAssertTrue(Credentials.save(original, replacing: replacement, write: write))
+        XCTAssertTrue(secrets.isEmpty)
+    }
+
     /// 选了 Palveni Connect 服务、但这台设备没登录绑定所在的控制端时,照评论地址直接发,不报错。
     func testPalveniConnectBoundServerFallsBackToItsAddressWhenTheTunnelIsUnavailable() async throws {
         let host = "comments-connect-\(UUID().uuidString.lowercased()).local"
@@ -281,11 +370,14 @@ final class SongCommentServiceTests: XCTestCase {
             name: "Self Hosted",
             address: "https://comments.example.com/api",
             authorization: "Bearer super-secret-value",
+            customHeaders: [.init(name: "X-Token", value: "hidden-header")],
             isEnabled: true
         )
         CommentAPIServerSettings(servers: [server]).save(defaults: defaults)
         let persistedBlob = try XCTUnwrap(defaults.data(forKey: CommentAPIServerSettings.defaultsKey))
         XCTAssertFalse(String(decoding: persistedBlob, as: UTF8.self).contains("super-secret-value"))
+        XCTAssertFalse(String(decoding: persistedBlob, as: UTF8.self).contains("hidden-header"))
+        XCTAssertFalse(CommentAPIServerSettings(servers: [server]).strippingCredentials().servers[0].hasCredentials)
 
         // Inject a legacy blob with embedded secret and verify OfflineSettingsBackupService strips it both ways.
         let legacyWithSecret = try JSONSerialization.data(withJSONObject: [
@@ -403,6 +495,66 @@ final class SongCommentServiceTests: XCTestCase {
     // MARK: - iOS Zero-Footprint Editor Gate & Live SwiftUI Rendering Verification
 
     #if os(iOS)
+    func testCommentServerEditorRestoresHTTPAndSecureFields() async throws {
+        let store = CommentAPIServerStore(defaults: makeDefaults(), registersCloudSync: false)
+        let server = CommentAPIServer(
+            name: "Home", address: "http://nas:8080/comments?track={{title}}&by={{artist}}",
+            authorization: "Basic dXNlcjpwYXNz",
+            customHeaders: [.init(name: "X-API-Key", value: "demo")]
+        )
+        let editor = CommentAPIServerEditorSheet(original: server, store: store, player: AppServices.shared.playerService)
+            .tint(AppServices.shared.themeService.uiAccentColor)
+        let controller = UIHostingController(rootView: editor)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.rootViewController = controller
+        let prior = scene.keyWindow
+        window.makeKeyAndVisible()
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            prior?.makeKey()
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        window.layoutIfNeeded()
+        func descendants(_ view: UIView) -> [UIView] {
+            [view] + view.subviews.flatMap { descendants($0) }
+        }
+        let views = descendants(controller.view)
+        let fields = views.compactMap { $0 as? UITextField }
+        XCTAssertTrue(fields.contains { $0.text == "user" })
+        XCTAssertTrue(fields.contains { $0.isSecureTextEntry && $0.text == "pass" })
+        let addresses = views.compactMap { ($0 as? UITextView)?.text } + fields.compactMap(\.text)
+        XCTAssertTrue(addresses.contains("nas:8080/comments?track={{title}}&by={{artist}}"))
+        XCTAssertFalse(fields.contains { $0.text == "X-API-Key" })
+        func snapshot(_ name: String) throws {
+            guard let path = ProcessInfo.processInfo.environment["PRIMUSE_COMMENT_PREVIEW_DIR"] else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let file = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name)
+            try image.pngData()?.write(to: file)
+        }
+        try snapshot("comments-editor.png")
+        let headerButton = try XCTUnwrap(AccessibilityTreeForTests.first(in: window) {
+            $0.accessibilityTraits.contains(.button)
+                && $0.accessibilityLabel?.contains(String(localized: "custom_headers_title")) == true
+        })
+        XCTAssertTrue(headerButton.accessibilityActivate())
+        for _ in 0..<20 {
+            if descendants(controller.view).contains(where: { ($0 as? UITextField)?.text == "X-API-Key" }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        window.layoutIfNeeded()
+        let expanded = descendants(controller.view).compactMap { $0 as? UITextField }
+        XCTAssertTrue(expanded.contains { $0.text == "X-API-Key" })
+        XCTAssertTrue(expanded.contains { $0.isSecureTextEntry && $0.text == "demo" })
+        if ProcessInfo.processInfo.environment["PRIMUSE_COMMENT_PREVIEW_DIR"] != nil {
+            try await Task.sleep(for: .milliseconds(500))
+            try snapshot("comments-editor-headers.png")
+        }
+    }
+
     func testZeroFootprintEditorGateAndLiveSwiftUIRendering() async throws {
         // 1. Verify NowPlayingControlAction & NowPlayingMenuItem gate follows CommentAPIServerStore.shared
         //    or the 「评分与评论」 switch (own comments open the comments page without a server).

@@ -8376,9 +8376,12 @@
 "comments_server_name" = "नाम";
 "comments_server_name_placeholder" = "वैकल्पिक";
 "comments_server_address" = "एंडपॉइंट URL";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "क्वेरी पैरामीटर या {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}}, {{limit}} प्लेसहोल्डर समर्थित हैं।";
-"comments_server_invalid_address" = "पता http:// या https:// से शुरू होना चाहिए";
+"comments_server_invalid_address" = "मान्य डोमेन, IP पता या पूरा URL दर्ज करें।";
+"comments_server_auth_none" = "कोई नहीं";
+"comments_server_auth_basic" = "यूज़रनेम और पासवर्ड (Basic)";
+"comments_server_auth_conflict" = "Authorization को केवल एक जगह सेट करें।";
 "comments_server_auth" = "Authorization हेडर";
 "comments_server_auth_placeholder" = "वैकल्पिक";
 "comments_server_auth_footer" = "Authorization हेडर के रूप में भेजा जाता है और कीचेन में सुरक्षित रहता है।";

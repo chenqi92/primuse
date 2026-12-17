@@ -8470,9 +8470,12 @@
 "comments_server_name" = "Nom";
 "comments_server_name_placeholder" = "Facultatif";
 "comments_server_address" = "URL du point de terminaison";
-"comments_server_address_placeholder" = "https://example.com/comments";
+"comments_server_address_placeholder" = "example.com/comments";
 "comments_server_address_hint" = "Prend en charge les paramètres de requête ou les variables {{title}}, {{artist}}, {{album}}, {{duration}}, {{sort}}, {{page}} et {{limit}}.";
-"comments_server_invalid_address" = "L'adresse doit commencer par http:// ou https://";
+"comments_server_invalid_address" = "Saisissez un domaine, une adresse IP ou une URL complète valide.";
+"comments_server_auth_none" = "Aucune";
+"comments_server_auth_basic" = "Identifiant et mot de passe (Basic)";
+"comments_server_auth_conflict" = "Ne définissez Authorization qu’à un seul endroit.";
 "comments_server_auth" = "En-tête Authorization";
 "comments_server_auth_placeholder" = "Facultatif";
 "comments_server_auth_footer" = "Envoyé dans l'en-tête Authorization et enregistré de manière sécurisée dans le trousseau.";

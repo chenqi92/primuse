@@ -115,6 +115,7 @@ actor SongCommentService {
 
     static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 20
         return URLSession(configuration: config)
@@ -148,11 +149,7 @@ actor SongCommentService {
 
         let cacheKey = CacheKey(songID: query.songID, serverID: preferredServerID, sort: sort)
         if !forceRefresh, let cached = cachedResult(for: cacheKey) {
-            // 确保命中的缓存源仍在当前启用列表中且地址未改。
-            if candidates.contains(where: {
-                $0.id == cached.server.id && $0.address == cached.server.address
-                    && $0.palveniConnect == cached.server.palveniConnect
-            }) {
+            if candidates.contains(cached.server) {
                 return cached
             }
         }
@@ -283,12 +280,20 @@ actor SongCommentService {
             return .failed(SongCommentClientError.invalidAddress)
         }
 
+        let server = authorizationSource == .draft ? server : CommentAPIServerCredentialStore.hydrating(server)
+        guard server.hasValidHeaders else {
+            return .failed(SongCommentClientError.network(String(localized: "error_authentication_failed")))
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("application/json, */*;q=0.8", forHTTPHeaderField: "Accept")
         request.setValue("Primuse/1.0 (Comment API Client)", forHTTPHeaderField: "User-Agent")
-        if let authorization = Self.resolvedAuthorization(for: server, source: authorizationSource) {
+        if let authorization = server.authorization?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !authorization.isEmpty {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        for header in server.customHeaders {
+            request.setValue(SourceCustomHeaders.trimmedValue(header.value), forHTTPHeaderField: header.name)
         }
 
         do {
@@ -343,23 +348,6 @@ actor SongCommentService {
             let evicted = cacheOrder.removeFirst()
             cache.removeValue(forKey: evicted)
         }
-    }
-
-    private static func resolvedAuthorization(
-        for server: CommentAPIServer,
-        source: AuthorizationSource
-    ) -> String? {
-        let raw: String?
-        switch source {
-        case .keychain:
-            raw = CommentAPIServerCredentialStore.authorization(for: server.id) ?? server.authorization
-        case .draft:
-            raw = server.authorization
-        }
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private static func isCancellation(_ error: any Error) -> Bool {
