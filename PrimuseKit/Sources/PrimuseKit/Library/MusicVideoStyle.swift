@@ -76,10 +76,25 @@ public struct MusicVideoClassification: Equatable, Sendable {
         case script
     }
 
+    /// 归不进任何曲风时卡在哪一步。只进日志:看得出该补文件名的写法、补同义词,还是曲库里就没有依据。
+    public enum StyleGap: String, Sendable {
+        /// 文件名、标签里看不出艺人。
+        case unnamedArtist
+        /// 曲库里没有这位艺人的歌。
+        case unknownArtist
+        /// 有这位艺人的歌,都没写流派。
+        case untagged
+        /// 写了流派,一个也认不出。
+        case unreadGenre
+        /// 认得出的流派太杂,说不准。
+        case mixed
+    }
+
     public var styles: [MusicVideoStyle]
     public var styleEvidence: Evidence?
     public var region: MusicVideoRegion?
     public var regionEvidence: Evidence?
+    public var styleGap: StyleGap?
 
     public init(
         styles: [MusicVideoStyle] = [], styleEvidence: Evidence? = nil,

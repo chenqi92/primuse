@@ -63,7 +63,7 @@ struct MusicGenreVocabularyTests {
 
     @Test("A long keyword list only counts the entries that are genre names")
     func keywordLists() {
-        let keywords = "周杰伦, 告白气球, 翻唱, 弹钢琴的人, 爵士春秋, 4K, 华语流行, 说唱"
+        let keywords = "陈试声, 某首歌, 翻唱, 弹钢琴的人, 爵士猫咪, 4K, 华语流行, 说唱"
         #expect(styles(keywords) == [.pop, .hipHop])
         #expect(styles("Folk; Rock; Pop; Jazz; Blues; Latin").count == 3)
     }
@@ -76,9 +76,9 @@ struct MusicGenreVocabularyTests {
         #expect(meaning("中国摇滚现场")?.region == .chinese)
         #expect(meaning("欧美MV合集")?.region == .western)
         #expect(meaning("K-Pop MV 2023")?.region == .korean)
-        #expect(meaning("爵士春秋") == nil)
-        #expect(meaning("Rock and Roll Circus") == nil)
-        #expect(meaning("周杰伦") == nil)
+        #expect(meaning("爵士猫咪") == nil)
+        #expect(meaning("Rock and Roll Bakery") == nil)
+        #expect(meaning("陈试声") == nil)
         #expect(meaning("MV") == nil)
         #expect(MusicGenreVocabulary.meaning(ofLabel: "钢琴版", ignoringArrangements: true) == nil)
     }

@@ -7,8 +7,8 @@ extension LibraryCatalog {
     /// 再算一遍就是新的。
     ///
     /// 只看可见的音乐,至多 `LibraryScale.maxMaterializedRows` 支。不整库扫描:同一首歌按 `song_match` 找(键刚换过、
-    /// 还没验证完时可能漏几首,漏了就看艺人),艺人的歌按 `songArtistLookup` 汇总。读文件名是纯计算,比查库重,放在两次
-    /// 读之间、不占着读连接;两次读之间歌变了,至多这一次少认几支,目录变了调用方会再算。
+    /// 还没验证完时可能漏几首,漏了就看艺人),艺人的歌按 `songArtistLookup` 汇总;艺人名单流式过一遍,认写法不同的同一位。
+    /// 读文件名是纯计算,比查库重,放在两次读之间、不占着读连接;两次读之间歌变了,至多这一次少认几支,目录变了调用方会再算。
     public func musicVideoClassifications(
         rowids: some Collection<Int32>, file: StaticString = #fileID, line: UInt = #line
     ) throws -> [String: MusicVideoClassification] {
@@ -42,8 +42,9 @@ private struct MusicVideoClassificationRun {
         let rowid: Int32
         let id: String
         var evidence = MusicVideoEvidence()
-        /// 文件名、文件夹里可能的艺人名。
-        var artistNames: [String] = []
+        /// 文件名、文件夹里可能的艺人名,一组是同一位的几种写法;写明了的在前,猜的在后。
+        var artistGroups: [[String]] = []
+        var namesArtist = false
         /// 几条读法:歌名的匹配键与艺人的归一写法。
         var readings: [(titleKeys: [String], artistTokens: Set<String>)] = []
         /// 还要不要到曲库里找依据。
@@ -64,6 +65,7 @@ private struct MusicVideoClassificationRun {
     private var meanings: [String: MusicGenreMeaning] = [:]
 
     private static let sameSongLimit = 6
+    private static let otherSpellingLimit = 3
     private static let visibleMusic = "+s.kind = 0 AND +s.sourceKey NOT IN (SELECT key FROM source WHERE enabled = 0)"
 
     private mutating func meaning(ofTag genre: String?) -> MusicGenreMeaning {
@@ -116,7 +118,8 @@ private struct MusicVideoClassificationRun {
         let clues = MusicVideoNameReader.clues(fileName: row.fileName, title: row.title, artist: row.artist, folders: folders)
         video.needsLibrary = true
         video.hasArtist = row.artist.map { !$0.isEmpty && !PlaceholderArtistPolicy.isPlaceholder($0) } ?? false
-        video.artistNames = clues.artists
+        video.artistGroups = clues.artistGroups + clues.guessedArtists.map { [$0] }
+        video.namesArtist = !clues.artistGroups.isEmpty
         video.evidence.note = clues.note
         video.evidence.text = clues.text
         video.evidence.folders = folders.compactMap { MusicGenreVocabulary.meaning(ofLabel: $0) }
@@ -206,31 +209,78 @@ private struct MusicVideoClassificationRun {
             while let row = try rows.next() { refsByRowid[try LibraryCatalog.rowid32(row[0]), default: []].append(row[1]) }
         }
 
-        // 文件名、文件夹里可能的艺人名:繁简各找一遍。
-        var idsByName: [String: [String]] = [:]
+        // 文件名、文件夹里可能的艺人名。
+        var names = Set<String>()
+        for index in pending { names.formUnion(videos[index].artistGroups.joined()) }
+        let sameName = try Self.artistRefs(named: names, in: db)
+        let otherSpellings = try Self.artistRefs(spelledLike: names, in: db)
+
+        var candidates: [Int: [[Int64]]] = [:]
         for index in pending {
-            for name in videos[index].artistNames where idsByName[name] == nil { idsByName[name] = Self.artistIDs(named: name) }
+            let video = videos[index]
+            candidates[index] = [video.hasArtist ? refsByRowid[video.rowid] ?? [] : [], video.sameSongRowids.flatMap { refsByRowid[$0] ?? [] }]
+                + video.artistGroups.map { $0.flatMap { (sameName[$0] ?? []) + (otherSpellings[$0] ?? []) } }
         }
-        var refsByID: [String: Int64] = [:]
-        for chunk in LibraryCatalog.chunks(of: Set(idsByName.values.joined()).sorted()) {
+        let profiles = try profiles(of: Set(candidates.values.joined().joined()).sorted(), in: db)
+        for (index, groups) in candidates { videos[index].evidence.artist = Self.artist(in: groups, profiles: profiles) }
+    }
+
+    /// 头一组在曲库里有歌的就是这支 MV 的艺人,后面几组里认出同一位的并进来,别的不看:那多半是歌名和另一位艺人重名。
+    private static func artist(in groups: [[Int64]], profiles: [Int64: MusicVideoArtistProfile]) -> MusicVideoArtistProfile? {
+        var chosen = Set<Int64>()
+        for group in groups {
+            let known = group.filter { profiles[$0]?.isKnown == true }
+            if chosen.isEmpty || !chosen.isDisjoint(with: known) { chosen.formUnion(known) }
+        }
+        var result: MusicVideoArtistProfile?
+        for profile in chosen.compactMap({ profiles[$0] }) {
+            if result == nil { result = profile } else { result?.merge(profile) }
+        }
+        return result
+    }
+
+    /// 就叫这个名字的艺人,按名字的 id 点查,繁简各找一遍。
+    private static func artistRefs(named names: Set<String>, in db: Database) throws -> [String: [Int64]] {
+        var namesByID: [String: [String]] = [:]
+        for name in names {
+            for id in artistIDs(named: name) { namesByID[id, default: []].append(name) }
+        }
+        var result: [String: [Int64]] = [:]
+        for chunk in LibraryCatalog.chunks(of: namesByID.keys.sorted()) {
             let rows = try Row.fetchCursor(
                 db, sql: "SELECT id, ref FROM artistRef WHERE id IN (\(LibraryCatalog.placeholders(chunk.count)))",
                 arguments: StatementArguments(Array(chunk))
             )
-            while let row = try rows.next() { refsByID[row[0]] = row[1] }
+            while let row = try rows.next() {
+                for name in namesByID[row[0]] ?? [] { result[name, default: []].append(row[1]) }
+            }
         }
+        return result
+    }
 
-        var refsByVideo: [Int: [Int64]] = [:]
-        for index in pending {
-            var refs: [Int64] = []
-            func append(_ candidates: [Int64]) { for ref in candidates where !refs.contains(ref) { refs.append(ref) } }
-            if videos[index].hasArtist { append(refsByRowid[videos[index].rowid] ?? []) }
-            for rowid in videos[index].sameSongRowids { append(refsByRowid[rowid] ?? []) }
-            for name in videos[index].artistNames { append((idsByName[name] ?? []).compactMap { refsByID[$0] }) }
-            refsByVideo[index] = refs
+    /// 写法不同的同一位艺人(「陳試聲」「陈试声 (Sean Tester)」「T.G.M.陈试声」「陈试声&林小测」):把曲库里的艺人名流式过一遍,
+    /// 按归一的写法认,只留对上的。整个名字对得上的在前,再按歌多少排。
+    private static func artistRefs(spelledLike names: Set<String>, in db: Database) throws -> [String: [Int64]] {
+        var keys = MusicVideoArtistKeys()
+        var namesByKey: [String: [String]] = [:]
+        for name in names {
+            if let key = keys.searchKey(for: name) { namesByKey[key, default: []].append(name) }
         }
-        let profiles = try profiles(of: Set(refsByVideo.values.joined()).sorted(), in: db)
-        for (index, refs) in refsByVideo { videos[index].evidence.artists = refs.compactMap { profiles[$0] } }
+        guard !namesByKey.isEmpty else { return [:] }
+        var found: [String: [(ref: Int64, isWhole: Bool, songCount: Int)]] = [:]
+        let rows = try Row.fetchCursor(db, sql: "SELECT key, name, songCount FROM artist")
+        while let row = try rows.next() {
+            let (whole, parts) = keys.keys(of: row[1])
+            if namesByKey[whole] != nil { found[whole, default: []].append((row[0], true, row[2])) }
+            for part in parts where namesByKey[part] != nil { found[part, default: []].append((row[0], false, row[2])) }
+        }
+        var result: [String: [Int64]] = [:]
+        for (key, artists) in found {
+            let refs = artists.sorted { ($0.isWhole ? 0 : 1, -$0.songCount, $0.ref) < ($1.isWhole ? 0 : 1, -$1.songCount, $1.ref) }
+                .prefix(otherSpellingLimit).map(\.ref)
+            for name in namesByKey[key] ?? [] { result[name] = refs }
+        }
+        return result
     }
 
     /// 歌名的文字按字符范围在语句里数,不把艺人的歌名都取出来。「の」不算假名:中文歌名也拿它当装饰。
@@ -252,12 +302,20 @@ private struct MusicVideoClassificationRun {
             while let row = try rows.next() {
                 func count(_ column: Int) -> Int { Int(row[column] as Double) }
                 var profile = result[row[0]] ?? MusicVideoArtistProfile()
-                profile.add(meaning(ofTag: row[1]), count: row[2])
+                let genre: String? = row[1]
+                let meaning = meaning(ofTag: genre)
+                profile.add(meaning, count: row[2])
+                if meaning.styles.isEmpty, let genre, Self.saysSomething(genre) { profile.addUnreadGenre(count: row[2]) }
                 profile.addTitles(count(3), kana: count(4), hangul: count(5), han: count(6), western: count(7))
                 result[row[0]] = profile
             }
         }
         return result
+    }
+
+    /// 「Music」「Other」「未知」不算写了流派。
+    private static func saysSomething(_ genre: String) -> Bool {
+        !MusicGenreVocabulary.label(genre).isFiller && !TagCleanupPolicy.isPlaceholder(genre) && genre.lowercased() != "other"
     }
 
     private static func artistIDs(named name: String) -> [String] {
@@ -273,6 +331,17 @@ private struct MusicVideoClassificationRun {
     }
 
     func classifications() -> [String: MusicVideoClassification] {
-        Dictionary(videos.map { ($0.id, MusicVideoClassifier.classify($0.evidence)) }, uniquingKeysWith: { first, _ in first })
+        Dictionary(videos.map { video in
+            var result = MusicVideoClassifier.classify(video.evidence)
+            if result.styles.isEmpty { result.styleGap = Self.styleGap(video) }
+            return (video.id, result)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func styleGap(_ video: Video) -> MusicVideoClassification.StyleGap {
+        guard let artist = video.evidence.artist else {
+            return video.hasArtist || video.namesArtist ? .unknownArtist : .unnamedArtist
+        }
+        return artist.hasReadGenres ? .mixed : (artist.unreadGenreCount > 0 ? .unreadGenre : .untagged)
     }
 }

@@ -23,10 +23,10 @@ final class MusicVideoFilterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = MusicLibrary(storageDirectory: root)
         library.addSongs([
-            song("1", "双截棍", "周杰伦", genre: "华语说唱"), song("2", "Blank Space", "Taylor Swift", genre: "Pop"),
-            song("3", "Love Story", "Taylor Swift", genre: "Pop"), song("4", "Style", "Taylor Swift", genre: "Pop"),
-            video("/MV/周杰伦 - 双截棍.mkv"), video("/MV/Taylor Swift - Blank Space (Official Music Video).mp4", genre: "Music"),
-            video("/MV/陈奕迅-富士山下-粤语.mkv", genre: "Cantopop"), video("/MV/clip 01.mkv"),
+            song("1", "试听歌", "陈试声", genre: "华语说唱"), song("2", "First Sample", "Nora Sample", genre: "Pop"),
+            song("3", "Second Sample", "Nora Sample", genre: "Pop"), song("4", "Third Sample", "Nora Sample", genre: "Pop"),
+            video("/MV/陈试声 - 试听歌.mkv"), video("/MV/Nora Sample - First Sample (Official Music Video).mp4", genre: "Music"),
+            video("/MV/林小测-某首歌-粤语.mkv", genre: "Cantopop"), video("/MV/clip 01.mkv"),
         ])
         await library.waitForPendingIndex()
         for _ in 0..<500 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
@@ -35,9 +35,10 @@ final class MusicVideoFilterTests: XCTestCase {
         XCTAssertEqual(songs.count, 4)
         let classified = await MusicVideoCatalogSource.classifications(in: library)
         let found = try XCTUnwrap(classified)
-        XCTAssertEqual(found["/MV/周杰伦 - 双截棍.mkv"]?.styles, [.hipHop])
-        XCTAssertEqual(found["/MV/Taylor Swift - Blank Space (Official Music Video).mp4"]?.region, .western)
-        XCTAssertEqual(found["/MV/clip 01.mkv"], .unclassified)
+        XCTAssertEqual(found["/MV/陈试声 - 试听歌.mkv"]?.styles, [.hipHop])
+        XCTAssertEqual(found["/MV/Nora Sample - First Sample (Official Music Video).mp4"]?.region, .western)
+        XCTAssertEqual(found["/MV/clip 01.mkv"]?.styles, [])
+        XCTAssertNil(found["/MV/clip 01.mkv"]?.region)
 
         for filter in [MusicVideoFilter(), .init(style: .value(.pop)), .init(region: .value(.chinese)), .init(region: .unclassified)] {
             let options = MusicVideoFilterOptions(songs.map { found[$0.id] ?? .unclassified }, filter: filter)
@@ -54,7 +55,7 @@ final class MusicVideoFilterTests: XCTestCase {
         XCTAssertEqual(MusicVideoLibraryView.filtered(songs, by: chinese, classifications: found).count, 2)
         XCTAssertEqual(MusicVideoLibraryView.filtered(songs, by: chinese, classifications: nil).count, 4)
         // 归类只用来浏览,不进歌曲的流派字段。
-        XCTAssertNil(library.storedSong(id: "/MV/周杰伦 - 双截棍.mkv")?.genre)
+        XCTAssertNil(library.storedSong(id: "/MV/陈试声 - 试听歌.mkv")?.genre)
     }
 
     func testEveryFilterTitleIsLocalized() {

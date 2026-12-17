@@ -153,7 +153,7 @@ extension MusicGenreVocabulary {
         얼터너티브|인디|연주곡|연주|피아노|기타|어쿠스틱|아이돌|인더스트리얼|사이키델릭|라틴|브라질|쿠바|월드|아프리카|기독교|베이스|하드코어|아랍|인도|티베트|멕시코|자연|퓨전|오케스트라|한국전통|펑크|альтернатива|инди
         """
 
-    /// 说的是编曲或版本。写在文件名里(「告白气球 (钢琴版)」)不说明这首歌是什么曲风。
+    /// 说的是编曲或版本。写在文件名里(「某首歌 (钢琴版)」)不说明这首歌是什么曲风。
     static let arrangementTerms = """
         acoustic|unplugged|instrumental|instrumentals|piano|guitar|violin|cello|orchestral|orchestra|symphonic|symphony|choir|remix|sing along
         纯音乐|器乐|演奏|钢琴|吉他|小提琴|大提琴|原音|弹唱|交响|管弦|合唱|童声|アコースティック|インストゥルメンタル|インスト|ピアノ|ギター|オーケストラ|어쿠스틱|연주곡|연주|피아노|기타|오케스트라
@@ -161,15 +161,15 @@ extension MusicGenreVocabulary {
 
     /// 视频文件名里的杂字:清晰度、「官方」「MV」。没有意思,也不会是歌名。
     static let noiseTerms = """
-        mv|mvs|m v|official|officiel|oficial|karaoke|ktv|hd|hq|uhd|sd|4k|8k|2k|1080p|2160p|1440p|720p|480p|60fps|hdr|hevc|x264|x265|h264|h265
-        web|webrip|bluray|aac|flac|lyric|lyrics|lyrical|visualizer|visualiser|teaser|trailer|remaster|remastered|restored|upscaled
+        mv|mvs|m v|mtv|official|officiel|oficial|karaoke|ktv|hd|hq|uhd|sd|4k|8k|2k|1080p|2160p|1440p|720p|480p|60fps|hdr|hevc|x264|x265|h264|h265
+        web|webrip|web dl|bluray|bdrip|brrip|hdtv|hdtvrip|dvdrip|dvd rip|vcd|svcd|ntsc|pal|ac3|dts|avc|xvid|divx|10bit|aac|flac|lyric|lyrics|lyrical|visualizer|visualiser|teaser|trailer|remaster|remastered|restored|upscaled
         ai|fps|dolby|atmos|hi res|hires
-        官方|高清|超清|蓝光|无损|画质|修复|重制|字幕|双语|中字|双字|中英|中日|中韩|中文字幕|歌词|伴奏|卡拉|纯享|练习室|预告|双音轨|音轨|音乐视频
+        官方|高清|超清|标清|蓝光|无损|画质|修复|重制|字幕|双语|中字|双字|中英|中日|中韩|中文字幕|歌词|伴奏|伴唱|原唱|左声道|右声道|声道|立体声|高品质|音质|无水印|竖屏|横屏|卡拉|纯享|练习室|预告|双音轨|音轨|音乐视频
         帧|杜比|全景声|收藏级|珍藏|熟肉|生肉
         ミュージックビデオ|公式|歌詞|뮤직비디오|공식|가사
         """
 
-    /// 没有意思、但歌名里也会有的字样(Madonna 的 Music、Elton John 的 Your Song):判断「整段都是曲风」时跳过。
+    /// 没有意思、但歌名里也会有的字样(有的歌就叫「Music」「New Song」):判断「整段都是曲风」时跳过。
     static let fillerTerms = """
         music|musics|song|songs|video|videos|clip|clips|collection|collections|best|greatest|hits|hit|chart|charts
         new|latest|classic|classics|vol|volume|disc|disk|cd|dvd|bd|version|ver|style|genre|live|concert|tour|performance|audio|full|original|for|in|with|my

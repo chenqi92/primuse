@@ -39,17 +39,21 @@ enum MusicVideoCatalogSource {
         guard let reader = library.readableCatalogReader else { return nil }
         do {
             let started = Date()
-            let found = try await reader.read { catalog in
-                try catalog.musicVideoClassifications(
+            let (found, waited) = try await reader.read { catalog in
+                let waited = Date().timeIntervalSince(started)
+                return (try catalog.musicVideoClassifications(
                     rowids: catalog.musicVideoRowList().rowids.prefix(LibraryScale.maxMaterializedRows)
-                )
+                ), waited)
             }
-            // 只记各种依据认出了几支,看得出哪一步认得少;不记歌名。
-            func tally(_ evidence: (MusicVideoClassification) -> MusicVideoClassification.Evidence?) -> String {
-                let counts = Dictionary(grouping: found.values, by: { evidence($0)?.rawValue ?? "none" }).mapValues(\.count)
+            // 只记各种依据认出了几支、认不出的卡在哪一步,看得出该补哪一样;不记歌名。
+            func tally(_ kind: (MusicVideoClassification) -> String?) -> String {
+                let counts = Dictionary(grouping: found.values.compactMap(kind), by: { $0 }).mapValues(\.count)
                 return counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
             }
-            plog("🎬 MV page: classified \(found.count) in \(Int(Date().timeIntervalSince(started) * 1000)) ms; style \(tally(\.styleEvidence)); region \(tally(\.regionEvidence))")
+            func milliseconds(_ interval: TimeInterval) -> Int { Int(interval * 1000) }
+            plog("🎬 MV page: classified \(found.count) in \(milliseconds(Date().timeIntervalSince(started))) ms (waited \(milliseconds(waited))); "
+                + "style \(tally { $0.styleEvidence?.rawValue ?? "none" }); region \(tally { $0.regionEvidence?.rawValue ?? "none" }); "
+                + "no style because \(tally { $0.styleGap?.rawValue })")
             return found
         } catch {
             plog("🎬 MV page: classification failed (\(error))")

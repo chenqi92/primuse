@@ -32,13 +32,13 @@ struct LibraryCatalogMusicVideoClassificationTests {
     }
 
     @Test("A bare video takes the genre of the same song, whatever the file is called", arguments: [
-        "/MV/周杰伦 - 双截棍.mkv", "/MV/周杰倫 Jay Chou【雙截棍 Nunchucks】Official MV.mp4", "/MV/双截棍-周杰伦-国语-流行.mpg", "/MV/周杰伦/双截棍.mkv",
-        "/MV/周杰伦 双截棍.avi",
+        "/MV/陈试声 - 试听歌.mkv", "/MV/陳試聲 Sean Tester【試聽歌 Sample】Official MV.mp4", "/MV/试听歌-陈试声-国语-流行.mpg", "/MV/陈试声/试听歌.mkv",
+        "/MV/陈试声 试听歌.avi",
     ])
     func sameSong(_ path: String) throws {
         let found = try classify([
-            Self.song("1", "双截棍 (Live)", "周杰伦", genre: "华语说唱"),
-            Self.song("2", "双截棍", "别的歌手", genre: "Jazz"),
+            Self.song("1", "试听歌 (Live)", "陈试声", genre: "华语说唱"),
+            Self.song("2", "试听歌", "别的歌手", genre: "Jazz"),
             Self.video(path),
         ])
         #expect(found.count == 1)
@@ -50,9 +50,9 @@ struct LibraryCatalogMusicVideoClassificationTests {
 
     @Test("Without the same song the artist's main genre decides")
     func artist() throws {
-        let path = "/MV/五月天 - 派对动物.mkv"
-        var songs = (0..<6).map { Self.song("r\($0)", "歌 \($0)", "五月天", genre: "Rock") }
-        songs += (6..<9).map { Self.song("p\($0)", "歌 \($0)", "五月天", genre: "Mandopop") }
+        let path = "/MV/测试乐团 - 没有的歌.mkv"
+        var songs = (0..<6).map { Self.song("r\($0)", "歌 \($0)", "测试乐团", genre: "Rock") }
+        songs += (6..<9).map { Self.song("p\($0)", "歌 \($0)", "测试乐团", genre: "Mandopop") }
         let found = try #require(try classify(songs + [Self.video(path)])[path])
         #expect(found.styles == [.rock])
         #expect(found.styleEvidence == .artist)
@@ -62,19 +62,75 @@ struct LibraryCatalogMusicVideoClassificationTests {
 
     @Test("Traditional and simplified spellings find the same artist")
     func traditionalArtist() throws {
-        let path = "/MV/張學友 - 沒找到的歌.mkv"
-        let found = try classify([Self.song("1", "吻别", "张学友", genre: "Cantopop"), Self.video(path)])
+        let path = "/MV/陳試聲 - 沒找到的歌.mkv"
+        let found = try classify([Self.song("1", "某首歌", "陈试声", genre: "Cantopop"), Self.video(path)])
         #expect(found[path]?.region == .cantonese)
         #expect(found[path]?.styles == [.pop])
     }
 
+    @Test("The library and the file may spell the same artist differently", arguments: [
+        // 「杰」在繁体里也常照写,转成「傑」就对不上了。
+        ("林試杰", "林试杰 - 没有的歌"), ("陈试声 (Sean Tester)", "陈试声 - 没有的歌"), ("Sean Tester 陳試聲", "陈试声 - 没有的歌"),
+        ("陈试声&林小测", "陈试声 - 没有的歌"), ("T.G.M. 陈试声", "陳試聲 - 没有的歌"), ("T.S.T", "TST - 没有的歌"),
+        ("诺拉·示例 (Nora Sample)", "Nora Sample - Some Song"), ("TU (테스트)", "[MV] 테스트 _ 노래"), ("TU", "[MV] 테스트(TU) _ 노래"),
+        ("林小测", "没有的歌 林小测"), ("林小测", "林小测没有的歌"), ("Nora Sample", "Nora.Sample.Some.Song.1991.1080p"),
+    ])
+    func otherSpellings(_ artist: String, _ fileName: String) throws {
+        let path = "/MV/\(fileName).mkv"
+        let songs = (0..<3).map { Self.song("\($0)", "歌 \($0)", artist, genre: "Rock") }
+        let found = try #require(try classify(songs + [Self.video(path)])[path])
+        #expect(found.styles == [.rock])
+        #expect(found.styleEvidence == .artist)
+    }
+
+    /// 「Tea」是歌名不是 T.E.A,「Fork」不是 Cup, Plate & Fork 里的一位。
+    @Test("A song title is not mistaken for part of an artist's name", arguments: [
+        ("T.E.A", "Nora Sample - Tea"), ("Cup, Plate & Fork", "Nora Sample - Fork"), ("银杏", "银杏树下的路口"), ("Sample", "Sample of Titles"),
+    ])
+    func titlesAreNotArtists(_ artist: String, _ fileName: String) throws {
+        let path = "/MV/\(fileName).mkv"
+        let found = try #require(try classify([Self.song("1", "Song", artist, genre: "Rock"), Self.video(path)])[path])
+        #expect(found.styles.isEmpty)
+    }
+
+    @Test("A known artist without genres does not borrow the style of an artist named like the song")
+    func titleNamedLikeAnArtist() throws {
+        let path = "/MV/张三 - 铅笔盒.mkv"
+        let songs = [Self.song("1", "曲", "张三"), Self.song("2", "歌", "铅笔盒", genre: "Rock")]
+        let known = try #require(try classify(songs + [Self.video(path)])[path])
+        #expect(known.styles.isEmpty)
+        #expect(known.styleGap == .untagged)
+        // 次序倒过来的照样认得出。
+        let reversed = "/MV/没有的歌 - 铅笔盒.mkv"
+        #expect(try classify(songs + [Self.video(reversed)])[reversed]?.styles == [.rock])
+    }
+
+    @Test("Different spellings of one artist are weighed together")
+    func spellingsTogether() throws {
+        let path = "/MV/林试杰 - 没有的歌.mkv"
+        let songs = [Self.song("0", "歌", "林试杰", genre: "Rock")]
+            + (1..<9).map { Self.song("\($0)", "歌 \($0)", "林試杰", genre: "Mandopop") }
+        #expect(try classify(songs + [Self.video(path)])[path]?.styles == [.pop])
+    }
+
+    @Test("Videos without a style say which step came up empty")
+    func gaps() throws {
+        let paths = ["试听", "没有的人 - 歌", "张三 - 歌", "李四 - 歌", "王五 - 歌"].map { "/MV/\($0).mkv" }
+        let found = try classify([
+            Self.song("1", "曲", "张三", genre: "Other"), Self.song("2", "曲", "李四", genre: "不知道是什么"),
+            Self.song("3", "曲", "王五", genre: "Rock"), Self.song("4", "词", "王五", genre: "Jazz"), Self.song("5", "调", "王五", genre: "Folk"),
+        ] + paths.map { Self.video($0) })
+        #expect(paths.map { found[$0]?.styleGap } == [.unnamedArtist, .unknownArtist, .untagged, .unreadGenre, .mixed])
+        #expect(paths.allSatisfy { found[$0]?.styles == [] })
+    }
+
     @Test("A fake genre from a downloader is ignored, a real one is kept")
     func ownTag() throws {
-        let fake = "/MV/Eminem - Without Me.mp4"
+        let fake = "/MV/Testora - Some Sample.mp4"
         let real = "/MV/Somebody - Something.mp4"
         let found = try classify([
-            Self.song("1", "Without Me", "Eminem", genre: "Hip-Hop/Rap"),
-            Self.video(fake, title: "Eminem - Without Me (Official Music Video)", artist: "EminemMusic", genre: "Music"),
+            Self.song("1", "Some Sample", "Testora", genre: "Hip-Hop/Rap"),
+            Self.video(fake, title: "Testora - Some Sample (Official Music Video)", artist: "TestoraMusic", genre: "Music"),
             Self.video(real, genre: "Country"),
         ])
         #expect(found[fake]?.styles == [.hipHop])
@@ -86,16 +142,16 @@ struct LibraryCatalogMusicVideoClassificationTests {
 
     @Test("Region: western from an artist whose titles are all in Latin letters, script as the last resort")
     func regions() throws {
-        let western = "/MV/Taylor Swift - New Song.mkv"
+        let western = "/MV/Nora Sample - New Song.mkv"
         let unknown = "/MV/Nobody Known - Some Song.mkv"
         let korean = "/MV/누군가 - 노래.mkv"
-        let cantonese = "/MV/陈奕迅 - 十年 (粤语版).mkv"
-        var songs = ["Blank Space", "Love Story", "Style"].enumerated().map { Self.song("t\($0.offset)", $0.element, "Taylor Swift", genre: "Pop") }
-        songs.append(Self.song("e", "十年", "陈奕迅", genre: "Mandopop"))
+        let cantonese = "/MV/陈试声 - 某首歌 (粤语版).mkv"
+        var songs = ["First", "Second", "Third"].map { Self.song($0, "\($0) Sample", "Nora Sample", genre: "Pop") }
+        songs.append(Self.song("e", "某首歌", "陈试声", genre: "Mandopop"))
         let found = try classify(songs + [western, unknown, korean, cantonese].map { Self.video($0) })
         #expect(found[western]?.region == .western)
         #expect(found[western]?.styles == [.pop])
-        #expect(found[unknown] == .unclassified)
+        #expect(found[unknown]?.styles == [] && found[unknown]?.region == nil)
         #expect(found[korean]?.region == .korean)
         #expect(found[korean]?.regionEvidence == .script)
         #expect(found[cantonese]?.region == .cantonese)
@@ -114,8 +170,8 @@ struct LibraryCatalogMusicVideoClassificationTests {
 
     @Test("An audio song with a video beside it uses its own genre")
     func sidecarVideo() throws {
-        var song = Self.song("1", "晴天", "周杰伦", genre: "R&B; 华语")
-        song.mvPath = "/Videos/晴天.mp4"
+        var song = Self.song("1", "某首歌", "陈试声", genre: "R&B; 华语")
+        song.mvPath = "/Videos/某首歌.mp4"
         let found = try classify([song, Self.song("2", "Other", "Other", genre: "Rock")])
         #expect(found == ["1": MusicVideoClassification(styles: [.rnb], styleEvidence: .tag, region: .chinese, regionEvidence: .tag)])
     }
@@ -129,8 +185,9 @@ struct LibraryCatalogMusicVideoClassificationTests {
             Self.song("2", "Tune", nil, genre: "Jazz"),
             Self.video(path), Self.video(nameless),
         ], disabling: "source-b")
-        #expect(found[path] == .unclassified)
-        #expect(found[nameless] == .unclassified)
+        for video in [path, nameless] { #expect(found[video]?.styles == [] && found[video]?.region == nil) }
+        // 停用的源里才有的艺人,等于没有。
+        #expect(found[path]?.styleGap == .unknownArtist)
     }
 
     @Test("No lookup scans the song table")

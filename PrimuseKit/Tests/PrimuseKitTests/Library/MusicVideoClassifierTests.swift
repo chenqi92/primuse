@@ -17,7 +17,7 @@ struct MusicVideoClassifierTests {
         evidence.folders = [tag("爵士")]
         #expect(MusicVideoClassifier.classify(evidence).styles == [.jazzBlues])
         #expect(MusicVideoClassifier.classify(evidence).styleEvidence == .folder)
-        evidence.artists = [artist([("Rock", 10)])]
+        evidence.artist = artist([("Rock", 10)])
         #expect(MusicVideoClassifier.classify(evidence).styles == [.rock])
         evidence.sameSongs = [.none, tag("Folk")]
         #expect(MusicVideoClassifier.classify(evidence).styles == [.folk])
@@ -34,7 +34,7 @@ struct MusicVideoClassifierTests {
         var evidence = MusicVideoEvidence(tag: tag("华语流行"))
         #expect(MusicVideoClassifier.classify(evidence).styles == [.pop])
         #expect(MusicVideoClassifier.classify(evidence).region == .chinese)
-        evidence.artists = [artist([("Chinese Hip-Hop", 8), ("Hip-Hop/Rap", 7), ("Mandopop", 1)])]
+        evidence.artist = artist([("Chinese Hip-Hop", 8), ("Hip-Hop/Rap", 7), ("Mandopop", 1)])
         #expect(MusicVideoClassifier.classify(evidence).styles == [.hipHop])
         #expect(MusicVideoClassifier.classify(evidence).region == .chinese)
         evidence.isUserEdited = true
@@ -43,7 +43,7 @@ struct MusicVideoClassifierTests {
 
     @Test("A folder named after a style beats a generic pop artist")
     func folderBeatsGenericPop() {
-        let evidence = MusicVideoEvidence(artists: [artist([("Pop", 5)])], folders: [tag("摇滚")])
+        let evidence = MusicVideoEvidence(artist: artist([("Pop", 5)]), folders: [tag("摇滚")])
         #expect(MusicVideoClassifier.classify(evidence).styles == [.rock])
     }
 
@@ -82,16 +82,26 @@ struct MusicVideoClassifierTests {
         #expect(titles(0) == nil)
     }
 
+    @Test("Spellings of one artist are counted together")
+    func mergedSpellings() {
+        var merged = artist([("Rock", 1)])
+        #expect(merged.styles == [.rock])
+        merged.merge(artist([("Mandopop", 30)]))
+        #expect(merged.styles == [.pop])
+        #expect(merged.region == .chinese)
+        #expect(!artist([]).isKnown && merged.isKnown)
+    }
+
     @Test("The written language is the last resort for the region")
     func scripts() {
-        #expect(MusicVideoClassifier.scriptRegion(of: "YOASOBI アイドル") == .japanese)
-        #expect(MusicVideoClassifier.scriptRegion(of: "福山雅治 桜坂") == .japanese)
-        #expect(MusicVideoClassifier.scriptRegion(of: "BLACKPINK 뚜두뚜두") == .korean)
-        #expect(MusicVideoClassifier.scriptRegion(of: "周杰伦 Mojito") == .chinese)
-        #expect(MusicVideoClassifier.scriptRegion(of: "爱の魔力") == .chinese)
-        #expect(MusicVideoClassifier.scriptRegion(of: "Taylor Swift Blank Space") == nil)
-        #expect(MusicVideoClassifier.scriptRegion(of: "泰勒·斯威夫特 Blank Space") == .western)
-        let evidence = MusicVideoEvidence(artists: [artist([("J-Pop", 3)])], text: "米津玄師 感電")
+        #expect(MusicVideoClassifier.scriptRegion(of: "TESTORA ためし") == .japanese)
+        #expect(MusicVideoClassifier.scriptRegion(of: "見本太郎 桜道") == .japanese)
+        #expect(MusicVideoClassifier.scriptRegion(of: "TESTORA 테스트") == .korean)
+        #expect(MusicVideoClassifier.scriptRegion(of: "陈试声 Sample") == .chinese)
+        #expect(MusicVideoClassifier.scriptRegion(of: "示例の歌") == .chinese)
+        #expect(MusicVideoClassifier.scriptRegion(of: "Nora Sample First Title") == nil)
+        #expect(MusicVideoClassifier.scriptRegion(of: "诺拉·示例 First Title") == .western)
+        let evidence = MusicVideoEvidence(artist: artist([("J-Pop", 3)]), text: "見本太郎 試聴")
         #expect(MusicVideoClassifier.classify(evidence).region == .japanese)
     }
 

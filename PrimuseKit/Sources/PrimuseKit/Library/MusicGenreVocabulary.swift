@@ -55,7 +55,7 @@ public enum MusicGenreVocabulary {
     /// 流派标签里的一个值。认不出的部分跳过,「Music」「其他」这类假的曲风认不出任何东西。
     public static func meaning(ofTag value: String?) -> MusicGenreMeaning {
         guard let value, !value.isEmpty else { return .none }
-        // 下载工具会把视频网站的一长串标签写进流派字段(「周杰伦, 翻唱, 钢琴, 摇滚…」)。
+        // 下载工具会把视频网站的一长串标签写进流派字段(「陈试声, 翻唱, 钢琴, 摇滚…」)。
         // 那是关键词,不是流派:只收本身就是曲风名的那几个。
         let pieces = value.split(whereSeparator: { ",，、;；|｜/／".contains($0) })
         guard pieces.count <= maximumTagPieces else {
@@ -71,7 +71,7 @@ public enum MusicGenreVocabulary {
     }
 
     /// 文件夹名、文件名里的附注:整段都由曲风、地区和「MV」「合集」「2023」这类字样组成才算
-    /// (「中国摇滚现场」算,「爵士春秋」「Pop Will Eat Itself」不算),否则为 nil。
+    /// (「中国摇滚现场」算,「爵士猫咪」「Pop Sample Title」不算),否则为 nil。
     public static func meaning(ofLabel text: String, ignoringArrangements: Bool = false) -> MusicGenreMeaning? {
         label(text, ignoringArrangements: ignoringArrangements).meaning
     }

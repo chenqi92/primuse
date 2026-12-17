@@ -831,16 +831,16 @@ extension LibraryCatalog {
     }
 
     /// 可见音乐里带 MV 的歌作挑选候选(id、艺人、加入时间),按库内顺序 —— 同内存里 `musicVideoSongs` 的那些与先后。
-    /// 读 `flags` 里的 MV 位与三列,不逐首解码。
+    /// 读 `flags` 里的 MV 位与三列,不逐首解码;只走 MV 的部分索引,道理同 `musicVideoSongCount`。
     public func musicVideoCandidates() throws -> [MusicVideoRecommendationPolicy.Candidate] {
         try reader.read { db in
-            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db)
+            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
             let rows = try Row.fetchCursor(
                 db,
                 sql: """
                     SELECT s.id, s.artistID, s.dateAdded FROM song s
                     WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0
-                    ORDER BY s.rowid
+                    ORDER BY +s.rowid
                     """,
                 arguments: arguments
             )
@@ -854,11 +854,11 @@ extension LibraryCatalog {
         }
     }
 
-    /// 可见音乐里带 MV 的歌的行号,按库内顺序 —— 同内存里 `musicVideoSongs` 的那些与先后(S5b,MV 页)。
-    /// 读 `flags` 里的 MV 位,不逐首解码;调用方在一次物化的上限内取歌,再照页面的排序排。
+    /// 可见音乐里带 MV 的歌的行号,按库内顺序 —— 同内存里 `musicVideoSongs` 的那些与先后(S5b,MV 页)。调用方在一次物化的上限
+    /// 内取歌,再照页面的排序排。只走 MV 的部分索引:行号前不写加号的话,优化器为了省掉这几行的排序,会把整张歌曲表读一遍。
     public func musicVideoRowList() throws -> LibraryRowList {
-        try rowList { db in
-            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db)
+        try rowList(orderBy: "+s.rowid") { db in
+            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
             return ("\(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0", arguments)
         }
     }

@@ -49,6 +49,11 @@ struct LibraryCatalogMusicVideoIndexTests {
 
     /// 打开一份带慢语句日志的句柄,跑一次 MV 计数,返回那条计数语句的执行计划。
     static func countPlan(path: String) throws -> String {
+        try plan(path: path) { _ = try $0.musicVideoSongCount() }
+    }
+
+    /// 同上,看 `run` 发出的那条带 MV 位的语句。
+    static func plan(path: String, _ run: (LibraryCatalog) throws -> Void) throws -> String {
         let statements = Statements()
         SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
             statements.append(sql)
@@ -56,8 +61,8 @@ struct LibraryCatalogMusicVideoIndexTests {
         defer { SlowStatementLogTesting.uninstall() }
         let traced = try LibraryCatalog(path: path)
         defer { traced.close() }
-        _ = try traced.musicVideoSongCount()
-        let counting = try #require(statements.all.first { $0.contains("count(*)") && $0.contains("s.flags &") })
+        try run(traced)
+        let counting = try #require(statements.all.first { $0.contains("FROM song s") && $0.contains("s.flags &") })
         let placeholders = counting.filter { $0 == "?" }.count
         let arguments = StatementArguments(Array(repeating: DatabaseValue.null, count: placeholders))
         return try traced.pool.read { db in
@@ -82,6 +87,22 @@ struct LibraryCatalogMusicVideoIndexTests {
         #expect(try catalog.musicVideoSongCount() == expected, "without the index the answer is the same")
         let without = try Self.countPlan(path: fixture.temporary.path)
         #expect(!without.contains("song_mv"), "plan: \(without)")
+    }
+
+    @Test("Listing the videos searches the partial index as well, and keeps library order")
+    func listsUseThePartialIndex() throws {
+        let fixture = try Self.makeFixture(seed: 954)
+        let catalog = fixture.temporary.catalog
+        let rowids = Array(try catalog.musicVideoRowList().rowids)
+        #expect(rowids.count == (try Self.scannedCount(catalog)))
+        #expect(rowids == rowids.sorted())
+        #expect(try catalog.musicVideoCandidates().map(\.id) == catalog.songs(rowids: rowids).map(\.id))
+        for plan in [
+            try Self.plan(path: fixture.temporary.path, { _ = try $0.musicVideoRowList() }),
+            try Self.plan(path: fixture.temporary.path, { _ = try $0.musicVideoCandidates() }),
+        ] {
+            #expect(plan.contains("USING INDEX song_mv"), "plan: \(plan)")
+        }
     }
 
     @Test("The count follows rows whose flag flips, kinds, and disabled sources, with the index in place")

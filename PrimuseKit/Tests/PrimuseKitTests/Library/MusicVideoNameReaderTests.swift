@@ -15,38 +15,55 @@ struct MusicVideoNameReaderTests {
     }
 
     @Test("Common layouts give the right title and artist", arguments: [
-        ("周杰伦 - 告白气球.mp4", "告白气球", "周杰伦"),
-        ("周杰伦-告白气球.mp4", "告白气球", "周杰伦"),
-        ("告白气球 - 周杰伦.mp4", "告白气球", "周杰伦"),
-        ("周杰伦 - 告白气球 Official MV.mp4", "告白气球", "周杰伦"),
-        ("周杰倫 Jay Chou【告白氣球 Love Confession】Official MV [bu7nU9Mhpyo].mp4", "告白气球", "周杰伦"),
-        ("林俊傑 JJ Lin – 江南 River South (官方完整版MV).mp4", "江南", "林俊杰"),
-        ("陈奕迅《十年》MV.mp4", "十年", "陈奕迅"),
-        ("【4K修复】陈奕迅 - 十年.mp4", "十年", "陈奕迅"),
-        ("蔡依林-说爱你(国语)(原版MV).mkv", "说爱你", "蔡依林"),
-        ("说爱你-蔡依林-国语-流行.mpg", "说爱你", "蔡依林"),
-        ("周杰伦_告白气球_MV_1080P.mp4", "告白气球", "周杰伦"),
-        ("周杰伦 告白气球.mp4", "告白气球", "周杰伦"),
-        ("周杰伦 Mojito MV.mp4", "Mojito", "周杰伦"),
-        ("屋顶(周杰伦、温岚).mpg", "屋顶", "温岚"),
-        ("GAI - 沧海一声笑 现场版.mp4", "沧海一声笑", "GAI"),
-        ("YOASOBI「アイドル」 Official Music Video.mp4", "アイドル", "YOASOBI"),
-        ("[MV] IU(아이유) _ Palette(팔레트) (Feat. G-DRAGON).mp4", "Palette (feat. G-DRAGON)", "IU"),
-        ("BLACKPINK - 'How You Like That' M_V.mp4", "How You Like That", "BLACKPINK"),
-        ("A-Lin-有一种悲伤.mkv", "有一种悲伤", "A-Lin"),
-        ("Jay-Z-99 Problems.avi", "99 Problems", "JAY-Z"),
-        ("S.H.E-SuperStar.mpg", "SuperStar", "S.H.E"),
-        ("Adele.Hello.2015.1080p.WEB-DL.x264.mkv", "Hello", "Adele"),
-        ("Eminem Without Me Official Video.mp4", "Without Me", "Eminem"),
-        ("Luis Fonsi - Despacito ft. Daddy Yankee.mp4", "Despacito (feat. Daddy Yankee)", "Luis Fonsi"),
-        ("Guns N' Roses - Sweet Child O' Mine (Official Music Video).mp4", "Sweet Child O' Mine", "Guns N' Roses"),
-        ("99 Luftballons - Nena.mp4", "99 Luftballons", "Nena"),
-        ("Elton John - Your Song.mp4", "Your Song", "Elton John"),
-        ("王菲 - 红豆 - 唱游.mkv", "红豆", "王菲"),
-        ("Madonna - Music.mp4", "Music", "Madonna"),
-        ("AC/DC - Thunderstruck (Official Video)", "Thunderstruck", "AC/DC"),
-        ("Howard Jones - New Song (Official Video).mp4", "New Song", "Howard Jones"),
-        ("周杰伦 - 流行 - MV.mp4", "流行", "周杰伦"),
+        ("陈试声 - 某首歌.mp4", "某首歌", "陈试声"),
+        ("陈试声-某首歌.mp4", "某首歌", "陈试声"),
+        ("某首歌 - 陈试声.mp4", "某首歌", "陈试声"),
+        ("陈试声 - 某首歌 Official MV.mp4", "某首歌", "陈试声"),
+        ("陳試聲 Sean Tester【試聽歌 Sample Title】Official MV [aB3dE6gH9jK].mp4", "试听歌", "陈试声"),
+        ("林試聲 TJ Lin – 試聽 Sample South (官方完整版MV).mp4", "试听", "林试声"),
+        ("陈试声《某首歌》MV.mp4", "某首歌", "陈试声"),
+        ("【4K修复】陈试声 - 某首歌.mp4", "某首歌", "陈试声"),
+        ("林小测-某首歌(国语)(原版MV).mkv", "某首歌", "林小测"),
+        ("某首歌-林小测-国语-流行.mpg", "某首歌", "林小测"),
+        ("陈试声_某首歌_MV_1080P.mp4", "某首歌", "陈试声"),
+        ("陈试声 某首歌.mp4", "某首歌", "陈试声"),
+        ("陈试声 Sample MV.mp4", "Sample", "陈试声"),
+        ("某首歌(陈试声、林小测).mpg", "某首歌", "林小测"),
+        ("TEST - 某一首歌 现场版.mp4", "某一首歌", "TEST"),
+        ("TESTORA「ためし」 Official Music Video.mp4", "ためし", "TESTORA"),
+        ("[MV] TU(테스트) _ Sample(샘플) (Feat. A-TES).mp4", "Sample (feat. A-TES)", "TU"),
+        ("TESTORA - 'Some Sample Title' M_V.mp4", "Some Sample Title", "TESTORA"),
+        ("A-Tes-某一首歌.mkv", "某一首歌", "A-Tes"),
+        ("Tes-T-99 Samples.avi", "99 Samples", "TES-T"),
+        ("T.S.T-SampleStar.mpg", "SampleStar", "T.S.T"),
+        ("Testora.Sample.2015.1080p.WEB-DL.x264.mkv", "Sample", "Testora"),
+        ("Testora Some Sample Official Video.mp4", "Some Sample", "Testora"),
+        ("Nora Sample - Ejemplo ft. Don Prueba.mp4", "Ejemplo (feat. Don Prueba)", "Nora Sample"),
+        ("Cups N' Plates - Sample O' Mine (Official Music Video).mp4", "Sample O' Mine", "Cups N' Plates"),
+        ("99 Testballons - Testora.mp4", "99 Testballons", "Testora"),
+        ("Nora Sample - Sample Song.mp4", "Sample Song", "Nora Sample"),
+        ("林测 - 某首歌 - 某张专辑.mkv", "某首歌", "林测"),
+        ("Testora - Music.mp4", "Music", "Testora"),
+        ("XY/ZW - Sampled (Official Video)", "Sampled", "XY/ZW"),
+        ("Nora Sample - New Song (Official Video).mp4", "New Song", "Nora Sample"),
+        ("陈试声 - 流行 - MV.mp4", "流行", "陈试声"),
+        ("林小测.某首歌.mkv", "某首歌", "林小测"),
+        ("【林小测】某首歌.mkv", "某首歌", "林小测"),
+        ("【林小测】《某首歌》 MV 1080P 修复版.mp4", "某首歌", "林小测"),
+        ("《某首歌》林小测.mp4", "某首歌", "林小测"),
+        ("林小测某首歌.mpg", "某首歌", "林小测"),
+        ("某首歌林小测.mpg", "某首歌", "林小测"),
+        ("林小测+某首歌.mkv", "某首歌", "林小测"),
+        ("林小测 - 某首歌 MTV.mpg", "某首歌", "林小测"),
+        ("Testora某一首歌.mkv", "某一首歌", "Testora"),
+        ("陈试声 Sean Tester 试听 Sample Day.mkv", "试听", "陈试声"),
+        ("测试五人 Testfive [ 試聽錯過 Sample in time ] Official Music Video.mp4", "试听错过", "测试五人"),
+        ("华语经典：林小测 - 某首歌.mkv", "某首歌", "林小测"),
+        ("0001.陈试声-某首歌.mkv", "某首歌", "陈试声"),
+        ("100123-陈试声-某首歌.mkv", "某首歌", "陈试声"),
+        ("2974 - 陈试声.mkv", "2974", "陈试声"),
+        ("283 Club - 某首歌.mkv", "某首歌", "283 Club"),
+        ("Nora + The Samples - Sample Days.mkv", "Sample Days", "Nora + The Samples"),
     ])
     func layouts(_ fileName: String, _ title: String, _ artist: String) {
         #expect(reads(fileName, title: title, artist: artist))
@@ -54,18 +71,33 @@ struct MusicVideoNameReaderTests {
 
     @Test("The folder names the artist when the file does not")
     func artistFolders() {
-        #expect(reads("告白气球.mkv", title: "告白气球", artist: "周杰伦", folders: ["周杰伦", "MV"]))
-        #expect(reads("01.告白气球.mkv", title: "告白气球", artist: "周杰伦", folders: ["床边故事", "周杰伦MV合集"]))
-        let clues = MusicVideoNameReader.clues(fileName: "告白气球.mkv", title: "告白气球", artist: nil, folders: ["欧美", "MV"])
+        #expect(reads("某首歌.mkv", title: "某首歌", artist: "陈试声", folders: ["陈试声", "MV"]))
+        #expect(reads("01.某首歌.mkv", title: "某首歌", artist: "陈试声", folders: ["某张专辑", "陈试声MV合集"]))
+        let clues = MusicVideoNameReader.clues(fileName: "某首歌.mkv", title: "某首歌", artist: nil, folders: ["欧美", "MV"])
         #expect(!clues.artists.contains("欧美"))
         #expect(!clues.artists.contains("MV"))
     }
 
+    @Test("Names without a separator only give guesses, and a bare title gives no artist")
+    func guesses() {
+        func clues(_ fileName: String) -> MusicVideoNameClues {
+            MusicVideoNameReader.clues(fileName: fileName, title: fileName, artist: nil, folders: ["MV"])
+        }
+        #expect(clues("林小测某首歌.mpg").artists.isEmpty)
+        #expect(clues("林小测某首歌.mpg").guessedArtists.contains("林小测"))
+        #expect(clues("Nora.Sample.Some.Title.1982.BluRay.1080p.mkv").guessedArtists.contains("Nora Sample"))
+        #expect(clues("Testora.Sample.2015.1080p.mkv").guessedArtists.contains("Testora"))
+        // 两个字的、一个英文词的太容易是歌名的一部分。
+        #expect(!clues("银杏树下的路口.mkv").guessedArtists.contains("银杏"))
+        #expect(!clues("Sample of Titles.mkv").guessedArtists.contains("Sample"))
+        #expect(clues("试听.mkv").artists.isEmpty && clues("试听.mkv").guessedArtists.isEmpty)
+    }
+
     /// 下载来的外语 MV 常带着中文的附注。
     @Test("Subtitles and quality notes do not make a song Chinese", arguments: [
-        ("Adele - Hello【中英字幕】.mp4", nil), ("【中字】BLACKPINK - Pink Venom.mp4", nil), ("Adele《Hello》中英字幕 1080P.mp4", nil),
-        ("【4K60帧】Coldplay - Yellow【收藏级画质】.mkv", nil), ("[MV] IU(아이유) _ Palette(팔레트).mp4", MusicVideoRegion.korean),
-        ("Jay Chou【告白氣球】Official MV.mp4", .chinese), ("周杰伦 - Mojito.mp4", .chinese), ("YOASOBI「アイドル」.mp4", .japanese),
+        ("Testora - Sample【中英字幕】.mp4", nil), ("【中字】TESTORA - Sample Title.mp4", nil), ("Testora《Sample》中英字幕 1080P.mp4", nil),
+        ("【4K60帧】Testora - Sample【收藏级画质】.mkv", nil), ("[MV] TU(테스트) _ Sample(샘플).mp4", MusicVideoRegion.korean),
+        ("Sean Tester【試聽歌】Official MV.mp4", .chinese), ("陈试声 - Sample.mp4", .chinese), ("TESTORA「ためし」.mp4", .japanese),
     ] as [(String, MusicVideoRegion?)])
     func script(_ fileName: String, _ region: MusicVideoRegion?) {
         let clues = MusicVideoNameReader.clues(fileName: fileName, title: fileName, artist: nil)
@@ -77,16 +109,16 @@ struct MusicVideoNameReaderTests {
         func note(_ fileName: String) -> MusicGenreMeaning {
             MusicVideoNameReader.clues(fileName: fileName, title: fileName, artist: nil).note
         }
-        #expect(note("陈奕迅-富士山下粤语版.mkv").region == .cantonese)
-        #expect(note("Beyond - 海阔天空(粤语)[1080P].mkv").region == .cantonese)
-        #expect(note("说爱你-蔡依林-国语-流行.mpg").region == .chinese)
-        #expect(note("【古风】河图-倾尽天下.mp4").styles == [.chineseTraditional])
-        #expect(note("凤凰传奇 - 最炫民族风 (DJ版).mp4").styles == [.electronic])
-        #expect(note("刘德华 - 忘情水 (Live in 香港演唱会 1999).mkv").isEmpty)
-        #expect(note("周杰伦 - 告白气球 (钢琴版).mp4").isEmpty)
-        #expect(note("忘情水-刘德华-国语-合唱.mpg").styles.isEmpty)
+        #expect(note("陈试声-某首歌粤语版.mkv").region == .cantonese)
+        #expect(note("Testora - 某首歌(粤语)[1080P].mkv").region == .cantonese)
+        #expect(note("某首歌-林小测-国语-流行.mpg").region == .chinese)
+        #expect(note("【古风】陈试声-某首歌.mp4").styles == [.chineseTraditional])
+        #expect(note("测试乐团 - 某首歌 (DJ版).mp4").styles == [.electronic])
+        #expect(note("林小测 - 某首歌 (Live in 香港演唱会 1999).mkv").isEmpty)
+        #expect(note("陈试声 - 某首歌 (钢琴版).mp4").isEmpty)
+        #expect(note("某首歌-林小测-国语-合唱.mpg").styles.isEmpty)
         // 歌名本身像曲风名。
-        #expect(note("YOASOBI「アイドル」 Official Music Video.mp4").isEmpty)
-        #expect(note("YOASOBI - アイドル.mp4").isEmpty)
+        #expect(note("TESTORA「アニメ」 Official Music Video.mp4").isEmpty)
+        #expect(note("TESTORA - アニメ.mp4").isEmpty)
     }
 }

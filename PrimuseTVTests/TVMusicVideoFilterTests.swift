@@ -30,9 +30,9 @@ final class TVMusicVideoFilterTests: XCTestCase {
             song.mvPath = path
             return song
         }
-        let rap = "/MV/周杰伦 - 双截棍.mkv", cantonese = "/MV/陈奕迅-富士山下-粤语.mkv", unknown = "/MV/clip 01.mp4"
+        let rap = "/MV/陈试声 - 试听歌.mkv", cantonese = "/MV/林小测-某首歌-粤语.mkv", unknown = "/MV/clip 01.mp4"
         library.addSongs([
-            Song(id: "song", title: "双截棍", albumTitle: "范特西", artistName: "周杰伦", duration: 200, fileFormat: .flac,
+            Song(id: "song", title: "试听歌", albumTitle: "某张专辑", artistName: "陈试声", duration: 200, fileFormat: .flac,
                  filePath: "/Music/song.flac", sourceID: source.id, genre: "华语说唱"),
             video(rap, added: 100), video(cantonese, genre: "Cantopop", added: 300), video(unknown, genre: "Music", added: 200),
         ], affectedSourceIDs: [source.id])

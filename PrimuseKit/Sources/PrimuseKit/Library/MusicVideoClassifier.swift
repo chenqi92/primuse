@@ -10,8 +10,8 @@ struct MusicVideoEvidence: Equatable, Sendable {
     var note = MusicGenreMeaning.none
     /// 曲库里的同一首歌(几份拷贝,库内顺序)。
     var sameSongs: [MusicGenreMeaning] = []
-    /// 可能的艺人在曲库里的概况,按可信程度排。
-    var artists: [MusicVideoArtistProfile] = []
+    /// 这位艺人在曲库里的概况。
+    var artist: MusicVideoArtistProfile?
     /// 所在的文件夹,近的在前。
     var folders: [MusicGenreMeaning] = []
     /// 去掉附注之后的歌名与艺人。
@@ -31,6 +31,26 @@ struct MusicVideoArtistProfile: Equatable, Sendable {
     private var hangulTitleCount = 0
     private var hanTitleCount = 0
     private var westernTitleCount = 0
+    /// 写了流派却一个也认不出的歌有几首。
+    private(set) var unreadGenreCount = 0
+
+    var hasReadGenres: Bool { specificCount + regionalPopCount > 0 }
+    /// 曲库里除了没写流派的独立 MV,还有没有他的东西。
+    var isKnown: Bool { titleCount > 0 || hasReadGenres || regionCount > 0 }
+
+    /// 同一位艺人的另一种写法:并在一起算。
+    mutating func merge(_ other: MusicVideoArtistProfile) {
+        styleCounts.merge(other.styleCounts, uniquingKeysWith: +)
+        regionCounts.merge(other.regionCounts, uniquingKeysWith: +)
+        specificCount += other.specificCount
+        regionalPopCount += other.regionalPopCount
+        regionCount += other.regionCount
+        addTitles(
+            other.titleCount, kana: other.kanaTitleCount, hangul: other.hangulTitleCount,
+            han: other.hanTitleCount, western: other.westernTitleCount
+        )
+        unreadGenreCount += other.unreadGenreCount
+    }
 
     mutating func add(_ meaning: MusicGenreMeaning, count: Int) {
         if meaning.isRegionalPop {
@@ -44,6 +64,8 @@ struct MusicVideoArtistProfile: Equatable, Sendable {
             regionCounts[region, default: 0] += count
         }
     }
+
+    mutating func addUnreadGenre(count: Int) { unreadGenreCount += count }
 
     mutating func addTitles(_ count: Int, kana: Int, hangul: Int, han: Int, western: Int) {
         titleCount += count
@@ -128,12 +150,9 @@ enum MusicVideoClassifier {
         for song in evidence.sameSongs {
             if let styles = specific(song, .sameSong) { return (styles, .sameSong) }
         }
-        for artist in evidence.artists {
-            let styles = artist.styles
-            guard !styles.isEmpty else { continue }
+        if let styles = evidence.artist?.styles, !styles.isEmpty {
             if styles != [.pop] { return (styles, .artist) }
             fallback = fallback ?? .artist
-            break
         }
         for folder in evidence.folders where !folder.styles.isEmpty {
             if folder.styles != [.pop] { return (folder.styles, .folder) }
@@ -148,13 +167,13 @@ enum MusicVideoClassifier {
         if let region = evidence.note.region { return (region, .fileName) }
         if let region = evidence.tag.region { return (region, .tag) }
         if let region = evidence.sameSongs.lazy.compactMap(\.region).first { return (region, .sameSong) }
-        if let region = evidence.artists.lazy.compactMap(\.region).first { return (region, .artist) }
+        if let region = evidence.artist?.region { return (region, .artist) }
         if let region = evidence.folders.lazy.compactMap(\.region).first { return (region, .folder) }
         if let region = scriptRegion(of: evidence.text) { return (region, .script) }
         return (nil, nil)
     }
 
-    /// 歌名、艺人写的是哪种文字。假名是日本的、谚文是韩国的,汉字按华语算 —— 带日本才有的字形的,和「泰勒·斯威夫特」
+    /// 歌名、艺人写的是哪种文字。假名是日本的、谚文是韩国的,汉字按华语算 —— 带日本才有的字形的,和「诺拉·示例」
     /// 这种译名除外。全是西文字母时说不准:K-Pop、华语乐队也常用英文名。
     static func scriptRegion(of text: String) -> MusicVideoRegion? {
         var hasHan = false
@@ -164,7 +183,7 @@ enum MusicVideoClassifier {
         for (index, scalar) in scalars.enumerated() {
             if "·•‧".unicodeScalars.contains(scalar), index > 0, index + 1 < scalars.count,
                MusicVideoScript.isHan(scalars[index - 1]), MusicVideoScript.isHan(scalars[index + 1]) { isTransliterated = true }
-            // 「の」单独出现多半是中文歌名的装饰(「爱の魔力」)。
+            // 「の」单独出现多半是中文歌名的装饰(「示例の歌」)。
             if MusicVideoScript.isKana(scalar), scalar != "の" { return .japanese }
             if japaneseOnlyHan.contains(scalar) { return .japanese }
             hasHangul = hasHangul || MusicVideoScript.isHangul(scalar)
