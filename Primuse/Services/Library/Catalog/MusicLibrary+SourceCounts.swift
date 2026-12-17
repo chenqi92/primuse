@@ -23,6 +23,42 @@ extension LibraryCatalogSongLookup {
 }
 
 extension MusicLibrary {
+    /// 首次发布时只做一次按源聚合。读的途中如果目录切换或有写入，旧结果不能覆盖新一批的增量。
+    func prepareLaunchCatalog(reconcilingExclusions: Bool = true) async -> (counted: Bool, exclusionCandidates: [Song]) {
+        guard let host = catalogHost, host.revisions.isReadable else { return (false, []) }
+        for _ in 0..<2 {
+            guard isPreparing, let token = serverSyncReadToken(), let lookup = host.songLookup() else { return (false, []) }
+            let revision = host.revisions.songs
+            let serial = sourceCountLedger.batchSerial
+            do {
+                let retained = deviceLocalExcludedSongsByID
+                let identities = reconcilingExclusions ? deviceLocalExcludedSongIdentities : []
+                let (classification, counts, candidates) = try await host.reader.read { catalog in
+                    let counts = try catalog.songAndPlayableCountsBySource()
+                    let classification = try? Self.readCatalogClassification(catalog)
+                    let candidates = Result { try lookup.localExclusionCandidates(
+                        retainedSongs: retained, identities: identities, sourceIDs: Array(counts.keys)
+                    ) }
+                    return (classification, counts, candidates)
+                }
+                guard isPreparing, catalogHost === host, host.revisions.songs == revision,
+                      serverSyncReadToken() == token, sourceCountLedger.batchSerial == serial else { continue }
+                let totals = counts.totals
+                let playable = counts.playableCounts
+                seedSourceCountLedger(totals: totals, playable: playable, publishing: false)
+                songCountBySourceID = totals
+                sourceIDsWithPlayableSongs = Set(playable.keys).subtracting(disabledSourceIDs)
+                if let classification { applyCatalogClassification(classification) }
+                if case .failure(let error) = candidates { noteCatalogByIDReadFailure(error) }
+                return (classification != nil, (try? candidates.get()) ?? [])
+            } catch {
+                plog("Launch catalog counts unavailable: \(error)")
+                return (false, [])
+            }
+        }
+        return (false, [])
+    }
+
     /// 刷新源的歌数时,「按源总数」要不要一并写进 `songCountBySourceID`,以及按哪一个读法取。
     enum SourceTotalsPublication {
         /// 只刷新「有可播放歌的源」。

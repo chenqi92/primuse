@@ -19,6 +19,28 @@ enum AccessibilityTreeForTests {
         return UIWindow(windowScene: scene)
     }
 
+    static func first(in root: NSObject, matching match: (NSObject) -> Bool) -> NSObject? {
+        var visited = Set<ObjectIdentifier>()
+        func visit(_ node: NSObject) -> NSObject? {
+            guard visited.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if match(node) { return node }
+            let count = node.accessibilityElementCount()
+            if (1..<2_000).contains(count) {
+                for index in 0..<count {
+                    if let child = node.accessibilityElement(at: index) as? NSObject,
+                       let result = visit(child) { return result }
+                }
+            }
+            if let view = node as? UIView {
+                for child in view.subviews where !child.isHidden {
+                    if let result = visit(child) { return result }
+                }
+            }
+            return nil
+        }
+        return visit(root)
+    }
+
     static func tearDown(_ window: UIWindow) {
         window.isHidden = true
         setters.forEach { $0(false) }

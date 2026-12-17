@@ -28,9 +28,7 @@ extension MusicLibrary {
         catalogCollectionLookups = CatalogCollectionLookups()
         visibleSongCollectionRevision &+= 1
         visibleAlbumsRevision &+= 1
-        applyLaunchCountsFromTheCatalog()
-        refreshSourceIDsWithPlayableSongs()
-        catalogDidChangeWhileTheModelIsOut()
+        catalogDidChangeWhileTheModelIsOut(backgroundOnly: true)
         refreshContentClassification()
         return true
     }

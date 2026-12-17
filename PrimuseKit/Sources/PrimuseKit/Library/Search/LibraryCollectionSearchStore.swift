@@ -35,6 +35,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private var artistGeneration: Int64?
     private var indexedAlbumCount = 0
     private var indexedArtistCount = 0
+    private var hasWrittenToDatabase = false
     public private(set) var preparationCount = 0
     public private(set) var lastAlbumCandidateCount = 0
 
@@ -52,19 +53,21 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     }
 
     deinit {
+        guard hasWrittenToDatabase else { return }
         let space = space
-        try? writer.write { db in
-            for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
-                          "collectionSearchPosting", "collectionSearchTextVersion"] {
-                try db.execute(sql: "DELETE FROM \(table) WHERE space = ?", arguments: [space])
-            }
-        }
-        // 按行准备时才建的那张表(老的搜索库里可能没有):单独删,没有这张表也不影响上面几张。
-        try? writer.write { db in
-            if try db.tableExists(Self.rowTextTable) {
-                try db.execute(sql: "DELETE FROM \(Self.rowTextTable) WHERE space = ?", arguments: [space])
-            }
-        }
+        let rowTextTable = Self.rowTextTable
+        writer.asyncWrite(
+            { db in
+                for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
+                              "collectionSearchPosting", "collectionSearchTextVersion"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE space = ?", arguments: [space])
+                }
+                if (try? db.tableExists(rowTextTable)) == true {
+                    try? db.execute(sql: "DELETE FROM \(rowTextTable) WHERE space = ?", arguments: [space])
+                }
+            },
+            completion: { _, _ in }
+        )
     }
 
     public static func createTables(in db: Database) throws {
@@ -129,6 +132,21 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 PRIMARY KEY (space, kind, ordinal)
             ) WITHOUT ROWID;
             """)
+    }
+
+    /// 搜索库里是否有上一次运行留下的专辑、艺人预处理数据。空表时跳过启动写事务。
+    public static func hasStoredRows(in db: Database) throws -> Bool {
+        for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
+                      "collectionSearchPosting", "collectionSearchTextVersion"] {
+            if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(table) LIMIT 1)") == true {
+                return true
+            }
+        }
+        if try db.tableExists(rowTextTable),
+           try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(rowTextTable) LIMIT 1)") == true {
+            return true
+        }
+        return false
     }
 
     /// 上一次运行留下的(每次运行的实例都换新的 `space`):打开搜索库时清掉。
@@ -476,6 +494,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         isCancelled: () -> Bool
     ) throws -> Bool {
         guard updateAlbums || updateArtists else { return true }
+        hasWrittenToDatabase = true
         let space = space
         var albumCount = indexedAlbumCount
         var artistCount = indexedArtistCount

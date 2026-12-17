@@ -146,16 +146,20 @@ extension SearchCollectionCatalogScope {
 actor LibraryCatalogCollectionSearch {
     static let shared = LibraryCatalogCollectionSearch()
 
-    private let store: LibraryCollectionSearchStore?
+    private var store: LibraryCollectionSearchStore?
+    private var storeResolved = false
     private var preparedFor: (catalog: ObjectIdentifier, revision: Int64)?
     private var generation: Int64 = 0
 
-    init() {
-        if let database = LibrarySearchIndex.shared.collectionSearchDatabase {
+    private func resolveStore() async -> LibraryCollectionSearchStore? {
+        if storeResolved { return store }
+        if let database = await LibrarySearchIndex.shared.collectionSearchDatabase() {
             store = LibraryCollectionSearchStore(writer: database)
         } else {
             store = try? LibraryCollectionSearchStore.temporary()
         }
+        storeResolved = true
+        return store
     }
 
     func search(
@@ -163,7 +167,7 @@ actor LibraryCatalogCollectionSearch {
         semanticArtists: Bool, includePinyin: Bool
     ) async -> LibraryCatalogSearchIndex.Output {
         let empty = LibraryCatalogSearchIndex.Output(albums: [], artists: [])
-        guard let store else { return empty }
+        guard let store = await resolveStore() else { return empty }
         if preparedFor?.catalog != scope.catalog || preparedFor?.revision != scope.revision {
             preparedFor = (scope.catalog, scope.revision)
             generation &+= 1

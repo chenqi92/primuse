@@ -471,4 +471,48 @@ final class LibrarySearchPathCacheTests: XCTestCase {
         }
         print("SEARCH_PATH_32032 seconds=\(times)")
     }
+
+    func testLazyDatabaseOpenSkipsCreationDuringTrimAndClearsStaleCollectionRowsOnDemand() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbPath = directory.appendingPathComponent("library-search.sqlite").path
+
+        let index = LibrarySearchIndex(storageDirectory: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbPath), "init must not synchronously open SQLite")
+
+        await index.releaseReadCaches()
+        await index.applyChanges(upserts: [], deletingIDs: [], generation: 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbPath), "memory trim or empty delta must not create SQLite")
+
+        let firstIndex = await index.makeCollectionSearchIndex()
+        let writerIndex = try XCTUnwrap(firstIndex)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dbPath))
+        let seeded = await writerIndex.search(
+            query: "moon",
+            albums: [Album(id: "a1", title: "Moonlight")],
+            artists: [Artist(id: "r1", name: "Moon Band")]
+        )
+        XCTAssertEqual(seeded.albums.map(\.id), ["a1"])
+        let hadRows = try await index.hasStoredCollectionSearchRows()
+        XCTAssertTrue(hadRows)
+
+        let relaunched = LibrarySearchIndex(storageDirectory: directory)
+        let secondIndex = await relaunched.makeCollectionSearchIndex()
+        _ = try XCTUnwrap(secondIndex)
+        let clearedRows = try await relaunched.hasStoredCollectionSearchRows()
+        XCTAssertFalse(clearedRows)
+
+        let catalogIndex = LibraryCatalogSearchIndex(usesSharedSearchDatabase: true)
+        let initialPreparations = await catalogIndex.preparationCount
+        XCTAssertEqual(initialPreparations, 0)
+        let output = await catalogIndex.search(
+            query: "qlx",
+            albums: [Album(id: "jay", title: "七里香")],
+            artists: [Artist(id: "ar", name: "周杰伦")],
+            includePinyin: true
+        )
+        XCTAssertEqual(output.albums.map(\.id), ["jay"])
+        let finalPreparations = await catalogIndex.preparationCount
+        XCTAssertEqual(finalPreparations, 2)
+    }
 }

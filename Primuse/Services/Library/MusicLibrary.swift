@@ -465,27 +465,56 @@ enum LibrarySearchWorker {
 actor LibraryCatalogSearchIndex {
     typealias Output = LibraryCollectionSearchStore.Output
 
-    private let store: LibraryCollectionSearchStore?
+    private enum Backing {
+        case resolved(LibraryCollectionSearchStore?)
+        case sharedSearchDatabase
+    }
 
-    /// `database`:搜索库(`LibrarySearchIndex.shared.collectionSearchDatabase`)。不给时(测试、
-    /// 搜索库打不开)用一个只属于这个实例的内存库。
+    private var backing: Backing
+
+    /// `database`:搜索库。不给时(测试、搜索库打不开)用一个只属于这个实例的内存库。
     init(database: (any DatabaseWriter)? = nil) {
         if let database {
-            store = LibraryCollectionSearchStore(writer: database)
+            backing = .resolved(LibraryCollectionSearchStore(writer: database))
         } else {
-            store = try? LibraryCollectionSearchStore.temporary()
+            backing = .resolved(try? LibraryCollectionSearchStore.temporary())
         }
     }
 
-    var preparationCount: Int { store?.preparationCount ?? 0 }
-    var lastAlbumCandidateCount: Int { store?.lastAlbumCandidateCount ?? 0 }
+    /// 搜索页视图状态用:不在主线程构造阶段建库,真走到内存数组回退分支时再在后台连搜索库。
+    init(usesSharedSearchDatabase: Bool) {
+        backing = usesSharedSearchDatabase ? .sharedSearchDatabase : .resolved(try? LibraryCollectionSearchStore.temporary())
+    }
+
+    private var resolvedStore: LibraryCollectionSearchStore? {
+        if case .resolved(let store) = backing { return store }
+        return nil
+    }
+
+    private func resolveStore() async -> LibraryCollectionSearchStore? {
+        switch backing {
+        case .resolved(let store):
+            return store
+        case .sharedSearchDatabase:
+            let store = if let database = await LibrarySearchIndex.shared.collectionSearchDatabase() {
+                LibraryCollectionSearchStore(writer: database)
+            } else {
+                try? LibraryCollectionSearchStore.temporary()
+            }
+            backing = .resolved(store)
+            return store
+        }
+    }
+
+    var preparationCount: Int { resolvedStore?.preparationCount ?? 0 }
+    var lastAlbumCandidateCount: Int { resolvedStore?.lastAlbumCandidateCount ?? 0 }
 
     func search(
         query: String, albums: [Album], artists: [Artist],
         relatedAlbums: [Album] = [], semanticArtists: Bool = false,
         includePinyin: Bool = true
-    ) -> Output {
-        guard let store else { return Output(albums: [], artists: []) }
+    ) async -> Output {
+        guard let store = await resolveStore() else { return Output(albums: [], artists: []) }
         do {
             return try store.search(
                 query: query, albums: albums, artists: artists, relatedAlbums: relatedAlbums,
@@ -584,13 +613,13 @@ enum LibraryMaintenanceDefaults {
 actor LibrarySearchIndex {
     static let shared = LibrarySearchIndex()
 
-    private static let baseSchemaVersion = "v1_persistent_original_pinyin"
-    private static let substringSchemaVersion = "v2_compact_pinyin_substring"
-    private static let externalContentSchemaVersion = "v3_external_lyrics_content"
-    private static let displayPathSchemaVersion = "v4_user_visible_song_path"
-    private static let incrementalAllSongsSchemaVersion = "v5_incremental_all_songs"
-    private static let collectionSearchSchemaVersion = "v7_collection_search_text"
-    private static let catalogCursorSchemaVersion = "v8_catalog_change_cursor"
+    static let baseSchemaVersion = "v1_persistent_original_pinyin"
+    static let substringSchemaVersion = "v2_compact_pinyin_substring"
+    static let externalContentSchemaVersion = "v3_external_lyrics_content"
+    static let displayPathSchemaVersion = "v4_user_visible_song_path"
+    static let incrementalAllSongsSchemaVersion = "v5_incremental_all_songs"
+    static let collectionSearchSchemaVersion = "v7_collection_search_text"
+    static let catalogCursorSchemaVersion = "v8_catalog_change_cursor"
     /// 按目录流水补的歌超过这么多首就改走整库对账(两者的工作量差不多了)。
     static let catalogRecoveryLimit = 20_000
     /// 被杀后再启动时目录可能还在跟上旧库(不可读),最多等这么久(每次 0.5 s)。
@@ -602,7 +631,7 @@ actor LibrarySearchIndex {
     static let lyricsBatchSize = 96
     static let lyricsInventoryMinimumCount = 512
     private static let lyricQueryMinimumLength = 3
-    private static let preparationPendingKey =
+    static let preparationPendingKey =
         "primuse.librarySearchIndex.preparationPending.v1"
     private static let preparationGenerationKey =
         "primuse.librarySearchIndex.preparationGeneration.v1"
@@ -615,7 +644,11 @@ actor LibrarySearchIndex {
         completedPreparationGenerationKey,
     ])
 
-    let dbPool: DatabasePool?
+    enum DatabaseState { case unopened, ready(DatabasePool), unavailable }
+    let fileManager: FileManager
+    let storageDirectory: URL?
+    var databaseState: DatabaseState = .unopened
+    var dbPool: DatabasePool? { openDatabaseIfNeeded() }
     private let suppliedAssetStore: MetadataAssetStore?
     var assetStore: MetadataAssetStore { suppliedAssetStore ?? .shared }
     private let metadataBatchDidWriteForTesting: (@Sendable (Int) async -> Void)?
@@ -635,8 +668,8 @@ actor LibrarySearchIndex {
 
     func releaseReadCaches() {
         searchDisplayPaths = [:]
-        // 搜索库各连接的页缓存也放(进后台、内存告警时调;SQLite 用到哪页重读哪页)。
-        dbPool?.releaseMemory()
+        // 搜索库各连接的页缓存也放(进后台、内存告警时调;尚未打开时不反向建库)。
+        if case .ready(let pool) = databaseState { pool.releaseMemory() }
     }
 
     /// 曲库目录的读接口,由持有目录的一方挂上(`attachCatalog`)。挂上后,被杀、崩溃后待做的整库对账
@@ -647,8 +680,8 @@ actor LibrarySearchIndex {
         catalogReaderSlot.withLock { $0 = reader }
     }
 
-    /// 搜索页专辑、艺人索引用的库(就是这份搜索库);打不开时为 nil。
-    nonisolated var collectionSearchDatabase: DatabasePool? { dbPool }
+    /// 搜索页专辑、艺人索引用的库(就是这份搜索库);在 actor 上按需打开,打不开时为 nil。
+    func collectionSearchDatabase() -> DatabasePool? { dbPool }
     var isPreparing = false
 
     private struct PendingFullPreparation {
@@ -787,184 +820,11 @@ actor LibrarySearchIndex {
         metadataBatchDidWriteForTesting: (@Sendable (Int) async -> Void)? = nil,
         lyricsBatchDidWriteForTesting: (@Sendable (Int) async -> Void)? = nil
     ) {
+        self.fileManager = fileManager
+        self.storageDirectory = storageDirectory
         self.suppliedAssetStore = assetStore
         self.metadataBatchDidWriteForTesting = metadataBatchDidWriteForTesting
         self.lyricsBatchDidWriteForTesting = lyricsBatchDidWriteForTesting
-        do {
-            #if os(tvOS)
-            let base = fileManager.primuseDirectoryURL(for: .cachesDirectory)
-            #else
-            let base = fileManager.primuseDirectoryURL(for: .applicationSupportDirectory)
-            #endif
-            let directory = storageDirectory ?? base.appendingPathComponent("Primuse", isDirectory: true)
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            let pool = try DatabasePool(
-                path: directory.appendingPathComponent("library-search.sqlite").path
-            )
-            try Self.migrate(pool)
-            // 专辑、艺人文本按搜索页实例分开存,上一次运行留下的作废。
-            try pool.write { db in try LibraryCollectionSearchStore.removeAll(in: db) }
-            dbPool = pool
-        } catch {
-            dbPool = nil
-            plog("🔎 Search index unavailable: \(error.localizedDescription)")
-        }
-    }
-
-    private static func migrate(_ pool: DatabasePool) throws {
-        var migrator = DatabaseMigrator()
-        migrator.registerMigration(baseSchemaVersion) { db in
-            try db.create(table: "metadataSearchState") { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("songID", .text).notNull().unique()
-                t.column("fingerprint", .text).notNull()
-            }
-            try db.create(virtualTable: "metadataLexicalFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.column("title")
-                t.column("artist")
-                t.column("album")
-                t.column("genre")
-            }
-            try db.create(virtualTable: "metadataPinyinFts", using: FTS5()) { t in
-                t.tokenizer = .unicode61()
-                t.prefixes = [1, 2, 3, 4]
-                t.column("title")
-                t.column("artist")
-                t.column("album")
-                t.column("initials")
-                t.column("compact")
-            }
-
-            try db.create(table: "lyricsSearchDocuments") { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("songID", .text).notNull().unique()
-                t.column("signature", .text).notNull()
-                t.column("originalText", .text).notNull()
-                t.column("pinyinText", .text).notNull()
-                t.column("compactPinyin", .text).notNull()
-                t.column("initials", .text).notNull()
-                t.column("timestamps", .blob).notNull()
-            }
-            try db.create(virtualTable: "lyricsOriginalFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.column("originalText")
-            }
-            try db.create(virtualTable: "lyricsPinyinFts", using: FTS5()) { t in
-                t.tokenizer = .unicode61()
-                t.prefixes = [2, 3, 4]
-                t.column("pinyinText")
-                t.column("compactPinyin")
-                t.column("initials")
-            }
-        }
-        migrator.registerMigration(substringSchemaVersion) { db in
-            // unicode61 handles word/phrase prefixes efficiently, while
-            // trigram handles compact pinyin and initials at any position
-            // (for example `henaihenaini` or `zjl`).
-            try db.create(virtualTable: "metadataPinyinSubstringFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.column("compact")
-                t.column("initials")
-            }
-            try db.create(virtualTable: "lyricsPinyinSubstringFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.column("compactPinyin")
-                t.column("initials")
-            }
-            // Preserve an index created by an earlier development build.
-            try db.execute(sql: """
-                INSERT INTO metadataPinyinSubstringFts (rowid, compact, initials)
-                SELECT rowid, compact, initials FROM metadataPinyinFts
-                """)
-            try db.execute(sql: """
-                INSERT INTO lyricsPinyinSubstringFts (rowid, compactPinyin, initials)
-                SELECT rowid, compactPinyin, initials FROM lyricsPinyinFts
-                """)
-        }
-        migrator.registerMigration(externalContentSchemaVersion) { db in
-            // Lyrics text already lives in lyricsSearchDocuments. External-
-            // content FTS keeps only posting lists instead of another full
-            // copy in each virtual table, and GRDB installs synchronization
-            // triggers for later inserts, updates and deletes.
-            for table in ["lyricsOriginalFts", "lyricsPinyinFts", "lyricsPinyinSubstringFts"] {
-                for suffix in ["ai", "ad", "au"] {
-                    try db.execute(sql: "DROP TRIGGER IF EXISTS \"__\(table)_\(suffix)\"")
-                }
-                try db.execute(sql: "DROP TABLE IF EXISTS \"\(table)\"")
-            }
-            try db.create(virtualTable: "lyricsOriginalFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.synchronize(withTable: "lyricsSearchDocuments")
-                t.column("originalText")
-            }
-            try db.create(virtualTable: "lyricsPinyinFts", using: FTS5()) { t in
-                t.tokenizer = .unicode61()
-                t.prefixes = [2, 3, 4]
-                t.synchronize(withTable: "lyricsSearchDocuments")
-                t.column("pinyinText")
-                t.column("compactPinyin")
-                t.column("initials")
-            }
-            try db.create(virtualTable: "lyricsPinyinSubstringFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.synchronize(withTable: "lyricsSearchDocuments")
-                t.column("compactPinyin")
-                t.column("initials")
-            }
-            try db.create(table: "searchIndexMaintenance", ifNotExists: true) { t in
-                t.column("key", .text).primaryKey()
-            }
-            try db.execute(
-                sql: "INSERT OR IGNORE INTO searchIndexMaintenance (key) VALUES ('vacuum_v3')"
-            )
-        }
-        migrator.registerMigration(displayPathSchemaVersion) { db in
-            try db.create(virtualTable: "metadataPathFts", using: FTS5()) { t in
-                t.tokenizer = FTS5TokenizerDescriptor(components: ["trigram"])
-                t.column("path")
-            }
-            // The previous fingerprint did not include a display-safe path, so
-            // every existing metadata row must be refreshed once.
-            maintenanceDefaults.set(true, forKey: preparationPendingKey)
-        }
-        migrator.registerMigration(incrementalAllSongsSchemaVersion) { _ in
-            // Older builds indexed only the currently visible source set. The
-            // incremental index keeps all library rows and filters results
-            // against the caller's visible snapshot, so rebuild once when the
-            // policy changes.
-            maintenanceDefaults.set(true, forKey: preparationPendingKey)
-        }
-        migrator.registerMigration("v6_server_reported_song_paths") { _ in
-            maintenanceDefaults.removeObject(forKey: reportedPathsPreparedKey)
-        }
-        migrator.registerMigration(collectionSearchSchemaVersion) { db in
-            // 搜索页专辑、艺人的预处理文本与倒排(`LibraryCollectionSearchStore`)。
-            try LibraryCollectionSearchStore.createTables(in: db)
-        }
-        migrator.registerMigration(catalogCursorSchemaVersion) { db in
-            // 索引全部跟上时目录变更流水的位置:被杀后从这里只补改过的歌,不再整库对账。
-            try db.execute(sql: """
-                CREATE TABLE catalogChangeCursor (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    epoch TEXT NOT NULL,
-                    seq INTEGER NOT NULL
-                )
-                """)
-        }
-        try migrator.migrate(pool)
-        let needsVacuum = try pool.read { db in
-            try Bool.fetchOne(
-                db,
-                sql: "SELECT EXISTS(SELECT 1 FROM searchIndexMaintenance WHERE key = 'vacuum_v3')"
-            ) ?? false
-        }
-        if needsVacuum {
-            try pool.writeWithoutTransaction { db in
-                try db.execute(sql: "VACUUM")
-                try db.execute(sql: "DELETE FROM searchIndexMaintenance WHERE key = 'vacuum_v3'")
-            }
-        }
     }
 
     /// Runs at utility/background priority. Full reconciliation is reserved
@@ -990,7 +850,7 @@ actor LibrarySearchIndex {
         generation: Int,
         sourceTypes: [String: MusicSourceType] = [:]
     ) async {
-        guard dbPool != nil, !upserts.isEmpty || !deletingIDs.isEmpty else { return }
+        guard !upserts.isEmpty || !deletingIDs.isEmpty, dbPool != nil else { return }
         pendingSearchDelta.sourceTypes = sourceTypes
         pendingSearchDelta.merge(
             upserts: upserts,
@@ -3390,7 +3250,9 @@ final class MusicLibrary {
     var playlistCollectionRevision: Int = 0
     // crash-pattern: allow song-id-collection-property 最近播放历史 id 列表(上限 100)
     var recentPlaybackSongIDs: [String] = []
-    private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
+    private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:] {
+        didSet { playlistPendingRevision &+= 1 }
+    }
     private var pendingHistoryIdentities: [PendingSongIdentity] = []
     @ObservationIgnored private var pendingIdentityFlushTask: Task<Void, Never>?
     /// 上一次读遍目录一个也没认领到时的样子;身份和目录都没变,下一次后台重试不再整库读(见 `flushPendingIdentitiesOutsideTheModel`)。
@@ -4647,7 +4509,8 @@ extension MusicLibrary {
 
     func publishAsync(_ prepared: PreparedStartup) async {
         guard isPreparing else { return }
-        if let importedSongs = prepared.storage.importedSongs {
+        var storage = prepared.storage
+        if let importedSongs = storage.importedSongs {
             disabledSourceIDs = prepared.storage.disabledSourceIDs
             artistNameConfiguration = prepared.storage.artistNameConfiguration
             invalidateArtistDisplayNameCache()
@@ -4663,14 +4526,25 @@ extension MusicLibrary {
                     writer: catalogSnapshotWriter
                 )
                 guard isPreparing else { return }
-                var storage = prepared.storage
                 storage.importedSongs = nil
                 storage.asyncImportedSongsResult = ok
-                loadSnapshot(preparedStartup: PreparedStartup(storage: storage))
-                return
             }
         }
-        loadSnapshot(preparedStartup: prepared)
+        guard let applied = applySnapshot(preparedStartup: PreparedStartup(storage: storage)) else { return }
+        if let host = catalogHost {
+            _ = await host.catchUpWithQueuedWrites()
+            guard isPreparing else { return }
+            let limit = Self.boundedCollectionSongLimit
+            if !didMigrateLegacyArtistIdentities, let catalog = host.mirror.caughtUpCatalog,
+               let artists = try? await host.reader.read({ try $0.firstArtistsByName(limit: limit) }),
+               isPreparing, catalog === host.mirror.caughtUpCatalog, !artists.isEmpty {
+                migrateLegacyArtistIdentities(artists: artists)
+            }
+        }
+        let launch = await prepareLaunchCatalog(reconcilingExclusions: false)
+        guard isPreparing else { return }
+        finishSnapshot(applied)
+        if !launch.counted { catalogDidChangeWhileTheModelIsOut(backgroundOnly: true) }
     }
 
     func refreshContentClassification() {
@@ -5602,11 +5476,10 @@ extension MusicLibrary {
     }
 
     func noteUnchangedIncomingSongs(affectedSourceIDs: Set<String>, notifyRemovals: Bool, pruneMissingSongs: Bool) {
-        let membersBefore = playlistSongIDs
-        let historyBefore = recentPlaybackSongIDs
-        cleanPlaylistEntries()
-        cleanPlaybackHistoryEntries()
-        if playlistSongIDs != membersBefore || recentPlaybackSongIDs != historyBefore { persistSnapshot() }
+        // 本批没有增删歌曲。等本轮镜像歌单更新完再核对，避免把同步提交卡在目录读上。
+        Task { @MainActor [weak self] in
+            _ = await self?.cleanPlaylistAndHistoryEntriesWithoutTheModel()
+        }
         if notifyRemovals && pruneMissingSongs && !affectedSourceIDs.isEmpty {
             NotificationCenter.default.post(
                 name: .primuseSourceCatalogPruned,
@@ -11987,6 +11860,31 @@ extension MusicLibrary {
         preparedStartup: PreparedStartup? = nil,
         sourceIdentityPrefixes: [String: String]? = nil
     ) {
+        guard let storage = applySnapshot(
+            preferExternalSnapshot: preferExternalSnapshot, preparedStartup: preparedStartup,
+            sourceIdentityPrefixes: sourceIdentityPrefixes
+        ) else { return }
+        catalogHost?.flushAuthoritativeWritesSync()
+        if let catalog = catalogHost?.mirror.caughtUpCatalog {
+            if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
+               spokenWordSongIDs != spoken { spokenWordSongIDs = spoken }
+            if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
+               ambientSongIDs != ambient { ambientSongIDs = ambient }
+            if let artists = try? catalog.firstArtistsByName(limit: Self.boundedCollectionSongLimit), !artists.isEmpty {
+                migrateLegacyArtistIdentities(artists: artists)
+            }
+        }
+        applyLaunchCountsFromTheCatalog()
+        refreshSourceIDsWithPlayableSongs()
+        catalogDidChangeWhileTheModelIsOut()
+        finishSnapshot(storage)
+    }
+
+    private func applySnapshot(
+        preferExternalSnapshot: Bool = false,
+        preparedStartup: PreparedStartup? = nil,
+        sourceIdentityPrefixes: [String: String]? = nil
+    ) -> StartupStorage? {
         var storage: StartupStorage
         if let preparedStartup {
             storage = preparedStartup.storage
@@ -12065,7 +11963,7 @@ extension MusicLibrary {
                 _ = persistPlaylistDurabilityLedger()
             }
             startUpgradeMigrationIfNeeded(sourceIdentityPrefixes: storage.sourceIdentityPrefixes)
-            return
+            return nil
         }
         startCatalogIfNeeded()
         catalogHost?.ownerBecameReady()
@@ -12106,25 +12004,10 @@ extension MusicLibrary {
             catalogHost.reader.rowCache.removeAll()
             catalogHost.revisions.apply(.everything(revision: (try? catalogHost.mirror.caughtUpCatalog?.revision()) ?? 0))
         }
-        catalogHost?.flushAuthoritativeWritesSync()
+        return storage
+    }
 
-        if let catalog = catalogHost?.mirror.caughtUpCatalog {
-            if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-               spokenWordSongIDs != spoken {
-                spokenWordSongIDs = spoken
-            }
-            if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
-               ambientSongIDs != ambient {
-                ambientSongIDs = ambient
-            }
-            if let artists = try? catalog.firstArtistsByName(limit: Self.boundedCollectionSongLimit),
-               !artists.isEmpty {
-                migrateLegacyArtistIdentities(artists: artists)
-            }
-        }
-        applyLaunchCountsFromTheCatalog()
-        refreshSourceIDsWithPlayableSongs()
-        catalogDidChangeWhileTheModelIsOut()
+    private func finishSnapshot(_ storage: StartupStorage) {
         PlayHistoryStore.shared.refreshClassification(library: self)
 
         markReadyBeforeDurableWrites()
@@ -14904,64 +14787,58 @@ extension MusicLibrary {
         guard let lookup = smallStateWritesWithoutTheModel else { return nil }
         guard !deviceLocalExcludedSongIdentities.isEmpty else { return 0 }
         do {
-            var candidateIDs = Set(deviceLocalExcludedSongsByID.keys)
-            for retained in deviceLocalExcludedSongsByID.values {
-                if let id = try lookup.catalog.songID(sourceID: retained.sourceID, filePath: retained.filePath) {
-                    candidateIDs.insert(id)
-                }
-            }
-            let sourceIDs = Array(try lookup.catalog.songCountsBySource(.everything).keys)
-            for identity in deviceLocalExcludedSongIdentities {
-                for sourceID in sourceIDs where identity.hasPrefix(sourceID + ":") {
-                    let filePath = String(identity.dropFirst(sourceID.count + 1))
-                    if let id = try lookup.catalog.songID(sourceID: sourceID, filePath: filePath) {
-                        candidateIDs.insert(id)
-                    }
-                }
-            }
-            let stored = try lookup.songs(ids: Array(candidateIDs)).compactMap { $0 }
-            let excluded = stored.filter { isExcludedOnThisDevice($0) }
-            guard !excluded.isEmpty else { return 0 }
-            // 以下同装载那一遍。
-            var retainedIDBySegmentKey: [String: String] = [:]
-            for retained in deviceLocalExcludedSongsByID.values {
-                if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: retained) {
-                    retainedIDBySegmentKey[key] = retained.id
-                }
-            }
-            for var song in excluded where !deletedSongIdentities.contains(identityKey(for: song)) {
-                if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
-                    song.id = retainedIDBySegmentKey[key] ?? song.id
-                    retainedIDBySegmentKey[key] = song.id
-                }
-                deviceLocalExcludedSongsByID[song.id] = song
-            }
-            let discarded = deviceLocalExcludedSongsByID.values.filter {
-                deletedSongIdentities.contains(identityKey(for: $0))
-            }
-            for song in discarded {
-                if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
-                    deviceLocalExcludedSongIdentities.remove(key)
-                }
-                deviceLocalExcludedSongsByID[song.id] = nil
-                deviceLocalRemovalMetadataByID[song.id] = nil
-            }
-            do { try persistDeviceLocalExclusions() }
-            catch { plog("Device-local exclusion reconciliation could not be saved: \(error.localizedDescription)") }
-            persistSongChanges(
-                deletingIDs: Set(excluded.map(\.id)), needsPromptCompatibilitySnapshot: true, withoutTheModel: true
+            let candidates = try lookup.localExclusionCandidates(
+                retainedSongs: deviceLocalExcludedSongsByID, identities: deviceLocalExcludedSongIdentities,
+                sourceIDs: Array(try lookup.catalog.songCountsBySource(.everything).keys)
             )
-            plog("ℹ️ Removed \(excluded.count) song(s) excluded on this device without loading the library")
-            return excluded.count
+            return applyLocalExclusions(to: candidates)
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
         }
     }
 
+    @discardableResult
+    private func applyLocalExclusions(to stored: [Song]) -> Int {
+        guard !stored.isEmpty, smallStateWritesWithoutTheModel != nil else { return 0 }
+        let excluded = stored.filter { isExcludedOnThisDevice($0) }
+        guard !excluded.isEmpty else { return 0 }
+        // 以下同装载那一遍。
+        var retainedIDBySegmentKey: [String: String] = [:]
+        for retained in deviceLocalExcludedSongsByID.values {
+            if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: retained) {
+                retainedIDBySegmentKey[key] = retained.id
+            }
+        }
+        for var song in excluded where !deletedSongIdentities.contains(identityKey(for: song)) {
+            if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
+                song.id = retainedIDBySegmentKey[key] ?? song.id
+                retainedIDBySegmentKey[key] = song.id
+            }
+            deviceLocalExcludedSongsByID[song.id] = song
+        }
+        let discarded = deviceLocalExcludedSongsByID.values.filter {
+            deletedSongIdentities.contains(identityKey(for: $0))
+        }
+        for song in discarded {
+            if let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) {
+                deviceLocalExcludedSongIdentities.remove(key)
+            }
+            deviceLocalExcludedSongsByID[song.id] = nil
+            deviceLocalRemovalMetadataByID[song.id] = nil
+        }
+        do { try persistDeviceLocalExclusions() }
+        catch { plog("Device-local exclusion reconciliation could not be saved: \(error.localizedDescription)") }
+        persistSongChanges(
+            deletingIDs: Set(excluded.map(\.id)), needsPromptCompatibilitySnapshot: true, withoutTheModel: true
+        )
+        plog("ℹ️ Removed \(excluded.count) song(s) excluded on this device without loading the library")
+        return excluded.count
+    }
+
     /// 歌单成员与最近播放的清理,给歌曲模型没装的启动用:装载里那一遍(`StartupStorage.cleanPlaylistEntries`)拿装好的
-    /// 歌曲数组滤,没装模型就没有数组可对。这里把要问的 id 交给目录查在不在(`existingSongIDs`:只查行号,在主线程外),
-    /// 回到主线程叠上读之前就在路上的改动;本机移除后留着的那一份照旧算在(口径同 `songForSynchronization`),置灰占位、
+    /// 歌曲数组滤,没装模型就没有数组可对。这里把要问的 id 交给目录查在不在(只查行号,在主线程外),
+    /// 叠上读之前就在路上的改动;本机移除后留着的那一份照旧算在(口径同 `songForSynchronization`),置灰占位、
     /// 等身份认领的成员不动。读的这段时间里小状态或者曲库的行变过,这一次作废、什么都不动。
     ///
     /// 先做 `reconcileDeviceLocalExclusionsWithoutTheModel()` 再做这一步:目录里还留着的本机排除的行在这里算「在」。
@@ -14969,54 +14846,40 @@ extension MusicLibrary {
     /// 返回清掉的成员数与最近播放条数;nil:没做(模型在内存里、目录这条路不通、读失败、期间状态变了)。
     func cleanPlaylistAndHistoryEntriesWithoutTheModel() async -> (members: Int, history: Int)? {
         guard let lookup = smallStateWritesWithoutTheModel, let host = catalogHost, host.rebuiltAfterCorruptionAt == nil else { return nil }
-        let asked = Array(Set(playlistSongIDs.values.joined()).union(recentPlaybackSongIDs))
-        guard !asked.isEmpty else { return (0, 0) }
         let inputs = playlistCleanupInputs
         let history = recentPlaybackSongIDs
-        let pending = lookup.pendingWrites.pendingLookups()
+        let identities = pendingPlaylistIdentities
         let sequence = lookup.pendingWrites.lastSequence
-        let existing: Set<String>
+        let revision = host.revisions.membership
+        let checkMemberships = !playlistCleanupIsVerified
+        guard checkMemberships || !history.isEmpty else { return (0, 0) }
+        let prefixes = Dictionary(uniqueKeysWithValues: locallyRemovedSourceIDs.map { ($0, sourceIdentityResolver?($0) ?? $0) })
         do {
-            existing = try await host.reader.existingSongIDs(asked)
+            let result = try await Self.checkedMemberships(
+                reader: host.reader, playlists: checkMemberships ? playlistSongIDs : [:], history: history,
+                identities: identities, placeholders: playlistPendingEntries,
+                pending: lookup.pendingWrites.pendingLookups(), retained: deviceLocalExcludedSongsByID,
+                prefixes: prefixes, tombstones: deletedSongIdentities
+            )
+            guard !Task.isCancelled, smallStateWritesWithoutTheModel != nil, inputs == playlistCleanupInputs,
+                  history == recentPlaybackSongIDs, catalogHost === host,
+                  host.rebuiltAfterCorruptionAt == nil, host.revisions.membership == revision,
+                  lookup.catalog === host.mirror.caughtUpCatalog, sequence == host.pendingWrites.lastSequence else { return nil }
+            if checkMemberships {
+                if result.removed > 0 { playlistSongIDs = result.playlists }
+                if result.placeholders.count != playlistPendingEntries.count { playlistPendingEntries = result.placeholders }
+                verifiedPlaylistCleanupInputs = playlistCleanupInputs
+            }
+            let removedHistory = history.count - result.history.count
+            if removedHistory > 0 { recentPlaybackSongIDs = result.history }
+            if result.removed > 0 || removedHistory > 0 { persistSnapshot() }
+            return (result.removed, removedHistory)
+        } catch is CancellationError {
+            return nil
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
         }
-        // 读的这段时间里没有新的改动登记进来:读之前在路上的那些(这期间可能已经提交)照登记的算,其余照目录的算。
-        guard smallStateWritesWithoutTheModel != nil, inputs == playlistCleanupInputs,
-              history == recentPlaybackSongIDs, sequence == host.pendingWrites.lastSequence else { return nil }
-        func isInLibrary(_ id: String) -> Bool {
-            let stored: Bool
-            switch pending[id] {
-            case .present?, .renamed?: stored = true
-            case .deleted?: stored = false
-            case .unknown?, nil: stored = existing.contains(id)
-            }
-            if stored { return true }
-            guard let retained = deviceLocalExcludedSongsByID[id] else { return false }
-            return !deletedSongIdentities.contains(identityKey(for: retained))
-        }
-        var removedMembers = 0
-        for playlistID in playlistSongIDs.keys {
-            let current = playlistSongIDs[playlistID] ?? []
-            let waiting = Set((pendingPlaylistIdentities[playlistID] ?? []).map { $0.identity.songID })
-            var seen = Set<String>()
-            let kept = current.filter {
-                (isInLibrary($0) || playlistPendingEntries[$0] != nil || waiting.contains($0))
-                    && seen.insert($0).inserted
-            }
-            if kept.count != current.count {
-                removedMembers += current.count - kept.count
-                playlistSongIDs[playlistID] = kept
-            }
-        }
-        let referenced = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
-        if referenced.count != playlistPendingEntries.count { playlistPendingEntries = referenced }
-        let keptHistory = recentPlaybackSongIDs.filter(isInLibrary)
-        let removedHistory = recentPlaybackSongIDs.count - keptHistory.count
-        if removedHistory > 0 { recentPlaybackSongIDs = keptHistory }
-        if removedMembers > 0 || removedHistory > 0 { persistSnapshot() }
-        return (removedMembers, removedHistory)
     }
 
     #if DEBUG
@@ -15747,7 +15610,7 @@ extension MusicLibrary {
 
     func publishStartup(_ prepared: PreparedStartup, fullLoad: @escaping @Sendable () async -> PreparedStartup) async {
         guard prepared.storage.isSmallStateOnly else {
-            publish(prepared)
+            await publishAsync(prepared)
             return
         }
         let initialClassification = prepared.storage.spokenWordClassification ?? SpokenWordStore.shared.classificationSnapshot
@@ -15780,11 +15643,9 @@ extension MusicLibrary {
         }
         guard isPreparing else { return }
         if refusal != nil {
-            publish(await fullLoad())
+            await publishAsync(await fullLoad())
             return
         }
-        let classification = await Self.launchClassificationSets(catalogHost?.mirror.caughtUpCatalog)
-        guard isPreparing else { return }
         let storage = prepared.storage
         disabledSourceIDs = storage.disabledSourceIDs
         artistNameConfiguration = storage.artistNameConfiguration
@@ -15794,31 +15655,8 @@ extension MusicLibrary {
         copySmallStateFromStorage(storage)
         startCatalogIfNeeded()
         catalogHost?.mirror.updateInputs(catalogInputs())
-        applyLaunchCountsFromTheCatalog()
-        refreshSourceIDsWithPlayableSongs()
-        catalogDidChangeWhileTheModelIsOut()
-        if let classification {
-            if spokenWordSongIDs != classification.spokenWord { spokenWordSongIDs = classification.spokenWord }
-            if ambientSongIDs != classification.ambient { ambientSongIDs = classification.ambient }
-        }
         if storage.shouldPersistPlaylistDurabilityLedger { _ = persistPlaylistDurabilityLedger() }
         await finishCatalogLaunch(cleaningUpPlaylists: true)
-    }
-
-    nonisolated static func launchClassificationSets(
-        _ catalog: LibraryCatalog?
-    ) async -> (spokenWord: Set<String>, ambient: Set<String>)? {
-        guard let catalog else { return nil }
-        return await Task.detached(priority: .userInitiated) { () -> (spokenWord: Set<String>, ambient: Set<String>)? in
-            do {
-                return (
-                    try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-                    try catalog.songIDSet(LibrarySongScope(kinds: [.ambient]))
-                )
-            } catch {
-                return nil
-            }
-        }.value
     }
 
     func finishCatalogLaunch(cleaningUpPlaylists: Bool) async {
@@ -15828,14 +15666,16 @@ extension MusicLibrary {
             try? await Task.sleep(for: .milliseconds(10))
         }
         guard isPreparing else { return }
-        refreshSourceIDsWithPlayableSongs()
+        let launch = await prepareLaunchCatalog()
+        guard isPreparing else { return }
         markReadyBeforeDurableWrites()
-        reconcileDeviceLocalExclusionsWithoutTheModel()
+        applyLocalExclusions(to: launch.exclusionCandidates)
         schedulePendingIdentityFlush()
         reconcilePreparingConfiguration()
         replayDeferredMutations()
         flushDeferredPersistenceAfterReadiness()
         notifyReadinessObservers()
+        if !launch.counted { catalogDidChangeWhileTheModelIsOut(backgroundOnly: true) }
         if cleaningUpPlaylists {
             _ = await cleanPlaylistAndHistoryEntriesWithoutTheModel()
         }

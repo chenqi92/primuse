@@ -287,6 +287,35 @@ struct LibraryCollectionSearchStoreTests {
         #expect(try right.search(query: "moon", albums: replaced, artists: []).albums.map(\.id) == ["d", "c"])
         #expect(try left.search(query: "moon", albums: albums, artists: []).albums.map(\.id) == ["a"])
     }
+
+    @Test("Unused instances perform no teardown writes, and used instances clean up their space asynchronously")
+    func unusedInstanceAndAsyncCleanup() throws {
+        let queue = try DatabaseQueue()
+        try queue.write { db in try LibraryCollectionSearchStore.createTables(in: db) }
+        #expect(try queue.read { try !LibraryCollectionSearchStore.hasStoredRows(in: $0) })
+
+        let beforeChanges = try queue.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        do {
+            _ = LibraryCollectionSearchStore(writer: queue)
+        }
+        let afterUnusedDeinit = try queue.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        #expect(afterUnusedDeinit == beforeChanges)
+        #expect(try queue.read { try !LibraryCollectionSearchStore.hasStoredRows(in: $0) })
+
+        do {
+            let active = LibraryCollectionSearchStore(writer: queue)
+            let hit = try active.searchRows(
+                query: "moon", generation: 1,
+                albumRows: { $0 == 0 ? [.init(id: "a1", text: "Moonlight")] : [] },
+                artistRows: { $0 == 0 ? [.init(id: "r1", text: "Moon Band")] : [] }
+            )
+            #expect(hit.albumIDs == ["a1"])
+            #expect(try queue.read { try LibraryCollectionSearchStore.hasStoredRows(in: $0) })
+        }
+        // `DatabaseQueue` serializes `asyncWrite` ahead of subsequent queue reads/writes.
+        try queue.write { _ in }
+        #expect(try queue.read { try !LibraryCollectionSearchStore.hasStoredRows(in: $0) })
+    }
 }
 
 // MARK: - Reference: today's App implementation (actor body, made a class), copied verbatim

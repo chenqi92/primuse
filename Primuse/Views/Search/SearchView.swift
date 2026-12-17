@@ -295,7 +295,7 @@ final class SearchWorkCoordinator {
     var intelligenceTask: Task<Void, Never>?
     var lyricsCache = LibrarySearchCache()
     /// 专辑、艺人的预处理文本与倒排存在搜索库里,不常驻内存。
-    let catalogIndex = LibraryCatalogSearchIndex(database: LibrarySearchIndex.shared.collectionSearchDatabase)
+    let catalogIndex = LibraryCatalogSearchIndex(usesSharedSearchDatabase: true)
     var requiresLocalSearchResume = false
     var generation = 0
     var intelligenceGeneration = 0

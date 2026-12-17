@@ -11,6 +11,61 @@ extension MusicLibrary {
     nonisolated(unsafe) static var smallStateRowReadsForTesting: [Int]?
     #endif
 
+    /// 按歌单分批查行号。重复成员只保留第一项，尚在等待匹配的成员保留原位。
+    nonisolated static func checkedMemberships(
+        reader: LibraryCatalogReader, playlists: [String: [String]], history: [String],
+        identities: [String: [PendingSongIdentity]], placeholders: [String: PlaylistPendingEntry],
+        pending: [String: LibrarySongOverlay.Lookup], retained: [String: Song],
+        prefixes: [String: String], tombstones: Set<String>
+    ) async throws -> (playlists: [String: [String]], history: [String], placeholders: [String: PlaylistPendingEntry], removed: Int) {
+        try await reader.readCancellable { catalog, cancellation in
+            func present(_ id: String, stored: Bool) -> Bool {
+                switch pending[id] {
+                case .present?, .renamed?: return true
+                case .deleted?: break
+                case .unknown?, nil: if stored { return true }
+                }
+                guard let song = retained[id] else { return false }
+                let key = LibrarySongAdmissionPolicy.identityKey(
+                    prefix: prefixes[song.sourceID], sourceID: song.sourceID, filePath: song.filePath
+                )
+                return !tombstones.contains(key)
+            }
+
+            func checked(_ ids: [String], playlist: String?) throws -> [String] {
+                let waiting = Set((playlist.flatMap { identities[$0] } ?? []).map { $0.identity.songID })
+                var seen = Set<String>()
+                var kept = [String]()
+                let size = LibraryScale.maxMaterializedRows
+                for start in stride(from: 0, to: ids.count, by: size) {
+                    try cancellation.check()
+                    let chunk = Array(ids[start..<min(start + size, ids.count)])
+                    for (id, row) in zip(chunk, try catalog.rowids(forIDs: chunk)) {
+                        let inLibrary = present(id, stored: row != nil)
+                        if playlist != nil {
+                            guard inLibrary || placeholders[id] != nil || waiting.contains(id),
+                                  seen.insert(id).inserted else { continue }
+                        } else if !inLibrary { continue }
+                        kept.append(id)
+                    }
+                }
+                return kept
+            }
+
+            var result = playlists
+            var removed = 0
+            for (key, members) in playlists {
+                let kept = try checked(members, playlist: key)
+                if kept.count != members.count {
+                    result[key] = kept
+                    removed += members.count - kept.count
+                }
+            }
+            return (result, try checked(history, playlist: nil),
+                    Self.referencedPendingEntries(placeholders, memberships: result), removed)
+        }
+    }
+
     /// 歌单成员与最近播放的清理在模型不在内存里时问的「这些 id 还在不在曲库里」:没有本机移除的歌时,答案只看 id
     /// (待写登记里路上的改动先算,改名而来的按旧 id 查,其余读目录的源那一列),不按 id 把整首歌解出来 —— 一份几千首的
     /// 歌单整遍核对时那要在主线程上解几千行(S7a 量过:10 万首 247 ms,50 万首 766 ms)。与解出整首再看在不在的答案
@@ -137,5 +192,29 @@ extension MusicLibrary {
               presence.hasSongs else { return nil }
         observeCatalogSongs()
         return presence.songsInSource
+    }
+}
+
+extension LibraryCatalogSongLookup {
+    /// 候选仅来自本机移除记录，启动时复用同一次按源统计得到的源 ID。
+    func localExclusionCandidates(
+        retainedSongs: [String: Song], identities: Set<String>, sourceIDs: [String]
+    ) throws -> [Song] {
+        guard !identities.isEmpty else { return [] }
+        var candidateIDs = Set(retainedSongs.keys)
+        for retained in retainedSongs.values {
+            if let id = try catalog.songID(sourceID: retained.sourceID, filePath: retained.filePath) {
+                candidateIDs.insert(id)
+            }
+        }
+        for identity in identities {
+            for sourceID in sourceIDs where identity.hasPrefix(sourceID + ":") {
+                let filePath = String(identity.dropFirst(sourceID.count + 1))
+                if let id = try catalog.songID(sourceID: sourceID, filePath: filePath) {
+                    candidateIDs.insert(id)
+                }
+            }
+        }
+        return try songs(ids: Array(candidateIDs)).compactMap { $0 }
     }
 }

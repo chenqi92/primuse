@@ -260,6 +260,87 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
                        "Default AlbumCardView must not replace artist with year, got: \(defaultCardText)")
     }
 
+    func testArtistSelectionEditorCanCancelSaveAndDiscardOnReopen() async throws {
+        let song = try XCTUnwrap(Self.fixture().first { $0.artistName == "Ada" })
+        let (library, _) = try makeLaunchedTwin("artist-selection", songs: [song])
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        let artist = try XCTUnwrap(library.visibleArtists.first { $0.name == "Ada" })
+        var draft = ArtistSelectionDraft(artistID: artist.id, artistName: artist.name, playlist: nil, library: library)
+        draft.name = "Original"
+        draft.toggle(song.id)
+        try await library.saveArtistSelection(draft)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        let panel = ArtistSelectionsView(artistID: artist.id, artistName: artist.name, library: library) { _ in false }
+            .environment(library)
+            .environment(SourceManager(sourcesProvider: { [] }))
+        let host = UIHostingController(rootView: panel)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            host.dismiss(animated: false)
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+
+        func control(_ description: String, matching match: (NSObject) -> Bool) async throws -> NSObject {
+            var found: NSObject?
+            try await waitUntil(description, timeout: .seconds(4)) {
+                window.layoutIfNeeded()
+                guard host.presentedViewController?.transitionCoordinator == nil else { return false }
+                found = AccessibilityTreeForTests.first(in: window, matching: match)
+                return found != nil
+            }
+            return try XCTUnwrap(found, description)
+        }
+        func button(_ action: String) async throws -> NSObject {
+            try await control(action) {
+                $0.responds(to: NSSelectorFromString("accessibilityIdentifier")) &&
+                    $0.value(forKey: "accessibilityIdentifier") as? String == "artist.selection.\(action)" &&
+                    !$0.accessibilityTraits.contains(.notEnabled)
+            }
+        }
+        func tap(_ action: String) async throws {
+            let target = try await button(action)
+            XCTAssertTrue(target.accessibilityActivate(), action)
+        }
+        func rename(_ old: String, to name: String) async throws {
+            let title = try await control(old) { ($0 as? UITextField)?.text == old }
+            let field = try XCTUnwrap(title as? UITextField)
+            field.text = name
+            field.sendActions(for: .editingChanged)
+        }
+
+        try await tap("edit")
+        try await tap("cancel")
+        try await tap("edit")
+        try await rename("Original", to: "Saved")
+        try await tap("save")
+        try await tap("edit")
+        try await rename("Saved", to: "Unsaved")
+        try await tap("cancel")
+        try await waitUntil("discard confirmation") {
+            host.presentedViewController is UIAlertController && host.presentedViewController?.transitionCoordinator == nil
+        }
+        let alert = try XCTUnwrap(host.presentedViewController as? UIAlertController)
+        let discard = try XCTUnwrap(alert.actions.first { $0.style == .destructive })
+        // 系统确认框的按钮无法通过 accessibilityActivate 触发，执行它注册的放弃操作。
+        let handler = try XCTUnwrap(discard.value(forKey: "handler") as AnyObject?)
+        host.dismiss(animated: false)
+        typealias Action = @convention(block) (UIAlertAction) -> Void
+        unsafeBitCast(handler, to: Action.self)(discard)
+        try await tap("edit")
+        _ = try await control("reopened saved title") { ($0 as? UITextField)?.text == "Saved" }
+        try await tap("cancel")
+        _ = try await button("edit")
+        XCTAssertEqual(library.artistSelections(for: artist.name).map(\.name), ["Saved"])
+        XCTAssertEqual(library.playlistMemberIDs(draft.id), [song.id])
+    }
+
     func testArtistDetailShowsPopularSongsAfterCatalogLoads() async throws {
         let songID = "popular-song-\(UUID().uuidString)"
         let playedSong = Song(

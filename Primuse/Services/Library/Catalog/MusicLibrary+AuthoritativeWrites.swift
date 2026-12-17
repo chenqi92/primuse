@@ -173,19 +173,8 @@ extension MusicLibrary {
         albumArtworkLookupRevision &+= 1
         releaseCategoryRevision &+= 1
         releaseCategoryMembershipRevision &+= 1
-        applyLaunchCountsFromTheCatalog()
-        refreshSourceIDsWithPlayableSongs()
-        catalogDidChangeWhileTheModelIsOut()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let classification = await Self.launchClassificationSets(host.mirror.caughtUpCatalog) {
-                if self.spokenWordSongIDs != classification.spokenWord {
-                    self.spokenWordSongIDs = classification.spokenWord
-                }
-                if self.ambientSongIDs != classification.ambient {
-                    self.ambientSongIDs = classification.ambient
-                }
-            }
             if let reconciling = self.preparingDisabledSourceIDs, reconciling != self.disabledSourceIDs {
                 self.disabledSourceIDs = reconciling
                 self.preparingDisabledSourceIDs = nil
@@ -826,12 +815,14 @@ extension MusicLibrary {
         }
     }
 
-    func catalogDidChangeWhileTheModelIsOut(_ change: LibraryCatalogChange? = nil) {
+    func catalogDidChangeWhileTheModelIsOut(_ change: LibraryCatalogChange? = nil, backgroundOnly: Bool = false) {
         releasedChapterTitles.removeAll(keepingCapacity: true)
         catalogCollectionLookups = CatalogCollectionLookups()
+        // 等启动发布把这一轮的分类和源数一起读完，期间收到的变更由读前、读后版本校验处理。
+        if isPreparing, change != nil { return }
         // 大库(账本里的总数过了物化上限)每个目录事件都在主线程上整表读两遍,扫描时两条读连接又常被占着:
         // 请求一次主线程外的重数,也不再为判断库的大小读 `count(*)`;小库照旧同步读。
-        let isLarge = sourceCountLedgerIsLarge
+        let isLarge = backgroundOnly || sourceCountLedgerIsLarge
         if isLarge { requestSourceCountRecount() } else { refreshSourceIDsWithPlayableSongs() }
         if !isLarge, let catalog = catalogHost?.mirror.caughtUpCatalog,
            catalogHost?.pendingWrites.pendingCount == 0,
@@ -858,7 +849,8 @@ extension MusicLibrary {
                 guard !Task.isCancelled else { return }
                 self.catalogFollowDirty = false
                 self.catalogFollowRefreshedAt = ContinuousClock.now
-                await self.refreshClassificationAndCountsFromTheCatalog()
+                // 目录事件进来时已经刷新或排好了按源统计，分类读完后无需再扫一遍。
+                await self.refreshClassificationAndCountsFromTheCatalog(refreshPlayableSources: false)
             }
         }
     }
@@ -911,43 +903,49 @@ extension MusicLibrary {
         }
     }
 
-    func refreshClassificationAndCountsFromTheCatalog() async {
+    struct FollowedState: Sendable {
+        // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合
+        var spokenAll: Set<String>
+        // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
+        var ambient: Set<String>
+        var spokenDigest: UInt64
+        var podcastDigest: UInt64
+        var spokenCount: Int
+        var ambientCount: Int
+        var musicVideoCount: Int
+        var books: Int
+        var chapters: Int
+        var podcastShows: Int
+    }
+
+    nonisolated static func readCatalogClassification(_ catalog: LibraryCatalog) throws -> FollowedState {
+        let snap = try catalog.nonMusicClassificationSnapshot()
+        return FollowedState(
+            spokenAll: snap.spokenOnlyIDs.union(snap.podcastOnlyIDs),
+            ambient: snap.ambientIDs,
+            spokenDigest: Self.songIDSetDigest(snap.spokenOnlyIDs),
+            podcastDigest: Self.songIDSetDigest(snap.podcastOnlyIDs),
+            spokenCount: snap.spokenOnlyIDs.count,
+            ambientCount: snap.ambientIDs.count,
+            musicVideoCount: snap.musicVideoCount,
+            books: snap.spokenWordBookCount,
+            chapters: snap.spokenWordChapterCount,
+            podcastShows: snap.podcastShowCount
+        )
+    }
+
+    func refreshClassificationAndCountsFromTheCatalog(refreshPlayableSources: Bool = true) async {
         guard let catalogHost, catalogHost.revisions.isReadable else { return }
-        struct FollowedState: Sendable {
-            // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合
-            var spokenAll: Set<String>
-            // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
-            var ambient: Set<String>
-            var spokenDigest: UInt64
-            var podcastDigest: UInt64
-            var spokenCount: Int
-            var ambientCount: Int
-            var musicVideoCount: Int
-            var books: Int
-            var chapters: Int
-            var podcastShows: Int
-        }
-        let state: FollowedState
         do {
-            state = try await catalogHost.reader.read { catalog in
-                let snap = try catalog.nonMusicClassificationSnapshot()
-                return FollowedState(
-                    spokenAll: snap.spokenOnlyIDs.union(snap.podcastOnlyIDs),
-                    ambient: snap.ambientIDs,
-                    spokenDigest: Self.songIDSetDigest(snap.spokenOnlyIDs),
-                    podcastDigest: Self.songIDSetDigest(snap.podcastOnlyIDs),
-                    spokenCount: snap.spokenOnlyIDs.count,
-                    ambientCount: snap.ambientIDs.count,
-                    musicVideoCount: snap.musicVideoCount,
-                    books: snap.spokenWordBookCount,
-                    chapters: snap.spokenWordChapterCount,
-                    podcastShows: snap.podcastShowCount
-                )
-            }
+            let state = try await catalogHost.reader.read { try Self.readCatalogClassification($0) }
+            applyCatalogClassification(state)
+            if refreshPlayableSources { refreshPlayableSourcesFollowingTheCatalog() }
         } catch {
             plog("🧠 catalog follow: classification and counts could not be read from the catalog (\(error))")
-            return
         }
+    }
+
+    func applyCatalogClassification(_ state: FollowedState) {
         let classificationSetsChanged = spokenWordSongIDs != state.spokenAll || ambientSongIDs != state.ambient
         if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != state.spokenAll { spokenWordSongIDs = state.spokenAll }
@@ -978,7 +976,6 @@ extension MusicLibrary {
             if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
             musicVideoContentRevision &+= 1
         }
-        refreshPlayableSourcesFollowingTheCatalog()
         if classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

@@ -53,6 +53,56 @@ final class LaunchCountsAndArtistPresenceTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(library.hasMusicVideoContent)
     }
 
+    func testColdLaunchPublishesCountsWithoutAggregatingOnMain() async throws {
+        try await verifyStartupCounts("launch-background", smallStateOnly: true)
+    }
+
+    func testSnapshotFallbackPublishesCountsWithoutAggregatingOnMain() async throws {
+        try await verifyStartupCounts("launch-snapshot", smallStateOnly: false)
+    }
+
+    private func verifyStartupCounts(_ name: String, smallStateOnly: Bool) async throws {
+        let fixture = songs(name)
+        let storage = try await fixtureDirectory(name, songs: fixture)
+        let disabled: Set<String> = [Self.sourceB]
+        let library = MusicLibrary.makePreparing(
+            storageDirectory: storage, disabledSourceIDs: disabled, catalogMirroring: .enabled(startDelay: .zero)
+        )
+        libraries.append(library)
+        let classification = SpokenWordStore.shared.classificationSnapshot
+        library.startCatalogBeforePublish(spokenWordClassification: classification)
+        let prepared = await MusicLibrary.prepareStartup(
+            disabledSourceIDs: disabled, storageDirectory: storage, artistNameConfiguration: .defaultValue,
+            spokenWordClassification: classification, withoutTheSongModel: smallStateOnly
+        )
+        LibraryCatalog.mainThreadPooledStatementsForTesting = []
+        await library.publishStartup(prepared) { prepared }
+        let statements = LibraryCatalog.mainThreadPooledStatementsForTesting ?? []
+        LibraryCatalog.mainThreadPooledStatementsForTesting = nil
+        XCTAssertTrue(library.isUsable)
+        XCTAssertEqual(library.songCountBySourceID, Dictionary(grouping: fixture, by: \.sourceID).mapValues(\.count))
+        XCTAssertEqual(library.sourceIDsWithPlayableSongs, Set(fixture.filter(\.isPlayable).map(\.sourceID)).subtracting(disabled))
+        XCTAssertEqual(library.lastCatalogMusicVideoCount, 2)
+        XCTAssertEqual(statements.filter { $0.contains("GROUP BY s.sourceKey") || $0.contains("SELECT s.kind, s.id") }, [])
+    }
+
+    func testUnchangedSyncRechecksMembershipsOffMainAndKeepsHistoryOrder() async throws {
+        let fixture = songs("launch-members")
+        let library = try await launchedLibrary("launch-members", songs: fixture)
+        let first = fixture[0].id, second = fixture[1].id
+        let id = "launch-members-test"
+        library.playlistSongIDs[id] = [first, "missing", second, first]
+        library.recentPlaybackSongIDs = [second, "missing", first, second]
+        library.noteUnchangedIncomingSongs(affectedSourceIDs: [Self.appleMusic], notifyRemovals: false, pruneMissingSongs: false)
+        XCTAssertEqual(library.playlistSongIDs[id]?.count, 4, "the commit must not synchronously read the playlist")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !library.playlistCleanupIsVerified, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(library.playlistSongIDs[id], [first, second])
+        XCTAssertEqual(library.recentPlaybackSongIDs, [second, first, second])
+    }
+
     func testArtistAppleMusicPresenceAnswersLikeTheSongListWithoutWaitingForThePool() async throws {
         let prefix = "artist-am"
         let library = try await launchedLibrary(prefix, songs: songs(prefix))
