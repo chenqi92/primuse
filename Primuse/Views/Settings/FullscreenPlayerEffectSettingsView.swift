@@ -42,6 +42,10 @@ struct FullscreenPlayerEffectSettingsView: View {
         ImmersiveArtworkPalette(primary: theme.accentColor, secondary: theme.secondaryDarkAccent)
     }
 
+    /// 开关、选择器、选中标记和小字用控件版的主题色：跟随封面时原色可能很深，
+    /// 压在深色卡片上看不清(#609)。效果预览本身仍用封面原色。
+    private var controlTint: Color { theme.uiAccentColor }
+
     /// 有歌在放时卡片里放这首，没有才用演示内容。
     private var previewSong: ImmersivePreviewSong? {
         .current(player: player, library: library)
@@ -114,7 +118,7 @@ struct FullscreenPlayerEffectSettingsView: View {
             }
         }
         .settingsAnchor("appearance.lyricsMotion")
-        .tint(previewPalette.primary)
+        .tint(controlTint)
         .padding(16)
         .background(
             Color(uiColor: .secondarySystemGroupedBackground),
@@ -132,7 +136,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                 }
             }
             .settingsAnchor("appearance.landscapeFullscreen")
-            .tint(previewPalette.primary)
+            .tint(controlTint)
             .padding(16)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
@@ -213,7 +217,7 @@ struct FullscreenPlayerEffectSettingsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .tint(previewPalette.primary)
+            .tint(controlTint)
         }
         .settingsAnchor("appearance.immersiveMotionIntensity")
         .padding(16)
@@ -238,7 +242,7 @@ struct FullscreenPlayerEffectSettingsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .tint(previewPalette.primary)
+            .tint(controlTint)
         }
         .settingsAnchor("appearance.immersiveFrameRate")
         .padding(16)
@@ -303,7 +307,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .tint(previewPalette.primary)
+                .tint(controlTint)
             }
             if isEnabled {
                 Divider()
@@ -320,7 +324,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .tint(previewPalette.primary)
+                    .tint(controlTint)
                 }
                 .pmAppearFade(.contentAppear)
             }
@@ -382,7 +386,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .tint(previewPalette.primary)
+                .tint(controlTint)
                 .accessibilityIdentifier("screenIdleModePicker")
             }
             if holds {
@@ -391,7 +395,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                     Text("screen_idle_outside_immersive_title")
                         .font(.system(size: 15))
                 }
-                .tint(previewPalette.primary)
+                .tint(controlTint)
                 .accessibilityIdentifier("screenIdleOutsideImmersiveToggle")
                 .accessibilityHint(Text("screen_idle_outside_immersive_subtitle"))
                 .pmAppearFade(.contentAppear)
@@ -400,7 +404,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                     Text("player_keep_screen_awake_charging_only_title")
                         .font(.system(size: 15))
                 }
-                .tint(previewPalette.primary)
+                .tint(controlTint)
                 .accessibilityIdentifier("playerKeepScreenAwakeChargingOnlyToggle")
                 .accessibilityHint(Text("player_keep_screen_awake_charging_only_subtitle"))
                 .pmAppearFade(.contentAppear)
@@ -443,7 +447,7 @@ struct FullscreenPlayerEffectSettingsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .tint(previewPalette.primary)
+            .tint(controlTint)
         }
         .settingsAnchor("appearance.kineticLyricsScene")
         .padding(16)
@@ -480,14 +484,14 @@ struct FullscreenPlayerEffectSettingsView: View {
                     .overlay(alignment: .topTrailing) {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(selected ? previewPalette.primary : .white.opacity(0.58))
+                            .foregroundStyle(selected ? controlTint : .white.opacity(0.58))
                             .symbolRenderingMode(.hierarchical)
                             .padding(10)
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(
-                                selected ? previewPalette.primary.opacity(0.90) : .white.opacity(0.13),
+                                selected ? controlTint.opacity(0.90) : .white.opacity(0.13),
                                 lineWidth: selected ? 1.6 : 0.7
                             )
                     }
@@ -506,7 +510,7 @@ struct FullscreenPlayerEffectSettingsView: View {
                             systemImage: effect.usesRealtimeSpectrum ? "waveform" : "sparkles"
                         )
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(previewPalette.primary)
+                        .foregroundStyle(controlTint)
                         .lineLimit(1)
                     }
 
@@ -525,7 +529,7 @@ struct FullscreenPlayerEffectSettingsView: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(
-                        selected ? previewPalette.primary.opacity(0.85) : Color.primary.opacity(0.07),
+                        selected ? controlTint.opacity(0.85) : Color.primary.opacity(0.07),
                         lineWidth: selected ? 1.4 : 0.5
                     )
             }
