@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld músicas";
 "batch_edit_fields_footer" = "Ative um campo para dar o mesmo valor a todas as músicas selecionadas. Campos desativados ficam como estão.";
 "batch_edit_empty_clears" = "Vazio para limpar";
+"batch_edit_mood_add" = "Adicionar";
+"batch_edit_mood_remove" = "Remover";
+"batch_edit_mood_replace" = "Substituir";
+"batch_edit_mood_add_prompt" = "Tags para adicionar, separadas por ponto e vírgula";
+"batch_edit_mood_remove_prompt" = "Tags para remover, separadas por ponto e vírgula";
+"batch_edit_mood_hint" = "O clima funciona como tags próprias: adicione ou remova uma tag nas músicas selecionadas sem mexer nas outras tags e filtre por clima nas playlists inteligentes. Gravar nos arquivos ou só no Primuse segue o ajuste de local de gravação das tags.";
 "batch_edit_mixed_values_format" = "%lld valores diferentes";
 "batch_edit_value_empty" = "Vazio";
 "batch_edit_value_cleared" = "Limpo";

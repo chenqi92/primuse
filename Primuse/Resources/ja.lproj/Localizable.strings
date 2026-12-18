@@ -5318,6 +5318,12 @@
 "batch_edit_songs_count_format" = "%lld 曲";
 "batch_edit_fields_footer" = "オンにした項目は選択した全曲に同じ値を設定します。オフの項目は変更しません。";
 "batch_edit_empty_clears" = "空欄にすると消去";
+"batch_edit_mood_add" = "追加";
+"batch_edit_mood_remove" = "削除";
+"batch_edit_mood_replace" = "置き換え";
+"batch_edit_mood_add_prompt" = "追加するタグ（セミコロン区切り）";
+"batch_edit_mood_remove_prompt" = "削除するタグ（セミコロン区切り）";
+"batch_edit_mood_hint" = "ムードは自分用のタグとして使えます。選んだ曲にタグを追加・削除しても、ほかのタグはそのままです。スマートプレイリストでムードを条件に絞り込めます。ファイルに書き込むか Primuse だけに保存するかは、タグの保存先の設定に従います。";
 "batch_edit_mixed_values_format" = "%lld 種類の値";
 "batch_edit_value_empty" = "空欄";
 "batch_edit_value_cleared" = "消去";

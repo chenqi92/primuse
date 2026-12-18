@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "Песен: %lld";
 "batch_edit_fields_footer" = "Включите поле, чтобы задать одно значение всем выбранным песням. Выключенные поля не меняются.";
 "batch_edit_empty_clears" = "Пусто — очистить";
+"batch_edit_mood_add" = "Добавить";
+"batch_edit_mood_remove" = "Убрать";
+"batch_edit_mood_replace" = "Заменить";
+"batch_edit_mood_add_prompt" = "Метки для добавления, через точку с запятой";
+"batch_edit_mood_remove_prompt" = "Метки для удаления, через точку с запятой";
+"batch_edit_mood_hint" = "Настроение можно использовать как свои метки: добавьте или уберите метку у выбранных песен, не трогая остальные, и фильтруйте по настроению в умных плейлистах. Запись в файлы или только в Primuse зависит от настройки места хранения тегов.";
 "batch_edit_mixed_values_format" = "Разных значений: %lld";
 "batch_edit_value_empty" = "Пусто";
 "batch_edit_value_cleared" = "Очищено";

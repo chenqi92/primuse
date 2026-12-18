@@ -29,7 +29,7 @@ Primuse/Services/Library/MusicLibrary.swift	15780
 Primuse/Services/Library/ScanService.swift	6765
 Primuse/Services/Library/SpokenWordStore.swift	1273
 Primuse/Services/Library/SpotlightIndexService.swift	1952
-Primuse/Services/Metadata/BatchTagEditService.swift	1217
+Primuse/Services/Metadata/BatchTagEditService.swift	1203
 Primuse/Services/Metadata/FileMetadataReader.swift	2872
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1361
@@ -63,7 +63,7 @@ Primuse/Services/Sources/UPnPSource.swift	1859
 Primuse/Services/Sources/WebDAVSource.swift	2133
 Primuse/Services/ThemeService.swift	1134
 Primuse/Utilities/FileLogger.swift	1096
-Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1482
+Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1468
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1034
 Primuse/Views/Components/CachedArtworkView.swift	2925
 Primuse/Views/Components/MediaDetailActionBar.swift	1628

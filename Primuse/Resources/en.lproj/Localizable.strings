@@ -5086,6 +5086,12 @@
 "batch_edit_songs_count_format" = "%lld songs";
 "batch_edit_fields_footer" = "Switch on a field to give every selected song the same value. Fields left off stay as they are.";
 "batch_edit_empty_clears" = "Leave empty to clear";
+"batch_edit_mood_add" = "Add";
+"batch_edit_mood_remove" = "Remove";
+"batch_edit_mood_replace" = "Replace";
+"batch_edit_mood_add_prompt" = "Tags to add, separated by semicolons";
+"batch_edit_mood_remove_prompt" = "Tags to remove, separated by semicolons";
+"batch_edit_mood_hint" = "Mood works as custom tags: add or remove a tag on the selected songs without touching their other tags, then filter by Mood in Smart Playlists. Whether it goes into the files or stays in Primuse follows your tag save location setting.";
 "batch_edit_mixed_values_format" = "%lld different values";
 "batch_edit_value_empty" = "Empty";
 "batch_edit_value_cleared" = "Cleared";

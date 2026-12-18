@@ -5317,6 +5317,12 @@
 "batch_edit_songs_count_format" = "%lld Songs";
 "batch_edit_fields_footer" = "Schalte ein Feld ein, um allen ausgewählten Songs denselben Wert zu geben. Ausgeschaltete Felder bleiben unverändert.";
 "batch_edit_empty_clears" = "Leer lassen zum Löschen";
+"batch_edit_mood_add" = "Hinzufügen";
+"batch_edit_mood_remove" = "Entfernen";
+"batch_edit_mood_replace" = "Ersetzen";
+"batch_edit_mood_add_prompt" = "Hinzuzufügende Tags, durch Semikolon getrennt";
+"batch_edit_mood_remove_prompt" = "Zu entfernende Tags, durch Semikolon getrennt";
+"batch_edit_mood_hint" = "Stimmung lässt sich als eigene Tags nutzen: Füge den ausgewählten Titeln ein Tag hinzu oder entferne es, ohne ihre anderen Tags zu ändern, und filtere in intelligenten Wiedergabelisten nach Stimmung. Ob es in die Dateien geschrieben oder nur in Primuse gespeichert wird, richtet sich nach dem Speicherort für Tags.";
 "batch_edit_mixed_values_format" = "%lld verschiedene Werte";
 "batch_edit_value_empty" = "Leer";
 "batch_edit_value_cleared" = "Gelöscht";

@@ -624,6 +624,7 @@ struct TagEditorView: View {
         case .year: yearText
         case .trackNumber: trackText
         case .discNumber: discText
+        case .mood: mood
         }
     }
 
@@ -632,7 +633,7 @@ struct TagEditorView: View {
         switch proposal.field {
         case .title: title = value
         case .artist: artist = value
-        case .albumArtist: break
+        case .albumArtist, .mood: break
         case .album: album = value
         case .genre: genre = value
         case .year: yearText = value
@@ -1104,7 +1105,6 @@ struct TagEditorView: View {
             onNavigate(target)
         }
     }
-
 
     #if os(macOS)
     private var macBody: some View {

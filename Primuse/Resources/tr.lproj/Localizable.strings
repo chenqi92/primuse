@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld şarkı";
 "batch_edit_fields_footer" = "Seçili tüm şarkılara aynı değeri vermek için bir alanı aç. Kapalı alanlar olduğu gibi kalır.";
 "batch_edit_empty_clears" = "Boş bırakırsan silinir";
+"batch_edit_mood_add" = "Ekle";
+"batch_edit_mood_remove" = "Kaldır";
+"batch_edit_mood_replace" = "Değiştir";
+"batch_edit_mood_add_prompt" = "Eklenecek etiketler, noktalı virgülle ayırın";
+"batch_edit_mood_remove_prompt" = "Kaldırılacak etiketler, noktalı virgülle ayırın";
+"batch_edit_mood_hint" = "Ruh hali özel etiket olarak kullanılabilir: Seçili şarkılara diğer etiketlerine dokunmadan bir etiket ekleyin ya da kaldırın, sonra akıllı çalma listelerinde ruh haline göre süzün. Dosyalara mı yazılacağı yoksa yalnızca Primuse'da mı kalacağı etiket kaydetme yeri ayarına bağlıdır.";
 "batch_edit_mixed_values_format" = "%lld farklı değer";
 "batch_edit_value_empty" = "Boş";
 "batch_edit_value_cleared" = "Silindi";

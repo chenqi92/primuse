@@ -10,6 +10,8 @@ public enum TagCleanupField: String, Codable, CaseIterable, Hashable, Sendable {
     case year
     case trackNumber
     case discNumber
+    /// 只由批量编辑提出(#616)：整理标签和智能整理不改它。
+    case mood
 }
 
 /// Why a change is proposed, so the review screen can say it in words.
@@ -44,6 +46,7 @@ public struct TagCleanupSong: Equatable, Sendable {
     public var year: Int?
     public var trackNumber: Int?
     public var discNumber: Int?
+    public var mood: String?
     public var fileName: String
 
     public init(
@@ -56,6 +59,7 @@ public struct TagCleanupSong: Equatable, Sendable {
         year: Int? = nil,
         trackNumber: Int? = nil,
         discNumber: Int? = nil,
+        mood: String? = nil,
         fileName: String = ""
     ) {
         self.id = id
@@ -67,6 +71,7 @@ public struct TagCleanupSong: Equatable, Sendable {
         self.year = year
         self.trackNumber = trackNumber
         self.discNumber = discNumber
+        self.mood = mood
         self.fileName = fileName
     }
 
@@ -80,6 +85,7 @@ public struct TagCleanupSong: Equatable, Sendable {
         case .year: return year.map(String.init)
         case .trackNumber: return trackNumber.map(String.init)
         case .discNumber: return discNumber.map(String.init)
+        case .mood: return mood
         }
     }
 }
@@ -417,6 +423,7 @@ public enum TagCleanupPolicy {
         case .year: song.year = value.flatMap { Int($0) }
         case .trackNumber: song.trackNumber = value.flatMap { Int($0) }
         case .discNumber: song.discNumber = value.flatMap { Int($0) }
+        case .mood: song.mood = value
         }
     }
 

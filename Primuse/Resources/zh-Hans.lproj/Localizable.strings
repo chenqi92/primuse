@@ -5410,6 +5410,12 @@
 "batch_edit_songs_count_format" = "%lld 首歌";
 "batch_edit_fields_footer" = "打开某一项，所选的每首歌都会改成同一个值；没打开的项保持原样。";
 "batch_edit_empty_clears" = "留空表示清除";
+"batch_edit_mood_add" = "加上";
+"batch_edit_mood_remove" = "去掉";
+"batch_edit_mood_replace" = "整个换成";
+"batch_edit_mood_add_prompt" = "要加上的标签，多个用分号隔开";
+"batch_edit_mood_remove_prompt" = "要去掉的标签，多个用分号隔开";
+"batch_edit_mood_hint" = "情绪可以当自定义标签用：给选中的歌加上或去掉一个标签，不动它们已有的其他标签；智能歌单按「情绪」就能把它们筛出来。存进文件还是只存在 Primuse，跟标签保存位置的设置走。";
 "batch_edit_mixed_values_format" = "共 %lld 种不同的值";
 "batch_edit_value_empty" = "空";
 "batch_edit_value_cleared" = "清除";

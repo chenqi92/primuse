@@ -452,14 +452,20 @@ enum BatchTagEditService {
     ) async -> Result<Written, Failure> {
         var updated = change.updated
         updated.userMetadataEditedAt = Date()
+        // 情绪这类扩展标签跟着这一首的写入走，撤销时也一样写回去(#616)。
+        let extended = extendedTagEdits(from: change.original, to: updated)
+        if let onlyExtended = await writeExtendedOnly(change.original, updated: updated, extended: extended,
+                                                       coverData: coverData, sourceManager: sourceManager) {
+            return .success(onlyExtended)
+        }
         do {
-            let report = try await sourceManager.writeTagMetadata(
-                original: change.original,
-                updated: updated,
-                coverData: coverData
-            )
+            let report = try await EmbeddedExtendedTagScope.run(extended) {
+                try await sourceManager.writeTagMetadata(original: change.original, updated: updated, coverData: coverData)
+            }
             if let conflict = report.conflict {
-                return .success(await writeAround(conflict, sourceManager: sourceManager))
+                return .success(await EmbeddedExtendedTagScope.run(extended) {
+                    await writeAround(conflict, sourceManager: sourceManager)
+                })
             }
             return .success(written(from: report))
         } catch {
@@ -533,29 +539,6 @@ enum BatchTagEditService {
         )
     }
 
-    /// What undo writes back for one song: the library row before the edit,
-    /// with each changed field taken from the file itself when the write
-    /// reported it. A row can lag its file (tags not read yet), and undo
-    /// must restore the file, not the gap.
-    static func undoTarget(
-        original: Song,
-        updated: Song,
-        fileBefore: EmbeddedMetadataVerification?
-    ) -> Song {
-        guard let before = fileBefore else { return original }
-        var target = original
-        let changed = TagMetadataWritebackField.changedFields(from: original, to: updated, includesCover: false)
-        if changed.contains(.title), let title = before.title { target.title = title }
-        if changed.contains(.artist) { target.artistName = before.artist }
-        if changed.contains(.albumArtist) { target.albumArtistName = before.albumArtist }
-        if changed.contains(.album) { target.albumTitle = before.albumTitle }
-        if changed.contains(.genre) { target.genre = before.genre }
-        if changed.contains(.year) { target.year = before.year }
-        if changed.contains(.trackNumber) { target.trackNumber = before.trackNumber }
-        if changed.contains(.discNumber) { target.discNumber = before.discNumber }
-        return target
-    }
-
     /// Builds the updated row for one song from the switched-on proposals.
     static func song(_ song: Song, applying proposals: [TagCleanupProposal]) -> Song {
         var updated = song
@@ -580,6 +563,8 @@ enum BatchTagEditService {
                 updated.trackNumber = value.flatMap { Int($0) }
             case .discNumber:
                 updated.discNumber = value.flatMap { Int($0) }
+            case .mood:
+                updated.mood = value
             }
         }
         if updated.artistName != song.artistName,
@@ -604,6 +589,7 @@ enum BatchTagEditService {
             year: song.year,
             trackNumber: song.trackNumber,
             discNumber: song.discNumber,
+            mood: song.mood,
             fileName: song.filePath
         )
     }

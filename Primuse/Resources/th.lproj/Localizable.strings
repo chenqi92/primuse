@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld เพลง";
 "batch_edit_fields_footer" = "เปิดช่องใดก็จะตั้งค่าเดียวกันให้ทุกเพลงที่เลือก ช่องที่ปิดไว้จะคงเดิม";
 "batch_edit_empty_clears" = "เว้นว่างเพื่อลบ";
+"batch_edit_mood_add" = "เพิ่ม";
+"batch_edit_mood_remove" = "เอาออก";
+"batch_edit_mood_replace" = "แทนที่";
+"batch_edit_mood_add_prompt" = "แท็กที่จะเพิ่ม คั่นด้วยเครื่องหมายอัฒภาค";
+"batch_edit_mood_remove_prompt" = "แท็กที่จะเอาออก คั่นด้วยเครื่องหมายอัฒภาค";
+"batch_edit_mood_hint" = "ใช้อารมณ์เป็นแท็กของคุณเองได้: เพิ่มหรือเอาแท็กออกจากเพลงที่เลือกโดยไม่แตะแท็กอื่น แล้วกรองตามอารมณ์ในเพลย์ลิสต์อัจฉริยะ จะเขียนลงไฟล์หรือเก็บไว้ใน Primuse เท่านั้นขึ้นกับการตั้งค่าตำแหน่งบันทึกแท็ก";
 "batch_edit_mixed_values_format" = "%lld ค่าที่ต่างกัน";
 "batch_edit_value_empty" = "ว่าง";
 "batch_edit_value_cleared" = "ลบแล้ว";

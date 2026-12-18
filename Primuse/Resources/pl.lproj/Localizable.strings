@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "Utworów: %lld";
 "batch_edit_fields_footer" = "Włącz pole, aby nadać wszystkim zaznaczonym utworom tę samą wartość. Wyłączone pola pozostają bez zmian.";
 "batch_edit_empty_clears" = "Puste = wyczyść";
+"batch_edit_mood_add" = "Dodaj";
+"batch_edit_mood_remove" = "Usuń";
+"batch_edit_mood_replace" = "Zastąp";
+"batch_edit_mood_add_prompt" = "Tagi do dodania, oddzielone średnikami";
+"batch_edit_mood_remove_prompt" = "Tagi do usunięcia, oddzielone średnikami";
+"batch_edit_mood_hint" = "Nastrój może służyć jako własne tagi: dodaj lub usuń tag w zaznaczonych utworach bez zmiany ich innych tagów, a potem filtruj po nastroju w inteligentnych playlistach. Zapis do plików lub tylko w Primuse zależy od ustawienia miejsca zapisu tagów.";
 "batch_edit_mixed_values_format" = "Różnych wartości: %lld";
 "batch_edit_value_empty" = "Puste";
 "batch_edit_value_cleared" = "Wyczyszczone";

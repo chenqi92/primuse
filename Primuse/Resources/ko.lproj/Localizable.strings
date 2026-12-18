@@ -5317,6 +5317,12 @@
 "batch_edit_songs_count_format" = "%lld곡";
 "batch_edit_fields_footer" = "켠 항목은 선택한 모든 곡에 같은 값을 적용합니다. 끈 항목은 그대로 둡니다.";
 "batch_edit_empty_clears" = "비워 두면 지워짐";
+"batch_edit_mood_add" = "추가";
+"batch_edit_mood_remove" = "제거";
+"batch_edit_mood_replace" = "바꾸기";
+"batch_edit_mood_add_prompt" = "추가할 태그, 세미콜론으로 구분";
+"batch_edit_mood_remove_prompt" = "제거할 태그, 세미콜론으로 구분";
+"batch_edit_mood_hint" = "분위기를 나만의 태그로 쓸 수 있습니다. 선택한 곡에 태그를 추가하거나 제거해도 다른 태그는 그대로이며, 스마트 재생 목록에서 분위기로 골라낼 수 있습니다. 파일에 쓸지 Primuse에만 저장할지는 태그 저장 위치 설정을 따릅니다.";
 "batch_edit_mixed_values_format" = "값 %lld개";
 "batch_edit_value_empty" = "비어 있음";
 "batch_edit_value_cleared" = "지움";

@@ -80,6 +80,9 @@ struct BatchTagEditorView: View {
 
     @State private var enabled: Set<EditableField> = []
     @State private var values: [EditableField: String] = [:]
+    @State private var moodEnabled = false
+    @State private var moodEdit: MoodTagEdit = .add
+    @State private var moodText = ""
     @State private var renumberTracks = false
     @State private var firstTrackNumber = 1
     @State private var coverItem: PhotosPickerItem?
@@ -95,6 +98,8 @@ struct BatchTagEditorView: View {
                     ForEach(EditableField.allCases) { field in
                         fieldRow(field)
                     }
+                    BatchMoodEditRow(isOn: $moodEnabled, edit: $moodEdit, text: $moodText,
+                                     summary: BatchMoodEditRow.summary(of: songs))
                 } header: {
                     Text(String(format: String(localized: "batch_edit_songs_count_format"), songs.count))
                 } footer: {
@@ -235,6 +240,7 @@ struct BatchTagEditorView: View {
 
     private var hasAnyChange: Bool {
         if renumberTracks || coverData != nil || !enabled.subtracting([.title]).isEmpty { return true }
+        if moodEnabled, !moodEdit.changesNothing(moodText) { return true }
         let title = (values[.title] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return enabled.contains(.title) && !title.isEmpty && songs.contains { $0.title != title }
     }
@@ -275,6 +281,14 @@ struct BatchTagEditorView: View {
                     songID: song.id, field: field.cleanupField,
                     oldValue: old, newValue: newValue, reason: .assistant
                 ))
+            }
+            if moodEnabled, !moodEdit.changesNothing(moodText) {
+                let mood = moodEdit.applied(moodText, to: song.mood)
+                if mood != song.mood {
+                    proposals.append(TagCleanupProposal(
+                        songID: song.id, field: .mood, oldValue: song.mood, newValue: mood, reason: .assistant
+                    ))
+                }
             }
             if renumberTracks {
                 let number = String(firstTrackNumber + index)
@@ -1194,34 +1208,6 @@ private extension View {
 }
 
 // MARK: - Helpers
-
-extension TagCleanupField {
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .title: "tag_editor_title"
-        case .artist: "tag_editor_artist"
-        case .albumArtist: "album_metadata_album_artist"
-        case .album: "tag_editor_album"
-        case .genre: "tag_editor_genre"
-        case .year: "tag_editor_year"
-        case .trackNumber: "tag_editor_track"
-        case .discNumber: "tag_editor_disc"
-        }
-    }
-
-    var sortOrder: Int {
-        switch self {
-        case .title: 0
-        case .artist: 1
-        case .albumArtist: 7
-        case .album: 2
-        case .genre: 3
-        case .year: 4
-        case .trackNumber: 5
-        case .discNumber: 6
-        }
-    }
-}
 
 extension TagCleanupProposal {
     /// The explanation shown under a tidy-up suggestion.

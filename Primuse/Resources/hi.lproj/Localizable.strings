@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld गीत";
 "batch_edit_fields_footer" = "किसी फ़ील्ड को चालू करें ताकि सभी चुने गए गीतों को एक ही मान मिले। बंद फ़ील्ड जैसे हैं वैसे रहेंगे।";
 "batch_edit_empty_clears" = "खाली छोड़ें तो हटेगा";
+"batch_edit_mood_add" = "जोड़ें";
+"batch_edit_mood_remove" = "हटाएँ";
+"batch_edit_mood_replace" = "बदलें";
+"batch_edit_mood_add_prompt" = "जोड़ने वाले टैग, सेमीकोलन से अलग करें";
+"batch_edit_mood_remove_prompt" = "हटाने वाले टैग, सेमीकोलन से अलग करें";
+"batch_edit_mood_hint" = "मूड को अपने टैग की तरह इस्तेमाल करें: चुने हुए गानों में कोई टैग जोड़ें या हटाएँ, बाकी टैग वैसे ही रहेंगे, फिर स्मार्ट प्लेलिस्ट में मूड से छाँटें। यह फ़ाइलों में लिखा जाए या सिर्फ़ Primuse में रहे, यह टैग सेव करने की जगह वाली सेटिंग पर निर्भर है।";
 "batch_edit_mixed_values_format" = "%lld अलग मान";
 "batch_edit_value_empty" = "खाली";
 "batch_edit_value_cleared" = "हटाया गया";

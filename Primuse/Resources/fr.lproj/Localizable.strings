@@ -5317,6 +5317,12 @@
 "batch_edit_songs_count_format" = "%lld morceaux";
 "batch_edit_fields_footer" = "Activez un champ pour donner la même valeur à tous les morceaux sélectionnés. Les champs désactivés restent tels quels.";
 "batch_edit_empty_clears" = "Laisser vide pour effacer";
+"batch_edit_mood_add" = "Ajouter";
+"batch_edit_mood_remove" = "Retirer";
+"batch_edit_mood_replace" = "Remplacer";
+"batch_edit_mood_add_prompt" = "Tags à ajouter, séparés par des points-virgules";
+"batch_edit_mood_remove_prompt" = "Tags à retirer, séparés par des points-virgules";
+"batch_edit_mood_hint" = "L’ambiance sert de tags personnalisés : ajoutez ou retirez un tag sur les morceaux sélectionnés sans toucher à leurs autres tags, puis filtrez par ambiance dans les listes intelligentes. L’écriture dans les fichiers ou dans Primuse seulement suit le réglage d’emplacement des tags.";
 "batch_edit_mixed_values_format" = "%lld valeurs différentes";
 "batch_edit_value_empty" = "Vide";
 "batch_edit_value_cleared" = "Effacé";

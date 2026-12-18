@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld canciones";
 "batch_edit_fields_footer" = "Activa un campo para dar el mismo valor a todas las canciones seleccionadas. Los campos desactivados no cambian.";
 "batch_edit_empty_clears" = "Vacío para borrar";
+"batch_edit_mood_add" = "Agregar";
+"batch_edit_mood_remove" = "Quitar";
+"batch_edit_mood_replace" = "Reemplazar";
+"batch_edit_mood_add_prompt" = "Etiquetas para agregar, separadas por punto y coma";
+"batch_edit_mood_remove_prompt" = "Etiquetas para quitar, separadas por punto y coma";
+"batch_edit_mood_hint" = "El estado de ánimo sirve como etiquetas propias: agrega o quita una etiqueta en las canciones seleccionadas sin tocar sus otras etiquetas y filtra por estado de ánimo en las listas inteligentes. Si se guarda en los archivos o solo en Primuse depende de la ubicación de guardado de etiquetas.";
 "batch_edit_mixed_values_format" = "%lld valores distintos";
 "batch_edit_value_empty" = "Vacío";
 "batch_edit_value_cleared" = "Borrado";

@@ -5223,6 +5223,12 @@
 "batch_edit_songs_count_format" = "%lld أغنية";
 "batch_edit_fields_footer" = "فعّل حقلًا لإعطاء كل الأغاني المحددة القيمة نفسها. تبقى الحقول المعطّلة كما هي.";
 "batch_edit_empty_clears" = "اتركه فارغًا للمسح";
+"batch_edit_mood_add" = "إضافة";
+"batch_edit_mood_remove" = "إزالة";
+"batch_edit_mood_replace" = "استبدال";
+"batch_edit_mood_add_prompt" = "الوسوم المراد إضافتها، مفصولة بفاصلة منقوطة";
+"batch_edit_mood_remove_prompt" = "الوسوم المراد إزالتها، مفصولة بفاصلة منقوطة";
+"batch_edit_mood_hint" = "يمكن استخدام المزاج كوسوم خاصة بك: أضف وسمًا إلى الأغاني المحددة أو أزله دون المساس بوسومها الأخرى، ثم صفِّ حسب المزاج في قوائم التشغيل الذكية. الحفظ في الملفات أو في Primuse فقط يتبع إعداد مكان حفظ الوسوم.";
 "batch_edit_mixed_values_format" = "%lld قيم مختلفة";
 "batch_edit_value_empty" = "فارغ";
 "batch_edit_value_cleared" = "ممسوح";
