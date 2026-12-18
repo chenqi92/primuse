@@ -28,6 +28,10 @@ DerivedData/
 !/scripts/gate/
 !/scripts/git-hooks/
 !/scripts/install-git-hooks.sh
+!/scripts/release_notes.py
+!/scripts/tests/
+/scripts/tests/*
+!/scripts/tests/test_release_notes.py
 .claude/
 .idea/
 .zed/

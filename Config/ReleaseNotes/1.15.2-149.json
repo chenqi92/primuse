@@ -1,0 +1,361 @@
+{
+  "version": "1.15.2",
+  "build": "149",
+  "previousBuild": "148",
+  "date": "2026-12-16",
+  "changes": [
+    {
+      "id": "artwork",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "滑动封面切歌",
+          "关闭「转轮切换」后，可以单独开启「滑动封面切歌」，左右滑动封面就能换歌。"
+        ],
+        "zh-Hant": [
+          "滑動封面切歌",
+          "關閉「轉輪切換」後，可單獨開啟「滑動封面切歌」，左右滑動封面就能換歌。"
+        ],
+        "en": [
+          "Swipe artwork to change tracks",
+          "With Player Carousel off, you can enable Swipe Artwork to Skip Tracks and swipe left or right on the cover."
+        ],
+        "de": [
+          "Titel per Wischgeste wechseln",
+          "Ist das Player-Karussell aus, kannst du den Titelwechsel durch Wischen aktivieren und auf dem Cover nach links oder rechts wischen."
+        ],
+        "fr": [
+          "Balayer la pochette pour changer de titre",
+          "Désactivez le carrousel du lecteur, puis activez le changement de titre par balayage. Balayez la pochette vers la gauche ou la droite."
+        ],
+        "es-MX": [
+          "Desliza la portada para cambiar de canción",
+          "Con el carrusel del reproductor apagado, activa el cambio de canción por gestos y desliza la portada a la izquierda o a la derecha."
+        ],
+        "pt-BR": [
+          "Deslize a capa para trocar de faixa",
+          "Com o carrossel do player desativado, ative a troca de faixa por gesto e deslize a capa para a esquerda ou a direita."
+        ],
+        "ja": [
+          "ジャケットをスワイプして曲を変更",
+          "「カルーセル切り替え」をオフにすると、ジャケットを左右にスワイプして曲を変更する設定を有効にできます。"
+        ],
+        "ko": [
+          "표지를 쓸어넘겨 곡 전환",
+          "캐러셀 전환을 끄면 표지로 곡을 바꾸는 기능을 따로 켤 수 있습니다. 표지를 왼쪽이나 오른쪽으로 쓸어넘기세요."
+        ],
+        "ar": [
+          "اسحب الغلاف لتغيير المقطع",
+          "أوقف دوّار المشغّل ثم فعّل تغيير المقاطع بالسحب. اسحب الغلاف إلى اليمين أو اليسار لتبديل المقطع."
+        ],
+        "hi": [
+          "कवर स्वाइप करके गाना बदलें",
+          "प्लेयर कैरोसेल बंद करके स्वाइप से गाना बदलने का विकल्प चालू करें। अब कवर पर बाएँ या दाएँ स्वाइप करें।"
+        ],
+        "pl": [
+          "Zmieniaj utwory gestem na okładce",
+          "Wyłącz karuzelę odtwarzacza i włącz zmianę utworów gestem. Przesuń palcem po okładce w lewo lub w prawo."
+        ],
+        "ru": [
+          "Переключение треков смахиванием обложки",
+          "Отключите карусель плеера и включите смену треков жестом. Проведите по обложке влево или вправо."
+        ],
+        "th": [
+          "ปัดปกเพื่อเปลี่ยนเพลง",
+          "ปิดแถบหมุนของเครื่องเล่น แล้วเปิดตัวเลือกเปลี่ยนเพลงด้วยการปัด จากนั้นปัดปกไปทางซ้ายหรือขวา"
+        ],
+        "tr": [
+          "Kapağı kaydırarak parça değiştirin",
+          "Oynatıcı Atlıkarıncası kapalıyken kaydırarak parça değiştirmeyi açın ve kapağı sola veya sağa kaydırın."
+        ],
+        "uk": [
+          "Гортайте обкладинку для зміни композиції",
+          "Вимкніть карусель плеєра й увімкніть зміну композицій жестом. Проведіть по обкладинці ліворуч або праворуч."
+        ]
+      }
+    },
+    {
+      "id": "sourceFolders",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "更方便地选择音乐目录",
+          "还没选过目录时，可以直接从音乐源的文件页添加。扫描后，已选目录和本机占用会一起更新。"
+        ],
+        "zh-Hant": [
+          "更方便地選擇音樂資料夾",
+          "還沒選過資料夾時，可直接從音樂來源的檔案頁加入。掃描後，已選資料夾和本機用量會一起更新。"
+        ],
+        "en": [
+          "Choose music folders more easily",
+          "Add your first folder right from the source’s Files page. Selected folders and local storage usage refresh together after scanning."
+        ],
+        "de": [
+          "Musikordner leichter auswählen",
+          "Füge den ersten Ordner direkt auf der Dateiseite der Quelle hinzu. Nach dem Scan werden Ordnerauswahl und lokaler Speicherverbrauch zusammen aktualisiert."
+        ],
+        "fr": [
+          "Sélection simplifiée des dossiers",
+          "Ajoutez le premier dossier depuis la page Fichiers de la source. Après l’analyse, la sélection et l’espace utilisé en local se mettent à jour ensemble."
+        ],
+        "es-MX": [
+          "Elige tus carpetas de música con facilidad",
+          "Agrega la primera carpeta desde Archivos en la fuente. Al terminar el análisis, se actualizan las carpetas seleccionadas y el espacio local ocupado."
+        ],
+        "pt-BR": [
+          "Escolha pastas de música com facilidade",
+          "Adicione a primeira pasta pela página Arquivos da fonte. A seleção de pastas e o espaço local usado são atualizados juntos após a análise."
+        ],
+        "ja": [
+          "音楽フォルダを選びやすく",
+          "音楽ソースのファイル画面で最初のフォルダを追加できます。スキャン後に選択したフォルダと端末の使用容量が一緒に更新されます。"
+        ],
+        "ko": [
+          "음악 폴더를 더 쉽게 선택",
+          "음악 소스의 파일 화면에서 첫 폴더를 추가할 수 있습니다. 스캔이 끝나면 선택한 폴더와 기기 저장 공간 사용량이 함께 갱신됩니다."
+        ],
+        "ar": [
+          "اختيار مجلدات الموسيقى بسهولة",
+          "أضف أول مجلد من صفحة ملفات المصدر مباشرة. بعد الفحص تتحدث قائمة المجلدات المحددة ومساحة التخزين المحلية المستخدمة معًا."
+        ],
+        "hi": [
+          "संगीत के फ़ोल्डर आसानी से चुनें",
+          "स्रोत के फ़ाइल पेज से पहला फ़ोल्डर सीधे जोड़ें। स्कैन के बाद चुने हुए फ़ोल्डर और इस्तेमाल हुई स्थानीय जगह साथ में अपडेट होते हैं।"
+        ],
+        "pl": [
+          "Łatwiejszy wybór folderów z muzyką",
+          "Dodaj pierwszy folder na ekranie plików źródła. Po skanowaniu odświeżają się wybrane foldery i ilość zajętego miejsca na urządzeniu."
+        ],
+        "ru": [
+          "Удобный выбор папок с музыкой",
+          "Первую папку можно добавить прямо на странице файлов источника. После сканирования обновятся список папок и объём занятого места на устройстве."
+        ],
+        "th": [
+          "เลือกโฟลเดอร์เพลงได้ง่ายขึ้น",
+          "เพิ่มโฟลเดอร์แรกจากหน้าไฟล์ของแหล่งเพลงได้โดยตรง เมื่อสแกนเสร็จ รายการโฟลเดอร์ที่เลือกและพื้นที่ที่ใช้ในเครื่องจะอัปเดตพร้อมกัน"
+        ],
+        "tr": [
+          "Müzik klasörlerini kolayca seçin",
+          "İlk klasörü doğrudan kaynağın Dosyalar sayfasından ekleyin. Tarama bittiğinde seçilen klasörler ve cihazda kullanılan alan birlikte yenilenir."
+        ],
+        "uk": [
+          "Простіший вибір папок із музикою",
+          "Додайте першу папку на сторінці файлів джерела. Після сканування разом оновляться список вибраних папок і обсяг зайнятого місця на пристрої."
+        ]
+      }
+    },
+    {
+      "id": "alignment",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "逐字歌词对时更准",
+          "自动校时能更好地区分静音和轻声演唱，减少歌词在间奏中提前亮起的情况。"
+        ],
+        "zh-Hant": [
+          "逐字歌詞對時更準",
+          "自動校時能更準確地區分靜音和輕聲演唱，減少歌詞在間奏中提早亮起的情況。"
+        ],
+        "en": [
+          "More accurate word timing",
+          "Automatic lyric timing better distinguishes silence from soft singing, so words are less likely to light up early during a break."
+        ],
+        "de": [
+          "Genauere Wortzeiten",
+          "Die automatische Synchronisierung unterscheidet Stille besser von leisem Gesang. So leuchten Wörter in Pausen seltener zu früh auf."
+        ],
+        "fr": [
+          "Des paroles mieux synchronisées",
+          "Le réglage automatique distingue mieux le silence du chant à voix basse. Les mots s’allument moins souvent en avance pendant les pauses."
+        ],
+        "es-MX": [
+          "Letras más precisas palabra por palabra",
+          "El ajuste automático distingue mejor el silencio de las voces suaves y evita que las palabras se iluminen antes de tiempo en las pausas."
+        ],
+        "pt-BR": [
+          "Letras mais sincronizadas",
+          "O ajuste automático diferencia melhor o silêncio do canto suave. Assim, as palavras acendem menos vezes antes da hora nas pausas."
+        ],
+        "ja": [
+          "歌詞のタイミングをより正確に",
+          "自動調整で無音と小さな歌声をより正確に区別し、間奏中に歌詞が早く光る現象を抑えました。"
+        ],
+        "ko": [
+          "더 정확한 단어별 가사 타이밍",
+          "자동 보정이 무음과 작은 노랫소리를 더 잘 구분해 간주 중에 가사가 미리 강조되는 현상이 줄었습니다."
+        ],
+        "ar": [
+          "توقيت أدق للكلمات",
+          "يميّز الضبط التلقائي بشكل أفضل بين الصمت والغناء الخافت، فتقل إضاءة الكلمات قبل أوانها خلال الفواصل."
+        ],
+        "hi": [
+          "हर शब्द का बेहतर तालमेल",
+          "अपने आप समय मिलाने की सुविधा अब खामोशी और धीमे गायन में बेहतर फ़र्क करती है। इससे बीच के संगीत में शब्द समय से पहले कम चमकते हैं।"
+        ],
+        "pl": [
+          "Dokładniejsze dopasowanie słów",
+          "Automatyczna synchronizacja lepiej odróżnia ciszę od cichego śpiewu. Słowa rzadziej podświetlają się za wcześnie podczas przerw."
+        ],
+        "ru": [
+          "Точнее синхронизация слов",
+          "Автонастройка лучше отличает тишину от тихого пения. Во время проигрышей слова реже подсвечиваются раньше времени."
+        ],
+        "th": [
+          "เนื้อเพลงตรงจังหวะมากขึ้น",
+          "การปรับเวลาอัตโนมัติแยกความเงียบออกจากเสียงร้องเบา ๆ ได้ดีขึ้น ลดการเน้นคำก่อนเวลาในช่วงดนตรี"
+        ],
+        "tr": [
+          "Sözcükler müziğe daha iyi uyuyor",
+          "Otomatik zamanlama sessizliği hafif vokallerden daha iyi ayırt ediyor. Böylece ara müziklerde sözcükler daha az erken vurgulanıyor."
+        ],
+        "uk": [
+          "Точніша синхронізація слів",
+          "Автоматичне налаштування краще відрізняє тишу від тихого співу. Слова рідше підсвічуються завчасно під час програшів."
+        ]
+      }
+    },
+    {
+      "id": "moods",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "识别 FLAC 的多种情绪",
+          "重新扫描带有多个 MOOD 标签的歌曲后，智能歌单可按其中任一种情绪匹配。"
+        ],
+        "zh-Hant": [
+          "辨識 FLAC 的多種情緒",
+          "重新掃描帶有多個 MOOD 標籤的歌曲後，智慧型播放清單可依其中任一種情緒比對。"
+        ],
+        "en": [
+          "Multiple moods in FLAC files",
+          "Rescan tracks with multiple MOOD tags to let smart playlists match any of those moods."
+        ],
+        "de": [
+          "Mehrere Stimmungen in FLAC-Dateien",
+          "Scanne Titel mit mehreren MOOD-Tags erneut. Intelligente Playlists können dann jede dieser Stimmungen berücksichtigen."
+        ],
+        "fr": [
+          "Plusieurs ambiances par fichier FLAC",
+          "Relancez l’analyse des morceaux avec plusieurs balises MOOD pour que les playlists intelligentes reconnaissent chacune de ces ambiances."
+        ],
+        "es-MX": [
+          "Varios estados de ánimo en FLAC",
+          "Vuelve a analizar las canciones con varias etiquetas MOOD para que las listas inteligentes reconozcan cualquiera de ellas."
+        ],
+        "pt-BR": [
+          "Vários estilos de humor em FLAC",
+          "Analise novamente as faixas com várias tags MOOD para que as playlists inteligentes reconheçam qualquer um dos humores."
+        ],
+        "ja": [
+          "FLAC の複数のムードに対応",
+          "複数の MOOD タグがある曲を再スキャンすると、スマートプレイリストでどのムードでも曲を抽出できます。"
+        ],
+        "ko": [
+          "FLAC의 여러 분위기 태그 인식",
+          "MOOD 태그가 여러 개인 곡을 다시 스캔하면 스마트 재생목록에서 그중 어떤 분위기로도 곡을 찾을 수 있습니다."
+        ],
+        "ar": [
+          "حالات مزاجية متعددة في ملفات FLAC",
+          "أعد فحص المقاطع التي تحتوي على عدة وسوم MOOD لتتمكن قوائم التشغيل الذكية من مطابقة أي منها."
+        ],
+        "hi": [
+          "FLAC में एक से ज़्यादा मूड",
+          "कई MOOD टैग वाले गाने फिर से स्कैन करें। अब स्मार्ट प्लेलिस्ट किसी भी टैग से गाना चुन सकती है।"
+        ],
+        "pl": [
+          "Wiele nastrojów w plikach FLAC",
+          "Ponownie przeskanuj utwory z wieloma tagami MOOD. Inteligentne playlisty mogą dopasować utwór do każdego z nich."
+        ],
+        "ru": [
+          "Несколько настроений в FLAC",
+          "Заново просканируйте треки с несколькими тегами MOOD. Умные плейлисты смогут учитывать каждый из них."
+        ],
+        "th": [
+          "รองรับหลายอารมณ์ในไฟล์ FLAC",
+          "สแกนเพลงที่มีแท็ก MOOD หลายค่าอีกครั้ง เพื่อให้เพลย์ลิสต์อัจฉริยะเลือกเพลงจากอารมณ์ใดก็ได้ในแท็กเหล่านั้น"
+        ],
+        "tr": [
+          "FLAC için birden fazla ruh hâli",
+          "Birden fazla MOOD etiketi içeren parçaları yeniden tarayın. Akıllı listeler bu etiketlerin her biriyle eşleşebilir."
+        ],
+        "uk": [
+          "Кілька настроїв у FLAC",
+          "Повторно проскануйте композиції з кількома тегами MOOD. Розумні списки відтворення зможуть врахувати кожен із них."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "关闭转轮并开启滑动封面切歌，左右滑动封面。再打开转轮，确认滑动只切换页面。若出现误切歌，请注明播放页样式。",
+      "zh-Hant": "關閉轉輪並開啟滑動封面切歌，左右滑動封面。再打開轉輪，確認滑動只會切換頁面。若誤切歌曲，請註明播放頁樣式。",
+      "en": "Turn off the carousel, enable track swipes and swipe the cover both ways. Turn the carousel back on and check that swiping only changes pages. If it skips a track, tell us the player style.",
+      "de": "Schalte das Karussell aus und den Titelwechsel per Wischen ein. Wische in beide Richtungen. Mit aktivem Karussell sollten nur die Seiten wechseln. Nenne uns bei Fehlern den Player-Stil.",
+      "fr": "Désactivez le carrousel, activez le changement de titre et balayez la pochette dans les deux sens. Réactivez le carrousel. Seule la page doit changer. En cas de saut de titre, précisez le style du lecteur.",
+      "es-MX": "Apaga el carrusel, activa el cambio por gestos y desliza la portada en ambos sentidos. Vuelve a activar el carrusel y comprueba que solo cambie la página. Si cambia la canción, indica el estilo del reproductor.",
+      "pt-BR": "Desative o carrossel, ative a troca por gesto e deslize a capa nos dois sentidos. Reative o carrossel e veja se apenas a página muda. Se a faixa mudar, informe o estilo do player.",
+      "ja": "カルーセルをオフにして曲の切り替えを有効にし、ジャケットを左右にスワイプしてください。カルーセルをオンに戻すとページだけが切り替わります。曲も変わる場合は再生画面のスタイルをお知らせください。",
+      "ko": "캐러셀을 끄고 쓸어넘겨 곡 전환을 켠 뒤 표지를 양쪽으로 밀어 보세요. 캐러셀을 다시 켜면 페이지만 바뀌어야 합니다. 곡이 바뀐다면 재생 화면 스타일을 알려 주세요.",
+      "ar": "أوقف الدوّار وفعّل تغيير المقطع بالسحب ثم اسحب الغلاف في الاتجاهين. أعد تشغيل الدوّار وتحقق من تغيّر الصفحة فقط. إذا تغيّر المقطع فأخبرنا بنمط المشغّل.",
+      "hi": "कैरोसेल बंद करें, स्वाइप से गाना बदलना चालू करें और कवर पर दोनों ओर स्वाइप करें। कैरोसेल फिर चालू करने पर सिर्फ़ पेज बदलना चाहिए। अगर गाना बदले तो प्लेयर की शैली बताएं।",
+      "pl": "Wyłącz karuzelę, włącz zmianę utworów gestem i przesuń palcem po okładce w obie strony. Włącz karuzelę ponownie. Powinna zmieniać się tylko strona. Jeśli zmieni się utwór, podaj styl odtwarzacza.",
+      "ru": "Выключите карусель, включите смену треков и проведите по обложке в обе стороны. Снова включите карусель. Теперь должны меняться только страницы. Если сменился трек, укажите стиль плеера.",
+      "th": "ปิดแถบหมุน เปิดการปัดเพื่อเปลี่ยนเพลง แล้วปัดปกทั้งสองทิศทาง เมื่อเปิดแถบหมุนอีกครั้ง การปัดควรเปลี่ยนหน้าเท่านั้น หากเพลงเปลี่ยน โปรดแจ้งรูปแบบเครื่องเล่น",
+      "tr": "Atlıkarıncayı kapatıp kaydırarak parça değiştirmeyi açın. Kapağı iki yöne kaydırın. Atlıkarıncayı yeniden açınca yalnızca sayfa değişmeli. Parça değişirse oynatıcı stilini bildirin.",
+      "uk": "Вимкніть карусель, увімкніть зміну композицій жестом і проведіть по обкладинці в обидва боки. Знову ввімкніть карусель. Мають змінюватися лише сторінки. Якщо змінилася композиція, укажіть стиль плеєра."
+    },
+    "MAC_OS": {
+      "zh-Hans": "在 Mac 上为音乐源添加目录并扫描，确认目录和本机占用已刷新。若有遗漏，请注明来源类型和文件格式。",
+      "zh-Hant": "在 Mac 上為音樂來源加入資料夾並掃描，確認資料夾和本機用量已更新。如有遺漏，請註明來源類型與檔案格式。",
+      "en": "On Mac, add a folder to a music source and scan it. Check that folders and local storage usage refresh. If something is missing, include the source type and file format.",
+      "de": "Füge auf dem Mac einer Quelle einen Ordner hinzu und scanne ihn. Prüfe Ordnerauswahl und lokalen Speicherverbrauch. Gib bei Lücken Quellentyp und Dateiformat an.",
+      "fr": "Sur Mac, ajoutez un dossier à une source et lancez l’analyse. Vérifiez les dossiers et l’espace utilisé en local. En cas d’oubli, précisez le type de source et le format du fichier.",
+      "es-MX": "En Mac, agrega una carpeta a una fuente y analízala. Comprueba que se actualicen las carpetas y el espacio local. Si falta algo, indica el tipo de fuente y el formato de archivo.",
+      "pt-BR": "No Mac, adicione uma pasta à fonte e faça a análise. Confira se as pastas e o espaço local usado foram atualizados. Se algo faltar, informe o tipo de fonte e o formato do arquivo.",
+      "ja": "Mac で音楽ソースにフォルダを追加してスキャンし、フォルダと使用容量の表示が更新されるか確認してください。漏れがあればソースの種類とファイル形式をお知らせください。",
+      "ko": "Mac에서 음악 소스에 폴더를 추가하고 스캔한 뒤 폴더와 기기 사용량이 갱신되는지 확인하세요. 누락된 항목이 있다면 소스 유형과 파일 형식을 알려 주세요.",
+      "ar": "على Mac، أضف مجلدًا إلى مصدر موسيقى وافحصه. تحقق من تحديث المجلدات والمساحة المحلية المستخدمة. إذا غاب شيء فاذكر نوع المصدر وتنسيق الملف.",
+      "hi": "Mac पर किसी संगीत स्रोत में फ़ोल्डर जोड़कर स्कैन करें। देखें कि फ़ोल्डर और स्थानीय जगह का उपयोग अपडेट हुए हैं। कुछ छूटे तो स्रोत का प्रकार और फ़ाइल फ़ॉर्मैट बताएं।",
+      "pl": "Na Macu dodaj folder do źródła i go przeskanuj. Sprawdź, czy odświeżyły się foldery i zajęte miejsce. Jeśli czegoś brakuje, podaj typ źródła i format pliku.",
+      "ru": "На Mac добавьте папку в источник музыки и запустите сканирование. Проверьте список папок и занятое место. Если чего-то нет, укажите тип источника и формат файла.",
+      "th": "บน Mac ให้เพิ่มโฟลเดอร์ในแหล่งเพลงแล้วสแกน ตรวจสอบว่าโฟลเดอร์และพื้นที่ที่ใช้ในเครื่องอัปเดตแล้ว หากข้อมูลขาดหาย โปรดแจ้งประเภทแหล่งเพลงและรูปแบบไฟล์",
+      "tr": "Mac’te bir müzik kaynağına klasör ekleyip tarayın. Klasörlerin ve kullanılan alanın yenilendiğini doğrulayın. Eksik varsa kaynak türünü ve dosya biçimini belirtin.",
+      "uk": "На Mac додайте папку до джерела музики та проскануйте її. Перевірте, чи оновилися папки й обсяг зайнятого місця. Якщо чогось бракує, укажіть тип джерела та формат файлу."
+    },
+    "TV_OS": {
+      "zh-Hans": "在 Apple TV 上开启逐字歌词和自动校时，连续切换含间奏的歌曲。检查歌词是否跟上人声，如有偏移，请提供曲目和时间点。",
+      "zh-Hant": "在 Apple TV 上開啟逐字歌詞與自動校時，連續切換含間奏的歌曲。檢查歌詞是否跟上人聲，如有偏移，請提供曲目與時間點。",
+      "en": "On Apple TV, enable word-by-word lyrics and automatic timing. Switch between songs with instrumental breaks. If the words fall out of sync with the vocals, report the track and timestamp.",
+      "de": "Aktiviere auf Apple TV wortweise Liedtexte und automatische Synchronisierung. Wechsle zwischen Titeln mit Instrumentalpausen. Nenne uns bei Abweichungen Titel und Zeitpunkt.",
+      "fr": "Sur Apple TV, activez les paroles mot à mot et le calage automatique. Passez entre des titres avec des passages instrumentaux. En cas de décalage avec le chant, indiquez le titre et le minutage.",
+      "es-MX": "En Apple TV, activa las letras palabra por palabra y la sincronización automática. Alterna canciones con pausas instrumentales. Si la letra se desfasa de la voz, indica la canción y el momento.",
+      "pt-BR": "Na Apple TV, ative as letras palavra por palavra e o ajuste automático. Alterne entre faixas com pausas instrumentais. Se houver atraso ou avanço em relação à voz, informe a faixa e o momento.",
+      "ja": "Apple TV で単語ごとの歌詞表示と自動調整を有効にし、間奏がある曲を続けて切り替えてください。歌声とずれる場合は曲名と再生位置をお知らせください。",
+      "ko": "Apple TV에서 단어별 가사와 자동 보정을 켜고 간주가 있는 곡을 연달아 전환하세요. 가사와 노래가 어긋나면 곡명과 재생 위치를 알려 주세요.",
+      "ar": "على Apple TV، فعّل عرض الكلمات كلمة بكلمة والضبط التلقائي. تنقّل بين أغانٍ تتخللها فواصل موسيقية. إذا اختلف توقيت الكلمات عن الغناء فأرسل اسم الأغنية وموضع الخلل.",
+      "hi": "Apple TV पर शब्द-दर-शब्द बोल और अपने आप समय मिलाना चालू करें। बीच में वाद्य संगीत वाले गाने बदलें। अगर बोल आवाज़ से मेल न खाएँ तो गाने का नाम और समय बताएं।",
+      "pl": "Na Apple TV włącz tekst słowo po słowie i automatyczną synchronizację. Przełączaj utwory z przerwami instrumentalnymi. Jeśli tekst rozmija się ze śpiewem, podaj tytuł i czas.",
+      "ru": "На Apple TV включите показ текста по словам и автосинхронизацию. Переключайте песни с проигрышами. Если слова расходятся с вокалом, укажите трек и время.",
+      "th": "บน Apple TV ให้เปิดเนื้อเพลงทีละคำและการปรับเวลาอัตโนมัติ สลับเพลงที่มีช่วงบรรเลง หากคำร้องไม่ตรงกับเสียงร้อง โปรดแจ้งชื่อเพลงและเวลาที่พบ",
+      "tr": "Apple TV’de sözcük sözcük şarkı sözlerini ve otomatik zamanlamayı açın. Enstrümantal araları olan parçalar arasında geçiş yapın. Vokalle uyumsuzluk olursa parça adını ve zamanı bildirin.",
+      "uk": "На Apple TV увімкніть показ тексту за словами й автосинхронізацію. Перемикайте пісні з інструментальними програшами. Якщо слова не збігаються з вокалом, укажіть пісню та час."
+    }
+  }
+}

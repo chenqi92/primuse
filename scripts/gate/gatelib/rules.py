@@ -653,6 +653,26 @@ def check_project_file(ctx):
 # ---------------------------------------------------------------------------
 # 7. 本地化
 
+@rule("release-notes", "当前构建的更新说明与 TestFlight 测试重点齐全", "tree")
+def release_notes_rule(ctx):
+    from . import release_notes
+    if not ctx.touched(["project.yml", "Config/ReleaseNotes/**", "scripts/release_notes.py",
+                        "scripts/gate/gatelib/release_notes.py"]):
+        raise NotApplicable()
+    path = "project.yml"
+    try:
+        version, build = release_notes.project_version(ctx.tree.read(path))
+        path = release_notes.path_for(version, build)
+        note = release_notes.validate(ctx.tree.read(path), version, build)
+        for old_path in ctx.tree.files():
+            if old_path.startswith("Config/ReleaseNotes/") and old_path.endswith("-" + note["previousBuild"] + ".json"):
+                release_notes.check_previous(note, ctx.tree.read(old_path))
+    except ValueError as error:
+        return [ctx.finding("release-notes", path, None, str(error),
+                            "对照上次分发的构建合并同一功能的改动，补全各语言和平台。运行 python3 -I scripts/release_notes.py check")]
+    return []
+
+
 @rule("localization", "各语言的 .strings 键一致、占位符一致、没有空译文", "tree")
 def check_localization(ctx):
     spec = ctx.config.rule("localization")

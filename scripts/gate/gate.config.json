@@ -53,6 +53,9 @@
       "xcodegen_version": "2.46.0",
       "source_extensions": [".swift"]
     },
+    "release-notes": {
+      "severity": "error"
+    },
     "localization": {
       "severity": "error",
       "locales": ["en", "de", "fr", "ja", "ko", "zh-Hans", "zh-Hant", "ru", "uk", "ar", "es-MX", "pt-BR", "hi", "th",

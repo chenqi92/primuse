@@ -1,6 +1,7 @@
 """--self-test：每条规则一组正反样例，在内存里的树上跑，不碰仓库。"""
 import copy
 import io
+import json
 import os
 
 from . import commits, core, formats, rules, swiftscan
@@ -416,6 +417,52 @@ def strings(entries):
     return "".join('"%s" = "%s";\n' % pair for pair in entries)
 
 
+def test_release_notes(t):
+    from . import release_notes as notes
+    rule = "release-notes"
+    path = notes.path_for("1.2", "43")
+    project = {"project.yml": 'MARKETING_VERSION: "1.2"\nCURRENT_PROJECT_VERSION: 43\n'}
+    doc = {
+        "version": "1.2", "build": "43", "previousBuild": "41", "date": "2026-12-01",
+        "changes": [{"id": "captions", "kind": "feature", "platforms": list(notes.PLATFORMS),
+                     "text": {lang: ["Caption size", lang + " Adjust caption size from the player without leaving the video."]
+                              for lang in notes.LOCALES}}],
+        "test": {p: {lang: lang + " Change caption size during playback, reopen the video and check the saved size."
+                     for lang in notes.LOCALES} for p in notes.PLATFORMS},
+    }
+
+    def snapshot(note):
+        return {**project, path: json.dumps(note)}
+
+    t.expect(rule, "新构建在暂存区里缺说明", project, 1, mode="staged",
+             changes=[core.Change("M", "project.yml")], severity="error")
+    t.expect(rule, "三端文案齐全", snapshot(doc), 0)
+    copied = snapshot(doc)
+    copied[notes.path_for("1.1", "41")] = json.dumps({**doc, "version": "1.1", "build": "41"})
+    t.expect(rule, "只改版本号沿用旧说明", copied, 1, contains="沿用")
+    bad = copy.deepcopy(doc)
+    bad["test"]["IOS"]["de"] = bad["test"]["IOS"]["en"]
+    t.expect(rule, "以英文填充其他语言", snapshot(bad), 1, contains="翻译")
+    bad = copy.deepcopy(doc)
+    del bad["changes"][0]["text"]["uk"]
+    t.expect(rule, "漏译一个条目", snapshot(bad), 1, contains="uk")
+    bad = copy.deepcopy(doc)
+    del bad["test"]["TV_OS"]["fr"]
+    t.expect(rule, "电视端缺测试重点", snapshot(bad), 1, contains="TV_OS")
+    bad = copy.deepcopy(doc)
+    bad["changes"][0].update(kind="fix", affectedBuild="42")
+    t.expect(rule, "同批未分发的修补不单独列出", snapshot(bad), 1, contains="受影响")
+    bad["changes"][0]["affectedBuild"] = "41"
+    t.expect(rule, "修复用户已经遇到的问题", snapshot(bad), 0)
+    bad["changes"][0]["text"]["en"][1] = "Improved captions refs #127"
+    t.expect(rule, "提交信息不能直接发给用户", snapshot(bad), 1)
+    bad = copy.deepcopy(doc)
+    bad["changes"][0]["platforms"] = ["IOS"]
+    t.expect(rule, "不能把手机上的变化发给电视用户", snapshot(bad), 1)
+    bad["build"] = "42"
+    t.expect(rule, "旧构建号", snapshot(bad), 1, contains="构建号")
+
+
 def test_localization(t):
     good = {"Res/en.lproj/Localizable.strings": strings([("a", "Hello %@"), ("b", "%lld songs")]),
             "Res/de.lproj/Localizable.strings": strings([("a", "Hallo %@"), ("b", "%lld Titel")]),
@@ -629,7 +676,7 @@ def run(real_config, out):
     config = sample_config(real_config)
     runner = Runner(config, out)
     for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_project_file,
-                 test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_external,
+                 test_release_notes, test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_external,
                  test_plumbing, test_git_trees):
         try:
             test(runner)
