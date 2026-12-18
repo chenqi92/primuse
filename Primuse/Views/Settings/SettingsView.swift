@@ -11,15 +11,12 @@ import AppKit
 
 struct SettingsView: View {
     @Environment(MusicIntelligenceService.self) private var musicIntelligence
-    @Environment(\.openURL) private var openURL
     @Binding private var scraperSettingsRoute: ScraperSettingsRouteState
     @State private var path: [SettingsDestination] = []
     @State private var search: SettingsSearchState
     @State private var rootItemID: String?
     @State private var rootFocusRevision = UUID()
     #if os(iOS)
-    @State private var iconEasterEgg = AppIconEasterEggTrigger()
-    @State private var showsHiddenAppIcons = false
     /// 极简模式下设置不在分段里：左上角回到进设置之前那一页。
     @Environment(\.minimalSettingsReturn) private var minimalReturn
     #endif
@@ -42,17 +39,6 @@ struct SettingsView: View {
         #endif
     }
 
-    /// The issue form opens with this build's version, device and system
-    /// already filled in. None of those fields are required by the form, so the
-    /// user can edit or clear them before submitting.
-    private func feedbackURL(for template: IssueFeedbackLink.Template) -> URL {
-        IssueFeedbackLink.url(
-            for: template,
-            environment: RunningAppEnvironment.diagnosticEnvironment(),
-            platform: RunningAppEnvironment.issuePlatform
-        )
-    }
-
     private var recentItems: [SettingDefinition] {
         SettingsSearchHistory.shared.ids.compactMap { SettingsCatalog.byID[$0] }
             .filter { musicIntelligence.shouldExposeRemoteConfiguration || $0.page != .intelligence }
@@ -60,10 +46,6 @@ struct SettingsView: View {
 
     var body: some View {
         searchableNavigation
-            #if os(iOS)
-            .sheet(isPresented: $showsHiddenAppIcons) { HiddenAppIconSettingsView() }
-            .onDisappear { iconEasterEgg = AppIconEasterEggTrigger() }
-            #endif
     }
 
     private var settingsContent: some View {
@@ -146,7 +128,7 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsDestination.self) { destination in
                 switch destination {
                 case .page(let page, let itemID):
-                    SettingsFocusedPage(itemID: itemID, page: page) { SettingsPageContent(page: page) }
+                    SettingsFocusedPage(itemID: itemID, page: page) { SettingsPageContent(page: page, itemID: itemID) }
                         .id(destination)
                         #if os(iOS)
                         .minimalNavigationDetail()
@@ -247,58 +229,15 @@ struct SettingsView: View {
             }
         }
 
-
         Section {
-            HStack {
-                Label("version", systemImage: "number")
-                Spacer()
-                Text("\(Bundle.main.appVersion) (\(Bundle.main.appBuildNumber))")
-                    .foregroundStyle(.secondary)
+            NavigationLink(value: SettingsDestination.page(.versionUpdates, nil)) {
+                VersionUpdateLabel()
             }
             .settingsAnchor("about.version")
-            #if os(iOS)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if iconEasterEgg.recordTap() { showsHiddenAppIcons = true }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                if iconEasterEgg.recordTap() { showsHiddenAppIcons = true }
-            }
-            .accessibilityIdentifier("settings.about.version")
-            #endif
-
-            CheckForUpdateRow()
-
-            NavigationLink(value: SettingsDestination.page(.notifications, nil)) {
-                Label("notifications_section", systemImage: "bell.badge")
-            }
-
-            NavigationLink(value: SettingsDestination.page(.diagnostics, nil)) {
-                Label(String(localized: "diagnostics_title"), systemImage: "stethoscope")
-            }
-
-            NavigationLink(value: SettingsDestination.page(.licenses, nil)) {
-                Label("licenses", systemImage: "doc.text")
-            }
-
-            Button {
-                openURL(PrimuseAppStore.reviewURL)
-            } label: {
-                Label("rate_on_app_store", systemImage: "star.bubble")
-            }
-            .settingsAnchor("about.rate")
-
-            Link(destination: feedbackURL(for: .bugReport)) {
-                Label("github_bug_report", systemImage: "exclamationmark.bubble")
-            }
-            .settingsAnchor("about.bugReport")
-
-            Link(destination: feedbackURL(for: .featureRequest)) {
-                Label("github_feature_request", systemImage: "lightbulb")
-            }
-            .settingsAnchor("about.featureRequest")
+            .accessibilityIdentifier("settings.about.versionUpdates")
+            settingsPageLink(.feedback)
+            settingsPageLink(.licenses)
+                .settingsAnchor("about.licenses")
         } header: {
             Text("about")
         }
@@ -308,6 +247,7 @@ struct SettingsView: View {
 
 private struct SettingsPageContent: View {
     let page: SettingsPage
+    let itemID: String?
 
     @ViewBuilder var body: some View {
         switch page {
@@ -336,6 +276,8 @@ private struct SettingsPageContent: View {
         case .scrobble: ScrobbleSettingsView()
         case .comments: CommentAPIServersView()
         case .domains: TrustedDomainsView()
+        case .versionUpdates: VersionUpdateView(checkOnOpen: itemID == "about.update")
+        case .feedback: FeedbackSettingsView()
         case .diagnostics: DiagnosticReportsView(service: AppServices.shared.crashDiagnostics)
         case .licenses: LicensesView()
         #if os(iOS)
@@ -1210,127 +1152,6 @@ private struct LibraryDisplaySettingsView: View {
         var updated = sectionOrder
         updated.move(fromOffsets: source, toOffset: destination)
         sectionOrderRawValue = LibraryDisplayConfiguration.encodeSectionOrder(updated)
-    }
-}
-
-/// Settings row that lets the user manually poll the App Store. Visual states:
-/// - Idle: tappable "Check for updates" row.
-/// - Checking: spinner replaces the chevron.
-/// - Result: inline status line under the title — "you're on the
-///   latest version", "version X.Y.Z available, tap to update" or a
-///   connection failure. A found update also pops the update card right here.
-private struct CheckForUpdateRow: View {
-    @Environment(AppUpdateChecker.self) private var checker
-
-    enum Status: Equatable {
-        case idle
-        case checking
-        case upToDate
-        case failed
-        case available(version: String)
-    }
-
-    @State private var status: Status = .idle
-    @State private var showUpdateCard = false
-
-    var body: some View {
-        Button {
-            switch status {
-            case .available:
-                if checker.availableUpdate != nil {
-                    UpdateBannerSheet.presentWithoutSystemTransition { showUpdateCard = true }
-                } else {
-                    checker.openAppStore()
-                }
-            case .idle, .upToDate, .failed:
-                Task { await runCheck() }
-            case .checking:
-                break
-            }
-        } label: {
-            HStack {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("check_for_updates")
-                            .foregroundStyle(.primary)
-                        if let detail = statusDetail {
-                            Text(detail)
-                                .font(.caption)
-                                .foregroundStyle(statusColor)
-                        }
-                    }
-                    .settingsAnchor("about.update")
-                } icon: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                }
-                Spacer()
-                accessory
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(status == .checking)
-        .pmAnimation(.control, value: status)
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showUpdateCard) {
-            UpdateBannerSheet()
-        }
-        #else
-        .sheet(isPresented: $showUpdateCard) {
-            UpdateBannerSheet()
-        }
-        #endif
-    }
-
-    @ViewBuilder
-    private var accessory: some View {
-        switch status {
-        case .checking:
-            ProgressView().controlSize(.small)
-        case .available:
-            Image(systemName: "arrow.up.circle.fill")
-                .foregroundStyle(.tint)
-        default:
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private var statusDetail: String? {
-        switch status {
-        case .idle, .checking:
-            return nil
-        case .upToDate:
-            return String(localized: "check_for_updates_up_to_date")
-        case .failed:
-            return String(localized: "connection_failed")
-        case .available(let v):
-            return String(format: String(localized: "check_for_updates_available_format"), v)
-        }
-    }
-
-    private var statusColor: Color {
-        switch status {
-        case .available: return .accentColor
-        case .failed: return .red
-        default: return .secondary
-        }
-    }
-
-    private func runCheck() async {
-        status = .checking
-        // force=true bypasses the 6h throttle so the manual button
-        // always actually hits the network.
-        await checker.checkForUpdate(force: true, userInitiated: true)
-        if let info = checker.availableUpdate {
-            status = .available(version: info.version)
-            UpdateBannerSheet.presentWithoutSystemTransition { showUpdateCard = true }
-        } else if checker.lastErrorMessage != nil {
-            status = .failed
-        } else {
-            status = .upToDate
-        }
     }
 }
 
@@ -3726,51 +3547,6 @@ struct TrustedDomainsView: View {
         }
     }
 }
-
-struct LicensesView: View {
-    var body: some View {
-        List {
-            Section("open_source") {
-                licenseRow("SFBAudioEngine", "MIT License")
-                licenseRow("FFmpeg 8.1", "LGPL 2.1+")
-                licenseRow("GRDB.swift", "MIT License")
-                licenseRow("SwiftDraw", "zlib License")
-                licenseRow("FLAC", "BSD License")
-                licenseRow("mpg123", "LGPL 2.1")
-                licenseRow("libsndfile", "LGPL 2.1")
-                licenseRow("libogg / libvorbis", "BSD License")
-                licenseRow("libopus", "BSD License")
-                licenseRow("WavPack", "BSD License")
-                licenseRow("Monkey's Audio", "BSD License")
-                licenseRow("True Audio (libtta)", "LGPL 2.1")
-                licenseRow("Male CNS v1.0 (Janelia FlyEM / Google)", "CC BY 4.0")
-            }
-        }
-        .navigationTitle("licenses")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Link(destination: IssueFeedbackLink.repositoryURL) {
-                    Label("github_repository", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-                .settingsAnchor("about.repository")
-            }
-        }
-        #endif
-    }
-
-    private func licenseRow(_ name: String, _ license: String) -> some View {
-        HStack {
-            Text(name)
-            Spacer()
-            Text(license)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 
 // MARK: - 资料库备份
 

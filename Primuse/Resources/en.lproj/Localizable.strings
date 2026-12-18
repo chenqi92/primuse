@@ -8935,3 +8935,16 @@
 "tv_audio_source_channels" = "Source channels";
 "tv_audio_output_channels" = "Output channels";
 "tv_audio_channel_count" = "%lld ch";
+
+"about_versions" = "Version & Updates";
+"about_feedback" = "Feedback & Diagnostics";
+"about_rate" = "Rate Primuse";
+"about_new_version" = "New %@";
+"about_installed" = "Installed";
+"about_current_version" = "Current version %@";
+"about_store_update" = "Update in the App Store";
+"about_version_details" = "Version Details";
+"about_feedback_section" = "Feedback";
+"about_reports" = "Reports on This Device";
+"about_all_count" = "See all (%lld)";
+"data_sources" = "Data Sources";

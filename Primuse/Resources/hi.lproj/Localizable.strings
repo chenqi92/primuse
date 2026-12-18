@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "स्रोत चैनल";
 "tv_audio_output_channels" = "आउटपुट चैनल";
 "tv_audio_channel_count" = "%lld चैनल";
+
+"about_versions" = "संस्करण और अपडेट";
+"about_feedback" = "फ़ीडबैक और डायग्नॉस्टिक्स";
+"about_rate" = "Primuse को रेट करें";
+"about_new_version" = "नया %@";
+"about_installed" = "इंस्टॉल है";
+"about_current_version" = "मौजूदा संस्करण %@";
+"about_store_update" = "App Store में अपडेट करें";
+"about_version_details" = "संस्करण का विवरण";
+"about_feedback_section" = "फ़ीडबैक";
+"about_reports" = "इस डिवाइस की रिपोर्ट";
+"about_all_count" = "सभी देखें (%lld)";
+"data_sources" = "डेटा स्रोत";

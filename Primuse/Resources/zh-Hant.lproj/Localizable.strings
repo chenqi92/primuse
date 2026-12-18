@@ -2423,7 +2423,7 @@
 "Current" = "目前";
 "Minimum OS" = "最低系統";
 "Release Date" = "發布日期";
-"App Store does not provide release notes yet." = "App Store 尚未提供 release notes。";
+"App Store does not provide release notes yet." = "App Store 尚未提供更新說明。";
 "Auto-check for updates (daily)" = "自動檢查更新（每天一次）";
 "Checking..." = "檢查中…";
 "Check Again" = "重新檢查";
@@ -9144,3 +9144,16 @@
 "tv_audio_source_channels" = "音源聲道";
 "tv_audio_output_channels" = "輸出聲道";
 "tv_audio_channel_count" = "%lld 聲道";
+
+"about_versions" = "版本與更新";
+"about_feedback" = "意見回饋與診斷";
+"about_rate" = "為 Primuse 評分";
+"about_new_version" = "新版 %@";
+"about_installed" = "已安裝";
+"about_current_version" = "目前版本 %@";
+"about_store_update" = "前往 App Store 更新";
+"about_version_details" = "版本詳細資訊";
+"about_feedback_section" = "意見回饋";
+"about_reports" = "本機報告";
+"about_all_count" = "全部 %lld 項";
+"data_sources" = "資料來源";

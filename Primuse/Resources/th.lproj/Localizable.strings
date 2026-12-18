@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "ช่องสัญญาณต้นทาง";
 "tv_audio_output_channels" = "ช่องสัญญาณขาออก";
 "tv_audio_channel_count" = "%lld ช่อง";
+
+"about_versions" = "เวอร์ชันและการอัปเดต";
+"about_feedback" = "ข้อเสนอแนะและการวินิจฉัย";
+"about_rate" = "ให้คะแนน Primuse";
+"about_new_version" = "เวอร์ชันใหม่ %@";
+"about_installed" = "ติดตั้งแล้ว";
+"about_current_version" = "เวอร์ชันปัจจุบัน %@";
+"about_store_update" = "อัปเดตใน App Store";
+"about_version_details" = "รายละเอียดเวอร์ชัน";
+"about_feedback_section" = "ข้อเสนอแนะ";
+"about_reports" = "รายงานในอุปกรณ์นี้";
+"about_all_count" = "ดูทั้งหมด (%lld)";
+"data_sources" = "แหล่งข้อมูล";

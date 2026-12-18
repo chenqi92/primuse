@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "Каналы источника";
 "tv_audio_output_channels" = "Каналы вывода";
 "tv_audio_channel_count" = "%lld кан.";
+
+"about_versions" = "Версия и обновления";
+"about_feedback" = "Отзывы и диагностика";
+"about_rate" = "Оценить Primuse";
+"about_new_version" = "Новая версия %@";
+"about_installed" = "Установлено";
+"about_current_version" = "Текущая версия %@";
+"about_store_update" = "Обновить в App Store";
+"about_version_details" = "Сведения о версии";
+"about_feedback_section" = "Обратная связь";
+"about_reports" = "Отчёты на устройстве";
+"about_all_count" = "Показать все (%lld)";
+"data_sources" = "Источники данных";

@@ -9167,3 +9167,16 @@
 "tv_audio_source_channels" = "소스 채널";
 "tv_audio_output_channels" = "출력 채널";
 "tv_audio_channel_count" = "%lld채널";
+
+"about_versions" = "버전 및 업데이트";
+"about_feedback" = "피드백 및 진단";
+"about_rate" = "Primuse 평가하기";
+"about_new_version" = "새 버전 %@";
+"about_installed" = "설치됨";
+"about_current_version" = "현재 버전 %@";
+"about_store_update" = "App Store에서 업데이트";
+"about_version_details" = "버전 세부 정보";
+"about_feedback_section" = "피드백";
+"about_reports" = "이 기기의 보고서";
+"about_all_count" = "모두 보기(%lld개)";
+"data_sources" = "데이터 출처";

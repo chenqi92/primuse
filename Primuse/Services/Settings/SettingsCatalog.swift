@@ -43,7 +43,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sources, scraping, artists, duplicates, deleted, storage
     case cacheSync, cloud, family, appleTV, relay, dlna
     case intelligence, appleMusic, scrobble, comments, siri, carplay
-    case domains, about, notifications, diagnostics, licenses, keyboard, widgets
+    case domains, about, versionUpdates, feedback, notifications, diagnostics, licenses, keyboard, widgets
 
     var id: String { "page." + rawValue }
     var category: SettingsCategory {
@@ -58,10 +58,9 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
              .widgets, .playerStyle, .comments: .appearance
         case .cloud, .family: .sync
         // Apple TV 与投放本就是对外连接的一种，不值得单开一个只有两项的分类。
-        case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay: .integrations
+        case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay, .notifications: .integrations
         case .domains: .security
-        // 通知记录与提醒方式和诊断放一起:都是「App 发生了什么」。
-        case .about, .notifications, .diagnostics, .licenses: .about
+        case .about, .versionUpdates, .feedback, .diagnostics, .licenses: .about
         }
     }
     var titleKey: String {
@@ -99,6 +98,8 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .carplay: "CarPlay"
         case .domains: "trusted_domains"
         case .about: "about"
+        case .versionUpdates: "about_versions"
+        case .feedback: "about_feedback"
         case .notifications: "notifications_section"
         case .diagnostics: "diagnostics_title"
         case .licenses: "licenses"
@@ -144,6 +145,8 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .carplay: "car"
         case .domains: "lock.shield"
         case .about: "info.circle"
+        case .versionUpdates: "arrow.triangle.2.circlepath"
+        case .feedback: "bubble.left.and.bubble.right"
         case .notifications: "bell.badge"
         case .diagnostics: "stethoscope"
         case .licenses: "doc.text"
@@ -168,7 +171,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         // 的锚点（版本信息、Apple TV 推送按钮都直接长在根列表里）。当成普通行
         // 渲染会推出一个空白页。
         ![.cacheSync, .transcription, .themeColor, .appIcon, .fullscreen, .playerStyle,
-          .appleTV, .about, .comments].contains(self)
+          .appleTV, .about, .diagnostics, .comments].contains(self)
     }
 
     var available: Bool {
@@ -254,8 +257,9 @@ enum SettingsCatalog {
         SettingDefinition(
             id: page.id, titleKey: page.titleKey,
             table: page == .cacheSync ? "CacheSync" : (page == .siri ? "SettingsSearch" : nil),
-            iosPage: page, macPage: page,
-            keywords: [page.rawValue]
+            iosPage: page, macPage: page.category == .about ? .about : page,
+            keywords: [page.rawValue],
+            anchor: page == .about ? "about.version" : nil
         )
     } + SettingsCatalogData.items
 

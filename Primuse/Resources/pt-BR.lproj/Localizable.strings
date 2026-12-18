@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "Canais da fonte";
 "tv_audio_output_channels" = "Canais de saída";
 "tv_audio_channel_count" = "%lld canais";
+
+"about_versions" = "Versão e atualizações";
+"about_feedback" = "Feedback e diagnóstico";
+"about_rate" = "Avaliar o Primuse";
+"about_new_version" = "Nova versão %@";
+"about_installed" = "Instalada";
+"about_current_version" = "Versão atual %@";
+"about_store_update" = "Atualizar na App Store";
+"about_version_details" = "Detalhes da versão";
+"about_feedback_section" = "Feedback";
+"about_reports" = "Relatórios neste dispositivo";
+"about_all_count" = "Ver tudo (%lld)";
+"data_sources" = "Fontes de dados";

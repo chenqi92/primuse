@@ -4,9 +4,9 @@ import PrimuseKit
 import PhotosUI
 #endif
 
-/// Settings → 关于 → 诊断报告。列出系统的崩溃与卡顿报告,点击可以分享
+/// Settings → 关于 → 反馈与诊断 → 诊断报告。列出系统的崩溃与卡顿报告,点击可以分享
 /// (邮件 / AirDrop / 复制) 给开发者排查;运行指标只显示一行份数。报告全部本地
-/// 存放,不会自动外发 —— 顶部的「发送给作者」按钮打开反馈页,由用户勾选内容后
+/// 存放,不会自动外发 —— 「发送给作者」按钮打开反馈页,由用户勾选内容后
 /// 亲手点发送、填好系统邮件草稿,或交给系统分享面板。
 struct DiagnosticReportsView: View {
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:「发送」带上标题优先留在竖栏里,「清空」并进系统溢出菜单。
@@ -90,9 +90,20 @@ struct DiagnosticReportsView: View {
                     metricSummarySection
                 }
             }
+            #if os(iOS)
+            if verticalBarEdge == nil {
+                Section {
+                    Button { showFeedback = true } label: {
+                        Label("diagnostics_send_button", systemImage: "paperplane")
+                    }
+                    .settingsAnchor("diagnostics.sendReports")
+                }
+            }
+            #endif
             if !reports.isEmpty || !metricReports.isEmpty {
                 Section {
                     Button("diagnostics_clear", role: .destructive) { showClearConfirm = true }
+                        .settingsAnchor("diagnostics.clearReports")
                 }
             }
             diagnosticModeSection
@@ -134,7 +145,6 @@ struct DiagnosticReportsView: View {
             Button(String(localized: "diagnostics_clear"), role: .destructive) {
                 clearAll()
             }
-            .settingsAnchor("diagnostics.clearReports")
             Button(String(localized: "cancel"), role: .cancel) {}
         }
         .alert("diagnostics_logs_clear_confirm", isPresented: $showClearLogsConfirm) {
@@ -165,14 +175,15 @@ struct DiagnosticReportsView: View {
     private func reportSection(_ items: [DiagnosticReport], title: String) -> some View {
         Section {
             if items.isEmpty {
-                Text("diagnostics_category_empty")
+                Label("diagnostics_category_empty", systemImage: "checkmark.shield")
                     .foregroundStyle(.secondary)
             }
             ForEach(items) { report in
                 ShareLink(item: report.url) {
-                    HStack {
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.text")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(report.displayDate).font(.subheadline)
+                            Text(report.displayDate).foregroundStyle(.primary).font(.subheadline)
                             Text(report.displaySize).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -235,16 +246,6 @@ struct DiagnosticReportsView: View {
                 .accessibilityLabel(String(localized: "diagnostics_clear"))
             }
         }
-        #if os(iOS)
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                showFeedback = true
-            } label: {
-                Label(String(localized: "diagnostics_send_button"), systemImage: "paperplane")
-            }
-            .settingsAnchor("diagnostics.sendReports")
-        }
-        #endif
     }
 
     #if os(iOS)

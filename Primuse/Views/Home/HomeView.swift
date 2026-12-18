@@ -1457,7 +1457,6 @@ struct HomeView: View {
         }
     }
 
-    @Environment(AppUpdateChecker.self) private var updateChecker
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.playerCoversContent) private var playerCoversContent
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -1472,7 +1471,6 @@ struct HomeView: View {
     @State private var homeCanvasSize: CGSize = .zero
     /// 折叠屏上根视图写入的窗口尺寸(与尺寸等级同一次更新);其它设备为 nil。
     @Environment(\.pmWindowCanvasSize) private var windowCanvasSize
-    @State private var showUpdateSheet: Bool = false
     @State private var selectedHomeRadioID: String?
     @State private var pendingInsecureHomeStation: RadioStation?
     /// 顶上筛选胶囊选中的那一类,空串是「全部」。记在本机:听书的人退出再进来仍停在有声,
@@ -2017,22 +2015,6 @@ struct HomeView: View {
                         #endif
                 }
             }
-            // 更新提示改成 sheet 弹框 ── 之前内嵌在首页顶部当 banner 用,
-            // 用户更想要"弹框"的 modal 体感, 也避免占用首页空间。
-            // checker.availableUpdate 从 nil 变非 nil 时自动弹出。
-            // 首页不在屏幕上时不弹 —— 设置里手动检查到新版会自己弹同一张卡片,
-            // 这里再弹就成了从隐藏的标签页里叠出第二个。
-            .onChange(of: updateChecker.availableUpdate) { _, newValue in
-                guard newValue != nil else { return }
-                guard isHomeVisible, !showUpdateSheet else { return }
-                UpdateBannerSheet.presentWithoutSystemTransition { showUpdateSheet = true }
-            }
-            .onAppear {
-                isHomeVisible = true
-                if updateChecker.availableUpdate != nil {
-                    UpdateBannerSheet.presentWithoutSystemTransition { showUpdateSheet = true }
-                }
-            }
             .alert("insecure_http_warning_title", isPresented: Binding(
                 get: { pendingInsecureHomeStation != nil },
                 set: { if !$0 { pendingInsecureHomeStation = nil } }
@@ -2054,18 +2036,6 @@ struct HomeView: View {
                     pendingInsecureHomeStation?.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""
                 ))
             }
-            // fullScreenCover + 透明背景实现居中 modal 弹框, 替代之前
-            // 的底部 sheet (sheet 视觉上像"双层弹框", 用户反馈丑)。
-            // macOS 没有 fullScreenCover, 退化成普通 sheet。
-            #if os(iOS)
-            .fullScreenCover(isPresented: $showUpdateSheet) {
-                UpdateBannerSheet()
-            }
-            #else
-            .sheet(isPresented: $showUpdateSheet) {
-                UpdateBannerSheet()
-            }
-            #endif
         }
         .mediaZoomNamespace(homeZoomNamespace)
     }

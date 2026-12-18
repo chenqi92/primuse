@@ -76,6 +76,9 @@ struct TVSettingsServiceCovers: ViewModifier {
                 TVAISettingsView()
                     .environment(intelligence)
             }
+            .tvFullScreenCover(isPresented: $pageState.showsBuildNotes) {
+                if let notes = BuildReleaseNotes.current { TVBuildNotesView(notes: notes) }
+            }
             .tvFullScreenCover(isPresented: $pageState.showsDiagnostics, onDismiss: {
                 pageState.diagnosticModeActive = FileLogger.isDiagnosticModeActive
             }) {

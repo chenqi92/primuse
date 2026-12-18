@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "Канали джерела";
 "tv_audio_output_channels" = "Канали виводу";
 "tv_audio_channel_count" = "%lld кан.";
+
+"about_versions" = "Версія й оновлення";
+"about_feedback" = "Відгуки й діагностика";
+"about_rate" = "Оцінити Primuse";
+"about_new_version" = "Нова версія %@";
+"about_installed" = "Установлено";
+"about_current_version" = "Поточна версія %@";
+"about_store_update" = "Оновити в App Store";
+"about_version_details" = "Відомості про версію";
+"about_feedback_section" = "Відгуки";
+"about_reports" = "Звіти на цьому пристрої";
+"about_all_count" = "Показати всі (%lld)";
+"data_sources" = "Джерела даних";

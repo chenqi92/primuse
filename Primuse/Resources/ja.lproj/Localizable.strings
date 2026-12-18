@@ -9168,3 +9168,16 @@
 "tv_audio_source_channels" = "音源チャンネル";
 "tv_audio_output_channels" = "出力チャンネル";
 "tv_audio_channel_count" = "%lld ch";
+
+"about_versions" = "バージョンとアップデート";
+"about_feedback" = "フィードバックと診断";
+"about_rate" = "Primuse を評価";
+"about_new_version" = "新着 %@";
+"about_installed" = "インストール済み";
+"about_current_version" = "現在のバージョン %@";
+"about_store_update" = "App Store でアップデート";
+"about_version_details" = "バージョンの詳細";
+"about_feedback_section" = "フィードバック";
+"about_reports" = "このデバイスのレポート";
+"about_all_count" = "全 %lld 件を表示";
+"data_sources" = "データソース";

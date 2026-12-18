@@ -7,35 +7,16 @@ import UIKit
 import AppKit
 #endif
 
-/// Polls Apple's iTunes Lookup API to learn whether the current build is
-/// behind App Store, surfaces a banner inviting the user to update.
-///
-/// iOS doesn't let an app force itself to update — auto-update is a
-/// system-level user setting, gated by Wi-Fi / battery / app size. Users
-/// on TestFlight or with auto-update off won't see new builds without a
-/// nudge. This checker provides that nudge:
-///
-/// - Hits Apple's lookup endpoint for the current platform only. macOS native
-///   builds must not treat an iOS/iPad app that is available on Mac as the
-///   native Mac App Store version line.
-/// - Compares `version` semantically against the running build's
-///   `CFBundleShortVersionString`.
-/// - Persists "skip this version" / "remind later" in UserDefaults so the
-///   banner doesn't pester the user every launch.
+/// 版本页读取最近一次有效的商店结果。稍后提醒和跳过只影响设置列表的提示。
 @MainActor
 @Observable
 final class AppUpdateChecker {
-
-    /// Non-nil when a strictly newer App Store version exists AND the
-    /// user hasn't dismissed it. Banner observes this.
-    private(set) var availableUpdate: UpdateInfo?
     private(set) var latestUpdateInfo: UpdateInfo?
-    private(set) var latestStoreVersion: String?
-    private(set) var storeURL: URL?
     private(set) var lastCheckedAt: Date?
     private(set) var lastErrorMessage: String?
     private(set) var isChecking = false
-
+    private(set) var reminderHidden = false
+    private let cacheKey: String
     private let bundleID: String
     private let currentVersion: String
     private let explicitAppStoreID: String?
@@ -53,7 +34,7 @@ final class AppUpdateChecker {
         self.bundleID = info?["CFBundleIdentifier"] as? String ?? "com.welape.yuanyin"
         #if DEBUG
         // 调试构建用 `PRIMUSE_DEBUG_INSTALLED_VERSION=1.9.7` 冒充旧版,在模拟器上走一遍
-        // 真实的 App Store 查询与更新弹框。
+        // 真实的 App Store 查询和更新页面。
         self.currentVersion = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_INSTALLED_VERSION"]
             ?? info?["CFBundleShortVersionString"] as? String ?? "0"
         #else
@@ -70,12 +51,24 @@ final class AppUpdateChecker {
         self.session = session
         self.quotaRegistry = quotaRegistry
         self.automaticCheckIsAllowed = automaticCheckIsAllowed
-        self.lastCheckedAt = defaults.object(forKey: Self.lastCheckKey) as? Date
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        let region = Locale.current.region?.identifier ?? ""
+        let key = ["primuse.store", bundleID, explicitAppStoreID ?? "", language, region, currentVersion,
+                   Bundle.main.appBuildNumber].joined(separator: ".")
+        self.cacheKey = key
+        if let data = defaults.data(forKey: Self.cacheStorageKey),
+           let cached = try? JSONDecoder().decode(CachedLookup.self, from: data),
+           cached.key == key, Date().timeIntervalSince(cached.checkedAt) < Self.throttleInterval,
+           Self.isStoreURL(cached.info.storeURL) {
+            lastCheckedAt = cached.checkedAt
+            latestUpdateInfo = cached.info
+            refreshReminder()
+        }
     }
 }
 
 extension AppUpdateChecker {
-    struct UpdateInfo: Sendable, Equatable {
+    struct UpdateInfo: Sendable, Equatable, Codable {
         let version: String
         let storeURL: URL
         let releaseNotes: String?
@@ -86,16 +79,34 @@ extension AppUpdateChecker {
 
     private static let skippedVersionKey = "primuse.update.skippedVersion"
     private static let snoozeUntilKey = "primuse.update.snoozeUntil"
-    private static let lastCheckKey = "primuse.update.lastCheckedAt"
-    /// "稍后提醒" 静默 7 天 ── 跟微信 / 抖音的更新提示节奏对齐。24 小时
-    /// 太频繁; 一周一提既能让用户记起, 又不至于打扰。
     private static let snoozeDuration: TimeInterval = 7 * 24 * 3600
-    /// 一天 fetch 一次 App Store 足够 ── 用户实际感知的"有新版"决策
-    /// 颗粒度本来就是天级。频繁 hit Apple lookup 浪费流量也可能被节流。
     private static let throttleInterval: TimeInterval = 24 * 3600
-    /// 只在成功后记下检查时间, 失败的不能每回前台就重来一遍(每次两个地区, 各带重试)。
     private static let automaticRetryInterval: TimeInterval = 3600
 
+    private static let cacheStorageKey = "primuse.update.storeLookup"
+
+    private struct CachedLookup: Codable {
+        let key: String
+        let info: UpdateInfo
+        let checkedAt: Date
+    }
+
+    var newerVersion: UpdateInfo? {
+        guard lastErrorMessage == nil, let info = latestUpdateInfo,
+              isVersion(info.version, newerThan: currentVersion) else { return nil }
+        return info
+    }
+
+    var reminder: UpdateInfo? { reminderHidden ? nil : newerVersion }
+
+    private func refreshReminder() {
+        let until = defaults.object(forKey: Self.snoozeUntilKey) as? Date
+        reminderHidden = defaults.string(forKey: Self.skippedVersionKey) == latestUpdateInfo?.version
+            || (until ?? .distantPast) > Date()
+    }
+
+    var latestStoreVersion: String? { latestUpdateInfo?.version }
+    var storeURL: URL? { latestUpdateInfo?.storeURL }
     var installedVersion: String { currentVersion }
     var appStoreBundleID: String { bundleID }
     var appStoreLookupTarget: String {
@@ -124,67 +135,36 @@ extension AppUpdateChecker {
         #endif
     }
 
-    /// Throttled to once per `throttleInterval` unless `force` is true.
-    /// `userInitiated` 是设置里手动点「检查更新」:此时不理会之前的「稍后提醒 /
-    /// 跳过此版本」—— 用户主动问了,有新版就要告诉他。
     func checkForUpdate(force: Bool = false, userInitiated: Bool = false) async {
-        if !force,
-           let last = defaults.object(forKey: Self.lastCheckKey) as? Date,
-           Date().timeIntervalSince(last) < Self.throttleInterval {
-            return
+        guard !isChecking else { return }
+        refreshReminder()
+        if !force && !userInitiated {
+            if latestUpdateInfo != nil, let lastCheckedAt,
+               Date().timeIntervalSince(lastCheckedAt) < Self.throttleInterval { return }
+            if let retry = automaticRetryNotBefore, Date() < retry { return }
+            let lastCheck = lastCheckedAt
+            guard await automaticCheckIsAllowed(), !Task.isCancelled, !isChecking,
+                  lastCheckedAt == lastCheck, (automaticRetryNotBefore ?? .distantPast) <= Date() else { return }
         }
-        if !force {
-            if let notBefore = automaticRetryNotBefore, Date() < notBefore { return }
-            guard await automaticCheckIsAllowed() else { return }
-        }
-
         isChecking = true
         defer { isChecking = false }
-
-        let info: UpdateInfo?
         do {
-            info = try await fetchLatest()
+            guard let info = try await fetchLatest() else { throw URLError(.resourceUnavailable) }
+            let checkedAt = Date()
+            lastCheckedAt = checkedAt
+            latestUpdateInfo = info
             lastErrorMessage = nil
             automaticRetryNotBefore = nil
+            refreshReminder()
+            let cached = CachedLookup(key: cacheKey, info: info, checkedAt: checkedAt)
+            defaults.set(try? JSONEncoder().encode(cached), forKey: Self.cacheStorageKey)
         } catch {
+            guard !Task.isCancelled else { return }
             lastErrorMessage = error.localizedDescription
-            if !force {
-                automaticRetryNotBefore = Date().addingTimeInterval(Self.automaticRetryInterval)
-            }
-            return
+            latestUpdateInfo = nil
+            defaults.removeObject(forKey: Self.cacheStorageKey)
+            automaticRetryNotBefore = Date().addingTimeInterval(Self.automaticRetryInterval)
         }
-        let checkedAt = Date()
-        defaults.set(checkedAt, forKey: Self.lastCheckKey)
-        lastCheckedAt = checkedAt
-        latestUpdateInfo = info
-        latestStoreVersion = info?.version
-        storeURL = info?.storeURL
-
-        guard let info, isVersion(info.version, newerThan: currentVersion) else {
-            availableUpdate = nil
-            return
-        }
-        if userInitiated {
-            defaults.removeObject(forKey: Self.snoozeUntilKey)
-            availableUpdate = info
-            return
-        }
-
-        // Honor user's prior "skip this version". Skipped record is keyed
-        // by version string — once Apple ships an even newer version,
-        // the comparison fails and the banner returns.
-        if let skipped = defaults.string(forKey: Self.skippedVersionKey),
-           skipped == info.version {
-            availableUpdate = nil
-            return
-        }
-        if let until = defaults.object(forKey: Self.snoozeUntilKey) as? Date,
-           until > Date() {
-            availableUpdate = nil
-            return
-        }
-
-        availableUpdate = info
     }
 
     /// 自动检查(启动、回到前台)在网络确定不通时不查: 用户不让这个 App 联网时,
@@ -194,23 +174,20 @@ extension AppUpdateChecker {
         return NetworkMonitor.shared.allowsAutomaticInternetRequests
     }
 
-    /// "Skip this version" — banner stays hidden until App Store lists
-    /// something newer than `version`.
     func skipCurrentVersion() {
-        guard let v = availableUpdate?.version else { return }
+        guard let v = newerVersion?.version else { return }
         defaults.set(v, forKey: Self.skippedVersionKey)
-        availableUpdate = nil
+        refreshReminder()
     }
 
-    /// "Remind me later" — banner hidden for 24h.
     func snooze() {
         defaults.set(Date().addingTimeInterval(Self.snoozeDuration), forKey: Self.snoozeUntilKey)
-        availableUpdate = nil
+        refreshReminder()
     }
 
     /// Open App Store at the app's listing.
     func openAppStore() {
-        guard let url = availableUpdate?.storeURL ?? storeURL else { return }
+        guard let url = latestUpdateInfo?.storeURL else { return }
         #if os(iOS)
         UIApplication.shared.open(url)
         #elseif os(macOS)
@@ -273,7 +250,7 @@ extension AppUpdateChecker {
         return UpdateInfo(
             version: fallback.version,
             storeURL: regional.storeURL,
-            releaseNotes: fallback.releaseNotes ?? regional.releaseNotes,
+            releaseNotes: fallback.releaseNotes,
             releaseDate: fallback.releaseDate,
             minimumOSVersion: fallback.minimumOSVersion,
             trackName: regional.trackName ?? fallback.trackName
@@ -288,12 +265,16 @@ extension AppUpdateChecker {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 10
         guard let quota = RequestQuota.appleCatalog(for: url) else { throw URLError(.badURL) }
-        let (data, _) = try await quotaRegistry.execute(for: quota, replay: .idempotent, timeout: req.timeoutInterval) { [session, req] in
+        let (data, response) = try await quotaRegistry.execute(for: quota, replay: .idempotent, timeout: req.timeoutInterval) { [session, req] in
             try await session.data(for: req)
         }
-        let response = try JSONDecoder().decode(LookupResponse.self, from: data)
-        guard let r = response.results.first(where: isResultForCurrentPlatform),
-              let storeURL = URL(string: r.trackViewUrl) else { return nil }
+        guard (200...299).contains(response.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        let lookup = try JSONDecoder().decode(LookupResponse.self, from: data)
+        guard let r = lookup.results.first(where: isResultForCurrentPlatform),
+              Self.cleanInfoString(r.version) != nil,
+              let storeURL = URL(string: r.trackViewUrl), Self.isStoreURL(storeURL) else { return nil }
         return UpdateInfo(
             version: r.version,
             storeURL: storeURL,
@@ -302,6 +283,10 @@ extension AppUpdateChecker {
             minimumOSVersion: Self.cleanInfoString(r.minimumOsVersion),
             trackName: Self.cleanInfoString(r.trackName)
         )
+    }
+
+    private static func isStoreURL(_ url: URL) -> Bool {
+        url.scheme == "https" && (url.host == "apps.apple.com" || url.host == "itunes.apple.com")
     }
 
     private func lookupURL(countryCode: String?) -> URL? {
@@ -337,6 +322,11 @@ extension AppUpdateChecker {
     }
 
     private func isResultForCurrentPlatform(_ result: LookupResponse.Result) -> Bool {
+        if let id = explicitAppStoreID, let storeID = result.trackId {
+            guard String(storeID) == id else { return false }
+        } else if let bundle = result.bundleId, bundle != bundleID {
+            return false
+        }
         #if os(macOS)
         // Apple's lookup can return an iOS app that is installable on Mac
         // (`kind=software`, supportedDevices contains MacDesktop) even when

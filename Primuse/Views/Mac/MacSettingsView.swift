@@ -113,7 +113,7 @@ final class MacSettingsNavigationModel {
         showsCacheSync = false
         self.tab = tab
         settingID = item.isPage ? nil : item.id
-        if item.page == .transcription { settingID = item.id }
+        if item.page == .transcription || item.page == .about { settingID = item.id }
         revision = UUID()
     }
 }
@@ -174,6 +174,7 @@ private extension MacSettingsTab {
 struct MacSettingsView: View {
     let navigation: MacSettingsNavigationModel
 
+    @Environment(AppUpdateChecker.self) private var updateChecker
     @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var sidebarFilter = ""
     @State private var showingSearchResults = false
@@ -322,6 +323,13 @@ struct MacSettingsView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
+                if item == .about, let update = updateChecker.reminder {
+                    Text(verbatim: update.version)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(selected ? Color.white : PMColor.brand)
+                        .lineLimit(1)
+                        .accessibilityLabel(String(format: String(localized: "about_new_version"), update.version))
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -424,7 +432,7 @@ struct MacSettingsView: View {
         case .ssl:
             MacSTSSLView()
         case .about:
-            MacSTAboutView()
+            MacSTAboutView(settingID: navigation.settingID)
         case .siri:
             VStack(alignment: .leading, spacing: 24) {
                 SiriSpokenNamesView()
@@ -9286,64 +9294,6 @@ private struct MacSSLRow: View {
 // MARK: - ST-11 About
 
 @MainActor
-private final class MacUpdateCheckWindowController: NSObject, NSWindowDelegate {
-    static let shared = MacUpdateCheckWindowController()
-    private static let contentSize = NSSize(width: 520, height: 390)
-    private var window: NSWindow?
-
-    func show() {
-        if let window {
-            configure(window)
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let win = NSWindow(
-            contentRect: NSRect(origin: .zero, size: Self.contentSize),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = Lz("Software Update")
-        win.isReleasedWhenClosed = false
-        win.contentViewController = NSHostingController(
-            rootView: MacUpdateCheckView { [weak self] in self?.close() }
-                .applyPrimuseEnvironments()
-        )
-        configure(win)
-        win.center()
-        win.setFrameAutosaveName("PrimuseUpdateCheck")
-        win.delegate = self
-        window = win
-        NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-    }
-
-    func close() {
-        window?.orderOut(nil)
-    }
-
-    nonisolated func windowShouldClose(_ sender: NSWindow) -> Bool {
-        Task { @MainActor in self.window?.orderOut(nil) }
-        return false
-    }
-
-    nonisolated func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-        false
-    }
-
-    private func configure(_ win: NSWindow) {
-        win.setContentSize(Self.contentSize)
-        win.contentMinSize = Self.contentSize
-        win.contentMaxSize = Self.contentSize
-        win.styleMask.remove([.miniaturizable, .resizable])
-        win.collectionBehavior.insert(.fullScreenNone)
-        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        win.standardWindowButton(.zoomButton)?.isHidden = true
-    }
-}
-
-@MainActor
 private final class MacDiagnosticsWindowController: NSObject, NSWindowDelegate {
     static let shared = MacDiagnosticsWindowController()
     private var window: NSWindow?
@@ -9390,325 +9340,6 @@ private final class MacDiagnosticsWindowController: NSObject, NSWindowDelegate {
         Task { @MainActor in
             self.activity.isVisible = self.window?.occlusionState.contains(.visible) == true
         }
-    }
-}
-
-private struct MacUpdateCheckView: View {
-    var onClose: () -> Void
-
-    private static let contentSize = CGSize(width: 520, height: 390)
-
-    @Environment(AppUpdateChecker.self) private var checker
-
-    private var hasUpdate: Bool {
-        checker.availableUpdate != nil
-    }
-
-    private var latestVersion: String {
-        checker.availableUpdate?.version ?? checker.latestStoreVersion ?? checker.installedVersion
-    }
-
-    private var updateInfo: AppUpdateChecker.UpdateInfo? {
-        checker.availableUpdate ?? checker.latestUpdateInfo
-    }
-
-    private var currentVersion: String {
-        checker.installedVersion
-    }
-
-    private var statusTitle: String {
-        if hasUpdate { return Lz("Update Available") }
-        if checker.isChecking { return Lz("Checking for Updates") }
-        if checker.lastErrorMessage != nil { return Lz("Couldn't Check for Updates") }
-        return Lz("You're up to date")
-    }
-
-    private var statusSubtitle: String {
-        if hasUpdate {
-            return String(format: Lz("%@ · Current %@ · App Store %@"), checker.platformName, currentVersion, latestVersion)
-        }
-        return String(format: Lz("%@ · Current version %@"), checker.platformName, currentVersion)
-    }
-
-    private var lastCheckText: String {
-        guard let date = checker.lastCheckedAt else { return Lz("Not checked yet") }
-        if Date().timeIntervalSince(date) < 60 {
-            return Lz("Just now")
-        }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: Date())
-    }
-
-    private var releaseDateText: String? {
-        guard let date = updateInfo?.releaseDate else { return nil }
-        return date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 16) {
-                BrandMonogram(slot: .update)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: statusTitle)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(PMColor.text)
-                    Text(verbatim: statusSubtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(PMColor.textMuted)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 12)
-
-                if hasUpdate || checker.storeURL != nil {
-                    Button {
-                        checker.openAppStore()
-                        if hasUpdate { onClose() }
-                    } label: {
-                        Label(hasUpdate ? Lz("Go to App Store") : Lz("Open App Store"),
-                              systemImage: hasUpdate ? "arrow.down.circle.fill" : "bag")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .frame(height: 32)
-                            .background(PMColor.brand, in: .rect(cornerRadius: 9))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(checker.isChecking)
-                    .opacity(checker.isChecking ? 0.55 : 1)
-                    .shadow(color: PMColor.brand.opacity(0.22), radius: 12, y: 4)
-                }
-            }
-
-            Rectangle()
-                .fill(PMColor.divider)
-                .frame(height: 0.5)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: checker.lastErrorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(checker.lastErrorMessage == nil ? PMColor.ok : PMColor.bad)
-                    Text(verbatim: checker.lastErrorMessage ?? String(format: Lz("Last checked: %@"), lastCheckText))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(checker.lastErrorMessage == nil ? PMColor.textMuted : PMColor.bad)
-                        .lineLimit(2)
-                }
-
-                Text(verbatim: hasUpdate ? Lz("The update will be installed from the App Store.") : Lz("No updates available."))
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textFaint)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    versionBadge(title: Lz("Current"), value: currentVersion)
-                    versionBadge(title: "App Store", value: latestVersion)
-                    if let minimumOS = updateInfo?.minimumOSVersion {
-                        versionBadge(title: Lz("Minimum OS"), value: minimumOS)
-                    }
-                    if let releaseDateText {
-                        versionBadge(title: Lz("Release Date"), value: releaseDateText)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: updateInfo?.trackName ?? "Primuse")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                    ScrollView(.vertical, showsIndicators: true) {
-                        Text(verbatim: updateInfo?.releaseNotes ?? Lz("App Store does not provide release notes yet."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(PMColor.textMuted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxHeight: 96)
-                }
-            }
-            .padding(12)
-            .background(PMColor.bgElev, in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-            }
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 10) {
-                Text(verbatim: Lz("Checks the App Store for new versions once a day."))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(PMColor.textFaint)
-                Spacer()
-                Button {
-                    Task { await checker.checkForUpdate(force: true) }
-                } label: {
-                    Text(verbatim: checker.isChecking ? Lz("Checking...") : Lz("Check Again"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(PMColor.brand)
-                }
-                .buttonStyle(.plain)
-                .disabled(checker.isChecking)
-            }
-        }
-        .padding(22)
-        .frame(width: Self.contentSize.width, height: Self.contentSize.height, alignment: .topLeading)
-        .background(PMColor.bg)
-        .task {
-            await checker.checkForUpdate(force: true)
-        }
-    }
-
-    private func versionBadge(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: title)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(PMColor.textFaint)
-            Text(verbatim: value)
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(PMColor.text)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(PMColor.glassBtn, in: .rect(cornerRadius: 7))
-    }
-}
-
-private struct MacLicensesPanel: View {
-    var onClose: () -> Void
-    @State private var selected: MacLicenseComponent?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // 和其他 Mac 弹框同一种标题行: 看某一份许可证全文时左上角返回, 右上角关闭。
-            MacSheetHeader(
-                Text(verbatim: selected?.name ?? Lz("Open-Source Licenses")),
-                subtitle: Text(verbatim: selected == nil ? Lz("Open-source components used by Primuse") : String(format: Lz("%@ · Full license text"), selected?.license ?? "")),
-                systemImage: selected == nil ? "doc.text" : nil,
-                onBack: selected == nil ? nil : { selected = nil },
-                onClose: onClose
-            ) {
-                Link(destination: IssueFeedbackLink.repositoryURL) {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(PMColor.textMuted)
-                        .frame(width: 26, height: 26)
-                        .background(PMColor.glassBtn, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .help(Text("github_repository"))
-                .accessibilityLabel(Text("github_repository"))
-                .accessibilityIdentifier("about.repository")
-            }
-
-            if let selected {
-                ScrollView(.vertical, showsIndicators: false) {
-                    Text(verbatim: selected.fullText)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(PMColor.textMuted)
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(18)
-                }
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(MacLicenseComponent.items.enumerated()), id: \.element.id) { index, item in
-                            Button {
-                                selected = item
-                            } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(verbatim: item.name)
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(PMColor.text)
-                                            .lineLimit(1)
-                                        Text(verbatim: item.use)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(PMColor.textFaint)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text(verbatim: item.license)
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(PMColor.textMuted)
-                                        .padding(.horizontal, 8)
-                                        .frame(height: 18)
-                                        .background(PMColor.rowHover, in: .rect(cornerRadius: 4))
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(PMColor.textFaint)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .overlay(alignment: .bottom) {
-                                    if index < MacLicenseComponent.items.count - 1 {
-                                        Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                }
-            }
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            Text(verbatim: selected == nil ? Lz("Select an item to view the full license text") : Lz("License text follows component versions; distribution uses the LICENSE file in the repository."))
-                .font(.system(size: 10.5))
-                .foregroundStyle(PMColor.textFaint)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-        }
-        .frame(width: 520, height: 580)
-        .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThinMaterial)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(PMColor.bg.opacity(0.86))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
-}
-
-private struct MacLicenseComponent: Identifiable, Hashable {
-    var id: String { name }
-    let name: String
-    let license: String
-    let use: String
-
-    static let items: [MacLicenseComponent] = [
-        .init(name: "SFBAudioEngine", license: "MIT", use: Lz("Audio decoding engine")),
-        .init(name: "FFmpeg 8.1", license: "LGPL 2.1+", use: Lz("DTS / DTS-HD and additional format decoding")),
-        .init(name: "GRDB.swift", license: "MIT", use: "SQLite + FTS5"),
-        .init(name: "SwiftDraw", license: "zlib", use: "SVG"),
-        .init(
-            name: "Male CNS v1.0 (Janelia FlyEM / Google)",
-            license: "CC BY 4.0",
-            use: Lz("Fruit fly hearing circuit in the Neural Resonance effect")
-        ),
-    ]
-
-    var fullText: String {
-        """
-        \(name)
-        License: \(license)
-        Usage: \(use)
-
-        This component is redistributed under its upstream open-source license.
-        The full authoritative license text is bundled with the component or
-        available from the upstream project repository. Primuse preserves the
-        copyright and license notices required by that project.
-        """
     }
 }
 
@@ -10271,140 +9902,53 @@ private struct MacLogRow {
 }
 
 private struct MacSTAboutView: View {
-    @State private var showLicenses = false
-    @State private var iconEasterEgg = AppIconEasterEggTrigger()
+    enum Panel: String, Identifiable {
+        case feedback, licenses
+        var id: String { rawValue }
+    }
+
+    let settingID: String?
+    @State private var panel: Panel?
     @State private var showsHiddenAppIcons = false
-
-    /// The issue form opens with this build's version, device and system already
-    /// filled in. None of those fields are required by the form, so the user can
-    /// edit or clear them before submitting.
-    private func feedbackURL(for template: IssueFeedbackLink.Template) -> URL {
-        IssueFeedbackLink.url(
-            for: template,
-            environment: RunningAppEnvironment.diagnosticEnvironment(),
-            platform: RunningAppEnvironment.issuePlatform
-        )
-    }
-
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-"
-    }
-
-    private var build: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-"
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 22) {
-                BrandMonogram(slot: .feature)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(verbatim: PMAppDisplayName())
-                        .font(.system(size: 26, weight: .bold))
-                        .tracking(-0.5)
-                        .foregroundStyle(PMColor.text)
-
-                    Text(verbatim: "\(String(localized: "version")) \(version)  ·  \(String(localized: "build")) \(build)")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(PMColor.textMuted)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if iconEasterEgg.recordTap() { showsHiddenAppIcons = true }
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction {
-                            if iconEasterEgg.recordTap() { showsHiddenAppIcons = true }
-                        }
-                        .accessibilityIdentifier("settings.about.version")
-
-                    Text(verbatim: String(localized: "onboarding_mac_welcome_desc"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .settingsAnchor("about.version")
+            VersionUpdateView(checkOnOpen: settingID == "about.update", openHiddenIcons: { showsHiddenAppIcons = true })
+            VStack(spacing: 0) {
+                link("about_feedback", icon: "bubble.left.and.bubble.right", to: .feedback)
+                    .settingsAnchor("page.feedback")
+                Divider().padding(.leading, 46)
+                link("licenses", icon: "doc.text", to: .licenses)
+                    .settingsAnchor("about.licenses")
             }
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PMColor.bgElev, in: .rect(cornerRadius: 16))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-            }
-
-            HStack(spacing: 12) {
-                aboutLinkCard(
-                    title: String(localized: "github_bug_report"),
-                    detail: "GitHub Issues",
-                    systemImage: "exclamationmark.bubble",
-                    emphasized: true
-                ) {
-                    NSWorkspace.shared.open(feedbackURL(for: .bugReport))
-                }
-                .settingsAnchor("about.bugReport")
-
-                aboutLinkCard(
-                    title: String(localized: "github_feature_request"),
-                    detail: "GitHub Issues",
-                    systemImage: "lightbulb"
-                ) {
-                    NSWorkspace.shared.open(feedbackURL(for: .featureRequest))
-                }
-                .settingsAnchor("about.featureRequest")
-            }
-
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .padding(.top, 1)
-                Text(verbatim: String(localized: "github_feedback_hint"))
-                    .font(.system(size: 10.5))
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(PMColor.textFaint)
-            .padding(.horizontal, 4)
-
-            HStack(spacing: 10) {
-                aboutUtilityButton(
-                    title: Lz("Check for Updates"),
-                    systemImage: "arrow.triangle.2.circlepath"
-                ) {
-                    MacUpdateCheckWindowController.shared.show()
-                }
-                aboutUtilityButton(
-                    title: String(localized: "rate_on_app_store"),
-                    systemImage: "star.bubble"
-                ) {
-                    NSWorkspace.shared.open(PrimuseAppStore.reviewURL)
-                }
-                aboutUtilityButton(
-                    title: Lz("Open-Source Licenses…"),
-                    systemImage: "doc.text"
-                ) {
-                    showLicenses = true
-                }
-                aboutUtilityButton(
-                    title: Lz("Diagnostic Logs…"),
-                    systemImage: "stethoscope"
-                ) {
-                    MacDiagnosticsWindowController.shared.show()
-                }
-            }
-            .settingsAnchor("about.update")
-
+            .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
             Text(verbatim: "© 2026 Primuse Project")
-                .font(.system(size: 10.5))
-                .foregroundStyle(PMColor.textFaint)
-                .padding(.top, 2)
-                .padding(.horizontal, 2)
+                .font(.caption).foregroundStyle(PMColor.textFaint).padding(.leading, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showLicenses) {
-            MacLicensesPanel {
-                showLicenses = false
+        .onAppear {
+            switch settingID.flatMap({ SettingsCatalog.byID[$0]?.iosPage }) {
+            case .feedback: panel = .feedback
+            case .licenses: panel = .licenses
+            case .diagnostics: MacDiagnosticsWindowController.shared.show()
+            default: break
+            }
+        }
+        .sheet(item: $panel) { selection in
+            switch selection {
+            case .feedback:
+                SettingsFocusedPage(itemID: settingID) {
+                    FeedbackSettingsView {
+                        panel = nil
+                        MacDiagnosticsWindowController.shared.show()
+                    }
+                }
+                .macSheetPage(title: Text("about_feedback"), systemImage: "bubble.left.and.bubble.right", onClose: { panel = nil })
+                .frame(width: 520, height: 430)
+            case .licenses:
+                NavigationStack {
+                    LicensesView(onClose: { panel = nil })
+                }
+                .frame(width: 520, height: 580)
             }
         }
         .sheet(isPresented: $showsHiddenAppIcons) {
@@ -10424,75 +9968,19 @@ private struct MacSTAboutView: View {
             .background(PMColor.bg)
             .frame(width: 380)
         }
-        .onDisappear { iconEasterEgg = AppIconEasterEggTrigger() }
     }
 
-    private func aboutLinkCard(
-        title: String,
-        detail: String,
-        systemImage: String,
-        emphasized: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
+    private func link(_ title: LocalizedStringKey, icon: String, to destination: Panel) -> some View {
+        Button { panel = destination } label: {
             HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(emphasized ? Color.white : PMColor.brand)
-                    .frame(width: 36, height: 36)
-                    .background(emphasized ? PMColor.brand : PMColor.brand.opacity(0.13), in: .rect(cornerRadius: 9))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                        .lineLimit(1)
-                    Text(verbatim: detail)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(emphasized ? PMColor.brand : PMColor.textFaint)
+                Image(systemName: icon).foregroundStyle(PMColor.brand).frame(width: 20)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-            .background(emphasized ? PMColor.brand.opacity(0.10) : PMColor.bgElev, in: .rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(emphasized ? PMColor.brand.opacity(0.7) : PMColor.cardBorder,
-                                  lineWidth: emphasized ? 1 : 0.5)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func aboutUtilityButton(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(PMColor.brand)
-                Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(PMColor.text)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
-            .background(PMColor.bgElev, in: .rect(cornerRadius: 9))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-            }
+            .padding(.horizontal, 15)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

@@ -90,7 +90,7 @@ struct TVSettingsSyncPane: View, TVSettingsRowBuilding {
     }
 }
 
-/// 设置 › 关于:去 App Store 评分、诊断报告、版本号(连点七下打开隐藏图标)。
+/// 版本号保留连点七下打开隐藏图标的手势，更新说明另占一行。
 struct TVSettingsAboutPane: View, TVSettingsRowBuilding {
     let pageState: TVSettingsPageState
     @Environment(\.openURL) private var openURL
@@ -123,8 +123,59 @@ struct TVSettingsAboutPane: View, TVSettingsRowBuilding {
                 if iconEasterEgg.recordTap() { pageState.showsHiddenAppIcons = true }
             }
             .accessibilityIdentifier("settings.about.version")
+            if let notes = BuildReleaseNotes.current {
+                settingDivider
+                navRow("sparkles", String(localized: "update_whats_new"), notes.formattedDate ?? "", kind: .about) {
+                    pageState.showsBuildNotes = true
+                }
+                .accessibilityIdentifier("settings.about.buildNotes")
+            }
         }
         .onDisappear { iconEasterEgg = AppIconEasterEggTrigger() }
+    }
+}
+
+struct TVBuildNotesView: View {
+    let notes: BuildReleaseNotes
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedIndex: Int?
+
+    var body: some View {
+        ZStack {
+            TVColor.bg.ignoresSafeArea()
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(spacing: 24) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("update_whats_new").tvFont(.pageTitle)
+                            Text(verbatim: ["Primuse \(notes.version) (\(notes.build))", notes.formattedDate]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .tvFont(.meta).foregroundStyle(TVColor.textMuted)
+                        }
+                        Spacer()
+                        TVPillButton(title: String(localized: "done"), systemImage: "xmark") { dismiss() }
+                    }
+                    .focusSection()
+                    ForEach(Array(notes.entries().enumerated()), id: \.offset) { index, entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(verbatim: entry.title).tvFont(.body)
+                            Text(verbatim: entry.body).tvFont(.caption).foregroundStyle(TVColor.textMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(28)
+                        .background(focusedIndex == index ? TVColor.surfaceStrong : TVColor.surface,
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityElement(children: .combine)
+                        .focusable()
+                        .focused($focusedIndex, equals: index)
+                    }
+                }
+                .padding(.horizontal, 80)
+                .padding(.vertical, 48)
+            }
+        }
+        .foregroundStyle(TVColor.text)
+        .onExitCommand { dismiss() }
     }
 }
 #endif

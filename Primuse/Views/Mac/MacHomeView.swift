@@ -57,7 +57,6 @@ struct MacHomeView: View {
     @Environment(MetadataBackfillService.self) private var backfill
     @Environment(MusicScraperService.self) private var scraperService
     @Environment(ThemeService.self) private var theme
-    @Environment(AppUpdateChecker.self) private var updateChecker
     @Environment(RadioStationsStore.self) private var radioStationsStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("primuse.home.showRadio") private var showRadio = true
@@ -242,10 +241,6 @@ struct MacHomeView: View {
         MacHomeDashboardScroll(onScrollingChange: { isScrolling in
             model.diagnostics.scrollChanged(isScrolling: isScrolling)
         }) {
-            if updateChecker.availableUpdate != nil {
-                updateBanner
-            }
-
             switch homePresentationState {
             case .loading:
                 homeLoadingSkeleton
@@ -815,80 +810,6 @@ struct MacHomeView: View {
             if current != signature {
                 scheduleDerivedRefresh(libraryDriven: current.differsOnlyInLibraryContent(from: signature))
             }
-        }
-    }
-
-    // MARK: - Update banner
-
-    private var updateBanner: some View {
-        HStack(spacing: PMSpace.m) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(PMColor.brand)
-                .frame(width: 22)
-
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let v = updateChecker.availableUpdate?.version {
-                    Text(String(format: String(localized: "update_banner_title_format"), v))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                }
-                Text("update_banner_subtitle")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            Spacer(minLength: 8)
-
-            ZStack {
-                Text("update_banner_action")
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(PMColor.brand, in: Capsule())
-                    .foregroundStyle(.white)
-                    .contentShape(Capsule())
-            }
-            .overlay {
-                MacWindowSafeClickArea {
-                    updateChecker.openAppStore()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(Text("update_banner_action"))
-            }
-            .shadow(color: PMColor.brand.opacity(0.35), radius: 6, y: 2)
-
-            ZStack {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(PMColor.textFaint)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .overlay {
-                MacWindowSafeClickArea {
-                    updateChecker.snooze()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel(Text("later"))
-            }
-            .pmScrollingHelp(Text("later"))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background {
-            // 设计稿 update banner 是带轻微 brand 暖色调的卡片, 不能像普通 pmCard
-            // 那样几乎贴底色 — 用 bgElev 实色 + 6% brand tint 拉对比。
-            RoundedRectangle(cornerRadius: PMRadius.m10, style: .continuous)
-                .fill(PMColor.bgElev)
-            RoundedRectangle(cornerRadius: PMRadius.m10, style: .continuous)
-                .fill(PMColor.brand.opacity(0.07))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: PMRadius.m10, style: .continuous)
-                .strokeBorder(PMColor.brand.opacity(0.28), lineWidth: 0.5)
         }
     }
 

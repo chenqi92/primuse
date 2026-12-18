@@ -56,6 +56,7 @@ final class CrossFeatureQuotaTests: XCTestCase {
             let regional = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "country" } == true
             let body = try! JSONSerialization.data(withJSONObject: ["results": [[
                 "version": regional ? "98.0" : "99.0", "kind": kind,
+                "releaseNotes": regional ? "Older release" : "",
                 "trackViewUrl": regional ? "https://apps.apple.com/local/id123" : "https://apps.apple.com/default/id123"
             ]]])
             return (200, [:], body)
@@ -68,6 +69,7 @@ final class CrossFeatureQuotaTests: XCTestCase {
         XCTAssertNil(checker.lastErrorMessage)
         XCTAssertNotNil(checker.lastCheckedAt)
         XCTAssertEqual(checker.latestStoreVersion, "99.0")
+        XCTAssertNil(checker.newerVersion?.releaseNotes, "A newer version cannot reuse older notes")
         let hadRegion = fixture.requests.contains { URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "country" } == true }
         XCTAssertEqual(checker.storeURL?.path, hadRegion ? "/local/id123" : "/default/id123")
         let before = fixture.requests.count
@@ -93,6 +95,65 @@ final class CrossFeatureQuotaTests: XCTestCase {
         XCTAssertNil(checker.lastCheckedAt)
         await checker.checkForUpdate(force: true, userInitiated: true)
         XCTAssertGreaterThan(fixture.requests.count, 0, "A check the user asks for still goes out")
+        XCTAssertNil(checker.newerVersion)
+        XCTAssertNotNil(checker.lastErrorMessage)
+        XCTAssertNil(checker.lastCheckedAt)
+    }
+
+    @MainActor
+    func testHiddenReminderKeepsReleaseNotesAcrossLaunches() async throws {
+        #if os(macOS)
+        let kind = "mac-software"
+        #else
+        let kind = "software"
+        #endif
+        let fixture = CatalogQuotaFixture { _ in
+            let record = ["version": "99.0", "kind": kind, "trackViewUrl": "https://apps.apple.com/app/id123",
+                          "releaseNotes": "• New queue\nAdd a song."]
+            return (200, [:], try! JSONSerialization.data(withJSONObject: ["results": [record]]))
+        }
+        let suite = "QuotaTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func makeChecker() -> AppUpdateChecker {
+            AppUpdateChecker(defaults: defaults, session: fixture.session, quotaRegistry: RequestQuotaRegistry(),
+                             automaticCheckIsAllowed: { true })
+        }
+        let checker = makeChecker()
+        await checker.checkForUpdate()
+        let count = fixture.requests.count
+        let update = try XCTUnwrap(checker.reminder)
+        XCTAssertEqual(BuildReleaseNotes.storeEntries(update.releaseNotes).first?.body, "Add a song.")
+        checker.snooze()
+        XCTAssertNil(checker.reminder)
+        XCTAssertEqual(checker.newerVersion, update)
+        let reopened = makeChecker()
+        await reopened.checkForUpdate()
+        XCTAssertEqual(fixture.requests.count, count)
+        XCTAssertNil(reopened.reminder)
+        XCTAssertEqual(reopened.newerVersion, update)
+        defaults.removeObject(forKey: "primuse.update.snoozeUntil")
+        XCTAssertEqual(makeChecker().reminder, update)
+        reopened.skipCurrentVersion()
+        await reopened.checkForUpdate(force: true, userInitiated: true)
+        XCTAssertGreaterThan(fixture.requests.count, count)
+        XCTAssertNil(makeChecker().reminder)
+        XCTAssertEqual(reopened.newerVersion, update)
+    }
+
+    func testBundledNotesAreForThisPlatformAndBuild() throws {
+        let notes = try XCTUnwrap(BuildReleaseNotes.current)
+        XCTAssertTrue(notes.matches(version: Bundle.main.appVersion, build: Bundle.main.appBuildNumber))
+        XCTAssertFalse(notes.matches(version: Bundle.main.appVersion, build: "wrong"))
+        XCTAssertEqual(notes.locales.count, 16)
+        XCTAssertEqual(notes.entries(preferences: ["zh-Hans"]), notes.locales["zh-Hans"])
+        XCTAssertEqual(notes.entries(preferences: ["en-US"]), notes.locales["en"])
+        XCTAssertFalse(notes.entries().isEmpty)
+        XCTAssertTrue(BuildReleaseNotes.storeEntries(" \n").isEmpty)
+        let entries = BuildReleaseNotes.storeEntries("• New queue\nAdd a song.\n\n• Faster search\nType a title.")
+        XCTAssertEqual(entries, [.init(title: "New queue", body: "Add a song."),
+                                 .init(title: "Faster search", body: "Type a title.")])
+        XCTAssertEqual(BuildReleaseNotes.storeEntries("A\nB").map(\.title), ["A", "B"])
     }
 
     @MainActor

@@ -9167,3 +9167,16 @@
 "tv_audio_source_channels" = "Quellkanäle";
 "tv_audio_output_channels" = "Ausgabekanäle";
 "tv_audio_channel_count" = "%lld Kanäle";
+
+"about_versions" = "Version und Updates";
+"about_feedback" = "Feedback und Diagnose";
+"about_rate" = "Primuse bewerten";
+"about_new_version" = "Neu %@";
+"about_installed" = "Installiert";
+"about_current_version" = "Aktuelle Version %@";
+"about_store_update" = "Im App Store aktualisieren";
+"about_version_details" = "Versionsdetails";
+"about_feedback_section" = "Feedback";
+"about_reports" = "Berichte auf diesem Gerät";
+"about_all_count" = "Alle anzeigen (%lld)";
+"data_sources" = "Datenquellen";

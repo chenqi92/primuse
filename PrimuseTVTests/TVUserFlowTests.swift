@@ -8,6 +8,15 @@ import XCTest
 
 @MainActor
 final class TVSettingsStackBudgetTests: XCTestCase {
+    func testMenuFromBuildNotesReturnsToSettings() {
+        let state = TVSettingsPageState()
+        state.showsBuildNotes = true
+        XCTAssertTrue(state.hasOpenSubpage)
+        state.closeTopmostSubpage()
+        XCTAssertFalse(state.showsBuildNotes)
+        XCTAssertFalse(state.hasOpenSubpage)
+    }
+
     func testSettingsBodyLeavesRoomForSwiftUIOnDeviceStack() {
         // tvOS devices have a roughly 1 MiB main stack; nested builders need
         // room for several copies as well as Swift's type metadata lookup.

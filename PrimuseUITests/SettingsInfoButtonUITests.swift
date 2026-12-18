@@ -246,7 +246,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
 
     private func checkSettingsSharingMenu(navigationMode: String) {
         continueAfterFailure = false
-        let app = settingsApp("about.version")
+        let app = settingsApp("page.about")
         app.launchArguments += ["-primuse.navigation.mode.v1", navigationMode, "-primuse.navigation.hiddenTabs.v1", "[]"]
         addTeardownBlock { @MainActor in
             app.terminate()

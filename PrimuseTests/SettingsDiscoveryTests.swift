@@ -445,9 +445,26 @@ final class SettingsDiscoveryTests: XCTestCase {
     func testAboutAndDiagnosticSearchFollowMovedEntries() {
         XCTAssertEqual(SettingsCatalog.byID["about.build"]?.anchorID, "about.version")
         XCTAssertNil(SettingsCatalog.byID["about.contact"])
+        XCTAssertEqual(SettingsCatalog.byID["page.about"]?.anchorID, "about.version")
+        for id in ["about.version", "about.build", "about.update", "page.versionUpdates"] {
+            XCTAssertEqual(SettingsCatalog.byID[id]?.iosPage, .versionUpdates, id)
+            XCTAssertEqual(SettingsCatalog.byID[id]?.macPage, .about, id)
+        }
+        for id in ["about.rate", "about.bugReport", "about.featureRequest", "page.feedback"] {
+            XCTAssertEqual(SettingsCatalog.byID[id]?.iosPage, .feedback, id)
+            XCTAssertEqual(SettingsCatalog.byID[id]?.macPage, .about, id)
+        }
+        XCTAssertEqual(SettingsCatalog.byID["about.diagnostics"]?.iosPage, .diagnostics)
+        XCTAssertEqual(SettingsCatalog.byID["diagnostics.detailedLogging"]?.macPage, .about)
+        XCTAssertEqual(SettingsCatalog.byID["about.licenses"]?.iosPage, .licenses)
+        XCTAssertTrue(SettingsCatalog.search("更新内容").contains { $0.id == "about.update" })
+        XCTAssertTrue(SettingsCatalog.search("GitHub Issues").contains { $0.iosPage == .feedback })
+        XCTAssertEqual(SettingsCatalog.byID["notifications.history"]?.page, .notifications)
+        XCTAssertNotEqual(SettingsPage.notifications.category, .about)
         #if os(iOS)
         XCTAssertEqual(SettingsCatalog.search("hi@yzs.ai").first?.id, "diagnostics.sendReports")
         XCTAssertEqual(SettingsCatalog.byID["about.repository"]?.page, .licenses)
+        XCTAssertEqual(SettingsCatalog.byID["diagnostics.clearLogs"]?.page, .diagnostics)
         XCTAssertEqual(SettingsCatalog.byID["storage.exportLog"]?.page, .diagnostics)
         #endif
     }

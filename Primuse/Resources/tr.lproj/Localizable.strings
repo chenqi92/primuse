@@ -9073,3 +9073,16 @@
 "tv_audio_source_channels" = "Kaynak kanalları";
 "tv_audio_output_channels" = "Çıkış kanalları";
 "tv_audio_channel_count" = "%lld kanal";
+
+"about_versions" = "Sürüm ve Güncellemeler";
+"about_feedback" = "Geri Bildirim ve Tanılama";
+"about_rate" = "Primuse’yi değerlendir";
+"about_new_version" = "Yeni %@";
+"about_installed" = "Yüklü";
+"about_current_version" = "Geçerli sürüm %@";
+"about_store_update" = "App Store’da güncelle";
+"about_version_details" = "Sürüm Ayrıntıları";
+"about_feedback_section" = "Geri Bildirim";
+"about_reports" = "Bu Aygıttaki Raporlar";
+"about_all_count" = "Tümünü göster (%lld)";
+"data_sources" = "Veri kaynakları";

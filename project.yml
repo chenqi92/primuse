@@ -135,10 +135,26 @@ schemes:
     archive:
       config: Release
 
+targetTemplates:
+  AppReleaseNotes:
+    preBuildScripts:
+      - name: Validate and bundle release notes
+        inputFiles:
+          - "$(SRCROOT)/project.yml"
+          - "$(SRCROOT)/scripts/release_notes.py"
+          - "$(SRCROOT)/scripts/gate/gatelib/__init__.py"
+          - "$(SRCROOT)/scripts/gate/gatelib/release_notes.py"
+          - "$(SRCROOT)/Config/ReleaseNotes/$(MARKETING_VERSION)-$(CURRENT_PROJECT_VERSION).json"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/PrimuseReleaseNotes.json"
+        script: |
+          /usr/bin/python3 -I -B "$SRCROOT/scripts/release_notes.py" bundle --platform "$PLATFORM_NAME" --version "$MARKETING_VERSION" --build "$CURRENT_PROJECT_VERSION" --output "$SCRIPT_OUTPUT_FILE_0"
+
 targets:
   Primuse:
     type: application
     platform: iOS
+    templates: [AppReleaseNotes]
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
@@ -648,6 +664,7 @@ targets:
   PrimuseMac:
     type: application
     platform: macOS
+    templates: [AppReleaseNotes]
     # 与 settings.PRODUCT_NAME 保持一致(Universal Purchase 跟 iOS 共用
     # Primuse.app)。不声明的话 xcodegen 会按 target 名生成 scheme 的
     # buildableName=PrimuseMac.app, 与实际产物 Primuse.app 不符, Xcode 每次
@@ -913,6 +930,7 @@ targets:
   PrimuseTV:
     type: application
     platform: tvOS
+    templates: [AppReleaseNotes]
     # 云盘的内置 client_id / client_secret 与 iOS、macOS 走同一份 xcconfig 注入,
     # 电视端扫码授权要用到同样的凭据,不能只在手机端有。
     configFiles:
@@ -1160,6 +1178,7 @@ targets:
       # 百度翻译(#320):凭据、请求与状态,与 iOS / macOS 同一份。
       - path: Primuse/Services/Lyrics/BaiduTranslateService.swift
       - path: Primuse/Utilities/Extensions/Bundle+AppVersion.swift
+      - path: Primuse/Services/Settings/BuildReleaseNotes.swift
       # 内网自动发现(Bonjour/NWBrowser 找 NAS),与 iOS/macOS 同一份实现
       - path: Primuse/Services/Sources/NetworkDiscoveryService.swift
       - path: Primuse/Utilities/FileLogger.swift
