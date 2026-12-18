@@ -345,4 +345,286 @@ extension MusicLibrary {
         if lookupOutsideTheModel != nil { playlistDisplay.requestCount(id, in: self) }
         return playlistVisibleSummaries[id]?.count ?? 0
     }
+
+    struct MirrorPlaylistBatchItem {
+        let localID: String
+        let name: String
+        let description: String?
+        let coverArtPath: String?
+        let memberIDs: [String]
+        let pendingEntries: [PlaylistPendingEntry]
+        let metadataOnlyRetainingMembers: Bool
+        let preservingExistingSongs: Bool
+    }
+
+    /// 整轮服务端歌单同步收尾(`ServerPlaylistMirror.apply`)的一批落地：只在主线程外或单次批量查完目录后，
+    /// 对 `allPlaylists` 做一次拷改并排序、一次 `didSet`、一次落盘防抖、一次变化广播，避免 N 张歌单的
+    /// N 次线性扫描、N 次 SQLite IN 查询和 N 次 `@Observable` / 通知重算引起主线程掉帧。
+    func applyMirrorPlaylistBatch(
+        _ items: [MirrorPlaylistBatchItem],
+        pruneWithPrefix prunePrefix: String?,
+        keepingIDs: Set<String>
+    ) {
+        let replay: @MainActor () -> Void = { [weak self] in
+            self?.applyMirrorPlaylistBatch(items, pruneWithPrefix: prunePrefix, keepingIDs: keepingIDs)
+        }
+        if isPreparing && smallStateWritesWithoutTheModel == nil {
+            if deferringUntilReady(replay) { return }
+        }
+        guard !items.isEmpty || prunePrefix != nil else { return }
+
+        let now = Date()
+        var indexByID: [String: Int] = Dictionary(minimumCapacity: allPlaylists.count + items.count)
+        for (idx, playlist) in allPlaylists.enumerated() { indexByID[playlist.id] = idx }
+
+        let previousPending = playlistPendingEntries
+        let allPendingReferencedOnce = previousPending.isEmpty
+            || Self.referencedPendingEntries(previousPending, memberships: playlistSongIDs).count == previousPending.count
+
+        // 1. 预先判定哪些条目真正需要查「歌是否在曲库里」，把几十次目录查询合并成至多一次。
+        var unchangedReplacement = Array(repeating: false, count: items.count)
+        var batchAskedIDs: [String] = []
+        var seenAskedIDs = Set<String>()
+        var hasMemoryPendingItem = false
+        for (idx, item) in items.enumerated() {
+            guard !item.metadataOnlyRetainingMembers else { continue }
+            if !item.pendingEntries.isEmpty {
+                hasMemoryPendingItem = true
+                continue
+            }
+            if smallStateWritesWithoutTheModel != nil,
+               !item.preservingExistingSongs,
+               MirrorPlaylistIdentity.isMirrorPlaylist(item.localID),
+               let existingIdx = indexByID[item.localID],
+               !allPlaylists[existingIdx].isDeleted,
+               playlistSongIDs[item.localID] == item.memberIDs,
+               pendingPlaylistIdentities[item.localID]?.isEmpty ?? true,
+               playlistCleanupIsVerified,
+               deviceLocalExcludedSongsByID.isEmpty || !item.memberIDs.contains(where: { deviceLocalExcludedSongsByID[$0] != nil }),
+               allPendingReferencedOnce {
+                let normCover = normalizedArtworkReference(item.coverArtPath)
+                let existing = allPlaylists[existingIdx]
+                if existing.coverArtPath == normCover, existing.hasDedicatedCoverArt == (normCover != nil) {
+                    unchangedReplacement[idx] = true
+                    continue
+                }
+            }
+            for id in item.memberIDs where seenAskedIDs.insert(id).inserted { batchAskedIDs.append(id) }
+            if item.preservingExistingSongs {
+                for id in playlistSongIDs[item.localID] ?? [] where seenAskedIDs.insert(id).inserted {
+                    batchAskedIDs.append(id)
+                }
+            }
+        }
+
+        let smallStateAccess: SmallStateSongAccess?
+        if smallStateWritesWithoutTheModel != nil {
+            if batchAskedIDs.isEmpty {
+                smallStateAccess = .present([])
+            } else {
+                guard let resolved = songPresenceForSmallState(batchAskedIDs, orDeferring: replay) else { return }
+                smallStateAccess = resolved
+            }
+        } else if batchAskedIDs.isEmpty && !hasMemoryPendingItem {
+            smallStateAccess = .memory
+        } else {
+            if deferringUntilReady(replay) { return }
+            smallStateAccess = .memory
+        }
+
+        let pendingAccess: SmallStateSongAccess?
+        if hasMemoryPendingItem {
+            if let smallStateAccess, !smallStateAccess.isOutsideTheModel {
+                pendingAccess = smallStateAccess
+            } else if !deferringUntilReady({ [weak self] in
+                guard let self else { return }
+                for item in items where !item.metadataOnlyRetainingMembers && !item.pendingEntries.isEmpty {
+                    self.replaceMirrorPlaylistSongs(
+                        playlistID: item.localID,
+                        songIDs: item.memberIDs,
+                        coverArtPath: item.coverArtPath,
+                        pendingEntries: item.pendingEntries,
+                        preservingExistingSongs: item.preservingExistingSongs
+                    )
+                }
+            }) {
+                pendingAccess = .memory
+            } else {
+                pendingAccess = nil
+            }
+        } else {
+            pendingAccess = smallStateAccess
+        }
+
+        // 2. 在局部拷贝上完成建表、改名、简介、封面与成员替换，只写回 `allPlaylists` 一次。
+        var updatedPlaylists = allPlaylists
+        var playlistsMutated = false
+        var needsSort = false
+        var needsDurabilityLedger = false
+        var minSnapshotDelay: TimeInterval?
+        var changedIDs: [String] = []
+        var changedIDSet = Set<String>()
+        var updatedPending = previousPending
+        var hasNewPendingEntries = false
+        var didTouchMembershipsOrPending = false
+
+        func markChanged(_ id: String, snapshotDelay: TimeInterval) {
+            if changedIDSet.insert(id).inserted { changedIDs.append(id) }
+            if let current = minSnapshotDelay {
+                if snapshotDelay < current { minSnapshotDelay = snapshotDelay }
+            } else {
+                minSnapshotDelay = snapshotDelay
+            }
+        }
+
+        for (idx, item) in items.enumerated() {
+            let id = item.localID
+            guard MirrorPlaylistIdentity.isMirrorPlaylist(id) else { continue }
+            let resolvedPlaylistIdx: Int
+            if let existingIdx = indexByID[id] {
+                var p = updatedPlaylists[existingIdx]
+                var ensuredChanged = false
+                if p.isDeleted { p.isDeleted = false; p.deletedAt = nil; ensuredChanged = true }
+                if p.name != item.name { p.name = item.name; ensuredChanged = true }
+                if ensuredChanged {
+                    p.updatedAt = now
+                    updatedPlaylists[existingIdx] = p
+                    playlistsMutated = true
+                    needsSort = true
+                    needsDurabilityLedger = true
+                    markChanged(id, snapshotDelay: Self.snapshotDelay(forPlaylistID: id))
+                }
+                resolvedPlaylistIdx = existingIdx
+            } else {
+                var created = Playlist(id: id, name: item.name)
+                created.updatedAt = now
+                let newIdx = updatedPlaylists.count
+                updatedPlaylists.append(created)
+                indexByID[id] = newIdx
+                playlistSongIDs[id] = []
+                playlistsMutated = true
+                needsSort = true
+                needsDurabilityLedger = true
+                markChanged(id, snapshotDelay: Self.snapshotDelay(forPlaylistID: id))
+                resolvedPlaylistIdx = newIdx
+            }
+
+            if let desc = item.description {
+                let text = PlaylistDescriptionPolicy.normalized(desc)
+                if updatedPlaylists[resolvedPlaylistIdx].descriptionText != text {
+                    updatedPlaylists[resolvedPlaylistIdx].descriptionText = text
+                    updatedPlaylists[resolvedPlaylistIdx].updatedAt = now
+                    playlistsMutated = true
+                    markChanged(id, snapshotDelay: Self.mirrorPlaylistSnapshotDelay)
+                }
+            }
+
+            if item.metadataOnlyRetainingMembers {
+                let norm = normalizedArtworkReference(item.coverArtPath)
+                let existing = updatedPlaylists[resolvedPlaylistIdx]
+                if existing.coverArtPath != norm || existing.hasDedicatedCoverArt != (norm != nil) {
+                    updatedPlaylists[resolvedPlaylistIdx].coverArtPath = norm
+                    updatedPlaylists[resolvedPlaylistIdx].hasDedicatedCoverArt = (norm != nil)
+                    updatedPlaylists[resolvedPlaylistIdx].updatedAt = now
+                    playlistsMutated = true
+                    needsSort = true
+                    markChanged(id, snapshotDelay: Self.mirrorPlaylistSnapshotDelay)
+                }
+                continue
+            }
+
+            if unchangedReplacement[idx] { continue }
+
+            let activeAccess: SmallStateSongAccess?
+            if item.pendingEntries.isEmpty {
+                activeAccess = smallStateAccess
+            } else {
+                activeAccess = pendingAccess
+            }
+            guard let access = activeAccess else { continue }
+            guard !updatedPlaylists[resolvedPlaylistIdx].isDeleted else { continue }
+            if !item.pendingEntries.isEmpty { hasNewPendingEntries = true }
+
+            if !item.pendingEntries.isEmpty {
+                for var entry in item.pendingEntries {
+                    if let previous = previousPending[entry.id] {
+                        entry.createdAt = previous.createdAt
+                        if entry.title.isEmpty { entry.title = previous.title }
+                        if entry.artists.isEmpty { entry.artists = previous.artists }
+                        if entry.album == nil { entry.album = previous.album }
+                        if entry.duration == nil { entry.duration = previous.duration }
+                    }
+                    updatedPending[entry.id] = entry
+                }
+            }
+
+            var members = item.memberIDs
+            if item.preservingExistingSongs {
+                var seen = Set(members)
+                for songID in playlistSongIDs[id] ?? [] where librarySongIsStored(songID, access) {
+                    if seen.insert(songID).inserted { members.append(songID) }
+                }
+            }
+            let kept = members.filter { librarySongIsStored($0, access) || updatedPending[$0] != nil }
+            let norm = normalizedArtworkReference(item.coverArtPath)
+            let hasDedicated = norm != nil
+            let existing = updatedPlaylists[resolvedPlaylistIdx]
+            if playlistSongIDs[id] != kept || existing.coverArtPath != norm || existing.hasDedicatedCoverArt != hasDedicated {
+                playlistSongIDs[id] = kept
+                updatedPlaylists[resolvedPlaylistIdx].coverArtPath = norm
+                updatedPlaylists[resolvedPlaylistIdx].hasDedicatedCoverArt = hasDedicated
+                updatedPlaylists[resolvedPlaylistIdx].updatedAt = now
+                playlistsMutated = true
+                needsSort = true
+                didTouchMembershipsOrPending = true
+                markChanged(id, snapshotDelay: Self.snapshotDelay(forPlaylistID: id))
+            }
+        }
+
+        // 3. 同一批内清理已不存在的服务端镜像。
+        var deletedIDs: [String] = []
+        if let prunePrefix {
+            deletedIDs = updatedPlaylists.filter { !keepingIDs.contains($0.id) && $0.id.hasPrefix(prunePrefix) }.map(\.id)
+            if !deletedIDs.isEmpty {
+                let staleSet = Set(deletedIDs)
+                updatedPlaylists.removeAll { staleSet.contains($0.id) }
+                for id in deletedIDs {
+                    playlistSongIDs[id] = nil
+                    pendingPlaylistIdentities[id] = nil
+                }
+                playlistsMutated = true
+                needsSort = true
+                didTouchMembershipsOrPending = true
+                minSnapshotDelay = min(minSnapshotDelay ?? 2, 2)
+            }
+        }
+
+        var pendingEntriesChanged = updatedPending != previousPending
+        if hasNewPendingEntries || didTouchMembershipsOrPending || !allPendingReferencedOnce {
+            let referenced = Self.referencedPendingEntries(updatedPending, memberships: playlistSongIDs)
+            if referenced != updatedPending { updatedPending = referenced }
+            pendingEntriesChanged = updatedPending != previousPending
+        }
+        if pendingEntriesChanged {
+            playlistPendingEntries = updatedPending
+            if minSnapshotDelay == nil { minSnapshotDelay = Self.mirrorPlaylistSnapshotDelay }
+        }
+
+        if playlistsMutated {
+            if needsSort {
+                updatedPlaylists.sort {
+                    PlaylistManualOrderPolicy.isOrderedBefore(
+                        .init(sortOrder: $0.sortOrder, updatedAt: $0.updatedAt),
+                        .init(sortOrder: $1.sortOrder, updatedAt: $1.updatedAt)
+                    )
+                }
+            }
+            allPlaylists = updatedPlaylists
+        }
+        if needsDurabilityLedger { persistPlaylistDurabilityLedger() }
+        if let delay = minSnapshotDelay { persistSnapshot(after: delay) }
+        if !changedIDs.isEmpty { notifyPlaylistsChanged(changedIDs) }
+        for id in deletedIDs { notifyPlaylistDeleted(id) }
+        if hasNewPendingEntries { schedulePlaylistPendingResolution() }
+    }
 }

@@ -3250,14 +3250,14 @@ final class MusicLibrary {
     var playlistCollectionRevision: Int = 0
     // crash-pattern: allow song-id-collection-property 最近播放历史 id 列表(上限 100)
     var recentPlaybackSongIDs: [String] = []
-    private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:] {
+    var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:] {
         didSet { playlistPendingRevision &+= 1 }
     }
     private var pendingHistoryIdentities: [PendingSongIdentity] = []
     @ObservationIgnored private var pendingIdentityFlushTask: Task<Void, Never>?
     /// 上一次读遍目录一个也没认领到时的样子;身份和目录都没变,下一次后台重试不再整库读(见 `flushPendingIdentitiesOutsideTheModel`)。
     @ObservationIgnored var pendingIdentityCatalogMiss: PendingIdentityCatalogMiss?
-    private(set) var playlistPendingEntries: [String: PlaylistPendingEntry] = [:] {
+    var playlistPendingEntries: [String: PlaylistPendingEntry] = [:] {
         didSet { playlistPendingRevision &+= 1 }
     }
     @ObservationIgnored private var playlistPendingRevision: UInt64 = 0
@@ -8289,7 +8289,7 @@ extension MusicLibrary {
         notifyPlaylistsChanged([playlistID])
     }
 
-    private func normalizedArtworkReference(_ value: String?) -> String? {
+    func normalizedArtworkReference(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -10880,7 +10880,7 @@ extension MusicLibrary {
         return true
     }
 
-    private func notifyPlaylistsChanged(_ ids: [String]) {
+    func notifyPlaylistsChanged(_ ids: [String]) {
         playlistCollectionRevision &+= 1
         NotificationCenter.default.post(
             name: .primusePlaylistsDidChange,
@@ -10889,7 +10889,7 @@ extension MusicLibrary {
         )
     }
 
-    private func notifyPlaylistDeleted(_ id: String) {
+    func notifyPlaylistDeleted(_ id: String) {
         playlistCollectionRevision &+= 1
         NotificationCenter.default.post(
             name: .primusePlaylistDidDelete,
@@ -13240,7 +13240,7 @@ extension MusicLibrary {
         return (custom, cached)
     }
 
-    private func sortPlaylists() {
+    func sortPlaylists() {
         allPlaylists.sort {
             PlaylistManualOrderPolicy.isOrderedBefore(
                 .init(sortOrder: $0.sortOrder, updatedAt: $0.updatedAt),
@@ -14426,7 +14426,7 @@ extension MusicLibrary {
         return rowWritesWithoutTheModel
     }
 
-    fileprivate func deferringSmallStateMutation(
+    func deferringSmallStateMutation(
         _ work: @escaping @MainActor () -> Void, caller: StaticString = #function
     ) -> Bool {
         if smallStateWritesWithoutTheModel != nil { return false }

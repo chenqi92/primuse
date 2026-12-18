@@ -312,7 +312,12 @@ enum ServerPlaylistMirror {
               prepared.isMatched else { return result }
         let context = logContext(sourceID: source.id, sourceType: source.type)
         let prefix = ServerPlaylistIdentity.playlistIDPrefix(sourceID: source.id)
-        let previousIDs = Set(library.allPlaylists.filter { $0.id.hasPrefix(prefix) }.map(\.id))
+        var existingMirrorsByID: [String: Playlist] = [:]
+        var previousIDs = Set<String>()
+        for playlist in library.allPlaylists where playlist.id.hasPrefix(prefix) {
+            previousIDs.insert(playlist.id)
+            existingMirrorsByID[playlist.id] = playlist
+        }
         let suppressedIDs = Set(library.hiddenMirrorPlaylists(forSourceID: source.id).map(\.playlistID))
         var keepIDs = ServerPlaylistReconciliationPolicy.mirrorIDsToKeep(
             sourceID: source.id,
@@ -321,6 +326,10 @@ enum ServerPlaylistMirror {
         )
         let playlistOnlySongs = prepared.entries.flatMap(\.playlistOnlySongs)
         library.admitCollectionOnlySongs(playlistOnlySongs, sourceID: source.id, indexMaintenance: .immediate)
+
+        var batchItems: [MusicLibrary.MirrorPlaylistBatchItem] = []
+        batchItems.reserveCapacity(prepared.entries.count)
+        let unnamedTitle = String(localized: "library_folder_apple_music_unnamed_playlist")
 
         for entry in prepared.entries {
             let serverPlaylist = entry.serverPlaylist
@@ -334,56 +343,59 @@ enum ServerPlaylistMirror {
                 readOnlyPlaylistIDs.remove(localID)
             }
 
-            library.ensurePlaylist(id: localID, name: resolvedName(serverPlaylist.name, localID: localID, library: library))
-            applyDescription(serverPlaylist, localID: localID, library: library)
+            let resolvedTitle: String
+            if !serverPlaylist.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedTitle = serverPlaylist.name
+            } else if let existingName = existingMirrorsByID[localID]?.name,
+                      !existingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedTitle = existingName
+            } else {
+                resolvedTitle = unnamedTitle
+            }
             keepIDs.insert(localID)
             result.syncedPlaylistCount += 1
-
-            // 自报数量比实际给出的多(服务器把读不出、已失效的条目也算进去)时,
-            // 照样用读到的这些: 翻页缺页由各来源自己翻页时判出并整份算作失败,
-            // 能走到这里的明细就是服务器这次给得出的全部。以前整张跳过, 一张
-            // 歌单里有一首坏掉的歌就再也同步不过来。
 
             let serverHasTracks = Self.serverHasTracks(serverPlaylist)
             if songIDs.isEmpty, serverHasTracks {
                 result.unresolvedPlaylistCount += 1
             }
-            // 没有明细元数据的来源仍保留旧成员；有元数据的未匹配曲目写入灰色占位。
-            if entry.memberIDs.isEmpty, serverHasTracks {
-                library.updateMirrorPlaylistArtwork(
-                    playlistID: localID,
-                    coverArtPath: serverPlaylist.coverArtReference
-                )
+            let metadataOnly = entry.memberIDs.isEmpty && serverHasTracks
+            let preservesExisting = songIDs.isEmpty && serverHasTracks
+            batchItems.append(MusicLibrary.MirrorPlaylistBatchItem(
+                localID: localID,
+                name: resolvedTitle,
+                description: serverPlaylist.descriptionText,
+                coverArtPath: serverPlaylist.coverArtReference,
+                memberIDs: entry.memberIDs,
+                pendingEntries: entry.pendingEntries,
+                metadataOnlyRetainingMembers: metadataOnly,
+                preservingExistingSongs: preservesExisting
+            ))
+            if metadataOnly {
                 plog("\(playlistContext) stage=match result=metadata-only reason=no-local-match local_matched_ids=\(prepared.indexedTrackCount) retained_existing=\(previousIDs.contains(localID))")
                 recordApplied(serverPlaylist, localID: localID, replacedMembers: false)
-                continue
+            } else {
+                recordApplied(serverPlaylist, localID: localID, replacedMembers: !preservesExisting)
+                result.matchedTrackCount += songIDs.count
+                pdiag("\(playlistContext) stage=match result=applied matched_unique=\(songIDs.count) playlist_only=\(entry.playlistOnlySongs.count) missing=\(entry.missingCount) pending=\(entry.pendingEntries.count) hidden_manual=\(suppressedIDs.contains(localID))")
             }
-
-            library.replaceMirrorPlaylistSongs(
-                playlistID: localID,
-                songIDs: entry.memberIDs,
-                coverArtPath: serverPlaylist.coverArtReference,
-                pendingEntries: entry.pendingEntries,
-                preservingExistingSongs: songIDs.isEmpty && serverHasTracks
-            )
-            recordApplied(serverPlaylist, localID: localID, replacedMembers: !(songIDs.isEmpty && serverHasTracks))
-            result.matchedTrackCount += songIDs.count
-
-            plog("\(playlistContext) stage=match result=applied matched_unique=\(songIDs.count) playlist_only=\(entry.playlistOnlySongs.count) missing=\(entry.missingCount) pending=\(entry.pendingEntries.count) hidden_manual=\(suppressedIDs.contains(localID))")
         }
 
-        // 清理服务端已删除的歌单镜像。前缀带 sourceID, 只影响这一个源。
-        if snapshot.isIndexComplete {
-            library.prunePlaylists(
-                withIDPrefix: prefix,
-                keepingIDs: keepIDs
-            )
-        }
+        library.applyMirrorPlaylistBatch(
+            batchItems,
+            pruneWithPrefix: snapshot.isIndexComplete ? prefix : nil,
+            keepingIDs: keepIDs
+        )
         // 换掉的那批(每日推荐换了歌、歌单删了)只按落地后的成员算: 读失败而保留的旧镜像照样引用着。
         library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
         let remainingMirrors = library.allPlaylists.filter { $0.id.hasPrefix(prefix) }
         let remainingIDs = Set(remainingMirrors.filter { !$0.isDeleted }.map(\.id))
-        let visibleIDs = Set(library.playlists.map(\.id)).intersection(remainingIDs)
+        let visibleIDs: Set<String>
+        if source.type != .appleMusic, library.disabledSourceIDs.isEmpty {
+            visibleIDs = remainingIDs.subtracting(suppressedIDs)
+        } else {
+            visibleIDs = Set(library.listedPlaylists(hidingBySource: library.playlistIDsHiddenByDisabledSources()).map(\.id)).intersection(remainingIDs)
+        }
         let manuallyHiddenIDs = remainingIDs.intersection(suppressedIDs)
         let automaticallyHiddenIDs = remainingIDs.subtracting(visibleIDs).subtracting(manuallyHiddenIDs)
         let listedCount = Set(snapshot.playlists.map(\.id)).union(snapshot.failedPlaylistIDs).count
@@ -406,11 +418,11 @@ enum ServerPlaylistMirror {
         private let source: MusicSource
         private let library: MusicLibrary
         let readRevision: UInt64
-        /// 同步期间曲库不会因为这一步变化, 建一次给整轮用; 漏掉的新歌由收尾的 `apply` 补上。
-        /// 同步走 `enqueue`: 第一张带曲目的歌单读回来才在主线程外建(源上没有歌单就一直不建);
-        /// 整轮读完由 `finish()` 放掉, 不和收尾那次对照叠在一起。
-        private var index: [String: String]?
         private var indexTask: Task<Void, Never>?
+        /// 只缓存已经查询并命中/核对过的歌单引用曲目映射，按批在后台用 `wanting:` 增量查询，
+        /// 不为整源几十万首歌构建全量 `[String: String]` 堆字典。
+        private var resolvedItemIDs: [String: String] = [:]
+        private var queriedItemIDs: Set<String> = []
         /// 对照还没建好时读回来的歌单, 按到达顺序排着。下一张读回来时(调用方刚过了闸)一并落地;
         /// 读完都没轮到的交给收尾的 `apply`, 它本来就会把整轮全部落一遍。
         private var waiting: [ServerPlaylist] = []
@@ -422,97 +434,107 @@ enum ServerPlaylistMirror {
             self.readRevision = ServerPlaylistMirror.writeRevision
         }
 
-        /// 先在主线程外建好整源对照, 之后的 `apply` 都只是查表。
+        /// 等待目录队列写完（后续按批只查询歌单实际引用的曲目 ID）。
         func prepareIndex() async {
-            guard index == nil else { return }
-            let sourceID = source.id
-            guard let catalogBuilt = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) else {
-                return
+            if let host = library.catalogHost {
+                _ = await host.catchUpWithQueuedWrites()
             }
-            guard !isFinished else { return }
-            index = catalogBuilt
         }
 
-        /// 当场落地这一张。整源对照还没建好时只为它引用到的曲目对一遍(结果相同), 不再为
-        /// 一张歌单把整个源的对照建出来留着。
+        /// 当场落地这一张, 并顺带把排队等待的歌单一并落地, 仅按引用到的曲目 ID 增量查询。
         func apply(_ serverPlaylist: ServerPlaylist) {
             guard library.isUsable || library.hasAuthoritativeCatalog else { return }
-            if let index {
-                flushWaiting(index: index)
-                applyEntry(serverPlaylist, index: index)
-                return
-            }
-            guard let wanted = wantedIndex(for: [serverPlaylist]) else { return }
             flushWaitingWithoutIndex()
-            applyEntry(serverPlaylist, index: wanted)
+            let missing = ServerPlaylistMirror.referencedItemIDs(in: [serverPlaylist]).subtracting(queriedItemIDs)
+            if !missing.isEmpty {
+                guard let fetched = wantedIndex(for: missing) else { return }
+                queriedItemIDs.formUnion(missing)
+                for (itemID, songID) in fetched { resolvedItemIDs[itemID] = songID }
+            }
+            applyEntry(serverPlaylist, index: resolvedItemIDs)
         }
 
         /// 同步途中逐张读回来时用, 调用方已经过了闸(扫描仍是当前这一轮、源没被停用)。
-        /// 对照没建好之前先排着, 不在主线程上整源走一遍。
+        /// 对照还没按批查回之前先排着, 不在主线程上走目录。
         func enqueue(_ serverPlaylist: ServerPlaylist) {
             guard !isFinished, library.isUsable || library.hasAuthoritativeCatalog else { return }
-            if let index {
-                flushWaiting(index: index)
-                applyEntry(serverPlaylist, index: index)
-                return
-            }
-            // 没有曲目的歌单用不到对照; 前面有排着的就跟着排, 落地顺序不变。
-            if serverPlaylist.trackIDs.isEmpty, waiting.isEmpty {
-                applyEntry(serverPlaylist, index: [:])
+            let missing = ServerPlaylistMirror.referencedItemIDs(in: [serverPlaylist]).subtracting(queriedItemIDs)
+            if missing.isEmpty, waiting.isEmpty {
+                applyEntry(serverPlaylist, index: resolvedItemIDs)
                 return
             }
             waiting.append(serverPlaylist)
             startIndexIfNeeded()
         }
 
-        /// 整轮读完、收尾对照之前调用: 放掉整源对照和没轮到的歌单。
+        /// 整轮读完、收尾对照之前调用: 放掉批查询缓存和没轮到的歌单。
         func finish() {
             isFinished = true
             indexTask?.cancel()
             indexTask = nil
-            index = nil
+            resolvedItemIDs = [:]
+            queriedItemIDs = []
             waiting = []
         }
 
-        private func wantedIndex(for playlists: [ServerPlaylist]) -> [String: String]? {
+        private func wantedIndex(for wantedIDs: Set<String>) -> [String: String]? {
+            guard !wantedIDs.isEmpty else { return [:] }
             guard let host = library.catalogHost else { return nil }
             host.flushAuthoritativeWritesSync()
             guard let catalog = host.mirror.caughtUpCatalog else { return nil }
             return try? ServerPlaylistMirror.syncServerItemIndex(
                 sourceID: source.id,
-                wanting: ServerPlaylistMirror.referencedItemIDs(in: playlists),
+                wanting: wantedIDs,
                 catalog: catalog
             )
         }
 
         private func flushWaitingWithoutIndex() {
-            guard !waiting.isEmpty, let index = wantedIndex(for: waiting) else { return }
+            guard !waiting.isEmpty else { return }
+            let missing = ServerPlaylistMirror.referencedItemIDs(in: waiting).subtracting(queriedItemIDs)
+            if !missing.isEmpty {
+                guard let fetched = wantedIndex(for: missing) else { return }
+                queriedItemIDs.formUnion(missing)
+                for (itemID, songID) in fetched { resolvedItemIDs[itemID] = songID }
+            }
             let pending = waiting
             waiting = []
             for serverPlaylist in pending {
-                applyEntry(serverPlaylist, index: index)
+                applyEntry(serverPlaylist, index: resolvedItemIDs)
             }
         }
 
         private func startIndexIfNeeded() {
-            guard indexTask == nil, !isFinished else { return }
+            guard indexTask == nil, !isFinished, !waiting.isEmpty else { return }
+            let wanted = ServerPlaylistMirror.referencedItemIDs(in: waiting).subtracting(queriedItemIDs)
+            if wanted.isEmpty {
+                flushReadyWaiting()
+                return
+            }
             let sourceID = source.id
             let library = library
             indexTask = Task { @MainActor [weak self] in
-                guard let built = await ServerPlaylistMirror.catalogServerItemIndex(sourceID: sourceID, library: library) else {
-                    return
+                let fetched = await ServerPlaylistMirror.catalogServerItemIndex(
+                    sourceID: sourceID, library: library, wanting: wanted
+                )
+                guard let self else { return }
+                self.indexTask = nil
+                guard !self.isFinished, !Task.isCancelled else { return }
+                if let fetched {
+                    self.queriedItemIDs.formUnion(wanted)
+                    for (itemID, songID) in fetched { self.resolvedItemIDs[itemID] = songID }
+                    self.flushReadyWaiting()
+                    self.startIndexIfNeeded()
                 }
-                guard let self, !self.isFinished, !Task.isCancelled else { return }
-                self.index = built
             }
         }
 
-        private func flushWaiting(index: [String: String]) {
-            guard !waiting.isEmpty else { return }
-            let pending = waiting
-            waiting = []
-            for serverPlaylist in pending {
-                applyEntry(serverPlaylist, index: index)
+        private func flushReadyWaiting() {
+            while let next = waiting.first {
+                let missing = ServerPlaylistMirror.referencedItemIDs(in: [next]).subtracting(queriedItemIDs)
+                guard missing.isEmpty else { break }
+                waiting.removeFirst()
+                applyEntry(next, index: resolvedItemIDs)
             }
         }
 
@@ -615,13 +637,18 @@ enum ServerPlaylistMirror {
         return []
     }
 
-    /// 整源对照(`ProgressiveApplier` 用)从曲库目录建:只读这个源的身份投影,不拍整库。
+    /// 按当前歌单批实际引用的曲目 ID 从曲库目录查映射 (`wanting:`), 不再构建整源字典。
     /// 目录等到上限还没写完时不建(给 nil): 对着缺歌的目录逐张落地会把成员换成占位, 交给收尾那次对照。
-    fileprivate static func catalogServerItemIndex(sourceID: String, library: MusicLibrary) async -> [String: String]? {
+    fileprivate static func catalogServerItemIndex(
+        sourceID: String,
+        library: MusicLibrary,
+        wanting wanted: Set<String>
+    ) async -> [String: String]? {
+        guard !wanted.isEmpty else { return [:] }
         if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return nil }
         guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
         do {
-            return try await reader.serverItemIndex(sourceID: sourceID, wanting: nil)
+            return try await reader.serverItemIndex(sourceID: sourceID, wanting: wanted)
         } catch is CancellationError {
             return nil
         } catch {
@@ -783,21 +810,6 @@ enum ServerPlaylistMirror {
                 .filter { $0.sourceID == sourceID }
                 .map { (filePath: $0.filePath, songID: $0.id) }
         )
-    }
-
-    /// 整源对照, 只给同步途中逐张落地的 `ProgressiveApplier` 用: 那时还不知道后面的歌单
-    /// 会引用哪些曲目, 为每一批都整源走一遍更费电。
-    nonisolated private static func serverItemIndex(sourceID: String, songs: [Song]) -> [String: String] {
-        var index: [String: String] = [:]
-        for offset in songs.indices {
-            guard songs[offset].sourceID == sourceID else { continue }
-            let song = songs[offset]
-            guard let itemID = ServerPlaylistIdentity.serverItemID(fromFilePath: song.filePath) else { continue }
-            // 首个命中优先; 同一 item ID 重复出现说明扫描产生了重复行, 任取
-            // 其一都指向同一服务端曲目。
-            if index[itemID] == nil { index[itemID] = song.id }
-        }
-        return index
     }
 
     /// 保序去重 —— 服务端歌单允许同一首歌重复出现, 但 `playlistSongs` 以

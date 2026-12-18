@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -553,5 +554,95 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
         await never.waitForCatalogMirror()
         await trio.loaded.waitForPendingIndex()
         XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(trio.loaded, songIDs: ids), "applied in order")
+    }
+
+    func testServerPlaylistMirrorApply61Playlists2045SongsBatchesOutsideTheModel() async throws {
+        var songs: [Song] = []
+        songs.reserveCapacity(2_045)
+        for index in 0..<2_045 {
+            var song = Self.row(
+                "fnm-song-\(index)",
+                "Track \(index)",
+                album: "Album \(index / 20)",
+                artist: "Artist \(index % 15)",
+                path: "/songs/fn-\(index).flac",
+                duration: 210
+            )
+            song.sourceID = "64d56c-fn"
+            songs.append(song)
+        }
+        let storage = try await fixtureDirectory("fnm-batch", songs: songs)
+        let trio = try await launchTrio(storage, "fnm-batch")
+        try await waitUntilSmallStateIsWritable(trio)
+        let ids = songs.map(\.id)
+        let fnSource = MusicSource(id: "64d56c-fn", name: "fnMusic", type: .fnMusic)
+
+        var playlists: [ServerPlaylist] = []
+        playlists.reserveCapacity(61)
+        for pIndex in 0..<61 {
+            let start = (pIndex * 33) % 2_045
+            var trackIDs: [String] = []
+            trackIDs.reserveCapacity(35)
+            for offset in 0..<35 {
+                let idx = (start + offset) % 2_045
+                trackIDs.append("fn-\(idx)")
+            }
+            playlists.append(ServerPlaylist(
+                id: "sp-\(pIndex)",
+                name: "Playlist \(pIndex)",
+                coverArtReference: "/cover/\(pIndex).jpg",
+                trackIDs: trackIDs,
+                reportedTrackCount: trackIDs.count,
+                descriptionText: "Desc \(pIndex)"
+            ))
+        }
+        let snapshot = ServerPlaylistSnapshot(playlists: playlists)
+
+        let never = trio.neverLoaded
+        let loaded = trio.loaded
+        MusicLibrary.smallStatePresenceReadsForTesting = []
+        defer { MusicLibrary.smallStatePresenceReadsForTesting = nil }
+
+        let notificationCount = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .primusePlaylistsDidChange, object: nil, queue: .main
+        ) { _ in
+            notificationCount.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let initialResult = ServerPlaylistMirror.apply(snapshot: snapshot, source: fnSource, library: never)
+        XCTAssertEqual(initialResult.syncedPlaylistCount, 61)
+        XCTAssertEqual(MusicLibrary.smallStatePresenceReadsForTesting?.count, 1, "Initial 61-playlist apply must batch presence checks into 1 SQLite read")
+        XCTAssertEqual(notificationCount.withLock { $0 }, 1, "Initial 61-playlist apply must coalesce into 1 playlist-change notification")
+
+        let loadedResult = ServerPlaylistMirror.apply(snapshot: snapshot, source: fnSource, library: loaded)
+        XCTAssertEqual(loadedResult.syncedPlaylistCount, 61)
+        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(loaded, songIDs: ids), "batched outside-model apply must match loaded library")
+
+        // Second unchanged sync with verified cleanup performs 0 SQLite presence reads and 0 notifications.
+        never.cleanPlaylistAndHistoryEntriesForTesting()
+        loaded.cleanPlaylistAndHistoryEntriesForTesting()
+        MusicLibrary.smallStatePresenceReadsForTesting = []
+        notificationCount.withLock { $0 = 0 }
+        let unchangedResult = ServerPlaylistMirror.apply(snapshot: snapshot, source: fnSource, library: never)
+        XCTAssertEqual(unchangedResult.syncedPlaylistCount, 61)
+        XCTAssertEqual(MusicLibrary.smallStatePresenceReadsForTesting?.count, 0)
+        XCTAssertEqual(notificationCount.withLock { $0 }, 0)
+
+        // Partial update + prune: rename 1 playlist, swap members on 1 playlist, drop 1 playlist.
+        var updatedPlaylists = playlists.dropLast().map { $0 }
+        updatedPlaylists[0] = ServerPlaylist(
+            id: "sp-0", name: "Playlist 0 Renamed", coverArtReference: "/cover/new.jpg",
+            trackIDs: ["fn-10", "fn-20", "fn-30"], reportedTrackCount: 3, descriptionText: "Updated desc"
+        )
+        let partialSnapshot = ServerPlaylistSnapshot(playlists: updatedPlaylists)
+        MusicLibrary.smallStatePresenceReadsForTesting = []
+        notificationCount.withLock { $0 = 0 }
+        _ = ServerPlaylistMirror.apply(snapshot: partialSnapshot, source: fnSource, library: never)
+        XCTAssertEqual(MusicLibrary.smallStatePresenceReadsForTesting?.count, 1)
+        XCTAssertEqual(notificationCount.withLock { $0 }, 1)
+        _ = ServerPlaylistMirror.apply(snapshot: partialSnapshot, source: fnSource, library: loaded)
+        XCTAssertEqual(playlistPicture(never, songIDs: ids), playlistPicture(loaded, songIDs: ids))
     }
 }
