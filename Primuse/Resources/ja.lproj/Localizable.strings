@@ -8991,6 +8991,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "現在の状態";
+"duo_gramophone" = "3D蓄音機";
+"duo_disc" = "レコード";
+"duo_marble" = "カラー盤";
+"duo_viewpoint" = "視点を追跡（前面カメラ）";
+"duo_reset_view" = "視点をリセット";
+"duo_camera_unavailable" = "前面カメラが使えません。蓄音機をドラッグして視点を変更できます。";
 "duo_posture_outer_portrait" = "カバー画面（縦）";
 "duo_posture_outer_landscape" = "カバー画面（横）";
 "duo_posture_inner_landscape" = "開いた画面（横）";

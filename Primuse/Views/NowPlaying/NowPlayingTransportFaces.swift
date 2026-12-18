@@ -1,3 +1,4 @@
+import PrimuseKit
 import SwiftUI
 
 /// 播放页的播放 / 暂停键面,按「播放页样式与按钮」里选的样式画。音乐、有声书、播客、电台的播放页
@@ -12,6 +13,7 @@ struct NowPlayingPlayPauseFace: View {
     let diameter: CGFloat
     let tint: Color
     var stops = false
+    @Environment(\.duoMusicStyle) private var duoStyle
 
     /// 不带框时符号的字号占边长的比例。0.68 时暂停只有 22.5×32 点,比 28 号的上一首(38×22)还显小(#329)。
     static let plainGlyphScale: CGFloat = 0.82
@@ -23,7 +25,17 @@ struct NowPlayingPlayPauseFace: View {
         let pause = stops ? "stop" : "pause"
         switch style {
         case .filledCircle:
-            glyph(showsPause ? "\(pause).circle.fill" : "play.circle.fill", size: diameter)
+            if duoStyle == .cinema {
+                glyph(showsPause ? "\(pause).fill" : "play.fill", size: diameter * 0.42, weight: .semibold)
+                    .frame(width: diameter, height: diameter)
+                    .immersiveGlassCircle(tint: .white, isInteractive: false)
+            } else if duoStyle == .gallery {
+                Image(systemName: showsPause ? "\(pause).circle.fill" : "play.circle.fill")
+                    .font(.system(size: diameter)).foregroundStyle(duoStyle.highlight)
+                    .contentTransition(.symbolEffect(.replace))
+            } else {
+                glyph(showsPause ? "\(pause).circle.fill" : "play.circle.fill", size: diameter)
+            }
         case .outlinedCircle:
             glyph(showsPause ? "\(pause).circle" : "play.circle", size: diameter, weight: .light)
         case .plain:
@@ -98,5 +110,32 @@ extension NowPlayingSkipButtonStyle {
         case .filledCircle: .system(size: 40 * scale)
         case .outlinedCircle: .system(size: 40 * scale, weight: .light)
         }
+    }
+}
+
+struct DuoWaveform: View {
+    let played: [Color]
+    let remaining: Color
+    let filledWidth: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            remaining
+            LinearGradient(colors: played, startPoint: .leading, endPoint: .trailing)
+                .frame(width: filledWidth)
+        }
+        .mask {
+            Canvas { context, size in
+                var path = Path()
+                for x in stride(from: CGFloat(2), to: size.width, by: 4) {
+                    let envelope = 0.55 + 0.45 * sin(x * 0.071)
+                    let height = 2 + (size.height / 2 - 2) * envelope * abs(cos(x * 0.49))
+                    path.move(to: CGPoint(x: x, y: size.height / 2 - height))
+                    path.addLine(to: CGPoint(x: x, y: size.height / 2 + height))
+                }
+                context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

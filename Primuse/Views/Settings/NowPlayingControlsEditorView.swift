@@ -331,8 +331,8 @@ struct NowPlayingControlsEditorView: View {
     @ViewBuilder
     private var coverSections: some View {
             // 一键换成一整套样子(#101、#332、#338),下面各项照样能一项项再改。
+            DuoMusicStyleSection(isDuo: previewCanvas.policy.shape == .foldable || PMFoldableDevice.isFoldable)
             NowPlayingStylePresetSection()
-
             Section {
                 ForEach(NowPlayingControlSlot.single) { slot in
                     slotRow(slot)

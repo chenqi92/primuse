@@ -58,7 +58,7 @@ struct NowPlayingBarToolColumnMenuToggle: View {
     }
 }
 
-/// Duo 竖栏和封面、歌词标题行共用的玻璃底，预览里的点按交给编辑器。
+/// Duo 侧边竖栏的分组玻璃底，预览里的点按交给编辑器。
 struct NowPlayingToolCapsule: ViewModifier {
     let appearance: NowPlayingAppearance
     var isInteractive = true
@@ -100,9 +100,7 @@ struct NowPlayingTitleToolGroup<Item: Identifiable, Label: View>: View {
                 }
                 ForEach(items) { item in label(item, size) }
             }
-            .modifier(NowPlayingToolCapsule(appearance: appearance, isInteractive: isInteractive))
-            // 玻璃边缘伸出点按区，歌名行仍按原来的高度排版。
-            .frame(height: size)
+            .if(isInteractive) { $0.modifier(NowPlayingControlDragCancellation()) }
         }
     }
 }
@@ -155,8 +153,7 @@ struct NowPlayingVideoToggle {
     }
 }
 
-/// iPhone Duo 竖栏和标题行的一颗：只有图标，玻璃底是整组共用的胶囊（和系统竖栏一样）；
-/// 选中时图标换成强调色，下面垫一个淡淡的圆。
+/// iPhone Duo 竖栏和标题行的图标，选中时换成强调色，下面垫一个淡淡的圆。
 struct NowPlayingBarColumnIcon: View {
     var symbol: String
     var appearance: NowPlayingAppearance

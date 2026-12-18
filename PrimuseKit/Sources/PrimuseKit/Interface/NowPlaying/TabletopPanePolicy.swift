@@ -4,10 +4,10 @@ import Foundation
 ///
 /// 上半屏立着、离人远，只放看的（封面、歌词、文字稿、MV 画面）；下半屏平放、手够得着，放控件和副栏。
 /// 歌词只在上半屏出现，副栏不给歌词页；只有放 MV 时上半屏被视频占着，歌词才进副栏。副栏可以收起，
-/// 收起状态和内屏横握分栏的右栏是同一份（`hiddenStorageKey`）。开合键固定在下半屏右上角，不属于副栏。
+/// 桌面半折与横握分栏分别记住开合状态，转动屏幕不会关掉另一种姿态下的内容。
 public enum TabletopPanePolicy {
-    /// 「副栏（分栏的右栏 / 半折的下半屏右栏）收起了」：存本机，不跟 iCloud 同步。键名不带点号（#344）。
-    public static let hiddenStorageKey = "playerSecondaryPaneHidden"
+    public static let splitHiddenStorageKey = "playerSecondaryPaneHidden"
+    public static let hiddenStorageKey = "playerTabletopPaneHidden"
 
     public enum Content: Sendable, Equatable {
         case music
@@ -51,11 +51,11 @@ public enum TabletopPanePolicy {
         return .queue
     }
 
-    /// 副栏里有没有可看的。音乐只有一首、又没有评论时没有：自动收起，不改用户的收起偏好。
+    /// 是否自动展示副栏。评论入口可用并不代表队列有下一首，主动选队列或评论时仍可展开。
     public static func hasContent(in context: Context) -> Bool {
         guard !context.isDormant else { return false }
         switch context.content {
-        case .music: return context.queueCount > 1 || context.offersComments
+        case .music: return context.queueCount > 1
         case .musicVideo, .spokenWord: return true
         case .radio: return false
         }
@@ -66,7 +66,7 @@ public enum TabletopPanePolicy {
         public let controlsWidth: Double
         /// 副栏的宽度；nil 是不显示。
         public let paneWidth: Double?
-        /// 右上角的开合键在不在：放得下副栏、这种内容有副栏、播放页没收着。
+        /// 可以在下半屏打开副栏，收起后由队列或目录键重新打开。
         public let showsToggle: Bool
         /// 放不下副栏时控件上方那一排封面：只给音乐、队列不止一首、用户没收起副栏时。
         public let showsQueueStrip: Bool
@@ -92,9 +92,35 @@ public enum TabletopPanePolicy {
         )
     }
 
-    /// 点了开合键以后两样状态变成什么：开着 → 收起；收着（用户收起的，或者没有内容自动收起的）→ 打开，
-    /// 没有内容也打开，看到的是那一页的空状态（「不可用的入口照样能点、点了说明原因」）。
+    /// 自定义布局没有队列或目录键时，给收起的副栏补一个入口。
+    public static func needsOpenButton(_ bottom: BottomHalf, hasShortcut: Bool) -> Bool {
+        bottom.showsToggle && !bottom.showsPane && !hasShortcut
+    }
+
+    /// 主动打开时，即使只有当前曲目，也要呈现队列。
     public static func toggled(isShowing: Bool) -> (hiddenByUser: Bool, opensEmpty: Bool) {
         isShowing ? (true, false) : (false, true)
+    }
+}
+
+/// 只记录 Duo 的音乐页构图。按钮布局、歌词、背景与播放动效仍由各自的偏好管理。
+public enum DuoMusicStyle: String, CaseIterable, Sendable {
+    case gallery, vinyl, cinema, standard
+
+    public static let storageKey = "primuse.player.duo.musicStyle"
+    public static let defaultStyle: Self = .cinema
+    public static let cinemaPaneHiddenKey = "playerDuoCinemaPaneHidden"
+
+    public static func resolve(_ value: String, isDuo: Bool, isMusic: Bool) -> Self {
+        guard isDuo && isMusic else { return .standard }
+        return Self(rawValue: value) ?? defaultStyle
+    }
+
+    public func showsGallery(tab: NowPlayingSidePaneTab, hasUpcoming: Bool, showsPane: Bool, height: Double) -> Bool {
+        self == .gallery && tab == .queue && hasUpcoming && showsPane && height >= 390
+    }
+
+    public func jacketSide(in width: Double) -> Double {
+        self == .vinyl ? (width * 0.78).rounded(.down) : width
     }
 }

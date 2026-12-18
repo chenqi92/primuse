@@ -266,7 +266,7 @@ struct PreviewProgressBar: View {
     let fillTint: Color
     let timeTint: Color
     var trackStyle: ProgressSlider.TrackStyle?
-
+    @Environment(\.duoMusicStyle) private var duoStyle
     @Environment(ThemeService.self) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(PlayerAppearancePreferences.progressStyleKey)
@@ -283,8 +283,7 @@ struct PreviewProgressBar: View {
         guard var trackStyle else {
             return .forProgressStyle(
                 PlayerAppearancePreferences.progressStyle(rawValue: progressStyleRawValue),
-                glows: progressGlows,
-                motion: motion
+                glows: progressGlows, motion: motion, duoStyle: duoStyle
             )
         }
         trackStyle.motion = motion
@@ -570,10 +569,10 @@ struct MusicPortraitPreviewScreen: View {
     private var showsArtworkLyrics = PlayerAppearancePreferences.showsArtworkLyricsByDefault
     @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
     private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
-    @AppStorage(PlayerAppearancePreferences.artworkLyricsLinesKey)
-    private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
-    @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
-    private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(PlayerAppearancePreferences.artworkLyricsLinesKey) private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
+    @AppStorage(PlayerAppearancePreferences.artworkStyleKey) private var configuredArtworkStyle = NowPlayingArtworkStyle.card.rawValue
+    @Environment(\.duoMusicStyle) private var duoStyle
+    private var artworkStyleRawValue: String { duoStyle.artwork(configuredArtworkStyle) }
     @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey) private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
@@ -633,7 +632,7 @@ struct MusicPortraitPreviewScreen: View {
                 Spacer()
             }
             .frame(maxWidth: .infinity)
-            PreviewPlayGlyph(tint: appearance.primary)
+            PreviewPlayGlyph(tint: appearance.primary, diameter: context.canvas.isPhone && context.canvas.policy.isRegularWidth ? 64 : 56)
             HStack(spacing: 0) {
                 Spacer()
                 PreviewSkipGlyph(forward: true, tint: appearance.primary)
@@ -692,9 +691,9 @@ struct MusicPortraitPreviewScreen: View {
     var body: some View {
         let canvas = context.canvas
         let size = canvas.size
-        let artSize = NowPlayingView.portraitArtworkSize(in: size)
+        let artSize = NowPlayingView.portraitArtworkSize(in: size, split: canvas.isPhone && !canvas.lyricsInline)
         let scale = PlayerAppearancePreferences.artworkCardScale(cardScale, style: artworkStyleRawValue)
-        let controlGap = NowPlayingView.portraitControlGap(forHeight: size.height)
+        let spacing = NowPlayingView.portraitSpacing(height: size.height, tallPhone: canvas.fillsTallCanvas && canvas.isPhone)
         // 封面下的那几行歌词只在封面那一面出现;关掉音量条空出来的高度照播放页的分法
         // (`NowPlayingView.portraitLayout`):行数选了「自动」时归歌词,否则分到封面上方和几行控件之间。
         let artworkLyrics = showsArtworkLyrics && !showsLyrics
@@ -706,7 +705,7 @@ struct MusicPortraitPreviewScreen: View {
         let mediaWidth = fillsTall ? max(artSize, size.width - 44) : artSize
         let volumeSlack: CGFloat = showsVolumeBar || artworkLyricsFill
             ? 0
-            : NowPlayingView.portraitVolumeRowHeight + 10 + controlGap
+            : NowPlayingView.portraitVolumeRowHeight + 10 + spacing.controls
         let barLift = NowPlayingView.portraitBottomBarLift(bottomSafeArea: canvas.bottomSafeArea)
         let grabberBand = canvas.topSafeArea + 21
         let accent = nowPlayingPreviewAccent(
@@ -716,7 +715,7 @@ struct MusicPortraitPreviewScreen: View {
         )
 
         ZStack {
-            PreviewPlayerBackdrop(song: song)
+            PreviewPlayerBackdrop(song: song).overlay { DuoMusicWash(style: duoStyle) }
                 .previewBackdropBleed(canvas)
 
             VStack(spacing: 0) {
@@ -763,7 +762,7 @@ struct MusicPortraitPreviewScreen: View {
                     } else {
                         if fillsTall {
                             Color.clear
-                                .frame(height: 16 + volumeSlack * 0.4)
+                                .frame(height: spacing.artwork + volumeSlack * 0.4)
                             Spacer(minLength: 0)
                         } else {
                             Spacer(minLength: 0)
@@ -771,7 +770,8 @@ struct MusicPortraitPreviewScreen: View {
                         }
                         GeometryReader { region in
                             let side = NowPlayingArtworkCardSize.fittedSide(preferred: mediaWidth, in: region.size, scale: scale)
-                            artwork(side: side, cornerRadius: 12)
+                            artwork(side: CGFloat(duoStyle.jacketSide(in: Double(side))), cornerRadius: duoStyle == .vinyl ? 6 : 12)
+                                .modifier(DuoRecordSleeve(style: duoStyle, width: side))
                                 .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: side, cornerRadius: 12, classicShadow: .init(opacity: 0.3, radius: 20, y: 8)))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -784,8 +784,8 @@ struct MusicPortraitPreviewScreen: View {
                     if headingHugsProgress {
                         Spacer(minLength: 0)
                     } else {
-                        Spacer(minLength: fillsTall ? 16 : 0)
-                            .frame(maxHeight: 16)
+                        Spacer(minLength: fillsTall ? spacing.artwork : 0)
+                            .frame(maxHeight: spacing.artwork)
                     }
 
                     songHeader
@@ -794,7 +794,7 @@ struct MusicPortraitPreviewScreen: View {
 
                     if fillsTall {
                         Color.clear
-                            .frame(height: NowPlayingView.portraitTallCanvasHeadingGap)
+                            .frame(height: spacing.heading)
                     }
 
                     // 「自动」照播放页的排法: 这段空白先分给歌词, 下面留着定高的那一格。
@@ -824,12 +824,12 @@ struct MusicPortraitPreviewScreen: View {
                     .padding(.top, 8)
 
                 transportRow
-                    .padding(.top, 12 + controlGap * 0.75 + volumeSlack * 0.3)
+                    .padding(.top, 12 + spacing.controls * 0.75 + volumeSlack * 0.3)
 
                 if showsVolumeBar {
                     PreviewVolumeRow(primary: appearance.primary, iconTint: appearance.tertiary, fillTint: accent)
                         .padding(.horizontal, 26)
-                        .padding(.top, 10 + controlGap)
+                        .padding(.top, 10 + spacing.controls)
                 }
 
                 // 竖栏里排着那一列时这一排的键都在那一列里(`PreviewToolColumn`)。
@@ -837,7 +837,7 @@ struct MusicPortraitPreviewScreen: View {
                     bottomBar
                     .font(.body)
                     .padding(.top, 12)
-                    .padding(.top, max(0, controlGap * 0.75 + volumeSlack * 0.3 - barLift))
+                    .padding(.top, max(0, spacing.controls * 0.75 + volumeSlack * 0.3 - barLift))
                     .padding(.bottom, barLift)
                 }
 
@@ -929,7 +929,7 @@ struct MusicPortraitPreviewScreen: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text(verbatim: title)
-                    .font(.title3.weight(.bold))
+                    .font((context.canvas.isPhone && context.canvas.policy.isRegularWidth ? Font.title2 : .title3).weight(.bold))
                     .foregroundStyle(appearance.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -982,7 +982,7 @@ struct MusicPortraitPreviewScreen: View {
     }
 
     private var headerButtonStyle: NowPlayingHeaderButtonStyle {
-        PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue)
+        context.canvas.isPhone && !context.canvas.lyricsInline ? .plain : PlayerAppearancePreferences.headerButtonStyle(rawValue: headerButtonStyleRawValue)
     }
 
     private func titleToolGroup(lyrics: NowPlayingLyricsPageControls?) -> some View {

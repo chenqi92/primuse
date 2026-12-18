@@ -47,7 +47,7 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
         }
     }
 
-    func testDuoTitleGroupReservesOneCapsuleForVisibleControlsOnly() throws {
+    func testDuoTitleGroupOnlyReservesSpaceForVisibleButtonTargets() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TitleGroup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tempDirectory = directory
@@ -61,33 +61,33 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
             canvas: .current(verticalBar: .trailing), selectedSlot: nil, slotMode: .plain,
             strokeScale: 1, animatesStage: false, onSelect: { _ in }
         )
-        func previewWidth(_ controls: NowPlayingToolColumnTitleControls, lyrics: Bool = false) -> CGFloat {
+        func previewSize(_ controls: NowPlayingToolColumnTitleControls, lyrics: Bool = false) -> CGSize {
             let preview = PreviewTitleToolGroup(
                 context: context, appearance: appearance, layout: .default,
                 lyrics: lyrics ? .default : nil, titleStorage: controls.encoded()
             )
             let host = UIHostingController(rootView: preview.environment(player).fixedSize())
-            return host.sizeThatFits(in: CGSize(width: 400, height: 80)).width
+            return host.sizeThatFits(in: CGSize(width: 400, height: 80))
         }
 
         var song = Song(id: "title", title: "Lantern", duration: 180, fileFormat: .flac,
                         filePath: "lantern.flac", sourceID: "test")
         player.currentSong = song
-        let pair = NowPlayingToolColumnTitleControls.default
-            .placing(.action(.like), in: .primary)
-            .placing(.action(.queue), in: .secondary)
-        XCTAssertEqual(previewWidth(.default), 0)
-        XCTAssertEqual(previewWidth(pair), 96)
-        XCTAssertEqual(previewWidth(pair, lyrics: true), 140)
-        XCTAssertEqual(previewWidth(pair.placing(.action(.karaoke), in: .primary), lyrics: true), 96)
+        let single = NowPlayingToolColumnTitleControls.default.placing(.action(.like), in: .primary)
+        let pair = single.placing(.action(.queue), in: .secondary)
+        XCTAssertEqual(previewSize(.default), .zero)
+        XCTAssertEqual(previewSize(single), CGSize(width: 44, height: 44))
+        XCTAssertEqual(previewSize(pair), CGSize(width: 88, height: 44))
+        XCTAssertEqual(previewSize(pair, lyrics: true), CGSize(width: 132, height: 44))
+        XCTAssertEqual(previewSize(pair.placing(.action(.karaoke), in: .primary), lyrics: true), CGSize(width: 88, height: 44))
 
         song.mvPath = "lantern.mp4"
         player.currentSong = song
-        XCTAssertEqual(previewWidth(.default), 52)
-        XCTAssertEqual(previewWidth(pair, lyrics: true), 184)
+        XCTAssertEqual(previewSize(.default), CGSize(width: 44, height: 44))
+        XCTAssertEqual(previewSize(pair, lyrics: true), CGSize(width: 176, height: 44))
         song.mvPath = song.filePath
         player.currentSong = song
-        XCTAssertEqual(previewWidth(.default), 0)
+        XCTAssertEqual(previewSize(.default), .zero)
     }
 
     func testQueueToolbarUsesBorderlessMoreIconAndShufflePreferenceActivatesShuffle() throws {

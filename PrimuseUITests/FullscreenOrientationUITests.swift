@@ -252,6 +252,44 @@ final class FullscreenOrientationUITests: XCTestCase {
         }
     }
 
+    func testDuoReopensLastPaneEvenWithoutLyricsOrQueueShortcuts() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4",
+                          "Requires an unfolded iPhone Duo")
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "queue"
+        XCUIDevice.shared.orientation = .landscapeRight
+        let toggle = app.buttons["player.pane.toggle"].firstMatch
+        for column in ["YES", "NO"] {
+            app.launchArguments = [
+                "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+                "-primuse.interface.orientation", "automatic",
+                "-primuse.player.entersFullscreenInLandscape", "NO", "-playerBarToolColumn", column,
+                "-primuse.player.controls.music.v1", quotedArgument(#"{"bar":["airPlay"]}"#)
+            ]
+            app.launch()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+            for title in ["Up Next", "Lyrics"] {
+                let tab = app.buttons[title].firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 6))
+                if !tab.isSelected { tab.tap() }
+                XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5))
+                let anchor = toggle.frame
+                toggle.tap()
+                XCTAssertTrue(tab.waitForNonExistence(timeout: 6))
+                XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 6))
+                if column == "YES" {
+                    XCTAssertTrue(toggle.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)))
+                }
+                toggle.tap()
+                XCTAssertTrue(tab.waitForExistence(timeout: 6))
+                XCTAssertTrue(tab.isSelected)
+            }
+            app.terminate()
+        }
+    }
+
     private func orientationApp() -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

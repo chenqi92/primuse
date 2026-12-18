@@ -8990,6 +8990,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "현재 형태";
+"duo_gramophone" = "3D 축음기";
+"duo_disc" = "레코드";
+"duo_marble" = "컬러 바이닐";
+"duo_viewpoint" = "시점 추적(전면 카메라)";
+"duo_reset_view" = "시점 초기화";
+"duo_camera_unavailable" = "전면 카메라를 사용할 수 없습니다. 축음기를 드래그해 시점을 바꾸세요.";
 "duo_posture_outer_portrait" = "커버 세로";
 "duo_posture_outer_landscape" = "커버 가로";
 "duo_posture_inner_landscape" = "펼침 가로";

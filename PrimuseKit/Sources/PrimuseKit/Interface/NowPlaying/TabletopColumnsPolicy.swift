@@ -14,7 +14,7 @@ public enum TabletopColumnsPolicy {
     public static let outerPadding: Double = 24
     /// 上半屏封面与歌词之间的距离。
     public static let columnGap: Double = 24
-    /// 上半屏两栏时封面占内容宽度的比例（其余给歌词）。
+    /// 上半屏宽度吃紧时给封面保留的比例。
     public static let artworkWidthFraction: Double = 0.44
     /// 封面小于这个边长就不分栏，宁可整幅只放封面。
     public static let minimumArtworkSide: Double = 140
@@ -62,7 +62,9 @@ public enum TabletopColumnsPolicy {
         let scale = NowPlayingArtworkCardSize.scale(artworkCardScale)
         if wantsTextColumn {
             let content = width - outerPadding * 2 - columnGap
-            let side = min(height, content * artworkWidthFraction).rounded(.down)
+            // 宽度足够时平分，较窄时先让出歌词需要的宽度，再按原比例判断能否分栏。
+            let balanced = min(content / 2, content - minimumTextColumnWidth)
+            let side = min(height, max(content * artworkWidthFraction, balanced)).rounded(.down)
             let text = (content - side).rounded(.down)
             if side >= minimumArtworkSide, text >= minimumTextColumnWidth {
                 let scaledSide = min(side * scale, height, content - minimumTextColumnWidth).rounded(.down)

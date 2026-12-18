@@ -9083,6 +9083,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "当前形态";
+"duo_gramophone" = "立体留声机";
+"duo_disc" = "唱片";
+"duo_marble" = "彩胶";
+"duo_viewpoint" = "跟随视角（前置相机）";
+"duo_reset_view" = "视角回正";
+"duo_camera_unavailable" = "前置相机不可用，可拖动唱机切换视角";
 "duo_posture_outer_portrait" = "外屏竖握";
 "duo_posture_outer_landscape" = "外屏横握";
 "duo_posture_inner_landscape" = "内屏横握";

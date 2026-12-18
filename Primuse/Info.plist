@@ -149,6 +149,8 @@
 		<string>_http._tcp.</string>
 		<string>_https._tcp.</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>When you turn on viewpoint tracking, Primuse uses the front camera to adjust the 3D gramophone as you move. No images are saved or sent.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Primuse uses Face ID to unlock hidden playlists.</string>
 	<key>NSLocalNetworkUsageDescription</key>

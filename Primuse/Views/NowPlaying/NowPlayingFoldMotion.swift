@@ -11,6 +11,7 @@ import SwiftUI
 final class NowPlayingFoldMotion {
     /// 折叠量，0 摊平，1 到了桌面。
     var amount = 0.0
+    var displayAngle = 90.0
     /// 活跃度，手在动时是 1，停手后落回 0。
     var energy = 0.0
     /// 调试扫角度（`PRIMUSE_DEBUG_HINGE_SWEEP`）时模拟系统报出折痕。正式构建里一直是假。
@@ -33,6 +34,12 @@ extension NowPlayingFoldMotion {
     /// 一次铰链读数。动效关着时只学标定；合上时回到原样（换屏的整屏归位归 `pmScreenChangeTransition`）。
     func receive(status: TabletopFoldMotionPolicy.HingeStatus, angle: Double, at time: Double = NowPlayingFoldMotion.now) {
         calibration.learn(status: status, angle: angle)
+        if status == .partiallyOpen, angle.isFinite {
+            let degrees = 180 - calibration.foldedDegrees(at: angle)
+            if abs(displayAngle - degrees) >= 0.5 { displayAngle = degrees }
+        } else if status != .partiallyOpen {
+            displayAngle = 90
+        }
         guard isEnabled else { return }
         guard status != .closed else {
             reset()

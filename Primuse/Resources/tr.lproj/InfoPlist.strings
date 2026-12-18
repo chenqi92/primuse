@@ -2,6 +2,7 @@
 "NSLocalNetworkUsageDescription" = "Primuse, NAS cihazlarınızı, medya sunucularınızı ve diğer müzik kaynaklarınızı bulmak ve bunlara bağlanmak için yerel ağa erişim gerektirir.";
 "CFBundleDisplayName" = "Primuse";
 "NSSiriUsageDescription" = "Siri sesli komutlarıyla oynatmayı başlatmak ve Primuse'ı denetlemek için kullanılır.";
+"NSCameraUsageDescription" = "İzlemeyi açtığınızda Primuse, hareket ettikçe 3B gramofonun görünümünü ayarlamak için ön kamerayı kullanır. Görüntüler kaydedilmez veya gönderilmez.";
 "NSMotionUsageDescription" = "Primuse, başınızı hareket ettirdiğinizde Uzamsal Ses'in konumunu korumak için kulaklık hareketini kullanır.";
 "NSMicrophoneUsageDescription" = "Primuse, karaoke modunda şarkını puanlamak, sesini kulaklıkta duymanı sağlamak ve performansını bu cihaza kaydetmek için mikrofonu kullanır. Dilerseniz sesinizi iPhone’dan Apple TV’ye de gönderebilirsiniz.";
 "NSSpeechRecognitionUsageDescription" = "Primuse, podcast bölümleri ve sesli kitaplar için metin oluşturmak üzere cihaz üzerinde konuşma tanımayı kullanır. Ses bu cihazdan çıkmaz.";

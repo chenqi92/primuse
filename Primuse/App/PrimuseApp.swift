@@ -3558,30 +3558,26 @@ private struct NowPlayingTransitionEvidenceHost: View {
         }
         .task {
             guard fixturePlayer == nil else { return }
-            let noArtwork = ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_NO_ARTWORK"] == "1"
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(noArtwork ? "NowPlayingMissingArtworkEvidence" : "NowPlayingTransitionEvidence")
+            let environment = ProcessInfo.processInfo.environment
+            let noArtwork = environment["PRIMUSE_EVIDENCE_NO_ARTWORK"] == "1"
+            let fixture = noArtwork ? "NowPlayingMissingArtworkEvidence" : "NowPlayingTransitionEvidence"
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(environment["PRIMUSE_EVIDENCE_ALBUM_TRACK"] == nil ? fixture : "NowPlayingAlbumEvidence")
             let library = MusicLibrary(storageDirectory: root)
             let player = AudioPlayerService(library: library, activateAudioSession: { _ in })
+            if let track = environment["PRIMUSE_EVIDENCE_ALBUM_TRACK"].flatMap(Int.init) {
+                await DebugAutoplayLookup.prepareAlbum(track: track, player: player, library: library)
+                fixtureLibrary = library
+                fixturePlayer = player
+                return
+            }
             let songID = noArtwork ? "now-playing-no-artwork-evidence" : "now-playing-transition-evidence"
             var cover: String?
             if !noArtwork {
-                let renderer = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600))
-                let image = renderer.image { context in
-                    UIColor(red: 0.95, green: 0.1, blue: 0.2, alpha: 1).setFill()
-                    context.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
-                    UIColor(red: 0.05, green: 0.85, blue: 0.9, alpha: 1).setFill()
-                    context.fill(CGRect(x: 55, y: 55, width: 490, height: 490))
-                    UIColor.black.setFill()
-                    context.fill(CGRect(x: 250, y: 55, width: 100, height: 490))
-                    context.fill(CGRect(x: 55, y: 250, width: 490, height: 100))
-                    UIColor.white.setFill()
-                    context.fill(CGRect(x: 275, y: 275, width: 50, height: 50))
-                }
+                let image = DebugAutoplayLookup.geometryCover()
                 cover = await MetadataAssetStore.shared.storeCover(image.pngData()!, for: songID)
             }
             // `PRIMUSE_EVIDENCE_LYRIC_LINES=<n>` 换成 n 句（每句 4 秒）的长歌词，`PRIMUSE_EVIDENCE_WORD_LYRICS=1`
             // 再给每句拆出逐字时间；`lyricsToggle` 量封面 ⇄ 歌词切换开销时用接近真歌的篇幅。
-            let environment = ProcessInfo.processInfo.environment
             let lineCount = Int(environment["PRIMUSE_EVIDENCE_LYRIC_LINES"] ?? "").map { max(4, $0) }
             let wordTimed = environment["PRIMUSE_EVIDENCE_WORD_LYRICS"] == "1"
             var text = "[00:00.00]The cover follows a single path\n[00:04.00]Every edge remains in place\n[00:08.00]A quiet pause between the lines\n[00:12.00]Return again to the artwork"

@@ -1,6 +1,7 @@
 "CFBundleDisplayName" = "Primuse";
 "NSAppleMusicUsageDescription" = "O Primuse precisa acessar sua biblioteca do Apple Music / iTunes para importar as músicas locais como origem de reprodução.";
 "NSLocalNetworkUsageDescription" = "O Primuse precisa acessar a rede local para encontrar e se conectar a seus dispositivos NAS, servidores de mídia e outras origens de música.";
+"NSCameraUsageDescription" = "Ao ativar o rastreamento, o Primuse usa a câmera frontal para ajustar a perspectiva do gramofone 3D conforme você se move. Nenhuma imagem é salva ou enviada.";
 "NSMotionUsageDescription" = "O Primuse usa o movimento dos fones de ouvido para manter o Áudio Espacial ancorado enquanto você move a cabeça.";
 "NSSiriUsageDescription" = "Permite iniciar a reprodução e controlar o Primuse com comandos de voz da Siri.";
 "NSMicrophoneUsageDescription" = "O Primuse usa o microfone no modo karaokê para pontuar seu canto, deixar você se ouvir nos fones e gravar sua apresentação neste dispositivo. Você também pode optar por enviar sua voz do iPhone para a Apple TV.";

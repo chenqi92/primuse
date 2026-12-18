@@ -13,12 +13,16 @@ struct NowPlayingPreviewComposition: View {
 
     @AppStorage(NowPlayingBarToolColumnPolicy.storageKey)
     private var toolColumnEnabled = NowPlayingBarToolColumnPolicy.enabledByDefault
+    @AppStorage(DuoMusicStyle.storageKey) private var storedStyle = DuoMusicStyle.defaultStyle.rawValue
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let canvas = context.canvas
         if canvas.policy.shape == .phonePortrait {
             NowPlayingPreviewSurfaceScreen(context: context, surface: surface)
         } else {
+            let style = DuoMusicStyle.resolve(storedStyle, isDuo: canvas.policy.shape == .foldable,
+                                              isMusic: surface == .cover || surface == .lyrics)
             let layout = NowPlayingPreviewCanvasPolicy.layout(
                 for: canvas.policy,
                 surface: surface.policySurface,
@@ -31,12 +35,15 @@ struct NowPlayingPreviewComposition: View {
                         context: context,
                         surface: surface,
                         side: side,
+                        offersPaneToggle: layout.composition == .split && !canvas.policy.hasVerticalFold,
                         offersLock: layout.composition == .landscapeSkeleton,
                         drawsTitleRow: layout.composition != .landscapeSkeleton
                     )
                 }
             }
             .frame(width: canvas.size.width, height: canvas.size.height)
+            .environment(\.duoMusicStyle, style)
+            .environment(\.colorScheme, style.scheme(scheme))
         }
     }
 
@@ -58,7 +65,8 @@ struct NowPlayingPreviewComposition: View {
                     PreviewSidePane(
                         pane: pane,
                         canvas: canvas,
-                        showsTabs: layout.composition == .split
+                        showsTabs: layout.composition == .split,
+                        showsPaneToggle: layout.composition == .split && layout.toolColumn == nil && !canvas.policy.hasVerticalFold
                     )
                     .padding(.trailing, CGFloat(layout.sidePaneTrailing))
                     .frame(width: canvas.size.width / 2)
@@ -120,6 +128,7 @@ private struct PreviewSidePane: View {
     let pane: NowPlayingPreviewCanvasPolicy.SidePane
     let canvas: NowPlayingPreviewCanvas
     let showsTabs: Bool
+    let showsPaneToggle: Bool
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -130,21 +139,19 @@ private struct PreviewSidePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsTabs, pane != .contents {
+            if showsTabs, pane != .contents || showsPaneToggle {
                 HStack(spacing: 12) {
-                    PlayerPaneTabBar(
-                        items: NowPlayingSidePaneTab.paneItems(offersComments: false),
-                        selection: .constant(pane == .lyrics ? NowPlayingSidePaneTab.lyrics : .queue),
-                        primary: appearance.primary,
-                        secondary: appearance.secondary,
-                        accent: appearance.primary,
-                        leadingInset: 0
-                    )
-                    Spacer(minLength: 0)
-                    Image(systemName: "sidebar.trailing")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(appearance.secondary)
-                        .frame(width: 44, height: 44)
+                    if pane != .contents {
+                        PlayerPaneTabBar(
+                            items: NowPlayingSidePaneTab.paneItems(offersComments: false),
+                            selection: .constant(pane == .lyrics ? NowPlayingSidePaneTab.lyrics : .queue),
+                            primary: appearance.primary, secondary: appearance.secondary,
+                            accent: appearance.primary, leadingInset: 0
+                        )
+                    } else { Spacer(minLength: 0) }
+                    if showsPaneToggle {
+                        PlayerPaneToggle.glyph(isShowing: true, appearance: appearance)
+                    }
                 }
                 .padding(.top, canvas.topSafeArea + 12)
                 .padding(.horizontal, 24)
@@ -223,6 +230,7 @@ private struct PreviewToolColumn: View {
     let context: NowPlayingPreviewContext
     let surface: NowPlayingPreviewSurface
     let side: NowPlayingBarToolColumnPolicy.Side
+    let offersPaneToggle: Bool
     /// 手机横屏骨架的锁也排在这一列。
     let offersLock: Bool
     /// 歌名那一行画着「侧边竖栏时歌名旁」那两格(竖版播放器;手机横屏骨架没有),那几颗不进这一列。
@@ -239,8 +247,13 @@ private struct PreviewToolColumn: View {
         NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
     }
 
-    /// 上面一组:收起、搜索、设置(从 App 里打开的播放页都有后两颗)。
-    private static let navigationSymbols = ["chevron.down", "magnifyingglass", "gearshape"]
+    private var navigationItems: [PreviewToolColumnItem] {
+        var items = [PreviewToolColumnItem(kind: .symbol("chevron.down"))]
+        if offersPaneToggle { items.append(.init(kind: .pane)) }
+        items.append(.init(kind: .symbol("magnifyingglass")))
+        items.append(.init(kind: .symbol("gearshape")))
+        return items
+    }
 
     var body: some View {
         let canvas = context.canvas
@@ -308,7 +321,7 @@ private struct PreviewToolColumn: View {
         let showsAirPlay = layout.placedActions.contains(.airPlay)
         let middleLimit = NowPlayingBarToolColumnPolicy.musicMiddleLimit(
             segmentLength: segmentLength,
-            navigationCount: Self.navigationSymbols.count,
+            navigationCount: navigationItems.count,
             showsAirPlay: showsAirPlay
         )
         let titleActions = drawsTitleRow
@@ -345,7 +358,7 @@ private struct PreviewToolColumn: View {
             bottom.append(PreviewToolColumnItem(kind: .lock))
         }
         bottom.append(PreviewToolColumnItem(kind: .symbol("ellipsis")))
-        return [Self.navigationSymbols.map { PreviewToolColumnItem(kind: .symbol($0)) }]
+        return [navigationItems]
             + (middle.isEmpty ? [] : [middle])
             + [bottom]
     }
@@ -353,7 +366,7 @@ private struct PreviewToolColumn: View {
     /// 有声内容:中间一组是文字稿与目录,下面一组投放与更多(按钮只画样子)。
     private var spokenGroups: [[PreviewToolColumnItem]] {
         [
-            Self.navigationSymbols.map { PreviewToolColumnItem(kind: .symbol($0)) },
+            navigationItems,
             [PreviewToolColumnItem(kind: .symbol("text.bubble")), PreviewToolColumnItem(kind: .symbol("list.bullet"))],
             [PreviewToolColumnItem(kind: .symbol("airplayaudio"))]
                 + (offersLock ? [PreviewToolColumnItem(kind: .lock)] : [])
@@ -373,7 +386,9 @@ private struct PreviewToolColumn: View {
     private func cell(_ item: PreviewToolColumnItem, itemSize: CGFloat) -> some View {
         let face = NowPlayingBarColumnIcon(symbol: item.symbol, appearance: appearance, size: itemSize)
             .opacity(item.kind == .placeholder ? 0.6 : 1)
-        if let target = item.target {
+        if item.kind == .pane {
+            PlayerPaneToggle.glyph(isShowing: true, appearance: appearance, size: itemSize)
+        } else if let target = item.target {
             PreviewSlotCell(target: target, context: context, isEditable: item.isEditable, cornerRadius: itemSize / 2) {
                 face
             }
@@ -388,6 +403,7 @@ private struct PreviewToolColumnItem: Identifiable {
     enum Kind: Equatable {
         case action(NowPlayingControlAction)
         case symbol(String)
+        case pane
         case effect
         case lock
         case placeholder
@@ -402,6 +418,7 @@ private struct PreviewToolColumnItem: Identifiable {
         switch kind {
         case .action(let action): "action.\(action.rawValue)"
         case .symbol(let symbol): "symbol.\(symbol)"
+        case .pane: "pane"
         case .effect: "effect"
         case .lock: "lock"
         case .placeholder: "placeholder.\(target?.id ?? "")"
@@ -412,6 +429,7 @@ private struct PreviewToolColumnItem: Identifiable {
         switch kind {
         case .action(let action): action == .airPlay ? "airplayaudio" : action.editorSymbol
         case .symbol(let symbol): symbol
+        case .pane: "sidebar.trailing"
         case .effect: "viewfinder.rectangular"
         case .lock: "lock"
         case .placeholder: "plus"
@@ -473,6 +491,11 @@ private struct TabletopPreviewScreen: View {
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(TabletopPanePolicy.hiddenStorageKey) private var paneHidden = false
+    @AppStorage(DuoMusicStyle.cinemaPaneHiddenKey) private var cinemaPaneHidden = true
+    @Environment(\.duoMusicStyle) private var style
+    @AppStorage(NowPlayingControlLayout.musicStorageKey) private var storage = ""
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
+    @State private var motion = NowPlayingFoldMotion()
 
     private var appearance: NowPlayingAppearance {
         NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
@@ -489,69 +512,81 @@ private struct TabletopPreviewScreen: View {
             width: width,
             height: Double(topHeight - canvas.topSafeArea - 44),
             wantsTextColumn: true,
-            artworkCardScale: PlayerAppearancePreferences.artworkCardScale(cardScale, style: artworkStyleRawValue)
+            artworkCardScale: PlayerAppearancePreferences.artworkCardScale(cardScale, style: style.artwork(artworkStyleRawValue))
         )
-        let bottom = TabletopColumnsPolicy.bottomHalf(width: width, wantsList: !paneHidden)
-        let standing = TabletopColumnsPolicy.standingInset(
-            contentHeight: Double(topHeight - canvas.topSafeArea - 21), side: top.artworkSide
-        ).map { CGFloat($0) }
+        let bottom = TabletopPanePolicy.bottomHalf(
+            width: width, hiddenByUser: style == .cinema ? cinemaPaneHidden : paneHidden, opensEmpty: false,
+            in: .init(content: .music, queueCount: 5, offersComments: false, isDormant: false)
+        )
+        let geometry = NowPlayingTabletopGeometry(
+            size: canvas.size, foldMinY: topHeight, foldMaxY: topHeight + Self.foldHeight,
+            topSafeArea: canvas.topSafeArea, bottomSafeArea: canvas.bottomSafeArea, leading: 0, trailing: 0
+        )
         let accent = nowPlayingPreviewAccent(appearance: appearance, theme: theme, controlTintRawValue: controlTintRawValue)
-
+        let side = CGFloat(top.artworkSide)
+        let gallery = style.showsGallery(tab: .queue, hasUpcoming: true, showsPane: bottom.showsPane,
+                                         height: Double(geometry.bottomHeight - canvas.bottomSafeArea))
         ZStack {
             PreviewPlayerBackdrop(song: player.isLiveRadio ? nil : player.currentSong)
-            VStack(spacing: 0) {
+            DuoMusicWash(style: style)
+            NowPlayingTabletopLayout(
+                geometry: geometry, nearSize: CGSize(width: side, height: side),
+                textColumnWidth: top.textColumnWidth.map { CGFloat($0) }, showsFullText: showsLyrics,
+                drawsNear: false, bottom: bottom, appearance: appearance, motion: motion,
+                onTogglePane: {}, onPaneOfferChange: { _ in }, style: style,
+                dock: style == .standard ? nil : AnyView(dock(bottom)),
+                gallery: gallery ? AnyView(coverRow) : nil
+            ) {
+                if style == .cinema {
+                    DuoMusicArtwork(side: canvas.size.width)
+                } else {
+                    LandscapePreviewArtworkCard(side: CGFloat(style.jacketSide(in: top.artworkSide)))
+                        .modifier(DuoRecordSleeve(style: style, width: side))
+                }
+            } textColumn: {
+                PreviewLyricLines(tint: appearance.primary, pastOpacity: appearance.pastLyricOpacity,
+                                  futureOpacity: appearance.futureLyricOpacity, anchor: 0.3, baseSize: 22)
+            } controls: { padding in
+                TabletopPreviewControls(context: context, showsLyrics: showsLyrics, accent: accent,
+                                        showsVolume: showsVolumeBar, bottom: bottom, padding: padding, compact: gallery)
+            } pane: {
                 VStack(spacing: 0) {
-                    Capsule()
-                        .fill(appearance.tertiary)
-                        .frame(width: 48, height: 5)
-                        .playerGrabberVisibility()
-                        .padding(.top, canvas.topSafeArea + 6)
-                        .padding(.bottom, 10)
-                    HStack(alignment: standing == nil || showsLyrics ? .center : .bottom, spacing: CGFloat(TabletopColumnsPolicy.columnGap)) {
-                        if !showsLyrics {
-                            LandscapePreviewArtworkCard(side: CGFloat(top.artworkSide))
-                                .padding(.bottom, standing ?? 0)
-                        }
-                        if showsLyrics || top.hasTextColumn {
-                            PreviewLyricLines(
-                                tint: appearance.primary,
-                                pastOpacity: appearance.pastLyricOpacity,
-                                futureOpacity: appearance.futureLyricOpacity,
-                                anchor: 0.3,
-                                baseSize: 22
-                            )
-                            .frame(width: showsLyrics ? nil : top.textColumnWidth.map { CGFloat($0) })
-                            .padding(.bottom, showsLyrics ? 0 : (standing ?? 0))
-                        }
-                    }
-                    .padding(.horizontal, showsLyrics ? 24 : 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: standing == nil || showsLyrics ? .center : .bottom)
-                    .padding(.bottom, standing == nil || showsLyrics ? 12 : 0)
+                    Text("up_next").fontWeight(.semibold).lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.leading, 24).padding(.top, 8)
+                    PreviewListRows(appearance: appearance, showsArtwork: true)
                 }
-                .frame(height: topHeight)
-
-                Color.clear.frame(height: Self.foldHeight)
-
-                HStack(spacing: 0) {
-                    TabletopPreviewControls(context: context, showsLyrics: showsLyrics, accent: accent,
-                                            showsVolume: showsVolumeBar, padding: bottom.hasListColumn ? 24 : 36)
-                        .frame(width: bottom.listWidth == nil ? nil : CGFloat(bottom.controlsWidth))
-                    if bottom.listWidth != nil {
-                        PreviewListRows(appearance: appearance, showsArtwork: true)
-                            .padding(.bottom, canvas.bottomSafeArea)
-                            .overlay(alignment: .leading) {
-                                Rectangle()
-                                    .fill(appearance.divider)
-                                    .frame(width: 1)
-                                    .padding(.vertical, 24)
-                            }
-                            .accessibilityHidden(true)
-                    }
-                }
-                .frame(maxHeight: .infinity)
+                .accessibilityHidden(true)
             }
         }
         .frame(width: canvas.size.width, height: canvas.size.height)
+    }
+
+    private func dock(_ bottom: TabletopPanePolicy.BottomHalf) -> some View {
+        let lyrics = NowPlayingLyricsPageControls.decode(lyricsStorage)
+        let cover = NowPlayingControlLayout.decode(storage)
+        let layout = showsLyrics ? lyrics.resolvedLayout(cover: cover) : cover
+        return DuoMusicDock(actions: layout.bar, active: bottom.showsPane ? .queue : nil,
+                            fallback: bottom.showsToggle && !layout.placedActions.contains(.queue),
+                            appearance: appearance, toggle: {}) { index, action in
+            let target: NowPlayingPreviewSlot = showsLyrics ? .lyrics(.bar(index)) : .cover(.bar(index))
+            PreviewSlotCell(target: target, context: context, isEditable: !showsLyrics || lyrics.usesOwnButtons) {
+                PreviewActionGlyph(action: action, showsPlaceholder: false, appearance: appearance)
+            }
+        }
+        .padding(.bottom, max(context.canvas.bottomSafeArea, 20))
+    }
+
+    private var coverRow: some View {
+        HStack(spacing: 14) {
+            ForEach(0..<4, id: \.self) { _ in
+                DuoMusicArtwork(side: 136, corner: 10).frame(maxHeight: 86).clipped()
+            }
+            Image(systemName: "list.bullet").frame(width: 44)
+        }
+        .padding(.horizontal, 36)
+        .frame(minHeight: 48, maxHeight: 100).padding(.vertical, 4)
+        .accessibilityHidden(true)
     }
 }
 
@@ -585,7 +620,10 @@ private struct TabletopPreviewControls: View {
     let showsLyrics: Bool
     let accent: Color
     let showsVolume: Bool
+    let bottom: TabletopPanePolicy.BottomHalf
     let padding: CGFloat
+    let compact: Bool
+    @Environment(\.duoMusicStyle) private var style
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.colorScheme) private var colorScheme
@@ -604,45 +642,70 @@ private struct TabletopPreviewControls: View {
         let editable = !showsLyrics || lyrics.usesOwnButtons
         let target: (NowPlayingControlPosition) -> NowPlayingPreviewSlot = { showsLyrics ? .lyrics($0) : .cover($0) }
         VStack(spacing: 0) {
-            Text(verbatim: (player.isLiveRadio ? nil : player.currentSong)?.title ?? NowPlayingPreviewDemo.title)
-                .font(.title2.weight(.bold))
-                .foregroundStyle(appearance.primary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, padding)
-                .padding(.top, 18)
+            HStack(spacing: 4) {
+                if style == .cinema && !bottom.showsPane {
+                    DuoMusicArtwork(side: 62, corner: 10).frame(width: 62, height: 62)
+                }
+                Text(verbatim: (player.isLiveRadio ? nil : player.currentSong)?.title ?? NowPlayingPreviewDemo.title)
+                    .font((bottom.showsPane ? Font.title2 : .title).weight(.bold))
+                    .foregroundStyle(appearance.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let video = NowPlayingVideoToggle(player: player) {
+                    NowPlayingBarColumnIcon(symbol: video.symbol, appearance: appearance, size: 44, isSelected: video.isEnabled)
+                        .accessibilityHidden(true)
+                }
+                let header = target(.slot(.header))
+                let action = layout.action(in: .header)
+                if action != nil || context.showsPlaceholder(for: header) {
+                    PreviewSlotCell(target: header, context: context, isEditable: editable) {
+                        NowPlayingBarColumnIcon(symbol: action?.editorSymbol ?? "plus", appearance: appearance, size: 44)
+                    }
+                }
+                NowPlayingBarColumnIcon(symbol: "ellipsis", appearance: appearance, size: 44).accessibilityHidden(true)
+            }
+            .padding(.horizontal, padding)
+            .padding(.top, compact ? 6 : 18)
+            Spacer(minLength: 0)
             PreviewProgressBar(fillTint: accent, timeTint: appearance.tertiary)
                 .padding(.horizontal, padding)
-                .padding(.top, 10)
+                .padding(.top, compact ? 2 : 10)
+            Spacer(minLength: 0)
             HStack(spacing: 0) {
                 edge(.leadingEdge, layout: layout, editable: editable, target: target)
                 Spacer(minLength: 0)
                 PreviewSkipGlyph(forward: false, tint: appearance.primary)
                 Spacer(minLength: 0)
-                PreviewPlayGlyph(tint: appearance.primary)
+                PreviewPlayGlyph(tint: appearance.primary, diameter: compact ? 56 : 64)
                 Spacer(minLength: 0)
                 PreviewSkipGlyph(forward: true, tint: appearance.primary)
                 Spacer(minLength: 0)
                 edge(.trailingEdge, layout: layout, editable: editable, target: target)
             }
             .padding(.horizontal, padding - 12)
-            .padding(.top, 10)
+            .padding(.top, compact ? 2 : 10)
             if showsVolume {
+                Spacer(minLength: 0)
                 PreviewVolumeRow(primary: appearance.primary, iconTint: appearance.tertiary, fillTint: accent)
                     .padding(.horizontal, padding)
-                    .padding(.top, 10)
+                    .padding(.top, compact ? 2 : 10)
             }
             Spacer(minLength: 0)
-            NowPlayingBarRowLayout {
-                ForEach(layout.bar.indices, id: \.self) { index in
-                    PreviewSlotCell(target: target(.bar(index)), context: context, isEditable: editable) {
-                        PreviewActionGlyph(action: layout.bar[index], showsPlaceholder: false, appearance: appearance)
+            if style == .standard {
+                NowPlayingBarRowLayout {
+                    ForEach(layout.bar.indices, id: \.self) { index in
+                        PreviewSlotCell(target: target(.bar(index)), context: context, isEditable: editable) {
+                            PreviewActionGlyph(action: layout.bar[index], showsPlaceholder: false, appearance: appearance)
+                        }
+                    }
+                    if bottom.needsOpenButton(spoken: nil, music: layout) {
+                        PlayerPaneToggle.glyph(isShowing: false, appearance: appearance)
                     }
                 }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                // 底下那一行状态的高度(`NowPlayingView.statusBandMinimumHeight` 是 20)。
+                Color.clear.frame(height: max(context.canvas.bottomSafeArea, 20))
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            // 底下那一行状态的高度(`NowPlayingView.statusBandMinimumHeight` 是 20)。
-            Color.clear.frame(height: max(context.canvas.bottomSafeArea, 20))
         }
     }
 

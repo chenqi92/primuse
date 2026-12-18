@@ -8758,6 +8758,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "Current Posture";
+"duo_gramophone" = "3D Gramophone";
+"duo_disc" = "Record";
+"duo_marble" = "Color vinyl";
+"duo_viewpoint" = "Track viewpoint (front camera)";
+"duo_reset_view" = "Reset view";
+"duo_camera_unavailable" = "Front camera unavailable. Drag the gramophone to change the view.";
 "duo_posture_outer_portrait" = "Cover Portrait";
 "duo_posture_outer_landscape" = "Cover Landscape";
 "duo_posture_inner_landscape" = "Unfolded Landscape";

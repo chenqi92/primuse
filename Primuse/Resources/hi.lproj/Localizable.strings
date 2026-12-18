@@ -8896,6 +8896,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "वर्तमान मुद्रा";
+"duo_gramophone" = "3D ग्रामोफ़ोन";
+"duo_disc" = "रिकॉर्ड";
+"duo_marble" = "रंगीन विनाइल";
+"duo_viewpoint" = "स्थिति का अनुसरण करें (फ़्रंट कैमरा)";
+"duo_reset_view" = "दृश्य रीसेट करें";
+"duo_camera_unavailable" = "फ़्रंट कैमरा उपलब्ध नहीं है। दृश्य बदलने के लिए ग्रामोफ़ोन खींचें।";
 "duo_posture_outer_portrait" = "कवर पोर्ट्रेट";
 "duo_posture_outer_landscape" = "कवर लैंडस्केप";
 "duo_posture_inner_landscape" = "अनफ़ोल्ड लैंडस्केप";

@@ -10,6 +10,14 @@ struct NowPlayingSidePaneTabTests {
         #expect(NowPlayingSidePaneTab.tabs(offersComments: true) == [.lyrics, .queue, .comments])
     }
 
+    @Test("收起后恢复之前的页签，评论下线只影响评论页")
+    func restoresLastSelection() {
+        for tab in NowPlayingSidePaneTab.allCases {
+            #expect(tab.restored(offersComments: true) == tab)
+            #expect(tab.restored(offersComments: false) == (tab == .comments ? .queue : tab))
+        }
+    }
+
     @Test("lyrics win, and comments fall back to up next when they stop being offered")
     func selectionFallsBackToQueue() {
         #expect(NowPlayingSidePaneTab.selected(showsLyrics: true, showsComments: false, offersComments: true) == .lyrics)

@@ -21,7 +21,9 @@ struct LandscapeSkeletonPreviewScreen: View {
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
     private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
-    private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    private var configuredArtworkStyle = NowPlayingArtworkStyle.card.rawValue
+    @Environment(\.duoMusicStyle) private var duoStyle
+    private var artworkStyleRawValue: String { duoStyle.artwork(configuredArtworkStyle) }
     @AppStorage(PlayerAppearancePreferences.podcastArtworkStyleKey)
     private var podcastArtworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(PlayerAppearancePreferences.radioArtworkStyleKey)
@@ -76,6 +78,7 @@ struct LandscapeSkeletonPreviewScreen: View {
 
         ZStack(alignment: .topLeading) {
             PreviewPlayerBackdrop(song: surface.isMusic ? player.currentSong : nil)
+                .overlay { DuoMusicWash(style: duoStyle) }
 
             if usesFullBleedArtwork {
                 PreviewFullBleedArtwork(
@@ -151,8 +154,10 @@ struct LandscapeSkeletonPreviewScreen: View {
             HStack(alignment: .center, spacing: CGFloat(metrics.columnSpacing)) {
                 ZStack {
                     if !usesFullBleedArtwork {
-                        LandscapePreviewArtwork(surface: surface, cornerRadius: 18)
-                            .frame(width: CGFloat(metrics.artworkSize), height: CGFloat(metrics.artworkSize))
+                        let side = CGFloat(duoStyle.jacketSide(in: metrics.artworkSize))
+                        LandscapePreviewArtwork(surface: surface, cornerRadius: duoStyle == .vinyl ? 6 : 18)
+                            .frame(width: side, height: side)
+                            .modifier(DuoRecordSleeve(style: duoStyle, width: CGFloat(metrics.artworkSize)))
                             .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
                     }
                 }
@@ -165,7 +170,8 @@ struct LandscapeSkeletonPreviewScreen: View {
                     showsEdges: metrics.showsEdgeToggles,
                     showsVolume: metrics.showsVolumeBar,
                     lyricsThumbnail: nil,
-                    accent: accent
+                    accent: accent,
+                    expandedHeight: layout.isExpandedCanvas && surface.isMusic ? CGFloat(metrics.artworkSize) : 0
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -231,6 +237,7 @@ private struct LandscapePreviewDetailColumn: View {
     /// 看歌词时歌名前面那张小封面的边长;封面那一面为 nil。
     let lyricsThumbnail: CGFloat?
     let accent: Color
+    var expandedHeight: CGFloat = 0
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
@@ -263,7 +270,7 @@ private struct LandscapePreviewDetailColumn: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        NowPlayingEdgeAlignedColumn(minimumHeight: expandedHeight, distributesSpace: expandedHeight > 0) {
             HStack(spacing: CGFloat(NowPlayingCompactLandscapeLayoutPolicy.lyricsHeaderSpacing)) {
                 if let lyricsThumbnail {
                     LandscapePreviewArtwork(surface: surface, cornerRadius: 8)
@@ -310,7 +317,7 @@ private struct LandscapePreviewDetailColumn: View {
             }
             PreviewSkipGlyph(forward: false, tint: appearance.primary, fixedSymbol: spoken ? "gobackward.15" : nil)
             Spacer(minLength: 0)
-            PreviewPlayGlyph(tint: appearance.primary)
+            PreviewPlayGlyph(tint: appearance.primary, diameter: expandedHeight > 0 ? 64 : 56)
             Spacer(minLength: 0)
             PreviewSkipGlyph(forward: true, tint: appearance.primary, fixedSymbol: spoken ? "goforward.30" : nil)
             if showsEdges, surface.isMusic {

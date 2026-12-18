@@ -77,4 +77,37 @@ struct PlayerBarToolColumnSettingsSection: View {
         }
     }
 }
+
+struct DuoMusicStyleSection: View {
+    let isDuo: Bool
+    @AppStorage(DuoMusicStyle.storageKey) private var stored = DuoMusicStyle.defaultStyle.rawValue
+    @AppStorage(GramophoneProjection.enabledKey) private var tabletop = true
+
+    var body: some View {
+        if isDuo {
+            Section {
+                Picker(selection: Binding(
+                    get: { DuoMusicStyle(rawValue: stored) ?? .defaultStyle },
+                    set: { stored = $0.rawValue }
+                )) {
+                    Text("fullscreen_effect_cover_flow").tag(DuoMusicStyle.gallery)
+                    Text("immersive_disc_vinyl").tag(DuoMusicStyle.vinyl)
+                    Text("music_haptics_style_immersive").tag(DuoMusicStyle.cinema)
+                    Text("material_classic").tag(DuoMusicStyle.standard)
+                } label: {
+                    Text(verbatim: "iPhone Duo")
+                }
+                .pickerStyle(.inline)
+                .accessibilityIdentifier("player.duo.style")
+            }
+            Section("duo_posture_tabletop") {
+                Toggle("duo_gramophone", isOn: $tabletop)
+                    .accessibilityIdentifier("player.duo.tabletop.gramophone")
+                if tabletop {
+                    GramophoneDiscPicker().pickerStyle(.segmented)
+                }
+            }
+        }
+    }
+}
 #endif

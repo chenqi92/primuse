@@ -9,9 +9,12 @@ struct TabletopColumnsPolicyTests {
     @Test func cardSizeKeepsTheTextColumnWhenShrinkingAndGrowing() {
         let small = Policy.topHalf(width: 626, height: 400, wantsTextColumn: true, artworkCardScale: 0.6)
         let large = Policy.topHalf(width: 626, height: 400, wantsTextColumn: true, artworkCardScale: 1.1)
-        #expect(small.artworkSide == 145)
-        #expect(large.artworkSide == 267)
-        #expect(large.textColumnWidth == 287)
+        #expect(small.artworkSide == 166)
+        #expect(large.artworkSide == 294)
+        #expect(large.textColumnWidth == Policy.minimumTextColumnWidth)
+        let narrow = Policy.topHalf(width: 560, height: 400, wantsTextColumn: true)
+        #expect(narrow.hasTextColumn)
+        #expect(narrow.textColumnWidth == Policy.minimumTextColumnWidth)
     }
 
     @Test("上半屏有歌词时左封面右歌词")
@@ -19,8 +22,8 @@ struct TabletopColumnsPolicyTests {
         // Duo 内屏竖握半折（模拟器 669 宽），上半屏留给封面约 400 高：封面按宽度比例取。
         let top = Policy.topHalf(width: 669, height: 400, wantsTextColumn: true)
         let text = try #require(top.textColumnWidth)
-        #expect(top.artworkSide == 262)
-        #expect(text == 335)
+        #expect(abs(text - top.artworkSide) <= 1)
+        #expect(text >= Policy.minimumTextColumnWidth)
         // 两栏加间距和两侧留白正好铺满。
         #expect(top.artworkSide + text + Policy.columnGap + Policy.outerPadding * 2 == 669)
         // 按推算的 626 宽也放得下两栏。

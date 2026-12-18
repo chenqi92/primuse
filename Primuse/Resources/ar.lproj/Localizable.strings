@@ -8896,6 +8896,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "الوضع الحالي";
+"duo_gramophone" = "غراموفون ثلاثي الأبعاد";
+"duo_disc" = "الأسطوانة";
+"duo_marble" = "فينيل ملون";
+"duo_viewpoint" = "تتبّع زاوية الرؤية (الكاميرا الأمامية)";
+"duo_reset_view" = "إعادة ضبط زاوية الرؤية";
+"duo_camera_unavailable" = "الكاميرا الأمامية غير متاحة. اسحب الغراموفون لتغيير زاوية الرؤية.";
 "duo_posture_outer_portrait" = "الشاشة الخارجية عموديًا";
 "duo_posture_outer_landscape" = "الشاشة الخارجية أفقيًا";
 "duo_posture_inner_landscape" = "الشاشة المفتوحة أفقيًا";

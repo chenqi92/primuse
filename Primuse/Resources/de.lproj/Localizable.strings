@@ -8990,6 +8990,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "Aktuelle Haltung";
+"duo_gramophone" = "3D-Grammophon";
+"duo_disc" = "Schallplatte";
+"duo_marble" = "Farbvinyl";
+"duo_viewpoint" = "Blickwinkel anpassen (Frontkamera)";
+"duo_reset_view" = "Ansicht zurücksetzen";
+"duo_camera_unavailable" = "Frontkamera nicht verfügbar. Ziehe am Grammophon, um die Ansicht zu ändern.";
 "duo_posture_outer_portrait" = "Außendisplay Hochformat";
 "duo_posture_outer_landscape" = "Außendisplay Querformat";
 "duo_posture_inner_landscape" = "Aufgeklappt Querformat";

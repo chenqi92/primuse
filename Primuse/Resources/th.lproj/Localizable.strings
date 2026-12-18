@@ -8896,6 +8896,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "รูปแบบปัจจุบัน";
+"duo_gramophone" = "เครื่องเล่นแผ่นเสียง 3D";
+"duo_disc" = "แผ่นเสียง";
+"duo_marble" = "แผ่นสี";
+"duo_viewpoint" = "ติดตามมุมมอง (กล้องหน้า)";
+"duo_reset_view" = "รีเซ็ตมุมมอง";
+"duo_camera_unavailable" = "กล้องหน้าไม่พร้อมใช้งาน ลากเครื่องเล่นเพื่อเปลี่ยนมุมมอง";
 "duo_posture_outer_portrait" = "จอนอกแนวตั้ง";
 "duo_posture_outer_landscape" = "จอนอกแนวนอน";
 "duo_posture_inner_landscape" = "กางจอแนวนอน";

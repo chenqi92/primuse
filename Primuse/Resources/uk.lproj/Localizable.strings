@@ -8896,6 +8896,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "Поточний режим";
+"duo_gramophone" = "3D-грамофон";
+"duo_disc" = "Платівка";
+"duo_marble" = "Кольоровий вініл";
+"duo_viewpoint" = "Відстежувати положення (передня камера)";
+"duo_reset_view" = "Скинути ракурс";
+"duo_camera_unavailable" = "Передня камера недоступна. Перетягніть грамофон, щоб змінити ракурс.";
 "duo_posture_outer_portrait" = "Зовнішній екран вертикально";
 "duo_posture_outer_landscape" = "Зовнішній екран горизонтально";
 "duo_posture_inner_landscape" = "Розкладений горизонтально";

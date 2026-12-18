@@ -8967,6 +8967,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "目前形態";
+"duo_gramophone" = "立體留聲機";
+"duo_disc" = "唱片";
+"duo_marble" = "彩膠";
+"duo_viewpoint" = "跟隨視角（前置相機）";
+"duo_reset_view" = "重設視角";
+"duo_camera_unavailable" = "前置相機無法使用，可拖曳留聲機調整視角";
 "duo_posture_outer_portrait" = "外螢幕直向";
 "duo_posture_outer_landscape" = "外螢幕橫向";
 "duo_posture_inner_landscape" = "內螢幕橫向";

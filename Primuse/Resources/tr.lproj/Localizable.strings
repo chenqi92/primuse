@@ -8896,6 +8896,12 @@
 
 /* iPhone Duo preview postures */
 "duo_posture_automatic" = "Mevcut Konum";
+"duo_gramophone" = "3B gramofon";
+"duo_disc" = "Plak";
+"duo_marble" = "Renkli plak";
+"duo_viewpoint" = "Bakış açısını izle (ön kamera)";
+"duo_reset_view" = "Görünümü sıfırla";
+"duo_camera_unavailable" = "Ön kamera kullanılamıyor. Görünümü değiştirmek için gramofonu sürükleyin.";
 "duo_posture_outer_portrait" = "Kapak Dikey";
 "duo_posture_outer_landscape" = "Kapak Yatay";
 "duo_posture_inner_landscape" = "Açık Yatay";

@@ -48,3 +48,61 @@ enum DebugAutoplayLookup {
     }
 }
 #endif
+
+#if DEBUG && os(iOS)
+import UIKit
+
+extension DebugAutoplayLookup {
+    static func geometryCover() -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600))
+        return renderer.image { context in
+            UIColor(red: 0.95, green: 0.1, blue: 0.2, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
+            UIColor(red: 0.05, green: 0.85, blue: 0.9, alpha: 1).setFill()
+            context.fill(CGRect(x: 55, y: 55, width: 490, height: 490))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 250, y: 55, width: 100, height: 490))
+            context.fill(CGRect(x: 55, y: 250, width: 490, height: 100))
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 275, y: 275, width: 50, height: 50))
+        }
+    }
+
+    /// 多首曲目用独立的临时素材。未提供封面时，也能测队列与切歌后的占位状态。
+    static func prepareAlbum(track: Int, player: AudioPlayerService, library: MusicLibrary) async {
+        struct Album: Decodable {
+            let titles: [String]
+            let artist: String
+            let album: String
+            let lyrics: String
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AlbumEvidence")
+        let data = try? Data(contentsOf: directory.appendingPathComponent("metadata.json"))
+        let album = data.flatMap { try? JSONDecoder().decode(Album.self, from: $0) }
+        let titles = Array((album?.titles ?? []).prefix(16))
+        let lyrics = album?.lyrics ?? "[00:00.00]A paper lantern follows the quiet river"
+        let tracks = titles.isEmpty ? (1...8).map { "Track \($0)" } : titles
+        var songs: [Song] = []
+        let first = tracks.indices.contains(track) ? track : 0
+        for index in [first] + tracks.indices.filter({ $0 != first }) {
+            let id = "album-evidence-\(index)"
+            let url = directory.appendingPathComponent(String(index))
+            var cover: String?
+            if let data = try? Data(contentsOf: url.appendingPathExtension("png")) {
+                cover = await MetadataAssetStore.shared.storeCover(data, for: id)
+            }
+            _ = await MetadataAssetStore.shared.cacheLyrics(LyricsParser.parse(lyrics), forSongID: id, force: true)
+            songs.append(Song(id: id, title: tracks[index], albumTitle: album?.album ?? "Album",
+                              artistName: album?.artist ?? "Fixture",
+                              duration: 236, fileFormat: .wav, filePath: url.appendingPathExtension("wav").path,
+                              sourceID: "now-playing-transition-fixture", coverArtFileName: cover, lyricsText: lyrics))
+        }
+        library.addSongs(songs)
+        player.setQueue(songs)
+        player.currentSong = songs.first
+        player.duration = 236
+        player.currentTime = 84
+        player.isPlaying = false
+    }
+}
+#endif

@@ -12,10 +12,15 @@ public enum NowPlayingSidePaneTab: String, CaseIterable, Sendable {
         offersComments ? [.lyrics, .queue, .comments] : [.lyrics, .queue]
     }
 
+    /// 收起期间有可能换歌或关闭评论源。
+    public func restored(offersComments: Bool) -> Self {
+        self == .comments && !offersComments ? .queue : self
+    }
+
     /// 右栏此刻是哪一页。歌词开着就是歌词(别处直接打开歌词时也一样);选着评论、但换到的这一首
     /// 没有评论可看(电台、有声内容,或评论服务和「评分与评论」都关了)时,照原来的样子退回「接下来播放」。
     public static func selected(showsLyrics: Bool, showsComments: Bool, offersComments: Bool) -> Self {
         if showsLyrics { return .lyrics }
-        return showsComments && offersComments ? .comments : .queue
+        return showsComments ? Self.comments.restored(offersComments: offersComments) : .queue
     }
 }

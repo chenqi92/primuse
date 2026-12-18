@@ -192,4 +192,73 @@ struct TabletopQueueStripItem: Identifiable {
         }
     }
 }
+
+/// 封面条只预取当前轮后面的几首。完整队列仍由 QueueView 负责编辑、定位和续播。
+struct DuoUpcomingGallery: View {
+    let player: AudioPlayerService
+    let items: [TabletopQueueStripItem]
+    let showQueue: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(64, (geometry.size.width - 72 - 4 * 14 - 44) / 4)
+            let showsTitles = geometry.size.height >= 68
+            let height = max(0, geometry.size.height - (showsTitles ? 22 : 0))
+            HStack(spacing: 14) {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(items) { item in
+                            Button {
+                                guard let index = player.queueEntries.firstIndex(where: { $0.id == item.id }) else { return }
+                                Task { await player.playFromQueue(at: index) }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    CachedArtworkView(
+                                        coverRef: item.song.coverArtFileName, songID: item.song.id, size: width, cornerRadius: 10,
+                                        sourceID: item.song.sourceID, filePath: item.song.filePath,
+                                        fileFormat: item.song.fileFormat, fillsProposedSize: true
+                                    )
+                                    .frame(width: width, height: height)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    if showsTitles {
+                                        Text(verbatim: item.song.title).font(.caption).lineLimit(1)
+                                    }
+                                }
+                                .frame(width: width)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: item.song.title))
+                            .onAppear { player.noteUpNextEntryShown(item.id) }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                Button(action: showQueue) {
+                    Image(systemName: "list.bullet").frame(width: 44, height: height).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("a11y_queue"))
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 36)
+        }
+        .frame(minHeight: 48, maxHeight: 100)
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("player.duo.gallery")
+    }
+}
+
+extension TabletopQueueStripItem {
+    @MainActor
+    static func upcoming(for player: AudioPlayerService) -> [Self] {
+        let entries = player.queueEntries
+        guard entries.indices.contains(player.currentIndex) else { return [] }
+        let indices = QueuePresentationPolicy.firstCurrentRoundUpcomingIndices(
+            queueCount: entries.count, currentIndex: player.currentIndex,
+            shuffledIndices: player.usesManagedShuffleOrder ? player.shuffledIndices : nil,
+            shufflePosition: player.shuffleAnchorPosition ?? player.shufflePosition, limit: 16
+        )
+        return indices.map { Self(id: entries[$0].id, queueIndex: $0, song: entries[$0].song, isCurrent: false) }
+    }
+}
 #endif
