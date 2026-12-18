@@ -30,6 +30,7 @@ final class LibraryListModelTests: XCTestCase {
         _ = try catalog.apply(upserts: LibraryCatalogMirrorTests.makeSongs(57))
         try catalog.setGroupingConfiguration(LibraryCatalogMirrorTests.defaultInputs.grouping)
         try catalog.markAuthoritative(minimumSongsContentRevision: try catalog.songsContentRevision())
+        catalog.close()
         host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { print("[mirror] \($0)") })
         host.link.owner = owner
         host.mirror.updateInputs(LibraryCatalogMirrorTests.defaultInputs)
@@ -40,6 +41,8 @@ final class LibraryListModelTests: XCTestCase {
 
     override func tearDown() async throws {
         await host?.mirror.stop()
+        host?.mirror.readableCatalog?.close()
+        host = nil
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -209,6 +212,43 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertEqual(firstAlbum?.id, expectedAlbum?.id)
         let firstArtist = await artists.waitForItem(at: 0)
         XCTAssertNotNil(firstArtist)
+    }
+
+    func testRapidJumpsPublishOnlyPagesNearTheLastVisibleRange() async throws {
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)),
+            reader: host.reader, revisions: host.revisions, pageSize: 5, prefetchDistance: 5
+        )
+        await model.reload()
+        // 不让出主线程，模拟拖动滚动条时前一批读请求还没回来的情况，包含回到同一页。
+        for position in [50, 10, 30, 0, 40, 20, 50] {
+            _ = model.item(at: position)
+            model.prefetch(visibleRange: position..<(position + 2))
+        }
+        await waitUntil { model.cachedItem(at: 50) != nil && model.cachedItem(at: 56) != nil }
+        await settleRevisions()
+        XCTAssertNotNil(model.cachedItem(at: 50))
+        XCTAssertNotNil(model.cachedItem(at: 56))
+        XCTAssertNil(model.cachedItem(at: 20))
+        XCTAssertLessThanOrEqual(model.materializedCount, 25)
+        XCTAssertEqual(model.loadedGeneration, 1, "Only the final missed page should invalidate rows")
+        let first = await model.waitForItem(at: 0)
+        XCTAssertNotNil(first, "A discarded page must be requestable on the way back")
+    }
+
+    func testPlaceholderEndsWhenTheCatalogReturnsAMissingRow() async throws {
+        let ids = try await host.reader.songRowList(order: .title).rowids
+        let rows = LibraryRowList(rowids: [try XCTUnwrap(ids.first), Int32.max], revision: 0)
+        let model = LibraryListModel(query: LibrarySongListQuery(.rows(rows)), reader: host.reader,
+                                     revisions: host.revisions, pageSize: 1, prefetchDistance: 0)
+        await model.reload()
+        XCTAssertNil(model.item(at: 1))
+        XCTAssertTrue(model.isLoadingItem(at: 1))
+        let deleted = await model.waitForItem(at: 1)
+        XCTAssertNil(deleted)
+        XCTAssertNil(model.item(at: 1))
+        XCTAssertFalse(model.isLoadingItem(at: 1))
+        XCTAssertFalse(model.isLoadingItem(at: 2))
     }
 
     func testVisibleRangePrefetchPopulatesAheadWithoutBumpingLoadedGeneration() async throws {

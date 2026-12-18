@@ -336,12 +336,20 @@ extension LibraryFolderBrowserCache {
         return catalogAnswers[CatalogSlot(nodeID: nodeID, scope: .visible)] == nil
     }
 
-    /// 文件夹页第 `position` 行的行模型。目录那条路:按页物化的那首,这一页还没到时是 nil(这一行先不画,已排期取那一页,
-    /// 到了重画);内容变了(目录重新物化出不同的值)换一个新的模型。不在目录那条路上时是 nil,调用方照原来取。
-    func catalogRowModel(in nodeID: LibraryFolderNodeID, at position: Int, id: String) -> SongListRowModel? {
+    func catalogRows(in nodeID: LibraryFolderNodeID) -> LibraryListModel<LibrarySongListQuery>? {
         _ = catalogRevision
+        return catalogAnswers[CatalogSlot(nodeID: nodeID, scope: .visible)]?.rows
+    }
+
+    func prefetchLocation(in nodeID: LibraryFolderNodeID, songID: String) {
         guard let answer = catalogAnswers[CatalogSlot(nodeID: nodeID, scope: .visible)],
-              let song = answer.rows?.item(at: position), song.id == id else { return nil }
+              let position = answer.ids.firstIndex(of: songID) else { return }
+        answer.rows?.prefetch(visibleRange: position..<(position + 1))
+    }
+
+    /// 内容变了（目录重新物化出不同的值）才换一个新的行模型。
+    func catalogRowModel(in nodeID: LibraryFolderNodeID, at position: Int, id: String) -> SongListRowModel? {
+        guard let song = catalogRows(in: nodeID)?.item(at: position), song.id == id else { return nil }
         if let model = catalogRowModels[id], model.song == song { return model }
         let model = SongListRowModel(song: song)
         if catalogRowModels.count >= 600 { catalogRowModels.removeAll(keepingCapacity: true) }

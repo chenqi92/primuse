@@ -107,6 +107,46 @@ enum SongTimelineRowMetrics {
     static let timelineHorizontalInset: CGFloat = 14
 }
 
+/// 那一页还没从目录取到时的占位行:与歌曲行同样的封面格与两行字高,取到后原地换成歌曲行。
+struct SongListCatalogPlaceholderRow: View {
+    @Environment(\.songRowStyle) private var rowStyle
+    @Environment(\.songListAppearance) private var appearance
+    @Environment(\.songTimelineWidth) private var width
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var timelineCardHeight = SongTimelineRowMetrics.timelineCardHeight
+    @ScaledMetric(relativeTo: .subheadline) private var artworkCapsuleHeight = SongTimelineRowMetrics.artworkCapsuleHeight
+
+    var body: some View {
+        Group {
+            if let style = appearance.timelineStyle {
+                let geometry = SongTimelineGeometry(
+                    style: style, containerWidth: width, ordinal: 1,
+                    cardHeight: style == .timeline ? timelineCardHeight : artworkCapsuleHeight,
+                    accessibilitySize: dynamicTypeSize.isAccessibilitySize, rightToLeft: false
+                )
+                Color.clear.frame(height: geometry.rowHeight)
+            } else {
+                HStack(spacing: rowStyle.artworkSpacing) {
+                    RoundedRectangle(cornerRadius: rowStyle.artworkCornerRadius)
+                        .fill(Color.secondary.opacity(0.12))
+                        .frame(width: rowStyle.artworkSize, height: rowStyle.artworkSize)
+                    VStack(alignment: .leading, spacing: rowStyle.textSpacing) {
+                        Text(verbatim: "Song title placeholder")
+                            .font(rowStyle.titleFont)
+                        Text(verbatim: "Artist placeholder")
+                            .font(rowStyle.subtitleFont)
+                    }
+                    .lineLimit(1)
+                    .redacted(reason: .placeholder)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+    }
+}
+
 /// 时间线 / 封面外观的懒加载栈。每首歌仍是 `ForEach` 里的一个子视图、带着调用方给的身份，
 /// 一个位置一个滚动目标，定位直接按身份跳过去；行宽在这里量一次，经环境传给每一行。
 ///

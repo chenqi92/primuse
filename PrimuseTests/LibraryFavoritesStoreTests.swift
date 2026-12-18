@@ -587,25 +587,24 @@ final class LibraryFolderNavigationTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let browseKey = LibrarySongBrowseModePreference.storageKey
         let previousBrowseMode = UserDefaults.standard.object(forKey: browseKey)
-        UserDefaults.standard.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey)
-        defaults.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey)
+        for store in [UserDefaults.standard, defaults] { store.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey) }
         defer {
             UserDefaults.standard.set(previousBrowseMode, forKey: browseKey)
             defaults.removePersistentDomain(forName: suite)
         }
-
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        await library.whenReady()
         let sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
         sources.add(MusicSource(id: suite, name: "Music", type: .local,
             extraConfig: MusicSource.encodeScannedDirectories(["/music"], into: nil, type: .local)))
-        library.addSongs((0..<693).map { index in
-            Song(id: "folder-\(index)", title: "Track \(index)", albumTitle: "Album", artistName: "Artist",
+        library.addSongs((0..<1964).map { index in
+            Song(id: "folder-\(index)", title: index == 1963 ? "Zenith Song" : "Track \(index)", albumTitle: "Album", artistName: "Artist",
                  trackNumber: index + 1, duration: 180, fileFormat: .mp3,
                  filePath: "/music/Album/\(index).mp3", sourceID: suite)
         })
         await library.waitForPendingIndex()
-
+        guard await library.catalogHost?.waitUntilAuthoritativeWritesCommitted() == true else { return XCTFail("Catalog not ready") }
         let services = AppServices.shared
         let probe = FolderNavigationProbe()
         var folderBuilds = 0
@@ -633,20 +632,24 @@ final class LibraryFolderNavigationTests: XCTestCase {
         addTeardownBlock { [weak library] in
             if library == nil { try? FileManager.default.removeItem(at: directory) }
         }
-
         try await Task.sleep(for: .milliseconds(400))
-        probe.request = SongLibraryLocationRequest(songID: "folder-692")
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while folderBuilds == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        probe.request = SongLibraryLocationRequest(songID: "folder-1963")
+        _ = try await waitForNavigationCount(atLeast: 2, in: host)
         XCTAssertGreaterThan(folderBuilds, 0, "The request must navigate into the real folder page")
-        try await Task.sleep(for: .seconds(1))
+        try await waitForOrderedOCR(["Zenith Song"], in: window, message: "Show in Library must reach the last song")
         XCTAssertLessThan(folderBuilds, 30, "Opening a folder must let the main run loop settle")
         let settledBuilds = folderBuilds
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertLessThanOrEqual(folderBuilds - settledBuilds, 2,
-                                "An untouched sort menu must not keep invalidating the folder page")
+        XCTAssertLessThanOrEqual(folderBuilds - settledBuilds, 2, "An untouched toolbar must settle")
+        let lists = allViews(in: window).compactMap { $0 as? UIScrollView }
+        let scroll = try XCTUnwrap(lists.max { $0.contentSize.height < $1.contentSize.height })
+        let height = scroll.contentSize.height
+        for fraction: CGFloat in [0, 0.42, 0.85, 0.2, 0.65, 1] {
+            scroll.setContentOffset(CGPoint(x: 0, y: fraction * (height - scroll.bounds.height)), animated: false)
+            try await Task.sleep(for: .milliseconds(25))
+            XCTAssertEqual(scroll.contentSize.height, height, accuracy: height * 0.02)
+        }
+        try await waitForOrderedOCR(["Zenith Song"], in: window, message: "Scrubbing back to the end must restore the last row")
     }
 
     func testDeepFolderSortDirectionTakesEffectWhileRootSongListIsOffScreen() async throws {

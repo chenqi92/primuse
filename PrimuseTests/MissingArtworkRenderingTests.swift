@@ -130,6 +130,29 @@ final class MissingArtworkRenderingTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testCancelledThumbnailDoesNotDecodeOrPoisonALaterCacheRead() async throws {
+        let id = "cancelled-thumbnail-\(UUID())"
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 96, height: 96))
+        }
+        let stored = await MetadataAssetStore.shared.cacheCover(data, forSongID: id)
+        XCTAssertTrue(stored)
+        defer { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: id) }
+        func resolve() async -> UIImage? {
+            await CachedArtworkView.resolveImage(coverRef: nil, songID: id, size: 44, sourceID: nil,
+                filePath: nil, fileFormat: .mp3, sourceManager: AppServices.shared.sourceManager)
+        }
+        let request = Task { @MainActor in await resolve() }
+        request.cancel()
+        let cancelled = await request.value
+        XCTAssertNil(cancelled)
+        XCTAssertNil(CachedArtworkView.memoryCachedSongArtwork(coverRef: nil, songID: id, size: 44,
+            sourceID: nil, filePath: nil, fileFormat: .mp3))
+        let visible = await resolve()
+        XCTAssertNotNil(visible)
+    }
+
     func testPlaceholderAndResolvedCoverRemainStableAcrossNetworkAndCacheSignals() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }

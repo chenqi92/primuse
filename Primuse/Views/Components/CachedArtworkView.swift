@@ -29,6 +29,8 @@ private struct ReportsArtworkImageKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var defersUncachedRowArtwork = false
+
     var reportsArtworkImage: Bool {
         get { self[ReportsArtworkImageKey.self] }
         set { self[ReportsArtworkImageKey.self] = newValue }
@@ -86,6 +88,7 @@ struct CachedArtworkView: View {
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.defersUncachedRowArtwork) private var defersUncachedRowArtwork
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
     @Environment(\.motionCoverLookupEnabled) private var motionCoverLookupEnabled
     @Environment(\.tracksArtworkScrollVisibility) private var environmentTracksScrollVisibility
@@ -1793,6 +1796,11 @@ struct CachedArtworkView: View {
         }
         defer { placeholderTask?.cancel() }
 
+        // 快速滑过的行在读盘、解码前就可以取消；内存命中的封面仍在首帧显示。
+        if defersUncachedRowArtwork {
+            do { try await Task.sleep(for: .milliseconds(70)) } catch { return }
+        }
+
         // Publish the disk thumbnail before waiting for a source slot or TLS.
         // It stays provisional so the same mount can still upgrade to full size.
         if !Self.shouldIgnoreGenericFolderCover(ref: coverRef, filePath: filePath),
@@ -1813,34 +1821,19 @@ struct CachedArtworkView: View {
             return
         }
 
-        // Capture everything the off-main path needs. SwiftUI Views are
-        // @MainActor; the awaited helper is `nonisolated`, so the IO and
-        // decode run on the cooperative pool, not the main thread.
-        let capturedBucket = bucket
-        let capturedRef = coverRef
-        let capturedSongID = songID
-        let capturedAlbumID = albumID
-        let capturedAlbumTitle = albumTitle
-        let capturedArtistID = artistID
-        let capturedArtistName = artistName
-        let capturedSourceID = sourceID
-        let capturedFilePath = filePath
-        let capturedFileFormat = fileFormat
-        let capturedSourceManager = sourceManager
-
         let decoded = await Self.loadAndDecode(
             cacheKey: key,
-            bucket: capturedBucket,
-            ref: capturedRef,
-            songID: capturedSongID,
-            albumID: capturedAlbumID,
-            albumTitle: capturedAlbumTitle,
-            artistID: capturedArtistID,
-            artistName: capturedArtistName,
-            sourceID: capturedSourceID,
-            filePath: capturedFilePath,
-            fileFormat: capturedFileFormat,
-            sourceManager: capturedSourceManager,
+            bucket: bucket,
+            ref: coverRef,
+            songID: songID,
+            albumID: albumID,
+            albumTitle: albumTitle,
+            artistID: artistID,
+            artistName: artistName,
+            sourceID: sourceID,
+            filePath: filePath,
+            fileFormat: fileFormat,
+            sourceManager: sourceManager,
             fetchDiscriminator: "\(revisionToken)#\(cacheInvalidationRevision)#\(retryRevision)",
             animationDiskKey: sourceAnimationDiskKey
         )
@@ -2105,6 +2098,7 @@ struct CachedArtworkView: View {
         fetchDiscriminator: String = "",
         animationDiskKey: String? = nil
     ) async -> PlatformImage? {
+        guard !Task.isCancelled else { return nil }
         let ignoredGenericFolderCover = shouldIgnoreGenericFolderCover(ref: ref, filePath: filePath)
         let effectiveRef = ignoredGenericFolderCover ? nil : ref
 
@@ -2192,6 +2186,7 @@ struct CachedArtworkView: View {
             sourceID: sourceID,
             maximumPixels: bucket.maximumPixels
            ) {
+            guard !Task.isCancelled else { return nil }
             if let decoded = finalize(data: data, bucket: bucket, cacheKey: cacheKey) {
                 // Older builds could persist an entire GIF/APNG/WebP in the
                 // ordinary song-cover mirror. Migrate that entry lazily so
@@ -2238,7 +2233,7 @@ struct CachedArtworkView: View {
             }
         }
 
-        guard let fetchKey = ArtworkSourceRequestIdentity.key(
+        guard !Task.isCancelled, let fetchKey = ArtworkSourceRequestIdentity.key(
             songID: songID,
             artworkReference: effectiveRef,
             sourceID: sourceID,

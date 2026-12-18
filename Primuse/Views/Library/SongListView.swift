@@ -47,6 +47,7 @@ private struct FolderSongLocationRevision: Hashable {
     let nodeID: LibraryFolderNodeID?
     let indexRevision: Int
     let songOrderRevision: Int
+    let catalogRows: ObjectIdentifier?
 }
 
 @MainActor
@@ -2742,8 +2743,11 @@ struct SongListView: View {
         .songLocationReader(songLocation, revision: FolderSongLocationRevision(
             nodeID: macFolderPath.last,
             indexRevision: folderCache.revision,
-            songOrderRevision: listCache.rowOrderRevision
-        ))
+            songOrderRevision: listCache.rowOrderRevision,
+            catalogRows: macFolderPath.last.flatMap { folderCache.catalogRows(in: $0) }.map(ObjectIdentifier.init)
+        ), prepare: { songID in
+            if let node = macFolderPath.last { folderCache.prefetchLocation(in: node, songID: songID) }
+        })
     }
 
     private var macSongListHeader: some View {
@@ -5588,8 +5592,9 @@ private struct LibraryFolderNodeView: View {
             .songLocationReader(songLocation, revision: FolderSongLocationRevision(
                 nodeID: nodeID,
                 indexRevision: folderCache.revision,
-                songOrderRevision: listCache.rowOrderRevision
-            ))
+                songOrderRevision: listCache.rowOrderRevision,
+                catalogRows: folderCache.catalogRows(in: nodeID).map(ObjectIdentifier.init)
+            ), prepare: { folderCache.prefetchLocation(in: nodeID, songID: $0) })
             .onAppear {
                 if let initialLocation, consumedInitialLocationID != initialLocation.id {
                     consumedInitialLocationID = initialLocation.id
@@ -5711,12 +5716,13 @@ private struct LibraryFolderNodeView: View {
     }
 
     private var folderSongRows: some View {
-        ForEach(Array(visibleSongIDs.enumerated()), id: \.element) { index, songID in
+        let ids = visibleSongIDs
+        return ForEach(Array(ids.enumerated()), id: \.element) { index, songID in
             LibraryFolderSongRow(
                 songID: songID,
                 ordinal: index + 1,
-                totalCount: visibleSongIDs.count,
-                orderedIDs: { visibleSongIDs },
+                totalCount: ids.count,
+                orderedIDs: { ids },
                 listCache: listCache,
                 folderCache: folderCache, nodeID: nodeID,
                 selection: selection,
@@ -5981,34 +5987,35 @@ private struct LibraryFolderSongRow: View {
     let selection: SongSelectionModel
     let onPlay: (Song) -> Void
 
-    @ViewBuilder
     var body: some View {
-        // 目录那条路:按页物化的那一行(这一页还没到时先不画,不逐行同步读目录);不在目录那条路上时照原来按 id 取(U9b)。
-        if let model = folderCache.servesFromCatalog
+        let model = folderCache.servesFromCatalog
             ? folderCache.catalogRowModel(in: nodeID, at: ordinal - 1, id: songID)
-            : listCache.rowModel(id: songID, song: library.unobservedVisibleSong(id: songID)) {
-            #if os(iOS)
-            // 时间线与封面的留白、行距由外面的 `SongTimelineStack` 与固定的槽位高度给。
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
-                .padding(.horizontal, appearance == .list ? 8 : 0)
-                .padding(.vertical, appearance == .list ? 5 : 0)
-            #else
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
-                .songSelectable(
-                    songID: songID,
-                    selection: selection,
-                    orderedIDs: orderedIDs,
-                    defaultAction: { onPlay(model.song) }
-                )
+            : listCache.rowModel(id: songID, song: library.unobservedVisibleSong(id: songID))
+        // 分页返回前后只占一个滚动目标；读完后已删除的歌不占位。
+        VStack(spacing: 0) {
+            if let model {
+                #if os(iOS)
+                IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
+                    .padding(.horizontal, appearance == .list ? 8 : 0)
+                    .padding(.vertical, appearance == .list ? 5 : 0)
+                #else
+                IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in
+                    selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) }
+                })
+                .songSelectable(songID: songID, selection: selection, orderedIDs: orderedIDs, defaultAction: { onPlay(model.song) })
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-            #endif
-
-            if appearance == .list {
-                Divider()
-                    .padding(.leading, 72)
+                #endif
+                if appearance == .list { Divider().padding(.leading, 72) }
+            } else if folderCache.catalogRows(in: nodeID)?.isLoadingItem(at: ordinal - 1) == true {
+                SongListCatalogPlaceholderRow()
+                    .padding(.horizontal, appearance == .list ? 8 : 0)
+                    .padding(.vertical, appearance == .list ? 5 : 0)
+                if appearance == .list { Divider().padding(.leading, 72) }
             }
         }
+        .environment(\.defersUncachedRowArtwork, true)
+        .onAppear { folderCache.catalogRows(in: nodeID)?.prefetch(visibleRange: (ordinal - 1)..<ordinal) }
     }
 }
 
@@ -6162,7 +6169,8 @@ private struct IOSCatalogSongListContainer: View, @MainActor Equatable {
             }
             .scrollPosition($scrollPosition, anchor: scrollAnchor)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { positions in
-                guard let top = positions.min() else { return }
+                guard let top = positions.min(), let bottom = positions.max() else { return }
+                catalog.prefetch(visibleRange: top..<(bottom + 1))
                 indexTracker.lastTopPosition = top
                 guard showsIndex else { return }
                 indexTracker.update(railModel.label(containing: top))
@@ -6321,40 +6329,6 @@ private struct IOSCatalogSongListPositionRow: View {
     }
 }
 
-/// 那一页还没从目录取到时的占位行:与歌曲行同样的封面格与两行字高,取到后原地换成歌曲行。
-private struct SongListCatalogPlaceholderRow: View {
-    @Environment(\.songRowStyle) private var rowStyle
-    @Environment(\.songListAppearance) private var appearance
-    @ScaledMetric(relativeTo: .subheadline) private var timelineCardHeight = SongTimelineRowMetrics.timelineCardHeight
-    @ScaledMetric(relativeTo: .subheadline) private var artworkCapsuleHeight = SongTimelineRowMetrics.artworkCapsuleHeight
-
-    var body: some View {
-        Group {
-            switch appearance {
-            case .list:
-                HStack(spacing: rowStyle.artworkSpacing) {
-                    RoundedRectangle(cornerRadius: rowStyle.artworkCornerRadius)
-                        .fill(Color.secondary.opacity(0.12))
-                        .frame(width: rowStyle.artworkSize, height: rowStyle.artworkSize)
-                    VStack(alignment: .leading, spacing: rowStyle.textSpacing) {
-                        Text(verbatim: "Song title placeholder")
-                            .font(rowStyle.titleFont)
-                        Text(verbatim: "Artist placeholder")
-                            .font(rowStyle.subtitleFont)
-                    }
-                    .redacted(reason: .placeholder)
-                    Spacer(minLength: 0)
-                }
-            case .timeline:
-                Color.clear.frame(height: timelineCardHeight)
-            case .artwork:
-                Color.clear.frame(height: artworkCapsuleHeight)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityHidden(true)
-    }
-}
 #endif
 
 private struct SongListToolbarPrincipal: View {

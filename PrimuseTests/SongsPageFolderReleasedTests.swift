@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -130,6 +131,29 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         }
         return picture
     }
+
+    #if os(iOS)
+    func testPlaceholderReservesTheActualTimelineAndArtworkRowHeights() throws {
+        let song = try XCTUnwrap(Self.extra(prefix: "height").first)
+        for width: CGFloat in [280, 390, 640] {
+            for typeSize in [DynamicTypeSize.large, .accessibility1] {
+                func height(_ view: some View) -> CGFloat {
+                    let host = UIHostingController(rootView: view
+                        .environment(\.songTimelineWidth, width)
+                        .environment(\.dynamicTypeSize, typeSize)
+                        .environment(AppServices.shared.sourceManager)
+                        .environment(AppServices.shared.musicLibrary))
+                    return host.sizeThatFits(in: CGSize(width: width, height: 1000)).height
+                }
+                let placeholder = SongListCatalogPlaceholderRow()
+                let timeline = SongTimelineRowContent(song: song, title: song.title, artist: nil, ordinal: 1)
+                let artwork = SongArtworkRowContent(song: song, title: song.title, artist: nil, ordinal: 1)
+                XCTAssertEqual(height(placeholder.environment(\.songListAppearance, .timeline)), height(timeline), accuracy: 0.5)
+                XCTAssertEqual(height(placeholder.environment(\.songListAppearance, .artwork)), height(artwork), accuracy: 0.5)
+            }
+        }
+    }
+    #endif
 
     func testFolderSongsInEveryOrderAndTheirRowsMatchTheLoadedPageWhileReleased() async throws {
         let prefix = "u9b-folders"
