@@ -115,10 +115,9 @@ struct TVHomeSceneRow: View {
                 TVSceneJewelCase(focused: focused, tint: reflectionTint, covers: covers)
                     .modifier(TVHomeFlattened(room: Self.shadowRoom))
             }
-            // 不用通用的粗描边焦点:盒子本身的框变亮、浮起一点,反光就够认出来。
-            .scaleEffect(focused && !reduceMotion ? 1.05 : 1)
-            .offset(y: focused && !reduceMotion ? -4 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: focused)
+            // 不用通用的粗描边焦点:盒子本身的框变亮、平滑微浮起且不纵向跳动。
+            .scaleEffect(focused && !reduceMotion ? 1.045 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: focused ? 0.13 : 0.09), value: focused)
         }
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(verbatim: "\(subtitle), \(count)"))

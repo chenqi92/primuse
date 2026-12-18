@@ -257,9 +257,8 @@ struct TVPlaylistCard: View {
 
     var body: some View {
         let h = compact ? width * 0.68 : width * 0.8
-        TVFocusButton(ring: false,
-                      action: { showsDetail = true }) { focused in
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { showsDetail = true } label: {
                 ZStack {
                     TVPlaylistArtworkView(playlist: playlist, size: width, height: h)
                     if playlist.kind == .smart {
@@ -286,43 +285,47 @@ struct TVPlaylistCard: View {
                     }
                 }
                 .frame(width: width, height: h)
-                .tvCardFocus(focused, radius: TVRadius.cover)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(playlist.name).tvFont(.cardTitle)
-                        .foregroundStyle(TVColor.text).lineLimit(compact ? 1 : 2, reservesSpace: true)
-                    Text(PMString("ext.tv.songsCount", playlist.count)).tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint)
-                }
-                .padding(.top, 12).padding(.horizontal, 2)
-                .frame(width: width, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous))
             }
+            .buttonStyle(.card)
+            .contextMenu {
+                TVDeferredMenuContent {
+                    Button("medley_play_selection", systemImage: "shuffle") {
+                        pendingMedleyIDs = store.medleyPlaylistSongIDs(playlist)
+                    }
+                    .disabled(!store.canPlayMedley(playlist: playlist))
+                    if store.canEditPlaylistDescription(playlist)
+                        || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
+                        Button("library_insight_editor_summary", systemImage: "text.alignleft") {
+                            showsDescription = true
+                        }
+                    }
+                    if playlist.kind == .disliked {
+                        Button("disliked_playlist_hide_from_list", systemImage: "eye.slash") {
+                            UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+                        }
+                    }
+                    let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
+                    if serverEdit || store.canRename(playlist) {
+                        Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
+                            showsRename = true
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel(Text(playlist.name))
+            .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(playlist.name).tvFont(.cardTitle)
+                    .foregroundStyle(TVColor.text).lineLimit(compact ? 1 : 2, reservesSpace: true)
+                Text(PMString("ext.tv.songsCount", playlist.count)).tvFont(.caption)
+                    .foregroundStyle(TVColor.textFaint)
+            }
+            .padding(.top, 12).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
-        .contextMenu {
-            TVDeferredMenuContent {
-                Button("medley_play_selection", systemImage: "shuffle") {
-                    pendingMedleyIDs = store.medleyPlaylistSongIDs(playlist)
-                }
-                .disabled(!store.canPlayMedley(playlist: playlist))
-                if store.canEditPlaylistDescription(playlist)
-                    || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
-                    Button("library_insight_editor_summary", systemImage: "text.alignleft") {
-                        showsDescription = true
-                    }
-                }
-                if playlist.kind == .disliked {
-                    Button("disliked_playlist_hide_from_list", systemImage: "eye.slash") {
-                        UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
-                    }
-                }
-                let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
-                if serverEdit || store.canRename(playlist) {
-                    Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
-                        showsRename = true
-                    }
-                }
-            }
-        }
+        .frame(width: width, alignment: .leading)
         .tvFullScreenCover(isPresented: $showsDetail) {
             TVPlaylistDetailView(playlist: playlist, openPlayer: action)
         }

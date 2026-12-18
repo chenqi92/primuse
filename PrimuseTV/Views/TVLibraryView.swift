@@ -1026,13 +1026,10 @@ struct TVArtistDetailView: View {
                         .tvFont(.body)
                         .foregroundStyle(TVColor.textMuted)
                     TVButtonFlow(spacing: 10) {
-                        TVPillButton(
-                            title: PMString("ext.tv.home.playAll"),
-                            systemImage: "play.fill",
-                            style: .solid,
-                            action: { play(shuffled: false) }
-                        )
+                        TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill",
+                                     style: .solid, action: { play(shuffled: false) })
                         .prefersDefaultFocus(true, in: artistActions)
+                        .tvFocusedSpeculativeWarmStart { _ in artistSongIDs.first }
                         TVPillButton(
                             title: PMString("ext.tv.home.shuffle"),
                             systemImage: "shuffle",
@@ -1537,13 +1534,10 @@ struct TVAlbumDetailView: View {
                 .foregroundStyle(TVColor.textFaint)
                 .padding(.top, 6)
             TVButtonFlow {
-                TVPillButton(
-                    title: String(localized: "play_all"),
-                    systemImage: "play.fill",
-                    style: .solid,
-                    action: { play(songIDs, shuffled: false) }
-                )
+                TVPillButton(title: String(localized: "play_all"), systemImage: "play.fill",
+                             style: .solid, action: { play(songIDs, shuffled: false) })
                 .prefersDefaultFocus(true, in: detailFocus)
+                .tvFocusedSpeculativeWarmStart { _ in songIDs.first }
                 TVPillButton(
                     title: String(localized: "shuffle"),
                     systemImage: "shuffle",
@@ -2059,6 +2053,7 @@ struct TVSongRow: View {
             .padding(.horizontal, 22).padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .background(focused ? TVColor.surfaceStrong : TVColor.card)
+            .tvSpeculativeWarmStart(songID: song.id, active: focused, dwellMilliseconds: 400)
         }
         .contextMenu {
             TVDeferredMenuContent {

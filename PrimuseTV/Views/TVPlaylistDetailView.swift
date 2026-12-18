@@ -22,6 +22,7 @@ struct TVPlaylistDetailView: View {
         let excluded = playlist.kind == .disliked ? [] : store.library.dislikedSongIDs
         TVPlaylistDetailLayout(title: playlist.name, subtitle: description,
                                count: destination == nil ? nil : ids.count,
+                               warmStartSongID: ids.skippingDisliked(excluded).first,
                                retry: failed ? { request += 1 } : nil,
                                play: { shuffled in
             if store.playResolvedQueue(songIDs: ids.skippingDisliked(excluded), shuffled: shuffled, playlistID: playlist.id) {
@@ -160,6 +161,7 @@ private struct TVPlaylistDetailLayout<Artwork: View, Accessory: View, Rows: View
     var title: String
     var subtitle: String
     var count: Int?
+    var warmStartSongID: String? = nil
     var retry: (() -> Void)? = nil
     var play: (Bool) -> Void
     @ViewBuilder var artwork: () -> Artwork
@@ -184,6 +186,7 @@ private struct TVPlaylistDetailLayout<Artwork: View, Accessory: View, Rows: View
                                 TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid) {
                                     play(false)
                                 }
+                                .tvFocusedSpeculativeWarmStart { _ in warmStartSongID }
                                 TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle") { play(true) }
                             }
                             accessory()

@@ -110,27 +110,25 @@ struct TVAlbumCardCaption: View {
 
 struct TVAlbumLidFrame: ViewModifier {
     let style: TVAlbumCardCaptionStyle
-    let focused: Bool
 
     func body(content: Content) -> some View {
         if style == .singleLine {
             content.clipShape(.rect(topLeadingRadius: TVRadius.cover, topTrailingRadius: TVRadius.cover))
         } else {
-            content.tvCardFocus(focused, radius: TVRadius.cover)
+            content.clipShape(RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous))
         }
     }
 }
 
 struct TVAlbumCardFrame: ViewModifier {
     let style: TVAlbumCardCaptionStyle
-    let focused: Bool
 
     func body(content: Content) -> some View {
         if style == .singleLine {
             let shape = RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous)
             content
+                .clipShape(shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-                .tvCardFocus(focused, radius: TVRadius.cover, clips: false)
         } else {
             content
         }

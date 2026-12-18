@@ -389,10 +389,11 @@ struct TVRow<Content: View>: View {
                         HStack(alignment: .top, spacing: 28) { content() }
                     }
                 }
-                // 为首尾卡片的焦点描边和放大保留空间。
+                // 为首尾卡片的系统 `.card` 放大、视差倾角与立体投影保留空间。
                 .padding(.vertical, 30)
                 .padding(.horizontal, 20)
             }
+            .scrollClipDisabled()
         }
     }
 }
@@ -440,6 +441,7 @@ struct TVAlbumCard: View {
     /// 按下打开专辑页时那一下「掀开 CD 盒」(见 `TVJewelCaseMotion`)。
     @State private var casePhase = CasePhase.closed
     @State private var openingTask: Task<Void, Never>?
+    @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let album: TVAlbum
     var width: CGFloat = 240
@@ -461,71 +463,104 @@ struct TVAlbumCard: View {
 
     private enum CasePhase { case closed, ready, open }
 
-    var body: some View {
-        TVFocusButton(ring: false,
-                      action: {
-                          if let onOpen {
-                              openCase(then: onOpen)
-                          } else {
-                              store.play(album: album)
-                              action()
-                          }
-                      },
-                      onFocusChanged: onFocusChanged,
-                      focusBinding: focusBinding,
-                      focusID: focusID) { focused in
-            VStack(alignment: .leading, spacing: 0) {
-                TVAlbumCardArtwork(album: album, width: width, style: captionStyle, focused: focused,
-                                   title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist)
-                    .overlay {
-                        Color.black.opacity(casePhase == .open ? TVJewelCaseMotion.lidShade : 0)
-                    }
-                    .modifier(TVAlbumLidFrame(style: captionStyle, focused: focused))
-                    // 封面就是盒盖:铰链在左边,掀开时右沿朝人转过来,露出底下的盒子和盘。
-                    .rotation3DEffect(
-                        .degrees(casePhase == .open ? TVJewelCaseMotion.lidAngle : 0),
-                        axis: (x: 0, y: 1, z: 0),
-                        anchor: .leading,
-                        perspective: TVJewelCaseMotion.lidPerspective
-                    )
-                    .animation(TVJewelCaseMotion.lid, value: casePhase)
-                    .background {
-                        if casePhase != .closed {
-                            TVJewelCaseInterior(
-                                album: album,
-                                size: width,
-                                discOut: casePhase == .open,
-                                discFace: TVAlbumDiscArtwork.cachedFace(forAlbumID: album.id)
-                            )
-                        }
-                    }
-                TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
-                                   style: captionStyle, width: width)
-            }
-            .frame(width: width, alignment: .leading)
-            .modifier(TVAlbumCardFrame(style: captionStyle, focused: focused))
+    private func performPrimaryAction() {
+        if let onOpen {
+            openCase(then: onOpen)
+        } else {
+            store.play(album: album)
+            action()
         }
-        .contextMenu {
-            TVDeferredMenuContent {
-                if let showsExternalAlbums { Toggle("home_show_preview_albums", isOn: showsExternalAlbums); Divider() }
-                if onOpen != nil {
-                    Button("album_play_whole", systemImage: "play.fill") {
-                        guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) else { return }
-                        action()
+    }
+
+    private var lidArtwork: some View {
+        TVAlbumCardArtwork(album: album, width: width, style: captionStyle, focused: focused,
+                           title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist)
+            .overlay {
+                Color.black.opacity(casePhase == .open ? TVJewelCaseMotion.lidShade : 0)
+            }
+            .modifier(TVAlbumLidFrame(style: captionStyle))
+            // 封面就是盒盖:铰链在左边,掀开时右沿朝人转过来,露出底下的盒子和盘。
+            .rotation3DEffect(
+                .degrees(casePhase == .open ? TVJewelCaseMotion.lidAngle : 0),
+                axis: (x: 0, y: 1, z: 0),
+                anchor: .leading,
+                perspective: TVJewelCaseMotion.lidPerspective
+            )
+            .animation(TVJewelCaseMotion.lid, value: casePhase)
+            .background {
+                if casePhase != .closed {
+                    TVJewelCaseInterior(
+                        album: album,
+                        size: width,
+                        discOut: casePhase == .open,
+                        discFace: TVAlbumDiscArtwork.cachedFace(forAlbumID: album.id)
+                    )
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var albumContextMenu: some View {
+        TVDeferredMenuContent {
+            if let showsExternalAlbums { Toggle("home_show_preview_albums", isOn: showsExternalAlbums); Divider() }
+            if onOpen != nil {
+                Button("album_play_whole", systemImage: "play.fill") {
+                    guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) else { return }
+                    action()
+                }
+                Button("shuffle", systemImage: "shuffle") {
+                    guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: true) else { return }
+                    action()
+                }
+            }
+            Button("medley_play_selection", systemImage: "shuffle") { pendingMedleyIDs = store.songIDs(forAlbum: album.id) }
+                .disabled(!store.canPlayMedley(songIDs: store.songIDs(forAlbum: album.id)))
+            Button("add_to_playlist", systemImage: "text.badge.plus") {
+                pendingPlaylistAdd = TVAddToPlaylistRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
+            }
+            Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
+                pendingRemoval = TVLibraryRemovalRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if captionStyle == .singleLine {
+                Button(action: performPrimaryAction) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        lidArtwork
+                        TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
+                                           style: captionStyle, width: width)
                     }
-                    Button("shuffle", systemImage: "shuffle") {
-                        guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: true) else { return }
-                        action()
+                    .frame(width: width, alignment: .leading)
+                    .modifier(TVAlbumCardFrame(style: captionStyle))
+                }
+                .buttonStyle(.card)
+                .focused($focused)
+                .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
+                .onChange(of: focused) { _, value in onFocusChanged(value) }
+                .tvSpeculativeWarmStart(
+                    songID: onOpen == nil ? store.albumPlaybackSongIDs(album.id).first : nil,
+                    active: focused && onOpen == nil,
+                    dwellMilliseconds: TVSpeculativeWarmStartCoordinator.cardDwellMilliseconds
+                )
+                .contextMenu { albumContextMenu }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button(action: performPrimaryAction) {
+                        lidArtwork
                     }
+                    .buttonStyle(.card)
+                    .focused($focused)
+                    .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
+                    .onChange(of: focused) { _, value in onFocusChanged(value) }
+                    .contextMenu { albumContextMenu }
+
+                    TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
+                                       style: captionStyle, width: width)
                 }
-                Button("medley_play_selection", systemImage: "shuffle") { pendingMedleyIDs = store.songIDs(forAlbum: album.id) }
-                    .disabled(!store.canPlayMedley(songIDs: store.songIDs(forAlbum: album.id)))
-                Button("add_to_playlist", systemImage: "text.badge.plus") {
-                    pendingPlaylistAdd = TVAddToPlaylistRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
-                }
-                Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
-                    pendingRemoval = TVLibraryRemovalRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
-                }
+                .frame(width: width, alignment: .leading)
             }
         }
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
@@ -584,275 +619,44 @@ struct TVSongCard: View {
 
     var body: some View {
         let album = store.albumOf(song)
-        TVFocusButton(ring: false,
-                      action: { store.play(song); action() }) { focused in
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                store.play(song)
+                action()
+            } label: {
                 TVArtworkView(coverKey: album?.id ?? "", artist: album?.artist ?? song.artist,
                               album: album?.title ?? "", songID: song.id, coverRef: song.coverRef,
                               tint: album?.tint ?? TVColor.brand,
                               tint2: album?.tint2 ?? .black, glyph: album?.glyph ?? "♪", size: width)
-                    .tvCardFocus(focused, radius: TVRadius.cover)
-                VStack(alignment: .leading, spacing: 6) {
-                    if let reason {
-                        Label(reason, systemImage: "sparkles")
-                            .tvFont(.caption, weight: .semibold)
-                            .foregroundStyle(TVColor.brand)
-                            .lineLimit(1, reservesSpace: true)
-                            .opacity(reason.isEmpty ? 0 : 1)
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if let ordinal {
-                            TVSongOrdinal(number: ordinal, largestNumber: ordinal)
-                        }
-                        Text(verbatim: song.title).tvFont(.cardTitle)
-                            .foregroundStyle(TVColor.text).lineLimit(2, reservesSpace: true)
-                    }
-                    Text(song.artist).tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint).lineLimit(1)
-                }
-                .padding(.top, 12).padding(.horizontal, 2)
-                .frame(width: width, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous))
             }
+            .buttonStyle(.card)
+            .tvFocusedSpeculativeWarmStart(dwellMilliseconds: TVSpeculativeWarmStartCoordinator.cardDwellMilliseconds) { _ in song.id }
+            .accessibilityLabel(Text(verbatim: song.title))
+            .accessibilityValue(Text(song.artist))
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let reason {
+                    Label(reason, systemImage: "sparkles")
+                        .tvFont(.caption, weight: .semibold)
+                        .foregroundStyle(TVColor.brand)
+                        .lineLimit(1, reservesSpace: true)
+                        .opacity(reason.isEmpty ? 0 : 1)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let ordinal {
+                        TVSongOrdinal(number: ordinal, largestNumber: ordinal)
+                    }
+                    Text(verbatim: song.title).tvFont(.cardTitle)
+                        .foregroundStyle(TVColor.text).lineLimit(2, reservesSpace: true)
+                }
+                Text(song.artist).tvFont(.caption)
+                    .foregroundStyle(TVColor.textFaint).lineLimit(1)
+            }
+            .padding(.top, 12).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
-    }
-}
-
-// MARK: - 电台卡片
-
-struct TVRadioStationCard: View {
-    @Environment(TVStore.self) private var store
-    let station: RadioStation
-    var width: CGFloat = 220
-    /// 卡片所在那一排 / 那一格实际显示的台(首页只放前几个,资料库可能按文件夹筛过)。
-    /// 长按菜单的首尾判断和挪动都只在它们之间算;不给就按电视上的全部电台。
-    var siblingIDs: [String]? = nil
-    /// 持有这一排卡片的父视图的焦点绑定(按电台 id),删除后由父视图把焦点交给邻居。
-    var focusBinding: FocusState<String?>.Binding? = nil
-    /// 长按「删除」:确认弹层由持有这一排的父视图弹(`TVRadioDeleteConfirmationHost`)。
-    /// 确认后这张卡片就不在了,挂在卡片自己身上的弹层没人接得住焦点。
-    let onDelete: (RadioStation) -> Void
-    /// 重命名面板弹出 / 关闭。只报给 TVRoot 登记,关闭后系统自己把焦点还给这张卡片。
-    var onModalPresentationChanged: (Bool) -> Void = { _ in }
-    var onFocusChanged: (Bool) -> Void = { _ in }
-    var action: () -> Void = {}
-    @State private var showsRename = false
-
-    private var isFirstInRow: Bool {
-        guard let siblingIDs else { return store.radioStations.first?.id == station.id }
-        return siblingIDs.first == station.id
-    }
-
-    private var isLastInRow: Bool {
-        guard let siblingIDs else { return store.radioStations.last?.id == station.id }
-        return siblingIDs.last == station.id
-    }
-
-    var body: some View {
-        TVFocusButton(
-            ring: false, action: play, onFocusChanged: onFocusChanged,
-            focusBinding: focusBinding, focusID: station.id
-        ) { focused in
-            VStack(alignment: .leading, spacing: 0) {
-                TVRadioArtworkView(station: station, size: width, radius: TVRadius.cover, store: store)
-                    .tvCardFocus(focused, radius: TVRadius.cover)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(station.name)
-                        .tvFont(.cardTitle)
-                        .foregroundStyle(TVColor.text)
-                        .lineLimit(2, reservesSpace: true)
-                    Text(verbatim: store.radioSubtitle(for: station))
-                        .tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint)
-                        .lineLimit(1)
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 2)
-                .frame(width: width, alignment: .leading)
-            }
-            .frame(width: width, alignment: .leading)
-        }
-        // 长按:音乐源镜像的台由服务端管理,只给播放。
-        .contextMenu {
-            Button(action: play) {
-                Label(PMString("ext.tv.radio.play"), systemImage: "play.fill")
-            }
-            if store.canManageRadioStation(station) {
-                // 首页那排最后一张卡不给「向后移」:挪出前几个就不在首页了,焦点会掉回顶栏。
-                let isFirst = isFirstInRow
-                let isLast = isLastInRow
-                if !isFirst {
-                    Button {
-                        store.moveRadioStation(id: station.id, by: -1, within: siblingIDs)
-                    } label: {
-                        Label(PMString("ext.tv.radio.moveEarlier"), systemImage: "arrow.backward")
-                    }
-                }
-                if !isLast {
-                    Button {
-                        store.moveRadioStation(id: station.id, by: 1, within: siblingIDs)
-                    } label: {
-                        Label(PMString("ext.tv.radio.moveLater"), systemImage: "arrow.forward")
-                    }
-                }
-                if !isFirst {
-                    Button {
-                        store.moveRadioStationToTop(id: station.id, within: siblingIDs)
-                    } label: {
-                        Label(PMString("ext.tv.radio.moveToTop"), systemImage: "arrow.up.to.line")
-                    }
-                }
-                // 订阅来的台名字归清单管,改了下次刷新也会被还原。
-                if !station.isSubscribed {
-                    Button {
-                        showsRename = true
-                    } label: {
-                        Label(PMString("ext.tv.radio.rename"), systemImage: "pencil")
-                    }
-                }
-                Button(role: .destructive) {
-                    onDelete(station)
-                } label: {
-                    Label(PMString("ext.tv.radio.delete"), systemImage: "trash")
-                }
-            }
-        }
-        .tvFullScreenCover(isPresented: $showsRename) {
-            TVRadioRenameView(station: station)
-                .environment(store)
-        }
-        .onChange(of: showsRename) { _, shows in onModalPresentationChanged(shows) }
-        .onDisappear {
-            if showsRename { onModalPresentationChanged(false) }
-        }
-    }
-
-    private func play() {
-        TVSiriMediaInteractionDonor.donate(station: station)
-        store.play(station)
-        action()
-    }
-}
-
-struct TVRadioArtworkView: View {
-    let station: RadioStation
-    let size: CGFloat
-    var radius: CGFloat = TVRadius.cover
-    /// 按值传入,不读 `@Environment`:这个视图挂在带 `.contextMenu` 的按钮 label 里,
-    /// 那种位置可能被系统挪到独立的宿主里渲染,读环境对象会直接崩。
-    let store: TVStore
-
-    @State private var logo: UIImage?
-
-    /// 缩略图的目标像素(电视 4K 是 2 倍屏)。
-    private var pixelSize: Int { max(1, Int((size * 2).rounded(.up))) }
-
-    /// 台标来源、音乐源与凭据、显示尺寸任何一样变了都重新取图:冷启动后凭据才到、
-    /// 在电视上改了凭据,占位卡片不用重建就会补上台标。普通电台和没有封面引用的
-    /// 镜像台指纹恒为 0,不观察音乐源相关的状态。
-    private var loadKey: Int {
-        var hasher = Hasher()
-        hasher.combine(TVRadioLogoLoader.identity(for: station))
-        hasher.combine(store.radioLogoSourceFingerprint(for: station))
-        hasher.combine(pixelSize)
-        return hasher.finalize()
-    }
-
-    var body: some View {
-        Group {
-            if let logo {
-                Image(uiImage: logo)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                TVRadioPlaceholderArtwork()
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(TVColor.cardBorder, lineWidth: 1)
-        }
-        // 换 key 时 `.task(id:)` 会取消旧任务,过期结果靠 `Task.isCancelled` 丢弃。
-        .task(id: loadKey) {
-            let targetPixels = pixelSize
-            let data = await TVRadioLogoLoader.data(for: station) { [store] id in
-                store.radioLogoSourceContext(sourceID: id)
-            }
-            guard !Task.isCancelled else { return }
-            guard let data else {
-                logo = nil
-                return
-            }
-            let decoded = await Task.detached(priority: .utility) {
-                TVRadioLogoLoader.thumbnail(from: data, maxPixelSize: targetPixels)
-            }.value
-            guard !Task.isCancelled else { return }
-            logo = decoded
-        }
-    }
-}
-
-private struct TVRadioPlaceholderArtwork: View {
-    var body: some View {
-        GeometryReader { proxy in
-            let side = max(min(proxy.size.width, proxy.size.height), 1)
-
-            ZStack {
-                TVColor.brandSecondary
-
-                LinearGradient(
-                    colors: [TVColor.brand.opacity(0.84), TVColor.brand.opacity(0.10)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                Circle()
-                    .stroke(.white.opacity(0.10), lineWidth: max(1, side * 0.008))
-                    .frame(width: side * 0.82, height: side * 0.82)
-
-                Circle()
-                    .stroke(.white.opacity(0.14), lineWidth: max(1, side * 0.009))
-                    .frame(width: side * 0.58, height: side * 0.58)
-
-                Image(systemName: "radio.fill")
-                    .font(.system(size: side * 0.31, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
-// MARK: - 艺术家卡片(圆形)
-
-struct TVArtistCard: View {
-    let artist: TVArtist
-    var size: CGFloat = 180
-    var action: () -> Void = {}
-    var onFocusChanged: (Bool) -> Void = { _ in }
-    /// 父视图的焦点绑定(见 `TVFocusButton`):回到资料库时把焦点放回上次那张卡片。
-    var focusBinding: FocusState<String?>.Binding? = nil
-    var focusID: String? = nil
-    /// 名字最多几行,并且留足这几行的高度:资料库艺人墙是一行。
-    var nameLineLimit = 2
-
-    var body: some View {
-        TVFocusButton(ring: false, action: action, onFocusChanged: onFocusChanged,
-                      focusBinding: focusBinding, focusID: focusID) { focused in
-            VStack(spacing: 12) {
-                TVArtistArtworkView(artist: artist, size: size)
-                    .tvCardFocus(focused, radius: size / 2)
-                Text(artist.name).tvFont(.cardTitle)
-                    .foregroundStyle(TVColor.text)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(nameLineLimit, reservesSpace: true)
-                    .frame(width: size + 32)
-            }
-        }
-        .accessibilityLabel(Text(artist.name))
-        .accessibilityValue(Text(PMString("ext.tv.search.artistMeta", artist.songCount)))
+        .frame(width: width, alignment: .leading)
     }
 }
 

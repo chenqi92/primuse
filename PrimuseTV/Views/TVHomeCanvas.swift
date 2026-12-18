@@ -35,27 +35,297 @@ struct TVHomeGenreRow: View {
     static let limit = 12
     let genres: [LibraryGenre]
     let links: TVHomeLinks
+    var style: TVHomeStyle = .classic
+    var covers: [String: [TVSong]] = [:]
 
     var body: some View {
-        TVRow(label: String(localized: "tab_genres"), rule: true) {
+        let classic = style == .classic
+        TVRow(label: String(localized: "tab_genres"), rule: classic) {
             ForEach(genres.prefix(Self.limit)) { genre in
                 let choice = TVHomeLayout.genre(genre)
                 let id = "home.genre." + genre.id
-                TVFocusButton(radius: 20, scale: 1.04, lift: 4, action: {
+                let songs = covers[genre.id] ?? []
+                TVFocusButton(radius: classic ? 20 : 24, scale: 1.04, lift: 4, action: {
                     links.open(.category(choice.source(), title: genre.name, sort: .recentlyAdded, play: false), id)
                 }, focusBinding: links.focus, focusID: id) { _ in
-                    TVHomeColorTile(title: genre.name, subtitle: PMString("ext.tv.songsCount", genre.songCount),
-                                    icon: choice.icon, tint: Color(hex: choice.tintHex))
-                        .frame(width: 330)
+                    if classic {
+                        TVHomeColorTile(title: genre.name, subtitle: PMString("ext.tv.songsCount", genre.songCount),
+                                        icon: choice.icon, tint: Color(hex: choice.tintHex))
+                            .frame(width: 330)
+                    } else {
+                        TVHomeGenreCollageTile(
+                            title: genre.name,
+                            subtitle: PMString("ext.tv.songsCount", genre.songCount),
+                            icon: choice.icon,
+                            tint: Color(hex: choice.tintHex),
+                            songs: songs
+                        )
+                        .frame(width: 396)
+                    }
                 }
             }
             if genres.count > Self.limit {
-                TVFocusButton(radius: 20, scale: 1.04, lift: 4, action: {
+                TVFocusButton(radius: classic ? 20 : 24, scale: 1.04, lift: 4, action: {
                     links.open(.genres, "home.genres.all")
                 }, focusBinding: links.focus, focusID: "home.genres.all") { _ in
                     TVHomeColorTile(title: String(localized: "see_all"), subtitle: String(localized: "tab_genres"),
-                                    icon: "square.grid.2x2", tint: TVColor.brand).frame(width: 330)
+                                    icon: "square.grid.2x2", tint: TVColor.brand)
+                        .frame(width: classic ? 330 : 320, height: classic ? 162 : 212)
                 }
+            }
+        }
+    }
+}
+
+/// 新模式下的无边框三封面流派拼贴宽卡：取该流派真实代表作拼成右出血三联画幅
+private struct TVHomeGenreCollageTile: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let tint: Color
+    let songs: [TVSong]
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            LinearGradient(
+                colors: [tint, tint.opacity(0.66), Color(hex: "#0d0e15")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .background(.black)
+
+            if songs.isEmpty {
+                Image(systemName: icon)
+                    .font(.system(size: 112, weight: .bold))
+                    .rotationEffect(.degrees(-12))
+                    .opacity(0.20)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 18)
+            } else {
+                collageArtwork(width: 244, height: 212)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .white.opacity(0.64), location: 0.36),
+                        .init(color: .white, location: 0.72)
+                    ], startPoint: .leading, endPoint: .trailing))
+            }
+
+            LinearGradient(
+                colors: [.black.opacity(0.38), .black.opacity(0.72)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.86))
+                Spacer(minLength: 0)
+                Text(verbatim: title)
+                    .tvFont(.cardTitle, weight: .bold)
+                    .lineLimit(2)
+                Text(verbatim: subtitle)
+                    .tvFont(.caption)
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(1)
+            }
+            .shadow(color: .black.opacity(0.36), radius: 5, y: 2)
+            .padding(24)
+            .frame(width: 252, alignment: .leading)
+        }
+        .foregroundStyle(.white)
+        .frame(height: 212)
+        .clipShape(.rect(cornerRadius: 24))
+    }
+
+    @ViewBuilder
+    private func collageArtwork(width: CGFloat, height: CGFloat) -> some View {
+        if songs.count == 1 {
+            TVBorderlessArtwork(song: songs[0], width: width, height: height)
+        } else {
+            let gap: CGFloat = 3
+            let leftW = (width * 0.60).rounded(.down)
+            let rightW = max(1, width - leftW - gap)
+            HStack(spacing: gap) {
+                TVBorderlessArtwork(song: songs[0], width: leftW, height: height)
+                if songs.count >= 3 {
+                    let halfH = ((height - gap) / 2).rounded(.down)
+                    VStack(spacing: gap) {
+                        TVBorderlessArtwork(song: songs[1], width: rightW, height: halfH)
+                        TVBorderlessArtwork(song: songs[2], width: rightW, height: max(1, height - halfH - gap))
+                    }
+                } else {
+                    TVBorderlessArtwork(song: songs[1], width: rightW, height: height)
+                }
+            }
+            .frame(width: width, height: height)
+            .clipped()
+        }
+    }
+}
+
+/// 智能推荐模式专属：双排紧凑声轨拼接墙（无框封面左贴齐 + 序号/曲名/格式胶囊）
+struct TVHomeRecentTrackWall: View {
+    let label: String
+    let songs: [TVSong]
+    let focusBinding: FocusState<String?>.Binding
+    let cardID: (String) -> String
+    let openPlayer: () -> Void
+
+    @Environment(TVStore.self) private var store
+
+    var body: some View {
+        let displayed = Array(songs.prefix(14))
+        let rowsCount = displayed.count >= 4 ? 2 : 1
+        VStack(alignment: .leading, spacing: 18) {
+            Text(label)
+                .tvFont(.sectionTitle)
+                .foregroundStyle(TVColor.text)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHGrid(
+                    rows: Array(repeating: GridItem(.fixed(118), spacing: 20), count: rowsCount),
+                    spacing: 24
+                ) {
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, song in
+                        trackTile(song: song, ordinal: index + 1, allIDs: displayed.map(\.id))
+                    }
+                }
+                .padding(.vertical, 18)
+                .padding(.horizontal, 14)
+            }
+            .scrollClipDisabled()
+        }
+        .focusSection()
+    }
+
+    private func trackTile(song: TVSong, ordinal: Int, allIDs: [String]) -> some View {
+        let id = cardID(song.id)
+        return TVFocusButton(
+            radius: 20,
+            scale: 1.03,
+            lift: 2,
+            action: {
+                if store.play(song, in: allIDs) {
+                    openPlayer()
+                }
+            },
+            focusBinding: focusBinding,
+            focusID: id
+        ) { focused in
+            HStack(spacing: 18) {
+                TVBorderlessArtwork(song: song, width: 118, height: 118)
+
+                Text(verbatim: String(format: "%02d", ordinal))
+                    .tvFont(.caption, weight: .bold)
+                    .monospacedDigit()
+                    .foregroundStyle(focused ? TVColor.onFocusFill.opacity(0.65) : TVColor.textGhost)
+                    .frame(width: 34, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: song.title)
+                        .tvFont(.cardTitle, weight: .semibold)
+                        .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
+                        .lineLimit(1)
+                    HStack(spacing: 10) {
+                        Text(verbatim: song.artist)
+                            .tvFont(.caption)
+                            .foregroundStyle(focused ? TVColor.onFocusFill.opacity(0.76) : TVColor.textMuted)
+                            .lineLimit(1)
+                        if !song.format.isEmpty {
+                            Text(verbatim: song.format.uppercased())
+                                .tvFont(.meta, weight: .bold)
+                                .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.textMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(
+                                    (focused ? TVColor.onFocusFill : TVColor.text).opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .fixedSize()
+                        }
+                    }
+                }
+                Spacer(minLength: 10)
+            }
+            .padding(.trailing, 20)
+            .frame(width: 472, height: 118)
+            .background(focused ? TVColor.focusFill : TVColor.cardElev)
+            .clipShape(.rect(cornerRadius: 20))
+        }
+        .tvSpeculativeWarmStart(songID: song.id, active: focusBinding.wrappedValue == id)
+    }
+}
+
+/// 新模式下「最近添加」排首位的无边框三专辑拼接起播海报卡
+struct TVHomeRecentAddedCollageCard: View {
+    let albums: [TVAlbum]
+    let focusBinding: FocusState<String?>.Binding
+    let focusID: String
+    let action: () -> Void
+
+    var body: some View {
+        let preview = Array(albums.prefix(3))
+        let tint = preview.first?.tint ?? TVColor.brand
+        VStack(alignment: .leading, spacing: 0) {
+            TVFocusButton(
+                radius: 22,
+                scale: 1.045,
+                lift: 4,
+                action: action,
+                focusBinding: focusBinding,
+                focusID: focusID
+            ) { _ in
+                ZStack(alignment: .bottomLeading) {
+                    LinearGradient(
+                        colors: [tint.opacity(0.85), Color(hex: "#12131c")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    if preview.count >= 3 {
+                        HStack(spacing: 3) {
+                            TVBorderlessArtwork(album: preview[0], width: 214, height: 240)
+                            VStack(spacing: 3) {
+                                TVBorderlessArtwork(album: preview[1], width: 143, height: 118)
+                                TVBorderlessArtwork(album: preview[2], width: 143, height: 119)
+                            }
+                        }
+                    } else if let first = preview.first {
+                        TVBorderlessArtwork(album: first, width: 360, height: 240)
+                    }
+
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.12), location: 0.0),
+                            .init(color: .black.opacity(0.45), location: 0.50),
+                            .init(color: .black.opacity(0.90), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 48, height: 48)
+                            .background(.white, in: Circle())
+                        Spacer(minLength: 0)
+                        Text(String(localized: "home_play_recently_added"))
+                            .tvFont(.cardTitle, weight: .bold)
+                            .lineLimit(1)
+                        Text(String(localized: "home_play_recently_added_subtitle"))
+                            .tvFont(.caption)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(1)
+                    }
+                    .padding(22)
+                }
+                .foregroundStyle(.white)
+                .frame(width: 360, height: 240)
+                .clipShape(.rect(cornerRadius: 22))
             }
         }
     }
@@ -437,6 +707,195 @@ private struct TVHomeCell: View {
                 Image(systemName: icon).font(.system(size: size * 0.42)).foregroundStyle(.white)
                     .frame(width: size, height: size).background(tint.gradient, in: .rect(cornerRadius: 14))
             }
+        }
+    }
+}
+
+// MARK: - 经典首页杂志刊头与主视觉
+
+struct TVHomeClassicMasthead: View {
+    let issueDate: String
+    @Binding var layoutRawValue: String
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 24) {
+            Text(verbatim: "PRIMUSE")
+                .tvFont(size: 28, weight: .black, design: .serif, relativeTo: .title3)
+                .tracking(7)
+                .foregroundStyle(TVColor.text)
+            Rectangle()
+                .fill(TVColor.text.opacity(0.28))
+                .frame(height: 1)
+            Text(verbatim: issueDate)
+                .tvFont(.meta, weight: .semibold)
+                .tracking(1.4)
+                .foregroundStyle(TVColor.textMuted)
+                .lineLimit(1)
+                .fixedSize()
+            TVHomeSchemePicker(rawValue: $layoutRawValue, onEdit: onOpenSettings)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct TVHomeClassicHeroView: View {
+    let snap: TVHomeHeroSnapshot
+    let issueDate: String
+    let ambientTint: Color
+    let artworkSize: CGFloat
+    @Binding var layoutRawValue: String
+    let onOpenSettings: () -> Void
+    let openPlayer: () -> Void
+
+    @Environment(TVStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TVHomeClassicMasthead(
+                issueDate: issueDate,
+                layoutRawValue: $layoutRawValue,
+                onOpenSettings: onOpenSettings
+            )
+            HStack(alignment: .center, spacing: 64) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 14) {
+                        Capsule()
+                            .fill(ambientTint)
+                            .frame(width: 36, height: 5)
+                        Text(snap.eyebrow.uppercased())
+                            .tvFont(.eyebrow, weight: .bold)
+                            .tracking(3)
+                            .foregroundStyle(TVColor.text.opacity(0.86))
+                            .lineLimit(1)
+                    }
+                    Text(snap.hero.title)
+                        .tvFont(size: 76, weight: .bold, design: .serif, relativeTo: .largeTitle)
+                        .tracking(-1)
+                        .foregroundStyle(TVColor.text)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+                        .padding(.top, 18)
+                    if !snap.hero.artist.isEmpty {
+                        Text(snap.hero.artist)
+                            .tvFont(size: 34, weight: .medium, relativeTo: .title3)
+                            .foregroundStyle(TVColor.textMuted)
+                            .lineLimit(1)
+                            .padding(.top, 10)
+                    }
+                    if let heroReason = snap.reason {
+                        pullQuote(heroReason)
+                            .padding(.top, 26)
+                    }
+                    factStrip
+                        .padding(.top, snap.reason == nil ? 22 : 24)
+                    heroButtons
+                        .padding(.top, 30)
+                }
+                Spacer(minLength: 0)
+                heroArtwork
+                    .shadow(color: .black.opacity(0.5), radius: 36, y: 18)
+            }
+            .padding(.top, 34)
+            .focusSection()
+        }
+        .frame(minHeight: 420)
+        .padding(.bottom, 10)
+    }
+
+    private func pullQuote(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: "\u{201C}")
+                .tvFont(size: 72, weight: .bold, design: .serif, relativeTo: .largeTitle)
+                .foregroundStyle(ambientTint)
+                .accessibilityHidden(true)
+            Text(verbatim: text)
+                .tvFont(size: 30, design: .serif, relativeTo: .body)
+                .foregroundStyle(TVColor.text.opacity(0.9))
+                .lineSpacing(4)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 820, alignment: .leading)
+    }
+
+    private var factStrip: some View {
+        HStack(spacing: 20) {
+            ForEach(Array(snap.facts(store: store).enumerated()), id: \.offset) { index, fact in
+                if index > 0 {
+                    Rectangle()
+                        .fill(TVColor.text.opacity(0.26))
+                        .frame(width: 1, height: 24)
+                }
+                Text(verbatim: fact)
+                    .tvFont(.caption, weight: .semibold)
+                    .tracking(0.6)
+                    .monospacedDigit()
+                    .foregroundStyle(TVColor.textMuted)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var heroButtons: some View {
+        TVButtonFlow(spacing: 16, lineSpacing: 16) {
+            if let heroAlbum = snap.heroAlbum, snap.albumPick != nil {
+                TVPillButton(title: String(localized: "album_pick_play"), systemImage: "play.fill", style: .solid,
+                             action: {
+                                 if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(heroAlbum.id), shuffled: false) {
+                                     openPlayer()
+                                 }
+                             })
+                TVPillButton(title: String(localized: "album_pick_another"), systemImage: "arrow.triangle.2.circlepath",
+                             action: { AlbumRecommendationService.shared.showAnother() })
+                    .disabled(!AlbumRecommendationService.shared.canShowAnother)
+                TVFocusButton(radius: 14, scale: 1.04, lift: 6, action: {
+                    guard let pick = snap.albumPick else { return }
+                    AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
+                }) { focused in
+                    Image(systemName: "hand.thumbsdown")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
+                        .frame(width: 36, height: 36)
+                        .padding(18)
+                        .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
+                }
+                .accessibilityLabel(Text("album_pick_dismiss"))
+            } else {
+                TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid,
+                             action: { if store.playAll(shuffle: false) { openPlayer() } })
+            }
+            TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
+                         action: { if store.playAll(shuffle: true) { openPlayer() } })
+            TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
+        }
+    }
+
+    @ViewBuilder
+    private var heroArtwork: some View {
+        if let heroAlbum = snap.heroAlbum {
+            TVArtworkView(album: heroAlbum, size: artworkSize, radius: 10)
+        } else if let heroSong = snap.heroSong {
+            TVArtworkView(
+                coverKey: "",
+                artist: heroSong.artist,
+                album: "",
+                songID: heroSong.id,
+                coverRef: heroSong.coverRef,
+                tint: snap.hero.tint,
+                tint2: snap.hero.tint2,
+                glyph: snap.hero.glyph,
+                size: artworkSize,
+                radius: 10
+            )
+        } else {
+            TVMusicPlaceholder(
+                tint: snap.hero.tint,
+                tint2: snap.hero.tint2,
+                size: artworkSize,
+                radius: 10
+            )
         }
     }
 }

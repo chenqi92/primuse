@@ -82,8 +82,6 @@ struct TVSourcesView: View {
                     // 本机移除的个数也一次取齐,不在每一行里各扫一遍排除表。
                     let localRemovalCounts = store.songsRemovedFromThisDeviceCounts()
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(PMString("ext.tv.sources.eyebrow"))
-                            .tvFont(.caption, weight: .medium).foregroundStyle(TVColor.textMuted)
                         Text(PMString("ext.tv.sources.title", sources.count))
                             .tvFont(.pageTitle).foregroundStyle(TVColor.text)
                             .padding(.bottom, 22)
@@ -791,7 +789,16 @@ private extension LANSettingsCategory {
     }
 }
 
-private struct TVSourceRow: View {
+struct TVSourceRow: View {
+    static func subtitleText(for source: TVSource) -> String {
+        let typeName = MusicSourceType(rawValue: source.type)?.displayName ?? source.type.uppercased()
+        if source.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare(typeName.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
+            return PMString("ext.tv.songsCount", source.songs)
+        }
+        return PMString("ext.tv.sources.typeSongs", typeName, TVFmt.count(source.songs))
+    }
+
     let source: TVSource
     var testing: Bool = false
     var canEdit = false
@@ -826,25 +833,13 @@ private struct TVSourceRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source.name).tvFont(.rowTitle)
                         .foregroundStyle(TVColor.text).lineLimit(1)
-                    Text(PMString(
-                        "ext.tv.sources.typeSongs",
-                        MusicSourceType(rawValue: source.type)?.displayName ?? source.type.uppercased(),
-                        TVFmt.count(source.songs)
-                    ))
+                    Text(Self.subtitleText(for: source))
                         .tvFont(.caption, design: .monospaced)
                         .foregroundStyle(TVColor.textFaint)
                     if let availabilityNote = source.availabilityNote {
                         Label(availabilityNote, systemImage: "clock.badge.exclamationmark")
                             .tvFont(.meta, weight: .semibold)
                             .foregroundStyle(TVColor.warn)
-                    }
-                    if source.needsInitialScan {
-                        Label(
-                            PMString("ext.tv.sources.continueInitialScan"),
-                            systemImage: "arrow.triangle.2.circlepath"
-                        )
-                        .tvFont(.meta, weight: .semibold)
-                        .foregroundStyle(TVColor.warn)
                     }
                     // 服务端少了的歌为什么还在、还要扫几次;能改成立即移除的写明在长按菜单里。
                     if let hold = catalogDeletionHold {

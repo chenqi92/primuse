@@ -390,14 +390,24 @@ enum TVFmt {
         return "\(m):\(String(format: "%02d", r))"
     }
     static func count(_ n: Int, locale: Locale = .autoupdatingCurrent) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.locale = locale
-        return f.string(from: NSNumber(value: n)) ?? "\(n)"
+        n.formatted(.number.locale(locale))
     }
 }
 
 // MARK: - 焦点高亮
+
+enum TVFocusScale {
+    static let base: CGFloat = 1.04
+    /// 标准控件与宽列表行聚焦时的总扩张上限（单侧约 8pt），避免宽行按固定百分比横向暴涨。
+    static let maxExpansion: CGFloat = 16
+
+    static func scale(requested: CGFloat, for size: CGSize) -> CGFloat {
+        guard requested > 1.001 else { return 1 }
+        let longest = max(size.width, size.height)
+        guard longest.isFinite, longest > 0 else { return min(requested, base) }
+        return min(requested, 1 + maxExpansion / longest)
+    }
+}
 
 private struct TVFocusRingModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -421,28 +431,35 @@ private struct TVFocusRingModifier: ViewModifier {
     }
 
     private func ring<S: InsettableShape>(_ content: Content, shape: S) -> some View {
-        Group {
+        let motion: Animation? = reduceMotion ? nil : .easeOut(duration: focused ? 0.13 : 0.09)
+        return Group {
             if clips { content.clipShape(shape) } else { content }
         }
             .overlay {
                 shape.strokeBorder(accent, lineWidth: focused ? (prominent ? 4 : 3) : 0)
             }
-            .shadow(color: focused ? TVColor.focusShadow.opacity(prominent ? 0.9 : 0.65) : TVColor.cardShadow,
-                    radius: focused ? (prominent ? 24 : 14) : 8, x: 0, y: focused ? (prominent ? 14 : 6) : 4)
-            .scaleEffect(focused && !reduceMotion ? min(scale, prominent ? TVFocusEmphasis.cardScale : 1.06) : 1)
-            .offset(y: focused && !reduceMotion ? -min(lift, prominent ? TVFocusEmphasis.cardLift : 4) : 0)
-            // 封面卡片的描边挂在封面上、标题在它下面:抬高封面会让它的阴影盖住自己的标题,
-            // 放大后也碰不到相邻卡片,所以不抬。
+            .shadow(color: focused ? TVColor.focusShadow.opacity(prominent ? 0.85 : 0.55) : TVColor.cardShadow,
+                    radius: focused ? (prominent ? 20 : 12) : 8, x: 0, y: focused ? (prominent ? 10 : 5) : 4)
+            .visualEffect { view, proxy in
+                let factor: CGFloat
+                if !focused || reduceMotion {
+                    factor = 1
+                } else if prominent {
+                    factor = min(scale, TVFocusEmphasis.cardScale)
+                } else {
+                    factor = TVFocusScale.scale(requested: scale, for: proxy.size)
+                }
+                return view.scaleEffect(factor)
+            }
             .zIndex(focused && !prominent ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: focused)
+            .animation(motion, value: focused)
     }
 }
 
-/// 封面卡片(专辑、歌曲、电台、艺人)的焦点:放大和浮起都比按钮多一档,描边更粗、
-/// 阴影更深。墙上一排排封面长得差不多,只放大 4% 远看分不出哪张被选中。
+/// 封面卡片(专辑、歌曲、电台、艺人)的焦点参数（圆形头像及回退态使用；方形/长方形封面已统一切至系统 `.card` 视差）。
 enum TVFocusEmphasis {
-    static let cardScale: CGFloat = 1.08
-    static let cardLift: CGFloat = 6
+    static let cardScale: CGFloat = 1.06
+    static let cardLift: CGFloat = 0
 }
 
 extension View {
@@ -500,6 +517,38 @@ extension View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: bottom)
             }
+        }
+    }
+
+    /// 圆形艺术家头像专用焦点：不套系统 `.card` 方形框，按纯圆无上跳阻尼放大并亮出光环。
+    func tvCircularCardFocus(_ focused: Bool, size: CGFloat) -> some View {
+        modifier(TVFocusRingModifier(
+            focused: focused,
+            radius: size / 2,
+            capsule: false,
+            accent: TVColor.focusRing,
+            scale: TVFocusEmphasis.cardScale,
+            lift: 0,
+            prominent: true,
+            clips: true
+        ))
+    }
+
+    /// 纯色背景上的滚动上下沿淡出：用同底色渐变盖住边缘，避免 `.mask` 在 4K 焦点动画期间每帧触发离屏合成。
+    func tvSolidScrollEdgeFade(
+        color: Color = TVColor.bg,
+        top: CGFloat = 20,
+        bottom: CGFloat = TVScrollEdgeFade.bottom
+    ) -> some View {
+        overlay(alignment: .top) {
+            LinearGradient(colors: [color, color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: top)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom)
+                .frame(height: bottom)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -587,8 +636,8 @@ struct TVFocusButton<Label: View>: View {
     }
 }
 
-/// `TVFocusButton` 的外部焦点绑定。两份绑定跟随同一个焦点:没给绑定时什么也不挂。
-private struct TVExternalFocusModifier: ViewModifier {
+/// `TVFocusButton` 与系统 `.card` 卡片共用的外部焦点绑定。两份绑定跟随同一个焦点:没给绑定时什么也不挂。
+struct TVExternalFocusModifier: ViewModifier {
     let binding: FocusState<String?>.Binding?
     let id: String?
 

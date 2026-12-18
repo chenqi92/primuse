@@ -414,26 +414,29 @@ struct TVSpokenWordBookCard: View {
     var action: () -> Void
 
     var body: some View {
-        TVFocusButton(ring: false, action: action, focusBinding: focusBinding, focusID: focusID) { focused in
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: action) {
                 TVSpokenWordCover(book: book, size: width, isPodcast: isPodcast)
-                    .tvCardFocus(focused, radius: TVRadius.cover)
-                VStack(alignment: .leading, spacing: 8) {
-                    if !isPodcast && (book.isInProgress || book.isFinished) {
-                        TVSpokenWordProgressBar(fraction: book.fractionComplete, finished: book.isFinished)
-                    }
-                    Text(book.title).tvFont(.cardTitle)
-                        .foregroundStyle(TVColor.text)
-                        .lineLimit(2, reservesSpace: true)
-                    Text(TVSpokenWordBooks.subtitle(book, isPodcast: isPodcast)).tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint)
-                        .lineLimit(1)
-                }
-                .padding(.top, 14).padding(.horizontal, 2)
-                .frame(width: width, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous))
             }
+            .buttonStyle(.card)
+            .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
+
+            VStack(alignment: .leading, spacing: 8) {
+                if !isPodcast && (book.isInProgress || book.isFinished) {
+                    TVSpokenWordProgressBar(fraction: book.fractionComplete, finished: book.isFinished)
+                }
+                Text(book.title).tvFont(.cardTitle)
+                    .foregroundStyle(TVColor.text)
+                    .lineLimit(2, reservesSpace: true)
+                Text(TVSpokenWordBooks.subtitle(book, isPodcast: isPodcast)).tvFont(.caption)
+                    .foregroundStyle(TVColor.textFaint)
+                    .lineLimit(1)
+            }
+            .padding(.top, 14).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
+        .frame(width: width, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -455,7 +458,7 @@ struct TVSpokenWordListeningCard: View {
 
     var body: some View {
         TVFocusButton(
-            radius: TVRadius.card, scale: 1.04, lift: 8, action: action,
+            radius: TVRadius.card, scale: 1.03, lift: 0, action: action,
             focusBinding: focusBinding, focusID: focusID
         ) { focused in
             HStack(alignment: .center, spacing: 28) {
@@ -593,6 +596,7 @@ struct TVSpokenWordBookDetailView: View {
                     ) {
                         play(book, from: isPodcast ? nil : book.resumeItemID, resume: !isPodcast)
                     }
+                    .tvFocusedSpeculativeWarmStart { _ in (isPodcast ? listed.first?.id : book.resumeItemID) ?? book.items.first?.id }
                     if isPodcast {
                         podcastListControls(settings)
                     } else {
@@ -731,6 +735,7 @@ struct TVSpokenWordBookDetailView: View {
             .background(focused ? TVColor.surfaceStrong : TVColor.card,
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
+            .tvSpeculativeWarmStart(songID: item.id, active: focused, dwellMilliseconds: 400)
         }
         if let podcastEpisodes {
             row.contextMenu {

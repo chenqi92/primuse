@@ -50,26 +50,31 @@ struct TVAppleMusicTileCard: View {
     let glyph: String
     var width: CGFloat = 200
     var action: () -> Void = {}
+    @FocusState private var focused: Bool
 
     var body: some View {
-        TVFocusButton(radius: 14, scale: 1.06, lift: 6, action: action) { focused in
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: action) {
                 TVAppleMusicArtwork(url: artworkURL, glyph: glyph, side: width, radius: 12)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).tvFont(.eyebrow, weight: .semibold)
-                        .foregroundStyle(TVColor.text).lineLimit(1)
-                    Text(subtitle).tvFont(.meta)
-                        .foregroundStyle(focused ? TVColor.textMuted : TVColor.textFaint)
-                        .lineLimit(1)
-                }
-                .frame(width: width, alignment: .leading)
             }
+            .buttonStyle(.card)
+            .focused($focused)
+            .accessibilityLabel(Text("\(title) · \(subtitle)"))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).tvFont(.eyebrow, weight: .semibold)
+                    .foregroundStyle(TVColor.text).lineLimit(1)
+                Text(subtitle).tvFont(.meta)
+                    .foregroundStyle(focused ? TVColor.textMuted : TVColor.textFaint)
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
         }
-        .accessibilityLabel(Text("\(title) · \(subtitle)"))
+        .frame(width: width, alignment: .leading)
     }
 }
 
-/// 艺术家圆形卡。
+/// 艺术家圆形卡（纯圆光环阻尼缩放，不套方形 `.card`）。
 struct TVAppleMusicCircleCard: View {
     let title: String
     let subtitle: String
@@ -79,11 +84,12 @@ struct TVAppleMusicCircleCard: View {
     var action: () -> Void = {}
 
     var body: some View {
-        TVFocusButton(radius: side / 2, scale: 1.08, lift: 6, action: action) { focused in
+        TVFocusButton(ring: false, action: action) { focused in
             VStack(spacing: 10) {
                 TVAppleMusicArtwork(
                     url: artworkURL, glyph: glyph, side: side, radius: side / 2, isCircular: true
                 )
+                .tvCircularCardFocus(focused, size: side)
                 VStack(spacing: 2) {
                     Text(title).tvFont(.caption, weight: .semibold)
                         .foregroundStyle(TVColor.text).lineLimit(1)

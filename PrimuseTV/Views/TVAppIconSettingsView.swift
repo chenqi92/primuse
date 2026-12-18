@@ -45,43 +45,43 @@ struct TVAppIconSettingsView: View {
 
     private func iconButton(_ option: AppIconService.IconOption) -> some View {
         let selected = service.currentIconID == option.id
-        let focused = focusedID == option.id
         let name = option.id.isEmpty ? "AppIcon" : option.id
-        return Button {
-            Task {
-                if !(await service.setIcon(option)), service.lastError != nil {
-                    showsError = true
+        return VStack(spacing: 14) {
+            Button {
+                Task {
+                    if !(await service.setIcon(option)), service.lastError != nil {
+                        showsError = true
+                    }
                 }
-            }
-        } label: {
-            VStack(spacing: 16) {
+            } label: {
                 Image(name + "TVPreview")
                     .resizable()
                     .aspectRatio(5.0 / 3.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                HStack {
-                    Text(option.displayName)
-                        .tvFont(.body, weight: selected ? .bold : .medium)
-                    Spacer()
-                    Image(systemName: "checkmark.circle.fill")
-                        .opacity(selected ? 1 : 0)
-                }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(TVColor.brand, lineWidth: 3)
+                        }
+                    }
             }
-            .padding(18)
-            .background(TVColor.card, in: RoundedRectangle(cornerRadius: 24))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(selected ? TVColor.brand : TVColor.cardBorder, lineWidth: selected ? 3 : 1)
+            .buttonStyle(.card)
+            .focused($focusedID, equals: option.id)
+            .disabled(!service.supportsAlternateIcons || service.isChangingIcon)
+            .accessibilityIdentifier("appIcon.\(option.id.isEmpty ? "default" : option.id)")
+            .accessibilityLabel(option.displayName)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+
+            HStack {
+                Text(option.displayName)
+                    .tvFont(.body, weight: selected ? .bold : .medium)
+                Spacer()
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(TVColor.brand)
+                    .opacity(selected ? 1 : 0)
             }
-            .tvFocusRing(focused, radius: 24, accent: TVColor.brand, scale: 1.04, lift: 4)
+            .padding(.horizontal, 4)
         }
-        .buttonStyle(TVBareButtonStyle())
-        .focused($focusedID, equals: option.id)
-        .focusEffectDisabled()
-        .disabled(!service.supportsAlternateIcons || service.isChangingIcon)
-        .accessibilityIdentifier("appIcon.\(option.id.isEmpty ? "default" : option.id)")
-        .accessibilityLabel(option.displayName)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 #endif

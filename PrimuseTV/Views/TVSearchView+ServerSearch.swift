@@ -181,19 +181,14 @@ private struct TVServerSearchAlbumCard: View {
                 return text.isEmpty ? nil : text
             }
             .joined(separator: " · ")
-        TVFocusButton(
-            radius: 14,
-            scale: 1.04,
-            lift: 4,
-            action: {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
                 Task { @MainActor in
                     if await store.playServerSearchAlbumHit(album) {
                         openPlayer()
                     }
                 }
-            }
-        ) { _ in
-            VStack(alignment: .leading, spacing: 10) {
+            } label: {
                 TVArtworkView(
                     coverKey: "",
                     artist: album.artistName ?? "",
@@ -206,6 +201,13 @@ private struct TVServerSearchAlbumCard: View {
                     size: 180,
                     radius: 10
                 )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.card)
+            .focused($focusedResultID, equals: focusID)
+            .accessibilityLabel(Text(verbatim: album.title))
+
+            VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: album.title)
                     .tvFont(.cardTitle)
                     .foregroundStyle(TVColor.text)
@@ -219,7 +221,7 @@ private struct TVServerSearchAlbumCard: View {
             }
             .frame(width: 180, alignment: .leading)
         }
-        .focused($focusedResultID, equals: focusID)
+        .frame(width: 180, alignment: .leading)
     }
 }
 

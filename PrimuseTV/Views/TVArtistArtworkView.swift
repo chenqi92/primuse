@@ -29,8 +29,8 @@ final class TVDecodedArtworkCache {
     static let shared = TVDecodedArtworkCache()
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.totalCostLimit = 32 * 1024 * 1024
-        c.countLimit = 400
+        c.totalCostLimit = 128 * 1024 * 1024
+        c.countLimit = 1_200
         return c
     }()
     private var globalRevision: UInt64 = 0
@@ -225,9 +225,20 @@ extension View {
                 artist = await library.visibleArtistOffTheMain(artistID)
             }
             guard !Task.isCancelled else { return }
-            let song = await ArtworkSongResolutionMemo.shared.songOffTheMain(for: request.key, library: library)
+            let resolution = await ArtworkSongResolutionMemo.shared.resolveWithRetries(
+                for: request.key,
+                revision: request.revision,
+                library: library
+            )
             guard !Task.isCancelled, request.revision == library.artworkLookupToken(for: request.key).revision else { return }
-            result.wrappedValue = TVArtworkOwner(id: id, artist: artist, song: song)
+            switch resolution {
+            case .resolved(let song):
+                result.wrappedValue = TVArtworkOwner(id: id, artist: artist, song: song)
+            case .unavailable:
+                if case .artist = request.key, artist != nil {
+                    result.wrappedValue = TVArtworkOwner(id: id, artist: artist, song: nil)
+                }
+            }
         }
     }
 }

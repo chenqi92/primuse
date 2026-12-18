@@ -290,10 +290,7 @@ struct TVSearchView: View {
 
     private var resultsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TVEyebrow(text: PMString("ext.tv.search.eyebrow")).padding(.bottom, 16)
-            searchField.padding(.bottom, 16)
-            Text(PMString("ext.tv.search.hint"))
-                .tvFont(.caption).foregroundStyle(TVColor.textGhost).padding(.bottom, 22)
+            searchField.padding(.bottom, 22)
             resultsHeader.padding(.bottom, 12)
             resultsBody
         }
@@ -330,12 +327,15 @@ struct TVSearchView: View {
         HStack {
             TVEyebrow(text: PMString("ext.tv.search.topResult"))
             Spacer()
-            if isSearching || isSemanticSearching {
+            if isSemanticSearching {
                 ProgressView()
                     .controlSize(.small)
                 Text(PMString("ext.tv.search.aiLoading"))
                     .tvFont(.caption)
                     .foregroundStyle(TVColor.textFaint)
+            } else if isSearching {
+                ProgressView()
+                    .controlSize(.small)
             } else {
                 semanticStatusLabel
             }
@@ -671,11 +671,9 @@ struct TVSearchView: View {
             restoredQuery = nil
             if restored == requestedQuery { return }
         }
-        // 目录搜索与曲库搜索并行:它自带防抖,未授权时直接不发请求,
-        // 所以每次输入变化交给它即可。
-        appleMusic.search(requestedQuery)
-        performTVServerSearch(requestedQuery)
         guard !requestedQuery.isEmpty else {
+            appleMusic.search(requestedQuery)
+            performTVServerSearch(requestedQuery)
             results = nil
             isSearching = false
             isSemanticSearching = false
@@ -687,16 +685,20 @@ struct TVSearchView: View {
         isSemanticSearching = false
         semanticFeedback = .idle
         do {
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(for: .milliseconds(60))
         } catch {
             return
         }
         guard !Task.isCancelled, trimmed == requestedQuery else { return }
 
+        // 本地精确/前缀/SQLite 索引结果第一优先级独立上屏，不等待 Apple Music 或 AI 语义检索。
         let primary = await store.searchResults(requestedQuery)
         guard !Task.isCancelled, trimmed == requestedQuery else { return }
         results = primary
         isSearching = false
+
+        appleMusic.search(requestedQuery)
+        performTVServerSearch(requestedQuery)
 
         guard intelligence.isSemanticSearchConfigured else {
             memory.storeCompleted(query: requestedQuery, results: primary, feedback: .idle)

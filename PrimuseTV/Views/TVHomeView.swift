@@ -9,7 +9,9 @@ final class TVHomeBrowseMemory {
     /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它。
     var cardID: String?
     let aiRecommendation = AIRecommendationViewModel()
+    let chartsBoard = TVHomeChartsBoard()
     var topGenres: [LibraryGenre] = []
+    var genreCovers: [String: [TVSong]] = [:]
     var recommendationCandidateKey: String?
     // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
     var recommendationCandidates: [Song] = []
@@ -18,12 +20,22 @@ final class TVHomeBrowseMemory {
     func forget() {
         cardID = nil
     }
+
+    /// 内存告警或退后台清理可重建数组；保留 `cardID` 以维持返回时的焦点恢复。
+    func releaseRebuildableCaches() {
+        topGenres.removeAll(keepingCapacity: false)
+        genreCovers.removeAll(keepingCapacity: false)
+        recommendationCandidateKey = nil
+        recommendationCandidates.removeAll(keepingCapacity: false)
+    }
 }
 
-/// tvOS 首页 — Top Shelf hero + 三行横向 shelf(对应 tvos.jsx 的 TVHomeArtboard)。
+/// tvOS 首页 — 支持经典杂志版式、智能推荐优先无界拼贴画布与听歌榜优先巨幕领奖台。
 struct TVHomeView: View {
     @Environment(TVStore.self) private var store
     @Environment(MusicIntelligenceService.self) private var intelligence
+    @Environment(\.tvListeningHistory) private var listeningHistory
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(AppThemePreferences.accentHexKey)
     private var accentHex = AppThemePreferences.defaultAccentHex
@@ -36,12 +48,16 @@ struct TVHomeView: View {
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
     @AppStorage(TVHomeLayout.storageKey) private var layoutRawValue = ""
     @State private var topGenres: [LibraryGenre]
+    @State private var genreCovers: [String: [TVSong]]
     @State private var homePage: TVHomePage?
     @AppStorage(RecentlyAddedAlbumPolicy.showsExternalAlbumsKey) private var showsExternalAlbums = false
     // crash-pattern: allow library-array-property 首页推荐候选池(调用 store.recommendationCandidates(limit: 12),上界 12 首)
     @State private var recommendationCandidates: [Song]
     @State private var recommendationHistoryRevision = 0
     @State private var recommendationClockRevision = 0
+    @State private var chartsStatsRevision = 0
+    @State private var spotlightTint: Color?
+    @State private var spotlightTint2: Color?
     @State private var showsRadioAdd = false
     /// 这次「添加电台」是从空首页的按钮打开的:加上第一个台后空态整块换成了电台排,
     /// 原来的按钮不在了,关闭时由这里把焦点放到第一张电台卡片上。
@@ -54,6 +70,7 @@ struct TVHomeView: View {
     /// 关掉专辑页时放回哪张卡片,以及跨换页的推荐缓存,由 TVRoot 持有(首页会整页移出视图树)。
     let browseMemory: TVHomeBrowseMemory
     private var aiRecommendation: AIRecommendationViewModel { browseMemory.aiRecommendation }
+    private var chartsBoard: TVHomeChartsBoard { browseMemory.chartsBoard }
     /// 记住的卡片已经不在了:焦点照旧回顶栏。
     var onReturnToTabs: () -> Void = {}
     var openPlayer: () -> Void = {}
@@ -77,6 +94,7 @@ struct TVHomeView: View {
         self.onModalPresentationChanged = onModalPresentationChanged
         _recommendationCandidates = State(initialValue: browseMemory.recommendationCandidates)
         _topGenres = State(initialValue: browseMemory.topGenres)
+        _genreCovers = State(initialValue: browseMemory.genreCovers)
     }
 
     /// 首页电台那一排最多放几个台。台多的时候(音乐源镜像动辄上千个)整排一次性构造
@@ -103,14 +121,17 @@ struct TVHomeView: View {
         let snap = TVHomeHeroSnapshot.current(store: store)
         let scheme = HomeFreeformWorkspace.decode(layoutRawValue).activeFreeformScheme
         let showsGenres = snap.hasRealLibrary && scheme == nil && homeSections.isShown(.genres)
+        let activePrimaryTint = (homeStyle != .classic ? spotlightTint : nil) ?? snap.hero.tint
+        let activeSecondaryTint = (homeStyle != .classic ? spotlightTint2 : nil) ?? snap.hero.tint2
         ZStack {
+            TVColor.bg.ignoresSafeArea()
             ZStack {
-                TVAmbientBackdrop(tint: snap.hero.tint, tint2: snap.hero.tint2, strength: 0.7)
+                TVAmbientBackdrop(tint: activePrimaryTint, tint2: activeSecondaryTint, strength: homeStyle == .classic ? 0.7 : 0.86)
                 GeometryReader { geo in
                     ZStack {
-                        RadialGradient(colors: [heroAmbientTint(snap).opacity(0.4), .clear],
-                                       center: UnitPoint(x: 0.8, y: 0.3),
-                                       startRadius: 0, endRadius: geo.size.width * 0.5)
+                        RadialGradient(colors: [(coverDrivenAmbient ? activePrimaryTint : heroAmbientTint(snap)).opacity(0.42), .clear],
+                                       center: UnitPoint(x: 0.78, y: 0.28),
+                                       startRadius: 0, endRadius: geo.size.width * 0.55)
                         LinearGradient(colors: heroScrim,
                                        startPoint: .leading, endPoint: .trailing)
                     }
@@ -120,7 +141,7 @@ struct TVHomeView: View {
             .clipped()
             .mask {
                 LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: 0.16)],
+                                       .init(color: .black, location: homeStyle == .classic ? 0.16 : 0.08)],
                                startPoint: .top, endPoint: .bottom)
             }
             // 几层铺满全屏的光晕、渐变连同蒙版合成一张图：系统侧栏展开、收起时内容区每一帧都整个重画，
@@ -148,36 +169,18 @@ struct TVHomeView: View {
                 ).tvPage()
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 30) {
-                    // 只有电台、iCloud 里又确实还没有曲库:说清楚要去 iPhone / Mac 上传(连不上之类会自己重试的不提示)。
-                    if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
-                        Label(PMString("ext.tv.home.snapshotMissing"), systemImage: "icloud.and.arrow.up")
-                            .tvFont(.caption)
-                            .foregroundStyle(TVColor.textMuted)
-                    }
-                    if snap.hasRealLibrary, homeStyle != .classic {
-                        TVHomeSpotlight(snapshot: snap, style: homeStyle, links: homeLinks)
-                        if homeStyle == .charts { TVHomeChartsShelf(links: homeLinks) }
-                        else { discoveryMix(expanded: false) }
-                    }
-                    if snap.hasRealLibrary, let scheme {
+                    Group {
                         if homeStyle == .classic {
-                            if scheme.showsClassicHero { heroZone(snap) }
-                            else { masthead }
-                        }
-                        TVHomeCanvas(scheme: scheme, links: homeLinks)
-                    } else {
-                        if homeStyle == .classic && snap.hasRealLibrary && !homeSections.isShown(.albumPick) { masthead }
-                        ForEach(homeStyle.sections(homeSections.visibleSections), id: \.self) { section in
-                            homeSection(section, snap: snap)
+                            classicScrollContent(snap: snap, scheme: scheme)
+                        } else {
+                            modernScrollContent(snap: snap, scheme: scheme)
                         }
                     }
+                    .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
+                        if showsGenres { await refreshGenres() }
+                    }
                 }
-                .tvPage()
-                .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
-                    if showsGenres { await refreshGenres() }
-                }
-            }
+                .ignoresSafeArea(.container, edges: homeStyle == .classic ? [] : [.horizontal, .bottom])
             }
         }
         .tvFullScreenCover(isPresented: $showsRadioAdd, onDismiss: focusRadioRowAfterAdd) {
@@ -253,6 +256,28 @@ struct TVHomeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .primusePlaybackHistoryDidChange)) { _ in
             recommendationHistoryRevision &+= 1
+            chartsStatsRevision &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
+            chartsStatsRevision &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            chartsStatsRevision &+= 1
+        }
+        .onChange(of: scenePhase) { _, next in
+            if next == .active { chartsStatsRevision &+= 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseMemoryPressure)) { _ in
+            guard scenePhase != .active else { return }
+            browseMemory.releaseRebuildableCaches()
+        }
+        .task(id: chartsRefreshKey) {
+            guard homeStyle == .charts else { return }
+            await chartsBoard.refresh(
+                signature: chartsDataSignature,
+                listeningHistory: listeningHistory,
+                configuration: store.library.artistNameConfiguration
+            )
         }
         .onReceive(
             Timer.publish(every: 15 * 60, on: .main, in: .common).autoconnect()
@@ -268,6 +293,117 @@ struct TVHomeView: View {
             || (homeSections.isShown(.recommendations) && !HomeFreeformWorkspace.decode(layoutRawValue).isFreeformActive)
     }
 
+    private var chartsDataSignature: String {
+        "\(store.recommendationRevision)#\(chartsStatsRevision)"
+            + "#\(PlayHistoryStore.shared.resolutionRevision)"
+            + "#\(store.library.artistNameConfiguration.cacheSignature)"
+    }
+
+    private var chartsRefreshKey: String? {
+        guard homeStyle == .charts else { return nil }
+        return "\(chartsBoard.period.rawValue)#\(chartsBoard.hasManualPeriod)#\(chartsDataSignature)"
+    }
+
+    private func classicScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?) -> some View {
+        VStack(alignment: .leading, spacing: 30) {
+            if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
+                Label(PMString("ext.tv.home.snapshotMissing"), systemImage: "icloud.and.arrow.up")
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textMuted)
+            }
+            if snap.hasRealLibrary, let scheme {
+                if scheme.showsClassicHero { heroZone(snap) }
+                else { masthead }
+                TVHomeCanvas(scheme: scheme, links: homeLinks)
+            } else {
+                if snap.hasRealLibrary && !homeSections.isShown(.albumPick) { masthead }
+                let sections = homeStyle.sections(homeSections.visibleSections)
+                if snap.hasRealLibrary, sections.first == .albumPick {
+                    heroZone(snap)
+                    let remaining = Array(sections.dropFirst())
+                    if !remaining.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 30) {
+                            ForEach(remaining, id: \.self) { section in
+                                homeSection(section, snap: snap)
+                            }
+                        }
+                    }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 30) {
+                        ForEach(sections, id: \.self) { section in
+                            homeSection(section, snap: snap)
+                        }
+                    }
+                }
+            }
+        }
+        .tvPage()
+    }
+
+    private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?) -> some View {
+        let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
+        let mixItems = resolvedDiscoveryItems(snap: snap)
+        let recAlbumIDs = remote
+            ? (aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys) + recommendationAlbumPool.map(\.albumID)
+            : store.recommended.map(\.id)
+        let recReasons = Dictionary(
+            recAlbumIDs.compactMap { id in
+                let text = recommendedAlbumReason(id)
+                return text.isEmpty ? nil : (id, text)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        return VStack(alignment: .leading, spacing: 26) {
+            if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
+                Label(PMString("ext.tv.home.snapshotMissing"), systemImage: "icloud.and.arrow.up")
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textMuted)
+                    .padding(.horizontal, TVSpace.pageH)
+                    .tvPageTop()
+            }
+            if snap.hasRealLibrary {
+                TVHomeSpotlight(
+                    snapshot: snap,
+                    style: homeStyle,
+                    links: homeLinks,
+                    chartsBoard: homeStyle == .charts ? chartsBoard : nil,
+                    recommendedAlbumIDs: recAlbumIDs,
+                    recommendedReasons: recReasons,
+                    mixCompanions: mixItems,
+                    scene: homeStyle == .recommendations && remote ? recommendationScene : nil,
+                    // 场景切换入口留在紧邻下方的「智能推荐」标题栏，Spotlight 只展示场景眉标，避免上下重复且操作栏折行。
+                    chooseScene: nil,
+                    onPaletteChange: { primary, secondary in
+                        spotlightTint = primary
+                        spotlightTint2 = secondary
+                    }
+                )
+            }
+            LazyVStack(alignment: .leading, spacing: 42) {
+                if snap.hasRealLibrary {
+                    if homeStyle == .charts {
+                        TVHomeChartsShelf(board: chartsBoard, links: homeLinks)
+                        TVHomeTopTenShelf(board: chartsBoard, links: homeLinks)
+                    } else {
+                        discoveryMix(expanded: false)
+                    }
+                }
+                if snap.hasRealLibrary, let scheme {
+                    TVHomeCanvas(scheme: scheme, links: homeLinks)
+                } else {
+                    ForEach(homeStyle.sections(homeSections.visibleSections), id: \.self) { section in
+                        homeSection(section, snap: snap)
+                    }
+                }
+            }
+            .padding(.horizontal, TVSpace.pageH)
+            .padding(.top, snap.hasRealLibrary ? 0 : TVSpace.pageTop)
+        }
+        .padding(.bottom, TVSpace.pageBottom)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
     /// 首次显示还没有流派卡片，读取任务挂在始终存在的首页内容容器上。
     private func refreshGenres() async {
         var delay = Duration.milliseconds(300)
@@ -276,10 +412,24 @@ struct TVHomeView: View {
                 do {
                     if !topGenres.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
                     let limit = TVHomeGenreRow.limit + 1
-                    let top = try await reader.read { try $0.genres(topBySongCount: limit) }
+                    let (top, sampleSongs) = try await reader.read { catalog -> ([LibraryGenre], [String: [Song]]) in
+                        let genres = try catalog.genres(topBySongCount: limit)
+                        var samples: [String: [Song]] = [:]
+                        for genre in genres.prefix(TVHomeGenreRow.limit) {
+                            let choice = TVHomeLayout.genre(genre)
+                            let ids = try catalog.freeformCategorySongIDs(source: choice.source(), sort: .recentlyAdded, limit: 3)
+                            if !ids.isEmpty {
+                                samples[genre.id] = try catalog.songs(ids: ids, scope: .visibleMusic)
+                            }
+                        }
+                        return (genres, samples)
+                    }
                     try Task.checkCancellation()
+                    let mapped = sampleSongs.mapValues { $0.map(store.songMapper.map) }
                     topGenres = top
+                    genreCovers = mapped
                     browseMemory.topGenres = top
+                    browseMemory.genreCovers = mapped
                     return
                 } catch is CancellationError { return }
                 catch {
@@ -331,14 +481,16 @@ struct TVHomeView: View {
                 )
             }
         case .recommendations:
-            if intelligence.shouldShowRemoteRecommendations,
-               !recommendationCandidates.isEmpty {
+            if homeStyle == .charts {
+                discoveryMix(expanded: false, cameo: true)
+            } else if intelligence.shouldShowRemoteRecommendations,
+                      !recommendationCandidates.isEmpty {
                 intelligentRecommendationSection
             } else {
                 // 主线程外读好的那一份(`TVHomeAlbumRow`),一次求值只取一遍;冷启动第一份到之前这一排不画。
                 let recommended = store.recommended
                 if !recommended.isEmpty {
-                    TVRow(label: PMString("ext.tv.home.madeForYou"), rule: true) {
+                    TVRow(label: PMString("ext.tv.home.madeForYou"), rule: homeStyle == .classic) {
                         ForEach(Array(recommended.enumerated()), id: \.offset) { _, album in
                             albumCard(album, row: "made")
                         }
@@ -347,31 +499,54 @@ struct TVHomeView: View {
             }
         case .recentlyPlayed:
             if snap.hasRealLibrary {
-                // 这一排画出来才读,一次求值只读一遍;在这里读,最近播放变了这一排自己会重画。
+                let classic = homeStyle == .classic
                 let recentlyPlayed = store.recentlyPlayed
                 if !recentlyPlayed.isEmpty {
-                    TVRow(label: PMString("ext.tv.home.recentlyPlayed"), rule: true) {
-                        ForEach(Array(recentlyPlayed.enumerated()), id: \.element.id) { index, song in
-                            TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
-                                .focused($focusedCardID, equals: cardID("recent", song.id))
+                    if homeStyle == .recommendations {
+                        TVHomeRecentTrackWall(
+                            label: PMString("ext.tv.home.recentlyPlayed"),
+                            songs: recentlyPlayed,
+                            focusBinding: $focusedCardID,
+                            cardID: { cardID("recent", $0) },
+                            openPlayer: openPlayer
+                        )
+                    } else {
+                        TVRow(label: PMString("ext.tv.home.recentlyPlayed"), rule: classic) {
+                            ForEach(Array(recentlyPlayed.enumerated()), id: \.element.id) { index, song in
+                                TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
+                                    .focused($focusedCardID, equals: cardID("recent", song.id))
+                            }
                         }
                     }
                 } else if snap.heroAlbum == nil {
-                    TVRow(label: PMString("ext.tv.nav.library"), rule: true) {
-                        ForEach(Array(store.leadingVisibleSongs(limit: 15).enumerated()), id: \.element.id) { index, song in
-                            TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
-                                .focused($focusedCardID, equals: cardID("songs", song.id))
+                    let leading = store.leadingVisibleSongs(limit: 15)
+                    if homeStyle == .recommendations, !leading.isEmpty {
+                        TVHomeRecentTrackWall(
+                            label: PMString("ext.tv.nav.library"),
+                            songs: leading,
+                            focusBinding: $focusedCardID,
+                            cardID: { cardID("songs", $0) },
+                            openPlayer: openPlayer
+                        )
+                    } else {
+                        TVRow(label: PMString("ext.tv.nav.library"), rule: classic) {
+                            ForEach(Array(leading.enumerated()), id: \.element.id) { index, song in
+                                TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
+                                    .focused($focusedCardID, equals: cardID("songs", song.id))
+                            }
                         }
                     }
                 }
             }
         case .genres:
-            if snap.hasRealLibrary, !topGenres.isEmpty { TVHomeGenreRow(genres: topGenres, links: homeLinks) }
+            if snap.hasRealLibrary, !topGenres.isEmpty {
+                TVHomeGenreRow(genres: topGenres, links: homeLinks, style: homeStyle, covers: genreCovers)
+            }
         case .likedAlbums:
             if snap.hasRealLibrary {
                 let likedAlbums = store.likedAlbums
                 if !likedAlbums.isEmpty {
-                    TVRow(label: String(localized: "library_liked_albums_title"), rule: true) {
+                    TVRow(label: String(localized: "library_liked_albums_title"), rule: homeStyle == .classic) {
                         ForEach(likedAlbums) { album in
                             albumCard(album, row: "liked")
                         }
@@ -380,11 +555,21 @@ struct TVHomeView: View {
             }
         case .recentlyAdded:
             if snap.albumCount > 0 {
-                TVRow(label: PMString("ext.tv.home.recentlyAdded"), rule: true,
+                let recentAlbums = store.recentlyAddedAlbumsForHome(includingExternalSongs: showsExternalAlbums)
+                TVRow(label: PMString("ext.tv.home.recentlyAdded"), rule: homeStyle == .classic,
                       showsExternalAlbums: $showsExternalAlbums) {
-                    recentlyAddedPlayCard
-                    // 专辑在主线程外读(`TVHomeAlbumRow`,按目录修订与「显示外部专辑」),第一份到之前只有播放卡片。
-                    ForEach(store.recentlyAddedAlbumsForHome(includingExternalSongs: showsExternalAlbums)) { album in
+                    if homeStyle == .classic {
+                        recentlyAddedPlayCard
+                    } else {
+                        TVHomeRecentAddedCollageCard(
+                            albums: recentAlbums,
+                            focusBinding: $focusedCardID,
+                            focusID: cardID("added", "play-recent")
+                        ) {
+                            if store.playRecentlyAdded(includingExternalSongs: showsExternalAlbums) { openPlayer() }
+                        }
+                    }
+                    ForEach(recentAlbums) { album in
                         albumCard(album, row: "added")
                     }
                 }
@@ -417,7 +602,7 @@ struct TVHomeView: View {
             sub: store.radioStations.isEmpty
                 ? nil
                 : TVRadioText.stationCount(store.radioStations.count),
-            rule: true
+            rule: homeStyle == .classic
         ) {
             let homeStations = homeRadioStations
             // 长按挪动只在这一排里算,台不会被挪出首页。
@@ -584,7 +769,7 @@ struct TVHomeView: View {
         }
     }
 
-    private func discoveryMix(expanded: Bool) -> some View {
+    private func resolvedDiscoveryItems(snap: TVHomeHeroSnapshot? = nil) -> [TVHomeMixItem] {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
         let songs = remote ? displayedRecommendationSongs : []
         let entries = remote ? recommendationEntries(songs: songs, albums: recommendationAlbumPool) : []
@@ -599,15 +784,24 @@ struct TVHomeView: View {
         var resolved = items
         if resolved.isEmpty { resolved = store.recommended.map { .album($0, "") } }
         if resolved.isEmpty {
-            let snapshot = TVHomeHeroSnapshot.current(store: store)
+            let snapshot = snap ?? TVHomeHeroSnapshot.current(store: store)
             if let album = snapshot.heroAlbum { resolved = [.album(album, "")] }
             else if let song = snapshot.heroSong { resolved = [.song(song, "")] }
         }
+        return resolved
+    }
+
+    private func discoveryMix(expanded: Bool, cameo: Bool = false) -> some View {
+        let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
+        let resolved = resolvedDiscoveryItems()
         return TVHomeDiscoveryMix(
-            expanded: expanded, links: homeLinks, items: resolved,
+            expanded: expanded,
+            links: homeLinks,
+            items: resolved,
             scene: remote ? recommendationScene : nil,
             chooseScene: { recommendationSceneRawValue = $0.rawValue },
-            summary: remote ? (aiRecommendation.summaryText ?? aiRecommendation.statusText) : nil
+            summary: remote ? (aiRecommendation.summaryText ?? aiRecommendation.statusText) : nil,
+            cameo: cameo
         )
     }
 
@@ -707,174 +901,24 @@ struct TVHomeView: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// 首页主视觉排成一页音乐杂志的封面故事:刊头(Primuse 与今天的日期)压一道细线;左边是栏目
-    /// (此刻的情景)、大字专辑名、艺人、推荐语做成引文、一行数据,右边是大封面。按钮与原来一样。
     private func heroZone(_ snap: TVHomeHeroSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            masthead
-            HStack(alignment: .center, spacing: 64) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 14) {
-                        Capsule()
-                            .fill(heroAmbientTint(snap))
-                            .frame(width: 36, height: 5)
-                        Text(snap.eyebrow.uppercased())
-                            .tvFont(.eyebrow, weight: .bold)
-                            .tracking(3)
-                            .foregroundStyle(TVColor.text.opacity(0.86))
-                            .lineLimit(1)
-                    }
-                    Text(snap.hero.title)
-                        .tvFont(size: 76, weight: .bold, design: .serif, relativeTo: .largeTitle)
-                        .tracking(-1)
-                        .foregroundStyle(TVColor.text)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                        .padding(.top, 18)
-                    if !snap.hero.artist.isEmpty {
-                        Text(snap.hero.artist)
-                            .tvFont(size: 34, weight: .medium, relativeTo: .title3)
-                            .foregroundStyle(TVColor.textMuted)
-                            .lineLimit(1)
-                            .padding(.top, 10)
-                    }
-                    if let heroReason = snap.reason {
-                        pullQuote(heroReason, snap: snap)
-                            .padding(.top, 26)
-                    }
-                    factStrip(snap)
-                        .padding(.top, snap.reason == nil ? 22 : 24)
-                    heroButtons(snap)
-                        .padding(.top, 30)
-                }
-                Spacer(minLength: 0)
-                heroArtwork(snap)
-                    .shadow(color: .black.opacity(0.5), radius: 36, y: 18)
-            }
-            .padding(.top, 34)
-            // 连右边的封面一起划成一个焦点区:侧栏模式下从右上角的「正在播放」按下,回到这排键上,不越过封面跳到场景卡片。
-            .focusSection()
-        }
-        .frame(minHeight: 420)
-        .padding(.bottom, 10)
+        TVHomeClassicHeroView(
+            snap: snap,
+            issueDate: issueDate,
+            ambientTint: heroAmbientTint(snap),
+            artworkSize: Self.heroArtworkSize,
+            layoutRawValue: $layoutRawValue,
+            onOpenSettings: { homePage = .settings },
+            openPlayer: openPlayer
+        )
     }
 
-    /// 刊头:左边 Primuse,右边今天的日期,中间一道细线拉满。
     private var masthead: some View {
-        HStack(alignment: .center, spacing: 24) {
-            Text(verbatim: "PRIMUSE")
-                .tvFont(size: 28, weight: .black, design: .serif, relativeTo: .title3)
-                .tracking(7)
-                .foregroundStyle(TVColor.text)
-            Rectangle()
-                .fill(TVColor.text.opacity(0.28))
-                .frame(height: 1)
-            Text(verbatim: issueDate)
-                .tvFont(.meta, weight: .semibold)
-                .tracking(1.4)
-                .foregroundStyle(TVColor.textMuted)
-                .lineLimit(1)
-                .fixedSize()
-            TVHomeSchemePicker(rawValue: $layoutRawValue) { homePage = .settings }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// 推荐语排成引文:封面色的大引号挂在第一行前面(引号本来就画在字高的上沿),正文用衬线字。
-    private func pullQuote(_ text: String, snap: TVHomeHeroSnapshot) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: "\u{201C}")
-                .tvFont(size: 72, weight: .bold, design: .serif, relativeTo: .largeTitle)
-                .foregroundStyle(heroAmbientTint(snap))
-                .accessibilityHidden(true)
-            Text(verbatim: text)
-                .tvFont(size: 30, design: .serif, relativeTo: .body)
-                .foregroundStyle(TVColor.text.opacity(0.9))
-                .lineSpacing(4)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: 820, alignment: .leading)
-    }
-
-    private func factStrip(_ snap: TVHomeHeroSnapshot) -> some View {
-        HStack(spacing: 20) {
-            ForEach(Array(snap.facts(store: store).enumerated()), id: \.offset) { index, fact in
-                if index > 0 {
-                    Rectangle()
-                        .fill(TVColor.text.opacity(0.26))
-                        .frame(width: 1, height: 24)
-                }
-                Text(verbatim: fact)
-                    .tvFont(.caption, weight: .semibold)
-                    .tracking(0.6)
-                    .monospacedDigit()
-                    .foregroundStyle(TVColor.textMuted)
-                    .lineLimit(1)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func heroButtons(_ snap: TVHomeHeroSnapshot) -> some View {
-        // 英语、德语一排放不下这几颗，放不下的折到下一行。
-        TVButtonFlow(spacing: 16, lineSpacing: 16) {
-            if let heroAlbum = snap.heroAlbum, snap.albumPick != nil {
-                // 推荐的专辑:整张按原曲序播放,换一张在这个情景的备选之间轮换。
-                TVPillButton(title: String(localized: "album_pick_play"), systemImage: "play.fill", style: .solid,
-                             action: { playHeroAlbum(heroAlbum) })
-                TVPillButton(title: String(localized: "album_pick_another"), systemImage: "arrow.triangle.2.circlepath",
-                             action: { AlbumRecommendationService.shared.showAnother() })
-                    .disabled(!AlbumRecommendationService.shared.canShowAnother)
-                // 「不再推荐」:不用长按菜单(首页随推荐、焦点频繁重算,遥控器长按出来的菜单会跟着闪),
-                // 只放一个图标,一排按钮才放得下。
-                TVFocusButton(radius: 14, scale: 1.04, lift: 6, action: {
-                    guard let pick = snap.albumPick else { return }
-                    AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
-                }) { focused in
-                    Image(systemName: "hand.thumbsdown")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-                        .frame(width: 36, height: 36)
-                        .padding(18)
-                        .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
-                }
-                .accessibilityLabel(Text("album_pick_dismiss"))
-            } else {
-                TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid,
-                             action: { playHero(shuffle: false) })
-            }
-            TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
-                         action: { playHero(shuffle: true) })
-            TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
-        }
-    }
-
-    @ViewBuilder
-    private func heroArtwork(_ snap: TVHomeHeroSnapshot) -> some View {
-        if let heroAlbum = snap.heroAlbum {
-            TVArtworkView(album: heroAlbum, size: Self.heroArtworkSize, radius: 10)
-        } else if let heroSong = snap.heroSong {
-            TVArtworkView(
-                coverKey: "",
-                artist: heroSong.artist,
-                album: "",
-                songID: heroSong.id,
-                coverRef: heroSong.coverRef,
-                tint: snap.hero.tint,
-                tint2: snap.hero.tint2,
-                glyph: snap.hero.glyph,
-                size: Self.heroArtworkSize,
-                radius: 10
-            )
-        } else {
-            TVMusicPlaceholder(
-                tint: snap.hero.tint,
-                tint2: snap.hero.tint2,
-                size: Self.heroArtworkSize,
-                radius: 10
-            )
-        }
+        TVHomeClassicMasthead(
+            issueDate: issueDate,
+            layoutRawValue: $layoutRawValue,
+            onOpenSettings: { homePage = .settings }
+        )
     }
 
     private var heroScrim: [Color] {
@@ -887,15 +931,6 @@ struct TVHomeView: View {
 
     private func heroAmbientTint(_ snap: TVHomeHeroSnapshot) -> Color {
         coverDrivenAmbient ? snap.hero.tint : TVColor.brand(hex: accentHex)
-    }
-
-    private func playHero(shuffle: Bool) {
-        if store.playAll(shuffle: shuffle) { openPlayer() }
-    }
-
-    /// 整张专辑按碟号、轨号的原曲序播放。
-    private func playHeroAlbum(_ album: TVAlbum) {
-        if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) { openPlayer() }
     }
 }
 #endif
