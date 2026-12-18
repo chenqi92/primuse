@@ -758,7 +758,7 @@ private struct MinimalSectionTabs: View {
                 }
             }
         }
-        .frame(height: 42)
+        .frame(height: 42).onDisappear { heldSection = nil }
     }
 
     private func slide(from origin: LibrarySection?, proxy: ScrollViewProxy) {

@@ -1332,6 +1332,8 @@ struct ContentView: View {
     @State private var carPlayEditorActive = false
     @State private var libraryDeepLink: LibraryDeepLink?
     @State var minimalLibrarySection: LibrarySection?
+    @State private var mountedLibrarySection: LibrarySection?
+    @AppStorage("primuse.navigation.libraryPage.v1") private var standardLibraryPageID = ""
     @State private var minimalDetailLedger =
         MinimalNavigationDetailLedger<MinimalNavigationDetailScope>()
     /// 账本的改动先排在这里，下一拍按到达顺序合成一次写回（见 `changeMinimalDetailLedger`）。
@@ -1578,15 +1580,14 @@ struct ContentView: View {
             LibraryTabPage(
                 deepLink: $libraryDeepLink,
                 deepLinkValue: libraryDeepLink,
+                targetMinimalSection: navigationMode == .minimal ? (minimalLibrarySection ?? minimalFallbackSection) : nil,
                 onActiveSectionChange: { section in
+                    mountedLibrarySection = section
                     guard navigationMode == .minimal else { return }
                     if let section, let previous = minimalLibrarySection, previous != section {
                         // 页面自己换了分类（横滑翻页）：新页头上那份顶栏是刚建的，下划线从上一个分类滑过来。
                         // 点顶栏换的在 `selectMinimalPage` 里已经先改好了，走不到这里。
-                        minimalPageSwitchMotion.noteIndicatorChange(
-                            from: .librarySection(previous),
-                            to: .librarySection(section)
-                        )
+                        minimalPageSwitchMotion.noteIndicatorChange(from: .librarySection(previous), to: .librarySection(section))
                     }
                     minimalLibrarySection = section
                     if let section { rememberMinimalSection(section) }
@@ -2254,11 +2255,17 @@ struct ContentView: View {
             }
             synchronizeSidebarForCurrentSelection()
         }
-        .onChange(of: navigationModeRawValue) { _, _ in
+        .onChange(of: navigationModeRawValue) { previousRaw, _ in
             if navigationMode == .minimal {
+                if AppNavigationMode.resolve(previousRaw) == .standard,
+                   standardLibraryPageID.hasPrefix("section:"),
+                   let inherited = LibrarySection(rawValue: String(standardLibraryPageID.dropFirst("section:".count))),
+                   minimalSectionIsAvailable(inherited) {
+                    rememberMinimalSection(inherited)
+                }
                 if library.isUsable { activateMinimalLandingPageIfNeeded() }
             } else {
-                synchronizeSidebarForCurrentSelection()
+                minimalLibrarySection = nil; mountedLibrarySection = nil; synchronizeSidebarForCurrentSelection()
             }
         }
         .onChange(of: visibleLibrarySections) { _, _ in
@@ -2366,25 +2373,14 @@ struct ContentView: View {
         guard navigationMode == .minimal else { return }
         let tab = AppTabSelectionPolicy.resolve(selectedTab)
         let topTabs = minimalTopTabs
-        if tab == 0, topTabs.contains(.home) {
-            synchronizeSidebarForCurrentSelection()
-            return
-        }
-        if tab == 1, let section = minimalLibrarySection, minimalSectionIsAvailable(section) {
-            synchronizeSidebarForCurrentSelection()
-            return
-        }
-        if tab == 2 || tab == 3 {
-            synchronizeSidebarForCurrentSelection()
-            return
-        }
+        if tab == 0, topTabs.contains(.home) { synchronizeSidebarForCurrentSelection(); return }
+        if tab == 1, let section = minimalLibrarySection, minimalSectionIsAvailable(section),
+           mountedLibrarySection == section { synchronizeSidebarForCurrentSelection(); return }
+        if tab == 2 || tab == 3 { synchronizeSidebarForCurrentSelection(); return }
         let stored = LibrarySection(rawValue: minimalStoredSectionRaw)
         if tab == 1, let stored, minimalSectionIsAvailable(stored),
-           topTabs.contains(MinimalTopTab.tab(for: stored)) {
-            selectMinimalPage(.librarySection(stored))
-        } else {
-            selectMinimalPage(minimalLandingPage)
-        }
+           topTabs.contains(MinimalTopTab.tab(for: stored)) { selectMinimalPage(.librarySection(stored)) }
+        else { selectMinimalPage(minimalLandingPage) }
     }
 
     /// 这个分类还有页可落：音乐的分类要在资料库里开着（全收起时还有歌曲页），电台要资料库里开着，
@@ -2567,7 +2563,7 @@ struct ContentView: View {
             selectTab(1)
             sidebarSelection = SidebarItem.libraryChild(for: section)
             // 已经停在这一页时不再发深链：深链会把这一页的导航栈重排一遍。
-            if minimalLibrarySection != section || libraryDeepLink != nil {
+            if minimalLibrarySection != section || mountedLibrarySection != section || libraryDeepLink != nil {
                 #if DEBUG
                 LibrarySectionSwitchTrace.begin(section.rawValue)
                 #endif
@@ -3354,15 +3350,14 @@ private struct HomeTabPage: View, @MainActor Equatable {
 private struct LibraryTabPage: View, @MainActor Equatable {
     let deepLink: Binding<LibraryDeepLink?>
     let deepLinkValue: LibraryDeepLink?
+    let targetMinimalSection: LibrarySection?
     let onActiveSectionChange: (LibrarySection?) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.deepLinkValue == rhs.deepLinkValue
+        lhs.deepLinkValue == rhs.deepLinkValue && lhs.targetMinimalSection == rhs.targetMinimalSection
     }
 
-    var body: some View {
-        LibraryView(deepLink: deepLink, onActiveSectionChange: onActiveSectionChange)
-    }
+    var body: some View { LibraryView(deepLink: deepLink, targetMinimalSection: targetMinimalSection, onActiveSectionChange: onActiveSectionChange) }
 }
 
 /// 播放页本身。展开、收起途中 PlayerOverlay 每改一次相位、进度或胶囊外框都要重新求值，

@@ -291,3 +291,178 @@ private struct SectionTabsHarness: View {
         .environment(\.appNavigationMode, .standard)
     }
 }
+
+@MainActor
+extension StandardLibrarySectionTabsTests {
+    func testMinimalNavigationFromStandardMVKeepsIndicatorAndRenderedSectionAligned() async throws {
+        LaunchDiagnostics.exitSafeMode()
+        let suite = "minimal.mv.sync.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(true, forKey: "primuse.hasSeenOnboarding")
+        defaults.set(AppNavigationMode.standard.rawValue, forKey: AppNavigationMode.storageKey)
+        defaults.set(1, forKey: "primuse.navigation.selectedTab.v1")
+        defaults.set("section:musicVideos", forKey: "primuse.navigation.libraryPage.v1")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minimal-mv-sync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let library = MusicLibrary(storageDirectory: dir)
+        await library.whenReady()
+        var mvSong = Song(id: "sync-mv", title: "MV", duration: 180, fileFormat: .flac, filePath: "/m/v.flac", sourceID: "s")
+        mvSong.mvPath = "/m/v.mp4"
+        library.addSongs([
+            Song(id: "sync-s", title: "Track", duration: 180, fileFormat: .mp3, filePath: "/m/t.mp3", sourceID: "s"),
+            mvSong
+        ])
+
+        let s = AppServices.shared
+        let rootView = ContentView(homeModel: HomeView.Model())
+            .environment(s.themeService)
+            .environment(s.playerService)
+            .environment(s.playerService.audioEngine)
+            .environment(s.playerService.equalizerService)
+            .environment(s.playerService.audioEffectsService)
+            .environment(library)
+            .environment(s.sourcesStore)
+            .environment(s.radioStationsStore)
+            .environment(s.sourceManager)
+            .environment(s.scraperSettingsStore)
+            .environment(s.scraperService)
+            .environment(s.playbackSettingsStore)
+            .environment(s.scanService)
+            .environment(s.serverCatalogAutoRefresh)
+            .environment(s.cloudSync)
+            .environment(s.metadataBackfill)
+            .environment(s.updateChecker)
+            .environment(s.coverTintProvider)
+            .environment(s.appleMusic)
+            .environment(s.appleMusicLibrary)
+            .environment(s.dlnaRenderer)
+            .environment(s.visualizer)
+            .environment(s.duplicateCleanup)
+            .environment(s.batchRemoval)
+            .environment(s.serverListeningStats)
+            .environment(s.musicIntelligence)
+            .environment(s.audioCacheSync)
+            .environment(\.pmIsPhoneIdiom, true)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .defaultAppStorage(defaults)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: rootView)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { AccessibilityTreeForTests.tearDown(window); window.rootViewController = nil }
+
+        func collectAll(_ root: Any) -> [NSObject] {
+            var out: [NSObject] = []
+            var seen = Set<ObjectIdentifier>()
+            func walk(_ node: Any) {
+                guard let obj = node as? NSObject, seen.insert(ObjectIdentifier(obj)).inserted else { return }
+                out.append(obj)
+                let count = obj.accessibilityElementCount()
+                if count > 0, count < 500 {
+                    for idx in 0..<count {
+                        if let c = obj.accessibilityElement(at: idx) { walk(c) }
+                    }
+                }
+                if let children = obj.accessibilityElements {
+                    for c in children { walk(c) }
+                }
+                if let view = obj as? UIView {
+                    for sub in view.subviews where !sub.isHidden && sub.alpha > 0 { walk(sub) }
+                }
+            }
+            walk(root)
+            return out
+        }
+
+        func assertMinimalShowsSection(_ expected: LibrarySection, label: String) {
+            window.layoutIfNeeded()
+            let nodes = collectAll(window)
+            let labels = nodes.compactMap { $0.accessibilityLabel }.filter { !$0.isEmpty }
+            let selected = nodes.filter { $0.accessibilityTraits.contains(.selected) }.compactMap { $0.accessibilityLabel }
+            XCTAssertEqual(
+                defaults.string(forKey: "primuse.minimal.musicSection.v1"),
+                expected.rawValue,
+                "\(label): minimalMusicSectionRaw must match \(expected.rawValue)"
+            )
+            XCTAssertEqual(
+                defaults.string(forKey: "primuse.navigation.libraryPage.v1"),
+                "section:\(expected.rawValue)",
+                "\(label): persisted libraryPage must match \(expected.rawValue)"
+            )
+            let expectedTitles = [expected.localizedTitle, expected == .musicVideos ? "MV" : "收藏"]
+            XCTAssertTrue(
+                selected.contains(where: { expectedTitles.contains($0) }),
+                "\(label): top indicator must select \(expectedTitles), got \(selected)"
+            )
+            if expected == .musicVideos {
+                XCTAssertTrue(labels.contains("最新 MV") || labels.contains("随机播放"), "\(label): expected MV body, got \(labels)")
+                XCTAssertFalse(labels.contains("过滤收藏…"), "\(label): Favorites body must not render while MV is selected")
+            } else if expected == .favorites {
+                XCTAssertTrue(labels.contains("过滤收藏…") || labels.contains("编辑"), "\(label): expected Favorites body, got \(labels)")
+                XCTAssertFalse(labels.contains("最新 MV"), "\(label): MV body must not render while Favorites is selected")
+            }
+        }
+
+        // 1. Direct switch Standard(MV) -> Minimal
+        try await Task.sleep(for: .milliseconds(500))
+        defaults.set(AppNavigationMode.minimal.rawValue, forKey: AppNavigationMode.storageKey)
+        try await Task.sleep(for: .milliseconds(600))
+        assertMinimalShowsSection(.musicVideos, label: "direct-standard-mv-to-minimal")
+
+        // 2. Settings path: switch back to Standard(MV) -> Settings(3) -> Minimal -> Return CTA
+        defaults.set(AppNavigationMode.standard.rawValue, forKey: AppNavigationMode.storageKey)
+        defaults.set(LibrarySection.favorites.rawValue, forKey: "primuse.minimal.musicSection.v1")
+        defaults.set(LibrarySection.favorites.rawValue, forKey: "primuse.minimal.librarySection.v1")
+        defaults.set("section:musicVideos", forKey: "primuse.navigation.libraryPage.v1")
+        defaults.set(1, forKey: "primuse.navigation.selectedTab.v1")
+        try await Task.sleep(for: .milliseconds(350))
+        defaults.set(3, forKey: "primuse.navigation.selectedTab.v1")
+        try await Task.sleep(for: .milliseconds(300))
+        defaults.set(AppNavigationMode.minimal.rawValue, forKey: AppNavigationMode.storageKey)
+        try await Task.sleep(for: .milliseconds(400))
+        let candidates = collectAll(window).filter { node in
+            let id = (node as? UIAccessibilityIdentification)?.accessibilityIdentifier
+            let label = node.accessibilityLabel ?? ""
+            if id == "minimal.settings.back" {
+                return true
+            }
+            return node.accessibilityTraits.contains(.button)
+                && node.accessibilityFrame.minY < 180
+                && (label == "返回" || label == "Back" || label == MinimalTopTab.music.title || label == "音乐")
+        }
+        let sortedCandidates = candidates.sorted { lhs, rhs in
+            let lhsIsID = (lhs as? UIAccessibilityIdentification)?.accessibilityIdentifier == "minimal.settings.back"
+            let rhsIsID = (rhs as? UIAccessibilityIdentification)?.accessibilityIdentifier == "minimal.settings.back"
+            if lhsIsID != rhsIsID { return lhsIsID }
+            let lhsIsControl = lhs is UIControl
+            let rhsIsControl = rhs is UIControl
+            if lhsIsControl != rhsIsControl { return lhsIsControl }
+            return lhs.accessibilityFrame.minX < rhs.accessibilityFrame.minX
+        }
+        if let backButton = sortedCandidates.first {
+            if let control = backButton as? UIControl {
+                control.sendActions(for: .touchUpInside)
+            }
+            _ = backButton.accessibilityActivate()
+        } else {
+            XCTFail("Expected minimal.settings.back button on Settings in Minimal mode")
+        }
+        try await Task.sleep(for: .milliseconds(550))
+        assertMinimalShowsSection(.musicVideos, label: "settings-standard-mv-to-minimal")
+
+        // 3. Switching section in minimal keeps indicator and body aligned.
+        let favTitles = [LibrarySection.favorites.localizedTitle, "收藏"]
+        if let favBtn = collectAll(window).first(where: { favTitles.contains($0.accessibilityLabel ?? "") }) {
+            _ = favBtn.accessibilityActivate()
+        }
+        try await Task.sleep(for: .milliseconds(450))
+        assertMinimalShowsSection(.favorites, label: "tap-favorites-section")
+    }
+}

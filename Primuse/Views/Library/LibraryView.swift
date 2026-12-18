@@ -733,8 +733,10 @@ struct LibraryView: View {
     #endif
     @Binding private var deepLink: LibraryDeepLink?
     private let rootSection: LibrarySection?
+    private let targetMinimalSection: LibrarySection?
     private let onActiveSectionChange: (LibrarySection?) -> Void
     @State private var navigationPath = NavigationPath()
+    @State private var activeSection: LibrarySection?
     /// 资料库这一层导航栈的 zoom 命名空间。
     @Namespace private var libraryZoomNamespace
     @State private var songLocationRequest: SongLibraryLocationRequest?
@@ -899,11 +901,10 @@ struct LibraryView: View {
     init(
         deepLink: Binding<LibraryDeepLink?> = .constant(nil),
         rootSection: LibrarySection? = nil,
+        targetMinimalSection: LibrarySection? = nil,
         onActiveSectionChange: @escaping (LibrarySection?) -> Void = { _ in }
     ) {
-        self._deepLink = deepLink
-        self.rootSection = rootSection
-        self.onActiveSectionChange = onActiveSectionChange
+        self._deepLink = deepLink; self.rootSection = rootSection; self.targetMinimalSection = targetMinimalSection; self.onActiveSectionChange = onActiveSectionChange
     }
 
     var body: some View {
@@ -975,6 +976,13 @@ struct LibraryView: View {
             .onChange(of: deepLink) { _, newValue in
                 applyDeepLink(newValue)
             }
+            .onChange(of: targetMinimalSection) { _, target in
+                #if os(iOS)
+                guard appNavigationMode == .minimal, rootSection == nil, deepLink == nil,
+                      didRestorePersistedPage, let target, activeSection != target else { return }
+                applyDeepLink(.section(target))
+                #endif
+            }
             .onChange(of: library.isUsable) { _, usable in
                 guard usable, rootSection == nil, deepLink == nil else { return }
                 restorePersistedPageIfNeeded()
@@ -995,8 +1003,7 @@ struct LibraryView: View {
             #endif
             .onChange(of: navigationPath.count) { _, count in
                 if didRestorePersistedPage && count == 0 {
-                    persistedPageID = ""
-                    onActiveSectionChange(nil)
+                    persistedPageID = ""; activeSection = nil; onActiveSectionChange(nil)
                 }
             }
             .sheet(isPresented: $showQuickAccessEditor) {
@@ -1069,8 +1076,10 @@ struct LibraryView: View {
             .navigationBarBackButtonHidden(appNavigationMode == .minimal)
             #endif
             .onAppear {
-                persistedPageID = "section:\(section.rawValue)"
-                onActiveSectionChange(section)
+                #if os(iOS)
+                if appNavigationMode == .minimal, let current = activeSection, current != section { return }
+                #endif
+                activeSection = section; persistedPageID = "section:\(section.rawValue)"; onActiveSectionChange(section)
                 #if os(iOS) && DEBUG
                 LibrarySectionSwitchTrace.mark("page appear")
                 #endif
@@ -1132,10 +1141,7 @@ struct LibraryView: View {
         path.append(next)
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            navigationPath = path
-            onActiveSectionChange(next)
-        }
+        withTransaction(transaction) { activeSection = next; navigationPath = path; onActiveSectionChange(next) }
     }
 
     @ViewBuilder
@@ -2326,26 +2332,18 @@ struct LibraryView: View {
         var path = NavigationPath()
         switch link {
         case .root:
-            songLocationRequest = nil
-            persistedPageID = ""
-            onActiveSectionChange(nil)
+            songLocationRequest = nil; persistedPageID = ""; activeSection = nil; onActiveSectionChange(nil)
         case .section(let section):
-            persistedPageID = "section:\(section.rawValue)"
-            path.append(section)
-            onActiveSectionChange(section)
+            persistedPageID = "section:\(section.rawValue)"; path.append(section); activeSection = section; onActiveSectionChange(section)
         case .album(let album):
-            appendMinimalSectionBeneathDetail(.albums, to: &path)
-            path.append(album)
+            activeSection = .albums; appendMinimalSectionBeneathDetail(.albums, to: &path); path.append(album)
         case .artist(let artist):
-            appendMinimalSectionBeneathDetail(.artists, to: &path)
-            path.append(artist)
+            activeSection = .artists; appendMinimalSectionBeneathDetail(.artists, to: &path); path.append(artist)
         case .playlist(let playlist):
-            appendMinimalSectionBeneathDetail(.playlists, to: &path)
-            path.append(playlist)
+            activeSection = .playlists; appendMinimalSectionBeneathDetail(.playlists, to: &path); path.append(playlist)
         case .song(let songID):
             songLocationRequest = SongLibraryLocationRequest(songID: songID)
-            persistedPageID = "section:\(LibrarySection.songs.rawValue)"
-            path.append(LibrarySection.songs)
+            persistedPageID = "section:\(LibrarySection.songs.rawValue)"; activeSection = .songs; path.append(LibrarySection.songs)
         }
         #if os(iOS)
         if case .section(let section) = link, rootSection == nil,
@@ -2380,6 +2378,16 @@ struct LibraryView: View {
 
     private func restorePersistedPageIfNeeded() {
         guard !didRestorePersistedPage else { return }
+        #if os(iOS)
+        if appNavigationMode == .minimal, rootSection == nil, let target = targetMinimalSection {
+            if !library.isReady && !visibleLibrarySections.contains(target) { return }
+            didRestorePersistedPage = true; var path = NavigationPath(); path.append(target)
+            activeSection = target; persistedPageID = "section:\(target.rawValue)"; onActiveSectionChange(target)
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { navigationPath = path }
+            return
+        }
+        #endif
         if !library.isReady {
             guard let rawValue = identifier(in: persistedPageID, after: "section:"),
                   let section = LibrarySection(rawValue: rawValue),
@@ -2388,30 +2396,21 @@ struct LibraryView: View {
         didRestorePersistedPage = true
         var path = NavigationPath()
         if let rawValue = identifier(in: persistedPageID, after: "section:"),
-           let section = LibrarySection(rawValue: rawValue),
-           visibleLibrarySections.contains(section) {
-            path.append(section)
-        } else if let itemID = identifier(in: persistedPageID, after: "album:"),
-                  let album = library.visibleAlbum(id: itemID) {
-            path.append(album)
-        } else if let itemID = identifier(in: persistedPageID, after: "artist:"),
-                  let artist = library.visibleArtist(id: itemID) {
-            path.append(artist)
+           let section = LibrarySection(rawValue: rawValue), visibleLibrarySections.contains(section) {
+            path.append(section); activeSection = section
+        } else if let itemID = identifier(in: persistedPageID, after: "album:"), let album = library.visibleAlbum(id: itemID) {
+            path.append(album); activeSection = .albums
+        } else if let itemID = identifier(in: persistedPageID, after: "artist:"), let artist = library.visibleArtist(id: itemID) {
+            path.append(artist); activeSection = .artists
         } else if let itemID = identifier(in: persistedPageID, after: "playlist:") {
             if !PlaylistHiddenState.shared.isProtected(PlaylistGrouping.reference(id: itemID)), let playlist = library.playlists.first(where: { $0.id == itemID }) {
-                path.append(playlist)
+                path.append(playlist); activeSection = .playlists
             } else if itemID == MusicLibrary.likedSongsPlaylistID {
-                path.append(likedPlaylist)
+                path.append(likedPlaylist); activeSection = .playlists
             } else if itemID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
-                path.append(library.dislikedPlaylistForDisplay)
-            } else {
-                persistedPageID = ""
-                return
-            }
-        } else {
-            persistedPageID = ""
-            return
-        }
+                path.append(library.dislikedPlaylistForDisplay); activeSection = .playlists
+            } else { persistedPageID = ""; return }
+        } else { persistedPageID = ""; return }
         // 恢复位置没有用户点击的封面来源，不启动卡片 zoom 转场。
         var transaction = Transaction()
         transaction.disablesAnimations = true
