@@ -786,4 +786,71 @@ extension TVCatalogWallTests {
 
         await fixture.library.stopCatalogMirror()
     }
+
+    func testArtworkOwnerResolutionCachesResolvedSongDoesNotCacheUnavailableAndFastSearchFindsArtist() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let store = fixture.store
+
+        let song = Song(
+            id: "tv-artwork-owner-song",
+            title: "Dawn of Azeroth",
+            albumTitle: "Soundtrack 2020",
+            artistName: "Jason Hayes",
+            albumArtistName: "Jason Hayes",
+            trackNumber: 1,
+            discNumber: 1,
+            duration: 215,
+            fileFormat: .flac,
+            filePath: "/Music/Jason Hayes/Dawn.flac",
+            sourceID: "tv-wall-source",
+            coverArtFileName: "cover-ref-jason"
+        )
+        library.addSongs([song], affectedSourceIDs: ["tv-wall-source"], pruneMissingSongs: false)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        store.reload(reloadLibrary: false, migrateLegacyIDs: false)
+
+        let albumID = try XCTUnwrap(library.song(id: song.id)?.albumID)
+        let key = MusicLibrary.ArtworkLookupKey.album(albumID)
+
+        // Before resolution, synchronous memo peek reports .unavailable rather than false nil.
+        guard case .unavailable = TVAlbumArtworkSongs.cachedPreferredSongResolution(forAlbumID: albumID, in: library) else {
+            return XCTFail("Expected cold memo before resolving album artwork owner")
+        }
+
+        let resolved = await ArtworkSongResolutionMemo.shared.songResolutionOffTheMain(for: key, library: library)
+        guard case .resolved(let preferred) = resolved else {
+            return XCTFail("Expected resolved preferred song for album artwork owner")
+        }
+        XCTAssertEqual(preferred?.id, song.id)
+        guard case .resolved(let memoized) = TVAlbumArtworkSongs.cachedPreferredSongResolution(forAlbumID: albumID, in: library) else {
+            return XCTFail("Expected synchronous memo hit after resolving album artwork owner")
+        }
+        XCTAssertEqual(memoized?.id, song.id)
+
+        // Cancelling the task keeps the memo untouched and never records a false nil entry.
+        let cancelledMemo = ArtworkSongResolutionMemo()
+        let cancelledTask = Task {
+            await cancelledMemo.resolveWithRetries(
+                for: key,
+                revision: library.artworkLookupToken(for: key).revision + 1,
+                library: library
+            )
+        }
+        cancelledTask.cancel()
+        if case .resolved = await cancelledTask.value {
+            XCTFail("Stale revision / cancelled resolution must return .unavailable")
+        }
+        XCTAssertEqual(cancelledMemo.entryCount, 0)
+
+        // Fast SQLite literal search returns exact artist + album + song immediately.
+        let search = await store.searchResults("Jason Hayes")
+        XCTAssertEqual(search.artists.map(\.name), ["Jason Hayes"])
+        XCTAssertEqual(search.albums.map(\.id), [albumID])
+        XCTAssertEqual(search.songs.map(\.song.id), [song.id])
+
+        await library.stopCatalogMirror()
+    }
 }

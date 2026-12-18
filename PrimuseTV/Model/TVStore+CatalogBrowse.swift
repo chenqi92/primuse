@@ -729,24 +729,39 @@ extension TVStore {
         let initialCache = searchCache
         let songLimit = Self.searchRelatedAlbumSongLimit
         let worker = Task.detached(priority: .userInitiated) {
-            let primary = Self.computeCatalogSearch(
+            let fast = Self.computeFastSearch(
                 query: q, catalog: catalog, cache: initialCache, sourceTypes: sourceTypes,
-                includeAlbums: true, songLimit: songLimit
+                artistLimit: 12, includeAlbums: true, songLimit: songLimit
             )
+            let primary: LibrarySearchOutput
+            let matchedArtists: [Artist]
+            if !fast.output.songResults.isEmpty || !fast.output.albumResults.isEmpty || !fast.artists.isEmpty {
+                primary = fast.output
+                matchedArtists = fast.artists
+            } else {
+                primary = Self.computeCatalogSearch(
+                    query: q, catalog: catalog, cache: initialCache, sourceTypes: sourceTypes,
+                    includeAlbums: true, songLimit: songLimit
+                )
+                matchedArtists = Self.matchingVisibleArtists(in: catalog, query: q, limit: 12)
+            }
             var secondary: [(String, LibrarySearchOutput)] = []
             var rollingCache = primary.cache
             for concept in relatedConcepts.prefix(5) where !Task.isCancelled {
-                let out = Self.computeCatalogSearch(
+                let fastConcept = Self.computeFastSearch(
+                    query: concept, catalog: catalog, cache: rollingCache, sourceTypes: sourceTypes,
+                    artistLimit: 0, includeAlbums: false, songLimit: 120
+                )
+                let out = !fastConcept.output.songResults.isEmpty ? fastConcept.output : Self.computeCatalogSearch(
                     query: concept, catalog: catalog, cache: rollingCache, sourceTypes: sourceTypes,
                     includeAlbums: false, songLimit: 120
                 )
                 rollingCache = out.cache
                 secondary.append((concept, out))
             }
-            let artists = Self.matchingVisibleArtists(in: catalog, query: q, limit: 12)
-            return (primary, secondary, rollingCache, artists)
+            return (primary, fast.compilationAlbums, secondary, rollingCache, matchedArtists)
         }
-        let (primary, secondary, updatedCache, matchedArtists) = await withTaskCancellationHandler {
+        let (primary, compilationAlbums, secondary, updatedCache, matchedArtists) = await withTaskCancellationHandler {
             await worker.value
         } onCancel: { worker.cancel() }
         guard !Task.isCancelled, revision == library.searchRevision else { return empty }
@@ -768,17 +783,34 @@ extension TVStore {
             primary.songResults.lazy
                 .filter { ($0.matchKind == .metadata || $0.matchKind == .fuzzy) && !spokenWordIDs.contains($0.song.id) }
                 .compactMap(\.song.albumID)
-        )
+        ).union(compilationAlbums.lazy.filter { !spokenWordIDs.contains($0.songID) }.map(\.albumID))
         let extraAlbums = (try? catalog.albums(visibleIDs: candidateAlbumIDs)) ?? []
-        let artistMapper = TVArtistMapper()
-        let mapper = albumMapper
         return .init(
-            artists: matchedArtists.map(artistMapper.map),
-            albums: Self.searchAlbums(primary, albums: extraAlbums, excludingSongIDs: spokenWordIDs).map(mapper.map),
+            artists: matchedArtists.map(TVArtistMapper().map),
+            albums: Self.searchAlbums(primary, albums: extraAlbums, excludingSongIDs: spokenWordIDs).map(albumMapper.map),
             songs: hits,
             relatedConcepts: relatedConcepts,
             libraryRevision: revision
         )
+    }
+
+    nonisolated private static func computeFastSearch(
+        query: String, catalog: LibraryCatalog, cache: LibrarySearchCache,
+        sourceTypes: [String: MusicSourceType], artistLimit: Int, includeAlbums: Bool, songLimit: Int
+    ) -> (artists: [Artist], output: LibrarySearchOutput, compilationAlbums: [(albumID: String, songID: String)]) {
+        guard let literal = try? catalog.literalSearchMatches(
+            query: query, scope: .visible, artistLimit: artistLimit,
+            albumLimit: includeAlbums ? LibraryScale.maxMaterializedRows : 0,
+            songLimit: max(songLimit * 2, 480)
+        ) else {
+            return ([], LibrarySearchOutput(songResults: [], albumResults: [], cache: cache), [])
+        }
+        let output = LibrarySearchWorker.compute(
+            query: query, songs: literal.songs, albums: literal.albums, cache: cache,
+            sourceTypes: sourceTypes, includeLyrics: false, songLimit: songLimit,
+            albumLimit: includeAlbums ? literal.albums.count : 0
+        )
+        return (literal.artists, output, literal.compilationAlbums)
     }
 
     nonisolated static func searchAlbums(
@@ -802,7 +834,11 @@ extension TVStore {
     func searchHits(_ query: String) -> (top: TVArtist?, songs: [TVSearchHit]) {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty, let catalog = caughtUpCatalog else { return (nil, []) }
-        let out = Self.computeCatalogSearch(
+        let fast = Self.computeFastSearch(
+            query: q, catalog: catalog, cache: searchCache, sourceTypes: sourcesStore.typesByID,
+            artistLimit: 1, includeAlbums: false, songLimit: 120
+        )
+        let out = (!fast.output.songResults.isEmpty || !fast.artists.isEmpty) ? fast.output : Self.computeCatalogSearch(
             query: q, catalog: catalog, cache: searchCache,
             sourceTypes: sourcesStore.typesByID, includeAlbums: false, songLimit: 120
         )
@@ -818,8 +854,8 @@ extension TVStore {
                 relatedConcept: nil
             ))
         }
-        let top = Self.matchingVisibleArtists(in: catalog, query: q, limit: 1).first.map(TVArtistMapper().map)
-        return (top, hits)
+        let topArtist = fast.artists.first ?? Self.matchingVisibleArtists(in: catalog, query: q, limit: 1).first
+        return (topArtist.map(TVArtistMapper().map), hits)
     }
 
     func searchHits(
@@ -937,22 +973,15 @@ extension TVStore {
                 ).albumResults
             }
         }
-        return LibrarySearchOutput(
-            songResults: topSongs.sorted().map(\.hit),
-            albumResults: albumResults,
-            cache: cache
-        )
+        return LibrarySearchOutput(songResults: topSongs.sorted().map(\.hit), albumResults: albumResults, cache: cache)
     }
 
-    nonisolated private static func matchingVisibleArtists(
-        in catalog: LibraryCatalog, query: String, limit: Int
-    ) -> [Artist] {
+    nonisolated private static func matchingVisibleArtists(in catalog: LibraryCatalog, query: String, limit: Int) -> [Artist] {
         guard limit > 0, let keys = try? catalog.artistKeys(visibleOnly: true).keys, !keys.isEmpty else { return [] }
         var matched: [Artist] = []
-        let pageSize = 512
-        for start in stride(from: 0, to: keys.count, by: pageSize) {
+        for start in stride(from: 0, to: keys.count, by: 512) {
             if Task.isCancelled || matched.count >= limit { break }
-            let chunk = Array(keys[start..<min(keys.count, start + pageSize)])
+            let chunk = Array(keys[start..<min(keys.count, start + 512)])
             guard let batch = try? catalog.artists(keys: chunk, visibleCounts: true) else { continue }
             for artist in batch where artist.name.localizedCaseInsensitiveContains(query) {
                 matched.append(artist)

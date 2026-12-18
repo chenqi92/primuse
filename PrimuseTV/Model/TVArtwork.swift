@@ -896,10 +896,9 @@ actor TVArtworkLoader {
     }
 
     /// 界面里显示成「未知艺术家」之类的占位名,拿去搜索前当作没有。
-    private static let placeholderNames: Set<String> = [
+    private static let placeholderNames: Set<String> = ArtworkFetchService.albumSearchPlaceholders.union([
         PMString("ext.tv.unknownArtist"),
-        String(localized: "unknown_artist"),
-    ]
+    ])
 
     /// iTunes 专辑搜索兜底。目录按相关度排序,搜不到时第一条往往是毫不相干的热门
     /// 专辑,所以多取几条,逐条核对专辑名与歌手,挑最可信的一条;一条都对不上就不要。
@@ -1162,7 +1161,11 @@ struct TVArtworkView: View {
 
     private var sourceArtworkSong: Song? {
         if let id = requestedSongID, !id.isEmpty { return store.playableSong(id: id) }
-        return albumSong?.id == coverKey ? albumSong?.song : nil
+        if albumSong?.id == coverKey { return albumSong?.song }
+        if case .resolved(let memoized) = TVAlbumArtworkSongs.cachedPreferredSongResolution(forAlbumID: coverKey, in: store.library) {
+            return memoized
+        }
+        return nil
     }
 
     private var songID: String? { requestedSongID ?? sourceArtworkSong?.id }
@@ -1177,6 +1180,7 @@ struct TVArtworkView: View {
     var size: CGFloat
     var height: CGFloat? = nil
     var radius: CGFloat = 0
+    var maxSampleSide: CGFloat? = nil
     var presentationRole: ArtworkPresentationRole = .staticFirstFrame
     var animationRequiresPlayback = false
     var isPlaying = true
@@ -1197,8 +1201,14 @@ struct TVArtworkView: View {
     @State private var retryRevision = 0
     @State private var animationPolicyRevision = 0
 
+    private var sampledSide: CGFloat {
+        let base = max(size, height ?? size)
+        guard let maxSampleSide, maxSampleSide > 0 else { return base }
+        return min(base, maxSampleSide)
+    }
+
     private var thumbnailPixels: Int {
-        min(pagePixels ?? 1_536, max(1, Int((max(size, height ?? size) * 2).rounded(.up))))
+        min(pagePixels ?? 1_536, max(1, Int((sampledSide * 2).rounded(.up))))
     }
 
     private var artworkIdentity: String { resolvedArtworkIdentity(song: sourceArtworkSong, override: albumArtworkOverride) }
@@ -1209,7 +1219,7 @@ struct TVArtworkView: View {
         let overrideSuffix = albumArtworkOverrideIdentity(for: override).map { "|override:\($0)" } ?? ""
         let refreshSuffix = self.refreshSuffix(songID: resolvedSongID) + "|fresh:" + MetadataAssetStore.shared.artworkFreshnessToken(
             sourceID: song?.sourceID, reference: resolvedCoverRef
-        ) + "|pixels:\(Int(max(size, height ?? size) * 2))"
+        ) + "|pixels:\(Int(sampledSide * 2))"
         if !coverKey.isEmpty {
             guard let resolvedSongID, !resolvedSongID.isEmpty else { return "album:\(coverKey)\(overrideSuffix)\(refreshSuffix)" }
             return "album:\(coverKey)|song:\(resolvedSongID)|\(resolvedCoverRef ?? "")\(overrideSuffix)\(refreshSuffix)"
@@ -1367,7 +1377,12 @@ struct TVArtworkView: View {
         let maxPixels = thumbnailPixels
         let resolvedSong = sourceArtworkSong
         let resolvedOverride = albumArtworkOverride
-        let waitingForOwner = pagePixels != nil && albumSong?.id != coverKey && resolvedOverride == .automatic
+        let ownerKnown: Bool = if albumSong?.id == coverKey { true }
+        else if !coverKey.isEmpty, (requestedSongID ?? "").isEmpty,
+                case .resolved = TVAlbumArtworkSongs.cachedPreferredSongResolution(forAlbumID: coverKey, in: store.library) { true }
+        else { false }
+        let waitingForOwner = !coverKey.isEmpty && (requestedSongID ?? "").isEmpty
+            && resolvedOverride == .automatic && !ownerKnown
         let resolvedSongID = requestedSongID ?? resolvedSong?.id
         let resolvedCoverRef = requestedCoverRef ?? resolvedSong?.coverArtFileName
         let currentIdentity = resolvedArtworkIdentity(song: resolvedSong, override: resolvedOverride)
@@ -1400,7 +1415,7 @@ struct TVArtworkView: View {
         .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
         .tvArtworkOwner(requestedSongID?.isEmpty == false ? nil : .album(coverKey), in: store.library, into: $albumSong)
         .task(id: waitingForOwner ? nil : currentTaskIdentity) {
-            guard !waitingForOwner else { return }
+            guard !waitingForOwner, scenePhase != .background else { return }
             let taskIdentity = currentTaskIdentity
             let identity = currentIdentity
             let songKey = resolvedSongSourceAnimationDiskKey(song: resolvedSong)
@@ -1413,7 +1428,7 @@ struct TVArtworkView: View {
                 return
             }
             if !animationPlaybackPolicy.shouldAnimate, presentationRole == .staticFirstFrame,
-               (pagePixels != nil || size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
+               (pagePixels != nil || maxSampleSide != nil || size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
                let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
                 activeIdentity = identity; loadedIdentity = identity; paletteAppliedIdentity = identity
                 image = cached; onResolutionChange(true)
@@ -1469,110 +1484,57 @@ struct TVArtworkView: View {
                 }
             }
 
-            if presentationRole != .animatedHero,
-               !coverKey.isEmpty, !hasServerCoverReference {
-                // ① 优先使用已同步到本地的准确专辑封面。
-                if let cached = await MetadataAssetStore.shared.cachedAlbumCover(
-                    forAlbumID: coverKey
-                ), let data = await TVArtworkLoader.shared.preparedAlbumArtwork(
-                    cached,
-                    albumID: coverKey,
-                    animationCacheKey: albumSourceAnimationDiskKey
-                ),
-                   await accept(
-                    data,
-                    identity: identity,
-                    taskIdentity: taskIdentity,
-                    paletteKey: paletteKey,
-                    animationDiskKey: albumSourceAnimationDiskKey
-                   ) {
-                    return
-                }
+            let targetPixels = TVAlbumArtworkSongs.targetPixels(
+                pagePixels: pagePixels, role: presentationRole, maxPixels: maxPixels
+            )
+            if presentationRole != .animatedHero, !coverKey.isEmpty, !hasServerCoverReference,
+               let cached = await MetadataAssetStore.shared.cachedAlbumCover(forAlbumID: coverKey),
+               let data = await TVArtworkLoader.shared.preparedAlbumArtwork(cached, albumID: coverKey, animationCacheKey: albumSourceAnimationDiskKey),
+               await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
+                return
             }
             if let songID, !songID.isEmpty {
                 // ② 再查歌曲自身缓存/安全远程引用，避免准确散曲封面被模糊专辑搜索覆盖。
                 let songAnimationKey = songSourceAnimationDiskKey
                 if let data = await store.songArtworkData(
-                    songID: songID,
-                    coverRef: coverRef,
-                    animationCacheKey: songAnimationKey,
-                    maximumPixels: pagePixels != nil ? maxPixels : min(1536, Int(max(size, height ?? size) * 2))
-                ), await accept(
-                    data,
-                    identity: identity,
-                    taskIdentity: taskIdentity,
-                    paletteKey: "song:\(songID)",
-                    animationDiskKey: songAnimationKey,
-                    songScoped: true
-                ) {
+                    songID: songID, coverRef: coverRef, animationCacheKey: songAnimationKey,
+                    sourceID: resolvedSong?.sourceID, maximumPixels: targetPixels
+                ), await accept(data, identity: identity, taskIdentity: taskIdentity,
+                                paletteKey: "song:\(songID)", animationDiskKey: songAnimationKey, songScoped: true) {
                     return
                 }
                 // 借来兜底的那首读不出封面时换专辑里另一首有封面的歌,
                 // 不让一首歌拖累整张专辑(与 iPhone、Mac 的专辑卡片一致)。整张专辑的行在主线程外读(`TVAlbumArtworkSongs`)。
                 if requestedSongID == nil, !coverKey.isEmpty, let preferred = sourceArtworkSong {
                     var attempts = ArtworkFallbackAttempts()
-                    attempts.recordFailure(
-                        songID: preferred.id,
-                        reference: preferred.coverArtFileName,
-                        identity: preferred.id
-                    )
+                    attempts.recordFailure(songID: preferred.id, reference: preferred.coverArtFileName, identity: preferred.id)
                     while attempts.canTryAnother, activeIdentity == identity, !Task.isCancelled,
                           let alternate = await TVAlbumArtworkSongs.alternate(forAlbumID: coverKey, after: attempts, in: store.library),
                           activeIdentity == identity, !Task.isCancelled {
                         let alternateAnimationKey = songAnimationDiskKey(for: alternate)
                         if let data = await store.songArtworkData(
-                            songID: alternate.id,
-                            coverRef: alternate.coverArtFileName,
-                            animationCacheKey: alternateAnimationKey, maximumPixels: pagePixels ?? 1536
-                        ), await accept(
-                            data,
-                            identity: identity,
-                            taskIdentity: taskIdentity,
-                            paletteKey: paletteKey,
-                            animationDiskKey: alternateAnimationKey
-                        ) {
+                            songID: alternate.id, coverRef: alternate.coverArtFileName,
+                            animationCacheKey: alternateAnimationKey, sourceID: alternate.sourceID, maximumPixels: targetPixels
+                        ), await accept(data, identity: identity, taskIdentity: taskIdentity,
+                                        paletteKey: paletteKey, animationDiskKey: alternateAnimationKey) {
                             return
                         }
-                        attempts.recordFailure(
-                            songID: alternate.id,
-                            reference: alternate.coverArtFileName,
-                            identity: alternate.id
-                        )
+                        attempts.recordFailure(songID: alternate.id, reference: alternate.coverArtFileName, identity: alternate.id)
                     }
                 }
             }
-            if presentationRole == .animatedHero,
-               !coverKey.isEmpty, !hasServerCoverReference,
-               let cached = await MetadataAssetStore.shared.cachedAlbumCover(
-                forAlbumID: coverKey
-               ), let data = await TVArtworkLoader.shared.preparedAlbumArtwork(
-                cached,
-                albumID: coverKey,
-                animationCacheKey: albumSourceAnimationDiskKey
-               ),
-               await accept(
-                data,
-                identity: identity,
-                taskIdentity: taskIdentity,
-                paletteKey: paletteKey,
-                animationDiskKey: albumSourceAnimationDiskKey
-               ) {
+            if presentationRole == .animatedHero, !coverKey.isEmpty, !hasServerCoverReference,
+               let cached = await MetadataAssetStore.shared.cachedAlbumCover(forAlbumID: coverKey),
+               let data = await TVArtworkLoader.shared.preparedAlbumArtwork(cached, albumID: coverKey, animationCacheKey: albumSourceAnimationDiskKey),
+               await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
                 return
             }
             if !coverKey.isEmpty, !hasServerCoverReference {
                 // ③ 本地准确来源都没有时，最后按 (艺术家, 专辑) 在线搜索封面。
                 // 飞牛引用失败时保留占位并重试，不能让模糊搜索永久盖住准确源封面。
-                if let data = await TVArtworkLoader.shared.cover(
-                    key: coverKey,
-                    artist: artist,
-                    album: album
-                ), await accept(
-                    data,
-                    identity: identity,
-                    taskIdentity: taskIdentity,
-                    paletteKey: paletteKey,
-                    animationDiskKey: albumSourceAnimationDiskKey
-                ) {
+                if let data = await TVArtworkLoader.shared.cover(key: coverKey, artist: artist, album: album),
+                   await accept(data, identity: identity, taskIdentity: taskIdentity,
+                                paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
                     return
                 }
             }
@@ -1617,6 +1579,17 @@ struct TVArtworkView: View {
         }
         .onChange(of: image != nil) { _, isResolved in
             if isResolved { onResolutionChange(true) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                releaseCachedImageState()
+            } else if phase == .active, image == nil, !currentIdentity.isEmpty {
+                retryRevision &+= 1
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseMemoryPressure)) { _ in
+            guard scenePhase != .active else { return }
+            releaseCachedImageState()
         }
     }
 
@@ -1722,7 +1695,7 @@ struct TVArtworkView: View {
         guard activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
-        guard (pagePixels == nil && size >= 220) || presentationRole != .staticFirstFrame else {
+        guard (pagePixels == nil && maxSampleSide == nil && size >= 220) || presentationRole != .staticFirstFrame else {
             paletteAppliedIdentity = identity
             return true
         }
@@ -1987,6 +1960,13 @@ struct TVArtworkView: View {
         return true
     }
 
+    private func releaseCachedImageState() {
+        image = nil
+        loadedIdentity = nil
+        loadedArtworkAnimationDiskKey = nil
+        clearAnimatedArtworkState()
+    }
+
     private func clearAnimatedArtworkState() {
         animatedArtworkData = nil
         animatedArtworkDescriptor = nil
@@ -2011,6 +1991,7 @@ struct TVArtworkView: View {
         size: CGFloat,
         height: CGFloat? = nil,
         radius: CGFloat = 0,
+        maxSampleSide: CGFloat? = nil,
         presentationRole: ArtworkPresentationRole = .staticFirstFrame,
         animationRequiresPlayback: Bool = false,
         isPlaying: Bool = true,
@@ -2019,7 +2000,7 @@ struct TVArtworkView: View {
     ) {
         self.coverKey = a.id; self.artist = a.artist; self.album = a.title
         self.tint = a.tint; self.tint2 = a.tint2; self.glyph = a.glyph
-        self.size = size; self.height = height; self.radius = radius
+        self.size = size; self.height = height; self.radius = radius; self.maxSampleSide = maxSampleSide
         self.presentationRole = presentationRole
         self.animationRequiresPlayback = animationRequiresPlayback
         self.isPlaying = isPlaying
@@ -2039,6 +2020,7 @@ struct TVArtworkView: View {
          tint: Color, tint2: Color,
          glyph: String, placeholderKind: TVArtworkPlaceholderKind = .music,
          size: CGFloat, height: CGFloat? = nil, radius: CGFloat = 0,
+         maxSampleSide: CGFloat? = nil,
          presentationRole: ArtworkPresentationRole = .staticFirstFrame,
          animationRequiresPlayback: Bool = false,
          isPlaying: Bool = true,
@@ -2048,7 +2030,7 @@ struct TVArtworkView: View {
         self.requestedSongID = songID; self.requestedCoverRef = coverRef
         self.tint = tint; self.tint2 = tint2; self.glyph = glyph
         self.placeholderKind = placeholderKind
-        self.size = size; self.height = height; self.radius = radius
+        self.size = size; self.height = height; self.radius = radius; self.maxSampleSide = maxSampleSide
         self.presentationRole = presentationRole
         self.animationRequiresPlayback = animationRequiresPlayback
         self.isPlaying = isPlaying

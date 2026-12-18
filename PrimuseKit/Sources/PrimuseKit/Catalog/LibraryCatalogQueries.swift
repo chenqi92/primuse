@@ -654,3 +654,192 @@ enum LibraryCatalogPath {
         return "\u{10FFFF}\u{10FFFF}"
     }
 }
+
+extension LibraryCatalog {
+    /// SQLite literal prefilter result bounded by caller limits for responsive catalog search.
+    public struct LiteralSearchMatches: Sendable {
+        public let artists: [Artist]
+        public let albums: [Album]
+        // crash-pattern: allow library-array-property 上限由 songLimit / LibraryScaleGuard.admitMaterialization 约束，仅返回当前查询的命中小窗口
+        public let songs: [Song]
+        public let compilationAlbums: [(albumID: String, songID: String)]
+    }
+
+    public func literalSearchMatches(
+        query: String,
+        scope: LibrarySongScope = .visible,
+        artistLimit: Int = 12,
+        albumLimit: Int = LibraryScale.maxMaterializedRows,
+        songLimit: Int = 480
+    ) throws -> LiteralSearchMatches {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return LiteralSearchMatches(artists: [], albums: [], songs: [], compilationAlbums: [])
+        }
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let prefixPattern = escaped + "%"
+        let containsPattern = "%" + escaped + "%"
+        let noCase = DatabaseCollation.localizedCaseInsensitiveCompare.name
+        let maxArtists = artistLimit > 0
+            ? LibraryScaleGuard.admitMaterialization(count: artistLimit) : 0
+        let maxAlbums = albumLimit > 0
+            ? LibraryScaleGuard.admitMaterialization(count: albumLimit) : 0
+        let maxSongs = songLimit > 0
+            ? LibraryScaleGuard.admitMaterialization(count: songLimit) : 0
+
+        return try reader.read { db in
+            let splits = try Self.visibleSplitsLibrary(in: db)
+
+            var artists: [Artist] = []
+            if maxArtists > 0 {
+                let probe = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
+                let rows = try Int64.fetchAll(
+                    db,
+                    sql: """
+                        SELECT key FROM artist
+                        WHERE name LIKE ? ESCAPE '\\'\(probe)
+                        ORDER BY
+                            CASE
+                                WHEN name COLLATE \(noCase) = ? THEN 0
+                                WHEN name LIKE ? ESCAPE '\\' THEN 1
+                                ELSE 2
+                            END,
+                            \(Self.artistWallOrder(db))
+                        LIMIT ?
+                        """,
+                    arguments: [containsPattern, trimmed, prefixPattern, maxArtists]
+                )
+                let keys = try rows.map(Self.rowid32)
+                artists = keys.isEmpty ? [] : try Self.fetchArtists(keys: keys, splits: splits, in: db)
+            }
+
+            var albums: [Album] = []
+            if maxAlbums > 0 {
+                let probe = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
+                let rows = try Int64.fetchAll(
+                    db,
+                    sql: """
+                        SELECT key FROM album
+                        WHERE (
+                            title LIKE ? ESCAPE '\\'
+                            OR artistName LIKE ? ESCAPE '\\'
+                            OR COALESCE(sourceArtistNames, '') LIKE ? ESCAPE '\\'
+                        )\(probe)
+                        ORDER BY
+                            CASE
+                                WHEN title COLLATE \(noCase) = ? THEN 0
+                                WHEN artistName COLLATE \(noCase) = ? THEN 1
+                                WHEN title LIKE ? ESCAPE '\\' OR artistName LIKE ? ESCAPE '\\' THEN 2
+                                ELSE 3
+                            END,
+                            \(Self.albumWallOrder(db))
+                        LIMIT ?
+                        """,
+                    arguments: [
+                        containsPattern, containsPattern, containsPattern,
+                        trimmed, trimmed, prefixPattern, prefixPattern,
+                        maxAlbums,
+                    ]
+                )
+                let keys = try rows.map(Self.rowid32)
+                albums = keys.isEmpty ? [] : try Self.fetchAlbums(keys: keys, splits: splits, in: db)
+            }
+
+            var songs: [Song] = []
+            var compilationAlbums: [(albumID: String, songID: String)] = []
+            if maxSongs > 0 {
+                let (scopeWhere, scopeArgs) = try scope.whereClause(in: db)
+                let songMatchSQL = """
+                    s.title LIKE ? ESCAPE '\\'
+                    OR COALESCE(s.artistName, '') LIKE ? ESCAPE '\\'
+                    OR COALESCE(s.albumTitle, '') LIKE ? ESCAPE '\\'
+                    OR COALESCE(s.albumArtistName, '') LIKE ? ESCAPE '\\'
+                    OR s.rowid IN (
+                        SELECT sal.songRowid FROM songArtistLookup AS sal
+                        JOIN artist AS a ON a.key = sal.artistRef
+                        WHERE a.name LIKE ? ESCAPE '\\'
+                    )
+                    """
+                let extraSongParams: [any DatabaseValueConvertible] = [
+                    containsPattern, containsPattern, containsPattern, containsPattern, containsPattern,
+                    containsPattern, containsPattern, containsPattern,
+                    trimmed, trimmed, trimmed, trimmed,
+                    prefixPattern, prefixPattern, prefixPattern, prefixPattern,
+                    containsPattern, containsPattern, containsPattern, containsPattern, containsPattern,
+                    maxSongs,
+                ]
+                var songArgs = scopeArgs
+                songArgs += StatementArguments(extraSongParams)
+                let rowids = try Int64.fetchAll(
+                    db,
+                    sql: """
+                        SELECT s.rowid FROM song AS s
+                        WHERE (\(scopeWhere))
+                          AND (
+                              \(songMatchSQL)
+                              OR s.filePath LIKE ? ESCAPE '\\'
+                              OR COALESCE(s.serverFilePath, '') LIKE ? ESCAPE '\\'
+                              OR COALESCE(s.fileNameOverride, '') LIKE ? ESCAPE '\\'
+                          )
+                        ORDER BY
+                            CASE
+                                WHEN s.title COLLATE \(noCase) = ?
+                                  OR COALESCE(s.artistName, '') COLLATE \(noCase) = ?
+                                  OR COALESCE(s.albumTitle, '') COLLATE \(noCase) = ?
+                                  OR COALESCE(s.albumArtistName, '') COLLATE \(noCase) = ? THEN 0
+                                WHEN s.title LIKE ? ESCAPE '\\'
+                                  OR COALESCE(s.artistName, '') LIKE ? ESCAPE '\\'
+                                  OR COALESCE(s.albumTitle, '') LIKE ? ESCAPE '\\'
+                                  OR COALESCE(s.albumArtistName, '') LIKE ? ESCAPE '\\' THEN 1
+                                WHEN \(songMatchSQL) THEN 2
+                                ELSE 3
+                            END,
+                            s.rowid
+                        LIMIT ?
+                        """,
+                    arguments: songArgs
+                ).map(Self.rowid32)
+                if !rowids.isEmpty {
+                    let byRowid = try Self.songsByRowid(rowids, in: db)
+                    songs = rowids.compactMap { byRowid[$0] }
+                }
+
+                if maxAlbums > 0 {
+                    let extraAlbumParams: [any DatabaseValueConvertible] = [
+                        containsPattern, containsPattern, containsPattern, containsPattern, containsPattern,
+                        maxAlbums,
+                    ]
+                    var albumArgs = scopeArgs
+                    albumArgs += StatementArguments(extraAlbumParams)
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT DISTINCT alb.id, s.id FROM song AS s
+                            JOIN album AS alb ON alb.key = s.effectiveAlbumRef
+                            WHERE (\(scopeWhere))
+                              AND (\(songMatchSQL))
+                            LIMIT ?
+                            """,
+                        arguments: albumArgs
+                    )
+                    var seenAlbumIDs = Set<String>()
+                    for row in rows {
+                        let albumID: String = row[0]
+                        guard seenAlbumIDs.insert(albumID).inserted else { continue }
+                        compilationAlbums.append((albumID: albumID, songID: row[1]))
+                    }
+                }
+            }
+
+            return LiteralSearchMatches(
+                artists: artists,
+                albums: albums,
+                songs: songs,
+                compilationAlbums: compilationAlbums
+            )
+        }
+    }
+}

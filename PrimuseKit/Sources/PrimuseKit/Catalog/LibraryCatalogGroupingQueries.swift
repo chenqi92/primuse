@@ -110,7 +110,7 @@ extension LibraryCatalog {
         }
     }
 
-    private static func fetchAlbums(keys admitted: [Int32], splits: Bool, in db: Database) throws -> [Album] {
+    static func fetchAlbums(keys admitted: [Int32], splits: Bool, in db: Database) throws -> [Album] {
         var byKey: [Int32: Album] = [:]
         for chunk in Self.chunks(of: admitted) {
             let rows = try Row.fetchAll(db, sql: """
@@ -485,7 +485,7 @@ extension LibraryCatalog {
         }
     }
 
-    private static func fetchArtists(keys admitted: [Int32], splits: Bool, in db: Database) throws -> [Artist] {
+    static func fetchArtists(keys admitted: [Int32], splits: Bool, in db: Database) throws -> [Artist] {
         var byKey: [Int32: Artist] = [:]
         for chunk in Self.chunks(of: admitted) {
             let rows = try Row.fetchAll(db, sql: """

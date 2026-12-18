@@ -230,6 +230,12 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             guard !Task.isCancelled, self.memoryTrimGeneration == generation,
                   UIApplication.shared.applicationState == .background else { return }
             self.applyDecodedImageBudget(inBackground: true, purge: true)
+            TVDecodedArtworkCache.shared.clear()
+            URLCache.shared.removeAllCachedResponses()
+            await TVArtworkLoader.shared.clearMemoryCaches()
+            await TVArtworkPaletteLoader.shared.clearMemoryCache()
+            guard !Task.isCancelled, self.memoryTrimGeneration == generation,
+                  UIApplication.shared.applicationState == .background else { return }
             guard BackgroundMemoryTrimPolicy.shouldTrim(
                 phase: .background,
                 activity: self.store.backgroundMemoryTrimActivity
@@ -243,6 +249,9 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             }
             self.store.library.releaseRebuildableCachesForBackground()
             self.store.releaseSearchCache()
+            self.store.clearArtworkPalettes()
+            TVPlaybackPrefetchStore.shared.clearSeeds()
+            NotificationCenter.default.post(name: .primuseMemoryPressure, object: nil)
             await MusicLibrary.returnFreedMemoryToSystem()
             // 搜索 actor 可能正忙着同步索引;先把主线程这边放掉的还了,它那份放完再还一次。
             await LibrarySearchIndex.shared.releaseReadCaches()

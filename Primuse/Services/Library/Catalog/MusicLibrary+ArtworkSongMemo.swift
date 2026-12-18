@@ -28,17 +28,68 @@ final class ArtworkSongResolutionMemo {
 
     init() {}
 
+    enum Resolution: Sendable {
+        case resolved(Song?)
+        case unavailable
+    }
+
     var entryCount: Int { entries.count }
+
+    func cachedSong(
+        for key: MusicLibrary.ArtworkLookupKey,
+        revision: Int,
+        library: MusicLibrary
+    ) -> Song?? {
+        guard generation == library.songMutationGenerationForMaintenance,
+              libraryIdentity == ObjectIdentifier(library),
+              let entry = entries[key],
+              entry.revision == revision else { return nil }
+        return .some(entry.song)
+    }
+
+    /// 区分「目录已回答名下没有歌」(.resolved(nil)) 与「目录此刻暂不可读 / 正在写入」(.unavailable)，避免将暂不可读误记为无封面。
+    func songResolutionOffTheMain(
+        for key: MusicLibrary.ArtworkLookupKey,
+        library: MusicLibrary
+    ) async -> Resolution {
+        let revision = library.artworkLookupToken(for: key).revision
+        if let cached = cachedSong(for: key, revision: revision, library: library) {
+            return .resolved(cached)
+        }
+        guard let rows = await library.artworkOwnerSongs(key), !Task.isCancelled,
+              library.artworkLookupToken(for: key).revision == revision else { return .unavailable }
+        return .resolved(song(
+            for: key,
+            revision: revision,
+            generation: library.songMutationGenerationForMaintenance,
+            library: library
+        ) {
+            MusicLibrary.preferredArtworkSong(among: rows)
+        })
+    }
+
+    func resolveWithRetries(
+        for key: MusicLibrary.ArtworkLookupKey,
+        revision: Int,
+        library: MusicLibrary,
+        backoffNanoseconds: [UInt64] = [120_000_000, 250_000_000, 450_000_000, 800_000_000, 1_200_000_000]
+    ) async -> Resolution {
+        for index in 0...backoffNanoseconds.count {
+            guard !Task.isCancelled,
+                  library.artworkLookupToken(for: key).revision == revision else { return .unavailable }
+            let resolution = await songResolutionOffTheMain(for: key, library: library)
+            if case .resolved = resolution { return resolution }
+            guard index < backoffNanoseconds.count else { break }
+            try? await Task.sleep(nanoseconds: backoffNanoseconds[index])
+        }
+        return .unavailable
+    }
 
     /// 冷缓存也只在后台借歌。读完后再核对这张卡片的令牌，避免切源前的结果写回新一代缓存。
     func songOffTheMain(for key: MusicLibrary.ArtworkLookupKey, library: MusicLibrary) async -> Song? {
-        let revision = library.artworkLookupToken(for: key).revision
-        if generation == library.songMutationGenerationForMaintenance, libraryIdentity == ObjectIdentifier(library),
-           let entry = entries[key], entry.revision == revision { return entry.song }
-        guard let rows = await library.artworkOwnerSongs(key), !Task.isCancelled,
-              library.artworkLookupToken(for: key).revision == revision else { return nil }
-        return song(for: key, revision: revision, generation: library.songMutationGenerationForMaintenance, library: library) {
-            MusicLibrary.preferredArtworkSong(among: rows)
+        switch await songResolutionOffTheMain(for: key, library: library) {
+        case .resolved(let song): return song
+        case .unavailable: return nil
         }
     }
 
@@ -138,8 +189,15 @@ extension MusicLibrary {
     /// 排队的字段改动回到主线程上套。待写登记的快照在读行之前取(同同步那条路)。
     /// nil:目录此刻答不了或读失败 —— 不是「名下没有歌」,调用方不能记住它。
     func artworkOwnerSongs(_ key: ArtworkLookupKey) async -> [Song]? {
-        guard let lookup = rangeLookupOutsideTheModel, let reader = readableCatalogReader else { return nil }
         let limit = LibraryScale.maxMaterializedRows
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
+              let reader = readableCatalogReader else {
+            guard catalogHost == nil, !isPreparing else { return nil }
+            switch key {
+            case .album(let albumID): return Array(albumSongs(albumID).prefix(limit))
+            case .artist(let artistID): return Array(artistSongs(artistID).prefix(limit))
+            }
+        }
         do {
             switch key {
             case .album(let albumID):

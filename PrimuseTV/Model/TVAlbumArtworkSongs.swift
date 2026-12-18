@@ -87,5 +87,30 @@ extension TVAlbumArtworkSongs {
             among: songs, excludingSongIDs: attempts.songIDs, excludingReferences: attempts.references
         )
     }
+
+    /// 主线程同步读取已解析好的借歌备忘(只读缓存、不触碰目录)，让已入备忘的卡片首帧即能匹配歌曲与缓存。
+    @MainActor
+    static func cachedPreferredSongResolution(
+        forAlbumID albumID: String, in library: MusicLibrary
+    ) -> ArtworkSongResolutionMemo.Resolution {
+        guard !albumID.isEmpty else { return .unavailable }
+        let key = MusicLibrary.ArtworkLookupKey.album(albumID)
+        let revision = library.artworkLookupToken(for: key).revision
+        guard let cached = ArtworkSongResolutionMemo.shared.cachedSong(for: key, revision: revision, library: library) else {
+            return .unavailable
+        }
+        return .resolved(cached)
+    }
+
+    /// 静态网格卡片优先对齐 480px 缩略图档位，命中已缓存的 1536px 或 480px 源封面；详情页等动态大图保留目标像素档位。
+    nonisolated static func targetPixels(
+        pagePixels: Int?, role: ArtworkPresentationRole, maxPixels: Int
+    ) -> Int {
+        if let pagePixels { return pagePixels }
+        if role != .animatedHero, maxPixels <= 960 {
+            return min(SubsonicArtworkPolicy.thumbnailPixels, maxPixels)
+        }
+        return maxPixels
+    }
 }
 #endif
