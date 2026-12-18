@@ -227,6 +227,7 @@ struct TVImmersivePlayerView: View {
     @Namespace private var chromeFocus
     @FocusState private var focusedControl: Control?
     @FocusState private var scrubberFocused: Bool
+    @State private var scrubPreviewTime: Double?
     @FocusState private var wakesChrome: Bool
 
     private enum Control: Hashable { case previous, playPause, next, karaoke, modes, queue, discPosition }
@@ -925,22 +926,15 @@ struct TVImmersivePlayerView: View {
     }
 
     private var tvProgress: some View {
-        VStack(spacing: 10) {
-            TVScrubber(
-                progress: store.duration > 0 ? min(1, max(0, store.currentTime / store.duration)) : 0,
-                tint: TVColor.brand, immersiveDark: true,
-                currentTime: store.currentTime, duration: store.duration,
-                onBack: { store.skipBackward() }, onForward: { store.skipForward() },
-                onInteraction: scheduleChromeHide,
-                onFinish: { revealChrome() }, focused: $scrubberFocused
-            )
-            HStack {
-                Text(store.currentTime.formattedDuration)
-                Spacer()
-                Text(store.duration.formattedDuration)
-            }
-            .tvFont(.meta, weight: .medium, design: .monospaced)
-            .foregroundStyle(ImmersiveStagePalette.text.opacity(0.48))
+        let dur = store.duration
+        return VStack(spacing: 10) {
+            TVScrubber(progress: dur > 0 ? min(1, max(0, store.currentTime / dur)) : 0, tint: TVColor.brand, immersiveDark: true,
+                       currentTime: store.currentTime, duration: dur, anchors: TVScrubberAnchors.forNowPlaying(in: store), onBack: { store.skipBackward() }, onForward: { store.skipForward() },
+                       onSeekTime: dur > 0 && !store.isLiveRadio ? { store.seek(toFraction: $0 / dur) } : nil,
+                       onScrubPreviewChange: { scrubPreviewTime = $0 }, onInteraction: scheduleChromeHide, onFinish: { revealChrome() }, focused: $scrubberFocused)
+            HStack { Text((scrubPreviewTime ?? store.currentTime).formattedDuration); Spacer(); Text(dur.formattedDuration) }
+                .tvFont(.meta, weight: .medium, design: .monospaced)
+                .foregroundStyle(ImmersiveStagePalette.text.opacity(0.48))
         }
     }
 

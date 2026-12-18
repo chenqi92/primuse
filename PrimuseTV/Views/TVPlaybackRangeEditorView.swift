@@ -13,6 +13,8 @@ struct TVPlaybackRangeEditorView: View {
     @State private var hasStoredRange = false
     @State private var highlightTask: Task<Void, Never>?
     @State private var highlightNotice: String?
+    @FocusState private var focusedScrubEdge: SongPlaybackRangePolicy.Edge?
+    @State private var scrubResetToken = 0
 
     private var song: Song? { store.library.song(id: songID) }
     private var songDuration: Double { max(0, song?.duration ?? 0) }
@@ -164,40 +166,110 @@ struct TVPlaybackRangeEditorView: View {
         .accessibilityHidden(true)
     }
 
-    /// 一行写值,一行放按钮:同一行塞下五颗胶囊会顶出面板。
+    /// 一行可聚焦的 0.1s 级精修时间轨（支持方向环 ∓0.1s 步进与遥控触控板连续揉搓 / 外圈旋钮），一行放定长步进按钮。
     private func edgeRow(_ edge: SongPlaybackRangePolicy.Edge) -> some View {
         let value = edge == .start ? draft.start : draft.end
         let title = edge == .start
             ? String(localized: "playback_range_start")
             : String(localized: "playback_range_end")
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 18) {
-                Text(verbatim: title)
-                    .tvFont(.rowTitle, weight: .semibold)
-                    .foregroundStyle(TVColor.textMuted)
-                Text(verbatim: SongPlaybackRangePolicy.timeLabel(value, showsTenths: true))
-                    .tvFont(.sectionTitle, weight: .bold)
-                    .monospacedDigit()
-                    .foregroundStyle(TVColor.text)
-            }
-            .accessibilityElement(children: .combine)
+            edgeFineScrubber(edge, title: title, value: value)
             HStack(spacing: 18) {
                 TVPillButton(title: String(format: String(localized: "playback_range_minus_seconds %lld"), 5),
-                             systemImage: "gobackward.5") { move(edge, to: value - 5) }
+                             systemImage: "gobackward.5") { scrubResetToken &+= 1; move(edge, to: value - 5) }
                 TVPillButton(title: String(format: String(localized: "playback_range_minus_seconds %lld"), 1),
-                             systemImage: "minus") { move(edge, to: value - 1) }
+                             systemImage: "minus") { scrubResetToken &+= 1; move(edge, to: value - 1) }
                 TVPillButton(title: String(format: String(localized: "playback_range_plus_seconds %lld"), 1),
-                             systemImage: "plus") { move(edge, to: value + 1) }
+                             systemImage: "plus") { scrubResetToken &+= 1; move(edge, to: value + 1) }
                 TVPillButton(title: String(format: String(localized: "playback_range_plus_seconds %lld"), 5),
-                             systemImage: "goforward.5") { move(edge, to: value + 5) }
+                             systemImage: "goforward.5") { scrubResetToken &+= 1; move(edge, to: value + 5) }
                 if isCurrentSong {
                     TVPillButton(title: String(localized: "playback_range_set_to_current"), systemImage: "scope") {
+                        scrubResetToken &+= 1
                         move(edge, to: (store.currentTime * 10).rounded() / 10)
                     }
                 }
             }
             .focusSection()
         }
+    }
+
+    private func edgeFineScrubber(_ edge: SongPlaybackRangePolicy.Edge, title: String, value: Double) -> some View {
+        let isFocused = focusedScrubEdge == edge
+        let fraction = songDuration > 0 ? min(1, max(0, value / songDuration)) : 0
+        return HStack(alignment: .firstTextBaseline, spacing: 18) {
+            Text(verbatim: title)
+                .tvFont(.rowTitle, weight: .semibold)
+                .foregroundStyle(isFocused ? TVColor.text : TVColor.textMuted)
+            Text(verbatim: SongPlaybackRangePolicy.timeLabel(value, showsTenths: true))
+                .tvFont(.sectionTitle, weight: .bold)
+                .monospacedDigit()
+                .foregroundStyle(TVColor.text)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(TVColor.text.opacity(isFocused ? 0.28 : 0.14))
+                        .frame(height: isFocused ? 6 : 4)
+                    Capsule().fill(TVColor.brand)
+                        .frame(width: max(0, geo.size.width * fraction), height: isFocused ? 6 : 4)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(width: 240, height: 22)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
+        .background(isFocused ? TVColor.surfaceStrong : TVColor.surfaceSubtle, in: Capsule())
+        .tvFocusRing(isFocused, capsule: true, scale: 1.03, lift: 0)
+        .background {
+            TVRemoteScrubPanBridge(
+                enabled: isFocused && songDuration > 0,
+                currentTime: { edge == .start ? draft.start : draft.end },
+                duration: songDuration,
+                anchors: isCurrentSong ? [store.currentTime] : [],
+                resetToken: scrubResetToken,
+                onScrubUpdated: { updated in
+                    let quantized = (updated * 10).rounded() / 10
+                    let current = edge == .start ? draft.start : draft.end
+                    guard abs(quantized - current) >= 0.05 else { return }
+                    move(edge, to: quantized)
+                }
+            )
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .focusable(true)
+        .focused($focusedScrubEdge, equals: edge)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left:
+                scrubResetToken &+= 1
+                move(edge, to: ((value - 0.1) * 10).rounded() / 10)
+            case .right:
+                scrubResetToken &+= 1
+                move(edge, to: ((value + 0.1) * 10).rounded() / 10)
+            default:
+                break
+            }
+        }
+        .onTapGesture {
+            if isCurrentSong {
+                scrubResetToken &+= 1
+                store.engine.seek(to: edge == .start ? draft.start : max(draft.start, draft.end - 5))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: SongPlaybackRangePolicy.timeLabel(value, showsTenths: true)))
+        .accessibilityAdjustableAction { direction in
+            scrubResetToken &+= 1
+            switch direction {
+            case .increment: move(edge, to: ((value + 0.1) * 10).rounded() / 10)
+            case .decrement: move(edge, to: ((value - 0.1) * 10).rounded() / 10)
+            @unknown default: break
+            }
+        }
+        .focusSection()
     }
 
     private func load() {

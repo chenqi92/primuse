@@ -99,6 +99,7 @@ struct TVNowPlayingView: View {
     @Namespace private var playerFocus
     @FocusState private var focusedTransport: TVNowPlayingFocusTarget?
     @FocusState private var scrubberFocused: Bool
+    @State private var scrubPreviewTime: Double?
     /// 传输键这一行里喜欢、随机、循环、浏览、更多这些键(`TVPlayerRowControl.rawValue`)。
     @FocusState private var focusedRowControl: String?
     /// MV 全屏时下面的控件排藏起来了(遥控几秒不动、或按了返回)。
@@ -969,15 +970,11 @@ struct TVNowPlayingView: View {
         }, onFocusChanged: { focused in
             if focused { openShelf(defaultShelfTab) }
         }) { focused in
-            HStack(spacing: 12) {
-                Image(systemName: "chevron.compact.down")
-                    .font(.system(size: 26, weight: .semibold))
-                Text(PMString("ext.tv.player.shelf.hint"))
-                    .tvFont(.caption, weight: .medium)
-            }
-            .foregroundStyle(focused ? TVColor.text : TVColor.textFaint)
-            .padding(.horizontal, 20).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.compact.down")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(focused ? TVColor.text : TVColor.textFaint)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         // 图标与上面的传输键对齐,聚焦的底色往外长。
         .padding(.leading, -20)
@@ -1224,22 +1221,25 @@ struct TVNowPlayingView: View {
     private func scrubber(immersiveDark: Bool) -> some View {
         let cur = isCoveredByImmersive ? coveredPlayback.currentTime : store.currentTime
         let dur = store.duration
+        let shown = scrubPreviewTime ?? cur
         let p = dur > 0 ? max(0, min(1, cur / dur)) : 0
         return HStack(spacing: 16) {
-            // 左栏里时间贴着封面、歌名的左边线;沉浸展示居中排,时间靠向进度条。
-            Text(TVFmt.time(cur)).tvFont(.meta, design: .monospaced)
+            // 左栏里时间贴着封面、歌名的左边线;沉浸展示居中排,时间靠向进度条。揉搓预览时实时显示预览时间点。
+            Text(TVFmt.time(shown)).tvFont(.meta, design: .monospaced)
                 .foregroundStyle(immersiveDark ? Color.white.opacity(0.60) : TVColor.textMuted)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(width: timeLabelWidth, alignment: immersiveDark ? .trailing : .leading)
             TVScrubber(progress: p, tint: TVColor.brand, immersiveDark: immersiveDark,
-                       currentTime: cur, duration: dur,
+                       currentTime: cur, duration: dur, anchors: TVScrubberAnchors.forNowPlaying(in: store),
                        onBack: { store.skipBackward() }, onForward: { store.skipForward() },
+                       onSeekTime: dur > 0 && !store.isLiveRadio ? { store.seek(toFraction: $0 / dur) } : nil,
+                       onScrubPreviewChange: { scrubPreviewTime = $0 },
                        onInteraction: registerInteraction,
                        onFinish: { focusedTransport = immersiveDark ? .songPrimary : .playPause },
                        focused: $scrubberFocused)
                 .prefersDefaultFocus(focusRequest?.focus == .scrubber, in: playerFocus)
-            Text("-\(TVFmt.time(max(0, dur - cur)))").tvFont(.meta, design: .monospaced)
+            Text("-\(TVFmt.time(max(0, dur - shown)))").tvFont(.meta, design: .monospaced)
                 .foregroundStyle(immersiveDark ? Color.white.opacity(0.60) : TVColor.textMuted)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1274,8 +1274,7 @@ struct TVNowPlayingView: View {
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
                            onInteraction: rowInteraction(.like)) { store.toggleAppleMusicLike(target) }
             }
-            let shuffleKey = ShuffleKeyState(shuffleEnabled: store.shuffleEnabled, queueCount: store.queueSongIDs.count)
-            TVRoundBtn(icon: shuffleKey.symbolName, size: 56, active: shuffleKey.isActive,
+            TVRoundBtn(icon: "shuffle", size: 56, active: store.shuffleEnabled,
                        immersiveDark: immersiveDark, accessibilityLabel: PMString("shuffle"),
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.shuffle.rawValue,
                        onInteraction: rowInteraction(.shuffle)) { store.toggleShuffle() }
@@ -2154,77 +2153,6 @@ private final class TVMusicVideoLayerView: UIView {
 
     func setPlayer(_ player: AVPlayer) {
         playerLayer?.player = player
-    }
-}
-
-// MARK: - 可聚焦进度条(Siri Remote 左右拖动 ∓10s 定位)
-
-struct TVScrubber: View {
-    @AppStorage(PlayerAppearancePreferences.progressThicknessKey)
-    private var thicknessRawValue = PlayerTrackThickness.standard.rawValue
-    let progress: Double
-    let tint: Color
-    var immersiveDark = false
-    let currentTime: Double
-    let duration: Double
-    var onBack: () -> Void
-    var onForward: () -> Void
-    var onInteraction: () -> Void = {}
-    var onFinish: () -> Void = {}
-    @FocusState.Binding var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var trackHeight: CGFloat {
-        (focused ? 8 : 4) * PlayerTrackThickness.resolved(thicknessRawValue).scale
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(immersiveDark
-                               ? Color.white.opacity(focused ? 0.34 : 0.18)
-                               : TVColor.text.opacity(focused ? 0.30 : 0.16))
-                    .frame(height: trackHeight)
-                Capsule().fill(tint)
-                    .frame(width: max(0, geo.size.width * progress), height: trackHeight)
-                Circle().fill(immersiveDark ? Color.white : TVColor.text)
-                    .frame(width: focused ? 24 : 14, height: focused ? 24 : 14)
-                    .shadow(color: .black.opacity(0.22), radius: 3, y: 2)
-                    .offset(x: max(0, geo.size.width * progress) - (focused ? 12 : 7))
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-        }
-        .frame(height: 30)
-        .padding(.vertical, 12).padding(.horizontal, 16)
-        .contentShape(Rectangle())
-        .focusable(true)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onMoveCommand { direction in
-            onInteraction()
-            switch direction {
-            case .left: onBack()
-            case .right: onForward()
-            default: break
-            }
-        }
-        .onTapGesture(perform: onFinish)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(PMString("playback")))
-        .accessibilityIdentifier("tv.playback.scrubber")
-        .accessibilityValue(Text("\(TVFmt.time(currentTime)) / \(TVFmt.time(duration))"))
-        .accessibilityAdjustableAction { direction in
-            onInteraction()
-            switch direction {
-            case .increment: onForward()
-            case .decrement: onBack()
-            @unknown default: break
-            }
-        }
-        .onChange(of: focused) { _, value in
-            if value { onInteraction() }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: focused)
     }
 }
 

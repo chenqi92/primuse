@@ -88,35 +88,10 @@ struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
                 .shadow(color: .black.opacity(0.5), radius: 36, y: 18)
                 .tvFocusRing(isFocused, radius: 20,
                              accent: TVColor.focusRing, scale: 1.025, lift: 0)
-                .overlay(alignment: .bottomLeading) {
-                    if isFocused {
-                        artworkHint
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.leading)
-                            .padding(12)
-                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
-                            .padding(14)
-                            .accessibilityHidden(true)
-                    }
-                }
         }
         .buttonStyle(TVBareButtonStyle())
         .contextMenu { menu }
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
-    }
-
-    private var artworkHint: some View {
-        let hint = PMString("ext.tv.nowPlaying.artworkHint")
-        let actions = hint.components(separatedBy: " · ")
-        return ViewThatFits(in: .horizontal) {
-            Text(verbatim: hint).fixedSize()
-            if actions.count == 3 {
-                Text(verbatim: actions[0] + "\n" + actions.dropFirst().joined(separator: " · ")).fixedSize()
-            }
-            Text(verbatim: actions.joined(separator: "\n"))
-                .lineLimit(5).minimumScaleFactor(0.85)
-        }
-        .tvFont(.meta, weight: .medium)
     }
 
     @State private var pendingPlaylistAdd: TVAddToPlaylistRequest?
