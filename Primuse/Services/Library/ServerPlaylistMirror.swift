@@ -325,7 +325,9 @@ enum ServerPlaylistMirror {
             failedServerPlaylistIDs: snapshot.failedPlaylistIDs
         )
         let playlistOnlySongs = prepared.entries.flatMap(\.playlistOnlySongs)
-        library.admitCollectionOnlySongs(playlistOnlySongs, sourceID: source.id, indexMaintenance: .immediate)
+        if !playlistOnlySongs.isEmpty {
+            library.admitCollectionOnlySongs(playlistOnlySongs, sourceID: source.id, indexMaintenance: .immediate)
+        }
 
         var batchItems: [MusicLibrary.MirrorPlaylistBatchItem] = []
         batchItems.reserveCapacity(prepared.entries.count)
@@ -381,13 +383,15 @@ enum ServerPlaylistMirror {
             }
         }
 
-        library.applyMirrorPlaylistBatch(
+        let didMutatePlaylists = library.applyMirrorPlaylistBatch(
             batchItems,
             pruneWithPrefix: snapshot.isIndexComplete ? prefix : nil,
             keepingIDs: keepIDs
         )
         // 换掉的那批(每日推荐换了歌、歌单删了)只按落地后的成员算: 读失败而保留的旧镜像照样引用着。
-        library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
+        if didMutatePlaylists || !playlistOnlySongs.isEmpty {
+            library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
+        }
         let remainingMirrors = library.allPlaylists.filter { $0.id.hasPrefix(prefix) }
         let remainingIDs = Set(remainingMirrors.filter { !$0.isDeleted }.map(\.id))
         let visibleIDs: Set<String>
@@ -499,9 +503,7 @@ enum ServerPlaylistMirror {
             }
             let pending = waiting
             waiting = []
-            for serverPlaylist in pending {
-                applyEntry(serverPlaylist, index: resolvedItemIDs)
-            }
+            applyEntries(pending, index: resolvedItemIDs)
         }
 
         private func startIndexIfNeeded() {
@@ -517,6 +519,7 @@ enum ServerPlaylistMirror {
                 let fetched = await ServerPlaylistMirror.catalogServerItemIndex(
                     sourceID: sourceID, library: library, wanting: wanted
                 )
+                await UserScrollActivityMonitor.shared.waitUntilSettled()
                 guard let self else { return }
                 self.indexTask = nil
                 guard !self.isFinished, !Task.isCancelled else { return }
@@ -530,53 +533,66 @@ enum ServerPlaylistMirror {
         }
 
         private func flushReadyWaiting() {
+            var ready: [ServerPlaylist] = []
             while let next = waiting.first {
                 let missing = ServerPlaylistMirror.referencedItemIDs(in: [next]).subtracting(queriedItemIDs)
                 guard missing.isEmpty else { break }
                 waiting.removeFirst()
-                applyEntry(next, index: resolvedItemIDs)
+                ready.append(next)
+            }
+            if !ready.isEmpty {
+                applyEntries(ready, index: resolvedItemIDs)
             }
         }
 
         private func applyEntry(_ serverPlaylist: ServerPlaylist, index: [String: String]) {
-            let entry = ServerPlaylistMirror.preparedEntry(
-                serverPlaylist, sourceID: source.id, sourceType: source.type, index: index
-            )
-            let localID = ServerPlaylistIdentity.playlistID(
-                sourceID: source.id,
-                serverPlaylistID: serverPlaylist.id
-            )
-            guard (confirmedWriteRevisions[localID] ?? 0) <= readRevision else { return }
-            if serverPlaylist.isReadOnly {
-                readOnlyPlaylistIDs.insert(localID)
-            } else {
-                readOnlyPlaylistIDs.remove(localID)
-            }
-            library.ensurePlaylist(id: localID, name: ServerPlaylistMirror.resolvedName(serverPlaylist.name, localID: localID, library: library))
-            ServerPlaylistMirror.applyDescription(serverPlaylist, localID: localID, library: library)
-            if entry.memberIDs.isEmpty, ServerPlaylistMirror.serverHasTracks(serverPlaylist) {
-                library.updateMirrorPlaylistArtwork(
-                    playlistID: localID,
-                    coverArtPath: serverPlaylist.coverArtReference
+            applyEntries([serverPlaylist], index: index)
+        }
+
+        private func applyEntries(_ serverPlaylists: [ServerPlaylist], index: [String: String]) {
+            guard !serverPlaylists.isEmpty else { return }
+            var batchItems: [MusicLibrary.MirrorPlaylistBatchItem] = []
+            batchItems.reserveCapacity(serverPlaylists.count)
+            var playlistOnlySongs: [Song] = []
+            for serverPlaylist in serverPlaylists {
+                let entry = ServerPlaylistMirror.preparedEntry(
+                    serverPlaylist, sourceID: source.id, sourceType: source.type, index: index
                 )
-                ServerPlaylistMirror.recordApplied(serverPlaylist, localID: localID, replacedMembers: false)
-                return
+                let localID = entry.localID
+                guard (confirmedWriteRevisions[localID] ?? 0) <= readRevision else { continue }
+                if serverPlaylist.isReadOnly {
+                    readOnlyPlaylistIDs.insert(localID)
+                } else {
+                    readOnlyPlaylistIDs.remove(localID)
+                }
+                if !entry.playlistOnlySongs.isEmpty {
+                    playlistOnlySongs.append(contentsOf: entry.playlistOnlySongs)
+                }
+                let serverHasTracks = ServerPlaylistMirror.serverHasTracks(serverPlaylist)
+                let metadataOnly = entry.memberIDs.isEmpty && serverHasTracks
+                let preservesExisting = entry.songIDs.isEmpty && serverHasTracks
+                batchItems.append(MusicLibrary.MirrorPlaylistBatchItem(
+                    localID: localID,
+                    name: ServerPlaylistMirror.resolvedName(serverPlaylist.name, localID: localID, library: library),
+                    description: serverPlaylist.descriptionText,
+                    coverArtPath: serverPlaylist.coverArtReference,
+                    memberIDs: entry.memberIDs,
+                    pendingEntries: entry.pendingEntries,
+                    metadataOnlyRetainingMembers: metadataOnly,
+                    preservingExistingSongs: preservesExisting
+                ))
+                ServerPlaylistMirror.recordApplied(
+                    serverPlaylist, localID: localID, replacedMembers: !metadataOnly && !preservesExisting
+                )
             }
-            // 同步途中一个歌单一个歌单地加, 整库重建合并到延后维护里, 收尾的 `apply` 再立即重建。
-            library.admitCollectionOnlySongs(
-                entry.playlistOnlySongs,
-                sourceID: source.id,
-                indexMaintenance: .deferredIncremental
-            )
-            let preservesExisting = entry.songIDs.isEmpty && ServerPlaylistMirror.serverHasTracks(serverPlaylist)
-            library.replaceMirrorPlaylistSongs(
-                playlistID: localID,
-                songIDs: entry.memberIDs,
-                coverArtPath: serverPlaylist.coverArtReference,
-                pendingEntries: entry.pendingEntries,
-                preservingExistingSongs: preservesExisting
-            )
-            ServerPlaylistMirror.recordApplied(serverPlaylist, localID: localID, replacedMembers: !preservesExisting)
+            if !playlistOnlySongs.isEmpty {
+                library.admitCollectionOnlySongs(
+                    playlistOnlySongs, sourceID: source.id, indexMaintenance: .deferredIncremental
+                )
+            }
+            if !batchItems.isEmpty {
+                library.applyMirrorPlaylistBatch(batchItems, pruneWithPrefix: nil, keepingIDs: [])
+            }
         }
     }
 

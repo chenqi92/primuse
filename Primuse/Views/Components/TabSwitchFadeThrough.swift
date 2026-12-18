@@ -27,7 +27,10 @@ enum TabSwitchFadeThrough {
         let frame = outgoing.convert(outgoing.bounds, to: window)
         let content = CGRect(x: frame.minX, y: frame.minY, width: frame.width,
                              height: frame.height - outgoing.safeAreaInsets.bottom)
-        guard let cover = PageSwitchCover.cover(content, in: window) else { return }
+        UserScrollActivityMonitor.shared.recordInteraction(
+            lasting: TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration
+        )
+        guard let cover = PageSwitchCover.cover(content, from: outgoing, in: window) else { return }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         // 下一拍再走：这一拍里换页、建新页，盖着的旧页跟新页的第一帧一起提交。
         Task { @MainActor in

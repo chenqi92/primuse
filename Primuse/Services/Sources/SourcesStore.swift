@@ -9,57 +9,20 @@ extension Notification.Name {
         Notification.Name("primuse.sourceCloudSyncPreferenceDidChange")
 }
 
-private actor SourceCredentialPurgeExecutor {
-    static let shared = SourceCredentialPurgeExecutor()
-
-    func purge(_ source: MusicSource, remainingSources: [MusicSource]) -> Bool {
-        #if os(iOS) || os(macOS)
-        let requiredStores = SourcePermanentDeletionPolicy.requiredCredentialStores(
-            for: source.type,
-            authType: source.authType
-        )
-        let passwordDeleted = !requiredStores.contains(.password)
-            || KeychainService.deletePassword(for: source.id)
-        let fnConnectAccessCodeDeleted = source.type != .fnMusic
-            || KeychainService.deletePassword(for: FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id))
-        // 自定义请求头是凭据:删源时钥匙串项与进程内登记一起清掉,删不掉就不算清理完。
-        let customHeadersDeleted = !SourceCustomHeaders.isSupported(for: source.type)
-            || SourceCustomHeaderCredentialStore.delete(sourceID: source.id)
-        let fnConnectGatewayDeleted = FnConnectGatewayCredentialStore.deleteCredentialsOnPermanentDelete(
-            source,
-            remainingSources: remainingSources
-        )
-        let plexAccountTokenDeleted = source.type != .plex
-            || KeychainService.deletePassword(
-                for: PlexAccountAPI.accountTokenKeychainAccount(sourceID: source.id)
-            )
-        // 这台设备单独关了 iCloud 同步的源:云盘授权存在 iCloud 钥匙串里、别的设备还在用,
-        // 在这里彻底删除时不动它(删了会在所有设备上一起删)。密码类走 KeychainService,
-        // 那边同样只删这台设备上的那份。
-        let cloudCredentialsDeleted = !requiredStores.contains(.cloudCredentials)
-            || SourceCloudSyncOptOutRegistry.isOptedOut(account: source.id)
-            || CloudTokenManager.deleteStoredCredentials(for: source.id)
-        guard SourcePermanentDeletionPolicy.canRemoveTombstone(
-            requiredStores: requiredStores,
-            passwordDeleted: passwordDeleted,
-            cloudCredentialsDeleted: cloudCredentialsDeleted
-        ), fnConnectAccessCodeDeleted, fnConnectGatewayDeleted, plexAccountTokenDeleted,
-          customHeadersDeleted else { return false }
-        LocalBookmarkStore.remove(sourceID: source.id)
-        CloudDirectoryNameStore.deleteAll(for: source.id)
-        if source.type == .openList { OpenListSessionStore.deleteAll(sourceID: source.id) }
-        #endif
-        return true
-    }
-}
-
 @MainActor
 @Observable
 final class SourcesStore {
 
     /// Backing storage including soft-deleted entries. `sources` filters this
     /// for normal UI use; `recentlyDeletedSources` exposes the deleted ones.
-    private(set) var allSources: [MusicSource]
+    private(set) var allSources: [MusicSource] {
+        didSet {
+            cachedLiveSources = nil
+            cachedEnabledSourceIDs = nil
+        }
+    }
+    @ObservationIgnored var cachedLiveSources: [MusicSource]?
+    @ObservationIgnored var cachedEnabledSourceIDs: Set<String>?
     private(set) var hasCompleteSnapshot = true
 
     /// Deletion evidence lives independently from user-facing source rows so a
@@ -207,9 +170,6 @@ extension SourcesStore {
         guard hasCompleteSnapshot else { throw CocoaError(.fileReadCorruptFile) }
         return allSources
     }
-
-    /// Live (non-deleted) sources for normal UI use.
-    var sources: [MusicSource] { allSources.filter { !$0.isDeleted } }
 
     var typesByID: [String: MusicSourceType] {
         allSources.reduce(into: [:]) { $0[$1.id] = $1.type }

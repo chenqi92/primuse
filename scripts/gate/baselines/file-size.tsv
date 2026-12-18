@@ -56,7 +56,7 @@ Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1439
 Primuse/Services/Sources/SourceManager.swift	18267
-Primuse/Services/Sources/SourcesStore.swift	1511
+Primuse/Services/Sources/SourcesStore.swift	1471
 Primuse/Services/Sources/SubsonicSource.swift	4281
 Primuse/Services/Sources/SynologyScanner.swift	1343
 Primuse/Services/Sources/UPnPSource.swift	1859
@@ -71,13 +71,13 @@ Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1081
 Primuse/Views/Components/SongRowView.swift	2792
 Primuse/Views/Components/StoredCoverArtView.swift	2285
-Primuse/Views/ContentView.swift	4027
+Primuse/Views/ContentView.swift	4021
 Primuse/Views/Home/HomeFoldersSection.swift	2380
 Primuse/Views/Home/HomeForYouSection.swift	1024
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
 Primuse/Views/Home/HomeListeningSpaces.swift	1281
 Primuse/Views/Home/HomeStartListeningSection.swift	1563
-Primuse/Views/Home/HomeView.swift	5459
+Primuse/Views/Home/HomeView.swift	5268
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625
 Primuse/Views/Library/AlbumGridView.swift	1115

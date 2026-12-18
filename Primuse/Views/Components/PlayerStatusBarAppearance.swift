@@ -669,48 +669,8 @@ struct PlayerTouchShield: UIViewRepresentable {
     }
 }
 
-/// 独立记录播放页开合交互与全屏遮挡期间的推荐推算暂停，不再包裹下层 `TabView` 容器。
-struct PlayerCoveredWorkTracker: View {
-    @Binding var isPlayerPresented: Bool
-    @Binding var isPlayerCovering: Bool
-    @State private var presentationWorkOwner = UUID()
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onChange(of: isPlayerPresented) { oldValue, presented in
-                if oldValue != presented {
-                    UserScrollActivityMonitor.shared.recordInteraction(
-                        lasting: PlayerCoveredContentLayout.presentationTransitionDuration
-                    )
-                }
-            }
-            .onChange(of: isPlayerCovering, initial: true) { _, covered in
-                ListeningIntentService.shared.setRefreshSuspended(covered, for: .player(presentationWorkOwner))
-                AlbumRecommendationService.shared.setRefreshSuspended(covered, for: .player(presentationWorkOwner))
-            }
-            .onDisappear {
-                ListeningIntentService.shared.setRefreshSuspended(false, for: .player(presentationWorkOwner))
-                AlbumRecommendationService.shared.setRefreshSuspended(false, for: .player(presentationWorkOwner))
-            }
-    }
-}
-
-/// 仅向首页子树注入 `playerCoversContent`，避免展开/收起时更新资料库等其余标签的导航宿主环境。
-struct PlayerCoveredHomeScope<Content: View>: View {
-    @Binding var isCovered: Bool
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content()
-            .environment(\.playerCoversContent, isCovered)
-    }
-}
-
 /// 播放器拥有独立的更新图，动画帧不再传播到下面的资料库、首页和设置页。
-/// 控制器常驻，rootView 更新只传环境与状态，歌词滚动视图仍保留原来的身份。
+/// 控制器常驻，rootView 更新只传真正变化了的环境与状态，歌词滚动视图仍保留原来的身份。
 struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
     let content: Content
     let motion: PlayerOverlayMotion
@@ -722,6 +682,49 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
     var prefersLightStatusBar = false
     var isInteractive = true
     var coversUnderlyingContent = false
+    private var contentEquivalence: (@MainActor (Content, Content) -> Bool)?
+
+    init(
+        content: Content,
+        motion: PlayerOverlayMotion,
+        capsule: CGRect,
+        containerSize: CGSize,
+        isShowing: Bool = true,
+        prefersLightStatusBar: Bool = false,
+        isInteractive: Bool = true,
+        coversUnderlyingContent: Bool = false
+    ) {
+        self.content = content
+        self.motion = motion
+        self.capsule = capsule
+        self.containerSize = containerSize
+        self.isShowing = isShowing
+        self.prefersLightStatusBar = prefersLightStatusBar
+        self.isInteractive = isInteractive
+        self.coversUnderlyingContent = coversUnderlyingContent
+        self.contentEquivalence = nil
+    }
+
+    init(
+        content: Content,
+        motion: PlayerOverlayMotion,
+        capsule: CGRect,
+        containerSize: CGSize,
+        isShowing: Bool = true,
+        prefersLightStatusBar: Bool = false,
+        isInteractive: Bool = true,
+        coversUnderlyingContent: Bool = false
+    ) where Content: Equatable {
+        self.content = content
+        self.motion = motion
+        self.capsule = capsule
+        self.containerSize = containerSize
+        self.isShowing = isShowing
+        self.prefersLightStatusBar = prefersLightStatusBar
+        self.isInteractive = isInteractive
+        self.coversUnderlyingContent = coversUnderlyingContent
+        self.contentEquivalence = { $0 == $1 }
+    }
 
     struct Root: View {
         let content: Content
@@ -732,7 +735,45 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
         }
     }
 
+    @MainActor
+    final class Coordinator {
+        var lastContent: Content
+        var lastSignature: PlayerHostEnvironmentSignature?
+        private(set) var rootAssignmentCount = 0
+
+        init(content: Content) {
+            self.lastContent = content
+        }
+
+        func recordInitialMount(content: Content, signature: PlayerHostEnvironmentSignature) {
+            lastContent = content
+            lastSignature = signature
+            rootAssignmentCount = 1
+        }
+
+        func shouldAssignRoot(
+            content: Content,
+            signature: PlayerHostEnvironmentSignature,
+            equivalence: (@MainActor (Content, Content) -> Bool)?
+        ) -> Bool {
+            if let equivalence, let previousSignature = lastSignature,
+               previousSignature == signature, equivalence(lastContent, content) {
+                return false
+            }
+            lastContent = content
+            lastSignature = signature
+            rootAssignmentCount += 1
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(content: content)
+    }
+
     func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
+        let signature = PlayerHostEnvironmentSignature(context.environment)
+        context.coordinator.recordInitialMount(content: content, signature: signature)
         let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
         motion.capsule = capsule
         motion.containerSize = containerSize
@@ -745,7 +786,14 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
-        controller.rootView = Root(content: content, environment: context.environment)
+        let signature = PlayerHostEnvironmentSignature(context.environment)
+        if context.coordinator.shouldAssignRoot(
+            content: content,
+            signature: signature,
+            equivalence: contentEquivalence
+        ) {
+            controller.rootView = Root(content: content, environment: context.environment)
+        }
         motion.capsule = capsule
         motion.containerSize = containerSize
         motion.attach(stageView: controller.stageView)

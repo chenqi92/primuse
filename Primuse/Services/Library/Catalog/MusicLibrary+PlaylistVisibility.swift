@@ -357,57 +357,93 @@ extension MusicLibrary {
         let preservingExistingSongs: Bool
     }
 
+    private static func mergedPendingEntry(
+        _ incoming: PlaylistPendingEntry,
+        with previous: PlaylistPendingEntry?
+    ) -> PlaylistPendingEntry {
+        guard let previous else { return incoming }
+        var entry = incoming
+        entry.createdAt = previous.createdAt
+        if entry.title.isEmpty { entry.title = previous.title }
+        if entry.artists.isEmpty { entry.artists = previous.artists }
+        if entry.album == nil { entry.album = previous.album }
+        if entry.duration == nil { entry.duration = previous.duration }
+        return entry
+    }
+
     /// 整轮服务端歌单同步收尾(`ServerPlaylistMirror.apply`)的一批落地：只在主线程外或单次批量查完目录后，
     /// 对 `allPlaylists` 做一次拷改并排序、一次 `didSet`、一次落盘防抖、一次变化广播，避免 N 张歌单的
     /// N 次线性扫描、N 次 SQLite IN 查询和 N 次 `@Observable` / 通知重算引起主线程掉帧。
+    @discardableResult
     func applyMirrorPlaylistBatch(
         _ items: [MirrorPlaylistBatchItem],
         pruneWithPrefix prunePrefix: String?,
         keepingIDs: Set<String>
-    ) {
+    ) -> Bool {
         let replay: @MainActor () -> Void = { [weak self] in
-            self?.applyMirrorPlaylistBatch(items, pruneWithPrefix: prunePrefix, keepingIDs: keepingIDs)
+            _ = self?.applyMirrorPlaylistBatch(items, pruneWithPrefix: prunePrefix, keepingIDs: keepingIDs)
         }
         if isPreparing && smallStateWritesWithoutTheModel == nil {
-            if deferringUntilReady(replay) { return }
+            if deferringUntilReady(replay) { return false }
         }
-        guard !items.isEmpty || prunePrefix != nil else { return }
+        guard !items.isEmpty || prunePrefix != nil else { return false }
 
         let now = Date()
         var indexByID: [String: Int] = Dictionary(minimumCapacity: allPlaylists.count + items.count)
         for (idx, playlist) in allPlaylists.enumerated() { indexByID[playlist.id] = idx }
 
         let previousPending = playlistPendingEntries
-        let allPendingReferencedOnce = previousPending.isEmpty
-            || Self.referencedPendingEntries(previousPending, memberships: playlistSongIDs).count == previousPending.count
+        let canFastMatchUnchanged = smallStateWritesWithoutTheModel != nil || isReady
 
-        // 1. 预先判定哪些条目真正需要查「歌是否在曲库里」，把几十次目录查询合并成至多一次。
+        // 1. 预先判定哪些条目真正需要查「歌是否在曲库里」或改写元数据；整批无任何变化时直接 O(N) 短路返回。
         var unchangedReplacement = Array(repeating: false, count: items.count)
+        var allItemsCompletelyUnchanged = true
         var batchAskedIDs: [String] = []
         var seenAskedIDs = Set<String>()
         var hasMemoryPendingItem = false
         for (idx, item) in items.enumerated() {
-            guard !item.metadataOnlyRetainingMembers else { continue }
-            if !item.pendingEntries.isEmpty {
-                hasMemoryPendingItem = true
+            guard MirrorPlaylistIdentity.isMirrorPlaylist(item.localID) else { continue }
+            let existingPlaylist = indexByID[item.localID].map { allPlaylists[$0] }
+            let normCover = normalizedArtworkReference(item.coverArtPath)
+            let normDesc = item.description.map(PlaylistDescriptionPolicy.normalized)
+            let metadataUnchanged: Bool = if let existingPlaylist, !existingPlaylist.isDeleted {
+                existingPlaylist.name == item.name
+                    && (normDesc == nil || existingPlaylist.descriptionText == normDesc)
+                    && existingPlaylist.coverArtPath == normCover
+                    && existingPlaylist.hasDedicatedCoverArt == (normCover != nil)
+            } else {
+                false
+            }
+
+            if item.metadataOnlyRetainingMembers {
+                if !metadataUnchanged { allItemsCompletelyUnchanged = false }
                 continue
             }
-            if smallStateWritesWithoutTheModel != nil,
+
+            let pendingUnchanged = item.pendingEntries.allSatisfy { incoming in
+                guard let prev = previousPending[incoming.id] else { return false }
+                return Self.mergedPendingEntry(incoming, with: prev) == prev
+            }
+            if canFastMatchUnchanged,
                !item.preservingExistingSongs,
-               MirrorPlaylistIdentity.isMirrorPlaylist(item.localID),
-               let existingIdx = indexByID[item.localID],
-               !allPlaylists[existingIdx].isDeleted,
+               let existingPlaylist,
+               !existingPlaylist.isDeleted,
                playlistSongIDs[item.localID] == item.memberIDs,
                pendingPlaylistIdentities[item.localID]?.isEmpty ?? true,
                playlistCleanupIsVerified,
                deviceLocalExcludedSongsByID.isEmpty || !item.memberIDs.contains(where: { deviceLocalExcludedSongsByID[$0] != nil }),
-               allPendingReferencedOnce {
-                let normCover = normalizedArtworkReference(item.coverArtPath)
-                let existing = allPlaylists[existingIdx]
-                if existing.coverArtPath == normCover, existing.hasDedicatedCoverArt == (normCover != nil) {
-                    unchangedReplacement[idx] = true
-                    continue
-                }
+               pendingUnchanged,
+               existingPlaylist.coverArtPath == normCover,
+               existingPlaylist.hasDedicatedCoverArt == (normCover != nil) {
+                unchangedReplacement[idx] = true
+                if !metadataUnchanged { allItemsCompletelyUnchanged = false }
+                continue
+            }
+
+            allItemsCompletelyUnchanged = false
+            if !item.pendingEntries.isEmpty {
+                hasMemoryPendingItem = true
+                continue
             }
             for id in item.memberIDs where seenAskedIDs.insert(id).inserted { batchAskedIDs.append(id) }
             if item.preservingExistingSongs {
@@ -417,18 +453,25 @@ extension MusicLibrary {
             }
         }
 
+        let hasStaleToPrune = prunePrefix.map { pfx in
+            allPlaylists.contains { !keepingIDs.contains($0.id) && $0.id.hasPrefix(pfx) }
+        } ?? false
+        if allItemsCompletelyUnchanged, !hasStaleToPrune {
+            return false
+        }
+
         let smallStateAccess: SmallStateSongAccess?
         if smallStateWritesWithoutTheModel != nil {
             if batchAskedIDs.isEmpty {
                 smallStateAccess = .present([])
             } else {
-                guard let resolved = songPresenceForSmallState(batchAskedIDs, orDeferring: replay) else { return }
+                guard let resolved = songPresenceForSmallState(batchAskedIDs, orDeferring: replay) else { return false }
                 smallStateAccess = resolved
             }
         } else if batchAskedIDs.isEmpty && !hasMemoryPendingItem {
             smallStateAccess = .memory
         } else {
-            if deferringUntilReady(replay) { return }
+            if deferringUntilReady(replay) { return false }
             smallStateAccess = .memory
         }
 
@@ -546,15 +589,8 @@ extension MusicLibrary {
             if !item.pendingEntries.isEmpty { hasNewPendingEntries = true }
 
             if !item.pendingEntries.isEmpty {
-                for var entry in item.pendingEntries {
-                    if let previous = previousPending[entry.id] {
-                        entry.createdAt = previous.createdAt
-                        if entry.title.isEmpty { entry.title = previous.title }
-                        if entry.artists.isEmpty { entry.artists = previous.artists }
-                        if entry.album == nil { entry.album = previous.album }
-                        if entry.duration == nil { entry.duration = previous.duration }
-                    }
-                    updatedPending[entry.id] = entry
+                for entry in item.pendingEntries {
+                    updatedPending[entry.id] = Self.mergedPendingEntry(entry, with: previousPending[entry.id])
                 }
             }
 
@@ -600,7 +636,7 @@ extension MusicLibrary {
         }
 
         var pendingEntriesChanged = updatedPending != previousPending
-        if hasNewPendingEntries || didTouchMembershipsOrPending || !allPendingReferencedOnce {
+        if hasNewPendingEntries || didTouchMembershipsOrPending {
             let referenced = Self.referencedPendingEntries(updatedPending, memberships: playlistSongIDs)
             if referenced != updatedPending { updatedPending = referenced }
             pendingEntriesChanged = updatedPending != previousPending
@@ -626,5 +662,6 @@ extension MusicLibrary {
         if !changedIDs.isEmpty { notifyPlaylistsChanged(changedIDs) }
         for id in deletedIDs { notifyPlaylistDeleted(id) }
         if hasNewPendingEntries { schedulePlaylistPendingResolution() }
+        return playlistsMutated || pendingEntriesChanged || !deletedIDs.isEmpty
     }
 }

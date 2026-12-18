@@ -11,12 +11,21 @@ enum PageSwitchCover {
 
     /// 截下窗口里 `rect`（窗口坐标）这一块，原样盖在上面。连点时上一张先撤掉：新截的取的是合成器里此刻的画面，前后接得上。
     static func cover(_ rect: CGRect, in window: UIWindow) -> UIView? {
+        cover(rect, from: window, in: window)
+    }
+
+    /// 优先只对 `sourceView`（如即将切走的标签子页）截取对应区域，避免整窗截图把底部液态玻璃标签栏、迷你播放条、休眠播放页宿主和帧率金属层一并合成。
+    static func cover(_ rect: CGRect, from sourceView: UIView, in window: UIWindow) -> UIView? {
         current?.removeFromSuperview()
-        let rect = rect.intersection(window.bounds)
-        guard !rect.isNull, rect.width >= 1, rect.height >= 1,
-              let snapshot = window.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
+        let windowRect = rect.intersection(window.bounds)
+        guard !windowRect.isNull, windowRect.width >= 1, windowRect.height >= 1 else { return nil }
+        let localRect = sourceView === window
+            ? windowRect
+            : window.convert(windowRect, to: sourceView).intersection(sourceView.bounds)
+        guard !localRect.isNull, localRect.width >= 1, localRect.height >= 1,
+              let snapshot = sourceView.resizableSnapshotView(from: localRect, afterScreenUpdates: false, withCapInsets: .zero)
         else { return nil }
-        snapshot.frame = rect
+        snapshot.frame = windowRect
         snapshot.isUserInteractionEnabled = false
         snapshot.accessibilityElementsHidden = true
         window.addSubview(snapshot)

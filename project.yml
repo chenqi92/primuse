@@ -1086,6 +1086,8 @@ targets:
       - path: Primuse/Services/Scrobble/AppSecrets.swift
       - path: Primuse/Services/Library/ArtistNameSettingsStore.swift
       - path: Primuse/Services/Sources/SourcesStore.swift
+      - path: Primuse/Services/Sources/SourcesStore+DerivedCache.swift
+      - path: Primuse/Utilities/UserScrollActivityMonitor.swift
       - path: Primuse/Services/Sources/RemoteSourceArrivalLedger.swift
       - path: Primuse/Services/Sources/SourceCloudSyncOptOutRegistry.swift
       # 云盘托管的本机源登记表:SourcesStore 读它决定「下载」按钮,电视端编的是同一份 SourcesStore。

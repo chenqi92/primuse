@@ -627,12 +627,15 @@ extension HomeDiscoveryModel {
 /// not invalidate the entire dashboard. A cancelled build never publishes.
 struct HomeDiscoveryObserver: View {
     let model: HomeDiscoveryModel
+    var isSuspended = false
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(ScanService.self) private var scanService
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingMetadataIDs: Set<String> = []
     @State private var isObserverVisible = false
+    @State private var completedRequest: HomeDiscoveryModel.Request?
+    @State private var completedMetadataToken: UUID?
 
     private struct RefreshRequest: Equatable {
         let content: HomeDiscoveryModel.Request
@@ -658,13 +661,22 @@ struct HomeDiscoveryObserver: View {
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
-            .task(id: RefreshRequest(content: request, isActive: scenePhase == .active)) {
+            .task(id: RefreshRequest(content: request, isActive: scenePhase == .active && !isSuspended)) {
                 isObserverVisible = true
-                guard scenePhase == .active else { return }
+                guard scenePhase == .active, !isSuspended else { return }
+                let currentRequest = request
+                let currentToken = library.songReplacementToken
+                if model.index != nil, completedRequest == currentRequest, completedMetadataToken == currentToken {
+                    return
+                }
                 await rebuild()
+                if !Task.isCancelled, model.index != nil {
+                    completedRequest = currentRequest
+                    completedMetadataToken = library.songReplacementToken
+                }
             }
             .onChange(of: library.songReplacementToken) { previousToken, token in
-                guard isObserverVisible, scenePhase == .active else { return }
+                guard isObserverVisible, scenePhase == .active, !isSuspended else { return }
                 model.bindLibrary(library)
                 let sources = Dictionary(sourcesStore.allSources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 var structureChanged = false
@@ -701,6 +713,7 @@ struct HomeDiscoveryObserver: View {
                         from: currentKey.replacingToken(previousToken),
                         to: currentKey
                     )
+                    completedMetadataToken = token
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
@@ -722,6 +735,8 @@ struct HomeDiscoveryObserver: View {
                 if phase == .active {
                     model.refreshHistory()
                 } else if phase == .background, !Self.isApplicationForegroundActive {
+                    completedRequest = nil
+                    completedMetadataToken = nil
                     model.releaseRebuildableIndex()
                 }
             }

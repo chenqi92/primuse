@@ -961,7 +961,7 @@ struct HorizontalPageSwipeGesture: UIGestureRecognizerRepresentable {
 }
 #endif
 
-private struct HomeRadioStationsPage: View {
+struct HomeRadioStationsPage: View {
     var body: some View {
         RadioStationsView()
             #if os(iOS)
@@ -1730,28 +1730,11 @@ struct HomeView: View {
                 onPlaylistRevisionChange: refreshHomeSnapshotForPlaylistChange,
                 onScanningChange: updateLibraryScanning
             )
-            if library.isReady || library.readableCatalogReader != nil, showsMusicHomeSnapshot, !playerCoversContent,
+            if library.isReady || library.readableCatalogReader != nil, showsMusicHomeSnapshot,
                showFolders || showListeningRanking {
-                HomeDiscoveryObserver(model: model.discovery)
+                HomeDiscoveryObserver(model: model.discovery, isSuspended: playerCoversContent)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primusePlaybackHistoryDidChange)) { _ in
-            refreshHomeSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            refreshHomeSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
-            refreshHomeSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            refreshHomeSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
-            tintProvider.invalidateArtwork(from: note)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
-            tintProvider.invalidateArtwork(from: note)
+            HomeNotificationObservers(tintProvider: tintProvider, onRefreshSnapshot: refreshHomeSnapshot)
         }
     }
 
@@ -1874,168 +1857,24 @@ struct HomeView: View {
                     if expanded { homeScrollPosition.scrollTo(y: 0) }
                 }
             }
-            .navigationDestination(for: HomeHeroRecommendationDestination.self) { destination in
-                switch destination {
-                case .albums:
-                    HomeHeroRecommendationDetail(model: heroRecommendations.albums, content: .albums)
-                        .minimalNavigationDetail()
-                case .songs(let theme):
-                    HomeHeroRecommendationDetail(model: heroRecommendations.collection(theme), content: .songs)
-                        .minimalNavigationDetail()
-                }
-            }
+            .modifier(HomePrimaryDestinationsModifier(
+                heroRecommendations: heroRecommendations,
+                showRadioBatchAdd: $showRadioBatchAdd,
+                pushedSpacePage: $pushedSpacePage,
+                podcastNavigation: podcastNavigation
+            ))
+            #else
+            .modifier(HomePrimaryDestinationsModifier(
+                showRadioBatchAdd: $showRadioBatchAdd,
+                pushedSpacePage: $pushedSpacePage,
+                podcastNavigation: podcastNavigation
+            ))
             #endif
-            .sheet(isPresented: $showRadioBatchAdd) {
-                RadioBatchAddView()
-            }
-            .navigationDestination(item: $pushedSpacePage) { space in
-                if space == .radio {
-                    HomeRadioStationsPage()
-                } else if space == .podcast {
-                    PodcastLibraryView()
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                } else if space == .ambient {
-                    AmbientSoundsView()
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                } else {
-                    SpokenWordLibraryView()
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                }
-            }
-            .podcastRouteDestinations()
-            .podcastNavigationDestinations(podcastNavigation)
-            .navigationDestination(for: Album.self) {
-                AlbumDetailView(album: $0)
-                    .mediaZoomDestination(.album, id: $0.id)
-            }
-            .navigationDestination(for: Artist.self) {
-                ArtistDetailView(artist: $0)
-                    .mediaZoomDestination(.artist, id: $0.id)
-            }
-            .navigationDestination(for: Playlist.self) {
-                PlaylistDetailView(playlist: $0)
-                    .mediaZoomDestination(.playlist, id: $0.id)
-            }
-            .navigationDestination(for: SmartPlaylist.self) {
-                SmartPlaylistDetailView(smartPlaylistID: $0.id)
-                    .mediaZoomDestination(.smartPlaylist, id: $0.id)
-            }
-            .navigationDestination(item: $pushedFreeformRoute) { route in
-                switch route {
-                case .slice(let slice):
-                    HomeFreeformSliceDetailView(destination: slice)
-                case .album(let album):
-                    AlbumDetailView(album: album)
-                case .artist(let artist):
-                    ArtistDetailView(artist: artist)
-                case .playlist(let playlist):
-                    PlaylistDetailView(playlist: playlist)
-                case .smartPlaylist(let smart):
-                    SmartPlaylistDetailView(smartPlaylistID: smart.id)
-                case .builtin(let builtin):
-                    switch builtin {
-                    case .recentlyAddedAlbums:
-                        libraryPageWhenReady { RecentlyAddedAlbumsView() }
-                    case .recentlyAddedSongs:
-                        libraryPageWhenReady { HomeRecentlyAddedSongsView() }
-                    case .recentlyPlayed:
-                        libraryPageWhenReady { RecentlyPlayedAllView() }
-                    case .playlists:
-                        libraryPageWhenReady {
-                            PlaylistListView()
-                                .environment(\.libraryStackRegistersCollectionDetails, true)
-                        }
-                    case .quickAccess:
-                        FavoriteCollectionView()
-                            .navigationTitle(Text("library_quick_access"))
-                    case .musicVideos:
-                        libraryPageWhenReady { MusicVideoLibraryView() }
-                    case .radio:
-                        HomeRadioStationsPage()
-                    case .audiobooks:
-                        SpokenWordLibraryView()
-                    case .podcasts:
-                        PodcastLibraryView()
-                    }
-                }
-            }
-            .navigationDestination(for: HomeLibraryPage.self) { page in
-                switch page {
-                case .recentAlbum(let id):
-                    libraryPageWhenReady {
-                        if let album = library.visibleAlbum(id: id) {
-                            AlbumDetailView(album: album)
-                                .mediaZoomDestination(.album, id: id)
-                        } else {
-                            ContentUnavailableView("no_albums", systemImage: "square.stack")
-                        }
-                    }
-                case .recentlyAddedAlbums:
-                    libraryPageWhenReady { RecentlyAddedAlbumsView() }
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                case .recentlyAddedSongs:
-                    libraryPageWhenReady { HomeRecentlyAddedSongsView() }
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                case .recentlyPlayed:
-                    libraryPageWhenReady { RecentlyPlayedAllView() }
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                case .playlists:
-                    libraryPageWhenReady {
-                        PlaylistListView()
-                            .environment(\.libraryStackRegistersCollectionDetails, true)
-                    }
-                    #if os(iOS)
-                    .navigationTitle(Text("tab_playlists"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .minimalNavigationDetail()
-                    #endif
-                case .quickAccess:
-                    FavoriteCollectionView()
-                        .navigationTitle(Text("library_quick_access"))
-                        #if os(iOS)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .minimalNavigationDetail()
-                        #endif
-                case .musicVideos:
-                    libraryPageWhenReady { MusicVideoLibraryView() }
-                        #if os(iOS)
-                        .minimalNavigationDetail()
-                        #endif
-                }
-            }
-            .alert("insecure_http_warning_title", isPresented: Binding(
-                get: { pendingInsecureHomeStation != nil },
-                set: { if !$0 { pendingInsecureHomeStation = nil } }
-            )) {
-                Button("cancel", role: .cancel) {
-                    pendingInsecureHomeStation = nil
-                }
-                Button("insecure_http_continue", role: .destructive) {
-                    guard let station = pendingInsecureHomeStation,
-                          let url = station.url,
-                          let trustTarget = TrustedHTTPTransport.trustTarget(for: url) else { return }
-                    SSLTrustStore.shared.allowInsecureHTTP(domain: trustTarget)
-                    pendingInsecureHomeStation = nil
-                    performHomeRadioToggle(station)
-                }
-            } message: {
-                Text(String(
-                    format: String(localized: "insecure_http_warning_message %@"),
-                    pendingInsecureHomeStation?.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""
-                ))
-            }
+            .modifier(HomeLibraryDestinationsModifier(
+                pushedFreeformRoute: $pushedFreeformRoute,
+                pendingInsecureHomeStation: $pendingInsecureHomeStation,
+                onAllowInsecureRadio: performHomeRadioToggle
+            ))
         }
         .mediaZoomNamespace(homeZoomNamespace)
     }
@@ -3504,7 +3343,7 @@ struct HomeView: View {
     }
 
     private var startupSourceIDs: Set<String> {
-        Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
+        sourcesStore.enabledSourceIDs
     }
 
     private var validStartupScope: Bool {

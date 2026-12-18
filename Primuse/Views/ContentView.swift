@@ -1429,8 +1429,7 @@ struct ContentView: View {
         )
         // 没有有声内容时不摆这个入口。
         .filter { $0 != .spokenWord || LibraryStartupNavigationHint.showsSpokenWord(
-            isReady: library.isReady, hasSpokenWord: library.hasSpokenWordContent,
-            enabledSourceIDs: Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
+            isReady: library.isReady, hasSpokenWord: library.hasSpokenWordContent, enabledSourceIDs: sourcesStore.enabledSourceIDs
         ) }
         // 环境音也一样。
         .filter { $0 != .ambient || library.hasAmbientContent }
@@ -1449,10 +1448,10 @@ struct ContentView: View {
     }
 
     private var minimalTopTabs: [MinimalTopTab] {
-        MinimalNavigationPolicy.topTabs(
-            configuration: .decode(minimalTopTabsRawValue, legacyShowsHome: minimalLegacyShowsHome),
-            visibleSections: visibleLibrarySections,
-            spokenSections: minimalSpokenSections
+        let sections = visibleLibrarySections
+        let spoken = MinimalNavigationPolicy.spokenSections(visibleSections: sections, hasPodcastShows: !PodcastStore.shared.shows.isEmpty)
+        return MinimalNavigationPolicy.topTabs(
+            configuration: .decode(minimalTopTabsRawValue, legacyShowsHome: minimalLegacyShowsHome), visibleSections: sections, spokenSections: spoken
         )
     }
 
@@ -2268,13 +2267,13 @@ struct ContentView: View {
                 minimalLibrarySection = nil; mountedLibrarySection = nil; synchronizeSidebarForCurrentSelection()
             }
         }
-        .onChange(of: visibleLibrarySections) { _, _ in
+        .onChange(of: navigationMode == .minimal ? visibleLibrarySections : []) { _, _ in
             // 资料库设置里把正停着的分类藏了，或者有声内容都移走了：回到顶栏上排在最前的那一格（默认是音乐）。
             guard library.isUsable, navigationMode == .minimal, selectedTab == 1 else { return }
             if let section = minimalLibrarySection, minimalSectionIsAvailable(section) { return }
             selectMinimalPage(minimalLandingPage)
         }
-        .onChange(of: minimalTopTabs) { previous, tabs in
+        .onChange(of: navigationMode == .minimal ? minimalTopTabs : []) { previous, tabs in
             // 「顶部切换」里关掉了正停着的那一格：去排在最前的那一格。进设置之前停的就是它的话，
             // 设置的返回键也改回那里。本来就不在顶栏上的格（深链进去的）不管。
             guard navigationMode == .minimal else { return }
