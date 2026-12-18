@@ -179,4 +179,36 @@ struct LibraryCatalogIdentityCandidatesTests {
             #expect(!plan.contains { $0 == "SCAN s" }, "reads the song table: \(description)")
         }
     }
+
+    @Test("authoritativeExportSongCountPastLimit detects deterministic over-limit catalogs via covering indexes")
+    func authoritativeExportLowerBoundProbe() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let path = temporary.path
+        // Not authoritative yet -> nil.
+        #expect(LibraryCatalog.authoritativeExportSongCountPastLimit(
+            atCatalogPath: path, minimumEncodedSongBytes: 120, byteLimit: 100
+        ) == nil)
+
+        let source = "src-\(String(repeating: "a", count: 32))"
+        let songs = (0..<50).map { Self.song("id-\(String(repeating: "b", count: 12))-\($0)", title: "T\($0)", path: "/p/\($0).flac", source: source) }
+        try catalog.apply(upserts: songs)
+        try catalog.markAuthoritative(minimumSongsContentRevision: try catalog.songsContentRevision())
+
+        let perSong = 120
+        let baseFloor = songs.count * perSong + (songs.count - 1) + songs.reduce(0) { $0 + $1.sourceID.utf8.count }
+        let idBytes = songs.reduce(0) { $0 + $1.id.utf8.count }
+        // Above baseFloor -> skipped without songIDBytes lookup.
+        #expect(LibraryCatalog.authoritativeExportSongCountPastLimit(
+            atCatalogPath: path, minimumEncodedSongBytes: perSong, byteLimit: baseFloor - 1
+        ) == songs.count)
+        // Between baseFloor and baseFloor + idBytes -> uses songIDBytes and detects limit exceeded.
+        #expect(LibraryCatalog.authoritativeExportSongCountPastLimit(
+            atCatalogPath: path, minimumEncodedSongBytes: perSong, byteLimit: baseFloor + idBytes - 1
+        ) == songs.count)
+        // Exactly at baseFloor + idBytes -> not past limit.
+        #expect(LibraryCatalog.authoritativeExportSongCountPastLimit(
+            atCatalogPath: path, minimumEncodedSongBytes: perSong, byteLimit: baseFloor + idBytes
+        ) == nil)
+    }
 }

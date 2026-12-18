@@ -1,5 +1,9 @@
 import Foundation
+import os
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// 这一次自动上传在后台时间里还剩多少(DL7)。协调者开始上传时按系统说的剩余后台时间定下截止时刻;前台、macOS、要不到后台
 /// 时间、系统空闲处理任务时不限(nil),与以前一样一路做完。
@@ -94,7 +98,37 @@ extension LibrarySnapshotSync {
 
     #if DEBUG
     private static let didResetUploadCadenceForLaunchEnv = OSAllocatedUnfairLock(initialState: false)
+    nonisolated(unsafe) static var portableSnapshotByteLimitForTesting: Int?
     #endif
+
+    static let automaticUploadTooLargeExportKey = "primuse.librarySnapshot.automaticUploadTooLargeExport.v1"
+
+    private struct ExportLimitProbeKey: Hashable {
+        let catalogPath: String
+        let songStoreRevision: Int64
+        let byteLimit: Int
+    }
+
+    private struct RecordedTooLargeExport: Codable, Equatable {
+        let exportKey: KeptExportKey
+        let byteLimit: Int
+    }
+
+    private static let exportLimitProbeCache = OSAllocatedUnfairLock<[ExportLimitProbeKey: Int?]>(initialState: [:])
+
+    private static let minimumEncodedSongBytesForLimitCheck: Int = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? MusicLibrary.minimumEncodedSongBytes(encoder)) ?? 120
+    }()
+
+    private var effectivePortableSnapshotByteLimit: Int {
+        #if DEBUG
+        if let limit = Self.portableSnapshotByteLimitForTesting { return limit }
+        #endif
+        return Self.maxLibraryRawBytes
+    }
 
     func automaticUploadFacts(forBackgroundGrant: Bool = false) -> AutomaticUploadFacts {
         #if DEBUG
@@ -108,6 +142,7 @@ extension LibrarySnapshotSync {
             defaults.removeObject(forKey: Self.automaticUploadConsecutiveRestartsKey)
             defaults.removeObject(forKey: Self.automaticUploadLastRestartAtKey)
             defaults.removeObject(forKey: Self.automaticUploadAttemptsWithoutProgressKey)
+            defaults.removeObject(forKey: Self.automaticUploadTooLargeExportKey)
         }
         #endif
         let defaults = automaticUploadDefaults
@@ -119,8 +154,10 @@ extension LibrarySnapshotSync {
                 hasKeptExport: stages.export != nil,
                 hasPreparedSnapshot: stages.snapshot != nil
             ) {
-            case .feasible: infeasibleReason = nil
-            case .infeasible(let reason): infeasibleReason = reason
+            case .feasible:
+                infeasibleReason = backgroundOversizedInfeasibleReason(fingerprint: current, stages: stages)
+            case .infeasible(let reason):
+                infeasibleReason = reason
             }
         } else {
             infeasibleReason = nil
@@ -354,9 +391,16 @@ extension LibrarySnapshotSync {
         }
         let end: AutomaticLibraryUploadPolicy.End
         switch result {
-        case .success: end = .succeeded
-        case .failure(.cancelled) where attempt.handedOver: end = .handedOver
-        case .failure(.cancelled): end = .stopped(stage: attempt.stage, progress: attempt.progress)
+        case .success:
+            end = .succeeded
+            automaticUploadDefaults.removeObject(forKey: Self.automaticUploadTooLargeExportKey)
+        case .failure(.cancelled) where attempt.handedOver:
+            end = .handedOver
+        case .failure(.cancelled):
+            end = .stopped(stage: attempt.stage, progress: attempt.progress)
+        case .failure(.libraryTooLarge):
+            recordTooLargeExport(for: facts.fingerprint)
+            end = .failed(stage: attempt.stage, keepsStages: false)
         case .failure:
             end = .failed(stage: attempt.stage, keepsStages: attempt.stage == .transfer)
         }
@@ -387,10 +431,100 @@ extension LibrarySnapshotSync {
             elapsed: ContinuousClock.now - started
         )
         // 整理与上传放掉的几十 MB 在这一轮结束时还给系统一次(成功、失败、取消都一样;不在每一页里做)。
-        // 真机 24,975 首:快照上传之后常驻内存比之前高 42.9 MB。
-        await MusicLibrary.returnFreedMemoryToSystem()
+        // 后台且不在播放时先放掉期间打开的曲库目录页缓存,再归还空页;放歌时不归还空页以免抢 malloc 锁断音。
+        await releaseMemoryAfterAutomaticUploadAttempt(trigger: trigger)
         if case .success = result { return true }
         return false
+    }
+
+    private func backgroundOversizedInfeasibleReason(
+        fingerprint: AutomaticUploadFingerprint?,
+        stages: KeptUploadStages
+    ) -> String? {
+        guard stages.snapshot == nil, stages.export == nil, let fingerprint else { return nil }
+        let byteLimit = effectivePortableSnapshotByteLimit
+        if fingerprint.songStoreRevision != nil,
+           let recorded = recordedTooLargeExport(),
+           recorded.byteLimit == byteLimit,
+           recorded.exportKey == keptExportKey(for: fingerprint) {
+            return "library exceeds portable snapshot limit"
+        }
+        if authoritativeCatalogSongCountPastLimit(fingerprint: fingerprint, byteLimit: byteLimit) != nil {
+            return "library exceeds portable snapshot limit"
+        }
+        if fingerprint.songStoreRevision == nil,
+           fingerprint.library.size > Int64(byteLimit),
+           persistedSmallStateSnapshot() == nil {
+            return "library exceeds portable snapshot limit"
+        }
+        return nil
+    }
+
+    private func authoritativeCatalogSongCountPastLimit(
+        fingerprint: AutomaticUploadFingerprint,
+        byteLimit: Int
+    ) -> Int? {
+        let catalogPath = catalogURL.standardizedFileURL.path
+        let minimumPerSong = Self.minimumEncodedSongBytesForLimitCheck
+        if let revision = fingerprint.songStoreRevision {
+            let key = ExportLimitProbeKey(catalogPath: catalogPath, songStoreRevision: revision, byteLimit: byteLimit)
+            if let cached = Self.exportLimitProbeCache.withLock({ $0[key] }) {
+                return cached
+            }
+            let measured = LibraryCatalog.authoritativeExportSongCountPastLimit(
+                atCatalogPath: catalogPath,
+                minimumEncodedSongBytes: minimumPerSong,
+                byteLimit: byteLimit
+            )
+            Self.exportLimitProbeCache.withLock { cache in
+                if cache.count >= 8, cache[key] == nil, let evicted = cache.keys.first {
+                    cache.removeValue(forKey: evicted)
+                }
+                cache[key] = .some(measured)
+            }
+            return measured
+        }
+        return LibraryCatalog.authoritativeExportSongCountPastLimit(
+            atCatalogPath: catalogPath,
+            minimumEncodedSongBytes: minimumPerSong,
+            byteLimit: byteLimit
+        )
+    }
+
+    private func recordedTooLargeExport() -> RecordedTooLargeExport? {
+        automaticUploadDefaults.data(forKey: Self.automaticUploadTooLargeExportKey)
+            .flatMap { try? JSONDecoder().decode(RecordedTooLargeExport.self, from: $0) }
+    }
+
+    private func recordTooLargeExport(for fingerprint: AutomaticUploadFingerprint?) {
+        guard let fingerprint, fingerprint.songStoreRevision != nil else { return }
+        let record = RecordedTooLargeExport(
+            exportKey: keptExportKey(for: fingerprint),
+            byteLimit: effectivePortableSnapshotByteLimit
+        )
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        automaticUploadDefaults.set(data, forKey: Self.automaticUploadTooLargeExportKey)
+    }
+
+    private func releaseMemoryAfterAutomaticUploadAttempt(trigger: String) async {
+        #if os(iOS)
+        let isBackgroundAttempt = trigger == "background" || trigger == "background-processing"
+        let (inBackground, isPlaybackActive) = await MainActor.run {
+            (
+                UIApplication.shared.applicationState == .background,
+                AppServices.shared.playerService.isPlaybackActive
+            )
+        }
+        if isBackgroundAttempt, inBackground, !isPlaybackActive {
+            if self === Self.shared {
+                await AppServices.shared.musicLibrary.releaseDatabaseMemoryAndWait()
+            }
+            await MusicLibrary.returnFreedMemoryToSystem()
+            return
+        }
+        guard !isPlaybackActive else { return }
+        #endif
+        await MusicLibrary.returnFreedMemoryToSystem()
     }
 
     /// 结束之后的记账写进本机设置(「传过的样子」在服务器确认时已经记了)。

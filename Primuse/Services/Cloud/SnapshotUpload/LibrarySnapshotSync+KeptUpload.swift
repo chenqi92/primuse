@@ -357,6 +357,7 @@ extension LibrarySnapshotSync {
         defaults.removeObject(forKey: Self.automaticUploadLastRestartAtKey)
         defaults.removeObject(forKey: Self.automaticUploadRetryNotBeforeKey)
         defaults.removeObject(forKey: Self.automaticUploadInfeasibleLoggedKey)
+        defaults.removeObject(forKey: Self.automaticUploadTooLargeExportKey)
         removeKeptPayload()
     }
 

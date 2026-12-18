@@ -42,3 +42,53 @@ extension LibraryCatalogVersionRead {
         try Int.fetchOne(db, sql: "SELECT sum(length(CAST(s.id AS BLOB))) FROM song s") ?? 0
     }
 }
+
+extension LibraryCatalog {
+    /// 快照同步退后台前轻量探测:在不打开连接池、不映射整库的前提下,只用覆盖索引计算导出字节下界是否已经
+    /// 确定超过 `byteLimit`。超过时返回目录歌曲数,否则 nil;读完即释放页缓存并关闭探测连接。
+    public static func authoritativeExportSongCountPastLimit(
+        atCatalogPath path: String,
+        minimumEncodedSongBytes: Int,
+        byteLimit: Int
+    ) -> Int? {
+        var isDirectory: ObjCBool = false
+        guard minimumEncodedSongBytes > 0, byteLimit > 0,
+              FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            return nil
+        }
+        var configuration = Configuration()
+        configuration.label = "Primuse catalog export-limit probe"
+        configuration.busyMode = .timeout(1)
+        configuration.prepareDatabase { db in
+            try db.execute(sql: """
+                PRAGMA cache_size = -1024;
+                PRAGMA mmap_size = 0;
+                """)
+        }
+        guard let queue = try? DatabaseQueue(path: path, configuration: configuration) else { return nil }
+        defer {
+            queue.releaseMemory()
+            try? queue.close()
+        }
+        return try? queue.read { db in
+            guard try Self.metaValue(MetaKey.authoritative, in: db) == "1" else { return nil }
+            let read = LibraryCatalogVersionRead(db: db)
+            let inputs = try read.exportSizeInputs()
+            let count = inputs.songCount
+            guard count > 0 else { return nil }
+            let basePerSong = Int64(minimumEncodedSongBytes) + 1
+            let songBytes = count > Int(Int64.max / max(1, basePerSong))
+                ? Int64.max
+                : Int64(count) * basePerSong - 1
+            var floor = songBytes > Int64.max - Int64(inputs.sourceIDBytes)
+                ? Int64.max
+                : songBytes + Int64(inputs.sourceIDBytes)
+            if floor > Int64(byteLimit) { return count }
+            guard floor > Int64(byteLimit / 2) else { return nil }
+            let idBytes = Int64(try read.songIDBytes())
+            floor = floor > Int64.max - idBytes ? Int64.max : floor + idBytes
+            return floor > Int64(byteLimit) ? count : nil
+        }
+    }
+}
