@@ -873,17 +873,17 @@ public enum ListeningIntentEngine {
     /// the whole library at once (the library catalog streams it). Feeding the
     /// same songs in the same order gives the same answer.
     struct AvailabilityTally {
-        private let ruled: [(id: String, rule: CompiledRule, isPersonal: Bool)]
-        private let needsArtistKey: Bool
-        private let countsPlays: Bool
-        private let history: ListeningHistoryIndex
-        private let coverDay: UInt64
-        private var tallies: [Int]
-        private var playTallies: [Int]
-        private var covers: [[CoverSample]]
-        private var memo = ListeningGenreClassifier.Memo()
-        private var artistMemo = ListeningArtistKeyMemo()
-        private var playable = 0
+        let ruled: [(id: String, rule: CompiledRule, isPersonal: Bool)]
+        let needsArtistKey: Bool
+        let countsPlays: Bool
+        let history: ListeningHistoryIndex
+        let coverDay: UInt64
+        var tallies: [Int]
+        var playTallies: [Int]
+        var covers: [[CoverSample]]
+        var memo = ListeningGenreClassifier.Memo()
+        var artistMemo = ListeningArtistKeyMemo()
+        var playable = 0
 
         init(intents: [ListeningIntent], history: ListeningHistoryIndex) {
             ruled = intents.compactMap { intent in
@@ -900,10 +900,14 @@ public enum ListeningIntentEngine {
         }
 
         mutating func add<Song: ListeningSongTraits>(_ song: Song) {
-            if song.isPlayable { playable += 1 }
             let mask = memo.mask(for: song.genre)
             let artistKey = needsArtistKey ? artistMemo.key(for: song) : nil
             let plays = countsPlays ? history.recentPlayCounts[song.id] ?? 0 : 0
+            add(song, mask: mask, artistKey: artistKey, plays: plays)
+        }
+
+        mutating func add<Song: ListeningSongTraits>(_ song: Song, mask: UInt16, artistKey: String?, plays: Int) {
+            if song.isPlayable { playable += 1 }
             var cover: CoverSample??
             for slot in ruled.indices
             where ruled[slot].rule.matches(song, mask: mask, artistKey: artistKey, history: history) {
@@ -916,30 +920,22 @@ public enum ListeningIntentEngine {
 
         func finish(libraryGeneration: UInt64) -> ListeningIntentAvailability {
             let ranksByListening = history.recentPlays >= minimumRecentPlaysForRanking
-            var counts: [String: Int] = [:]
-            var scores: [String: Double] = [:]
-            var coverSongIDs: [String: [String]] = [:]
+            var counts: [String: Int] = [:], scores: [String: Double] = [:], coverSongIDs: [String: [String]] = [:]
             for slot in ruled.indices where tallies[slot] > 0 {
                 let id = ruled[slot].id
                 counts[id, default: 0] += tallies[slot]
                 if coverSongIDs[id] == nil, !covers[slot].isEmpty {
                     coverSongIDs[id] = covers[slot].sorted { $0.rank < $1.rank }.map(\.songID)
                 }
-                let libraryShare = playable > 0 ? Double(tallies[slot]) / Double(playable) : 0
-                var score = libraryShare
-                if ranksByListening {
-                    let playShare = Double(playTallies[slot]) / Double(history.recentPlays)
-                    score = playShareWeight * min(1, playShare) + (1 - playShareWeight) * libraryShare
-                }
-                if ruled[slot].isPersonal { score += personalBonus }
+                let score = ListeningIntentEngine.availabilityScore(
+                    count: tallies[slot], playable: playable, plays: playTallies[slot],
+                    recentPlays: history.recentPlays, ranksByListening: ranksByListening, isPersonal: ruled[slot].isPersonal
+                )
                 scores[id] = max(scores[id] ?? 0, score)
             }
             return ListeningIntentAvailability(
-                songCounts: counts,
-                scores: scores,
-                libraryGeneration: libraryGeneration,
-                computedAt: history.now,
-                coverSongIDs: coverSongIDs
+                songCounts: counts, scores: scores, libraryGeneration: libraryGeneration,
+                computedAt: history.now, coverSongIDs: coverSongIDs
             )
         }
     }
@@ -950,7 +946,7 @@ public enum ListeningIntentEngine {
     /// One song offered for an intent card's covers. Albums are ranked by a
     /// hash of the album and the day, so each card keeps the same covers all
     /// day and shows others tomorrow, whatever order the library is in.
-    private struct CoverSample {
+    struct CoverSample {
         let rank: UInt64
         let album: String
         let songID: String
@@ -959,13 +955,15 @@ public enum ListeningIntentEngine {
         init?<Song: ListeningSongTraits>(_ song: Song, day: UInt64) {
             guard song.isPlayable, let cover = song.coverArtFileName, !cover.isEmpty else { return nil }
             let album = song.albumID ?? song.albumTitle ?? song.id
-            var hash: UInt64 = 0xcbf2_9ce4_8422_2325 ^ day &* 0x9e37_79b9_7f4a_7c15
-            for byte in album.utf8 {
-                hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
-            }
-            rank = hash
+            rank = Self.hash(album: album, day: day)
             self.album = album
             songID = song.id
+        }
+
+        static func hash(album: String, day: UInt64) -> UInt64 {
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325 ^ day &* 0x9e37_79b9_7f4a_7c15
+            for byte in album.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+            return hash
         }
 
         /// Keeps the lowest-ranked albums, one song each.

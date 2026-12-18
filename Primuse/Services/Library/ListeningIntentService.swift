@@ -274,13 +274,13 @@ extension ListeningIntentService {
                             let job = HeavyJobLedger.begin("intents.lighting")
                             defer { HeavyJobLedger.end(job) }
                             return try Self.lighting(
-                                history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
-                                computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
-                                profile: { try ListeningProfile.build(catalog: catalog, scope: .visibleMusic, history: $0, isCancelled: isCancelled) },
-                                availability: { try ListeningIntentEngine.availability(
-                                    catalog: catalog, scope: .visibleMusic, intents: $0, history: $1,
-                                    libraryGeneration: generation, isCancelled: isCancelled
-                                ) }
+                                catalog: catalog,
+                                history: Self.history(entries, now: now),
+                                intents: intents,
+                                curatedIntents: curatedIntents,
+                                computesPersonal: computesPersonal,
+                                libraryGeneration: generation,
+                                isCancelled: isCancelled
                             )
                         }
                     } onCancel: {
@@ -432,28 +432,40 @@ extension ListeningIntentService {
         return host
     }
 
-    /// 一轮点亮:先建个人口味画像(要算个人意图时),再给所有意图数歌。两份数据源(目录逐首、内存数组)
-    /// 共用这一段,结果只差在歌从哪里来。取消时为 nil。
+    /// 单遍点亮与画像聚合:桌面/移动平台在单次目录遍历中同步计算个人画像、本地/合并个人意图与全部意图点亮结果；
+    /// tvOS 仅计算居家场景点亮。取消时返回 nil。
     nonisolated private static func lighting(
+        catalog: LibraryCatalog,
         history: ListeningHistoryIndex,
         intents: [ListeningIntent],
         curatedIntents: [ListeningIntent],
         computesPersonal: Bool,
         libraryGeneration: UInt64,
-        isCancelled: () -> Bool,
-        profile buildProfile: (ListeningHistoryIndex) throws -> ListeningProfile?,
-        availability countAvailability: ([ListeningIntent], ListeningHistoryIndex) throws -> ListeningIntentAvailability?
+        isCancelled: () -> Bool
     ) throws -> LightingResult? {
-        var profile: ListeningProfile?
-        var local: [ListeningIntent] = []
         if computesPersonal {
-            profile = try buildProfile(history)
-            guard let profile else { return nil }
-            local = PersonalListeningIntentPolicy.intents(from: profile)
+            guard let fused = try ListeningProfile.buildLighting(
+                catalog: catalog,
+                scope: .visibleMusic,
+                intents: intents,
+                curatedIntents: curatedIntents,
+                history: history,
+                libraryGeneration: libraryGeneration,
+                isCancelled: isCancelled
+            ) else { return nil }
+            return LightingResult(availability: fused.availability, profile: fused.profile, personal: fused.personal)
         }
-        let personal = PersonalListeningIntentPolicy.merged(ai: curatedIntents, local: local)
-        guard !isCancelled(), let availability = try countAvailability(personal + intents, history) else { return nil }
-        return LightingResult(availability: availability, profile: profile, personal: personal)
+        let personal = PersonalListeningIntentPolicy.merged(ai: curatedIntents, local: [])
+        guard !isCancelled(),
+              let availability = try ListeningIntentEngine.availability(
+                  catalog: catalog,
+                  scope: .visibleMusic,
+                  intents: personal + intents,
+                  history: history,
+                  libraryGeneration: libraryGeneration,
+                  isCancelled: isCancelled
+              ) else { return nil }
+        return LightingResult(availability: availability, profile: nil, personal: personal)
     }
 
     // MARK: Ranking

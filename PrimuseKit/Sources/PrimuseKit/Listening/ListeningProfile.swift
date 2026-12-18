@@ -147,13 +147,14 @@ public extension ListeningProfile {
         return String(digest, radix: 36)
     }
 
-    /// Albums like this one: overlapping genre families, close in time, by
-    /// the same artist. At most two from the same artist so the queue is not
-    /// just the discography.
-    func similarAlbums(to albumID: String, limit: Int = 4) -> [Album] {
-        guard limit > 0, let seed = albums.first(where: { $0.albumID == albumID }) else { return [] }
+    static func similarAlbums(
+        to albumID: String,
+        in pool: [Album],
+        limit: Int = 4
+    ) -> [Album] {
+        guard limit > 0, let seed = pool.first(where: { $0.albumID == albumID }) else { return [] }
         let seedTitle = ListeningTextKey.folded(seed.title)
-        let scored: [(album: Album, score: Double)] = albums.compactMap { album in
+        let scored: [(album: Album, score: Double)] = pool.compactMap { album in
             guard album.albumID != seed.albumID,
                   ListeningTextKey.folded(album.title) != seedTitle else { return nil }
             let union = (album.familyMask | seed.familyMask).nonzeroBitCount
@@ -186,38 +187,175 @@ public extension ListeningProfile {
         }
         return picked
     }
+
+    /// Albums like this one: overlapping genre families, close in time, by
+    /// the same artist. At most two from the same artist so the queue is not
+    /// just the discography.
+    func similarAlbums(to albumID: String, limit: Int = 4) -> [Album] {
+        Self.similarAlbums(to: albumID, in: albums, limit: limit)
+    }
+}
+
+public struct ListeningLightingResult: Sendable {
+    public let availability: ListeningIntentAvailability
+    public let profile: ListeningProfile
+    public let personal: [ListeningIntent]
+
+    public init(availability: ListeningIntentAvailability, profile: ListeningProfile, personal: [ListeningIntent]) {
+        self.availability = availability
+        self.profile = profile
+        self.personal = personal
+    }
+}
+
+public extension ListeningProfile {
+    static func buildLighting(
+        catalog: LibraryCatalog,
+        scope: LibrarySongScope,
+        intents: [ListeningIntent],
+        curatedIntents: [ListeningIntent] = [],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64,
+        isCancelled: () -> Bool = { false }
+    ) throws -> ListeningLightingResult? {
+        let activeCurated = Array(curatedIntents.prefix(PersonalListeningIntentPolicy.maximumIntents))
+        var tally = ListeningIntentEngine.AvailabilityTally(intents: activeCurated + intents, history: history)
+        var builder = Builder(history: history, tracksCovers: true, storesCoverSongIDs: false, coverDay: tally.coverDay)
+        var position = 0, cancelled = false
+        try catalog.forEachSong(scope) { rowid, song in
+            if position.isMultiple(of: 1_024), isCancelled() { cancelled = true; return false }
+            position += 1
+            if song.isPlayable {
+                let mask = tally.memo.mask(for: song.genre)
+                let artistKey = builder.artistMemo.key(for: song)
+                let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
+                tally.add(song, mask: mask, artistKey: tally.needsArtistKey ? artistKey : nil, plays: plays)
+                builder.add(song, rowid: rowid, position: position, mask: mask, artistKey: artistKey, plays: plays)
+            }
+            return true
+        }
+        guard !cancelled, !isCancelled() else { return nil }
+        return try builder.finishLighting(
+            availabilityTally: tally, curatedIntents: activeCurated, libraryGeneration: libraryGeneration,
+            resolveSongIDs: { try Self.resolveRowSongIDs($0, in: catalog) }
+        )
+    }
+
+    static func buildLighting<Songs: Collection>(
+        songs: Songs,
+        intents: [ListeningIntent],
+        curatedIntents: [ListeningIntent] = [],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64,
+        isCancelled: () -> Bool = { false }
+    ) -> ListeningLightingResult? where Songs.Element: ListeningSongTraits {
+        let activeCurated = Array(curatedIntents.prefix(PersonalListeningIntentPolicy.maximumIntents))
+        var tally = ListeningIntentEngine.AvailabilityTally(intents: activeCurated + intents, history: history)
+        var builder = Builder(history: history, tracksCovers: true, storesCoverSongIDs: true, coverDay: tally.coverDay)
+        var position = 0
+        for song in songs {
+            if position.isMultiple(of: 1_024), isCancelled() { return nil }
+            position += 1
+            guard song.isPlayable else { continue }
+            let mask = tally.memo.mask(for: song.genre)
+            let artistKey = builder.artistMemo.key(for: song)
+            let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
+            tally.add(song, mask: mask, artistKey: tally.needsArtistKey ? artistKey : nil, plays: plays)
+            builder.add(song, rowid: -1, position: position, mask: mask, artistKey: artistKey, plays: plays)
+        }
+        guard !isCancelled() else { return nil }
+        return try? builder.finishLighting(
+            availabilityTally: tally, curatedIntents: activeCurated, libraryGeneration: libraryGeneration,
+            resolveSongIDs: { _ in [:] }
+        )
+    }
+
+    private static func resolveRowSongIDs(_ rowids: [Int32], in catalog: LibraryCatalog) throws -> [Int32: String] {
+        guard !rowids.isEmpty else { return [:] }
+        let ids = try catalog.songIDs(rowids: rowids)
+        if ids.count == rowids.count {
+            var resolved: [Int32: String] = [:]
+            resolved.reserveCapacity(rowids.count)
+            for (rowid, id) in zip(rowids, ids) { resolved[rowid] = id }
+            return resolved
+        }
+        var resolved: [Int32: String] = [:]
+        resolved.reserveCapacity(ids.count)
+        for rowid in rowids { if let id = try catalog.songIDs(rowids: [rowid]).first { resolved[rowid] = id } }
+        return resolved
+    }
+}
+
+extension ListeningIntentEngine {
+    static func availabilityScore(
+        count: Int, playable: Int, plays: Int, recentPlays: Int, ranksByListening: Bool, isPersonal: Bool
+    ) -> Double {
+        let libraryShare = playable > 0 ? Double(count) / Double(playable) : 0
+        var score = libraryShare
+        if ranksByListening {
+            score = playShareWeight * min(1, Double(plays) / Double(recentPlays)) + (1 - playShareWeight) * libraryShare
+        }
+        return isPersonal ? score + personalBonus : score
+    }
 }
 
 extension ListeningProfile {
     struct Builder {
+        struct CoverSlot {
+            let rank: UInt64, album: String, rowid: Int32, songID: String?, position: Int
+        }
+
+        struct CoverTriple {
+            var first: CoverSlot?
+            var second: CoverSlot?
+            var third: CoverSlot?
+
+            mutating func offer(_ candidate: CoverSlot) {
+                if first?.album == candidate.album || second?.album == candidate.album || third?.album == candidate.album { return }
+                if first == nil { first = candidate; return }
+                if second == nil { second = candidate; return }
+                if third == nil { third = candidate; return }
+                var worstIndex = 0, worstRank = first!.rank
+                if worstRank < second!.rank { worstIndex = 1; worstRank = second!.rank }
+                if worstRank < third!.rank { worstIndex = 2; worstRank = third!.rank }
+                guard candidate.rank < worstRank else { return }
+                switch worstIndex {
+                case 0: first = candidate
+                case 1: second = candidate
+                default: third = candidate
+                }
+            }
+
+            var ordered: [CoverSlot] { [first, second, third].compactMap { $0 }.sorted { $0.rank < $1.rank } }
+        }
+
         struct FolderTally {
-            var songs = 0
-            var plays = 0
+            var songs = 0, plays = 0, intentSongs = 0, intentPlays = 0
             var familyMask: UInt16 = 0
             var albums: [String] = []
-            var artists: [String: Int] = [:]
-            var artistNames: [String: String] = [:]
+            var artists: [String: Int] = [:], artistNames: [String: String] = [:]
+            var intentCovers = CoverTriple()
         }
 
         struct ArtistTally {
-            var name: String
-            var songs = 0
-            var plays = 0
-            var playedSongs = 0
+            var name: String, songs = 0, plays = 0, playedSongs = 0, coverSlots = CoverTriple()
         }
 
         struct AlbumTally {
-            var title: String
-            var artistName: String
-            var artistKey: String
-            var year: Int?
-            var tracks = 0
-            var familyMask: UInt16 = 0
-            var plays = 0
-            var playedSongs = 0
+            var title: String, artistName: String, artistKey: String, year: Int? = nil
+            var tracks = 0, familyMask: UInt16 = 0, plays = 0, playedSongs = 0
+            var firstCover: CoverSlot?
+        }
+
+        struct RotationEntry {
+            let id: String, plays: Int, position: Int, cover: CoverSlot?
         }
 
         let history: ListeningHistoryIndex
+        let tracksCovers: Bool
+        let storesCoverSongIDs: Bool
+        let tracksAlbums: Bool
+        let coverDay: UInt64
         let rotationSince: Date
         var genreMemo = ListeningGenreClassifier.Memo()
         var artistMemo = ListeningArtistKeyMemo()
@@ -234,23 +372,62 @@ extension ListeningProfile {
         var hiResSongs = 0
         var losslessPlays = 0
         var hiResPlays = 0
-        var rotation: [(id: String, plays: Int)] = []
+        var losslessCovers = CoverTriple()
+        var hiResCovers = CoverTriple()
+        var rotation: [RotationEntry] = []
         var familySongs: [ListeningGenreFamily: Int] = [:]
         var familyPlays: [ListeningGenreFamily: Int] = [:]
         var decadeSongs: [Int: Int] = [:]
         var decadePlays: [Int: Int] = [:]
+        var rotationPosition = 0
 
-        init(history: ListeningHistoryIndex) {
+        init(
+            history: ListeningHistoryIndex,
+            tracksCovers: Bool = false,
+            storesCoverSongIDs: Bool = false,
+            coverDay: UInt64 = 0
+        ) {
             self.history = history
+            self.tracksCovers = tracksCovers
+            self.storesCoverSongIDs = storesCoverSongIDs
+            self.tracksAlbums = history.recentPlays > 0
+            self.coverDay = coverDay
             rotationSince = history.now.addingTimeInterval(-Double(ListeningProfile.rotationRecentDays) * 86_400)
         }
 
         mutating func add<Song: ListeningSongTraits>(_ song: Song) {
             guard song.isPlayable else { return }
-            songCount += 1
-            let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
-            recentPlays += plays
             let mask = genreMemo.mask(for: song.genre)
+            let artistKey = artistMemo.key(for: song)
+            let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
+            rotationPosition += 1
+            add(song, rowid: -1, position: rotationPosition, mask: mask, artistKey: artistKey, plays: plays)
+        }
+
+        mutating func add<Song: ListeningSongTraits>(
+            _ song: Song,
+            rowid: Int32,
+            position: Int,
+            mask: UInt16,
+            artistKey: String,
+            plays: Int
+        ) {
+            guard song.isPlayable else { return }
+            songCount += 1
+            recentPlays += plays
+            let cover: CoverSlot?
+            if tracksCovers, let coverArt = song.coverArtFileName, !coverArt.isEmpty {
+                let album = song.albumID ?? song.albumTitle ?? song.id
+                cover = CoverSlot(
+                    rank: ListeningIntentEngine.CoverSample.hash(album: album, day: coverDay),
+                    album: album,
+                    rowid: rowid,
+                    songID: storesCoverSongIDs ? song.id : nil,
+                    position: position
+                )
+            } else {
+                cover = nil
+            }
             for family in ListeningGenreFamily.allCases where mask & family.bit != 0 {
                 familySongs[family, default: 0] += 1
                 if plays > 0 { familyPlays[family, default: 0] += plays }
@@ -265,18 +442,23 @@ extension ListeningProfile {
                 losslessSongs += 1
                 hiResPlays += plays
                 losslessPlays += plays
+                if let cover {
+                    hiResCovers.offer(cover)
+                    losslessCovers.offer(cover)
+                }
             case .lossless:
                 losslessSongs += 1
                 losslessPlays += plays
+                if let cover { losslessCovers.offer(cover) }
             case .lossy:
                 break
             }
             if plays >= ListeningProfile.rotationMinimumPlays,
-               let last = history.lastPlayedAt[song.id], last.timeIntervalSinceReferenceDate >= rotationSince.timeIntervalSinceReferenceDate {
-                rotation.append((song.id, plays))
+               let last = history.lastPlayedAt[song.id],
+               last.timeIntervalSinceReferenceDate >= rotationSince.timeIntervalSinceReferenceDate {
+                rotation.append(RotationEntry(id: song.id, plays: plays, position: position, cover: cover))
             }
 
-            let artistKey = artistMemo.key(for: song)
             if !artistKey.isEmpty {
                 if artists[artistKey] == nil {
                     let raw = [song.artistName, song.albumArtistName]
@@ -289,9 +471,10 @@ extension ListeningProfile {
                     artists[artistKey]!.plays += plays
                     artists[artistKey]!.playedSongs += 1
                 }
+                if let cover { artists[artistKey]!.coverSlots.offer(cover) }
             }
 
-            if let albumID = song.albumID, !albumID.isEmpty {
+            if tracksAlbums, let albumID = song.albumID, !albumID.isEmpty {
                 if albums[albumID] == nil {
                     let title = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let artist = [song.albumArtistName, song.artistName]
@@ -311,9 +494,12 @@ extension ListeningProfile {
                     albums[albumID]!.plays += plays
                     albums[albumID]!.playedSongs += 1
                 }
+                if let cover, albums[albumID]!.firstCover == nil {
+                    albums[albumID]!.firstCover = cover
+                }
             }
 
-            addToFolders(song, plays: plays, mask: mask, artistKey: artistKey)
+            addToFolders(song, plays: plays, mask: mask, artistKey: artistKey, cover: cover)
         }
 
         private mutating func albumArtistKey(_ name: String) -> String {
@@ -327,7 +513,8 @@ extension ListeningProfile {
             _ song: Song,
             plays: Int,
             mask: UInt16,
-            artistKey: String
+            artistKey: String,
+            cover: CoverSlot?
         ) {
             let sourceID = song.sourceID
             guard !sourceID.isEmpty else { return }
@@ -341,13 +528,26 @@ extension ListeningProfile {
             for level in 0..<depth {
                 path = level == 0 ? String(components[0]) : path + "/" + components[level]
                 let key = sourceID + "\u{1F}" + path
-                if folderScopes[key] == nil {
-                    folderScopes[key] = ListeningFolderScope(sourceID: sourceID, path: path)
+                let scope: ListeningFolderScope
+                if let existingScope = folderScopes[key] {
+                    scope = existingScope
+                } else {
+                    scope = ListeningFolderScope(sourceID: sourceID, path: path)
+                    folderScopes[key] = scope
                 }
+                let matchesIntentScope = tracksCovers && scope.contains(sourceID: sourceID, filePath: song.filePath)
                 // 直接在字典里那一份上改。取出副本改完再写回时，副本和字典共用里面的数组、字典，
                 // 每首歌每层目录都要整份复制一次。
-                Self.tally(&folders[key, default: FolderTally()], plays: plays, mask: mask,
-                           albumKey: albumKey, artistKey: artistKey, artistName: artistName)
+                Self.tally(
+                    &folders[key, default: FolderTally()],
+                    plays: plays,
+                    mask: mask,
+                    albumKey: albumKey,
+                    artistKey: artistKey,
+                    artistName: artistName,
+                    matchesIntentScope: matchesIntentScope,
+                    cover: cover
+                )
             }
         }
 
@@ -357,7 +557,9 @@ extension ListeningProfile {
             mask: UInt16,
             albumKey: String,
             artistKey: String,
-            artistName: String?
+            artistName: String?,
+            matchesIntentScope: Bool,
+            cover: CoverSlot?
         ) {
             tally.songs += 1
             tally.plays += plays
@@ -370,9 +572,72 @@ extension ListeningProfile {
                 tally.artists[artistKey, default: 0] += 1
                 if tally.artistNames[artistKey] == nil { tally.artistNames[artistKey] = artistName }
             }
+            if matchesIntentScope {
+                tally.intentSongs += 1
+                tally.intentPlays += plays
+                if let cover { tally.intentCovers.offer(cover) }
+            }
         }
 
         func finish() -> ListeningProfile {
+            buildProfile(topRotation: rotation.sorted { $0.plays > $1.plays }.prefix(ListeningProfile.rotationLimit))
+        }
+
+        func finishLighting(
+            availabilityTally: ListeningIntentEngine.AvailabilityTally,
+            curatedIntents: [ListeningIntent],
+            libraryGeneration: UInt64,
+            resolveSongIDs: ([Int32]) throws -> [Int32: String]
+        ) throws -> ListeningLightingResult {
+            let topRotation = Array(rotation.sorted { $0.plays > $1.plays }.prefix(ListeningProfile.rotationLimit))
+            let profile = buildProfile(topRotation: topRotation[...])
+            let local = PersonalListeningIntentPolicy.intents(from: profile)
+            let personal = PersonalListeningIntentPolicy.merged(ai: curatedIntents, local: local)
+            var availability = availabilityTally.finish(libraryGeneration: libraryGeneration)
+            let countedIDs = Set(curatedIntents.map(\.id))
+            let pending = personal.filter { !countedIDs.contains($0.id) }
+            guard !pending.isEmpty else {
+                return ListeningLightingResult(availability: availability, profile: profile, personal: personal)
+            }
+
+            let stats = pending.map { (intent: $0, stats: intentStats(for: $0, profile: profile, topRotation: topRotation)) }
+            let neededRowids = Array(Set(stats.flatMap { entry in
+                entry.stats.covers.compactMap { $0.songID == nil && $0.rowid >= 0 ? $0.rowid : nil }
+            }))
+            let rowSongIDs = try resolveSongIDs(neededRowids)
+            let ranksByListening = recentPlays >= ListeningIntentEngine.minimumRecentPlaysForRanking
+
+            var counts = availability.songCounts
+            var scores = availability.scores
+            var coverSongIDs = availability.coverSongIDs
+            for entry in stats where entry.stats.count > 0 {
+                let id = entry.intent.id
+                counts[id, default: 0] += entry.stats.count
+                let covers = entry.stats.covers.compactMap { $0.songID ?? rowSongIDs[$0.rowid] }
+                if coverSongIDs[id] == nil, !covers.isEmpty {
+                    coverSongIDs[id] = covers
+                }
+                let score = ListeningIntentEngine.availabilityScore(
+                    count: entry.stats.count,
+                    playable: availabilityTally.playable,
+                    plays: entry.stats.plays,
+                    recentPlays: history.recentPlays,
+                    ranksByListening: ranksByListening,
+                    isPersonal: entry.intent.category == .personal
+                )
+                scores[id] = max(scores[id] ?? 0, score)
+            }
+            availability = ListeningIntentAvailability(
+                songCounts: counts,
+                scores: scores,
+                libraryGeneration: availability.libraryGeneration,
+                computedAt: availability.computedAt,
+                coverSongIDs: coverSongIDs
+            )
+            return ListeningLightingResult(availability: availability, profile: profile, personal: personal)
+        }
+
+        private func buildProfile(topRotation: ArraySlice<RotationEntry>) -> ListeningProfile {
             let hasListening = recentPlays >= ListeningIntentEngine.minimumRecentPlaysForRanking
             let artistList = artists.map { key, tally in
                 Artist(key: key, name: tally.name, songCount: tally.songs, recentPlays: tally.plays, playedSongs: tally.playedSongs)
@@ -383,7 +648,28 @@ extension ListeningProfile {
                 if $0.songCount != $1.songCount { return $0.songCount > $1.songCount }
                 return $0.key < $1.key
             }
-            let albumList = albumOrder.compactMap { albumID -> Album? in
+            let albumList = tracksAlbums ? prunedAlbums(hasListening: hasListening) : []
+            return ListeningProfile(
+                songCount: songCount,
+                recentPlays: recentPlays,
+                folders: categoryFolders(recentPlays: recentPlays),
+                artists: Array(artistList.prefix(ListeningProfile.artistLimit)),
+                albums: albumList,
+                losslessSongs: losslessSongs,
+                hiResSongs: hiResSongs,
+                losslessPlays: losslessPlays,
+                hiResPlays: hiResPlays,
+                rotationSongIDs: topRotation.map(\.id),
+                familySongs: familySongs,
+                familyPlays: familyPlays,
+                decadeSongs: decadeSongs,
+                decadePlays: decadePlays
+            )
+        }
+
+        /// 在整库聚合结束后仅保留已播专辑及其同类相似专辑集合，避免上万张未播放完整专辑常驻前台内存。
+        private func prunedAlbums(hasListening: Bool) -> [Album] {
+            let completeAlbums = albumOrder.compactMap { albumID -> Album? in
                 guard let tally = albums[albumID], tally.tracks >= AlbumCandidateIndex.minimumTrackCount,
                       !tally.title.isEmpty else { return nil }
                 return Album(
@@ -398,25 +684,68 @@ extension ListeningProfile {
                     playedSongs: tally.playedSongs
                 )
             }
-            return ListeningProfile(
-                songCount: songCount,
-                recentPlays: recentPlays,
-                folders: categoryFolders(recentPlays: recentPlays),
-                artists: Array(artistList.prefix(ListeningProfile.artistLimit)),
-                albums: albumList,
-                losslessSongs: losslessSongs,
-                hiResSongs: hiResSongs,
-                losslessPlays: losslessPlays,
-                hiResPlays: hiResPlays,
-                rotationSongIDs: rotation
-                    .sorted { $0.plays > $1.plays }
-                    .prefix(ListeningProfile.rotationLimit)
-                    .map(\.id),
-                familySongs: familySongs,
-                familyPlays: familyPlays,
-                decadeSongs: decadeSongs,
-                decadePlays: decadePlays
-            )
+            guard !completeAlbums.isEmpty else { return [] }
+            let played = completeAlbums.filter { $0.recentPlays > 0 }
+            guard !played.isEmpty else { return [] }
+            guard hasListening else { return played }
+
+            let sortedPlayed = played.sorted {
+                $0.recentPlays != $1.recentPlays ? $0.recentPlays > $1.recentPlays : $0.albumID < $1.albumID
+            }
+            let localSeeds = sortedPlayed.filter {
+                $0.recentPlays >= PersonalListeningIntentPolicy.albumMinimumPlays
+                    && $0.playedSongs >= PersonalListeningIntentPolicy.minimumPlayedSongs
+            }.prefix(PersonalListeningIntentPolicy.albumLimit * 2)
+            let aiSeeds = sortedPlayed.prefix(ListeningIntentAIExchange.albumLimit)
+            var keptIDs = Set(played.map(\.albumID))
+            for seed in Array(aiSeeds) + Array(localSeeds) {
+                for match in ListeningProfile.similarAlbums(to: seed.albumID, in: completeAlbums, limit: 4) {
+                    keptIDs.insert(match.albumID)
+                }
+            }
+            return completeAlbums.filter { keptIDs.contains($0.albumID) }
+        }
+
+        private func intentStats(
+            for intent: ListeningIntent,
+            profile: ListeningProfile,
+            topRotation: [RotationEntry]
+        ) -> (count: Int, plays: Int, covers: [CoverSlot]) {
+            switch intent.source {
+            case .personal(id: "rotation"):
+                var covers = CoverTriple()
+                for entry in topRotation.sorted(by: { $0.position < $1.position }) {
+                    if let cover = entry.cover { covers.offer(cover) }
+                }
+                return (topRotation.count, topRotation.reduce(0) { $0 + $1.plays }, covers.ordered)
+            case .personal(id: "hiRes"):
+                return (hiResSongs, hiResPlays, hiResCovers.ordered)
+            case .personal(id: "lossless"):
+                return (losslessSongs, losslessPlays, losslessCovers.ordered)
+            case .personal(id: let suffix) where suffix.hasPrefix("artist:"):
+                let key = String(suffix.dropFirst("artist:".count))
+                guard let tally = artists[key] else { return (0, 0, []) }
+                return (tally.songs, tally.plays, tally.coverSlots.ordered)
+            case .personal(id: let suffix) where suffix.hasPrefix("albumLike:"):
+                guard let albumIDs = intent.rule?.albumIDs else { return (0, 0, []) }
+                var count = 0, plays = 0
+                var candidates: [CoverSlot] = []
+                for albumID in albumIDs {
+                    guard let tally = albums[albumID] else { continue }
+                    count += tally.tracks; plays += tally.plays
+                    if let cover = tally.firstCover { candidates.append(cover) }
+                }
+                var covers = CoverTriple()
+                for candidate in candidates.sorted(by: { $0.position < $1.position }) { covers.offer(candidate) }
+                return (count, plays, covers.ordered)
+            case .personal(id: let suffix) where suffix.hasPrefix("folder:"):
+                guard let scope = intent.rule?.folders?.first else { return (0, 0, []) }
+                guard let tally = folders[scope.sourceID + "\u{1F}" + scope.path] else { return (0, 0, []) }
+                return (tally.intentSongs, tally.intentPlays, tally.intentCovers.ordered)
+            default:
+                _ = profile
+                return (0, 0, [])
+            }
         }
 
         /// Folders that read as "a kind of music": enough songs from several

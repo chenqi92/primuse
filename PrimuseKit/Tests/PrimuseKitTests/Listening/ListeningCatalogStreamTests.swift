@@ -122,6 +122,33 @@ struct ListeningCatalogStreamTests {
             isCancelled: { true }
         ) == nil)
         #expect(try ListeningProfile.build(catalog: catalog.catalog, scope: .visibleMusic, history: history, isCancelled: { true }) == nil)
+
+        // 单遍融合 buildLighting (含 AI 预筛选意图与全部个人/内置意图):与双遍 build + availability 严格一致。
+        let curatedSample = Array(personal.prefix(1))
+        let fusedFromCatalog = try #require(try ListeningProfile.buildLighting(
+            catalog: catalog.catalog, scope: .visibleMusic,
+            intents: ListeningIntent.builtIns, curatedIntents: curatedSample,
+            history: history, libraryGeneration: 3
+        ))
+        let fusedFromArray = try #require(ListeningProfile.buildLighting(
+            songs: music, intents: ListeningIntent.builtIns, curatedIntents: curatedSample,
+            history: history, libraryGeneration: 3
+        ))
+        let mergedPersonal = PersonalListeningIntentPolicy.merged(ai: curatedSample, local: personal)
+        let expectedMergedAvailability = try #require(try ListeningIntentEngine.availability(
+            catalog: catalog.catalog, scope: .visibleMusic,
+            intents: mergedPersonal + ListeningIntent.builtIns, history: history, libraryGeneration: 3
+        ))
+        #expect(fusedFromCatalog.profile.fingerprint == profileFromCatalog.fingerprint)
+        #expect(fusedFromCatalog.personal == mergedPersonal)
+        #expect(fusedFromCatalog.availability == expectedMergedAvailability)
+        #expect(fusedFromArray.profile.fingerprint == profileFromArray.fingerprint)
+        #expect(fusedFromArray.personal == mergedPersonal)
+        #expect(fusedFromArray.availability == expectedMergedAvailability)
+        #expect(try ListeningProfile.buildLighting(
+            catalog: catalog.catalog, scope: .visibleMusic, intents: ListeningIntent.builtIns,
+            history: history, libraryGeneration: 3, isCancelled: { true }
+        ) == nil)
     }
 
     @Test("A whole-album intent plays its albums in order from the catalog too")

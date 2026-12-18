@@ -341,4 +341,45 @@ struct ListeningProfileTests {
         let changed = try #require(ListeningProfile.build(songs: smaller, history: .empty(now: now)))
         #expect(changed.fingerprint != base.fingerprint)
     }
+
+    @Test("Albums pruning drops unplayed background albums while keeping played albums and similar picks intact")
+    func albumPruningAndSinglePassFusedLightingParity() throws {
+        // Cold library keeps no unplayed albums in memory and gives same intents & availability in one pass.
+        let emptyHistory = ListeningHistoryIndex.empty(now: now)
+        let coldProfile = try #require(ListeningProfile.build(songs: library, history: emptyHistory))
+        #expect(coldProfile.albums.isEmpty)
+        let coldFused = try #require(ListeningProfile.buildLighting(
+            songs: library, intents: ListeningIntent.builtIns, history: emptyHistory, libraryGeneration: 2
+        ))
+        let coldExpected = try #require(ListeningIntentEngine.availability(
+            songs: library,
+            intents: coldFused.personal + ListeningIntent.builtIns,
+            history: emptyHistory,
+            libraryGeneration: 2
+        ))
+        #expect(coldFused.profile.fingerprint == coldProfile.fingerprint)
+        #expect(coldFused.personal == PersonalListeningIntentPolicy.intents(from: coldProfile))
+        #expect(coldFused.availability == coldExpected)
+
+        // Rich listening keeps played albums + similar albums and drops unrelated unplayed genres (e.g. Solo / DL).
+        let played = history(
+            (0..<4).map { ("Pop-0-0-\($0)", 4) } + (0..<3).map { ("Rock-0-0-\($0)", 4) }
+        )
+        let richProfile = try #require(ListeningProfile.build(songs: library, history: played))
+        #expect(richProfile.albums.count < 14)
+        #expect(!richProfile.albums.contains { $0.albumID.hasPrefix("solo-") })
+        #expect(!richProfile.similarAlbums(to: "Pop-0-0").isEmpty)
+
+        let richFused = try #require(ListeningProfile.buildLighting(
+            songs: library, intents: ListeningIntent.builtIns, history: played, libraryGeneration: 5
+        ))
+        let richExpected = try #require(ListeningIntentEngine.availability(
+            songs: library,
+            intents: PersonalListeningIntentPolicy.intents(from: richProfile) + ListeningIntent.builtIns,
+            history: played,
+            libraryGeneration: 5
+        ))
+        #expect(richFused.personal == PersonalListeningIntentPolicy.intents(from: richProfile))
+        #expect(richFused.availability == richExpected)
+    }
 }
