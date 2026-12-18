@@ -25,7 +25,18 @@ enum TVHomeRotation {
     }
 
     static func canAdvance(count: Int, visible: Bool, automatic: Bool, focus: String?) -> Bool {
-        count > 1 && visible && automatic && (focus == nil || focus?.hasPrefix("home.rotate.") == true)
+        count > 1 && visible && automatic && (focus == nil || focus?.hasPrefix(TVHomeStageFocus.rotatePrefix) == true)
+    }
+}
+
+/// 主舞台自己那几颗按钮的焦点编号。从舞台上打开的页关掉时，首页把记住的编号写进外层焦点，舞台只接走这几个。
+/// 流派卡片、自由画布的「添加」也以 `home.` 开头：接走它们会把焦点从那一排拽回来，在「最近播放」下面就移不下去。
+enum TVHomeStageFocus {
+    static let rotatePrefix = "home.rotate."
+    private static let buttons: Set<String> = ["home.play", "home.feature", "home.shuffle", "home.more"]
+
+    static func owns(_ id: String) -> Bool {
+        buttons.contains(id) || id.hasPrefix(rotatePrefix)
     }
 }
 
@@ -215,7 +226,7 @@ struct TVHomeSpotlight: View {
         .focusScope(spotlightScope)
         .focusSection()
         .onChange(of: links.focus.wrappedValue) { _, external in
-            guard let external, external.hasPrefix("home.") else { return }
+            guard let external, TVHomeStageFocus.owns(external) else { return }
             stageFocus = external
             links.focus.wrappedValue = nil
         }
@@ -367,7 +378,7 @@ struct TVHomeSpotlight: View {
         .focusScope(spotlightScope)
         .focusSection()
         .onChange(of: links.focus.wrappedValue) { _, external in
-            guard let external, external.hasPrefix("home.") else { return }
+            guard let external, TVHomeStageFocus.owns(external) else { return }
             stageFocus = external
             links.focus.wrappedValue = nil
         }

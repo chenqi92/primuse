@@ -69,6 +69,16 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertTrue(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: true, focus: nil))
     }
 
+    func testStageOnlyClaimsItsOwnFocusSoRowsBelowStayReachable() {
+        for id in ["home.play", "home.feature", "home.shuffle", "home.more", "home.rotate.previous", "home.rotate.next"] {
+            XCTAssertTrue(TVHomeStageFocus.owns(id), id)
+        }
+        // 「最近播放」下面的流派排、自由画布的「添加」也以 home. 开头，舞台接走它们焦点就移不下去。
+        for id in ["home.genre.rock", "home.genres.all", "home.add", "recent:song-1", "added:play-recent", ""] {
+            XCTAssertFalse(TVHomeStageFocus.owns(id), id)
+        }
+    }
+
     func testChartsBoardFallsBackFromEmptyWeekAndHonorsManualPeriodSelection() async throws {
         let ledger = try ListeningLedger(path: "")
         let olderDate = Date.now.addingTimeInterval(-20 * 24 * 3600)

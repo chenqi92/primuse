@@ -664,6 +664,15 @@ struct TVHomeView: View {
     private func focusRememberedCard() {
         guard let target = browseMemory.cardID else { return }
         browseMemory.cardID = nil
+        if TVHomeStageFocus.owns(target) {
+            // 主舞台的按钮归舞台自己的焦点管：写进外层焦点由舞台接走，外层随即清空，不能当成「没落上」送回顶栏。
+            Task { @MainActor in
+                focusedCardID = target
+                try? await Task.sleep(for: .milliseconds(300))
+                focusedCardID = target
+            }
+            return
+        }
         Task { @MainActor in
             for attempt in 0..<3 {
                 if attempt > 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
