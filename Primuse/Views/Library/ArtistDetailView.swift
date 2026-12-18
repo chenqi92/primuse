@@ -87,6 +87,9 @@ struct ArtistDetailView: View {
     private var detailTintSourceRawValue = BackdropColorSource.defaultValue.rawValue
     @AppStorage(AppThemePreferences.detailCustomColorHexKey)
     private var detailCustomColorHex = AppThemePreferences.defaultCustomBackdropHex
+    /// 这位艺人自己的页面颜色(「⋯ › 头图与颜色」，#613)，设了就压过上面两项。
+    @AppStorage(ArtistPageColorPreferences.storageKey) private var artistPageColorsRaw = ""
+    @State private var showsPageAppearance = false
     #endif
 
     let artist: Artist
@@ -146,10 +149,12 @@ struct ArtistDetailView: View {
 
     #if os(iOS)
     private var tint: LibraryDetailTintStyle {
-        if let custom = AppThemePreferences.detailCustomColor(source: detailTintSourceRawValue, hex: detailCustomColorHex) {
+        let artistHex = ArtistPageColorPreferences.hex(for: artist.id, in: artistPageColorsRaw)
+        if let custom = artistHex.flatMap({ Color(hex: $0) })
+            ?? AppThemePreferences.detailCustomColor(source: detailTintSourceRawValue, hex: detailCustomColorHex) {
             return .artworkBackground(
                 custom,
-                palette: CustomBackdropPalettePolicy.palette(for: AppThemePreferences.liquidColor(hex: detailCustomColorHex)),
+                palette: CustomBackdropPalettePolicy.palette(for: AppThemePreferences.liquidColor(hex: artistHex ?? detailCustomColorHex)),
                 ambientStyle: colorStyle,
                 colorScheme: colorScheme
             )
@@ -374,6 +379,9 @@ struct ArtistDetailView: View {
             ServerMediaShareSheet(target: target)
         }
         .sheet(isPresented: $showsSectionsEditor) { ArtistPageSectionsEditor() }
+        #if os(iOS)
+        .sheet(isPresented: $showsPageAppearance) { ArtistPageAppearanceEditor(artist: artist) }
+        #endif
         .sheet(isPresented: $showsSelections) {
             ArtistSelectionsView(artistID: artist.id, artistName: artist.name, library: library) {
                 player.playPlaylistMembers($0, in: library)
@@ -460,6 +468,9 @@ struct ArtistDetailView: View {
                 showArtworkEditor = true
             } label: {
                 Label("artwork_edit", systemImage: "photo.badge.plus")
+            }
+            Button { showsPageAppearance = true } label: {
+                Label("artist_page_appearance_title", systemImage: "paintpalette")
             }
             if !songs.isEmpty {
                 Button {
@@ -596,6 +607,7 @@ struct ArtistDetailView: View {
                                 && !NetworkMonitor.shared.isConstrained,
                             metadataNetworkGeneration: NetworkMonitor.shared.pathGeneration
                         )
+                        .overlay { ArtistMotionHeaderLayer(artistID: artist.id) }
                     }
                     .overlay {
                         // 顶部压一点暗, 让返回键和工具栏读得清。
@@ -1186,54 +1198,6 @@ struct ArtistDetailView: View {
 }
 
 #if os(iOS)
-/// The artist name and optional official wordmark share one stable layout,
-/// including long names and Dynamic Type.
-struct ArtistHeroTitleBlock: View {
-    let name: String
-    var nameArtwork: PlatformImage? = nil
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(verbatim: name)
-                .font(.largeTitle.weight(.heavy))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .shadow(color: .black.opacity(0.22), radius: 12, y: 2)
-                .frame(maxWidth: .infinity)
-                .opacity(showsNameArtwork ? 0 : 1)
-                .overlay(alignment: .bottom) {
-                    if let nameArtwork, showsNameArtwork {
-                        GeometryReader { geometry in
-                            let width = min(320, geometry.size.width * 0.73)
-                            let aspect = nameArtwork.size.width / max(1, nameArtwork.size.height)
-                            let height = min(80, width / max(0.01, aspect))
-                            Image(uiImage: nameArtwork)
-                                .renderingMode(.original)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: width, height: height)
-                                .position(x: geometry.size.width / 2, y: geometry.size.height - height / 2)
-                        }
-                    }
-                }
-                // The invisible text remains a layout ruler. A graphic never
-                // adds a second name or shifts the playback controls.
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(name)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier(showsNameArtwork ? "artistDetail.nameArtwork" : "artistDetail.artistName")
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var showsNameArtwork: Bool {
-        nameArtwork != nil && !dynamicTypeSize.isAccessibilitySize
-    }
-}
-
 private struct ArtistScrollEdgeEffectModifier: ViewModifier {
     let softensEdges: Bool
 

@@ -361,11 +361,11 @@ extension CloudKitSyncService {
         return transfer
     }
 
-    /// 专辑 id 由专辑名和专辑艺人算出，各台设备一致，都同步。歌曲和手改标签一样只同步跨设备
+    /// 专辑 id 由专辑名和专辑艺人算出、艺人 id 由名字算出，各台设备一致，都同步。歌曲和手改标签一样只同步跨设备
     /// 音乐源上的：本机文件夹这类源的歌曲 id 每台设备各自生成，传过去也对不上。
     private func motionCoverOwnerIsSyncable(_ owner: MotionCoverOwner) -> Bool {
         switch owner {
-        case .album: return true
+        case .album, .artist: return true
         case .song(let id): return songTagEditIsSyncable(songID: id)
         }
     }

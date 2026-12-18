@@ -141,6 +141,8 @@ struct MotionCoverEditorView<Preview: View>: View {
             MotionCoverStore.shared.effectiveAsset(songID: songID, albumID: albumID)?.asset
         case .album(let id):
             MotionCoverStore.shared.effectiveAsset(songID: nil, albumID: id)?.asset
+        case .artist:
+            ownAsset
         }
     }
 
@@ -208,6 +210,9 @@ struct MotionCoverEditorView<Preview: View>: View {
                     Text("motion_cover_footer")
                     if case .album = owner {
                         Text("motion_cover_album_footer")
+                    }
+                    if case .artist = owner {
+                        Text("motion_cover_artist_footer")
                     }
                     if !AnimatedArtworkPreferences.shared.animatedArtworkEnabled {
                         Text("motion_cover_disabled_hint")
@@ -571,6 +576,8 @@ struct MotionCoverMacSheet: View {
                 MacMotionCoverSongPreview(songID: songID)
             case .album(let id):
                 AlbumMotionCoverPreview(albumID: id)
+            case .artist:
+                Color.secondary.opacity(0.15)
             }
         }
         .frame(width: 480, height: 520)

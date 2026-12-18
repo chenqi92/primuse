@@ -277,6 +277,7 @@ extension MotionCoverStore {
     func asset(forContentID contentID: String) -> MotionCoverAsset? {
         index.songs.values.first { $0.contentID == contentID }
             ?? index.albums.values.first { $0.contentID == contentID }
+            ?? index.artists.values.first { $0.contentID == contentID }
     }
 
     func isVideoInCloud(_ contentID: String) -> Bool {

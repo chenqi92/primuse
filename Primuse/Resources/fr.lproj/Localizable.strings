@@ -3606,6 +3606,13 @@
 "motion_cover_remove" = "Supprimer la pochette animée";
 "motion_cover_footer" = "Vidéos MP4, MOV et M4V et GIF jusqu’à 60 secondes. Le son est retiré et le clip est recadré en carré ou en 3:4 et redimensionné si nécessaire. Il est stocké uniquement sur cet appareil, sans être écrit dans le fichier audio ni synchronisé avec iCloud.";
 "motion_cover_album_footer" = "Les morceaux de l’album l’utilisent par défaut. Une pochette animée définie pour un morceau est prioritaire.";
+"artist_page_appearance_title" = "En-tête et couleur";
+"artist_page_motion_header" = "En-tête animé";
+"artist_page_motion_header_footer" = "Choisissez une vidéo ou une image animée qui tourne en boucle en haut de la page de l’artiste. Elle reste sur la première image si les pochettes animées sont désactivées, en mode économie d’énergie ou avec Réduire les animations.";
+"artist_page_custom_color" = "Utiliser une couleur personnalisée";
+"artist_page_color" = "Couleur de la page";
+"artist_page_custom_color_footer" = "Ne modifie que la page de cet artiste et se synchronise avec iCloud. Désactivé, la couleur vient de l’en-tête ou de la couleur des pages de détail dans les réglages.";
+"motion_cover_artist_footer" = "Lue uniquement en haut de la page de l’artiste. Elle n’est pas utilisée comme pochette dans À l’écoute ni sur l’écran verrouillé.";
 "motion_cover_disabled_hint" = "« Pochette dynamique » est désactivée dans les Réglages. Activez-la pour lire les pochettes animées.";
 "motion_cover_processing" = "Traitement…";
 "motion_cover_failed_title" = "Impossible de définir la pochette animée";

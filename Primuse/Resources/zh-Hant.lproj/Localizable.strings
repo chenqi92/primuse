@@ -3596,6 +3596,13 @@
 "motion_cover_remove" = "移除動態封面";
 "motion_cover_footer" = "支援 MP4、MOV、M4V 影片和 GIF 動圖，最長 60 秒。會去掉聲音，視需要裁成方形或 3:4 並縮到合適大小。只儲存在這台裝置上，不寫入音樂檔案，也不透過 iCloud 同步。";
 "motion_cover_album_footer" = "專輯裡的歌預設都用這段動態封面，單曲自己設定的優先。";
+"artist_page_appearance_title" = "頭圖與顏色";
+"artist_page_motion_header" = "動態頭圖";
+"artist_page_motion_header_footer" = "選一段影片或動圖放在演出者頁頂上循環播放。關掉了動態封面、開著低耗電模式或減少動態效果時停在第一格。";
+"artist_page_custom_color" = "用自己選的顏色";
+"artist_page_color" = "頁面顏色";
+"artist_page_custom_color_footer" = "只改這位演出者的頁面，隨 iCloud 同步。關掉時跟隨頭圖取色，或者用設定裡詳情頁統一的顏色。";
+"motion_cover_artist_footer" = "只在演出者頁頂上播放，不會用作正在播放和鎖定畫面的封面。";
 "motion_cover_disabled_hint" = "設定裡的「動態專輯封面」已關閉，打開後才會播放。";
 "motion_cover_processing" = "正在處理影片…";
 "motion_cover_failed_title" = "無法設定動態封面";

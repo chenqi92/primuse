@@ -3607,6 +3607,13 @@
 "motion_cover_remove" = "モーションアートワークを削除";
 "motion_cover_footer" = "60 秒以内の MP4、MOV、M4V 動画と GIF に対応します。音声は取り除かれ、必要に応じて正方形または 3:4 に切り抜いてサイズを調整します。このデバイスにのみ保存され、音楽ファイルには書き込まれず、iCloud でも同期されません。";
 "motion_cover_album_footer" = "このアルバムの曲ではデフォルトでこれが使われます。曲ごとに設定したものが優先されます。";
+"artist_page_appearance_title" = "ヘッダーとカラー";
+"artist_page_motion_header" = "モーションヘッダー";
+"artist_page_motion_header_footer" = "アーティストページの上部でループ再生する動画やアニメーション画像を選びます。モーションアートワークがオフ、低電力モード、視差効果を減らすがオンのときは最初のフレームで止まります。";
+"artist_page_custom_color" = "カスタムカラーを使用";
+"artist_page_color" = "ページのカラー";
+"artist_page_custom_color_footer" = "このアーティストのページだけが変わり、iCloud で同期されます。オフのときはヘッダーから色を取るか、設定の詳細ページのカラーを使います。";
+"motion_cover_artist_footer" = "アーティストページの上部でのみ再生され、再生中やロック画面のアートワークには使われません。";
 "motion_cover_disabled_hint" = "設定の「ダイナミックアートワーク」がオフになっています。オンにすると再生されます。";
 "motion_cover_processing" = "処理中…";
 "motion_cover_failed_title" = "モーションアートワークを設定できませんでした";

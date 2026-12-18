@@ -105,6 +105,13 @@
 "motion_cover_remove" = "Hareketli kapağı kaldır";
 "motion_cover_footer" = "60 saniyeye kadar MP4, MOV, M4V videolar ve GIF’ler desteklenir. Ses kaldırılır; gerekirse klip kare veya 3:4 olarak kırpılıp küçültülür. Yalnızca bu cihazda saklanır, müzik dosyasına yazılmaz ve iCloud ile eşzamanlanmaz.";
 "motion_cover_album_footer" = "Albümdeki şarkılar varsayılan olarak bunu kullanır. Bir şarkı için ayrıca ayarlanan hareketli kapak önceliklidir.";
+"artist_page_appearance_title" = "Başlık ve Renk";
+"artist_page_motion_header" = "Hareketli Başlık";
+"artist_page_motion_header_footer" = "Sanatçı sayfasının üstünde döngüyle oynatılacak bir video ya da hareketli görsel seçin. Hareketli kapaklar kapalıyken, Düşük Güç Modu'nda veya Hareketi Azalt açıkken ilk karede durur.";
+"artist_page_custom_color" = "Özel Renk Kullan";
+"artist_page_color" = "Sayfa Rengi";
+"artist_page_custom_color_footer" = "Yalnızca bu sanatçının sayfasını değiştirir ve iCloud ile eşzamanlanır. Kapalıyken renk başlıktan ya da Ayarlar'daki ayrıntı sayfası renginden alınır.";
+"motion_cover_artist_footer" = "Yalnızca sanatçı sayfasının üstünde oynatılır; Şimdi Çalıyor'da veya kilit ekranında kapak olarak kullanılmaz.";
 "motion_cover_disabled_hint" = "Ayarlar’da “Dinamik kapak” kapalı. Hareketli kapakların oynatılması için açın.";
 "motion_cover_processing" = "İşleniyor…";
 "motion_cover_failed_title" = "Hareketli kapak ayarlanamadı";

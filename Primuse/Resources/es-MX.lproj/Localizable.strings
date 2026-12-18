@@ -2511,6 +2511,13 @@
 "motion_cover_remove" = "Quitar portada en movimiento";
 "motion_cover_footer" = "Videos MP4, MOV y M4V y GIF de hasta 60 segundos. Se quita el sonido y, si hace falta, el clip se recorta a cuadrado o 3:4 y se reduce. Se guarda solo en este dispositivo: no se escribe en el archivo de música ni se sincroniza con iCloud.";
 "motion_cover_album_footer" = "Las canciones del álbum la usan de forma predeterminada. La que se configure en una canción tiene prioridad.";
+"artist_page_appearance_title" = "Encabezado y color";
+"artist_page_motion_header" = "Encabezado en movimiento";
+"artist_page_motion_header_footer" = "Elige un video o una imagen animada que se repita en la parte superior de la página del artista. Se queda en el primer cuadro si las portadas en movimiento están desactivadas, con el modo de bajo consumo o con Reducir movimiento.";
+"artist_page_custom_color" = "Usar color personalizado";
+"artist_page_color" = "Color de la página";
+"artist_page_custom_color_footer" = "Solo cambia la página de este artista y se sincroniza con iCloud. Si está desactivado, el color se toma del encabezado o del color de las páginas de detalle en Ajustes.";
+"motion_cover_artist_footer" = "Solo se reproduce en la parte superior de la página del artista. No se usa como portada en Reproduciendo ni en la pantalla bloqueada.";
 "motion_cover_disabled_hint" = "“Portada animada” está desactivada en Configuración. Actívala para reproducir portadas en movimiento.";
 "motion_cover_processing" = "Procesando…";
 "motion_cover_failed_title" = "No se pudo configurar la portada en movimiento";

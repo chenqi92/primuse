@@ -2511,6 +2511,13 @@
 "motion_cover_remove" = "Remover capa em movimento";
 "motion_cover_footer" = "Vídeos MP4, MOV e M4V e GIFs de até 60 segundos. O som é removido e, se necessário, o clipe é recortado em quadrado ou 3:4 e redimensionado. Fica salvo apenas neste dispositivo: não é gravado no arquivo de música nem sincronizado com o iCloud.";
 "motion_cover_album_footer" = "As músicas do álbum a usam por padrão. A capa definida em uma música tem prioridade.";
+"artist_page_appearance_title" = "Cabeçalho e cor";
+"artist_page_motion_header" = "Cabeçalho em movimento";
+"artist_page_motion_header_footer" = "Escolha um vídeo ou imagem animada para repetir no topo da página do artista. Fica no primeiro quadro quando as capas em movimento estão desativadas, no Modo de Pouca Energia ou com Reduzir Movimento.";
+"artist_page_custom_color" = "Usar cor personalizada";
+"artist_page_color" = "Cor da página";
+"artist_page_custom_color_footer" = "Muda só a página deste artista e sincroniza pelo iCloud. Desativado, a cor vem do cabeçalho ou da cor das páginas de detalhes nos Ajustes.";
+"motion_cover_artist_footer" = "Toca só no topo da página do artista. Não é usado como capa em Tocando Agora nem na tela bloqueada.";
 "motion_cover_disabled_hint" = "“Capa animada” está desativada nos Ajustes. Ative para reproduzir capas em movimento.";
 "motion_cover_processing" = "Processando…";
 "motion_cover_failed_title" = "Não foi possível definir a capa em movimento";

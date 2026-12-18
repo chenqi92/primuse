@@ -3712,6 +3712,13 @@
 "motion_cover_remove" = "移除动态封面";
 "motion_cover_footer" = "支持 MP4、MOV、M4V 视频和 GIF 动图，最长 60 秒。会去掉声音，按需要裁成方形或 3:4 并缩到合适大小。只保存在这台设备上，不写进音乐文件，也不通过 iCloud 同步。";
 "motion_cover_album_footer" = "专辑里的歌默认都用这段动态封面，单曲自己设置的优先。";
+"artist_page_appearance_title" = "头图与颜色";
+"artist_page_motion_header" = "动态头图";
+"artist_page_motion_header_footer" = "选一段视频或动图放在艺人页顶上循环播放。关掉了动态封面、开着低电量模式或减少动态效果时停在第一帧。";
+"artist_page_custom_color" = "用自己选的颜色";
+"artist_page_color" = "页面颜色";
+"artist_page_custom_color_footer" = "只改这位艺人的页面，随 iCloud 同步。关掉时跟随头图取色，或者用设置里详情页统一的颜色。";
+"motion_cover_artist_footer" = "只在艺人页顶上播放，不会用作正在播放和锁屏的封面。";
 "motion_cover_disabled_hint" = "设置里的「动态专辑封面」已关闭，打开后才会播放。";
 "motion_cover_processing" = "正在处理视频…";
 "motion_cover_failed_title" = "无法设置动态封面";

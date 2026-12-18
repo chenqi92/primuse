@@ -81,7 +81,7 @@ Primuse/Views/Home/HomeView.swift	5268
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625
 Primuse/Views/Library/AlbumGridView.swift	1115
-Primuse/Views/Library/ArtistDetailView.swift	1279
+Primuse/Views/Library/ArtistDetailView.swift	1243
 Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952

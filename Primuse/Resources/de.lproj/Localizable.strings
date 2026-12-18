@@ -3606,6 +3606,13 @@
 "motion_cover_remove" = "Bewegtes Cover entfernen";
 "motion_cover_footer" = "MP4-, MOV- und M4V-Videos sowie GIFs bis 60 Sekunden. Der Ton wird entfernt und der Clip bei Bedarf quadratisch oder auf 3:4 zugeschnitten und verkleinert. Er wird nur auf diesem Gerät gespeichert, nicht in die Musikdatei geschrieben und nicht über iCloud synchronisiert.";
 "motion_cover_album_footer" = "Die Titel dieses Albums verwenden es standardmäßig. Ein für einen Titel festgelegtes bewegtes Cover hat Vorrang.";
+"artist_page_appearance_title" = "Titelbild & Farbe";
+"artist_page_motion_header" = "Bewegtes Titelbild";
+"artist_page_motion_header_footer" = "Wähle ein Video oder animiertes Bild, das oben auf der Künstlerseite in Schleife läuft. Bei ausgeschalteten bewegten Covern, im Stromsparmodus oder mit „Bewegung reduzieren“ bleibt es beim ersten Bild.";
+"artist_page_custom_color" = "Eigene Farbe verwenden";
+"artist_page_color" = "Seitenfarbe";
+"artist_page_custom_color_footer" = "Ändert nur die Seite dieses Künstlers und wird über iCloud synchronisiert. Ausgeschaltet richtet sich die Farbe nach dem Titelbild oder nach der Detailseitenfarbe in den Einstellungen.";
+"motion_cover_artist_footer" = "Läuft nur oben auf der Künstlerseite und wird nicht als Cover für „Wird gespielt“ oder den Sperrbildschirm verwendet.";
 "motion_cover_disabled_hint" = "„Dynamisches Cover“ ist in den Einstellungen deaktiviert. Aktiviere es, damit bewegte Cover abgespielt werden.";
 "motion_cover_processing" = "Wird verarbeitet …";
 "motion_cover_failed_title" = "Bewegtes Cover konnte nicht festgelegt werden";

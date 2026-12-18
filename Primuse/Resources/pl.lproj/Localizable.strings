@@ -2511,6 +2511,13 @@
 "motion_cover_remove" = "Usuń ruchomą okładkę";
 "motion_cover_footer" = "Filmy MP4, MOV i M4V oraz GIF-y do 60 sekund. Dźwięk jest usuwany, a w razie potrzeby klip jest przycinany do kwadratu lub 3:4 i zmniejszany. Jest przechowywany tylko na tym urządzeniu, nie trafia do pliku muzycznego i nie jest synchronizowany przez iCloud.";
 "motion_cover_album_footer" = "Utwory z tego albumu domyślnie jej używają. Okładka ustawiona dla konkretnego utworu ma pierwszeństwo.";
+"artist_page_appearance_title" = "Nagłówek i kolor";
+"artist_page_motion_header" = "Ruchomy nagłówek";
+"artist_page_motion_header_footer" = "Wybierz wideo lub animowany obraz odtwarzany w pętli u góry strony wykonawcy. Gdy ruchome okładki są wyłączone, w trybie niskiego zużycia energii lub z ograniczeniem ruchu zatrzymuje się na pierwszej klatce.";
+"artist_page_custom_color" = "Użyj własnego koloru";
+"artist_page_color" = "Kolor strony";
+"artist_page_custom_color_footer" = "Zmienia tylko stronę tego wykonawcy i synchronizuje się przez iCloud. Po wyłączeniu kolor pochodzi z nagłówka lub z koloru stron szczegółów w ustawieniach.";
+"motion_cover_artist_footer" = "Odtwarzany tylko u góry strony wykonawcy. Nie jest używany jako okładka w Teraz odtwarzane ani na ekranie blokady.";
 "motion_cover_disabled_hint" = "„Animowana okładka” jest wyłączona w ustawieniach. Włącz ją, aby odtwarzać ruchome okładki.";
 "motion_cover_processing" = "Przetwarzanie…";
 "motion_cover_failed_title" = "Nie udało się ustawić ruchomej okładki";

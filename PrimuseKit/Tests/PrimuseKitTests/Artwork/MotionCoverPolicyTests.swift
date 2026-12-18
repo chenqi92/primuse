@@ -173,4 +173,32 @@ struct MotionCoverPolicyTests {
             createdAt: Date(timeIntervalSince1970: 0)
         )
     }
+
+    /// 艺人页的动态头图(#613)和单曲、专辑同一份索引、同一套同步。
+    @Test func artistMotionHeaderIsStoredAndSyncedAlongsideAlbums() throws {
+        let asset = MotionCoverAsset(
+            contentID: String(repeating: "a", count: 64), aspect: .tall,
+            pixelWidth: 810, pixelHeight: 1080, duration: 8, byteCount: 2_000_000
+        )
+        var index = MotionCoverIndex()
+        index.set(asset, for: .artist("artist-a"), at: Date(timeIntervalSince1970: 100))
+        #expect(index.asset(for: .artist("artist-a")) == asset)
+        #expect(index.effectiveAsset(songID: "song-1", albumID: "artist-a") == nil, "An artist header never stands in for a song or album")
+        #expect(index.referencedContentIDs == [asset.contentID])
+        #expect(!index.isEmpty)
+        #expect(index.syncOwners == [.artist("artist-a")])
+        #expect(MotionCoverOwner(syncKey: "r:artist-a") == .artist("artist-a"))
+        #expect(MotionCoverCloudRecordID.binding(for: .artist("artist-a")).hasPrefix(MotionCoverCloudRecordID.bindingPrefix + "r:"))
+
+        let data = try JSONEncoder().encode(index)
+        #expect(try JSONDecoder().decode(MotionCoverIndex.self, from: data) == index)
+        // 没有艺人头图时不写这一项，旧版本读到的索引和以前一样。
+        let plain = try JSONEncoder().encode(MotionCoverIndex())
+        #expect(!String(decoding: plain, as: UTF8.self).contains("artists"))
+
+        let removed = index.removeAll(at: Date(timeIntervalSince1970: 200))
+        #expect(removed == [asset.contentID])
+        #expect(index.asset(for: .artist("artist-a")) == nil)
+        #expect(index.syncEntry(for: .artist("artist-a"))?.asset == nil)
+    }
 }

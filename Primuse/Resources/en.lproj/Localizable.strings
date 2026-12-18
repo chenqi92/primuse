@@ -3386,6 +3386,13 @@
 "motion_cover_remove" = "Remove Motion Artwork";
 "motion_cover_footer" = "MP4, MOV and M4V videos and GIFs up to 60 seconds. Sound is removed, and the clip is cropped to square or 3:4 and resized if needed. It’s stored only on this device and isn’t written into the music file or synced with iCloud.";
 "motion_cover_album_footer" = "Songs on this album use it by default. Motion artwork set on a song takes priority.";
+"artist_page_appearance_title" = "Header & Color";
+"artist_page_motion_header" = "Motion Header";
+"artist_page_motion_header_footer" = "Pick a video or animated image to loop at the top of the artist page. It holds on the first frame when motion artwork is off, in Low Power Mode or with Reduce Motion.";
+"artist_page_custom_color" = "Use Custom Color";
+"artist_page_color" = "Page Color";
+"artist_page_custom_color_footer" = "Only changes this artist's page and syncs with iCloud. When off, the page takes its color from the header, or the detail page color in Settings.";
+"motion_cover_artist_footer" = "Plays only at the top of the artist page. It isn't used as Now Playing or Lock Screen artwork.";
 "motion_cover_disabled_hint" = "“Dynamic Artwork” is turned off in Settings. Turn it on to play motion artwork.";
 "motion_cover_processing" = "Processing…";
 "motion_cover_failed_title" = "Couldn’t Set Motion Artwork";

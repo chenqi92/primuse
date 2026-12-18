@@ -768,8 +768,9 @@ final class InterfaceLayoutSync {
         "libraryDetailCustomColorHex",
         // 资料库分类图标彩色 / 简洁(`LibraryIconStyle`,同样只有 iPhone / iPad 画)。
         "primuse.library.iconStyle.v1",
-        // 艺人页:取色样式、下沿柔化,以及区块的先后与显隐(艺人页「⋯ › 调整区块」)。
+        // 艺人页:取色样式、下沿柔化,区块的先后与显隐(艺人页「⋯ › 调整区块」),以及按艺人自选的页面颜色(#613)。
         ArtistAppearancePreferences.colorStyleKey, ArtistAppearancePreferences.softensEdgesKey, ArtistPageSectionLayout.storageKey,
+        ArtistPageColorPreferences.storageKey,
         ListeningStatsStyle.storageKey,
         // 「颜色和图标 › 屏幕小组件」的配色(取自封面 / 单色); 小组件读的是 App 抄进 App Group 的那一份。
         WidgetColorStyle.storageKey,

@@ -61,6 +61,8 @@ public enum MotionCoverAspect: String, Codable, CaseIterable, Sendable {
 public enum MotionCoverOwner: Hashable, Sendable {
     case song(String)
     case album(String)
+    /// 艺人页的动态头图(#613)。只在艺人页顶上放，不进正在播放、锁屏。
+    case artist(String)
 }
 
 /// 一段已经规整好、存进 App 自己目录的视频。按内容哈希存放，同一段视频给多首歌也只存一份。
@@ -109,6 +111,8 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
     public var version: Int
     public var songs: [String: MotionCoverAsset]
     public var albums: [String: MotionCoverAsset]
+    /// 艺人页的动态头图。后加的：旧版本读新索引时忽略这一项。
+    public var artists: [String: MotionCoverAsset]
     /// 键是 `MotionCoverOwner.syncKey`，值是这个设置最后一次设、换的时间。
     /// 升级前设的没有记录，按视频导入时间（`MotionCoverAsset.createdAt`）算。
     public var modifiedAt: [String: Date]
@@ -117,17 +121,19 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
 
     public init(
         songs: [String: MotionCoverAsset] = [:],
-        albums: [String: MotionCoverAsset] = [:]
+        albums: [String: MotionCoverAsset] = [:],
+        artists: [String: MotionCoverAsset] = [:]
     ) {
         version = Self.currentVersion
         self.songs = songs
         self.albums = albums
+        self.artists = artists
         modifiedAt = [:]
         removedAt = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, songs, albums, modifiedAt, removedAt
+        case version, songs, albums, artists, modifiedAt, removedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -135,6 +141,7 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
         songs = try container.decodeIfPresent([String: MotionCoverAsset].self, forKey: .songs) ?? [:]
         albums = try container.decodeIfPresent([String: MotionCoverAsset].self, forKey: .albums) ?? [:]
+        artists = (try? container.decodeIfPresent([String: MotionCoverAsset].self, forKey: .artists)) ?? [:]
         modifiedAt = (try? container.decodeIfPresent([String: Date].self, forKey: .modifiedAt)) ?? [:]
         removedAt = (try? container.decodeIfPresent([String: Date].self, forKey: .removedAt)) ?? [:]
     }
@@ -144,6 +151,7 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
         try container.encode(version, forKey: .version)
         try container.encode(songs, forKey: .songs)
         try container.encode(albums, forKey: .albums)
+        if !artists.isEmpty { try container.encode(artists, forKey: .artists) }
         if !modifiedAt.isEmpty { try container.encode(modifiedAt, forKey: .modifiedAt) }
         if !removedAt.isEmpty { try container.encode(removedAt, forKey: .removedAt) }
     }
@@ -152,6 +160,7 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
         switch owner {
         case .song(let id): songs[id]
         case .album(let id): albums[id]
+        case .artist(let id): artists[id]
         }
     }
 
@@ -171,6 +180,7 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
         switch owner {
         case .song(let id): songs[id] = asset
         case .album(let id): albums[id] = asset
+        case .artist(let id): artists[id] = asset
         }
         let key = owner.syncKey
         if asset != nil {
@@ -205,6 +215,7 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
         let previous = referencedContentIDs
         for id in Array(songs.keys) { set(nil, for: .song(id), at: date) }
         for id in Array(albums.keys) { set(nil, for: .album(id), at: date) }
+        for id in Array(artists.keys) { set(nil, for: .artist(id), at: date) }
         return previous
     }
 
@@ -215,10 +226,10 @@ public struct MotionCoverIndex: Codable, Equatable, Sendable {
 
     /// 还被谁用着的视频；不在这里的文件可以清掉。
     public var referencedContentIDs: Set<String> {
-        Set(songs.values.map(\.contentID)).union(albums.values.map(\.contentID))
+        Set(songs.values.map(\.contentID)).union(albums.values.map(\.contentID)).union(artists.values.map(\.contentID))
     }
 
-    public var isEmpty: Bool { songs.isEmpty && albums.isEmpty }
+    public var isEmpty: Bool { songs.isEmpty && albums.isEmpty && artists.isEmpty }
 }
 
 /// 导入时的限制。长边 1080：App 内的视频封面播放器只接受长边不超过 1080 的视频，
@@ -363,11 +374,13 @@ public enum MotionCoverImportPlan: Equatable, Sendable {
 //   歌单名就跳过，不会把附件整段读进内存。
 
 extension MotionCoverOwner {
-    /// 索引里记时间、云端记录里记归属用的键：`s:<歌曲 id>` / `a:<专辑 id>`。
+    /// 索引里记时间、云端记录里记归属用的键：`s:<歌曲 id>` / `a:<专辑 id>` / `r:<艺人 id>`。
+    /// 旧版本认不出 `r:`，收到艺人的设置时跳过。
     public var syncKey: String {
         switch self {
         case .song(let id): "s:" + id
         case .album(let id): "a:" + id
+        case .artist(let id): "r:" + id
         }
     }
 
@@ -378,6 +391,8 @@ extension MotionCoverOwner {
             self = .song(id)
         } else if syncKey.hasPrefix("a:") {
             self = .album(id)
+        } else if syncKey.hasPrefix("r:") {
+            self = .artist(id)
         } else {
             return nil
         }
@@ -385,7 +400,7 @@ extension MotionCoverOwner {
 
     public var id: String {
         switch self {
-        case .song(let id), .album(let id): id
+        case .song(let id), .album(let id), .artist(let id): id
         }
     }
 }
@@ -493,6 +508,7 @@ extension MotionCoverIndex {
     public var syncOwners: [MotionCoverOwner] {
         var keys = Set(songs.keys.map { MotionCoverOwner.song($0).syncKey })
         keys.formUnion(albums.keys.map { MotionCoverOwner.album($0).syncKey })
+        keys.formUnion(artists.keys.map { MotionCoverOwner.artist($0).syncKey })
         keys.formUnion(removedAt.keys)
         return keys.sorted().compactMap(MotionCoverOwner.init(syncKey:))
     }
@@ -526,6 +542,7 @@ public enum MotionCoverCloudRecordID {
         switch owner {
         case .song: kind = "s:"
         case .album: kind = "a:"
+        case .artist: kind = "r:"
         }
         return bindingPrefix + kind + CloudRecordNameEncoding.recordName(for: owner.id)
     }

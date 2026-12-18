@@ -3606,6 +3606,13 @@
 "motion_cover_remove" = "움직이는 커버 삭제";
 "motion_cover_footer" = "60초 이하의 MP4, MOV, M4V 동영상과 GIF를 지원합니다. 소리는 제거되고 필요하면 정사각형 또는 3:4로 잘라 크기를 맞춥니다. 이 기기에만 저장되며 음악 파일에 기록되거나 iCloud로 동기화되지 않습니다.";
 "motion_cover_album_footer" = "이 앨범의 곡에는 기본적으로 이 커버가 사용됩니다. 곡에 따로 설정한 커버가 우선합니다.";
+"artist_page_appearance_title" = "헤더 및 색상";
+"artist_page_motion_header" = "움직이는 헤더";
+"artist_page_motion_header_footer" = "아티스트 페이지 상단에서 반복 재생할 동영상이나 움직이는 이미지를 고릅니다. 움직이는 커버가 꺼져 있거나 저전력 모드, 동작 줄이기가 켜져 있으면 첫 프레임에 멈춥니다.";
+"artist_page_custom_color" = "직접 고른 색상 사용";
+"artist_page_color" = "페이지 색상";
+"artist_page_custom_color_footer" = "이 아티스트 페이지만 바뀌며 iCloud로 동기화됩니다. 끄면 헤더에서 색을 가져오거나 설정의 상세 페이지 색상을 씁니다.";
+"motion_cover_artist_footer" = "아티스트 페이지 상단에서만 재생되며 지금 재생 중이나 잠금 화면 커버로는 쓰이지 않습니다.";
 "motion_cover_disabled_hint" = "설정에서 ‘움직이는 앨범 아트’가 꺼져 있습니다. 켜면 재생됩니다.";
 "motion_cover_processing" = "처리 중…";
 "motion_cover_failed_title" = "움직이는 커버를 설정할 수 없음";
