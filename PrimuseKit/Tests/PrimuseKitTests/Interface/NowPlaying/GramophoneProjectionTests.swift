@@ -45,4 +45,22 @@ struct GramophoneProjectionTests {
         #expect(abs(GramophoneProjection.rotation(playingSeconds: 0.9) - .pi) < 0.0001)
         #expect(abs(GramophoneProjection.rotation(playingSeconds: 2.25) - .pi / 2) < 0.0001)
     }
+
+    @Test func engravingCatchesLightFromTheRight() {
+        let front = GramophoneProjection(viewpoint: .zero, degrees: 90).engravingLight(playingSeconds: nil)
+        let left = GramophoneProjection(viewpoint: [-1, 0], degrees: 90).engravingLight(playingSeconds: nil)
+        let right = GramophoneProjection(viewpoint: [1, 0], degrees: 90).engravingLight(playingSeconds: nil)
+        #expect(front.reflection < 0.1 && left.reflection <= front.reflection)
+        #expect(right.reflection > 5 * front.reflection)
+        #expect(right.sweep < 0)
+    }
+
+    @Test func engravingGlintIsBriefAndRepeatsDuringPlayback() {
+        let camera = GramophoneProjection(viewpoint: .zero, degrees: 127.8)
+        func sweep(_ seconds: Double?) -> Float { camera.engravingLight(playingSeconds: seconds).sweep }
+        #expect(sweep(0) < 0 && sweep(5) < 0 && sweep(7) > 1)
+        #expect(sweep(5.8) < sweep(6) && sweep(6) < sweep(6.2))
+        #expect(abs(sweep(6) - 0.5) < 0.001 && sweep(6) == sweep(18))
+        #expect(sweep(nil) < 0 && sweep(.infinity) < 0)
+    }
 }

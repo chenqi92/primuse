@@ -35,4 +35,13 @@ public struct GramophoneProjection: Sendable {
         let period = 1.8 // 33⅓ rpm
         return Float(playingSeconds.truncatingRemainder(dividingBy: period) / period) * 2 * .pi
     }
+
+    /// 右侧斜视才显出刻字。扫光与唱片共享播放时钟，静止时光斑停在字面之外。
+    public func engravingLight(playingSeconds: Double?) -> (reflection: Float, sweep: Float) {
+        let x = max(0, min(1, (eye.x - 0.45) / 1.8))
+        let reflection = 0.04 + 0.36 * x * x * (3 - 2 * x)
+        guard let time = playingSeconds, time.isFinite else { return (reflection, -1) }
+        let phase = time.truncatingRemainder(dividingBy: 12)
+        return (reflection, Float(max(-1, min(2, (phase - 5.6) / 0.8))))
+    }
 }

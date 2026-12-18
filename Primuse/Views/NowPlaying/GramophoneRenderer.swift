@@ -1,5 +1,6 @@
 #if os(iOS)
 @preconcurrency import MetalKit
+import CoreText
 import SwiftUI
 import PrimuseKit
 
@@ -13,6 +14,7 @@ struct GramophoneCanvas: UIViewRepresentable {
     let spinning: Bool
     let cover: CGImage?
     let failed: () -> Void
+    var engravingText: String? = nil
 
     func makeCoordinator() -> GramophoneRenderer { GramophoneRenderer() }
 
@@ -50,6 +52,8 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
     private var upload: Task<Void, Never>?
     private var image: CGImage?
     private var texture: MTLTexture?
+    private var engravingText: String?
+    private var engraving: MTLTexture?
     private var runningSince: Double?
     private var elapsed: Double = 0
     private var scene: GramophoneCanvas?
@@ -87,6 +91,10 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
     func update(_ next: GramophoneCanvas, view: MTKView) {
         scene = next
         guard let assets else { return }
+        if next.engravingText != engravingText {
+            engravingText = next.engravingText
+            engraving = engravingText.flatMap(assets.makeEngraving)
+        }
         if next.cover !== image {
             image = next.cover
             texture = nil
@@ -145,6 +153,11 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
         }
         let time = elapsed + (runningSince.map { CACurrentMediaTime() - $0 } ?? 0)
         let rotation = GramophoneProjection.rotation(playingSeconds: time)
+        var engravingLight = SIMD4<Float>.zero
+        if engraving != nil {
+            let light = projection.engravingLight(playingSeconds: scene.spinning ? time : nil)
+            engravingLight = SIMD4(light.reflection, light.sweep, 1, 0)
+        }
         let width = drawable.texture.width
         let height = drawable.texture.height
         let split = min(height, max(0, Int((hinge / h * Float(height)).rounded())))
@@ -153,6 +166,7 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
         encoder.setDepthStencilState(assets.depth)
         encoder.setVertexBuffer(assets.vertices, offset: 0, index: 0)
         encoder.setFragmentTexture(texture ?? assets.blank, index: 0)
+        encoder.setFragmentTexture(engraving ?? assets.blank, index: 1)
         for table in [false, true] {
             let rows = table ? height - split : split
             guard rows > 0 else { continue }
@@ -162,7 +176,8 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
                 plane.x * (2 * scale / w),
                 plane.y * (2 * scale / h) + plane.w * (1 - 2 * hinge / h),
                 plane.w, SIMD4(position, rotation), SIMD4((projection.eye - position) / stretch, Float(scene.disc)),
-                SIMD4(stretch, texture == nil ? 0 : 1)
+                SIMD4(stretch, texture == nil ? 0 : 1),
+                engravingLight
             ]
             data.withUnsafeBytes { bytes in
                 guard let ptr = bytes.baseAddress else { return }
@@ -234,6 +249,38 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
             self.blank = blank
         }
 
+        func makeEngraving(_ value: String) -> MTLTexture? {
+            let inscription = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !inscription.isEmpty else { return nil }
+            let width = 320, height = 64
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let pixels = context.data else { return nil }
+            let text = NSAttributedString(string: inscription, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String):
+                    CTFontCreateWithName("Baskerville-SemiBoldItalic" as CFString, 64, nil),
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            guard bounds.width > 0, bounds.height > 0 else { return nil }
+            let scale = min(CGFloat(width - 8) / bounds.width, CGFloat(height - 8) / bounds.height)
+            context.translateBy(x: CGFloat(width) / 2, y: CGFloat(height) / 2)
+            context.scaleBy(x: scale, y: -scale)
+            context.textPosition = CGPoint(x: -bounds.midX, y: -bounds.midY)
+            CTLineDraw(line, context)
+
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width,
+                                                                      height: height, mipmapped: false)
+            descriptor.storageMode = .shared
+            descriptor.usage = .shaderRead
+            guard let texture = queue.device.makeTexture(descriptor: descriptor) else { return nil }
+            texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                            withBytes: pixels, bytesPerRow: width)
+            return texture
+        }
+
         @concurrent func load(_ image: CGImage) async -> MTLTexture? {
             // 封面缓存可能是宽色域、浮点或不同通道顺序。统一到与着色器一致的 sRGB RGBA8。
             let side = min(512, max(image.width, image.height))
@@ -270,7 +317,7 @@ extension GramophoneRenderer {
     using namespace metal;
 
     struct Vertex { float4 position, normal, parameters; };
-    struct Scene { float4 x, y, w, placement, eye, flags; };
+    struct Scene { float4 x, y, w, placement, eye, flags, engraving; };
     struct Varying {
         float4 clip [[position]];
         float3 p;
@@ -341,7 +388,7 @@ extension GramophoneRenderer {
     }
 
     fragment float4 shade(Varying v [[stage_in]], constant Scene& s [[buffer(1)]],
-                          texture2d<float> art [[texture(0)]]) {
+                          texture2d<float> art [[texture(0)]], texture2d<float> mark [[texture(1)]]) {
         float3 p = v.p;
         float3 eye = normalize(s.eye.xyz-p);
         float3 n = normalize(v.normal);
@@ -362,6 +409,17 @@ extension GramophoneRenderer {
             c = mix(float3(0.20,0.061,0.032),float3(0.54,0.235,0.118),grain);
             c = c*(0.54+0.63*diffuse) + (0.37*gloss+rim*0.16)*float3(1.0,0.77,0.54);
             if (p.y > 0.42) c *= 0.42+0.58*smoothstep(0.74,0.91,length(p.xz-float2(-0.14,0.065)));
+            // 刻在格栅和右侧铜条之间，沿木板曲面取样，铜边自然遮挡。
+            float2 uv = (p.xy - float2(0.605,0.25)) / float2(0.43,0.127) + 0.5;
+            if (s.engraving.z > 0.0 && p.z > 0.82 && all(uv > 0.0) && all(uv < 1.0)) {
+                constexpr sampler ink(filter::linear, address::clamp_to_zero);
+                float stroke = mark.sample(ink, uv).r;
+                float bevel = mark.sample(ink, uv + float2(0.0035,0.025)).r - stroke;
+                float glint = 1.0 - smoothstep(0.0,0.30,abs(uv.x + (uv.y-0.5)*0.12 - s.engraving.y));
+                float strength = s.engraving.x + glint * 0.34;
+                c = mix(c, float3(0.93,0.69,0.36), stroke * strength);
+                c += float3(1,0.75,0.43) * bevel * (0.036 + strength*0.24);
+            }
         } else if (m == 2) {
             c = float3(0.036,0.022,0.017)+diffuse*0.046+gloss*0.23+rim*0.1;
         } else if (m == 4) {
