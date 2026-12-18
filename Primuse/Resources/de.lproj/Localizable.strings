@@ -4579,6 +4579,15 @@
 "stats_trend_monthly" = "Monatlich · Minuten";
 "stats_hourly_title" = "Wiedergaben nach Tageszeit";
 "stats_hourly_hint" = "Nach Stunde des Wiedergabestarts · Wiedergaben";
+"stats_unique_artists" = "Verschiedene Künstler";
+"stats_streak_days" = "Tage in Folge";
+"stats_genres_title" = "Genres";
+"stats_genres_footer" = "Nach Wiedergaben, je Titel das erste Genre. Wiedergaben ohne Genre im Verlauf werden nicht gezählt.";
+"stats_genre_other" = "Andere";
+"stats_genre_plays" = "Wiedergaben";
+"stats_hourly_hint_peak %@" = "Nach Stunde des Wiedergabestarts · Wiedergaben · Spitze %@";
+"stats_top_artist_format" = "Am meisten: %@";
+"stats_longest_streak_format" = "Längste Serie: %d Tage";
 "stats_chart_no_activity" = "Keine Wiedergaben in diesem Zeitraum";
 "stats_chart_minutes" = "Minuten";
 "stats_chart_hour" = "Stunde";

@@ -4580,6 +4580,15 @@
 "stats_trend_monthly" = "月別 · 分";
 "stats_hourly_title" = "時間帯別の再生回数";
 "stats_hourly_hint" = "再生を開始した時刻別 · 回";
+"stats_unique_artists" = "アーティスト数";
+"stats_streak_days" = "連続再生日数";
+"stats_genres_title" = "ジャンル";
+"stats_genres_footer" = "再生回数で集計し、各曲の最初のジャンルを数えます。履歴にジャンルがない再生は含みません。";
+"stats_genre_other" = "その他";
+"stats_genre_plays" = "回再生";
+"stats_hourly_hint_peak %@" = "再生を開始した時刻別 · 回 · ピーク %@";
+"stats_top_artist_format" = "最多: %@";
+"stats_longest_streak_format" = "最長 %d 日連続";
 "stats_chart_no_activity" = "この期間の再生記録はありません";
 "stats_chart_minutes" = "分";
 "stats_chart_hour" = "時間帯";

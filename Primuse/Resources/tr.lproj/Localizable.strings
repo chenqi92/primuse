@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "Aylık · dakika";
 "stats_hourly_title" = "Saate göre çalma sayısı";
 "stats_hourly_hint" = "Çalmanın başladığı saate göre · çalma";
+"stats_unique_artists" = "Benzersiz Sanatçılar";
+"stats_streak_days" = "Art Arda Gün";
+"stats_genres_title" = "Türler";
+"stats_genres_footer" = "Çalma sayısına göre, her şarkının ilk türü sayılır. Geçmişte türü olmayan çalmalar sayılmaz.";
+"stats_genre_other" = "Diğer";
+"stats_genre_plays" = "çalma";
+"stats_hourly_hint_peak %@" = "Çalmanın başladığı saate göre · çalma · en yoğun %@";
+"stats_top_artist_format" = "En çok: %@";
+"stats_longest_streak_format" = "En uzun seri: %d gün";
 "stats_chart_no_activity" = "Bu dönemde çalma yok";
 "stats_chart_minutes" = "Dakika";
 "stats_chart_hour" = "Saat";

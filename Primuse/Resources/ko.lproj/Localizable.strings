@@ -4579,6 +4579,15 @@
 "stats_trend_monthly" = "월별 · 분";
 "stats_hourly_title" = "시간대별 재생 횟수";
 "stats_hourly_hint" = "재생 시작 시간 기준 · 회";
+"stats_unique_artists" = "고유 아티스트 수";
+"stats_streak_days" = "연속 청취일";
+"stats_genres_title" = "장르";
+"stats_genres_footer" = "재생 횟수 기준이며 곡마다 첫 번째 장르를 셉니다. 기록에 장르가 없는 재생은 포함하지 않습니다.";
+"stats_genre_other" = "기타";
+"stats_genre_plays" = "회 재생";
+"stats_hourly_hint_peak %@" = "재생 시작 시간 기준 · 회 · 최다 %@";
+"stats_top_artist_format" = "가장 많이 들음: %@";
+"stats_longest_streak_format" = "최장 %d일 연속";
 "stats_chart_no_activity" = "이 기간에 재생 기록이 없습니다";
 "stats_chart_minutes" = "분";
 "stats_chart_hour" = "시간대";

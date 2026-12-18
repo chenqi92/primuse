@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "Por mês · minutos";
 "stats_hourly_title" = "Reproduções por horário";
 "stats_hourly_hint" = "Pela hora de início da reprodução · reproduções";
+"stats_unique_artists" = "Artistas únicos";
+"stats_streak_days" = "Dias seguidos";
+"stats_genres_title" = "Gêneros";
+"stats_genres_footer" = "Por reproduções, contando o primeiro gênero de cada música. Reproduções sem gênero no histórico não entram.";
+"stats_genre_other" = "Outros";
+"stats_genre_plays" = "reproduções";
+"stats_hourly_hint_peak %@" = "Pela hora de início da reprodução · reproduções · pico %@";
+"stats_top_artist_format" = "Mais ouvido: %@";
+"stats_longest_streak_format" = "Maior sequência: %d dias";
 "stats_chart_no_activity" = "Nenhuma reprodução neste período";
 "stats_chart_minutes" = "Minutos";
 "stats_chart_hour" = "Hora";

@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "प्रतिमाह · मिनट";
 "stats_hourly_title" = "समय के अनुसार प्ले";
 "stats_hourly_hint" = "प्ले शुरू होने के घंटे के अनुसार · प्ले";
+"stats_unique_artists" = "अनोखे कलाकार";
+"stats_streak_days" = "लगातार दिन";
+"stats_genres_title" = "शैलियाँ";
+"stats_genres_footer" = "प्ले के आधार पर, हर गाने की पहली शैली गिनी जाती है। इतिहास में बिना शैली वाले प्ले नहीं गिने जाते।";
+"stats_genre_other" = "अन्य";
+"stats_genre_plays" = "प्ले";
+"stats_hourly_hint_peak %@" = "प्ले शुरू होने के घंटे के अनुसार · प्ले · सबसे ज़्यादा %@";
+"stats_top_artist_format" = "सबसे ज़्यादा सुने: %@";
+"stats_longest_streak_format" = "सबसे लंबा सिलसिला: %d दिन";
 "stats_chart_no_activity" = "इस अवधि में कोई प्ले नहीं";
 "stats_chart_minutes" = "मिनट";
 "stats_chart_hour" = "घंटा";

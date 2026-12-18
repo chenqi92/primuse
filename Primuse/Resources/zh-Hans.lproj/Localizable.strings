@@ -4685,6 +4685,15 @@
 "stats_trend_monthly" = "按月 · 分钟";
 "stats_hourly_title" = "播放时段分布";
 "stats_hourly_hint" = "按歌曲开始播放的小时统计 · 次";
+"stats_unique_artists" = "听过的艺术家";
+"stats_streak_days" = "连续听歌天数";
+"stats_genres_title" = "流派";
+"stats_genres_footer" = "按播放次数统计，每首歌算它的第一个流派；记录里没有流派的播放不计入。";
+"stats_genre_other" = "其他";
+"stats_genre_plays" = "次播放";
+"stats_hourly_hint_peak %@" = "按歌曲开始播放的小时统计 · 次 · 高峰 %@";
+"stats_top_artist_format" = "最常听 %@";
+"stats_longest_streak_format" = "最长连续 %d 天";
 "stats_chart_no_activity" = "此周期暂无播放记录";
 "stats_chart_minutes" = "分钟";
 "stats_chart_hour" = "时段";

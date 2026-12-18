@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "За місяцями · хвилини";
 "stats_hourly_title" = "Відтворення за годинами";
 "stats_hourly_hint" = "За годиною початку відтворення · разів";
+"stats_unique_artists" = "Унікальні виконавці";
+"stats_streak_days" = "Днів поспіль";
+"stats_genres_title" = "Жанри";
+"stats_genres_footer" = "За прослуховуваннями, рахується перший жанр кожної пісні. Прослуховування без жанру в історії не враховуються.";
+"stats_genre_other" = "Інше";
+"stats_genre_plays" = "прослуховувань";
+"stats_hourly_hint_peak %@" = "За годиною початку відтворення · разів · пік %@";
+"stats_top_artist_format" = "Найчастіше: %@";
+"stats_longest_streak_format" = "Найдовша серія: %d дн.";
 "stats_chart_no_activity" = "За цей період немає відтворень";
 "stats_chart_minutes" = "Хвилини";
 "stats_chart_hour" = "Година";

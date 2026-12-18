@@ -4579,6 +4579,15 @@
 "stats_trend_monthly" = "Par mois · minutes";
 "stats_hourly_title" = "Écoutes par heure";
 "stats_hourly_hint" = "Selon l’heure de début de lecture · écoutes";
+"stats_unique_artists" = "Artistes uniques";
+"stats_streak_days" = "Jours d’affilée";
+"stats_genres_title" = "Genres";
+"stats_genres_footer" = "Selon les lectures, avec le premier genre de chaque morceau. Les lectures sans genre dans l’historique ne sont pas comptées.";
+"stats_genre_other" = "Autres";
+"stats_genre_plays" = "lectures";
+"stats_hourly_hint_peak %@" = "Selon l’heure de début de lecture · écoutes · pic %@";
+"stats_top_artist_format" = "Le plus écouté : %@";
+"stats_longest_streak_format" = "Plus longue série : %d jours";
 "stats_chart_no_activity" = "Aucune écoute sur cette période";
 "stats_chart_minutes" = "Minutes";
 "stats_chart_hour" = "Heure";

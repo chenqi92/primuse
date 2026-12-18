@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "Miesięcznie · minuty";
 "stats_hourly_title" = "Odtworzenia według godzin";
 "stats_hourly_hint" = "Według godziny rozpoczęcia · odtworzenia";
+"stats_unique_artists" = "Unikalni wykonawcy";
+"stats_streak_days" = "Dni z rzędu";
+"stats_genres_title" = "Gatunki";
+"stats_genres_footer" = "Według odtworzeń, liczony jest pierwszy gatunek każdego utworu. Odtworzenia bez gatunku w historii nie są liczone.";
+"stats_genre_other" = "Inne";
+"stats_genre_plays" = "odtworzeń";
+"stats_hourly_hint_peak %@" = "Według godziny rozpoczęcia · odtworzenia · szczyt %@";
+"stats_top_artist_format" = "Najczęściej: %@";
+"stats_longest_streak_format" = "Najdłuższa seria: %d dni";
 "stats_chart_no_activity" = "Brak odtworzeń w tym okresie";
 "stats_chart_minutes" = "Minuty";
 "stats_chart_hour" = "Godzina";

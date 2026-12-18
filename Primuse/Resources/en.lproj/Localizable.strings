@@ -4361,6 +4361,15 @@
 "stats_trend_monthly" = "Monthly · minutes";
 "stats_hourly_title" = "Plays by time of day";
 "stats_hourly_hint" = "Grouped by the hour playback started · plays";
+"stats_unique_artists" = "Unique Artists";
+"stats_streak_days" = "Day Streak";
+"stats_genres_title" = "Genres";
+"stats_genres_footer" = "By plays, counting each song's first genre. Plays without a genre in your history aren't counted.";
+"stats_genre_other" = "Other";
+"stats_genre_plays" = "plays";
+"stats_hourly_hint_peak %@" = "Grouped by the hour playback started · plays · peak %@";
+"stats_top_artist_format" = "Most played: %@";
+"stats_longest_streak_format" = "Longest: %d days";
 "stats_chart_no_activity" = "No plays in this period";
 "stats_chart_minutes" = "Minutes";
 "stats_chart_hour" = "Hour";

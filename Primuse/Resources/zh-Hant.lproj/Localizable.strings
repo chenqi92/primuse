@@ -4569,6 +4569,15 @@
 "stats_trend_monthly" = "按月 · 分鐘";
 "stats_hourly_title" = "播放時段分佈";
 "stats_hourly_hint" = "按歌曲開始播放的小時統計 · 次";
+"stats_unique_artists" = "聽過的演出者";
+"stats_streak_days" = "連續聽歌天數";
+"stats_genres_title" = "曲風";
+"stats_genres_footer" = "按播放次數統計，每首歌算它的第一個曲風；記錄裡沒有曲風的播放不計入。";
+"stats_genre_other" = "其他";
+"stats_genre_plays" = "次播放";
+"stats_hourly_hint_peak %@" = "按歌曲開始播放的小時統計 · 次 · 高峰 %@";
+"stats_top_artist_format" = "最常聽 %@";
+"stats_longest_streak_format" = "最長連續 %d 天";
 "stats_chart_no_activity" = "此期間尚無播放記錄";
 "stats_chart_minutes" = "分鐘";
 "stats_chart_hour" = "時段";

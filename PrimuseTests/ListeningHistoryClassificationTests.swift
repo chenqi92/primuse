@@ -504,4 +504,31 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         for _ in 0..<200 where displayedPlays() != before { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(displayedPlays(), before)
     }
+
+    /// #615：图表页的流派、艺人数和连续天数直接取自播放记录，不查曲库。
+    func testChartsSnapshotCountsGenresArtistsAndStreakFromHistory() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let evening = calendar.date(from: DateComponents(year: 2026, month: 5, day: 20, hour: 21))!
+        func play(_ id: String, artist: String, genre: String?, daysAgo: Int) -> PlayHistoryStore.Entry {
+            PlayHistoryStore.Entry(
+                songID: id, songTitle: "Title \(id)", artistName: artist, albumTitle: "Album \(id)",
+                playedAt: calendar.date(byAdding: .day, value: -daysAgo, to: evening)!, listenedSec: 180, sourceID: "nas",
+                content: .init(kind: .music, filePath: "/media/\(id).mp3", genre: genre, serverLibraryID: nil, sourceID: "nas")
+            )
+        }
+        let entries = [
+            play("a", artist: "Lantern Choir", genre: "Moss Folk", daysAgo: 0),
+            play("b", artist: "Lantern Choir", genre: "moss folk; Glass Rock", daysAgo: 1),
+            play("c", artist: "Harbor Echo", genre: "Glass Rock", daysAgo: 2),
+            play("d", artist: "Tide Motel", genre: nil, daysAgo: 4),
+        ]
+        let snapshot = ListeningStatsChartsView.makeStatsSnapshot(
+            entries: entries, range: .all, displayYear: nil, now: evening, calendar: calendar
+        )
+        XCTAssertEqual(snapshot.summary.totalPlays, 4)
+        XCTAssertEqual(snapshot.breakdown.genres, [.init(name: "Moss Folk", plays: 2), .init(name: "Glass Rock", plays: 1)])
+        XCTAssertEqual(snapshot.breakdown.uniqueArtists, 3)
+        XCTAssertEqual(snapshot.breakdown.streak, .init(current: 3, longest: 3))
+    }
 }

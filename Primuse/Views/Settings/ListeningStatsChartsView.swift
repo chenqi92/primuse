@@ -94,6 +94,7 @@ struct ListeningStatsChartsView: View {
                     summarySection(snapshot: snapshot)
                     mobileActivitySection(timeline: snapshot.timeline)
                     mobileChartsSection(timeline: snapshot.timeline)
+                    genreSection(snapshot: snapshot)
                     rankingSection(snapshot: snapshot)
                     clearSection
                 } else {
@@ -144,6 +145,7 @@ struct ListeningStatsChartsView: View {
                         }
                         macHeatmapCard(snapshot: snapshot)
                         macActivityCharts(timeline: snapshot.timeline)
+                        macGenreCard(snapshot: snapshot)
                         macTopCards(snapshot: snapshot)
                     } else {
                         macEmptyState
@@ -280,38 +282,6 @@ struct ListeningStatsChartsView: View {
 
     // MARK: 摘要四卡 (STATS-04)
 
-    private func macSummarySection(snapshot: StatsSnapshot) -> some View {
-        let s = snapshot.summary
-        let days = max(snapshot.dailyStats.count, 1)
-        let totalMin = Int(s.totalSec / 60)
-        let coverage = (Double(s.activeDays) / Double(days) * 100).rounded().finiteInt()
-        let coverLabel = String(localized: "stats_coverage")
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-            macSummaryCell(value: decimal(s.totalPlays),
-                           label: String(localized: "stats_total_plays"),
-                           sub: playsDeltaSub(previous: snapshot.previousPlayCount, current: s.totalPlays))
-            macSummaryCell(value: "\(totalMin / 60)h \(totalMin % 60)m",
-                           label: String(localized: "stats_total_duration"),
-                           sub: String(
-                               format: String(localized: "stats_minutes_format"),
-                               totalMin
-                           ))
-            macSummaryCell(value: decimal(s.activeDays),
-                           label: String(localized: "stats_active_days"),
-                           sub: String(
-                               format: String(localized: "stats_coverage_format"),
-                               coverage,
-                               coverLabel
-                           ))
-            macSummaryCell(value: decimal(s.uniqueSongs),
-                           label: String(localized: "stats_unique_songs"),
-                           sub: String(
-                               format: String(localized: "stats_heavy_rotation_format"),
-                               snapshot.heavyRotationCount
-                           ))
-        }
-    }
-
     /// Books are counted apart from the music figures above.
     private func macSpokenWordTimeLine(_ seconds: TimeInterval) -> some View {
         let minutes = Int(seconds / 60)
@@ -330,7 +300,7 @@ struct ListeningStatsChartsView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func macSummaryCell(value: String, label: String, sub: String) -> some View {
+    func macSummaryCell(value: String, label: String, sub: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(value)
                 .font(.system(size: 32, weight: .bold, design: .monospaced))
@@ -358,7 +328,7 @@ struct ListeningStatsChartsView: View {
     }
 
     /// 总播放卡副标题 —— 跟上一个等长周期比的增减。`.all` 没有"上一周期"。
-    private func playsDeltaSub(previous: Int?, current: Int) -> String {
+    func playsDeltaSub(previous: Int?, current: Int) -> String {
         guard let previous else {
             return String(localized: "stats_all_time_total")
         }
@@ -380,7 +350,7 @@ struct ListeningStatsChartsView: View {
         )
     }
 
-    private func decimal(_ n: Int) -> String { n.formatted(.number) }
+    func decimal(_ n: Int) -> String { n.formatted(.number) }
 
     // MARK: 热力图 (STATS-02)
 
@@ -600,7 +570,7 @@ struct ListeningStatsChartsView: View {
     }
 
     private func macHourlyChart(timeline: ListeningActivityTimeline) -> some View {
-        macChartCard(title: "stats_hourly_title", subtitle: "stats_hourly_hint") {
+        macChartCard(title: "stats_hourly_title", subtitle: Self.hourlyHint(peakHour: ListeningStatsBreakdown.peakHour(timeline.hourlyCounts))) {
             Chart(Array(timeline.hourlyCounts.enumerated()), id: \.offset) { hour, count in
                 BarMark(
                     x: .value(String(localized: "stats_chart_hour"), hour),
@@ -636,7 +606,7 @@ struct ListeningStatsChartsView: View {
             .background(PMColor.card, in: .rect(cornerRadius: 8))
     }
 
-    private func macChartCard<Content: View>(
+    func macChartCard<Content: View>(
         title: LocalizedStringKey, subtitle: LocalizedStringKey, @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -796,6 +766,7 @@ struct ListeningStatsChartsView: View {
         /// Time spent on audiobooks and other spoken word in the range. Kept
         /// apart: everything else in the snapshot is music only.
         var spokenWordSec: TimeInterval = 0
+        var breakdown = ListeningStatsBreakdownSnapshot()
         #if os(macOS)
         var heatmap = MacHeatmapSnapshot()
         #endif
@@ -873,6 +844,8 @@ struct ListeningStatsChartsView: View {
                                                   extraEvents: extra.events),
             spokenWordSec: spokenWordSec
         )
+        snapshot.breakdown = makeBreakdown(scoped: scopedEntries, dated: entries, extraEvents: extra.events, timeline: timeline,
+                                           artistNameConfiguration: artistNameConfiguration, now: now, calendar: calendar)
         #if os(macOS)
         snapshot.heatmap = makeMacHeatmapSnapshot(timeline: timeline, range: range, now: now, calendar: calendar)
         #endif
@@ -898,43 +871,9 @@ struct ListeningStatsChartsView: View {
         }
     }
 
-    private func summarySection(snapshot: StatsSnapshot) -> some View {
-        Section {
-            let s = snapshot.summary
-            VStack(spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    summaryCell(value: "\(s.totalPlays)",
-                                label: String(localized: "stats_total_plays"),
-                                icon: "play.fill",
-                                color: .accentColor)
-                    summaryCell(value: formatHours(s.totalSec),
-                                label: String(localized: "stats_total_time"),
-                                icon: "clock.fill",
-                                color: .green)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .top, spacing: 12) {
-                    summaryCell(value: "\(s.activeDays)",
-                                label: String(localized: "stats_active_days"),
-                                icon: "calendar",
-                                color: .orange)
-                    summaryCell(value: "\(s.uniqueSongs)",
-                                label: String(localized: "stats_unique_songs"),
-                                icon: "music.note",
-                                color: .purple)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                if snapshot.spokenWordSec > 0 {
-                    spokenWordTimeRow(snapshot.spokenWordSec)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
     /// A single line under the music figures: books are counted, just not as
     /// music.
-    private func spokenWordTimeRow(_ seconds: TimeInterval) -> some View {
+    func spokenWordTimeRow(_ seconds: TimeInterval) -> some View {
         HStack(spacing: 6) {
             Image(systemName: ListeningSpace.spokenWord.systemImage)
                 .font(.caption)
@@ -951,19 +890,6 @@ struct ListeningStatsChartsView: View {
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10).fill(ListeningSpace.spokenWord.tint.opacity(0.08)))
         .accessibilityElement(children: .combine)
-    }
-
-    private func summaryCell(value: String, label: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.caption).foregroundStyle(color)
-                Text(label).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(color.opacity(0.08)))
     }
 
     private func logHeatmapStats(snapshot: StatsSnapshot, range: PlayHistoryStore.Range) {
@@ -988,7 +914,7 @@ struct ListeningStatsChartsView: View {
 
     // MARK: - Format helpers
 
-    private func formatHours(_ sec: TimeInterval) -> String {
+    func formatHours(_ sec: TimeInterval) -> String {
         Self.formattedHours(sec)
     }
 
@@ -1072,8 +998,7 @@ private extension ListeningStatsChartsView {
                 }
                 .pickerStyle(.segmented)
 
-                Text(activityChart == .hourly ? "stats_hourly_hint"
-                     : (timeline.trendUsesMonths ? "stats_trend_monthly" : "stats_trend_daily"))
+                activityChartHint(timeline: timeline, hourly: activityChart == .hourly)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 

@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "شهريًا · دقائق";
 "stats_hourly_title" = "التشغيل حسب الساعة";
 "stats_hourly_hint" = "حسب ساعة بدء التشغيل · مرات التشغيل";
+"stats_unique_artists" = "الفنانون الفريدون";
+"stats_streak_days" = "أيام متتالية";
+"stats_genres_title" = "الأنواع الموسيقية";
+"stats_genres_footer" = "حسب مرات التشغيل، ويُحتسب أول نوع لكل أغنية. لا تُحتسب مرات التشغيل التي لا تحمل نوعًا في السجل.";
+"stats_genre_other" = "أخرى";
+"stats_genre_plays" = "مرة تشغيل";
+"stats_hourly_hint_peak %@" = "حسب ساعة بدء التشغيل · مرات التشغيل · الذروة %@";
+"stats_top_artist_format" = "الأكثر استماعًا: %@";
+"stats_longest_streak_format" = "أطول سلسلة: %d يوم";
 "stats_chart_no_activity" = "لا توجد تشغيلات في هذه الفترة";
 "stats_chart_minutes" = "دقائق";
 "stats_chart_hour" = "الساعة";

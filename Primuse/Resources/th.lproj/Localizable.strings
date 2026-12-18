@@ -4485,6 +4485,15 @@
 "stats_trend_monthly" = "รายเดือน · นาที";
 "stats_hourly_title" = "การเล่นตามช่วงเวลา";
 "stats_hourly_hint" = "นับตามชั่วโมงที่เริ่มเล่น · ครั้ง";
+"stats_unique_artists" = "ศิลปินที่ไม่ซ้ำกัน";
+"stats_streak_days" = "จำนวนวันฟังต่อเนื่อง";
+"stats_genres_title" = "แนวเพลง";
+"stats_genres_footer" = "นับตามจำนวนครั้งที่เล่น โดยใช้แนวเพลงแรกของแต่ละเพลง การเล่นที่ไม่มีแนวเพลงในประวัติจะไม่นับ";
+"stats_genre_other" = "อื่นๆ";
+"stats_genre_plays" = "ครั้งที่เล่น";
+"stats_hourly_hint_peak %@" = "นับตามชั่วโมงที่เริ่มเล่น · ครั้ง · สูงสุด %@";
+"stats_top_artist_format" = "ฟังมากที่สุด: %@";
+"stats_longest_streak_format" = "ต่อเนื่องนานที่สุด %d วัน";
 "stats_chart_no_activity" = "ไม่มีการเล่นในช่วงเวลานี้";
 "stats_chart_minutes" = "นาที";
 "stats_chart_hour" = "ชั่วโมง";
