@@ -233,6 +233,9 @@ actor ArtworkFetchService {
         if let cached = await assetStore.cachedAlbumCover(forAlbumID: albumID) {
             return cached
         }
+        guard let metadata = Self.searchableAlbumMetadata(albumTitle: albumTitle, artistName: artistName) else {
+            return nil
+        }
 
         // 2. Deduplicate in-flight requests
         if let existing = inFlightAlbum[albumID] {
@@ -240,7 +243,7 @@ actor ArtworkFetchService {
         }
 
         let task = Task<Data?, Never> {
-            let data = await searchAlbumCoverOnline(albumTitle: albumTitle, artistName: artistName)
+            let data = await searchAlbumCoverOnline(albumTitle: metadata.albumTitle, artistName: metadata.artistName)
             guard let data, await installFetchedAlbumCover(data, albumID: albumID) else { return nil }
             return data
         }
@@ -281,11 +284,13 @@ actor ArtworkFetchService {
         let cacheID = ArtistArtworkResolutionPolicy.appleMusicCacheID(artistID: artistID)
         if !forceRefresh, let cached = artistPhotos[cacheID] { return cached }
         guard isArtistLookupAuthorized(), !Task.isCancelled,
-              !artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              let searchableArtist = AlbumArtworkMatchPolicy.searchableName(
+                artistName, placeholders: Self.albumSearchPlaceholders
+              ) else { return nil }
         if let existing = inFlightArtist[cacheID] { return await existing.value }
         if !forceRefresh, let retryAfter = artistRetryAfter[cacheID], retryAfter > .now { return nil }
         let task = Task<Data?, Never> {
-            guard let data = await self.artistPhotoLookup(artistName),
+            guard let data = await self.artistPhotoLookup(searchableArtist),
                   ArtworkImageCompatibility.isCompleteImage(data) else { return nil }
             return data
         }
@@ -321,14 +326,42 @@ actor ArtworkFetchService {
 
     // MARK: - Online Search
 
-    private func searchAlbumCoverOnline(albumTitle: String, artistName: String?) async -> Data? {
-        // 专辑名或歌手不明(空的、「未知专辑」这类占位值)就不搜：只凭一个专辑名，
-        // 搜出来的多半是别人的同名专辑。
-        let placeholders: Set<String> = [String(localized: "unknown_artist")]
+    nonisolated static let literalMetadataPlaceholders: Set<String> = [
+        "artist", "title", "album", "song", "track",
+        "album artist", "albumartist", "track title", "album title", "song title",
+        "singer", "performer", "no artist", "no album", "no title",
+        "unknown song", "unknown track", "untitled album",
+        "\u{827A}\u{672F}\u{5BB6}", "\u{85DD}\u{8853}\u{5BB6}", "\u{6B4C}\u{624B}",
+        "\u{4E13}\u{8F91}", "\u{5C08}\u{8F2F}", "\u{6807}\u{9898}", "\u{6A19}\u{984C}",
+        "\u{6B4C}\u{66F2}", "\u{66F2}\u{76EE}", "\u{672A}\u{77E5}\u{6B4C}\u{66F2}",
+    ]
+
+    nonisolated static var albumSearchPlaceholders: Set<String> {
+        var values = literalMetadataPlaceholders
+        values.insert(String(localized: "unknown_artist"))
+        return values
+    }
+
+    nonisolated static func searchableAlbumMetadata(
+        albumTitle: String?,
+        artistName: String?,
+        extraPlaceholders: Set<String> = []
+    ) -> (albumTitle: String, artistName: String)? {
+        let placeholders = albumSearchPlaceholders.union(extraPlaceholders)
         guard let albumTitle = AlbumArtworkMatchPolicy.searchableName(albumTitle, placeholders: placeholders),
               let artistName = AlbumArtworkMatchPolicy.searchableName(artistName, placeholders: placeholders) else {
             return nil
         }
+        return (albumTitle, artistName)
+    }
+
+    private func searchAlbumCoverOnline(albumTitle: String, artistName: String?) async -> Data? {
+        // 专辑名、歌手为字段占位词('artist' / 'title' / 「未知艺术家」等)或空白时直接拦截，不发往在线刮削。
+        guard let metadata = Self.searchableAlbumMetadata(albumTitle: albumTitle, artistName: artistName) else {
+            return nil
+        }
+        let albumTitle = metadata.albumTitle
+        let artistName = metadata.artistName
         let settings = ScraperSettings.load()
         let query = "\(artistName) \(albumTitle)"
 

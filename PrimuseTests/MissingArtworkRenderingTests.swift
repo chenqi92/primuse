@@ -267,4 +267,46 @@ final class MissingArtworkRenderingTests: XCTestCase {
         XCTAssertTrue(replacedWithBlue, "Explicit invalidation did not replace cover with blue image")
     }
     #endif
+
+    func testArtworkFetchServiceBlocksLiteralPlaceholderMetadataQueries() async throws {
+        XCTAssertNil(ArtworkFetchService.searchableAlbumMetadata(albumTitle: "title", artistName: "artist"))
+        XCTAssertNil(ArtworkFetchService.searchableAlbumMetadata(albumTitle: "  Title ", artistName: "ARTIST"))
+        XCTAssertNil(ArtworkFetchService.searchableAlbumMetadata(albumTitle: "album", artistName: "Jay Chou"))
+        XCTAssertNil(ArtworkFetchService.searchableAlbumMetadata(albumTitle: "Greatest Hits", artistName: "artist"))
+        XCTAssertNil(ArtworkFetchService.searchableAlbumMetadata(albumTitle: "Album Title", artistName: "Unknown Artist"))
+        let valid = ArtworkFetchService.searchableAlbumMetadata(albumTitle: "曾经最美", artistName: "孙露")
+        XCTAssertEqual(valid?.albumTitle, "曾经最美")
+        XCTAssertEqual(valid?.artistName, "孙露")
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ArtworkFetchPlaceholderTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        actor LookupCounter {
+            var count = 0
+            func increment() { count += 1 }
+        }
+        let counter = LookupCounter()
+        let service = ArtworkFetchService(
+            assetStore: MetadataAssetStore(storageDirectory: root),
+            isArtistLookupAuthorized: { true },
+            artistPhotoLookup: { _ in
+                await counter.increment()
+                return nil
+            }
+        )
+        let searched = await service.searchAlbumCover(albumTitle: "title", artistName: "artist")
+        XCTAssertNil(searched)
+        let fetched = await service.fetchAlbumCover(albumTitle: "title", artistName: "artist", albumID: "placeholder-album")
+        XCTAssertNil(fetched)
+        let artistPhoto = await service.fetchArtistImage(
+            artistName: "artist",
+            artistID: "placeholder-artist",
+            isAppleMusicArtist: true
+        )
+        XCTAssertNil(artistPhoto)
+        let calls = await counter.count
+        XCTAssertEqual(calls, 0)
+    }
 }

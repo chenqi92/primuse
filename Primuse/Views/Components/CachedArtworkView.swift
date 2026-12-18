@@ -175,7 +175,7 @@ struct CachedArtworkView: View {
     /// rather than the compressed source size.
     nonisolated(unsafe) private static let memoryCache: NSCache<NSString, PlatformImage> = {
         let cache = NSCache<NSString, PlatformImage>()
-        cache.countLimit = 600
+        cache.countLimit = 1_200
         cache.totalCostLimit = DecodedImageCacheBudget.foregroundLimit(for: .artworkViews)
         return cache
     }()
@@ -580,7 +580,7 @@ struct CachedArtworkView: View {
                 displayMode: animationPlaybackPolicy.displayMode,
                 posterURL: motionCoverPosterURL
             ) {
-                Image(platformImage: image).resizable().aspectRatio(contentMode: .fill)
+                Image(platformImage: image).renderingMode(.original).resizable().aspectRatio(contentMode: .fill)
             }
         } else if let animatedArtworkData, let animatedArtworkDescriptor {
             AnimatedArtworkDataView(
@@ -593,12 +593,12 @@ struct CachedArtworkView: View {
                 isPlaying: isPlaying,
                 maximumPixelSize: animationMaximumPixelSize
             ) {
-                Image(platformImage: image)
+                Image(platformImage: image).renderingMode(.original)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             }
         } else {
-            Image(platformImage: image)
+            Image(platformImage: image).renderingMode(.original)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         }
@@ -612,14 +612,14 @@ struct CachedArtworkView: View {
             imageSize: image.size,
             frameAspectRatio: wholeArtworkFrameAspectRatio
         ) {
-            Image(platformImage: image)
+            Image(platformImage: image).renderingMode(.original)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         } else {
             ZStack {
                 Color.clear
                     .overlay {
-                        Image(platformImage: image)
+                        Image(platformImage: image).renderingMode(.original)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                     }
@@ -629,7 +629,7 @@ struct CachedArtworkView: View {
                     // 模糊先离屏画成一张图。直接挂滤镜的话，播放页整页滑入滑出、列表滚动时
                     // 每一帧都要把它重算一遍，大半径的模糊就是有声书页进出场掉帧的来源。
                     .drawingGroup()
-                Image(platformImage: image)
+                Image(platformImage: image).renderingMode(.original)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
@@ -1591,7 +1591,7 @@ struct CachedArtworkView: View {
     /// memory-pressure eviction can actually release them. Also stop the body
     /// from immediately retaining another cache hit while the card is hidden.
     private func releaseStaticArtwork() {
-        isArtworkVisible = false
+        if effectiveTracksScrollVisibility || !crossfadesArtwork { isArtworkVisible = false }
         image = nil
         loadedIdentity = nil
         displayedArtworkIdentity = nil

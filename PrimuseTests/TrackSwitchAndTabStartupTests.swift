@@ -816,4 +816,103 @@ extension TrackSwitchAndTabStartupTests {
         XCTAssertTrue(observedChange.withLock { $0 }, "Exiting safe mode must invalidate @Observable root readers immediately")
         XCTAssertFalse(LaunchDiagnostics.isSafeModeActive)
     }
+
+    func testHomeColdLaunchMiniPlayerRendersFullColorArtworkAfterRestoreTransition() async throws {
+        LaunchDiagnostics.exitSafeMode()
+        let songID = "home-cold-cover-\(UUID().uuidString)"
+        let imageSize = CGSize(width: 64, height: 64)
+        let blueData = UIGraphicsImageRenderer(size: imageSize).pngData { ctx in
+            UIColor(red: 0.05, green: 0.55, blue: 0.98, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: imageSize))
+        }
+        _ = await MetadataAssetStore.shared.storeCover(blueData, for: songID)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("home-cover-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = MusicLibrary(storageDirectory: dir)
+        await library.whenReady()
+        let coverSong = Song(
+            id: songID, title: "A Bar Song (Tipsy)", albumTitle: "Where I've Been",
+            artistName: "Shaboozey", duration: 171, fileFormat: .flac,
+            filePath: "/Music/tipsy.flac", sourceID: "home-cover-src"
+        )
+        library.addSongs([coverSong])
+        let player = AudioPlayerService()
+
+        let model = HomeAccessoryTestState()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(
+            rootView: HomeAccessoryTestHost(model: model)
+                .environment(player)
+                .environment(library)
+                .environment(AppServices.shared.sourceManager)
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        try await Task.sleep(for: .milliseconds(300))
+        player.currentSong = coverSong
+        model.state = .live
+        try await Task.sleep(for: .milliseconds(800))
+
+        window.layoutIfNeeded()
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        let snapshot = UIGraphicsImageRenderer(size: window.bounds.size, format: fmt).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let cg = try XCTUnwrap(snapshot.cgImage)
+        var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        var blueCount = 0
+        for y in 660..<min(820, cg.height) {
+            for x in 16..<min(140, cg.width) {
+                let off = (y * cg.width + x) * 4
+                let r = Int(pixels[off]), b = Int(pixels[off + 2])
+                if b > r + 40 && b > 140 { blueCount += 1 }
+            }
+        }
+        XCTAssertGreaterThan(blueCount, 400, "Home cold launch mini player cover must render original colors instead of blank/tinted brown")
+    }
+}
+
+@MainActor @Observable
+private final class HomeAccessoryTestState {
+    var tab = 0
+    var state: TabBarStartupPolicy.SystemBottomAccessoryState = .restoringPlaceholder
+    init() {}
+}
+
+private struct HomeAccessoryTestHost: View {
+    @Bindable var model: HomeAccessoryTestState
+    var body: some View {
+        if #available(iOS 26.1, *) {
+            TabView(selection: $model.tab) {
+                Tab("首页", systemImage: "house", value: 0) {
+                    Color.white.ignoresSafeArea()
+                }
+                Tab("资料库", systemImage: "music.note.list", value: 1) {
+                    Color.white.ignoresSafeArea()
+                }
+            }
+            .tint(Color(red: 80.0 / 255.0, green: 34.0 / 255.0, blue: 28.0 / 255.0))
+            .tabViewBottomAccessory(isEnabled: model.state.isEnabled) {
+                NowPlayingAccessory(onTap: {}, accessoryState: model.state)
+            }
+        }
+    }
 }

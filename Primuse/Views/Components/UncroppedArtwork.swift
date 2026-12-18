@@ -52,7 +52,7 @@ struct UncroppedArtwork<Content: View>: View {
             } ?? whole
             Color.clear
                 .overlay {
-                    Image(platformImage: image).resizable().scaledToFill()
+                    Image(platformImage: image).renderingMode(.original).resizable().scaledToFill()
                 }
                 .clipped()
                 .blur(radius: max(6, min(geometry.size.width, geometry.size.height) * 0.08), opaque: true)

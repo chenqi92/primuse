@@ -44,8 +44,10 @@ struct NowPlayingAccessory: View {
                         regularIconSize: 18
                     )
                 }
+                .id("live")
             } else {
                 restoringPlaceholder
+                    .id("placeholder")
             }
         }
         .padding(.horizontal, isInline ? 12 : 16)

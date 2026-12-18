@@ -15,10 +15,10 @@ struct CoverArtView: View {
             if let data, let image = PlatformImage(data: data) {
                 if ArtworkContentLayout.isRectangular(image.size) {
                     UncroppedArtwork(image: image) {
-                        Image(platformImage: image).resizable().scaledToFill()
+                        Image(platformImage: image).renderingMode(.original).resizable().scaledToFill()
                     }
                 } else {
-                    Image(platformImage: image).resizable().scaledToFill()
+                    Image(platformImage: image).renderingMode(.original).resizable().scaledToFill()
                 }
             } else {
                 #if os(macOS)

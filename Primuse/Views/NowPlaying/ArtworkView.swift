@@ -8,6 +8,7 @@ struct ArtworkView: View {
         Group {
             if let data, let image = PlatformImage(data: data) {
                 Image(platformImage: image)
+                    .renderingMode(.original)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
             } else {
