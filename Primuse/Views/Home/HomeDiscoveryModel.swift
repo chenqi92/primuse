@@ -1,5 +1,8 @@
 import SwiftUI
 import PrimuseKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum HomeDiscoveryText {
     static func string(_ key: String) -> String {
@@ -122,12 +125,16 @@ private final class HomeDiscoveryFolderIndexCache: @unchecked Sendable {
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            let droppedShared = LibraryFolderIndexReuseCache.shared.removeAll()
-            let droppedPrivate = self?.removeAllPrivate()
-            if droppedShared != nil || droppedPrivate != nil {
-                Task.detached(priority: .utility) {
-                    withExtendedLifetime((droppedShared, droppedPrivate)) {}
-                }
+            self?.releaseAll()
+        }
+    }
+
+    func releaseAll() {
+        let droppedShared = LibraryFolderIndexReuseCache.shared.removeAll()
+        let droppedPrivate = removeAllPrivate()
+        if droppedShared != nil || droppedPrivate != nil {
+            Task.detached(priority: .utility) {
+                withExtendedLifetime((droppedShared, droppedPrivate)) {}
             }
         }
     }
@@ -245,7 +252,7 @@ final class HomeDiscoveryModel {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.trimCoverCacheToPinnedNodes()
+                self?.releaseRebuildableIndex()
             }
         }
     }
@@ -462,8 +469,59 @@ extension HomeDiscoveryModel {
 
     /// 把首页此刻显示的文件夹卡片存下来，下次冷启动先照它画。
     func persistHomePreview(pinsRawValue: String, displayCount: Int) {
-        guard let index, let nodes = homeNodes(pinsRawValue: pinsRawValue, displayCount: displayCount) else { return }
-        let preview = HomeFolderPreview(
+        guard let index,
+              let preview = buildHomePreview(pinsRawValue: pinsRawValue, displayCount: displayCount, in: index),
+              preview != savedHomePreview else { return }
+        savedHomePreview = preview
+        Task(priority: .utility) {
+            await HomeFolderPreviewStore.shared.save(preview)
+        }
+    }
+
+    /// 退后台或收到内存告警时，先将当前可见文件夹卡片同步保留进 `homePreview` 避免回前台首帧布局跳变，
+    /// 再将整库文件夹索引与辅助字典交到后台队列释放，并同步清空全局可重建文件夹索引缓存。
+    func releaseRebuildableIndex() {
+        HomeDiscoveryFolderIndexCache.shared.releaseAll()
+        preserveHomePreviewBeforeRelease()
+
+        let droppedIndex = index
+        let droppedSpokenWordSongIDs = spokenWordSongIDs
+        let droppedResolvedPins = resolvedPins
+        let droppedPreparedRequest = preparedRequest
+        let droppedPreparedDirectoryNames = preparedDirectoryNames
+
+        index = nil
+        spokenWordSongIDs = []
+        resolvedPins = nil
+        pinnedCoverNodeIDs = []
+        preparedRequest = nil
+        handledMetadataToken = nil
+        preparedDirectoryNames = [:]
+        historySignature = nil
+        if droppedIndex != nil
+            || !droppedSpokenWordSongIDs.isEmpty
+            || droppedResolvedPins != nil
+            || droppedPreparedRequest != nil
+            || !droppedPreparedDirectoryNames.isEmpty {
+            Task.detached(priority: .utility) {
+                withExtendedLifetime((
+                    droppedIndex,
+                    droppedSpokenWordSongIDs,
+                    droppedResolvedPins,
+                    droppedPreparedRequest,
+                    droppedPreparedDirectoryNames
+                )) {}
+            }
+        }
+    }
+
+    private func buildHomePreview(
+        pinsRawValue: String,
+        displayCount: Int,
+        in index: LibraryFolderIndex
+    ) -> HomeFolderPreview? {
+        guard let nodes = homeNodes(pinsRawValue: pinsRawValue, displayCount: displayCount) else { return nil }
+        return HomeFolderPreview(
             version: HomeFolderPreview.currentVersion,
             pinsRawValue: pinsRawValue,
             displayCount: displayCount,
@@ -486,11 +544,57 @@ extension HomeDiscoveryModel {
                 )
             }
         )
-        guard preview != savedHomePreview else { return }
-        savedHomePreview = preview
-        Task(priority: .utility) {
-            await HomeFolderPreviewStore.shared.save(preview)
+    }
+
+    private func preserveHomePreviewBeforeRelease() {
+        let preview: HomeFolderPreview?
+        if let index {
+            let pinsRawValue = UserDefaults.standard.string(forKey: HomeFolderPinStorage.key) ?? ""
+            let displayCount = UserDefaults.standard.object(forKey: HomeFolderPinStorage.displayCountKey) as? Int
+                ?? HomeFolderPinStorage.defaultDisplayCount
+            preview = buildHomePreview(pinsRawValue: pinsRawValue, displayCount: displayCount, in: index) ?? savedHomePreview
+            if let preview, preview != savedHomePreview {
+                savedHomePreview = preview
+                Task(priority: .utility) {
+                    await HomeFolderPreviewStore.shared.save(preview)
+                }
+            }
+        } else {
+            preview = homePreview ?? savedHomePreview
         }
+
+        guard let preview else {
+            previewSourceNames = [:]
+            previewChildCounts = [:]
+            folderCoverSongIDs = [:]
+            coverSongIDSet = []
+            songsByID = [:]
+            lastPlayedByFolder = [:]
+            return
+        }
+
+        var nextCovers: [LibraryFolderNodeID: [String]] = [:]
+        var nextChildCounts: [LibraryFolderNodeID: Int] = [:]
+        var nextSourceNames: [String: String] = [:]
+        var keptSongIDs: Set<String> = []
+        var keptNodeIDs: Set<LibraryFolderNodeID> = []
+        for entry in preview.nodes {
+            guard let id = entry.id else { continue }
+            keptNodeIDs.insert(id)
+            nextChildCounts[id] = entry.displayedChildCount
+            if let name = entry.sourceDisplayName {
+                nextSourceNames[entry.sourceID] = name
+            }
+            nextCovers[id] = entry.coverSongIDs
+            keptSongIDs.formUnion(entry.coverSongIDs)
+        }
+        homePreview = preview
+        previewSourceNames = nextSourceNames
+        previewChildCounts = nextChildCounts
+        folderCoverSongIDs = nextCovers
+        coverSongIDSet = keptSongIDs
+        songsByID = songsByID.filter { keptSongIDs.contains($0.key) }
+        lastPlayedByFolder = lastPlayedByFolder.filter { keptNodeIDs.contains($0.key) }
     }
 
     /// 置顶的目录(按存下的先后,索引里没有的不算)。照这份索引解析过同样的置顶与显示张数就直接给那一份:首页每次重画都要问,
@@ -615,7 +719,11 @@ struct HomeDiscoveryObserver: View {
                 model.nameRevision &+= 1
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { model.refreshHistory() }
+                if phase == .active {
+                    model.refreshHistory()
+                } else if phase == .background, !Self.isApplicationForegroundActive {
+                    model.releaseRebuildableIndex()
+                }
             }
             .onDisappear { isObserverVisible = false }
     }
@@ -677,45 +785,48 @@ struct HomeDiscoveryObserver: View {
             let job = HeavyJobLedger.begin("home.folders")
             defer { HeavyJobLedger.end(job) }
             guard !Task.isCancelled else { return nil }
-            guard let collectionSongs = await LibraryFolderCatalogSongs.appleMusicSongs(
-                collectionSnapshot, scope: .visible, reader: catalogReader
-            ) else { return nil }
-            let collections = collectionSnapshot.collections(availableSongs: collectionSongs)
-            var configured: [LibraryFolderSourceDescriptor] = []
-            for descriptor in descriptors {
-                guard let provider = providers[descriptor.sourceID] else {
-                    configured.append(descriptor)
-                    continue
-                }
-                guard let attached = descriptor.attachingProviderHierarchy(
-                    syncIndex: provider.items,
-                    rootDisplayNames: provider.rootNames,
-                    usesIndexedRoots: provider.indexedRoots,
-                    isCancelled: { Task.isCancelled }
-                ) else { return nil }
-                configured.append(attached)
-            }
-            let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
-            let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
             do {
-                let index = try await catalogReader.folderIndex { [configured] catalog, isCancelled in
-                    try LibraryFolderIndexBuilder.build(
-                        sources: configured,
-                        catalog: LibraryFolderCatalogInput(
-                            catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
-                        ),
-                        unlistedSource: { sourceID in
-                            LibraryFolderUnlistedSource.descriptor(
-                                sourceID: sourceID, appleMusicName: appleMusicName, genericName: sourceName
-                            )
-                        },
-                        memorySongs: memorySongs,
-                        virtualCollections: collections,
-                        spokenWordSongIDs: spokenWordSongIDs,
-                        isCancelled: isCancelled
-                    )
-                }
-                guard !Task.isCancelled else { return nil }
+                let index = try await { () async throws -> LibraryFolderIndex? in
+                    guard let collectionSongs = await LibraryFolderCatalogSongs.appleMusicSongs(
+                        collectionSnapshot, scope: .visible, reader: catalogReader
+                    ) else { return nil }
+                    let collections = collectionSnapshot.collections(availableSongs: collectionSongs)
+                    var configured: [LibraryFolderSourceDescriptor] = []
+                    configured.reserveCapacity(descriptors.count)
+                    for descriptor in descriptors {
+                        guard let provider = providers[descriptor.sourceID] else {
+                            configured.append(descriptor)
+                            continue
+                        }
+                        guard let attached = descriptor.attachingProviderHierarchy(
+                            syncIndex: provider.items,
+                            rootDisplayNames: provider.rootNames,
+                            usesIndexedRoots: provider.indexedRoots,
+                            isCancelled: { Task.isCancelled }
+                        ) else { return nil }
+                        configured.append(attached)
+                    }
+                    let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
+                    let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
+                    return try await catalogReader.folderIndex { [configured] catalog, isCancelled in
+                        try LibraryFolderIndexBuilder.build(
+                            sources: configured,
+                            catalog: LibraryFolderCatalogInput(
+                                catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
+                            ),
+                            unlistedSource: { sourceID in
+                                LibraryFolderUnlistedSource.descriptor(
+                                    sourceID: sourceID, appleMusicName: appleMusicName, genericName: sourceName
+                                )
+                            },
+                            memorySongs: memorySongs,
+                            virtualCollections: collections,
+                            spokenWordSongIDs: spokenWordSongIDs,
+                            isCancelled: isCancelled
+                        )
+                    }
+                }()
+                guard !Task.isCancelled, let index else { return nil }
                 let prewarmed = HomeFolderCoverPrewarm.covers(
                     for: index, catalog: coverCatalog, pins: pins
                 ) { Task.isCancelled }
@@ -732,8 +843,15 @@ struct HomeDiscoveryObserver: View {
         } onCancel: {
             task.cancel()
         }
-        guard !Task.isCancelled, self.request == request,
-              case let (builtIndex, prewarmed, resolvedPins)? = built else { return }
+        guard !Task.isCancelled,
+              scenePhase == .active || Self.isApplicationForegroundActive,
+              self.request == request,
+              case let (builtIndex, prewarmed, resolvedPins)? = built else {
+            if let built {
+                Task.detached(priority: .utility) { withExtendedLifetime(built) {} }
+            }
+            return
+        }
         if canUseCachedIndex {
             HomeDiscoveryFolderIndexCache.shared.store(
                 builtIndex,
@@ -778,7 +896,12 @@ struct HomeDiscoveryObserver: View {
             task.cancel()
         }
         // 取消或请求换了也算处理过：调用方别再拿过期的输入去建一份。
-        guard !Task.isCancelled, self.request == request else { return true }
+        guard !Task.isCancelled,
+              scenePhase == .active || Self.isApplicationForegroundActive,
+              self.request == request else {
+            Task.detached(priority: .utility) { withExtendedLifetime((cachedIndex, prewarmed, resolvedPins)) {} }
+            return true
+        }
         publish(
             cachedIndex,
             prewarmed: prewarmed,
@@ -833,5 +956,13 @@ struct HomeDiscoveryObserver: View {
         }
         model.handledMetadataToken = patchedMetadataToken
         pendingMetadataIDs.removeAll()
+    }
+
+    private static var isApplicationForegroundActive: Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.applicationState == .active
+        #else
+        false
+        #endif
     }
 }

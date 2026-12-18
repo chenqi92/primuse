@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import PrimuseKit
 
@@ -112,5 +113,58 @@ struct LibraryCatalogStoredLevelQueriesTests {
         #expect(try catalog.albumIDsWithSongs(among: ["a", "b"]) == ["a"])
         try catalog.apply(upserts: [], deletingIDs: ["two"])
         #expect(try catalog.albumIDsWithSongs(among: ["a", "b"]).isEmpty)
+    }
+
+    @Test("userEditedSongIDs searches the covering partial index song_userEdited and rebuilds it in the background")
+    func userEditedQueryUsesCoveringPartialIndex() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var batch = (0..<80).map { song("plain-\($0)", album: "a", source: $0.isMultiple(of: 2) ? "source-a" : "source-b") }
+        batch.append(song("edited-1", album: "a", edited: true))
+        batch.append(song("edited-2", album: "b", edited: true, source: "source-b"))
+        try catalog.apply(upserts: batch)
+
+        final class Statements: @unchecked Sendable {
+            private let lock = NSLock()
+            private var seen: [String] = []
+            func append(_ sql: String) { lock.withLock { seen.append(sql) } }
+            var all: [String] { lock.withLock { seen } }
+        }
+
+        func plan(at path: String) throws -> String {
+            let statements = Statements()
+            SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+                statements.append(sql)
+            })
+            defer { SlowStatementLogTesting.uninstall() }
+            let traced = try LibraryCatalog(path: path)
+            defer { traced.close() }
+            #expect(try traced.userEditedSongIDs() == ["edited-1", "edited-2"])
+            let query = try #require(statements.all.first { $0.contains("SELECT id FROM song WHERE") })
+            return try traced.pool.read { db in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(query)")
+                    .map { $0["detail"] as String }
+                    .joined(separator: " | ")
+            }
+        }
+
+        let withIndex = try plan(at: temporary.path)
+        #expect(withIndex.contains("USING COVERING INDEX song_userEdited"), "plan: \(withIndex)")
+
+        try catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX \(LibraryCatalogSchema.userEditedIndexName)")
+            try LibraryCatalog.removeMeta(LibraryCatalog.MetaKey.sortIndexesPending, in: db)
+        }
+        let withoutIndex = try plan(at: temporary.path)
+        #expect(!withoutIndex.contains(LibraryCatalogSchema.userEditedIndexName), "plan: \(withoutIndex)")
+        catalog.close()
+
+        let reopened = try LibraryCatalog(path: temporary.path)
+        defer { reopened.close() }
+        #expect(try reopened.hasPendingSortIndexes())
+        var built: [String] = []
+        #expect(try reopened.buildPendingSortIndexes(onIndexBuilt: { built.append($0.name) }))
+        #expect(built == [LibraryCatalogSchema.userEditedIndexName])
+        #expect(try reopened.userEditedSongIDs() == ["edited-1", "edited-2"])
     }
 }

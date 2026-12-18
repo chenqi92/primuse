@@ -959,14 +959,17 @@ final class BackgroundLibraryMaintenanceCoordinator {
     static let shared = BackgroundLibraryMaintenanceCoordinator()
 
     private let isApplicationInBackground: @MainActor () -> Bool
+    private let isPlaybackActive: @MainActor () -> Bool
     private var searchIndexTask: Task<Void, Never>?
     private var cacheCleanupTask: Task<Void, Never>?
     private var sceneSettleTask: Task<Void, Never>?
 
-    init(isApplicationInBackground: @escaping @MainActor () -> Bool = {
-        UIApplication.shared.applicationState == .background
-    }) {
+    init(
+        isApplicationInBackground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .background },
+        isPlaybackActive: @escaping @MainActor () -> Bool = { AppServices.shared.playerService.isPlaybackActive }
+    ) {
         self.isApplicationInBackground = isApplicationInBackground
+        self.isPlaybackActive = isPlaybackActive
     }
 
     /// Runs `work` once UIKit has had `delay` to commit the background
@@ -979,13 +982,8 @@ final class BackgroundLibraryMaintenanceCoordinator {
     ) {
         sceneSettleTask?.cancel()
         sceneSettleTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, let self,
-                  self.isApplicationInBackground() else { return }
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self, self.isApplicationInBackground() else { return }
             self.sceneSettleTask = nil
             await work()
         }
@@ -994,14 +992,15 @@ final class BackgroundLibraryMaintenanceCoordinator {
     func sceneDidEnterBackground(library: MusicLibrary) {
         cancelMaintenance()
         if LibrarySearchIndex.hasPendingPreparation {
-            searchIndexTask = Task(priority: .utility) { @MainActor [weak library, timer = MusicLibrary.BackgroundMaintenanceTimer(delay: .seconds(3))] in
-                do {
-                    try await Task.sleep(for: timer.delay)
-                } catch {
-                    return
-                }
+            searchIndexTask = Task(priority: .utility) { @MainActor [weak self, weak library, timer = MusicLibrary.BackgroundMaintenanceTimer(delay: .seconds(3))] in
+                do { try await Task.sleep(for: timer.delay) } catch { return }
                 guard !Task.isCancelled, let library else { return }
                 await library.prepareSearchIndexIfNeeded(timer: timer)
+                guard !Task.isCancelled, let self, self.isApplicationInBackground(), !self.isPlaybackActive() else { return }
+                await library.releaseDatabaseMemoryAndWait()
+                await LibrarySearchIndex.shared.releaseReadCaches()
+                guard !Task.isCancelled, self.isApplicationInBackground(), !self.isPlaybackActive() else { return }
+                await MusicLibrary.returnFreedMemoryToSystem()
             }
         }
         if ScheduledFileMaintenance.isDue() {

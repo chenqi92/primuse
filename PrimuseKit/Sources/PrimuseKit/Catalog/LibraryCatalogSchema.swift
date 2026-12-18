@@ -474,11 +474,27 @@ enum LibraryCatalogSchema {
         name: "album_bullet", sql: "CREATE INDEX IF NOT EXISTS album_bullet ON album(key) WHERE \(bulletArtistTerm)"
     )
 
+    /// 用户手改标记(`flags & 32 != 0`)的部分覆盖索引:只收被手改过的极少数行,`userEditedSongIDs()` 直接走覆盖索引,
+    /// 不扫整张歌曲表。没有本地化比较,不进 `localizedIndexes`。
+    static let userEditedIndexName = "song_userEdited"
+    static let userEditedIndex = (
+        name: userEditedIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS song_userEdited ON song(id, flags) WHERE (flags & \(LibraryCatalogSongFlags.userEdited)) != 0"
+    )
+
+    /// 服务器记下了播放次数(`serverPlayCount > 0`)的部分索引:给 `serverCountedShuffleCandidates()` 按范围筛选并覆盖
+    /// `sourceKey`、`kind`、`serverPlayCount` 与隐含的 `rowid`,避免整表扫描。没有本地化比较,不进 `localizedIndexes`。
+    static let serverPlayCountIndexName = "song_serverPlayCount"
+    static let serverPlayCountIndex = (
+        name: serverPlayCountIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS song_serverPlayCount ON song(sourceKey, kind, serverPlayCount) WHERE serverPlayCount > 0"
+    )
+
     /// 「普通的后台索引」:没有本地化比较,不验证、不隔离、不重验;旧目录打开时不建(要整表扫一遍),
     /// 记成待建,由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前对应的查询照旧答,结果一样。
     static let plainBackgroundIndexes: [(name: String, sql: String)] = [
         musicVideoIndex, sourceFlagsIndex, kindRowidIndex, albumTitleKeyIndex, artistNameKeyIndex,
-        albumArtistIndex, bulletArtistIndex,
+        albumArtistIndex, bulletArtistIndex, userEditedIndex, serverPlayCountIndex,
     ]
     static let plainBackgroundIndexNames: Set<String> = Set(plainBackgroundIndexes.map(\.name))
 

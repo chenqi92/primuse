@@ -8,17 +8,17 @@ public enum LibraryScale {
     /// 结果截到这个数。
     public static let maxMaterializedRows = 5_000
     /// 行缓存(`LibraryRowCache`)默认容量。
-    public static let rowCacheCapacity = 3_000
+    public static let rowCacheCapacity = 6_000
     /// 每批导入、每批派生维护处理的行数。
     public static let importBatchSize = 2_000
     /// 读连接数上限(§4.1)。
-    public static let maximumReaderCount = 2
+    public static let maximumReaderCount = 4
     /// 每个连接的页缓存上限(KiB, 写成负数给 `PRAGMA cache_size`)。
-    public static let connectionCacheKiB = 4_096
+    public static let connectionCacheKiB = 12_288
     /// 按 id 读一行专用的那个连接的页缓存上限(KiB):只走主键与 id 索引,用不着多少页。
-    public static let pointReaderCacheKiB = 1_024
+    public static let pointReaderCacheKiB = 6_144
     /// 映射读的上限:干净的映射页不计入 footprint。
-    public static let mmapSize = 256 * 1_024 * 1_024
+    public static let mmapSize = 512 * 1_024 * 1_024
 }
 
 /// 运行时守卫:物化超过上限时 DEBUG 断言, Release 每个调用点只记一次日志。

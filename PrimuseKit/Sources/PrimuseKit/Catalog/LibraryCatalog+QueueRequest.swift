@@ -215,7 +215,7 @@ extension LibraryCatalogVersionRead {
                                 OR instr(s.artistName, char(65533)) > 0
                                 OR instr(s.artistID, char(65533)) > 0) THEN s.extra END
                 FROM song s JOIN source ON source.key = s.sourceKey
-                WHERE s.serverPlayCount > 0 AND \(scopeSQL) ORDER BY s.rowid
+                WHERE s.serverPlayCount > 0 AND \(scopeSQL) ORDER BY +s.rowid
                 """,
             arguments: arguments
         )

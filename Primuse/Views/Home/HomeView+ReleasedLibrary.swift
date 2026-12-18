@@ -185,17 +185,15 @@ extension HomeView {
             let right = latestDates[rhs] ?? .distantPast
             return left == right ? lhs < rhs : left > right
         }
-        // 排在前面的可能是有声书、播客这类不算可见专辑的;取不够就多看一段。
-        var prefixCount = min(ordered.count, max(limit * 2, limit + 16))
+        // 排在前面的可能是有声书、播客这类不算可见专辑的；按 id 主键逐张精取，取够即停，
+        // 不再调 `albumKeys(visibleOnly: true)` 全量拉取十万张专辑键。
         var albums: [Album] = []
-        while true {
-            let wanted = Set(ordered.prefix(prefixCount))
-            let byID = try Self.visibleAlbumsByID(wanted, in: catalog)
-            albums = ordered.prefix(prefixCount).compactMap { byID[$0] }
-            if albums.count >= limit || prefixCount >= ordered.count { break }
-            prefixCount = min(ordered.count, prefixCount * 4)
+        albums.reserveCapacity(min(limit, ordered.count))
+        for albumID in ordered {
+            guard let album = try catalog.visibleAlbum(id: albumID) else { continue }
+            albums.append(album)
+            if albums.count >= limit { break }
         }
-        albums = Array(albums.prefix(limit))
 
         // 封面歌:这张专辑可见的歌里按库内顺序看,先有封面的、再任意一首,按曲号、标题挑最前的。
         return try albums.map { album in
@@ -219,22 +217,5 @@ extension HomeView {
             }
             return HomeAlbumTile(album: album, artworkSong: firstCoveredSong ?? firstSong)
         }
-    }
-
-    /// 按 id 找可见专辑(目录按专辑键分批物化,找齐就停)。
-    nonisolated private static func visibleAlbumsByID(_ wanted: Set<String>, in catalog: LibraryCatalog) throws -> [String: Album] {
-        guard !wanted.isEmpty else { return [:] }
-        let keys = try catalog.albumKeys(visibleOnly: true).keys
-        var byID: [String: Album] = [:]
-        var start = 0
-        while start < keys.count, byID.count < wanted.count {
-            let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
-            for album in try catalog.albums(keys: keys[start..<end], visibleCounts: true)
-            where wanted.contains(album.id) && byID[album.id] == nil {
-                byID[album.id] = album
-            }
-            start = end
-        }
-        return byID
     }
 }

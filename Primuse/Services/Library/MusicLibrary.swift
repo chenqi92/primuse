@@ -14296,7 +14296,7 @@ extension LibraryGroupingReference.DerivedIDMemo {
 /// 模型不在内存里时按 id 取过的专辑、艺人(含「没有」)。目录每变一次(主线程上的修订号)整份作废;
 /// 各至多 `limit` 项,满了就清空重来。
 struct CatalogCollectionLookups {
-    static let limit = 512
+    static let limit = 4_096
     private var albumRevision: UInt64?
     private var artistRevision: UInt64?
     private var albums: [String: Album?] = [:]

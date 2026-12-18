@@ -357,8 +357,8 @@ public enum DecodedImageCacheBudget {
 
     public static func foregroundLimit(for cache: Cache, isTV: Bool = false) -> Int {
         switch cache {
-        case .artworkViews: 64 * mebibyte
-        case .imageCache: 50 * mebibyte
+        case .artworkViews: 128 * mebibyte
+        case .imageCache: 80 * mebibyte
         case .playerBackdrop: (isTV ? 32 : 96) * mebibyte
         case .animatedArtwork: 48 * mebibyte
         case .scrapeReview: 32 * mebibyte

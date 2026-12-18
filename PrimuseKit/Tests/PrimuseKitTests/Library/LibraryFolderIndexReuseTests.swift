@@ -209,4 +209,111 @@ struct LibraryFolderIndexReuseTests {
         #expect(lookup.canonicalPath(for: "/sharedmusic/new", fallback: "/SharedMusic/New") == "/SharedMusic/New")
         #expect(lookup.canonicalPath(for: "") == "/")
     }
+
+    @Test("Directory-only provider hierarchy resolves direct-key, mismatch-key, fallback-root, and duplicate-path files")
+    func syncBackedProviderHierarchyResolvesFilesWithoutMaterializingAudioRows() throws {
+        // 1. Key != path (Navidrome/115 style), plus duplicate path tie-break & dir-beats-file collision.
+        let mismatchedSync = SourceSyncIndex([
+            "dir-root": SourceSyncIndexedItem(
+                stableKey: "dir-root", path: "folder-root", displayName: "Library",
+                parentPath: nil, isDirectory: true, size: 0, modifiedDate: nil, revision: nil
+            ),
+            "dir-sub": SourceSyncIndexedItem(
+                stableKey: "dir-sub", path: "folder-sub", displayName: "Albums",
+                parentPath: "folder-root", isDirectory: true, size: 0, modifiedDate: nil, revision: nil
+            ),
+            "dir-shadow": SourceSyncIndexedItem(
+                stableKey: "dir-shadow", path: "shared-id", displayName: "Subdir",
+                parentPath: "folder-root", isDirectory: true, size: 0, modifiedDate: nil, revision: nil
+            ),
+            "hierarchy-song:s1": SourceSyncIndexedItem(
+                stableKey: "hierarchy-song:s1", path: "/songs/1.flac", displayName: "01.flac",
+                parentPath: "folder-sub", isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+            ),
+            "hierarchy-song:dup-a": SourceSyncIndexedItem(
+                stableKey: "hierarchy-song:dup-a", path: "/songs/dup.flac", displayName: "B.flac",
+                parentPath: "folder-root", isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+            ),
+            "hierarchy-song:dup-b": SourceSyncIndexedItem(
+                stableKey: "hierarchy-song:dup-b", path: "/songs/dup.flac", displayName: "A.flac",
+                parentPath: "folder-sub", isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+            ),
+            "hierarchy-song:file-shadow": SourceSyncIndexedItem(
+                stableKey: "hierarchy-song:file-shadow", path: "shared-id", displayName: "Shadow",
+                parentPath: "folder-sub", isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+            ),
+        ])
+        let base = LibraryFolderSourceDescriptor(
+            sourceID: "srv", displayName: "Server", scanRoots: ["root"], pathSemantics: .opaque
+        )
+        let attached = base.attachingProviderHierarchy(
+            syncIndex: mismatchedSync, rootDisplayNames: [:], usesIndexedRoots: true
+        )
+        let hierarchy = try #require(attached.providerHierarchy)
+        #expect(hierarchy.items.count == 3)
+        #expect(hierarchy.items.allSatisfy { $0.isDirectory })
+
+        let songs = [
+            Song(id: "s1", title: "One", fileFormat: .flac, filePath: "/songs/1.flac", sourceID: "srv"),
+            Song(id: "s2", title: "Dup", fileFormat: .flac, filePath: "/songs/dup.flac", sourceID: "srv"),
+            Song(id: "s3", title: "Shadow", fileFormat: .flac, filePath: "shared-id", sourceID: "srv"),
+        ]
+        let built = LibraryFolderIndexBuilder.build(sources: [attached], songs: songs)
+        let subID = LibraryFolderNodeID(sourceID: "srv", kind: .folder, normalizedRelativePath: "folder-sub")
+        let uncatID = LibraryFolderNodeID(sourceID: "srv", kind: .uncategorized, normalizedRelativePath: "")
+        #expect(Set(built.directSongIDs(in: subID)) == ["s1", "s2"])
+        #expect(built.directSongIDs(in: uncatID) == ["s3"])
+        #expect(attached.placementNodeID(for: songs[0]) == subID)
+        #expect(attached.placementNodeID(for: songs[1]) == subID)
+        #expect(attached.placementNodeID(for: songs[2]) == uncatID)
+
+        // 2. Key == path fast path with fallbackRoot (scanRoots = ["/"], file with parentPath == nil).
+        let directSync = SourceSyncIndex([
+            "file-at-root": SourceSyncIndexedItem(
+                stableKey: "file-at-root", path: "file-at-root", displayName: "Root.flac",
+                parentPath: nil, isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+            ),
+        ])
+        let driveBase = LibraryFolderSourceDescriptor(
+            sourceID: "drv", displayName: "Drive", scanRoots: ["/"], pathSemantics: .opaque
+        )
+        let attachedDrive = driveBase.attachingProviderHierarchy(
+            syncIndex: directSync, rootDisplayNames: [:], usesIndexedRoots: true
+        )
+        let rootSong = Song(id: "r1", title: "Root", fileFormat: .flac, filePath: "file-at-root", sourceID: "drv")
+        let builtDrive = LibraryFolderIndexBuilder.build(sources: [attachedDrive], songs: [rootSong])
+        let rootNodeID = LibraryFolderNodeID(sourceID: "drv", kind: .scanRoot, normalizedRelativePath: "/")
+        #expect(builtDrive.directSongIDs(in: rootNodeID) == ["r1"])
+        #expect(attachedDrive.placementNodeID(for: rootSong) == rootNodeID)
+
+        // 3. ReuseKey & ProviderHierarchy Hashable equality across independent copies vs file parent changes.
+        let copySync = SourceSyncIndex(Dictionary(uniqueKeysWithValues: mismatchedSync.map { ($0, $1) }))
+        var mutatedSync = copySync
+        mutatedSync["hierarchy-song:s1"] = SourceSyncIndexedItem(
+            stableKey: "hierarchy-song:s1", path: "/songs/1.flac", displayName: "01.flac",
+            parentPath: "folder-root", isDirectory: false, size: 100, modifiedDate: nil, revision: nil
+        )
+        let attachedCopy = base.attachingProviderHierarchy(
+            syncIndex: copySync, rootDisplayNames: [:], usesIndexedRoots: true
+        )
+        let attachedMutated = base.attachingProviderHierarchy(
+            syncIndex: mutatedSync, rootDisplayNames: [:], usesIndexedRoots: true
+        )
+        let reuseToken = UUID()
+        let keyA = LibraryFolderIndexReuseKey(
+            songsRevision: 1, collectionRevision: 1, replacementToken: reuseToken,
+            virtualCollectionRevision: 1, hierarchyRevision: 1, sources: [attached]
+        )
+        let keyCopy = LibraryFolderIndexReuseKey(
+            songsRevision: 1, collectionRevision: 1, replacementToken: reuseToken,
+            virtualCollectionRevision: 1, hierarchyRevision: 1, sources: [attachedCopy]
+        )
+        let keyMutated = LibraryFolderIndexReuseKey(
+            songsRevision: 1, collectionRevision: 1, replacementToken: reuseToken,
+            virtualCollectionRevision: 1, hierarchyRevision: 1, sources: [attachedMutated]
+        )
+        #expect(keyA == keyCopy)
+        #expect(keyA.hashValue == keyCopy.hashValue)
+        #expect(keyA != keyMutated)
+    }
 }

@@ -52,16 +52,29 @@ public struct LibraryFolderProviderItemDescriptor: Hashable, Sendable {
     }
 }
 
-public struct LibraryFolderProviderHierarchy: Hashable, Sendable {
+public struct LibraryFolderProviderHierarchy: Sendable {
     public let roots: [LibraryFolderProviderRootDescriptor]
     public let items: [LibraryFolderProviderItemDescriptor]
+    let syncIndex: SourceSyncIndex?
+    let pathSemantics: LibraryFolderPathSemantics
 
     public init(
         roots: [LibraryFolderProviderRootDescriptor],
         items: [LibraryFolderProviderItemDescriptor]
     ) {
+        self.init(roots: roots, items: items, syncIndex: nil, pathSemantics: .opaque)
+    }
+
+    init(
+        roots: [LibraryFolderProviderRootDescriptor],
+        items: [LibraryFolderProviderItemDescriptor],
+        syncIndex: SourceSyncIndex?,
+        pathSemantics: LibraryFolderPathSemantics
+    ) {
         self.roots = roots
         self.items = items
+        self.syncIndex = syncIndex
+        self.pathSemantics = pathSemantics
     }
 }
 
@@ -153,15 +166,15 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
         }
         var items: [LibraryFolderProviderItemDescriptor] = []
         var indexedRoots: [LibraryFolderProviderItemDescriptor] = []
-        for (position, item) in syncIndex.values.enumerated() {
+        for (position, item) in syncIndex.directoryItems.enumerated() {
             if position.isMultiple(of: 256), isCancelled() { return nil }
             let trimmed = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = trimmed?.isEmpty == false ? trimmed : pathFallback(item.path)
             let descriptor = LibraryFolderProviderItemDescriptor(
-                path: item.path, displayName: name, parentPath: item.parentPath, isDirectory: item.isDirectory
+                path: item.path, displayName: name, parentPath: item.parentPath, isDirectory: true
             )
             items.append(descriptor)
-            if item.isDirectory, item.parentPath == nil { indexedRoots.append(descriptor) }
+            if item.parentPath == nil { indexedRoots.append(descriptor) }
         }
         indexedRoots.sort { lhs, rhs in
             let lhsName = lhs.displayName ?? lhs.path
@@ -172,7 +185,6 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
         guard !isCancelled() else { return nil }
         items.sort {
             if $0.path == $1.path {
-                if $0.isDirectory != $1.isDirectory { return $0.isDirectory && !$1.isDirectory }
                 let lhsNamed = $0.displayName?.isEmpty == false
                 let rhsNamed = $1.displayName?.isEmpty == false
                 if lhsNamed != rhsNamed { return lhsNamed }
@@ -196,7 +208,9 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
                 : (storedName?.isEmpty == false ? storedName : pathFallback(path))
             return LibraryFolderProviderRootDescriptor(path: path, displayName: displayName)
         }
-        return withProviderHierarchy(LibraryFolderProviderHierarchy(roots: roots, items: items))
+        return withProviderHierarchy(LibraryFolderProviderHierarchy(
+            roots: roots, items: items, syncIndex: syncIndex, pathSemantics: pathSemantics
+        ))
     }
 
     private static func safeDisplayName(_ rawValue: String, fallback: String) -> String {
@@ -719,100 +733,12 @@ public struct LibraryFolderNodeID: Hashable, Sendable {
     }
 }
 
-private struct LibraryFolderProviderPlacement {
-    let root: LibraryFolderProviderRootDescriptor
-    let folders: [LibraryFolderProviderItemDescriptor]
-}
-
-private struct LibraryFolderProviderHierarchyResolver {
-    let roots: [LibraryFolderProviderRootDescriptor]
-
-    private let rootByPath: [String: LibraryFolderProviderRootDescriptor]
-    private let itemByPath: [String: LibraryFolderProviderItemDescriptor]
-    private let fallbackRoot: LibraryFolderProviderRootDescriptor?
-
-    init(_ hierarchy: LibraryFolderProviderHierarchy) {
-        var seenRoots = Set<String>()
-        let roots = hierarchy.roots.filter { seenRoots.insert($0.path).inserted }
-        self.roots = roots
-        self.rootByPath = Dictionary(
-            roots.map { ($0.path, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        self.itemByPath = Dictionary(
-            hierarchy.items.map { ($0.path, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        self.fallbackRoot = roots.count == 1 && Self.isRootAlias(roots[0].path)
-            ? roots[0]
-            : nil
-    }
-
-    func placement(for itemPath: String) -> LibraryFolderProviderPlacement? {
-        guard let item = itemByPath[itemPath], !item.isDirectory else { return nil }
-
-        var current = item.parentPath
-        var reversedFolders: [LibraryFolderProviderItemDescriptor] = []
-        var visited = Set<String>()
-
-        for _ in 0..<256 {
-            guard let currentPath = current, !currentPath.isEmpty else {
-                guard let fallbackRoot else { return nil }
-                return LibraryFolderProviderPlacement(
-                    root: fallbackRoot,
-                    folders: Array(reversedFolders.reversed())
-                )
-            }
-            guard visited.insert(currentPath).inserted else { return nil }
-            if let root = rootByPath[currentPath] {
-                return LibraryFolderProviderPlacement(
-                    root: root,
-                    folders: Array(reversedFolders.reversed())
-                )
-            }
-            guard let folder = itemByPath[currentPath], folder.isDirectory else {
-                guard let fallbackRoot else { return nil }
-                return LibraryFolderProviderPlacement(
-                    root: fallbackRoot,
-                    folders: Array(reversedFolders.reversed())
-                )
-            }
-            reversedFolders.append(folder)
-            current = folder.parentPath
-        }
-        return nil
-    }
-
-    func nodeID(
-        sourceID: String,
-        for itemPath: String
-    ) -> LibraryFolderNodeID? {
-        guard let placement = placement(for: itemPath) else { return nil }
-        if let folder = placement.folders.last {
-            return LibraryFolderNodeID(
-                sourceID: sourceID,
-                kind: .folder,
-                normalizedRelativePath: folder.path
-            )
-        }
-        return LibraryFolderNodeID(
-            sourceID: sourceID,
-            kind: .scanRoot,
-            normalizedRelativePath: placement.root.path
-        )
-    }
-
-    private static func isRootAlias(_ path: String) -> Bool {
-        let value = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty || value == "/" || value.caseInsensitiveCompare("root") == .orderedSame
-    }
-}
-
 public extension LibraryFolderSourceDescriptor {
     func placementNodeID(for song: Song) -> LibraryFolderNodeID? {
         guard isEnabled, song.sourceID == sourceID else { return nil }
         if let providerHierarchy {
-            if let id = LibraryFolderProviderHierarchyResolver(providerHierarchy).nodeID(sourceID: sourceID, for: song.filePath) { return id }
+            let resolver = LibraryFolderProviderHierarchyResolver(providerHierarchy, singleLookup: true)
+            if let id = resolver.nodeID(sourceID: sourceID, for: song.filePath) { return id }
             if pathSemantics == .opaque {
                 return LibraryFolderNodeID(sourceID: sourceID, kind: .uncategorized, normalizedRelativePath: "")
             }
@@ -1392,9 +1318,9 @@ public enum LibraryFolderIndexBuilder {
             semantics: source.pathSemantics,
             encoding: source.pathEncoding
         )
-        let providerResolver = source.providerHierarchy.map(
-            LibraryFolderProviderHierarchyResolver.init
-        )
+        let providerResolver = source.providerHierarchy.map {
+            LibraryFolderProviderHierarchyResolver($0)
+        }
 
         let usesVirtualCollections = virtualCollections.contains { $0.kind == .librarySongs }
 
@@ -1908,7 +1834,7 @@ extension LibraryFolderIndexBuilder {
                 )
                 continue
             }
-            let build = builds[sourceID] ?? CatalogSourceBuild(source: source)
+            let build = builds.removeValue(forKey: sourceID) ?? CatalogSourceBuild(source: source)
             partitions[sourceID] = try build.finish(
                 input: input,
                 catalogSourceIDs: catalogSourceIDs,
@@ -1922,7 +1848,7 @@ extension LibraryFolderIndexBuilder {
     fileprivate final class CatalogSourceBuild {
         let source: LibraryFolderSourceDescriptor
         let policy: LibraryFolderPathPolicy
-        let providerResolver: LibraryFolderProviderHierarchyResolver?
+        var providerResolver: LibraryFolderProviderHierarchyResolver?
         let plainNames: LibraryFolderPlainFileNameRule?
         let sourceNodeID: LibraryFolderNodeID
         let sourceAccumulator: LibraryFolderNodeAccumulator
@@ -1943,7 +1869,7 @@ extension LibraryFolderIndexBuilder {
                 semantics: source.pathSemantics,
                 encoding: source.pathEncoding
             )
-            providerResolver = source.providerHierarchy.map(LibraryFolderProviderHierarchyResolver.init)
+            providerResolver = source.providerHierarchy.map { LibraryFolderProviderHierarchyResolver($0) }
             plainNames = providerResolver == nil && policy.semantics == .hierarchical && !policy.scanRoots.isEmpty
                 ? LibraryFolderPlainFileNameRule(policy: policy)
                 : nil
@@ -2011,6 +1937,8 @@ extension LibraryFolderIndexBuilder {
             catalogSourceIDs: Set<String>,
             isCancelled: () -> Bool
         ) throws -> LibraryFolderSourcePartition {
+            providerResolver = nil
+            folderPlacements.removeAll(keepingCapacity: false)
             // A directory is usually one album: keep its songs in track order
             // so browsing and playing it reads 1, 2, 3 rather than scan order.
             var direct: [LibraryFolderNodeID: ContiguousArray<Int32>] = [:]

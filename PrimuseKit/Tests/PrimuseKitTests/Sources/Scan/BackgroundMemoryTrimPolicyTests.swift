@@ -108,10 +108,10 @@ struct SongModelReleasePolicyTests {
 struct DecodedImageCacheBudgetTests {
     private let mebibyte = 1_024 * 1_024
 
-    @Test("Foreground limits are the caches' original limits")
+    @Test("Foreground limits are the caches' foreground budgets")
     func foregroundKeepsOriginalLimits() {
-        #expect(DecodedImageCacheBudget.foregroundLimit(for: .artworkViews) == 64 * mebibyte)
-        #expect(DecodedImageCacheBudget.foregroundLimit(for: .imageCache) == 50 * mebibyte)
+        #expect(DecodedImageCacheBudget.foregroundLimit(for: .artworkViews) == 128 * mebibyte)
+        #expect(DecodedImageCacheBudget.foregroundLimit(for: .imageCache) == 80 * mebibyte)
         #expect(DecodedImageCacheBudget.foregroundLimit(for: .playerBackdrop) == 96 * mebibyte)
         #expect(DecodedImageCacheBudget.foregroundLimit(for: .playerBackdrop, isTV: true) == 32 * mebibyte)
         #expect(DecodedImageCacheBudget.foregroundLimit(for: .animatedArtwork) == 48 * mebibyte)

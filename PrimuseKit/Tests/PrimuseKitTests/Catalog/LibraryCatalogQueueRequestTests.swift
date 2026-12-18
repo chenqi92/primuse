@@ -331,4 +331,50 @@ struct LibraryCatalogQueueRequestTests {
             )
         }
     }
+
+    @Test("serverCountedShuffleCandidates uses partial index song_serverPlayCount instead of scanning song")
+    func serverCountedShuffleCandidatesUsesPartialIndex() throws {
+        let (temporary, _, _) = try Self.fixture(seed: 972)
+        let catalog = temporary.catalog
+
+        let statements = CapturedStatements()
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+            statements.append(sql)
+        })
+        defer { SlowStatementLogTesting.uninstall() }
+
+        let traced = try LibraryCatalog(path: temporary.path)
+        defer { traced.close() }
+        let expected = try traced.readingOneVersion { try $0.serverCountedShuffleCandidates() }.value
+        #expect(!expected.isEmpty)
+
+        let query = try #require(statements.all.first { $0.contains("s.serverPlayCount > 0") })
+        let placeholders = query.filter { $0 == "?" }.count
+        let arguments = StatementArguments(Array(repeating: DatabaseValue.null, count: placeholders))
+        let plan = try traced.pool.read { db in
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(query)", arguments: arguments)
+                .map { $0["detail"] as String }
+        }
+        let description = plan.joined(separator: " | ")
+        #expect(
+            plan.contains { $0.contains("USING INDEX \(LibraryCatalogSchema.serverPlayCountIndexName)") },
+            "expected song_serverPlayCount partial index, got: \(description)"
+        )
+        #expect(!plan.contains { $0 == "SCAN s" || ($0.hasPrefix("SCAN s ") && !$0.contains("USING INDEX")) },
+                "full table scan: \(description)")
+
+        try catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX \(LibraryCatalogSchema.serverPlayCountIndexName)")
+            try LibraryCatalog.removeMeta(LibraryCatalog.MetaKey.sortIndexesPending, in: db)
+        }
+        traced.close()
+        let reopened = try LibraryCatalog(path: temporary.path)
+        defer { reopened.close() }
+        #expect(try reopened.hasPendingSortIndexes())
+        var built: [String] = []
+        #expect(try reopened.buildPendingSortIndexes(onIndexBuilt: { built.append($0.name) }))
+        #expect(built == [LibraryCatalogSchema.serverPlayCountIndexName])
+        let afterRebuild = try reopened.readingOneVersion { try $0.serverCountedShuffleCandidates() }.value
+        #expect(afterRebuild == expected)
+    }
 }

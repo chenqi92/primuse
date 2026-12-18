@@ -1177,7 +1177,7 @@ struct LibraryFolderIndexTests {
         #expect(index.firstSongIDs(in: sourceNode.id, limit: 3, where: { _ in true }, isCancelled: { true }).count <= 3)
     }
 
-    @Test("Provider hierarchy attaches roots by name with trimmed labels and directory-first items")
+    @Test("Provider hierarchy attaches directory items only while resolving files directly from SourceSyncIndex")
     func attachesProviderHierarchyDeterministically() throws {
         func item(_ path: String, name: String?, parent: String?, directory: Bool) -> (String, SourceSyncIndexedItem) {
             (path, SourceSyncIndexedItem(
@@ -1191,16 +1191,13 @@ struct LibraryFolderIndexTests {
             item("f1", name: "song.flac", parent: "id-a", directory: false),
         ]))
         let descriptor = LibraryFolderSourceDescriptor(sourceID: "drive", displayName: "Drive", scanRoots: [], pathSemantics: .opaque)
-        let attached = descriptor.attachingProviderHierarchy(
-            syncIndex: syncIndex, rootDisplayNames: [:], usesIndexedRoots: true
-        )
+        let attached = descriptor.attachingProviderHierarchy(syncIndex: syncIndex, rootDisplayNames: [:], usesIndexedRoots: true)
         let hierarchy = try #require(attached.providerHierarchy)
         #expect(hierarchy.roots.map(\.path) == ["id-a", "id-b"])
         #expect(hierarchy.roots.map(\.displayName) == ["Alpha", "Beta"])
-        #expect(hierarchy.items.map(\.path) == ["f1", "id-a", "id-b"])
-        #expect(descriptor.attachingProviderHierarchy(
-            syncIndex: SourceSyncIndex(), rootDisplayNames: [:], usesIndexedRoots: true
-        ) == descriptor)
+        #expect(hierarchy.items.map(\.path) == ["id-a", "id-b"])
+        #expect(attached.placementNodeID(for: testSong(id: "s1", path: "f1", sourceID: "drive")) == LibraryFolderNodeID(sourceID: "drive", kind: .scanRoot, normalizedRelativePath: "id-a"))
+        #expect(descriptor.attachingProviderHierarchy(syncIndex: SourceSyncIndex(), rootDisplayNames: [:], usesIndexedRoots: true) == descriptor)
     }
 }
 
