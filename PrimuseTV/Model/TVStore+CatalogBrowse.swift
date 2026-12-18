@@ -86,7 +86,10 @@ extension TVStore {
     var spokenWordDisplayTitleLookup: (@Sendable (String) -> String?)? {
         guard library.hasSpokenWordContent,
               let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
+        let spokenIDs = library.spokenWordSongIDs
+        guard !spokenIDs.isEmpty else { return nil }
         return { id in
+            guard spokenIDs.contains(id) else { return nil }
             let placement = try? catalog.bookPlacementAtPoint(songID: id)
             return placement?.kind == .spokenWord ? placement?.displayTitle : nil
         }

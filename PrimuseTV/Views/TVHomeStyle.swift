@@ -186,6 +186,7 @@ private struct TVHomeStylePreview: View {
         .frame(width: 424, height: 236)
         .foregroundStyle(.white)
         .background(backdrop)
+        .drawingGroup()
         .clipShape(.rect(cornerRadius: 14))
         .accessibilityHidden(true)
     }
@@ -532,7 +533,7 @@ struct TVHomeDiscoveryMix: View {
 
             if !ribbon.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 22) {
+                    LazyHStack(spacing: 22) {
                         ForEach(ribbon) { duetRibbonCard($0) }
                     }
                     .padding(.vertical, 14)
@@ -549,7 +550,7 @@ struct TVHomeDiscoveryMix: View {
         VStack(alignment: .leading, spacing: 18) {
             heading
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 24) {
+                LazyHStack(spacing: 24) {
                     ForEach(items.prefix(8)) { item in
                         cameoCard(item)
                     }
@@ -628,22 +629,25 @@ struct TVHomeDiscoveryMix: View {
                 let w = geo.size.width
                 let h = geo.size.height
                 ZStack(alignment: .bottomLeading) {
-                    switch item {
-                    case .album(let album, _):
-                        TVBorderlessArtwork(album: album, width: w, height: h)
-                    case .song(let song, _):
-                        TVBorderlessArtwork(song: song, width: w, height: h)
-                    }
+                    ZStack {
+                        switch item {
+                        case .album(let album, _):
+                            TVBorderlessArtwork(album: album, width: w, height: h)
+                        case .song(let song, _):
+                            TVBorderlessArtwork(song: song, width: w, height: h)
+                        }
 
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.12),
-                            .init(color: .black.opacity(prominent ? 0.34 : 0.42), location: 0.54),
-                            .init(color: .black.opacity(0.92), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.12),
+                                .init(color: .black.opacity(prominent ? 0.34 : 0.42), location: 0.54),
+                                .init(color: .black.opacity(0.92), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .drawingGroup()
 
                     VStack(alignment: .leading, spacing: prominent ? 10 : 6) {
                         if !item.reasonText.isEmpty {
@@ -777,6 +781,7 @@ struct TVHomeDiscoveryMix: View {
             }
             .foregroundStyle(.white)
             .frame(width: 446, height: 214)
+            .drawingGroup()
             .clipShape(.rect(cornerRadius: 22))
         }
     }

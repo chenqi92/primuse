@@ -82,6 +82,28 @@ private struct TVFocusedSpeculativeWarmStartModifier: ViewModifier {
     }
 }
 
+private struct TVLazySpeculativeWarmStartModifier: ViewModifier {
+    @Environment(TVStore.self) private var store
+    let key: String
+    let active: Bool
+    let dwellMilliseconds: Int
+    let resolveSongID: @MainActor (TVStore) -> String?
+
+    func body(content: Content) -> some View {
+        content.task(id: active ? key : nil) {
+            guard active, !key.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(max(120, dwellMilliseconds)))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let songID = resolveSongID(store)
+            await TVSpeculativeWarmStartCoordinator.warmIfAllowed(songID: songID, in: store)
+        }
+    }
+}
+
 extension View {
     func tvSpeculativeWarmStart(
         songID: String?,
@@ -89,6 +111,17 @@ extension View {
         dwellMilliseconds: Int = TVSpeculativeWarmStartPolicy.dwellDurationMilliseconds
     ) -> some View {
         modifier(TVSpeculativeWarmStartModifier(songID: songID, active: active, dwellMilliseconds: dwellMilliseconds))
+    }
+
+    func tvSpeculativeWarmStart(
+        key: String,
+        active: Bool,
+        dwellMilliseconds: Int = TVSpeculativeWarmStartPolicy.dwellDurationMilliseconds,
+        resolveSongID: @escaping @MainActor (TVStore) -> String?
+    ) -> some View {
+        modifier(TVLazySpeculativeWarmStartModifier(
+            key: key, active: active, dwellMilliseconds: dwellMilliseconds, resolveSongID: resolveSongID
+        ))
     }
 
     func tvFocusedSpeculativeWarmStart(

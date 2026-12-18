@@ -15,6 +15,10 @@ final class TVHomeBrowseMemory {
     var recommendationCandidateKey: String?
     // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
     var recommendationCandidates: [Song] = []
+    var cachedDiscoveryKey: String?
+    var cachedMixItems: [TVHomeMixItem] = []
+    var cachedRecAlbumIDs: [String] = []
+    var cachedRecReasons: [String: String] = [:]
 
     /// 换页签回来时不恢复焦点(焦点照旧在顶栏);推荐缓存留着。
     func forget() {
@@ -27,6 +31,10 @@ final class TVHomeBrowseMemory {
         genreCovers.removeAll(keepingCapacity: false)
         recommendationCandidateKey = nil
         recommendationCandidates.removeAll(keepingCapacity: false)
+        cachedDiscoveryKey = nil
+        cachedMixItems.removeAll(keepingCapacity: false)
+        cachedRecAlbumIDs.removeAll(keepingCapacity: false)
+        cachedRecReasons.removeAll(keepingCapacity: false)
     }
 }
 
@@ -121,8 +129,9 @@ struct TVHomeView: View {
         let snap = TVHomeHeroSnapshot.current(store: store)
         let scheme = HomeFreeformWorkspace.decode(layoutRawValue).activeFreeformScheme
         let showsGenres = snap.hasRealLibrary && scheme == nil && homeSections.isShown(.genres)
-        let activePrimaryTint = (homeStyle != .classic ? spotlightTint : nil) ?? snap.hero.tint
-        let activeSecondaryTint = (homeStyle != .classic ? spotlightTint2 : nil) ?? snap.hero.tint2
+        let initialSlide = homeStyle == .charts ? chartsBoard.slides(store: store, fallback: snap).first : nil
+        let activePrimaryTint = (homeStyle != .classic ? (spotlightTint ?? initialSlide?.tint) : nil) ?? snap.hero.tint
+        let activeSecondaryTint = (homeStyle != .classic ? (spotlightTint2 ?? initialSlide?.tint2) : nil) ?? snap.hero.tint2
         ZStack {
             TVColor.bg.ignoresSafeArea()
             ZStack {
@@ -342,17 +351,10 @@ struct TVHomeView: View {
 
     private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
-        let mixItems = resolvedDiscoveryItems(snap: snap)
-        let recAlbumIDs = remote
-            ? (aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys) + recommendationAlbumPool.map(\.albumID)
-            : store.recommended.map(\.id)
-        let recReasons = Dictionary(
-            recAlbumIDs.compactMap { id in
-                let text = recommendedAlbumReason(id)
-                return text.isEmpty ? nil : (id, text)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let feed = cachedModernDiscoveryFeed(snap: snap, remote: remote)
+        let mixItems = feed.mixItems
+        let recAlbumIDs = feed.recAlbumIDs
+        let recReasons = feed.recReasons
 
         return VStack(alignment: .leading, spacing: 26) {
             if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
@@ -375,8 +377,8 @@ struct TVHomeView: View {
                     // 场景切换入口留在紧邻下方的「智能推荐」标题栏，Spotlight 只展示场景眉标，避免上下重复且操作栏折行。
                     chooseScene: nil,
                     onPaletteChange: { primary, secondary in
-                        spotlightTint = primary
-                        spotlightTint2 = secondary
+                        if spotlightTint != primary { spotlightTint = primary }
+                        if spotlightTint2 != secondary { spotlightTint2 = secondary }
                     }
                 )
             }
@@ -386,7 +388,7 @@ struct TVHomeView: View {
                         TVHomeChartsShelf(board: chartsBoard, links: homeLinks)
                         TVHomeTopTenShelf(board: chartsBoard, links: homeLinks)
                     } else {
-                        discoveryMix(expanded: false)
+                        discoveryMix(expanded: false, items: mixItems)
                     }
                 }
                 if snap.hasRealLibrary, let scheme {
@@ -791,9 +793,52 @@ struct TVHomeView: View {
         return resolved
     }
 
-    private func discoveryMix(expanded: Bool, cameo: Bool = false) -> some View {
+    private func cachedModernDiscoveryFeed(
+        snap: TVHomeHeroSnapshot,
+        remote: Bool
+    ) -> (mixItems: [TVHomeMixItem], recAlbumIDs: [String], recReasons: [String: String]) {
+        let aiKeys = remote && !aiRecommendation.isStreaming ? aiRecommendation.orderedAlbumKeys.joined(separator: ",") : ""
+        let candKeys = remote ? recommendationCandidates.map(\.id).joined(separator: ",") : ""
+        let cacheKey = [
+            String(store.libraryBrowseRevision),
+            String(store.recommendationRevision),
+            String(store.albumArtworkPaletteRevision),
+            String(recommendationHistoryRevision),
+            recommendationSceneRawValue,
+            recommendationUnitRawValue,
+            String(remote),
+            String(aiRecommendation.isStreaming),
+            aiKeys,
+            candKeys,
+            aiRecommendation.summaryText ?? "",
+            snap.hero.id,
+        ].joined(separator: "#")
+        if browseMemory.cachedDiscoveryKey == cacheKey, !browseMemory.cachedMixItems.isEmpty {
+            return (browseMemory.cachedMixItems, browseMemory.cachedRecAlbumIDs, browseMemory.cachedRecReasons)
+        }
+        let mix = resolvedDiscoveryItems(snap: snap)
+        let pool = remote ? recommendationAlbumPool : []
+        let albumIDs = remote
+            ? (aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys) + pool.map(\.albumID)
+            : store.recommended.map(\.id)
+        let reasons = Dictionary(
+            albumIDs.compactMap { id -> (String, String)? in
+                let text = aiRecommendation.albumReason(for: id).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? pool.first { $0.albumID == id }?.reason.text ?? ""
+                return text.isEmpty ? nil : (id, text)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        browseMemory.cachedDiscoveryKey = cacheKey
+        browseMemory.cachedMixItems = mix
+        browseMemory.cachedRecAlbumIDs = albumIDs
+        browseMemory.cachedRecReasons = reasons
+        return (mix, albumIDs, reasons)
+    }
+
+    private func discoveryMix(expanded: Bool, cameo: Bool = false, items: [TVHomeMixItem]? = nil) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
-        let resolved = resolvedDiscoveryItems()
+        let resolved = items ?? cachedModernDiscoveryFeed(snap: TVHomeHeroSnapshot.current(store: store), remote: remote).mixItems
         return TVHomeDiscoveryMix(
             expanded: expanded,
             links: homeLinks,

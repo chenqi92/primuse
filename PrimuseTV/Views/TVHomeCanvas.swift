@@ -136,6 +136,7 @@ private struct TVHomeGenreCollageTile: View {
         }
         .foregroundStyle(.white)
         .frame(height: 212)
+        .drawingGroup()
         .clipShape(.rect(cornerRadius: 24))
     }
 

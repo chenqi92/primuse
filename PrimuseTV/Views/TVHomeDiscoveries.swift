@@ -90,21 +90,25 @@ struct TVBorderlessArtwork: View {
 
     @ViewBuilder
     private func artworkContent(width: CGFloat, height: CGFloat) -> some View {
+        let sampledLimit = maxSampleSide ?? min(720, max(width, height))
         if let song {
-            let owner = store.albumOf(song)
+            let palette = album == nil && !song.albumID.isEmpty ? store.artworkPalettes[song.albumID] : nil
+            let fallback = TVLibraryTint.colors(song.albumID.isEmpty ? song.title : song.albumID)
+            let resolvedTint = album?.tint ?? palette.map { TVLibraryTint.color($0.primary) } ?? fallback.0
+            let resolvedTint2 = album?.tint2 ?? palette.map { TVLibraryTint.color($0.secondary) } ?? fallback.1
             TVArtworkView(
                 coverKey: song.albumID,
                 artist: song.artist,
-                album: owner?.title ?? "",
+                album: album?.title ?? "",
                 songID: song.id,
                 coverRef: song.coverRef,
-                tint: owner?.tint ?? TVColor.brand,
-                tint2: owner?.tint2 ?? .black,
-                glyph: owner?.glyph ?? "♪",
+                tint: resolvedTint,
+                tint2: resolvedTint2,
+                glyph: album?.glyph ?? TVLibraryTint.glyph(song.title),
                 size: width,
                 height: height,
                 radius: 0,
-                maxSampleSide: maxSampleSide,
+                maxSampleSide: sampledLimit,
                 onResolutionChange: { resolved in
                     if hasResolvedArtwork != resolved { hasResolvedArtwork = resolved }
                 }
@@ -120,7 +124,7 @@ struct TVBorderlessArtwork: View {
                 size: width,
                 height: height,
                 radius: 0,
-                maxSampleSide: maxSampleSide,
+                maxSampleSide: sampledLimit,
                 onResolutionChange: { resolved in
                     if hasResolvedArtwork != resolved { hasResolvedArtwork = resolved }
                 }
@@ -162,9 +166,19 @@ struct TVHomeChartSlide: Identifiable, Equatable {
     let song: TVSong?
     let album: TVAlbum?
     let artist: TVArtist?
+    let firstSongID: String?
     let tint: Color
     let tint2: Color
     let podium: [PodiumEntry]
+}
+
+struct TVHomeResolvedRankVisual: Equatable {
+    let song: TVSong?
+    let album: TVAlbum?
+    let artist: TVArtist?
+    let firstSongID: String?
+    let tint: Color
+    let tint2: Color
 }
 
 @MainActor
@@ -174,6 +188,10 @@ final class TVHomeChartsBoard {
     var hasManualPeriod = false
     var ranksByCategory: [HomeListeningCategory: [HomeListeningRank]] = [:]
     var loadedSignature: String?
+    @ObservationIgnored var cachedVisualRevisionKey: String?
+    @ObservationIgnored var cachedVisuals: [String: TVHomeResolvedRankVisual] = [:]
+    @ObservationIgnored var cachedSlidesKey: String?
+    @ObservationIgnored var cachedSlides: [TVHomeChartSlide] = []
 
     init() {}
 }
@@ -275,6 +293,10 @@ extension TVHomeChartsBoard {
         }
         ranksByCategory = map
         loadedSignature = "\(period.rawValue)#\(hasManualPeriod)#\(signature)"
+        cachedVisualRevisionKey = nil
+        cachedVisuals.removeAll(keepingCapacity: true)
+        cachedSlidesKey = nil
+        cachedSlides.removeAll(keepingCapacity: true)
     }
 
     func playableSongIDs(for rank: HomeListeningRank, in store: TVStore) -> [String] {
@@ -308,11 +330,21 @@ extension TVHomeChartsBoard {
         return []
     }
 
-    func resolveVisuals(
+    private func ensureVisualCacheValid(in store: TVStore) {
+        let revKey = "\(loadedSignature ?? "")#\(period.rawValue)#\(store.libraryBrowseRevision)#\(store.albumArtworkPaletteRevision)"
+        guard cachedVisualRevisionKey != revKey else { return }
+        cachedVisualRevisionKey = revKey
+        cachedVisuals.removeAll(keepingCapacity: true)
+    }
+
+    func cachedVisual(
         for rank: HomeListeningRank,
         category: HomeListeningCategory,
         in store: TVStore
-    ) -> (song: TVSong?, album: TVAlbum?, artist: TVArtist?, tint: Color, tint2: Color) {
+    ) -> TVHomeResolvedRankVisual {
+        ensureVisualCacheValid(in: store)
+        let cacheKey = "\(category.rawValue)|\(rank.id)|\(rank.artworkSongID ?? "")"
+        if let hit = cachedVisuals[cacheKey] { return hit }
         let repSong = rank.artworkSongID.flatMap { store.song($0) }
             ?? rank.songGroups.lazy.flatMap { $0 }.compactMap { store.song($0) }.first
         let repAlbum = repSong.flatMap { store.albumOf($0) }
@@ -321,18 +353,42 @@ extension TVHomeChartsBoard {
             let key = ArtistIdentityPolicy.groupingKey(rank.title)
             resolvedArtist = store.library.visibleArtist(id: key).map { TVArtistMapper().map($0) }
         }
-        let tint = repAlbum?.tint ?? resolvedArtist?.tint ?? category.stageTint
-        let tint2 = repAlbum?.tint2 ?? resolvedArtist?.tint2 ?? category.stageSecondaryTint
-        return (repSong, repAlbum, resolvedArtist, tint, tint2)
+        let firstPlayable = repSong?.id ?? rank.songGroups.lazy.flatMap { $0 }.first {
+            store.library.visibleSong(id: $0)?.isPlayable == true
+        }
+        let built = TVHomeResolvedRankVisual(
+            song: repSong,
+            album: repAlbum,
+            artist: resolvedArtist,
+            firstSongID: firstPlayable,
+            tint: repAlbum?.tint ?? resolvedArtist?.tint ?? category.stageTint,
+            tint2: repAlbum?.tint2 ?? resolvedArtist?.tint2 ?? category.stageSecondaryTint
+        )
+        cachedVisuals[cacheKey] = built
+        return built
+    }
+
+    func resolveVisuals(
+        for rank: HomeListeningRank,
+        category: HomeListeningCategory,
+        in store: TVStore
+    ) -> (song: TVSong?, album: TVAlbum?, artist: TVArtist?, tint: Color, tint2: Color) {
+        let v = cachedVisual(for: rank, category: category, in: store)
+        return (v.song, v.album, v.artist, v.tint, v.tint2)
     }
 
     func slides(store: TVStore, fallback: TVHomeHeroSnapshot) -> [TVHomeChartSlide] {
+        ensureVisualCacheValid(in: store)
+        let slideCacheKey = "\(cachedVisualRevisionKey ?? "")#\(fallback.hero.id)#\(fallback.displayedSongCount)"
+        if cachedSlidesKey == slideCacheKey, !cachedSlides.isEmpty {
+            return cachedSlides
+        }
         let rangeLabel = Self.rangeTitle(period)
         var result: [TVHomeChartSlide] = []
 
         func makePodium(for category: HomeListeningCategory) -> [TVHomeChartSlide.PodiumEntry] {
             Array(ranks(for: category).prefix(3).enumerated()).map { offset, entry in
-                let visuals = resolveVisuals(for: entry, category: category, in: store)
+                let visuals = cachedVisual(for: entry, category: category, in: store)
                 let badge = Self.movementBadge(for: entry, ordinal: offset + 1)
                 let count = entry.totalSongCount ?? 0
                 let sub: String = switch category {
@@ -363,7 +419,7 @@ extension TVHomeChartsBoard {
         // 1. 三榜各自冠军轮番登台（单曲榜 NO.1 → 专辑榜 NO.1 → 艺人榜 NO.1）
         for category in [HomeListeningCategory.songs, .albums, .artists] {
             guard let champion = ranks(for: category).first else { continue }
-            let visuals = resolveVisuals(for: champion, category: category, in: store)
+            let visuals = cachedVisual(for: champion, category: category, in: store)
             let badge = Self.movementBadge(for: champion, ordinal: 1)
             let championCount = champion.totalSongCount ?? 0
             let subtitle: String = switch category {
@@ -388,6 +444,7 @@ extension TVHomeChartsBoard {
                 song: visuals.song,
                 album: visuals.album,
                 artist: visuals.artist,
+                firstSongID: visuals.firstSongID,
                 tint: visuals.tint,
                 tint2: visuals.tint2,
                 podium: podiums[category] ?? []
@@ -398,7 +455,7 @@ extension TVHomeChartsBoard {
         let extraSongs = ranks(for: .songs).dropFirst().prefix(3)
         for (idx, rank) in extraSongs.enumerated() {
             let ordinal = idx + 2
-            let visuals = resolveVisuals(for: rank, category: .songs, in: store)
+            let visuals = cachedVisual(for: rank, category: .songs, in: store)
             let badge = Self.movementBadge(for: rank, ordinal: ordinal)
             result.append(TVHomeChartSlide(
                 id: "song.\(ordinal).\(rank.id)",
@@ -416,41 +473,46 @@ extension TVHomeChartsBoard {
                 song: visuals.song,
                 album: visuals.album,
                 artist: visuals.artist,
+                firstSongID: visuals.firstSongID,
                 tint: visuals.tint,
                 tint2: visuals.tint2,
                 podium: podiums[.songs] ?? []
             ))
         }
 
+        let builtSlides: [TVHomeChartSlide]
         if !result.isEmpty {
-            return Array(result.prefix(TVHomeRotation.limit))
+            builtSlides = Array(result.prefix(TVHomeRotation.limit))
+        } else {
+            let heroAlbum = fallback.heroAlbum
+            let heroSong = fallback.heroSong
+            builtSlides = [
+                TVHomeChartSlide(
+                    id: "fallback.\(fallback.hero.id)",
+                    category: .songs,
+                    rankID: nil,
+                    ordinal: 1,
+                    eyebrow: PMString("ext.tv.homeStyle.myCharts"),
+                    title: fallback.hero.displayTitle,
+                    subtitle: fallback.hero.artist,
+                    badgeText: fallback.eyebrow,
+                    isHighlightBadge: true,
+                    playCount: 0,
+                    listenedMinutes: 0,
+                    songCount: fallback.displayedSongCount,
+                    song: heroSong,
+                    album: heroAlbum ?? fallback.hero,
+                    artist: nil,
+                    firstSongID: heroSong?.id,
+                    tint: fallback.hero.tint,
+                    tint2: fallback.hero.tint2,
+                    podium: []
+                )
+            ]
         }
-
-        // 尚无播放记录时以曲库代表作兜底，保持无边框巨幕构图不空缺
-        let heroAlbum = fallback.heroAlbum
-        let heroSong = fallback.heroSong
-        return [
-            TVHomeChartSlide(
-                id: "fallback.\(fallback.hero.id)",
-                category: .songs,
-                rankID: nil,
-                ordinal: 1,
-                eyebrow: PMString("ext.tv.homeStyle.myCharts"),
-                title: fallback.hero.displayTitle,
-                subtitle: fallback.hero.artist,
-                badgeText: fallback.eyebrow,
-                isHighlightBadge: true,
-                playCount: 0,
-                listenedMinutes: 0,
-                songCount: fallback.displayedSongCount,
-                song: heroSong,
-                album: heroAlbum ?? fallback.hero,
-                artist: nil,
-                tint: fallback.hero.tint,
-                tint2: fallback.hero.tint2,
-                podium: []
-            )
-        ]
+        cachedSlidesKey = slideCacheKey
+        cachedSlides = builtSlides
+        return builtSlides
     }
 }
 
@@ -562,6 +624,7 @@ struct TVHomeChartsShelf: View {
             .frame(maxWidth: .infinity)
             .frame(height: 318)
             .foregroundStyle(.white)
+            .drawingGroup()
             .clipShape(.rect(cornerRadius: 26))
         }
         .accessibilityIdentifier("tv.home." + id)
@@ -700,7 +763,7 @@ struct TVHomeTopTenShelf: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 34) {
+                    LazyHStack(alignment: .top, spacing: 34) {
                         ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, rank in
                             rankedPoster(rank: rank, ordinal: index + 1)
                         }
@@ -715,7 +778,7 @@ struct TVHomeTopTenShelf: View {
     }
 
     private func rankedPoster(rank: HomeListeningRank, ordinal: Int) -> some View {
-        let visuals = board.resolveVisuals(for: rank, category: .songs, in: store)
+        let visuals = board.cachedVisual(for: rank, category: .songs, in: store)
         let cardW: CGFloat = 228
         let focusID = "chart.top10.\(rank.id)"
         let numberGradient: LinearGradient = switch ordinal {
@@ -743,6 +806,7 @@ struct TVHomeTopTenShelf: View {
                     .lineLimit(1)
                     .fixedSize()
                     .frame(height: 186, alignment: .bottom)
+                    .drawingGroup()
                     .offset(y: 22)
                     .accessibilityHidden(true)
 
@@ -767,7 +831,7 @@ struct TVHomeTopTenShelf: View {
                 .buttonStyle(.card)
                 .modifier(TVExternalFocusModifier(binding: links.focus, id: focusID))
                 .tvSpeculativeWarmStart(
-                    songID: board.playableSongIDs(for: rank, in: store).first,
+                    songID: visuals.firstSongID,
                     active: links.focus.wrappedValue == focusID
                 )
             }

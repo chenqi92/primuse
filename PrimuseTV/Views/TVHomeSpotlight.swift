@@ -58,6 +58,7 @@ struct TVHomeSpotlight: View {
     @State private var pendingMedley: [String]?
     @State private var anchor = Date.now
     @FocusState private var menuFocused: Bool
+    @FocusState private var stageFocus: String?
     @Namespace private var spotlightScope
 
     private struct Dwell: Equatable {
@@ -115,7 +116,7 @@ struct TVHomeSpotlight: View {
             count: candidates.count,
             visible: visible && enabled && phase == .active && !menuFocused,
             automatic: automatic,
-            focus: links.focus.wrappedValue
+            focus: stageFocus
         )
         let dwell = Dwell(mode: "rec", item: album.id, running: run)
         let pick = AlbumRecommendationService.shared.picks.first { $0.albumID == album.id }
@@ -129,13 +130,17 @@ struct TVHomeSpotlight: View {
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
             ZStack(alignment: .leading) {
-                stageAmbientGlow(primary: album.tint, secondary: album.tint2, width: width, height: height)
+                ZStack(alignment: .leading) {
+                    stageAmbientGlow(primary: album.tint, secondary: album.tint2, width: width, height: height)
 
-                recommendationPosterCollage(album: album, companions: companions, width: width, height: height)
-                    .id(album.id)
-                    .transition(.opacity)
+                    recommendationPosterCollage(album: album, companions: companions, width: width, height: height)
+                        .id(album.id)
+                        .transition(.opacity)
 
-                textContrastAura(width: width, height: height)
+                    textContrastAura(width: width, height: height)
+                }
+                .drawingGroup()
+                .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 12) {
@@ -206,10 +211,15 @@ struct TVHomeSpotlight: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 504)
-        .defaultFocus(links.focus, candidates.count > 1 ? "home.rotate.previous" : "home.play")
+        .defaultFocus($stageFocus, candidates.count > 1 ? "home.rotate.previous" : "home.play")
         .focusScope(spotlightScope)
         .focusSection()
-        .modifier( spotlightLifecycle(dwell: dwell, albumTint: album.tint, albumTint2: album.tint2) {
+        .onChange(of: links.focus.wrappedValue) { _, external in
+            guard let external, external.hasPrefix("home.") else { return }
+            stageFocus = external
+            links.focus.wrappedValue = nil
+        }
+        .modifier(spotlightLifecycle(dwell: dwell, albumTint: album.tint, albumTint2: album.tint2) {
             moveRecommendation(by: 1, candidates: recommendationIDs, current: album.id)
         })
         .onChange(of: snapshot.hero.id) { _, _ in selectedAlbum = nil }
@@ -230,6 +240,7 @@ struct TVHomeSpotlight: View {
                 badgeText: nil, isHighlightBadge: false, playCount: 0, listenedMinutes: 0,
                 songCount: snapshot.displayedSongCount, song: snapshot.heroSong,
                 album: snapshot.heroAlbum ?? snapshot.hero, artist: nil,
+                firstSongID: snapshot.heroSong?.id,
                 tint: snapshot.hero.tint, tint2: snapshot.hero.tint2, podium: []
             )
         let index = slideIDs.firstIndex(of: activeSlide.id) ?? 0
@@ -238,7 +249,7 @@ struct TVHomeSpotlight: View {
             count: slideIDs.count,
             visible: visible && enabled && phase == .active && !menuFocused,
             automatic: automatic,
-            focus: links.focus.wrappedValue
+            focus: stageFocus
         )
         let dwell = Dwell(mode: "charts", item: activeSlide.id, running: run)
         let hasPodium = activeSlide.podium.count >= 2
@@ -248,13 +259,23 @@ struct TVHomeSpotlight: View {
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
             ZStack(alignment: .leading) {
-                stageAmbientGlow(primary: activeSlide.tint, secondary: activeSlide.tint2, width: width, height: height)
+                ZStack(alignment: .leading) {
+                    stageAmbientGlow(primary: activeSlide.tint, secondary: activeSlide.tint2, width: width, height: height)
 
-                chartChampionBackdrop(slide: activeSlide, width: width, height: height)
-                    .id(activeSlide.id)
-                    .transition(.opacity)
+                    chartChampionBackdrop(slide: activeSlide, width: width, height: height)
+                        .id(activeSlide.id)
+                        .transition(.opacity)
 
-                textContrastAura(width: width, height: height)
+                    textContrastAura(width: width, height: height)
+
+                    if hasPodium {
+                        chartPodiumWing(slide: activeSlide)
+                            .padding(.trailing, TVSpace.pageH)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    }
+                }
+                .drawingGroup()
+                .allowsHitTesting(false)
 
                 // 左下主视觉区：建筑感巨型名次字 + 冠军主标题 + 统计微胶囊 + 操控栏
                 VStack(alignment: .leading, spacing: 14) {
@@ -337,22 +358,19 @@ struct TVHomeSpotlight: View {
                 .frame(width: hasPodium ? min(960, width * 0.54) : min(1060, width * 0.60), alignment: .leading)
                 .padding(.leading, TVSpace.pageH)
                 .padding(.bottom, 16)
-
-                // 右侧悬浮实时三甲领奖台连拼面板
-                if hasPodium {
-                    chartPodiumWing(slide: activeSlide)
-                        .padding(.trailing, TVSpace.pageH)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .allowsHitTesting(false)
-                }
             }
             .frame(width: width, height: height)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 528)
-        .defaultFocus(links.focus, slideIDs.count > 1 ? "home.rotate.previous" : "home.play")
+        .defaultFocus($stageFocus, slideIDs.count > 1 ? "home.rotate.previous" : "home.play")
         .focusScope(spotlightScope)
         .focusSection()
+        .onChange(of: links.focus.wrappedValue) { _, external in
+            guard let external, external.hasPrefix("home.") else { return }
+            stageFocus = external
+            links.focus.wrappedValue = nil
+        }
         .modifier(spotlightLifecycle(dwell: dwell, albumTint: activeSlide.tint, albumTint2: activeSlide.tint2) {
             moveChart(by: 1, slideIDs: chartSlides.map(\.id), current: activeSlide.id)
         })
@@ -623,7 +641,8 @@ struct TVHomeSpotlight: View {
     private func recommendationSpecs(album: TVAlbum, selection: Album?) -> [String] {
         var tokens: [String] = []
         if album.year > 0 { tokens.append(String(album.year)) }
-        let count = selection?.songCount ?? (album.id == snapshot.hero.id ? snapshot.displayedSongCount : store.albumPlaybackSongIDs(album.id).count)
+        let count = selection?.songCount
+            ?? (album.id == snapshot.hero.id ? snapshot.displayedSongCount : (store.library.visibleAlbum(id: album.id)?.songCount ?? 0))
         if count > 0 { tokens.append(PMString("ext.tv.songsCount", count)) }
         return tokens
     }
@@ -643,17 +662,18 @@ struct TVHomeSpotlight: View {
     }
 
     private func recommendationActions(album: TVAlbum, pick: AlbumRecommendation?) -> some View {
-        let firstSongID = snapshot.heroAlbum != nil ? store.albumPlaybackSongIDs(album.id).first : nil
+        let albumID = album.id
+        let hasHeroAlbum = snapshot.heroAlbum != nil
         return TVButtonFlow(spacing: 12, lineSpacing: 12) {
             TVPillButton(
-                title: snapshot.heroAlbum != nil ? String(localized: "album_pick_play") : PMString("ext.tv.home.playAll"),
+                title: hasHeroAlbum ? String(localized: "album_pick_play") : PMString("ext.tv.home.playAll"),
                 systemImage: "play.fill",
                 style: .solid,
-                focusBinding: links.focus,
+                focusBinding: $stageFocus,
                 focusID: "home.play"
             ) {
-                if snapshot.heroAlbum != nil {
-                    if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) {
+                if hasHeroAlbum {
+                    if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(albumID), shuffled: false) {
                         links.player()
                     }
                 } else if store.playAll(shuffle: false) {
@@ -661,7 +681,9 @@ struct TVHomeSpotlight: View {
                 }
             }
             .accessibilityIdentifier("tv.home.play")
-            .tvSpeculativeWarmStart(songID: firstSongID, active: links.focus.wrappedValue == "home.play")
+            .tvSpeculativeWarmStart(key: albumID, active: stageFocus == "home.play") { s in
+                hasHeroAlbum ? s.albumPlaybackSongIDs(albumID).first : nil
+            }
 
             if let scene, let chooseScene {
                 TVHomeMenu(title: scene.localizedName, icon: "sparkles") {
@@ -674,7 +696,7 @@ struct TVHomeSpotlight: View {
             TVPillButton(
                 title: style.featureTitle,
                 systemImage: style.featureIcon,
-                focusBinding: links.focus,
+                focusBinding: $stageFocus,
                 focusID: "home.feature"
             ) {
                 links.open(.ranking(.week, .songs), "home.feature")
@@ -684,7 +706,7 @@ struct TVHomeSpotlight: View {
             TVPillButton(
                 title: PMString("ext.tv.home.shuffle"),
                 systemImage: "shuffle",
-                focusBinding: links.focus,
+                focusBinding: $stageFocus,
                 focusID: "home.shuffle"
             ) {
                 if store.playAll(shuffle: true) { links.player() }
@@ -695,15 +717,15 @@ struct TVHomeSpotlight: View {
     }
 
     private func chartActions(slide: TVHomeChartSlide) -> some View {
-        let queue = chartPlayQueue(for: slide)
-        return TVButtonFlow(spacing: 12, lineSpacing: 12) {
+        TVButtonFlow(spacing: 12, lineSpacing: 12) {
             TVPillButton(
                 title: slide.playCount > 0 ? PMString("ext.tv.home.playAll") : String(localized: "album_pick_play"),
                 systemImage: "play.fill",
                 style: .solid,
-                focusBinding: links.focus,
+                focusBinding: $stageFocus,
                 focusID: "home.play"
             ) {
+                let queue = chartPlayQueue(for: slide)
                 if !queue.isEmpty {
                     if store.playResolvedQueue(songIDs: queue, shuffled: false) { links.player() }
                 } else if store.playAll(shuffle: false) {
@@ -711,7 +733,7 @@ struct TVHomeSpotlight: View {
                 }
             }
             .accessibilityIdentifier("tv.home.play")
-            .tvSpeculativeWarmStart(songID: queue.first, active: links.focus.wrappedValue == "home.play")
+            .tvSpeculativeWarmStart(songID: slide.firstSongID, active: stageFocus == "home.play")
 
             if let chartsBoard {
                 TVHomeMenu(title: TVHomeChartsBoard.rangeTitle(chartsBoard.period), icon: "calendar") {
@@ -726,7 +748,7 @@ struct TVHomeSpotlight: View {
             TVPillButton(
                 title: style.featureTitle,
                 systemImage: style.featureIcon,
-                focusBinding: links.focus,
+                focusBinding: $stageFocus,
                 focusID: "home.feature"
             ) {
                 links.open(.recommendations, "home.feature")
@@ -784,7 +806,7 @@ struct TVHomeSpotlight: View {
         }
         .buttonStyle(TVBareButtonStyle())
         .focused($menuFocused)
-        .focused(links.focus, equals: "home.more")
+        .focused($stageFocus, equals: "home.more")
         .focusEffectDisabled()
         .accessibilityLabel(Text("more"))
     }
@@ -813,21 +835,8 @@ struct TVHomeSpotlight: View {
             control("next", icon: "chevron.forward", label: String(localized: "album_pick_another")) {
                 onStep(1)
             }
-            TimelineView(.animation(minimumInterval: 0.1, paused: !running)) { context in
-                let fraction = running ? min(1, max(0.04, context.date.timeIntervalSince(anchor) / 9)) : 1
-                HStack(spacing: 9) {
-                    ForEach(0..<count, id: \.self) { i in
-                        Capsule().fill(TVColor.text.opacity(0.34))
-                            .frame(width: i == index ? 62 : 10, height: 9)
-                            .overlay(alignment: .leading) {
-                                if i == index {
-                                    Capsule().fill(TVColor.text).frame(width: 62 * fraction)
-                                }
-                            }
-                    }
-                }
-            }
-            .accessibilityHidden(true)
+            TVSpotlightRotationDots(count: count, index: index, running: running, anchor: anchor)
+                .accessibilityHidden(true)
         }
     }
 
@@ -837,7 +846,7 @@ struct TVHomeSpotlight: View {
             scale: 1.08,
             lift: 1,
             action: action,
-            focusBinding: links.focus,
+            focusBinding: $stageFocus,
             focusID: "home.rotate." + id
         ) { focused in
             Image(systemName: icon)
@@ -919,6 +928,30 @@ private struct TVSpotlightLifecycleModifier<DwellKey: Equatable>: ViewModifier {
                     anchor = .now
                 }
             }
+    }
+}
+
+private struct TVSpotlightRotationDots: View {
+    let count: Int
+    let index: Int
+    let running: Bool
+    let anchor: Date
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.25, paused: !running)) { context in
+            let fraction = running ? min(1, max(0.04, context.date.timeIntervalSince(anchor) / 9)) : 1
+            HStack(spacing: 9) {
+                ForEach(0..<count, id: \.self) { i in
+                    Capsule().fill(TVColor.text.opacity(0.34))
+                        .frame(width: i == index ? 62 : 10, height: 9)
+                        .overlay(alignment: .leading) {
+                            if i == index {
+                                Capsule().fill(TVColor.text).frame(width: 62 * fraction)
+                            }
+                        }
+                }
+            }
+        }
     }
 }
 #endif
