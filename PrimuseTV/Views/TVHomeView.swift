@@ -132,6 +132,7 @@ struct TVHomeView: View {
         let initialSlide = homeStyle == .charts ? chartsBoard.slides(store: store, fallback: snap).first : nil
         let activePrimaryTint = (homeStyle != .classic ? (spotlightTint ?? initialSlide?.tint) : nil) ?? snap.hero.tint
         let activeSecondaryTint = (homeStyle != .classic ? (spotlightTint2 ?? initialSlide?.tint2) : nil) ?? snap.hero.tint2
+        let bleeds = TVHomeTopChromePolicy.bleedsUnderTopChrome(.home, style: homeStyle)
         ZStack {
             TVColor.bg.ignoresSafeArea()
             ZStack {
@@ -146,17 +147,17 @@ struct TVHomeView: View {
                     }
                 }
             }
-            // 大幅模糊的封面色只留在内容区，避免溢出到顶栏。
+            // 经典首页的大幅模糊封面色只留在内容区，不溢出到顶栏；两种新风格一直铺到屏幕上沿（见 `TVHomeTopChrome`）。
             .clipped()
             .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: homeStyle == .classic ? 0.16 : 0.08)],
+                LinearGradient(stops: [.init(color: bleeds ? .black : .clear, location: 0),
+                                       .init(color: .black, location: 0.16)],
                                startPoint: .top, endPoint: .bottom)
             }
             // 几层铺满全屏的光晕、渐变连同蒙版合成一张图：系统侧栏展开、收起时内容区每一帧都整个重画，
             // 不合成就每帧都把它们重算一遍、再离屏套一次蒙版。
             .modifier(TVHomeFlattened())
-            .ignoresSafeArea(edges: [.horizontal, .bottom])
+            .ignoresSafeArea(edges: bleeds ? .all : [.horizontal, .bottom])
             .allowsHitTesting(false)
 
             if !snap.hasRealLibrary && (snap.isLoading || !store.library.isReady || store.isPreparingLibraryContent) {
@@ -177,19 +178,26 @@ struct TVHomeView: View {
                     }
                 ).tvPage()
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    Group {
-                        if homeStyle == .classic {
-                            classicScrollContent(snap: snap, scheme: scheme)
-                        } else {
-                            modernScrollContent(snap: snap, scheme: scheme)
+                // 新风格的主舞台往上铺到屏幕上沿：铺多高看滚动区上沿让出的安全区，滚动不裁上沿。
+                GeometryReader { geo in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Group {
+                            if homeStyle == .classic {
+                                classicScrollContent(snap: snap, scheme: scheme)
+                            } else {
+                                modernScrollContent(snap: snap, scheme: scheme, topBleed: geo.safeAreaInsets.top)
+                            }
+                        }
+                        .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
+                            if showsGenres { await refreshGenres() }
                         }
                     }
-                    .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
-                        if showsGenres { await refreshGenres() }
+                    .scrollClipDisabled(bleeds)
+                    .ignoresSafeArea(.container, edges: homeStyle == .classic ? [] : [.horizontal, .bottom])
+                    .overlay(alignment: .top) {
+                        if bleeds { TVHomeTopScrim(safeAreaTop: geo.safeAreaInsets.top) }
                     }
                 }
-                .ignoresSafeArea(.container, edges: homeStyle == .classic ? [] : [.horizontal, .bottom])
             }
         }
         .tvFullScreenCover(isPresented: $showsRadioAdd, onDismiss: focusRadioRowAfterAdd) {
@@ -349,7 +357,7 @@ struct TVHomeView: View {
         .tvPage()
     }
 
-    private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?) -> some View {
+    private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?, topBleed: CGFloat) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
         let feed = cachedModernDiscoveryFeed(snap: snap, remote: remote)
         let mixItems = feed.mixItems
@@ -379,8 +387,10 @@ struct TVHomeView: View {
                     onPaletteChange: { primary, secondary in
                         if spotlightTint != primary { spotlightTint = primary }
                         if spotlightTint2 != secondary { spotlightTint2 = secondary }
-                    }
+                    },
+                    topBleed: topBleed
                 )
+                .modifier(TVHomeStageTopTracking())
             }
             LazyVStack(alignment: .leading, spacing: 42) {
                 if snap.hasRealLibrary {

@@ -79,6 +79,19 @@ final class TVHomeStyleTests: XCTestCase {
         }
     }
 
+    func testOnlyTheNewHomeStylesBleedUnderTheTopBarAndOnlyWhileTheStageIsAtTheTop() {
+        XCTAssertTrue(TVHomeTopChromePolicy.bleedsUnderTopChrome(.home, style: .charts))
+        XCTAssertTrue(TVHomeTopChromePolicy.bleedsUnderTopChrome(.home, style: .recommendations))
+        XCTAssertFalse(TVHomeTopChromePolicy.bleedsUnderTopChrome(.home, style: .classic))
+        XCTAssertFalse(TVHomeTopChromePolicy.bleedsUnderTopChrome(.library, style: .charts))
+        XCTAssertFalse(TVHomeTopChromePolicy.bleedsUnderTopChrome(.search, style: .recommendations))
+
+        XCTAssertTrue(TVHomeTopChromePolicy.isAtTop(stageMinY: 0))
+        XCTAssertTrue(TVHomeTopChromePolicy.isAtTop(stageMinY: -TVHomeTopChromePolicy.scrolledAwayThreshold + 1))
+        XCTAssertFalse(TVHomeTopChromePolicy.isAtTop(stageMinY: -TVHomeTopChromePolicy.scrolledAwayThreshold))
+        XCTAssertFalse(TVHomeTopChromePolicy.isAtTop(stageMinY: -400))
+    }
+
     func testChartsBoardFallsBackFromEmptyWeekAndHonorsManualPeriodSelection() async throws {
         let ledger = try ListeningLedger(path: "")
         let olderDate = Date.now.addingTimeInterval(-20 * 24 * 3600)

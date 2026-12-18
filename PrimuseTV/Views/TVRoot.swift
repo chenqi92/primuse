@@ -352,7 +352,7 @@ struct TVRoot: View {
             ZStack(alignment: .top) {
                 TVColor.bg.ignoresSafeArea()
 
-                // 顶栏叠在页面上方,各页自留顶栏高度。
+                // 顶栏叠在页面上方,各页自留顶栏高度(首页新风格让的是安全区,见 `TVTabBarClearance`)。
                 TVTabContent(
                     selection: tab,
                     order: visibleTabs,
@@ -871,7 +871,7 @@ struct TVTabContent<Content: View>: View {
                 content(item)
                     // 过渡只作用于页面外壳，不把首次布局与内部内容更新一起插值。
                     .transaction { $0.animation = nil }
-                    .padding(.top, TVTabBar.height)
+                    .modifier(TVTabBarClearance(item: item))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(TVPageMotion(
                         phase: item == displayed ? .shown : .leaving,

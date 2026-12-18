@@ -204,12 +204,118 @@ struct TVTabBar: View {
         .padding(.horizontal, TVSpace.pageH)
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
-        .background(
+        .background(TVTabBarBackdrop(blends: active == .home && TVHomeTopChrome.shared.stageAtTop == true))
+        .focusSection()
+    }
+}
+
+/// 顶栏的底。平时是实底加一道往下淡开的渐变；首页的主舞台铺上来时实底淡掉，只留从屏幕上沿往下淡开的一层压暗托住页签的字。
+/// 左右也铺满：首页新风格滚动不裁上沿，滚上来的卡片会从左右安全区里露出来。
+private struct TVTabBarBackdrop: View {
+    let blends: Bool
+
+    var body: some View {
+        ZStack {
+            TVColor.bg
+                .ignoresSafeArea(edges: [.top, .horizontal])
+                .opacity(blends ? 0 : 1)
             LinearGradient(colors: [TVColor.chrome, TVColor.chrome.opacity(0.45), .clear],
                            startPoint: .top, endPoint: .bottom)
-        )
-        .background(TVColor.bg.ignoresSafeArea(edges: .top))
-        .focusSection()
+                .ignoresSafeArea(edges: .horizontal)
+                .opacity(blends ? 0 : 1)
+            LinearGradient(colors: [TVColor.bg.opacity(0.62), TVColor.bg.opacity(0.26), .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.top, .horizontal])
+                .opacity(blends ? 1 : 0)
+        }
+        .animation(.easeInOut(duration: 0.3), value: blends)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - 首页铺到顶上
+
+/// 首页两种新风格（听歌榜优先、智能推荐优先）的主舞台停在最上面时，光晕和海报一直铺到屏幕上沿（同 Viozi 首页），
+/// 经典顶栏不垫底色（`TVTabBarBackdrop`）；往下滚离开主舞台后顶栏照旧垫底色，卡片不和页签叠在一起，
+/// 侧栏模式下则在屏幕上沿压暗一道（`TVHomeTopScrim`）。
+@MainActor @Observable
+final class TVHomeTopChrome {
+    /// nil：首页现在没有主舞台（经典首页、曲库还没好、首页不在）；true：主舞台停在最上面；false：往下滚走了。
+    var stageAtTop: Bool? = nil
+}
+
+extension TVHomeTopChrome {
+    static let shared = TVHomeTopChrome()
+}
+
+enum TVHomeTopChromePolicy {
+    /// 主舞台往上滚过这么多就算离开：再往上，舞台上的眉标和标题就钻到页签底下了。
+    static let scrolledAwayThreshold: CGFloat = 24
+
+    /// 这一页的背景和主舞台铺到顶栏、侧栏标签底下（只有首页的两种新风格）。
+    static func bleedsUnderTopChrome(_ item: TVRoot.Tab, style: TVHomeStyle) -> Bool {
+        item == .home && style != .classic
+    }
+
+    /// `stageMinY` 是主舞台在纵向滚动里的上沿，没滚动时是 0。
+    static func isAtTop(stageMinY: CGFloat) -> Bool {
+        stageMinY > -scrolledAwayThreshold
+    }
+}
+
+/// 一级页给经典顶栏让出顶部。首页的两种新风格让的是安全区：内容照旧排在顶栏下面，
+/// 背景和主舞台能往上铺到顶栏底下；别的页照旧留内边距，页面里忽略安全区的写法不受影响。
+struct TVTabBarClearance: ViewModifier {
+    let item: TVRoot.Tab
+    @AppStorage(TVHomeStyle.storageKey) private var homeStyleRaw: String?
+
+    func body(content: Content) -> some View {
+        let bleeds = TVHomeTopChromePolicy.bleedsUnderTopChrome(item, style: .resolved(homeStyleRaw))
+        content
+            .padding(.top, bleeds ? 0 : TVTabBar.height)
+            .safeAreaPadding(.top, bleeds ? TVTabBar.height : 0)
+    }
+}
+
+/// 挂在首页主舞台上：报告它是不是还停在最上面（`TVHomeTopChrome`）。
+struct TVHomeStageTopTracking: ViewModifier {
+    @State private var atTop = true
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Bool.self) { proxy in
+                TVHomeTopChromePolicy.isAtTop(stageMinY: proxy.frame(in: .scrollView).minY)
+            } action: { atTop = $0 }
+            .onChange(of: atTop) { _, top in TVHomeTopChrome.shared.stageAtTop = top }
+            // 侧栏换页不拆首页，回来时只有 onAppear：在这里重新报一次。
+            .onAppear { TVHomeTopChrome.shared.stageAtTop = atTop }
+            .onDisappear { TVHomeTopChrome.shared.stageAtTop = nil }
+    }
+}
+
+/// 侧栏模式下首页往下滚离开主舞台时，屏幕上沿压暗一道（同 Viozi 首页）：卡片滚到侧栏标签底下时不和它叠在一起。
+/// 挂在首页纵向滚动的顶边上，`safeAreaTop` 是滚动区上沿到屏幕上沿的距离。经典顶栏下不画：那里由顶栏自己垫回底色。
+struct TVHomeTopScrim: View {
+    let safeAreaTop: CGFloat
+    @Environment(\.tvUsesSystemSidebar) private var usesSystemSidebar
+
+    var body: some View {
+        if usesSystemSidebar { scrim }
+    }
+
+    private var scrim: some View {
+        LinearGradient(stops: [
+            .init(color: TVColor.bg.opacity(0.82), location: 0),
+            .init(color: TVColor.bg.opacity(0.5), location: 0.55),
+            .init(color: .clear, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+        .frame(height: safeAreaTop + 50)
+        .offset(y: -safeAreaTop)
+        .ignoresSafeArea(edges: .horizontal)
+        .opacity(TVHomeTopChrome.shared.stageAtTop == false ? 1 : 0)
+        .animation(.easeInOut(duration: 0.3), value: TVHomeTopChrome.shared.stageAtTop)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

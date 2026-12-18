@@ -54,6 +54,9 @@ struct TVHomeSpotlight: View {
     var scene: AIRecommendationScene? = nil
     var chooseScene: ((AIRecommendationScene) -> Void)? = nil
     var onPaletteChange: ((Color, Color) -> Void)? = nil
+    /// 舞台上沿到屏幕上沿的距离（顶栏、侧栏标签让出的安全区）。光晕和海报往上多铺这么高，铺到顶栏底下；
+    /// 文字和按钮照旧排在舞台里。外面的纵向滚动不裁边（`scrollClipDisabled`），不然铺上去的部分被裁掉。
+    var topBleed: CGFloat = 0
 
     @Environment(TVStore.self) private var store
     @Environment(\.tvHomeCanRotate) private var enabled
@@ -140,18 +143,23 @@ struct TVHomeSpotlight: View {
         return GeometryReader { geometry in
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
+            let canvasHeight = height + topBleed
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
-                    stageAmbientGlow(primary: album.tint, secondary: album.tint2, width: width, height: height)
+                    stageAmbientGlow(primary: album.tint, secondary: album.tint2, width: width, height: canvasHeight)
 
-                    recommendationPosterCollage(album: album, companions: companions, width: width, height: height)
+                    recommendationPosterCollage(album: album, companions: companions, width: width, height: canvasHeight)
                         .id(album.id)
                         .transition(.opacity)
 
                     textContrastAura(width: width, height: height)
+                        .padding(.top, topBleed)
                 }
+                .frame(width: width, height: canvasHeight)
+                .mask { Self.stageBottomFade }
                 .drawingGroup()
                 .allowsHitTesting(false)
+                .padding(.top, -topBleed)
 
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 12) {
@@ -269,24 +277,30 @@ struct TVHomeSpotlight: View {
         return GeometryReader { geometry in
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
+            let canvasHeight = height + topBleed
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
-                    stageAmbientGlow(primary: activeSlide.tint, secondary: activeSlide.tint2, width: width, height: height)
+                    stageAmbientGlow(primary: activeSlide.tint, secondary: activeSlide.tint2, width: width, height: canvasHeight)
 
-                    chartChampionBackdrop(slide: activeSlide, width: width, height: height)
+                    chartChampionBackdrop(slide: activeSlide, width: width, height: canvasHeight)
                         .id(activeSlide.id)
                         .transition(.opacity)
 
                     textContrastAura(width: width, height: height)
+                        .padding(.top, topBleed)
 
                     if hasPodium {
                         chartPodiumWing(slide: activeSlide)
                             .padding(.trailing, TVSpace.pageH)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                            .padding(.top, topBleed)
                     }
                 }
+                .frame(width: width, height: canvasHeight)
+                .mask { Self.stageBottomFade }
                 .drawingGroup()
                 .allowsHitTesting(false)
+                .padding(.top, -topBleed)
 
                 // 左下主视觉区：建筑感巨型名次字 + 冠军主标题 + 统计微胶囊 + 操控栏
                 VStack(alignment: .leading, spacing: 14) {
@@ -520,9 +534,10 @@ struct TVHomeSpotlight: View {
                 .opacity(slide.artist != nil ? 0.52 : 0.94)
 
             if let artist = slide.artist {
-                TVArtistArtworkView(artist: artist, size: min(370, height * 0.66))
+                // 肖像按舞台本身的高度定大小、居中在舞台里，不跟着往上铺到顶栏底下。
+                TVArtistArtworkView(artist: artist, size: min(370, (height - topBleed) * 0.66))
                     .shadow(color: .black.opacity(0.62), radius: 36, y: 16)
-                    .offset(x: slide.podium.count >= 2 ? -110 : 20)
+                    .offset(x: slide.podium.count >= 2 ? -110 : 20, y: topBleed / 2)
             }
         }
         .frame(width: canvasW, height: height)
@@ -546,9 +561,23 @@ struct TVHomeSpotlight: View {
         .init(color: .clear, location: 1.0)
     ]
 
+    /// 光晕和托字的暗晕比舞台大，在舞台下沿淡出，不在舞台底边切出一道硬线。
+    private static let stageBottomFade = LinearGradient(
+        stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+
+    /// 铺到屏幕上沿时海报一直画到顶上，只略压淡一点托住顶栏的字，不再在舞台上沿淡没成一条空白。
+    private static let bleedingFeatherStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.62), location: 0.0),
+        .init(color: .white, location: 0.12),
+        .init(color: .white, location: 0.74),
+        .init(color: .white.opacity(0.36), location: 0.90),
+        .init(color: .clear, location: 1.0)
+    ]
+
     /// 将水平渐隐与垂直羽化合并到单层 Canvas 遮罩，消除嵌套 `.mask` 产生的第二套 4K 离屏纹理。
     private func spotlightFeatherMask(horizontalStops: [Gradient.Stop]) -> some View {
-        Canvas(rendersAsynchronously: false) { context, size in
+        let verticalStops = topBleed > 0 ? Self.bleedingFeatherStops : Self.verticalFeatherStops
+        return Canvas(rendersAsynchronously: false) { context, size in
             let rect = CGRect(origin: .zero, size: size)
             context.fill(
                 Path(rect),
@@ -562,7 +591,7 @@ struct TVHomeSpotlight: View {
             context.fill(
                 Path(rect),
                 with: .linearGradient(
-                    Gradient(stops: Self.verticalFeatherStops),
+                    Gradient(stops: verticalStops),
                     startPoint: .zero,
                     endPoint: CGPoint(x: 0, y: size.height)
                 )
