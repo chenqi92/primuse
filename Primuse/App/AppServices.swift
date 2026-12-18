@@ -2042,20 +2042,17 @@ final class AppServices {
 
     func completeDeferredStartup() async {
         guard !didCompleteDeferredStartup else { return }
-        didCompleteDeferredStartup = true
         #if DEBUG && os(macOS)
         // 原生音频测试使用独立偏好和静音缓冲，不恢复宿主的曲库播放任务。
-        if ProcessInfo.processInfo.environment["PRIMUSE_TEST_ISOLATE_AUDIO"] == "1" { return }
+        if ProcessInfo.processInfo.environment["PRIMUSE_TEST_ISOLATE_AUDIO"] == "1" { didCompleteDeferredStartup = true; return }
         #endif
         #if os(iOS)
         // 安全模式：这条链里的每一件事(恢复播放、整库对账、剪枝、iCloud 同步、
         // 后台扫描登记、预热)都在资料库发布那一瞬间同时开工, 也都是启动期闪退
         // 的嫌疑人。连续启动失败两次之后先整条让开, 让人打得开、发得出报告。
-        if LaunchDiagnostics.isSafeModeActive {
-            plog("🛟 Safe mode: deferred startup skipped")
-            return
-        }
+        if LaunchDiagnostics.isSafeModeActive { plog("🛟 Safe mode: deferred startup skipped"); return }
         #endif
+        didCompleteDeferredStartup = true
         let startupSourceIDs = Set(sourcesStore.sources.filter(\.isEnabled).map(\.id))
         async let playbackRestore: Void = restoreLaunchPlayback(sourceIDs: startupSourceIDs)
         // 音频缓存的清单与目录清点放到后台先做,远端歌第一次起播不用再等它(#170)。

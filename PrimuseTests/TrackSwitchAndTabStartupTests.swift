@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import PrimuseKit
 import SwiftUI
 import UIKit
@@ -685,7 +687,7 @@ final class MiniPlayerSwipeFrameCostTests: XCTestCase {
         )
     }
 
-    private func collectAccessibilityElements(from root: Any) -> [NSObject] {
+    func collectAccessibilityElements(from root: Any) -> [NSObject] {
         var collected: [NSObject] = []
         var visited = Set<ObjectIdentifier>()
         func walk(_ node: Any) {
@@ -708,5 +710,110 @@ final class MiniPlayerSwipeFrameCostTests: XCTestCase {
         }
         walk(root)
         return collected
+    }
+}
+
+@MainActor
+extension TrackSwitchAndTabStartupTests {
+    func testLaunchSentinelPreservesFractionalSecondsInSummaryAndDecodesLegacyISO8601() throws {
+        let base = Date(timeIntervalSince1970: 1_797_530_100.125)
+        let sentinel = LaunchDiagnostics.Sentinel(
+            version: "1.15.2",
+            build: "149",
+            system: "iOS 27.3",
+            device: "iPhone16,1",
+            startedAt: base,
+            lastSeenAt: base.addingTimeInterval(1.79),
+            steps: [
+                .init(stage: "begin", at: base),
+                .init(stage: "homeFirstFrame", at: base.addingTimeInterval(0.34)),
+                .init(stage: "deferredStartup", at: base.addingTimeInterval(1.28)),
+                .init(stage: "playbackRestored", at: base.addingTimeInterval(1.79)),
+            ],
+            freeDiskBytes: 2_000_000_000,
+            footprintBytes: 128 * 1_048_576,
+            safeMode: false
+        )
+
+        let data = try XCTUnwrap(LaunchDiagnostics.encodeSentinel(sentinel))
+        let decoded = try XCTUnwrap(LaunchDiagnostics.decodeSentinel(data))
+        XCTAssertEqual(decoded.startedAt.timeIntervalSince1970, base.timeIntervalSince1970, accuracy: 0.005)
+        XCTAssertEqual(decoded.steps.count, 4)
+        XCTAssertEqual(decoded.steps[1].at.timeIntervalSince(decoded.startedAt), 0.34, accuracy: 0.005)
+
+        let summary = LaunchDiagnostics.summary(for: decoded, consecutiveAborts: 1)
+        XCTAssertTrue(summary.contains("+  0.34s  homeFirstFrame"), summary)
+        XCTAssertTrue(summary.contains("+  1.28s  deferredStartup"), summary)
+        XCTAssertTrue(summary.contains("+  1.79s  playbackRestored"), summary)
+
+        // 旧版本不带毫秒的 .iso8601 哨兵文件仍可正常解码。
+        let legacyJSON = """
+        {"version":"1.15.2","build":"148","system":"iOS 27.0","device":"iPhone16,1","startedAt":"2026-12-18T01:05:27Z","lastSeenAt":"2026-12-18T01:05:29Z","steps":[{"stage":"begin","at":"2026-12-18T01:05:27Z"}],"freeDiskBytes":1024,"safeMode":false}
+        """.data(using: .utf8)!
+        let legacy = try XCTUnwrap(LaunchDiagnostics.decodeSentinel(legacyJSON))
+        XCTAssertEqual(legacy.steps.first?.stage, "begin")
+        XCTAssertEqual(legacy.lastSeenAt.timeIntervalSince(legacy.startedAt), 2.0, accuracy: 0.001)
+    }
+
+    func testExitSafeModeNotifiesObservationAndPlacesExitButtonInFirstScreen() async throws {
+        LaunchDiagnostics.setSafeModeActiveForTesting(true)
+        defer { LaunchDiagnostics.exitSafeMode() }
+
+        let observedChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = LaunchDiagnostics.isSafeModeActive
+        } onChange: {
+            observedChange.withLock { $0 = true }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: LaunchSafeModeView().environment(\.locale, Locale(identifier: "zh-Hans")))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutIfNeeded()
+        var nodes: [NSObject] = []
+        var visited = Set<ObjectIdentifier>()
+        func walk(_ node: Any) {
+            guard let obj = node as? NSObject, visited.insert(ObjectIdentifier(obj)).inserted else { return }
+            nodes.append(obj)
+            let count = obj.accessibilityElementCount()
+            if count > 0, count < 500 {
+                for idx in 0..<count {
+                    if let c = obj.accessibilityElement(at: idx) { walk(c) }
+                }
+            }
+            if let children = obj.accessibilityElements {
+                for c in children { walk(c) }
+            }
+            if let view = obj as? UIView {
+                for sub in view.subviews where !sub.isHidden && sub.alpha > 0 { walk(sub) }
+            }
+        }
+        walk(window)
+        let exitButton = try XCTUnwrap(
+            nodes.first {
+                ($0 as? UIAccessibilityIdentification)?.accessibilityIdentifier == "launch.safe_mode.exit"
+                    || ($0 as? UIAccessibilityElement)?.accessibilityLabel == String(localized: "safe_mode_exit")
+                    || $0.accessibilityLabel == String(localized: "safe_mode_exit")
+            },
+            "Safe mode screen must expose the exit CTA immediately without scrolling"
+        )
+        let frame = exitButton.accessibilityFrame
+        XCTAssertGreaterThan(frame.height, 0)
+        XCTAssertLessThan(frame.maxY, 480, "Exit CTA should sit on the first screen without scrolling: \(frame)")
+
+        LaunchDiagnostics.exitSafeMode()
+        XCTAssertTrue(observedChange.withLock { $0 }, "Exiting safe mode must invalidate @Observable root readers immediately")
+        XCTAssertFalse(LaunchDiagnostics.isSafeModeActive)
     }
 }

@@ -1,8 +1,18 @@
 #if os(iOS)
 import Foundation
+import Observation
 import PrimuseKit
 import SwiftUI
 import UIKit
+
+/// 独立承载安全模式激活状态的 `@Observable` 对象，使 SwiftUI 根视图在点击退出时立即切换出安全模式页。
+@MainActor
+@Observable
+final class LaunchSafeModeState {
+    var isActive = false
+
+    init() {}
+}
 
 /// 启动哨兵。每次启动在盘上立一份记录，活过 `healthyAfter` 秒才销掉，所以留在
 /// 盘上的只会是**没跑完的那次启动**；下次启动把它读出来报给用户。
@@ -51,12 +61,12 @@ enum LaunchDiagnostics {
         case settled
     }
 
-    private struct Step: Codable {
+    struct Step: Codable, Equatable, Sendable {
         var stage: String
         var at: Date
     }
 
-    private struct Sentinel: Codable {
+    struct Sentinel: Codable, Equatable, Sendable {
         var version: String
         var build: String
         var system: String
@@ -102,8 +112,9 @@ enum LaunchDiagnostics {
     }
 
     private(set) static var previousAbort: AbortReport?
-    /// 这次启动是否处于安全模式。首页、延后启动链都看它。
-    private(set) static var isSafeModeActive = false
+    private static let safeModeState = LaunchSafeModeState()
+    /// 这次启动是否处于安全模式。首页、延后启动链与根视图都通过可观测状态读取它。
+    static var isSafeModeActive: Bool { safeModeState.isActive }
 
     private static var heartbeat: Task<Void, Never>?
     private static var observers: [NSObjectProtocol] = []
@@ -133,7 +144,7 @@ enum LaunchDiagnostics {
         )
         defaults.set(decision.consecutiveAborts, forKey: abortCountKey)
         defaults.set(decision.latchSafeMode, forKey: safeModeLatchKey)
-        isSafeModeActive = decision.safeModeActive
+        safeModeState.isActive = decision.safeModeActive
         if let previous {
             previousAbort = AbortReport(
                 details: summary(for: previous, consecutiveAborts: decision.consecutiveAborts),
@@ -241,8 +252,15 @@ enum LaunchDiagnostics {
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: safeModeLatchKey)
         defaults.set(0, forKey: abortCountKey)
-        isSafeModeActive = false
+        previousAbort = nil
+        safeModeState.isActive = false
     }
+
+    #if DEBUG
+    static func setSafeModeActiveForTesting(_ active: Bool) {
+        safeModeState.isActive = active
+    }
+    #endif
 
     static func dismissPreviousAbort() {
         previousAbort = nil
@@ -250,7 +268,7 @@ enum LaunchDiagnostics {
 
     // MARK: - 回执正文
 
-    private static func summary(for sentinel: Sentinel, consecutiveAborts: Int) -> String {
+    static func summary(for sentinel: Sentinel, consecutiveAborts: Int) -> String {
         let alive = max(0, sentinel.lastSeenAt.timeIntervalSince(sentinel.startedAt))
         var lines = [
             "Primuse \(sentinel.version) (\(sentinel.build))  \(sentinel.device)  \(sentinel.system)",
@@ -412,18 +430,45 @@ enum LaunchDiagnostics {
         return directory.appendingPathComponent("ios-launch.json", isDirectory: false)
     }
 
-    private nonisolated static func loadSentinel() -> Sentinel? {
-        guard let url = sentinelURL, let data = try? Data(contentsOf: url) else { return nil }
+    nonisolated static func encodeSentinel(_ sentinel: Sentinel) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            var container = encoder.singleValueContainer()
+            try container.encode(formatter.string(from: date))
+        }
+        return try? encoder.encode(sentinel)
+    }
+
+    nonisolated static func decodeSentinel(_ data: Data) -> Sentinel? {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            if let text = try? container.decode(String.self) {
+                let fractional = ISO8601DateFormatter()
+                fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                if let parsed = fractional.date(from: text) { return parsed }
+                let legacy = ISO8601DateFormatter()
+                legacy.formatOptions = [.withInternetDateTime]
+                if let parsed = legacy.date(from: text) { return parsed }
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Invalid ISO8601 launch diagnostic date: \(text)"
+                )
+            }
+            return Date(timeIntervalSinceReferenceDate: try container.decode(Double.self))
+        }
         return try? decoder.decode(Sentinel.self, from: data)
     }
 
+    private nonisolated static func loadSentinel() -> Sentinel? {
+        guard let url = sentinelURL, let data = try? Data(contentsOf: url) else { return nil }
+        return decodeSentinel(data)
+    }
+
     private nonisolated static func write(_ sentinel: Sentinel) {
-        guard let url = sentinelURL else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(sentinel) else { return }
+        guard let url = sentinelURL, let data = encodeSentinel(sentinel) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
@@ -445,8 +490,6 @@ enum LaunchDiagnostics {
 /// 连续启动失败之后的落地页。这一支不碰首页、迷你播放条、入场动画与整库派生
 /// 数据 —— 目的只有一个: 让打不开 app 的人打得开, 把回执读出来、发出去。
 struct LaunchSafeModeView: View {
-    @State private var restored = false
-
     private var details: String { LaunchDiagnostics.previousAbort?.details ?? "" }
 
     var body: some View {
@@ -464,6 +507,26 @@ struct LaunchSafeModeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
+                }
+
+                Section {
+                    Button {
+                        LaunchDiagnostics.exitSafeMode()
+                    } label: {
+                        Label(
+                            String(localized: "safe_mode_exit"),
+                            systemImage: "arrow.clockwise"
+                        )
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("launch.safe_mode.exit")
+                } footer: {
+                    Text(String(localized: "safe_mode_exit_hint"))
                 }
 
                 if !details.isEmpty {
@@ -498,21 +561,6 @@ struct LaunchSafeModeView: View {
                         Label(String(localized: "diagnostics_title"), systemImage: "stethoscope")
                     }
                 }
-
-                Section {
-                    Button {
-                        LaunchDiagnostics.exitSafeMode()
-                        restored = true
-                    } label: {
-                        Label(
-                            String(localized: "safe_mode_exit"),
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
-                    .disabled(restored)
-                } footer: {
-                    Text(String(localized: "safe_mode_exit_hint"))
-                }
             }
             .navigationTitle(String(localized: "safe_mode_title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -530,6 +578,17 @@ private struct LaunchAbortReportModifier: ViewModifier {
             .onAppear {
                 guard !LaunchDiagnostics.isSafeModeActive else { return }
                 report = LaunchDiagnostics.previousAbort
+            }
+            .onChange(of: LaunchDiagnostics.isSafeModeActive) { wasSafeMode, isSafeMode in
+                guard wasSafeMode, !isSafeMode else { return }
+                report = nil
+                Task { @MainActor in
+                    let services = AppServices.shared
+                    services.musicLibrary.startPendingCatalogueRead()
+                    await services.completeDeferredStartup()
+                    services.playerService.autoplayRestoredSessionIfEnabled()
+                    services.serverCatalogAutoRefresh.setApplicationActive(UIApplication.shared.applicationState == .active)
+                }
             }
             .alert(
                 String(localized: "launch_aborted_title"),
