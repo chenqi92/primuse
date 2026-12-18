@@ -58,7 +58,7 @@ struct TVSourceTypePicker: View {
                                 typeCard(icon: d.sourceType.iconName, label: d.name,
                                          hint: "\(d.host):\(d.port)", badge: Self.shortProtocol(d.sourceType),
                                          accentIcon: true, isEnabled: true) {
-                                    onPick(d.sourceType, (d.host, d.port, d.name, d.preferredUseSsl))
+                                    onPick(d.sourceType, (d.hostWithPathPrefix, d.port, d.name, d.preferredUseSsl))
                                 }
                             }
                         }

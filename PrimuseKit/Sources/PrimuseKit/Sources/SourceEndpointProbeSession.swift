@@ -47,6 +47,10 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
         { [self] probe in try await run(probe, extraHeaders: extraHeaders) }
     }
 
+    public func invalidate() {
+        session.invalidateAndCancel()
+    }
+
     private func run(
         _ probe: SourceEndpointResolver.Probe,
         extraHeaders: (@Sendable (URL) -> [String: String])?

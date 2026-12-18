@@ -1615,7 +1615,7 @@ struct AddSourceView: View {
                     host: device.host,
                     port: device.port,
                     useSsl: useSsl,
-                    sourceType: sourceType
+                    sourceType: sourceType, pathPrefix: device.pathPrefix
                 )
             )]
             if sourceType == .synology {

@@ -382,6 +382,7 @@ targets:
           - "_nfs._tcp."
           - "_diskstation._tcp."
           - "_synology-dsm._tcp."
+          - "_qdiscover._tcp."
           - "_http._tcp."
           - "_https._tcp."
     settings:
@@ -911,6 +912,7 @@ targets:
           - "_nfs._tcp."
           - "_diskstation._tcp."
           - "_synology-dsm._tcp."
+          - "_qdiscover._tcp."
           - "_http._tcp."
           - "_https._tcp."
     settings:
@@ -1386,6 +1388,7 @@ targets:
           - "_nfs._tcp."
           - "_diskstation._tcp."
           - "_synology-dsm._tcp."
+          - "_qdiscover._tcp."
           - "_http._tcp."
           - "_https._tcp."
         # Top Shelf 卡片点击经 primuse:// deep link 唤起 app(App.swift onOpenURL),

@@ -44,7 +44,6 @@ Primuse/Services/Radio/RadioSubscriptionsStore.swift	RadioSubscriptionsStore	18
 Primuse/Services/Scrobble/ScrobbleSettings.swift	ScrobbleSettingsStore	6
 Primuse/Services/Sharing/ListeningShareService.swift	ListeningShareCoordinator	6
 Primuse/Services/Sources/JellyfinSourceCreationTransaction.swift	MediaServerSourceCreationTransaction	4
-Primuse/Services/Sources/NetworkDiscoveryService.swift	NetworkDiscoveryService	9
 Primuse/Services/Sources/SSLTrustStore.swift	AppAlertCoordinator	10
 Primuse/Services/Sources/SourceManager.swift	OfflineAudioSnapshotEntry	1
 Primuse/Services/Stats/ListeningMoodStore.swift	ListeningMoodStore	9

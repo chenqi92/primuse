@@ -624,10 +624,26 @@ public enum SourceAddressFormPolicy {
         host: String,
         port: Int,
         useSsl: Bool,
-        sourceType: MusicSourceType
+        sourceType: MusicSourceType,
+        pathPrefix: String? = nil
     ) -> String {
         let scheme = scheme(forUseSsl: useSsl, sourceType: sourceType)
-        return "\(scheme)://\(NetworkHostAuthority.urlHost(host)):\(port)"
+        let (cleanHost, embeddedPath) = splitHostAndPath(host)
+        let resolvedPath = LANBonjourMetadata.normalizedPathPrefix(pathPrefix ?? embeddedPath)
+        let suffix = (sourceType.supportsEndpointPathPrefix ? resolvedPath : nil) ?? ""
+        return "\(scheme)://\(NetworkHostAuthority.urlHost(cleanHost)):\(port)\(suffix)"
+    }
+
+    private static func splitHostAndPath(_ rawHost: String) -> (String, String?) {
+        let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.hasPrefix("["), let slash = trimmed.firstIndex(of: "/") else {
+            if let closeBracket = trimmed.firstIndex(of: "]"),
+               let slash = trimmed[closeBracket...].firstIndex(of: "/") {
+                return (String(trimmed[..<slash]), String(trimmed[slash...]))
+            }
+            return (trimmed, nil)
+        }
+        return (String(trimmed[..<slash]), String(trimmed[slash...]))
     }
 
     public static func scheme(forUseSsl useSsl: Bool, sourceType: MusicSourceType) -> String {

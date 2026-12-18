@@ -65,9 +65,6 @@ enum NetworkURLBuilder {
             assignHost(trimmedHost, to: &components)
         }
 
-        // 用户输入里已带端口时优先使用它（完整 URL 和 `host:port` 都支持），
-        // 否则才使用独立端口字段。旧逻辑只保护带 `://` 的 URL，裸的
-        // `nas.example.com:1445` 会被表单默认端口静默覆盖。
         if let port, components.port == nil {
             components.port = port
         }
@@ -92,7 +89,6 @@ enum NetworkURLBuilder {
         return trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
     }
 
-    /// 地址里的 authority 段：去掉 scheme 与路径后剩下的 `host` 或 `host:port`。
     private static func authorityPortion(of address: String) -> String {
         var remainder = address
         if let separator = remainder.range(of: "://") {
@@ -104,17 +100,12 @@ enum NetworkURLBuilder {
         return remainder
     }
 
-    /// 地址的主机是不是 IPv6 字面量。`[fd00::1]:5005`、裸 `fd00::1`、
-    /// `http://[fd00::1]:5005/dav` 都算，`nas.example.com:5005` 不算。
     private static func isIPv6LiteralAddress(_ address: String) -> Bool {
         let authority = authorityPortion(of: address)
         let host = NetworkHostAuthority.splitHostAndPort(authority).host
         return NetworkHostAuthority.addressFamily(of: host) == .ipv6
     }
 
-    /// IPv6 地址的 URL 拼接全部交给 NetworkHostAuthority：套接字要裸字面量、
-    /// URL 要带方括号的形式，两者在那里已经统一。路径优先级与通用分支一致，
-    /// 只有完整 URL 自带的路径才压过调用方传入的 path。
     private static func makeIPv6URL(
         address rawAddress: String,
         defaultScheme: String,
@@ -142,8 +133,6 @@ enum NetworkURLBuilder {
                 port: port
             )
         }
-        // 调用方给了 path 且地址不是自带路径的完整 URL：与通用分支一样，
-        // 传入的 path 取代地址里的路径，而不是追加在后面。
         return NetworkHostAuthority.baseURL(
             address: authorityPortion(of: address),
             defaultScheme: defaultScheme,
@@ -166,6 +155,7 @@ enum NetworkURLBuilder {
 private struct ResolvedServiceEndpoint: Sendable {
     let host: String
     let port: Int
+    let ipv4Addresses: [String]
 }
 
 private final class BonjourHostResolver: NSObject, NetServiceDelegate {
@@ -186,13 +176,14 @@ private final class BonjourHostResolver: NSObject, NetServiceDelegate {
     }
 
     func netServiceDidResolveAddress(_ sender: NetService) {
-        let host = NetworkURLBuilder.sanitizedHost(sender.hostName ?? "")
+        let ipv4s = LANBonjourMetadata.ipv4Addresses(from: sender.addresses ?? [])
+        let host = NetworkURLBuilder.sanitizedHost(sender.hostName ?? ipv4s.first ?? "")
         guard host.isEmpty == false, sender.port > 0 else {
             finish(with: nil)
             return
         }
 
-        finish(with: ResolvedServiceEndpoint(host: host, port: sender.port))
+        finish(with: ResolvedServiceEndpoint(host: host, port: sender.port, ipv4Addresses: ipv4s))
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
@@ -231,15 +222,24 @@ private final class EndpointResolutionBox: @unchecked Sendable {
     }
 }
 
-/// A device discovered on the local network via mDNS/Bonjour
+/// A device or music/audiobook server discovered on the local network via mDNS/Bonjour,
+/// UDP broadcast/multicast, or credential-free LAN HTTP fingerprinting.
 struct DiscoveredDevice: Identifiable, Hashable, Sendable {
-    let id: String  // host:port
+    let id: String
     let name: String
     let host: String
     let port: Int
     let sourceType: MusicSourceType
     let serviceType: String
     let preferredUseSsl: Bool?
+    let pathPrefix: String?
+
+    var hostWithPathPrefix: String {
+        guard sourceType.supportsEndpointPathPrefix, let pathPrefix, !pathPrefix.isEmpty else {
+            return host
+        }
+        return "\(host)\(pathPrefix)"
+    }
 
     init(
         name: String,
@@ -247,20 +247,24 @@ struct DiscoveredDevice: Identifiable, Hashable, Sendable {
         port: Int,
         sourceType: MusicSourceType,
         serviceType: String,
-        preferredUseSsl: Bool? = nil
+        preferredUseSsl: Bool? = nil,
+        pathPrefix: String? = nil
     ) {
-        self.id = "\(host):\(port)"
+        let normalizedPath = LANBonjourMetadata.normalizedPathPrefix(pathPrefix)
+        self.id = "\(sourceType.rawValue):\(host.lowercased()):\(port)\(normalizedPath ?? "")"
         self.name = name
         self.host = host
         self.port = port
         self.sourceType = sourceType
         self.serviceType = serviceType
         self.preferredUseSsl = preferredUseSsl
+        self.pathPrefix = normalizedPath
     }
 }
 
-/// Discovers NAS devices and services on the local network using Apple's Network framework (NWBrowser).
-/// Scans for mDNS service types: SMB, WebDAV, SFTP, FTP, NFS, Synology, QNAP, Jellyfin, etc.
+/// Discovers NAS devices, file shares, and music/audiobook servers (Navidrome, Subsonic, Gonic, Airsonic,
+/// Audiobookshelf, Synology Audio Station, Feiniu Music, OpenList, Ting Reader, Emby, Jellyfin, Plex, UPnP)
+/// on the local network.
 @MainActor
 @Observable
 final class NetworkDiscoveryService {
@@ -268,12 +272,24 @@ final class NetworkDiscoveryService {
     private(set) var isDiscovering = false
     private(set) var lastDiscoveryTime: Date?
 
-    private var browsers: [NWBrowser] = []
-    private var discoveredSet: Set<DiscoveredDevice> = []
-    private var timeoutTask: Task<Void, Never>?
-    private var pendingResolutionKeys: Set<String> = []
+    @ObservationIgnored private var browsers: [NWBrowser] = []
+    @ObservationIgnored private var discoveredSet: Set<DiscoveredDevice> = []
+    @ObservationIgnored private var discoveredEndpointAliases: Set<String> = []
+    @ObservationIgnored private var probedActiveHosts: Set<String> = []
+    @ObservationIgnored private var backgroundTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var probeSession: SourceEndpointProbeSession?
+    @ObservationIgnored private var timeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingResolutionKeys: Set<String> = []
+    @ObservationIgnored private let browserQueue = DispatchQueue(label: "com.primuse.network-discovery", qos: .utility)
+    @ObservationIgnored private var pendingDevices: [DiscoveredDevice] = []
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var discoveryGeneration = 0
+    @ObservationIgnored private var lastScanStartedAt: Date?
 
-    /// mDNS service type → MusicSourceType mapping
+    init() {}
+}
+
+extension NetworkDiscoveryService {
     private static let serviceTypes: [(String, MusicSourceType?)] = [
         ("_smb._tcp.", .smb),
         ("_webdav._tcp.", .webdav),
@@ -283,56 +299,92 @@ final class NetworkDiscoveryService {
         ("_nfs._tcp.", .nfs),
         ("_diskstation._tcp.", .synology),
         ("_synology-dsm._tcp.", .synology),
+        ("_qdiscover._tcp.", .qnap),
         ("_http._tcp.", nil),
         ("_https._tcp.", nil),
     ]
 
-    func startDiscovery() {
+    func startDiscovery(clearingExisting: Bool = true) {
         guard !isDiscovering else { return }
 
         stopDiscovery()
+        discoveryGeneration &+= 1
+        let generation = discoveryGeneration
+        let queue = browserQueue
         isDiscovering = true
-        discoveredSet.removeAll()
+        lastScanStartedAt = Date()
         pendingResolutionKeys.removeAll()
-        devices.removeAll()
+        pendingDevices.removeAll()
+        probedActiveHosts.removeAll()
+        if clearingExisting {
+            discoveredSet.removeAll()
+            discoveredEndpointAliases.removeAll()
+            if !devices.isEmpty { devices.removeAll() }
+        } else {
+            discoveredSet = Set(devices)
+            discoveredEndpointAliases = Set(devices.map { Self.aliasKey(type: $0.sourceType, host: $0.host, port: $0.port, path: $0.pathPrefix) })
+        }
 
-        plog("🔍 NetworkDiscovery: Starting mDNS scan...")
+        let session = SourceEndpointProbeSession()
+        probeSession = session
+        let prober = LANHostServiceProber(loader: session.loader())
+
+        plog("🔍 NetworkDiscovery: Starting multi-protocol LAN scan...")
 
         let params = NWParameters()
         params.includePeerToPeer = true
 
         for (serviceType, sourceType) in Self.serviceTypes {
-            let descriptor = NWBrowser.Descriptor.bonjour(type: serviceType, domain: nil)
+            let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: serviceType, domain: nil)
             let browser = NWBrowser(for: descriptor, using: params)
 
             browser.stateUpdateHandler = { state in
-                Task { @MainActor in
-                    if case .failed(let error) = state {
+                if case .failed(let error) = state {
+                    Task { @MainActor in
                         plog("⚠️ NetworkDiscovery: Browser failed for \(serviceType): \(error)")
                     }
                 }
             }
 
-            browser.browseResultsChangedHandler = { [weak self] results, _ in
-                Task { @MainActor in
-                    self?.handleResults(results, serviceType: serviceType, sourceType: sourceType)
+            browser.browseResultsChangedHandler = { [weak self, generation] results, _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.discoveryGeneration == generation else { return }
+                    self.handleResults(
+                        results,
+                        serviceType: serviceType,
+                        sourceType: sourceType,
+                        prober: prober,
+                        generation: generation
+                    )
                 }
             }
 
-            browser.start(queue: .main)
+            browser.start(queue: queue)
             browsers.append(browser)
         }
 
-        timeoutTask = Task { @MainActor in
+        startBroadcastAndHostProbes(prober: prober, generation: generation)
+
+        timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
-            finishDiscovery()
+            guard !Task.isCancelled, let self, self.discoveryGeneration == generation else { return }
+            self.finishDiscovery()
         }
     }
 
     func stopDiscovery() {
+        discoveryGeneration &+= 1
         timeoutTask?.cancel()
         timeoutTask = nil
+        for task in backgroundTasks {
+            task.cancel()
+        }
+        backgroundTasks.removeAll()
+        probeSession?.invalidate()
+        probeSession = nil
+        flushTask?.cancel()
+        flushTask = nil
+        flushPendingDevices()
 
         for browser in browsers {
             browser.cancel()
@@ -345,7 +397,162 @@ final class NetworkDiscoveryService {
         }
     }
 
-    private func handleResults(_ results: Set<NWBrowser.Result>, serviceType: String, sourceType: MusicSourceType?) {
+    func startDiscoveryIfNeeded(maxAge: TimeInterval = 60, now: Date = Date()) {
+        guard !isDiscovering else { return }
+        if !devices.isEmpty,
+           let anchor = lastDiscoveryTime ?? lastScanStartedAt,
+           now.timeIntervalSince(anchor) < maxAge {
+            return
+        }
+        startDiscovery(clearingExisting: devices.isEmpty)
+    }
+
+    func enqueueDiscoveredDevice(
+        _ device: DiscoveredDevice,
+        alternateHosts: [String] = [],
+        coalesceDelay: Duration = .milliseconds(180)
+    ) {
+        guard !device.sourceType.isHiddenFromSourceCatalog else { return }
+        let primaryAlias = Self.aliasKey(type: device.sourceType, host: device.host, port: device.port, path: device.pathPrefix)
+        let extraAliases = alternateHosts.map { Self.aliasKey(type: device.sourceType, host: $0, port: device.port, path: device.pathPrefix) }
+        if discoveredEndpointAliases.contains(primaryAlias)
+            || extraAliases.contains(where: { discoveredEndpointAliases.contains($0) }) {
+            return
+        }
+        guard discoveredSet.insert(device).inserted else { return }
+        discoveredEndpointAliases.insert(primaryAlias)
+        for alias in extraAliases { discoveredEndpointAliases.insert(alias) }
+
+        pendingDevices.append(device)
+        plog("🔍 NetworkDiscovery: Found \(device.name) (\(device.sourceType)) at \(device.host):\(device.port)")
+        guard flushTask == nil else { return }
+        flushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: coalesceDelay)
+            guard !Task.isCancelled else { return }
+            self?.flushPendingDevices()
+        }
+    }
+
+    func flushPendingDevices() {
+        flushTask = nil
+        guard !pendingDevices.isEmpty else { return }
+        devices.append(contentsOf: pendingDevices)
+        pendingDevices.removeAll(keepingCapacity: true)
+    }
+
+    // MARK: - Broadcast (Emby/Jellyfin 7359, Plex GDM 32414, SSDP 1900) & Active Host Probing
+
+    private func startBroadcastAndHostProbes(prober: LANHostServiceProber, generation: Int) {
+        #if targetEnvironment(simulator)
+        return
+        #else
+        let broadcastTask = Task { @MainActor [weak self] in
+            let snapshot = await LANBroadcastScanner.scanAll(timeout: 1.4)
+            guard !Task.isCancelled, let self, self.isDiscovering, self.discoveryGeneration == generation else { return }
+
+            for host in snapshot.observedHosts {
+                self.scheduleActiveHostProbe(host: host, preferredName: nil, prober: prober, generation: generation)
+            }
+
+            for plex in snapshot.plexAnnouncements {
+                let device = DiscoveredDevice(
+                    name: plex.name,
+                    host: plex.host,
+                    port: plex.port,
+                    sourceType: .plex,
+                    serviceType: "udp:gdm",
+                    preferredUseSsl: false
+                )
+                self.enqueueDiscoveredDevice(device)
+            }
+
+            for mb in snapshot.mediaBrowserAnnouncements {
+                let task = Task { @MainActor [weak self] in
+                    let refined = await prober.refineMediaBrowserAnnouncement(mb)
+                    guard !Task.isCancelled, let self, self.isDiscovering, self.discoveryGeneration == generation else { return }
+                    self.enqueueLANDiscoveredService(refined)
+                }
+                self.backgroundTasks.append(task)
+            }
+
+            let localHosts = Set(SSDPNetworkInterfaces.activeIPv4MulticastInterfaces().map(\.addressString))
+            for ssdp in snapshot.ssdpAnnouncements where ssdp.location != nil {
+                let task = Task { @MainActor [weak self] in
+                    guard let upnp = await prober.resolveUPnPMediaServer(ssdp, localInterfaceHosts: localHosts),
+                          !Task.isCancelled, let self, self.isDiscovering, self.discoveryGeneration == generation else {
+                        return
+                    }
+                    self.enqueueLANDiscoveredService(upnp)
+                }
+                self.backgroundTasks.append(task)
+            }
+        }
+        backgroundTasks.append(broadcastTask)
+
+        let sweepTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1_100))
+            guard !Task.isCancelled, let self, self.isDiscovering, self.discoveryGeneration == generation else { return }
+            guard let primaryInterface = LANSubnetTopology.activeLANInterfaces().first else { return }
+            let subnetHosts = LANSubnetTopology.subnetSweepHosts(for: primaryInterface)
+            guard !subnetHosts.isEmpty else { return }
+            let alreadyProbed = self.probedActiveHosts
+
+            await prober.sweepSubnetHosts(subnetHosts, skipping: alreadyProbed) { [weak self] services in
+                await MainActor.run {
+                    guard let self, self.isDiscovering, self.discoveryGeneration == generation else { return }
+                    for service in services {
+                        self.enqueueLANDiscoveredService(service)
+                    }
+                }
+            }
+        }
+        backgroundTasks.append(sweepTask)
+        #endif
+    }
+
+    private func scheduleActiveHostProbe(
+        host: String,
+        preferredName: String?,
+        prober: LANHostServiceProber,
+        generation: Int
+    ) {
+        let cleanHost = NetworkURLBuilder.sanitizedHost(host)
+        guard LANSubnetTopology.isPrivateIPv4(cleanHost),
+              probedActiveHosts.insert(cleanHost).inserted else {
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            let found = await prober.probeActiveHost(cleanHost, preferredName: preferredName)
+            guard !Task.isCancelled, let self, self.isDiscovering, self.discoveryGeneration == generation else { return }
+            for svc in found {
+                self.enqueueLANDiscoveredService(svc)
+            }
+        }
+        backgroundTasks.append(task)
+    }
+
+    private func enqueueLANDiscoveredService(_ service: LANDiscoveredService, alternateHosts: [String] = []) {
+        let device = DiscoveredDevice(
+            name: service.name,
+            host: service.host,
+            port: service.port,
+            sourceType: service.sourceType,
+            serviceType: service.serviceType,
+            preferredUseSsl: service.useSsl,
+            pathPrefix: service.pathPrefix
+        )
+        enqueueDiscoveredDevice(device, alternateHosts: alternateHosts)
+    }
+
+    // MARK: - Bonjour Handling
+
+    private func handleResults(
+        _ results: Set<NWBrowser.Result>,
+        serviceType: String,
+        sourceType: MusicSourceType?,
+        prober: LANHostServiceProber,
+        generation: Int
+    ) {
         for result in results {
             guard case .service(let name, let type, let domain, _) = result.endpoint else {
                 continue
@@ -355,11 +562,13 @@ final class NetworkDiscoveryService {
             guard pendingResolutionKeys.insert(resolutionKey).inserted else {
                 continue
             }
+            let txtPath = LANBonjourMetadata.extractPathPrefix(from: result.metadata)
 
-            Task { @MainActor in
-                defer { pendingResolutionKeys.remove(resolutionKey) }
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.pendingResolutionKeys.remove(resolutionKey) }
 
-                guard let resolved = await resolveEndpoint(
+                guard let resolved = await self.resolveEndpoint(
                     for: result.endpoint,
                     name: name,
                     type: type,
@@ -368,38 +577,63 @@ final class NetworkDiscoveryService {
                     return
                 }
 
-                guard isDiscovering else {
+                guard self.isDiscovering, self.discoveryGeneration == generation else {
                     return
                 }
 
-                let resolvedType = sourceType ?? guessSourceType(name: name, port: resolved.port)
-                guard let resolvedType else {
-                    return
+                var candidateIPs = resolved.ipv4Addresses
+                if LANSubnetTopology.isPrivateIPv4(resolved.host) {
+                    candidateIPs.append(resolved.host)
                 }
-                // 等待厂商公开 API 的机型只能渲染成点不动的灰行。同一台设备如果
-                // 还播 SMB / WebDAV, 那条服务会照常出现在发现列表里, 仍可添加。
-                guard !resolvedType.isHiddenFromSourceCatalog else {
-                    return
+                for ip in candidateIPs {
+                    self.scheduleActiveHostProbe(host: ip, preferredName: name, prober: prober, generation: generation)
                 }
 
-                let device = DiscoveredDevice(
-                    name: name,
-                    host: resolved.host,
-                    port: resolved.port,
-                    sourceType: resolvedType,
-                    serviceType: serviceType,
-                    preferredUseSsl: preferredUseSsl(
-                        for: serviceType,
-                        sourceType: resolvedType,
-                        port: resolved.port
+                if let explicitType = sourceType {
+                    let useSsl = self.preferredUseSsl(for: serviceType, sourceType: explicitType, port: resolved.port)
+                    let device = DiscoveredDevice(
+                        name: name,
+                        host: resolved.host,
+                        port: resolved.port,
+                        sourceType: explicitType,
+                        serviceType: serviceType,
+                        preferredUseSsl: useSsl,
+                        pathPrefix: txtPath
                     )
-                )
+                    self.enqueueDiscoveredDevice(device, alternateHosts: resolved.ipv4Addresses)
 
-                if discoveredSet.insert(device).inserted {
-                    devices.append(device)
-                    plog("🔍 NetworkDiscovery: Found \(device.name) (\(device.sourceType)) at \(device.host):\(device.port)")
+                    // When a Synology DiskStation announces itself via Bonjour, also check if Audio Station
+                    // is enabled on that exact endpoint so users can pick Audio Station directly.
+                    if explicitType == .synology {
+                        if let audioStation = await prober.probeSynologyAudioStationIfEnabled(
+                            host: resolved.host,
+                            port: resolved.port,
+                            useSsl: useSsl ?? false,
+                            fallbackName: name,
+                            serviceType: serviceType
+                        ), !Task.isCancelled, self.isDiscovering, self.discoveryGeneration == generation {
+                            self.enqueueLANDiscoveredService(audioStation, alternateHosts: resolved.ipv4Addresses)
+                        }
+                    }
+                } else {
+                    let isHTTPS = serviceType == "_https._tcp."
+                    let confirmed = await prober.verifyBonjourHTTPService(
+                        name: name,
+                        host: resolved.host,
+                        port: resolved.port,
+                        useSsl: isHTTPS,
+                        serviceType: serviceType,
+                        txtPathPrefix: txtPath
+                    )
+                    guard !Task.isCancelled, self.isDiscovering, self.discoveryGeneration == generation else {
+                        return
+                    }
+                    for svc in confirmed {
+                        self.enqueueLANDiscoveredService(svc, alternateHosts: resolved.ipv4Addresses)
+                    }
                 }
             }
+            backgroundTasks.append(task)
         }
     }
 
@@ -417,7 +651,8 @@ final class NetworkDiscoveryService {
     }
 
     private func resolveHostPort(for endpoint: NWEndpoint) async -> ResolvedServiceEndpoint? {
-        await withCheckedContinuation { continuation in
+        let queue = browserQueue
+        return await withCheckedContinuation { continuation in
             let connection = NWConnection(to: endpoint, using: .tcp)
             let resolution = EndpointResolutionBox(connection: connection, continuation: continuation)
 
@@ -433,9 +668,11 @@ final class NetworkDiscoveryService {
                                 options: .regularExpression
                             )
                         )
+                        let ipv4s = LANSubnetTopology.isPrivateIPv4(hostString) ? [hostString] : []
                         resolution.finish(with: ResolvedServiceEndpoint(
                             host: hostString,
-                            port: Int(port.rawValue)
+                            port: Int(port.rawValue),
+                            ipv4Addresses: ipv4s
                         ))
                     } else {
                         resolution.finish(with: nil)
@@ -447,9 +684,9 @@ final class NetworkDiscoveryService {
                 }
             }
 
-            connection.start(queue: .main)
+            connection.start(queue: queue)
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            queue.asyncAfter(deadline: .now() + 2) {
                 resolution.finish(with: nil)
             }
         }
@@ -467,13 +704,13 @@ final class NetworkDiscoveryService {
                 if port == 80 { return false }
                 if port == 443 { return true }
                 return sourceType.defaultSSL
-            case .fnMusic:
-                if port == 5666 { return false }
-                if port == 5667 { return true }
-                return sourceType.defaultSSL
-            case .jellyfin, .emby, .plex:
+            case .synology, .synologyAudioStation:
+                if port == 5001 || port == 443 { return true }
+                if port == 5000 || port == 80 { return false }
+                return nil
+            case .qnap:
                 if port == 443 { return true }
-                if port == 80 || port == 8096 || port == 32400 { return false }
+                if port == 8080 || port == 80 { return false }
                 return nil
             default:
                 return nil
@@ -481,44 +718,14 @@ final class NetworkDiscoveryService {
         }
     }
 
-    private func guessSourceType(name: String, port: Int) -> MusicSourceType? {
-        let nameLower = name.lowercased()
-
-        if nameLower.contains("synology") || nameLower.contains("diskstation") { return .synology }
-        if nameLower.contains("qnap") { return .qnap }
-        if nameLower.contains("ugreen") { return .ugreen }
-        if nameLower.contains("jellyfin") { return .jellyfin }
-        if nameLower.contains("emby") { return .emby }
-        if nameLower.contains("plex") { return .plex }
-        // Generic fnOS HTTP services commonly use 5666/5667 too. Only an
-        // explicitly music-labelled Bonjour service may be inferred here;
-        // otherwise users can add Feiniu Music manually and authenticate the
-        // real `/music/api/v1` endpoint.
-        if nameLower.contains("trim.music")
-            || nameLower.contains("feiniu music")
-            || nameLower.contains("fnmusic")
-            || nameLower.contains("飞牛音乐") {
-            return .fnMusic
-        }
-
-        switch port {
-        case 5000, 5001: return .synology
-        case 8080: return .qnap
-        case 9999: return .ugreen
-        case 445: return .smb
-        case 443, 80: return .webdav
-        case 21: return .ftp
-        case 22: return .sftp
-        case 2049: return .nfs
-        case 8096: return .jellyfin
-        case 32400: return .plex
-        default: return nil
-        }
-    }
-
     private func finishDiscovery() {
         stopDiscovery()
         lastDiscoveryTime = Date()
         plog("🔍 NetworkDiscovery: Scan complete, found \(devices.count) device(s)")
+    }
+
+    private static func aliasKey(type: MusicSourceType, host: String, port: Int, path: String?) -> String {
+        let normalizedPath = LANBonjourMetadata.normalizedPathPrefix(path) ?? ""
+        return "\(type.rawValue)|\(host.lowercased())|\(port)|\(normalizedPath)"
     }
 }

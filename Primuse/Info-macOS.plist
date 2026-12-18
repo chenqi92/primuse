@@ -113,6 +113,7 @@
 		<string>_nfs._tcp.</string>
 		<string>_diskstation._tcp.</string>
 		<string>_synology-dsm._tcp.</string>
+		<string>_qdiscover._tcp.</string>
 		<string>_http._tcp.</string>
 		<string>_https._tcp.</string>
 	</array>

@@ -1741,27 +1741,14 @@ extension TVStore {
     var canMutateLibrary: Bool {
         library.isReady && !isApplyingSnapshot && !hasPendingSnapshotRecovery && sourcesStore.hasCompleteSnapshot
     }
-    /// 过滤掉打印机 / 路由器等噪声(_http/_https 猜成 webdav 的),但保留所有正常文件/NAS 源。
+    /// `NetworkDiscoveryService` 已对 `_http/_https` 做真实 HTTP 服务指纹确认(不再把路由器/打印机的
+    /// 80/443 网页盲猜成 WebDAV),此处仅保留所有未隐藏的已确认音乐源。
     var discoveredDevices: [DiscoveredDevice] { discovery.devices.filter(Self.isLikelyMusicSource) }
     func startDeviceDiscovery() { discovery.startDiscovery() }
     func stopDeviceDiscovery() { discovery.stopDiscovery() }
 
-    /// 明确的文件/NAS 协议服务一律保留(SMB/WebDAV/FTP/SFTP/NFS/群晖广播);只有 `_http/_https`
-    /// 猜出来的(端口 80/443→webdav,常是打印机/路由器/网页)才需要名字或端口佐证才保留。
     nonisolated static func isLikelyMusicSource(_ d: DiscoveredDevice) -> Bool {
-        let explicit: Set<String> = [
-            "_smb._tcp.", "_webdav._tcp.", "_webdavs._tcp.", "_ftp._tcp.",
-            "_sftp-ssh._tcp.", "_nfs._tcp.", "_diskstation._tcp.", "_synology-dsm._tcp.",
-        ]
-        if explicit.contains(d.serviceType) { return true }
-        // _http/_https:名字含 NAS/媒体关键词,或端口是已知媒体/NAS 端口,才认为是源。
-        // 飞牛必须明确广播为音乐服务；通用 fnOS 名称或 5666 端口不能证明已安装飞牛音乐。
-        let n = d.name.lowercased()
-        let keywords = ["synology", "diskstation", "qnap", "ugreen", "fnmusic", "feiniu music", "飞牛音乐", "nas",
-                        "jellyfin", "emby", "plex", "navidrome", "subsonic", "airsonic", "truenas"]
-        if keywords.contains(where: { n.contains($0) }) { return true }
-        let mediaPorts: Set<Int> = [5000, 5001, 8080, 9999, 8096, 32400, 4040, 4533, 4747]
-        return mediaPorts.contains(d.port)
+        !d.sourceType.isHiddenFromSourceCatalog
     }
     static var shufflePreference: ShufflePreference {
         UserDefaults.standard.string(forKey: shufflePreferenceKey)
