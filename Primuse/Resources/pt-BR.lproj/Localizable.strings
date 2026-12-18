@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "%lld ocultos";
 "player_menu_items_footer" = "Os itens desativados deixam de aparecer no menu Mais do player. Os botões que já estão na página não se repetem no menu.";
 "player_menu_items_show_all" = "Mostrar tudo";
+"player_menu_group_order" = "Ordem dos grupos";
+"player_menu_group_order_footer" = "Arraste para mudar a ordem dos grupos do menu Mais. Os itens de Modos, Esta música e Ir para também podem ser reordenados. A linha superior fica onde está.";
 "player_menu_group_quick" = "Linha superior";
 "player_menu_group_modes" = "Modos";
 "player_menu_group_song" = "Esta música";

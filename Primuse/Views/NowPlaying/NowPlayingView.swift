@@ -10513,7 +10513,8 @@ struct NowPlayingView: View {
             fullscreenEffectIsNative: fullscreenPlayerEffect.isNative,
             immersiveShowsArtwork: offersImmersiveArtworkToggle && isLyricsImmersive
                 && shows(.immersiveFaceToggle)
-                ? immersiveShowsArtwork : nil
+                ? immersiveShowsArtwork : nil,
+            menuOrder: isSpokenWord ? .default : musicControlLayout.menuOrder
         )
 
         return NowPlayingMoreMenuItems(
@@ -16179,7 +16180,7 @@ private struct NowPlayingBookRoute: Identifiable {
     let id: String
 }
 
-private struct NowPlayingMoreMenuSnapshot: Equatable {
+struct NowPlayingMoreMenuSnapshot: Equatable {
     let hiddenMenuItems: Set<NowPlayingMenuItem>
 
     func shows(_ item: NowPlayingMenuItem) -> Bool { !hiddenMenuItems.contains(item) }
@@ -16310,6 +16311,8 @@ private struct NowPlayingMoreMenuSnapshot: Equatable {
     let fullscreenEffectIsNative: Bool
     /// 竖屏原生全屏里现在是封面那一面还是歌词那一面;不在那里时为 nil,菜单不给切换。
     let immersiveShowsArtwork: Bool?
+    /// 各组和组内的顺序(#611);有声内容按默认。
+    let menuOrder: NowPlayingMenuOrder
 }
 
 /// 有声内容的目录、全屏文字稿两个弹出页和文字稿偏移的通知。单独成一个修饰:播放页那条修饰链
@@ -16389,7 +16392,7 @@ private struct NowPlayingSpokenWordTextPresentations: ViewModifier {
 /// Keeps the existing SwiftUI `Menu` interaction and visual design, while using
 /// an equatable update boundary to stop unrelated parent updates from rebuilding
 /// the menu hierarchy and resetting its internal scroll position.
-private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
+struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let snapshot: NowPlayingMoreMenuSnapshot
     @Binding var barToolColumn: Bool
     @Binding var lyricsFontScale: Double
@@ -16397,10 +16400,10 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     @Binding var playbackRate: Float
     @Binding var pitchSemitones: Int
     @AppStorage(ImmersiveLyricsMotionSettings.storageKey)
-    private var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
+    var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
     /// 歌词页换句时整份滚动还是层叠弹性,和设置 › 歌词里同一个键。
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
-    private var lyricsScrollMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
+    var lyricsScrollMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
     /// 同一个实例一直不变,不进相等比较;子菜单自己读它的状态。
     let equalizer: EqualizerService
 
@@ -16465,7 +16468,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
 
     #if !os(iOS)
     /// 文字稿时间:这一集 / 这本书往前、往后挪(#320)。iPhone、iPad 上换成底部那块面板(#423)。
-    private func transcriptOffsetMenu(key: String, delay: TimeInterval) -> some View {
+    func transcriptOffsetMenu(key: String, delay: TimeInterval) -> some View {
         let store = SpokenWordTranscriptOffsetStore.shared
         let step = SpokenWordTranscriptOffsetPolicy.step
         return Menu {
@@ -16532,11 +16535,11 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
             .count
     }
 
-    private var promotesAddToPlaylist: Bool { quickActionCount < 3 && !snapshot.isAppleMusicMode }
+    var promotesAddToPlaylist: Bool { quickActionCount < 3 && !snapshot.isAppleMusicMode }
 
     /// 留在列表里时用完整说法，提到横排里时用短的那条。
     @ViewBuilder
-    private func addToPlaylistButton(inQuickRow: Bool) -> some View {
+    func addToPlaylistButton(inQuickRow: Bool) -> some View {
         if inQuickRow {
             PMMenuQuickActionButton(
                 shortKey: "add_to_playlist_short",
@@ -16554,7 +16557,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     }
 
     @ViewBuilder
-    private func fallbackItem(_ action: NowPlayingMenuItem) -> some View {
+    func fallbackItem(_ action: NowPlayingMenuItem) -> some View {
         switch action {
         case .like:
             Button(action: onToggleLike) {
@@ -16769,36 +16772,6 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            let showsSingAlong = snapshot.hasSong && !snapshot.isSpokenWord && snapshot.shows(.singAlong)
-            if snapshot.canStartKaraoke || showsSingAlong {
-                Section {
-                    if snapshot.canStartKaraoke {
-                        Button(action: onStartKaraoke) {
-                            Label(String(localized: "karaoke_title"), systemImage: "music.mic.circle")
-                        }
-                    }
-                    if showsSingAlong {
-                        SingAlongMenuButton(dock: singAlongDock)
-                    }
-                }
-            }
-
-            if snapshot.showsContinueMedley || snapshot.canStartMedley {
-                Section {
-                    if snapshot.showsContinueMedley {
-                        Button(action: onContinueMedleySongInFull) {
-                            Label(String(localized: "medley_continue_full"), systemImage: "music.note")
-                        }
-                    } else {
-                        // 一步开始，不再套两层子菜单；每首时长在设置 › 播放里改。
-                        // 时长直接缀在标题后，一行放下，不占副标题行。
-                        Button(action: onStartMedley) {
-                            Label(snapshot.medleyPlayQueueTitle, systemImage: "rectangle.stack.badge.play")
-                        }
-                    }
-                }
-            }
-
             if !snapshot.columnOverflow.isEmpty || snapshot.barToolColumnSide != nil {
                 // iPhone Duo 竖栏那一列放不下(或关掉了)时收进来的按钮,和把它收起、排回竖栏的开关。
                 Section {
@@ -16828,9 +16801,11 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            if !snapshot.fallbackActions.isEmpty || !snapshot.spokenFallbackActions.isEmpty {
+            // 随机、循环这几项补进「玩法」那一组(#611),这里只留别的。
+            let otherFallback = snapshot.fallbackActions.filter { !NowPlayingMenuGroup.modes.defaultItems.contains($0) }
+            if !otherFallback.isEmpty || !snapshot.spokenFallbackActions.isEmpty {
                 Section {
-                    ForEach(snapshot.fallbackActions, id: \.self) { action in
+                    ForEach(otherFallback, id: \.self) { action in
                         fallbackItem(action)
                     }
                     ForEach(snapshot.spokenFallbackActions, id: \.self) { item in
@@ -16839,383 +16814,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            Section {
-                if snapshot.showsAddToPlaylist, !promotesAddToPlaylist, !snapshot.isPodcastEpisode {
-                    addToPlaylistButton(inQuickRow: false)
-                }
-
-                if !snapshot.isSpokenWord, snapshot.showsScrape {
-                    Button(action: onScrape) {
-                        Label(String(localized: "scrape_song"), systemImage: "wand.and.stars")
-                    }
-                    .disabled(!snapshot.hasSong || snapshot.isScrapingCurrentSong)
-                }
-
-                if snapshot.canReloadLyricsFromSource {
-                    Button(action: onReloadLyricsFromSource) {
-                        Label(
-                            String(localized: snapshot.isSpokenWord
-                                ? "transcript_reload_from_server"
-                                : "lyrics_reload_from_source"),
-                            systemImage: "arrow.clockwise.circle"
-                        )
-                    }
-                    .disabled(snapshot.isReloadingLyricsFromSource)
-                }
-
-                if !snapshot.isSpokenWord, snapshot.showsSongRadio {
-                    Button(action: onStartSongRadio) {
-                        Label(String(localized: "start_song_radio"), systemImage: "dot.radiowaves.left.and.right")
-                    }
-                    .disabled(!snapshot.hasSong || snapshot.isStartingSongRadio)
-                }
-
-                if !snapshot.isSpokenWord, snapshot.showsSimilarSongs {
-                    Button(action: onShowSimilarSongs) {
-                        Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if !snapshot.isSpokenWord, snapshot.showsComments {
-                    Button(action: onShowComments) {
-                        Label(String(localized: "comments_view_action"), systemImage: "bubble.left.and.text.bubble.right")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if snapshot.canDislike {
-                    // 不喜欢(#193): 记下来并切到下一首; 已经不喜欢时再点只撤销。
-                    // 心形保持「喜欢 / 取消喜欢」两态, 不叠第三态。
-                    Button(action: onToggleDislike) {
-                        if snapshot.isCurrentDisliked {
-                            Label(String(localized: "song_undislike"), systemImage: "hand.thumbsdown.fill")
-                        } else {
-                            Label(String(localized: "song_dislike"), systemImage: "hand.thumbsdown")
-                        }
-                    }
-                }
-
-                // 播放时间段:设过时是开关加「编辑」,没设过时是「设置播放时间段…」。
-                if let rangeSong = snapshot.playbackRangeSong {
-                    SongPlaybackRangeMenuItems(song: rangeSong, showsPlaybackRange: snapshot.showsPlaybackRange,
-                                               showsClipExport: snapshot.showsClipExport, onEdit: onEditPlaybackRange)
-                }
-                SaveTransitionMenuItem(request: snapshot.savedTransitionRequest, action: onSaveTransition)
-
-                if let shuffleLink = snapshot.shuffleLink {
-                    ShuffleLinkMenu(state: shuffleLink, setLinked: onSetShuffleLink)
-                }
-
-                // Apple Music 的歌写不进源,改的标签存在 Primuse(只限资料库里有的那一行)。
-                if !snapshot.isPodcastEpisode, snapshot.showsTagEditor {
-                    Button(action: onEditTags) {
-                        Label(String(localized: "tag_editor_menu"), systemImage: "tag")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if !snapshot.isPodcastEpisode, snapshot.showsLyricsEditor {
-                    Button(action: onEditLyrics) {
-                        Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if !snapshot.isSpokenWord, !snapshot.textExportFormats.isEmpty {
-                    LyricsExportMenu(formats: snapshot.textExportFormats, isTranscript: false, onExport: onExportText)
-                }
-            }
-
-            Section {
-                if snapshot.shows(.showInLibrary) {
-                    ShowCurrentSongInLibraryButton()
-                }
-                if snapshot.isPodcastEpisode {
-                    if snapshot.canOpenPodcastEpisode {
-                        Button(action: onOpenBook) {
-                            Label(String(localized: "podcast_player_episode_details"), systemImage: "info.circle")
-                        }
-                    }
-                } else if snapshot.showsSongInfo {
-                    Button(action: onShowSongInfo) {
-                        Label(String(localized: "song_info"), systemImage: "info.circle")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if snapshot.canOpenPodcastShow {
-                    Button(action: onOpenPodcastShow) {
-                        Label(String(localized: "podcast_go_to_show"), systemImage: "rectangle.stack")
-                    }
-                }
-
-                if snapshot.isSpokenWord {
-                    if snapshot.hasChapterList {
-                        Button(action: onShowChapterList) {
-                            Label(
-                                String(localized: "spoken_word_chapters_and_bookmarks"),
-                                systemImage: "list.bullet.indent"
-                            )
-                        }
-                    }
-                    if snapshot.canOpenBook {
-                        Button(action: onOpenBook) {
-                            Label(String(localized: "spoken_word_go_to_book"), systemImage: "books.vertical")
-                        }
-                    }
-                } else if snapshot.canOpenAlbum {
-                    Button(action: onOpenAlbum) {
-                        Label(String(localized: "go_to_album"), systemImage: "square.stack")
-                    }
-                }
-
-                if snapshot.canOpenArtist, !snapshot.isSpokenWord {
-                    Button(action: onOpenArtist) {
-                        Label(String(localized: "go_to_artist"), systemImage: "music.mic")
-                    }
-                }
-
-                if snapshot.appleMusicCatalogURL != nil {
-                    Button(action: onOpenInAppleMusic) {
-                        Label(
-                            String(localized: "apple_music_open_in_app"),
-                            systemImage: "arrow.up.right.square"
-                        )
-                    }
-                }
-
-            }
-
-            if snapshot.showsCastAction {
-                Section {
-                    Button(action: onShowCastPicker) {
-                        if let rendererName = snapshot.castingRendererName {
-                            Label(
-                                String(
-                                    format: String(localized: "cast_casting_to_format"),
-                                    rendererName
-                                ),
-                                systemImage: "airplayaudio"
-                            )
-                        } else {
-                            Label(String(localized: "cast_to_device"), systemImage: "airplayaudio")
-                        }
-                    }
-                    .disabled(!snapshot.hasSong || snapshot.isAppleMusicMode)
-                }
-            }
-
-            if snapshot.showsLyricsWeight {
-                Section {
-                    LyricsWeightPicker().pickerStyle(.menu)
-                }
-            }
-
-            if snapshot.offersTextPreferences {
-                Section {
-                    if snapshot.shows(.lyricsFontSize) {
-                        Picker(selection: $lyricsFontScale) {
-                            Text("lyrics_font_small").tag(0.85)
-                            Text("lyrics_font_medium").tag(1.0)
-                            Text("lyrics_font_large").tag(1.2)
-                            Text("lyrics_font_xlarge").tag(1.5)
-                        } label: {
-                            Label(String(localized: "lyrics_font_size"), systemImage: "textformat.size")
-                        }
-                        .pickerStyle(.menu)
-                    }
-
-                    if snapshot.shows(.lyricsFont) {
-                        LyricsLanguageFontMenu()
-                    }
-
-                    if snapshot.shows(.lyricsScrollMotion) {
-                        Picker(selection: $lyricsScrollMotionRawValue) {
-                            ForEach(PlayerLyricsMotion.allCases) { motion in
-                                Text(motion.localizedTitle).tag(motion.rawValue)
-                            }
-                        } label: {
-                            Label(String(localized: "player_lyrics_motion"), systemImage: "arrow.up.and.down.text.horizontal")
-                        }
-                        .pickerStyle(.menu)
-                    }
-
-                    if snapshot.showsCompanionFontSize, snapshot.shows(.translationFontSize) {
-                        Picker(selection: $lyricsTranslationFontScale) {
-                            Text("lyrics_translation_font_follow").tag(0.0)
-                            Text("lyrics_font_small").tag(0.85)
-                            Text("lyrics_font_medium").tag(1.0)
-                            Text("lyrics_font_large").tag(1.2)
-                            Text("lyrics_font_xlarge").tag(1.5)
-                        } label: {
-                            Label(String(localized: "lyrics_translation_font_size"), systemImage: "character.textbox")
-                        }
-                        .pickerStyle(.menu)
-                    }
-
-                    #if os(iOS)
-                    if snapshot.transcriptOffsetItemKey != nil, snapshot.shows(.transcriptOffset) {
-                        // 打开底部那块「文字稿时间」(#423):一下 0.1 秒,也能直接输入。
-                        Button { onAdjustLyricsTiming() } label: {
-                            Label {
-                                Text("transcript_offset_title")
-                                Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(snapshot.transcriptOffsetItemDelay))
-                            } icon: {
-                                Image(systemName: "arrow.left.arrow.right")
-                            }
-                        }
-                    }
-                    #else
-                    if let offsetKey = snapshot.transcriptOffsetItemKey, snapshot.shows(.transcriptOffset) {
-                        transcriptOffsetMenu(key: offsetKey, delay: snapshot.transcriptOffsetItemDelay)
-                    }
-                    #endif
-
-                    #if os(iOS)
-                    if let delay = snapshot.lyricsTimingDelay, snapshot.shows(.lyricsTiming) {
-                        Button { onAdjustLyricsTiming() } label: {
-                            Label {
-                                Text("lyrics_timing_title")
-                                if delay != 0 {
-                                    Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(delay))
-                                }
-                            } icon: {
-                                Image(systemName: "ruler")
-                            }
-                        }
-                    }
-                    #endif
-
-                    if snapshot.shows(.lyricsTranslation) {
-                        // 关闭 / 系统翻译 / 智能翻译直接在这里选,不用先去设置里找翻译方式。
-                        Menu {
-                            Picker(selection: Binding<LyricsTranslationMode?>(
-                                get: {
-                                    guard snapshot.isLyricsTranslationEnabled else { return nil }
-                                    return snapshot.lyricsTranslationMode == .intelligentWithSystemFallback
-                                        && !snapshot.offersSmartLyricsTranslation
-                                        ? .system : snapshot.lyricsTranslationMode
-                                },
-                                set: { onSelectLyricsTranslation($0) }
-                            )) {
-                                Text("lyrics_translation_mode_off").tag(LyricsTranslationMode?.none)
-                                Text("lyrics_translation_mode_system")
-                                    .tag(LyricsTranslationMode?.some(.system))
-                                if snapshot.offersSmartLyricsTranslation {
-                                    Text("lyrics_translation_mode_smart")
-                                        .tag(LyricsTranslationMode?.some(.intelligentWithSystemFallback))
-                                }
-                                if snapshot.offersBaiduLyricsTranslation {
-                                    Text("lyrics_translation_mode_baidu")
-                                        .tag(LyricsTranslationMode?.some(.baidu))
-                                }
-                            } label: {
-                                EmptyView()
-                            }
-                            .pickerStyle(.inline)
-
-                            if snapshot.lyricsHaveBundledTranslations {
-                                Section {
-                                    Toggle(isOn: Binding(
-                                        get: { snapshot.showsBundledLyricsTranslations },
-                                        set: { onSetBundledLyricsTranslationsShown($0) }
-                                    )) {
-                                        Text("lyrics_bundled_translation_shown")
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(
-                                String(localized: "lyrics_translation_title"),
-                                systemImage: snapshot.isLyricsTranslationEnabled
-                                    ? "character.bubble.fill"
-                                    : "character.bubble"
-                            )
-                        }
-                    }
-                }
-            }
-
-            Section {
-                if !snapshot.isSpokenWord, snapshot.showsLyricsMotion {
-                    // 系统菜单里置灰的项点不动；原生全屏下照样能拨（换了效果就生效），副标题写明现在不起作用。
-                    Toggle(isOn: $lyricsMotionEnabled) {
-                        Label {
-                            Text("immersive_lyrics_motion_title")
-                            if snapshot.fullscreenEffectIsNative {
-                                Text("immersive_lyrics_motion_native_note")
-                            }
-                        } icon: {
-                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                        }
-                    }
-                }
-
-                if snapshot.showsRepeatChapter {
-                    Toggle(isOn: Binding(
-                        get: { snapshot.isRepeatingChapter },
-                        set: { _ in onToggleRepeatChapter() }
-                    )) {
-                        Label(String(localized: "spoken_word_repeat_chapter"), systemImage: "repeat.1")
-                    }
-                    .disabled(!snapshot.hasSong)
-                }
-
-                if snapshot.showsSleepTimer {
-                    Button(action: onShowSleepTimer) {
-                        Label {
-                            Text(snapshot.isSleepTimerActive ? "sleep_timer_active" : "sleep_timer")
-                            if let summary = snapshot.sleepTimerSummary {
-                                Text(verbatim: summary)
-                            }
-                        } icon: {
-                            Image(systemName: snapshot.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz")
-                        }
-                    }
-                }
-
-                if snapshot.showsEqualizer {
-                    NowPlayingEqualizerMenu(
-                        eq: equalizer,
-                        bypassTitle: snapshot.equalizerBypassTitle,
-                        onAdjust: onAdjustEqualizer,
-                        onShowBypassNotice: onShowEqualizerBypassNotice
-                    )
-                }
-
-                if snapshot.offersPlaybackRateControls, snapshot.shows(.playbackRate) {
-                    Picker(selection: $playbackRate) {
-                        Text("0.5×").tag(Float(0.5))
-                        Text("0.75×").tag(Float(0.75))
-                        Text(String(localized: "playback_rate_normal")).tag(Float(1.0))
-                        Text("1.25×").tag(Float(1.25))
-                        Text("1.5×").tag(Float(1.5))
-                        Text("1.75×").tag(Float(1.75))
-                        Text("2.0×").tag(Float(2.0))
-                    } label: {
-                        Label(
-                            snapshot.playbackRate == 1.0
-                                ? String(localized: "playback_rate")
-                                : String(
-                                    format: "%@ %.2fx",
-                                    String(localized: "playback_rate"),
-                                    snapshot.playbackRate
-                                ),
-                            systemImage: "speedometer"
-                        )
-                    }
-                    .pickerStyle(.menu)
-                    .disabled(!snapshot.canChangePlaybackRate)
-                }
-
-                if snapshot.offersPlaybackRateControls, snapshot.shows(.pitch) {
-                    NowPlayingPitchMenuItem(
-                        semitones: $pitchSemitones,
-                        availability: snapshot.pitchAvailability,
-                        onShowUnavailableNotice: onShowPitchNotice
-                    )
-                }
+            // 玩法、这首歌、前往、播放与歌词四组按「『更多』菜单」设置里的顺序排(#611)。
+            ForEach(snapshot.menuOrder.groups) { group in
+                menuGroupSection(group)
             }
         }
     }

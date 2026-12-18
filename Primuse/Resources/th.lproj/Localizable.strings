@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "ซ่อน %lld รายการ";
 "player_menu_items_footer" = "รายการที่ปิดไว้จะไม่แสดงในเมนูเพิ่มเติมของหน้าเล่น ปุ่มที่อยู่บนหน้าจะไม่แสดงซ้ำในเมนู";
 "player_menu_items_show_all" = "แสดงทั้งหมด";
+"player_menu_group_order" = "ลำดับกลุ่ม";
+"player_menu_group_order_footer" = "ลากเพื่อเปลี่ยนลำดับกลุ่มในเมนูเพิ่มเติม รายการในโหมด เพลงนี้ และไปที่ ก็จัดลำดับได้เช่นกัน แถวบนสุดอยู่ที่เดิม";
 "player_menu_group_quick" = "แถวบนสุด";
 "player_menu_group_modes" = "โหมด";
 "player_menu_group_song" = "เพลงนี้";

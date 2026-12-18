@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "Скрыто: %lld";
 "player_menu_items_footer" = "Выключенные пункты не появляются в меню «Ещё» плеера. Кнопки на странице не дублируются в меню.";
 "player_menu_items_show_all" = "Показать все";
+"player_menu_group_order" = "Порядок групп";
+"player_menu_group_order_footer" = "Перетаскивайте, чтобы менять порядок групп в меню «Ещё». Пункты в группах «Режимы», «Эта песня» и «Перейти» тоже можно переставлять. Верхний ряд остаётся на месте.";
 "player_menu_group_quick" = "Верхний ряд";
 "player_menu_group_modes" = "Режимы";
 "player_menu_group_song" = "Эта песня";

@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "%lld छिपे";
 "player_menu_items_footer" = "बंद किए गए आइटम प्लेयर के “और” मेनू में नहीं दिखते। पेज पर मौजूद बटन मेनू में दोबारा नहीं आते।";
 "player_menu_items_show_all" = "सब दिखाएँ";
+"player_menu_group_order" = "समूहों का क्रम";
+"player_menu_group_order_footer" = "“और” मेनू में समूहों का क्रम बदलने के लिए खींचें। मोड, यह गाना और यहाँ जाएँ के आइटम भी आगे-पीछे किए जा सकते हैं। सबसे ऊपर की पंक्ति अपनी जगह रहती है।";
 "player_menu_group_quick" = "सबसे ऊपर की पंक्ति";
 "player_menu_group_modes" = "मोड";
 "player_menu_group_song" = "यह गाना";

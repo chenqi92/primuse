@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "Приховано: %lld";
 "player_menu_items_footer" = "Вимкнені пункти не з’являються в меню «Більше» програвача. Кнопки на сторінці не дублюються в меню.";
 "player_menu_items_show_all" = "Показати все";
+"player_menu_group_order" = "Порядок груп";
+"player_menu_group_order_footer" = "Перетягуйте, щоб змінити порядок груп у меню «Більше». Пункти в групах «Режими», «Ця пісня» і «Перейти» теж можна переставляти. Верхній ряд лишається на місці.";
 "player_menu_group_quick" = "Верхній ряд";
 "player_menu_group_modes" = "Режими";
 "player_menu_group_song" = "Ця пісня";

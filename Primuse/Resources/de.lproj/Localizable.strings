@@ -6754,6 +6754,8 @@
 "player_menu_items_hidden_count %lld" = "%lld ausgeblendet";
 "player_menu_items_footer" = "Ausgeschaltete Einträge erscheinen nicht mehr im Menü „Mehr“ des Players. Tasten auf der Seite werden im Menü nicht wiederholt.";
 "player_menu_items_show_all" = "Alle anzeigen";
+"player_menu_group_order" = "Reihenfolge der Gruppen";
+"player_menu_group_order_footer" = "Ziehen, um die Gruppen im Menü „Mehr“ neu anzuordnen. Auch die Einträge in Modi, Dieser Titel und Gehe zu lassen sich verschieben. Die obere Reihe bleibt, wo sie ist.";
 "player_menu_group_quick" = "Obere Reihe";
 "player_menu_group_modes" = "Modi";
 "player_menu_group_song" = "Dieser Titel";

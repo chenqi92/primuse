@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "Ukryto: %lld";
 "player_menu_items_footer" = "Wyłączone pozycje nie pojawiają się w menu Więcej odtwarzacza. Przyciski na stronie nie są powtarzane w menu.";
 "player_menu_items_show_all" = "Pokaż wszystko";
+"player_menu_group_order" = "Kolejność grup";
+"player_menu_group_order_footer" = "Przeciągnij, aby zmienić kolejność grup w menu Więcej. Pozycje w grupach Tryby, Ten utwór i Przejdź do też można przestawiać. Górny rząd zostaje na miejscu.";
 "player_menu_group_quick" = "Górny rząd";
 "player_menu_group_modes" = "Tryby";
 "player_menu_group_song" = "Ten utwór";

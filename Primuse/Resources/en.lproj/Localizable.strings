@@ -6522,6 +6522,8 @@
 "player_menu_items_hidden_count %lld" = "%lld hidden";
 "player_menu_items_footer" = "Items you turn off no longer appear in the player’s More menu. Buttons already on the page are not repeated in the menu.";
 "player_menu_items_show_all" = "Show All";
+"player_menu_group_order" = "Group Order";
+"player_menu_group_order_footer" = "Drag to change the order of the groups in the More menu. Items in Modes, This Song and Go To can be reordered too. The top row stays where it is.";
 "player_menu_group_quick" = "Top Row";
 "player_menu_group_modes" = "Modes";
 "player_menu_group_song" = "This Song";

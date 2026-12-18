@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "%lld gizli";
 "player_menu_items_footer" = "Kapattığınız öğeler çaların Diğer menüsünde görünmez. Sayfadaki düğmeler menüde tekrarlanmaz.";
 "player_menu_items_show_all" = "Tümünü Göster";
+"player_menu_group_order" = "Grup Sırası";
+"player_menu_group_order_footer" = "Diğer menüsündeki grupların sırasını değiştirmek için sürükleyin. Modlar, Bu Şarkı ve Git gruplarındaki öğeler de yeniden sıralanabilir. Üst sıra yerinde kalır.";
 "player_menu_group_quick" = "Üst Sıra";
 "player_menu_group_modes" = "Modlar";
 "player_menu_group_song" = "Bu Şarkı";

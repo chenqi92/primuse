@@ -6755,6 +6755,8 @@
 "player_menu_items_hidden_count %lld" = "%lld 項目を非表示";
 "player_menu_items_footer" = "オフにした項目は再生画面の「その他」に表示されなくなります。画面上のボタンはメニューに重複しません。";
 "player_menu_items_show_all" = "すべて表示";
+"player_menu_group_order" = "グループの順序";
+"player_menu_group_order_footer" = "ドラッグして「その他」のグループの順序を変えられます。「モード」「この曲」「移動」の項目も並べ替えられます。上段の位置は変わりません。";
 "player_menu_group_quick" = "上段";
 "player_menu_group_modes" = "モード";
 "player_menu_group_song" = "この曲";

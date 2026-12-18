@@ -362,12 +362,17 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
     private var storedStatusOrder: [String]?
     /// 「更多」里关掉的项,认不出的名字原样保留。
     private var hiddenMenu: [String]
+    /// 「更多」里各组和组内的顺序(#611),见 `NowPlayingMenuOrder`。
+    var storedMenuOrder = NowPlayingMenuOrderStorage()
     /// 归一之后三个单格实际放的按钮。
     public private(set) var actions: [NowPlayingControlSlot: NowPlayingControlAction]
     /// 归一之后最下面那一排从左到右的按钮。颗数不限,版面按自己摆得下的排开。
     public private(set) var bar: [NowPlayingControlAction]
 
-    private init(stored: [String: String], storedBar: [String]?, hiddenStatus: [String], hiddenMenu: [String], statusOrder: [String]? = nil) {
+    private init(
+        stored: [String: String], storedBar: [String]?, hiddenStatus: [String], hiddenMenu: [String],
+        statusOrder: [String]? = nil, menuOrder: NowPlayingMenuOrderStorage = .init()
+    ) {
         // 存了整串时旧版三格只是写给旧版本看的副本,读回来不用,存的时候照这一串重新写。
         self.stored = storedBar == nil
             ? stored
@@ -376,6 +381,7 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
         // 排好序、去重:同一份配置不管先关哪项,比较和编码出来都一样。
         self.hiddenStatus = Array(Set(hiddenStatus)).sorted()
         self.hiddenMenu = Array(Set(hiddenMenu)).sorted()
+        self.storedMenuOrder = menuOrder
         let defaults = NowPlayingStatusItem.allCases.map(\.rawValue)
         var seen = Set<String>()
         let order = ((statusOrder ?? []) + defaults).filter { seen.insert($0).inserted }
@@ -393,6 +399,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
         var hiddenStatus: [String]?
         var statusOrder: [String]?
         var hiddenMenu: [String]?
+        var menuGroupOrder: [String]?
+        var menuItemOrder: [String: [String]]?
     }
 
     public static func decode(_ rawValue: String) -> NowPlayingControlLayout {
@@ -406,7 +414,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
             storedBar: decoded.bar,
             hiddenStatus: decoded.hiddenStatus ?? [],
             hiddenMenu: NowPlayingMenuItem.decodeHidden(decoded.hiddenMenu, spokenWord: false),
-            statusOrder: decoded.statusOrder
+            statusOrder: decoded.statusOrder,
+            menuOrder: .init(groups: decoded.menuGroupOrder, items: decoded.menuItemOrder)
         )
     }
 
@@ -425,7 +434,9 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
             bar: storedBar,
             hiddenStatus: hiddenStatus.isEmpty ? nil : hiddenStatus,
             statusOrder: storedStatusOrder,
-            hiddenMenu: NowPlayingMenuItem.encodeHidden(hiddenMenu, spokenWord: false)
+            hiddenMenu: NowPlayingMenuItem.encodeHidden(hiddenMenu, spokenWord: false),
+            menuGroupOrder: storedMenuOrder.groups,
+            menuItemOrder: storedMenuOrder.items
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -435,6 +446,7 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
 
     public var isDefault: Bool {
         actions == Self.defaultActions && buttonsAreDefault && hiddenStatus.isEmpty && hiddenMenu.isEmpty && storedStatusOrder == nil
+            && storedMenuOrder.isDefault
     }
 
     /// 按钮摆法(单格与最下面那一排)和默认一样,别的版本写进来的认不出的名字也没有。
@@ -486,7 +498,7 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
         }
         return NowPlayingControlLayout(
             stored: stored, storedBar: storedBar, hiddenStatus: hiddenStatus,
-            hiddenMenu: hiddenMenu, statusOrder: raw
+            hiddenMenu: hiddenMenu, statusOrder: raw, menuOrder: storedMenuOrder
         )
     }
 
@@ -587,13 +599,15 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
     public func settingStatusItem(_ item: NowPlayingStatusItem, visible: Bool) -> NowPlayingControlLayout {
         var hidden = hiddenStatus.filter { $0 != item.rawValue }
         if !visible { hidden.append(item.rawValue) }
-        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hidden, hiddenMenu: hiddenMenu, statusOrder: storedStatusOrder)
+        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hidden, hiddenMenu: hiddenMenu, statusOrder: storedStatusOrder,
+                                       menuOrder: storedMenuOrder)
     }
 
     public func settingMenuItem(_ item: NowPlayingMenuItem, visible: Bool) -> NowPlayingControlLayout {
         var hidden = hiddenMenu.filter { $0 != item.rawValue }
         if !visible { hidden.append(item.rawValue) }
-        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hiddenStatus, hiddenMenu: hidden, statusOrder: storedStatusOrder)
+        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hiddenStatus, hiddenMenu: hidden, statusOrder: storedStatusOrder,
+                                       menuOrder: storedMenuOrder)
     }
 
     /// 「更多」里的项全部显示回来。
@@ -610,7 +624,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
             storedBar: other.storedBar,
             hiddenStatus: hiddenStatus,
             hiddenMenu: hiddenMenu,
-            statusOrder: storedStatusOrder
+            statusOrder: storedStatusOrder,
+            menuOrder: storedMenuOrder
         )
     }
 
@@ -621,7 +636,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
 
     /// 只恢复按钮,状态行的显隐不动。
     public func resettingActions() -> NowPlayingControlLayout {
-        NowPlayingControlLayout(stored: [:], storedBar: nil, hiddenStatus: hiddenStatus, hiddenMenu: hiddenMenu, statusOrder: storedStatusOrder)
+        NowPlayingControlLayout(stored: [:], storedBar: nil, hiddenStatus: hiddenStatus, hiddenMenu: hiddenMenu, statusOrder: storedStatusOrder,
+                                menuOrder: storedMenuOrder)
     }
 
     /// 把 `action` 当作没摆:单格空着,最下面那一排去掉这一颗。这块画布上用不了的按钮(平板上的横竖屏切换)
@@ -698,7 +714,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
             // 这一排改过(或者已经整串存着):旧版三格不再单独记,存的时候照这一串写。
             for slot in NowPlayingControlSlot.legacyBar { stored.removeValue(forKey: slot.rawValue) }
         }
-        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hiddenStatus, hiddenMenu: hiddenMenu, statusOrder: storedStatusOrder)
+        return NowPlayingControlLayout(stored: stored, storedBar: storedBar, hiddenStatus: hiddenStatus, hiddenMenu: hiddenMenu,
+                                       statusOrder: storedStatusOrder, menuOrder: storedMenuOrder)
     }
 
     /// 没存的单格取默认;同一个按钮出现两次只留前面那处(单格先于底栏)。隔空播放不在页面上就是拿掉了,

@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "%lld ocultos";
 "player_menu_items_footer" = "Los elementos que desactives ya no aparecerán en el menú Más del reproductor. Los botones que ya están en la página no se repiten en el menú.";
 "player_menu_items_show_all" = "Mostrar todo";
+"player_menu_group_order" = "Orden de los grupos";
+"player_menu_group_order_footer" = "Arrastra para cambiar el orden de los grupos del menú Más. También puedes reordenar los elementos de Modos, Esta canción e Ir a. La fila superior no se mueve.";
 "player_menu_group_quick" = "Fila superior";
 "player_menu_group_modes" = "Modos";
 "player_menu_group_song" = "Esta canción";

@@ -6731,6 +6731,8 @@
 "player_menu_items_hidden_count %lld" = "已隱藏 %lld 項";
 "player_menu_items_footer" = "關掉的項目不再出現在播放頁的「更多」裡，已在頁面上的按鈕不會重複。";
 "player_menu_items_show_all" = "全部顯示";
+"player_menu_group_order" = "分組順序";
+"player_menu_group_order_footer" = "拖動調整「更多」裡各組的先後；「玩法」「這首歌」「前往」裡的項目也能拖動排序。最上面一排的位置不變。";
 "player_menu_group_quick" = "最上面一排";
 "player_menu_group_modes" = "玩法";
 "player_menu_group_song" = "這首歌";

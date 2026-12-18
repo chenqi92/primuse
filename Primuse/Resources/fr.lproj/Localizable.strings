@@ -6754,6 +6754,8 @@
 "player_menu_items_hidden_count %lld" = "%lld masqués";
 "player_menu_items_footer" = "Les éléments désactivés n’apparaissent plus dans le menu Plus du lecteur. Les boutons déjà sur la page ne sont pas répétés dans le menu.";
 "player_menu_items_show_all" = "Tout afficher";
+"player_menu_group_order" = "Ordre des groupes";
+"player_menu_group_order_footer" = "Faites glisser pour changer l’ordre des groupes du menu Plus. Les éléments de Modes, Ce morceau et Aller à peuvent aussi être réordonnés. La rangée du haut reste en place.";
 "player_menu_group_quick" = "Rangée du haut";
 "player_menu_group_modes" = "Modes";
 "player_menu_group_song" = "Ce morceau";

@@ -6660,6 +6660,8 @@
 "player_menu_items_hidden_count %lld" = "%lld مخفية";
 "player_menu_items_footer" = "العناصر التي توقفها لا تظهر في قائمة «المزيد» في المشغّل. الأزرار الموجودة في الصفحة لا تتكرر في القائمة.";
 "player_menu_items_show_all" = "إظهار الكل";
+"player_menu_group_order" = "ترتيب المجموعات";
+"player_menu_group_order_footer" = "اسحب لتغيير ترتيب المجموعات في قائمة «المزيد». يمكن أيضًا إعادة ترتيب عناصر الأوضاع وهذه الأغنية وانتقال إلى. يبقى الصف العلوي في مكانه.";
 "player_menu_group_quick" = "الصف العلوي";
 "player_menu_group_modes" = "الأوضاع";
 "player_menu_group_song" = "هذه الأغنية";

@@ -8,31 +8,70 @@ struct NowPlayingMenuItemsEditor: View {
 
     private var layout: NowPlayingControlLayout { .decode(storage) }
 
-    static let groups: [(LocalizedStringKey, [NowPlayingMenuItem])] = [
-        ("player_menu_group_quick", [.like, .fullScreen, .immersiveFaceToggle, .share, .addToPlaylist, .delete]),
-        ("player_menu_group_modes", [.shuffle, .shufflePreference, .repeatMode, .karaoke, .singAlong, .medley, .continueMedley]),
-        ("player_menu_group_song", [
-            .scrape, .reloadLyrics, .songRadio, .similarSongs, .comments, .dislike,
-            .playbackRange, .clipExport, .savedTransition, .shuffleLink,
-            .editTags, .editLyrics, .exportText,
-        ]),
-        ("player_menu_group_go", [.showInLibrary, .songInfo, .goToAlbum, .goToArtist, .openInAppleMusic]),
-        ("player_menu_group_playback", [
-            .lyrics, .queue, .cast, .miniPlayerLyrics, .floatingLyrics, .lyricsFontSize, .lyricsFont, .lyricsWeight,
-            .lyricsScrollMotion, .translationFontSize, .lyricsTranslation, .lyricsTiming, .lyricsMotion, .fullScreenEffect,
-            .lockControls, .orientation, .sleepTimer, .equalizer, .playbackRate, .pitch,
-        ]),
-    ]
+    /// 最上面那一排快捷按钮，位置固定，不参与排序。
+    static let quickItems: [NowPlayingMenuItem] = [.like, .fullScreen, .immersiveFaceToggle, .share, .addToPlaylist, .delete]
+
+    private static let quickGroup: (LocalizedStringKey, [NowPlayingMenuItem]) = ("player_menu_group_quick", quickItems)
+
+    /// 默认顺序的全部分组。
+    static let groups: [(LocalizedStringKey, [NowPlayingMenuItem])] =
+        [quickGroup] + NowPlayingMenuGroup.allCases.map { group -> (LocalizedStringKey, [NowPlayingMenuItem]) in
+            (group.titleKey, group.defaultItems)
+        }
 
     var body: some View {
+        let layout = layout
+        let order = layout.menuOrder
         NowPlayingMenuItemsForm(
-            groups: Self.groups,
+            groups: [Self.quickGroup] + order.groups.map { group -> (LocalizedStringKey, [NowPlayingMenuItem]) in
+                (group.titleKey, order.items(in: group))
+            },
             footerKey: "player_menu_items_footer",
             hiddenCount: layout.hiddenMenuItems.count,
             shows: { layout.showsMenuItem($0) },
             setShown: { storage = layout.settingMenuItem($0, visible: $1).encoded() },
-            showAll: { storage = layout.showingAllMenuItems().encoded() }
+            showAll: { storage = layout.showingAllMenuItems().encoded() },
+            ordering: NowPlayingMenuOrdering(
+                groups: order.groups,
+                isCustom: layout.hasCustomMenuOrder,
+                moveGroups: { storage = layout.movingMenuGroups(fromOffsets: $0, toOffset: $1).encoded() },
+                moveItems: { group, shown, source, destination in
+                    storage = layout.movingMenuItems(in: group, displayed: shown, fromOffsets: source, toOffset: destination).encoded()
+                },
+                reset: { storage = layout.resettingMenuOrder().encoded() }
+            )
         )
+    }
+}
+
+/// 音乐「更多」菜单的分组和组内顺序(#611)。有声书、播客的菜单不排序。
+struct NowPlayingMenuOrdering {
+    /// 表单里快捷按钮那一组之后，按这个顺序列各组。
+    let groups: [NowPlayingMenuGroup]
+    let isCustom: Bool
+    let moveGroups: (IndexSet, Int) -> Void
+    /// 哪一组、设置页里列出来的项、从哪挪到哪。
+    let moveItems: (NowPlayingMenuGroup, [NowPlayingMenuItem], IndexSet, Int) -> Void
+    let reset: () -> Void
+}
+
+extension NowPlayingMenuGroup {
+    var titleKey: LocalizedStringKey {
+        switch self {
+        case .modes: "player_menu_group_modes"
+        case .song: "player_menu_group_song"
+        case .go: "player_menu_group_go"
+        case .playback: "player_menu_group_playback"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .modes: "shuffle"
+        case .song: "music.note"
+        case .go: "arrow.turn.up.right"
+        case .playback: "slider.horizontal.3"
+        }
     }
 }
 
@@ -96,12 +135,38 @@ private struct NowPlayingMenuItemsForm: View {
     let shows: (NowPlayingMenuItem) -> Bool
     let setShown: (NowPlayingMenuItem, Bool) -> Void
     let showAll: () -> Void
+    /// 给了就能拖动排序：`groups` 第一组是快捷按钮，之后依次是 `ordering.groups`。
+    var ordering: NowPlayingMenuOrdering? = nil
+
+    /// 表单第 `offset` 组对应的可排序分组;快捷按钮那一组和不排序的组为 nil。
+    private func orderedGroup(at offset: Int) -> NowPlayingMenuGroup? {
+        guard let ordering, offset > 0, ordering.groups.indices.contains(offset - 1) else { return nil }
+        let group = ordering.groups[offset - 1]
+        return group.ordersItems ? group : nil
+    }
+
+    private func moveAction(at offset: Int, shown: [NowPlayingMenuItem]) -> ((IndexSet, Int) -> Void)? {
+        guard let ordering, let group = orderedGroup(at: offset) else { return nil }
+        return { source, destination in ordering.moveItems(group, shown, source, destination) }
+    }
 
     var body: some View {
         Form {
-            ForEach(Array(groups.enumerated()), id: \.offset) { offset, group in
+            if let ordering {
                 Section {
-                    ForEach(group.1.filter(\.isOfferedInEditor)) { item in
+                    ForEach(ordering.groups) { group in
+                        Label(group.titleKey, systemImage: group.symbol)
+                    }
+                    .onMove(perform: ordering.moveGroups)
+                } header: {
+                    SettingsInfoHeader("player_menu_group_order") { Text("player_menu_group_order_footer") }
+                }
+            }
+
+            ForEach(Array(groups.enumerated()), id: \.offset) { offset, group in
+                let shown = group.1.filter(\.isOfferedInEditor)
+                Section {
+                    ForEach(shown) { item in
                         Toggle(isOn: Binding(
                             get: { shows(item) },
                             set: { setShown(item, $0) }
@@ -114,6 +179,7 @@ private struct NowPlayingMenuItemsForm: View {
                             }
                         }
                     }
+                    .onMove(perform: moveAction(at: offset, shown: shown))
                 } header: {
                     if offset == 0 {
                         SettingsInfoHeader(group.0) { Text(footerKey) }
@@ -126,8 +192,14 @@ private struct NowPlayingMenuItemsForm: View {
             Section {
                 Button("player_menu_items_show_all", action: showAll)
                     .disabled(hiddenCount == 0)
+                if let ordering {
+                    Button("library_sections_restore_default_order", action: ordering.reset)
+                        .disabled(!ordering.isCustom)
+                }
             }
         }
+        // 常驻编辑态，拖动把手一眼可见；没挂 onMove 的行只有开关。
+        .environment(\.editMode, .constant(ordering == nil ? .inactive : .active))
         .navigationTitle("player_menu_items_title")
         .navigationBarTitleDisplayMode(.inline)
     }
