@@ -2,7 +2,7 @@
 Primuse/App/AppServices.swift	3272
 Primuse/App/CarPlaySceneDelegate.swift	2888
 Primuse/App/PlayMediaIntentHandler.swift	1547
-Primuse/App/PrimuseApp.swift	3620
+Primuse/App/PrimuseApp.swift	3615
 Primuse/Services/AI/MusicIntelligenceService.swift	4919
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2688

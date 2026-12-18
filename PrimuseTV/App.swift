@@ -79,6 +79,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             TVPlayerPresentationCenter.shared.present()
         }
         startMemoryPressureMonitoring()
+        TVHitchLogMonitor.shared.startIfRequested()
         TVPlaylistVisibilityWarmer.shared.start(store: store)
         radioCatalogObserver = NotificationCenter.default.addObserver(
             forName: .primuseTVSiriRadioCatalogDidChange,
@@ -485,6 +486,62 @@ enum TVWindowAppearanceApplicator {
         for window in windows {
             window.overrideUserInterfaceStyle = style
         }
+    }
+}
+
+/// tvOS 诊断用轻量帧间隔监控：仅在传入 `-primuse.diagnostics.hitchLog YES` 时挂载，平时完全休眠零开销。
+@MainActor
+final class TVHitchLogMonitor: NSObject {
+    static let shared = TVHitchLogMonitor()
+    private var link: CADisplayLink?
+    private var startedAt: CFTimeInterval = 0
+    private var windowStart: CFTimeInterval = 0
+    private var last: CFTimeInterval = 0
+    private var frames = 0
+    private var hitches = 0
+    private var longest: CFTimeInterval = 0
+
+    func startIfRequested() {
+        guard link == nil, UserDefaults.standard.bool(forKey: "primuse.diagnostics.hitchLog") else { return }
+        let dl = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        dl.add(to: .main, forMode: .common)
+        link = dl
+        let now = CACurrentMediaTime()
+        startedAt = now
+        windowStart = now
+        last = now
+        plog("🎞️ PrimuseTV hitch monitor enabled")
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        guard UIApplication.shared.applicationState == .active else {
+            last = now
+            windowStart = now
+            frames = 0
+            hitches = 0
+            longest = 0
+            return
+        }
+        let expected = max(link.targetTimestamp - link.timestamp, 1.0 / 120)
+        let gap = now - last
+        last = now
+        if now - startedAt > 1.0, gap <= 5.0 {
+            if gap > expected * 1.5 { hitches += 1 }
+            longest = max(longest, gap)
+            if gap >= 0.050 {
+                plog(String(format: "🎞️ hitch %.0fms expected=%.1fms", gap * 1_000, expected * 1_000))
+            }
+        }
+        frames += 1
+        let elapsed = now - windowStart
+        guard elapsed >= 5.0 else { return }
+        let fps = Double(frames) / elapsed
+        plog(String(format: "🎞️ fps %.1f frames=%d hitches=%d maxGap=%.0fms", fps, frames, hitches, longest * 1_000))
+        windowStart = now
+        frames = 0
+        hitches = 0
+        longest = 0
     }
 }
 #endif

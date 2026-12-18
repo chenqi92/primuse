@@ -30,9 +30,10 @@ enum FrameRateHUDWindow {
 
     /// 按设置里的开关挂上或摘掉（设置页切开关时也叫）。
     static func refresh() {
-        let enabled = isAvailable && (UserDefaults.standard.bool(forKey: FrameRateMonitor.enabledKey) || debugForced)
-        FrameRateMonitor.shared.setRunning(enabled)
-        if enabled { attach() } else { detach() }
+        let hudEnabled = isAvailable && (UserDefaults.standard.bool(forKey: FrameRateMonitor.enabledKey) || debugForced)
+        let logOnly = UserDefaults.standard.bool(forKey: "primuse.diagnostics.hitchLog")
+        FrameRateMonitor.shared.setRunning(hudEnabled || logOnly)
+        if hudEnabled { attach() } else { detach() }
     }
 
     private static func attach() {
