@@ -197,6 +197,7 @@ extension SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) async -> PreviewSummary {
+        if smart.readsPlayStatistics { await history.waitForQueuedHistoryWrites() }
         let plan = makeEvaluationPlan(for: smart, in: library, history: history)
         if smart.effectiveKind == .ai {
             let matched = resolveAIIdentities(smart.aiConfiguration?.selections.map(\.identity) ?? [], in: library)

@@ -186,6 +186,13 @@ extension PlayHistoryStore {
         return { try readyLedger.totals(for: $0).mapValues(Self.stats) }
     }
 
+    /// 等已经排队的播放记录写进账本,再用 `lifetimeStatsReader()` 读次数。账本还没打开时不等
+    /// (那时读的是内存里的记录);写失败也算写完,失败由写入那边处理。
+    func waitForQueuedHistoryWrites() async {
+        guard readyLedger != nil, let historyWrites else { return }
+        _ = await historyWrites.result
+    }
+
     func forEachLifetimeStatsPage(
         _ body: @escaping @Sendable ([String: SongPlaybackStats]) throws -> Void
     ) async throws {

@@ -606,6 +606,8 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         if !likedIDs.isEmpty {
             library.add(songIDs: likedIDs, toPlaylist: MusicLibrary.likedSongsPlaylistID)
         }
+        // 两边都读账本:先等上面的播放写完、账本打开,不然两次读之间写入落地,次数对不上。
+        _ = try await history.historyDatabase()
 
         func rule() -> SmartPlaylistRule {
             let field = random.pick(SmartPlaylistField.allCases)
@@ -685,6 +687,24 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
                 XCTAssertEqual(fromCatalog, inMemory.map(\.id), context)
             }
         }
+    }
+
+    func testCatalogSmartPlaylistMatchWaitsForPlaysQueuedForTheLedger() async throws {
+        let library = makeLibrary()
+        let songs = Self.fixture()
+        library.addSongs(songs, affectedSourceIDs: [Self.sourceA, Self.sourceB])
+        await assertShadowMatches(library, "fixture")
+        let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"))
+        _ = try await history.historyDatabase()
+        // 刚记下的这次播放排在一次慢写后面,匹配开始时还没写进账本。
+        history.writeHistory(reset: false) { _ in Thread.sleep(forTimeInterval: 0.5) }
+        history.record(song: songs[0], startedAt: Date().addingTimeInterval(-60), listenedSec: 120)
+        let smart = SmartPlaylist(
+            name: "Played", rules: [SmartPlaylistRule(field: .playCount, op: .greaterThan, value: "0")],
+            sortField: .title, sortDirection: .ascending
+        )
+        let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: history)
+        XCTAssertEqual(ids, [songs[0].id])
     }
 
     func testSmartPlaylistSummariesFillInFromTheCatalog() async throws {

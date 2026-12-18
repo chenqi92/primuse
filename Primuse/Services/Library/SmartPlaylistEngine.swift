@@ -332,6 +332,8 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) async -> [String]? {
+        // 刚记下的播放还在排队写账本时读次数会少算,少算的结果还会按新的历史版本记进缓存。
+        if smart.readsPlayStatistics { await history.waitForQueuedHistoryWrites() }
         guard smart.effectiveKind != .ai,
               let memoryInputs = inputs(for: smart, in: library, history: history),
               let host = library.catalogHost, host.revisions.isReadable else {
