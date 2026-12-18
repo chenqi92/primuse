@@ -502,17 +502,65 @@ public enum LyricAcousticStructureInference {
             return parenSplit
         }
         if let range = g2pPrediction?.backingCharacterRange {
-            let chars = Array(text)
-            if range.lowerBound > 0, range.upperBound <= chars.count {
-                let lead = String(chars[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let bgRaw = String(chars[range]).trimmingCharacters(in: .whitespaces)
-                if !lead.isEmpty, !bgRaw.isEmpty, bgRaw.count <= 32 {
-                    let wrapped = (bgRaw.first == "(" || bgRaw.first == "（") ? bgRaw : "(\(bgRaw))"
-                    return (lead, wrapped)
-                }
-            }
+            return modelBackingSplit(in: text, range: range)
         }
         return nil
+    }
+
+    /// 多音字模型只学过普通话歌词：它标出的和声区间只在以汉字为主、没有假名和谚文的句子上采用，
+    /// 切点不能落在拉丁字母单词中间，区间后面也不能再有唱词，否则整句原样保留，不切也不丢字
+    /// （#617：西班牙语歌词被切成「Porque l」和「(a hipocresía no es pa)」，句尾的字没了）。
+    static func modelBackingSplit(in text: String, range: Range<Int>) -> (lead: String, backing: String)? {
+        let chars = Array(text)
+        guard range.lowerBound > 0, range.upperBound <= chars.count, !range.isEmpty,
+              isHanDominant(chars),
+              !chars[range.upperBound...].contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        let before = chars[range.lowerBound - 1]
+        let first = chars[range.lowerBound]
+        if isNonHanWordCharacter(before), isNonHanWordCharacter(first) { return nil }
+
+        let lead = String(chars[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let bgRaw = String(chars[range.lowerBound...]).trimmingCharacters(in: .whitespaces)
+        guard lead.contains(where: { $0.isLetter || $0.isNumber }),
+              bgRaw.contains(where: { $0.isLetter || $0.isNumber }),
+              bgRaw.count <= 32 else { return nil }
+        let wrapped = (bgRaw.first == "(" || bgRaw.first == "（") ? bgRaw : "(\(bgRaw))"
+        return (lead, wrapped)
+    }
+
+    /// 汉字个数不少于其他文字的词数，并且没有假名和谚文。
+    private static func isHanDominant(_ chars: [Character]) -> Bool {
+        var hanCount = 0
+        var otherWordCount = 0
+        var inOtherWord = false
+        for ch in chars {
+            if isHanIdeograph(ch) {
+                hanCount += 1
+                inOtherWord = false
+            } else if WordTimingUnitSplitter.isIdeographicUnit(ch) {
+                return false
+            } else if ch.isLetter || ch.isNumber {
+                if !inOtherWord { otherWordCount += 1 }
+                inOtherWord = true
+            } else {
+                inOtherWord = false
+            }
+        }
+        return hanCount > 0 && hanCount >= otherWordCount
+    }
+
+    private static func isNonHanWordCharacter(_ ch: Character) -> Bool {
+        (ch.isLetter || ch.isNumber) && !WordTimingUnitSplitter.isIdeographicUnit(ch)
+    }
+
+    private static func isHanIdeograph(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F:
+            return true
+        default:
+            return false
+        }
     }
 
     private static func synthesizedNumberedPinyinHint(

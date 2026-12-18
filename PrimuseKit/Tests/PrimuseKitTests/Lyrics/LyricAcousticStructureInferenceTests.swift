@@ -208,4 +208,23 @@ struct LyricAcousticStructureInferenceTests {
         #expect(bg.syllables?.map(\.text).joined() == "(轻轻回响)")
         #expect(bg.timestamp >= 2.45 && bg.timestamp <= 2.85)
     }
+
+    /// #617：多音字模型在别的文字上标出的和声区间不能拿来切句，也不能把区间后面的字丢掉。
+    @Test("Model-tagged backing span only splits Han-dominant lines and never drops trailing words")
+    func modelBackingSpanIsLimitedToHanLines() throws {
+        // 虚构的西班牙语歌词：切在单词中间、或者从词边界一直到句尾，都不切。
+        let spanish = "Camino solo bajo la lluvia de abril"
+        #expect(LyricAcousticStructureInference.modelBackingSplit(in: spanish, range: 8..<20) == nil)
+        #expect(LyricAcousticStructureInference.modelBackingSplit(in: spanish, range: 12..<35) == nil)
+        // 有假名的句子不切。
+        #expect(LyricAcousticStructureInference.modelBackingSplit(in: "星のかけらを集めて", range: 5..<9) == nil)
+        // 区间后面还有唱词：整句保留。
+        #expect(LyricAcousticStructureInference.modelBackingSplit(in: "风吹过山岗再回到海边", range: 5..<7) == nil)
+        // 中文为主夹着英文词，切点落在英文词中间也不切。
+        #expect(LyricAcousticStructureInference.modelBackingSplit(in: "我们一起唱 hello baby", range: 9..<16) == nil)
+
+        let han = try #require(LyricAcousticStructureInference.modelBackingSplit(in: "风吹过山岗 回到海边", range: 6..<10))
+        #expect(han.lead == "风吹过山岗")
+        #expect(han.backing == "(回到海边)")
+    }
 }

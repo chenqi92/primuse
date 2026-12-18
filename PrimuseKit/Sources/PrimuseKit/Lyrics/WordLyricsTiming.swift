@@ -26,7 +26,8 @@ public enum WordTimingTier: Int, Codable, Comparable, Hashable, Sendable {
 /// from source lyrics so editing, export and native word-timed documents stay untouched.
 public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     /// Bumped whenever the unified alignment algorithm changes incompatibly.
-    public static let currentEngineVersion = "word-align-v3"
+    /// v4: model-tagged backing vocals are only split off Han-dominant lines (#617).
+    public static let currentEngineVersion = "word-align-v4"
 
     public var tier: WordTimingTier
     public var engineVersion: String
