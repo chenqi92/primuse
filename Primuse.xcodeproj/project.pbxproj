@@ -13822,12 +13822,14 @@
 /* Begin PBXShellScriptBuildPhase section */
 		466D39DA8EDF9AB1A3E87183 /* Validate and bundle release notes */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/Config/ReleaseNotes",
 				"$(SRCROOT)/project.yml",
 				"$(SRCROOT)/scripts/release_notes.py",
 				"$(SRCROOT)/scripts/gate/gatelib/__init__.py",
@@ -13846,12 +13848,14 @@
 		};
 		6F7149D87615DD4453AB1783 /* Validate and bundle release notes */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/Config/ReleaseNotes",
 				"$(SRCROOT)/project.yml",
 				"$(SRCROOT)/scripts/release_notes.py",
 				"$(SRCROOT)/scripts/gate/gatelib/__init__.py",
@@ -13870,12 +13874,14 @@
 		};
 		B9330E6DCA875D11DC2E837C /* Validate and bundle release notes */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/Config/ReleaseNotes",
 				"$(SRCROOT)/project.yml",
 				"$(SRCROOT)/scripts/release_notes.py",
 				"$(SRCROOT)/scripts/gate/gatelib/__init__.py",

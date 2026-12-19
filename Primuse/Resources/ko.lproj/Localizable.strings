@@ -1738,6 +1738,7 @@
 "update_modal_title_format" = "Primuse %@를 사용할 수 있습니다";
 "update_modal_subtitle" = "최신 기능과 개선 사항을 위해 업데이트하세요";
 "update_whats_new" = "새로운 기능";
+"update_history" = "업데이트 기록";
 "spotlight_artist_subtitle" = "Primuse의 아티스트";
 "spotlight_playlist_subtitle_format" = "Primuse 재생 목록 · %d곡";
 "spotlight_shows_artwork" = "검색 결과에 아트워크 표시";

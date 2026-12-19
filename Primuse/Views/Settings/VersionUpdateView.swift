@@ -65,7 +65,7 @@ struct VersionUpdateView: View {
         guard checker.installedVersion == Bundle.main.appVersion else { return nil }
         return BuildReleaseNotes.current
     }
-    // 正式版可能合并了多个测试构建。TestFlight 只读这一包的说明。
+    // 商店信息只用于顶部卡片，各构建的历史始终来自安装包。
     private var storeRelease: AppUpdateChecker.UpdateInfo? {
         if let update { return update }
         guard Bundle.main.distributionChannel == .appStore, let info = checker.latestUpdateInfo,
@@ -147,6 +147,7 @@ struct VersionUpdateView: View {
             .padding(.horizontal, 6)
             .settingsAnchor("about.update")
             if showDetails { details }
+            historySection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -155,7 +156,7 @@ struct VersionUpdateView: View {
         HStack(spacing: 13) {
             VersionAppIcon(size: 54)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "Primuse \(update?.version ?? checker.installedVersion)")
+                Text(verbatim: "Primuse \(update?.version ?? installed?.displayVersion ?? checker.installedVersion)")
                     .font(.title2.bold())
                 status.font(.subheadline)
             }
@@ -198,23 +199,7 @@ struct VersionUpdateView: View {
                 Text("App Store does not provide release notes yet.").font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(Array(all.prefix(expanded ? all.count : 3).enumerated()), id: \.offset) { _, entry in
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: entry.body.isEmpty ? "circle.fill" : "checkmark.circle")
-                        .font(entry.body.isEmpty ? .system(size: 6) : .body)
-                        .padding(.top, entry.body.isEmpty ? 7 : 1)
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: entry.title)
-                            .font(entry.body.isEmpty ? .subheadline : .subheadline.weight(.semibold))
-                        if !entry.body.isEmpty {
-                            Text(verbatim: entry.body).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(canExpand && !expanded ? 4 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                }
+                entryRow(entry, condensed: canExpand && !expanded)
             }
             if canExpand {
                 Button {
@@ -226,6 +211,71 @@ struct VersionUpdateView: View {
                 }
                 .buttonStyle(.borderless)
             }
+        }
+    }
+
+    private func entryRow(_ entry: BuildReleaseNotes.Entry, condensed: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: entry.body.isEmpty ? "circle.fill" : "checkmark.circle")
+                .font(entry.body.isEmpty ? .system(size: 6) : .body)
+                .padding(.top, entry.body.isEmpty ? 7 : 1)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: entry.title)
+                    .font(entry.body.isEmpty ? .subheadline : .subheadline.weight(.semibold))
+                if !entry.body.isEmpty {
+                    Text(verbatim: entry.body).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(condensed ? 4 : nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var historySection: some View {
+        let releases = installed?.releases(includingCurrent: storeRelease != nil) ?? []
+        if !releases.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("update_history", systemImage: "clock.arrow.circlepath")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(releases, id: \.build) { release in
+                    Divider()
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 15) {
+                            ForEach(release.entries(), id: \.title) { entry in
+                                entryRow(entry, condensed: false)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            HStack { historyLabel(release) }.fixedSize()
+                            VStack(alignment: .leading, spacing: 4) { historyLabel(release) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("settings.history.\(release.build)")
+                }
+            }
+            .padding(20)
+            #if os(iOS)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 24))
+            #else
+            .background(PMColor.bgElev, in: RoundedRectangle(cornerRadius: 16))
+            #endif
+        }
+    }
+
+    @ViewBuilder private func historyLabel(_ release: BuildReleaseNotes) -> some View {
+        Text(verbatim: release.displayVersion).font(.subheadline.weight(.semibold))
+        if let date = release.formattedDate {
+            Text(verbatim: date).font(.caption).foregroundStyle(.secondary)
         }
     }
 

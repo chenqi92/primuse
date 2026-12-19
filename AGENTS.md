@@ -24,11 +24,12 @@
 
 ## 升版本、升构建号与 TestFlight
 
-- 同步维护 `Config/ReleaseNotes/<版本>-<构建号>.json`。以各平台上次实际分发的构建和对应提交为起点，核对最终差异及验收结果。提交记录只用于查漏。不要把未分发的代码写回旧构建。
+- 每个构建维护一份 `Config/ReleaseNotes/<版本>-<构建号>.json`。即使版本号没变，也要逐平台确认上一次实际分发的构建和对应提交，逐条审阅 `git log <上次分发提交>..HEAD`，结合最终 diff、实际入口和验收结果查全用户可感知的变化。保留旧记录，不把新功能回填到旧包。
+- `previousBuild` 填上次实际分发的构建号字符串。各端不同时用完整的平台映射，例如 `{"IOS":"30","MAC_OS":"28","TV_OS":"30"}`。只归档、上传或未开放外测的候选不算分发。跨版本沿用递增的构建号。历史起点为构建 149，其后的分发记录不能断链。
 - 围绕用户能做的事合并条目。标题写变化，正文写在哪用、效果或限制。同批新增后又修正的功能只写一次。只有已分发版本的用户确实会遇到的问题才单列为 `fix`，用 `affectedBuild` 标记受影响构建。没有面向用户的变化时写清实际复测场景，不凑功能。
-- 先审中文，再按适用平台补齐 16 种语言。每个平台给出具体测试操作、期望结果和需要反馈的现象。运行 `python3 -I scripts/release_notes.py check`。构建会自动装入本平台的正文。
+- 先审中文，再按适用平台补齐 16 种语言。每个平台给出具体测试操作、期望结果和需要反馈的现象。运行 `python3 -I scripts/release_notes.py check`。核对输出的分发顺序。构建会自动装入本平台当前及以往各构建的正文，按版本号、构建号、日期倒序展示。离线也能查看，跳过中间构建的用户仍能读到对应变化。包内不放测试步骤。
 - 冻结 TestFlight 候选时用 `python3 -I scripts/release_notes.py testflight --output <本次批次目录>/test-notes.json` 生成说明。上传前用同一命令的 `--verify` 代替 `--output` 核对。获授权发布时逐平台、逐语言写入对应构建的 `betaBuildLocalizations.whatsNew`，不要另写简版。核对构建 ID 后，用 `python3 -I scripts/release_notes.py testflight --verify <回读响应.json> --platform IOS` 核对手机和平板，Mac 和 Apple TV 分别指定 `MAC_OS` 和 `TV_OS`。
-- 正式版用 `python3 -I scripts/release_notes.py store` 导出不含测试步骤的草稿。跨多个测试构建时对照上个商店版本再合并、去重，省掉仅测试版出现的问题。
+- TestFlight 只发布本构建相对上次实际分发的增量和测试步骤。用 `python3 -I scripts/release_notes.py history` 导出各构建正文。正式版用 `python3 -I scripts/release_notes.py store --since-build <上次正式分发构建号>` 合并此后的变化，自动去掉逐字重复项。两条命令均支持 `--platform`、`--since-build` 和 `--output`。不传区间时 store 只导出当前构建。若基线早于历史起点，另查早期分发记录和 Git 补齐。发布前按最终效果合并迭代、去掉仅在测试期出现的问题。
 
 ## 关卡没通过时
 

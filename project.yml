@@ -139,7 +139,9 @@ targetTemplates:
   AppReleaseNotes:
     preBuildScripts:
       - name: Validate and bundle release notes
+        basedOnDependencyAnalysis: false
         inputFiles:
+          - "$(SRCROOT)/Config/ReleaseNotes"
           - "$(SRCROOT)/project.yml"
           - "$(SRCROOT)/scripts/release_notes.py"
           - "$(SRCROOT)/scripts/gate/gatelib/__init__.py"

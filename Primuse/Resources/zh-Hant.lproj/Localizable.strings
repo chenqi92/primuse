@@ -1452,6 +1452,7 @@
 "update_modal_title_format" = "Primuse %@ 已發布";
 "update_modal_subtitle" = "立即升級體驗最新功能與改進";
 "update_whats_new" = "本次更新";
+"update_history" = "更新記錄";
 "spotlight_artist_subtitle" = "Primuse 內的演出者";
 "spotlight_playlist_subtitle_format" = "Primuse 歌單 · %d 首";
 "spotlight_shows_artwork" = "搜尋結果顯示封面";

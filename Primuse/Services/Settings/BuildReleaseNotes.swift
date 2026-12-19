@@ -12,6 +12,22 @@ struct BuildReleaseNotes: Decodable, Sendable {
     let platform: String
     let date: String
     let locales: [String: [Entry]]
+    private let history: [BuildReleaseNotes]?
+
+    var displayVersion: String { "\(version) (\(build))" }
+
+    /// 商店卡片可能指向未安装的新版本，这时历史里也保留当前包。
+    func releases(includingCurrent: Bool) -> [Self] {
+        var result = includingCurrent ? [self] : []
+        guard var upperBound = Int(build) else { return result }
+        for prior in history ?? [] {
+            guard prior.platform == platform, let number = Int(prior.build),
+                  number > 0, number < upperBound else { continue }
+            result.append(prior)
+            upperBound = number
+        }
+        return result
+    }
 
     static let current: BuildReleaseNotes? = {
         guard let url = Bundle.main.url(forResource: "PrimuseReleaseNotes", withExtension: "json"),

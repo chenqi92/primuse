@@ -3,6 +3,7 @@ from datetime import date
 import json
 import re
 
+HISTORY_START = "149"  # 首个有完整分平台、多语言说明的构建
 PLATFORMS = ("IOS", "MAC_OS", "TV_OS")
 # 包内语言、App Store Connect 语言、TestFlight 的测试提示小标题
 LOCALES = {
@@ -72,14 +73,23 @@ def check_languages(values, label):
     require(not mismatch, label + " 语言不齐或多余 " + ", ".join(sorted(mismatch)))
 
 
+def previous_build(note, platform):
+    previous = note["previousBuild"]
+    return previous[platform] if isinstance(previous, dict) else previous
+
+
 def validate(text, version, build):
     require(text, "缺少本次构建的更新说明")
     note = json.loads(text, object_pairs_hook=distinct_object)
     require(isinstance(note, dict) and note.get("version") == version and note.get("build") == build,
             "更新说明的版本号或构建号与工程不符")
     previous = note.get("previousBuild")
-    require(isinstance(previous, str) and previous.isdecimal() and 0 < int(previous) < int(build),
-            "previousBuild 应指向上次实际分发的构建")
+    if isinstance(previous, dict):
+        require(set(previous) == set(PLATFORMS), "previousBuild 须覆盖全部平台")
+    for platform in PLATFORMS:
+        prior = previous_build(note, platform) if previous is not None else None
+        require(isinstance(prior, str) and re.fullmatch(r"[1-9][0-9]*", prior) and int(prior) < int(build),
+                platform + " 的 previousBuild 应指向上次实际分发的构建")
     require(isinstance(note.get("date"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", note["date"]),
             "日期格式应为 YYYY-MM-DD")
     date.fromisoformat(note["date"])
@@ -96,7 +106,8 @@ def validate(text, version, build):
         require(item.get("kind") in ("feature", "improvement", "fix"), key + " 类型不正确")
         if item["kind"] == "fix":
             affected = item.get("affectedBuild")
-            require(isinstance(affected, str) and affected.isdecimal() and 0 < int(affected) <= int(previous),
+            require(isinstance(affected, str) and affected.isdecimal() and 0 < int(affected)
+                    and all(int(affected) <= int(previous_build(note, p)) for p in targets),
                     key + " 修复须标明用户用过的受影响构建。同批新增功能的修补请合并到功能描述")
         check_languages(item.get("text"), key)
         for lang, pair in item["text"].items():
@@ -125,12 +136,47 @@ def validate(text, version, build):
     return note
 
 
-def check_previous(note, previous_text):
-    require(previous_text, "上次构建的更新说明为空")
-    previous = json.loads(previous_text, object_pairs_hook=distinct_object)
-    require(isinstance(previous, dict), "上次构建的更新说明格式不正确")
+def check_previous(note, previous):
     require(previous.get("changes") != note["changes"] or previous.get("test") != note["test"],
             "更新说明与测试重点完全沿用了上个构建，请核对本批实际变化和复测场景")
+
+
+def release_history(current, paths, read):
+    """只跟随实际分发链。跳号、未分发的候选和其他平台的分支都不靠文件名排序推断。"""
+    files = {}
+    for path in paths:
+        match = re.fullmatch(r"Config/ReleaseNotes/([0-9]+(?:[.][0-9]+){0,2})-([0-9]+)[.]json", path)
+        if match:
+            version, build = match.groups()
+            files.setdefault(build, []).append((version, path))
+
+    cache = {}
+    result = {}
+    for platform in PLATFORMS:
+        chain = [current]
+        while chain[-1]["build"] != HISTORY_START:
+            prior = previous_build(chain[-1], platform)
+            if prior not in cache:
+                matches = files.get(prior, [])
+                require(len(matches) == 1, f"{platform} 构建 {prior} 的历史说明缺失或存在多个版本")
+                version, path = matches[0]
+                try:
+                    cache[prior] = validate(read(path), version, prior)
+                except ValueError as error:
+                    raise ValueError(f"{path} · {error}") from error
+            check_previous(chain[-1], cache[prior])
+            chain.append(cache[prior])
+        result[platform] = chain
+    return result
+
+
+def since_build(chain, build, platform):
+    if build is None:
+        return chain
+    for index, note in enumerate(chain):
+        if note["build"] == build:
+            return chain[:index]
+    raise ValueError(f"{platform} 没有构建 {build} 的分发记录，历史起点为 {HISTORY_START}")
 
 
 def app_payload(note, platform):
@@ -140,6 +186,25 @@ def app_payload(note, platform):
         "locales": {lang: [{"title": item["text"][lang][0], "body": item["text"][lang][1]}
                            for item in entries] for lang in LOCALES},
     }
+
+
+def bundle_payload(chain, platform):
+    payload = app_payload(chain[0], platform)
+    payload["history"] = [app_payload(note, platform) for note in chain[1:]]
+    return payload
+
+
+def store_draft(histories, since):
+    result = {}
+    for platform, chain in histories.items():
+        releases = since_build(chain, since, platform) if since else chain[:1]
+        entries = [app_payload(note, platform)["locales"] for note in releases]
+        result[platform] = {}
+        for lang, (locale, _) in LOCALES.items():
+            # 仅删除逐字重复的条目，同一功能多次变化留给发布者核实最终行为。
+            bullets = (public_text([entry]) for release in entries for entry in release[lang])
+            result[platform][locale] = "\n\n".join(dict.fromkeys(bullets))
+    return result
 
 
 def public_text(entries):

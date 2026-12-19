@@ -172,6 +172,7 @@
 "No matching album in your library." = "Arşivinizde eşleşen albüm yok.";
 "lang_ko" = "Korece";
 "update_whats_new" = "Yenilikler";
+"update_history" = "Güncelleme Geçmişi";
 "unchanged" = "Değişmedi";
 "cat_local" = "Yerel";
 "compressor_desc" = "Sesin dinamik aralığını azaltın, sessiz ve gürültülü kısımları daha eşit hale getirin. Ayrıca ses yüksekliğinin normalleştirilmesi için de faydalıdır.";

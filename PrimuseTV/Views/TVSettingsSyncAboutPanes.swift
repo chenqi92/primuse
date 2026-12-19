@@ -140,6 +140,34 @@ struct TVBuildNotesView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedIndex: Int?
 
+    @State private var selectedBuild: String?
+
+    private var releases: [BuildReleaseNotes] { notes.releases(includingCurrent: true) }
+    private var selected: BuildReleaseNotes {
+        releases.first { $0.build == selectedBuild } ?? notes
+    }
+
+    @ViewBuilder private var historyMenu: some View {
+        if releases.count > 1 {
+            Menu {
+                ForEach(releases, id: \.build) { release in
+                    Button {
+                        selectedBuild = release.build
+                    } label: {
+                        let title = [release.displayVersion, release.formattedDate].compactMap { $0 }.joined(separator: " · ")
+                        if release.build == selected.build {
+                            Label { Text(verbatim: title) } icon: { Image(systemName: "checkmark") }
+                        } else {
+                            Text(verbatim: title)
+                        }
+                    }
+                }
+            } label: {
+                Label("update_history", systemImage: "clock.arrow.circlepath")
+            }
+        }
+    }
+
     var body: some View {
         ZStack {
             TVColor.bg.ignoresSafeArea()
@@ -147,8 +175,8 @@ struct TVBuildNotesView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     HStack(spacing: 24) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("update_whats_new").tvFont(.pageTitle)
-                            Text(verbatim: ["Primuse \(notes.version) (\(notes.build))", notes.formattedDate]
+                            Text(LocalizedStringKey(selected.build == notes.build ? "update_whats_new" : "update_history")).tvFont(.pageTitle)
+                            Text(verbatim: ["Primuse \(selected.displayVersion)", selected.formattedDate]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .tvFont(.meta).foregroundStyle(TVColor.textMuted)
                         }
@@ -156,7 +184,8 @@ struct TVBuildNotesView: View {
                         TVPillButton(title: String(localized: "done"), systemImage: "xmark") { dismiss() }
                     }
                     .focusSection()
-                    ForEach(Array(notes.entries().enumerated()), id: \.offset) { index, entry in
+                    historyMenu
+                    ForEach(Array(selected.entries().enumerated()), id: \.offset) { index, entry in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(verbatim: entry.title).tvFont(.body)
                             Text(verbatim: entry.body).tvFont(.caption).foregroundStyle(TVColor.textMuted)

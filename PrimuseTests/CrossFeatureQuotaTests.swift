@@ -141,6 +141,26 @@ final class CrossFeatureQuotaTests: XCTestCase {
         XCTAssertEqual(reopened.newerVersion, update)
     }
 
+    func testHistoryKeepsSkippedBuildsAndHidesOtherPlatforms() throws {
+        func release(_ build: String, _ platform: String = "IOS") -> [String: Any] {
+            ["version": build == "12" ? "2.0" : "1.0", "build": build, "platform": platform,
+             "date": "2026-12-12", "locales": ["en": [["title": "Update \(build)", "body": "Details"]],
+                                              "zh-Hans": [["title": "更新 \(build)", "body": "内容"]]]]
+        }
+        var payload = release("12")
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(BuildReleaseNotes.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertTrue(legacy.releases(includingCurrent: false).isEmpty)
+        payload["history"] = [release("13"), release("12"), release("11", "MAC_OS"),
+                              release("10"), release("10"), release("9")]
+        let notes = try decoder.decode(BuildReleaseNotes.self, from: JSONSerialization.data(withJSONObject: payload))
+        let prior = notes.releases(includingCurrent: false)
+        XCTAssertEqual(prior.map(\.build), ["10", "9"])
+        XCTAssertEqual(notes.releases(includingCurrent: true).map(\.build), ["12", "10", "9"])
+        XCTAssertEqual(prior.first?.displayVersion, "1.0 (10)")
+        XCTAssertEqual(prior.first?.entries(preferences: ["zh-Hans"]).first?.title, "更新 10")
+    }
+
     func testBundledNotesAreForThisPlatformAndBuild() throws {
         let notes = try XCTUnwrap(BuildReleaseNotes.current)
         XCTAssertTrue(notes.matches(version: Bundle.main.appVersion, build: Bundle.main.appBuildNumber))

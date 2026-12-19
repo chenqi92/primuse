@@ -664,9 +664,7 @@ def release_notes_rule(ctx):
         version, build = release_notes.project_version(ctx.tree.read(path))
         path = release_notes.path_for(version, build)
         note = release_notes.validate(ctx.tree.read(path), version, build)
-        for old_path in ctx.tree.files():
-            if old_path.startswith("Config/ReleaseNotes/") and old_path.endswith("-" + note["previousBuild"] + ".json"):
-                release_notes.check_previous(note, ctx.tree.read(old_path))
+        release_notes.release_history(note, ctx.tree.files(), ctx.tree.read)
     except ValueError as error:
         return [ctx.finding("release-notes", path, None, str(error),
                             "对照上次分发的构建合并同一功能的改动，补全各语言和平台。运行 python3 -I scripts/release_notes.py check")]

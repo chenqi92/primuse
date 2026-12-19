@@ -1517,6 +1517,7 @@
 "update_modal_title_format" = "Primuse %@ is now available";
 "update_modal_subtitle" = "Update for the latest features and improvements";
 "update_whats_new" = "What’s New";
+"update_history" = "Update History";
 "spotlight_artist_subtitle" = "Artist in Primuse";
 "spotlight_playlist_subtitle_format" = "Primuse playlist · %d tracks";
 "spotlight_shows_artwork" = "Show Artwork in Results";

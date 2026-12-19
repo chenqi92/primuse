@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""校验当前构建的更新说明。bundle 仅输出 App 内容，testflight 输出分平台的 test-notes.json。
+"""按平台校验分发历史。bundle 包含历史正文，testflight 只输出本构建，store 可按区间导出。
 
-以各平台上次实际分发的包为准，核对最终用户能看到的变化。提交只用来排查遗漏。
+以各平台上次实际分发的包为准，核对最终用户能看到的变化。逐条核对 Git 提交、最终差异和验收结果。
 同批引入又修掉的问题合并到功能里。单独写修复时注明受影响的已分发构建。
 先说用户能做什么，再写入口或使用效果。测试说明给出操作、预期结果和应反馈的现象。
 """
@@ -28,7 +28,11 @@ def main():
     bundle.add_argument("--build", required=True)
     bundle.add_argument("--output", type=Path, required=True)
     store = actions.add_parser("store", help="导出本构建的商店文案草稿，不含测试步骤")
-    store.add_argument("--output", type=Path)
+    history = actions.add_parser("history", help="导出按实际分发顺序排列的各构建正文，含当前构建")
+    for command in (store, history):
+        command.add_argument("--output", type=Path)
+        command.add_argument("--platform", choices=notes.PLATFORMS, help="只导出指定平台")
+        command.add_argument("--since-build", help="只导出晚于此已分发构建的变化，不含该构建")
     tf = actions.add_parser("testflight", help="按 App Store Connect 的平台和语言生成测试说明")
     action = tf.add_mutually_exclusive_group()
     action.add_argument("--output", type=Path)
@@ -38,17 +42,25 @@ def main():
     version, build = notes.project_version((ROOT / "project.yml").read_text(encoding="utf-8"))
     file = ROOT / notes.path_for(version, build)
     doc = notes.validate(file.read_text(encoding="utf-8"), version, build)
-    if args.action != "bundle":
-        for previous in file.parent.glob("*-" + doc["previousBuild"] + ".json"):
-            notes.check_previous(doc, previous.read_text(encoding="utf-8"))
+    paths = (p.relative_to(ROOT).as_posix() for p in file.parent.glob("*.json"))
+    histories = notes.release_history(doc, paths, lambda path: (ROOT / path).read_text(encoding="utf-8"))
     if args.action == "check":
         print(f"{file.name} · {len(doc['changes'])} 项 · {len(notes.PLATFORMS)} 个平台 · {len(notes.LOCALES)} 种语言")
+        for platform, chain in histories.items():
+            print(platform, " → ".join(n["build"] for n in chain))
         return
     if args.action == "bundle":
         notes.require((args.version, args.build) == (version, build), "构建设置和 project.yml 的版本不符")
-        value = notes.app_payload(doc, PLATFORM[args.platform])
-    elif args.action == "store":
-        value = notes.localized_text(doc, for_testing=False)
+        platform = PLATFORM[args.platform]
+        value = notes.bundle_payload(histories[platform], platform)
+    elif args.action in ("history", "store"):
+        if args.platform:
+            histories = {args.platform: histories[args.platform]}
+        if args.action == "history":
+            value = {p: [notes.app_payload(n, p) for n in notes.since_build(chain, args.since_build, p)]
+                     for p, chain in histories.items()}
+        else:
+            value = notes.store_draft(histories, args.since_build)
     else:
         notes.require(not args.platform or args.verify, "--platform 需要同时传入 --verify")
         value = notes.localized_text(doc, for_testing=True)
@@ -60,7 +72,8 @@ def main():
     text = json.dumps(value, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text, encoding="utf-8")
+        if not args.output.is_file() or args.output.read_bytes() != text.encode("utf-8"):
+            args.output.write_text(text, encoding="utf-8")
     else:
         print(text, end="")
 

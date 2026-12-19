@@ -420,10 +420,12 @@ def strings(entries):
 def test_release_notes(t):
     from . import release_notes as notes
     rule = "release-notes"
-    path = notes.path_for("1.2", "43")
-    project = {"project.yml": 'MARKETING_VERSION: "1.2"\nCURRENT_PROJECT_VERSION: 43\n'}
+    base = notes.HISTORY_START
+    build = str(int(base) + 2)
+    path = notes.path_for("1.2", build)
+    project = {"project.yml": f'MARKETING_VERSION: "1.2"\nCURRENT_PROJECT_VERSION: {build}\n'}
     doc = {
-        "version": "1.2", "build": "43", "previousBuild": "41", "date": "2026-12-01",
+        "version": "1.2", "build": build, "previousBuild": base, "date": "2026-12-01",
         "changes": [{"id": "captions", "kind": "feature", "platforms": list(notes.PLATFORMS),
                      "text": {lang: ["Caption size", lang + " Adjust caption size from the player without leaving the video."]
                               for lang in notes.LOCALES}}],
@@ -431,14 +433,21 @@ def test_release_notes(t):
                      for lang in notes.LOCALES} for p in notes.PLATFORMS},
     }
 
+    prior = {**doc, "version": "1.1", "build": base, "previousBuild": str(int(base) - 1)}
+    previous_path = notes.path_for("1.1", base)
+
     def snapshot(note):
-        return {**project, path: json.dumps(note)}
+        previous = copy.deepcopy(prior)
+        previous["changes"][0]["id"] = "earlier"
+        return {**project, path: json.dumps(note), previous_path: json.dumps(previous)}
+
+    t.expect(rule, "缺少分发链中的构建", {**project, path: json.dumps(doc)}, 1, contains="历史说明")
 
     t.expect(rule, "新构建在暂存区里缺说明", project, 1, mode="staged",
              changes=[core.Change("M", "project.yml")], severity="error")
     t.expect(rule, "三端文案齐全", snapshot(doc), 0)
     copied = snapshot(doc)
-    copied[notes.path_for("1.1", "41")] = json.dumps({**doc, "version": "1.1", "build": "41"})
+    copied[previous_path] = json.dumps(prior)
     t.expect(rule, "只改版本号沿用旧说明", copied, 1, contains="沿用")
     bad = copy.deepcopy(doc)
     bad["test"]["IOS"]["de"] = bad["test"]["IOS"]["en"]
@@ -450,16 +459,16 @@ def test_release_notes(t):
     del bad["test"]["TV_OS"]["fr"]
     t.expect(rule, "电视端缺测试重点", snapshot(bad), 1, contains="TV_OS")
     bad = copy.deepcopy(doc)
-    bad["changes"][0].update(kind="fix", affectedBuild="42")
+    bad["changes"][0].update(kind="fix", affectedBuild=str(int(base) + 1))
     t.expect(rule, "同批未分发的修补不单独列出", snapshot(bad), 1, contains="受影响")
-    bad["changes"][0]["affectedBuild"] = "41"
+    bad["changes"][0]["affectedBuild"] = base
     t.expect(rule, "修复用户已经遇到的问题", snapshot(bad), 0)
     bad["changes"][0]["text"]["en"][1] = "Improved captions refs #127"
     t.expect(rule, "提交信息不能直接发给用户", snapshot(bad), 1)
     bad = copy.deepcopy(doc)
     bad["changes"][0]["platforms"] = ["IOS"]
     t.expect(rule, "不能把手机上的变化发给电视用户", snapshot(bad), 1)
-    bad["build"] = "42"
+    bad["build"] = str(int(base) + 1)
     t.expect(rule, "旧构建号", snapshot(bad), 1, contains="构建号")
 
 

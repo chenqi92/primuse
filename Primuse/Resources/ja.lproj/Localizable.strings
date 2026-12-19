@@ -1739,6 +1739,7 @@
 "update_modal_title_format" = "Primuse %@ が利用可能になりました";
 "update_modal_subtitle" = "最新の機能と改善を入手するにはアップデートしてください";
 "update_whats_new" = "新機能";
+"update_history" = "アップデート履歴";
 "spotlight_artist_subtitle" = "Primuse のアーティスト";
 "spotlight_playlist_subtitle_format" = "Primuse のプレイリスト · %d 曲";
 "spotlight_shows_artwork" = "検索結果にアートワークを表示";

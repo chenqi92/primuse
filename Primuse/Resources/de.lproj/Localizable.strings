@@ -1738,6 +1738,7 @@
 "update_modal_title_format" = "Primuse %@ ist jetzt verfügbar";
 "update_modal_subtitle" = "Aktualisiere für die neuesten Funktionen und Verbesserungen";
 "update_whats_new" = "Neu in dieser Version";
+"update_history" = "Updateverlauf";
 "spotlight_artist_subtitle" = "Künstler in Primuse";
 "spotlight_playlist_subtitle_format" = "Primuse-Wiedergabeliste · %d Titel";
 "spotlight_shows_artwork" = "Cover in Suchergebnissen zeigen";

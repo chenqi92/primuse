@@ -1533,6 +1533,7 @@
 "update_modal_title_format" = "Primuse %@ 已发布";
 "update_modal_subtitle" = "立即升级体验最新功能与改进";
 "update_whats_new" = "本次更新";
+"update_history" = "更新历史";
 "spotlight_artist_subtitle" = "Primuse 内的艺术家";
 "spotlight_playlist_subtitle_format" = "Primuse 歌单 · %d 首";
 "spotlight_shows_artwork" = "搜索结果显示封面";
