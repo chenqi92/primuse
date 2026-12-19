@@ -121,6 +121,44 @@ extension AudioEngine {
     // MARK: - Output Route Capabilities
 
     #if os(macOS)
+    static func nominalSampleRate(deviceID: AudioDeviceID) -> Double {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rate: Double = 0
+        var size = UInt32(MemoryLayout<Double>.size)
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate)
+        return status == noErr ? rate : 0
+    }
+
+    static func availableNominalSampleRates(
+        deviceID: AudioDeviceID
+    ) -> [AudioValueRange]? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            deviceID, &address, 0, nil, &dataSize
+        ) == noErr, dataSize >= MemoryLayout<AudioValueRange>.size else {
+            return nil
+        }
+        var ranges = [AudioValueRange](
+            repeating: AudioValueRange(mMinimum: 0, mMaximum: 0),
+            count: Int(dataSize) / MemoryLayout<AudioValueRange>.size
+        )
+        let status = ranges.withUnsafeMutableBytes { bytes in
+            AudioObjectGetPropertyData(
+                deviceID, &address, 0, nil, &dataSize, bytes.baseAddress!
+            )
+        }
+        return status == noErr ? ranges : nil
+    }
+
     static func transportType(deviceID: AudioDeviceID) -> UInt32? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyTransportType,
@@ -168,6 +206,31 @@ extension AudioEngine {
         #else
         return false
         #endif
+    }
+
+    /// 只记端口类型，不记设备名称或 UID。系统读数、播放页上一次读数和播放图格式可能暂时不同。
+    var sampleRateRouteDiagnostic: String {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        let ports = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let route = "iOS ports=[\(ports)] preferredHz=\(session.preferredSampleRate)"
+        #elseif os(macOS)
+        let transport: String
+        switch effectiveOutputDeviceID.flatMap({ Self.transportType(deviceID: $0) }) {
+        case kAudioDeviceTransportTypeBuiltIn: transport = "builtIn"
+        case kAudioDeviceTransportTypeAirPlay: transport = "airPlay"
+        case kAudioDeviceTransportTypeBluetooth: transport = "bluetooth"
+        case kAudioDeviceTransportTypeBluetoothLE: transport = "bluetoothLE"
+        case kAudioDeviceTransportTypeUSB: transport = "usb"
+        case kAudioDeviceTransportTypeHDMI: transport = "hdmi"
+        case nil: transport = "unknown"
+        default: transport = "other"
+        }
+        let route = "macOS transport=\(transport) followsSystem=\(followsSystemOutput)"
+        #else
+        let route = "other"
+        #endif
+        return "\(route) systemHz=\(currentHardwareSampleRate) observedHz=\(observedOutputSampleRate) graphHz=\(outputFormat?.sampleRate ?? 0)"
     }
 
     // MARK: - AirPlay 2 Sample-Buffer Backend Integration

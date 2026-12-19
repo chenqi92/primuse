@@ -115,7 +115,7 @@ extension AudioPlayerService {
     ) async throws {
         try Task.checkCancellation()
         guard playID == expectedPlayID else { throw CancellationError() }
-        _ = try await audioEngine.prepareHardwareSampleRate(rate, maximumSampleRate: maximumSampleRate)
+        _ = try await audioEngine.prepareHardwareSampleRate(rate, maximumSampleRate: maximumSampleRate, playID: expectedPlayID)
         try Task.checkCancellation()
         guard playID == expectedPlayID else { throw CancellationError() }
     }

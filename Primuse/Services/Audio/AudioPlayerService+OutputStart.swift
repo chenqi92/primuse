@@ -9,10 +9,28 @@ extension AudioPlayerService {
     func startOutputEngine(dsdMode: DSDPlaybackMode) throws {
         do {
             try audioEngine.start()
+            pdiag("OutputRate started \(outputRateDiagnostic)")
         } catch {
             guard dsdMode != .dop else { throw error }
             throw PlaybackAudioSessionFailure(error)
         }
+    }
+
+    /// 用和播放页相同的取流规格，分开记录原文件与转码流，避免把服务端转码误判成设备重采样。
+    var outputRateDiagnostic: String {
+        let catalogRate = currentSong?.sampleRate
+        let stream = NowPlayingAudioInfoTextPolicy.transcodedStream(
+            plan: activeTranscodePlan, sourceSampleRate: catalogRate
+        )
+        let sourceRate = stream.map(\.sampleRate) ?? catalogRate
+        let mode = audioEngine.outputMode
+        let match = playbackSettings.matchOutputSampleRate
+        let backend = audioEngine.usesAirPlaySampleBufferBackend ? "airPlayBuffer"
+            : audioEngine.isDirectHALActive ? "directHAL" : "engine"
+        return "play=\(playID?.uuidString.prefix(8) ?? "-") mode=\(mode.rawValue) backend=\(backend)"
+            + " matchSetting=\(match) matchEnabled=\(match || mode == .highFidelity)"
+            + " catalogHz=\(catalogRate ?? 0) sourceHz=\(sourceRate ?? 0) transcoded=\(stream != nil)"
+            + " \(audioEngine.sampleRateRouteDiagnostic)"
     }
 
     /// 停在这首之后说一声为什么：不是这首歌坏了，是声音出不去。

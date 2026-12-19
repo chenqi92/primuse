@@ -540,44 +540,6 @@ extension AudioEngine {
         return status == noErr && id != AudioDeviceID(kAudioObjectUnknown) ? id : nil
     }
 
-    static func nominalSampleRate(deviceID: AudioDeviceID) -> Double {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyNominalSampleRate,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var rate: Double = 0
-        var size = UInt32(MemoryLayout<Double>.size)
-        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate)
-        return status == noErr ? rate : 0
-    }
-
-    private static func availableNominalSampleRates(
-        deviceID: AudioDeviceID
-    ) -> [AudioValueRange]? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var dataSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            deviceID, &address, 0, nil, &dataSize
-        ) == noErr, dataSize >= MemoryLayout<AudioValueRange>.size else {
-            return nil
-        }
-        var ranges = [AudioValueRange](
-            repeating: AudioValueRange(mMinimum: 0, mMaximum: 0),
-            count: Int(dataSize) / MemoryLayout<AudioValueRange>.size
-        )
-        let status = ranges.withUnsafeMutableBytes { bytes in
-            AudioObjectGetPropertyData(
-                deviceID, &address, 0, nil, &dataSize, bytes.baseAddress!
-            )
-        }
-        return status == noErr ? ranges : nil
-    }
-
     private static func deviceIsAlive(_ deviceID: AudioDeviceID) -> Bool {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsAlive,
@@ -594,7 +556,8 @@ extension AudioEngine {
         _ targetHz: Double,
         deviceID: AudioDeviceID,
         currentRate: Double,
-        maximumSampleRate: Double
+        maximumSampleRate: Double,
+        playID: UUID? = nil
     ) -> Bool {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
@@ -605,17 +568,22 @@ extension AudioEngine {
         let propertyIsSettable = AudioObjectIsPropertySettable(
             deviceID, &address, &settable
         ) == noErr && settable.boolValue
-        return DirectPCMOutputSampleRatePolicy.shouldRequestNominalSampleRateChange(
+        let supported = availableNominalSampleRates(deviceID: deviceID)?.contains { range in
+            targetHz >= range.mMinimum && targetHz <= range.mMaximum
+        }
+        let wireless = isSystemManagedWirelessOutput(deviceID: deviceID)
+        let shouldRequest = DirectPCMOutputSampleRatePolicy.shouldRequestNominalSampleRateChange(
             requestedSampleRate: targetHz,
             currentHardwareSampleRate: currentRate,
             propertyIsSettable: propertyIsSettable,
-            requestedRateIsSupported: availableNominalSampleRates(deviceID: deviceID)?
-                .contains { range in
-                    targetHz >= range.mMinimum && targetHz <= range.mMaximum
-                },
-            isSystemManagedWirelessOutput: isSystemManagedWirelessOutput(deviceID: deviceID),
+            requestedRateIsSupported: supported,
+            isSystemManagedWirelessOutput: wireless,
             maximumSampleRate: maximumSampleRate
         )
+        if let playID {
+            pdiag("OutputRate decision play=\(playID.uuidString.prefix(8)) targetHz=\(targetHz) beforeHz=\(currentRate) wireless=\(wireless) settable=\(propertyIsSettable) supported=\(supported.map(String.init) ?? "unknown") shouldRequest=\(shouldRequest)")
+        }
+        return shouldRequest
     }
 
     private static func observeHardwareSampleRate(
@@ -759,7 +727,7 @@ extension AudioEngine {
         followsSystemOutput = false
         outputDefaults.set(uid, forKey: Self.outputDeviceUIDKey)
         outputDefaults.set(false, forKey: Self.followsSystemKey)
-        refreshObservedOutputSampleRate()
+        refreshObservedOutputSampleRate(event: "selected")
         NotificationCenter.default.post(name: .primuseAudioOutputSelectionDidChange, object: nil)
     }
 
@@ -778,7 +746,7 @@ extension AudioEngine {
         selectedOutputDeviceUID = nil
         outputDefaults.set(true, forKey: Self.followsSystemKey)
         outputDefaults.removeObject(forKey: Self.outputDeviceUIDKey)
-        refreshObservedOutputSampleRate()
+        refreshObservedOutputSampleRate(event: "followSystem")
         NotificationCenter.default.post(name: .primuseAudioOutputSelectionDidChange, object: nil)
     }
 
@@ -1011,23 +979,24 @@ extension AudioEngine {
 
     #if os(iOS)
     private func outputRouteDidChange() {
-        refreshObservedOutputSampleRate()
+        refreshObservedOutputSampleRate(event: "routeChange")
         updateSpatialHeadTracking()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            self?.refreshObservedOutputSampleRate()
+            self?.refreshObservedOutputSampleRate(event: "routeRecheck")
             self?.updateSpatialHeadTracking()
         }
     }
     #endif
 
     /// 重读输出采样率与路由类型;差不到 1Hz 且属性未变时不发布,免得无谓重绘。
-    func refreshObservedOutputSampleRate() {
+    func refreshObservedOutputSampleRate(event: String? = nil) {
         let rate = currentHardwareSampleRate
         let normalized = rate.isFinite && rate > 0 ? rate : 0
         if abs(normalized - observedOutputSampleRate) >= 1 { observedOutputSampleRate = normalized }
         let managed = outputRouteSampleRateIsSystemManaged
         if managed != observedOutputRateIsSystemManaged { observedOutputRateIsSystemManaged = managed }
+        if let event { pdiag("OutputRate \(event) \(sampleRateRouteDiagnostic)") }
     }
 
     // MARK: - Setup
@@ -1511,30 +1480,33 @@ extension AudioEngine {
     /// enabling DoP or claiming a sample-rate-matched path. On macOS a
     /// successful write is asynchronous: wait for HAL confirmation first.
     @discardableResult
-    func prepareHardwareSampleRate(_ targetHz: Double, maximumSampleRate: Double? = nil) async throws -> Double {
+    func prepareHardwareSampleRate(_ targetHz: Double, maximumSampleRate: Double? = nil, playID: UUID) async throws -> Double {
         try Task.checkCancellation()
         let maxRate = maximumSampleRate ?? activeMaximumSampleRate
         guard targetHz >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
               targetHz <= maxRate else {
+            pdiag("OutputRate skipped play=\(playID.uuidString.prefix(8)) targetHz=\(targetHz) reason=outsideRange maxHz=\(maxRate)")
             return currentHardwareSampleRate
         }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         let sessionManager = AudioSessionManager.shared
         let currentRate = session.sampleRate
+        let wireless = sessionManager.outputRouteIsSystemManagedWireless
         let shouldStopEngine = DirectPCMOutputSampleRatePolicy.shouldStopEngineBeforePreferredSampleRateChange(
             requestedSampleRate: targetHz,
             currentHardwareSampleRate: currentRate,
-            isSystemManagedWirelessOutput: sessionManager.outputRouteIsSystemManagedWireless,
+            isSystemManagedWirelessOutput: wireless,
             isBuiltInOutput: sessionManager.outputRouteIsBuiltIn
         )
-        if shouldStopEngine || DirectPCMOutputSampleRatePolicy.shouldRequestNominalSampleRateChange(
+        let shouldRequest = shouldStopEngine || DirectPCMOutputSampleRatePolicy.shouldRequestNominalSampleRateChange(
             requestedSampleRate: targetHz,
             currentHardwareSampleRate: currentRate,
             propertyIsSettable: true,
             requestedRateIsSupported: nil,
-            isSystemManagedWirelessOutput: sessionManager.outputRouteIsSystemManagedWireless
-        ) {
+            isSystemManagedWirelessOutput: wireless
+        )
+        if shouldRequest {
             if shouldStopEngine, engine?.isRunning == true {
                 engine?.stop()
                 hardwareConfigurationRecoveryState.configurationChanged()
@@ -1543,9 +1515,12 @@ extension AudioEngine {
             recordPreferredSampleRateOutcome(requested: targetHz, actual: session.sampleRate)
             refreshObservedOutputSampleRate()
         }
-        return session.sampleRate
+        let actual = session.sampleRate
+        pdiag("OutputRate decision play=\(playID.uuidString.prefix(8)) targetHz=\(targetHz) beforeHz=\(currentRate) wireless=\(wireless) requested=\(shouldRequest) afterHz=\(actual)")
+        return actual
         #elseif os(macOS)
         guard let deviceID = hardwareOutputDeviceID else {
+            pdiag("OutputRate skipped play=\(playID.uuidString.prefix(8)) targetHz=\(targetHz) reason=noDevice")
             return 0
         }
         let currentRate = Self.nominalSampleRate(deviceID: deviceID)
@@ -1558,7 +1533,8 @@ extension AudioEngine {
             targetHz,
             deviceID: deviceID,
             currentRate: currentRate,
-            maximumSampleRate: maxRate
+            maximumSampleRate: maxRate,
+            playID: playID
         ) else { return currentRate }
         let startedAt = ContinuousClock.now
         plog("🎧 Hardware rate request device=\(deviceID) current=\(currentRate) target=\(targetHz)")
@@ -1581,6 +1557,7 @@ extension AudioEngine {
                 )
             },
             requestChange: {
+                pdiag("OutputRate request play=\(playID.uuidString.prefix(8)) targetHz=\(targetHz)")
                 var rate = targetHz
                 let status = AudioObjectSetPropertyData(
                     deviceID, &address, 0, nil,
@@ -1755,7 +1732,7 @@ extension AudioEngine {
 
     /// HAL 可能在拔插时临时回退，偏好与正在运行的图必须重新对齐。
     func refreshOutputRouting() {
-        refreshObservedOutputSampleRate()
+        refreshObservedOutputSampleRate(event: "routingRefresh")
         guard (engine != nil || usesCoreAudioDirectBackend), let deviceID = hardwareOutputDeviceID,
               currentOutputDeviceID != deviceID else { return }
         do {

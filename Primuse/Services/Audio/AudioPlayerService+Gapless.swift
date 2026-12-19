@@ -406,6 +406,7 @@ extension AudioPlayerService {
         completedTransition: GaplessTransitionState,
         playID id: UUID
     ) {
+        pdiag("OutputRate \(prepared.sampleRateHandoff == nil ? "gapless" : "handoff") \(outputRateDiagnostic)")
         analyzeReplayGainAfterTransition(song: activatedSong, url: prepared.url)
         // Normally the successor's samples already carry its ReplayGain and
         // the node volume must stay where it is. Only a successor that could

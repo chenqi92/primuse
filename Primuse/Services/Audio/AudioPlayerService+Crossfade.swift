@@ -744,6 +744,7 @@ extension AudioPlayerService {
             }
             currentSong = activatedSong
             activeTranscodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: nextURL)
+            pdiag("OutputRate crossfade \(outputRateDiagnostic)")
             schedulePlaybackFLACArtworkIfNeeded()
             currentTime = transitionTimelineStart(for: activatedSong)
             duration = activatedSong.duration.sanitizedDuration

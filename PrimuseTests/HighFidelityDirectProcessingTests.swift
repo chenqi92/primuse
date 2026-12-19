@@ -25,6 +25,44 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         )
     }
 
+    func testOutputRateDiagnosticsSeparateSourceAndGraphWithoutIdentifyingTrack() throws {
+        let suite = "rate-log-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(
+            defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        let engine = makeOfflineEngine(defaults: defaults)
+        defer { engine.stop() }
+        let player = AudioPlayerService(playbackSettings: settings, audioEngine: engine, activateAudioSession: { _ in })
+        player.currentSong = Song(
+            id: "private-id", title: "private-title", duration: 1, fileFormat: .flac,
+            filePath: "/private-file.flac", sourceID: "private-source", sampleRate: 48_000, bitDepth: 24
+        )
+        let playID = UUID()
+        player.playID = playID
+        settings.matchOutputSampleRate = true
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        engine.outputFormat = format
+        let line = FileLogger.redactSensitiveData(player.outputRateDiagnostic)
+        XCTAssertTrue(line.contains("play=\(playID.uuidString.prefix(8))"))
+        XCTAssertTrue(line.contains("sourceHz=48000"))
+        XCTAssertTrue(line.contains("graphHz=44100"))
+        XCTAssertTrue(line.contains("matchSetting=true matchEnabled=true"))
+        XCTAssertFalse(line.contains("private-"))
+
+        settings.matchOutputSampleRate = false
+        XCTAssertTrue(player.outputRateDiagnostic.contains("matchEnabled=false"))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false)
+        XCTAssertTrue(player.outputRateDiagnostic.contains("matchSetting=false matchEnabled=true"))
+
+        player.currentSong?.sampleRate = 96_000
+        player.activeTranscodePlan = .transcode(bitRateKbps: 128, format: .opus)
+        XCTAssertTrue(player.outputRateDiagnostic.contains("catalogHz=96000 sourceHz=48000 transcoded=true"))
+        player.activeTranscodePlan = .transcode(bitRateKbps: 128, format: .mp3)
+        XCTAssertTrue(player.outputRateDiagnostic.contains("sourceHz=0 transcoded=true"))
+    }
+
     func testEnablingEQWhileRouteRecoveryWaitsForAudioReconnectsDirectProcessor() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-eq-\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
