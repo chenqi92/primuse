@@ -81,6 +81,7 @@ struct SearchResultLayoutEditor: View {
     /// 没有环境音(或关了单独归类)时不列这一行。
     var showsAmbientRow = false
 
+    @AppStorage(SearchReopenBehavior.storageKey) private var behavior: SearchReopenBehavior = .resume
     @AppStorage(SearchResultSectionLayout.orderKey) private var orderRawValue = ""
     @AppStorage(SearchResultSectionLayout.hiddenKey) private var hiddenRawValue = ""
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey)
@@ -117,6 +118,7 @@ struct SearchResultLayoutEditor: View {
     }
 
     private var isDefault: Bool {
+        guard behavior == .resume else { return false }
         let sectionsAreDefault = order == SearchResultSectionLayout.defaultOrder && hidden.isEmpty
         #if os(iOS)
         return sectionsAreDefault && displayMode == .continuous
@@ -131,6 +133,16 @@ struct SearchResultLayoutEditor: View {
         #else
         iosBody
         #endif
+    }
+
+    private var behaviorPicker: some View {
+        Picker("search_behavior", selection: $behavior) {
+            Text("search_behavior_clear").tag(SearchReopenBehavior.clear)
+            Text("search_behavior_resume").tag(SearchReopenBehavior.resume)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityIdentifier("search.layout.behavior")
     }
 
     #if os(iOS)
@@ -148,6 +160,11 @@ struct SearchResultLayoutEditor: View {
                     .accessibilityIdentifier("search.layout.displayMode")
                 }
 
+                Section("search_behavior") {
+                    behaviorPicker
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                }
+
                 Section {
                     ForEach(displayed) { section in
                         Toggle(isOn: visibilityBinding(for: section)) {
@@ -156,6 +173,8 @@ struct SearchResultLayoutEditor: View {
                         .disabled(!canToggle(section))
                     }
                     .onMove(perform: move)
+                } header: {
+                    Text("search_layout_order_visibility")
                 } footer: {
                     Text("search_layout_footer")
                 }
@@ -188,6 +207,11 @@ struct SearchResultLayoutEditor: View {
             Text("search_layout_title")
                 .font(.headline)
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("search_behavior").font(.subheadline.weight(.semibold))
+                behaviorPicker
+            }
+            Text("search_layout_order_visibility").font(.subheadline.weight(.semibold))
             VStack(spacing: 2) {
                 ForEach(Array(displayed.enumerated()), id: \.element) { index, section in
                     HStack(spacing: 8) {
@@ -295,6 +319,7 @@ struct SearchResultLayoutEditor: View {
     }
 
     private func restoreDefaults() {
+        behavior = .resume
         orderRawValue = ""
         hiddenRawValue = ""
         #if os(iOS)

@@ -1313,6 +1313,7 @@ struct ContentView: View {
     /// 跟着这一层走。
     @Namespace private var librarySubpaneZoomNamespace
     @State private var searchText = ""
+    @State private var searchPath = NavigationPath()
     @State private var searchNavigation = LibrarySearchNavigation()
     @State private var searchScope: LibrarySearchScope?
     @State private var searchContext: LibrarySearchScope?
@@ -1595,7 +1596,7 @@ struct ContentView: View {
             .environment(\.minimalNavigationDetailScope, .library)
             .environment(\.librarySearchTab, 1)
         case .search:
-            SearchView(searchText: $searchText, scope: $searchScope,
+            SearchView(searchText: $searchText, path: $searchPath, scope: $searchScope,
                        activatesSearchField: $searchFieldActivationRequested,
                        requestsResultLayoutEditor: $searchLayoutEditorRequested,
                        contextualScope: searchContext, onShowInLibrary: showSongInLibrary)
@@ -1953,7 +1954,7 @@ struct ContentView: View {
         case .libraryMusicVideos:
             librarySubpane(item, title: "library_music_videos_title") { MusicVideoLibraryView() }
         case .search:
-            SearchView(searchText: $searchText, scope: $searchScope,
+            SearchView(searchText: $searchText, path: $searchPath, scope: $searchScope,
                        activatesSearchField: $searchFieldActivationRequested,
                        contextualScope: searchContext, onShowInLibrary: showSongInLibrary)
         case .settings:
@@ -2057,8 +2058,7 @@ struct ContentView: View {
                 showNowPlaying = false
                 openLibraryDeepLink(link)
             case .search(let query):
-                searchText = query
-                selectMinimalPage(.search)
+                selectMinimalPage(.search, requestedSearch: query)
             }
         }
         // 主屏幕快捷菜单的「搜索」。请求先记在快捷菜单那边,这里接手:冷启动时同样
@@ -2455,10 +2455,8 @@ struct ContentView: View {
         ).map { CGFloat($0) }
     }
 
-    /// 搜索页的「取消」：清掉搜索词，回到进来之前那一页。
     private func cancelMinimalSearch() {
-        searchText = ""
-        searchScope = nil
+        searchText = SearchReopenBehavior.load().query(previous: searchText)
         selectMinimalPage(minimalReturnPage ?? minimalLandingPage)
     }
 
@@ -2482,9 +2480,11 @@ struct ContentView: View {
         )
     }
 
-    func selectTab(_ tab: Int) {
+    func selectTab(_ tab: Int, requestedSearch: String? = nil) {
         let tab = AppTabSelectionPolicy.resolve(tab)
-        if tab == 2, selectedTab != 2 {
+        if tab == 2, selectedTab != 2 || requestedSearch != nil {
+            searchText = SearchReopenBehavior.load().query(previous: searchText, requested: requestedSearch)
+            if !searchPath.isEmpty { searchPath = NavigationPath() }
             // Capture before switching tabs triggers the detail's onDisappear.
             let context = searchNavigation.scope(for: selectedTab)
             searchContext = context
@@ -2531,7 +2531,7 @@ struct ContentView: View {
         }
     }
 
-    func selectMinimalPage(_ page: MinimalNavigationPage) {
+    func selectMinimalPage(_ page: MinimalNavigationPage, requestedSearch: String? = nil) {
         showNowPlaying = false
         if navigationMode == .minimal {
             let current = currentMinimalPage
@@ -2565,7 +2565,7 @@ struct ContentView: View {
             }
             if navigationMode == .minimal { rememberMinimalSection(section) }
         case .search:
-            selectTab(2)
+            selectTab(2, requestedSearch: requestedSearch)
             sidebarSelection = .search
         case .settings:
             selectTab(3)

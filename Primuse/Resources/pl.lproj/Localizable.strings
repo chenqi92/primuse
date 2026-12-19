@@ -5053,6 +5053,10 @@
 "cover_embed_confirm_message" = "· Za każdym razem, gdy pobieranie metadanych zapisuje okładkę, cały utwór jest pobierany, przepisywany i przesyłany ponownie. Dla całej biblioteki dzieje się tak z każdym utworem, któremu zapisywana jest okładka; przy dużych plikach i dyskach w chmurze trwa to wyraźnie dłużej i zużywa więcej danych.\n· Data modyfikacji i zawartość pliku audio się zmieniają, więc foldery synchronizacji, narzędzia do kopii zapasowych i serwery multimediów traktują go jak nowy plik.\n· Przed zapisem Primuse sprawdza, czy plik nie został zmieniony gdzie indziej, a po zapisie odczytuje go ponownie, ale przepisywanie plików audio nadal wiąże się z ryzykiem. Najpierw zrób kopię zapasową biblioteki.\n· Osadzany jest plik JPEG o dłuższym boku nie większym niż 1200 pikseli; zastępuje on okładkę, która już jest w pliku.";
 "cover_embed_confirm_message_embed_only" = "· W trybie „Tylko plik audio” obok utworu nie powstaje „<nazwa pliku>-cover.jpg”. Plik okładki, który już leży obok utworu, nadal jest aktualizowany.";
 "scrape_writeback_cover_embedded" = "Okładka osadzona w pliku audio";
+"search_behavior" = "Po otwarciu wyszukiwania";
+"search_behavior_clear" = "Zawsze wyczyść";
+"search_behavior_resume" = "Zachowaj wyszukiwanie";
+"search_layout_order_visibility" = "Kolejność i widoczność wyników";
 "search_layout_title" = "Układ wyników wyszukiwania";
 "search_display_continuous" = "Ciągłe przewijanie";
 "search_display_tabs" = "Karty kategorii";

@@ -5053,6 +5053,10 @@
 "cover_embed_confirm_message" = "· Cada vez que a busca de metadados grava uma capa, a música inteira é baixada, regravada e reenviada. Na biblioteca inteira isso acontece para cada música em que uma capa é gravada; com arquivos grandes e armazenamento em nuvem fica bem mais lento e usa mais dados.\n· A data de modificação e o conteúdo do arquivo de áudio mudam, então pastas sincronizadas, ferramentas de backup e servidores de mídia o tratam como um arquivo novo.\n· O Primuse confere antes de gravar que o arquivo não foi alterado em outro lugar e o lê de volta depois, mas regravar arquivos de áudio ainda tem riscos. Faça backup da sua biblioteca antes.\n· A capa incorporada é um JPEG de no máximo 1200 pixels no lado maior e substitui a capa que o arquivo já tiver.";
 "cover_embed_confirm_message_embed_only" = "· Com “Só no arquivo de áudio”, nenhum “<nome do arquivo>-cover.jpg” é criado ao lado da música. Um arquivo de capa que já esteja ao lado da música continua sendo atualizado.";
 "scrape_writeback_cover_embedded" = "Capa incorporada no arquivo de áudio";
+"search_behavior" = "Ao abrir a busca";
+"search_behavior_clear" = "Sempre limpar";
+"search_behavior_resume" = "Manter última busca";
+"search_layout_order_visibility" = "Ordem e visibilidade dos resultados";
 "search_layout_title" = "Organizar resultados da busca";
 "search_display_continuous" = "Rolagem contínua";
 "search_display_tabs" = "Abas por categoria";

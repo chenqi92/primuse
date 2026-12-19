@@ -5053,6 +5053,10 @@
 "cover_embed_confirm_message" = "· Veri çekme işlemi her kapak yazdığında şarkının tamamı indirilir, yeniden yazılır ve tekrar yüklenir. Tüm kitaplıkta bu, kapağı yazılan her şarkı için olur; büyük dosyalarda ve bulut depolamada belirgin şekilde yavaştır ve daha fazla veri kullanır.\n· Ses dosyasının değiştirilme tarihi ve içeriği değişir; bu yüzden eşitleme klasörleri, yedekleme araçları ve medya sunucuları onu yeni bir dosya olarak görür.\n· Primuse yazmadan önce dosyanın başka bir yerde değiştirilmediğini denetler ve yazdıktan sonra geri okur, ancak ses dosyalarını yeniden yazmanın yine de riski vardır. Önce kitaplığınızı yedekleyin.\n· Gömülen görsel, uzun kenarı en fazla 1200 piksel olan bir JPEG’dir ve dosyada zaten bulunan kapağın yerini alır.";
 "cover_embed_confirm_message_embed_only" = "· “Yalnızca ses dosyası” seçiliyken şarkının yanında “<dosya adı>-cover.jpg” oluşturulmaz. Şarkının yanında zaten bulunan kapak dosyası güncellenmeye devam eder.";
 "scrape_writeback_cover_embedded" = "Kapak ses dosyasına gömülü";
+"search_behavior" = "Arama açıldığında";
+"search_behavior_clear" = "Her seferinde sil";
+"search_behavior_resume" = "Son aramayı koru";
+"search_layout_order_visibility" = "Sonuç sırası ve görünürlüğü";
 "search_layout_title" = "Arama sonuçlarını düzenle";
 "search_display_continuous" = "Sürekli kaydırma";
 "search_display_tabs" = "Kategori sekmeleri";

@@ -270,6 +270,43 @@ final class SearchExperienceUITests: XCTestCase {
         attach(app, "search-standard-reopened")
     }
 
+    func testMinimalSearchReopensWithTheChosenBehavior() {
+        continueAfterFailure = false
+        let term = "QZ90177"
+        for mode in ["resume", "clear"] {
+            let app = searchApp(navigationMode: "minimal")
+            app.launchArguments += ["-primuse.search.reopenBehavior.v1", mode]
+            app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "search:" + term
+            app.launch()
+            defer { app.terminate() }
+            dismissStoredSourceAuthenticationAlerts(in: app)
+            let field = app.textFields["minimal.search.field"]
+            let noMatches = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", term)).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 25))
+            XCTAssertTrue(noMatches.waitForExistence(timeout: 15))
+            XCTAssertEqual(field.value as? String, term)
+            app.buttons["search.layout.button"].tap()
+            let choice = app.buttons[mode == "resume" ? "保留上次搜索" : "每次清空"]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            XCTAssertTrue(choice.isSelected)
+            XCTAssertTrue(app.staticTexts["结果排序与显示"].exists)
+            app.buttons["完成"].tap()
+            app.buttons["minimal.search.cancel"].tap()
+            XCTAssertTrue(app.buttons["minimal.search"].waitForExistence(timeout: 5))
+            app.buttons["minimal.search"].tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            if mode == "resume" {
+                XCTAssertEqual(field.value as? String, term)
+                XCTAssertTrue(noMatches.waitForExistence(timeout: 10))
+            } else {
+                XCTAssertTrue(field.value as? String == field.placeholderValue || (field.value as? String ?? "").isEmpty)
+                XCTAssertFalse(noMatches.exists)
+            }
+            app.buttons["minimal.search.cancel"].tap()
+            XCTAssertTrue(app.buttons["minimal.search"].waitForExistence(timeout: 5))
+        }
+    }
+
     func testMinimalSearchSubmissionKeepsQueryAndCanResumeEditing() {
         continueAfterFailure = false
         let app = searchApp(navigationMode: "minimal")

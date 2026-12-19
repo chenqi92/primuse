@@ -5124,6 +5124,10 @@
 "cover_embed_confirm_message" = "· 每次刮削寫入封面都要把整首歌下載、改寫後重新上傳；整庫刮削時每首要寫入封面的歌都會這樣做，大檔案和雲端硬碟會明顯變慢，也更耗流量。\n· 音訊檔案的修改時間和內容會改變，同步資料夾、備份工具和媒體伺服器會把它當成新檔案。\n· 寫入前會確認檔案沒被別處改過，寫完會讀回核對，但改寫音訊檔案本身仍有風險，建議先備份音樂庫。\n· 嵌入的是長邊不超過 1200 像素的 JPEG，會取代檔案裡原有的封面。";
 "cover_embed_confirm_message_embed_only" = "· 只嵌入時不在歌曲旁新建「<檔名>-cover.jpg」；歌曲旁已有的封面檔仍會同步更新。";
 "scrape_writeback_cover_embedded" = "封面嵌入音訊檔案";
+"search_behavior" = "搜尋行為";
+"search_behavior_clear" = "每次清空";
+"search_behavior_resume" = "保留上次搜尋";
+"search_layout_order_visibility" = "結果排序與顯示";
 "search_layout_title" = "調整搜尋結果";
 "search_display_continuous" = "連續捲動";
 "search_display_tabs" = "分類標籤";

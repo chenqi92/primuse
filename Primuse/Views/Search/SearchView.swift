@@ -593,6 +593,7 @@ struct SearchView: View {
     /// 手机横屏时结果区只剩两百多点, 范围卡片与专辑架都要收一档。
     @Environment(\.pmHeightClass) private var heightClass
     @Binding var searchText: String
+    @Binding private var path: NavigationPath
     @Binding var scope: LibrarySearchScope?
     /// 用户刚点了搜索入口(底部标签 / iPad 侧栏)。消费掉就置回 false,
     /// 视图重建时不会再弹一次键盘。
@@ -650,6 +651,7 @@ struct SearchView: View {
 
     init(
         searchText: Binding<String>,
+        path: Binding<NavigationPath> = .constant(NavigationPath()),
         scope: Binding<LibrarySearchScope?> = .constant(nil),
         activatesSearchField: Binding<Bool> = .constant(false),
         requestsResultLayoutEditor: Binding<Bool> = .constant(false),
@@ -657,6 +659,7 @@ struct SearchView: View {
         onShowInLibrary: @escaping (PrimuseKit.Song) -> Void = { _ in }
     ) {
         self._searchText = searchText
+        self._path = path
         self._scope = scope
         self._activatesSearchField = activatesSearchField
         self._requestsResultLayoutEditor = requestsResultLayoutEditor
@@ -1297,17 +1300,12 @@ struct SearchView: View {
     }
 
     var body: some View {
-        // macOS: 不再自带 NavigationStack —— SearchView 已经渲染在
-        // MacDetailContainer 的栈里, 点专辑/艺术家结果时直接 push 到主栈,
-        // 跟从专辑网格点进去走同一条导航 (返回按钮 / 路由复位都一致), 不会
-        // 被困在搜索页自己的嵌套栈里。iOS 仍需要自己的 NavigationStack。
+        // Mac 沿用 MacDetailContainer 的栈，iOS 的路径由搜索入口重置。
         Group {
             #if os(macOS)
             macBody
             #else
-            NavigationStack {
-                iosBody
-            }
+            NavigationStack(path: $path) { iosBody }
             #endif
         }
         .mediaZoomNamespace(searchZoomNamespace)
@@ -1327,8 +1325,8 @@ struct SearchView: View {
             workCoordinator.cancelReadCacheRelease()
             loadRecentSearches()
             if searchText.isEmpty {
-                // 搜索词可能是在别的页面清掉的, 这时本页收不到变化;
-                // Apple Music 的结果存在共享服务里, 不清就会带着上一轮的计数。
+                isSearchEditing = true
+                // 离页期间清空的查询也要清掉共享服务中的结果。
                 appleMusic.clearCatalogSearchResults()
                 serverSearch.clear()
             }
@@ -1399,6 +1397,7 @@ struct SearchView: View {
             performServerSearch(query: searchText)
         }
         .onChange(of: searchText) { _, newValue in
+            if newValue.isEmpty { isSearchEditing = true }
             performSearch(query: newValue)
             performAppleMusicSearch(query: newValue)
             performServerSearch(query: newValue)

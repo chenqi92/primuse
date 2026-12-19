@@ -157,6 +157,9 @@ struct PMTitleBar: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(PMColor.text)
                 .focused($searchFocused)
+                .onChange(of: searchFocused) { _, focused in
+                    if focused, !isOnSearch { showSearchResults(for: searchText) }
+                }
                 .onSubmit {
                     showSearchResults(for: searchText)
                     releaseSearchFocus()
@@ -253,6 +256,7 @@ struct PMTitleBar: View {
 
     private func releaseSearchFocusIfNeeded() {
         guard MacTitleBarSearchPolicy.shouldReleaseFocus(isOnSearch: isOnSearch) else { return }
+        searchText = SearchReopenBehavior.load().query(previous: searchText)
         releaseSearchFocus()
     }
 

@@ -5240,6 +5240,10 @@
 "cover_embed_confirm_message" = "· 每次刮削写入封面都要把整首歌下载、改写后重新上传；整库刮削时每首要写入封面的歌都会这样做，大文件和网盘会明显变慢，也更费流量。\n· 音频文件的修改时间和内容会变，同步盘、备份工具和媒体服务器会把它当成新文件。\n· 写入前会确认文件没被别处改过，写完会回读核对，但改写音频文件本身仍有风险，建议先备份曲库。\n· 嵌入的是长边不超过 1200 像素的 JPEG，会取代文件里原有的封面。";
 "cover_embed_confirm_message_embed_only" = "· 只嵌入时不在歌曲旁新建「<文件名>-cover.jpg」；歌曲旁已有的封面文件仍会同步更新。";
 "scrape_writeback_cover_embedded" = "封面嵌入音频文件";
+"search_behavior" = "搜索行为";
+"search_behavior_clear" = "每次清空";
+"search_behavior_resume" = "保留上次搜索";
+"search_layout_order_visibility" = "结果排序与显示";
 "search_layout_title" = "调整搜索结果";
 "search_display_continuous" = "连续滚动";
 "search_display_tabs" = "分类标签";

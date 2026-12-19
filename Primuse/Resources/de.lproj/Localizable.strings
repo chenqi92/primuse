@@ -5147,6 +5147,10 @@
 "cover_embed_confirm_message" = "· Jedes Mal, wenn das Scraping ein Cover schreibt, wird der ganze Titel heruntergeladen, neu geschrieben und wieder hochgeladen. Beim Scraping der gesamten Mediathek geschieht das für jeden Titel, für den ein Cover geschrieben wird; bei großen Dateien und Cloud-Speichern dauert das spürbar länger und verbraucht mehr Daten.\n· Änderungsdatum und Inhalt der Audiodatei ändern sich, daher behandeln Sync-Ordner, Backup-Programme und Medienserver sie als neue Datei.\n· Primuse prüft vor dem Schreiben, dass die Datei nicht anderswo geändert wurde, und liest sie danach zurück. Das Umschreiben von Audiodateien bleibt dennoch riskant – sichere deine Mediathek vorher.\n· Eingebettet wird ein JPEG mit höchstens 1200 Pixeln an der langen Seite. Es ersetzt das Cover, das bereits in der Datei steckt.";
 "cover_embed_confirm_message_embed_only" = "· Mit „Nur Audiodatei“ wird neben dem Titel keine „<Dateiname>-cover.jpg“ angelegt. Eine bereits neben dem Titel liegende Cover-Datei wird weiterhin aktualisiert.";
 "scrape_writeback_cover_embedded" = "Cover in die Audiodatei eingebettet";
+"search_behavior" = "Suchverhalten";
+"search_behavior_clear" = "Jedes Mal leeren";
+"search_behavior_resume" = "Letzte Suche behalten";
+"search_layout_order_visibility" = "Reihenfolge und Sichtbarkeit der Ergebnisse";
 "search_layout_title" = "Suchergebnisse anordnen";
 "search_display_continuous" = "Fortlaufend scrollen";
 "search_display_tabs" = "Kategorie-Tabs";

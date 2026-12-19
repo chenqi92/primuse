@@ -5147,6 +5147,10 @@
 "cover_embed_confirm_message" = "· 스크래핑으로 커버를 기록할 때마다 곡 전체를 내려받아 고쳐 쓰고 다시 업로드합니다. 라이브러리 전체 스크래핑에서는 커버를 기록하는 곡마다 이렇게 하므로 큰 파일과 클라우드 드라이브에서는 눈에 띄게 느려지고 데이터도 더 사용합니다.\n· 오디오 파일의 수정 날짜와 내용이 바뀌므로 동기화 폴더, 백업 도구, 미디어 서버는 이를 새 파일로 취급합니다.\n· 기록 전에 다른 곳에서 파일이 바뀌지 않았는지 확인하고 기록 후 다시 읽어 대조하지만, 오디오 파일을 고쳐 쓰는 일 자체에는 위험이 있습니다. 먼저 라이브러리를 백업하세요.\n· 넣는 것은 긴 변이 1200픽셀 이하인 JPEG이며, 파일에 이미 있는 커버를 대체합니다.";
 "cover_embed_confirm_message_embed_only" = "· ‘오디오 파일에만’에서는 곡 옆에 ‘<파일 이름>-cover.jpg’를 만들지 않습니다. 곡 옆에 이미 있는 커버 파일은 계속 갱신합니다.";
 "scrape_writeback_cover_embedded" = "오디오 파일에 커버 넣기";
+"search_behavior" = "검색 동작";
+"search_behavior_clear" = "매번 지우기";
+"search_behavior_resume" = "지난 검색 유지";
+"search_layout_order_visibility" = "결과 순서 및 표시";
 "search_layout_title" = "검색 결과 정리";
 "search_display_continuous" = "연속 스크롤";
 "search_display_tabs" = "카테고리 탭";

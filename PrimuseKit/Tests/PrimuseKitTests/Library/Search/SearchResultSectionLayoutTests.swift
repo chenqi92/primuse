@@ -4,6 +4,25 @@ import Testing
 
 @Suite("Search result section layout")
 struct SearchResultSectionLayoutTests {
+    @Test func reopeningSearchRespectsTheSavedChoiceAndExplicitRequests() throws {
+        let name = "SearchReopenTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let key = SearchReopenBehavior.storageKey
+        let previous = "海边 02"
+        #expect(SearchReopenBehavior.load(from: defaults).query(previous: previous) == previous)
+        defaults.set("clear", forKey: key)
+        let clear = SearchReopenBehavior.load(from: defaults)
+        #expect(clear.query(previous: previous).isEmpty)
+        #expect(clear.query(previous: previous, requested: "新词") == "新词")
+        defaults.set("resume", forKey: key)
+        let resume = SearchReopenBehavior.load(from: defaults)
+        #expect(resume.query(previous: previous) == previous)
+        #expect(resume.query(previous: "  ").isEmpty)
+        #expect(resume.query(previous: previous, requested: "新词") == "新词")
+        #expect(resume.query(previous: "").isEmpty)
+    }
+
     @Test("Category tabs follow saved order and exclude hidden or empty categories")
     func tabsRespectVisibleOrder() {
         let order = SearchResultSectionLayout.decodeOrder(#"["metadata","artists","albums"]"#)

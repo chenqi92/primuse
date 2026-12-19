@@ -245,13 +245,14 @@ struct TVRoot: View {
                 configuration.setShown(true, for: .podcasts)
                 tabBarConfigurationRawValue = configuration.encoded()
             }
+            .onChange(of: isSearchSelected) { _, selected in
+                if !selected, SearchReopenBehavior.load() == .clear { searchMemory = TVSearchMemory() }
+            }
             .onChange(of: rootModalPresentationCount) { _, count in
                 modalActivityChanged(count > 0 || hasChildModalPresentation)
             }
             // 电台删空 / 有声内容没了 / 在设置里关掉了:那一页从顶栏(侧栏)消失,停在上面就回到第一页。
-            .onChange(of: visibleTabs) { _, tabs in
-                visibleTabsChanged(tabs)
-            }
+            .onChange(of: visibleTabs) { _, tabs in visibleTabsChanged(tabs) }
             .onChange(of: tab) { _, newTab in
                 pendingLaunchTab = nil
                 transientTab = tabBarConfiguration.isShown(newTab) ? nil : newTab
@@ -634,9 +635,8 @@ struct TVRoot: View {
                 openPlayer: { presentPlayer() },
                 focusRequest: searchFocusRequest,
                 onModalActivityChanged: childModalActivityChanged,
-                memory: searchMemory,
-                onReturnToTabs: returnFocusToTabs
-            )
+                memory: searchMemory, onReturnToTabs: returnFocusToTabs
+            ).id(ObjectIdentifier(searchMemory))
         }
     }
 

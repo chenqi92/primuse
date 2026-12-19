@@ -77,6 +77,23 @@ public enum SearchResultSection: String, CaseIterable, Codable, Identifiable, Se
     }
 }
 
+public enum SearchReopenBehavior: String, Sendable {
+    case clear
+    case resume
+
+    public static let storageKey = "primuse.search.reopenBehavior.v1"
+
+    public static func load(from defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: storageKey).flatMap(Self.init(rawValue:)) ?? .resume
+    }
+
+    public func query(previous: String, requested: String? = nil) -> String {
+        if let requested { return requested }
+        guard self == .resume, !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        return previous
+    }
+}
+
 public enum SearchResultDisplayMode: String, CaseIterable, Sendable {
     case continuous
     case tabs

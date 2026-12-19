@@ -87,6 +87,7 @@ struct TVSearchView: View {
     @FocusState private var inputActive: Bool
     @FocusState var focusedResultID: String?
 
+    @AppStorage(SearchReopenBehavior.storageKey) private var behavior: SearchReopenBehavior = .resume
     @AppStorage(ServerSearchFeatureSettings.enabledKey) var serverSearchEnabled = false
     @AppStorage(ServerSearchFeatureSettings.sourceOverridesKey) var serverSearchSourceOverrides = ""
     private var appleMusic: TVAppleMusicCatalog { memory.appleMusic }
@@ -597,6 +598,15 @@ struct TVSearchView: View {
 
     private var suggestionsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Menu {
+                Picker("search_behavior", selection: $behavior) {
+                    Text("search_behavior_clear").tag(SearchReopenBehavior.clear)
+                    Text("search_behavior_resume").tag(SearchReopenBehavior.resume)
+                }
+            } label: {
+                Label("search_behavior", systemImage: "slider.horizontal.3")
+            }
+            .padding(.bottom, 24)
             let suggestions = store.searchSuggestions(query)
             if !suggestions.isEmpty {
                 TVEyebrow(text: PMString("ext.tv.search.suggestions")).padding(.bottom, 16)

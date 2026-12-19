@@ -4916,6 +4916,10 @@
 "cover_embed_confirm_message" = "· Every time scraping writes artwork, the whole song is downloaded, rewritten and uploaded again. Library-wide scraping does this for every song it writes artwork to; large files and cloud drives get noticeably slower, and it uses more data.\n· The audio file’s modification date and contents change, so sync folders, backup tools and media servers treat it as a new file.\n· Primuse checks that the file has not been changed elsewhere before writing and reads it back afterwards, but rewriting audio files still carries risk. Back up your library first.\n· The embedded picture is a JPEG no larger than 1200 pixels on its long side, and it replaces the artwork already in the file.";
 "cover_embed_confirm_message_embed_only" = "· With “Audio File Only”, no “<file name>-cover.jpg” is created next to the song. An artwork file already next to the song is still kept up to date.";
 "scrape_writeback_cover_embedded" = "Artwork embedded in the audio file";
+"search_behavior" = "Search Behavior";
+"search_behavior_clear" = "Clear Each Time";
+"search_behavior_resume" = "Keep Last Search";
+"search_layout_order_visibility" = "Result Order and Visibility";
 "search_layout_title" = "Arrange Search Results";
 "search_display_continuous" = "Continuous Scroll";
 "search_display_tabs" = "Category Tabs";
