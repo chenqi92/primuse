@@ -497,13 +497,12 @@ extension View {
 
     /// 页面级分组面板。浅色下用细描边明确边界，深色下用低对比表面保持层级。
     func tvPanel(radius: CGFloat = 22) -> some View {
-        self
-            .background(TVColor.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return self
+            .background(TVColor.card, in: shape)
             .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(TVColor.cardBorder, lineWidth: 1)
+                shape.strokeBorder(TVColor.cardBorder, lineWidth: 1)
             }
-            .shadow(color: TVColor.cardShadow, radius: 18, y: 10)
     }
 
     /// 详情页右栏这种没到屏幕底就结束的滚动列表:上下沿淡出,不在半行处硬切。
@@ -561,13 +560,13 @@ enum TVScrollEdgeFade {
 /// 焦点视觉完全由各 label 根据 @FocusState 自定义。tvOS 的 `.plain` 仍会画系统
 /// 平台层,所以这里用空实现彻底去掉。
 struct TVBareButtonStyle: ButtonStyle {
-    @Environment(\.tvHasPhysicalKeys) private var physical
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(physical && configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -654,6 +653,7 @@ struct TVExternalFocusModifier: ViewModifier {
 /// 只读的可滚动说明:要能停焦点遥控器才滚得动,停在上面时描一圈边。
 /// 不描边的话看不出焦点在这里,按确认键没有动作,会被当成旁边的按钮点了没反应。
 private struct TVReadOnlyScrollFocus: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -665,8 +665,65 @@ private struct TVReadOnlyScrollFocus: ViewModifier {
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(TVColor.focusRing.opacity(focused ? 0.9 : 0), lineWidth: 3)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: focused)
             }
             .padding(-12)
+    }
+}
+
+/// 盖在播放页上的弹窗背景：单层静态深色渐变调暗遮罩，避免再叠第二套 4K 动态 `TVAmbientBackdrop`。
+struct TVModalDimScrim: View {
+    var tint: Color = TVColor.brand
+    var tint2: Color = TVColor.brandSecondary
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        let baseAlpha = colorScheme == .dark ? 0.78 : 0.84
+        let tintAlpha = colorScheme == .dark ? 0.14 : 0.08
+        ZStack {
+            TVColor.bg.opacity(baseAlpha)
+            LinearGradient(
+                colors: [tint.opacity(tintAlpha), .clear, tint2.opacity(tintAlpha * 0.6)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        .ignoresSafeArea()
+        .opacity(shown ? 1 : 0)
+        .onAppear {
+            withAnimation(.easeOut(duration: reduceMotion ? 0.18 : 0.20)) {
+                shown = true
+            }
+        }
+    }
+}
+
+/// 前景浮层卡片的轻量景深组合入场；开启减弱动态效果时退化为纯透明度渐现。
+struct TVModalCardEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(reduceMotion ? 1.0 : (shown ? 1.0 : 0.96))
+            .opacity(shown ? 1.0 : 0.0)
+            .onAppear {
+                let animation: Animation = reduceMotion
+                    ? .easeOut(duration: 0.18)
+                    : .spring(response: 0.28, dampingFraction: 0.9)
+                withAnimation(animation) {
+                    shown = true
+                }
+            }
+    }
+}
+
+extension View {
+    func tvModalCardEntrance() -> some View {
+        modifier(TVModalCardEntrance())
     }
 }
 

@@ -156,53 +156,60 @@ struct TVAudioDetailsView: View {
         let info = TVPlaybackAudioInfo(playing: np, song: song, decoded: decoded)
         let gain = store.replayGainPlaybackInfo
         ZStack {
-            TVAmbientBackdrop(tint: np.tint, tint2: np.tint2, strength: 0.75)
-            VStack(alignment: .leading, spacing: 26) {
-                HStack(spacing: 24) {
-                    TVAudioQualityBadge(tier: info.tier).fixedSize()
-                    Text(verbatim: np.title).tvFont(.sectionTitle).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                Divider()
-                HStack(alignment: .top, spacing: 44) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        row("format_label", info.format)
-                        row("tv_audio_source_channels", decoded?.audioVividLayout ?? decoded?.channels ?? nativeChannels)
-                        row("bit_depth_label", info.depthDetail)
-                        row("sample_rate_label", info.sampleRateText)
-                        row("songs_column_bitrate", info.bitRate.map { "\($0) kbps" })
-                        row("file_size_label", info.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
-                        row("audio_output", [output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                        if !store.engine.isExternallyDriven {
-                            row("tv_audio_output_channels", output.channels)
+            TVModalDimScrim(tint: np.tint, tint2: np.tint2)
+            GeometryReader { geometry in
+                let availableWidth = max(640, geometry.size.width - 192)
+                let cardWidth = gain.showsDetails ? min(1240, availableWidth) : min(900, availableWidth)
+                VStack(alignment: .leading, spacing: 26) {
+                    HStack(spacing: 24) {
+                        TVAudioQualityBadge(tier: info.tier).fixedSize()
+                        Text(verbatim: np.title).tvFont(.sectionTitle).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    Divider()
+                    HStack(alignment: .top, spacing: gain.showsDetails ? 32 : 0) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            row("format_label", info.format)
+                            row("tv_audio_source_channels", decoded?.audioVividLayout ?? decoded?.channels ?? nativeChannels)
+                            row("bit_depth_label", info.depthDetail)
+                            row("sample_rate_label", info.sampleRateText)
+                            row("songs_column_bitrate", info.bitRate.map { "\($0) kbps" })
+                            row("file_size_label", info.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) })
+                            row("audio_output", [output.port, output.rate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            if !store.engine.isExternallyDriven {
+                                row("tv_audio_output_channels", output.channels)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        if gain.showsDetails {
+                            Divider().frame(height: 280)
+                            ReplayGainInfoView(info: gain, song: song)
+                                .frame(width: min(440, max(320, cardWidth * 0.36)), alignment: .leading)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    if gain.showsDetails {
-                        Divider().frame(height: 300)
-                        ReplayGainInfoView(info: gain, song: song)
-                            .frame(width: 540, alignment: .leading)
-                    }
-                }
-                HStack(spacing: 24) {
-                    Spacer()
-                    if pinTuning, store.engine.supportsDSP, !store.currentItemIsSpokenWord {
-                        TVPillButton(title: PMString("ext.tv.tune.title"), systemImage: "slider.horizontal.2.square") {
-                            showsTuning = true
+                    HStack(spacing: 24) {
+                        Spacer()
+                        if pinTuning, store.engine.supportsDSP, !store.currentItemIsSpokenWord {
+                            TVPillButton(title: PMString("ext.tv.tune.title"), systemImage: "slider.horizontal.2.square") {
+                                showsTuning = true
+                            }
+                            .accessibilityIdentifier("tv.audioDetails.tuning")
                         }
-                        .accessibilityIdentifier("tv.audioDetails.tuning")
+                        TVPillButton(title: String(localized: "close"), systemImage: "xmark", style: .solid,
+                                     focusBinding: $focusedAction, focusID: "close") { dismiss() }
+                            .accessibilityIdentifier("tv.audioDetails.close")
                     }
-                    TVPillButton(title: String(localized: "close"), systemImage: "xmark", style: .solid,
-                                 focusBinding: $focusedAction, focusID: "close") { dismiss() }
-                        .accessibilityIdentifier("tv.audioDetails.close")
+                    .padding(.top, 12)
                 }
-                .padding(.top, 12)
+                .foregroundStyle(TVColor.text)
+                .padding(gain.showsDetails ? 40 : 44)
+                .frame(width: cardWidth)
+                .modifier(TVSpeakerGlass(radius: 42))
+                .tvModalCardEntrance()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
-            .foregroundStyle(TVColor.text)
-            .frame(width: gain.showsDetails ? 1430 : 840)
-            .padding(48)
-            .modifier(TVSpeakerGlass(radius: 42))
+            .padding(.horizontal, 96)
         }
         .task {
             await Task.yield()

@@ -286,7 +286,7 @@ enum TVPlayerCoverArtwork {
     static func data(for input: Input, store: TVStore) async -> Data? {
         switch input.albumArtwork {
         case .uploaded(let contentID):
-            if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID) { return data }
+            if let data = await MetadataAssetStore.tvCustomArtworkData(contentID: contentID) { return data }
         case .selectedSong(let selectedSongID):
             if let song = store.library.song(id: selectedSongID),
                let data = await store.songArtworkData(songID: song.id, coverRef: song.coverArtFileName) {

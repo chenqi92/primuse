@@ -207,52 +207,8 @@ extension TVStore {
     /// 沉浸式播放页封面画廊的有界抽样(至多 `limit` 首,流式两趟,不构建整库数组)。
     func gallerySongs(excludingSongID currentID: String, limit: Int = 14) -> [TVSong] {
         guard limit > 0, let catalog = caughtUpCatalog else { return [] }
-        var eligibleCount = 0
-        try? catalog.forEachSong(.visibleMusic) { _, song in
-            if song.id != currentID,
-               !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                eligibleCount += 1
-            }
-            return true
-        }
-        guard eligibleCount > 0 else { return [] }
-        let cappedLimit = min(limit, eligibleCount)
-        let seedText = currentID.isEmpty ? "primuse" : currentID
-        let seed = seedText.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
-        let start = seed % eligibleCount
-        let rawStride = max(1, eligibleCount / max(cappedLimit, 1))
-        let step = rawStride.isMultiple(of: 2) ? rawStride + 1 : rawStride
-        var wantedIndices: [Int] = []
-        var wantedSet = Set<Int>()
-        var cursor = start
-        var attempts = 0
-        while wantedIndices.count < cappedLimit && attempts < eligibleCount * 2 {
-            let idx = cursor % eligibleCount
-            if wantedSet.insert(idx).inserted { wantedIndices.append(idx) }
-            cursor += step
-            attempts += 1
-        }
-        if wantedIndices.count < cappedLimit {
-            for idx in 0..<eligibleCount where wantedSet.insert(idx).inserted {
-                wantedIndices.append(idx)
-                if wantedIndices.count == cappedLimit { break }
-            }
-        }
-        var byIndex: [Int: TVSong] = [:]
         let mapper = songMapper
-        var currentEligibleIndex = 0
-        try? catalog.forEachSong(.visibleMusic) { _, song in
-            guard song.id != currentID,
-                  !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else {
-                return true
-            }
-            if wantedSet.contains(currentEligibleIndex) {
-                byIndex[currentEligibleIndex] = mapper.map(song)
-            }
-            currentEligibleIndex += 1
-            return byIndex.count < wantedIndices.count
-        }
-        return wantedIndices.compactMap { byIndex[$0] }
+        return Self.sampleGallerySongs(in: catalog, excludingSongID: currentID, limit: limit).map(mapper.map)
     }
 
     // MARK: - Album, Artist, and Song Browse Walls

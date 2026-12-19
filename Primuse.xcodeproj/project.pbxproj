@@ -3116,6 +3116,7 @@
 		9D5390F04D31B3CB4EAAAFC2 /* ScrobbleProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74A342EFF9101DE4480355B9 /* ScrobbleProvider.swift */; };
 		9D543DAF0AC403D308C27B2E /* ImmersiveWatercolorTheaterBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CE5DD5A7F9176B6154C6EC /* ImmersiveWatercolorTheaterBackdrop.swift */; };
 		9D603241B5052785AD417424 /* FTPByteReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 986B24BF4F85684EE7B21FCE /* FTPByteReader.swift */; };
+		9D679F2E2C05E6EDD91DBD28 /* TVImmersivePlayerView+AsyncLoading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D763612FC47CC75EFD1AE94 /* TVImmersivePlayerView+AsyncLoading.swift */; };
 		9D67EBAF3E52BEB82FC90631 /* brand-ugreen.png in Resources */ = {isa = PBXBuildFile; fileRef = 620F733D40BD1DA78F33E931 /* brand-ugreen.png */; };
 		9D6C4F27E991DE69ADA2F5AD /* LibraryCatalogHosting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72BF5255876D3C208F76539F /* LibraryCatalogHosting.swift */; };
 		9D77B79E3A6F23900E167CB3 /* TVDSPProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5A99D23A7A470F1928160B /* TVDSPProcessor.swift */; };
@@ -6407,6 +6408,7 @@
 		4D435E2DA38BD5F9D9351416 /* TVSettingsGeneralPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsGeneralPane.swift; sourceTree = "<group>"; };
 		4D5AF766ABB4D53626CEDD0F /* HomeFolderSongList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFolderSongList.swift; sourceTree = "<group>"; };
 		4D5D8BD40FCC0AA7011B551B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4D763612FC47CC75EFD1AE94 /* TVImmersivePlayerView+AsyncLoading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TVImmersivePlayerView+AsyncLoading.swift"; sourceTree = "<group>"; };
 		4D8160DA393B3FC398B069A2 /* CarPlaySmartPlaylistSongsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySmartPlaylistSongsTests.swift; sourceTree = "<group>"; };
 		4D855D6E22AD622BD510BC02 /* NowPlayingLikeDislikeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingLikeDislikeTests.swift; sourceTree = "<group>"; };
 		4D87DF3E1C9276FBD151526C /* ListeningLedger+Statistics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ListeningLedger+Statistics.swift"; sourceTree = "<group>"; };
@@ -12719,6 +12721,7 @@
 				112D4EF14B6B8D96F98672F5 /* TVHomeStyle.swift */,
 				43740BC5ACC88D24034B941C /* TVHomeView.swift */,
 				4E1B508C874118EA9DD7CFCD /* TVImmersivePlayerView.swift */,
+				4D763612FC47CC75EFD1AE94 /* TVImmersivePlayerView+AsyncLoading.swift */,
 				70967FF459A31DAF07F200B5 /* TVImmersiveStylePicker.swift */,
 				438623F48A50348C71950D04 /* TVImmersiveStylePreview.swift */,
 				7A51B76722DAB10978EB91FB /* TVIndexedGrid.swift */,
@@ -17327,6 +17330,7 @@
 				69AC9E245B597CE36595F73F /* TVHomeSpotlight.swift in Sources */,
 				37CEBD013B23DF3542576261 /* TVHomeStyle.swift in Sources */,
 				7258090A027D03CC03978666 /* TVHomeView.swift in Sources */,
+				9D679F2E2C05E6EDD91DBD28 /* TVImmersivePlayerView+AsyncLoading.swift in Sources */,
 				3AB525EF500B516888C05EC6 /* TVImmersivePlayerView.swift in Sources */,
 				3A9F13674CB063A51845B64F /* TVImmersiveStylePicker.swift in Sources */,
 				D3D0212E0C461AF6AB61E349 /* TVImmersiveStylePreview.swift in Sources */,

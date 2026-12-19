@@ -1464,7 +1464,7 @@ struct TVArtworkView: View {
             if let resolvedOverride {
                 switch resolvedOverride {
                 case .uploaded(let contentID):
-                    if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
+                    if let data = await MetadataAssetStore.tvCustomArtworkData(contentID: contentID),
                        await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey,
                                     animationDiskKey: uploadedAnimationDiskKey(contentID: contentID), animationCandidateIsOriginal: true) {
                         return
@@ -1797,7 +1797,7 @@ struct TVArtworkView: View {
         if let albumArtworkOverride {
             switch albumArtworkOverride {
             case .uploaded(let contentID):
-                return MetadataAssetStore.shared.customArtworkData(contentID: contentID)
+                return await MetadataAssetStore.tvCustomArtworkData(contentID: contentID)
             case .selectedSong(let selectedSongID):
                 guard let selectedSong = store.library.song(id: selectedSongID) else {
                     return nil

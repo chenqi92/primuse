@@ -213,4 +213,20 @@ struct TVPlayerDismissalObserver: ViewModifier {
         }
     }
 }
+
+extension View {
+    /// 轻量浮层弹窗宿主：去掉整页 `TVModalPageEntrance` 缩放、用透明呈现底配合前景卡片自入场与单层调暗遮罩。
+    func tvCardFullScreenCover<Content: View>(
+        isPresented: Binding<Bool>,
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
+            content()
+                .modifier(TVPlayerCoverHost())
+                .environment(\.tvUsesSystemSidebar, false)
+                .presentationBackground(.clear)
+        }
+    }
+}
 #endif

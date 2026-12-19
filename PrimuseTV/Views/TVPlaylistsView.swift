@@ -547,7 +547,7 @@ struct TVPlaylistArtworkView: View {
             image = nil
             switch overrideResolution {
             case .uploaded(let contentID):
-                if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
+                if let data = await MetadataAssetStore.tvCustomArtworkData(contentID: contentID),
                    let customImage = await Self.decodeImage(data, maxPixelSize: maxPixelSize) {
                     guard !Task.isCancelled, loadIdentity == identity else { return }
                     TVDecodedArtworkCache.shared.store(customImage, forKey: targetKey)

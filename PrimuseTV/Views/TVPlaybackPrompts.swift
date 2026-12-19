@@ -82,6 +82,8 @@ struct TVPlaybackPrompts: ViewModifier {
             }) { request in
                 TVOTPEntryView(source: request.source, onVerified: {
                     verifiedPlaybackAuthentication = request
+                }, onCancel: {
+                    store.playbackAuthentication = nil
                 }).environment(store)
             }
     }

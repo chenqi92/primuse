@@ -64,8 +64,6 @@ struct TVNowPlayingView: View {
     @AppStorage(TVLyricsFontLevel.storageKey)
     private var lyricsFontLevelRawValue = TVLyricsFontLevel.standard.rawValue
     @Environment(\.accessibilityReduceTransparency) private var reduceLyricsTransparency
-    @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
-    private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
     /// 逐字波浪:和 iPhone、Mac 同一个键,经 iCloud 键值同步(启动时在 App 里登记)。
     @AppStorage(LyricSyllableWavePolicy.preferenceKey) private var lyricsSyllableWave = LyricSyllableWavePolicy.enabledByDefault
     /// 和 iPhone、Mac 同一个键(设置 › 歌词 › 间奏提示点)。
@@ -152,11 +150,14 @@ struct TVNowPlayingView: View {
         return scrubberFocused ? "scrubber" : "-"
     }
 
-    /// 全屏效果是盖在这一页上的 fullScreenCover,这一页还挂着:不停下的话进度条、歌词行、
-    /// 评分键整页每 0.25 秒重算一遍,和前面的效果抢主线程。盖着时停在盖上那一刻;
-    /// 收起时 `showImmersive` 先回到 false,整页按当下进度重画。
-    private var isCoveredByImmersive: Bool {
-        showImmersive && coveredPlayback.isCaptured
+    /// 全屏效果或更多/音质/评论等全屏弹窗盖在这一页上，或正在全屏播放 MV 时，停掉底部背景与高频歌词重绘，
+    /// 不再与前景遮罩争抢 GPU/主线程；收起时先恢复并同步歌词锚点，整页按当下进度重画。
+    private var isPlaybackContentCovered: Bool {
+        showImmersive || store.isMusicVideoPlaybackActive || activePresentationCount > 0
+    }
+
+    private var isCoveredWithSnapshot: Bool {
+        isPlaybackContentCovered && coveredPlayback.isCaptured
     }
 
     private func lyricLayoutDirection(
@@ -226,7 +227,7 @@ struct TVNowPlayingView: View {
             guard mode != .empty else { return }
             applyFocusRequest(previous == .empty ? focusRequest?.focus ?? .primary : .primary)
         }
-        .tvFullScreenCover(isPresented: $showOptions, onDismiss: {
+        .tvCardFullScreenCover(isPresented: $showOptions, onDismiss: {
             guard let tab = pendingShelfTab else { return restoreFocusIfLost() }
             pendingShelfTab = nil
             openShelf(tab)
@@ -239,10 +240,10 @@ struct TVNowPlayingView: View {
         .tvFullScreenCover(isPresented: $showTranslation) {
             TVLyricsTranslationPanel().environment(store).environment(intelligence)
         }
-        .tvFullScreenCover(isPresented: $showComments) {
+        .tvCardFullScreenCover(isPresented: $showComments) {
             TVSongCommentsView().environment(store)
         }
-        .tvFullScreenCover(isPresented: $showsAudioDetails, onDismiss: registerInteraction) {
+        .tvCardFullScreenCover(isPresented: $showsAudioDetails, onDismiss: registerInteraction) {
             TVAudioDetailsView().environment(store)
         }
         #if DEBUG
@@ -274,14 +275,22 @@ struct TVNowPlayingView: View {
         .onChange(of: interactionRequest) { _, _ in
             registerInteraction()
         }
-        .onChange(of: activePresentationCount) { _, count in
+        .onChange(of: activePresentationCount) { oldCount, count in
+            if oldCount == 0 && count > 0, !coveredPlayback.isCaptured {
+                coveredPlayback.capture(
+                    currentTime: store.currentTime,
+                    lyricTime: store.interpolatedTime()
+                )
+            } else if count == 0 {
+                coveredPlayback.reset()
+            }
             onModalActivityChanged(count > 0)
         }
         .onChange(of: showImmersive) { _, presented in
             pdiag("tv immersive showImmersive=\(presented)")
             if !presented {
                 immersiveStartsWithEffectPicker = false
-                coveredPlayback.reset()
+                if activePresentationCount == 0 { coveredPlayback.reset() }
                 interactionClock.touch()
             }
         }
@@ -332,7 +341,7 @@ struct TVNowPlayingView: View {
             TVPlayerBackdrop(
                 tint: colors.primary,
                 tint2: colors.secondary,
-                isCovered: showImmersive || store.isMusicVideoPlaybackActive
+                isCovered: isPlaybackContentCovered
             )
             playerContent
                 // 货架升起时后面的控件不参与焦点,上键不会把焦点带回传输键。
@@ -508,8 +517,9 @@ struct TVNowPlayingView: View {
                             .shadow(color: .red.opacity(0.7), radius: 8)
                         Text(PMString("ext.tv.radio.live"))
                             .tvFont(.caption, weight: .bold)
-                        if store.currentTime > 0 {
-                            Text("· \(TVFmt.time(store.currentTime))")
+                        let liveTime = isCoveredWithSnapshot ? coveredPlayback.currentTime : store.currentTime
+                        if liveTime > 0 {
+                            Text("· \(TVFmt.time(liveTime))")
                                 .tvFont(.caption, design: .monospaced)
                         }
                     }
@@ -1219,7 +1229,7 @@ struct TVNowPlayingView: View {
     }
 
     private func scrubber(immersiveDark: Bool) -> some View {
-        let cur = isCoveredByImmersive ? coveredPlayback.currentTime : store.currentTime
+        let cur = isCoveredWithSnapshot ? coveredPlayback.currentTime : store.currentTime
         let dur = store.duration
         let shown = scrubPreviewTime ?? cur
         let p = dur > 0 ? max(0, min(1, cur / dur)) : 0
@@ -1529,6 +1539,15 @@ struct TVNowPlayingView: View {
                     withAnimation(.smooth(duration: 0.55, extraBounce: 0), update)
                 }
             }
+            .onChange(of: isPlaybackContentCovered) { wasCovered, nowCovered in
+                guard wasCovered, !nowCovered, followsPlayback else { return }
+                let target = lyricsPosition().anchor
+                let marker = target?.isMarker == true ? target : nil
+                if expandedLyricsMarker != marker { expandedLyricsMarker = marker }
+                if let target {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+            }
             .onChange(of: store.lyricsRevision) {
                 let anchor = lyricsPosition().anchor
                 // 换了歌词直接到位,不做展开动画。
@@ -1553,7 +1572,7 @@ struct TVNowPlayingView: View {
 
     /// 逐字扫光的时钟。被全屏效果盖住时停在盖上那一刻，不读 `store`:读了就随每次进度回调重算。
     private func karaokeTime(at date: Date) -> TimeInterval {
-        isCoveredByImmersive ? coveredPlayback.lyricTime : store.interpolatedTime(at: date)
+        isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime(at: date)
     }
 
     /// 歌词列表里的一行:一句歌词,或第一句前、某一句后的提示点。
@@ -1589,7 +1608,7 @@ struct TVNowPlayingView: View {
     }
 
     private func lyricsPosition() -> TVLyricsPosition {
-        let time = isCoveredByImmersive ? coveredPlayback.lyricTime : store.interpolatedTime()
+        let time = isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime()
         switch store.lyricScrollTarget(at: time) {
         case .line(let index)?:
             // 对唱两人时间重叠时几行同时在唱:都亮着,滚动对准最早开口的那一行(和 iPhone、Mac 同一套)。
@@ -1645,12 +1664,12 @@ struct TVNowPlayingView: View {
         let spacing = Self.lyricsRowSpacing
         return LyricInterludeDots(
             isActive: isActive,
-            // 被全屏效果盖住时停住,不跟前面的效果抢主线程。
-            isPlaying: store.isPlaying && !isCoveredByImmersive,
+            // 被全屏效果或遮罩盖住时停住,不跟前面的效果抢主线程。
+            isPlaying: store.isPlaying && !isPlaybackContentCovered,
             phase: {
                 LyricPlaybackPositionPolicy.phase(
                     of: window,
-                    at: isCoveredByImmersive ? coveredPlayback.lyricTime : store.interpolatedTime(),
+                    at: isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime(),
                     lookahead: TVStore.lyricsLookahead
                 )
             },
@@ -1699,9 +1718,12 @@ struct TVNowPlayingView: View {
         let nextLineTime = store.lyricHandoverTime(afterLine: i)
         let isCur = !interludeActive && (cur == i || concurrent?.contains(i) == true)
         let dist = cur.map { abs(i - $0) }
-        let opacity = isCur ? 1 : dist.map { max(0.42, 0.72 - Double($0) * 0.08) } ?? 0.82
+        let dimmedForInterlude = interludeActive && !reduceLyricsTransparency && store.lyricsFollowPlayback
+        let baseOpacity = isCur ? 1 : dist.map { max(0.32, 0.72 - Double($0) * 0.09) } ?? 0.82
+        let opacity = dimmedForInterlude ? max(0.26, baseOpacity * 0.72) : baseOpacity
         // 字号固定、靠 scaleEffect 缩放——缩放能平滑动画,直接换 font size 会硬跳。
-        let scale: CGFloat = reduceMotion ? 1 : (isCur ? 1.0 : (cur == nil ? 0.90 : 0.84))
+        let inactiveScale: CGFloat = dist.map { max(0.80, 0.88 - CGFloat($0) * 0.02) } ?? 0.90
+        let scale: CGFloat = reduceMotion ? 1 : (isCur ? 1.0 : inactiveScale)
         let size = TVLyricsFontLevel.resolved(lyricsFontLevelRawValue).pointSize
         // 注音、译文跟着主歌词同比例放大缩小。
         let companionSize = TVLyricsFontLevel.companionPointSize(for: size)
@@ -1713,7 +1735,7 @@ struct TVNowPlayingView: View {
                 // 驱动重绘,时间取按墙上时钟补过的播放时钟。
                 TimelineView(.animation(
                     minimumInterval: reduceMotion ? 0.10 : 1 / 30,
-                    paused: !store.isPlaying || isCoveredByImmersive
+                    paused: !store.isPlaying || isPlaybackContentCovered
                 )) { context in
                     TVKaraokeLine(
                         syllables: ln.syllables,
@@ -1740,7 +1762,7 @@ struct TVNowPlayingView: View {
                 if isCur, !background.syllables.isEmpty {
                     TimelineView(.animation(
                         minimumInterval: reduceMotion ? 0.10 : 1 / 30,
-                        paused: !store.isPlaying || isCoveredByImmersive
+                        paused: !store.isPlaying || isPlaybackContentCovered
                     )) { context in
                         TVKaraokeLine(
                             syllables: background.syllables,
@@ -1779,11 +1801,6 @@ struct TVNowPlayingView: View {
         }
         .scaleEffect(scale, anchor: side.scaleAnchor)
         .opacity(opacity)
-        .blur(radius: LyricDepthEffectPolicy.blurRadius(
-            forRow: i, activeRow: cur ?? -1,
-            isEnabled: interludeActive && blursInactiveLyrics && !reduceLyricsTransparency && store.lyricsFollowPlayback,
-            isSynchronized: store.lyricsFollowPlayback, interludeActive: interludeActive
-        ))
         .animation(reduceMotion ? nil : .smooth(duration: 0.5, extraBounce: 0), value: interludeActive)
         .animation(reduceMotion ? nil : .smooth(duration: 0.5, extraBounce: 0), value: cur)
         .animation(reduceMotion ? nil : .smooth(duration: 0.5, extraBounce: 0), value: concurrent)
@@ -1812,7 +1829,7 @@ struct TVNowPlayingView: View {
                 )
                 TimelineView(.animation(
                     minimumInterval: reduceMotion ? 0.10 : 1 / 30,
-                    paused: !store.isPlaying || isCoveredByImmersive
+                    paused: !store.isPlaying || isPlaybackContentCovered
                 )) { context in
                     TVKaraokeLine(
                         syllables: line.romanizationSyllables,
@@ -1843,7 +1860,7 @@ struct TVNowPlayingView: View {
                 )
                 TimelineView(.animation(
                     minimumInterval: reduceMotion ? 0.10 : 1 / 30,
-                    paused: !store.isPlaying || isCoveredByImmersive
+                    paused: !store.isPlaying || isPlaybackContentCovered
                 )) { context in
                     TVKaraokeLine(
                         syllables: line.translationSyllables,
@@ -2322,47 +2339,6 @@ final class TVPlayerShelfFocusMemory {
     var lastFocused: TVPlayerShelfFocusAnchor?
     /// 这次货架升起时记下的 `lastFocused`。
     var returnAnchor: TVPlayerShelfFocusAnchor?
-}
-/// 播放页按歌手名打开的那几位艺人。
-struct TVArtistLinkPresentation: Identifiable {
-    let id = UUID()
-    let artists: [TVArtist]
-}
-
-/// 一位就直接是艺人页;几位(合唱、feat.)先列出来选一位。
-struct TVArtistLinkView: View {
-    @Environment(TVStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let artists: [TVArtist]
-    @State private var chosen: TVArtist?
-
-    var body: some View {
-        if let artist = chosen ?? (artists.count == 1 ? artists.first : nil) {
-            // 这一页盖在播放页上:在这里开播就关掉自己,回到播放页听刚点的那首。
-            TVArtistDetailView(artist: artist, openPlayer: { dismiss() })
-        } else {
-            ZStack {
-                TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.4)
-                TVColor.bg.opacity(0.5).ignoresSafeArea()
-                VStack(alignment: .leading, spacing: 26) {
-                    Text(String(localized: "tab_artists"))
-                        .tvFont(.pageTitle)
-                        .foregroundStyle(TVColor.text)
-                    HStack(spacing: 36) {
-                        ForEach(artists) { artist in
-                            TVArtistCard(artist: artist, size: 200, action: { chosen = artist })
-                                .frame(width: 240)
-                        }
-                    }
-                    .focusSection()
-                }
-                .padding(.horizontal, 60).padding(.vertical, 46)
-                .tvPanel(radius: 26)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            }
-            .onExitCommand { dismiss() }
-        }
-    }
 }
 /// 电视歌词字号四档。「标准」就是原来写死的 48pt。电视单独存一份,不跟手机 / Mac 的
 /// 歌词缩放走:观看距离完全不同,手机上调大不该把电视也一起放大。

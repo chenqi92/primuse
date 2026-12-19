@@ -269,7 +269,7 @@ struct TVRoot: View {
             .tvFullScreenCover(isPresented: $showQueue) {
                 TVQueueView().environment(store)
             }
-            .tvFullScreenCover(isPresented: $showOptions) {
+            .tvCardFullScreenCover(isPresented: $showOptions) {
                 TVOptionsView().environment(store)
             }
             .tvFullScreenCover(item: $stylePrompt) { prompt in

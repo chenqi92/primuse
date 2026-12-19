@@ -381,7 +381,7 @@ struct TVArtistArtworkView: View {
     private func artistImageData() async -> Data? {
         switch resolution {
         case .uploaded(let contentID):
-            if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID) { return data }
+            if let data = await MetadataAssetStore.tvCustomArtworkData(contentID: contentID) { return data }
         case .selectedSong(let songID):
             if let song = store.library.song(id: songID),
                let data = await store.songArtworkData(
@@ -511,6 +511,48 @@ enum TVArtistArtworkReader {
             try Task.checkCancellation()
             return await Task.detached(priority: .utility) { LibraryArtworkImageProcessor.process(data) }.value
         } catch { return nil }
+    }
+}
+
+/// 播放页按歌手名打开的那几位艺人。
+struct TVArtistLinkPresentation: Identifiable {
+    let id = UUID()
+    let artists: [TVArtist]
+}
+
+/// 一位就直接是艺人页;几位(合唱、feat.)先列出来选一位。
+struct TVArtistLinkView: View {
+    @Environment(TVStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let artists: [TVArtist]
+    @State private var chosen: TVArtist?
+
+    var body: some View {
+        if let artist = chosen ?? (artists.count == 1 ? artists.first : nil) {
+            // 这一页盖在播放页上:在这里开播就关掉自己,回到播放页听刚点的那首。
+            TVArtistDetailView(artist: artist, openPlayer: { dismiss() })
+        } else {
+            ZStack {
+                TVModalDimScrim()
+                VStack(alignment: .leading, spacing: 26) {
+                    Text(String(localized: "tab_artists"))
+                        .tvFont(.pageTitle)
+                        .foregroundStyle(TVColor.text)
+                    HStack(spacing: 36) {
+                        ForEach(artists) { artist in
+                            TVArtistCard(artist: artist, size: 200, action: { chosen = artist })
+                                .frame(width: 240)
+                        }
+                    }
+                    .focusSection()
+                }
+                .padding(.horizontal, 60).padding(.vertical, 46)
+                .tvPanel(radius: 26)
+                .tvModalCardEntrance()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+            .onExitCommand { dismiss() }
+        }
     }
 }
 #endif

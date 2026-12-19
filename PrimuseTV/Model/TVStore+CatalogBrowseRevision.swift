@@ -146,6 +146,88 @@ enum TVTabBarFocusTarget: Hashable {
     }
 }
 
+extension TVStore {
+    /// 沉浸式播放页封面画廊的后台有界抽样（至多 `limit` 首），避免主线程同步扫描整库歌曲表。
+    func gallerySongsOffTheMain(excludingSongID currentID: String, limit: Int = 14) async -> [TVSong] {
+        guard limit > 0 else { return [] }
+        let sampled: [Song]?
+        if let reader = readableCatalogReader {
+            sampled = try? await reader.read { dbCatalog in
+                Self.sampleGallerySongs(in: dbCatalog, excludingSongID: currentID, limit: limit)
+            }
+        } else if let catalog = caughtUpCatalog {
+            sampled = await Task.detached(priority: .userInitiated) {
+                Self.sampleGallerySongs(in: catalog, excludingSongID: currentID, limit: limit)
+            }.value
+        } else {
+            sampled = nil
+        }
+        guard let sampled, !Task.isCancelled else { return [] }
+        let mapper = songMapper
+        return sampled.map(mapper.map)
+    }
+
+    nonisolated static func sampleGallerySongs(
+        in catalog: LibraryCatalog,
+        excludingSongID currentID: String,
+        limit: Int
+    ) -> [Song] {
+        var eligibleCount = 0
+        try? catalog.forEachSong(.visibleMusic) { _, song in
+            if song.id != currentID,
+               !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                eligibleCount += 1
+            }
+            return true
+        }
+        guard eligibleCount > 0 else { return [] }
+        let cappedLimit = min(limit, eligibleCount)
+        let seedText = currentID.isEmpty ? "primuse" : currentID
+        let seed = seedText.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
+        let start = seed % eligibleCount
+        let rawStride = max(1, eligibleCount / max(cappedLimit, 1))
+        let step = rawStride.isMultiple(of: 2) ? rawStride + 1 : rawStride
+        var wantedIndices: [Int] = []
+        var wantedSet = Set<Int>()
+        var cursor = start
+        var attempts = 0
+        while wantedIndices.count < cappedLimit && attempts < eligibleCount * 2 {
+            let idx = cursor % eligibleCount
+            if wantedSet.insert(idx).inserted { wantedIndices.append(idx) }
+            cursor += step
+            attempts += 1
+        }
+        if wantedIndices.count < cappedLimit {
+            for idx in 0..<eligibleCount where wantedSet.insert(idx).inserted {
+                wantedIndices.append(idx)
+                if wantedIndices.count == cappedLimit { break }
+            }
+        }
+        var byIndex: [Int: Song] = [:]
+        var currentEligibleIndex = 0
+        try? catalog.forEachSong(.visibleMusic) { _, song in
+            guard song.id != currentID,
+                  !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else {
+                return true
+            }
+            if wantedSet.contains(currentEligibleIndex) {
+                byIndex[currentEligibleIndex] = song
+            }
+            currentEligibleIndex += 1
+            return byIndex.count < wantedIndices.count
+        }
+        return wantedIndices.compactMap { byIndex[$0] }
+    }
+}
+
+extension MetadataAssetStore {
+    nonisolated static func tvCustomArtworkData(contentID: String) async -> Data? {
+        await Task.detached(priority: .userInitiated) {
+            MetadataAssetStore.shared.customArtworkData(contentID: contentID)
+        }.value
+    }
+}
+
 enum TVTabBarEntryFocusPolicy {
     static func correctedTarget(
         previous: TVTabBarFocusTarget?, focused: TVTabBarFocusTarget?, active: TVRoot.Tab

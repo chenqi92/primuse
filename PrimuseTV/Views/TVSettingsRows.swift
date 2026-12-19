@@ -71,7 +71,7 @@ struct TVSettingsNavigationRow: View {
                         .foregroundStyle(focused ? TVColor.text : TVColor.textGhost)
                 }
             }
-            .padding(.horizontal, 22).padding(.vertical, 16)
+            .padding(.leading, 22).padding(.trailing, 28).padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .background(focused ? TVColor.surfaceStrong : .clear)
         }
@@ -111,7 +111,7 @@ struct TVSettingsToggleRow: View {
                 }
                 .animation(.easeOut(duration: 0.18), value: isOn)
             }
-            .padding(.horizontal, 22).padding(.vertical, 16)
+            .padding(.leading, 22).padding(.trailing, 28).padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .background(focused ? TVColor.surfaceStrong : .clear)
             .accessibilityValue(Text(isOn
@@ -180,7 +180,7 @@ struct TVSettingsInfoRow: View {
                 Text(value).tvFont(.eyebrow, weight: .regular).foregroundStyle(TVColor.textMuted)
                         .multilineTextAlignment(.trailing).lineLimit(2)
             }
-            .padding(.horizontal, 22).padding(.vertical, 16)
+            .padding(.leading, 22).padding(.trailing, 28).padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .background(focused ? TVColor.surfaceStrong : .clear)
         }
@@ -293,10 +293,11 @@ struct TVSettingsSegmentedRow: View {
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { buttonsWidth = $0 }
         }
-        .padding(.horizontal, 22)
+        .padding(.leading, 22)
+        .padding(.trailing, 28)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width - 44 } action: { rowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width - 50 } action: { rowWidth = $0 }
         .onChange(of: contextEntry) { _, entry in focusContext?.refresh(entry) }
     }
 

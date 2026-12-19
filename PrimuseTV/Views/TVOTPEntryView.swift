@@ -10,6 +10,7 @@ struct TVOTPEntryView: View {
     let source: TVSource
     /// 验证通过后回调,给调用方接着做下一步(继续浏览目录、重试扫描)。
     var onVerified: () -> Void = {}
+    var onCancel: () -> Void = {}
     var verify: ((String) async -> String?)?
 
     @State private var code = ""
@@ -20,6 +21,7 @@ struct TVOTPEntryView: View {
     /// 变空,既不知道码错了还是凭据缺了,也不知道为什么没往下走。
     @State private var keepsErrorOnNextChange = false
     @FocusState private var fieldFocused: Bool
+    @FocusState private var focusedAction: String?
 
     private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"]
 
@@ -29,13 +31,15 @@ struct TVOTPEntryView: View {
             TVColor.bg.opacity(0.38).ignoresSafeArea()
             HStack(alignment: .center, spacing: 100) {
                 leftPrompt
+                    .focusSection()
                 numberPad
+                    .focusSection()
             }
             .padding(.horizontal, 120).padding(.vertical, 90)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { fieldFocused = true }
-        .onExitCommand { dismiss() }
+        .onExitCommand(perform: cancelEntry)
     }
 
     private var leftPrompt: some View {
@@ -72,6 +76,17 @@ struct TVOTPEntryView: View {
                 Text(PMString("ext.tv.otp.iphoneHint"))
                     .tvFont(.meta).foregroundStyle(TVColor.textGhost)
             }
+
+            TVPillButton(
+                title: String(localized: "cancel"),
+                systemImage: "xmark",
+                style: .glass,
+                focusBinding: $focusedAction,
+                focusID: "cancel",
+                action: cancelEntry
+            )
+            .accessibilityIdentifier("tv.otp.cancel")
+            .padding(.top, 24)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -86,6 +101,7 @@ struct TVOTPEntryView: View {
                     .autocorrectionDisabled()
                     .accessibilityLabel(Text(PMString("ext.tv.otp.enterCode")))
                     .focused($fieldFocused)
+                    .onExitCommand(perform: cancelEntry)
                     .onChange(of: code) { _, newValue in
                         let digits = TVOneTimeCodePolicy.sanitized(newValue)
                         if digits != newValue {
@@ -130,6 +146,13 @@ struct TVOTPEntryView: View {
         case "✓": submit()
         default: code = TVOneTimeCodePolicy.appending(k, to: code)
         }
+    }
+
+    private func cancelEntry() {
+        fieldFocused = false
+        focusedAction = nil
+        onCancel()
+        dismiss()
     }
 
     private func submit() {

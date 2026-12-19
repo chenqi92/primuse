@@ -156,6 +156,7 @@ struct TVSettingsView: View {
                     topInset: topInset,
                     navigate: { navigate(to: $0) }
                 )
+                .padding(.trailing, isEmbeddedInSidebar ? TVSettingsLayout.sidebarDetailTrailingInset : 0)
                 .frame(maxWidth: .infinity)
 
                 TVSettingsSidePanel(context: focusContext)
@@ -163,9 +164,11 @@ struct TVSettingsView: View {
                     .padding(.top, topInset)
                     .padding(.bottom, TVSettingsLayout.verticalInset)
             }
-            .padding(.horizontal, TVSettingsLayout.outerInset)
-            // 左右边距一律是 outerInset,不再叠系统的水平安全区(整页弹出时系统另留 80,
-            // 嵌在侧栏页里外壳可能已经不留):两种模式下三栏一样宽。上下照旧让出安全区。
+            .padding(.leading, TVSettingsLayout.outerInset)
+            .padding(.trailing, isEmbeddedInSidebar
+                ? TVSettingsLayout.outerInset + TVSettingsLayout.sidebarTrailingPadding
+                : TVSettingsLayout.outerInset)
+            // 左右边距一律由布局常量控制,不再叠系统的水平安全区;嵌在系统侧栏里时右侧额外让出安全边距,避免控件贴边裁切。
             .ignoresSafeArea(.container, edges: .horizontal)
             // 行在得到焦点时从环境里取到它;只写不读,两栏都不会因焦点变化重算。
             .environment(focusContext)
@@ -195,6 +198,9 @@ struct TVSettingsView: View {
 enum TVSettingsLayout {
     /// 屏幕左右边到内容的距离(不另叠系统的水平安全区)。
     static let outerInset: CGFloat = 80
+    /// 嵌在 `.sidebarAdaptable` 时外层与详情列额外留出的右安全边距，防止右侧开关和胶囊贴边裁切。
+    static let sidebarTrailingPadding: CGFloat = 24
+    static let sidebarDetailTrailingInset: CGFloat = 12
     static let columnGap: CGFloat = 40
     static let verticalInset: CGFloat = 48
     /// 嵌在系统侧栏里时顶部只留焦点放大的余量:系统已给左上角的侧栏标签让出安全区。

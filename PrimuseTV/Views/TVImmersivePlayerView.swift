@@ -158,13 +158,13 @@ private struct TVImmersiveScreenWakeLeaseModifier: ViewModifier {
 struct TVImmersivePlayerView: View {
     var presentsModePickerOnAppear = false
 
-    @Environment(TVStore.self) private var store
+    @Environment(TVStore.self) var store
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
     @State private var simulatedWordWindows: [String: KaraokeLineWindow] = [:]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
     @Environment(\.resetFocus) private var resetFocus
@@ -206,7 +206,9 @@ struct TVImmersivePlayerView: View {
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
     @State private var discFace: CGImage?
-    @State private var gallerySongs: [TVSong] = []
+    @State var gallerySongs: [TVSong] = []
+    @State var galleryLoadTask: Task<Void, Never>?
+    @State var isHeavyStageMounted = false
     @State private var flowNeighbors = AlbumFlowNeighbors()
     @AppStorage(AlbumFlowStyle.storageKey) private var flowStyle = AlbumFlowStyle.defaultValue
     @State private var flowBrowser = ImmersiveAlbumFlowBrowser(browseHint: .select)
@@ -275,7 +277,7 @@ struct TVImmersivePlayerView: View {
         )
     }
 
-    private var presentationEffect: FullscreenPlayerEffect {
+    var presentationEffect: FullscreenPlayerEffect {
         let raw = ImmersivePresentationFallbackPolicy.effectiveEffectRawValue(
             selectedRawValue: displayedEffect.rawValue,
             hasSynchronizedLyrics: hasSynchronizedLyrics,
@@ -284,7 +286,7 @@ struct TVImmersivePlayerView: View {
         return FullscreenPlayerEffect(rawValue: raw) ?? .coverGallery
     }
 
-    private var artworkPalette: ImmersiveArtworkPalette {
+    var artworkPalette: ImmersiveArtworkPalette {
         let playbackColors = store.nowPlayingPresentationColors
         return ImmersiveArtworkPalette(
             primary: coverDrivenAmbient ? playbackColors.primary : TVColor.brand(hex: accentHex),
@@ -348,21 +350,26 @@ struct TVImmersivePlayerView: View {
             let metrics = ImmersiveStageMetrics(size: geometry.size, prefersWide: true)
 
             ZStack {
-                stage(metrics: metrics)
-                    .scaleEffect(isLowPower ? 1.018 : 1)
-                    .offset(restDriftOffset(metrics))
-                    .overlay {
-                        if isLowPower {
-                            Color.black.opacity(ImmersiveIdlePowerPolicy.dimOpacity(for: .lowPower))
+                if presentationEffect != .watercolorTheater || isHeavyStageMounted {
+                    stage(metrics: metrics)
+                        .scaleEffect(isLowPower ? 1.018 : 1)
+                        .offset(restDriftOffset(metrics))
+                        .overlay {
+                            if isLowPower {
+                                Color.black.opacity(ImmersiveIdlePowerPolicy.dimOpacity(for: .lowPower))
+                            }
                         }
-                    }
-                    // 换效果时那一下柔焦。
-                    .modifier(ImmersiveSoftFocusEffect(
-                        softFocus: rotator.softFocus,
-                        scale: rotator.focusScale,
-                        maximumBlur: metrics.s(22)
-                    ))
-                    .accessibilityHidden(showsModePicker || showsDiscPosition || showsKaraoke)
+                        // 换效果时那一下柔焦。
+                        .modifier(ImmersiveSoftFocusEffect(
+                            softFocus: rotator.softFocus,
+                            scale: rotator.focusScale,
+                            maximumBlur: metrics.s(22)
+                        ))
+                        .accessibilityHidden(showsModePicker || showsDiscPosition || showsKaraoke)
+                        .transition(.opacity)
+                } else {
+                    watercolorStagePlaceholder
+                }
 
                 if isLowPower {
                     TVImmersiveAwayClock(
@@ -522,7 +529,7 @@ struct TVImmersivePlayerView: View {
                 revealChrome(preferScrubber: true)
             }
         })
-        .tvFullScreenCover(isPresented: $showsAudioDetails, onDismiss: {
+        .tvCardFullScreenCover(isPresented: $showsAudioDetails, onDismiss: {
             resumePresentation(after: .queueDismissed)
         }) { TVAudioDetailsView().environment(store) }
         .tvFullScreenCover(isPresented: $showsQueue, onDismiss: {
@@ -623,6 +630,7 @@ struct TVImmersivePlayerView: View {
             guard !Task.isCancelled else { return }
             advanceRotation()
         }
+        .task(id: presentationEffect) { await prepareHeavyStageIfNeeded() }
         .onChange(of: presentationEffect) { _, newValue in
             updateSpectrumAnalysis(for: newValue)
             refreshFlowNeighbors()
@@ -1240,7 +1248,7 @@ struct TVImmersivePlayerView: View {
 
     private func refreshGallerySongs() {
         refreshFlowNeighbors()
-        gallerySongs = store.gallerySongs(excludingSongID: store.nowPlaying.songID, limit: 14)
+        scheduleGallerySongsLoad()
     }
 
     private func meaningful(_ value: String, fallback: String) -> String {
@@ -1449,6 +1457,8 @@ struct TVImmersivePlayerView: View {
     private func restartLyricObservation() {
         lyricObservationTask?.cancel()
         lyricObservationTask = nil
+        galleryLoadTask?.cancel()
+        galleryLoadTask = nil
         guard presentationActivity.isRenderingActive, !isKaraokeActive else { return }
         // 进全屏、换歌、从队列回来时当场定好当前句，不带过渡。等观察任务头一回报要晚几帧，
         // 那几帧舞台会先摆出歌词第一行（不少 LRC 是「歌名 - 歌手」），再和真正的当前句叠着淡入淡出。
@@ -1525,6 +1535,8 @@ struct TVImmersivePlayerView: View {
         }
         lyricObservationTask?.cancel()
         lyricObservationTask = nil
+        galleryLoadTask?.cancel()
+        galleryLoadTask = nil
         chromeTask?.cancel()
         chromeTask = nil
         idleTask?.cancel()
@@ -1970,28 +1982,6 @@ private struct TVImmersiveAwayClock: View {
     }
 }
 
-/// 封面流两侧跟着播放队列走：接下来的那串一变（换歌、加歌、开关随机）就刷新一次。
-private struct TVImmersiveQueueObserver: View {
-    @Environment(TVStore.self) private var store
-    let onChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: store.queueUpNextIDs) { _, _ in onChange() }
-    }
-}
-
-private struct TVImmersiveLibraryCountObserver: View {
-    @Environment(TVStore.self) private var store
-    let onCountChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: store.songs.count) { _, _ in onCountChange() }
-    }
-}
 private struct TVImmersiveDiscPanel: View {
     @Binding var discStyle: ImmersiveDiscStyle
     var discPosition: ImmersiveDiscPosition

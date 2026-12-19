@@ -60,8 +60,7 @@ struct TVSongCommentsView: View {
         let np = store.nowPlaying
         let colors = store.nowPlayingPresentationColors
         ZStack {
-            TVAmbientBackdrop(tint: colors.primary, tint2: colors.secondary, strength: 0.5)
-            TVColor.bg.opacity(0.56).ignoresSafeArea()
+            TVModalDimScrim(tint: colors.primary, tint2: colors.secondary)
 
             GeometryReader { geometry in
                 HStack(alignment: .top, spacing: 44) {
@@ -77,6 +76,7 @@ struct TVSongCommentsView: View {
                 .frame(maxWidth: 1620, alignment: .leading)
                 .frame(height: min(880, geometry.size.height - 64), alignment: .top)
                 .tvPanel(radius: 28)
+                .tvModalCardEntrance()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
             .padding(.horizontal, 60)
@@ -134,7 +134,6 @@ struct TVSongCommentsView: View {
                 size: 220,
                 radius: 18
             )
-            .shadow(color: .black.opacity(0.4), radius: 22, y: 10)
 
             Text(verbatim: np.title)
                 .tvFont(size: 32, weight: .bold, relativeTo: .title2)
