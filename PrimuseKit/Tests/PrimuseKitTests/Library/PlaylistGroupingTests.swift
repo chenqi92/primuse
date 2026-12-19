@@ -38,6 +38,27 @@ struct PlaylistGroupingTests {
         #expect(grouping.memberships.isEmpty)
     }
 
+    @Test func reorderVisibleGroupsPreservesOtherSlotsAndLatestAssignments() throws {
+        var grouping = PlaylistGrouping()
+        for name in ["早晨", "隐藏", "待删除", "傍晚"] { grouping.create(name: name) }
+        let ids = grouping.groups.map(\.id)
+        let draft = [ids[3], ids[2], ids[0]]
+        grouping.move(["smart:evening", "playlist:unloaded"], to: ids[3])
+        grouping.dissolve(id: ids[2])
+        grouping.rename(id: ids[3], name: "夜晚")
+        grouping.create(name: "新增")
+        grouping.move(["playlist:new"], to: ids[0])
+        let memberships = grouping.memberships
+
+        grouping.reorderGroups(draft)
+
+        let restored = PlaylistGrouping.decode(grouping.encoded())
+        #expect(restored.groups.map(\.name) == ["夜晚", "隐藏", "早晨", "新增"])
+        #expect(restored.memberships == memberships)
+        #expect(restored.groupID(for: "smart:evening") == restored.groups.first?.id)
+        #expect(restored.groupID(for: "playlist:new") == ids[0])
+    }
+
     @Test func namesAreValidatedWithoutLosingAssignments() throws {
         var grouping = PlaylistGrouping()
         let created = grouping.create(name: "Focus")

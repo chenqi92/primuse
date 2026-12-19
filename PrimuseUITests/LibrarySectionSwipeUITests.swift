@@ -3,11 +3,41 @@ import XCTest
 /// 极简导航「音乐」分类横滑翻页：起手落在卡片、歌曲行上也要能翻（取证页 `sectionSwipe` 是 4000 首带流派的假曲库）。
 @MainActor
 final class LibrarySectionSwipeUITests: XCTestCase {
-    func testPlaylistGroupDisclosureAndPlayAllMenu() throws {
+    private func launchGroupedPlaylists() throws -> XCUIApplication {
         let grouping = #"{"groups":[{"id":"empty","name":"Empty Shelf"},{"id":"smart","name":"Smart Shelf"}],"memberships":{"smart:location-smart":"smart"}}"#
-        let app = launch(page: "playlists", extraArguments: [
-            "-primuse.library.playlistGroups.v1", String(decoding: try JSONEncoder().encode(grouping), as: UTF8.self)
+        return launch(page: "playlists", extraArguments: [
+            "-primuse.fixture.playlistGroups", String(decoding: try JSONEncoder().encode(grouping), as: UTF8.self)
         ])
+    }
+
+    func testPlaylistGroupLongPressReordersOnlyOnDone() throws {
+        let app = try launchGroupedPlaylists()
+        let empty = app.buttons["playlistGroup.toggle.empty"]
+        let smart = app.buttons["playlistGroup.toggle.smart"]
+        let member = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Location Smart")).firstMatch
+        XCTAssertTrue(smart.waitForExistence(timeout: 10))
+        smart.tap()
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+
+        for action in ["取消", "完成"] {
+            smart.press(forDuration: 0.9)
+            let first = app.cells.containing(.staticText, identifier: "playlistGroup.order.empty").firstMatch
+            let second = app.cells.containing(.staticText, identifier: "playlistGroup.order.smart").firstMatch
+            XCTAssertTrue(second.waitForExistence(timeout: 10))
+            XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            let handle = second.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5))
+            let destination = first.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.3))
+            handle.press(forDuration: 0.4, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.4)
+            XCTAssertLessThan(second.frame.midY, first.frame.midY)
+            app.buttons[action].firstMatch.tap()
+            XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(member.waitForExistence(timeout: 5))
+            XCTAssertEqual(smart.frame.midY < empty.frame.midY, action == "完成")
+        }
+    }
+
+    func testPlaylistGroupDisclosureAndPlayAllMenu() throws {
+        let app = try launchGroupedPlaylists()
         let emptyGroup = app.buttons["playlistGroup.toggle.empty"]
         let smartGroup = app.buttons["playlistGroup.toggle.smart"]
         let emptyRow = app.staticTexts["没有歌单"].firstMatch

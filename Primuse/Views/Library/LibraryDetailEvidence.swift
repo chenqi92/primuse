@@ -585,6 +585,14 @@ struct LibrarySectionSwipeEvidenceHost: View {
         ProcessInfo.processInfo.environment["PRIMUSE_VISUAL_EVIDENCE"] == "sectionSwipe"
     }
 
+    // 启动参数的优先级高于写回的偏好。分组用独立的可写存储，避免排序影响正常曲库。
+    private static let defaults: UserDefaults = {
+        guard let groups = UserDefaults.standard.string(forKey: "primuse.fixture.playlistGroups") else { return .standard }
+        let defaults = UserDefaults(suiteName: "primuse.playlist-groups.fixture")!
+        defaults.set(groups, forKey: PlaylistGrouping.storageKey)
+        return defaults
+    }()
+
     @State private var fixture = SongLocationEvidenceFixture()
     @State private var isReady = false
     @State private var active = ""
@@ -593,6 +601,7 @@ struct LibrarySectionSwipeEvidenceHost: View {
         Group {
             if isReady {
                 LibraryView(onActiveSectionChange: { active = $0?.rawValue ?? "" })
+                    .defaultAppStorage(Self.defaults)
                     .environment(\.appNavigationMode, .minimal)
                     .overlay(alignment: .topTrailing) {
                         Text(verbatim: active.isEmpty ? "-" : active)

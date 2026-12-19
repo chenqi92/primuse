@@ -80,6 +80,14 @@ public struct PlaylistGrouping: Codable, Equatable, Sendable {
         groups[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 只换排序页列出的分组，保留隐藏、被筛掉和编辑期间新增的分组的位置。
+    public mutating func reorderGroups(_ listedOrder: [String]) {
+        let order = PlaylistMemberOrderPolicy.reordered(groups.map(\.id), listedOrder: listedOrder)
+        let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard byID.count == groups.count else { return }
+        groups = order.compactMap { byID[$0] }
+    }
+
     public mutating func move(_ references: [String], to groupID: String?) {
         guard groupID == nil || groups.contains(where: { $0.id == groupID }) else { return }
         for reference in references { memberships[reference] = groupID }

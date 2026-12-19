@@ -37,6 +37,7 @@ struct PlaylistListView: View {
     @State private var playlistOrderDraft: [String] = []
     @State private var initialPlaylistOrder: [String] = []
     @AppStorage(PlaylistGrouping.storageKey) private var groupingRawValue = ""
+    @State private var groupOrder: PlaylistGroupOrder?
     @State private var expandedGroupID: String?
     @State private var expandedSearchGroupID: String?
     @State private var showsGroupEditor = false
@@ -199,6 +200,9 @@ struct PlaylistListView: View {
         .sheet(item: $copyToServerPlaylist) { playlist in
             PlaylistCopyToServerSheet(playlistIDs: [playlist.id])
         }
+        .sheet(item: $groupOrder) { order in
+            PlaylistGroupOrderSheet(order: order, groupingRawValue: $groupingRawValue)
+        }
         .alert(LocalizedStringKey(editingGroupID == nil ? "playlist_group_new" : "playlist_group_rename"), isPresented: $showsGroupEditor) {
             TextField("playlist_group_name", text: $groupName)
             Button("cancel", role: .cancel) {}
@@ -350,7 +354,7 @@ struct PlaylistListView: View {
                     }
                 }
             } header: {
-                groupHeader(section)
+                groupHeader(section, in: sections.groups)
             }
         }
         if !sections.ungroupedAISmartPlaylists.isEmpty {
@@ -439,28 +443,21 @@ struct PlaylistListView: View {
         }
     }
 
-    private func groupHeader(_ section: GroupSection) -> some View {
+    private func groupHeader(_ section: GroupSection, in groups: [GroupSection]) -> some View {
         let group = section.group
         let isExpanded = visibleExpandedGroupID == group.id
         return HStack(spacing: 8) {
-            Button {
-                setExpandedGroup(isExpanded ? nil : group.id)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder")
-                    Text(verbatim: group.name)
-                    Spacer()
-                    Text(verbatim: section.count.formatted())
-                        .monospacedDigit()
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
+            PlaylistGroupToggle(
+                group: group, count: section.count, isExpanded: isExpanded,
+                canReorder: groups.count > 1 && !isHiddenScope && !isOrderingPlaylists && !isManagingPlaylists,
+                toggle: {
+                    guard groupOrder == nil else { return }
+                    setExpandedGroup(isExpanded ? nil : group.id)
+                },
+                reorder: {
+                    groupOrder = PlaylistGroupOrder(id: group.id, groups: groups.map(\.group))
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(Text(LocalizedStringKey(
-                isExpanded ? "library_release_date_expanded" : "library_release_date_collapsed"
-            )))
-            .accessibilityIdentifier("playlistGroup.toggle.\(group.id)")
+            )
             Menu {
                 Button { playGroup(group.id) } label: {
                     Label("play_all", systemImage: "play.fill")
@@ -930,7 +927,7 @@ struct PlaylistListView: View {
     private func macGroupedPlaylists(_ groups: [GroupSection]) -> some View {
         ForEach(groups) { section in
             VStack(alignment: .leading, spacing: 10) {
-                groupHeader(section)
+                groupHeader(section, in: groups)
                     .font(.subheadline.weight(.semibold))
                 if visibleExpandedGroupID == section.id {
                     LazyVGrid(columns: macPlaylistGridColumns, alignment: .leading, spacing: 12) {
