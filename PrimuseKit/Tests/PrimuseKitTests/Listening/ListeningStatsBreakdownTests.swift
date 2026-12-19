@@ -49,6 +49,14 @@ struct ListeningStatsBreakdownTests {
         #expect(ListeningStatsBreakdown.streak(playDates: [Date](), now: now, calendar: calendar) == .init(current: 0, longest: 0))
     }
 
+    @Test func streakIncludesTheCutoffButIgnoresTheFollowingDay() {
+        let now = date(2026, 3, 10, 23)
+        let streak = ListeningStatsBreakdown.streak(
+            playDates: [now, date(2026, 3, 11, 0)], now: now, calendar: calendar
+        )
+        #expect(streak == .init(current: 1, longest: 1))
+    }
+
     @Test func streakSurvivesDaylightSavingChange() {
         // 2026-03-08 美国西部换夏令时，那一天只有 23 小时。
         let plays = [date(2026, 3, 7), date(2026, 3, 8), date(2026, 3, 9)]

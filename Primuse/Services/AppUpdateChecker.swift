@@ -144,7 +144,8 @@ extension AppUpdateChecker {
             if let retry = automaticRetryNotBefore, Date() < retry { return }
             let lastCheck = lastCheckedAt
             guard await automaticCheckIsAllowed(), !Task.isCancelled, !isChecking,
-                  lastCheckedAt == lastCheck, (automaticRetryNotBefore ?? .distantPast) <= Date() else { return }
+                  lastCheckedAt == lastCheck,
+                  (automaticRetryNotBefore ?? .distantPast).timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate else { return }
         }
         isChecking = true
         defer { isChecking = false }

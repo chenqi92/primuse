@@ -63,7 +63,8 @@ public struct SongloftCatalogSnapshot: Equatable, Sendable {
 
     func permitsWindow(since old: Self) -> Bool {
         guard let now = newestUpdate, let then = old.newestUpdate else { return false }
-        return bookDigest == old.bookDigest && total >= old.total && newestID >= old.newestID && now >= then
+        return bookDigest == old.bookDigest && total >= old.total && newestID >= old.newestID
+            && now.timeIntervalSinceReferenceDate >= then.timeIntervalSinceReferenceDate
             && (total > old.total || newestID == old.newestID)
     }
 }
@@ -119,7 +120,8 @@ extension SongloftServiceClient {
             let page = try await descendingSongs(by: "updated_at", offset: offset, limit: limit)
             guard page.total == current.total else { return nil }
             for row in page.tracks {
-                guard let date = SongloftAPIProtocol.date(row.updatedAt), date <= previous else { return nil }
+                guard let date = SongloftAPIProtocol.date(row.updatedAt),
+                      date.timeIntervalSinceReferenceDate <= previous.timeIntervalSinceReferenceDate else { return nil }
                 previous = date
                 if date < cutoff { break pages }
                 guard changes.count < maxChanges, seen.insert(row.id).inserted else { return nil }

@@ -9558,9 +9558,9 @@ extension TVStore {
             guard !isPlaying, activeScanSourceID == nil, serverCatalogCheckTask == nil, canMutateLibrary else { return false }
             guard !checkingServerCatalogs else { return false }
             if case .changed(let ids) = event { scanner.audiobookEventHints[source.id] = ids }
-            let started = Date()
+            let started = Date().timeIntervalSinceReferenceDate
             await checkServerCatalogs(liveID: source.id, force: event != .connected)
-            return (serverCatalogMarkers?[source.id]?.lastCheckedAt ?? .distantPast) >= started
+            return (serverCatalogMarkers?[source.id]?.lastCheckedAt ?? .distantPast).timeIntervalSinceReferenceDate >= started
         })
         serverCatalogSceneIsActive = true
         Task { @MainActor [weak self] in await self?.tingReaderProgressSync.refresh() }
