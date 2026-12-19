@@ -31,10 +31,21 @@ public enum SongPathPresentationPolicy {
         return path
     }
 
+    public static func isAbsoluteServerPath(_ rawPath: String?) -> Bool {
+        guard let path = providerPath(rawPath) else { return false }
+        return path.hasPrefix("/") || looksLikeWindowsPath(path)
+    }
+
     public static func needsServerFilePathRefresh(for song: Song, sourceType: MusicSourceType?) -> Bool {
         guard sourceType?.isServerLibrary == true else { return false }
         guard let existing = providerPath(song.serverFilePath) else { return true }
-        return !existing.contains("/")
+        if !existing.contains("/") { return true }
+        // Navidrome 默认通过 Subsonic 接口返回不带根斜杠或盘符的虚拟相对路径(如 `Artist/Album/Title.flac`),
+        // 打开详情或标签编辑时允许按需向服务端确认真实路径;已拿到绝对路径后不再重复请求。
+        if sourceType == .navidrome || sourceType == .subsonic {
+            return !isAbsoluteServerPath(existing)
+        }
+        return false
     }
 
     public static func resolvedServerFilePath(existing rawExisting: String?, fetched rawFetched: String?) -> String? {
@@ -42,10 +53,13 @@ public enum SongPathPresentationPolicy {
         let fetched = providerPath(rawFetched)
         guard let fetched else { return existing }
         guard let existing else { return fetched }
-        if !existing.contains("/"), fetched.contains("/") {
-            return fetched
+        if !fetched.contains("/"), existing.contains("/") {
+            return existing
         }
-        return existing
+        if isAbsoluteServerPath(existing), !isAbsoluteServerPath(fetched) {
+            return existing
+        }
+        return fetched
     }
 
     private static let credentialMarkers = [

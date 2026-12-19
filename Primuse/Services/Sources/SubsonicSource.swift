@@ -30,9 +30,9 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     let sourceType: MusicSourceType
     let baseURL: URL          // 形如 https://host:4533 (+ basePath), 不含 /rest
     private(set) var username: String
-    private let secret: String
+    let secret: String
     private let alternateTLSValidationHostname: String?
-    private var profile: SubsonicRequestProfile
+    var profile: SubsonicRequestProfile
     private var authItems: [URLQueryItem]
     let session: URLSession
     private let mediaSession: URLSession
@@ -49,8 +49,10 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     /// 服务端类型与 OpenSubsonic 能力(从 ping 响应读),决定歌词接口走 `getLyricsBySongId` 还是 `getLyrics`。
     var serverType: String?
     var isOpenSubsonic = false
-    /// Navidrome 网页接口的会话(管理员管用户用)。只在内存里,连接器换掉就没了。
-    private var navidromeAdminSession: NavidromeAdmin.Session?
+    /// Navidrome 网页接口的会话(用户管理、变化源与真实路径共用)。只在内存里,连接器换掉就没了。
+    var navidromeAdminSession: NavidromeAdmin.Session?
+    /// 当前连接周期内原生 `/api/song` 路径查询不可用时置位,后续分页直接回退 Subsonic `child.path`。
+    var navidromeNativeSongPathsUnavailable = false
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
     /// 走查读到的每首歌的 `userRating`(Navidrome 对未评分的歌省略这一项,按 0 记)。
@@ -276,6 +278,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         mediaTransportGeneration &+= 1
         if let scanID = catalogScanID { await endCatalogEnrichment(scanID: scanID) }
         clearCatalogObservations()
+        navidromeNativeSongPathsUnavailable = false
         isConnected = false
     }
 
@@ -595,36 +598,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return payload
     }
 
-    /// 先用缓存的会话,令牌过期(401)就重新登录一次再做。
-    func withNavidromeAdmin<T>(
-        _ body: (inout NavidromeAdmin.Session, URL, NavidromeAdmin.RequestDataLoader) async throws -> T
-    ) async throws -> T {
-        try await connect()
-        guard !profile.usesAPIKey, serverType?.lowercased() == "navidrome" else { throw NavidromeAdmin.Failure.unavailable }
-        let load: NavidromeAdmin.RequestDataLoader = { [session] request in
-            try await TrustedHTTPTransport.data(for: request, session: session)
-        }
-        let hadCachedSession = navidromeAdminSession != nil
-        for attempt in 0..<2 {
-            var current: NavidromeAdmin.Session
-            if attempt == 0, let cached = navidromeAdminSession {
-                current = cached
-            } else {
-                current = try await NavidromeAdmin.login(
-                    baseURL: baseURL, username: username, password: secret, load: load
-                )
-            }
-            do {
-                let result = try await body(&current, baseURL, load)
-                navidromeAdminSession = current
-                return result
-            } catch NavidromeAdmin.Failure.authenticationFailed where attempt == 0 && hadCachedSession {
-                navidromeAdminSession = nil
-            }
-        }
-        throw NavidromeAdmin.Failure.authenticationFailed
-    }
-
     private func fetchNavidromeListeningHistoryIfAvailable() async throws -> NavidromeListeningHistory.Snapshot? {
         guard !profile.usesAPIKey, serverType?.lowercased() == "navidrome",
               sourceType.serverListeningStatsCapability == .eventHistoryWithAggregateFallback else {
@@ -873,7 +846,18 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                     }
                 }
             }
-            return results.sorted { $0.index < $1.index }
+            var sorted = results.sorted { $0.index < $1.index }
+            let realPaths = await navidromeRealPaths(for: sorted.flatMap(\.songs))
+            if !realPaths.isEmpty {
+                for albumIndex in sorted.indices {
+                    for songIndex in sorted[albumIndex].songs.indices {
+                        if let path = realPaths[sorted[albumIndex].songs[songIndex].id] {
+                            sorted[albumIndex].songs[songIndex].path = path
+                        }
+                    }
+                }
+            }
+            return sorted
         }
     }
 
@@ -1151,7 +1135,10 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     private func catalogSongPage(offset: Int, path: String, pageSize: Int? = nil) async throws -> [SubsonicChild] {
         let width = pageSize ?? SubsonicCatalogPagingPolicy.songPageSize(serverType: serverType)
-        guard catalogScanID != nil else { return try await search3SongPage(offset: offset, path: path, pageSize: width) }
+        guard catalogScanID != nil else {
+            let page = try await search3SongPage(offset: offset, path: path, pageSize: width)
+            return await resolvingNavidromeRealPaths(in: page)
+        }
         let pageTask: Task<[SubsonicChild], Error>
         if let pending = prefetchedSongPage, pending.path == path, pending.offset == offset, pending.size == width {
             pageTask = pending.task
@@ -1178,7 +1165,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             prefetchedSongPage = (path, nextOffset, width, next)
             startAlbumMetadataIfNeeded()
         }
-        return page
+        return await resolvingNavidromeRealPaths(in: page)
     }
 
     private func loadAlbumMetadata(preparationID: UUID) async throws {
@@ -3581,7 +3568,7 @@ struct AlbumWithSongs: Decodable, Sendable {
 private struct LegacyAlbumResult: Sendable {
     let index: Int
     let album: AlbumSummary
-    let songs: [SubsonicChild]
+    var songs: [SubsonicChild]
 }
 
 /// Subsonic "Child" 元素(歌曲)。字段名遵循 Subsonic/OpenSubsonic 规范。
@@ -3610,7 +3597,7 @@ struct SubsonicChild: Decodable, Sendable {
     let suffix: String?
     let duration: Int?
     let bitRate: Int?
-    let path: String?
+    var path: String?
     let isVideo: Bool?
     let created: String?
     let playCount: Int?

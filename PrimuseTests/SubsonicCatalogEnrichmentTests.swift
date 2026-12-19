@@ -231,6 +231,70 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         XCTAssertEqual(emptyCount, 0)
     }
 
+    func testNavidromeResolvesNativeRealPathsAndFallsBackCleanlyWhenUnavailable() async throws {
+        let host = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(
+            host: host,
+            subsonicSongPath: "A-Lin/女也 2/后来的我们.flac",
+            nativeSongPaths: [
+                "song-0": (libraryPath: "/music", path: "黄丽玲/后来的我们 - A-Lin.flac"),
+                "song-1": (libraryPath: "", path: "黄丽玲/拿走了什么.flac"),
+            ]
+        )
+        defer { CatalogEnrichmentURLProtocol.remove(host) }
+
+        let (source, session) = makeSource(host: host, store: nil)
+        defer { session.invalidateAndCancel() }
+        let firstPage = try await source.songCatalogPage(from: "/", offset: 0)
+        XCTAssertEqual(firstPage.songs.first?.song.serverFilePath, "/music/黄丽玲/后来的我们 - A-Lin.flac")
+        let absolute = try XCTUnwrap(firstPage.songs.first)
+        XCTAssertFalse(absolute.providerHierarchyItems.contains { $0.isDirectory && $0.displayName == "music" })
+
+        let secondPage = try await source.songCatalogPage(from: "/", offset: 1)
+        XCTAssertEqual(secondPage.songs.first?.song.serverFilePath, "黄丽玲/拿走了什么.flac")
+        let relative = try XCTUnwrap(secondPage.songs.first)
+        let folders = relative.providerHierarchyItems.filter { $0.isDirectory && $0.parentPath != nil }
+        XCTAssertEqual(folders.compactMap(\.displayName), ["黄丽玲"])
+
+        let fetchedSingle = try await source.fetchServerFilePath(for: "/songs/song-0.flac")
+        XCTAssertEqual(fetchedSingle, "/music/黄丽玲/后来的我们 - A-Lin.flac")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(host), 1)
+        await source.disconnect()
+
+        // 当 Subsonic 已上报绝对路径(服务端已开启 ReportRealPath)时,零原生请求。
+        let realPathHost = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(
+            host: realPathHost,
+            subsonicSongPath: "/music/黄丽玲/后来的我们 - A-Lin.flac",
+            nativeSongPaths: ["song-0": (libraryPath: "/other", path: "ignored.flac")]
+        )
+        defer { CatalogEnrichmentURLProtocol.remove(realPathHost) }
+        let (realPathSource, realPathSession) = makeSource(host: realPathHost, store: nil)
+        defer { realPathSession.invalidateAndCancel() }
+        let directPage = try await realPathSource.songCatalogPage(from: "/", offset: 0)
+        XCTAssertEqual(directPage.songs.first?.song.serverFilePath, "/music/黄丽玲/后来的我们 - A-Lin.flac")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(realPathHost), 0)
+        await realPathSource.disconnect()
+
+        // 当原生接口不可达或未开放时,首轮自动熔断并无损兜底回退到 Subsonic 路径。
+        let fallbackHost = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(
+            host: fallbackHost,
+            subsonicSongPath: "A-Lin/女也 2/后来的我们.flac"
+        )
+        defer { CatalogEnrichmentURLProtocol.remove(fallbackHost) }
+        let (fallbackSource, fallbackSession) = makeSource(host: fallbackHost, store: nil)
+        defer { fallbackSession.invalidateAndCancel() }
+        let fallbackFirst = try await fallbackSource.songCatalogPage(from: "/", offset: 0)
+        let fallbackSecond = try await fallbackSource.songCatalogPage(from: "/", offset: 1)
+        XCTAssertEqual(fallbackFirst.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
+        XCTAssertEqual(fallbackSecond.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(fallbackHost), 1)
+        let fallbackSingle = try await fallbackSource.fetchServerFilePath(for: "/songs/song-0.flac")
+        XCTAssertEqual(fallbackSingle, "A-Lin/女也 2/后来的我们.flac")
+        await fallbackSource.disconnect()
+    }
+
     private func makeSource(host: String, store: SubsonicAlbumCatalogStore?, excluded: Set<String> = []) -> (SubsonicSource, URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CatalogEnrichmentURLProtocol.self]
@@ -253,6 +317,9 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
         var multiAlbumArtists = false
         var scanStatusMode: ScanStatusMode = .unsupported
         var nonSubsonicSearch3 = false
+        var subsonicSongPath: String?
+        var nativeSongPaths: [String: (libraryPath: String?, path: String)]?
+        var nativeLogins = 0
         var scopes: [String] = []
         var albumOffsets: [Int] = []
         var songOffsets: [Int] = []
@@ -268,7 +335,9 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
         multipleLibraries: Bool = false,
         multiAlbumArtists: Bool = false,
         scanStatusMode: ScanStatusMode = .unsupported,
-        nonSubsonicSearch3: Bool = false
+        nonSubsonicSearch3: Bool = false,
+        subsonicSongPath: String? = nil,
+        nativeSongPaths: [String: (libraryPath: String?, path: String)]? = nil
     ) {
         lock.withLock {
             states[host] = State(
@@ -276,10 +345,13 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
                 multipleLibraries: multipleLibraries,
                 multiAlbumArtists: multiAlbumArtists,
                 scanStatusMode: scanStatusMode,
-                nonSubsonicSearch3: nonSubsonicSearch3
+                nonSubsonicSearch3: nonSubsonicSearch3,
+                subsonicSongPath: subsonicSongPath,
+                nativeSongPaths: nativeSongPaths
             )
         }
     }
+    static func nativeLoginCount(_ host: String) -> Int { lock.withLock { states[host]?.nativeLogins ?? 0 } }
     static func scopes(_ host: String) -> [String] { lock.withLock { states[host]?.scopes ?? [] } }
     static func offsets(_ host: String, albums: Bool) -> [Int] {
         lock.withLock { albums ? states[host]?.albumOffsets ?? [] : states[host]?.songOffsets ?? [] }
@@ -300,8 +372,50 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
         guard let url = request.url, let host = url.host else { return }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ key: String) -> String? { query.first { $0.name == key }?.value }
+        if url.path == "/auth/login" {
+            let configured = Self.lock.withLock { () -> Bool in
+                Self.states[host]?.nativeLogins += 1
+                return Self.states[host]?.nativeSongPaths != nil
+            }
+            if configured {
+                respondRaw(Data(#"{"id":"u1","username":"qa","isAdmin":true,"token":"tok"}"#.utf8))
+            } else {
+                respondRaw(Data("not found".utf8), statusCode: 404)
+            }
+            return
+        }
+        if url.path == "/api/song" || url.path.hasPrefix("/api/song/") {
+            guard let mapping = Self.lock.withLock({ Self.states[host]?.nativeSongPaths }) else {
+                respondRaw(Data("not found".utf8), statusCode: 404)
+                return
+            }
+            if url.path == "/api/song" {
+                let ids = query.filter { $0.name == "id" }.compactMap(\.value)
+                let rows: [[String: Any]] = ids.compactMap { id in
+                    guard let entry = mapping[id] else { return nil }
+                    var row: [String: Any] = ["id": id, "path": entry.path]
+                    if let lib = entry.libraryPath { row["libraryPath"] = lib }
+                    return row
+                }
+                respondRaw(try! JSONSerialization.data(withJSONObject: rows))
+            } else {
+                let id = url.lastPathComponent
+                guard let entry = mapping[id] else {
+                    respondRaw(Data("not found".utf8), statusCode: 404)
+                    return
+                }
+                var row: [String: Any] = ["id": id, "path": entry.path]
+                if let lib = entry.libraryPath { row["libraryPath"] = lib }
+                respondRaw(try! JSONSerialization.data(withJSONObject: row))
+            }
+            return
+        }
         switch url.lastPathComponent {
         case "ping.view": respond(["type": "navidrome", "openSubsonic": true])
+        case "getSong.view":
+            let id = value("id") ?? "song-0"
+            let path = Self.lock.withLock { Self.states[host]?.subsonicSongPath } ?? "Artist/Album/\(id).flac"
+            respond(["song": ["id": id, "title": "Song", "artist": "Soloist", "suffix": "flac", "path": path]])
         case "getMusicFolders.view":
             let multiple = Self.lock.withLock { Self.states[host]?.multipleLibraries == true }
             var folders: [[String: Any]] = [["id": 1, "name": "Music"]]
@@ -362,7 +476,10 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
             } else if albums {
                 body = ["searchResult3": ["album": offset < 2 ? [["id": "album-\(offset)", "artist": "Various Artists", "created": "2020-01-01T00:00:00Z", "releaseTypes": ["single", "live"]]] : []]]
             } else {
-                body = ["searchResult3": ["song": offset < 2 ? [["id": "song-\(offset)", "albumId": "album-\(offset)", "title": "Song", "artist": "Soloist", "suffix": "mp3"]] : []]]
+                let configuredPath = Self.lock.withLock { Self.states[host]?.subsonicSongPath }
+                var song: [String: Any] = ["id": "song-\(offset)", "albumId": "album-\(offset)", "title": "Song", "artist": "Soloist", "suffix": "mp3"]
+                if let configuredPath { song["path"] = configuredPath }
+                body = ["searchResult3": ["song": offset < 2 ? [song] : []]]
             }
             pendingBody = body
             let held = Self.lock.withLock {
@@ -386,9 +503,9 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
         let data = try! JSONSerialization.data(withJSONObject: ["subsonic-response": body])
         respondRaw(data)
     }
-    private func respondRaw(_ data: Data) {
+    private func respondRaw(_ data: Data, statusCode: Int = 200) {
         guard !Self.lock.withLock({ stopped }), let url = request.url else { return }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }

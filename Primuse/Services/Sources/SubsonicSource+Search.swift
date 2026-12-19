@@ -511,11 +511,66 @@ extension SubsonicSource: ServerSongPathProvidingConnector {
     func fetchServerFilePath(for path: String) async throws -> String? {
         guard let id = SubsonicStreamResolver.songID(from: path) else { return nil }
         try await connect()
+        if !profile.usesAPIKey, serverType?.lowercased() == "navidrome" {
+            do {
+                if let nativePath = try await withNavidromeAdmin({ session, url, load in
+                    try await NavidromeAdmin.songPath(id: id, baseURL: url, session: &session, load: load)
+                }) {
+                    return nativePath
+                }
+            } catch where OperationCancellationPolicy.isCancellation(error) {
+                throw error
+            } catch {
+                // 原生接口不可达、未开放或响应结构不符时回退标准 Subsonic getSong。
+            }
+        }
         let response: GetSongContainer = try await requestJSON(
             "getSong",
             query: [URLQueryItem(name: "id", value: id)]
         )
         return SongPathPresentationPolicy.providerPath(response.song?.path)
+    }
+
+    /// 对未开启 `ReportRealPath` 的密码登录 Navidrome,按当前批次从 `/api/song` 读取真实路径;
+    /// 已返回绝对路径、使用 API Key 或原生接口不可用时原样回退 `child.path`。
+    func resolvingNavidromeRealPaths(in children: [SubsonicChild]) async -> [SubsonicChild] {
+        let pathsByID = await navidromeRealPaths(for: children)
+        guard !pathsByID.isEmpty else { return children }
+        var resolved = children
+        for index in resolved.indices {
+            if let realPath = pathsByID[resolved[index].id] {
+                resolved[index].path = realPath
+            }
+        }
+        return resolved
+    }
+
+    func navidromeRealPaths(for children: [SubsonicChild]) async -> [String: String] {
+        guard !children.isEmpty,
+              !profile.usesAPIKey,
+              !navidromeNativeSongPathsUnavailable,
+              serverType?.lowercased() == "navidrome" else {
+            return [:]
+        }
+        let targetIDs = children.compactMap { child -> String? in
+            guard child.isVideo != true,
+                  !child.id.isEmpty,
+                  !SongPathPresentationPolicy.isAbsoluteServerPath(child.path) else {
+                return nil
+            }
+            return child.id
+        }
+        guard !targetIDs.isEmpty else { return [:] }
+        do {
+            return try await withNavidromeAdmin { session, url, load in
+                try await NavidromeAdmin.songPaths(ids: targetIDs, baseURL: url, session: &session, load: load)
+            }
+        } catch where OperationCancellationPolicy.isCancellation(error) || Task.isCancelled {
+            return [:]
+        } catch {
+            navidromeNativeSongPathsUnavailable = true
+            return [:]
+        }
     }
 }
 

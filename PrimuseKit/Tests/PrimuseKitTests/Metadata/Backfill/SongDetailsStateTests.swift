@@ -192,6 +192,12 @@ struct SongPathPresentationPolicyTests {
 
         song.serverFilePath = "/vol1/Music/Album/01 - Track.flac"
         #expect(!SongPathPresentationPolicy.needsServerFilePathRefresh(for: song, sourceType: .fnMusic))
+        #expect(!SongPathPresentationPolicy.needsServerFilePathRefresh(for: song, sourceType: .navidrome))
+
+        song.serverFilePath = "A-Lin/女也 2/后来的我们.flac"
+        #expect(SongPathPresentationPolicy.needsServerFilePathRefresh(for: song, sourceType: .navidrome))
+        #expect(SongPathPresentationPolicy.needsServerFilePathRefresh(for: song, sourceType: .subsonic))
+        #expect(!SongPathPresentationPolicy.needsServerFilePathRefresh(for: song, sourceType: .airsonic))
 
         #expect(SongPathPresentationPolicy.resolvedServerFilePath(
             existing: nil,
@@ -201,6 +207,18 @@ struct SongPathPresentationPolicyTests {
             existing: "01.flac",
             fetched: "/vol1/Music/Album/01.flac"
         ) == "/vol1/Music/Album/01.flac")
+        #expect(SongPathPresentationPolicy.resolvedServerFilePath(
+            existing: "A-Lin/女也 2/后来的我们.flac",
+            fetched: "/music/黄丽玲/后来的我们 - A-Lin.flac"
+        ) == "/music/黄丽玲/后来的我们 - A-Lin.flac")
+        #expect(SongPathPresentationPolicy.resolvedServerFilePath(
+            existing: "A-Lin/女也 2/后来的我们.flac",
+            fetched: "黄丽玲/后来的我们 - A-Lin.flac"
+        ) == "黄丽玲/后来的我们 - A-Lin.flac")
+        #expect(SongPathPresentationPolicy.resolvedServerFilePath(
+            existing: "/music/黄丽玲/后来的我们 - A-Lin.flac",
+            fetched: "A-Lin/女也 2/后来的我们.flac"
+        ) == "/music/黄丽玲/后来的我们 - A-Lin.flac")
         #expect(SongPathPresentationPolicy.resolvedServerFilePath(
             existing: "/vol1/Music/Album/01.flac",
             fetched: "01.flac"

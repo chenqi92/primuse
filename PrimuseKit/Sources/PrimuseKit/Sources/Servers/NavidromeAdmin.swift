@@ -215,6 +215,108 @@ public enum NavidromeAdmin {
         )
     }
 
+    // MARK: 歌曲真实路径
+
+    /// 单次批量请求最多携带的曲目 ID 数,控制 URL 长度在反向代理默认上限以内。
+    public static let songPathBatchSize = 150
+
+    /// 读取单首歌曲在 Navidrome 原生接口(`/api/song/<id>`)中的真实路径。
+    /// 管理员会一并收到 `libraryPath`,拼接为完整路径;非管理员服务端省略 `libraryPath`,返回媒体库内真实相对路径。
+    public static func songPath(
+        id: String,
+        baseURL: URL,
+        session: inout Session,
+        load: RequestDataLoader
+    ) async throws -> String? {
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return nil }
+        let data = try await send(
+            baseURL: baseURL, path: "api/song/\(escaped(trimmedID))", method: "GET",
+            session: &session, load: load
+        )
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure.invalidResponse
+        }
+        if let returnedID = json["id"] as? String, !returnedID.isEmpty, returnedID != trimmedID {
+            return nil
+        }
+        return resolvedSongFilePath(from: json)
+    }
+
+    /// 按曲目 ID 列表分批读取 `/api/song` 中的真实路径,供单页或增量批次有界补齐使用。
+    public static func songPaths(
+        ids: [String],
+        baseURL: URL,
+        session: inout Session,
+        batchSize: Int = NavidromeAdmin.songPathBatchSize,
+        load: RequestDataLoader
+    ) async throws -> [String: String] {
+        var uniqueIDs: [String] = []
+        uniqueIDs.reserveCapacity(ids.count)
+        var seen = Set<String>(minimumCapacity: ids.count)
+        for raw in ids {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                uniqueIDs.append(trimmed)
+            }
+        }
+        guard !uniqueIDs.isEmpty else { return [:] }
+
+        let chunkSize = max(1, min(batchSize, 200))
+        var pathsByID: [String: String] = [:]
+        pathsByID.reserveCapacity(uniqueIDs.count)
+        for start in stride(from: 0, to: uniqueIDs.count, by: chunkSize) {
+            try Task.checkCancellation()
+            let chunk = uniqueIDs[start..<min(start + chunkSize, uniqueIDs.count)]
+            var queryItems = [
+                URLQueryItem(name: "_start", value: "0"),
+                URLQueryItem(name: "_end", value: String(chunk.count)),
+            ]
+            queryItems.reserveCapacity(chunk.count + 2)
+            for id in chunk {
+                queryItems.append(URLQueryItem(name: "id", value: id))
+            }
+            let data = try await send(
+                baseURL: baseURL, path: "api/song", method: "GET",
+                queryItems: queryItems, session: &session, load: load
+            )
+            let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            if object is NSNull { continue }
+            guard let array = object as? [[String: Any]] else { throw Failure.invalidResponse }
+            for item in array {
+                guard let id = item["id"] as? String, !id.isEmpty,
+                      let path = resolvedSongFilePath(from: item) else { continue }
+                pathsByID[id] = path
+            }
+        }
+        return pathsByID
+    }
+
+    static func resolvedSongFilePath(from json: [String: Any]) -> String? {
+        guard let rawPath = (json["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawPath.isEmpty else { return nil }
+        guard let rawLibraryPath = (json["libraryPath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawLibraryPath.isEmpty else {
+            return SongPathPresentationPolicy.providerPath(rawPath)
+        }
+        var libraryPath = rawLibraryPath.replacingOccurrences(of: "\\", with: "/")
+        while libraryPath.count > 1, libraryPath.hasSuffix("/") {
+            libraryPath.removeLast()
+        }
+        let normalizedPath = rawPath.replacingOccurrences(of: "\\", with: "/")
+        let combined: String
+        if libraryPath == "/" {
+            let relative = normalizedPath.drop(while: { $0 == "/" })
+            combined = "/" + relative
+        } else if normalizedPath == libraryPath || normalizedPath.hasPrefix(libraryPath + "/") {
+            combined = normalizedPath
+        } else {
+            let relative = normalizedPath.drop(while: { $0 == "/" })
+            combined = "\(libraryPath)/\(relative)"
+        }
+        return SongPathPresentationPolicy.providerPath(combined)
+    }
+
     // MARK: 内部
 
     private static func requireAdmin(_ session: Session) throws {
@@ -230,12 +332,24 @@ public enum NavidromeAdmin {
         query: [String: String] = [:], body: [String: Any]? = nil,
         session: inout Session, load: RequestDataLoader
     ) async throws -> Data {
+        let items = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return try await send(
+            baseURL: baseURL, path: path, method: method,
+            queryItems: items, body: body, session: &session, load: load
+        )
+    }
+
+    static func send(
+        baseURL: URL, path: String, method: String,
+        queryItems: [URLQueryItem], body: [String: Any]? = nil,
+        session: inout Session, load: RequestDataLoader
+    ) async throws -> Data {
         try Task.checkCancellation()
         guard var components = URLComponents(
             url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false
         ) else { throw Failure.invalidResponse }
-        if !query.isEmpty {
-            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !queryItems.isEmpty {
+            components.queryItems = queryItems
         }
         guard let url = components.url else { throw Failure.invalidResponse }
         var request = URLRequest(url: url)

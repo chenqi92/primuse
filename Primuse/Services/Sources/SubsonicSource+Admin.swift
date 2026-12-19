@@ -3,6 +3,38 @@ import PrimuseKit
 
 // MARK: - Navidrome 管理员(#148)
 
+extension SubsonicSource {
+    /// 先用缓存的会话,令牌过期(401)就重新登录一次再做。
+    func withNavidromeAdmin<T>(
+        _ body: (inout NavidromeAdmin.Session, URL, NavidromeAdmin.RequestDataLoader) async throws -> T
+    ) async throws -> T {
+        try await connect()
+        guard !profile.usesAPIKey, serverType?.lowercased() == "navidrome" else { throw NavidromeAdmin.Failure.unavailable }
+        let load: NavidromeAdmin.RequestDataLoader = { [session] request in
+            try await TrustedHTTPTransport.data(for: request, session: session)
+        }
+        let hadCachedSession = navidromeAdminSession != nil
+        for attempt in 0..<2 {
+            var current: NavidromeAdmin.Session
+            if attempt == 0, let cached = navidromeAdminSession {
+                current = cached
+            } else {
+                current = try await NavidromeAdmin.login(
+                    baseURL: baseURL, username: username, password: secret, load: load
+                )
+            }
+            do {
+                let result = try await body(&current, baseURL, load)
+                navidromeAdminSession = current
+                return result
+            } catch NavidromeAdmin.Failure.authenticationFailed where attempt == 0 && hadCachedSession {
+                navidromeAdminSession = nil
+            }
+        }
+        throw NavidromeAdmin.Failure.authenticationFailed
+    }
+}
+
 extension SubsonicSource: ServerAdminConnector {
     private func mapNavidromeFailure<T>(_ body: () async throws -> T) async throws -> T {
         do {
