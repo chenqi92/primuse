@@ -8127,21 +8127,19 @@ extension SourceManager {
     func cachedURLForBackgroundRead(for song: Song) async -> URL? {
         guard await ensureAudioCacheScopeValidated(for: song.sourceID) else { return nil }
         let relativePath = audioCacheRelativePath(for: song)
-        guard AutomaticOfflineCachedReadPolicy.allows(
-            path: relativePath,
-            blockedPaths: blockedUntrustedAudioCachePaths
-        ) else { return nil }
-        let downloads = AudioCacheManager.shared.downloadStore
-        let downloaded = downloads.fileURL(for: relativePath, kind: .original)
-        if downloaded == nil, downloads.manages(relativePath) { return nil }
-        let target = downloaded ?? audioCacheTargetURL(for: song)
+        guard AutomaticOfflineCachedReadPolicy.allows(path: relativePath, blockedPaths: blockedUntrustedAudioCachePaths) else { return nil }
+        let fallbackTarget = audioCacheTargetURL(for: song)
         let preservesExistingArtifact = preservingAutomaticRefreshPaths.contains(relativePath)
             || contentChangeProtectionPendingPaths.contains(relativePath)
         let expectedSize = preservesExistingArtifact ? 0 : song.fileSize
-        let isUsable = await Task.detached(priority: .utility) {
-            Self.isUsableCacheFile(at: target, expectedSize: expectedSize)
+        let target = await Task.detached(priority: .utility) { () -> URL? in
+            let downloads = AudioCacheManager.shared.downloadStore
+            let downloaded = downloads.fileURL(for: relativePath, kind: .original)
+            if downloaded == nil, downloads.manages(relativePath) { return nil }
+            let candidate = downloaded ?? fallbackTarget
+            return Self.isUsableCacheFile(at: candidate, expectedSize: expectedSize) ? candidate : nil
         }.value
-        guard isUsable,
+        guard let target,
               audioCacheReadsAreAllowed(for: song.sourceID),
               AutomaticOfflineCachedReadPolicy.allows(
                 path: relativePath,

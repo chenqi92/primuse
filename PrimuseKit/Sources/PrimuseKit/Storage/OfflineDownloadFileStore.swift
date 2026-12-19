@@ -7,32 +7,52 @@ import Foundation
 public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @unchecked Sendable {
     public enum Kind: String, Codable, Sendable { case original, compact }
 
-    private struct Artifact: Codable {
+    private struct Artifact: Codable, Equatable, Sendable {
         var id: String
         var relativePath: String
         var hasDisplayName: Bool
     }
 
-    private struct Index: Codable {
+    private struct Index: Codable, Sendable {
         var artifacts: [String: [String: Artifact]] = [:]
         var externallyRemoved: Set<String> = []
     }
 
-    private struct Mutation: Codable {
+    private struct Mutation: Codable, Sendable {
         let path: String
         let artifacts: [String: Artifact]?
         let externallyRemoved: Bool
     }
 
+    private struct FileCacheKey: Hashable, Sendable {
+        let path: String
+        let kind: Kind
+    }
+
+    private struct FileLookupSnapshot: Sendable {
+        let loaded: Bool
+        let avoidDirectoryProbe: Bool
+        let artifact: Artifact?
+        let cachedURL: URL?
+    }
+
     public let directory: URL
     private let indexURL: URL
+    // Only protects pure in-memory index/state fields; never held across disk or coordinator syscalls.
     private let lock = NSLock()
+    private let indexLoadLock = NSLock()
+    private let mutationLock = NSLock()
     private var index = Index()
     private var loaded = false
     private var journalChanges = 0
+    private var preparingDirectoryCount = 0
+    private var directoryPrepared = false
+    private var directoryPreparationFailed = false
+    private var verifiedFileURLs: [FileCacheKey: URL] = [:]
     private var journalURL: URL { indexURL.appendingPathExtension("journal") }
     private var observer: (@Sendable () -> Void)?
     private var observing = false
+    private let prepareDirectoryHandler: (@Sendable (URL, @Sendable (URL) throws -> Void) throws -> Void)?
     private static let identityAttribute = "com.welape.primuse.download-id"
 
     public var presentedItemURL: URL? { directory }
@@ -43,9 +63,18 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
         return queue
     }()
 
-    public init(directory: URL, indexURL: URL) {
+    public convenience init(directory: URL, indexURL: URL) {
+        self.init(directory: directory, indexURL: indexURL, prepareDirectoryHandler: nil)
+    }
+
+    init(
+        directory: URL,
+        indexURL: URL,
+        prepareDirectoryHandler: (@Sendable (URL, @Sendable (URL) throws -> Void) throws -> Void)?
+    ) {
         self.directory = directory
         self.indexURL = indexURL
+        self.prepareDirectoryHandler = prepareDirectoryHandler
         super.init()
     }
 
@@ -54,11 +83,12 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     }
 
     public func startObserving(_ onChange: @escaping @Sendable () -> Void) {
-        lock.lock()
-        observer = onChange
-        let shouldStart = !observing
-        observing = true
-        lock.unlock()
+        let shouldStart = locked {
+            observer = onChange
+            let first = !observing
+            observing = true
+            return first
+        }
         if shouldStart { NSFileCoordinator.addFilePresenter(self) }
     }
 
@@ -78,51 +108,116 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     }
 
     private func notifyChange() {
-        lock.lock()
-        let callback = observer
-        lock.unlock()
+        let callback = locked {
+            if preparingDirectoryCount == 0 {
+                verifiedFileURLs.removeAll()
+            }
+            return observer
+        }
         callback?()
     }
 
     public func prepareDirectory() throws {
-        try locked {
-            try load()
-            try prepare(directory)
+        locked {
+            preparingDirectoryCount += 1
+            directoryPreparationFailed = false
+        }
+        var succeeded = false
+        defer {
+            locked {
+                preparingDirectoryCount = max(0, preparingDirectoryCount - 1)
+                if succeeded {
+                    directoryPrepared = true
+                    directoryPreparationFailed = false
+                } else if preparingDirectoryCount == 0 && !directoryPrepared {
+                    directoryPreparationFailed = true
+                }
+            }
+        }
+        try withMutationLock {
+            try ensureIndexLoaded()
+            try runPrepareDirectory(directory)
+            succeeded = true
         }
     }
 
     public func fileURL(for path: String, kind: Kind) -> URL? {
-        try? locked {
-            try load()
-            guard let artifact = index.artifacts[path]?[kind.rawValue],
-                  let url = safeURL(artifact.relativePath),
-                  Self.isRegularFile(url) else { return nil }
-            return url
+        let key = FileCacheKey(path: path, kind: kind)
+        let initial = locked {
+            FileLookupSnapshot(
+                loaded: loaded,
+                avoidDirectoryProbe: preparingDirectoryCount > 0 || directoryPreparationFailed,
+                artifact: index.artifacts[path]?[kind.rawValue],
+                cachedURL: verifiedFileURLs[key]
+            )
         }
+        if initial.avoidDirectoryProbe { return initial.cachedURL }
+
+        let snapshot: FileLookupSnapshot
+        if initial.loaded {
+            snapshot = initial
+        } else {
+            guard (try? ensureIndexLoaded()) != nil else { return nil }
+            snapshot = locked {
+                FileLookupSnapshot(
+                    loaded: loaded,
+                    avoidDirectoryProbe: preparingDirectoryCount > 0 || directoryPreparationFailed,
+                    artifact: index.artifacts[path]?[kind.rawValue],
+                    cachedURL: verifiedFileURLs[key]
+                )
+            }
+            if snapshot.avoidDirectoryProbe { return snapshot.cachedURL }
+        }
+
+        guard let artifact = snapshot.artifact,
+              let url = safeURL(artifact.relativePath),
+              Self.isRegularFile(url) else {
+            locked { _ = verifiedFileURLs.removeValue(forKey: key) }
+            return nil
+        }
+        locked {
+            if index.artifacts[path]?[kind.rawValue] == artifact {
+                verifiedFileURLs[key] = url
+            }
+        }
+        return url
     }
 
     /// A missing managed file must not fall back to a stale cache link.
     public func manages(_ path: String) -> Bool {
-        (try? locked {
-            try load()
-            return index.artifacts[path] != nil
-        }) ?? true
+        if !locked({ loaded }) {
+            guard (try? ensureIndexLoaded()) != nil else { return true }
+        }
+        return locked { index.artifacts[path] != nil }
     }
 
     public func wasExternallyRemoved(_ path: String) -> Bool {
-        (try? locked {
-            try load()
-            return index.externallyRemoved.contains(path)
-        }) ?? true
+        if !locked({ loaded }) {
+            guard (try? ensureIndexLoaded()) != nil else { return true }
+        }
+        return locked { index.externallyRemoved.contains(path) }
     }
 
     public func allowDownloadAgain(_ paths: [String]) throws {
-        try locked {
-            try load()
-            let previous = index.externallyRemoved
-            index.externallyRemoved.subtract(paths)
-            if previous != index.externallyRemoved {
-                try persist(paths: previous.subtracting(index.externallyRemoved))
+        try withMutationLock {
+            try ensureIndexLoaded()
+            let plan: (snapshot: Index, removed: Set<String>, changes: Int)? = locked {
+                let previous = index.externallyRemoved
+                var next = index
+                next.externallyRemoved.subtract(paths)
+                let removed = previous.subtracting(next.externallyRemoved)
+                guard !removed.isEmpty else { return nil }
+                return (next, removed, journalChanges)
+            }
+            guard let plan else { return }
+            let nextChanges = try persist(
+                indexSnapshot: plan.snapshot,
+                paths: plan.removed,
+                currentJournalChanges: plan.changes
+            )
+            locked {
+                index = plan.snapshot
+                journalChanges = nextChanges
             }
         }
     }
@@ -133,18 +228,18 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     public func publish(
         _ source: URL, for path: String, kind: Kind, displayName: String? = nil
     ) throws -> URL {
-        try locked {
-            try load()
+        try withMutationLock {
+            try ensureIndexLoaded()
             guard Self.isRegularFile(source) else { throw CocoaError(.fileReadNoSuchFile) }
-            try prepare(directory)
+            try runPrepareDirectory(directory)
+            let existingArtifact = locked { index.artifacts[path]?[kind.rawValue] }
             let format = Self.compactFormat(at: source)
-            var artifact = index.artifacts[path]?[kind.rawValue]
-            if artifact == nil {
-                let id = UUID().uuidString
-                let relative = preferredPath(path, kind: kind, displayName: displayName, compactFormat: format)
-                artifact = Artifact(id: id, relativePath: relative, hasDisplayName: displayName != nil)
-            }
-            guard var artifact, var destination = safeURL(artifact.relativePath) else {
+            var artifact = existingArtifact ?? Artifact(
+                id: UUID().uuidString,
+                relativePath: preferredPath(path, kind: kind, displayName: displayName, compactFormat: format),
+                hasDisplayName: displayName != nil
+            )
+            guard var destination = safeURL(artifact.relativePath) else {
                 throw CocoaError(.fileWriteInvalidFileName)
             }
             var supersededURL: URL?
@@ -164,8 +259,10 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
             if FileManager.default.fileExists(atPath: destination.path),
                Self.identity(destination) != artifact.id,
                !Self.sameFile(source, destination) {
-                artifact.relativePath = preferredPath(path, kind: kind, displayName: displayName,
-                                                       disambiguator: artifact.id, compactFormat: format)
+                artifact.relativePath = preferredPath(
+                    path, kind: kind, displayName: displayName,
+                    disambiguator: artifact.id, compactFormat: format
+                )
                 guard let alternative = safeURL(artifact.relativePath) else {
                     throw CocoaError(.fileWriteInvalidFileName)
                 }
@@ -175,7 +272,7 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
                 }
             }
             if !Self.sameFile(source, destination) {
-                try prepare(destination.deletingLastPathComponent())
+                try Self.defaultPrepare(destination.deletingLastPathComponent())
                 let staging = destination.deletingLastPathComponent()
                     .appendingPathComponent(".download-\(UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: staging) }
@@ -190,9 +287,22 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
             } else {
                 try Self.setIdentity(artifact.id, on: destination)
             }
-            index.artifacts[path, default: [:]][kind.rawValue] = artifact
-            index.externallyRemoved.remove(path)
-            try persist(paths: [path])
+            let (nextIndex, currentChanges) = locked { () -> (Index, Int) in
+                var next = index
+                next.artifacts[path, default: [:]][kind.rawValue] = artifact
+                next.externallyRemoved.remove(path)
+                return (next, journalChanges)
+            }
+            let nextChanges = try persist(
+                indexSnapshot: nextIndex,
+                paths: [path],
+                currentJournalChanges: currentChanges
+            )
+            locked {
+                index = nextIndex
+                journalChanges = nextChanges
+                verifiedFileURLs[FileCacheKey(path: path, kind: kind)] = destination
+            }
             if let supersededURL, supersededURL != destination,
                Self.identity(supersededURL) == artifact.id {
                 try? coordinateWrite(supersededURL, options: .forDeleting) { coordinated in
@@ -206,24 +316,46 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     /// Name legacy files when the library metadata becomes available. Preserve
     /// names the user has already changed in Files/Finder.
     public func setDisplayName(_ name: String, for path: String) throws {
-        try locked {
-            try load()
-            var changed = false
+        try withMutationLock {
+            try ensureIndexLoaded()
+            let existingByKind = locked { index.artifacts[path] } ?? [:]
+            var updated: [Kind: (Artifact, URL)] = [:]
             for kind in [Kind.original, .compact] {
-                guard var artifact = index.artifacts[path]?[kind.rawValue], !artifact.hasDisplayName,
+                guard var artifact = existingByKind[kind.rawValue], !artifact.hasDisplayName,
                       let source = safeURL(artifact.relativePath), Self.isRegularFile(source),
-                      let destination = safeURL(preferredPath(path, kind: kind, displayName: name, compactFormat: Self.compactFormat(at: source))),
-                      !FileManager.default.fileExists(atPath: destination.path) else { continue }
-                try prepare(destination.deletingLastPathComponent())
+                      let destination = safeURL(preferredPath(
+                        path, kind: kind, displayName: name, compactFormat: Self.compactFormat(at: source)
+                      )),
+                      !FileManager.default.fileExists(atPath: destination.path),
+                      let renamedRelative = relativePath(destination) else { continue }
+                try Self.defaultPrepare(destination.deletingLastPathComponent())
                 try coordinateWrite(source, options: .forMoving) { coordinated in
                     try FileManager.default.moveItem(at: coordinated, to: destination)
                 }
-                artifact.relativePath = relativePath(destination)!
+                artifact.relativePath = renamedRelative
                 artifact.hasDisplayName = true
-                index.artifacts[path]?[kind.rawValue] = artifact
-                changed = true
+                updated[kind] = (artifact, destination)
             }
-            if changed { try persist(paths: [path]) }
+            guard !updated.isEmpty else { return }
+            let (nextIndex, currentChanges) = locked { () -> (Index, Int) in
+                var next = index
+                for (kind, entry) in updated {
+                    next.artifacts[path]?[kind.rawValue] = entry.0
+                }
+                return (next, journalChanges)
+            }
+            let nextChanges = try persist(
+                indexSnapshot: nextIndex,
+                paths: [path],
+                currentJournalChanges: currentChanges
+            )
+            locked {
+                index = nextIndex
+                journalChanges = nextChanges
+                for (kind, entry) in updated {
+                    verifiedFileURLs[FileCacheKey(path: path, kind: kind)] = entry.1
+                }
+            }
         }
     }
 
@@ -231,10 +363,11 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     /// file identity; a deletion is retained as an explicit download exclusion.
     /// Returns paths whose cache aliases must be discarded or rebuilt.
     public func reconcile() throws -> Set<String> {
-        try locked {
-            try load()
+        try withMutationLock {
+            try ensureIndexLoaded()
+            let artifactsSnapshot = locked { index.artifacts }
             var missing: [(String, String, Artifact)] = []
-            for (path, artifacts) in index.artifacts {
+            for (path, artifacts) in artifactsSnapshot {
                 for (kind, artifact) in artifacts {
                     guard let url = safeURL(artifact.relativePath) else {
                         throw CocoaError(.fileReadInvalidFileName)
@@ -262,23 +395,39 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
                 }
             }
             if let enumerationError { throw enumerationError }
-            var changed = Set<String>()
-            for (path, kind, previous) in missing {
-                changed.insert(path)
-                if let relative = relocated[previous.id] {
-                    var artifact = previous
-                    artifact.relativePath = relative
-                    artifact.hasDisplayName = true
-                    index.artifacts[path]?[kind] = artifact
-                } else {
-                    index.artifacts[path]?[kind] = nil
-                    if index.artifacts[path]?.isEmpty == true {
-                        index.artifacts[path] = nil
-                        index.externallyRemoved.insert(path)
+            let (nextIndex, changed, currentChanges) = locked { () -> (Index, Set<String>, Int) in
+                var next = index
+                var changed = Set<String>()
+                for (path, kind, previous) in missing {
+                    changed.insert(path)
+                    if let relative = relocated[previous.id] {
+                        var artifact = previous
+                        artifact.relativePath = relative
+                        artifact.hasDisplayName = true
+                        next.artifacts[path]?[kind] = artifact
+                    } else {
+                        next.artifacts[path]?[kind] = nil
+                        if next.artifacts[path]?.isEmpty == true {
+                            next.artifacts[path] = nil
+                            next.externallyRemoved.insert(path)
+                        }
                     }
                 }
+                return (next, changed, journalChanges)
             }
-            try persist(paths: changed)
+            let nextChanges = try persist(
+                indexSnapshot: nextIndex,
+                paths: changed,
+                currentJournalChanges: currentChanges
+            )
+            locked {
+                index = nextIndex
+                journalChanges = nextChanges
+                for path in changed {
+                    verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: .original))
+                    verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: .compact))
+                }
+            }
             return changed
         }
     }
@@ -290,39 +439,67 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
     /// 每批只同步一次日志。缺失的缓存不产生下载记录，也不抹掉已有的手动移除标记。
     public func remove(paths: Set<String>, kind: Kind? = nil, recordRemoval: Bool = false) throws {
         guard !paths.isEmpty else { return }
-        try locked {
-            try load()
-            var changed = Set<String>()
+        try withMutationLock {
+            try ensureIndexLoaded()
+            let artifactsSnapshot = locked { index.artifacts }
+            var removedKeysByPath: [String: [String]] = [:]
             var failure: Error?
             for path in paths {
-                let keys = kind.map { [$0.rawValue] } ?? index.artifacts[path].map { Array($0.keys) } ?? []
+                let keys = kind.map { [$0.rawValue] } ?? artifactsSnapshot[path].map { Array($0.keys) } ?? []
                 for key in keys {
-                    guard let artifact = index.artifacts[path]?[key] else { continue }
+                    guard let artifact = artifactsSnapshot[path]?[key] else { continue }
                     do {
                         if let url = safeURL(artifact.relativePath), FileManager.default.fileExists(atPath: url.path) {
                             try coordinateWrite(url, options: .forDeleting) { coordinated in
                                 try FileManager.default.removeItem(at: coordinated)
                             }
                         }
-                        index.artifacts[path]?[key] = nil
-                        changed.insert(path)
+                        removedKeysByPath[path, default: []].append(key)
                     } catch { failure = error }
                 }
-                if index.artifacts[path]?.isEmpty == true { index.artifacts[path] = nil }
-                guard kind == nil else { continue }
-                if recordRemoval {
-                    if changed.contains(path), index.artifacts[path] == nil { index.externallyRemoved.insert(path) }
-                } else if index.externallyRemoved.remove(path) != nil {
-                    changed.insert(path)
+            }
+            let (nextIndex, changed, currentChanges) = locked { () -> (Index, Set<String>, Int) in
+                var next = index
+                var changed = Set<String>()
+                for path in paths {
+                    for key in removedKeysByPath[path] ?? [] {
+                        next.artifacts[path]?[key] = nil
+                        changed.insert(path)
+                    }
+                    if next.artifacts[path]?.isEmpty == true { next.artifacts[path] = nil }
+                    guard kind == nil else { continue }
+                    if recordRemoval {
+                        if changed.contains(path), next.artifacts[path] == nil { next.externallyRemoved.insert(path) }
+                    } else if next.externallyRemoved.remove(path) != nil {
+                        changed.insert(path)
+                    }
+                }
+                return (next, changed, journalChanges)
+            }
+            let nextChanges = try persist(
+                indexSnapshot: nextIndex,
+                paths: changed,
+                currentJournalChanges: currentChanges
+            )
+            locked {
+                index = nextIndex
+                journalChanges = nextChanges
+                for path in changed {
+                    if let kind {
+                        verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: kind))
+                    } else {
+                        verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: .original))
+                        verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: .compact))
+                    }
                 }
             }
-            try persist(paths: changed)
             if let failure { throw failure }
         }
     }
 
     public func paths() throws -> Set<String> {
-        try locked { try load(); return Set(index.artifacts.keys) }
+        try ensureIndexLoaded()
+        return locked { Set(index.artifacts.keys) }
     }
 
     public func byteCount(for path: String) -> Int64 {
@@ -340,8 +517,17 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
         return try operation()
     }
 
-    private func load() throws {
-        guard !loaded else { return }
+    private func withMutationLock<T>(_ operation: () throws -> T) rethrows -> T {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        return try operation()
+    }
+
+    private func ensureIndexLoaded() throws {
+        if locked({ loaded }) { return }
+        indexLoadLock.lock()
+        defer { indexLoadLock.unlock() }
+        if locked({ loaded }) { return }
         var restored = Index()
         var restoredChanges = 0
         if let data = try Self.dataIfPresent(indexURL) {
@@ -366,9 +552,12 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
                 try file.truncate(atOffset: UInt64(validBytes))
             }
         }
-        index = restored
-        journalChanges = restoredChanges
-        loaded = true
+        locked {
+            guard !loaded else { return }
+            index = restored
+            journalChanges = restoredChanges
+            loaded = true
+        }
     }
 
     private static func dataIfPresent(_ url: URL) throws -> Data? {
@@ -383,14 +572,18 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
             || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
     }
 
-    private func persist(paths: Set<String>) throws {
-        guard !paths.isEmpty else { return }
-        try prepare(indexURL.deletingLastPathComponent())
+    private func persist(
+        indexSnapshot: Index,
+        paths: Set<String>,
+        currentJournalChanges: Int
+    ) throws -> Int {
+        guard !paths.isEmpty else { return currentJournalChanges }
+        try Self.defaultPrepare(indexURL.deletingLastPathComponent())
         var data = Data()
         for path in paths {
             data.append(try JSONEncoder().encode(Mutation(
-                path: path, artifacts: index.artifacts[path],
-                externallyRemoved: index.externallyRemoved.contains(path)
+                path: path, artifacts: indexSnapshot.artifacts[path],
+                externallyRemoved: indexSnapshot.externallyRemoved.contains(path)
             )))
             data.append(10)
         }
@@ -404,18 +597,28 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
         try file.seekToEnd()
         try file.write(contentsOf: data)
         try file.synchronize()
-        journalChanges += paths.count
-        if journalChanges >= 256 {
+        var nextJournalChanges = currentJournalChanges + paths.count
+        if nextJournalChanges >= 256 {
             // Replaying the old journal after a crash here is idempotent.
-            if let snapshot = try? JSONEncoder().encode(index),
+            if let snapshot = try? JSONEncoder().encode(indexSnapshot),
                (try? snapshot.write(to: indexURL, options: .atomic)) != nil {
                 try Data().write(to: journalURL, options: .atomic)
-                journalChanges = 0
+                nextJournalChanges = 0
             }
+        }
+        return nextJournalChanges
+    }
+
+    private func runPrepareDirectory(_ url: URL) throws {
+        if let prepareDirectoryHandler {
+            try prepareDirectoryHandler(url, Self.defaultPrepare)
+        } else {
+            try Self.defaultPrepare(url)
         }
     }
 
-    private func prepare(_ url: URL) throws {
+    @Sendable
+    private static func defaultPrepare(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var directory = url
         var values = URLResourceValues()

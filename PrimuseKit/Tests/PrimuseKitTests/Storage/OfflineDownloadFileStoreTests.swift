@@ -201,4 +201,144 @@ final class OfflineDownloadFileStoreTests: XCTestCase {
         XCTAssertEqual(try restarted.paths(), [path, secondPath])
         XCTAssertEqual(restarted.fileURL(for: secondPath, kind: .original), second)
     }
+
+    func testFastReadsDoNotBlockWhilePrepareDirectoryStalls() throws {
+        let indexURL = root.appendingPathComponent("Private/index.json")
+        let seeded = try store.publish(audio(), for: path, kind: .original)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return value
+            }
+        }
+        let calls = Counter()
+        let stalledStore = OfflineDownloadFileStore(
+            directory: store.directory,
+            indexURL: indexURL
+        ) { url, defaultPrepare in
+            if calls.next() == 2 {
+                started.signal()
+                release.wait()
+            }
+            try defaultPrepare(url)
+        }
+        // First prepare completes cleanly and populates cache after reading.
+        try stalledStore.prepareDirectory()
+        XCTAssertEqual(stalledStore.fileURL(for: path, kind: .original), seeded)
+
+        // Second prepare stalls: fast reads must return immediately without blocking on mutationLock.
+        DispatchQueue.global(qos: .utility).async {
+            try? stalledStore.prepareDirectory()
+            finished.signal()
+        }
+        XCTAssertEqual(started.wait(timeout: .now() + 2), .success)
+
+        let deadline = Date().addingTimeInterval(0.25)
+        XCTAssertEqual(stalledStore.fileURL(for: path, kind: .original), seeded)
+        XCTAssertNil(stalledStore.fileURL(for: "missing/item.flac", kind: .original))
+        XCTAssertTrue(stalledStore.manages(path))
+        XCTAssertFalse(stalledStore.wasExternallyRemoved(path))
+        XCTAssertEqual(try stalledStore.paths(), [path])
+        XCTAssertLessThan(Date(), deadline)
+
+        release.signal()
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+    }
+
+    func testUncachedFileURLReturnsNilImmediatelyWhilePrepareDirectoryStallsAndRecovers() throws {
+        let indexURL = root.appendingPathComponent("Private/index.json")
+        let published = try store.publish(audio(), for: path, kind: .original)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let stalledStore = OfflineDownloadFileStore(
+            directory: store.directory,
+            indexURL: indexURL
+        ) { url, defaultPrepare in
+            started.signal()
+            release.wait()
+            try defaultPrepare(url)
+        }
+        DispatchQueue.global(qos: .utility).async {
+            try? stalledStore.prepareDirectory()
+            finished.signal()
+        }
+        XCTAssertEqual(started.wait(timeout: .now() + 2), .success)
+
+        let deadline = Date().addingTimeInterval(0.25)
+        XCTAssertNil(stalledStore.fileURL(for: path, kind: .original))
+        XCTAssertLessThan(Date(), deadline)
+
+        release.signal()
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(stalledStore.fileURL(for: path, kind: .original), published)
+    }
+
+    func testFailedPrepareDirectoryAvoidsDiskProbesUntilRetriedSuccessfully() throws {
+        let indexURL = root.appendingPathComponent("Private/index.json")
+        let published = try store.publish(audio(), for: path, kind: .original)
+        final class AttemptBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var attempt = 0
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                attempt += 1
+                return attempt
+            }
+        }
+        let attempts = AttemptBox()
+        let recoverable = OfflineDownloadFileStore(
+            directory: store.directory,
+            indexURL: indexURL
+        ) { url, defaultPrepare in
+            if attempts.next() == 1 {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            try defaultPrepare(url)
+        }
+        XCTAssertThrowsError(try recoverable.prepareDirectory())
+        XCTAssertNil(recoverable.fileURL(for: path, kind: .original))
+        try recoverable.prepareDirectory()
+        XCTAssertEqual(recoverable.fileURL(for: path, kind: .original), published)
+    }
+
+    func testConcurrentReadsAndMutationsDoNotDeadlock() throws {
+        let indexURL = root.appendingPathComponent("Private/index.json")
+        let sample = try audio()
+        let concurrentStore = OfflineDownloadFileStore(directory: store.directory, indexURL: indexURL)
+        try concurrentStore.prepareDirectory()
+
+        let group = DispatchGroup()
+        for worker in 0..<4 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                for step in 0..<25 {
+                    let key = "source/track-\(worker)-\(step % 5).flac"
+                    if step.isMultiple(of: 2) {
+                        _ = try? concurrentStore.publish(sample, for: key, kind: .original)
+                    } else {
+                        _ = try? concurrentStore.reconcile()
+                    }
+                    _ = concurrentStore.fileURL(for: key, kind: .original)
+                    _ = concurrentStore.manages(key)
+                    _ = concurrentStore.wasExternallyRemoved(key)
+                    _ = try? concurrentStore.paths()
+                    _ = concurrentStore.byteCount(for: key)
+                    if step % 5 == 4 {
+                        try? concurrentStore.remove(key)
+                    }
+                }
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 15), .success)
+    }
 }

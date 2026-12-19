@@ -449,13 +449,7 @@ actor AudioCacheManager {
             case downloadedAt
         }
 
-        init(
-            isManuallyPinned: Bool,
-            playlistIDs: Set<String> = [],
-            byteCount: Int64?,
-            pinnedAt: Date?,
-            downloadedAt: Date?
-        ) {
+        init(isManuallyPinned: Bool, playlistIDs: Set<String> = [], byteCount: Int64?, pinnedAt: Date?, downloadedAt: Date?) {
             self.isManuallyPinned = isManuallyPinned
             self.playlistIDs = playlistIDs
             self.byteCount = byteCount
@@ -466,14 +460,8 @@ actor AudioCacheManager {
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             let legacyPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
-            isManuallyPinned = try container.decodeIfPresent(
-                Bool.self,
-                forKey: .isManuallyPinned
-            ) ?? legacyPinned
-            playlistIDs = try container.decodeIfPresent(
-                Set<String>.self,
-                forKey: .playlistIDs
-            ) ?? []
+            isManuallyPinned = try container.decodeIfPresent(Bool.self, forKey: .isManuallyPinned) ?? legacyPinned
+            playlistIDs = try container.decodeIfPresent(Set<String>.self, forKey: .playlistIDs) ?? []
             byteCount = try container.decodeIfPresent(Int64.self, forKey: .byteCount)
             pinnedAt = try container.decodeIfPresent(Date.self, forKey: .pinnedAt)
             downloadedAt = try container.decodeIfPresent(Date.self, forKey: .downloadedAt)
@@ -504,12 +492,11 @@ actor AudioCacheManager {
 
     private init() {
         let caches = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+        let appSupport = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
         basePath = caches.appendingPathComponent("primuse_audio_cache")
-        offlineBasePath = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
-            .appendingPathComponent("primuse_offline_audio")
+        offlineBasePath = appSupport.appendingPathComponent("primuse_offline_audio")
         downloadStore = OfflineDownloadFileStore(
-            directory: FileManager.default.primuseDirectoryURL(for: .documentDirectory)
-                .appendingPathComponent("Downloads", isDirectory: true),
+            directory: Self.defaultDownloadsDirectory(applicationSupport: appSupport),
             indexURL: offlineBasePath.appendingPathComponent("downloads-index.json")
         )
         quarantineBasePath = Self.quarantineDirectoryURL
@@ -518,6 +505,16 @@ actor AudioCacheManager {
         legacyManifestURL = basePath.appendingPathComponent(".offline_manifest.json")
         cacheIntactMarkerURL = basePath.appendingPathComponent(".offline_mirror_intact")
         // Actor init is nonisolated; defer loading to first access
+    }
+
+    private nonisolated static func defaultDownloadsDirectory(applicationSupport: URL) -> URL {
+        #if os(macOS)
+        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
+            return applicationSupport.appendingPathComponent("Primuse/Downloads", isDirectory: true)
+        }
+        #endif
+        return FileManager.default.primuseDirectoryURL(for: .documentDirectory)
+            .appendingPathComponent("Downloads", isDirectory: true)
     }
 
     init(cacheDirectory: URL, offlineDirectory: URL, downloadsDirectory: URL) {
