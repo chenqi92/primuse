@@ -1,0 +1,2064 @@
+{
+  "version": "1.15.2",
+  "build": "150",
+  "previousBuild": "149",
+  "date": "2026-12-19",
+  "changes": [
+    {
+      "id": "search",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "重新打开搜索时保留结果",
+          "在搜索页选择保留上次的搜索词和结果，或每次打开都清空。"
+        ],
+        "en": [
+          "Pick up where you left off in Search",
+          "Choose whether to keep your last query and results or start with an empty search each time."
+        ],
+        "zh-Hant": [
+          "重新開啟搜尋時保留結果",
+          "在搜尋頁選擇保留上次的關鍵字和結果，或每次開啟時清空。"
+        ],
+        "de": [
+          "Suche fortsetzen",
+          "Wähle, ob beim Öffnen die letzte Suche samt Ergebnissen erhalten bleibt oder das Feld leer ist."
+        ],
+        "fr": [
+          "Reprendre une recherche",
+          "Choisissez de conserver la dernière requête et ses résultats ou de repartir d’un champ vide."
+        ],
+        "es-MX": [
+          "Retoma tu búsqueda",
+          "Elige si quieres conservar la consulta y los resultados o empezar en blanco cada vez."
+        ],
+        "pt-BR": [
+          "Retome sua busca",
+          "Escolha se quer manter a última busca e seus resultados ou começar com o campo vazio."
+        ],
+        "ja": [
+          "検索の続きを表示",
+          "検索を開き直すときに、前回の検索語と結果を残すか、毎回クリアするかを選べます。"
+        ],
+        "ko": [
+          "검색 이어서 보기",
+          "검색을 다시 열 때 이전 검색어와 결과를 유지하거나 매번 비울 수 있습니다."
+        ],
+        "ar": [
+          "متابعة البحث",
+          "اختر الاحتفاظ بآخر عبارة بحث ونتائجها أو إفراغ الحقل كل مرة."
+        ],
+        "hi": [
+          "पिछली खोज जारी रखें",
+          "खोज खोलते समय पिछला शब्द और उसके नतीजे रखने या हर बार खाली फ़ील्ड से शुरू करने का विकल्प चुनें।"
+        ],
+        "pl": [
+          "Wznów wyszukiwanie",
+          "Wybierz, czy przy otwarciu zachować ostatnie zapytanie i wyniki, czy wyczyścić pole."
+        ],
+        "ru": [
+          "Вернитесь к поиску",
+          "Выберите, сохранять ли последний запрос и результаты или очищать поле при каждом открытии."
+        ],
+        "uk": [
+          "Продовжуйте пошук",
+          "Виберіть, чи зберігати останній запит і результати, чи очищати поле під час відкриття."
+        ],
+        "th": [
+          "ค้นหาต่อจากครั้งก่อน",
+          "เลือกว่าจะเก็บคำค้นและผลลัพธ์ล่าสุดหรือล้างช่องค้นหาทุกครั้งที่เปิด"
+        ],
+        "tr": [
+          "Aramaya kaldığınız yerden devam edin",
+          "Aramayı açtığınızda son sorguyu ve sonuçları tutmayı veya alanı temizlemeyi seçin."
+        ]
+      }
+    },
+    {
+      "id": "picks",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "不打字也能找歌",
+          "全库搜索框留空时，可点常听歌手查找作品，或直接播放「猜你想听」里的歌。"
+        ],
+        "en": [
+          "Find music without typing",
+          "Leave the library search empty to see frequently played artists and play suggested tracks."
+        ],
+        "zh-Hant": [
+          "不必打字也能找歌",
+          "將整個資料庫的搜尋欄留白，點選常聽的歌手尋找作品，或直接播放推薦歌曲。"
+        ],
+        "de": [
+          "Musik ohne Eingabe finden",
+          "Tippe bei leerer Mediatheksuche auf häufig gehörte Interpreten oder spiele Vorschläge direkt ab."
+        ],
+        "fr": [
+          "Trouver de la musique sans saisir de texte",
+          "Laissez la recherche vide pour retrouver les artistes souvent écoutés et écouter des titres suggérés."
+        ],
+        "es-MX": [
+          "Encuentra música sin escribir",
+          "Deja la búsqueda vacía para ver artistas frecuentes y reproducir canciones sugeridas."
+        ],
+        "pt-BR": [
+          "Encontre músicas sem digitar",
+          "Deixe a busca da biblioteca vazia para ver artistas frequentes e tocar sugestões."
+        ],
+        "ja": [
+          "文字を入力せずに曲を探す",
+          "ライブラリの検索欄が空のとき、よく聴くアーティストを選んだり、おすすめの曲を再生したりできます。"
+        ],
+        "ko": [
+          "입력 없이 음악 찾기",
+          "보관함 검색창을 비우면 자주 듣는 아티스트를 고르거나 추천 곡을 바로 재생할 수 있습니다."
+        ],
+        "ar": [
+          "اعثر على الموسيقى بلا كتابة",
+          "اترك بحث المكتبة فارغًا لرؤية الفنانين الأكثر استماعًا وتشغيل الأغاني المقترحة."
+        ],
+        "hi": [
+          "बिना टाइप किए गाने पाएँ",
+          "लाइब्रेरी की खोज खाली छोड़कर अक्सर सुने गए कलाकार देखें और सुझाए गए गाने चलाएँ।"
+        ],
+        "pl": [
+          "Znajdź muzykę bez pisania",
+          "Puste pole wyszukiwania w bibliotece pozwala wybrać często słuchanego wykonawcę lub odtworzyć propozycje."
+        ],
+        "ru": [
+          "Музыка без ввода текста",
+          "Оставьте поле пустым, чтобы увидеть часто прослушиваемых исполнителей и включить предложенные песни."
+        ],
+        "uk": [
+          "Музика без введення тексту",
+          "У порожньому пошуку медіатеки виберіть виконавців, яких часто слухаєте, або ввімкніть запропоновані пісні."
+        ],
+        "th": [
+          "หาเพลงโดยไม่ต้องพิมพ์",
+          "เว้นช่องค้นหาคลังเพลงไว้เพื่อดูศิลปินที่ฟังบ่อยหรือเปิดเพลงแนะนำได้ทันที"
+        ],
+        "tr": [
+          "Yazmadan müzik bulun",
+          "Arama alanını boş bırakarak sık dinlediğiniz sanatçıları görün ve önerilen parçaları çalın."
+        ]
+      }
+    },
+    {
+      "id": "groups",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "歌单分组与情绪标签",
+          "长按分组标题可拖动排序。批量编辑歌曲时，可增删或替换情绪标签，再用智能歌单筛选。"
+        ],
+        "en": [
+          "Organize playlists and tags",
+          "Press and hold a group heading to reorder groups. Add, remove or replace mood tags in bulk and filter by mood in smart playlists."
+        ],
+        "zh-Hant": [
+          "播放列表群組與心情標籤",
+          "按住群組標題即可拖移排序。批次編輯歌曲時，可新增、移除或取代心情標籤，再用智慧型播放列表篩選。"
+        ],
+        "de": [
+          "Gruppen und Tags ordnen",
+          "Halte einen Gruppentitel gedrückt, um die Gruppe zu verschieben. Ändere Stimmungen für mehrere Titel und filtere intelligente Playlists danach."
+        ],
+        "fr": [
+          "Classer groupes et ambiances",
+          "Maintenez le titre d’un groupe pour le déplacer. Ajoutez, retirez ou remplacez des ambiances par lot pour filtrer les playlists intelligentes."
+        ],
+        "es-MX": [
+          "Organiza grupos y etiquetas",
+          "Mantén pulsado el título de un grupo para moverlo. Agrega, quita o sustituye estados de ánimo en lote y filtra tus listas inteligentes."
+        ],
+        "pt-BR": [
+          "Organize grupos e etiquetas",
+          "Mantenha o título de um grupo pressionado para movê-lo. Adicione, remova ou troque etiquetas de humor em lote e filtre playlists inteligentes."
+        ],
+        "ja": [
+          "グループとタグを整理",
+          "見出しを長押ししてグループを並べ替えられます。曲のムードを一括で追加、削除、置換し、スマートプレイリストで絞り込めます。"
+        ],
+        "ko": [
+          "그룹과 태그 정리",
+          "그룹 제목을 길게 눌러 순서를 바꾸세요. 여러 곡의 분위기 태그를 추가, 삭제, 교체하고 스마트 플레이리스트에서 걸러 볼 수 있습니다."
+        ],
+        "ar": [
+          "تنظيم المجموعات والوسوم",
+          "اضغط مطولًا على عنوان المجموعة لنقلها. أضف وسوم المزاج أو أزلها أو استبدلها لعدة أغانٍ واستخدمها لتصفية القوائم الذكية."
+        ],
+        "hi": [
+          "समूह और टैग व्यवस्थित करें",
+          "समूह का शीर्षक दबाकर रखें और क्रम बदलें। कई गानों के मूड टैग एक साथ जोड़ें, हटाएँ या बदलें और उनसे स्मार्ट प्लेलिस्ट फ़िल्टर करें।"
+        ],
+        "pl": [
+          "Porządkowanie grup i tagów",
+          "Przytrzymaj nagłówek, by przesunąć grupę. Dodawaj, usuwaj lub zastępuj nastroje wielu utworów i filtruj według nich inteligentne playlisty."
+        ],
+        "ru": [
+          "Порядок групп и теги",
+          "Удерживайте заголовок, чтобы переместить группу. Добавляйте, удаляйте или заменяйте теги настроения у нескольких песен для фильтрации смарт-плейлистов."
+        ],
+        "uk": [
+          "Порядок груп і теги",
+          "Утримуйте заголовок, щоб перемістити групу. Додавайте, вилучайте чи замінюйте теги настрою кількох пісень для фільтрації смартплейлістів."
+        ],
+        "th": [
+          "จัดกลุ่มและแท็ก",
+          "กดชื่อกลุ่มค้างไว้เพื่อย้ายลำดับ เพิ่ม ลบ หรือแทนที่แท็กอารมณ์ทีละหลายเพลง แล้วใช้กรองเพลย์ลิสต์อัจฉริยะ"
+        ],
+        "tr": [
+          "Grupları ve etiketleri düzenleyin",
+          "Grup başlığını basılı tutarak sıralamayı değiştirin. Ruh hâli etiketlerini topluca ekleyin, silin veya değiştirin ve akıllı listeleri süzün."
+        ]
+      }
+    },
+    {
+      "id": "art",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "给每位艺人设置不同的外观",
+          "在艺人页选「头图与颜色」，可用视频或动图作头图，单独设置页面颜色。设置随 iCloud 同步。"
+        ],
+        "en": [
+          "Give artists a personal touch",
+          "Choose a video or GIF for an artist’s header and set a page color. Your choices sync via iCloud."
+        ],
+        "zh-Hant": [
+          "為每位藝人設定專屬外觀",
+          "在藝人頁面選用影片或動圖作為頁首，並設定頁面顏色。設定會透過 iCloud 同步。"
+        ],
+        "de": [
+          "Individuelle Künstlerseiten",
+          "Wähle für jeden Interpreten eine Farbe und ein Video oder GIF als Titelbild. iCloud synchronisiert die Auswahl."
+        ],
+        "fr": [
+          "Personnaliser la page d’un artiste",
+          "Choisissez une couleur et une vidéo ou un GIF pour la bannière. iCloud synchronise vos choix."
+        ],
+        "es-MX": [
+          "Personaliza cada artista",
+          "Elige un color y un video o GIF de encabezado. Tus cambios se sincronizan por iCloud."
+        ],
+        "pt-BR": [
+          "Personalize cada artista",
+          "Escolha uma cor e um vídeo ou GIF para o topo da página. O iCloud sincroniza as escolhas."
+        ],
+        "ja": [
+          "アーティストごとのページ設定",
+          "ヘッダーに動画や GIF を使い、ページの色も選べます。設定は iCloud で同期されます。"
+        ],
+        "ko": [
+          "아티스트별 페이지 꾸미기",
+          "동영상이나 GIF를 상단에 넣고 페이지 색을 고르세요. 설정은 iCloud로 동기화됩니다."
+        ],
+        "ar": [
+          "صفحة خاصة بكل فنان",
+          "اختر لونًا وفيديو أو صورة GIF لأعلى الصفحة. تتزامن اختياراتك عبر iCloud."
+        ],
+        "hi": [
+          "कलाकार का पेज सजाएँ",
+          "हर कलाकार के लिए रंग और शीर्ष पर वीडियो या GIF चुनें। सेटिंग्ज़ iCloud से सिंक होती हैं।"
+        ],
+        "pl": [
+          "Własny wygląd strony wykonawcy",
+          "Wybierz kolor oraz film lub GIF w nagłówku. Ustawienia synchronizują się przez iCloud."
+        ],
+        "ru": [
+          "Своя страница для каждого артиста",
+          "Выберите цвет и видео или GIF для шапки. Настройки синхронизируются через iCloud."
+        ],
+        "uk": [
+          "Оформлення сторінки виконавця",
+          "Виберіть колір і відео або GIF для заголовка. iCloud синхронізує вибір."
+        ],
+        "th": [
+          "ปรับหน้าศิลปินแต่ละคน",
+          "เลือกสีและวิดีโอหรือ GIF สำหรับส่วนหัวของหน้า การตั้งค่าจะซิงค์ผ่าน iCloud"
+        ],
+        "tr": [
+          "Sanatçı sayfasını özelleştirin",
+          "Her sanatçı için renk ve üst görsel olarak video veya GIF seçin. Tercihler iCloud ile eşzamanlanır."
+        ]
+      }
+    },
+    {
+      "id": "mv",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "按曲风和地区筛选 MV",
+          "资料库的 MV 页能从更多文件名中识别艺人。"
+        ],
+        "en": [
+          "Filter music videos by genre and region",
+          "The library also recognizes artist names in more filename formats."
+        ],
+        "zh-Hant": [
+          "依曲風和地區篩選 MV",
+          "資料庫的 MV 頁面也能從更多格式的檔名辨識藝人。"
+        ],
+        "de": [
+          "Musikvideos filtern",
+          "Filtere nach Genre und Region. Die Mediathek erkennt Interpreten in mehr Dateinamen."
+        ],
+        "fr": [
+          "Filtrer les clips",
+          "Filtrez par genre et région. La bibliothèque reconnaît les artistes dans davantage de noms de fichiers."
+        ],
+        "es-MX": [
+          "Filtra videos musicales",
+          "Filtra por género y región. La biblioteca reconoce artistas en más formatos de nombre de archivo."
+        ],
+        "pt-BR": [
+          "Filtre videoclipes",
+          "Filtre por gênero e região. A biblioteca reconhece artistas em mais formatos de nome de arquivo."
+        ],
+        "ja": [
+          "ミュージックビデオを絞り込み",
+          "ジャンルと地域で選べます。より多くのファイル名からアーティストを識別できるようになりました。"
+        ],
+        "ko": [
+          "뮤직비디오 필터",
+          "장르와 지역으로 좁혀 보세요. 더 다양한 파일 이름에서 아티스트를 찾아냅니다."
+        ],
+        "ar": [
+          "تصفية الفيديوهات الموسيقية",
+          "اختر النوع والمنطقة. تتعرف المكتبة على الفنانين من صيغ أكثر لأسماء الملفات."
+        ],
+        "hi": [
+          "संगीत वीडियो फ़िल्टर करें",
+          "शैली और क्षेत्र चुनें। लाइब्रेरी अब ज़्यादा तरह के फ़ाइल नामों से कलाकार पहचानती है।"
+        ],
+        "pl": [
+          "Filtrowanie teledysków",
+          "Wybierz gatunek i region. Biblioteka rozpoznaje wykonawców w większej liczbie nazw plików."
+        ],
+        "ru": [
+          "Фильтры для клипов",
+          "Выбирайте жанр и регион. Медиатека распознаёт исполнителей в большем числе имён файлов."
+        ],
+        "uk": [
+          "Фільтри для кліпів",
+          "Вибирайте жанр і регіон. Медіатека розпізнає виконавців у більшій кількості назв файлів."
+        ],
+        "th": [
+          "กรองมิวสิกวิดีโอ",
+          "เลือกแนวเพลงและภูมิภาค คลังเพลงยังระบุศิลปินจากชื่อไฟล์ได้หลายรูปแบบขึ้น"
+        ],
+        "tr": [
+          "Klipleri süzün",
+          "Tür ve bölge seçin. Arşiv artık daha fazla dosya adı biçiminden sanatçıları tanır."
+        ]
+      }
+    },
+    {
+      "id": "stats",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "听歌统计增加流派占比",
+          "在图表中查看各流派的播放占比、听过的艺人、连续听歌天数和高峰时段。"
+        ],
+        "en": [
+          "Explore listening habits",
+          "Charts show genre shares, artists heard, listening streaks and peak hours."
+        ],
+        "zh-Hant": [
+          "聆聽統計新增曲風占比",
+          "在圖表中查看各曲風的播放占比、聽過的藝人、連續聆聽天數和尖峰時段。"
+        ],
+        "de": [
+          "Neue Hörstatistiken",
+          "Die Diagramme zeigen Genreanteile, gehörte Künstler, Hörtage in Folge und Spitzenzeiten."
+        ],
+        "fr": [
+          "Vos habitudes d’écoute",
+          "Les graphiques présentent les genres, les artistes écoutés, les jours consécutifs et les heures de pointe."
+        ],
+        "es-MX": [
+          "Conoce tus hábitos",
+          "Las gráficas muestran proporciones por género, artistas escuchados, rachas y horas de mayor actividad."
+        ],
+        "pt-BR": [
+          "Veja seus hábitos",
+          "Os gráficos mostram proporções por gênero, artistas ouvidos, dias seguidos e horários de pico."
+        ],
+        "ja": [
+          "再生傾向をグラフで確認",
+          "ジャンル別の割合、聴いたアーティスト、連続再生日数、よく聴く時間帯がわかります。"
+        ],
+        "ko": [
+          "감상 습관 확인",
+          "차트에서 장르 비율, 감상한 아티스트, 연속 감상 일수와 가장 많이 들은 시간대를 확인하세요."
+        ],
+        "ar": [
+          "عادات الاستماع",
+          "تعرض الرسوم نسب الأنواع والفنانين الذين سمعتهم وأيام الاستماع المتتالية وساعات الذروة."
+        ],
+        "hi": [
+          "सुनने के नए आँकड़े",
+          "चार्ट में शैली का हिस्सा, सुने हुए कलाकार, लगातार सुनने के दिन और सबसे व्यस्त घंटे देखें।"
+        ],
+        "pl": [
+          "Nowe statystyki",
+          "Wykresy pokazują udział gatunków, słuchanych wykonawców, serie dni słuchania i godziny szczytu."
+        ],
+        "ru": [
+          "Новые графики",
+          "В статистике видны доли жанров, исполнители, серии дней прослушивания и часы пик."
+        ],
+        "uk": [
+          "Нові графіки",
+          "Статистика показує частки жанрів, виконавців, дні прослуховування поспіль і пікові години."
+        ],
+        "th": [
+          "ดูสถิติการฟัง",
+          "กราฟแสดงสัดส่วนแนวเพลง ศิลปินที่ฟัง จำนวนวันที่ฟังต่อเนื่อง และช่วงเวลาที่ฟังมากที่สุด"
+        ],
+        "tr": [
+          "Dinleme alışkanlıkları",
+          "Grafiklerde türlerin payını, dinlenen sanatçıları, art arda dinlediğiniz günleri ve yoğun saatleri görün."
+        ]
+      }
+    },
+    {
+      "id": "player",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "长按切歌键快进或快退",
+          "在播放设置中选择平滑或逐渐加速。播放页的「更多」菜单可拖动分组和部分项目调整顺序。"
+        ],
+        "en": [
+          "Hold to seek",
+          "Hold Previous or Next for steady or accelerating seeks. Drag groups and selected items to reorder the More menu in Now Playing."
+        ],
+        "zh-Hant": [
+          "按住切歌鍵快轉或倒轉",
+          "在播放設定中選擇等速或逐漸加速。播放頁的「更多」選單可拖移群組和部分項目來調整順序。"
+        ],
+        "de": [
+          "Zum Spulen gedrückt halten",
+          "Spule mit den Titeltasten gleichmäßig oder immer schneller. Ziehe Gruppen und einzelne Einträge im Menü „Mehr“ an die gewünschte Stelle."
+        ],
+        "fr": [
+          "Avancer ou reculer par appui long",
+          "Maintenez les touches de piste pour défiler à vitesse fixe ou croissante. Réorganisez les groupes et certaines actions du menu Plus par glissement."
+        ],
+        "es-MX": [
+          "Mantén pulsado para avanzar o retroceder",
+          "Elige velocidad constante o progresiva con los botones de pista. Arrastra grupos y algunas opciones del menú Más para reordenarlos."
+        ],
+        "pt-BR": [
+          "Mantenha pressionado para avançar ou voltar",
+          "Use os botões de faixa em velocidade fixa ou crescente. Arraste grupos e alguns itens do menu Mais para reordená-los."
+        ],
+        "ja": [
+          "長押しで早送りと巻き戻し",
+          "曲送りや曲戻しを長押ししたときの速度は一定または加速を選べます。「その他」のグループと一部の項目はドラッグで並べ替えられます。"
+        ],
+        "ko": [
+          "길게 눌러 앞뒤로 이동",
+          "이전 곡이나 다음 곡을 길게 눌러 일정한 속도 또는 점점 빠르게 이동하세요. 더 보기 메뉴의 그룹과 일부 항목은 드래그해 정렬할 수 있습니다."
+        ],
+        "ar": [
+          "الضغط المطوّل للتقديم والترجيع",
+          "اضغط مطولًا على السابق أو التالي للتحرك بسرعة ثابتة أو متزايدة. اسحب المجموعات وبعض عناصر قائمة «المزيد» لترتيبها."
+        ],
+        "hi": [
+          "दबाकर आगे या पीछे जाएँ",
+          "पिछला या अगला बटन दबाकर एक समान या बढ़ती गति से आगे-पीछे जाएँ। ज़्यादा मेनू में समूह और कुछ विकल्प खींचकर क्रम बदलें।"
+        ],
+        "pl": [
+          "Przytrzymaj, by przewinąć",
+          "Przyciski zmiany utworu przewijają w stałym lub rosnącym tempie. Przeciągaj grupy i wybrane pozycje w menu Więcej."
+        ],
+        "ru": [
+          "Перемотка удержанием",
+          "Удерживайте кнопки смены трека для равномерной или ускоренной перемотки. Перетаскивайте группы и отдельные пункты меню «Ещё»."
+        ],
+        "uk": [
+          "Утримуйте для перемотування",
+          "Утримуйте кнопки зміни пісні для рівномірного чи прискореного перемотування. Перетягуйте групи й окремі пункти меню «Ще»."
+        ],
+        "th": [
+          "กดค้างเพื่อเลื่อนไปข้างหน้าหรือย้อนกลับ",
+          "กดปุ่มเปลี่ยนเพลงค้างไว้เพื่อเลื่อนด้วยความเร็วคงที่หรือเพิ่มขึ้น ลากเพื่อจัดลำดับกลุ่มและบางรายการในเมนูเพิ่มเติม"
+        ],
+        "tr": [
+          "Sarmak için basılı tutun",
+          "Önceki veya Sonraki düğmesiyle sabit ya da artan hızda sarın. Daha Fazla menüsündeki grupları ve bazı öğeleri sürükleyerek sıralayın."
+        ]
+      }
+    },
+    {
+      "id": "fold",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "半折时显示立体留声机",
+          "iPhone Duo 在桌面姿态下可切换唱片样式，拖动改变视角，或开启前置相机跟随视角。"
+        ],
+        "en": [
+          "A 3D gramophone for tabletop mode",
+          "On iPhone Duo, choose a record style and drag to change the angle, or let the front camera follow your viewpoint."
+        ],
+        "zh-Hant": [
+          "半折時顯示立體留聲機",
+          "iPhone Duo 處於桌面姿態時，可切換唱片樣式，拖移來改變視角，或開啟前置相機追蹤視角。"
+        ],
+        "de": [
+          "3D-Grammophon im Tischmodus",
+          "Wähle auf dem iPhone Duo einen Plattenstil. Ändere den Blickwinkel durch Ziehen oder mit der Frontkamera."
+        ],
+        "fr": [
+          "Gramophone 3D en mode table",
+          "Sur iPhone Duo, choisissez un disque et changez d’angle par glissement ou à l’aide de la caméra avant."
+        ],
+        "es-MX": [
+          "Gramófono 3D en modo de mesa",
+          "En el iPhone Duo, elige un disco y cambia el ángulo al arrastrar o usar el seguimiento de la cámara frontal."
+        ],
+        "pt-BR": [
+          "Gramofone 3D no modo de mesa",
+          "No iPhone Duo, escolha um disco e arraste para mudar o ângulo ou ative o acompanhamento pela câmera frontal."
+        ],
+        "ja": [
+          "卓上モードに立体蓄音機を追加",
+          "iPhone Duo でレコードの種類を選び、ドラッグや前面カメラの視点追従で角度を変えられます。"
+        ],
+        "ko": [
+          "탁상 모드의 입체 축음기",
+          "iPhone Duo에서 음반 모양을 고르고 드래그하거나 전면 카메라의 시점 추적 기능으로 각도를 바꿔 보세요."
+        ],
+        "ar": [
+          "غراموفون ثلاثي الأبعاد لوضع الطاولة",
+          "على iPhone Duo اختر شكل الأسطوانة واسحب لتغيير الزاوية أو استخدم الكاميرا الأمامية لتتبّع زاوية النظر."
+        ],
+        "hi": [
+          "टेबल मोड में 3D ग्रामोफ़ोन",
+          "iPhone Duo पर रिकॉर्ड का रूप चुनें। खींचकर कोण बदलें या फ़्रंट कैमरे से नज़र की दिशा का अनुसरण चालू करें।"
+        ],
+        "pl": [
+          "Gramofon 3D na stole",
+          "Na iPhonie Duo wybierz rodzaj płyty. Zmień widok przeciągnięciem lub włącz śledzenie perspektywy przednim aparatem."
+        ],
+        "ru": [
+          "Граммофон 3D в настольном режиме",
+          "На iPhone Duo выберите вид пластинки и меняйте ракурс жестом или с помощью передней камеры."
+        ],
+        "uk": [
+          "Грамофон 3D у настільному режимі",
+          "На iPhone Duo виберіть вигляд платівки та змінюйте ракурс жестом або за допомогою передньої камери."
+        ],
+        "th": [
+          "เครื่องเล่นแผ่นเสียง 3 มิติในโหมดตั้งโต๊ะ",
+          "บน iPhone Duo เลือกรูปแบบแผ่นเสียงแล้วลากเพื่อเปลี่ยนมุมมอง หรือเปิดการติดตามมุมมองด้วยกล้องหน้า"
+        ],
+        "tr": [
+          "Masa modunda 3B gramofon",
+          "iPhone Duo’da plak görünümünü seçin. Açıyı değiştirmek için sürükleyin veya ön kamerayla bakış açısı takibini açın."
+        ]
+      }
+    },
+    {
+      "id": "window",
+      "kind": "improvement",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "小窗口里切换封面和歌词",
+          "调窄播放窗口后，可用悬浮按钮切换封面与歌词或章节目录。双击打开歌单时，第二下不再误播歌曲。"
+        ],
+        "en": [
+          "Switch views in a narrow window",
+          "Use the floating button to switch between artwork and lyrics or chapters. Double-clicking a playlist now opens it without starting a track."
+        ],
+        "zh-Hant": [
+          "在小視窗切換封面和歌詞",
+          "縮窄播放視窗後，可使用浮動按鈕切換封面與歌詞或章節目錄。按兩下開啟播放列表時，不會再誤播歌曲。"
+        ],
+        "de": [
+          "Schmale Fenster besser nutzen",
+          "Wechsle per Schwebetaste zwischen Cover und Text oder Kapiteln. Ein Doppelklick öffnet die Playlist ohne Wiedergabestart."
+        ],
+        "fr": [
+          "Un lecteur adapté aux fenêtres étroites",
+          "Un bouton flottant permet d’alterner entre pochette et paroles ou chapitres. Un double-clic ouvre la playlist sans lancer de titre."
+        ],
+        "es-MX": [
+          "Aprovecha las ventanas angostas",
+          "Usa el botón flotante para alternar entre portada y letra o capítulos. Un doble clic abre la lista sin iniciar una canción."
+        ],
+        "pt-BR": [
+          "Aproveite janelas estreitas",
+          "Use o botão flutuante para alternar entre capa e letra ou capítulos. Um clique duplo abre a playlist sem iniciar uma faixa."
+        ],
+        "ja": [
+          "小さなウインドウで表示を切り替え",
+          "フローティングボタンでジャケットと歌詞やチャプターを切り替えられます。プレイリストをダブルクリックしても曲が勝手に再生されません。"
+        ],
+        "ko": [
+          "좁은 창에서 보기 전환",
+          "떠 있는 버튼으로 앨범 표지와 가사 또는 챕터를 전환하세요. 플레이리스트를 이중 클릭해도 곡이 재생되지 않습니다."
+        ],
+        "ar": [
+          "التبديل في النوافذ الضيقة",
+          "استخدم الزر العائم للتبديل بين الغلاف والكلمات أو الفصول. تفتح النقرة المزدوجة القائمة دون تشغيل أغنية."
+        ],
+        "hi": [
+          "छोटी विंडो में दृश्य बदलें",
+          "फ़्लोटिंग बटन से कवर और बोल या अध्यायों के बीच बदलें। डबल-क्लिक से गाना चलाए बिना प्लेलिस्ट खुलती है।"
+        ],
+        "pl": [
+          "Zmiana widoku w wąskim oknie",
+          "Pływający przycisk przełącza między okładką a tekstem lub rozdziałami. Dwuklik otwiera playlistę bez odtwarzania."
+        ],
+        "ru": [
+          "Переключение в узком окне",
+          "Плавающая кнопка переключает обложку и текст или главы. Двойной щелчок открывает плейлист без запуска трека."
+        ],
+        "uk": [
+          "Перемикання у вузькому вікні",
+          "Рухома кнопка перемикає обкладинку й текст або розділи. Подвійне клацання відкриває плейліст без запуску пісні."
+        ],
+        "th": [
+          "สลับมุมมองในหน้าต่างแคบ",
+          "ใช้ปุ่มลอยเพื่อสลับระหว่างภาพปกกับเนื้อเพลงหรือบท ดับเบิลคลิกเพื่อเปิดเพลย์ลิสต์โดยไม่เริ่มเล่น"
+        ],
+        "tr": [
+          "Dar pencerede görünüm değiştirin",
+          "Yüzen düğmeyle kapak ve sözler ya da bölümler arasında geçiş yapın. Çift tıklama parçayı çalmadan listeyi açar."
+        ]
+      }
+    },
+    {
+      "id": "tv-home",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "首页可选三种风格",
+          "在听歌榜、智能推荐和经典风格间切换。前两种风格的背景铺满整屏，向下滚动时渐暗。自定义布局可保存多套并添加流派。关闭详情后，焦点更容易回到原来的卡片。"
+        ],
+        "en": [
+          "Three Home styles",
+          "Choose charts, recommendations or the classic look. In the first two styles the background fills the screen and dims as you scroll down. Save multiple layouts with genres. Focus returns more reliably when you close a detail page."
+        ],
+        "zh-Hant": [
+          "首頁可選三種風格",
+          "在聆聽排行榜、智慧推薦和經典風格間切換。前兩種風格的背景會鋪滿螢幕，往下捲動時逐漸變暗。可儲存多個自訂佈局並加入曲風。關閉詳細頁面時，焦點更容易回到原來的卡片。"
+        ],
+        "de": [
+          "Drei Startseitenstile",
+          "Wähle Charts, Empfehlungen oder die klassische Ansicht. Bei den ersten beiden füllt der Hintergrund den Bildschirm und wird beim Scrollen nach unten dunkler. Speichere mehrere Layouts mit Genres. Beim Zurückkehren bleibt der Fokus besser erhalten."
+        ],
+        "fr": [
+          "Trois styles d’accueil",
+          "Choisissez les classements, les recommandations ou la vue classique. Pour les deux premiers styles, le fond couvre l’écran et s’assombrit en défilant vers le bas. Enregistrez plusieurs agencements avec les genres. La sélection revient plus souvent à la bonne carte."
+        ],
+        "es-MX": [
+          "Tres estilos de inicio",
+          "Elige entre éxitos, recomendaciones y la vista clásica. En los dos primeros estilos, el fondo cubre la pantalla y se oscurece al bajar. Guarda varios diseños con géneros. Al volver, la selección regresa con más precisión a la tarjeta."
+        ],
+        "pt-BR": [
+          "Três estilos de início",
+          "Escolha paradas, recomendações ou o visual clássico. Salve vários layouts com gêneros. O foco volta ao cartão com mais precisão. Nos dois primeiros estilos, o fundo ocupa a tela e escurece ao rolar para baixo."
+        ],
+        "ja": [
+          "ホームに3つのスタイル",
+          "ランキング、おすすめ、クラシックから選べます。最初の2つは背景が画面全体に広がり、下にスクロールすると暗くなります。ジャンルを含む複数の配置を保存でき、詳細から戻った際のフォーカスも改善しました。"
+        ],
+        "ko": [
+          "세 가지 홈 스타일",
+          "차트, 추천, 클래식 중에서 고르세요. 차트와 추천은 배경이 화면을 채우고 아래로 스크롤하면 어두워집니다. 장르를 포함한 여러 배치를 저장할 수 있고 상세 화면에서 돌아올 때 초점도 개선됐습니다."
+        ],
+        "ar": [
+          "ثلاثة أنماط للرئيسية",
+          "اختر التصنيفات أو التوصيات أو النمط التقليدي. في أول نمطين تملأ الخلفية الشاشة وتخفت عند التمرير لأسفل. احفظ عدة تخطيطات تشمل الأنواع. تحسّنت عودة التركيز إلى البطاقة."
+        ],
+        "hi": [
+          "होम की तीन शैलियाँ",
+          "चार्ट, सुझाव या क्लासिक दृश्य चुनें। पहली दो शैलियों में पृष्ठभूमि पूरी स्क्रीन भरती है और नीचे स्क्रोल करने पर गहरी होती है। शैलियों वाले कई लेआउट सहेजें। लौटने पर फ़ोकस सही कार्ड पर बेहतर ढंग से आता है।"
+        ],
+        "pl": [
+          "Trzy style strony głównej",
+          "Wybierz rankingi, rekomendacje lub klasyczny układ. W dwóch pierwszych tło wypełnia ekran i ciemnieje przy przewijaniu w dół. Zapisuj układy z gatunkami. Po powrocie zaznaczenie trafniej wraca na kartę."
+        ],
+        "ru": [
+          "Три стиля главного экрана",
+          "Выберите чарты, рекомендации или классический вид. В первых двух фон занимает весь экран и темнеет при прокрутке вниз. Сохраняйте несколько макетов с жанрами. При возврате фокус точнее попадает на карточку."
+        ],
+        "uk": [
+          "Три стилі головного екрана",
+          "Виберіть чарти, рекомендації чи класичний вигляд. У перших двох тло займає весь екран і темніє під час прокручування вниз. Зберігайте кілька макетів із жанрами. Після повернення фокус точніше потрапляє на картку."
+        ],
+        "th": [
+          "หน้าหลักสามรูปแบบ",
+          "เลือกอันดับเพลง เพลงแนะนำ หรือแบบคลาสสิก สองแบบแรกใช้พื้นหลังเต็มจอและมืดลงเมื่อเลื่อนลง บันทึกได้หลายเค้าโครงพร้อมแนวเพลง และโฟกัสกลับไปยังการ์ดเดิมได้แม่นยำขึ้น"
+        ],
+        "tr": [
+          "Üç ana ekran stili",
+          "Listeleri, önerileri veya klasik görünümü seçin. İlk iki stilde arka plan ekranı doldurur ve aşağı kaydırdıkça kararır. Türleri içeren birden çok düzen kaydedin. Odağın karta dönüşü iyileşti."
+        ]
+      }
+    },
+    {
+      "id": "tv-seek",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "遥控器滑动预览进度",
+          "聚焦进度条后，在 Siri Remote 上横滑或沿外圈转动，按下确认跳转，按返回取消。也可以调整播放区间。"
+        ],
+        "en": [
+          "Preview a seek with Siri Remote",
+          "Focus the timeline and swipe or trace the outer ring. Click to jump or press Back to cancel. You can also adjust the playback range."
+        ],
+        "zh-Hant": [
+          "滑動遙控器預覽進度",
+          "將焦點移到進度列，在 Siri Remote 上橫向滑動或沿外圈轉動，按下確認跳轉，按返回取消。也可以調整播放區間。"
+        ],
+        "de": [
+          "Zielposition vor dem Sprung prüfen",
+          "Wische auf der Zeitleiste mit der Siri Remote oder kreise am Außenring. Klicke zum Springen oder drücke Zurück zum Abbrechen. Auch der Wiedergabebereich ist anpassbar."
+        ],
+        "fr": [
+          "Prévisualiser un déplacement",
+          "Sur la barre de lecture, balayez la Siri Remote ou suivez son anneau extérieur. Cliquez pour valider ou appuyez sur Retour pour annuler. Ajustez aussi la plage de lecture."
+        ],
+        "es-MX": [
+          "Previsualiza la posición",
+          "Con la barra seleccionada, desliza el dedo en el Siri Remote o recorre el aro exterior. Haz clic para saltar o pulsa Atrás para cancelar. También puedes ajustar el intervalo de reproducción."
+        ],
+        "pt-BR": [
+          "Confira a posição antes de saltar",
+          "Na barra de progresso, deslize o dedo no Siri Remote ou percorra o anel externo. Clique para confirmar ou pressione Voltar para cancelar. Também é possível ajustar o intervalo de reprodução."
+        ],
+        "ja": [
+          "移動先をプレビュー",
+          "再生バーにフォーカスを合わせ、Siri Remote を横になぞるか外周を回します。クリックで移動、戻るボタンでキャンセルできます。再生範囲も調整できます。"
+        ],
+        "ko": [
+          "이동할 위치 미리 보기",
+          "진행 막대에 초점을 두고 Siri Remote를 가로로 쓸거나 바깥쪽 링을 따라 돌리세요. 클릭하면 이동하고 뒤로 버튼을 누르면 취소됩니다. 재생 구간도 조절할 수 있습니다."
+        ],
+        "ar": [
+          "معاينة موضع التشغيل",
+          "حدّد شريط التقدم واسحب على Siri Remote أو حرّك إصبعك حول الحلقة الخارجية. انقر للانتقال أو اضغط على رجوع للإلغاء. يمكنك أيضًا ضبط نطاق التشغيل."
+        ],
+        "hi": [
+          "नई स्थिति पहले देखें",
+          "प्रगति पट्टी पर फ़ोकस करके Siri Remote पर स्वाइप करें या बाहरी रिंग पर उँगली घुमाएँ। जाने के लिए क्लिक और रद्द करने के लिए वापस बटन दबाएँ। प्लेबैक की सीमा भी बदल सकते हैं।"
+        ],
+        "pl": [
+          "Podgląd na osi czasu",
+          "Zaznacz pasek i przesuń palcem po pilocie Siri Remote lub po pierścieniu. Kliknij, by przejść, lub naciśnij Wstecz, by anulować. Możesz też zmienić zakres odtwarzania."
+        ],
+        "ru": [
+          "Предпросмотр позиции",
+          "Выберите шкалу и проведите по Siri Remote вбок или по внешнему кольцу. Нажмите для перехода или выберите «Назад» для отмены. Можно также менять диапазон воспроизведения."
+        ],
+        "uk": [
+          "Попередній перегляд позиції",
+          "Виберіть шкалу й проведіть по Siri Remote вбік або по зовнішньому кільцю. Натисніть для переходу чи виберіть «Назад» для скасування. Можна змінити й діапазон відтворення."
+        ],
+        "th": [
+          "ดูตำแหน่งก่อนเลื่อนเล่น",
+          "เลือกแถบเวลาแล้วปัดบน Siri Remote หรือลากนิ้วรอบวงแหวนด้านนอก คลิกเพื่อยืนยันหรือกดย้อนกลับเพื่อยกเลิก ปรับช่วงการเล่นได้ด้วย"
+        ],
+        "tr": [
+          "Konumu önceden görün",
+          "Zaman çubuğuna odaklanın. Siri Remote üzerinde yana kaydırın veya dış halkayı izleyin. Atlamak için tıklayın, iptal için Geri’ye basın. Çalma aralığı da ayarlanabilir."
+        ]
+      }
+    },
+    {
+      "id": "tv-sound",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "查看实际输出声道",
+          "播放页可识别 DTS 光盘音轨，音质面板分别列出音源与输出声道数。"
+        ],
+        "en": [
+          "Check your output channels",
+          "The player detects DTS disc tracks and lists source and output channel counts separately in audio quality details."
+        ],
+        "zh-Hant": [
+          "查看實際輸出聲道",
+          "播放器能辨識 DTS 光碟音軌，音質面板會分別列出音源和輸出的聲道數。"
+        ],
+        "de": [
+          "Ausgabekanäle prüfen",
+          "Der Player erkennt DTS-Titel von Disc und zeigt die Kanalzahlen von Quelle und Ausgabe getrennt an."
+        ],
+        "fr": [
+          "Vérifier les canaux de sortie",
+          "Le lecteur reconnaît les pistes DTS sur disque et distingue les canaux de la source de ceux de la sortie."
+        ],
+        "es-MX": [
+          "Revisa la salida de audio",
+          "Se reconocen pistas DTS de disco y se muestran por separado los canales de origen y salida."
+        ],
+        "pt-BR": [
+          "Confira os canais de saída",
+          "O player reconhece faixas DTS de disco e separa a contagem de canais da fonte e da saída."
+        ],
+        "ja": [
+          "出力チャンネル数を確認",
+          "ディスクの DTS 音声を識別し、音質画面に音源と出力のチャンネル数を別々に表示します。"
+        ],
+        "ko": [
+          "출력 채널 확인",
+          "디스크의 DTS 트랙을 인식하고 음질 화면에 음원과 출력의 채널 수를 따로 표시합니다."
+        ],
+        "ar": [
+          "قنوات الإخراج",
+          "يتعرّف المشغل على مسارات أقراص DTS ويعرض عدد قنوات المصدر والإخراج كلًا على حدة."
+        ],
+        "hi": [
+          "आउटपुट चैनल देखें",
+          "प्लेयर डिस्क के DTS ट्रैक पहचानकर स्रोत और आउटपुट के चैनल अलग-अलग दिखाता है।"
+        ],
+        "pl": [
+          "Kanały wyjściowe",
+          "Odtwarzacz wykrywa ścieżki DTS z płyt i osobno pokazuje liczbę kanałów źródła i wyjścia."
+        ],
+        "ru": [
+          "Каналы вывода",
+          "Плеер распознаёт дорожки DTS с дисков и отдельно показывает число каналов источника и выхода."
+        ],
+        "uk": [
+          "Канали виведення",
+          "Програвач розпізнає доріжки DTS із дисків і окремо показує кількість каналів джерела й виходу."
+        ],
+        "th": [
+          "ตรวจสอบช่องเสียงออก",
+          "เครื่องเล่นตรวจพบแทร็ก DTS จากแผ่นดิสก์และแสดงจำนวนช่องเสียงต้นทางกับขาออกแยกกัน"
+        ],
+        "tr": [
+          "Çıkış kanallarını görün",
+          "Oynatıcı diskteki DTS parçalarını tanır ve kaynakla çıkışın kanal sayılarını ayrı gösterir."
+        ]
+      }
+    },
+    {
+      "id": "files",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "导入和分享音频原文件",
+          "从其他 App 用 Primuse 打开音频，已导入的歌曲会有提示。在歌曲分享页可将原文件保存到「文件」或发送给其他 App。整轨分段会分享完整文件。"
+        ],
+        "en": [
+          "Import and share original audio",
+          "Open audio from another app and get a notice if it’s already imported. From Share, save the original to Files or send it to another app. If the album is one file, the whole file is shared."
+        ],
+        "zh-Hant": [
+          "匯入和分享原始音訊檔",
+          "從其他 App 用 Primuse 開啟音訊，已匯入的歌曲會有提示。可在分享頁將原檔儲存到「檔案」或傳給其他 App。整軌分段會分享完整檔案。"
+        ],
+        "de": [
+          "Audiodateien importieren und teilen",
+          "Öffne Audio aus anderen Apps und erkenne doppelte Importe. Sichere das Original über „Teilen“ in „Dateien“ oder sende es an andere Apps. Bei Albumabbildern wird die ganze Datei geteilt."
+        ],
+        "fr": [
+          "Importer et partager des originaux",
+          "Ouvrez un fichier audio depuis une autre app avec détection des doublons. Enregistrez l’original dans Fichiers ou partagez-le. Un album en un seul fichier est partagé en entier."
+        ],
+        "es-MX": [
+          "Importa y comparte audio original",
+          "Abre audio desde otra app y recibe un aviso si ya lo importaste. Guarda el original en Archivos o compártelo con otra app. Si el álbum es un solo archivo, se comparte completo."
+        ],
+        "pt-BR": [
+          "Importe e compartilhe áudio original",
+          "Abra áudio de outro app e receba um aviso se já foi importado. Salve o original em Arquivos ou envie a outro app. Álbuns em um só arquivo são enviados por inteiro."
+        ],
+        "ja": [
+          "元の音声ファイルを読み込み、共有",
+          "ほかのアプリから音声を開くと、読み込み済みなら通知されます。共有画面から「ファイル」に保存したり、ほかのアプリに送ったりできます。アルバムが1ファイルの場合は全体を共有します。"
+        ],
+        "ko": [
+          "원본 오디오 가져오기 및 공유",
+          "다른 앱에서 오디오를 열면 이미 가져온 곡인지 알려 줍니다. 원본을 파일 앱에 저장하거나 다른 앱으로 보내세요. 앨범이 한 파일이면 전체가 공유됩니다."
+        ],
+        "ar": [
+          "استيراد الصوت الأصلي ومشاركته",
+          "افتح الصوت من تطبيق آخر لتعرف إن كان مستوردًا من قبل. احفظ الأصل في «الملفات» أو أرسله لتطبيق آخر. إن كان الألبوم ملفًا واحدًا فتتم مشاركته كاملًا."
+        ],
+        "hi": [
+          "मूल ऑडियो इंपोर्ट और शेयर करें",
+          "दूसरे ऐप से ऑडियो खोलने पर पहले से इंपोर्ट किए गाने की सूचना मिलेगी। मूल फ़ाइल को फ़ाइलें ऐप में सहेजें या दूसरे ऐप को भेजें। एक फ़ाइल वाला एल्बम पूरा शेयर होता है।"
+        ],
+        "pl": [
+          "Import i udostępnianie nagrań",
+          "Otwórz audio z innej aplikacji z ostrzeżeniem o duplikacie. Zapisz oryginał w Plikach lub wyślij do innej aplikacji. Album w jednym pliku zostanie wysłany w całości."
+        ],
+        "ru": [
+          "Импорт и передача оригинала",
+          "Откройте аудио из другого приложения с проверкой повторного импорта. Сохраните оригинал в «Файлы» или отправьте в другое приложение. Альбом в одном файле передаётся целиком."
+        ],
+        "uk": [
+          "Імпорт і поширення оригіналу",
+          "Відкрийте аудіо з іншої програми з перевіркою повторного імпорту. Збережіть оригінал у «Файли» чи надішліть до іншої програми. Альбом в одному файлі передається повністю."
+        ],
+        "th": [
+          "นำเข้าและแชร์ไฟล์เสียงต้นฉบับ",
+          "เปิดเสียงจากแอปอื่นแล้วรับการแจ้งเตือนหากเคยนำเข้าแล้ว บันทึกต้นฉบับลงในแอปไฟล์หรือส่งไปยังแอปอื่น หากอัลบั้มอยู่ในไฟล์เดียวจะแชร์ทั้งไฟล์"
+        ],
+        "tr": [
+          "Özgün sesi içe aktarın ve paylaşın",
+          "Başka bir uygulamadan ses açtığınızda önceden eklenmişse uyarı alırsınız. Aslını Dosyalar’a kaydedin veya başka bir uygulamaya gönderin. Tek dosyalı albümler bütün olarak paylaşılır."
+        ]
+      }
+    },
+    {
+      "id": "save",
+      "kind": "feature",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "将原音频存到 Mac",
+          "从歌曲分享页存储原文件。远程歌曲会先下载，整轨分段保存的是完整文件。"
+        ],
+        "en": [
+          "Save original audio on your Mac",
+          "Save the original from Share. Remote tracks download first. For tracks from a single album image, you get the whole file."
+        ],
+        "zh-Hant": [
+          "將原始音訊存到 Mac",
+          "從歌曲分享頁儲存原檔。遠端歌曲會先下載，整軌分段儲存的是完整檔案。"
+        ],
+        "de": [
+          "Original auf dem Mac sichern",
+          "Sichere über „Teilen“ die Originaldatei. Entfernte Titel werden zuerst geladen, Albumabbilder immer vollständig gesichert."
+        ],
+        "fr": [
+          "Enregistrer l’original sur Mac",
+          "Enregistrez le fichier depuis Partager. Les titres distants sont d’abord téléchargés. Un album en un seul fichier est enregistré en entier."
+        ],
+        "es-MX": [
+          "Guarda el original en tu Mac",
+          "Guarda el archivo desde Compartir. Las pistas remotas se descargan primero. Si el álbum es un solo archivo, se guarda completo."
+        ],
+        "pt-BR": [
+          "Salve o original no Mac",
+          "Salve o arquivo pelo menu Compartilhar. Faixas remotas são baixadas antes. Álbuns em um só arquivo são salvos por inteiro."
+        ],
+        "ja": [
+          "元の音声ファイルを Mac に保存",
+          "共有画面で保存できます。リモートの曲は先にダウンロードします。アルバムが1ファイルの場合は全体を保存します。"
+        ],
+        "ko": [
+          "원본을 Mac에 저장",
+          "공유에서 원본을 저장하세요. 원격 곡은 먼저 다운로드하며 앨범이 한 파일이면 전체가 저장됩니다."
+        ],
+        "ar": [
+          "حفظ الأصل على Mac",
+          "احفظ الملف من قائمة المشاركة. تُنزّل الأغاني البعيدة أولًا، ويُحفظ الألبوم كاملًا إذا كان ملفًا واحدًا."
+        ],
+        "hi": [
+          "मूल ऑडियो Mac पर सहेजें",
+          "शेयर मेनू से मूल फ़ाइल सहेजें। रिमोट गाने पहले डाउनलोड होते हैं। एक फ़ाइल वाला एल्बम पूरा सहेजा जाता है।"
+        ],
+        "pl": [
+          "Zapisz oryginał na Macu",
+          "Wybierz zapis w menu udostępniania. Zdalne nagrania są najpierw pobierane. Album w jednym pliku zapisuje się w całości."
+        ],
+        "ru": [
+          "Сохранение оригинала на Mac",
+          "Сохраните файл через «Поделиться». Удалённые песни сначала загрузятся. Альбом в одном файле сохраняется целиком."
+        ],
+        "uk": [
+          "Збереження оригіналу на Mac",
+          "Збережіть файл через «Поширити». Віддалені пісні спершу завантажаться. Альбом в одному файлі зберігається повністю."
+        ],
+        "th": [
+          "บันทึกต้นฉบับลงใน Mac",
+          "บันทึกไฟล์จากเมนูแชร์ เพลงจากเซิร์ฟเวอร์จะดาวน์โหลดก่อน หากอัลบั้มอยู่ในไฟล์เดียวจะบันทึกทั้งไฟล์"
+        ],
+        "tr": [
+          "Özgün sesi Mac’e kaydedin",
+          "Dosyayı Paylaş menüsünden kaydedin. Uzaktaki parçalar önce indirilir. Tek dosyalı albümler bütün olarak kaydedilir."
+        ]
+      }
+    },
+    {
+      "id": "lyrics",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "149",
+      "text": {
+        "zh-Hans": [
+          "和声、对唱与逐字歌词定位",
+          "改进声部标记识别与跳转后的高亮，修正模拟逐字时部分非中文歌词被误分为和声或漏掉句尾的问题。"
+        ],
+        "en": [
+          "More accurate lyrics",
+          "Improved duet and backing vocal detection and highlighting after seeking. Simulated word timing no longer drops line endings or splits some lyrics into false backing parts."
+        ],
+        "zh-Hant": [
+          "和聲、對唱與逐字歌詞定位",
+          "改進聲部標記辨識和跳轉後的反白，修正模擬逐字時部分非中文歌詞被誤判為和聲或遺漏句尾的問題。"
+        ],
+        "de": [
+          "Präzisere Liedtexte",
+          "Duette und Begleitstimmen werden besser erkannt. Nach Sprüngen folgt die Markierung genauer. Simuliertes Worttiming verschluckt keine Zeilenenden mehr."
+        ],
+        "fr": [
+          "Paroles mieux synchronisées",
+          "Les duos et les chœurs sont mieux identifiés. Le surlignage suit les sauts et la simulation mot à mot préserve les fins de ligne."
+        ],
+        "es-MX": [
+          "Letras más precisas",
+          "Mejora la detección de dúos y coros. El resaltado sigue los saltos y la simulación palabra por palabra conserva los finales de línea."
+        ],
+        "pt-BR": [
+          "Letras mais precisas",
+          "O reconhecimento de duetos e vocais de apoio melhorou. O destaque acompanha os saltos e a simulação palavra por palavra preserva o fim das linhas."
+        ],
+        "ja": [
+          "歌詞の表示をより正確に",
+          "デュエットやコーラスの識別と移動後の強調表示を改善しました。単語ごとにタイミングを推定したときに行末が欠ける問題を修正しました。"
+        ],
+        "ko": [
+          "더 정확한 가사",
+          "듀엣과 코러스 인식 및 이동 후 강조 표시가 개선됐습니다. 단어별 시간을 추정할 때 줄 끝이 누락되는 문제를 수정했습니다."
+        ],
+        "ar": [
+          "كلمات أدق",
+          "تحسّن تمييز الثنائيات والأصوات المساندة وإبراز الكلمات بعد الانتقال. حُلت مشكلة فقدان نهايات الأسطر عند تقدير توقيت الكلمات."
+        ],
+        "hi": [
+          "बोल अब ज़्यादा सटीक",
+          "युगल और सहगान की पहचान और आगे जाने पर बोल का हाइलाइट बेहतर हुआ है। शब्दों का समय अनुमानित करते समय पंक्ति के आखिरी शब्द अब नहीं छूटते।"
+        ],
+        "pl": [
+          "Dokładniejsze teksty",
+          "Poprawiono rozpoznawanie duetów i chórków oraz wyróżnianie po przewinięciu. Symulacja czasu słów nie gubi końcówek wersów."
+        ],
+        "ru": [
+          "Точнее синхронизация текста",
+          "Улучшены распознавание дуэтов и бэк-вокала и подсветка после перемотки. При расчёте времени отдельных слов больше не теряются окончания строк."
+        ],
+        "uk": [
+          "Точніші тексти",
+          "Поліпшено розпізнавання дуетів і бек-вокалу та виділення після перемотування. Під час розрахунку часу слів більше не губляться кінцівки рядків."
+        ],
+        "th": [
+          "เนื้อเพลงแม่นยำขึ้น",
+          "ระบุเสียงร้องคู่และเสียงประสานได้ดีขึ้น ไฮไลต์ตามตำแหน่งที่เลื่อนไป แก้ปัญหาคำท้ายบรรทัดหายเมื่อจำลองเวลาทีละคำ"
+        ],
+        "tr": [
+          "Daha doğru şarkı sözleri",
+          "Düet ve geri vokal tanıma ile sarma sonrası vurgulama iyileşti. Sözcük süreleri tahmin edilirken satır sonları artık kaybolmuyor."
+        ]
+      }
+    },
+    {
+      "id": "navidrome",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "直接重命名 Navidrome 歌单",
+          "在歌单菜单中修改有权限编辑的歌单名称。新名称写回服务器，曲目顺序不变。"
+        ],
+        "en": [
+          "Rename Navidrome playlists",
+          "Rename an editable playlist from its menu. The new name syncs to the server without changing track order."
+        ],
+        "zh-Hant": [
+          "直接重新命名 Navidrome 播放列表",
+          "從選單更改有權編輯的播放列表名稱。新名稱會同步到伺服器，曲目順序不變。"
+        ],
+        "de": [
+          "Navidrome-Playlists umbenennen",
+          "Ändere den Namen einer bearbeitbaren Playlist im Menü. Der Server übernimmt ihn bei gleicher Titelreihenfolge."
+        ],
+        "fr": [
+          "Renommer une playlist Navidrome",
+          "Changez son nom depuis le menu si vous avez les droits. Le serveur conserve l’ordre des titres."
+        ],
+        "es-MX": [
+          "Cambia nombres en Navidrome",
+          "Usa el menú de una lista editable. El servidor guarda el nuevo nombre sin alterar el orden de las pistas."
+        ],
+        "pt-BR": [
+          "Renomeie playlists do Navidrome",
+          "Altere o nome no menu de uma playlist editável. O servidor mantém a ordem das faixas."
+        ],
+        "ja": [
+          "Navidrome のプレイリスト名を変更",
+          "編集可能なリストのメニューで名前を変えると、曲順を保ったままサーバに反映されます。"
+        ],
+        "ko": [
+          "Navidrome 플레이리스트 이름 변경",
+          "편집 가능한 목록의 메뉴에서 이름을 바꾸면 곡 순서가 유지된 채 서버에 반영됩니다."
+        ],
+        "ar": [
+          "تغيير أسماء قوائم Navidrome",
+          "غيّر الاسم من قائمة الخيارات إذا كان التعديل متاحًا. يحفظ الخادم الاسم مع بقاء ترتيب الأغاني."
+        ],
+        "hi": [
+          "Navidrome प्लेलिस्ट का नाम बदलें",
+          "अनुमति होने पर मेनू में नाम बदलें। सर्वर पर नया नाम सहेजा जाएगा और गानों का क्रम वही रहेगा।"
+        ],
+        "pl": [
+          "Zmiana nazw w Navidrome",
+          "Zmień nazwę edytowalnej playlisty w jej menu. Serwer zachowa kolejność utworów."
+        ],
+        "ru": [
+          "Переименование плейлистов Navidrome",
+          "Измените имя доступного для правки плейлиста в его меню. Сервер сохранит порядок треков."
+        ],
+        "uk": [
+          "Перейменування плейлістів Navidrome",
+          "Змініть назву доступного для редагування списку через меню. Сервер збереже порядок пісень."
+        ],
+        "th": [
+          "เปลี่ยนชื่อเพลย์ลิสต์ Navidrome",
+          "ใช้เมนูของเพลย์ลิสต์ที่แก้ไขได้ เซิร์ฟเวอร์จะบันทึกชื่อใหม่โดยคงลำดับเพลงเดิม"
+        ],
+        "tr": [
+          "Navidrome listelerini yeniden adlandırın",
+          "Düzenleyebildiğiniz listenin menüsünden adını değiştirin. Sunucu parça sırasını korur."
+        ]
+      }
+    },
+    {
+      "id": "scan",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "查找文件和更新曲库更快",
+          "Navidrome 支持时，歌曲详情和重复歌曲列表优先显示实际路径。启动时可请求快速扫描，增量核对失败时仍会完整检查。"
+        ],
+        "en": [
+          "Faster library updates and file lookup",
+          "When available, Navidrome paths appear in song details and duplicates. Request a quick scan at launch. A full check still runs if incremental sync fails."
+        ],
+        "zh-Hant": [
+          "更快找到檔案和更新資料庫",
+          "Navidrome 支援時，歌曲詳細資訊和重複歌曲列表會優先顯示實際路徑。啟動時可要求快速掃描，增量同步失敗時仍會完整檢查。"
+        ],
+        "de": [
+          "Schnellere Aktualisierung",
+          "Navidrome zeigt echte Pfade in Titeldetails und Duplikaten, falls verfügbar. Fordere beim Start einen Schnellscan an. Scheitert der Teilabgleich, folgt eine vollständige Prüfung."
+        ],
+        "fr": [
+          "Mise à jour accélérée",
+          "Navidrome affiche les chemins réels disponibles dans les détails et les doublons. Demandez une analyse rapide au démarrage. En cas d’échec du suivi des changements, la vérification reste complète."
+        ],
+        "es-MX": [
+          "Actualiza más rápido",
+          "Navidrome muestra rutas reales en los detalles y duplicados cuando están disponibles. Solicita un escaneo rápido al inicio. Si falla la actualización incremental, se revisa la biblioteca completa."
+        ],
+        "pt-BR": [
+          "Atualizações mais rápidas",
+          "O Navidrome mostra caminhos reais nos detalhes e nas duplicatas quando disponíveis. Solicite uma varredura rápida ao iniciar. Se a sincronização incremental falhar, a verificação será completa."
+        ],
+        "ja": [
+          "ライブラリの更新を高速化",
+          "Navidrome で取得できる場合は曲の詳細と重複曲に実際のパスを表示します。起動時に簡易スキャンを要求でき、差分同期に失敗すれば全体を確認します。"
+        ],
+        "ko": [
+          "더 빠른 보관함 업데이트",
+          "Navidrome이 제공하는 실제 경로를 곡 정보와 중복 곡에 표시합니다. 시작할 때 빠른 스캔을 요청할 수 있고 변경분 동기화가 실패하면 전체를 확인합니다."
+        ],
+        "ar": [
+          "تحديث أسرع للمكتبة",
+          "يعرض Navidrome المسار الفعلي عند توفره في تفاصيل الأغنية والمكررات. اطلب فحصًا سريعًا عند البدء. إذا فشلت مزامنة التغييرات يُجرى فحص كامل."
+        ],
+        "hi": [
+          "लाइब्रेरी जल्दी अपडेट करें",
+          "उपलब्ध होने पर Navidrome के असली पथ गाने के विवरण और डुप्लिकेट में दिखते हैं। शुरुआत में तेज़ स्कैन चुनें। बदलाव सिंक न होने पर पूरी जाँच होगी।"
+        ],
+        "pl": [
+          "Szybsza aktualizacja biblioteki",
+          "Ścieżki z Navidrome widać w szczegółach i duplikatach, jeśli są dostępne. Przy starcie można zlecić szybkie skanowanie. Błąd synchronizacji zmian uruchomi pełną kontrolę."
+        ],
+        "ru": [
+          "Быстрое обновление медиатеки",
+          "Доступные пути Navidrome видны в сведениях о песне и дубликатах. При запуске можно запросить быстрое сканирование. При сбое синхронизации изменений пройдёт полная проверка."
+        ],
+        "uk": [
+          "Швидше оновлення медіатеки",
+          "Доступні шляхи Navidrome видно у відомостях про пісню й дублікатах. Під час запуску можна запитати швидке сканування. У разі збою синхронізації змін відбудеться повна перевірка."
+        ],
+        "th": [
+          "อัปเดตคลังเร็วขึ้น",
+          "Navidrome แสดงเส้นทางจริงในรายละเอียดและรายการเพลงซ้ำเมื่อมีข้อมูล ขอให้สแกนด่วนตอนเปิดแอปได้ หากซิงค์เฉพาะส่วนที่เปลี่ยนไม่สำเร็จจะตรวจสอบทั้งหมด"
+        ],
+        "tr": [
+          "Daha hızlı arşiv güncellemesi",
+          "Varsa gerçek Navidrome yolları ayrıntılarda ve yinelenenlerde görünür. Açılışta hızlı tarama isteyin. Değişiklikler eşzamanlanamazsa tam denetim yapılır."
+        ]
+      }
+    },
+    {
+      "id": "books",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "跨设备续听有声书",
+          "Songloft 支持续听、编辑歌单和同步播放记录。Songloft 与 Audiobookshelf 可增量更新，连接时还能接收 Audiobookshelf 的变更。"
+        ],
+        "en": [
+          "Resume audiobooks across devices",
+          "Songloft supports resume, playlist edits and play history. Songloft and Audiobookshelf can sync changes incrementally. Audiobookshelf also sends live updates while connected."
+        ],
+        "zh-Hant": [
+          "跨裝置接續聆聽有聲書",
+          "Songloft 支援續聽、編輯播放列表及同步播放記錄。Songloft 與 Audiobookshelf 可增量更新，連線時還能接收 Audiobookshelf 的即時變更。"
+        ],
+        "de": [
+          "Hörbücher weiterhören",
+          "Songloft unterstützt Fortsetzen, Playlistbearbeitung und Hörverlauf. Songloft und Audiobookshelf gleichen Änderungen ab. Audiobookshelf meldet sie bei Verbindung auch live."
+        ],
+        "fr": [
+          "Reprendre un livre audio",
+          "Songloft gère la reprise, les playlists et l’historique. Songloft et Audiobookshelf synchronisent les changements. Audiobookshelf les transmet aussi en direct une fois connecté."
+        ],
+        "es-MX": [
+          "Retoma tus audiolibros",
+          "Songloft permite continuar, editar listas y sincronizar el historial. Songloft y Audiobookshelf actualizan los cambios. Audiobookshelf también los envía en vivo al conectarse."
+        ],
+        "pt-BR": [
+          "Retome audiolivros",
+          "O Songloft permite retomar, editar playlists e sincronizar o histórico. Songloft e Audiobookshelf atualizam as alterações. O Audiobookshelf também as envia em tempo real enquanto conectado."
+        ],
+        "ja": [
+          "オーディオブックの続きを聴く",
+          "Songloft で続きからの再生、プレイリストの編集、再生履歴の同期ができます。Songloft と Audiobookshelf は差分更新に対応し、Audiobookshelf は接続中に変更を随時通知します。"
+        ],
+        "ko": [
+          "오디오북 이어 듣기",
+          "Songloft에서 이어 듣기, 플레이리스트 편집과 기록 동기화를 지원합니다. Songloft와 Audiobookshelf는 변경분을 동기화하며 Audiobookshelf는 연결 중 실시간으로도 알려 줍니다."
+        ],
+        "ar": [
+          "متابعة الكتب الصوتية",
+          "يدعم Songloft الاستئناف وتعديل القوائم ومزامنة السجل. يحدّث Songloft وAudiobookshelf العناصر المتغيرة، ويرسل الأخير التغييرات مباشرة أثناء الاتصال."
+        ],
+        "hi": [
+          "ऑडियोबुक आगे सुनें",
+          "Songloft में वहीं से आगे सुनें, प्लेलिस्ट बदलें और इतिहास सिंक करें। Songloft और Audiobookshelf बदलाव सिंक करते हैं। कनेक्ट रहने पर Audiobookshelf लाइव अपडेट भी भेजता है।"
+        ],
+        "pl": [
+          "Wznawianie audiobooków",
+          "Songloft obsługuje wznawianie, edycję playlist i historię. Songloft i Audiobookshelf synchronizują zmiany, a połączony Audiobookshelf zgłasza je też na bieżąco."
+        ],
+        "ru": [
+          "Продолжайте слушать книги",
+          "Songloft поддерживает продолжение, правку плейлистов и историю. Songloft и Audiobookshelf синхронизируют изменения. При подключении Audiobookshelf сообщает о них сразу."
+        ],
+        "uk": [
+          "Продовжуйте слухати книжки",
+          "Songloft підтримує продовження, редагування списків та історію. Songloft і Audiobookshelf синхронізують зміни. Підключений Audiobookshelf сповіщає про них одразу."
+        ],
+        "th": [
+          "ฟังหนังสือเสียงต่อ",
+          "Songloft รองรับการฟังต่อ แก้ไขเพลย์ลิสต์ และซิงค์ประวัติ ทั้ง Songloft และ Audiobookshelf อัปเดตเฉพาะส่วนที่เปลี่ยนได้ และ Audiobookshelf ยังแจ้งการเปลี่ยนแปลงสดเมื่อเชื่อมต่อ"
+        ],
+        "tr": [
+          "Sesli kitaba devam edin",
+          "Songloft kaldığınız yerden dinlemeyi, liste düzenlemeyi ve geçmişi destekler. Songloft ve Audiobookshelf değişiklikleri eşzamanlar. Audiobookshelf bağlıyken anlık güncellemeler de gönderir."
+        ]
+      }
+    },
+    {
+      "id": "network",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "连接更多音乐源",
+          "局域网搜索可识别更多音乐和有声书服务及路径。更新了 SMB、SFTP 和 NFS 访问，阿里云盘可用 Client ID 和 Refresh Token 登录并自动续期。"
+        ],
+        "en": [
+          "More ways to connect",
+          "Discover more local music and audiobook services and paths. Updated SMB, SFTP and NFS access. Aliyun Drive supports a client ID and refresh token with automatic renewal."
+        ],
+        "zh-Hant": [
+          "連接更多音樂來源",
+          "區域網路搜尋能辨識更多音樂和有聲書服務及路徑。更新了 SMB、SFTP 和 NFS 存取。阿里雲盤可用 Client ID 和 Refresh Token 登入並自動續期。"
+        ],
+        "de": [
+          "Mehr Quellen verbinden",
+          "Die Netzwerksuche findet mehr Musik- und Hörbuchdienste samt Pfaden. SMB, SFTP und NFS wurden überarbeitet. Aliyun Drive erneuert die Anmeldung per Client-ID und Refresh-Token automatisch."
+        ],
+        "fr": [
+          "Accéder à plus de sources",
+          "La recherche locale détecte davantage de services audio et de chemins. Accès SMB, SFTP et NFS revu. Aliyun Drive renouvelle la session avec un identifiant client et un jeton de renouvellement."
+        ],
+        "es-MX": [
+          "Conecta más fuentes",
+          "Busca más servicios y rutas de música y audiolibros en tu red. Se actualizó el acceso SMB, SFTP y NFS. Aliyun Drive renueva la sesión con Client ID y Refresh Token."
+        ],
+        "pt-BR": [
+          "Conecte mais fontes",
+          "A busca local encontra mais serviços de música e audiolivros e seus caminhos. Acesso SMB, SFTP e NFS atualizado. O Aliyun Drive renova o acesso com Client ID e Refresh Token."
+        ],
+        "ja": [
+          "接続できる音源を拡充",
+          "ローカル検索で見つかる音楽や朗読のサービスとパスが増えました。SMB、SFTP、NFS の接続を更新し、Aliyun Drive ではクライアント ID と更新トークンで自動更新できます。"
+        ],
+        "ko": [
+          "더 많은 음원 연결",
+          "로컬 검색에서 더 많은 음악 및 오디오북 서비스와 경로를 찾습니다. SMB, SFTP, NFS 연결이 개선됐고 Aliyun Drive는 클라이언트 ID와 갱신 토큰으로 로그인을 자동 갱신합니다."
+        ],
+        "ar": [
+          "مصادر إضافية",
+          "يعثر البحث المحلي على مزيد من خدمات الموسيقى والكتب ومساراتها. حُدّث اتصال SMB وSFTP وNFS. يدعم Aliyun Drive التجديد التلقائي بمعرّف العميل ورمز التجديد."
+        ],
+        "hi": [
+          "और स्रोत जोड़ें",
+          "स्थानीय खोज में संगीत और किताबों की ज़्यादा सेवाएँ और पथ मिलते हैं। SMB, SFTP और NFS कनेक्शन अपडेट हुए हैं। Aliyun Drive पर Client ID और Refresh Token से लॉगिन अपने आप रिन्यू होता है।"
+        ],
+        "pl": [
+          "Więcej źródeł",
+          "Wyszukiwanie lokalne znajduje więcej usług muzycznych i książkowych oraz ich ścieżek. Zaktualizowano SMB, SFTP i NFS. Aliyun Drive odnawia dostęp za pomocą Client ID i Refresh Token."
+        ],
+        "ru": [
+          "Больше источников",
+          "Поиск в сети находит больше сервисов музыки и книг и пути к ним. Обновлён доступ по SMB, SFTP и NFS. Aliyun Drive продлевает сеанс с помощью Client ID и Refresh Token."
+        ],
+        "uk": [
+          "Більше джерел",
+          "Пошук у мережі знаходить більше сервісів музики й книжок та шляхів до них. Оновлено SMB, SFTP і NFS. Aliyun Drive поновлює сеанс за допомогою Client ID і Refresh Token."
+        ],
+        "th": [
+          "เชื่อมต่อแหล่งเสียงเพิ่มเติม",
+          "ค้นพบบริการเพลงและหนังสือเสียงพร้อมเส้นทางในเครือข่ายได้มากขึ้น ปรับปรุงการเข้าถึง SMB, SFTP และ NFS ส่วน Aliyun Drive ต่ออายุได้อัตโนมัติด้วย Client ID และ Refresh Token"
+        ],
+        "tr": [
+          "Daha fazla kaynağa bağlanın",
+          "Yerel arama daha fazla müzik ve kitap hizmetiyle yollarını bulur. SMB, SFTP ve NFS erişimi yenilendi. Aliyun Drive, Client ID ve Refresh Token ile oturumu otomatik yeniler."
+        ]
+      }
+    },
+    {
+      "id": "connect",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "从 Palveni Connect 添加音乐源",
+          "选择节点上可用的音乐服务，添加音乐源时会自动填入连接信息。"
+        ],
+        "en": [
+          "Add sources from Palveni Connect",
+          "Select a music service on a node to fill in the connection details automatically."
+        ],
+        "zh-Hant": [
+          "從 Palveni Connect 加入音樂來源",
+          "選取節點上可用的音樂服務，新增音樂來源時會自動填入連線資訊。"
+        ],
+        "de": [
+          "Quellen aus Palveni Connect",
+          "Wähle einen Musikdienst am Knoten, um Verbindungsdaten automatisch einzutragen."
+        ],
+        "fr": [
+          "Ajouter une source via Palveni Connect",
+          "Sélectionnez un service musical sur un nœud pour préremplir la connexion."
+        ],
+        "es-MX": [
+          "Agrega fuentes con Palveni Connect",
+          "Elige un servicio musical del nodo para llenar los datos de conexión."
+        ],
+        "pt-BR": [
+          "Adicione fontes pelo Palveni Connect",
+          "Escolha um serviço de música do nó para preencher os dados de conexão."
+        ],
+        "ja": [
+          "Palveni Connect から音源を追加",
+          "ノードの音楽サービスを選ぶと接続情報が自動入力されます。"
+        ],
+        "ko": [
+          "Palveni Connect에서 음원 추가",
+          "노드에서 음악 서비스를 선택하면 연결 정보가 자동으로 입력됩니다."
+        ],
+        "ar": [
+          "إضافة مصدر من Palveni Connect",
+          "اختر خدمة موسيقية على العقدة لتعبئة بيانات الاتصال تلقائيًا."
+        ],
+        "hi": [
+          "Palveni Connect से स्रोत जोड़ें",
+          "नोड पर संगीत सेवा चुनें और कनेक्शन का विवरण अपने आप भर जाएगा।"
+        ],
+        "pl": [
+          "Dodawanie z Palveni Connect",
+          "Wybierz usługę muzyczną węzła, by automatycznie wypełnić dane połączenia."
+        ],
+        "ru": [
+          "Источники из Palveni Connect",
+          "Выберите музыкальный сервис узла для автозаполнения параметров подключения."
+        ],
+        "uk": [
+          "Джерела з Palveni Connect",
+          "Виберіть музичний сервіс вузла для автоматичного заповнення даних з’єднання."
+        ],
+        "th": [
+          "เพิ่มแหล่งเสียงจาก Palveni Connect",
+          "เลือกบริการเพลงของโหนดเพื่อกรอกข้อมูลการเชื่อมต่ออัตโนมัติ"
+        ],
+        "tr": [
+          "Palveni Connect’ten kaynak ekleyin",
+          "Düğümdeki müzik hizmetini seçerek bağlantı bilgilerini otomatik doldurun."
+        ]
+      }
+    },
+    {
+      "id": "comments",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "自定义评论服务连接",
+          "为自建评论服务器设置认证方式和请求头，连接设置可随设备同步。"
+        ],
+        "en": [
+          "Connect to a custom comment server",
+          "Set up authentication and request headers. Connection settings can sync across devices."
+        ],
+        "zh-Hant": [
+          "自訂留言伺服器連線",
+          "可為自架留言伺服器設定驗證方式和請求標頭，並在裝置間同步連線設定。"
+        ],
+        "de": [
+          "Eigene Kommentarserver",
+          "Lege Anmeldung und Anfrageheader fest und synchronisiere die Einstellungen zwischen Geräten."
+        ],
+        "fr": [
+          "Serveurs de commentaires",
+          "Configurez l’authentification et les en-têtes puis synchronisez ces réglages entre appareils."
+        ],
+        "es-MX": [
+          "Servidores de comentarios",
+          "Configura autenticación y encabezados de solicitud y sincronízalos entre dispositivos."
+        ],
+        "pt-BR": [
+          "Servidores de comentários",
+          "Configure a autenticação e os cabeçalhos de solicitação e sincronize os ajustes entre dispositivos."
+        ],
+        "ja": [
+          "コメントサーバの設定",
+          "独自の認証方式とリクエストヘッダーを設定し、端末間で同期できます。"
+        ],
+        "ko": [
+          "댓글 서버 설정",
+          "인증 방식과 요청 헤더를 지정하고 기기 간에 동기화할 수 있습니다."
+        ],
+        "ar": [
+          "خوادم التعليقات",
+          "اضبط طريقة المصادقة وترويسات الطلب وزامن الإعدادات بين أجهزتك."
+        ],
+        "hi": [
+          "टिप्पणी सर्वर सेट करें",
+          "प्रमाणीकरण और अनुरोध हेडर सेट करके डिवाइसों के बीच सिंक करें।"
+        ],
+        "pl": [
+          "Serwery komentarzy",
+          "Ustaw uwierzytelnianie i nagłówki żądań. Ustawienia można synchronizować między urządzeniami."
+        ],
+        "ru": [
+          "Серверы комментариев",
+          "Настройте авторизацию и заголовки запросов с синхронизацией между устройствами."
+        ],
+        "uk": [
+          "Сервери коментарів",
+          "Налаштуйте автентифікацію й заголовки запитів із синхронізацією між пристроями."
+        ],
+        "th": [
+          "เซิร์ฟเวอร์ความคิดเห็น",
+          "ตั้งค่าการยืนยันตัวตนและส่วนหัวคำขอ แล้วซิงค์การตั้งค่าระหว่างอุปกรณ์"
+        ],
+        "tr": [
+          "Yorum sunucuları",
+          "Kimlik doğrulamayı ve istek başlıklarını ayarlayın, ayarları aygıtlar arasında eşzamanlayın."
+        ]
+      }
+    },
+    {
+      "id": "radio",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "149",
+      "text": {
+        "zh-Hans": [
+          "切换电台后正确显示曲名",
+          "改进 RadioTunes 换台重连和曲名刷新，减少上一台的曲名残留。"
+        ],
+        "en": [
+          "Track titles follow station changes",
+          "RadioTunes reconnects and refreshes the title more reliably when you change stations."
+        ],
+        "zh-Hant": [
+          "切換電台後正確顯示曲名",
+          "改善 RadioTunes 換台時的重新連線與曲名更新，減少顯示上一台曲名的情況。"
+        ],
+        "de": [
+          "Aktuelle Radiotitel",
+          "RadioTunes verbindet sich nach dem Senderwechsel zuverlässiger und aktualisiert den Titel."
+        ],
+        "fr": [
+          "Titres des radios à jour",
+          "Sur RadioTunes, la reconnexion et le titre suivent mieux les changements de station."
+        ],
+        "es-MX": [
+          "Títulos de radio al día",
+          "RadioTunes vuelve a conectarse y actualiza mejor el título al cambiar de estación."
+        ],
+        "pt-BR": [
+          "Títulos de rádio em dia",
+          "O RadioTunes se reconecta e atualiza o título com mais precisão ao trocar de estação."
+        ],
+        "ja": [
+          "ラジオの曲名を更新",
+          "RadioTunes の選局時に再接続と曲名の更新がより確実になりました。"
+        ],
+        "ko": [
+          "라디오 곡명 갱신",
+          "RadioTunes에서 채널을 바꿀 때 다시 연결하고 곡명을 갱신하는 동작이 개선됐습니다."
+        ],
+        "ar": [
+          "عناوين الراديو",
+          "أصبح RadioTunes يعيد الاتصال ويحدّث العنوان بدقة أكبر عند تغيير المحطة."
+        ],
+        "hi": [
+          "रेडियो के सही शीर्षक",
+          "RadioTunes में स्टेशन बदलने पर कनेक्शन और गाने का नाम ज़्यादा भरोसेमंद ढंग से अपडेट होते हैं।"
+        ],
+        "pl": [
+          "Aktualne tytuły w radiu",
+          "RadioTunes sprawniej wznawia połączenie i odświeża tytuł po zmianie stacji."
+        ],
+        "ru": [
+          "Актуальные названия в радио",
+          "При смене станции RadioTunes надёжнее восстанавливает связь и обновляет название песни."
+        ],
+        "uk": [
+          "Назви пісень на радіо",
+          "Під час зміни станції RadioTunes надійніше відновлює з’єднання й оновлює назву пісні."
+        ],
+        "th": [
+          "ชื่อเพลงวิทยุตรงกับสถานี",
+          "RadioTunes เชื่อมต่อใหม่และอัปเดตชื่อเพลงได้ดีขึ้นเมื่อเปลี่ยนสถานี"
+        ],
+        "tr": [
+          "Radyoda güncel parça adı",
+          "İstasyon değişince RadioTunes daha güvenilir biçimde yeniden bağlanır ve adı günceller."
+        ]
+      }
+    },
+    {
+      "id": "audio",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "音频输出与音轨信息",
+          "切换输出设备后，高保真直通模式下的均衡器设置能正常生效。远程裸 AV3A 音轨补上时长和码率。改善了较早系统上识别 DSD 输出格式的兼容性。"
+        ],
+        "en": [
+          "Audio output and track details",
+          "EQ changes take effect after switching outputs in hi-fi passthrough. Remote raw AV3A tracks now show duration and bitrate. DSD output detection works better on older systems."
+        ],
+        "zh-Hant": [
+          "音訊輸出和音軌資訊",
+          "切換輸出裝置後，高傳真直通模式下的等化器設定能正常生效。遠端原始 AV3A 音軌補上長度和位元率。改善了較舊系統辨識 DSD 輸出格式的相容性。"
+        ],
+        "de": [
+          "Audioausgabe und Titeldetails",
+          "Nach einem Ausgabegerätewechsel greift der EQ im Hi-Fi-Direktmodus. Entfernte AV3A-Rohdaten zeigen Dauer und Bitrate. Die DSD-Ausgabe wird auf älteren Systemen besser erkannt."
+        ],
+        "fr": [
+          "Sortie audio et pistes",
+          "En mode Hi-Fi direct, l’égaliseur réagit après un changement de sortie. Les pistes AV3A brutes distantes affichent durée et débit. La détection de la sortie DSD est plus fiable sur les anciens systèmes."
+        ],
+        "es-MX": [
+          "Salida y datos de audio",
+          "El ecualizador responde al cambiar de salida en modo directo de alta fidelidad. Las pistas AV3A sin contenedor remotas muestran duración y tasa de bits. Mejora la detección de salida DSD en sistemas anteriores."
+        ],
+        "pt-BR": [
+          "Saída e dados de áudio",
+          "O equalizador responde após a troca de saída no modo direto de alta fidelidade. Faixas AV3A remotas sem contêiner mostram duração e taxa de bits. A detecção da saída DSD melhorou em sistemas anteriores."
+        ],
+        "ja": [
+          "音声出力と曲の情報",
+          "ハイファイ直接出力で出力先を変えた後もイコライザが反映されます。リモートの AV3A 生音声に長さとビットレートを表示します。旧システムでの DSD 出力形式の判定も改善しました。"
+        ],
+        "ko": [
+          "오디오 출력과 트랙 정보",
+          "고음질 직접 출력에서 기기를 바꾼 뒤에도 이퀄라이저가 적용됩니다. 원격 AV3A 원시 트랙의 길이와 비트 전송률도 표시합니다. 이전 시스템에서 DSD 출력 형식 감지를 개선했습니다."
+        ],
+        "ar": [
+          "الإخراج وتفاصيل الصوت",
+          "يعمل المعادل بعد تغيير جهاز الإخراج في الوضع المباشر عالي الدقة. تظهر مدة مسارات AV3A الخام البعيدة ومعدل البت. تحسّن اكتشاف صيغة إخراج DSD على الأنظمة الأقدم."
+        ],
+        "hi": [
+          "ऑडियो आउटपुट और ट्रैक",
+          "हाई-फ़ाई डायरेक्ट मोड में आउटपुट बदलने के बाद भी इक्वलाइज़र काम करता है। रिमोट रॉ AV3A ट्रैक की अवधि और बिटरेट भी दिखती है। पुराने सिस्टम पर DSD आउटपुट की पहचान बेहतर हुई है।"
+        ],
+        "pl": [
+          "Wyjście i dane nagrania",
+          "Korektor reaguje po zmianie wyjścia w trybie bezpośrednim Hi-Fi. Zdalne surowe ścieżki AV3A pokazują czas i przepływność. Ulepszono wykrywanie wyjścia DSD w starszych systemach."
+        ],
+        "ru": [
+          "Выход и сведения о треке",
+          "При смене выхода в прямом режиме Hi-Fi применяется эквалайзер. Для удалённых дорожек AV3A без контейнера видны длительность и битрейт. Улучшено определение формата вывода DSD в старых системах."
+        ],
+        "uk": [
+          "Вихід і дані доріжок",
+          "Після зміни виходу в прямому режимі Hi-Fi діє еквалайзер. Для віддалених доріжок AV3A без контейнера видно тривалість і бітрейт. Поліпшено визначення формату виведення DSD у старіших системах."
+        ],
+        "th": [
+          "เอาต์พุตและข้อมูลเสียง",
+          "อีควอไลเซอร์ทำงานหลังเปลี่ยนเอาต์พุตในโหมดส่งตรง Hi-Fi แทร็ก AV3A ดิบระยะไกลแสดงความยาวและบิตเรต ตรวจจับรูปแบบเอาต์พุต DSD บนระบบรุ่นเก่าได้ดีขึ้น"
+        ],
+        "tr": [
+          "Ses çıkışı ve parça bilgisi",
+          "Doğrudan Hi-Fi modunda çıkış değiştikten sonra ekolayzır çalışır. Uzaktaki ham AV3A parçalarında süre ve bit hızı görünür. Eski sistemlerde DSD çıkış biçimi algılama iyileştirildi."
+        ]
+      }
+    },
+    {
+      "id": "duplicates",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "149",
+      "text": {
+        "zh-Hans": [
+          "重扫后减少重复曲目",
+          "重新扫描目录时，同一整轨文件的重复 CUE 分轨会合并，避免同一首歌出现多次。"
+        ],
+        "en": [
+          "Fewer duplicates on rescan",
+          "Rescanning a folder merges duplicate CUE entries for tracks in the same album image."
+        ],
+        "zh-Hant": [
+          "重新掃描時減少重複曲目",
+          "重新掃描目錄時，會合併同一整軌檔案的重複 CUE 分軌，避免重複加入歌曲。"
+        ],
+        "de": [
+          "Weniger doppelte Titel",
+          "Beim erneuten Ordnerscan werden doppelte CUE-Einträge desselben Albumabbilds zusammengeführt."
+        ],
+        "fr": [
+          "Moins de doublons",
+          "Une nouvelle analyse du dossier regroupe les entrées CUE en double d’un même fichier d’album."
+        ],
+        "es-MX": [
+          "Menos duplicados",
+          "Al volver a escanear una carpeta se combinan entradas CUE repetidas para el mismo archivo de álbum."
+        ],
+        "pt-BR": [
+          "Menos duplicatas",
+          "Ao verificar a pasta de novo, entradas CUE repetidas do mesmo arquivo de álbum são unificadas."
+        ],
+        "ja": [
+          "再スキャン時の重複を削減",
+          "フォルダを再スキャンすると、同じアルバムファイルを指す重複した CUE 項目がまとまります。"
+        ],
+        "ko": [
+          "다시 스캔할 때 중복 감소",
+          "폴더를 다시 스캔하면 같은 앨범 파일을 가리키는 중복 CUE 항목을 합칩니다."
+        ],
+        "ar": [
+          "مكررات أقل",
+          "يدمج فحص المجلد مجددًا إدخالات CUE المكررة لملف الألبوم نفسه."
+        ],
+        "hi": [
+          "कम डुप्लिकेट",
+          "फ़ोल्डर को फिर स्कैन करने पर एक ही एल्बम फ़ाइल की दोहराई गई CUE प्रविष्टियाँ मिल जाती हैं।"
+        ],
+        "pl": [
+          "Mniej duplikatów",
+          "Ponowne skanowanie folderu scala powtórzone wpisy CUE dla tego samego pliku albumu."
+        ],
+        "ru": [
+          "Меньше дубликатов",
+          "При повторном сканировании папки объединяются повторные записи CUE для одного файла альбома."
+        ],
+        "uk": [
+          "Менше дублікатів",
+          "Повторне сканування папки об’єднує дублікати записів CUE для одного файлу альбому."
+        ],
+        "th": [
+          "ลดเพลงซ้ำ",
+          "การสแกนโฟลเดอร์อีกครั้งจะรวมรายการ CUE ซ้ำของไฟล์อัลบั้มเดียวกัน"
+        ],
+        "tr": [
+          "Daha az yinelenen parça",
+          "Klasör yeniden tarandığında aynı albüm dosyasının yinelenen CUE kayıtları birleştirilir."
+        ]
+      }
+    },
+    {
+      "id": "library",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "大曲库启动和滚动更顺畅",
+          "先恢复当前曲目附近的队列，再补齐其余内容。减少离线下载、歌单同步和快速滚动时的停顿。听书来源分别显示书籍和章节数，电台订阅可展开全部频道或直接退订。"
+        ],
+        "en": [
+          "Smoother startup and scrolling",
+          "The queue near the current song loads first. Downloads and playlist sync cause fewer stalls. See book and chapter counts separately and expand or cancel radio subscriptions."
+        ],
+        "zh-Hant": [
+          "大型資料庫啟動和捲動更順暢",
+          "先載入目前曲目前後的佇列，再補齊其餘內容。減少離線下載、播放列表同步與快速捲動時的停頓。有聲書來源分別顯示書籍與章節數，電台訂閱可展開所有頻道或直接退訂。"
+        ],
+        "de": [
+          "Flüssiger starten und scrollen",
+          "Die Warteschlange nahe dem aktuellen Titel lädt zuerst. Downloads und Playlists blockieren seltener. Buch- und Kapitelzahlen sind getrennt. Radioabos lassen sich aufklappen oder kündigen."
+        ],
+        "fr": [
+          "Démarrage et défilement plus fluides",
+          "La file se charge autour du titre actuel. Les téléchargements et les playlists ralentissent moins l’affichage. Livres et chapitres ont des compteurs distincts. Dépliez ou résiliez un abonnement radio."
+        ],
+        "es-MX": [
+          "Inicio y desplazamiento más fluidos",
+          "La cola carga primero las pistas cercanas a la actual. Descargas y listas causan menos pausas. Se cuentan libros y capítulos por separado. Expande o cancela suscripciones de radio."
+        ],
+        "pt-BR": [
+          "Início e rolagem mais fluidos",
+          "A fila carrega primeiro as faixas próximas da atual. Downloads e playlists causam menos pausas. Livros e capítulos têm contagens separadas. Expanda ou cancele assinaturas de rádio."
+        ],
+        "ja": [
+          "起動やスクロールがスムーズに",
+          "キューは再生中の曲の前後から読み込み、ダウンロードや同期時の待ち時間を短縮します。本と章の数は別々に表示され、ラジオ購読は展開や解除ができます。"
+        ],
+        "ko": [
+          "한결 부드러운 시작과 스크롤",
+          "대기열은 현재 곡 주변부터 불러옵니다. 다운로드와 동기화 중 멈춤이 줄었습니다. 책과 챕터 수를 따로 보고 라디오 구독을 펼치거나 해지할 수 있습니다."
+        ],
+        "ar": [
+          "بدء وتمرير أكثر سلاسة",
+          "يُحمّل ما يجاور الأغنية الحالية أولًا. قلّت التوقفات عند التنزيل والمزامنة. يظهر عدد الكتب والفصول منفصلًا ويمكن توسيع اشتراكات الراديو أو إلغاؤها."
+        ],
+        "hi": [
+          "तेज़ शुरुआत और आसान स्क्रोलिंग",
+          "पहले मौजूदा गाने के पास की कतार लोड होती है। डाउनलोड और सिंक में कम रुकावट होती है। किताबें और अध्याय अलग गिने जाते हैं। रेडियो सदस्यताएँ खोलें या रद्द करें।"
+        ],
+        "pl": [
+          "Płynniejszy start i przewijanie",
+          "Najpierw wczytują się sąsiednie utwory. Pobieranie i synchronizacja rzadziej spowalniają widok. Książki i rozdziały mają osobne liczniki. Rozwiń lub anuluj subskrypcję radia."
+        ],
+        "ru": [
+          "Плавнее запуск и прокрутка",
+          "Сначала загружаются соседние треки очереди. Загрузки и синхронизация реже мешают прокрутке. Книги и главы считаются отдельно. Подписки на радио можно раскрыть или отменить."
+        ],
+        "uk": [
+          "Плавніший запуск і прокручування",
+          "Спочатку завантажуються сусідні пісні черги. Завантаження й синхронізація рідше заважають перегляду. Книжки й розділи рахуються окремо. Підписки на радіо можна розгорнути чи скасувати."
+        ],
+        "th": [
+          "เปิดและเลื่อนดูได้ลื่นขึ้น",
+          "โหลดคิวใกล้เพลงปัจจุบันก่อน ลดการสะดุดขณะดาวน์โหลดและซิงค์ แยกจำนวนหนังสือและบท ขยายหรือยกเลิกการสมัครวิทยุได้"
+        ],
+        "tr": [
+          "Daha akıcı açılış ve kaydırma",
+          "Kuyruk önce geçerli parçanın çevresini yükler. İndirme ve eşzamanlama daha az takılır. Kitap ve bölüm sayıları ayrı görünür. Radyo aboneliklerini genişletin veya iptal edin."
+        ]
+      }
+    },
+    {
+      "id": "access",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "更清楚的播放反馈",
+          "旁白可读出迷你播放器的艺人、下载状态和播放错误。调整播放页和 CarPlay 布局时，浮动预览会为开关让出空间。"
+        ],
+        "en": [
+          "Clearer playback feedback",
+          "VoiceOver reads artists, download status and errors in the mini player. Player and CarPlay previews leave room for settings."
+        ],
+        "zh-Hant": [
+          "更清楚的播放回饋",
+          "旁白能讀出迷你播放器的藝人、下載狀態和播放錯誤。調整播放頁和 CarPlay 佈局時，浮動預覽會為開關留出空間。"
+        ],
+        "de": [
+          "Klarere Rückmeldungen",
+          "VoiceOver liest Interpret, Downloadstatus und Fehler im Miniplayer vor. Vorschauen lassen Schalter in Player und CarPlay frei."
+        ],
+        "fr": [
+          "Lecture plus accessible",
+          "VoiceOver lit l’artiste, les téléchargements et les erreurs du mini-lecteur. Les aperçus du lecteur et de CarPlay dégagent les commandes."
+        ],
+        "es-MX": [
+          "Reproductor más accesible",
+          "VoiceOver lee artista, estado de descarga y errores del minirreproductor. Las vistas previas del reproductor y CarPlay dejan espacio para los controles."
+        ],
+        "pt-BR": [
+          "Player mais acessível",
+          "O VoiceOver lê artista, status do download e erros no miniplayer. As prévias do player e do CarPlay deixam os controles livres."
+        ],
+        "ja": [
+          "再生状態がわかりやすく",
+          "VoiceOver がミニプレーヤーのアーティスト、ダウンロード状況、エラーを読み上げます。再生画面と CarPlay のプレビューが設定に重なりにくくなりました。"
+        ],
+        "ko": [
+          "재생 상태 안내 개선",
+          "VoiceOver가 미니 플레이어의 아티스트, 다운로드 상태와 오류를 읽습니다. 플레이어 및 CarPlay 미리 보기가 설정을 가리지 않도록 공간을 확보합니다."
+        ],
+        "ar": [
+          "إرشادات تشغيل أوضح",
+          "يقرأ VoiceOver اسم الفنان وحالة التنزيل والأخطاء في المشغل المصغر. تترك معاينات المشغل وCarPlay مساحة للمفاتيح."
+        ],
+        "hi": [
+          "प्लेबैक की साफ़ जानकारी",
+          "VoiceOver मिनी प्लेयर में कलाकार, डाउनलोड की स्थिति और त्रुटियाँ पढ़ता है। प्लेयर और CarPlay प्रीव्यू में स्विच के लिए जगह बचती है।"
+        ],
+        "pl": [
+          "Czytelniejsze informacje",
+          "VoiceOver czyta wykonawcę, stan pobierania i błędy w miniodtwarzaczu. Podglądy odtwarzacza i CarPlay zostawiają miejsce na przełączniki."
+        ],
+        "ru": [
+          "Удобнее управлять плеером",
+          "VoiceOver читает исполнителя, статус загрузки и ошибки мини-плеера. Предпросмотр плеера и CarPlay оставляет место для переключателей."
+        ],
+        "uk": [
+          "Зручніше керування",
+          "VoiceOver читає виконавця, стан завантаження й помилки мініпрогравача. Перегляд програвача й CarPlay залишає місце для перемикачів."
+        ],
+        "th": [
+          "ข้อมูลการเล่นชัดขึ้น",
+          "VoiceOver อ่านศิลปิน สถานะดาวน์โหลด และข้อผิดพลาดในเครื่องเล่นย่อ ตัวอย่างเครื่องเล่นและ CarPlay เว้นพื้นที่ให้สวิตช์"
+        ],
+        "tr": [
+          "Daha anlaşılır oynatıcı",
+          "VoiceOver mini oynatıcıda sanatçıyı, indirme durumunu ve hataları okur. Oynatıcı ve CarPlay önizlemeleri anahtarlara yer bırakır."
+        ]
+      }
+    },
+    {
+      "id": "about",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "离线查看更新历史",
+          "在设置的「关于」中按版本和构建号查看本机平台的变化，也可找到反馈、诊断与开源许可。"
+        ],
+        "en": [
+          "Read update history offline",
+          "Find changes for your platform by version and build in Settings → About, along with feedback, diagnostics and licenses."
+        ],
+        "zh-Hant": [
+          "離線查看更新記錄",
+          "前往設定中的「關於」，依版本和建置編號查看本平台的變更、意見回饋、診斷及開放原始碼授權。"
+        ],
+        "de": [
+          "Updates offline nachlesen",
+          "Unter Einstellungen → Info findest du Neuerungen nach Version und Build, Feedback, Diagnose und Lizenzen."
+        ],
+        "fr": [
+          "Historique hors ligne",
+          "Dans Réglages → À propos, consultez les changements par version et build, les diagnostics, les avis et les licences."
+        ],
+        "es-MX": [
+          "Historial sin conexión",
+          "En Configuración → Información consulta cambios por versión y compilación, comentarios, diagnóstico y licencias."
+        ],
+        "pt-BR": [
+          "Histórico offline",
+          "Em Ajustes → Sobre, veja novidades por versão e compilação, feedback, diagnósticos e licenças."
+        ],
+        "ja": [
+          "更新履歴をオフラインで確認",
+          "設定の情報ページでバージョンやビルド別の変更、フィードバック、診断、ライセンスを確認できます。"
+        ],
+        "ko": [
+          "오프라인 업데이트 내역",
+          "설정의 정보에서 버전과 빌드별 변경 내용, 피드백, 진단, 라이선스를 확인하세요."
+        ],
+        "ar": [
+          "سجل التحديثات دون اتصال",
+          "في «حول» ضمن الإعدادات تجد التغييرات حسب الإصدار والبنية والملاحظات والتشخيص والتراخيص."
+        ],
+        "hi": [
+          "अपडेट इतिहास ऑफ़लाइन देखें",
+          "सेटिंग्ज़ के परिचय में वर्शन और बिल्ड के बदलाव, फ़ीडबैक, जाँच और लाइसेंस देखें।"
+        ],
+        "pl": [
+          "Historia zmian offline",
+          "W ustawieniach znajdziesz zmiany według wersji i kompilacji, opinie, diagnostykę i licencje."
+        ],
+        "ru": [
+          "История обновлений без сети",
+          "В настройках приложения доступны изменения по версиям и сборкам, обратная связь, диагностика и лицензии."
+        ],
+        "uk": [
+          "Історія оновлень без мережі",
+          "У параметрах доступні зміни за версіями й збірками, відгуки, діагностика та ліцензії."
+        ],
+        "th": [
+          "ดูประวัติอัปเดตแบบออฟไลน์",
+          "ในการตั้งค่า → เกี่ยวกับ ดูการเปลี่ยนแปลงตามเวอร์ชันและบิลด์ ส่งความคิดเห็น และดูการวินิจฉัยกับใบอนุญาต"
+        ],
+        "tr": [
+          "Çevrimdışı güncelleme geçmişi",
+          "Ayarlar → Hakkında bölümünde sürüm ve yapı değişikliklerini, geri bildirimi, tanıları ve lisansları bulun."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "在全库搜索中点一位常听歌手，切换标签再返回，检查结果是否按设置保留或清空。长按歌单分组，拖动后点「完成」，重开后顺序应保留。播放带和声的歌，长按下一首再松开，应从新位置继续且歌词跟上。若出现错行、误切歌或排序丢失，请反馈机型、系统、音源、时间点和操作步骤。",
+      "en": "Tap an artist in Search. Switch tabs and return with each search option. Drag a playlist group, tap Done and reopen to check the order. Hold Next on a duet and release. Playback and lyrics should resume together at the new position. Report lost order, skipped tracks or timing errors with device, OS, source, timestamp and steps.",
+      "zh-Hant": "在搜尋頁點選常聽的歌手，切換分頁再返回，分別驗證保留和清空。按住播放列表群組，拖移後點「完成」，重新開啟後順序應保留。播放有和聲的歌，按住下一首再放開，應從新位置繼續，歌詞也要跟上。若出現錯行、誤切歌或順序遺失，請提供機型、系統、音源、時間點和步驟。",
+      "de": "Teste beide Suchoptionen beim Tabwechsel. Verschiebe eine Playlistgruppe und öffne die Liste erneut. Die Reihenfolge sollte bleiben. Halte bei einem Duett „Weiter“ gedrückt. Nach dem Loslassen sollten Text und Ton synchron sein. Melde Abweichungen oder Titelsprünge mit Gerät, System, Quelle, Zeitpunkt und Schritten.",
+      "fr": "Testez les deux options de recherche en changeant d’onglet. Déplacez un groupe et vérifiez son ordre à la réouverture. Sur un duo, maintenez Suivant puis relâchez. Les paroles doivent suivre la lecture. Signalez les décalages, sauts ou pertes d’ordre avec appareil, système, source, instant et étapes.",
+      "es-MX": "Prueba ambas opciones de búsqueda al cambiar de pestaña. Mueve un grupo y verifica el orden al abrir de nuevo. Mantén pulsado Siguiente en un dúo y suelta. La letra debe seguir al audio. Si hay saltos, desfase o cambios de orden, indica dispositivo, sistema, fuente, minuto y pasos.",
+      "pt-BR": "Teste as duas opções de busca ao trocar de aba. Mova um grupo e confira a ordem ao reabrir. Em um dueto, mantenha Próxima pressionado e solte. A letra deve acompanhar o áudio. Informe saltos, atrasos ou perda da ordem com aparelho, sistema, fonte, posição e passos.",
+      "ja": "検索の両方の設定でタブを切り替えて戻ってください。グループを並べ替え、開き直して順序を確認します。デュエット曲で次の曲ボタンを長押しして離し、移動先で歌詞と音声が合うか確認してください。順序の乱れ、曲飛び、ずれがあれば機種、OS、音源、再生位置、手順をお知らせください。",
+      "ko": "검색 옵션을 각각 선택해 탭을 바꿨다 돌아오세요. 그룹을 옮기고 다시 열어 순서가 유지되는지 확인하세요. 듀엣 곡에서 다음 곡 버튼을 길게 눌렀다 놓으면 이동한 위치에서 가사와 소리가 맞아야 합니다. 순서가 바뀌거나 곡이 넘어가거나 가사가 어긋나면 기기, OS, 음원, 재생 위치와 단계를 알려 주세요.",
+      "ar": "جرّب خياري البحث عند تبديل التبويبات. انقل مجموعة ثم افتحها مجددًا وتأكد من بقاء الترتيب. اضغط مطولًا على التالي في أغنية ثنائية ثم اتركه. يجب أن تتوافق الكلمات مع الصوت. أبلغ عن أي قفز أو تأخر أو تغير في الترتيب مع الجهاز والنظام والمصدر والتوقيت والخطوات.",
+      "hi": "टैब बदलकर खोज के दोनों विकल्प जाँचें। समूह को खिसकाकर फिर खोलें और क्रम जाँचें। युगल गीत पर अगला बटन दबाकर रखें और छोड़ें। बोल और आवाज़ साथ चलने चाहिए। गाना बदलने, समय या क्रम की गड़बड़ी पर डिवाइस, सिस्टम, स्रोत, समय और चरण बताएँ।",
+      "pl": "Sprawdź oba ustawienia wyszukiwania przy zmianie kart. Przesuń grupę i po powrocie sprawdź kolejność. Przytrzymaj i puść Dalej podczas duetu. Tekst powinien nadążać za muzyką. Zgłoś skoki, opóźnienia lub zmianę kolejności, podając urządzenie, system, źródło, czas i kroki.",
+      "ru": "Проверьте оба режима поиска при смене вкладки. Переместите группу и откройте список снова. Порядок должен сохраниться. На дуэте удерживайте и отпустите «Далее». Текст должен совпасть со звуком. При сбоях укажите устройство, ОС, источник, время и шаги.",
+      "uk": "Перевірте обидва режими пошуку при зміні вкладок. Перемістіть групу й відкрийте список знову. Порядок має зберегтися. Під час дуету утримуйте й відпустіть «Далі». Текст має збігатися зі звуком. При збоях укажіть пристрій, ОС, джерело, час і кроки.",
+      "th": "ลองตั้งค่าค้นหาทั้งสองแบบแล้วสลับแท็บ ย้ายกลุ่มและเปิดใหม่เพื่อตรวจว่าลำดับยังอยู่ เมื่อเล่นเพลงคู่ให้กดถัดไปค้างแล้วปล่อย เนื้อเพลงควรตรงกับเสียง หากเพลงข้าม เวลาไม่ตรง หรือลำดับเปลี่ยน โปรดระบุอุปกรณ์ ระบบ แหล่งเสียง เวลา และขั้นตอน",
+      "tr": "Sekme değiştirerek iki arama seçeneğini deneyin. Grubu taşıyıp yeniden açın. Sıra korunmalı. Bir düette Sonraki’ni basılı tutup bırakın. Sözler sesle birlikte ilerlemeli. Atlama, kayma veya sıra değişikliğini aygıt, sistem, kaynak, konum ve adımlarla bildirin."
+    },
+    "MAC_OS": {
+      "zh-Hans": "播放有逐字歌词的歌曲，缩窄窗口后切换封面与歌词，拉宽后应恢复双栏。双击歌单应只打开页面。若使用 Navidrome，请重命名可编辑的测试歌单并刷新，服务器名称应一致且顺序不变。若有遮挡、误播或不同步，请反馈系统版本、窗口大小、服务器版本和操作步骤。",
+      "en": "Narrow the player, switch between artwork and lyrics, then widen it. Both panes should return. Double-click a playlist. It should open without playing. If using Navidrome, rename a test playlist and refresh. The name should match on the server with no reordering. Report overlap, unintended playback or sync issues with macOS, window size, server version and steps.",
+      "zh-Hant": "播放有逐字歌詞的歌曲，縮窄視窗後切換封面與歌詞，拉寬後應恢復雙欄。按兩下播放列表應只開啟頁面。若使用 Navidrome，請重新命名可編輯的測試播放列表再重新整理，伺服器名稱應一致且順序不變。若有遮擋、誤播或不同步，請提供系統版本、視窗大小、伺服器版本和步驟。",
+      "de": "Verkleinere das Fenster, wechsle zwischen Cover und Text und ziehe es wieder breit. Beide Spalten sollten erscheinen. Ein Doppelklick soll nur die Playlist öffnen. Benenne in Navidrome eine Testliste um und aktualisiere sie. Prüfe Namen und Reihenfolge. Melde Überlagerungen, Fehlstarts oder Abweichungen mit macOS, Fenstergröße, Serverversion und Schritten.",
+      "fr": "Rétrécissez la fenêtre, alternez pochette et paroles puis agrandissez-la. Les deux colonnes doivent revenir. Un double-clic doit juste ouvrir la playlist. Sur Navidrome, renommez une liste de test et actualisez. Vérifiez le nom et l’ordre. Signalez chevauchements, lectures imprévues ou écarts avec macOS, taille de fenêtre, serveur et étapes.",
+      "es-MX": "Reduce la ventana, alterna portada y letra y vuelve a ampliarla. Deben regresar ambas columnas. Un doble clic solo debe abrir la lista. En Navidrome renombra una lista de prueba y actualiza. Verifica nombre y orden. Reporta elementos tapados, reproducción imprevista o diferencias con macOS, tamaño, versión del servidor y pasos.",
+      "pt-BR": "Estreite a janela, alterne capa e letra e amplie de novo. As duas colunas devem voltar. Um clique duplo deve só abrir a playlist. No Navidrome, renomeie uma lista de teste e atualize. Confira nome e ordem. Relate sobreposições, reprodução inesperada ou diferenças com macOS, tamanho da janela, versão do servidor e passos.",
+      "ja": "ウインドウを狭くしてジャケットと歌詞を切り替え、広げると2列に戻ることを確認してください。ダブルクリックではリストだけが開きます。Navidrome でテスト用リストの名前を変え、更新して名前と曲順を確認してください。表示の重なり、誤再生、同期のずれがあれば macOS、ウインドウサイズ、サーバのバージョン、手順をお知らせください。",
+      "ko": "창을 좁혀 표지와 가사를 전환하고 넓히면 두 열이 다시 나타나야 합니다. 이중 클릭은 목록만 열어야 합니다. Navidrome에서 테스트 목록 이름을 바꾸고 새로 고쳐 이름과 순서를 확인하세요. 겹침, 잘못된 재생이나 동기화 오류가 있으면 macOS, 창 크기, 서버 버전과 단계를 알려 주세요.",
+      "ar": "ضيّق النافذة وبدّل بين الغلاف والكلمات ثم وسّعها. يجب أن يعود العمودان وأن تفتح النقرة المزدوجة القائمة فقط. في Navidrome غيّر اسم قائمة تجريبية وحدّثها وتحقق من الاسم والترتيب. أبلغ عن التداخل أو التشغيل غير المقصود أو اختلاف المزامنة مع إصدار macOS وحجم النافذة وإصدار الخادم والخطوات.",
+      "hi": "विंडो छोटी करके कवर और बोल बदलें। चौड़ा करने पर दोनों कॉलम लौटने चाहिए। डबल-क्लिक से सिर्फ़ सूची खुले। Navidrome में टेस्ट सूची का नाम बदलकर रीफ़्रेश करें और नाम व क्रम जाँचें। ओवरलैप, अनचाहे प्लेबैक या सिंक की गड़बड़ी पर macOS, विंडो का आकार, सर्वर वर्शन और चरण बताएँ।",
+      "pl": "Zwęź okno, przełącz okładkę i tekst, a następnie poszerz okno. Obie kolumny powinny wrócić. Dwuklik ma tylko otwierać playlistę. W Navidrome zmień nazwę listy testowej i odśwież. Sprawdź nazwę i kolejność. Zgłoś nakładanie się elementów, błędne odtwarzanie lub rozbieżności z wersją macOS, rozmiarem okna, wersją serwera i krokami.",
+      "ru": "Сузьте окно, переключите обложку и текст, затем расширьте окно. Обе колонки должны вернуться. Двойной щелчок должен только открыть плейлист. В Navidrome переименуйте тестовый список и обновите его. Проверьте имя и порядок. При перекрытиях, случайном запуске или расхождениях укажите macOS, размер окна, версию сервера и шаги.",
+      "uk": "Звузьте вікно, перемкніть обкладинку й текст, потім розширте вікно. Обидва стовпці мають повернутися. Подвійне клацання має лише відкривати список. У Navidrome перейменуйте тестовий список і оновіть його. Перевірте назву й порядок. У разі перекриття, випадкового запуску чи розбіжностей укажіть macOS, розмір вікна, версію сервера й кроки.",
+      "th": "ย่อหน้าต่าง สลับภาพปกกับเนื้อเพลงแล้วขยาย ทั้งสองคอลัมน์ควรกลับมา ดับเบิลคลิกควรเปิดแค่รายการ เปลี่ยนชื่อรายการทดสอบใน Navidrome แล้วรีเฟรชเพื่อตรวจชื่อและลำดับ หากมีการซ้อนทับ เล่นเอง หรือซิงค์ไม่ตรง โปรดแจ้ง macOS ขนาดหน้าต่าง เวอร์ชันเซิร์ฟเวอร์และขั้นตอน",
+      "tr": "Pencereyi daraltın, kapakla sözler arasında geçip genişletin. İki sütun da geri gelmeli. Çift tıklama yalnızca listeyi açmalı. Navidrome’da deneme listesinin adını değiştirip yenileyin. Adı ve sırayı kontrol edin. Çakışma, yanlış çalma veya farkları macOS, pencere boyutu, sunucu sürümü ve adımlarla bildirin."
+    },
+    "TV_OS": {
+      "zh-Hans": "切换首页风格，从「最近播放」向下移动，打开卡片再返回，检查焦点能否回到原位。聚焦进度条横滑，先按返回取消，再滑动并按下确认。只有确认后才应跳转，歌词应跟上。若焦点丢失、误跳或声音中断，请反馈 tvOS 版本、遥控器型号、音源及播放时间点。",
+      "en": "Change Home styles, move down from Recently Played, open a card and return. Focus should return to the card. Swipe on the timeline, cancel with Back, then swipe and click. Only the click should seek, with lyrics following. Report lost focus, unwanted jumps or audio dropouts with tvOS, remote model, source and timestamp.",
+      "zh-Hant": "切換首頁風格，從「最近播放」往下移，開啟卡片再返回，檢查焦點是否回到原位。將焦點移到進度列後橫向滑動，先按返回取消，再滑動並按下確認。只有確認後才應跳轉，歌詞應跟上。若焦點遺失、誤跳或聲音中斷，請提供 tvOS 版本、遙控器型號、音源和播放時間點。",
+      "de": "Wechsle den Startseitenstil, gehe von „Zuletzt gespielt“ nach unten, öffne eine Karte und gehe zurück. Der Fokus sollte zurückkehren. Wische auf der Zeitleiste, brich ab und wiederhole mit Klick. Erst der Klick sollte springen. Melde Fokusverlust, falsche Sprünge oder Tonaussetzer mit tvOS, Fernbedienung, Quelle und Zeitpunkt.",
+      "fr": "Changez de style, descendez depuis les écoutes récentes, ouvrez une carte puis revenez. La sélection doit revenir sur la carte. Balayez la barre, annulez puis recommencez en cliquant. Seul le clic doit déplacer la lecture. Signalez les pertes de sélection, sauts ou coupures avec tvOS, télécommande, source et instant.",
+      "es-MX": "Cambia el estilo de inicio, baja desde lo recién escuchado, abre una tarjeta y vuelve. Debe quedar seleccionada. Desliza en la barra, cancela y repite con un clic. Solo el clic debe cambiar la posición. Reporta pérdida de selección, saltos o cortes con tvOS, control, fuente y minuto.",
+      "pt-BR": "Mude o estilo, desça a partir dos itens recentes, abra um cartão e volte. O foco deve retornar ao cartão. Deslize na barra, cancele e repita com um clique. Só o clique deve mudar a posição. Relate perda de foco, saltos ou cortes com tvOS, controle, fonte e posição.",
+      "ja": "ホームのスタイルを変えて最近の再生項目から下へ進み、カードを開いて戻った際にフォーカスが戻るか確認してください。再生バーをなぞって一度キャンセルし、次はクリックで確定してください。確定時のみ移動するはずです。フォーカスの消失、意図しない移動、音切れがあれば tvOS、リモコンの機種、音源、再生位置をお知らせください。",
+      "ko": "홈 스타일을 바꾸고 최근 재생에서 아래로 이동해 카드를 열었다 돌아오면 초점이 돌아와야 합니다. 진행 막대를 쓸고 취소한 뒤 다시 쓸고 클릭하세요. 클릭한 경우에만 이동해야 합니다. 초점 소실, 잘못된 이동이나 끊김이 있으면 tvOS, 리모컨 모델, 음원과 재생 위치를 알려 주세요.",
+      "ar": "غيّر نمط الرئيسية وانتقل لأسفل من آخر ما شغّلته وافتح بطاقة ثم ارجع. يجب أن يعود التركيز إليها. اسحب على الشريط وألغِ ثم كرر مع النقر. يجب ألا يتغير الموضع إلا عند النقر. أبلغ عن فقدان التركيز أو القفز أو انقطاع الصوت مع إصدار tvOS وطراز جهاز التحكم والمصدر والتوقيت.",
+      "hi": "होम शैली बदलें, हाल के गानों से नीचे जाएँ, कार्ड खोलकर लौटें। फ़ोकस वहीं लौटना चाहिए। पट्टी पर स्वाइप करके रद्द करें और फिर स्वाइप करके क्लिक करें। सिर्फ़ क्लिक पर स्थिति बदले। फ़ोकस खोने, गलत जगह जाने या आवाज़ कटने पर tvOS, रिमोट मॉडल, स्रोत और समय बताएँ।",
+      "pl": "Zmień styl, przejdź w dół od ostatnio słuchanych pozycji, otwórz kartę i wróć. Zaznaczenie powinno do niej wrócić. Przesuń palcem po pasku, anuluj, potem powtórz z kliknięciem. Dopiero kliknięcie powinno przewinąć. Zgłoś zniknięcie zaznaczenia, skoki lub przerwy, podając tvOS, model pilota, źródło i czas.",
+      "ru": "Смените стиль, спуститесь от недавних записей, откройте карточку и вернитесь. Фокус должен вернуться к ней. Проведите по шкале, отмените и повторите с нажатием. Только нажатие должно менять позицию. При потере фокуса, скачках или обрывах укажите tvOS, модель пульта, источник и время.",
+      "uk": "Змініть стиль, спустіться від недавніх записів, відкрийте картку й поверніться. Фокус має повернутися на неї. Проведіть по шкалі, скасуйте й повторіть із натисканням. Лише натискання має змінити позицію. Якщо фокус зникає, позиція стрибає чи звук уривається, укажіть tvOS, модель пульта, джерело й час.",
+      "th": "เปลี่ยนรูปแบบหน้าหลัก เลื่อนลงจากรายการที่เล่นล่าสุด เปิดการ์ดแล้วย้อนกลับ โฟกัสควรกลับมาที่เดิม ปัดบนแถบแล้วยกเลิก จากนั้นปัดแล้วคลิก ตำแหน่งควรเปลี่ยนเมื่อคลิกเท่านั้น หากโฟกัสหาย เล่นผิดจุด หรือเสียงขาด โปรดแจ้ง tvOS รุ่นรีโมต แหล่งเสียงและเวลา",
+      "tr": "Ana ekran stilini değiştirin, son çalınanlardan aşağı inin, bir kartı açıp dönün. Odak karta dönmeli. Çubukta kaydırıp iptal edin, ardından kaydırıp tıklayın. Yalnız tıklama konumu değiştirmeli. Odak kaybı, atlama veya ses kesilmesini tvOS, kumanda modeli, kaynak ve konumla bildirin."
+    }
+  }
+}
