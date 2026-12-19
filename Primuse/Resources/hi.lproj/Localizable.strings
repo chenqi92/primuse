@@ -9117,3 +9117,18 @@
 "about_reports" = "इस डिवाइस की रिपोर्ट";
 "about_all_count" = "सभी देखें (%lld)";
 "data_sources" = "डेटा स्रोत";
+
+"palveni.family.title" = "नोड शेयरिंग";
+"palveni.family.code" = "निमंत्रण कोड";
+"palveni.family.join" = "ऐक्सेस का अनुरोध करें";
+"palveni.family.waiting" = "मालिक की मंज़ूरी का इंतज़ार है";
+"palveni.family.website" = "Palveni खाता खोलें";
+"palveni.family.confirmPairing" = "पेयरिंग की पुष्टि करें";
+"palveni.family.web" = "वेबसाइट का खाता लिंक करें";
+"palveni.family.linked" = "वेबसाइट खाता लिंक किया गया";
+"palveni.family.unavailable" = "यह सर्वर नोड शेयरिंग का समर्थन नहीं करता।";
+"palveni.family.invalid" = "कोड, उसकी वैधता और शेयरिंग की अनुमतियाँ जाँचें।";
+"palveni.family.failed" = "शेयरिंग अपडेट नहीं हुई। कनेक्शन जाँचें और फिर कोशिश करें।";
+"palveni.family.expires" = "%@ तक मान्य";
+"palveni.family.approved" = "ऐक्सेस मिल गया";
+"palveni.family.webScope" = "वेबसाइट का यह खाता नोड देख सकता है, पूरे पंजीकरण कोड से नोड जोड़ सकता है, निमंत्रण बना सकता है, ऐक्सेस के अनुरोध मंज़ूर कर सकता है और शेयरिंग रद्द कर सकता है।";

@@ -9117,3 +9117,18 @@
 "about_reports" = "Raporty na tym urządzeniu";
 "about_all_count" = "Pokaż wszystko (%lld)";
 "data_sources" = "Źródła danych";
+
+"palveni.family.title" = "Udostępnianie węzłów";
+"palveni.family.code" = "Kod zaproszenia";
+"palveni.family.join" = "Poproś o dostęp";
+"palveni.family.waiting" = "Czekam na zgodę właściciela";
+"palveni.family.website" = "Otwórz konto Palveni";
+"palveni.family.confirmPairing" = "Potwierdź parowanie";
+"palveni.family.web" = "Połącz konto witryny";
+"palveni.family.linked" = "Połączono konto w serwisie";
+"palveni.family.unavailable" = "Ten serwer nie obsługuje udostępniania węzłów.";
+"palveni.family.invalid" = "Sprawdź kod, termin ważności i uprawnienia.";
+"palveni.family.failed" = "Nie udało się zaktualizować udostępniania. Sprawdź połączenie i spróbuj ponownie.";
+"palveni.family.expires" = "Ważne do %@";
+"palveni.family.approved" = "Przyznano dostęp";
+"palveni.family.webScope" = "To konto witryny może wyświetlać węzły, dodawać je za pomocą pełnego kodu, tworzyć zaproszenia, zatwierdzać prośby o dostęp i cofać udostępnienia.";

@@ -9188,3 +9188,18 @@
 "about_reports" = "本機報告";
 "about_all_count" = "全部 %lld 項";
 "data_sources" = "資料來源";
+
+"palveni.family.title" = "節點共享";
+"palveni.family.code" = "邀請碼";
+"palveni.family.join" = "申請存取";
+"palveni.family.waiting" = "等待擁有者確認";
+"palveni.family.website" = "開啟 Palveni 帳號頁面";
+"palveni.family.confirmPairing" = "確認配對";
+"palveni.family.web" = "連結網站帳號";
+"palveni.family.linked" = "已連結網站帳號";
+"palveni.family.unavailable" = "此伺服器暫不支援節點共享。";
+"palveni.family.invalid" = "請檢查邀請碼、有效期限和共享權限。";
+"palveni.family.failed" = "無法更新共享，請檢查連線後再試。";
+"palveni.family.expires" = "有效期限至 %@";
+"palveni.family.approved" = "已獲准存取";
+"palveni.family.webScope" = "此網站帳號可以查看節點、使用完整加入碼新增節點、建立邀請、核准存取申請和撤銷共享。";

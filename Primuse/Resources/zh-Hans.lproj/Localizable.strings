@@ -9304,3 +9304,18 @@
 "about_reports" = "本机报告";
 "about_all_count" = "全部 %lld 项";
 "data_sources" = "数据来源";
+
+"palveni.family.title" = "节点共享";
+"palveni.family.code" = "邀请码";
+"palveni.family.join" = "申请访问";
+"palveni.family.waiting" = "等待主人确认";
+"palveni.family.website" = "打开 Palveni 个人中心";
+"palveni.family.confirmPairing" = "确认配对";
+"palveni.family.web" = "关联网站账号";
+"palveni.family.linked" = "已关联网站账号";
+"palveni.family.unavailable" = "此服务器暂不支持节点共享。";
+"palveni.family.invalid" = "请检查邀请码、有效期和共享权限。";
+"palveni.family.failed" = "无法更新共享，请检查连接后重试。";
+"palveni.family.expires" = "有效期至 %@";
+"palveni.family.approved" = "已获准访问";
+"palveni.family.webScope" = "此网站账号可以查看节点、用完整加入码添加节点、创建邀请、批准访问申请和撤销共享。";

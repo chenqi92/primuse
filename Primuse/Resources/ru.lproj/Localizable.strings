@@ -9117,3 +9117,18 @@
 "about_reports" = "Отчёты на устройстве";
 "about_all_count" = "Показать все (%lld)";
 "data_sources" = "Источники данных";
+
+"palveni.family.title" = "Общий доступ к узлам";
+"palveni.family.code" = "Код приглашения";
+"palveni.family.join" = "Запросить доступ";
+"palveni.family.waiting" = "Ожидание подтверждения владельца";
+"palveni.family.website" = "Открыть аккаунт Palveni";
+"palveni.family.confirmPairing" = "Подтвердить сопряжение";
+"palveni.family.web" = "Привязать аккаунт сайта";
+"palveni.family.linked" = "Аккаунт на сайте привязан";
+"palveni.family.unavailable" = "Этот сервер не поддерживает общий доступ к узлам.";
+"palveni.family.invalid" = "Проверьте код, срок действия и права доступа.";
+"palveni.family.failed" = "Не удалось обновить доступ. Проверьте соединение и повторите попытку.";
+"palveni.family.expires" = "Действует до %@";
+"palveni.family.approved" = "Доступ предоставлен";
+"palveni.family.webScope" = "Аккаунт сайта сможет просматривать узлы, добавлять их по полному коду подключения, создавать приглашения, одобрять запросы на доступ и отзывать доступ.";

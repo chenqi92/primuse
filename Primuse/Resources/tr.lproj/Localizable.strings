@@ -9117,3 +9117,18 @@
 "about_reports" = "Bu Aygıttaki Raporlar";
 "about_all_count" = "Tümünü göster (%lld)";
 "data_sources" = "Veri kaynakları";
+
+"palveni.family.title" = "Düğüm paylaşımı";
+"palveni.family.code" = "Davet kodu";
+"palveni.family.join" = "Erişim iste";
+"palveni.family.waiting" = "Sahibin onayı bekleniyor";
+"palveni.family.website" = "Palveni hesabını aç";
+"palveni.family.confirmPairing" = "Eşleştirmeyi onayla";
+"palveni.family.web" = "Site hesabını bağla";
+"palveni.family.linked" = "Web sitesi hesabı bağlandı";
+"palveni.family.unavailable" = "Bu sunucu düğüm paylaşımını desteklemiyor.";
+"palveni.family.invalid" = "Kodu, geçerlilik süresini ve paylaşım izinlerini kontrol edin.";
+"palveni.family.failed" = "Paylaşım güncellenemedi. Bağlantıyı kontrol edip tekrar deneyin.";
+"palveni.family.expires" = "Son geçerlilik tarihi %@";
+"palveni.family.approved" = "Erişim verildi";
+"palveni.family.webScope" = "Bu site hesabı düğümleri görebilir, tam katılım koduyla düğüm ekleyebilir, davet oluşturabilir, erişim isteklerini onaylayabilir ve paylaşımı sonlandırabilir.";

@@ -9117,3 +9117,18 @@
 "about_reports" = "รายงานในอุปกรณ์นี้";
 "about_all_count" = "ดูทั้งหมด (%lld)";
 "data_sources" = "แหล่งข้อมูล";
+
+"palveni.family.title" = "การแชร์โหนด";
+"palveni.family.code" = "รหัสเชิญ";
+"palveni.family.join" = "ขอสิทธิ์เข้าถึง";
+"palveni.family.waiting" = "กำลังรอเจ้าของอนุมัติ";
+"palveni.family.website" = "เปิดบัญชี Palveni";
+"palveni.family.confirmPairing" = "ยืนยันการจับคู่";
+"palveni.family.web" = "เชื่อมโยงบัญชีเว็บไซต์";
+"palveni.family.linked" = "เชื่อมโยงบัญชีเว็บไซต์แล้ว";
+"palveni.family.unavailable" = "เซิร์ฟเวอร์นี้ไม่รองรับการแชร์โหนด";
+"palveni.family.invalid" = "ตรวจสอบรหัส วันหมดอายุ และสิทธิ์การแชร์";
+"palveni.family.failed" = "อัปเดตการแชร์ไม่ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง";
+"palveni.family.expires" = "ใช้ได้จนถึง %@";
+"palveni.family.approved" = "ได้รับสิทธิ์เข้าถึงแล้ว";
+"palveni.family.webScope" = "บัญชีเว็บไซต์นี้สามารถดูโหนด เพิ่มโหนดด้วยรหัสเข้าร่วมแบบเต็ม สร้างคำเชิญ อนุมัติคำขอเข้าถึง และยกเลิกการแชร์ได้";

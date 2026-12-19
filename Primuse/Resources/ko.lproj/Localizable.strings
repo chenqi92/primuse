@@ -9211,3 +9211,18 @@
 "about_reports" = "이 기기의 보고서";
 "about_all_count" = "모두 보기(%lld개)";
 "data_sources" = "데이터 출처";
+
+"palveni.family.title" = "노드 공유";
+"palveni.family.code" = "초대 코드";
+"palveni.family.join" = "접근 요청";
+"palveni.family.waiting" = "소유자 승인 대기 중";
+"palveni.family.website" = "Palveni 계정 열기";
+"palveni.family.confirmPairing" = "페어링 확인";
+"palveni.family.web" = "웹사이트 계정 연결";
+"palveni.family.linked" = "웹사이트 계정 연결됨";
+"palveni.family.unavailable" = "이 서버는 노드 공유를 지원하지 않습니다.";
+"palveni.family.invalid" = "초대 코드, 만료일 및 공유 권한을 확인하세요.";
+"palveni.family.failed" = "공유를 업데이트할 수 없습니다. 연결을 확인하고 다시 시도하세요.";
+"palveni.family.expires" = "%@까지 유효";
+"palveni.family.approved" = "접근이 승인되었습니다";
+"palveni.family.webScope" = "이 웹사이트 계정은 노드를 보고 전체 등록 코드로 노드를 추가하며 초대를 만들고 접근 요청을 승인하거나 공유를 취소할 수 있습니다.";

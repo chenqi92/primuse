@@ -9212,3 +9212,18 @@
 "about_reports" = "このデバイスのレポート";
 "about_all_count" = "全 %lld 件を表示";
 "data_sources" = "データソース";
+
+"palveni.family.title" = "ノードの共有";
+"palveni.family.code" = "招待コード";
+"palveni.family.join" = "アクセスを申請";
+"palveni.family.waiting" = "所有者の承認待ち";
+"palveni.family.website" = "Palveni アカウントを開く";
+"palveni.family.confirmPairing" = "ペアリングを確認";
+"palveni.family.web" = "サイトのアカウントを連携";
+"palveni.family.linked" = "ウェブサイトのアカウントと連携済み";
+"palveni.family.unavailable" = "このサーバーはノードの共有に対応していません。";
+"palveni.family.invalid" = "招待コード、有効期限、共有権限をご確認ください。";
+"palveni.family.failed" = "共有を更新できません。接続を確認してやり直してください。";
+"palveni.family.expires" = "%@ まで有効";
+"palveni.family.approved" = "アクセスが承認されました";
+"palveni.family.webScope" = "このサイトのアカウントでは、ノードの表示、完全な参加コードでのノード追加、招待の作成、アクセス申請の承認、共有の取り消しができます。";

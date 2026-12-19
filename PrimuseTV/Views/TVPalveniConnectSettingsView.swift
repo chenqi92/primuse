@@ -33,6 +33,15 @@ struct TVPalveniConnectSettingsView: View {
 
     private var service: PalveniConnectService { .shared }
 
+    private var familyButton: some View {
+        PalveniFamilyButton(
+            official: service.usesDefaultServer,
+            session: { try service.familySession() },
+            refresh: { await service.refreshNodes() }
+        )
+        .disabled(service.isBusy)
+    }
+
     static var summary: String {
         let service = PalveniConnectService.shared
         if let name = service.username { return name }
@@ -52,6 +61,7 @@ struct TVPalveniConnectSettingsView: View {
                                 accountSection
                                 if service.isSignedIn {
                                     nodesSection
+                                    familyButton
                                     addNodeSection
                                 }
                                 deviceSection

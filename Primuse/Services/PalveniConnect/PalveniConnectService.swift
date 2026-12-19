@@ -478,8 +478,15 @@ extension PalveniConnectService {
         }.value
     }
 
+    func familySession() throws -> PalveniFamilySession {
+        guard let client else { throw PalveniFamilyAPI.Failure.expired }
+        return PalveniFamilySession(client: client, keychain: keychain)
+    }
+
     func adopt(_ client: ConnectClient, user: ConnectUser?) async {
         self.client = client
+        let access = PalveniFamilySession(client: client, keychain: keychain)
+        Task { await access.refreshCertificates() }
         if let user { remember(user) }
         await endpoints.attach(client: client, controlURL: controlURL) { [weak self] in
             Task { @MainActor in await self?.sessionExpired() }

@@ -9117,3 +9117,18 @@
 "about_reports" = "تقارير هذا الجهاز";
 "about_all_count" = "عرض الكل (%lld)";
 "data_sources" = "مصادر البيانات";
+
+"palveni.family.title" = "مشاركة العقد";
+"palveni.family.code" = "رمز الدعوة";
+"palveni.family.join" = "طلب الوصول";
+"palveni.family.waiting" = "بانتظار موافقة المالك";
+"palveni.family.website" = "فتح حساب Palveni";
+"palveni.family.confirmPairing" = "تأكيد الاقتران";
+"palveni.family.web" = "ربط حساب الموقع";
+"palveni.family.linked" = "تم ربط حساب الموقع";
+"palveni.family.unavailable" = "لا يدعم هذا الخادم مشاركة العقد.";
+"palveni.family.invalid" = "تحقق من الرمز وصلاحيته وأذونات المشاركة.";
+"palveni.family.failed" = "تعذر تحديث المشاركة. تحقق من الاتصال وحاول مجددًا.";
+"palveni.family.expires" = "صالح حتى %@";
+"palveni.family.approved" = "تم منح الوصول";
+"palveni.family.webScope" = "يمكن لحساب الموقع هذا عرض العُقد وإضافتها برمز الانضمام الكامل، وإنشاء الدعوات والموافقة على طلبات الوصول وإلغاء المشاركة.";

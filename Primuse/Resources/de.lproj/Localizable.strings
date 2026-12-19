@@ -9211,3 +9211,18 @@
 "about_reports" = "Berichte auf diesem Gerät";
 "about_all_count" = "Alle anzeigen (%lld)";
 "data_sources" = "Datenquellen";
+
+"palveni.family.title" = "Knotenfreigabe";
+"palveni.family.code" = "Einladungscode";
+"palveni.family.join" = "Zugriff anfragen";
+"palveni.family.waiting" = "Warten auf Genehmigung";
+"palveni.family.website" = "Palveni-Konto öffnen";
+"palveni.family.confirmPairing" = "Kopplung bestätigen";
+"palveni.family.web" = "Website-Konto verknüpfen";
+"palveni.family.linked" = "Website-Konto verknüpft";
+"palveni.family.unavailable" = "Dieser Server unterstützt keine Knotenfreigabe.";
+"palveni.family.invalid" = "Prüfe Code, Gültigkeit und Freigaberechte.";
+"palveni.family.failed" = "Freigabe konnte nicht aktualisiert werden. Prüfe die Verbindung und versuche es erneut.";
+"palveni.family.expires" = "Gültig bis %@";
+"palveni.family.approved" = "Zugriff gewährt";
+"palveni.family.webScope" = "Dieses Website-Konto kann Knoten anzeigen, mit einem vollständigen Beitrittscode hinzufügen, Einladungen erstellen, Zugriffsanfragen genehmigen und Freigaben widerrufen.";

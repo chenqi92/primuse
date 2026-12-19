@@ -9117,3 +9117,18 @@
 "about_reports" = "Звіти на цьому пристрої";
 "about_all_count" = "Показати всі (%lld)";
 "data_sources" = "Джерела даних";
+
+"palveni.family.title" = "Спільний доступ до вузлів";
+"palveni.family.code" = "Код запрошення";
+"palveni.family.join" = "Запитати доступ";
+"palveni.family.waiting" = "Очікування підтвердження власника";
+"palveni.family.website" = "Відкрити обліковий запис Palveni";
+"palveni.family.confirmPairing" = "Підтвердити сполучення";
+"palveni.family.web" = "Пов’язати обліковий запис сайту";
+"palveni.family.linked" = "Обліковий запис сайту пов’язано";
+"palveni.family.unavailable" = "Цей сервер не підтримує спільний доступ до вузлів.";
+"palveni.family.invalid" = "Перевірте код, термін дії та права доступу.";
+"palveni.family.failed" = "Не вдалося оновити доступ. Перевірте з’єднання та спробуйте ще раз.";
+"palveni.family.expires" = "Діє до %@";
+"palveni.family.approved" = "Доступ надано";
+"palveni.family.webScope" = "Цей обліковий запис сайту може переглядати вузли, додавати їх за повним кодом, створювати запрошення, схвалювати запити на доступ і скасовувати спільний доступ.";

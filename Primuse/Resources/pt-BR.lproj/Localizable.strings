@@ -9117,3 +9117,18 @@
 "about_reports" = "Relatórios neste dispositivo";
 "about_all_count" = "Ver tudo (%lld)";
 "data_sources" = "Fontes de dados";
+
+"palveni.family.title" = "Compartilhamento de nós";
+"palveni.family.code" = "Código de convite";
+"palveni.family.join" = "Solicitar acesso";
+"palveni.family.waiting" = "Aguardando aprovação do proprietário";
+"palveni.family.website" = "Abrir conta Palveni";
+"palveni.family.confirmPairing" = "Confirmar emparelhamento";
+"palveni.family.web" = "Vincular conta do site";
+"palveni.family.linked" = "Conta do site vinculada";
+"palveni.family.unavailable" = "Este servidor não permite compartilhar nós.";
+"palveni.family.invalid" = "Confira o código, a validade e as permissões de compartilhamento.";
+"palveni.family.failed" = "Não foi possível atualizar o compartilhamento. Confira a conexão e tente novamente.";
+"palveni.family.expires" = "Válido até %@";
+"palveni.family.approved" = "Acesso concedido";
+"palveni.family.webScope" = "Esta conta do site pode ver nós, adicioná-los com o código completo, criar convites, aprovar pedidos de acesso e revogar compartilhamentos.";

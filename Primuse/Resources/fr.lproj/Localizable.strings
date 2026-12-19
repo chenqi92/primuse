@@ -9211,3 +9211,18 @@
 "about_reports" = "Rapports sur cet appareil";
 "about_all_count" = "Tout afficher (%lld)";
 "data_sources" = "Sources de données";
+
+"palveni.family.title" = "Partage de nœuds";
+"palveni.family.code" = "Code d’invitation";
+"palveni.family.join" = "Demander l’accès";
+"palveni.family.waiting" = "En attente de l’accord du propriétaire";
+"palveni.family.website" = "Ouvrir le compte Palveni";
+"palveni.family.confirmPairing" = "Confirmer l’association";
+"palveni.family.web" = "Associer le compte du site";
+"palveni.family.linked" = "Compte du site associé";
+"palveni.family.unavailable" = "Ce serveur ne prend pas en charge le partage de nœuds.";
+"palveni.family.invalid" = "Vérifiez le code, sa validité et les droits de partage.";
+"palveni.family.failed" = "Mise à jour du partage impossible. Vérifiez la connexion et réessayez.";
+"palveni.family.expires" = "Valide jusqu’au %@";
+"palveni.family.approved" = "Accès accordé";
+"palveni.family.webScope" = "Ce compte du site peut consulter les nœuds, en ajouter avec le code complet, créer des invitations, approuver les demandes d’accès et révoquer les partages.";

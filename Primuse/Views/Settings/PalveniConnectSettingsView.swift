@@ -28,6 +28,15 @@ struct PalveniConnectSettingsView: View {
 
     private var service: PalveniConnectService { .shared }
 
+    private var familyButton: some View {
+        PalveniFamilyButton(
+            official: service.usesDefaultServer,
+            session: { try service.familySession() },
+            refresh: { await service.refreshNodes() }
+        )
+        .disabled(service.isBusy)
+    }
+
     var body: some View {
         content
             .task {
@@ -250,6 +259,7 @@ struct PalveniConnectSettingsView: View {
                 }
                 if service.isSignedIn {
                     nodesSection
+                    Section { familyButton }
                     addNodeSection
                 }
                 deviceSection
@@ -508,6 +518,9 @@ struct PalveniConnectSettingsView: View {
                 }
                 if service.isSignedIn {
                     macNodesSection
+                    MacSTSection {
+                        MacSTGroup { familyButton.padding() }
+                    }
                     macAddNodeSection
                 }
                 MacSTSection(

@@ -9117,3 +9117,18 @@
 "about_reports" = "Informes de este dispositivo";
 "about_all_count" = "Ver todo (%lld)";
 "data_sources" = "Fuentes de datos";
+
+"palveni.family.title" = "Compartir nodos";
+"palveni.family.code" = "Código de invitación";
+"palveni.family.join" = "Solicitar acceso";
+"palveni.family.waiting" = "Esperando la aprobación del propietario";
+"palveni.family.website" = "Abrir cuenta de Palveni";
+"palveni.family.confirmPairing" = "Confirmar vinculación";
+"palveni.family.web" = "Vincular cuenta del sitio";
+"palveni.family.linked" = "Cuenta del sitio vinculada";
+"palveni.family.unavailable" = "Este servidor no permite compartir nodos.";
+"palveni.family.invalid" = "Revisa el código, la vigencia y los permisos para compartir.";
+"palveni.family.failed" = "No se pudo actualizar el acceso. Revisa la conexión e inténtalo de nuevo.";
+"palveni.family.expires" = "Válido hasta %@";
+"palveni.family.approved" = "Acceso concedido";
+"palveni.family.webScope" = "Esta cuenta del sitio puede ver nodos, agregarlos con el código completo, crear invitaciones, aprobar solicitudes de acceso y revocar el acceso.";

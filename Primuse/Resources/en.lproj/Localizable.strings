@@ -8979,3 +8979,18 @@
 "about_reports" = "Reports on This Device";
 "about_all_count" = "See all (%lld)";
 "data_sources" = "Data Sources";
+
+"palveni.family.title" = "Node Sharing";
+"palveni.family.code" = "Invitation code";
+"palveni.family.join" = "Request Access";
+"palveni.family.waiting" = "Waiting for owner approval";
+"palveni.family.website" = "Open Palveni Account";
+"palveni.family.confirmPairing" = "Confirm Pairing";
+"palveni.family.web" = "Link Website Account";
+"palveni.family.linked" = "Website Account Linked";
+"palveni.family.unavailable" = "This server does not support node sharing.";
+"palveni.family.invalid" = "Check the code, expiration and sharing permissions.";
+"palveni.family.failed" = "Could not update sharing. Check the connection and try again.";
+"palveni.family.expires" = "Valid until %@";
+"palveni.family.approved" = "Access granted";
+"palveni.family.webScope" = "This website account can view nodes, add nodes with a full enrollment code, create invitations, approve access requests and revoke shares.";
