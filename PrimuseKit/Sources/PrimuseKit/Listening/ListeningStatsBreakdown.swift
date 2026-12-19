@@ -65,7 +65,8 @@ public enum ListeningStatsBreakdown {
     public static func streak(playDates: some Sequence<Date>, now: Date, calendar: Calendar) -> Streak {
         let today = calendar.startOfDay(for: now)
         var days = Set<Date>()
-        for date in playDates where date <= now {
+        let cutoff = now.timeIntervalSinceReferenceDate
+        for date in playDates where date.timeIntervalSinceReferenceDate <= cutoff {
             days.insert(calendar.startOfDay(for: date))
         }
         func previousDay(_ day: Date) -> Date? {
