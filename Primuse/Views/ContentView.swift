@@ -319,6 +319,7 @@ private struct MinimalNavigationDetailScopeEnvironmentKey: EnvironmentKey {
 private struct MinimalNavigationBars {
     let top: AnyView
     let bottom: AnyView
+    let isBottomVisible: Bool
 }
 
 private struct MinimalNavigationBarsEnvironmentKey: EnvironmentKey {
@@ -326,12 +327,7 @@ private struct MinimalNavigationBarsEnvironmentKey: EnvironmentKey {
 }
 
 private struct MinimalNavigationDetailTransitionHandlerEnvironmentKey: EnvironmentKey {
-    static let defaultValue:
-        (@MainActor (
-            UUID,
-            MinimalNavigationDetailScope,
-            MinimalNavigationDetailTransitionEvent
-        ) -> Void)? = nil
+    static let defaultValue: (@MainActor (UUID, MinimalNavigationDetailScope, MinimalNavigationDetailTransitionEvent) -> Void)? = nil
 }
 
 private struct MinimalNavigationRootSettledHandlerEnvironmentKey: EnvironmentKey {
@@ -593,10 +589,12 @@ private struct MinimalNavigationRootModifier: ViewModifier {
                 .toolbar(.hidden, for: .navigationBar)
                 .minimalSafeAreaBar(edge: .top) { bars?.top }
                 .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
+                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
         } else if appNavigationMode == .minimal {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
+                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
         } else {
             content
                 .toolbar {
@@ -680,6 +678,7 @@ private struct MinimalNavigationDetailModifier: ViewModifier {
                 .toolbar(.visible, for: .navigationBar)
                 .navigationBarBackButtonHidden(false)
                 .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
+                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
         } else {
             content
         }
@@ -1661,7 +1660,8 @@ struct ContentView: View {
                 \.minimalNavigationBars,
                 MinimalNavigationBars(
                     top: AnyView(minimalTopChrome),
-                    bottom: AnyView(minimalBottomChrome)
+                    bottom: AnyView(minimalBottomChrome),
+                    isBottomVisible: miniPlayerVisible
                 )
             )
             .environment(\.minimalSpokenSections, minimalSpokenSections)
@@ -1688,17 +1688,22 @@ struct ContentView: View {
                     if sizeClass == .regular && !heightClass.isCompact {
                         PadNowPlayingAccessory(onTap: presentNowPlaying)
                     } else {
-                        MinimalNowPlayingAccessory(
-                            onTap: presentNowPlaying,
-                            onShowQueue: { showsMinimalQueue = true }
-                        )
+                        MinimalNowPlayingAccessory(onTap: presentNowPlaying, onShowQueue: { showsMinimalQueue = true })
                     }
                 }
                 // miniPlayerVisible 是派生量, 翻转由播放状态决定, 调用点包不住动画
                 // 事务, 曲线只能附在过渡本身上。
-                .pmSlideTransition(edge: .bottom, motion: .panel)
+                .transition(
+                    reduceMotion
+                        ? .opacity.animation(.easeInOut(duration: 0.15))
+                        : .asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity).animation(PMMotion.panel.animation),
+                            removal: .move(edge: .bottom).combined(with: .opacity).animation(PMMotion.panel.animation)
+                        )
+                )
             }
         }
+        .pmAnimation(.panel, value: miniPlayerVisible)
         // 停靠条挂在各页的安全区边上，停靠键盘一弹就会被顶到键盘上面压住列表(搜索页、
         // 设置的搜索框)。键盘停靠期间收起，与标准模式里被键盘盖住的迷你条看着一样。
         .collapsesWhileKeyboardDocked()
@@ -1738,24 +1743,13 @@ struct ContentView: View {
                     )
                 }
             }
-            .opacity(
-                minimalTopNavigationHidden
-                    ? 0
-                    : (batchSelectionActive ? 0.42 : 1)
-            )
-            .scaleEffect(
-                x: 1,
-                y: minimalTopNavigationHidden ? 0.985 : 1,
-                anchor: .top
-            )
+            .opacity(minimalTopNavigationHidden ? 0 : (batchSelectionActive ? 0.42 : 1))
+            .scaleEffect(x: 1, y: minimalTopNavigationHidden ? 0.985 : 1, anchor: .top)
         }
         .clipped()
         .allowsHitTesting(!minimalTopNavigationHidden && !batchSelectionActive)
         .accessibilityHidden(minimalTopNavigationHidden || batchSelectionActive)
-        .animation(
-            reduceMotion ? nil : .smooth(duration: 0.26, extraBounce: 0),
-            value: minimalTopNavigationHidden
-        )
+        .animation(reduceMotion ? nil : .smooth(duration: 0.26, extraBounce: 0), value: minimalTopNavigationHidden)
     }
 
     /// 设置页左上角回到进设置之前那一页。

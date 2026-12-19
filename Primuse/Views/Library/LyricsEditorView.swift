@@ -3770,6 +3770,7 @@ struct LyricAlignmentDraft: Identifiable {
 
 struct LyricAlignmentSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let run: (String) async throws -> LyricAlignmentExecution
     let apply: (LyricsEditorDocument) throws -> Void
     @State private var language = Locale.current.language.languageCode?.identifier == "zh" ? "Chinese" : "English"
@@ -3785,38 +3786,32 @@ struct LyricAlignmentSheet: View {
                     ForEach(Array(zip(LyricAlignment.languages, codes)), id: \.0) { name, code in
                         Text(Locale.current.localizedString(forLanguageCode: code) ?? name).tag(name)
                     }
+                }.disabled(task != nil || result != nil)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let result { Text(String(format: String(localized: "lyric_alignment_result_format"), result.alignedLineCount)) }
+                    else if task != nil { ProgressView(String(localized: "lyric_alignment_working")) }
+                    else { Text(String(localized: "lyric_alignment_upload_consent")) }
+                    if let message { Text(message).foregroundStyle(.red) }
                 }
-                .disabled(task != nil || result != nil)
-                if let result {
-                    Text(String(format: String(localized: "lyric_alignment_result_format"), result.alignedLineCount))
-                } else if task != nil {
-                    ProgressView(String(localized: "lyric_alignment_working"))
-                } else {
-                    Text(String(localized: "lyric_alignment_upload_consent"))
-                }
-                if let message { Text(message).foregroundStyle(.red) }
+                .id(alignmentStateKey)
+                .pmFadeTransition(motion: .control)
             }
+            .animation(reduceMotion ? nil : PMMotion.control.animation, value: alignmentStateKey)
             #if os(macOS)
             // Mac 弹框: 标题行 + 表单 + 底栏「取消 / 开始(应用)」; 原来的固定 470×300 里系统标题栏占掉一截, 表单被挤得左边出界。
             .formStyle(.grouped)
             .macFormSheet(title: Text("lyric_alignment_title"), systemImage: "text.word.spacing") {
                 Button(String(localized: "cancel")) { task?.cancel(); dismiss() }
-                    .buttonStyle(.macSheet)
-                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.macSheet).keyboardShortcut(.cancelAction)
                 Button(String(localized: result == nil ? "lyric_alignment_start" : "lyric_alignment_apply"), action: confirm)
-                    .buttonStyle(.macSheetPrimary)
-                    .disabled(task != nil)
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.macSheetPrimary).disabled(task != nil).keyboardShortcut(.defaultAction)
             }
             #else
             .navigationTitle(String(localized: "lyric_alignment_title"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "cancel")) { task?.cancel(); dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "cancel")) { task?.cancel(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: result == nil ? "lyric_alignment_start" : "lyric_alignment_apply"), action: confirm)
-                        .disabled(task != nil)
+                    Button(String(localized: result == nil ? "lyric_alignment_start" : "lyric_alignment_apply"), action: confirm).disabled(task != nil)
                 }
             }
             #endif
@@ -3824,8 +3819,14 @@ struct LyricAlignmentSheet: View {
         #if os(macOS)
         .frame(width: 480, height: 340)
         #endif
-        .interactiveDismissDisabled(task != nil)
-        .onDisappear { task?.cancel() }
+        .interactiveDismissDisabled(task != nil).onDisappear { task?.cancel() }
+    }
+
+    private var alignmentStateKey: String {
+        if let result { return message == nil ? "done_\(result.alignedLineCount)" : "done_err_\(message ?? "")" }
+        if task != nil { return "running" }
+        if let message { return "error_\(message)" }
+        return "ready"
     }
 
     private func confirm() {
@@ -3848,10 +3849,9 @@ struct LyricAlignmentSheet: View {
                     default: message = String(localized: "lyric_alignment_failed")
                     }
                 } catch let error as PrimuseAIRelayError {
-                    if case .requestFailed(_, let code, _) = error,
-                       ["feature_quota_exhausted", "period_quota_exhausted", "daily_quota_exhausted", "daily_request_limit_exhausted", "feature_not_in_plan"].contains(code) {
-                        message = String(localized: "lyric_alignment_quota_error")
-                    } else { message = String(localized: "lyric_alignment_failed") }
+                    let quotaCodes = ["feature_quota_exhausted", "period_quota_exhausted", "daily_quota_exhausted", "daily_request_limit_exhausted", "feature_not_in_plan"]
+                    let isQuota = if case .requestFailed(_, let code, _) = error { quotaCodes.contains(code) } else { false }
+                    message = String(localized: isQuota ? "lyric_alignment_quota_error" : "lyric_alignment_failed")
                 } catch { message = String(localized: "lyric_alignment_failed") }
             }
         }

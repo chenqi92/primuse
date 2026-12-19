@@ -16,6 +16,8 @@ struct MacSidebarCounts: Equatable, Sendable {
     /// `artists` 是按哪种列法(和「专辑艺术家」去不去掉只有单曲、EP 的人)数的:换了列法,上一次的数不能沿用。
     var artistListKey = ""
     var genres: Int?
+    /// 「播客」行里本机播客(资料库里的播客单集)的节目数;订阅的节目由侧栏另外加上。
+    var localPodcastShows: Int?
     /// 音乐源行:各源的可见歌曲数(`visibleSongCount(forSourceID:)`)。只放问到且答得出的源。
     var bySource: [String: Int] = [:]
 
@@ -28,6 +30,7 @@ struct MacSidebarCounts: Equatable, Sendable {
         filled.albums = albums ?? last.albums
         if artists == nil, last.artistListKey == artistListKey { filled.artists = last.artists }
         filled.genres = genres ?? last.genres
+        filled.localPodcastShows = localPodcastShows ?? last.localPodcastShows
         for (sourceID, count) in last.bySource where filled.bySource[sourceID] == nil {
             filled.bySource[sourceID] = count
         }
@@ -55,6 +58,7 @@ extension MacSidebarCounts {
         counts.musicVideos = catalog?.musicVideos
         counts.albums = catalog?.albums
         counts.genres = catalog?.genres
+        counts.localPodcastShows = catalog?.podcastShows
         counts.artistListKey = artistMode == .allArtists
             ? artistMode.rawValue
             : "\(artistMode.rawValue)-\(hidesSingleOnlyAlbumArtists)"

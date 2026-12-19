@@ -1472,6 +1472,9 @@ struct KaraokeResultView: View {
     let performance: KaraokePerformance
     let session: KaraokeSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayedScore = 0
+    @State private var scoreVisible = false
 
     var body: some View {
         #if os(macOS)
@@ -1491,71 +1494,45 @@ struct KaraokeResultView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(PMColor.textMuted)
                 } else if let url = performance.recordingURL {
-                    Button(role: .destructive) {
-                        session.deleteRecording(at: url)
-                    } label: {
+                    Button(role: .destructive) { session.deleteRecording(at: url) } label: {
                         Label("karaoke_delete_recording", systemImage: "trash")
                     }
                     .buttonStyle(.macSheetDestructive)
                 }
             } trailing: {
                 if let url = performance.recordingURL {
-                    ShareLink(item: url) {
-                        Label("karaoke_share_recording", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.macSheet)
+                    ShareLink(item: url) { Label("karaoke_share_recording", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(.macSheet)
                 }
-                Button("done") { dismiss() }
-                    .buttonStyle(.macSheetPrimary)
-                    .keyboardShortcut(.defaultAction)
+                Button("done") { dismiss() }.buttonStyle(.macSheetPrimary).keyboardShortcut(.defaultAction)
             }
         }
         .background(PMColor.bg)
         .frame(width: 440, height: 480)
         #else
         VStack(spacing: 20) {
-            Text("karaoke_result_title")
-                .font(.headline)
-                .foregroundStyle(.secondary)
+            Text("karaoke_result_title").font(.headline).foregroundStyle(.secondary)
             VStack(spacing: 4) {
-                Text(performance.songTitle)
-                    .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
+                Text(performance.songTitle).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                 if !performance.artistName.isEmpty {
-                    Text(performance.artistName)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    Text(performance.artistName).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("\(performance.summary.totalScore)")
-                    .font(.system(size: 72, weight: .heavy, design: .rounded).monospacedDigit())
-                Text(performance.summary.grade.rawValue.uppercased())
-                    .font(.system(size: 40, weight: .black, design: .rounded))
-                    .foregroundStyle(gradeColor)
-            }
-            .accessibilityElement(children: .combine)
+            scoreSummaryRow(scoreSize: 72, gradeSize: 40, scoreColor: nil)
             Text(String(format: String(localized: "karaoke_lines_judged_format"), performance.summary.lines.count))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let best = performance.bestLineText, !best.isEmpty {
                 VStack(spacing: 6) {
-                    Text("karaoke_best_line")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("“\(best)”")
-                        .font(.body.italic())
-                        .multilineTextAlignment(.center)
+                    Text("karaoke_best_line").font(.caption).foregroundStyle(.secondary)
+                    Text("“\(best)”").font(.body.italic()).multilineTextAlignment(.center)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             if session.isMixingRecording, performance.recordingURL == nil {
-                ProgressView {
-                    Text("karaoke_mixing")
-                        .font(.footnote)
-                }
+                ProgressView { Text("karaoke_mixing").font(.footnote) }
             } else if let url = performance.recordingURL {
                 // 两颗平分一行:375 点宽的手机上英文等较长的文案字略缩一点,不折成两行。
                 HStack(spacing: 12) {
@@ -1578,8 +1555,7 @@ struct KaraokeResultView: View {
                     .buttonStyle(.bordered)
                 }
             }
-            Button("done") { dismiss() }
-                .buttonStyle(.bordered)
+            Button("done") { dismiss() }.buttonStyle(.bordered)
         }
         .padding(24)
         .frame(maxWidth: 480)
@@ -1592,48 +1568,57 @@ struct KaraokeResultView: View {
     private var scoreCard: some View {
         VStack(spacing: 18) {
             VStack(spacing: 4) {
-                Text(performance.songTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
+                Text(performance.songTitle).font(.system(size: 16, weight: .semibold)).foregroundStyle(PMColor.text)
                     .multilineTextAlignment(.center)
                 if !performance.artistName.isEmpty {
-                    Text(performance.artistName)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(PMColor.textMuted)
+                    Text(performance.artistName).font(.system(size: 12.5)).foregroundStyle(PMColor.textMuted)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("\(performance.summary.totalScore)")
-                    .font(.system(size: 64, weight: .heavy, design: .rounded).monospacedDigit())
-                    .foregroundStyle(PMColor.text)
-                Text(performance.summary.grade.rawValue.uppercased())
-                    .font(.system(size: 36, weight: .black, design: .rounded))
-                    .foregroundStyle(gradeColor)
-            }
-            .accessibilityElement(children: .combine)
+            scoreSummaryRow(scoreSize: 64, gradeSize: 36, scoreColor: PMColor.text)
             Text(String(format: String(localized: "karaoke_lines_judged_format"), performance.summary.lines.count))
-                .font(.system(size: 11.5))
-                .foregroundStyle(PMColor.textMuted)
+                .font(.system(size: 11.5)).foregroundStyle(PMColor.textMuted)
             if let best = performance.bestLineText, !best.isEmpty {
                 VStack(spacing: 6) {
                     MacSheetSectionLabel("karaoke_best_line")
-                    Text("“\(best)”")
-                        .font(.system(size: 13).italic())
-                        .foregroundStyle(PMColor.text)
+                    Text("“\(best)”").font(.system(size: 13).italic()).foregroundStyle(PMColor.text)
                         .multilineTextAlignment(.center)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity)
+                .padding(14).frame(maxWidth: .infinity)
                 .background(PMColor.card, in: .rect(cornerRadius: PMRadius.l))
                 .overlay {
-                    RoundedRectangle(cornerRadius: PMRadius.l, style: .continuous)
-                        .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: PMRadius.l, style: .continuous).strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
                 }
             }
         }
         .frame(maxWidth: .infinity)
     }
     #endif
+
+    private func scoreSummaryRow(scoreSize: CGFloat, gradeSize: CGFloat, scoreColor: Color?) -> some View {
+        let shownScore = reduceMotion ? performance.summary.totalScore : displayedScore
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(shownScore)")
+                .font(.system(size: scoreSize, weight: .heavy, design: .rounded).monospacedDigit())
+                .foregroundStyle(scoreColor ?? .primary)
+                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(shownScore)))
+                .opacity(scoreVisible ? 1 : 0)
+            Text(performance.summary.grade.rawValue.uppercased())
+                .font(.system(size: gradeSize, weight: .black, design: .rounded))
+                .foregroundStyle(gradeColor)
+                .pmPopIn(delay: 0.08, from: 0.72)
+        }
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            guard !scoreVisible else { return }
+            if reduceMotion {
+                displayedScore = performance.summary.totalScore
+                withAnimation(PMMotion.contentAppear.animation) { scoreVisible = true }
+            } else {
+                scoreVisible = true
+                withAnimation(.easeOut(duration: 0.45)) { displayedScore = performance.summary.totalScore }
+            }
+        }
+    }
 
     private var gradeColor: Color {
         switch performance.summary.grade {

@@ -49,6 +49,7 @@ struct MacSidebar: View {
     /// 右键「重命名」的那一个歌单。
     @State private var renamingPlaylist: Playlist?
     @State private var pendingRemoval: PlaylistRemovalRequest?
+    @Namespace private var selectionNamespace
 
     private var visibleLibrarySections: [LibrarySection] {
         LibraryDisplayConfiguration.visibleSections(
@@ -202,7 +203,11 @@ struct MacSidebar: View {
                 route: .section(.podcasts),
                 icon: section.icon,
                 title: ListeningSpace.podcast.titleKey,
-                trailing: countLabel(PodcastStore.shared.shows.count)
+                // 与播客页、资料库入口一样:订阅的节目加上资料库里的本机播客节目。
+                trailing: countLabel(
+                    PodcastStore.shared.shows.count
+                        + (counts.localPodcastShows ?? library.cachedLocalPodcastShowCount)
+                )
             )
         case .ambient:
             item(
@@ -407,7 +412,7 @@ struct MacSidebar: View {
                 // 设计稿: 音乐源行右侧显示该源的歌曲数 (mono 字体 + textFaint); 答不出时「—」。
                 let count = sourceCounts[source.id]
                 let route = MacRoute.source(source.id)
-                MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), onSelectRoute: onSelectRoute) { selected in
+                MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), selectionNamespace: selectionNamespace, onSelectRoute: onSelectRoute) { selected in
                     HStack(spacing: 8) {
                         Circle()
                             .fill(dotColor)
@@ -471,7 +476,7 @@ struct MacSidebar: View {
 
     private func item(route: MacRoute, icon: String, title: LocalizedStringKey,
                       trailing: AnyView? = nil) -> some View {
-        MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), onSelectRoute: onSelectRoute) { selected in
+        MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), selectionNamespace: selectionNamespace, onSelectRoute: onSelectRoute) { selected in
             HStack(spacing: 9) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .medium))
@@ -493,7 +498,7 @@ struct MacSidebar: View {
 
     private func verbatimItem(route: MacRoute, icon: String, title: String,
                               trailing: AnyView? = nil) -> some View {
-        MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), onSelectRoute: onSelectRoute) { selected in
+        MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), selectionNamespace: selectionNamespace, onSelectRoute: onSelectRoute) { selected in
             HStack(spacing: 9) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .medium))
@@ -516,7 +521,7 @@ struct MacSidebar: View {
     private func playlistItem(_ playlist: Playlist) -> some View {
         let trailing = countLabel(library.songCount(forPlaylist: playlist.id))
         let route = MacRoute.playlist(playlist)
-        return MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), onSelectRoute: onSelectRoute) { selected in
+        return MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), selectionNamespace: selectionNamespace, onSelectRoute: onSelectRoute) { selected in
             HStack(spacing: 9) {
                 PlaylistArtworkView(
                     playlist: playlist,
@@ -909,8 +914,10 @@ private struct MacSidebarManageSourcesButton: View {
 private struct MacSidebarRow<Label: View>: View {
     let route: MacRoute
     let highlight: MacRouteRowHighlight
+    let selectionNamespace: Namespace.ID
     let onSelectRoute: (MacRoute) -> Void
     @ViewBuilder let label: (_ selected: Bool) -> Label
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     var body: some View {
@@ -921,12 +928,7 @@ private struct MacSidebarRow<Label: View>: View {
             label(selected)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
-                            .fill(PMColor.brand.opacity(0.22))
-                    }
-                }
+                .background { selectionBackground(selected: selected) }
                 .background {
                     RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
                         .fill(hover && !selected ? PMColor.rowHover : .clear)
@@ -937,6 +939,25 @@ private struct MacSidebarRow<Label: View>: View {
         }
         .buttonStyle(.plain)
         .overlay { MacSidebarInstantPressOverlay { onSelectRoute(route) } }
+    }
+
+    @ViewBuilder
+    private func selectionBackground(selected: Bool) -> some View {
+        Group {
+            if reduceMotion {
+                RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                    .fill(selected ? PMColor.brand.opacity(0.22) : .clear)
+            } else if selected {
+                RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                    .fill(PMColor.brand.opacity(0.22))
+                    .matchedGeometryEffect(id: "macSidebarSelection", in: selectionNamespace)
+            }
+        }
+        // `applyRoute` 关着外层切页事务里的动画, 这里单独放行胶囊自身的滑移或原地淡入。
+        .transaction(value: selected) { transaction in
+            transaction.disablesAnimations = false
+            transaction.animation = PMMotion.selection.resolved(reduceMotion: reduceMotion) ?? PMMotion.hover.animation
+        }
     }
 }
 

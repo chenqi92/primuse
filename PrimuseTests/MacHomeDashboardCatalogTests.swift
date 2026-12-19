@@ -190,6 +190,7 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(loaded.albums, library.visibleAlbums.count)
         XCTAssertEqual(loaded.artists, library.visibleArtists.count)
         XCTAssertEqual(loaded.genres, library.visibleGenres.count)
+        XCTAssertEqual(loaded.localPodcastShows, library.localPodcastShowCount)
         XCTAssertEqual(loaded.bySource[Self.sourceA], library.visibleSongCount(forSourceID: Self.sourceA))
         XCTAssertEqual(loaded.bySource[Self.sourceB], library.visibleSongCount(forSourceID: Self.sourceB))
         XCTAssertGreaterThan(loaded.ambient ?? 0, 0)

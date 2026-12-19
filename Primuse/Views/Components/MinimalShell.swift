@@ -296,6 +296,7 @@ struct MinimalTopTabBar: View {
     let onSettings: () -> Void
 
     @Environment(\.pmHeightClass) private var heightClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var showsSectionRow: Bool {
         selectedTab == .music && musicSections.count > 1
@@ -308,11 +309,8 @@ struct MinimalTopTabBar: View {
                     MinimalTopTabPicker(tabs: tabs, selection: selectedTab, onSelect: onSelectTab)
                         .fixedSize()
                     if showsSectionRow {
-                        MinimalSectionTabs(
-                            sections: musicSections,
-                            selection: selectedSection,
-                            onSelect: onSelectSection
-                        )
+                        MinimalSectionTabs(sections: musicSections, selection: selectedSection, onSelect: onSelectSection)
+                            .pmFadeTransition(motion: .list)
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -324,9 +322,13 @@ struct MinimalTopTabBar: View {
                         }
                         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                         // 放不下时选中的那一段要在看得见的地方；放得下时什么也不动。
-                        .onChange(of: selectedTab, initial: true) { _, tab in
+                        .onChange(of: selectedTab, initial: true) { oldTab, tab in
                             guard let tab else { return }
-                            proxy.scrollTo(tab)
+                            if oldTab != tab, let animation = PMMotion.selection.resolved(reduceMotion: reduceMotion) {
+                                withAnimation(animation) { proxy.scrollTo(tab) }
+                            } else {
+                                proxy.scrollTo(tab)
+                            }
                         }
                     }
                 }
@@ -341,15 +343,13 @@ struct MinimalTopTabBar: View {
             .frame(minHeight: 50)
 
             if !heightClass.isCompact, showsSectionRow {
-                MinimalSectionTabs(
-                    sections: musicSections,
-                    selection: selectedSection,
-                    onSelect: onSelectSection
-                )
+                MinimalSectionTabs(sections: musicSections, selection: selectedSection, onSelect: onSelectSection)
                 // 固定在顶上的分类行：iPhone Duo 竖栏时停在竖栏前。
                 .pmPinnedRowStopsAtVerticalBar()
+                .pmSlideTransition(edge: .top, motion: .list)
             }
         }
+        .pmAnimation(.list, value: showsSectionRow)
         .padding(.top, 2)
         .padding(.bottom, 2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

@@ -186,6 +186,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 112, right: 0)
+        // 底部留白只给列表末尾用;滚动条贴着表格底边,不悬在列表中间压住歌曲行。
+        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -scrollView.contentInsets.bottom, right: 0)
         scrollView.chromeModel = config.chromeModel
 
         let tableView = MacSongNativeTableNSView()
