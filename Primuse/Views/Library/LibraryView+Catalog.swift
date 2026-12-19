@@ -67,6 +67,12 @@ extension LibraryHubCatalogCountsModel {
         backing.readableCounts.map(Self.mapCounts)
     }
 
+    /// 曲库计数已经读到、一首可见的歌都没有。文件夹页据此不再一直转圈、直接给空状态:这时建文件夹索引的
+    /// 几条退出路径都不会发布索引。计数没读到(冷启动、目录还没跟上)时为 false,照旧等索引。
+    static func isKnownEmpty(_ library: MusicLibrary) -> Bool {
+        library.isUsable && shared(for: library)?.readableCounts?.visibleSongCount == 0
+    }
+
     /// 有没有本机的播客单集:目录可读时数目录,否则问内存兜底。
     static func hasLocalPodcastEpisodes(in library: MusicLibrary) -> Bool {
         LibraryCountsModel.hasLocalPodcastEpisodes(in: library)

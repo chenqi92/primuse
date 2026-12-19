@@ -27,4 +27,16 @@ extension Bundle {
             receiptFileName: appStoreReceiptURL?.lastPathComponent
         )
     }
+
+    /// 界面上能不能写「TestFlight」:只认确实的证据。Ad Hoc 与开发签名的 iPhone / iPad / Apple TV 包拿到的收据也叫
+    /// `sandboxReceipt`,但包里带着 `embedded.mobileprovision`;TestFlight 与 App Store 的包里这份描述文件被拿掉了。
+    /// 只管这一处文字,诊断入口、导出日志、帧率浮层照旧按 `distributionChannel`(Ad Hoc 包仍算测试渠道)。
+    var isTestFlightInstall: Bool {
+        guard distributionChannel == .testFlight else { return false }
+        #if os(iOS) || os(tvOS)
+        return path(forResource: "embedded", ofType: "mobileprovision") == nil
+        #else
+        return true
+        #endif
+    }
 }

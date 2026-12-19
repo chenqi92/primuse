@@ -178,14 +178,14 @@ struct TVHomeView: View {
                     }
                 ).tvPage()
             } else {
-                // 新风格的主舞台往上铺到屏幕上沿：铺多高看滚动区上沿让出的安全区，滚动不裁上沿。
+                // 新风格的主舞台背景铺满整屏高：往上、往下各铺多少看滚动区让出的安全区，滚动不裁边。
                 GeometryReader { geo in
                     ScrollView(.vertical, showsIndicators: false) {
                         Group {
                             if homeStyle == .classic {
                                 classicScrollContent(snap: snap, scheme: scheme)
                             } else {
-                                modernScrollContent(snap: snap, scheme: scheme, topBleed: geo.safeAreaInsets.top)
+                                modernScrollContent(snap: snap, scheme: scheme, room: TVHomeStageRoom(geo))
                             }
                         }
                         .task(id: showsGenres ? store.library.catalogHost?.revisions.genres : nil) {
@@ -357,7 +357,7 @@ struct TVHomeView: View {
         .tvPage()
     }
 
-    private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?, topBleed: CGFloat) -> some View {
+    private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?, room: TVHomeStageRoom) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
         let feed = cachedModernDiscoveryFeed(snap: snap, remote: remote)
         let mixItems = feed.mixItems
@@ -388,7 +388,7 @@ struct TVHomeView: View {
                         if spotlightTint != primary { spotlightTint = primary }
                         if spotlightTint2 != secondary { spotlightTint2 = secondary }
                     },
-                    topBleed: topBleed
+                    room: room
                 )
                 .modifier(TVHomeStageTopTracking())
             }

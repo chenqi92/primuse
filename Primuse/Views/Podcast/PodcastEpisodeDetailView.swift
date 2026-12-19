@@ -7,6 +7,8 @@ struct PodcastEpisodeDetailView: View {
     let episodeID: String
     /// 从节目页进来时不再给「去节目页」的入口,免得来回套娃。
     var opensShow = true
+    /// Mac 播放页弹框里它是最底下那页时,返回键直接关弹框;没给时退回上一页。
+    var onMacInlineBack: (() -> Void)? = nil
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.openURL) private var openURL
@@ -52,7 +54,7 @@ struct PodcastEpisodeDetailView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 #if os(macOS)
-                PodcastInlineBackButton()
+                PodcastInlineBackButton(action: onMacInlineBack)
                 #endif
                 header(episode, show: show)
                 PodcastEpisodeActions(

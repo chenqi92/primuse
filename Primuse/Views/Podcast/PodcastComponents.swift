@@ -1341,14 +1341,14 @@ extension PodcastSectionHeader where Trailing == EmptyView {
 
 /// Mac 的详情区藏了窗口工具栏,推进来的页面自己画返回键;iOS 用系统导航栏的,这里什么都不画。
 struct PodcastInlineBackButton: View {
+    /// 弹框最底下那页传进来关弹框(`NowPlayingPodcastSheet`);没给时退回上一页。
+    var action: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         #if os(macOS)
         // 和专辑、有声书详情页的返回键同一个样子(32 高的玻璃键), 不是一行淡色文字。
-        MacNavigationBackButton(accessibilityIdentifier: "podcast.back") {
-            dismiss()
-        }
+        MacNavigationBackButton(accessibilityIdentifier: "podcast.back") { if let action { action() } else { dismiss() } }
         #endif
     }
 }

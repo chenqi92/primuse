@@ -905,7 +905,7 @@ final class ScraperConfigStore: @unchecked Sendable {
         Self.pendingLock.withLock { Self.pendingWritesByDir[dirKey, default: 0] += 1 }
         lock.unlock()
 
-        Self.persistenceQueue.async {
+        Self.persistenceQueue.async { [diskItems] in
             defer {
                 Self.pendingLock.withLock {
                     let left = (Self.pendingWritesByDir[dirKey] ?? 1) - 1

@@ -145,12 +145,14 @@ struct YearlyChapter<Headline: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let art {
+                // `scrollTransition` 的闭包是 `@Sendable` 的：「减少动态效果」先在 body 里读出来再交给它。
+                let isStill = reduceMotion
                 YearlyArtView(art: art)
                     // 滚进视野时插画轻轻放大落位；「减少动态效果」下静止。
                     .scrollTransition(.interactive, axis: .vertical) { view, phase in
                         view
-                            .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.92)
-                            .opacity(reduceMotion || phase.isIdentity ? 1 : 0.55)
+                            .scaleEffect(isStill || phase.isIdentity ? 1 : 0.92)
+                            .opacity(isStill || phase.isIdentity ? 1 : 0.55)
                     }
                     .padding(.bottom, 22)
             }

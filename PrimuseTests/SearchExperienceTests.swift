@@ -6,6 +6,30 @@ import XCTest
 
 @MainActor
 final class SearchExperienceTests: XCTestCase {
+    func testSearchArtistSuggestionsRankRecentPlaysAndRespectCreditRules() {
+        func track(_ name: String?) -> Song {
+            Song(id: name ?? "untagged", title: "晚风", artistName: name,
+                 fileFormat: .flac, filePath: "/Harbor/1.flac", sourceID: "source")
+        }
+        let plays = [track("星河 / Aria / ARIA"), track("AC/DC"), track("aria"), track(nil), track("海岸")]
+        XCTAssertEqual(SearchSuggestions.frequentArtists(in: plays, configuration: .defaultValue),
+                       ["Aria", "星河", "AC/DC", "海岸"])
+        let older = Array(repeating: track("旧唱片"), count: 300)
+        let window = plays + Array(repeating: track(nil), count: 251)
+        XCTAssertEqual(SearchSuggestions.frequentArtists(in: window + older, configuration: .defaultValue),
+                       ["Aria", "星河", "AC/DC", "海岸"])
+    }
+
+    func testSearchChipsWrapWithoutDroppingWideTermsAndReflowAfterResizing() {
+        let terms = ["岸", "风", "一首特别长的歌名", "月光", "大海", "飞鸟"]
+        let widths = Dictionary(uniqueKeysWithValues: zip(terms, [CGFloat(44), 44, 490, 60, 60, 60]))
+        let narrow = SearchChipRows.rows(terms, widths: widths, available: 96)
+        XCTAssertEqual(Array(narrow.prefix(3)), [["岸", "风"], ["一首特别长的歌名"], ["月光"]])
+        XCTAssertEqual(narrow.flatMap { $0 }, terms)
+        XCTAssertEqual(SearchChipRows.rows(terms, widths: widths, available: 350),
+                       [["岸", "风"], ["一首特别长的歌名"], ["月光", "大海", "飞鸟"]])
+    }
+
     func testRecommendationBadgeKeepsAlbumCardHeightAndFitsArtwork() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -464,5 +488,27 @@ final class SongListLocationTests: XCTestCase {
                           filePath: "/music/song.flac", sourceID: "source-b")
         XCTAssertEqual(NowPlayingLibraryActions.locationSongID(for: first, library: library), first.id)
         XCTAssertEqual(NowPlayingLibraryActions.locationSongID(for: second, library: library), second.id)
+    }
+
+    /// 行的几何回调在主线程隔离之外读最新视口；被观察的视口照旧等尺寸停下或来了定位请求才跟上。
+    func testLatestViewportIsReadableOffTheMainActorAndAdoptedByALocateRequest() async {
+        let location = SongListLocation()
+        defer { location.cancel() }
+        XCTAssertNil(location.latestViewport.withLock { $0 })
+        let first = CGRect(x: 0, y: 0, width: 390, height: 700)
+        location.setViewport(first)
+        XCTAssertTrue(location.hasViewport)
+        XCTAssertEqual(location.viewportBounds, first)
+
+        let resized = CGRect(x: 0, y: 0, width: 390, height: 520)
+        location.setViewport(resized)
+        XCTAssertEqual(location.viewportBounds, first, "without a request the observed viewport waits for the resize to settle")
+        let latest = location.latestViewport
+        let seenOffMain = await Task.detached { latest.withLock { $0 } }.value
+        XCTAssertEqual(seenOffMain, resized)
+
+        location.locate("far-away")
+        XCTAssertEqual(location.viewportBounds, resized, "a locate request adopts the latest viewport")
+        XCTAssertTrue(location.needsScroll)
     }
 }

@@ -1648,7 +1648,7 @@ struct PlaylistDetailView: View {
                     .padding(.horizontal, PMSpace.xxxl)
                     .padding(.top, PMSpace.l)
                 }
-                .padding(.bottom, 112)
+                .frame(width: geometry.size.width, alignment: .leading).padding(.bottom, 112) // 钉成可视宽度靠左:超宽只往右溢,不被居中越过侧栏
                 .coordinateSpace(.named(Self.macScrollContentSpace))
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -1733,22 +1733,22 @@ struct PlaylistDetailView: View {
     /// 设计稿 PlaylistDetail: header(含"更多"菜单) 之下直接是一行 "歌曲" 小标题 +
     /// 曲目表, 不再单独放重排/导出工具条 —— 那些动作都收进了 header 的更多菜单。
     private func macPlaylistToolbar(filteredCount: Int?) -> some View {
-        HStack(spacing: 8) {
-            locateCurrentButton
+        // 一排放不下(开着待播的窄窗口)时查找、排序、列设置折到下一排;硬塞一排会比可视宽度宽,整页被居中、左边一截画到侧栏上。
+        MacSongToolbarLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+            locateCurrentButton.macSongToolbarRole(.leading)
             Text("tab_songs")
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(0.6)
                 .textCase(.uppercase)
-                .foregroundStyle(PMColor.textFaint)
+                .foregroundStyle(PMColor.textFaint).macSongToolbarRole(.leading)
             if let filteredCount {
                 Text(verbatim: LibraryCountText.results(filteredCount))
                     .font(.system(size: 11.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
-                    .accessibilityIdentifier("playlistDetail.filterCount")
+                    .accessibilityIdentifier("playlistDetail.filterCount").macSongToolbarRole(.leading)
             }
-            Spacer()
             macFindField
             Menu {
                 sortMenuOptions

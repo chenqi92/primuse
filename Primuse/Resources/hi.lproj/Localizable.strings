@@ -3057,6 +3057,8 @@
 "rate_on_app_store" = "एक अच्छी समीक्षा छोड़ें";
 "rating" = "रेटिंग";
 "recent_searches" = "हाल की खोजें";
+"search_frequent_artists" = "अक्सर सुने गए कलाकार";
+"search_song_picks" = "आपको ये पसंद आ सकते हैं";
 "recently_added" = "हाल ही में जोड़ा गया";
 "recently_deleted" = "हाल ही में हटाए गए";
 "recently_deleted_clear_all_confirm_message_format" = "इससे Primuse से %d आइटम और उनसे जुड़े स्थानीय क्रेडेंशियल हमेशा के लिए हटेंगे। इसे पूर्ववत नहीं किया जा सकता। स्रोतों की मूल मीडिया फ़ाइलें और क्लाउड ट्रैश नहीं मिटेंगे।";

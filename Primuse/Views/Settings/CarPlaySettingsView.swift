@@ -67,8 +67,8 @@ struct CarPlaySettingsView: View {
                 if showingLibrary {
                     CarPlayPresetLibrary(model: model) { showingLibrary = false }
                 } else {
-                    // 预览和「播放页样式与按钮」一样浮在列表上:拖住下面那一排挪到哪儿停在哪儿,双指捏合调大小,
-                    // 列表占满整页;预览停在下半屏时列表底下多留一截,最后几行能滚到它上面。
+                    // 预览和「播放页样式与按钮」一样浮在页面上:拖住下面那一排挪到哪儿停在哪儿,双指捏合调大小。
+                    // 列表让开预览占的那一块(宽画布让一侧竖条,窄的让上下一截),行尾的值和开关不被预览盖住。
                     let window = FloatingPreviewWindowMetrics.frame(
                         position: previewPosition,
                         storedWidth: previewWidth,
@@ -77,11 +77,7 @@ struct CarPlaySettingsView: View {
                     )
                     editorPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentMargins(
-                            .bottom,
-                            FloatingPreviewWindowMetrics.bottomContentMargin(for: window, in: geometry.size),
-                            for: .scrollContent
-                        )
+                        .padding(FloatingPreviewWindowMetrics.reservedInsets(for: window, in: geometry.size))
                         .overlay {
                             FloatingPreviewWindow(
                                 area: geometry.size,

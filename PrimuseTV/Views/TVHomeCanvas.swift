@@ -32,7 +32,7 @@ struct TVHomeLinks {
 }
 
 struct TVHomeGenreRow: View {
-    static let limit = 12
+    nonisolated static let limit = 12
     let genres: [LibraryGenre]
     let links: TVHomeLinks
     var style: TVHomeStyle = .classic

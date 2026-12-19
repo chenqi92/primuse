@@ -589,6 +589,7 @@ struct SearchView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @AppStorage(SearchResultDisplayMode.storageKey) private var resultDisplayMode: SearchResultDisplayMode = .continuous
     @State private var selectedResultSection: SearchResultSection?
+    @State private var suggestions = SearchSuggestions()
     #endif
     /// 手机横屏时结果区只剩两百多点, 范围卡片与专辑架都要收一档。
     @Environment(\.pmHeightClass) private var heightClass
@@ -1600,6 +1601,9 @@ struct SearchView: View {
             requestsResultLayoutEditor = false
             showsResultLayoutEditor = true
         }
+        .onChange(of: path.count) { old, new in
+            if old == 0, new > 0, renderedQuery == searchText { addRecentSearch(searchText) }
+        }
         #if DEBUG
         .task {
             // 取证用：`PRIMUSE_DEBUG_SHEET=searchLayout` 打开搜索页后直接弹出「调整搜索结果」。
@@ -1678,14 +1682,12 @@ struct SearchView: View {
         .accessibilityIdentifier("search.tab.\(section?.rawValue ?? "all")")
         .id(section?.rawValue ?? "all")
     }
-    #endif
-
     private var iosSearchResults: some View {
         // 只给"不随击键翻转"的几支补淡入: 旧分支瞬间消失、新分支自己淡进来,
         // 两棵子树不并存。搜索中占位 ⇄ 结果表每敲一键就翻一次, 保持硬切。
         Group {
             if searchText.isEmpty {
-                if SearchCatalogSupport.libraryIsEmpty(library) && radioStore.stations.isEmpty && !serverSearchActive {
+                if recentSearches.isEmpty && SearchCatalogSupport.libraryIsEmpty(library) && radioStore.stations.isEmpty && !serverSearchActive {
                     EmptyStateView(
                         titleKey: "search_empty_library",
                         descriptionKey: "search_empty_library_desc",
@@ -1693,8 +1695,12 @@ struct SearchView: View {
                     )
                     .pmAppearFade(.contentAppear)
                 } else {
-                    recentSearchView
-                        .pmAppearFade(.contentAppear)
+                    SearchSuggestionsView(
+                        suggestions: $suggestions, history: recentSearches, scope: scope,
+                        onSearch: submitSuggestion, onRemove: removeRecentSearch, onClear: clearRecentSearches,
+                        onPlay: { playSong($0) }
+                    )
+                    .pmAppearFade(.contentAppear)
                 }
             } else if isSearching && renderedQuery != searchText {
                 searchingPlaceholder
@@ -1725,6 +1731,18 @@ struct SearchView: View {
             }
         }
     }
+
+    private func submitSuggestion(_ query: String) {
+        searchText = query
+        addRecentSearch(query)
+        if usesMinimalNavigation {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        } else {
+            isSearchEditing = false
+            isSearchFieldPresented = false
+        }
+    }
+    #endif
 
     private var searchPrompt: String {
         guard let scope else {
@@ -3600,12 +3618,10 @@ struct SearchView: View {
         searchResults.count + visibleSemanticResults.count
     }
 
+    /// 「全部」页实际列出来的条数:和 `macAllResultsModel` 同一套逐块计数,歌单、文件夹这些块也算,只搜到歌单时不再是 0。
     private var macTotalResultCount: Int {
-        macSongResultCount
-            + matchingAlbums.count
-            + matchingArtists.count
-            + visibleAppleMusicResultCount
-            + visibleServerSearchTotalCount
+        let artists = matchingArtists
+        return orderedResultSections.reduce(0) { $0 + macItemCount($1, artists: artists, excluding: nil) }
     }
 
     private var appleMusicStatusText: String {
@@ -3709,49 +3725,6 @@ struct SearchView: View {
         guard t.isFinite, t >= 0 else { return "0:00" }
         let total = Int(t)
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
-    private var recentSearchView: some View {
-        List {
-            if !recentSearches.isEmpty {
-                Section {
-                    ForEach(recentSearches, id: \.self) { query in
-                        Button {
-                            addRecentSearch(query)
-                            searchText = query
-                        } label: {
-                            Label(query, systemImage: "clock")
-                        }
-                    }
-                    .onDelete(perform: deleteRecentSearches)
-                } header: {
-                    HStack {
-                        Text("recent_searches")
-                        Spacer()
-                        Button("clear_all", role: .destructive, action: clearRecentSearches)
-                            .font(.caption)
-                    }
-                }
-            }
-
-            Section {
-                HStack {
-                    Image(systemName: "music.note.list")
-                        .foregroundStyle(.secondary)
-                    Text("\(scope.map { "\($0.songIDs.count)" } ?? SearchCatalogSupport.countText(.music, library)) \(String(localized: "tab_songs"))")
-                    if scope == nil {
-                        Spacer()
-                        Text("\(SearchCatalogSupport.countText(.albums, library)) \(String(localized: "tab_albums"))")
-                        Text("·")
-                        Text("\(SearchCatalogSupport.countText(.artists, library)) \(String(localized: "tab_artists"))")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text(scope?.title ?? String(localized: "library"))
-            }
-        }
     }
 
     private var searchResultsView: some View {
@@ -5254,7 +5227,10 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             #else
-            NavigationLink { SearchCollectionDestinationView(result: result) } label: {
+            NavigationLink {
+                SearchCollectionDestinationView(result: result)
+                    .onAppear { addRecentSearch(searchText) }
+            } label: {
                 collectionResultLabel(result, songCount: songs.count)
             }
             .buttonStyle(.plain)
@@ -5338,11 +5314,6 @@ struct SearchView: View {
 
     func addRecentSearch(_ query: String) {
         SearchHistoryStore.record(query)
-    }
-
-    private func deleteRecentSearches(at offsets: IndexSet) {
-        recentSearches.remove(atOffsets: offsets)
-        saveRecentSearches()
     }
 
     private func clearRecentSearches() {

@@ -93,9 +93,27 @@ enum FloatingPreviewWindowMetrics {
         )
     }
 
-    /// 预览在下半屏时,列表底下多留出一截,最后几行能滚到它上面。
-    static func bottomContentMargin(for window: CGRect, in area: CGSize) -> CGFloat {
-        window.midY > area.height / 2 ? area.height - window.minY + 8 : 0
+    /// 列表让开预览后最少还要这么宽,才在预览旁边让一条竖条;再窄就改成让上下一截。
+    static let minimumListWidth: CGFloat = 320
+
+    /// 列表给预览让出来的那一块:预览底下不压设置项,开关、值和按钮都看得见、点得到(不靠滚到它上面)。
+    /// 预览在左右哪半边就让哪一侧的竖条,在上下哪半边就让顶上或底下一截;两种都行时取让掉面积少的那种,
+    /// 让竖条后列表不足 `minimumListWidth` 宽(普通 iPhone 竖屏)时只让上下。挪窗口、捏合都在松手时才变,
+    /// 列表不会跟着手每帧重排。
+    static func reservedInsets(for window: CGRect, in area: CGSize) -> EdgeInsets {
+        guard area.width > 0, area.height > 0, !window.isEmpty else { return EdgeInsets() }
+        let gap: CGFloat = 8
+        let onTrailingHalf = window.midX > area.width / 2
+        let inLowerHalf = window.midY > area.height / 2
+        let side = min(area.width, max(0, onTrailingHalf ? area.width - window.minX + gap : window.maxX + gap))
+        let band = min(area.height, max(0, inLowerHalf ? area.height - window.minY + gap : window.maxY + gap))
+        let fitsBeside = area.width - side >= minimumListWidth
+        if fitsBeside && side * area.height <= band * area.width {
+            return onTrailingHalf ? EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: side)
+                : EdgeInsets(top: 0, leading: side, bottom: 0, trailing: 0)
+        }
+        return inLowerHalf ? EdgeInsets(top: 0, leading: 0, bottom: band, trailing: 0)
+            : EdgeInsets(top: band, leading: 0, bottom: 0, trailing: 0)
     }
 }
 #endif

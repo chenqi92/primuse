@@ -472,7 +472,9 @@ struct GroupingMaintenance {
             }
         }
         if !missingArtists.isEmpty {
-            let resolved = ParallelSlots<ArtistResolution>.map(count: missingArtists.count, minimumSlice: 16) { range, out in
+            let resolved = ParallelSlots<ArtistResolution>.map(
+                count: missingArtists.count, minimumSlice: 16
+            ) { [missingArtistSongs] range, out in
                 for index in range {
                     out.set(index, artistResolution(for: songs[missingArtistSongs[index]], configuration: configuration))
                 }
@@ -483,7 +485,7 @@ struct GroupingMaintenance {
         let artists = memo.artists
         let genres = memo.genres
         if memo.genres.count > RowValueMemo.limit { memo.genres.removeAll(keepingCapacity: true) }
-        return ParallelSlots<RowValues>.map(count: songs.count) { range, out in
+        return ParallelSlots<RowValues>.map(count: songs.count) { [fields, genreInputs] range, out in
             var verdicts: [String: ListeningContentKind] = [:]
             for index in range {
                 if verdicts.count >= 4_096 { verdicts.removeAll(keepingCapacity: true) }

@@ -204,31 +204,52 @@ struct TVTabBar: View {
         .padding(.horizontal, TVSpace.pageH)
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
-        .background(TVTabBarBackdrop(blends: active == .home && TVHomeTopChrome.shared.stageAtTop == true))
+        .background(TVTabBarBackdrop(style: active == .home ? .home(stageAtTop: TVHomeTopChrome.shared.stageAtTop) : .solid))
         .focusSection()
     }
 }
 
-/// 顶栏的底。平时是实底加一道往下淡开的渐变；首页的主舞台铺上来时实底淡掉，只留从屏幕上沿往下淡开的一层压暗托住页签的字。
-/// 左右也铺满：首页新风格滚动不裁上沿，滚上来的卡片会从左右安全区里露出来。
+/// 顶栏的底。平时是实底加一道往下淡开的渐变。首页新风格的主舞台停在最上面时只留从屏幕上沿往下淡开的一层浅压暗；
+/// 滚离主舞台后顶栏那段不透（滚上来的标题不从页签底下透出来），再往下淡出一段：背景一直钉在屏幕上，
+/// 实底收在顶栏底边会切出一道分界。
+/// 左右也铺满：首页新风格滚动不裁边，滚上来的卡片会从左右安全区里露出来。
 private struct TVTabBarBackdrop: View {
-    let blends: Bool
+    enum Style: Equatable {
+        case solid
+        /// 首页：nil 是没有主舞台（经典首页、曲库还没好），照实底。
+        case home(stageAtTop: Bool?)
+    }
+
+    let style: Style
+    /// 深压暗伸出顶栏底边多少。
+    private static let scrolledTail: CGFloat = 80
 
     var body: some View {
+        let blended = style == .home(stageAtTop: true)
+        let scrolled = style == .home(stageAtTop: false)
+        let solid = !blended && !scrolled
         ZStack {
             TVColor.bg
                 .ignoresSafeArea(edges: [.top, .horizontal])
-                .opacity(blends ? 0 : 1)
+                .opacity(solid ? 1 : 0)
             LinearGradient(colors: [TVColor.chrome, TVColor.chrome.opacity(0.45), .clear],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .horizontal)
-                .opacity(blends ? 0 : 1)
+                .opacity(solid ? 1 : 0)
             LinearGradient(colors: [TVColor.bg.opacity(0.62), TVColor.bg.opacity(0.26), .clear],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: [.top, .horizontal])
-                .opacity(blends ? 1 : 0)
+                .opacity(blended ? 1 : 0)
+            LinearGradient(stops: [.init(color: TVColor.bg, location: 0),
+                                   .init(color: TVColor.bg, location: 0.66),
+                                   .init(color: TVColor.bg.opacity(0.55), location: 0.82),
+                                   .init(color: TVColor.bg.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .padding(.bottom, -Self.scrolledTail)
+                .ignoresSafeArea(edges: [.top, .horizontal])
+                .opacity(scrolled ? 1 : 0)
         }
-        .animation(.easeInOut(duration: 0.3), value: blends)
+        .animation(.easeInOut(duration: 0.3), value: style)
         .allowsHitTesting(false)
     }
 }
@@ -236,7 +257,7 @@ private struct TVTabBarBackdrop: View {
 // MARK: - 首页铺到顶上
 
 /// 首页两种新风格（听歌榜优先、智能推荐优先）的主舞台停在最上面时，光晕和海报一直铺到屏幕上沿（同 Viozi 首页），
-/// 经典顶栏不垫底色（`TVTabBarBackdrop`）；往下滚离开主舞台后顶栏照旧垫底色，卡片不和页签叠在一起，
+/// 经典顶栏不垫底色（`TVTabBarBackdrop`）；往下滚离开主舞台后顶栏换成深压暗，卡片不和页签叠在一起，
 /// 侧栏模式下则在屏幕上沿压暗一道（`TVHomeTopScrim`）。
 @MainActor @Observable
 final class TVHomeTopChrome {

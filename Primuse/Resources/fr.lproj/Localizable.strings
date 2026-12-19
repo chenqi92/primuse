@@ -531,6 +531,8 @@
 "queue_keep_order_footer" = "Une fois activé, la file garde son ordre d’origine, le morceau en cours est mis en évidence et les morceaux ne changent pas de place pendant la lecture. En lecture aléatoire, c’est l’ordre mélangé qui s’affiche.";
 "up_next" = "À suivre";
 "recent_searches" = "Recherches récentes";
+"search_frequent_artists" = "Artistes souvent écoutés";
+"search_song_picks" = "Vous aimerez peut-être";
 "browse" = "Parcourir";
 "browse_genres" = "Genres";
 "browse_formats" = "Formats";

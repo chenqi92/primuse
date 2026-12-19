@@ -148,7 +148,13 @@ final class ParallelSlots<Value>: @unchecked Sendable {
     /// 把 `0..<count` 分成连续片并行算;片内顺序执行(`body` 可以在片内复用缓存)。
     /// 片数是核数的几倍:导入时写线程占着一个核、系统还有别的进程,只切核数片的话最后几片要排队,
     /// 墙钟时间近乎翻倍;切细了由 GCD 均衡。每个下标的结果只取决于它自己,与怎么切无关。
-    static func map(count: Int, minimumSlice: Int = 64, _ body: (Range<Int>, ParallelSlots<Value>) -> Void) -> [Value] {
+    /// `body` 在几个线程上同时跑,所以是 `@Sendable` 的:只读捕获来的值(可变的局部变量用捕获列表拷一份),
+    /// 结果只经 `ParallelSlots` 按下标交回。
+    static func map(
+        count: Int,
+        minimumSlice: Int = 64,
+        _ body: @Sendable (Range<Int>, ParallelSlots<Value>) -> Void
+    ) -> [Value] {
         let output = ParallelSlots<Value>(count: count)
         guard count > 0 else { return [] }
         let slices = min(max(1, ProcessInfo.processInfo.activeProcessorCount * slicesPerCore),

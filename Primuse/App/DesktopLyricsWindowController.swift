@@ -47,7 +47,7 @@ final class DesktopLyricsInteraction {
 /// frame name so users only have to drag it once per screen layout.
 @MainActor
 final class DesktopLyricsWindowController {
-    static let islandVisibleKey = MacLyricsVisibilityPreferences.islandKey
+    nonisolated static let islandVisibleKey = MacLyricsVisibilityPreferences.islandKey
 
     private var panel: NSPanel?
     private var hostingController: NSViewController?

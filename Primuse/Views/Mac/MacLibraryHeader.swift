@@ -39,6 +39,8 @@ struct MacLibraryHeader: View {
     var subtitleContent: AnyView? = nil
 
     @State private var showMoreMenu = false
+    /// 按外面给的宽度选的摆法(见 `Layout`)。
+    @State private var layout = Layout.regular
     /// 设置里详情页底色选了自定义颜色时,封面底图换成这个颜色的渐变(压暗层照旧,白字照样读得清)。
     @AppStorage(AppThemePreferences.detailTintSourceKey)
     private var detailTintSourceRawValue = BackdropColorSource.defaultValue.rawValue
@@ -51,10 +53,41 @@ struct MacLibraryHeader: View {
 
     private var coverSide: CGFloat { artworkBackdrop ? 196 : 160 }
 
+    /// 按钮那排最少要多宽:「播放」带字(约 92),随机与「精选」只留图标,心与「更多」各一格,键间距 8。
+    nonisolated static func minimumActionRowWidth(hasSelections: Bool, hasFavorite: Bool, hasMore: Bool) -> CGFloat {
+        92 + 8 + 40 + (hasSelections ? 48 : 0) + (hasFavorite ? 40 : 0) + (hasMore ? 40 : 0)
+    }
+
+    /// 每颗键都只留图标时那一排多宽:图标键的宽度是定的,不随语言变。
+    nonisolated static func iconActionRowWidth(hasSelections: Bool, hasFavorite: Bool, hasMore: Bool) -> CGFloat {
+        48 + 8 + 42 + (hasSelections ? 50 : 0) + (hasFavorite ? 40 : 0) + (hasMore ? 40 : 0)
+    }
+
+    /// 窄窗口里侧栏和右边的推荐 / 队列面板同时开着时,正文只剩两三百点宽:
+    /// - `regular`:封面、按钮那排都放得下;
+    /// - `compact`:收起封面、收窄边距,按钮放不下字时只留图标(随机、精选一直这样,播放也跟着);
+    /// - `scrolling`:只留图标也放不下,按钮那排横着滑(带滚动条,用鼠标也拖得动)。
+    /// 三种摆法下播放、随机、「更多」都留在头部里点得到,不被裁掉。
+    enum Layout: Equatable {
+        case regular, compact, scrolling
+    }
+
+    /// 分到 `headerWidth` 宽时用哪种摆法(含左右边距)。
+    nonisolated static func resolvedLayout(
+        headerWidth: CGFloat, coverSide: CGFloat, hasSelections: Bool, hasFavorite: Bool, hasMore: Bool
+    ) -> Layout {
+        let labeledRow = minimumActionRowWidth(hasSelections: hasSelections, hasFavorite: hasFavorite, hasMore: hasMore)
+        if headerWidth >= 36 * 2 + coverSide + 24 + labeledRow { return .regular }
+        let iconRow = iconActionRowWidth(hasSelections: hasSelections, hasFavorite: hasFavorite, hasMore: hasMore)
+        return headerWidth >= 20 * 2 + iconRow ? .compact : .scrolling
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 24) {
-            coverArt
-                .frame(width: coverSide, height: coverSide)
+            if layout == .regular {
+                coverArt
+                    .frame(width: coverSide, height: coverSide)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(eyebrow)
@@ -69,6 +102,7 @@ struct MacLibraryHeader: View {
                     .lineSpacing(0)
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .minimumScaleFactor(layout == .regular ? 1 : 0.6)
 
                 Group {
                     if let subtitleContent {
@@ -87,134 +121,39 @@ struct MacLibraryHeader: View {
                         .padding(.top, 6)
                 }
 
-                HStack(spacing: 8) {
-                    Button(action: onPlay) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 12))
-                            Text("play")
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        // 头部窄(三栏的艺人页、窄窗口)时不能被挤成一字一行。
-                        .fixedSize()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .frame(height: 32)
-                        .background(PMColor.brand, in: .rect(cornerRadius: 8))
+                if layout == .scrolling {
+                    // 上下多留一点给按钮的投影和悬停抬起,外面再收回来,排版高度不变。
+                    ScrollView(.horizontal) {
+                        actionButtons.padding(.vertical, 8)
                     }
-                    .buttonStyle(.pmPressable)
-                    .disabled(!canPlay)
-                    .opacity(canPlay ? 1 : 0.45)
-                    .shadow(color: PMColor.brand.opacity(canPlay ? 0.35 : 0), radius: 6, y: 2)
-                    .if(canPlay) { $0.pmHoverLift() }
-
-                    Button(action: onShuffle) {
-                        // 放不下文字时只留图标,悬停有说明。
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 7) {
-                                Image(systemName: "shuffle")
-                                    .font(.system(size: 12))
-                                Text("shuffle")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                            }
-                            .fixedSize()
-                            Image(systemName: "shuffle")
-                                .font(.system(size: 12))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
-                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
-                    }
-                    .buttonStyle(.pmPressable)
-                    .disabled(!canPlay)
-                    .opacity(canPlay ? 1 : 0.45)
-                    .help(Text("shuffle"))
-                    .accessibilityLabel(Text("shuffle"))
-                    .if(canPlay) { $0.pmHoverLift() }
-
-                    if let showArtistSelections {
-                        Button(action: showArtistSelections) {
-                            ViewThatFits(in: .horizontal) {
-                                Label("artist_selection_title", systemImage: "music.note.list").fixedSize()
-                                Image(systemName: "music.note.list")
-                            }
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
-                            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
-                        }
-                        .buttonStyle(.pmPressable)
-                        .help(Text("artist_selection_title"))
-                        .accessibilityLabel(Text("artist_selection_title"))
-                        .accessibilityIdentifier("artist.selections")
-                        .pmHoverLift()
-                    }
-                    if let favorite {
-                        Button(action: favorite.toggle) {
-                            Image(systemName: LikeSymbolStyle.current.symbol(isLiked: favorite.isLiked))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .contentTransition(.symbolEffect(.replace))
-                                .pmLikeBurst(
-                                    isLiked: favorite.isLiked,
-                                    identity: coverAlbum?.id ?? coverArtist?.id ?? coverPlaylist?.id ?? title,
-                                    tint: .red
-                                )
-                                .frame(width: 32, height: 32)
-                                .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
-                                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
-                        }
-                        .buttonStyle(.pmPressable)
-                        .help(Text(favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like"))
-                        .accessibilityLabel(Text(favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like"))
-                        .accessibilityAddTraits(favorite.isLiked ? .isSelected : [])
-                        .pmHoverLift()
-                    }
-
-                    if showsMoreButton {
-                        Button {
-                            if moreMenu != nil || makeMoreMenu != nil {
-                                showMoreMenu.toggle()
-                            } else {
-                                onMore()
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 32, height: 32)
-                                .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
-                                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
-                        }
-                        .buttonStyle(.pmPressable)
-                        .help(Text("more"))
-                        .accessibilityLabel(Text("more"))
-                        .popover(isPresented: $showMoreMenu, arrowEdge: .bottom) {
-                            Group {
-                                if let moreMenu {
-                                    moreMenu
-                                } else if let makeMoreMenu {
-                                    makeMoreMenu()
-                                }
-                            }
-                            .focusEffectDisabled()
-                        }
-                        .pmHoverLift()
-                    }
+                    .padding(.vertical, -8)
+                    .padding(.top, 8)
+                } else {
+                    actionButtons
+                        .padding(.top, 8)
                 }
-                .padding(.top, 8)
             }
+            // 横着滑的那一排要整幅宽,不和右边的 Spacer 对半分。
+            .layoutPriority(layout == .scrolling ? 1 : 0)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 36)
+        .padding(.horizontal, layout == .regular ? 36 : 20)
         .padding(.top, 32)
         .padding(.bottom, 24)
         // 没有简介时内容不到 240，照旧是 240 高、内容贴底；有简介时按内容长高。
-        .frame(maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
+        // 宽度取外面给的(`minWidth: 0`):只写 maxWidth 时里面放不下,这一层就跟着内容撑宽,
+        // 量出来的是带封面的内容宽度而不是看得见的宽度,永远收不起封面,按钮被右边面板那一侧裁掉。
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
+        // 量的是外面给的宽度,和里面摆成什么样无关,收起、放出封面不会来回跳。
+        .onGeometryChange(for: Layout.self) { [coverSide = coverSide, hasSelections = showArtistSelections != nil,
+                                              hasFavorite = favorite != nil, hasMore = showsMoreButton] proxy in
+            Self.resolvedLayout(
+                headerWidth: proxy.size.width, coverSide: coverSide,
+                hasSelections: hasSelections, hasFavorite: hasFavorite, hasMore: hasMore
+            )
+        } action: { newLayout in
+            layout = newLayout
+        }
         .background {
             // Keeping the ambient layer in background avoids an offscreen sibling
             // rendering above the header when the view is reused in a split view.
@@ -232,10 +171,139 @@ struct MacLibraryHeader: View {
                     action: onBack
                 )
                 .padding(.top, 32)
-                .padding(.trailing, 36)
+                .padding(.trailing, layout == .regular ? 36 : 20)
             }
         }
         .clipped()
+    }
+
+    /// 播放、随机、精选、心、「更多」这排按钮。
+    private var actionButtons: some View {
+        HStack(spacing: 8) {
+            Button(action: onPlay) {
+                // 带字时不能被挤成一字一行(三栏的艺人页、窄窗口);整排放不下字时和随机一样只留图标。
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12))
+                        Text("play")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .fixedSize()
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .frame(height: 32)
+                .background(PMColor.brand, in: .rect(cornerRadius: 8))
+            }
+            .buttonStyle(.pmPressable)
+            .disabled(!canPlay)
+            .opacity(canPlay ? 1 : 0.45)
+            .shadow(color: PMColor.brand.opacity(canPlay ? 0.35 : 0), radius: 6, y: 2)
+            .help(Text("play"))
+            .accessibilityLabel(Text("play"))
+            .if(canPlay) { $0.pmHoverLift() }
+
+            Button(action: onShuffle) {
+                // 放不下文字时只留图标,悬停有说明。
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 12))
+                        Text("shuffle")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .fixedSize()
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+            }
+            .buttonStyle(.pmPressable)
+            .disabled(!canPlay)
+            .opacity(canPlay ? 1 : 0.45)
+            .help(Text("shuffle"))
+            .accessibilityLabel(Text("shuffle"))
+            .if(canPlay) { $0.pmHoverLift() }
+
+            if let showArtistSelections {
+                Button(action: showArtistSelections) {
+                    ViewThatFits(in: .horizontal) {
+                        Label("artist_selection_title", systemImage: "music.note.list").fixedSize()
+                        Image(systemName: "music.note.list")
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+                }
+                .buttonStyle(.pmPressable)
+                .help(Text("artist_selection_title"))
+                .accessibilityLabel(Text("artist_selection_title"))
+                .accessibilityIdentifier("artist.selections")
+                .pmHoverLift()
+            }
+            if let favorite {
+                Button(action: favorite.toggle) {
+                    Image(systemName: LikeSymbolStyle.current.symbol(isLiked: favorite.isLiked))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .pmLikeBurst(
+                            isLiked: favorite.isLiked,
+                            identity: coverAlbum?.id ?? coverArtist?.id ?? coverPlaylist?.id ?? title,
+                            tint: .red
+                        )
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+                }
+                .buttonStyle(.pmPressable)
+                .help(Text(favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like"))
+                .accessibilityLabel(Text(favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like"))
+                .accessibilityAddTraits(favorite.isLiked ? .isSelected : [])
+                .pmHoverLift()
+            }
+
+            if showsMoreButton {
+                Button {
+                    if moreMenu != nil || makeMoreMenu != nil {
+                        showMoreMenu.toggle()
+                    } else {
+                        onMore()
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16), in: .rect(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+                }
+                .buttonStyle(.pmPressable)
+                .help(Text("more"))
+                .accessibilityLabel(Text("more"))
+                .popover(isPresented: $showMoreMenu, arrowEdge: .bottom) {
+                    Group {
+                        if let moreMenu {
+                            moreMenu
+                        } else if let makeMoreMenu {
+                            makeMoreMenu()
+                        }
+                    }
+                    .focusEffectDisabled()
+                }
+                .pmHoverLift()
+            }
+        }
     }
 
     /// 封面虚化成整幅底图。只取一张小图放大再糊开 —— 糊掉之后分辨率看不出来，

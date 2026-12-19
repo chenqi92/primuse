@@ -29,6 +29,12 @@ struct OnboardingView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     /// 内容列两侧的安全区（系统竖栏那一侧是 84）。
     @State private var horizontalSafeArea = EdgeInsets()
+    /// 各页与底部按钮共用的阅读列宽：默认字号下 480pt，跟正文字号一起放大，规则见 `OnboardingColumnPolicy`。
+    @ScaledMetric(relativeTo: .body) private var scaledColumnWidth = OnboardingColumnPolicy.baseWidth
+
+    private var columnWidth: CGFloat {
+        OnboardingColumnPolicy.readableWidth(scaledBaseWidth: scaledColumnWidth)
+    }
 
     private var pageCount: Int {
         #if os(macOS)
@@ -116,8 +122,9 @@ struct OnboardingView: View {
                 pageDots
                     .padding(.bottom, 8)
 
+                // 按钮跟各页收在同一列里：iPad 上不再横跨整屏，手机竖屏本来就比这一列窄。
                 bottomButtons
-                    .frame(maxWidth: heightClass.value(.infinity, compact: 480))
+                    .frame(maxWidth: columnWidth)
                     .padding(.horizontal, 32)
                     .padding(.bottom, heightClass.value(36, compact: 16))
             }
@@ -449,6 +456,7 @@ struct OnboardingView: View {
 
             Text(String(localized: "onboarding_sources_title"))
                 .font(.system(size: 28, weight: .bold))
+                .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
 
             // 简短的支持类型清单 —— 不列出所有协议,挑用户最容易认识的
@@ -466,7 +474,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .padding(.horizontal, 24)
         }
-        .onboardingCompactScroll()
+        .onboardingFeaturePageLayout(columnWidth: columnWidth)
     }
 
     private var metadataPage: some View {
@@ -491,7 +499,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .padding(.horizontal, 24)
         }
-        .onboardingCompactScroll()
+        .onboardingFeaturePageLayout(columnWidth: columnWidth)
     }
 
     private var experiencePage: some View {
@@ -516,7 +524,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .padding(.horizontal, 24)
         }
-        .onboardingCompactScroll()
+        .onboardingFeaturePageLayout(columnWidth: columnWidth)
     }
 
     private var personalizationPage: some View {
@@ -541,7 +549,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .padding(.horizontal, 24)
         }
-        .onboardingCompactScroll()
+        .onboardingFeaturePageLayout(columnWidth: columnWidth)
     }
 
     /// 四页共用的插画。紧凑高度下分页区只剩两百多点，80pt 的符号会把标题和清单挤出首屏。
@@ -618,11 +626,14 @@ struct OnboardingView: View {
     }
 }
 
-/// 紧凑高度（手机横屏）下把整页放进竖向滚动里：分页区只剩两百多点，
+/// 四页能力介绍的版式：整页收进与两页操作示意同宽的居中阅读列，标题、脚注在列里居中，
+/// 清单在列里左对齐。iPad 横竖屏原来不收宽，清单每行铺满整屏、贴在最左，标题却在屏幕正中。
+/// 手机竖屏本来就比这一列窄，版式不变。
+///
+/// 紧凑高度（手机横屏）下再把整页放进竖向滚动里：分页区只剩两百多点，
 /// 原来的居中竖排会上下各被裁掉一截，而且滚不到。
-/// 横向留白同时收到与两页操作示意一致的 480pt，免得一行清单摊成七百多点宽。
-/// 竖屏与 iPad 走原来那一支，版式不变。
-private struct OnboardingCompactScroll: ViewModifier {
+private struct OnboardingFeaturePageLayout: ViewModifier {
+    let columnWidth: CGFloat
     @Environment(\.pmHeightClass) private var heightClass
 
     @ViewBuilder
@@ -630,20 +641,22 @@ private struct OnboardingCompactScroll: ViewModifier {
         if heightClass.isCompact {
             ScrollView(.vertical, showsIndicators: false) {
                 content
-                    .frame(maxWidth: 480)
+                    .frame(maxWidth: columnWidth)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
         } else {
             content
+                .frame(maxWidth: columnWidth)
+                .frame(maxWidth: .infinity)
         }
     }
 }
 
 private extension View {
-    func onboardingCompactScroll() -> some View {
-        modifier(OnboardingCompactScroll())
+    func onboardingFeaturePageLayout(columnWidth: CGFloat) -> some View {
+        modifier(OnboardingFeaturePageLayout(columnWidth: columnWidth))
     }
 }
 

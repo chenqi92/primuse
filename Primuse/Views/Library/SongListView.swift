@@ -60,14 +60,13 @@ final class SongListLocation {
     private(set) var hasViewport = false
     /// 没有定位请求时视口变化（拖窗口大小）不逐帧通知各行；停下来后加一，行按新视口重判一次可见。
     private(set) var settledViewportRevision = 0
-    @ObservationIgnored private var latestViewportBounds: CGRect?
+    /// 最新视口。行的几何回调是 `@Sendable` 的、每次都读当时的值，所以放在锁里，可在主线程隔离之外读。
+    nonisolated let latestViewport = OSAllocatedUnfairLock<CGRect?>(initialState: nil)
     @ObservationIgnored private var visibleIDs: Set<String> = []
     @ObservationIgnored var visibilityProvider: ((String) -> Bool)?
     @ObservationIgnored private var highlightTask: Task<Void, Never>?
     @ObservationIgnored private var viewportSettleTask: Task<Void, Never>?
     private let highlightDuration: Duration
-
-    var currentViewportBounds: CGRect? { latestViewportBounds ?? viewportBounds }
 
     init(highlightDuration: Duration = .seconds(2.4)) {
         self.highlightDuration = highlightDuration
@@ -76,7 +75,7 @@ final class SongListLocation {
     func locate(_ songID: String) {
         highlightTask?.cancel()
         highlightedSongID = nil
-        if let latestViewportBounds, viewportBounds != latestViewportBounds {
+        if let latestViewportBounds = latestViewport.withLock({ $0 }), viewportBounds != latestViewportBounds {
             viewportBounds = latestViewportBounds
         }
         request = SongLibraryLocationRequest(songID: songID)
@@ -94,16 +93,16 @@ final class SongListLocation {
     }
 
     func setViewport(_ bounds: CGRect) {
-        if latestViewportBounds == nil {
+        if latestViewport.withLock({ $0 }) == nil {
             visibleIDs.removeAll()
             hasViewport = true
             viewportBounds = bounds
         } else if request != nil, viewportBounds != bounds {
             viewportBounds = bounds
-        } else if request == nil, latestViewportBounds != bounds {
+        } else if request == nil, latestViewport.withLock({ $0 }) != bounds {
             scheduleViewportSettled()
         }
-        latestViewportBounds = bounds
+        latestViewport.withLock { $0 = bounds }
     }
 
     /// 视口变了而行自己的位置没变（从下边缘拖矮窗口）时，行不会自己重判可见，`visibleIDs` 里留着
@@ -155,6 +154,7 @@ private struct SongLocationRowModifier: ViewModifier {
     func body(content: Content) -> some View {
         let usesViewport = location?.hasViewport == true
         let activeViewport = location?.request != nil ? location?.viewportBounds : nil
+        let latestViewport = location?.latestViewport
         let _ = usesViewport ? location?.settledViewportRevision : nil
         let highlightID = location?.highlightedSongID == songID ? location?.request?.id : nil
         let decorated = content
@@ -194,7 +194,7 @@ private struct SongLocationRowModifier: ViewModifier {
         if usesViewport {
             decorated
                 .onGeometryChange(for: Bool.self) { proxy in
-                    guard let viewport = activeViewport ?? location?.currentViewportBounds else { return false }
+                    guard let viewport = activeViewport ?? latestViewport?.withLock({ $0 }) else { return false }
                     let frame = proxy.frame(in: .global)
                     let visible = frame.intersection(viewport)
                     return frame.height > 0 && visible.width > 0 && visible.height >= frame.height * 0.9

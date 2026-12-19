@@ -68,7 +68,7 @@ struct SongPlaybackRangeEditor: View {
         #endif
     }
 
-    static let clipSymbol = "bell.and.waves.left.and.right"
+    nonisolated static let clipSymbol = "bell.and.waves.left.and.right"
 
     private static var clipTabTitle: String {
         #if os(macOS)

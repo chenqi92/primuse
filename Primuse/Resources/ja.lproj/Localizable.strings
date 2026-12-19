@@ -532,6 +532,8 @@
 "queue_keep_order_footer" = "オンにすると、再生キューを元の順番のまま表示し、再生中の曲をハイライトします。再生が進んでも曲の位置は変わりません。シャッフル中はシャッフルされた順番で表示します。";
 "up_next" = "次に再生";
 "recent_searches" = "最近の検索";
+"search_frequent_artists" = "よく聴くアーティスト";
+"search_song_picks" = "おすすめの曲";
 "browse" = "見つける";
 "browse_genres" = "ジャンル";
 "browse_formats" = "フォーマット";

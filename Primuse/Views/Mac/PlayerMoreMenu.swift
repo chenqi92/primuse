@@ -231,7 +231,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             SongShareSheet(song: song)
         }
         .sheet(item: $podcastSheet) { target in
-            NowPlayingPodcastSheet(target: target)
+            NowPlayingPodcastSheet(target: target, onClose: { podcastSheet = nil })
         }
         .sheet(isPresented: $showTagEditor) {
             if let song = tagEditorSong {

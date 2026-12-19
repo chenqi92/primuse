@@ -9,6 +9,28 @@ import XCTest
 /// 不装、不读整库数组。
 @MainActor
 final class SearchCatalogTests: LibraryReadyCatalogFixture {
+    func testSearchSuggestionsOnlyUseCurrentVisibleMusicAndSkipDislikes() async throws {
+        let songs = Self.catalogFixture(prefix: "suggest")
+        let (library, _) = try makeLaunchedTwin("suggest", songs: songs)
+        await library.waitForCatalogMirror()
+        library.setDisliked(songID: "suggest-comp-1", isDisliked: true)
+        let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"))
+        for (index, suffix) in ["blue-2", "mv-hidden", "comp-1", "blue-1", "book-1"].enumerated() {
+            var track = try XCTUnwrap(songs.first { $0.id == "suggest-" + suffix })
+            track.artistName = "Outdated credit"
+            history.record(song: track, startedAt: Date().addingTimeInterval(Double(index) - 600), listenedSec: 90)
+        }
+        let request = try XCTUnwrap(SearchSuggestions.Request(library: library, historyStore: history))
+        let loaded = await SearchSuggestions.load(request, library: library, history: history)
+        let suggestions = try XCTUnwrap(loaded)
+        XCTAssertEqual(suggestions.artists, ["Ada", "Ben"])
+        let picks = suggestions.recommendations.map(\.song)
+        XCTAssertFalse(picks.isEmpty)
+        XCTAssertLessThanOrEqual(picks.count, 12)
+        XCTAssertTrue(picks.allSatisfy { $0.isPlayable && $0.sourceID == Self.sourceA })
+        XCTAssertFalse(picks.contains { $0.id == "suggest-comp-1" || $0.id.hasPrefix("suggest-book-") })
+    }
+
     static let queries = ["blue", "a", "ada", "live", "v", "solo", "mix", "various", "hit", "room", "dj", "zz-none", "clip"]
 
     private struct Expected {

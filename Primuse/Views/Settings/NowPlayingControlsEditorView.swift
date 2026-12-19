@@ -192,12 +192,9 @@ struct NowPlayingControlsEditorView: View {
                 in: geometry.size
             )
             form
-                // 预览放在下半屏时,列表底下多留出一截,最后几行能滚到它上面。
-                .contentMargins(
-                    .bottom,
-                    window.midY > geometry.size.height / 2 ? geometry.size.height - window.minY + 8 : 0,
-                    for: .scrollContent
-                )
+                // 列表让开预览占的那一块(宽画布让一侧竖条,竖着的让上下一截):赞、随机、循环这些行尾的开关不被预览盖住。
+                .padding(FloatingPreviewWindowMetrics.reservedInsets(for: window, in: geometry.size))
+                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .overlay {
                     FloatingPreviewWindow(
                         area: geometry.size,

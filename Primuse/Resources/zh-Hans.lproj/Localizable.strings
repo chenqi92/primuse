@@ -242,6 +242,8 @@
 
 // MARK: - 搜索
 "recent_searches" = "最近搜索";
+"search_frequent_artists" = "常听歌手";
+"search_song_picks" = "猜你想听";
 "browse" = "浏览";
 "browse_genres" = "风格";
 "browse_formats" = "格式";

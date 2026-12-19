@@ -29,7 +29,7 @@ struct HomeFreeformSliceDetailView: View {
     }
 
     private static let maxDetailSongs = 200
-    private static let maxDetailQueueIDs = 500
+    private nonisolated static let maxDetailQueueIDs = 500
 
     private var tint: Color {
         switch destination {

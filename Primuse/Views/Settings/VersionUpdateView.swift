@@ -172,8 +172,11 @@ struct VersionUpdateView: View {
             Text("Checking for Updates").foregroundStyle(.secondary)
         } else if update != nil {
             Text("Update Available").foregroundStyle(.tint)
-        } else if Bundle.main.distributionChannel == .testFlight {
+        } else if Bundle.main.isTestFlightInstall {
             Text(verbatim: "TestFlight").foregroundStyle(.secondary)
+        } else if Bundle.main.distributionChannel == .testFlight {
+            // 收据同样是 sandboxReceipt、却带着描述文件的包(Ad Hoc、开发签名):不冒称 TestFlight,也不拿 App Store 的版本比。
+            Text("about_installed").foregroundStyle(.secondary)
         } else if let store = checker.latestUpdateInfo, store.version == checker.installedVersion {
             Label("check_for_updates_up_to_date", systemImage: "checkmark.circle")
                 .foregroundStyle(.secondary)

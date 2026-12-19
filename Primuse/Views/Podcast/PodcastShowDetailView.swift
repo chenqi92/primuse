@@ -13,6 +13,8 @@ struct PodcastShowDetailView: View {
     }
 
     let source: Source
+    /// Mac 播放页弹框里它是最底下那页时,返回键(和退订后离开)直接关弹框;没给时退回上一页。
+    var onMacInlineBack: (() -> Void)? = nil
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -113,7 +115,7 @@ struct PodcastShowDetailView: View {
             Section {
                 #if os(macOS)
                 HStack(spacing: 12) {
-                    PodcastInlineBackButton()
+                    PodcastInlineBackButton(action: onMacInlineBack)
                     Spacer()
                     MacSheetSearchField(
                         text: $searchText,
@@ -212,7 +214,7 @@ struct PodcastShowDetailView: View {
     private func unsubscribeActions(_ show: PodcastShow) -> some View {
         Button("podcast_unsubscribe", role: .destructive) {
             store.unsubscribe(show.id)
-            dismiss()
+            if let onMacInlineBack { onMacInlineBack() } else { dismiss() }
         }
     }
 

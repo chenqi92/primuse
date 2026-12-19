@@ -50,6 +50,7 @@ struct MusicVideoLibraryView: View {
                 .padding(.horizontal, PMSpace.xxxl)
                 .padding(.top, PMSpace.l)
                 .padding(.bottom, 32)
+            emptyState(songs, source: source, horizontalInset: PMSpace.xxxl)
             #else
             VStack(alignment: .leading, spacing: 22) {
                 filterBar(source)
@@ -68,24 +69,12 @@ struct MusicVideoLibraryView: View {
                         MusicVideoGrid(songs: rest, minimumCardWidth: 160, play: { song, _ in play(song, in: songs) }, addToPlaylist: { playlistSong = $0 })
                     }
                 }
+                emptyState(songs, source: source)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 24)
             #endif
-        }
-        .overlay {
-            if songs.isEmpty, MusicVideoCatalogSource.isWaiting(in: library, catalog: catalogVideos) {
-                ProgressView()
-            } else if songs.isEmpty, !source.isEmpty {
-                MusicVideoFilterEmptyView { filter = MusicVideoFilter() }
-            } else if songs.isEmpty {
-                ContentUnavailableView(
-                    "library_music_videos_title",
-                    systemImage: "play.rectangle",
-                    description: Text("music_videos_empty_hint")
-                )
-            }
         }
         .sheet(item: $playlistSong) { song in
             AddToPlaylistSheet(song: song)
@@ -130,6 +119,32 @@ struct MusicVideoLibraryView: View {
 
     private func countText(_ count: Int) -> String {
         "\(count.formatted()) \(String(localized: "music_videos_count"))"
+    }
+
+    /// 一支 MV 都列不出来时网格下面那一块:还在等曲库目录、筛完没有、整库没有。有 MV 时什么也不画。
+    ///
+    /// 排在滚动内容里跟筛选条、网格一起排版。原来挂在 ScrollView 外的 overlay 上,iPhone Duo 展开时
+    /// 冷启动进这一页,提示在读屏里、尺寸却是 0,整页空白。
+    @ViewBuilder
+    private func emptyState(_ songs: [Song], source: [Song], horizontalInset: CGFloat = 0) -> some View {
+        if songs.isEmpty {
+            Group {
+                if MusicVideoCatalogSource.isWaiting(in: library, catalog: catalogVideos) {
+                    ProgressView()
+                } else if !source.isEmpty {
+                    MusicVideoFilterEmptyView { filter = MusicVideoFilter() }
+                } else {
+                    ContentUnavailableView(
+                        "library_music_videos_title",
+                        systemImage: "play.rectangle",
+                        description: Text("music_videos_empty_hint")
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+            .padding(.horizontal, horizontalInset)
+        }
     }
 
     // MARK: 筛选

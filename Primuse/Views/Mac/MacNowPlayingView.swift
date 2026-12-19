@@ -111,7 +111,7 @@ struct MacNowPlayingView: View {
     /// 播客单集的详情或节目页:标题键「转到这本书」对单集是空页,换成这两页。
     @State private var podcastSheet: PodcastPlayerSheetTarget?
     /// 右栏目录面板该翻到哪一页(播客的「接下来」块)。
-    @State private var contentsRequestedTab: SpokenWordContentsView.Tab?
+    @State var contentsRequestedTab: SpokenWordContentsView.Tab?
     /// 有声内容的文稿全屏读(`SpokenWordTranscriptReader`)。
     @State private var showsTranscriptReader = false
     /// 从文字稿那一页打开的生成面板(#314)。
@@ -124,6 +124,8 @@ struct MacNowPlayingView: View {
     @State private var lyricsPaneTop: CGFloat = 0
     /// 按钮排自己多宽(拖窗口宽度时不变),用来算封面那一栏左边让多少。
     @State var floatingControlsWidth: CGFloat = 0
+    /// 放不下两栏时(`MacNowPlayingControlsPolicy.columnLayout`)这一屏摆的是右栏而不是封面。拉宽回两栏后记着,下次收窄照旧。
+    @State var showsSidePaneInSingleColumn = false
     @State private var preferences = MacUIPreferences.shared
     @State var libraryActions = NowPlayingLibraryActions()
     @State private var showsAudioDetails = false
@@ -285,7 +287,7 @@ struct MacNowPlayingView: View {
                 // 内容撑出来的自然尺寸（实测 1048 高，而容器只有 861），`.frame` 居中
                 // 裁剪之后就跑到窗口上方去了 —— 全屏里按钮只剩半截正是这么来的。
                 .overlay(alignment: .topTrailing) {
-                    topRightControls
+                    topRightControls(surfaceWidth: proxy.size.width)
                         .accessibilityHidden(showsNativeFullscreenEffectPicker)
                 }
                 .overlay { fullscreenEffectScrim }
@@ -382,11 +384,18 @@ struct MacNowPlayingView: View {
                     } else if player.isLiveRadio {
                         radioNowPlaying
                     } else {
-                        HStack(alignment: .center, spacing: isWindowFullScreen ? 80 : 40) {
-                            artworkPane(surfaceHeight: height)
-                                .frame(width: artworkColumnWidth)
-                                .frame(maxHeight: .infinity)
-                            if isSpokenWord {
+                        let columns = playerColumns(surfaceWidth: width)
+                        let showsSidePane = columns.showsSidePane(sidePaneSelected: showsSidePaneInSingleColumn)
+                        let topExtra = singleColumnTopExtra(columns)
+                        HStack(alignment: .center, spacing: columns.columnSpacing) {
+                            if columns.showsArtwork(sidePaneSelected: showsSidePaneInSingleColumn) {
+                                artworkPane(surfaceHeight: height - topExtra, columns: columns)
+                                    .frame(width: columns.artworkColumnWidth)
+                                    // 一栏时居中;比可用高度高时往下溢出,不往上顶进右上角按钮排。
+                                    .frame(maxWidth: columns.isSingleColumn ? CGFloat.infinity : nil, maxHeight: .infinity,
+                                           alignment: columns.isSingleColumn ? Alignment.top : Alignment.center)
+                            }
+                            if showsSidePane, isSpokenWord {
                                 // 有声内容的右栏是这本书的目录、书签与文字稿。
                                 // 顶上让出按钮排的高度,分段排在按钮下面。
                                 SpokenWordContentsView(
@@ -413,14 +422,14 @@ struct MacNowPlayingView: View {
                                     SpokenTranscriptGenerationSheet(song: song, dismissesOnStart: true)
                                         .environment(AppServices.shared.musicIntelligence)
                                 }
-                            } else if player.currentItemIsAmbient {
+                            } else if showsSidePane, player.currentItemIsAmbient {
                                 // 环境音没有歌词可等:右栏换成光环、循环与定时,不在这里一直转圈。
                                 AmbientNowPlayingSidePane(
                                     primary: playerPrimaryColor,
                                     secondary: playerSecondaryColor,
                                     accent: theme.accentColor
                                 )
-                            } else {
+                            } else if showsSidePane {
                                 lyricsPane
                                     .padding(.top, max(0, floatingControlsBottom + 12 - lyricsPaneTop))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -429,9 +438,9 @@ struct MacNowPlayingView: View {
                                     } action: { lyricsPaneTop = $0 }
                             }
                         }
-                        .padding(.leading, artworkLeadingPadding(surfaceWidth: width))
-                        .padding(.trailing, isWindowFullScreen ? 100 : 56)
-                        .padding(.top, isWindowFullScreen ? 70 : 50)
+                        .padding(.leading, columns.leadingPadding(floatingControlsReserve: floatingControlsWidth + floatingControlsInset + 12))
+                        .padding(.trailing, columns.trailingPadding)
+                        .padding(.top, (isWindowFullScreen ? 70 : 50) + topExtra)
                         .padding(.bottom, isWindowFullScreen ? 80 : 60)
                     }
                 }
@@ -561,16 +570,6 @@ struct MacNowPlayingView: View {
             let selected = FullscreenPlayerEffect(rawValue: rawValue) ?? .defaultValue
             showsImmersiveStage = selected != .native
         }
-    }
-
-    private var artworkColumnWidth: CGFloat { isWindowFullScreen ? 520 : 380 }
-
-    /// 封面那一栏左边留多少。窗口窄到右上角那排按钮要伸进封面那一栏时,随宽度把这份留白
-    /// 一点点收掉、封面往左让,最多收到一半;够宽时照旧。
-    private func artworkLeadingPadding(surfaceWidth: CGFloat) -> CGFloat {
-        let standard: CGFloat = isWindowFullScreen ? 100 : 56
-        let room = surfaceWidth - floatingControlsWidth - floatingControlsInset - 12 - artworkColumnWidth
-        return min(standard, max(standard / 2, room))
     }
 
     // MARK: - Sections
@@ -875,20 +874,21 @@ struct MacNowPlayingView: View {
         .ignoresSafeArea()
     }
 
-    private func artworkPane(surfaceHeight: CGFloat) -> some View {
+    private func artworkPane(surfaceHeight: CGFloat, columns: MacNowPlayingControlsPolicy.ColumnLayout) -> some View {
         let visibility = controlsVisibility
-        let columnWidth = artworkColumnWidth
-        let coverSize = MacNowPlayingControlsPolicy.coverSide(
+        let columnWidth = columns.artworkColumnWidth
+        let coverSize = min(columnWidth, MacNowPlayingControlsPolicy.coverSide(
             surfaceHeight: surfaceHeight,
             isWindowFullScreen: isWindowFullScreen,
             showsCoverTransport: visibility.showsCoverTransport
-        )
+        ))
         let coverRadius: CGFloat = isWindowFullScreen ? 18 : 14
         let isShowingMusicVideo = player.isMusicVideoPlaybackActive && player.musicVideoPlayer != nil
         let mediaHeight = isShowingMusicVideo ? coverSize * 9 / 16 : coverSize
-        let horizontalAlignment: HorizontalAlignment = isWindowFullScreen ? .center : .leading
-        let frameAlignment: Alignment = isWindowFullScreen ? .center : .leading
-        let textAlignment: TextAlignment = isWindowFullScreen ? .center : .leading
+        let centered = isWindowFullScreen || columns.isSingleColumn
+        let horizontalAlignment: HorizontalAlignment = centered ? .center : .leading
+        let frameAlignment: Alignment = centered ? .center : .leading
+        let textAlignment: TextAlignment = centered ? .center : .leading
 
         return VStack(alignment: horizontalAlignment, spacing: isWindowFullScreen ? 32 : 18) {
             Spacer(minLength: 0)
@@ -945,9 +945,9 @@ struct MacNowPlayingView: View {
                     .frame(width: coverSize, height: coverSize * 0.96, alignment: frameAlignment)
                     // 和手机上点封面一样:有声书弹简介,播客右栏翻到文字稿那一页。
                     .contentShape(Rectangle())
-                    .modifier(SpokenWordBookIntroTap.player(player, fallback: { contentsRequestedTab = .text }, openBook: {
+                    .modifier(SpokenWordBookIntroTap.player(player, fallback: { revealContents(.text) }, openBook: {
                         if let bookID = player.currentBookID { NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: bookID) }
-                    }) { contentsRequestedTab = .text })
+                    }) { revealContents(.text) })
                 } else if let song = player.currentSong {
                     CachedArtworkView(
                         coverRef: song.coverArtFileName,
@@ -1105,7 +1105,7 @@ struct MacNowPlayingView: View {
                 onOpenContents: {}
             )
             .sheet(item: $podcastSheet) { target in
-                NowPlayingPodcastSheet(target: target)
+                NowPlayingPodcastSheet(target: target, onClose: { podcastSheet = nil })
             }
 
             if showsRemainingLabel {
@@ -1119,7 +1119,7 @@ struct MacNowPlayingView: View {
                 onSleep: { showsSpokenWordSleepTimer = true },
                 onContents: {},
                 // 目录面板常驻右栏:「接下来」只是把它翻到那一页。
-                onUpNext: { contentsRequestedTab = .upNext }
+                onUpNext: { revealContents(.upNext) }
             )
             .popover(isPresented: $showsSpokenWordSleepTimer, arrowEdge: .bottom) {
                 MacSleepTimerPopover {
@@ -2707,7 +2707,7 @@ private struct MacNowPlayingMetadata: View {
         }
         .lineLimit(1)
         .sheet(item: $podcastSheet) { target in
-            NowPlayingPodcastSheet(target: target)
+            NowPlayingPodcastSheet(target: target, onClose: { podcastSheet = nil })
         }
     }
 

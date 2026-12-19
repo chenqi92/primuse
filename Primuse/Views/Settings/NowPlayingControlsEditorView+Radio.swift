@@ -103,6 +103,7 @@ extension NowPlayingRadioControlItem {
     }
 
     /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列。
+    @MainActor
     var isOfferedInEditor: Bool {
         self != .orientation || NowPlayingControlsEditorView.offersOrientationControl
     }

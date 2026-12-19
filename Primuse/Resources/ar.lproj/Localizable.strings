@@ -3057,6 +3057,8 @@
 "rate_on_app_store" = "اترك تعليقًا لطيفًا";
 "rating" = "التقييم";
 "recent_searches" = "عمليات البحث الأخيرة";
+"search_frequent_artists" = "فنانون تستمع إليهم كثيرًا";
+"search_song_picks" = "قد يعجبك";
 "recently_added" = "أضيف مؤخرا";
 "recently_deleted" = "المحذوفة مؤخرًا";
 "recently_deleted_clear_all_confirm_message_format" = "سيؤدي هذا إلى حذف %d من العناصر نهائيًا من Primuse، بما في ذلك بيانات الاعتماد المحلية المرتبطة بها. لا يمكن التراجع عن ذلك. لن تُحذف ملفات الوسائط الأصلية في المصادر أو سلة المهملات السحابية.";

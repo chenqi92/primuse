@@ -59,7 +59,7 @@ struct SmartPlaylistDetailView: View {
     @State private var selection = SongSelectionModel()
     @State private var macTableRowsTop: CGFloat = 0
 
-    private static let macScrollContentSpace = "smartPlaylistMacScrollContent"
+    private nonisolated static let macScrollContentSpace = "smartPlaylistMacScrollContent"
     private static let macSongRowHeight: CGFloat = 44
     private static let macRowSpacing: CGFloat = 1
     private static var macRowStride: CGFloat { macSongRowHeight + macRowSpacing }

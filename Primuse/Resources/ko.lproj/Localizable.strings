@@ -531,6 +531,8 @@
 "queue_keep_order_footer" = "켜면 재생 대기열이 원래 순서대로 표시되고 재생 중인 곡이 강조되며, 재생이 진행돼도 곡 위치가 바뀌지 않습니다. 셔플 중에는 섞인 순서대로 표시합니다.";
 "up_next" = "다음 곡";
 "recent_searches" = "최근 검색";
+"search_frequent_artists" = "자주 듣는 아티스트";
+"search_song_picks" = "좋아할 만한 노래";
 "browse" = "둘러보기";
 "browse_genres" = "장르";
 "browse_formats" = "포맷";

@@ -38,16 +38,23 @@ enum PodcastPlayerSheetTarget: Identifiable, Hashable {
 
 struct NowPlayingPodcastSheet: View {
     let target: PodcastPlayerSheetTarget
+    /// 弹出它的那一页清掉自己记的目标(`podcastSheet = nil`)。没给时用弹框自己的 `dismiss`。
+    var onClose: (() -> Void)? = nil
+    /// 弹框这一层的,不是栈里某一页的。
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // Mac 上每页自己画返回键:推进来的页退一层,最底下那页的返回关掉弹框。最底下那页不靠它自己环境里的
+        // `dismiss`(弹框里推进一页再退回来后按了没反应),直接拿关弹框的办法。
+        let close: () -> Void = onClose ?? { dismiss() }
         NavigationStack {
             switch target {
             case .episode(let id):
-                PodcastEpisodeDetailView(episodeID: id)
+                PodcastEpisodeDetailView(episodeID: id, onMacInlineBack: close)
             case .show(let id):
-                PodcastShowDetailView(source: .show(id))
+                PodcastShowDetailView(source: .show(id), onMacInlineBack: close)
             case .localShow(let id):
-                SpokenWordBookDetailView(bookID: id, collection: .localPodcasts)
+                SpokenWordBookDetailView(bookID: id, collection: .localPodcasts, onMacInlineBack: close)
             }
         }
         #if os(macOS)

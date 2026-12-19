@@ -2,6 +2,44 @@ import XCTest
 
 @MainActor
 final class SearchExperienceUITests: XCTestCase {
+    func testRecentSearchChipsExpandCollapseAndSubmitWithoutTyping() throws {
+        continueAfterFailure = false
+        let app = searchApp(navigationMode: "standard")
+        let terms = ["Harbor", "Aria", "After the Rain", "Autumn River", "Moonlight",
+                     "The Long Way Around the Lake", "Morning on the Coast", "Far Away",
+                     "Through the Pines", "Echoes of the Sea", "The Last Train", "December"]
+        let history = "(" + terms.map { "\"\($0)\"" }.joined(separator: ",") + ")"
+        app.launchArguments += ["-search_recent_queries", history]
+        app.launch()
+        defer { app.terminate() }
+        dismissStoredSourceAuthenticationAlerts(in: app)
+        let chips = app.buttons.matching(identifier: "search.history.item")
+        let toggle = app.buttons["search.history.toggle"]
+        XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 25))
+        guard app.frame.width < 500 else { throw XCTSkip("Requires a compact search column") }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let visible = chips.count
+        XCTAssertLessThan(visible, terms.count)
+        XCTAssertEqual(Set(chips.allElementsBoundByIndex.map { $0.frame.minY.rounded() }).count, 3)
+        attach(app, "search-suggestions")
+        toggle.tap()
+        XCTAssertTrue(chips.element(boundBy: terms.count - 1).waitForExistence(timeout: 3))
+        XCTAssertEqual(chips.allElementsBoundByIndex.map(\.label), terms)
+        toggle.tap()
+        XCTAssertTrue(chips.element(boundBy: visible).waitForNonExistence(timeout: 3))
+        chips.firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除"].waitForExistence(timeout: 3))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).tap()
+        XCTAssertTrue(app.buttons["删除"].waitForNonExistence(timeout: 3))
+        chips.firstMatch.tap()
+        let result = app.buttons["search.reopen"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("Harbor"))
+        XCTAssertFalse(chips.firstMatch.exists)
+        XCTAssertFalse(app.buttons["search.artist.item"].exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
     func testCategoryTabsFilterResultsAndKeepSavedOrder() {
         continueAfterFailure = false
         let app = searchApp(navigationMode: "standard")

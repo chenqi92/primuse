@@ -38,8 +38,8 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
 
     /// 设置里的「菜单栏歌词」开关。默认关：菜单栏宽度随歌词逐行变化，
     /// 不是每个人都想要。
-    static let lyricsEnabledKey = "menuBarLyricsEnabled"
-    static let compactWithIslandKey = "menuBarCompactWithLyricsIsland"
+    nonisolated static let lyricsEnabledKey = "menuBarLyricsEnabled"
+    nonisolated static let compactWithIslandKey = "menuBarCompactWithLyricsIsland"
     private var lyricsEnabled = UserDefaults.standard.bool(forKey: MacMenuBarController.lyricsEnabledKey)
     private var lastKnownShowTitle = UserDefaults.standard.object(forKey: "menuBarShowTitle") as? Bool ?? true
     private var lastKnownIslandVisible = UserDefaults.standard.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)

@@ -3096,7 +3096,7 @@ struct NowPlayingView: View {
 
     /// 分栏(横握):左边是播放器(封面 + 控件,和外屏同一副竖版),右边是歌词或「接下来播放」;
     /// 右栏关着时播放器占满整幅,半折成书本时 `ArrangementView` 让分界对齐折痕。
-    /// 竖握摊平时 `ArrangementView` 只显示播放器,歌词照旧在同一栏里切换。
+    /// 竖握摊平时 `ArrangementView` 只显示播放器,歌词照旧在同一栏里切换。收着(休眠)时右栏和页签留在原位,只卸下栏里的歌词与队列:整栏拿掉再放回来,醒来时右栏不再出现、左栏按整幅重排。
     @ViewBuilder
     private func arrangedPlayerLayout(
         geo: GeometryProxy,
@@ -3107,7 +3107,7 @@ struct NowPlayingView: View {
         switch arrangement {
         case .split(let canSplit):
             let hasVerticalFold = activeFolds(in: geo).contains { $0.height > $0.width }
-            let showsSidePane = canSplit && (hasVerticalFold || !sidePaneHidden) && !isPlayerDormant
+            let showsSidePane = canSplit && (hasVerticalFold || !sidePaneHidden)
             PMHorizontalArrangement {
                 GeometryReader { pane in
                     // 铺满封面伸过左栏外面让出的竖栏,画到屏幕边(右栏收着时两边都是)。
@@ -3162,7 +3162,7 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 24)
             }
             ZStack {
-                if usesSpokenWordTransport {
+                if isPlayerDormant { Color.clear } else if usesSpokenWordTransport {
                     spokenWordContentsPane
                         .pmAppearFade(.contentAppear)
                 } else if sidePaneTab == .comments {
@@ -18827,9 +18827,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     /// 歌词内容自己的坐标系：行的位置只随排版变，不随滚动变。
-    private static let lyricsContentSpace = "lyricsContent"
+    private nonisolated static let lyricsContentSpace = "lyricsContent"
 
-    private static func rowAnchorY(_ frame: CGRect) -> CGFloat {
+    private nonisolated static func rowAnchorY(_ frame: CGRect) -> CGFloat {
         // 自动跟随用 anchor(y: lyricsVisualAnchor) 对齐，定位点取行内同一比例的位置。
         frame.minY + frame.height * lyricsVisualAnchor
     }
@@ -19769,7 +19769,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// Keep the active line in the upper-middle of the compact phone viewport.
     /// 42% left too little room for upcoming lyrics once the header and bottom
     /// controls were present, which made a missed follow update more obvious.
-    private static let lyricsVisualAnchor: CGFloat = 0.36
+    private nonisolated static let lyricsVisualAnchor: CGFloat = 0.36
     /// Active rows render larger without changing their measured layout.
     /// LyricRowLayoutPolicy reserves this scale horizontally to prevent overflow.
     private static let lyricsActiveVisualScale: CGFloat = 1.08

@@ -6,14 +6,14 @@ import PrimuseKit
 extension MacNowPlayingView {
     /// 右上角那排浮动控件。
     @ViewBuilder
-    var topRightControls: some View {
+    func topRightControls(surfaceWidth: CGFloat) -> some View {
         if !isImmersiveStageActive && !isMusicVideoStageActive {
             let visibility = controlsVisibility
             VStack(alignment: .trailing, spacing: 10) {
                 if player.isLiveRadio {
                     radioFloatingControls(visibility: visibility)
                 } else {
-                    floatingControls(visibility: visibility)
+                    floatingControls(visibility: visibility, columns: playerColumns(surfaceWidth: surfaceWidth))
                 }
                 if visibility.showsVolumePill {
                     nowPlayingVolumePill
@@ -31,6 +31,23 @@ extension MacNowPlayingView {
     }
 
     var floatingControlsInset: CGFloat { isWindowFullScreen ? 24 : 16 }
+
+    /// 封面一栏和右栏按播放页宽度怎么分(窄了先缩封面栏,再收成一栏),见 `MacNowPlayingControlsPolicy.columnLayout`。
+    func playerColumns(surfaceWidth: CGFloat) -> MacNowPlayingControlsPolicy.ColumnLayout {
+        MacNowPlayingControlsPolicy.columnLayout(surfaceWidth: surfaceWidth, isWindowFullScreen: isWindowFullScreen)
+    }
+
+    /// 左栏里翻右栏某一页的入口(点书封看文稿、「接下来」):一栏只摆着封面时一并换到右栏那一屏。
+    func revealContents(_ tab: SpokenWordContentsView.Tab) {
+        contentsRequestedTab = tab
+        showsSidePaneInSingleColumn = true
+    }
+
+    /// 一栏时整屏排在右上角按钮排下面:按钮排横跨了大半个宽度,标准的顶部留白躲不开它。返回比标准多让的高度。
+    func singleColumnTopExtra(_ columns: MacNowPlayingControlsPolicy.ColumnLayout) -> CGFloat {
+        guard columns.isSingleColumn else { return 0 }
+        return max(0, floatingControlsBottom + 12 - (isWindowFullScreen ? 70 : 50))
+    }
 
     /// 全屏时左上角的退出与效果入口。
     @ViewBuilder
@@ -175,8 +192,15 @@ extension MacNowPlayingView {
         }
     }
 
-    private func floatingControls(visibility: MacNowPlayingControlsPolicy.Visibility) -> some View {
+    private func floatingControls(
+        visibility: MacNowPlayingControlsPolicy.Visibility,
+        columns: MacNowPlayingControlsPolicy.ColumnLayout
+    ) -> some View {
         HStack(spacing: 8) {
+            if columns.isSingleColumn, player.currentSong != nil {
+                singleColumnPaneToggle
+            }
+
             if player.currentSong != nil {
                 Button { toggleLikedCurrent() } label: {
                     circleIcon(LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
@@ -253,37 +277,40 @@ extension MacNowPlayingView {
                 .accessibilityIdentifier("nowPlaying.floatingSearch")
             }
 
-            Button {
-                lyricsFontScale = max(Self.lyricsMinScale, lyricsFontScale - 0.15)
-            } label: {
-                Text(verbatim: "A-")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(playerPrimaryColor.opacity(0.88))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(Text("lyrics_font_smaller"))
-            .accessibilityLabel(Text("lyrics_font_smaller"))
-            .disabled(lyrics.isEmpty)
-            .opacity(lyrics.isEmpty ? 0.38 : 1)
+            // 一栏只摆着封面时歌词不在屏上,字号键先收起来(「更多」里照样能调),给切换键腾地方。
+            if columns.showsSidePane(sidePaneSelected: showsSidePaneInSingleColumn) {
+                Button {
+                    lyricsFontScale = max(Self.lyricsMinScale, lyricsFontScale - 0.15)
+                } label: {
+                    Text(verbatim: "A-")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(playerPrimaryColor.opacity(0.88))
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .pmGlassControl(Circle())
+                .help(Text("lyrics_font_smaller"))
+                .accessibilityLabel(Text("lyrics_font_smaller"))
+                .disabled(lyrics.isEmpty)
+                .opacity(lyrics.isEmpty ? 0.38 : 1)
 
-            Button {
-                lyricsFontScale = min(Self.lyricsMaxScale, lyricsFontScale + 0.15)
-            } label: {
-                Text(verbatim: "A+")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(playerPrimaryColor.opacity(0.88))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
+                Button {
+                    lyricsFontScale = min(Self.lyricsMaxScale, lyricsFontScale + 0.15)
+                } label: {
+                    Text(verbatim: "A+")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(playerPrimaryColor.opacity(0.88))
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .pmGlassControl(Circle())
+                .help(Text("lyrics_font_larger"))
+                .accessibilityLabel(Text("lyrics_font_larger"))
+                .disabled(lyrics.isEmpty)
+                .opacity(lyrics.isEmpty ? 0.38 : 1)
             }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(Text("lyrics_font_larger"))
-            .accessibilityLabel(Text("lyrics_font_larger"))
-            .disabled(lyrics.isEmpty)
-            .opacity(lyrics.isEmpty ? 0.38 : 1)
 
             if visibility.showsFloatingQueue {
                 Button(action: onToggleQueue) {
@@ -336,6 +363,31 @@ extension MacNowPlayingView {
                 closeNowPlayingButton
             }
         }
+    }
+
+    /// 一栏时在封面和右栏(歌词、有声内容目录、环境音面板)之间切换。右栏这一屏亮着,和待播键一样。
+    private var singleColumnPaneToggle: some View {
+        let showsSidePane = showsSidePaneInSingleColumn
+        let label = singleColumnSidePaneLabel
+        return Button {
+            pmWithAnimation(.panel) { showsSidePaneInSingleColumn.toggle() }
+        } label: {
+            circleIcon(label.symbol,
+                       tint: showsSidePane ? theme.onAccent : nil,
+                       fill: showsSidePane ? theme.accentColor.opacity(0.9) : nil)
+        }
+        .buttonStyle(.plain)
+        .pmGlassControl(Circle())
+        .help(Text(label.title))
+        .accessibilityLabel(Text(label.title))
+        .accessibilityAddTraits(showsSidePane ? .isSelected : [])
+        .accessibilityIdentifier("nowPlaying.singleColumnPaneToggle")
+    }
+
+    private var singleColumnSidePaneLabel: (symbol: String, title: LocalizedStringKey) {
+        if isSpokenWord { return ("list.bullet.rectangle", "spoken_word_contents_title") }
+        if player.currentItemIsAmbient { return (ListeningSpace.ambient.systemImage, "listening_space_ambient") }
+        return ("quote.bubble", "lyrics_title")
     }
 
     private var closeNowPlayingButton: some View {

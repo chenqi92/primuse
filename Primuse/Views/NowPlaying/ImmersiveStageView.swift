@@ -1592,7 +1592,7 @@ struct ImmersiveStageView<Artwork: View>: View {
                 .overlay(alignment: Alignment(horizontal: horizontal, vertical: .top)) {
                     lyricsOnlyEyebrow(alignment: alignment)
                         .frame(width: width, alignment: frameAlignment)
-                        .alignmentGuide(.top) { $0[.bottom] + metrics.s(platform == .tvOS ? 26 : 16) }
+                        .alignmentGuide(.top) { [metrics, platform] dimensions in dimensions[.bottom] + metrics.s(platform == .tvOS ? 26 : 16) }
                         .opacity(showsPlaybackProgress ? 1 : 0)
                         .animation(.easeInOut(duration: 0.3), value: showsPlaybackProgress)
                 }

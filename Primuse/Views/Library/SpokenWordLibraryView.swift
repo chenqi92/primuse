@@ -454,6 +454,13 @@ struct SpokenWordLibraryView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             #endif
+            // 排在书架下面一起排版。挂在 ScrollView 外的 overlay 上时,Duo 展开冷启动它在读屏里、尺寸却是 0,整页空白。
+            // 曲库还在读时有声内容是空的,书架那边先摆上次的样子,不能出「没有有声内容」。
+            if library.isUsable, !library.hasSpokenWordContent {
+                ContentUnavailableView("tab_spoken_word", systemImage: "books.vertical", description: Text("spoken_word_empty_hint"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+            }
         }
         #if os(macOS)
         .background(PMColor.bg.ignoresSafeArea())
@@ -507,16 +514,6 @@ struct SpokenWordLibraryView: View {
             #else
             NavigationStack { HomeSpotlightManagementView(section: .audiobooks) }
             #endif
-        }
-        .overlay {
-            // 曲库还在读时有声内容是空的,书架那边先摆上次的样子,不能盖一层「没有有声内容」。
-            if library.isUsable, !library.hasSpokenWordContent {
-                ContentUnavailableView(
-                    "tab_spoken_word",
-                    systemImage: "books.vertical",
-                    description: Text("spoken_word_empty_hint")
-                )
-            }
         }
     }
 
@@ -2894,6 +2891,8 @@ struct SpokenWordBookSpeedMenu: View {
     var body: some View {
         _ = SpokenWordStore.shared.revision
         let rate = player.spokenWordRate(forBookID: bookID)
+        // 播客按节目记速度,别对播客说「本书」;和播放页语速标题同一个说法(`SpokenWordPlayerText.rateTitleKey`)。
+        let speedLabel: LocalizedStringKey = isPodcastContext ? "playback_rate" : "spoken_word_book_speed"
         return Button {
             showsAudioEffects = true
         } label: {
@@ -2941,7 +2940,7 @@ struct SpokenWordBookSpeedMenu: View {
                 .presentationDragIndicator(.visible)
         }
         #endif
-        .accessibilityLabel(Text("spoken_word_book_speed"))
+        .accessibilityLabel(Text(speedLabel))
         .accessibilityValue(Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: rate)))
     }
 }

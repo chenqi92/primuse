@@ -436,7 +436,7 @@ private struct OnboardingGuideLayout<Screen: View, Steps: View>: View {
                         .foregroundStyle(.white.opacity(0.6))
                 }
             }
-            .frame(maxWidth: 480)
+            .frame(maxWidth: columnWidth)
             .padding(.horizontal, 24)
             .padding(.top, 8)
             .padding(.bottom, 12)
@@ -460,6 +460,12 @@ private struct OnboardingGuideLayout<Screen: View, Steps: View>: View {
     }
 
     @State private var occlusionClearance: CGFloat = 0
+    /// 与四页能力介绍、底部按钮共用的阅读列宽，规则见 `OnboardingColumnPolicy`。
+    @ScaledMetric(relativeTo: .body) private var scaledColumnWidth = OnboardingColumnPolicy.baseWidth
+
+    private var columnWidth: CGFloat {
+        OnboardingColumnPolicy.readableWidth(scaledBaseWidth: scaledColumnWidth)
+    }
 }
 
 /// 手机屏幕的小样。固定深色，跟引导页的深色底融在一起；内容只是示意，

@@ -874,7 +874,7 @@ final class InterfaceLayoutSync {
     /// 与浓度,电台、有声书、播客各自的颜色。拉下来的值由 `AppServices` 交给内存里的设置和主题色。
     /// 应用图标各台设备各选(iPhone 与 Mac 的图标表也不一样),「跟随封面」记下的封面色是这台设备
     /// 最后放过什么,都不收。
-    static let appearanceColorKeys: [String] = [
+    nonisolated static let appearanceColorKeys: [String] = [
         AppThemePreferences.colorModeKey,
         AppThemePreferences.accentHexKey,
         AppThemePreferences.coverDrivenAmbientKey,

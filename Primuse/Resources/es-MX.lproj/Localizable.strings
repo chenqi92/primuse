@@ -3057,6 +3057,8 @@
 "rate_on_app_store" = "Deja una buena reseña";
 "rating" = "Clasificación";
 "recent_searches" = "Búsquedas recientes";
+"search_frequent_artists" = "Artistas frecuentes";
+"search_song_picks" = "Te podría gustar";
 "recently_added" = "Agregado recientemente";
 "recently_deleted" = "Eliminados recientemente";
 "recently_deleted_clear_all_confirm_message_format" = "Esto elimina permanentemente %d elementos de Primuse, incluidas las credenciales locales asociadas. No se puede deshacer. No se eliminan los archivos originales de los orígenes ni la papelera de la nube.";

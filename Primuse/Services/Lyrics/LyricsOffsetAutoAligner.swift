@@ -24,6 +24,8 @@ enum LyricsOffsetAutoAligner {
         let audioFile = await WordLyricsAlignmentService.localAudioFile(for: song, sourceManager: sourceManager)
         guard hasStem || audioFile != nil else { return .notCached }
         guard !Task.isCancelled else { return .inconclusive }
+        // 分析在主线程外跑 Core ML,推理时开的后台任务要用主线程上记下的 App 实例。
+        WordLyricsAlignmentRuntimeGate.shared.rememberApplication()
 
         let work = Task.detached(priority: .userInitiated) { () -> Outcome in
             guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: audioFile),

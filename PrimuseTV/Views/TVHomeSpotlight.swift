@@ -54,9 +54,9 @@ struct TVHomeSpotlight: View {
     var scene: AIRecommendationScene? = nil
     var chooseScene: ((AIRecommendationScene) -> Void)? = nil
     var onPaletteChange: ((Color, Color) -> Void)? = nil
-    /// 舞台上沿到屏幕上沿的距离（顶栏、侧栏标签让出的安全区）。光晕和海报往上多铺这么高，铺到顶栏底下；
-    /// 文字和按钮照旧排在舞台里。外面的纵向滚动不裁边（`scrollClipDisabled`），不然铺上去的部分被裁掉。
-    var topBleed: CGFloat = 0
+    /// 舞台之外往上、往下还有多少屏幕：背景一层（`TVHomeStageBackdrop`）铺满整屏高、钉在屏幕上，
+    /// 文字和按钮照旧排在舞台里。外面的纵向滚动不裁边（`scrollClipDisabled`），不然伸出去的部分被裁掉。
+    var room = TVHomeStageRoom()
 
     @Environment(TVStore.self) private var store
     @Environment(\.tvHomeCanRotate) private var enabled
@@ -143,23 +143,12 @@ struct TVHomeSpotlight: View {
         return GeometryReader { geometry in
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
-            let canvasHeight = height + topBleed
             ZStack(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    stageAmbientGlow(primary: album.tint, secondary: album.tint2, width: width, height: canvasHeight)
-
-                    recommendationPosterCollage(album: album, companions: companions, width: width, height: canvasHeight)
-                        .id(album.id)
-                        .transition(.opacity)
-
-                    textContrastAura(width: width, height: height)
-                        .padding(.top, topBleed)
-                }
-                .frame(width: width, height: canvasHeight)
-                .mask { Self.stageBottomFade }
-                .drawingGroup()
-                .allowsHitTesting(false)
-                .padding(.top, -topBleed)
+                TVHomeStageBackdrop(
+                    art: .collage(album: album, heroSong: album.id == snapshot.hero.id ? snapshot.heroSong : nil, companions: companions),
+                    artID: album.id, tint: album.tint, tint2: album.tint2,
+                    width: width, stageHeight: height, room: room
+                )
 
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 12) {
@@ -277,30 +266,19 @@ struct TVHomeSpotlight: View {
         return GeometryReader { geometry in
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
-            let canvasHeight = height + topBleed
             ZStack(alignment: .leading) {
-                ZStack(alignment: .leading) {
-                    stageAmbientGlow(primary: activeSlide.tint, secondary: activeSlide.tint2, width: width, height: canvasHeight)
+                TVHomeStageBackdrop(
+                    art: .champion(activeSlide), artID: activeSlide.id, tint: activeSlide.tint, tint2: activeSlide.tint2,
+                    width: width, stageHeight: height, room: room
+                )
 
-                    chartChampionBackdrop(slide: activeSlide, width: width, height: canvasHeight)
-                        .id(activeSlide.id)
-                        .transition(.opacity)
-
-                    textContrastAura(width: width, height: height)
-                        .padding(.top, topBleed)
-
-                    if hasPodium {
-                        chartPodiumWing(slide: activeSlide)
-                            .padding(.trailing, TVSpace.pageH)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .padding(.top, topBleed)
-                    }
+                // 前三名小榜单跟着舞台的文字滚，不钉在背景上。
+                if hasPodium {
+                    chartPodiumWing(slide: activeSlide)
+                        .padding(.trailing, TVSpace.pageH)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .allowsHitTesting(false)
                 }
-                .frame(width: width, height: canvasHeight)
-                .mask { Self.stageBottomFade }
-                .drawingGroup()
-                .allowsHitTesting(false)
-                .padding(.top, -topBleed)
 
                 // 左下主视觉区：建筑感巨型名次字 + 冠军主标题 + 统计微胶囊 + 操控栏
                 VStack(alignment: .leading, spacing: 14) {
@@ -403,22 +381,10 @@ struct TVHomeSpotlight: View {
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: links.player))
     }
 
-    // MARK: - 无边框海报画布与遮罩融边
+    // MARK: - 拼贴的陪衬封面（背景一层见 `TVHomeStageBackdrop`）
 
-    private enum CompanionCover: Identifiable {
-        case album(TVAlbum)
-        case song(TVSong)
-
-        var id: String {
-            switch self {
-            case .album(let a): "a." + a.id
-            case .song(let s): "s." + s.id
-            }
-        }
-    }
-
-    private func companionArtworks(excluding activeAlbumID: String, candidates: [String], after index: Int) -> [CompanionCover] {
-        var output: [CompanionCover] = []
+    private func companionArtworks(excluding activeAlbumID: String, candidates: [String], after index: Int) -> [TVHomeStageCompanion] {
+        var output: [TVHomeStageCompanion] = []
         var used = Set([activeAlbumID])
         if candidates.count > 1 {
             for step in 1..<candidates.count {
@@ -440,179 +406,6 @@ struct TVHomeSpotlight: View {
             if output.count == 2 { break }
         }
         return output
-    }
-
-    private func stageAmbientGlow(primary: Color, secondary: Color, width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            RadialGradient(
-                colors: [primary.opacity(colorScheme == .dark ? 0.46 : 0.24), .clear],
-                center: UnitPoint(x: 0.70, y: 0.42),
-                startRadius: 10,
-                endRadius: width * 0.56
-            )
-            RadialGradient(
-                colors: [secondary.opacity(colorScheme == .dark ? 0.36 : 0.18), .clear],
-                center: UnitPoint(x: 0.36, y: 0.24),
-                startRadius: 10,
-                endRadius: width * 0.44
-            )
-        }
-        .frame(width: width, height: height)
-        .allowsHitTesting(false)
-    }
-
-    /// 智能推荐主舞台：大幅无边框主封面 + 右翼双层推荐封面无缝贴边出血拼接，四周 Alpha 羽化融入背景无硬框
-    private func recommendationPosterCollage(
-        album: TVAlbum,
-        companions: [CompanionCover],
-        width: CGFloat,
-        height: CGFloat
-    ) -> some View {
-        let canvasW = width * 0.66
-        let gap: CGFloat = 6
-        let subSide: CGFloat = (height - gap) / 2
-        let mainSide: CGFloat = height
-
-        return ZStack(alignment: .trailing) {
-            Group {
-                if let song = snapshot.heroSong, album.id == snapshot.hero.id {
-                    TVBorderlessArtwork(song: song, width: canvasW, height: height, showsPlaceholder: false, maxSampleSide: 280)
-                } else {
-                    TVBorderlessArtwork(album: album, width: canvasW, height: height, showsPlaceholder: false, maxSampleSide: 280)
-                }
-            }
-            .opacity(colorScheme == .dark ? 0.30 : 0.18)
-
-            HStack(alignment: .center, spacing: gap) {
-                Group {
-                    if let song = snapshot.heroSong, album.id == snapshot.hero.id {
-                        TVBorderlessArtwork(song: song, width: mainSide, height: mainSide)
-                    } else {
-                        TVBorderlessArtwork(album: album, width: mainSide, height: mainSide)
-                    }
-                }
-
-                if !companions.isEmpty {
-                    VStack(spacing: gap) {
-                        ForEach(companions) { companion in
-                            Group {
-                                switch companion {
-                                case .album(let compAlbum):
-                                    TVBorderlessArtwork(album: compAlbum, width: subSide + 54, height: subSide)
-                                case .song(let compSong):
-                                    TVBorderlessArtwork(song: compSong, width: subSide + 54, height: subSide)
-                                }
-                            }
-                            .opacity(0.92)
-                        }
-                        if companions.count == 1 {
-                            TVBorderlessArtwork(album: album, width: subSide + 54, height: subSide)
-                                .opacity(0.50)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(width: canvasW, height: height)
-        .mask {
-            spotlightFeatherMask(horizontalStops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .white.opacity(0.32), location: 0.18),
-                .init(color: .white.opacity(0.88), location: 0.36),
-                .init(color: .white, location: 0.52),
-                .init(color: .white, location: 1.0)
-            ])
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    /// 听歌榜主舞台：全出血无边框冠军巨幅海报（艺人榜自动叠加巨幅圆形肖像徽章）
-    private func chartChampionBackdrop(slide: TVHomeChartSlide, width: CGFloat, height: CGFloat) -> some View {
-        let canvasW = width * 0.68
-        return ZStack {
-            TVBorderlessArtwork(album: slide.album, song: slide.song, width: canvasW, height: height, showsPlaceholder: false)
-                .opacity(slide.artist != nil ? 0.52 : 0.94)
-
-            if let artist = slide.artist {
-                // 肖像按舞台本身的高度定大小、居中在舞台里，不跟着往上铺到顶栏底下。
-                TVArtistArtworkView(artist: artist, size: min(370, (height - topBleed) * 0.66))
-                    .shadow(color: .black.opacity(0.62), radius: 36, y: 16)
-                    .offset(x: slide.podium.count >= 2 ? -110 : 20, y: topBleed / 2)
-            }
-        }
-        .frame(width: canvasW, height: height)
-        .mask {
-            spotlightFeatherMask(horizontalStops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .white.opacity(0.38), location: 0.24),
-                .init(color: .white.opacity(0.92), location: 0.50),
-                .init(color: .white, location: 1.0)
-            ])
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private static let verticalFeatherStops: [Gradient.Stop] = [
-        .init(color: .clear, location: 0.0),
-        .init(color: .white.opacity(0.72), location: 0.09),
-        .init(color: .white, location: 0.20),
-        .init(color: .white, location: 0.72),
-        .init(color: .white.opacity(0.36), location: 0.89),
-        .init(color: .clear, location: 1.0)
-    ]
-
-    /// 光晕和托字的暗晕比舞台大，在舞台下沿淡出，不在舞台底边切出一道硬线。
-    private static let stageBottomFade = LinearGradient(
-        stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-
-    /// 铺到屏幕上沿时海报一直画到顶上，只略压淡一点托住顶栏的字，不再在舞台上沿淡没成一条空白。
-    private static let bleedingFeatherStops: [Gradient.Stop] = [
-        .init(color: .white.opacity(0.62), location: 0.0),
-        .init(color: .white, location: 0.12),
-        .init(color: .white, location: 0.74),
-        .init(color: .white.opacity(0.36), location: 0.90),
-        .init(color: .clear, location: 1.0)
-    ]
-
-    /// 将水平渐隐与垂直羽化合并到单层 Canvas 遮罩，消除嵌套 `.mask` 产生的第二套 4K 离屏纹理。
-    private func spotlightFeatherMask(horizontalStops: [Gradient.Stop]) -> some View {
-        let verticalStops = topBleed > 0 ? Self.bleedingFeatherStops : Self.verticalFeatherStops
-        return Canvas(rendersAsynchronously: false) { context, size in
-            let rect = CGRect(origin: .zero, size: size)
-            context.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(stops: horizontalStops),
-                    startPoint: .zero,
-                    endPoint: CGPoint(x: size.width, y: 0)
-                )
-            )
-            context.blendMode = .destinationIn
-            context.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(stops: verticalStops),
-                    startPoint: .zero,
-                    endPoint: CGPoint(x: 0, y: size.height)
-                )
-            )
-        }
-    }
-
-    /// 仅在左侧排版核心区垫一团径向柔暗光晕托住文字对比度，绝不画满幅纯黑矩形框，从而彻底消除边框线。
-    private func textContrastAura(width: CGFloat, height: CGFloat) -> some View {
-        RadialGradient(
-            colors: [
-                TVColor.bg.opacity(colorScheme == .dark ? 0.68 : 0.82),
-                TVColor.bg.opacity(colorScheme == .dark ? 0.34 : 0.46),
-                .clear
-            ],
-            center: UnitPoint(x: 0.22, y: 0.52),
-            startRadius: 20,
-            endRadius: width * 0.46
-        )
-        .frame(width: width, height: height)
-        .allowsHitTesting(false)
     }
 
     /// 听歌榜主舞台右侧三甲实时连拼翼

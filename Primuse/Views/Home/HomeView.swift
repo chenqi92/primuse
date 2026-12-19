@@ -109,6 +109,7 @@ private struct HomeLibraryRevisionObserver: View {
     let onLibraryRevisionChange: () -> Void
     let onPlaylistRevisionChange: () -> Void
     let onScanningChange: (Bool) -> Void
+    let onFavoritesChange: () -> Void // 收藏对上目录要读目录的专辑、艺人修订(每批写入都变):只在这一层读,首页整页不跟着重算
 
     var body: some View {
         Color.clear
@@ -121,6 +122,8 @@ private struct HomeLibraryRevisionObserver: View {
                 onScanningChange(!idle)
             }
             .onChange(of: [library.playlistCollectionRevision, PlaylistHiddenState.shared.revision]) { _, _ in onPlaylistRevisionChange() }
+            .onChange(of: [FavoriteCollectionStore.shared.catalogLikes.current(library: library, favorites: .shared)?.generation,
+                           library.playlistDisplay.revision]) { _, _ in onFavoritesChange() }
     }
 }
 
@@ -1728,7 +1731,8 @@ struct HomeView: View {
             HomeLibraryRevisionObserver(
                 onLibraryRevisionChange: scheduleDebouncedHomeRefresh,
                 onPlaylistRevisionChange: refreshHomeSnapshotForPlaylistChange,
-                onScanningChange: updateLibraryScanning
+                onScanningChange: updateLibraryScanning,
+                onFavoritesChange: updateHomeFavorites
             )
             if library.isReady || library.readableCatalogReader != nil, showsMusicHomeSnapshot,
                showFolders || showListeningRanking {
@@ -1756,10 +1760,6 @@ struct HomeView: View {
                 radioActiveTags = []
                 spokenShelfSection = .all
             }
-        }
-        .onChange(of: [FavoriteCollectionStore.shared.catalogLikes.current(library: library, favorites: .shared)?.generation,
-                       library.playlistDisplay.revision]) { _, _ in
-            updateHomeFavorites()
         }
         .onChange(of: showsExternalAlbums) { _, _ in
             model.snapshot.recentlyAddedAlbums = []

@@ -695,7 +695,7 @@ struct StandardLibrarySectionTabs: View {
 
 /// 音乐下面的分类：选中的字加粗变墨色，底下一道主题色短线，横滑时按实时进度线性插值位移与宽度。
 private struct MinimalSectionTabs: View {
-    private static let coordinateSpaceName = "MinimalSectionTabsSpace"
+    private nonisolated static let coordinateSpaceName = "MinimalSectionTabsSpace" // `onGeometryChange` 的取值闭包在主线程外读它
 
     let sections: [LibrarySection]
     let selection: LibrarySection?

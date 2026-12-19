@@ -3057,6 +3057,8 @@
 "rate_on_app_store" = "Zostaw miłą recenzję";
 "rating" = "Ocena";
 "recent_searches" = "Ostatnie wyszukiwania";
+"search_frequent_artists" = "Często słuchani wykonawcy";
+"search_song_picks" = "Może Ci się spodobać";
 "recently_added" = "Ostatnio dodane";
 "recently_deleted" = "Ostatnio usunięte";
 "recently_deleted_clear_all_confirm_message_format" = "Spowoduje to trwałe usunięcie %d rzeczy z Primuse, w tym powiązanych lokalnych danych logowania. Tej czynności nie można cofnąć. Oryginalne multimedia w źródłach i kosz w chmurze nie zostaną usunięte.";

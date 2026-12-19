@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import os
 import SQLite3
 
 extension LibraryCatalog {
@@ -7,7 +8,7 @@ extension LibraryCatalog {
     /// 否则整库重建(可取消、可续)。
     public func setGroupingConfiguration(
         _ configuration: LibraryGroupingConfiguration,
-        isCancelled: () -> Bool = { false }
+        isCancelled: @Sendable () -> Bool = { false }
     ) throws {
         replaceGroupingConfiguration(configuration)
         if try pool.write({ db in try recordGroupingIfCurrent(configuration, in: db) }) {
@@ -56,7 +57,8 @@ extension LibraryCatalog {
     /// 整库重建分组派生:逐行派生 → 文件夹计数与目录权威 → 按标题推断并聚合专辑 → 回写专辑归属
     /// → 艺人 → 统计/书。每批一个写事务,批间检查取消;进度记在 meta,被杀或取消后下次从断点继续。
     /// 每批按标题边界切,内存以一批(约 `LibraryScale.importBatchSize` 行,或最大的单个标题)为界。
-    public func rebuildGrouping(isCancelled: () -> Bool = { false }) throws {
+    /// `isCancelled` 会在按标题多核分片时从工作线程上调用(经 `checkCancelled` 串行化),所以是 `@Sendable` 的。
+    public func rebuildGrouping(isCancelled: @Sendable () -> Bool = { false }) throws {
         let configuration = groupingConfiguration
         let fingerprint = configuration.fingerprint
         var (phase, cursor): (RebuildPhase, String) = try pool.write { db in
@@ -87,13 +89,13 @@ extension LibraryCatalog {
 
         let refs = CatalogRefCache()
         let memo = GroupingMaintenance.RowValueMemo()
-        let cancelLock = NSLock()
-        var cancelledLatched = false
-        func checkCancelled() -> Bool {
-            cancelLock.withLock {
-                if cancelledLatched { return true }
+        // 多核分片的各片都会来问;锁里串行调 `isCancelled`,问到一次取消就记住。
+        let cancelledLatch = OSAllocatedUnfairLock(initialState: false)
+        @Sendable func checkCancelled() -> Bool {
+            cancelledLatch.withLock { latched in
+                if latched { return true }
                 if isCancelled() {
-                    cancelledLatched = true
+                    latched = true
                     return true
                 }
                 return false
@@ -229,7 +231,7 @@ extension LibraryCatalog {
         after previous: Int64?,
         grouping: inout GroupingMaintenance,
         cursor: inout String,
-        isCancelled: () -> Bool = { false }
+        isCancelled: @Sendable () -> Bool = { false }
     ) throws -> Bool {
         typealias Profile = LibraryCatalogImportProfile
         let db = grouping.db
@@ -270,7 +272,7 @@ extension LibraryCatalog {
             chunkStart = boundary
         }
         let identities = Profile.measure("titles.identities") {
-            ParallelSlots<[AlbumGroupingIdentity?]>.map(count: chunks.count, minimumSlice: 1) { range, out in
+            ParallelSlots<[AlbumGroupingIdentity?]>.map(count: chunks.count, minimumSlice: 1) { [fields, chunks] range, out in
                 for chunk in range {
                     if isCancelled() {
                         out.set(chunk, [])

@@ -3057,6 +3057,8 @@
 "rate_on_app_store" = "ฝากรีวิวดีๆ ด้วยนะครับ";
 "rating" = "เรตติ้ง";
 "recent_searches" = "การค้นหาล่าสุด";
+"search_frequent_artists" = "ศิลปินที่ฟังบ่อย";
+"search_song_picks" = "เพลงที่คุณอาจชอบ";
 "recently_added" = "เพิ่มล่าสุด";
 "recently_deleted" = "ที่ลบล่าสุด";
 "recently_deleted_clear_all_confirm_message_format" = "การดำเนินการนี้จะนำ %d รายการออกจาก Primuse อย่างถาวร รวมถึงข้อมูลรับรองในเครื่องที่เกี่ยวข้อง และย้อนกลับไม่ได้ โดยจะไม่ลบสื่อต้นฉบับในแหล่งข้อมูลหรือถังขยะบนคลาวด์";

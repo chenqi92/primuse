@@ -9,9 +9,12 @@ import Observation
 /// 读过的可观察属性一变,`invalidations` 当场加一、算好的值作废。在 SwiftUI 的 `body` 里用时视图读着
 /// `invalidations`,所以输入一变照样重画并重算;`body` 因为别的原因重跑(上层重画、无关的属性变了)时
 /// 不再重算。计算时读到的可观察属性在那一次 `body` 里也照常登记(嵌套的观察会并进外层)。
+///
+/// 作废回调(`withObservationTracking` 的 `onChange`)是 `@Sendable` 的、可能在别的线程上来,
+/// 它连带用到 `Key` 的元类型,所以 `Key` 要能跨隔离域(`SendableMetatype`);具体类型都隐式满足。
 @MainActor
 @Observable
-public final class ObservedDerivation<Key: Equatable, Value> {
+public final class ObservedDerivation<Key: Equatable & SendableMetatype, Value> {
     /// 读过的可观察输入变了几次。`value(for:compute:)` 读它,用到这个值的地方跟着它更新。
     public private(set) var invalidations = 0
     @ObservationIgnored private var cached: Cached?

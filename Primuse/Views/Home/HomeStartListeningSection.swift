@@ -86,7 +86,7 @@ struct StartListeningShelf: View {
     /// 这一排卡片:读到的点亮结果、接着听的队列、曲库没变时沿用(算「接着上次」要按 id 逐首查曲库)。
     @State private var rowCache = ObservedDerivation<Int, [ListeningIntentShelfItem]>()
 
-    static let gridSpacing: CGFloat = 8
+    nonisolated static let gridSpacing: CGFloat = 8
     /// 色块窄于这个宽度(手机上选了三四列)时换成紧凑的一格:名字可折两行,留白收窄。
     private static let compactTileWidth: CGFloat = 100
     /// 上次量到的网格宽度:首页区块重建时先按它分列,不会在 iPad 上先排两列再跳成四列。
@@ -124,12 +124,10 @@ struct StartListeningShelf: View {
         #if DEBUG
         .task { await openDebugPageIfRequested() }
         #endif
-        .navigationDestination(isPresented: $showsAllIntents) {
-            ListeningIntentsPage()
-        }
-        .navigationDestination(item: $songsIntent) { intent in
-            ListeningIntentSongsView(intent: intent)
-        }
+        // 只在走导航栈推页时挂:Mac 首页交了 onOpenAll / onOpenSongs、由外层换整页,区块又在惰性容器里,
+        // 照挂的话用不上的 navigationDestination 每次进「全部」再回来都被重新声明一遍(系统报惰性容器里的路由)。
+        .if(onOpenAll == nil) { view in view.navigationDestination(isPresented: $showsAllIntents) { ListeningIntentsPage() } }
+        .if(onOpenSongs == nil) { view in view.navigationDestination(item: $songsIntent) { ListeningIntentSongsView(intent: $0) } }
         .sheet(item: $sceneEditor, onDismiss: { service.refresh(library: library) }) { request in
             request.editor
         }
@@ -803,7 +801,7 @@ struct ListeningIntentShelfGridLayout: Layout {
 
 /// 铺开时的一格:名字和曲数靠左,右下角压一个放大的半透明符号,撑满列宽。底色与横排卡片同一套。
 struct ListeningIntentTile: View {
-    static let minHeight: CGFloat = 64
+    nonisolated static let minHeight: CGFloat = 64
     static let cornerRadius: CGFloat = 12
 
     let title: String
@@ -900,7 +898,7 @@ struct ListeningIntentWatermark: View {
 /// 右边播放键。宽网格里占左边两列两行(`isBlock`):封面摞与播放键在上,名字在左下,
 /// 右下角压着和色块一样的放大符号。
 struct ListeningIntentHeroTile: View {
-    static let minHeight: CGFloat = 78
+    nonisolated static let minHeight: CGFloat = 78
     static let cornerRadius: CGFloat = 16
 
     let title: String
@@ -1177,9 +1175,8 @@ struct ListeningIntentsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .minimalNavigationDetail()
         #endif
-        .navigationDestination(item: $songsIntent) { intent in
-            ListeningIntentSongsView(intent: intent)
-        }
+        // Mac 交了 onOpenSongs、由首页换整页:不挂用不上的路由(同上面的区块)。
+        .if(onOpenSongs == nil) { view in view.navigationDestination(item: $songsIntent) { ListeningIntentSongsView(intent: $0) } }
         .sheet(item: $sceneEditor, onDismiss: { service.refresh(library: library) }) { request in
             request.editor
         }

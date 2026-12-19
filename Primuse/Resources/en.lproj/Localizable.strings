@@ -241,6 +241,8 @@
 
 // MARK: - Search
 "recent_searches" = "Recent Searches";
+"search_frequent_artists" = "Frequent Artists";
+"search_song_picks" = "You Might Like";
 "browse" = "Browse";
 "browse_genres" = "Genres";
 "browse_formats" = "Formats";

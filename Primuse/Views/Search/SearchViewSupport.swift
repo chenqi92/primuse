@@ -16,6 +16,7 @@ enum SearchHistoryStore {
         guard !trimmedQuery.isEmpty else { return }
 
         var queries = load()
+        guard queries.first != trimmedQuery else { return }
         queries.removeAll { $0.caseInsensitiveCompare(trimmedQuery) == .orderedSame }
         queries.insert(trimmedQuery, at: 0)
         save(Array(queries.prefix(limit)))

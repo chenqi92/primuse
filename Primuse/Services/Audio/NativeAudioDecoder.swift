@@ -815,13 +815,20 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
     /// file header synchronously, which on a network mount or a Files
     /// provider is a real I/O wait — the callers negotiating the output
     /// pipeline are on the main actor.
+    ///
+    /// `AVAudioFormat` is only `Sendable` from iOS / macOS 26, so it cannot be a
+    /// `Task` result on the older systems we support. Each probe creates a fresh
+    /// format that nothing else references, so it is handed back as a `sending`
+    /// value through a continuation instead, still on a global queue.
     nonisolated func dsdOutputFormatOffMain(
         for url: URL,
         mode: DSDPlaybackMode
-    ) async throws -> AVAudioFormat? {
-        try await Task.detached(priority: .userInitiated) {
-            try self.dsdOutputFormat(for: url, mode: mode)
-        }.value
+    ) async throws -> sending AVAudioFormat? {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try self.dsdOutputFormat(for: url, mode: mode) })
+            }
+        }
     }
 
     func isDSD(_ url: URL) -> Bool {

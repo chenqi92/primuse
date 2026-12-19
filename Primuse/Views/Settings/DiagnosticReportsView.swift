@@ -744,13 +744,15 @@ private struct DiagnosticFeedbackView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             }
             if images.count < DiagnosticFeedbackImage.maximumCount {
+                // 选图按钮的标签闭包是 `@Sendable` 的:状态先在 body 里读出来再交给它(body 照样跟着它重算)。
+                let loadingImages = isLoadingImages
                 PhotosPicker(
                     selection: $pickerItems,
                     maxSelectionCount: DiagnosticFeedbackImage.maximumCount - images.count,
                     matching: .images,
                     preferredItemEncoding: .compatible
                 ) {
-                    if isLoadingImages {
+                    if loadingImages {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("diagnostics_feedback_images_loading")
@@ -759,7 +761,7 @@ private struct DiagnosticFeedbackView: View {
                         Label("diagnostics_feedback_add_image", systemImage: "photo.badge.plus")
                     }
                 }
-                .disabled(isLoadingImages)
+                .disabled(loadingImages)
             }
         } header: {
             SettingsInfoHeader("diagnostics_feedback_images") {

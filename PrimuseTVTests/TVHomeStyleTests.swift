@@ -92,6 +92,33 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertFalse(TVHomeTopChromePolicy.isAtTop(stageMinY: -400))
     }
 
+    func testStageBackdropFadesPastTheStageEdgeAndDimsAsTheRowsScrollOver() {
+        // 经典顶栏下：上面让出 170，舞台 528，舞台下沿到屏幕下沿 382。
+        let fade = TVHomeStageBackdropPolicy.fade(above: 170, stage: 528, below: 382)
+        XCTAssertEqual(fade.first?.location, 0)
+        XCTAssertEqual(fade.first?.opacity, 1)
+        XCTAssertEqual(fade.map(\.location), fade.map(\.location).sorted())
+        let edge = (170 + 528) / CGFloat(1080)
+        // 舞台下沿还没淡完、也不再是满的：淡出跨过下沿，不在下沿收边。
+        let atEdge = fade.first { abs($0.location - edge) < 0.0001 }
+        XCTAssertEqual(atEdge?.opacity, 0.5)
+        XCTAssertGreaterThan(fade.last?.location ?? 0, edge + 0.1)
+        XCTAssertEqual(fade.last?.opacity, 0)
+        XCTAssertLessThanOrEqual(fade.last?.location ?? 2, 1)
+        // 舞台下面没有空间时也不越界。
+        let tight = TVHomeStageBackdropPolicy.fade(above: 60, stage: 528, below: 0)
+        XCTAssertEqual(tight.map(\.location), tight.map(\.location).sorted())
+        XCTAssertLessThanOrEqual(tight.last?.location ?? 2, 1)
+
+        XCTAssertEqual(TVHomeStageBackdropPolicy.opacity(scrolled: 0), 1)
+        XCTAssertEqual(TVHomeStageBackdropPolicy.opacity(scrolled: -30), 1)
+        XCTAssertLessThan(TVHomeStageBackdropPolicy.opacity(scrolled: 240), 1)
+        XCTAssertGreaterThan(TVHomeStageBackdropPolicy.opacity(scrolled: 240), TVHomeStageBackdropPolicy.dimmedOpacity)
+        XCTAssertEqual(TVHomeStageBackdropPolicy.opacity(scrolled: 5_000), TVHomeStageBackdropPolicy.dimmedOpacity, accuracy: 0.0001)
+
+        XCTAssertEqual(TVHomeStageRoom(above: -4, toBottom: -1), TVHomeStageRoom(above: 0, toBottom: 0))
+    }
+
     func testChartsBoardFallsBackFromEmptyWeekAndHonorsManualPeriodSelection() async throws {
         let ledger = try ListeningLedger(path: "")
         let olderDate = Date.now.addingTimeInterval(-20 * 24 * 3600)

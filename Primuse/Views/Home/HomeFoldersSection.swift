@@ -763,7 +763,7 @@ struct HomeFolderBrowser: View {
     private var folderList: some View {
         folderBody
         .overlay {
-            if model.index == nil || (children.isEmpty && songList.isPending(nodeID)) {
+            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (children.isEmpty && songList.isPending(nodeID)) {
                 ProgressView()
             } else if children.isEmpty && (node?.descendantSongCount ?? 0) == 0 {
                 ContentUnavailableView(
@@ -862,7 +862,7 @@ struct HomeFolderBrowser: View {
             }
         }
         .overlay {
-            if model.index == nil {
+            if model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library) {
                 ProgressView()
             } else if children.isEmpty && pins.isEmpty {
                 ContentUnavailableView(
@@ -1056,7 +1056,7 @@ struct HomeFolderBrowser: View {
             viewportHeight: macListViewportHeight
         ))
         .overlay {
-            if model.index == nil || (folders.isEmpty && songList.isPending(nodeID)) {
+            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (folders.isEmpty && songList.isPending(nodeID)) {
                 ProgressView()
             } else if folders.isEmpty && songIDs.isEmpty {
                 ContentUnavailableView(

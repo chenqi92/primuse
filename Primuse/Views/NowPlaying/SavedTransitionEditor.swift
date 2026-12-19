@@ -24,7 +24,7 @@ struct SaveTransitionMenuItem: View {
 /// 从混合点前几秒放起,只在 A 正在放、B 排在下一首、淡入淡出开着时能用,面板关掉草稿就作废。
 /// 淡入淡出关着时照样能存,面板里说一句要打开才会用。
 struct SavedTransitionEditor: View {
-    static let symbol = "arrow.triangle.merge"
+    nonisolated static let symbol = "arrow.triangle.merge"
 
     let request: SavedTransitionEditorRequest
     @Environment(AudioPlayerService.self) private var player

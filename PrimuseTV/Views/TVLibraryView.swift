@@ -720,7 +720,7 @@ struct TVLibraryView: View {
                             ordinal: index + 1,
                             largestOrdinal: songIDs.count,
                             queueSongIDs: servesFromCatalog ? nil : songIDs.source,
-                            playInList: servesFromCatalog ? { await store.playFromSongsPage($0) } : nil,
+                            playInList: servesFromCatalog ? store.playFromSongsPage : nil,
                             action: openPlayer,
                             onFocusChanged: { focused in
                                 focusChanged(focused)

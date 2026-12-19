@@ -363,7 +363,7 @@ struct MacSongTableWindowedContainer<Row: Identifiable, RowContent: View>: View 
                         .frame(height: CGFloat(offsets.totalHeight - offsets.top(of: window.upperBound)))
                         .accessibilityHidden(true)
                 }
-                .onGeometryChange(for: CGFloat.self) { proxy in
+                .onGeometryChange(for: CGFloat.self) { [scrollContentSpace] proxy in
                     proxy.frame(in: .named(scrollContentSpace)).minY
                 } action: { top in
                     onRowsTopChange(top)

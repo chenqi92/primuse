@@ -49,7 +49,7 @@ struct MacSheetHeader<Accessory: View>: View {
         HStack(spacing: 12) {
             if let onBack {
                 MacSheetBackButton(action: onBack)
-                    .macSwipeBackHandler(priority: .detail, action: onBack)
+                    .macSwipeBackHandler(priority: .detail, action: { @MainActor in onBack() })
                     .macSwipeNavigationSurface(usesWindowBounds: true)
             }
             if let systemImage {
@@ -133,6 +133,7 @@ extension EnvironmentValues {
 
 extension Optional where Wrapped == DismissAction {
     /// 交给 `MacSheetHeader(onClose:)` 的闭包; 没有可收起的弹框时是 nil, 标题行就不画关闭键。
+    @MainActor
     var macCloseAction: (() -> Void)? {
         map { action in { action() } }
     }

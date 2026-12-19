@@ -531,6 +531,8 @@
 "queue_keep_order_footer" = "Wenn aktiviert, bleibt die Warteschlange in ihrer ursprünglichen Reihenfolge, der laufende Titel ist hervorgehoben und die Titel rücken beim Abspielen nicht weiter. Bei Zufallswiedergabe gilt die gemischte Reihenfolge.";
 "up_next" = "Als Nächstes";
 "recent_searches" = "Letzte Suchanfragen";
+"search_frequent_artists" = "Oft gehörte Künstler";
+"search_song_picks" = "Das könnte dir gefallen";
 "browse" = "Durchsuchen";
 "browse_genres" = "Genres";
 "browse_formats" = "Formate";

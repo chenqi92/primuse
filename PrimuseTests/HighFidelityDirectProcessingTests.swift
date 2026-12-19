@@ -153,6 +153,31 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         try file.write(from: buffer)
     }
 
+    /// 主线程上的调用方经主线程外探测拿到的 DSD 输出格式与同步探测一致;非 DSD 返回 nil,远程地址照旧报错。
+    func testOffMainDSDProbeMatchesTheSynchronousProbeAndKeepsItsErrors() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dsf = directory.appendingPathComponent("Probe.dsf")
+        try writeDSF64Fixture(to: dsf)
+        let decoder = NativeAudioDecoder()
+
+        for mode in [DSDPlaybackMode.dop, .pcm] {
+            let expected = try XCTUnwrap(decoder.dsdOutputFormat(for: dsf, mode: mode))
+            let probed = try await decoder.dsdOutputFormatOffMain(for: dsf, mode: mode)
+            XCTAssertEqual(probed, expected, "\(mode)")
+        }
+        let notDSD = try await decoder.dsdOutputFormatOffMain(for: directory.appendingPathComponent("Track.flac"), mode: .pcm)
+        XCTAssertNil(notDSD)
+
+        let remote = try XCTUnwrap(URL(string: "https://example.invalid/Probe.dsf"))
+        do {
+            _ = try await decoder.dsdOutputFormatOffMain(for: remote, mode: .dop)
+            XCTFail("a remote URL must not reach SFBAudioEngine")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .unsupportedURL)
+        }
+    }
+
     private func writeDSF64Fixture(to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let blockSize = 4096
