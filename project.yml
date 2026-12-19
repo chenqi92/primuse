@@ -462,6 +462,7 @@ targets:
       - path: PrimuseTests/BaiduWriteReplayTests.swift
       - path: PrimuseTests/MediaRemoteCommandTests.swift
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
+      - path: PrimuseTests/SubsonicPlaylistCreateTests.swift
       - path: PrimuseTests/SubsonicCatalogEnrichmentTests.swift
       - path: PrimuseTests/NonNASWiFiAnd115RegressionTests.swift
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
@@ -1052,6 +1053,7 @@ targets:
       - path: Primuse/Services/Sources/QnapAPI.swift
       - path: Primuse/Services/Sources/UgreenAPI.swift
       - path: Primuse/Services/Sources/SubsonicSource.swift
+      - path: Primuse/Services/Sources/SubsonicSource+PlaylistRename.swift
       - path: Primuse/Services/Sources/SubsonicSource+ScanStatus.swift
       - path: Primuse/Services/Sources/SubsonicSource+RecordingArtists.swift
       - path: Primuse/Services/Sources/SubsonicSource+Search.swift

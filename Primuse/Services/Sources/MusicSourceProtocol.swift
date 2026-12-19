@@ -2021,6 +2021,8 @@ struct ServerPlaylist: Sendable {
     let isReadOnly: Bool
     /// 服务端按规则生成的歌单(Navidrome `.nsp`), 谁都不能手动加歌。
     let isSmartPlaylist: Bool
+    /// Navidrome 可单独授权更名，成员仍由服务器管理。
+    var canRenameWithReadOnlyTracks = false
     /// 服务端曲目 ID → 能直接按这个 ID 播放的歌(仅歌单内插件在线曲目)。
     // crash-pattern: allow library-array-property bounded by collection-only online tracks inside a single server playlist response
     let playableSongs: [String: Song]
@@ -2124,8 +2126,6 @@ extension ServerPlaylist {
 
 /// 服务端曲库源暴露用户歌单的能力 (Subsonic getPlaylists/getPlaylist,
 /// Jellyfin/Emby/Plex 的 playlist item API)。
-///
-/// 只读: Primuse 侧的编辑不回写服务端, 镜像歌单在下次扫描时被服务端内容覆盖。
 protocol ServerPlaylistConnector: MusicSourceConnector {
     func fetchServerPlaylists() async throws -> ServerPlaylistSnapshot
     /// 逐个读歌单明细的源在每读全一个时交出它, 让界面先显示; 最终快照照旧返回,

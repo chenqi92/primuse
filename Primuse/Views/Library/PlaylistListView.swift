@@ -174,6 +174,7 @@ struct PlaylistListView: View {
                     .pmSlideTransition(edge: .bottom, motion: .list)
             }
         }
+        .playlistRenameAlert($renamingPlaylist)
         .playlistRemovalAlert($pendingRemoval) { _ in
             playlistSelection = []
             isManagingPlaylists = false
@@ -660,7 +661,6 @@ struct PlaylistListView: View {
             Button("cancel", role: .cancel) { newPlaylistName = "" }
             Button("create") { createPlaylist() }
         }
-        .playlistRenameAlert($renamingPlaylist)
         .sheet(isPresented: $showSmartEditor) {
             SmartPlaylistEditorView(existing: nil)
         }
@@ -1732,7 +1732,7 @@ private struct PlaylistRenameAlert: ViewModifier {
                     playlist = nil
                 }
             }
-            .songloftPlaylistEditor($playlist)
+            .serverPlaylistEditor($playlist)
             .onChange(of: playlist?.id) { _, _ in
                 name = playlist?.name ?? ""
             }

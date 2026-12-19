@@ -306,7 +306,10 @@ struct TVPlaylistCard: View {
                         }
                     }
                     let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
-                    if serverEdit || store.canRename(playlist) {
+                    let canRenameOnServer = store.library.playlist(id: playlist.id).flatMap {
+                        NavidromePlaylistRename.find($0, in: store.sourcesStore)
+                    } != nil
+                    if serverEdit || canRenameOnServer || store.canRename(playlist) {
                         Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
                             showsRename = true
                         }
@@ -363,6 +366,7 @@ struct TVPlaylistNameView: View {
     let mode: Mode
     @State private var name: String
     @FocusState private var fieldFocused: Bool
+    @State private var navidrome: NavidromePlaylistRename?
     @State private var remote: SongloftPlaylistTarget?
     @State private var editing: SongloftPlaylistEdit?
     @State private var audiobook = false
@@ -376,7 +380,7 @@ struct TVPlaylistNameView: View {
     }
 
     private var title: String {
-        if serverID != nil { return String(localized: "edit") }
+        if serverID != nil && navidrome == nil { return String(localized: "edit") }
         return isCreating ? String(localized: "new_playlist") : String(localized: "playlist_rename_title")
     }
 
@@ -389,6 +393,8 @@ struct TVPlaylistNameView: View {
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canEdit: Bool { !saving && (serverID == nil || editing != nil || navidrome != nil) }
+    private var canSave: Bool { canEdit && !trimmedName.isEmpty && trimmedName != navidrome?.original }
 
     private var isCreating: Bool {
         if case .create = mode { return true }
@@ -416,7 +422,7 @@ struct TVPlaylistNameView: View {
                             .accessibilityLabel(Text("playlist_name"))
                     }
                 }
-                .disabled(saving || (serverID != nil && editing == nil))
+                .disabled(!canEdit)
                 if editing?.canMarkAudiobook == true {
                     TVSwitchRow(icon: "book", title: String(localized: "home_section_audiobooks"), isOn: $audiobook)
                         .disabled(saving)
@@ -429,7 +435,7 @@ struct TVPlaylistNameView: View {
                         style: .solid,
                         action: save
                     )
-                    .disabled(trimmedName.isEmpty || saving || (serverID != nil && editing == nil))
+                    .disabled(!canSave)
                     TVPillButton(title: PMString("ext.tv.sources.cancel"), systemImage: "xmark") {
                         dismiss()
                     }.disabled(saving)
@@ -442,7 +448,13 @@ struct TVPlaylistNameView: View {
         }
         .onExitCommand { if !saving { dismiss() } }
         .task(id: serverID) {
-            guard let serverID, editing == nil else { return }
+            guard let serverID, editing == nil, navidrome == nil else { return }
+            if let stored = store.library.playlist(id: serverID),
+               let rename = NavidromePlaylistRename.find(stored, in: store.sourcesStore) {
+                navidrome = rename
+                name = rename.original
+                return
+            }
             do {
                 guard let target = SongloftPlaylistTarget.find(serverID, in: store.sourcesStore) else {
                     throw ServerPlaylistAppendError.readOnly
@@ -457,15 +469,18 @@ struct TVPlaylistNameView: View {
     }
 
     private func save() {
-        guard !trimmedName.isEmpty, !saving else { return }
+        guard canSave else { return }
         if serverID != nil {
-            guard let remote, let editing else { return }
             saving = true
             failure = nil
             Task {
                 defer { saving = false }
                 do {
-                    try await store.saveSongloftEdit(remote, editing: editing, name: trimmedName, audiobook: audiobook)
+                    if let navidrome {
+                        try await store.renameNavidromePlaylist(navidrome, to: trimmedName)
+                    } else if let remote, let editing {
+                        try await store.saveSongloftEdit(remote, editing: editing, name: trimmedName, audiobook: audiobook)
+                    }
                     dismiss()
                 } catch { failure = SourceErrorPresentation.userFacingDescription(error) }
             }

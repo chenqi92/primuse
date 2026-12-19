@@ -3,29 +3,32 @@ import PrimuseKit
 
 extension PlaylistRenameButton {
     static func title(for playlist: Playlist, sourcesStore: SourcesStore) -> String? {
-        if MusicLibrary.allowsRename(playlist) { return String(localized: "playlist_rename") }
+        if MusicLibrary.allowsRename(playlist) || NavidromePlaylistRename.find(playlist, in: sourcesStore) != nil {
+            return String(localized: "playlist_rename")
+        }
         return SongloftPlaylistTarget.find(playlist.id, in: sourcesStore) == nil ? nil : String(localized: "edit")
     }
 }
 
 extension View {
-    func songloftPlaylistEditor(_ selected: Binding<Playlist?>) -> some View {
+    func serverPlaylistEditor(_ selected: Binding<Playlist?>) -> some View {
         sheet(item: Binding<Playlist?>(
             get: { selected.wrappedValue.flatMap { ServerPlaylistIdentity.isMirrorPlaylist($0.id) ? $0 : nil } },
             set: { selected.wrappedValue = $0 }
         )) { playlist in
-            SongloftPlaylistEditor(playlist: playlist)
+            ServerPlaylistEditor(playlist: playlist)
         }
     }
 }
 
-private struct SongloftPlaylistEditor: View {
+private struct ServerPlaylistEditor: View {
     let playlist: Playlist
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(SourceManager.self) private var sourceManager
     @Environment(ScanService.self) private var scanService: ScanService?
+    @State private var navidrome: NavidromePlaylistRename?
     @State private var target: SongloftPlaylistTarget?
     @State private var editing: SongloftPlaylistEdit?
     @State private var name = ""
@@ -33,11 +36,13 @@ private struct SongloftPlaylistEditor: View {
     @State private var saving = false
     @State private var failure: String?
 
+    private var title: LocalizedStringKey { navidrome == nil ? "edit" : "playlist_rename_title" }
+
     var body: some View {
         #if os(macOS)
         fields
             .padding(MacSheetMetrics.horizontalPadding)
-            .macFormSheet(title: Text("edit"), subtitle: Text(verbatim: playlist.name), systemImage: "pencil") {
+            .macFormSheet(title: Text(title), subtitle: Text(verbatim: playlist.name), systemImage: "pencil") {
                 Button("cancel") { dismiss() }
                     .buttonStyle(.macSheet)
                     .keyboardShortcut(.cancelAction)
@@ -49,7 +54,7 @@ private struct SongloftPlaylistEditor: View {
         #else
         NavigationStack {
             Form { fields }
-                .navigationTitle("edit")
+                .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -67,11 +72,11 @@ private struct SongloftPlaylistEditor: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let editing {
+            if navidrome != nil || editing != nil {
                 TextField("playlist_name", text: $name)
                     .accessibilityLabel(Text("playlist_name"))
-                    .accessibilityIdentifier("songloft.playlist.name")
-                if editing.canMarkAudiobook {
+                    .accessibilityIdentifier(navidrome == nil ? "songloft.playlist.name" : "navidrome.playlist.name")
+                if editing?.canMarkAudiobook == true {
                     Toggle("home_section_audiobooks", isOn: $audiobook)
                         .accessibilityIdentifier("songloft.playlist.audiobook")
                 }
@@ -86,13 +91,20 @@ private struct SongloftPlaylistEditor: View {
     }
 
     private var canSave: Bool {
-        guard let editing, !saving else { return false }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !title.isEmpty && (title != editing.playlist.name || audiobook != editing.playlist.isAudiobook)
+        guard !saving, !title.isEmpty else { return false }
+        if let navidrome { return title != navidrome.original }
+        guard let editing else { return false }
+        return title != editing.playlist.name || audiobook != editing.playlist.isAudiobook
     }
 
     private func load() async {
-        guard editing == nil else { return }
+        guard editing == nil, navidrome == nil else { return }
+        if let rename = NavidromePlaylistRename.find(playlist, in: sourcesStore) {
+            navidrome = rename
+            name = rename.original
+            return
+        }
         do {
             guard let target = SongloftPlaylistTarget.find(playlist.id, in: sourcesStore) else {
                 throw ServerPlaylistAppendError.readOnly
@@ -110,12 +122,18 @@ private struct SongloftPlaylistEditor: View {
     }
 
     private func save() {
-        guard canSave, let target, let editing else { return }
+        guard canSave else { return }
         saving = true
         failure = nil
         Task {
             defer { saving = false }
             do {
+                if let navidrome {
+                    try await navidrome.save(name, in: sourcesStore, library: library, manager: sourceManager)
+                    dismiss()
+                    return
+                }
+                guard let target, let editing else { return }
                 let connector = try await target.connector(in: sourceManager)
                 let updated = try await connector.updateSongloftPlaylist(editing: editing, name: name, audiobook: audiobook)
                 try await target.check(in: sourceManager)

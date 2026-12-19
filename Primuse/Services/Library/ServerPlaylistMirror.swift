@@ -14,6 +14,12 @@ enum ServerPlaylistMirror {
     /// 最近一次同步判定为当前账户不能加歌的镜像歌单。只放内存: 冷启动后几秒
     /// 就会重新同步一次, 在那之前宁可让用户试一次、由服务端拒绝。
     private(set) static var readOnlyPlaylistIDs: Set<String> = []
+    private static var renamableReadOnlyIDs: Set<String> = []
+
+    static func allowsRename(_ localID: String) -> Bool {
+        !readOnlyPlaylistIDs.contains(localID) || renamableReadOnlyIDs.contains(localID)
+    }
+
     private static var writeRevision: UInt64 = 0
     private static var confirmedWriteRevisions: [String: UInt64] = [:]
     /// 每张镜像最近一次照着落地的服务器明细摘要(多重集, 重复项算次数)。重排写回前拿它和服务器
@@ -26,6 +32,10 @@ enum ServerPlaylistMirror {
 
     /// 成员照着这份明细整份换过时记下; 只换了封面、或沿用了旧成员时这份明细就不是镜像的依据了。
     fileprivate static func recordApplied(_ serverPlaylist: ServerPlaylist, localID: String, replacedMembers: Bool) {
+        if serverPlaylist.isReadOnly { readOnlyPlaylistIDs.insert(localID) }
+        else { readOnlyPlaylistIDs.remove(localID) }
+        if serverPlaylist.canRenameWithReadOnlyTracks { renamableReadOnlyIDs.insert(localID) }
+        else { renamableReadOnlyIDs.remove(localID) }
         appliedTrackMultisets[localID] = replacedMembers
             ? ServerPlaylistReorderPolicy.TrackMultiset(serverPlaylist.trackIDs)
             : nil
@@ -339,11 +349,6 @@ enum ServerPlaylistMirror {
             if let readRevision, (confirmedWriteRevisions[localID] ?? 0) > readRevision { continue }
             let songIDs = entry.songIDs
             let playlistContext = entry.logContext
-            if serverPlaylist.isReadOnly {
-                readOnlyPlaylistIDs.insert(localID)
-            } else {
-                readOnlyPlaylistIDs.remove(localID)
-            }
 
             let resolvedTitle: String
             if !serverPlaylist.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -560,11 +565,6 @@ enum ServerPlaylistMirror {
                 )
                 let localID = entry.localID
                 guard (confirmedWriteRevisions[localID] ?? 0) <= readRevision else { continue }
-                if serverPlaylist.isReadOnly {
-                    readOnlyPlaylistIDs.insert(localID)
-                } else {
-                    readOnlyPlaylistIDs.remove(localID)
-                }
                 if !entry.playlistOnlySongs.isEmpty {
                     playlistOnlySongs.append(contentsOf: entry.playlistOnlySongs)
                 }
@@ -596,6 +596,19 @@ enum ServerPlaylistMirror {
         }
     }
 
+    private static func recordWrite(localID: String) {
+        writeRevision &+= 1
+        confirmedWriteRevisions[localID] = writeRevision
+    }
+
+    /// 只更新已有镜像的名字，不用改名前读取的成员覆盖并发的加歌和排序。
+    static func applyRename(localID: String, name: String, library: MusicLibrary) {
+        guard ServerPlaylistIdentity.isMirrorPlaylist(localID),
+              library.playlist(id: localID)?.isDeleted == false else { return }
+        recordWrite(localID: localID)
+        library.ensurePlaylist(id: localID, name: name)
+    }
+
     /// 往服务端歌单加完歌后, 用服务端回读的明细刷新这一个镜像, 不必等下一轮
     /// 整源同步。
     static func applyAppended(
@@ -603,10 +616,9 @@ enum ServerPlaylistMirror {
         source: MusicSource,
         library: MusicLibrary
     ) {
-        writeRevision &+= 1
-        confirmedWriteRevisions[ServerPlaylistIdentity.playlistID(
+        recordWrite(localID: ServerPlaylistIdentity.playlistID(
             sourceID: source.id, serverPlaylistID: serverPlaylist.id
-        )] = writeRevision
+        ))
         // 新建的落地器没有整源对照, 只为这一张引用到的曲目对一遍。
         ProgressiveApplier(source: source, library: library).apply(serverPlaylist)
     }

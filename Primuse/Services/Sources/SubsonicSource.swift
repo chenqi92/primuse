@@ -1804,7 +1804,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         let container: PlaylistsContainer = try await requestJSON("getPlaylists")
         // 一条读不出 id 的歌单不作废整份列表, 只是这一轮不能据此删任何镜像。
         let listed = container.playlists?.playlist?.elements ?? []
-        let summaries = listed.compactMap { summary -> (id: String, summary: PlaylistSummary)? in
+        let summaries = listed.compactMap { summary -> (id: String, summary: SubsonicPlaylistSummary)? in
             guard let summary, let id = summary.id else { return nil }
             return (id, summary)
         }
@@ -1832,11 +1832,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 failedPlaylistIDs.insert(id)
                 continue
             }
-            var mirrored = playlist
-            if playlist.isReadOnly, !playlist.isSmartPlaylist {
-                if isAdmin == nil { isAdmin = await currentUserIsAdmin() }
-                if isAdmin == true { mirrored = playlist.withReadOnly(false) }
-            }
+            let mirrored = await applyingPlaylistPermissions(playlist, isAdmin: &isAdmin)
             result.append(mirrored)
             await progress(mirrored)
         }
@@ -2138,7 +2134,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return try await serverPlaylistDetail(id: id, summary: summary)
     }
 
-    private func serverPlaylistDetail(id: String, summary: PlaylistSummary?, requiresExactOrder: Bool = false) async throws -> ServerPlaylist {
+    private func serverPlaylistDetail(id: String, summary: SubsonicPlaylistSummary?, requiresExactOrder: Bool = false) async throws -> ServerPlaylist {
         let detail: PlaylistContainer = try await requestJSON(
             "getPlaylist",
             query: [URLQueryItem(name: "id", value: id)]
@@ -2161,12 +2157,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
         // 名字缺失时退回服务端 ID, 保证镜像歌单不会出现空标题。
         let name = Self.cleaned(playlist.name ?? summary?.name, unknown: "") ?? id
-        // OpenSubsonic 的 `readonly` 标的是 Navidrome 智能歌单; 属主不是自己的
-        // 歌单先按只读算, 管理员身份由调用方再核一次。
+        // Navidrome 的 readonly 限制成员编辑，所有者仍可能有权改名。
         let isSmart = playlist.readonly ?? summary?.readonly ?? false
         let owner = playlist.owner ?? summary?.owner
         let ownedByOther = owner.map { $0.caseInsensitiveCompare(username) != .orderedSame } ?? false
-        return ServerPlaylist(
+        var result = ServerPlaylist(
             id: id,
             name: name,
             coverArtReference: (playlist.coverArt ?? summary?.coverArt)
@@ -2178,9 +2173,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             isSmartPlaylist: isSmart,
             descriptionText: playlist.comment ?? summary?.comment ?? ""
         )
+        result.canRenameWithReadOnlyTracks = sourceType == .navidrome && isSmart && owner != nil && !ownedByOther
+        return result
     }
 
-    private func currentUserIsAdmin() async -> Bool {
+    func currentUserIsAdmin() async -> Bool {
         let user: TagEditorUserContainer? = try? await requestJSON(
             "getUser",
             query: [URLQueryItem(name: "username", value: username)]
@@ -3717,12 +3714,12 @@ private struct PlaylistsContainer: SubsonicResponseContainer {
 }
 
 private struct PlaylistList: Decodable {
-    let playlist: SubsonicLenientList<PlaylistSummary>?
+    let playlist: SubsonicLenientList<SubsonicPlaylistSummary>?
 }
 
 /// 歌单列表里的一条。只读镜像要用的几个字段, 每个都可以缺或写法不同;
 /// id 字符串、整数都收, 读不出就是 nil 由调用方计数。
-private struct PlaylistSummary: Decodable {
+struct SubsonicPlaylistSummary: Decodable {
     let id: String?
     let name: String?
     let comment: String?
