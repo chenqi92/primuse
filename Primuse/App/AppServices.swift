@@ -1948,6 +1948,7 @@ final class AppServices {
         }
         #endif
         if let preparation {
+            Self.enablePostLaunchStartupDeferrals(for: library)
             startupPublication = Task { @MainActor [library] in
                 // 只装了小状态的那一份等不到目录时,照今天的装法再装一次(同样的输入)。
                 await library.publishStartup(await preparation.value) {
@@ -1959,15 +1960,10 @@ final class AppServices {
                 }
                 // Cloud corrections can arrive while the disk snapshot is loading.
                 // 没装歌曲模型时只记下来(准备中的配置照常),装模型的那次发布再对账:后台的重分要等就绪,会把模型装回来。
-                if library.isReady {
-                    await library.refreshContentClassificationInBackground()
-                } else {
-                    library.refreshContentClassification()
-                }
-                plog(String(
-                    format: "🚀 library published %.0fms after launch services",
-                    (ProcessInfo.processInfo.systemUptime - startupFinishedAt) * 1_000
-                ))
+                if library.isReady { await library.refreshContentClassificationInBackground() }
+                else { library.refreshContentClassification() }
+                plog(String(format: "🚀 library published %.0fms after launch services", (ProcessInfo.processInfo.systemUptime - startupFinishedAt) * 1_000))
+                Self.schedulePostLaunchHeavyWorkRelease(for: library)
             }
         }
 
@@ -2230,19 +2226,12 @@ final class AppServices {
         refreshAppleMusicLocalLibrarySources()
         #endif
         let finishedAt = ProcessInfo.processInfo.systemUptime
-        plog(String(
-            format: "🚀 deferred startup total=%.0fms restore=%.0fms maintenance=%.0fms",
-            (finishedAt - startedAt) * 1_000,
-            (restoreFinishedAt - startedAt) * 1_000,
-            (finishedAt - restoreFinishedAt) * 1_000
-        ))
+        if startupPublication == nil { Self.schedulePostLaunchHeavyWorkRelease(for: musicLibrary) }
+        plog(String(format: "🚀 deferred startup total=%.0fms restore=%.0fms maintenance=%.0fms", (finishedAt - startedAt) * 1_000, (restoreFinishedAt - startedAt) * 1_000, (finishedAt - restoreFinishedAt) * 1_000))
     }
 
     private func restoreLaunchPlayback(sourceIDs: Set<String>) async {
-        await playerService.restorePlaybackSessionIfAvailable(
-            startupSourceIDs: sourceIDs,
-            radioStations: radioStationsStore.allStations
-        )
+        await playerService.restorePlaybackSessionIfAvailable(startupSourceIDs: sourceIDs, radioStations: radioStationsStore.allStations, awaitsTailBackfill: false)
         playerService.autoplayRestoredSessionIfEnabled()
     }
 

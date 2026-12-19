@@ -46,6 +46,7 @@ final class AlbumRecommendationService {
     @ObservationIgnored private weak var library: MusicLibrary?
     /// 回填读到标签后可见集合是稍后才换上的,只靠首页的 `searchRevision` 会漏掉这一次。
     @ObservationIgnored private let musicSongsWatcher = LibraryMusicSongsWatcher()
+    @ObservationIgnored private var startupStabilizationDeferred = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -108,7 +109,16 @@ extension AlbumRecommendationService {
             momentTimer?.cancel()
             momentTimer = nil
         } else if refreshPauses.remove(reason) != nil,
-                  refreshPauses.isEmpty, let library {
+                  refreshPauses.isEmpty, !startupStabilizationDeferred, let library {
+            refreshAfterInteractionSettles(library: library)
+        }
+    }
+
+    func setStartupStabilizationDeferred(_ deferred: Bool) {
+        guard startupStabilizationDeferred != deferred else { return }
+        startupStabilizationDeferred = deferred
+        if !deferred, refreshPauses.isEmpty, refreshPending, let library {
+            refreshPending = false
             refreshAfterInteractionSettles(library: library)
         }
     }
@@ -147,6 +157,10 @@ extension AlbumRecommendationService {
         let followsClock = true
         #endif
         guard refreshPauses.isEmpty else {
+            refreshPending = true
+            return
+        }
+        guard !startupStabilizationDeferred else {
             refreshPending = true
             return
         }
@@ -231,13 +245,13 @@ extension AlbumRecommendationService {
             if let resolvedReader {
                 do {
                     if needsCatalogVisibilityVerify, !existingPickAlbumIDs.isEmpty {
-                        let allStillVisible = try await resolvedReader.read { catalog in
+                        let allStillVisible = try await resolvedReader.read(qos: .utility) { catalog in
                             try existingPickAlbumIDs.allSatisfy { try catalog.visibleAlbum(id: $0) != nil }
                         }
                         if allStillVisible {
                             guard let self else { return }
                             self.refreshTask = nil
-                            if !Task.isCancelled, self.refreshPauses.isEmpty {
+                            if !Task.isCancelled, !self.startupStabilizationDeferred, self.refreshPauses.isEmpty {
                                 self.picksVisibleAlbumsRevision = albumsRevision
                             }
                             if self.refreshPending, let library = self.library {
@@ -248,19 +262,51 @@ extension AlbumRecommendationService {
                         }
                     }
                     let unknown = String(localized: "unknown_artist")
-                    let likedAlbumIDs = likedAlbumOrder.isEmpty ? [] : Set(try await resolvedReader.likedAlbums(
-                        likedOrder: likedAlbumOrder, unknownArtistName: unknown
-                    ).map(\.id))
-                    let likedArtistKeys = likedArtistOrder.isEmpty ? [] : Set(try await resolvedReader.likedArtists(
-                        likedOrder: likedArtistOrder, unknownArtistName: unknown
-                    ).map { ListeningTextKey.folded($0.name) })
                     let fromCatalog = try await withTaskCancellationHandler {
-                        try await resolvedReader.read { catalog -> RefreshResult? in
+                        try await resolvedReader.read(qos: .utility) { catalog -> RefreshResult? in
                             let job = HeavyJobLedger.begin("albums.recommend")
                             defer { HeavyJobLedger.end(job) }
-                            guard let index = try reusableIndex ?? AlbumCandidateIndex.build(
-                                catalog: catalog, scope: .visibleMusic, libraryGeneration: generation, isCancelled: isCancelled
-                            ) else { return nil }
+                            guard !isCancelled() else { return nil }
+                            var likedAlbumIDs = Set<String>()
+                            if !likedAlbumOrder.isEmpty {
+                                let keys = try catalog.albumKeys(visibleOnly: true).keys
+                                var start = 0
+                                while start < keys.count {
+                                    guard !isCancelled() else { return nil }
+                                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
+                                    for album in try catalog.albums(keys: keys[start..<end], visibleCounts: true) {
+                                        let key = LibraryFavoriteKey.id(
+                                            kind: .album, albumTitle: album.title, artistName: album.artistName ?? "",
+                                            unknownArtistName: unknown
+                                        )
+                                        if likedAlbumOrder[key] != nil { likedAlbumIDs.insert(album.id) }
+                                    }
+                                    start = end
+                                }
+                            }
+                            var likedArtistKeys = Set<String>()
+                            if !likedArtistOrder.isEmpty {
+                                let keys = try catalog.artistKeys(visibleOnly: true).keys
+                                var start = 0
+                                while start < keys.count {
+                                    guard !isCancelled() else { return nil }
+                                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
+                                    for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true) {
+                                        let key = LibraryFavoriteKey.id(
+                                            kind: .artist, albumTitle: "", artistName: artist.name,
+                                            unknownArtistName: unknown
+                                        )
+                                        if likedArtistOrder[key] != nil {
+                                            likedArtistKeys.insert(ListeningTextKey.folded(artist.name))
+                                        }
+                                    }
+                                    start = end
+                                }
+                            }
+                            guard !isCancelled(),
+                                  let index = try reusableIndex ?? AlbumCandidateIndex.build(
+                                    catalog: catalog, scope: .visibleMusic, libraryGeneration: generation, isCancelled: isCancelled
+                                  ) else { return nil }
                             let albumIDs = try LibraryCatalogReader.songsByID(
                                 Array(Set(history.map(\.songID))), scope: .visible, in: catalog
                             ).mapValues(\.albumID)
@@ -280,9 +326,12 @@ extension AlbumRecommendationService {
                 }
             }
             let computed = outcome ?? nil
+            #if os(iOS) || os(macOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
+            #endif
             guard let self else { return }
             self.refreshTask = nil
-            let result = Task.isCancelled || !self.refreshPauses.isEmpty ? nil : computed
+            let result = Task.isCancelled || self.startupStabilizationDeferred || !self.refreshPauses.isEmpty ? nil : computed
             if let result {
                 let (index, set, forYou, order) = result
                 // 算的这一会儿索引被放掉过(退到后台了): 推荐照常换上, 索引不再留着。
@@ -291,7 +340,9 @@ extension AlbumRecommendationService {
                     self.indexBuiltAt = now
                     self.releasedIndexIdentity = nil
                 }
-                self.forYouAlbums = forYou
+                if self.forYouAlbums != forYou {
+                    self.forYouAlbums = forYou
+                }
                 self.picksVisibleAlbumsRevision = library?.visibleAlbumsRevision ?? albumsRevision
                 self.apply(set, trackOrder: order)
                 plog(String(
@@ -320,15 +371,18 @@ extension AlbumRecommendationService {
     }
 
     private func apply(_ set: AlbumRecommendationSet, trackOrder: [String: [String]]) {
-        recommendations = set
-        self.trackOrder = trackOrder
         let stored = defaults.dictionary(forKey: Self.selectionKey)
+        let nextIndex: Int
         if stored?["moment"] as? String == set.moment.seedKey,
            let index = stored?["index"] as? Int, set.picks.indices.contains(index) {
-            selectedIndex = index
+            nextIndex = index
         } else {
-            selectedIndex = 0
+            nextIndex = 0
         }
+        guard recommendations != set || self.trackOrder != trackOrder || selectedIndex != nextIndex else { return }
+        if recommendations != set { recommendations = set }
+        if self.trackOrder != trackOrder { self.trackOrder = trackOrder }
+        if selectedIndex != nextIndex { selectedIndex = nextIndex }
         revision &+= 1
     }
 

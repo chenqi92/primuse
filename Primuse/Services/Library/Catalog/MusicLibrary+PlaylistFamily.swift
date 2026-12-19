@@ -263,6 +263,12 @@ extension MusicLibrary {
     /// 按库记(每个 App 一个库;测试里几个库各记各的)。
     @MainActor private static var placeholderChecks: [ObjectIdentifier: PlaceholderCheck] = [:]
     @MainActor private static var carriedMarksChecks: [ObjectIdentifier: PlaceholderCheck] = [:]
+    @MainActor private static var startupDeferredIDs: Set<ObjectIdentifier> = []
+
+    func setStartupPlaylistResolutionDeferred(_ deferred: Bool) {
+        if deferred { _ = Self.startupDeferredIDs.insert(ObjectIdentifier(self)) }
+        else { _ = Self.startupDeferredIDs.remove(ObjectIdentifier(self)) }
+    }
 
     private func placeholderCheck(entries: [String: PlaylistPendingEntry]?, marksRevision: UInt64?) -> PlaceholderCheck? {
         serverSyncReadToken().map {
@@ -278,16 +284,14 @@ extension MusicLibrary {
     /// `schedulePlaylistPendingResolution` 的入口判定:曲库在 `.preparing`(第一次发布之前、或者歌曲模型不在内存里)时返回 true,
     /// 调用方照旧返回 —— 模型放掉之后小状态落得了盘时先在这里排上一次从目录找候选的配对。模型在内存里:false,走原来那条路。
     func pendingResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        if matchesPlaceholdersWithoutTheModel {
-            schedulePlaylistPendingResolutionWithoutTheModel(after: delay)
-        }
+        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)) else { return true }
+        if matchesPlaceholdersWithoutTheModel { schedulePlaylistPendingResolutionWithoutTheModel(after: delay) }
         return true
     }
 
     func carriedMarksResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        if matchesPlaceholdersWithoutTheModel, !loadedCarriedSongMarks().isEmpty {
-            scheduleCarriedMarksResolutionWithoutTheModel(after: delay)
-        }
+        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)) else { return true }
+        if matchesPlaceholdersWithoutTheModel, !loadedCarriedSongMarks().isEmpty { scheduleCarriedMarksResolutionWithoutTheModel(after: delay) }
         return true
     }
 
@@ -299,11 +303,7 @@ extension MusicLibrary {
         playlistPendingResolutionGeneration &+= 1
         let generation = playlistPendingResolutionGeneration
         playlistPendingResolutionTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled, generation == self.playlistPendingResolutionGeneration else { return }
             if self.isDeferringSceneTransitionPublications {
                 self.playlistPendingResolutionTask = nil
@@ -319,9 +319,14 @@ extension MusicLibrary {
                 self.playlistPendingResolutionTask = nil
                 return
             }
-            guard !entries.isEmpty, self.matchesPlaceholdersWithoutTheModel,
-                  let read = await self.placeholderCandidatesWithoutTheModel(Self.pendingMatchQuery(entries), keepsLibraryNonEmpty: true)
-            else {
+            guard !entries.isEmpty, self.matchesPlaceholdersWithoutTheModel else {
+                if generation == self.playlistPendingResolutionGeneration { self.playlistPendingResolutionTask = nil }
+                return
+            }
+            let matchQuery = await Task.detached(priority: .utility) { Self.pendingMatchQuery(entries) }.value
+            guard !Task.isCancelled, generation == self.playlistPendingResolutionGeneration,
+                  entries == self.playlistPendingEntries, self.matchesPlaceholdersWithoutTheModel,
+                  let read = await self.placeholderCandidatesWithoutTheModel(matchQuery, keepsLibraryNonEmpty: true) else {
                 if generation == self.playlistPendingResolutionGeneration { self.playlistPendingResolutionTask = nil }
                 return
             }
@@ -348,8 +353,7 @@ extension MusicLibrary {
                 token: read.token, disabled: self.preparingDisabledSourceIDs ?? self.disabledSourceIDs,
                 entries: self.playlistPendingEntries, marksRevision: nil
             )
-            plog("🎵 S7c: pending playlist entries matched without the song model entries=\(entries.count) "
-                + "candidates=\(read.presentIDs.count) lit=\(outcome.resolved.count) suggestions=\(outcome.suggestions.count)")
+            plog("🎵 S7c: pending playlist entries matched without the song model entries=\(entries.count) candidates=\(read.presentIDs.count) lit=\(outcome.resolved.count) suggestions=\(outcome.suggestions.count)")
         }
     }
 
@@ -360,26 +364,31 @@ extension MusicLibrary {
         carriedSongMarksResolutionGeneration &+= 1
         let generation = carriedSongMarksResolutionGeneration
         carriedSongMarksResolutionTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled, generation == self.carriedSongMarksResolutionGeneration else { return }
             if self.isDeferringSceneTransitionPublications {
                 self.carriedSongMarksResolutionTask = nil
                 self.scheduleCarriedMarksResolution(after: .seconds(10))
                 return
             }
+            #if os(iOS) || os(macOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled()
+            guard !Task.isCancelled, generation == self.carriedSongMarksResolutionGeneration else { return }
+            #endif
             let entries = Array(self.loadedCarriedSongMarks().values)
             let revision = self.carriedSongMarksRevision
             if let check = self.placeholderCheck(entries: nil, marksRevision: revision), Self.carriedMarksChecks[ObjectIdentifier(self)] == check {
                 self.carriedSongMarksResolutionTask = nil
                 return
             }
-            guard !entries.isEmpty, self.matchesPlaceholdersWithoutTheModel,
-                  let read = await self.placeholderCandidatesWithoutTheModel(Self.carriedMarksMatchQuery(entries), keepsLibraryNonEmpty: false)
-            else {
+            guard !entries.isEmpty, self.matchesPlaceholdersWithoutTheModel else {
+                if generation == self.carriedSongMarksResolutionGeneration { self.carriedSongMarksResolutionTask = nil }
+                return
+            }
+            let matchQuery = await Task.detached(priority: .utility) { Self.carriedMarksMatchQuery(entries) }.value
+            guard !Task.isCancelled, generation == self.carriedSongMarksResolutionGeneration,
+                  revision == self.carriedSongMarksRevision, self.matchesPlaceholdersWithoutTheModel,
+                  let read = await self.placeholderCandidatesWithoutTheModel(matchQuery, keepsLibraryNonEmpty: false) else {
                 if generation == self.carriedSongMarksResolutionGeneration { self.carriedSongMarksResolutionTask = nil }
                 return
             }
@@ -389,7 +398,10 @@ extension MusicLibrary {
                 Self.matchCarriedMarks(entries, against: candidates, keyCache: cache)
             }.value
             await self.waitForSourceRemoval()
-            guard generation == self.carriedSongMarksResolutionGeneration else { return }
+            #if os(iOS) || os(macOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled()
+            #endif
+            guard !Task.isCancelled, generation == self.carriedSongMarksResolutionGeneration else { return }
             self.carriedSongMarksResolutionTask = nil
             guard self.matchesPlaceholdersWithoutTheModel else { return }
             guard revision == self.carriedSongMarksRevision, self.serverSyncReadToken() == read.token else {

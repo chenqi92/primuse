@@ -172,7 +172,8 @@ extension AudioPlayerService {
     /// may subsequently resume it if the listener explicitly enabled autoplay.
     func restorePlaybackSessionIfAvailable(
         startupSourceIDs: Set<String>? = nil,
-        radioStations: [RadioStation]? = nil
+        radioStations: [RadioStation]? = nil,
+        awaitsTailBackfill: Bool = true
     ) async {
         let restoreStartedAt = ProcessInfo.processInfo.systemUptime
         guard let restoreToken = playbackSessionRestoreLifecycle.begin() else { return }
@@ -187,7 +188,7 @@ extension AudioPlayerService {
         let store = playbackSessionStore
         let continuationStore = QueueContinuationStore(sessionStore: store)
         let unattempted = InteractionFlag()
-        let preparationTask = Task<PreparedPlaybackSessionRestore?, Never>.detached(priority: .userInitiated) {
+        let preparationTask = Task<PreparedSessionRestoreWithTail?, Never>.detached(priority: .userInitiated) {
             var snapshot: PlaybackSessionSnapshot
             do {
                 guard let loaded = try store.load() else { return nil }
@@ -213,10 +214,13 @@ extension AudioPlayerService {
                 }
                 if !order.contains(where: { $0.id == station.id }) { order.append(station) }
                 let finishedAt = ProcessInfo.processInfo.systemUptime
-                return PreparedPlaybackSessionRestore(
-                    plan: plan, entries: [], continuation: nil, reshapedLegacyQueue: false,
-                    loadFinishedAt: finishedAt, planFinishedAt: finishedAt, lookupFinishedAt: finishedAt,
-                    radioStation: station, radioStationOrder: order
+                return PreparedSessionRestoreWithTail(
+                    prepared: PreparedPlaybackSessionRestore(
+                        plan: plan, entries: [], continuation: nil, reshapedLegacyQueue: false,
+                        loadFinishedAt: finishedAt, planFinishedAt: finishedAt, lookupFinishedAt: finishedAt,
+                        radioStation: station, radioStationOrder: order
+                    ),
+                    tail: nil
                 )
             }
             // 有匹配的续接记录就原样沿用(补过的窗口本来就会超过千首);
@@ -227,58 +231,25 @@ extension AudioPlayerService {
             let fitsWindow = snapshot.queueSongIDs.count <= QueueWindowPolicy.windowLimit
             let restored = QueueWindowPolicy.restoring(snapshot, savedContinuation: fitsWindow ? nil : await continuationRead?.value)
             snapshot = restored.snapshot
-            let reshapedLegacyQueue = restored.reshapedLegacyQueue
             let loadFinishedAt = ProcessInfo.processInfo.systemUptime
-
-            let queuedIDs = Set(snapshot.queueSongIDs)
-            var playableSongsByID: [String: Song] = [:]
-            playableSongsByID.reserveCapacity(queuedIDs.count)
-            for song in snapshot.podcastQueue ?? podcastSongs
-            where queuedIDs.contains(song.id) && PodcastPlaybackSong.isEpisode(song) {
-                playableSongsByID[song.id] = song
-            }
-            let missingIDs = queuedIDs.subtracting(playableSongsByID.keys)
-            if let library, !missingIDs.isEmpty {
-                let lookup = await Self.restoreLookupSongs(ids: missingIDs, library: library, startupSourceIDs: startupSourceIDs)
-                if lookup.catalogCouldNotAnswer { unattempted.set() }
-                for song in lookup.songs { playableSongsByID[song.id] = song }
-            }
-            // 后来收进了曲库的,上面已经用曲库那一行。
-            for song in appleMusicCatalogSongs
-            where queuedIDs.contains(song.id) && playableSongsByID[song.id] == nil {
-                playableSongsByID[song.id] = song
-            }
-            guard let plan = PlaybackSessionRestorationPolicy.plan(
-                snapshot: snapshot,
-                availableSongIDs: Set(playableSongsByID.keys)
-            ) else {
-                plog("⚠️ Playback session ignored because its current track is unavailable or invalid")
-                return nil
-            }
-            let planFinishedAt = ProcessInfo.processInfo.systemUptime
-
-            let entries = plan.queueSongIDs.compactMap { songID in
-                playableSongsByID[songID].map { QueueEntry(song: $0) }
-            }
-            guard entries.count == plan.queueSongIDs.count,
-                  entries.indices.contains(plan.currentIndex) else { return nil }
-            // A saved window can resolve its songs while the tail's ID file is being read.
             var continuation = restored.continuation
             if fitsWindow, let saved = await continuationRead?.value, saved.token == snapshot.queueContinuationToken {
                 continuation = saved
             }
-            return PreparedPlaybackSessionRestore(
-                plan: plan,
-                entries: entries,
+            return await Self.prepareSessionRestore(
+                snapshot: snapshot,
                 continuation: continuation,
-                reshapedLegacyQueue: reshapedLegacyQueue,
+                reshapedLegacyQueue: restored.reshapedLegacyQueue,
                 loadFinishedAt: loadFinishedAt,
-                planFinishedAt: planFinishedAt,
-                lookupFinishedAt: ProcessInfo.processInfo.systemUptime
+                podcastSongs: podcastSongs,
+                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                library: library,
+                startupSourceIDs: startupSourceIDs,
+                unattempted: unattempted
             )
         }
-        let prepared = await preparationTask.value
-        guard let prepared else {
+        let preparedWithTail = await preparationTask.value
+        guard let preparedWithTail else {
             // 曲库答不上来(目录读不了)而没能试:库里的会话原样留着,稍后再试;不是「歌都没了」。
             if unattempted.isSet {
                 playbackSessionRestoreLifecycle.completeWithoutAttempt(token: restoreToken)
@@ -286,6 +257,7 @@ extension AudioPlayerService {
             }
             return
         }
+        let prepared = preparedWithTail.prepared
 
         // The user may have started a new queue while the old session was being
         // decoded off-main. Never let delayed restoration replace live intent.
@@ -361,13 +333,24 @@ extension AudioPlayerService {
         playbackAdvancePolicy = PlaybackAdvanceEligibilityPolicy()
         localPipelineAdvanceTicket = nil
         if remembersMusicQueue {
-            musicSessionMemoryStore.excludeActiveQueue(prepared.continuation.map(QueueRequestedSongs.continuation) ?? .ids(plan.queueSongIDs))
+            let excluded = preparedWithTail.tail.map { QueueRequestedSongs.ids($0.fullSnapshot.queueSongIDs) }
+                ?? prepared.continuation.map(QueueRequestedSongs.continuation)
+                ?? .ids(plan.queueSongIDs)
+            musicSessionMemoryStore.excludeActiveQueue(excluded)
         }
         updateNowPlayingInfo()
         updateNowPlayingArtworkIfNeeded()
         // The restored queue is paused even if the last process published a
         // playing snapshot. Replace that snapshot before widgets render again.
         updatePlaybackState()
+        if let tail = preparedWithTail.tail {
+            await registerAndScheduleDeferredQueueTail(
+                tail,
+                podcastSongs: podcastSongs,
+                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                awaitsCompletion: awaitsTailBackfill
+            )
+        }
         let restoreFinishedAt = ProcessInfo.processInfo.systemUptime
         plog(String(
             format: "▶️ Restored paused playback session: queue=%d index=%d shuffle=%@ shufflePosition=%d time=%.2f managedAppleMusic=%@ total=%.0fms load=%.0f plan=%.0f lookup=%.0f apply=%.0f",
@@ -471,7 +454,18 @@ extension AudioPlayerService {
                 // transient UI state, not an explicit Stop request.
                 return
             }
+            cancelDeferredQueueRestoreIfStale()
             submitPlaybackSessionPersistence(.clear, flushImmediately: flushImmediately)
+            didDrainSynchronously = flushImmediately
+            return
+        }
+        if let overrideSnapshot = deferredPersistSessionSnapshotOverride(currentSong: song) {
+            if !isLiveRadio { rememberAppleMusicCatalogSongs(current: song) }
+            submitPlaybackSessionPersistence(
+                .save(overrideSnapshot),
+                flushImmediately: flushImmediately,
+                promotesRestoreLifecycleOnSuccess: true
+            )
             didDrainSynchronously = flushImmediately
             return
         }
