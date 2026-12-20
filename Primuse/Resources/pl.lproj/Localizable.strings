@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "Dźwięki otoczenia";
 "mark_as_ambient" = "Oznacz jako dźwięk otoczenia";
 "ambient_sounds_count" = "dźwięków";
+"ambient_mixer_title" = "Mikser dźwięków otoczenia";
+"ambient_mixer_limit_format" = "Liczba dźwięków do zmiksowania: do %d";
+"ambient_mixer_remove" = "Usuń z miksu";
+"ambient_mixer_stop" = "Zatrzymaj miks";
+"ambient_mixer_unavailable" = "Nie można odtworzyć pliku";
+"ambient_mixer_volume_format" = "Głośność utworu %@";
 "ambient_timer_unlimited" = "Bez limitu";
 "ambient_back_to_music" = "Wróć do muzyki";
 "ambient_empty_hint" = "Tutaj pojawią się biały szum, deszcz, fale, odgłosy natury i inne dźwięki do snu. Oznacz folder lub utwór jako dźwięk otoczenia, aby go tu przenieść.";

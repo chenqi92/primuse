@@ -6108,6 +6108,12 @@
 "listening_space_ambient" = "環境音";
 "mark_as_ambient" = "標記為環境音";
 "ambient_sounds_count" = "個聲音";
+"ambient_mixer_title" = "環境音混音器";
+"ambient_mixer_limit_format" = "最多混合 %d 個聲音";
+"ambient_mixer_remove" = "從混音中移除";
+"ambient_mixer_stop" = "停止混音";
+"ambient_mixer_unavailable" = "無法播放此檔案";
+"ambient_mixer_volume_format" = "%@ 的音量";
 "ambient_timer_unlimited" = "不限時";
 "ambient_back_to_music" = "回到音樂";
 "ambient_empty_hint" = "白噪音、雨聲、海浪、自然聲這類助眠聲音會出現在這裡。把資料夾或歌曲標記為環境音，就會歸到這裡。";

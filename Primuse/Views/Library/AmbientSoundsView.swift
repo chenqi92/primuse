@@ -52,6 +52,7 @@ struct AmbientSoundBoard: View {
     /// 超过物化上限、页面上没列出的段数(规则可能一下归进很多首)。
     @State private var unlistedCount = 0
     @State private var showsRules = false
+    @State private var showsMixer = false
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
 
@@ -71,6 +72,9 @@ struct AmbientSoundBoard: View {
             }
             if !songs.isEmpty {
                 AmbientQuickTimerRow()
+                #if os(iOS)
+                AmbientSoundMixerEntryButton { showsMixer = true }
+                #endif
             }
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 10) {
@@ -114,6 +118,11 @@ struct AmbientSoundBoard: View {
         .sheet(isPresented: $showsRules) {
             AmbientSoundRulesEditorView()
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsMixer) {
+            AmbientSoundMixerView(songs: songs)
+        }
+        #endif
         .task(id: catalogKey) { await loadCatalogSongs(catalogKey) }
     }
 

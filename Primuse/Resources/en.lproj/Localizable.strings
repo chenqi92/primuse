@@ -5900,6 +5900,12 @@
 "listening_space_ambient" = "Ambient Sounds";
 "mark_as_ambient" = "Mark as Ambient Sound";
 "ambient_sounds_count" = "sounds";
+"ambient_mixer_title" = "Ambient Sound Mixer";
+"ambient_mixer_limit_format" = "Mix up to %d sounds";
+"ambient_mixer_remove" = "Remove from Mix";
+"ambient_mixer_stop" = "Stop Mix";
+"ambient_mixer_unavailable" = "Can’t play this file";
+"ambient_mixer_volume_format" = "Volume for %@";
 "ambient_timer_unlimited" = "No Limit";
 "ambient_back_to_music" = "Back to Music";
 "ambient_empty_hint" = "White noise, rain, ocean waves, nature sounds and other sleep sounds appear here. Mark a folder or a song as Ambient Sound to move it here.";

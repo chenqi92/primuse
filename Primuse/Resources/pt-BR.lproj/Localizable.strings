@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "Sons ambientes";
 "mark_as_ambient" = "Marcar como som ambiente";
 "ambient_sounds_count" = "sons";
+"ambient_mixer_title" = "Mixer de sons ambientes";
+"ambient_mixer_limit_format" = "Combine até %d sons";
+"ambient_mixer_remove" = "Remover da mixagem";
+"ambient_mixer_stop" = "Parar mixagem";
+"ambient_mixer_unavailable" = "Não foi possível reproduzir o arquivo";
+"ambient_mixer_volume_format" = "Volume de %@";
 "ambient_timer_unlimited" = "Sem limite";
 "ambient_back_to_music" = "Voltar à música";
 "ambient_empty_hint" = "Ruído branco, chuva, ondas do mar, sons da natureza e outros sons para dormir aparecem aqui. Marque uma pasta ou música como som ambiente para movê-la para cá.";

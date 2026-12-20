@@ -6131,6 +6131,12 @@
 "listening_space_ambient" = "Sons d’ambiance";
 "mark_as_ambient" = "Marquer comme son d’ambiance";
 "ambient_sounds_count" = "sons";
+"ambient_mixer_title" = "Mixeur de sons d’ambiance";
+"ambient_mixer_limit_format" = "Combinez jusqu’à %d sons";
+"ambient_mixer_remove" = "Retirer du mix";
+"ambient_mixer_stop" = "Arrêter le mix";
+"ambient_mixer_unavailable" = "Lecture du fichier impossible";
+"ambient_mixer_volume_format" = "Volume de %@";
 "ambient_timer_unlimited" = "Sans limite";
 "ambient_back_to_music" = "Revenir à la musique";
 "ambient_empty_hint" = "Le bruit blanc, la pluie, les vagues, les sons de la nature et autres sons pour dormir apparaissent ici. Marquez un dossier ou un morceau comme son d’ambiance pour le placer ici.";

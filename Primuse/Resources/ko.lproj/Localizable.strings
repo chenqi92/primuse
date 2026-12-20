@@ -6131,6 +6131,12 @@
 "listening_space_ambient" = "환경음";
 "mark_as_ambient" = "환경음으로 표시";
 "ambient_sounds_count" = "개의 사운드";
+"ambient_mixer_title" = "주변 소리 믹서";
+"ambient_mixer_limit_format" = "최대 %d개의 소리 믹스";
+"ambient_mixer_remove" = "믹스에서 제거";
+"ambient_mixer_stop" = "믹스 중지";
+"ambient_mixer_unavailable" = "파일을 재생할 수 없음";
+"ambient_mixer_volume_format" = "%@ 음량";
 "ambient_timer_unlimited" = "제한 없음";
 "ambient_back_to_music" = "음악으로 돌아가기";
 "ambient_empty_hint" = "백색소음, 빗소리, 파도 소리, 자연의 소리 같은 수면용 사운드가 여기에 표시됩니다. 폴더나 노래를 환경음으로 표시하면 여기로 옮겨집니다.";

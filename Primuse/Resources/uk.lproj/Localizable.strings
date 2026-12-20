@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "Звуки довкілля";
 "mark_as_ambient" = "Позначити як звук довкілля";
 "ambient_sounds_count" = "звуків";
+"ambient_mixer_title" = "Мікшер фонових звуків";
+"ambient_mixer_limit_format" = "Поєднуйте до %d звуків";
+"ambient_mixer_remove" = "Вилучити з міксу";
+"ambient_mixer_stop" = "Зупинити мікс";
+"ambient_mixer_unavailable" = "Не вдалося відтворити файл";
+"ambient_mixer_volume_format" = "Гучність «%@»";
 "ambient_timer_unlimited" = "Без обмеження";
 "ambient_back_to_music" = "Повернутися до музики";
 "ambient_empty_hint" = "Тут з’являться білий шум, дощ, шум моря, звуки природи та інші звуки для сну. Позначте теку або трек як звук довкілля, щоб перенести його сюди.";

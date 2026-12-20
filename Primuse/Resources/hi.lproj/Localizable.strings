@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "परिवेश ध्वनियाँ";
 "mark_as_ambient" = "परिवेश ध्वनि के रूप में चिह्नित करें";
 "ambient_sounds_count" = "ध्वनियाँ";
+"ambient_mixer_title" = "परिवेश ध्वनि मिक्सर";
+"ambient_mixer_limit_format" = "अधिकतम %d ध्वनियाँ मिलाएँ";
+"ambient_mixer_remove" = "मिक्स से हटाएँ";
+"ambient_mixer_stop" = "मिक्स रोकें";
+"ambient_mixer_unavailable" = "यह फ़ाइल नहीं चल सकती";
+"ambient_mixer_volume_format" = "%@ की आवाज़";
 "ambient_timer_unlimited" = "कोई सीमा नहीं";
 "ambient_back_to_music" = "संगीत पर वापस जाएँ";
 "ambient_empty_hint" = "व्हाइट नॉइज़, बारिश, समुद्र की लहरें, प्रकृति की आवाज़ें और दूसरी नींद वाली ध्वनियाँ यहाँ दिखती हैं। किसी फ़ोल्डर या गाने को परिवेश ध्वनि के रूप में चिह्नित करें, तो वह यहाँ आ जाएगा।";

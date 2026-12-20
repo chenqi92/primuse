@@ -6132,6 +6132,12 @@
 "listening_space_ambient" = "環境音";
 "mark_as_ambient" = "環境音としてマーク";
 "ambient_sounds_count" = "サウンド";
+"ambient_mixer_title" = "環境音ミキサー";
+"ambient_mixer_limit_format" = "最大%d種類の音をミックス";
+"ambient_mixer_remove" = "ミックスから削除";
+"ambient_mixer_stop" = "ミックスを停止";
+"ambient_mixer_unavailable" = "このファイルは再生できません";
+"ambient_mixer_volume_format" = "%@の音量";
 "ambient_timer_unlimited" = "時間制限なし";
 "ambient_back_to_music" = "音楽に戻る";
 "ambient_empty_hint" = "ホワイトノイズ、雨音、波の音、自然音などの睡眠用サウンドがここに表示されます。フォルダや曲を環境音としてマークするとここに移ります。";

@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "Звуки окружения";
 "mark_as_ambient" = "Отметить как звук окружения";
 "ambient_sounds_count" = "звуков";
+"ambient_mixer_title" = "Микшер фоновых звуков";
+"ambient_mixer_limit_format" = "Смешивайте до %d звуков";
+"ambient_mixer_remove" = "Убрать из микса";
+"ambient_mixer_stop" = "Остановить микс";
+"ambient_mixer_unavailable" = "Не удаётся воспроизвести файл";
+"ambient_mixer_volume_format" = "Громкость «%@»";
 "ambient_timer_unlimited" = "Без ограничения";
 "ambient_back_to_music" = "Вернуться к музыке";
 "ambient_empty_hint" = "Здесь появятся белый шум, дождь, шум моря, звуки природы и другие звуки для сна. Отметьте папку или трек как звук окружения, чтобы перенести его сюда.";

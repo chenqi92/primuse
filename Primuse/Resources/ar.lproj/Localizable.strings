@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "أصوات محيطة";
 "mark_as_ambient" = "تعليم كصوت محيط";
 "ambient_sounds_count" = "صوت";
+"ambient_mixer_title" = "مازج الأصوات المحيطة";
+"ambient_mixer_limit_format" = "امزج ما يصل إلى %d أصوات";
+"ambient_mixer_remove" = "إزالة من المزيج";
+"ambient_mixer_stop" = "إيقاف المزيج";
+"ambient_mixer_unavailable" = "يتعذر تشغيل هذا الملف";
+"ambient_mixer_volume_format" = "مستوى صوت %@";
 "ambient_timer_unlimited" = "بلا حد";
 "ambient_back_to_music" = "العودة إلى الموسيقى";
 "ambient_empty_hint" = "تظهر هنا الضوضاء البيضاء والمطر وأمواج البحر وأصوات الطبيعة وغيرها من أصوات النوم. علِّم مجلدًا أو أغنية كصوت محيط لنقلها إلى هنا.";

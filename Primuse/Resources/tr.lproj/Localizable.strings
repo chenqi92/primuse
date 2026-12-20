@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "Ortam sesleri";
 "mark_as_ambient" = "Ortam sesi olarak işaretle";
 "ambient_sounds_count" = "ses";
+"ambient_mixer_title" = "Ortam sesi mikseri";
+"ambient_mixer_limit_format" = "En fazla %d sesi karıştır";
+"ambient_mixer_remove" = "Karışımdan çıkar";
+"ambient_mixer_stop" = "Karışımı durdur";
+"ambient_mixer_unavailable" = "Bu dosya çalınamıyor";
+"ambient_mixer_volume_format" = "%@ ses düzeyi";
 "ambient_timer_unlimited" = "Sınırsız";
 "ambient_back_to_music" = "Müziğe dön";
 "ambient_empty_hint" = "Beyaz gürültü, yağmur, dalga sesleri, doğa sesleri ve diğer uyku sesleri burada görünür. Bir klasörü veya şarkıyı ortam sesi olarak işaretleyerek buraya taşıyabilirsiniz.";

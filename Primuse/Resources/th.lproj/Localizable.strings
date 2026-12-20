@@ -6037,6 +6037,12 @@
 "listening_space_ambient" = "เสียงบรรยากาศ";
 "mark_as_ambient" = "ทำเครื่องหมายเป็นเสียงบรรยากาศ";
 "ambient_sounds_count" = "เสียง";
+"ambient_mixer_title" = "มิกเซอร์เสียงบรรยากาศ";
+"ambient_mixer_limit_format" = "ผสมเสียงได้สูงสุด %d เสียง";
+"ambient_mixer_remove" = "เอาออกจากมิกซ์";
+"ambient_mixer_stop" = "หยุดมิกซ์";
+"ambient_mixer_unavailable" = "เล่นไฟล์นี้ไม่ได้";
+"ambient_mixer_volume_format" = "ระดับเสียงของ %@";
 "ambient_timer_unlimited" = "ไม่จำกัดเวลา";
 "ambient_back_to_music" = "กลับไปที่เพลง";
 "ambient_empty_hint" = "เสียงไวท์นอยส์ เสียงฝน เสียงคลื่น เสียงธรรมชาติ และเสียงช่วยนอนอื่นๆ จะแสดงที่นี่ ทำเครื่องหมายโฟลเดอร์หรือเพลงเป็นเสียงบรรยากาศเพื่อย้ายมาไว้ที่นี่";

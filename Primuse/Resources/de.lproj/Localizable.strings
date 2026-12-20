@@ -6131,6 +6131,12 @@
 "listening_space_ambient" = "Umgebungsklänge";
 "mark_as_ambient" = "Als Umgebungsklang markieren";
 "ambient_sounds_count" = "Klänge";
+"ambient_mixer_title" = "Umgebungsklänge mischen";
+"ambient_mixer_limit_format" = "Bis zu %d Klänge mischen";
+"ambient_mixer_remove" = "Aus Mix entfernen";
+"ambient_mixer_stop" = "Mix stoppen";
+"ambient_mixer_unavailable" = "Datei nicht abspielbar";
+"ambient_mixer_volume_format" = "Lautstärke für %@";
 "ambient_timer_unlimited" = "Ohne Limit";
 "ambient_back_to_music" = "Zurück zur Musik";
 "ambient_empty_hint" = "Weißes Rauschen, Regen, Meeresrauschen, Naturgeräusche und andere Schlafklänge erscheinen hier. Markiere einen Ordner oder Titel als Umgebungsklang, um ihn hierher zu verschieben.";
