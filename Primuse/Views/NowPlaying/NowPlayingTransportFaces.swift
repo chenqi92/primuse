@@ -1,6 +1,66 @@
 import PrimuseKit
 import SwiftUI
 
+/// 竖栏装下伴唱和歌词显示时，下面只留播放键；普通手机把两颗工具键放在右下角。
+struct NowPlayingMinimalLyricsFooter<Play: View, Tools: View>: View {
+    let bottom: CGFloat
+    let usesToolColumn: Bool
+    @ViewBuilder let play: () -> Play
+    @ViewBuilder let tools: () -> Tools
+
+    var body: some View {
+        HStack(spacing: 4) {
+            play()
+            Spacer(minLength: 8)
+            if !usesToolColumn { tools() }
+        }
+        .modifier(NowPlayingControlDragCancellation())
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, max(bottom, 12))
+    }
+}
+
+#if os(iOS)
+struct NowPlayingMinimalLyricsPage<Lyrics: View, Footer: View>: View {
+    let appearance: NowPlayingAppearance
+    let safeInsets: EdgeInsets
+    let onReturn: () -> Void
+    let like: AnyView
+    @ViewBuilder let lyrics: () -> Lyrics
+    @ViewBuilder let footer: () -> Footer
+
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let song = player.currentSong {
+                HStack(spacing: 10) {
+                    Button { tapGuard.perform(onReturn) } label: {
+                        NowPlayingCarouselSongRow(song: song, detail: nil, leading: .artwork, isCurrent: true,
+                                                  appearance: appearance, horizontalPadding: 0, showsDuration: false)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(Text("player_carousel_back"))
+                    like
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 6)
+            }
+            lyrics().frame(maxWidth: .infinity, maxHeight: .infinity)
+            footer()
+        }
+        .padding(.top, safeInsets.top + 16)
+        .padding(.leading, safeInsets.leading)
+        .padding(.trailing, safeInsets.trailing)
+        .accessibilityIdentifier("nowPlaying.minimalLyrics")
+    }
+}
+#endif
+
 /// 播放页的播放 / 暂停键面,按「播放页样式与按钮」里选的样式画。音乐、有声书、播客、电台的播放页
 /// 和设置里那张预览共用(#329)。
 ///

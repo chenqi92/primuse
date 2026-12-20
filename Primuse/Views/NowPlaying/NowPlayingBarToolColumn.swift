@@ -58,6 +58,46 @@ struct NowPlayingBarToolColumnMenuToggle: View {
     }
 }
 
+#if os(iOS)
+struct NowPlayingBarNavigation: View {
+    let appearance: NowPlayingAppearance
+    let itemSize: CGFloat
+    let onMinimize: (() -> Void)?
+    @Environment(\.playerNavigationAction) private var openAppPage
+    let minimal: Bool
+    let sidePaneVisible: Bool
+    let offersPaneToggle: Bool
+    let toggleSidePane: () -> Void
+
+    var body: some View {
+        Button { onMinimize?() } label: {
+            NowPlayingBarColumnIcon(symbol: "chevron.down", appearance: appearance, size: itemSize)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("mini_player"))
+
+        if offersPaneToggle {
+            PlayerPaneToggle(isShowing: sidePaneVisible, appearance: appearance, size: itemSize, action: toggleSidePane)
+        }
+        if !minimal, let openAppPage {
+            Button { openAppPage(.search) } label: {
+                NowPlayingBarColumnIcon(symbol: "magnifyingglass", appearance: appearance, size: itemSize)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("search_title"))
+            .accessibilityIdentifier("player.sidebar.search")
+
+            Button { openAppPage(.settings) } label: {
+                NowPlayingBarColumnIcon(symbol: "gearshape", appearance: appearance, size: itemSize)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("settings_title"))
+            .accessibilityIdentifier("player.sidebar.settings")
+        }
+    }
+}
+#endif
+
 /// Duo 侧边竖栏的分组玻璃底，预览里的点按交给编辑器。
 struct NowPlayingToolCapsule: ViewModifier {
     let appearance: NowPlayingAppearance

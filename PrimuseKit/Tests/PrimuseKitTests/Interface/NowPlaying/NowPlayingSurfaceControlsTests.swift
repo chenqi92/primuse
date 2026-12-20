@@ -123,6 +123,42 @@ import Testing
         #expect(layout.menuSuppressed(on: .portraitLyrics(headerExtra: .karaoke)).contains(.karaoke))
         #expect(!layout.menuSuppressed(on: .portraitLyrics(headerExtra: nil)).contains(.karaoke))
     }
+
+    @Test func minimalLyricsKeepsExistingLayoutsAndScrollPreferences() {
+        let cover = NowPlayingControlLayout.default.placing(.equalizer, at: .bar(0))
+        let previous = Controls.decode(#"{"collapses":false,"autohide":true,"extra":"share"}"#)
+            .settingUsesOwnButtons(true, cover: cover)
+            .placingOwnButton(.dislike, at: .slot(.header))
+        #expect(!previous.minimal)
+        let saved = Controls.decode(previous.settingMinimal(true).encoded())
+        #expect(saved.minimal)
+        #expect(saved.settingMinimal(false) == previous)
+        #expect(saved.resolvedLayout(cover: cover) == previous.resolvedLayout(cover: cover))
+        #expect(Controls.default.settingMinimal(true).settingMinimal(false).encoded().isEmpty)
+    }
+
+    @Test func minimalLyricsProvidesTwoWayPagingWithoutEnablingTheCarousel() {
+        let controls = Controls.default.settingMinimal(true)
+        #expect(Controls.default.pagingConfiguration(carousel: nil) == nil)
+        #expect(controls.pagingConfiguration(carousel: nil)?.pages == [.panel(.lyrics), .player])
+        #expect(controls.settingMinimal(false).pagingConfiguration(carousel: nil) == nil)
+    }
+
+    @Test func minimalLyricsKeepsConfiguredSideAndOtherPagesInOrder() {
+        let controls = Controls.default.settingMinimal(true)
+        let saved = NowPlayingCarouselConfiguration(leading: [.stage], trailing: [.sound, .lyrics, .explore])
+        let visible = controls.pagingConfiguration(carousel: saved)
+        #expect(visible?.pages == [.panel(.stage), .player, .panel(.lyrics), .panel(.sound), .panel(.explore)])
+        #expect(controls.settingMinimal(false).pagingConfiguration(carousel: saved)?.trailing == [.sound, .lyrics, .explore])
+        #expect(controls.pagingConfiguration(carousel: .default)?.leading == [.lyrics, .sound, .explore])
+    }
+
+    @Test func minimalLyricsNeverDisplacesAnExistingPanelOnAFullSide() {
+        let saved = NowPlayingCarouselConfiguration(leading: [.sound, .stage, .upNext, .explore], trailing: [.comments])
+        let visible = Controls.default.settingMinimal(true).pagingConfiguration(carousel: saved)
+        #expect(visible?.leading == saved.leading)
+        #expect(visible?.trailing == [.lyrics, .comments])
+    }
 }
 
 @Suite struct NowPlayingImmersiveLyricsControlsTests {

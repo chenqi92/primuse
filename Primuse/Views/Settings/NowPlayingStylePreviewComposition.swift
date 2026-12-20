@@ -35,6 +35,7 @@ struct NowPlayingPreviewComposition: View {
                         context: context,
                         surface: surface,
                         side: side,
+                        singleColumn: layout.composition == .single,
                         offersPaneToggle: layout.composition == .split && !canvas.policy.hasVerticalFold,
                         offersLock: layout.composition == .landscapeSkeleton,
                         drawsTitleRow: layout.composition != .landscapeSkeleton
@@ -230,6 +231,7 @@ private struct PreviewToolColumn: View {
     let context: NowPlayingPreviewContext
     let surface: NowPlayingPreviewSurface
     let side: NowPlayingBarToolColumnPolicy.Side
+    let singleColumn: Bool
     let offersPaneToggle: Bool
     /// 手机横屏骨架的锁也排在这一列。
     let offersLock: Bool
@@ -268,11 +270,15 @@ private struct PreviewToolColumn: View {
             bottomInset: Double(canvas.bottomSafeArea)
         )
         let segment = columnFrame.segment
-        let groups = surface.isMusic ? musicGroups(segmentLength: segment.length) : spokenGroups
+        let minimal = surface == .lyrics && singleColumn && NowPlayingLyricsPageControls.decode(lyricsStorage).minimal
+        let groups: [[PreviewToolColumnItem]] = minimal
+            ? [[.init(kind: .symbol("chevron.down")), .init(kind: .action(.share))],
+               [.init(kind: .action(.singAlong)), .init(kind: .symbol("text.bubble"))]]
+            : surface.isMusic ? musicGroups(segmentLength: segment.length) : spokenGroups
         let fit = OcclusionAvoidancePolicy.columnFit(
             length: segment.length,
             groups: groups.map(\.count),
-            droppable: (offersLock ? 1 : 0) + (surface.isMusic ? 1 : 0)
+            droppable: minimal ? 0 : (offersLock ? 1 : 0) + (surface.isMusic ? 1 : 0)
                 + (groups.last?.contains { $0.isHeader } == true ? 1 : 0),
             spacing: NowPlayingBarToolColumnPolicy.groupSpacing,
             capsulePadding: NowPlayingBarToolColumnPolicy.capsulePadding
@@ -281,6 +287,7 @@ private struct PreviewToolColumn: View {
         let shown = Self.dropping(fit.overflowCount, from: groups)
         VStack(spacing: CGFloat(NowPlayingBarToolColumnPolicy.groupSpacing)) {
             ForEach(shown.indices, id: \.self) { group in
+                if minimal && group == 1 { Spacer(minLength: 0) }
                 VStack(spacing: 0) {
                     ForEach(shown[group]) { item in
                         cell(item, itemSize: itemSize)
@@ -394,6 +401,20 @@ private struct PreviewToolColumn: View {
             }
         } else {
             face.accessibilityHidden(true)
+        }
+    }
+}
+
+struct PreviewMinimalLyricsFooter: View {
+    let appearance: NowPlayingAppearance
+    let canvas: NowPlayingPreviewCanvas
+
+    var body: some View {
+        NowPlayingMinimalLyricsFooter(bottom: canvas.bottomSafeArea, usesToolColumn: canvas.usesToolColumn) {
+            PreviewPlayGlyph(tint: appearance.primary, diameter: 44)
+        } tools: {
+            NowPlayingBarColumnIcon(symbol: NowPlayingControlAction.singAlong.editorSymbol, appearance: appearance, size: 44)
+            NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: 44)
         }
     }
 }

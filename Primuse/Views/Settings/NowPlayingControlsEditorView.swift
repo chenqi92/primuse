@@ -536,64 +536,58 @@ struct NowPlayingControlsEditorView: View {
     @ViewBuilder
     private var lyricsSections: some View {
         let controls = lyricsControls
+        let minimal = controls.minimal && NowPlayingPreviewCanvasPolicy.layout(
+            for: previewCanvas.policy, surface: .lyrics, toolColumnEnabled: true
+        ).composition == .single
         Section {
-            Toggle(isOn: Binding(
-                get: { controls.usesOwnButtons },
-                set: { lyricsStorage = controls.settingUsesOwnButtons($0, cover: layout).encoded() }
-            )) {
-                SettingsInfoLabel("player_controls_lyrics_own_buttons") { Text("player_controls_lyrics_own_buttons_footer") }
+            Toggle("carplay_minimal_controls", isOn: Binding(
+                get: { controls.minimal },
+                set: { lyricsStorage = controls.settingMinimal($0).encoded() }
+            ))
+            .accessibilityIdentifier("player.lyrics.minimalControls")
+            if !minimal {
+                Toggle(isOn: Binding(
+                    get: { controls.usesOwnButtons },
+                    set: { lyricsStorage = controls.settingUsesOwnButtons($0, cover: layout).encoded() }
+                )) {
+                    SettingsInfoLabel("player_controls_lyrics_own_buttons") { Text("player_controls_lyrics_own_buttons_footer") }
+                }
             }
         }
 
-        Section {
-            SlotChoiceRow(
-                title: "player_controls_slot_lyrics_extra",
-                symbol: controls.headerExtra?.editorSymbol,
-                value: controls.headerExtra?.editorTitleKey ?? "player_controls_empty"
-            ) { editing = .lyricsExtra }
-            // 没单独设置时按钮位置与最下面那一排跟封面界面一样,只列出来、不让点。
-            ForEach(NowPlayingControlSlot.single) { slot in
+        if !minimal {
+            Section {
                 SlotChoiceRow(
-                    title: slot.editorTitleKey,
-                    symbol: lyricsLayout.action(in: slot)?.editorSymbol,
-                    value: lyricsLayout.action(in: slot)?.editorTitleKey ?? "player_controls_empty",
-                    isEnabled: controls.usesOwnButtons
-                ) { editing = .lyrics(.slot(slot)) }
+                    title: "player_controls_slot_lyrics_extra",
+                    symbol: controls.headerExtra?.editorSymbol,
+                    value: controls.headerExtra?.editorTitleKey ?? "player_controls_empty"
+                ) { editing = .lyricsExtra }
+                // 没单独设置时按钮位置与最下面那一排跟封面界面一样,只列出来、不让点。
+                ForEach(NowPlayingControlSlot.single) { slot in
+                    SlotChoiceRow(
+                        title: slot.editorTitleKey,
+                        symbol: lyricsLayout.action(in: slot)?.editorSymbol,
+                        value: lyricsLayout.action(in: slot)?.editorTitleKey ?? "player_controls_empty",
+                        isEnabled: controls.usesOwnButtons
+                    ) { editing = .lyrics(.slot(slot)) }
+                }
+            } header: {
+                SettingsInfoHeader("player_controls_slots_title") {
+                    Text(controls.usesOwnButtons
+                        ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
+                        : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
+                }
             }
-        } header: {
-            SettingsInfoHeader("player_controls_slots_title") {
-                Text(controls.usesOwnButtons
-                    ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
-                    : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
-            }
-        }
 
-        NowPlayingBarSection(
-            bar: lyricsLayout.bar,
-            capacity: previewCanvas.barCapacity,
-            isEnabled: controls.usesOwnButtons,
-            select: { editing = .lyrics($0) },
-            move: { lyricsStorage = controls.movingOwnBar(fromOffsets: $0, toOffset: $1).encoded() },
-            remove: { lyricsStorage = controls.placingOwnButton(nil, at: .bar($0)).encoded() }
-        )
-
-        Section {
-            Toggle(isOn: Binding(
-                get: { controls.collapsesControlsOnScroll },
-                set: { lyricsStorage = controls.settingCollapsesControlsOnScroll($0).encoded() }
-            )) {
-                SettingsInfoLabel("player_controls_lyrics_collapse") { Text("player_controls_lyrics_collapse_footer") }
-            }
-        }
-
-        // 和上滑收起各管各的,只开这一个也收。
-        Section {
-            Toggle(isOn: Binding(
-                get: { controls.autoHidesControls },
-                set: { lyricsStorage = controls.settingAutoHidesControls($0).encoded() }
-            )) {
-                SettingsInfoLabel("player_controls_lyrics_autohide") { Text("player_controls_lyrics_autohide_footer") }
-            }
+            NowPlayingBarSection(
+                bar: lyricsLayout.bar,
+                capacity: previewCanvas.barCapacity,
+                isEnabled: controls.usesOwnButtons,
+                select: { editing = .lyrics($0) },
+                move: { lyricsStorage = controls.movingOwnBar(fromOffsets: $0, toOffset: $1).encoded() },
+                remove: { lyricsStorage = controls.placingOwnButton(nil, at: .bar($0)).encoded() }
+            )
+            LyricsVisibilitySections(storage: $lyricsStorage)
         }
 
         Section {

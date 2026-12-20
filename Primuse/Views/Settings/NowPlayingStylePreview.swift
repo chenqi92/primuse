@@ -819,31 +819,27 @@ struct MusicPortraitPreviewScreen: View {
                     }
                 }
 
-                PreviewProgressBar(fillTint: accent, timeTint: appearance.tertiary)
-                    .padding(.horizontal, 26)
-                    .padding(.top, 8)
-
-                transportRow
-                    .padding(.top, 12 + spacing.controls * 0.75 + volumeSlack * 0.3)
-
-                if showsVolumeBar {
-                    PreviewVolumeRow(primary: appearance.primary, iconTint: appearance.tertiary, fillTint: accent)
-                        .padding(.horizontal, 26)
-                        .padding(.top, 10 + spacing.controls)
+                if drawsLyrics && lyricsControls.minimal {
+                    PreviewMinimalLyricsFooter(appearance: appearance, canvas: canvas)
+                } else {
+                    PreviewProgressBar(fillTint: accent, timeTint: appearance.tertiary)
+                        .padding(.horizontal, 26).padding(.top, 8)
+                    transportRow
+                        .padding(.top, 12 + spacing.controls * 0.75 + volumeSlack * 0.3)
+                    if showsVolumeBar {
+                        PreviewVolumeRow(primary: appearance.primary, iconTint: appearance.tertiary, fillTint: accent)
+                            .padding(.horizontal, 26).padding(.top, 10 + spacing.controls)
+                    }
+                    if !canvas.usesToolColumn {
+                        bottomBar
+                            .font(.body).padding(.top, 12)
+                            .padding(.top, max(0, spacing.controls * 0.75 + volumeSlack * 0.3 - barLift))
+                            .padding(.bottom, barLift)
+                    }
+                    statusLine
+                        .frame(height: NowPlayingView.portraitStatusBandHeight(bottomSafeArea: canvas.bottomSafeArea), alignment: .top)
+                        .offset(y: -4)
                 }
-
-                // 竖栏里排着那一列时这一排的键都在那一列里(`PreviewToolColumn`)。
-                if !canvas.usesToolColumn {
-                    bottomBar
-                    .font(.body)
-                    .padding(.top, 12)
-                    .padding(.top, max(0, spacing.controls * 0.75 + volumeSlack * 0.3 - barLift))
-                    .padding(.bottom, barLift)
-                }
-
-                statusLine
-                    .frame(height: NowPlayingView.portraitStatusBandHeight(bottomSafeArea: canvas.bottomSafeArea), alignment: .top)
-                    .offset(y: -4)
             }
             .previewContentInsets(canvas)
             // 铺满封面下面那一截垫在歌名和控件底下,和播放页一样只在背景是封面取色时铺。
@@ -968,7 +964,9 @@ struct MusicPortraitPreviewScreen: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if context.canvas.usesToolColumn {
+            if lyricsControls.minimal {
+                actionFace(.like, style: .header, target: .lyrics(.slot(.header)))
+            } else if context.canvas.usesToolColumn {
                 titleToolGroup(lyrics: lyricsControls)
             } else {
                 musicVideoIcon

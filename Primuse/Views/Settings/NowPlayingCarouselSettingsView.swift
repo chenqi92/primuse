@@ -10,16 +10,21 @@ struct PlayerArtworkSwipeToggle: View {
     @AppStorage(NowPlayingCarouselConfiguration.enabledStorageKey)
     private var carouselEnabled = NowPlayingCarouselConfiguration.enabledByDefault
     @AppStorage(NowPlayingCarouselConfiguration.storageKey) private var carouselStorage = ""
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
 
     var body: some View {
+        let minimal = NowPlayingLyricsPageControls.decode(lyricsStorage).minimal
         let usesCarousel = NowPlayingCarouselConfiguration.handlesArtworkSwipe(
             enabled: carouselEnabled, storage: carouselStorage
         )
         Toggle(isOn: $changesTrack) {
             Text("player_swipe_artwork_changes_track")
-            if usesCarousel, focusedAnchor != Self.settingID { Text("player_swipe_artwork_carousel_active") }
+            if focusedAnchor != Self.settingID {
+                if minimal { Text("carplay_minimal_controls") }
+                else if usesCarousel { Text("player_swipe_artwork_carousel_active") }
+            }
         }
-        .disabled(usesCarousel)
+        .disabled(minimal || usesCarousel)
         .settingsAnchor(Self.settingID)
         .accessibilityIdentifier(Self.settingID)
     }

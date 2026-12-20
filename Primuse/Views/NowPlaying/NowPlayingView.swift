@@ -2660,6 +2660,13 @@ struct NowPlayingView: View {
             selectTabletopPane(.lyrics)
             return
         }
+        #if os(iOS)
+        if carouselState.canOpenLyricsPage, usesMinimalLyricsControls, !showLyrics {
+            if isVisible { carouselState.settle(on: .panel(.lyrics)) }
+            else if carouselState.settledPage == .panel(.lyrics) { carouselState.returnToPlayer() }
+            return
+        }
+        #endif
         immersiveControlsAutoHideTask?.cancel()
         // 封面和歌词互换的弹簧约 0.46 秒停稳：整段算交互，后台交付和维护工作等它做完。
         if showLyrics != isVisible { UserScrollActivityMonitor.shared.recordInteraction(lasting: 0.6) }
@@ -3375,7 +3382,8 @@ struct NowPlayingView: View {
         safeInsets: EdgeInsets,
         occlusions: [OcclusionAvoidancePolicy.Region],
         offersLock: Bool,
-        titleActions: Set<NowPlayingControlAction>
+        titleActions: Set<NowPlayingControlAction>,
+        lyricsPanel: Bool = false
     ) -> some View {
         // 对准摄像头中线、按遮挡区实际在哪排(「播放页样式与按钮」的预览用同一份)。
         let columnFrame = NowPlayingBarToolColumnPolicy.columnFrame(
@@ -3395,6 +3403,7 @@ struct NowPlayingView: View {
         let spacing = NowPlayingBarToolColumnPolicy.groupSpacing
         let capsulePadding = NowPlayingBarToolColumnPolicy.capsulePadding
         let offersPaneToggle = isPlayerSplit && foldPosture == .flat
+        let minimal = lyricsPanel || (!offersLock && usesMinimalLyricsControls && showLyrics)
         let navigationCount = (openAppPage == nil ? 1 : 3) + (offersPaneToggle ? 1 : 0)
         // 下面一组的投放:音乐看「播放页按钮」里摆没摆 AirPlay,有声内容看右上角那颗或功能块里开没开。
         let showsColumnAirPlay = music
@@ -3421,10 +3430,10 @@ struct NowPlayingView: View {
         let droppable = (offersLock ? 1 : 0) + (music ? 1 : 0) + (headerAction != nil ? 1 : 0)
         let fit = OcclusionAvoidancePolicy.columnFit(
             length: segment.length,
-            groups: [navigationCount]
+            groups: minimal ? [2, 2] : [navigationCount]
                 + (middleCount > 0 ? [middleCount] : [])
                 + [(music ? 1 : 0) + (headerAction != nil ? 1 : 0) + (showsColumnAirPlay ? 2 : 1) + (offersLock ? 1 : 0)],
-            droppable: droppable,
+            droppable: minimal ? 0 : droppable,
             spacing: spacing,
             capsulePadding: capsulePadding
         )
@@ -3437,6 +3446,10 @@ struct NowPlayingView: View {
         if headerAction != nil, remaining > 0 { headerOverflows = true; remaining -= 1 }
         // 有声内容的心形收进「更多」走原来那一项;音乐的由「播放页按钮」的兜底补上。
         overflow.like = headerOverflows && !music
+        let navigation = NowPlayingBarNavigation(
+            appearance: appearance, itemSize: itemSize, onMinimize: onMinimize, minimal: minimal,
+            sidePaneVisible: offersPaneToggle && sidePaneVisible, offersPaneToggle: offersPaneToggle, toggleSidePane: toggleSidePane
+        )
         return VStack(spacing: CGFloat(spacing)) {
             if isCompactLandscapeLocked {
                 // 横屏锁上之后先全隐藏；点屏幕才露出解锁键，4 秒不动或再点空白收起，VoiceOver 下常驻。
@@ -3454,35 +3467,13 @@ struct NowPlayingView: View {
                 }
             } else {
                 barColumnGroup {
-                    Button {
-                        onMinimize?()
-                    } label: {
-                        NowPlayingBarColumnIcon(symbol: "chevron.down", appearance: appearance, size: itemSize)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("mini_player"))
-
-                    if offersPaneToggle {
-                        PlayerPaneToggle(isShowing: sidePaneVisible, appearance: appearance, size: itemSize, action: toggleSidePane)
-                    }
-                    if let openAppPage {
-                        Button { openAppPage(.search) } label: {
-                            NowPlayingBarColumnIcon(symbol: "magnifyingglass", appearance: appearance, size: itemSize)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("search_title"))
-                        .accessibilityIdentifier("player.sidebar.search")
-
-                        Button { openAppPage(.settings) } label: {
-                            NowPlayingBarColumnIcon(symbol: "gearshape", appearance: appearance, size: itemSize)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("settings_title"))
-                        .accessibilityIdentifier("player.sidebar.settings")
-                    }
+                    navigation
+                    if minimal { controlButton(.share, style: .column(itemSize)) }
                 }
 
-                if music {
+                if minimal {
+                    Spacer(minLength: 0)
+                } else if music {
                     if !columnGroups.middle.isEmpty {
                         barColumnGroup {
                             ForEach(columnGroups.middle, id: \.self) { action in
@@ -3499,42 +3490,46 @@ struct NowPlayingView: View {
                     }
                 }
 
-                barColumnGroup {
-                    if let headerAction, !headerOverflows {
-                        controlButton(headerAction, style: .column(itemSize))
-                    }
-
-                    if showsColumnAirPlay {
-                        AirPlayButton(glyphFont: .system(size: itemSize * 0.4, weight: .semibold))
-                            .frame(width: itemSize * 0.62, height: itemSize * 0.62)
-                            .frame(width: itemSize, height: itemSize)
-                    }
-
-                    if music, !overflow.effect {
-                        immersiveEffectButton(glass: .barColumn(itemSize: itemSize))
-                    }
-
-                    if offersLock, !overflow.lock {
-                        Button {
-                            lockCompactLandscapeControls()
-                        } label: {
-                            NowPlayingBarColumnIcon(symbol: "lock", appearance: appearance, size: itemSize)
+                if minimal {
+                    barColumnGroup { minimalLyricsTools(size: itemSize) }
+                } else {
+                    barColumnGroup {
+                        if let headerAction, !headerOverflows {
+                            controlButton(headerAction, style: .column(itemSize))
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("immersive_lock_controls"))
-                    }
 
-                    makeMoreMenu(
-                        immersiveChrome: true,
-                        chromeGlass: .barColumn(itemSize: itemSize),
-                        columnOverflow: overflow,
-                        controlSurface: .toolColumn(
-                            showsTransportEdges: !compactLandscapeHidesModeToggles,
-                            headerOverflows: headerOverflows,
-                            middleLimit: middleLimit,
-                            titleActions: titleActions
+                        if showsColumnAirPlay {
+                            AirPlayButton(glyphFont: .system(size: itemSize * 0.4, weight: .semibold))
+                                .frame(width: itemSize * 0.62, height: itemSize * 0.62)
+                                .frame(width: itemSize, height: itemSize)
+                        }
+
+                        if music, !overflow.effect {
+                            immersiveEffectButton(glass: .barColumn(itemSize: itemSize))
+                        }
+
+                        if offersLock, !overflow.lock {
+                            Button {
+                                lockCompactLandscapeControls()
+                            } label: {
+                                NowPlayingBarColumnIcon(symbol: "lock", appearance: appearance, size: itemSize)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("immersive_lock_controls"))
+                        }
+
+                        makeMoreMenu(
+                            immersiveChrome: true,
+                            chromeGlass: .barColumn(itemSize: itemSize),
+                            columnOverflow: overflow,
+                            controlSurface: .toolColumn(
+                                showsTransportEdges: !compactLandscapeHidesModeToggles,
+                                headerOverflows: headerOverflows,
+                                middleLimit: middleLimit,
+                                titleActions: titleActions
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -4097,10 +4092,10 @@ struct NowPlayingView: View {
 
     // MARK: 转轮
 
-    /// 设置里打开了转轮、而且至少排了一页。只在 iPhone / iPad 上有;它变了整页结构才换(只在设置里改)。
+    /// 精简歌词与转轮共用翻页手势，单独开启精简时只挂信息与歌词两页。
     var usesPlayerCarousel: Bool {
         #if os(iOS)
-        NowPlayingCarouselConfiguration.handlesArtworkSwipe(enabled: carouselEnabled, storage: carouselStorage)
+        lyricsPageControls.minimal || NowPlayingCarouselConfiguration.handlesArtworkSwipe(enabled: carouselEnabled, storage: carouselStorage)
         #else
         false
         #endif
@@ -4128,7 +4123,8 @@ struct NowPlayingView: View {
 
     #if os(iOS)
     private var carouselConfiguration: NowPlayingCarouselConfiguration {
-        .decode(carouselStorage)
+        let configured = carouselEnabled ? NowPlayingCarouselConfiguration.decode(carouselStorage) : nil
+        return lyricsPageControls.pagingConfiguration(carousel: configured) ?? .init(leading: [], trailing: [])
     }
 
     /// 这一刻能不能转:只在竖屏的音乐封面页上。歌词、全屏歌词、横屏骨架、iPad 双栏、Duo 分栏、
@@ -4143,9 +4139,10 @@ struct NowPlayingView: View {
     ) -> Bool {
         playerLayoutMode == .portrait
             && landscapeMode == .none
-            && arrangement == nil
+            && ((arrangement == nil && toolColumnEdge == nil)
+                || (usesMinimalLyricsControls && (arrangement == nil || arrangement == .split(canSplit: false))))
             && !usesCompactLandscapeSkeleton
-            && toolColumnEdge == nil
+            && (!lyricsPageControls.minimal || usesMinimalLyricsControls)
             && !isLyricsImmersive
             && !player.isLiveRadio
             && !usesSpokenWordTransport
@@ -4189,7 +4186,8 @@ struct NowPlayingView: View {
     private func carouselPanel(
         _ panel: NowPlayingCarouselPanel,
         context: NowPlayingCarouselFaceContext,
-        safeInsets: EdgeInsets
+        safeInsets: EdgeInsets, geo: GeometryProxy,
+        occlusions: [OcclusionAvoidancePolicy.Region], toolColumn: HorizontalEdge?
     ) -> AnyView {
         let state = carouselState
         let returnToPlayer = { state.returnToPlayer() }
@@ -4198,18 +4196,10 @@ struct NowPlayingView: View {
         let expand = { presentCarouselFullscreen(from: .panel(panel)) }
 
         func page(_ content: some View) -> AnyView {
-            AnyView(
-                NowPlayingCarouselPanelPage(
-                    panel: panel,
-                    side: side,
-                    safeInsets: safeInsets,
-                    appearance: appearance,
-                    onExpand: expand,
-                    onReturnToPlayer: returnToPlayer
-                ) {
-                    content
-                }
-            )
+            AnyView(NowPlayingCarouselPanelPage(
+                panel: panel, side: side, safeInsets: safeInsets, appearance: appearance,
+                onExpand: expand, onReturnToPlayer: returnToPlayer
+            ) { content })
         }
 
         switch panel {
@@ -4259,25 +4249,26 @@ struct NowPlayingView: View {
             // 和播放页的歌词同一套列表、译文与罗马音。停稳在这一面、播放页露着时才跟着播放滚动,
             // 预先挂着、拖进来的途中只提前定位到当前句。点空白回播放器(播放页上点空白是回封面);
             // 双指缩放是调歌词字号,不进全屏。
-            return AnyView(
-                NowPlayingCarouselPanelPage(
-                    panel: panel,
-                    side: side,
-                    safeInsets: safeInsets,
-                    appearance: appearance,
-                    expandsOnPinch: false,
-                    onExpand: expand,
-                    onReturnToPlayer: returnToPlayer
-                ) {
-                    lyricsScrollView(
-                        collapsesChromeOnScroll: false,
-                        showsReaderButton: false,
-                        isVisible: context.isSurfaceExposed,
-                        prewarmsPosition: true,
-                        onBackgroundTap: returnToPlayer
-                    )
-                }
-            )
+            let content = {
+                lyricsScrollView(collapsesChromeOnScroll: false, showsReaderButton: false,
+                                 isVisible: context.isSurfaceExposed, prewarmsPosition: true, onBackgroundTap: returnToPlayer)
+            }
+            if usesMinimalLyricsControls {
+                return AnyView(NowPlayingMinimalLyricsPage(
+                    appearance: appearance, safeInsets: safeInsets, onReturn: returnToPlayer,
+                    like: controlButton(.like, style: .header), lyrics: content,
+                    footer: { minimalLyricsFooter(usesToolColumn: toolColumn != nil, bottom: safeInsets.bottom) }
+                ).overlay {
+                    if let toolColumn {
+                        barToolColumn(edge: toolColumn, geo: geo, safeInsets: safeInsets, occlusions: occlusions,
+                                      offersLock: false, titleActions: [], lyricsPanel: true)
+                    }
+                })
+            }
+            return AnyView(NowPlayingCarouselPanelPage(
+                panel: panel, side: side, safeInsets: safeInsets, appearance: appearance,
+                expandsOnPinch: false, onExpand: expand, onReturnToPlayer: returnToPlayer, content: content
+            ))
         case .comments:
             return page(
                 NowPlayingCarouselCommentsFace(
@@ -4510,6 +4501,9 @@ struct NowPlayingView: View {
                     if !isImmersive, !isFullscreenPlayerPresented { enteredFullscreenForLandscape = false }
                     if !isImmersive { restoreCarouselAfterImmersiveLyrics() }
                 }
+                .onChange(of: usesPlayerCarousel) { _, enabled in
+                    if !enabled { carouselState.reset() }
+                }
                 .screenIdleImmersiveSurface(isLyricsImmersive && !isPlayerDormant)
 
                 // 右上角的横竖屏切换键与「跟随手机方向转屏」：播放页醒着时按住手动选的方向，收起时交还
@@ -4604,36 +4598,29 @@ struct NowPlayingView: View {
                             // 它跟着转走;底下的背景色场不动。
                             NowPlayingCarouselContainer(
                                 isActive: carouselIsActive(
-                                    playerLayoutMode: playerLayoutMode,
-                                    landscapeMode: landscapeMode,
-                                    arrangement: arrangement,
-                                    usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                                    playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode,
+                                    arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                                     toolColumnEdge: barLayout.keepsClearOf
                                 ),
-                                lyricsPresentation: lyricsPresentation,
+                                minimalLyrics: usesMinimalLyricsControls, lyricsPresentation: lyricsPresentation,
                                 configuration: carouselConfiguration,
-                                cardSettings: carouselCardSettings,
-                                cardContext: carouselCardContext,
-                                state: carouselState,
-                                size: geo.size,
-                                safeInsets: safeInsets,
-                                appearance: appearance,
+                                cardSettings: carouselCardSettings, cardContext: carouselCardContext,
+                                state: carouselState, size: geo.size, safeInsets: safeInsets, appearance: appearance,
                                 isSurfaceExposed: isNowPlayingSurfaceExposed,
                                 isKaraokeCoverPresented: showKaraoke,
                                 playerSwipeRegion: carouselPlayerSwipeRegion(geo: geo, artSize: artSize),
-                                panel: { panel, context in carouselPanel(panel, context: context, safeInsets: safeInsets) }
+                                panel: { panel, context in
+                                    carouselPanel(panel, context: context, safeInsets: safeInsets, geo: geo,
+                                                  occlusions: occlusions, toolColumn: barLayout.column)
+                                }
                             ) {
                                 ZStack {
                                     playerLayoutContent(
-                                        geo: geo,
-                                        safeInsets: safeInsets,
+                                        geo: geo, safeInsets: safeInsets,
                                         occlusions: occlusions,
-                                        playerLayoutMode: playerLayoutMode,
-                                        landscapeMode: landscapeMode,
-                                        arrangement: arrangement,
-                                        usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                                        artSize: artSize,
-                                        portraitLayoutInsets: portraitLayoutInsets,
+                                        playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode,
+                                        arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                                        artSize: artSize, portraitLayoutInsets: portraitLayoutInsets,
                                         barLayout: barLayout
                                     )
                                 }
@@ -4642,40 +4629,30 @@ struct NowPlayingView: View {
                                 .overlayPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
                                     playerArtworkOverlays(anchors: anchors, drawsArtwork: artworkAboveLayout)
                                     playerToolColumnLayer(
-                                        geo: geo,
-                                        safeInsets: safeInsets,
+                                        geo: geo, safeInsets: safeInsets,
                                         occlusions: occlusions,
-                                        arrangement: arrangement,
-                                        usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                                        arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                                         toolColumnEdge: barLayout.column
                                     )
                                 }
                             }
                         } else {
                             playerLayoutContent(
-                                geo: geo,
-                                safeInsets: safeInsets,
+                                geo: geo, safeInsets: safeInsets,
                                 occlusions: occlusions,
-                                playerLayoutMode: playerLayoutMode,
-                                landscapeMode: landscapeMode,
-                                arrangement: arrangement,
-                                usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                                artSize: artSize,
-                                portraitLayoutInsets: portraitLayoutInsets,
+                                playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode,
+                                arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                                artSize: artSize, portraitLayoutInsets: portraitLayoutInsets,
                                 barLayout: barLayout
                             )
                         }
                         #else
                         playerLayoutContent(
-                            geo: geo,
-                            safeInsets: safeInsets,
+                            geo: geo, safeInsets: safeInsets,
                             occlusions: occlusions,
-                            playerLayoutMode: playerLayoutMode,
-                            landscapeMode: landscapeMode,
-                            arrangement: arrangement,
-                            usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                            artSize: artSize,
-                            portraitLayoutInsets: portraitLayoutInsets,
+                            playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode,
+                            arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                            artSize: artSize, portraitLayoutInsets: portraitLayoutInsets,
                             barLayout: barLayout
                         )
                         #endif
@@ -4688,11 +4665,9 @@ struct NowPlayingView: View {
                         if !usesPlayerCarousel {
                             playerArtworkOverlays(anchors: anchors, drawsArtwork: artworkAboveLayout)
                             playerToolColumnLayer(
-                                geo: geo,
-                                safeInsets: safeInsets,
+                                geo: geo, safeInsets: safeInsets,
                                 occlusions: occlusions,
-                                arrangement: arrangement,
-                                usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
+                                arrangement: arrangement, usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                                 toolColumnEdge: barLayout.column
                             )
                         }
@@ -4834,7 +4809,7 @@ struct NowPlayingView: View {
                             isLyricsChromeCollapsed = false
                         }
                         #if os(iOS)
-                        if isVisible, usesPlayerCarousel, carouselState.isAwayFromPlayer {
+                        if isVisible, usesPlayerCarousel, carouselState.isAwayFromPlayer, !carouselState.canOpenLyricsPage {
                             carouselState.returnToPlayer(animated: false)
                         }
                         #endif
@@ -7980,7 +7955,10 @@ struct NowPlayingView: View {
                     // 重算,避免触发父 body re-render(进而让 toolbar Menu 的 submenu
                     // 被强制关闭)。SwiftUI Observation 是 per-body 追踪——子 view
                     // 自己读 player.currentTime,父 view body 完全不读高频属性。
-                    if !hidesBottomChrome {
+                    if !hidesBottomChrome && usesMinimalLyricsControls && (lyricsInline ?? self.showLyrics) {
+                        minimalLyricsFooter(usesToolColumn: usesToolColumn, bottom: bottomSafeArea)
+                            .padding(.horizontal, insets.rows)
+                    } else if !hidesBottomChrome {
                         PlaybackProgressBar(fillTint: themedControlAccent, usesArtworkColors: !usesAudiobookPlayerDesign) { progressAudioTags(showsSource: false) }
                             .onScrubbingChange { lyricsChromeIdleClock.setScrubbing($0) }
                             .matchedLayoutElement(.progress, in: layoutNamespace)
@@ -8053,14 +8031,12 @@ struct NowPlayingView: View {
         explicitThumbnailPlacement: LyricsArtworkPlacement?,
         usesTransitionReveal: Bool
     ) -> some View {
-        let headerLayout = explicitThumbnailPlacement != nil ? lyricsModeControlLayout : musicControlLayout
+        let headerLayout = musicLayout { explicitThumbnailPlacement != nil || showLyrics }
+        let minimal = usesMinimalLyricsControls
         let titleActions = usesToolColumn ? toolColumnTitleActions : []
-        let headerExtra = lyricsHeaderExtraAction(
-            onSurface: usesToolColumn
-                ? .toolColumn(showsTransportEdges: true, headerOverflows: false, titleActions: Set(titleActions))
-                : .portrait,
-            controlLayout: headerLayout
-        )
+        let surface: NowPlayingControlSurface = usesToolColumn
+            ? .toolColumn(showsTransportEdges: true, headerOverflows: false, titleActions: Set(titleActions)) : .portrait
+        let headerExtra = lyricsHeaderExtraAction(onSurface: surface, controlLayout: headerLayout)
         HStack(spacing: 10) {
             Button { returnToArtworkFromLyricsHeader() } label: {
                 HStack(spacing: 10) {
@@ -8087,7 +8063,9 @@ struct NowPlayingView: View {
             .accessibilityLabel(Text("a11y_close_lyrics"))
 
             HStack(spacing: 10) {
-                if usesToolColumn {
+                if minimal {
+                    controlButton(.like, style: .header)
+                } else if usesToolColumn {
                     titleToolGroup([headerExtra].compactMap { $0 } + titleActions)
                         .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
                 } else {
@@ -10331,7 +10309,7 @@ struct NowPlayingView: View {
     private func buildMoreMenu(
         columnOverflow: NowPlayingBarColumnOverflow,
         controlSurface: NowPlayingControlSurface?,
-        offersImmersiveArtworkToggle: Bool
+        offersImmersiveArtworkToggle: Bool, lyricsOnly: Bool = false
     ) -> some View {
         // 有声内容只留听书用得上的项: 相似歌曲、串烧、卡拉OK、全屏效果、随机、
         // 在线刮削(查的是音乐库)与歌词动效都是音乐的玩法, 「转到专辑」换成
@@ -10385,7 +10363,7 @@ struct NowPlayingView: View {
         let removalSong = librarySong ?? player.currentSong
         let isSegment = removalSong.map(SourceFileDeletionPolicy.isFileSegment) == true
         let snapshot = NowPlayingMoreMenuSnapshot(
-            hiddenMenuItems: menuHidden,
+            hiddenMenuItems: lyricsOnly ? [.lyricsTiming] : menuHidden, lyricsOnly: lyricsOnly,
             songID: player.currentSong?.id,
             isSpokenWord: isSpokenWord,
             isPodcastEpisode: isPodcastEpisode,
@@ -10419,8 +10397,8 @@ struct NowPlayingView: View {
             } ?? false),
             appleMusicCatalogURL: shows(.openInAppleMusic) ? appleMusicCatalogURL : nil,
             // 有声内容没有文字时歌词页是空的, 字号与翻译无从调起。
-            offersTextPreferences: showLyrics && (!isSpokenWord || !lyrics.isEmpty),
-            showsLyricsWeight: showLyrics && (!isSpokenWord || !lyrics.isEmpty) && shows(.lyricsWeight),
+            offersTextPreferences: lyricsOnly || (showLyrics && (!isSpokenWord || !lyrics.isEmpty)),
+            showsLyricsWeight: lyricsOnly || (showLyrics && (!isSpokenWord || !lyrics.isEmpty) && shows(.lyricsWeight)),
             showsFullScreenAction: !isSpokenWord && !isLyricsImmersive && !isFullscreenPlayerPresented
                 && !menuSuppressed.contains(.fullScreen) && shows(.fullScreen),
             albumID: currentAlbum?.id,
@@ -10727,7 +10705,7 @@ struct NowPlayingView: View {
     // MARK: - Full Lyrics
 
     private var usesPersistentPhoneLyrics: Bool {
-        isPhoneCanvas && !usesExpandedLandscapeCanvas
+        isPhoneCanvas && !usesExpandedLandscapeCanvas && !usesMinimalLyricsControls
             && !isLyricsImmersive && !usesSpokenWordTransport && !player.isLiveRadio
     }
 
@@ -11711,28 +11689,44 @@ struct NowPlayingView: View {
     /// 看歌词时(歌词顶替封面,或横屏、分栏里歌词那一栏开着)用「歌词界面」那组,没单独摆就是同一组。
     /// 只有真单独改了歌词页按钮时才读 `showLyrics`，避免默认配置下切歌词引起底栏与传输键整排重算。
     /// 不能手动横竖屏的画布(平板、展开的折叠屏内屏、Mac)上横竖屏切换当作没摆。
-    private var musicControlLayout: NowPlayingControlLayout {
+    private var musicControlLayout: NowPlayingControlLayout { musicLayout { showLyrics } }
+
+    private func musicLayout(isLyricsVisible: () -> Bool) -> NowPlayingControlLayout {
         guard !usesSpokenWordTransport else { return .default }
         let layout = NowPlayingControlLayoutCache.layout(
-            for: controlLayoutStorage,
-            lyricsPageStorage: lyricsPageControlStorage,
-            hidesOrientation: !orientationControlAvailable,
-            isLyricsVisible: { showLyrics }
+            for: controlLayoutStorage, lyricsPageStorage: lyricsPageControlStorage,
+            hidesOrientation: !orientationControlAvailable, isLyricsVisible: isLyricsVisible
         )
         return (!commentControlAvailable && layout.placedActions.contains(.comments))
             ? layout.removing(.comments) : layout
     }
 
-    private var lyricsModeControlLayout: NowPlayingControlLayout {
-        guard !usesSpokenWordTransport else { return .default }
-        let layout = NowPlayingControlLayoutCache.layout(
-            for: controlLayoutStorage,
-            lyricsPageStorage: lyricsPageControlStorage,
-            hidesOrientation: !orientationControlAvailable,
-            isLyricsVisible: { true }
-        )
-        return (!commentControlAvailable && layout.placedActions.contains(.comments))
-            ? layout.removing(.comments) : layout
+    private var usesMinimalLyricsControls: Bool {
+        #if os(iOS)
+        lyricsPageControls.minimal && !usesSpokenWordTransport && !isLyricsImmersive && !isPlayerSplit
+            && !player.isLiveRadio && !player.isMusicVideoPlaybackActive && !player.currentItemIsAmbient
+        #else
+        false
+        #endif
+    }
+
+    private func minimalLyricsFooter(usesToolColumn: Bool, bottom: CGFloat) -> some View {
+        NowPlayingMinimalLyricsFooter(bottom: bottom, usesToolColumn: usesToolColumn) {
+            transportPlayButton(diameter: 44).buttonStyle(.plain)
+        } tools: {
+            minimalLyricsTools(size: 44)
+        }
+    }
+
+    @ViewBuilder private func minimalLyricsTools(size: CGFloat) -> some View {
+        controlButton(.singAlong, style: .column(size))
+        NowPlayingLazyMenu {
+            buildMoreMenu(columnOverflow: .init(), controlSurface: nil, offersImmersiveArtworkToggle: false, lyricsOnly: true)
+        } label: {
+            NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: size)
+        }
+        .accessibilityLabel(Text("lyrics_settings_title"))
+        .accessibilityIdentifier("nowPlaying.lyrics.display")
     }
 
     private var lyricsPageControls: NowPlayingLyricsPageControls {
@@ -11788,13 +11782,13 @@ struct NowPlayingView: View {
 
     /// 上滑歌词(有声内容是文字稿)时收起播放控件:音乐看「歌词界面」的开关,书和播客各看自己的。
     private var textCollapsesOnScroll: Bool {
-        guard usesSpokenWordTransport else { return lyricsPageControls.collapsesControlsOnScroll }
+        guard usesSpokenWordTransport else { return !usesMinimalLyricsControls && lyricsPageControls.collapsesControlsOnScroll }
         return currentItemIsPodcast ? podcastTextCollapses : audiobookTextCollapses
     }
 
     /// 停在歌词页一会儿自动收起播放控件:只管音乐,书和播客的文字稿不收。
     private var lyricsChromeAutoHides: Bool {
-        !usesSpokenWordTransport && lyricsPageControls.autoHidesControls
+        !usesSpokenWordTransport && !usesMinimalLyricsControls && lyricsPageControls.autoHidesControls
     }
 
     /// 自动收起此刻的条件。在 `NowPlayingLyricsChromeAutoHider` 的 body 里求值,读到的状态只牵动那一层。
@@ -16181,6 +16175,7 @@ private struct NowPlayingBookRoute: Identifiable {
 
 struct NowPlayingMoreMenuSnapshot: Equatable {
     let hiddenMenuItems: Set<NowPlayingMenuItem>
+    let lyricsOnly: Bool
 
     func shows(_ item: NowPlayingMenuItem) -> Bool { !hiddenMenuItems.contains(item) }
 
@@ -16651,7 +16646,9 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     }
 
     var body: some View {
-        Group {
+        if snapshot.lyricsOnly {
+            lyricsPreferenceSections
+        } else {
             // 最常用的几个操作排成一行，不用往下翻就够得着。文字取短的那一版，
             // 长了会被截断；键数与平台差异见 `PMMenuQuickActions`。
             PMMenuQuickActions {

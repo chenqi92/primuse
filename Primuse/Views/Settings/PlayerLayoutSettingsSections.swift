@@ -110,4 +110,30 @@ struct DuoMusicStyleSection: View {
         }
     }
 }
+
+struct LyricsVisibilitySections: View {
+    @Binding var storage: String
+
+    var body: some View {
+        let controls = NowPlayingLyricsPageControls.decode(storage)
+        Section {
+            Toggle(isOn: Binding(
+                get: { controls.collapsesControlsOnScroll },
+                set: { storage = controls.settingCollapsesControlsOnScroll($0).encoded() }
+            )) {
+                SettingsInfoLabel("player_controls_lyrics_collapse") { Text("player_controls_lyrics_collapse_footer") }
+            }
+        }
+
+        // 和上滑收起各管各的,只开这一个也收。
+        Section {
+            Toggle(isOn: Binding(
+                get: { controls.autoHidesControls },
+                set: { storage = controls.settingAutoHidesControls($0).encoded() }
+            )) {
+                SettingsInfoLabel("player_controls_lyrics_autohide") { Text("player_controls_lyrics_autohide_footer") }
+            }
+        }
+    }
+}
 #endif

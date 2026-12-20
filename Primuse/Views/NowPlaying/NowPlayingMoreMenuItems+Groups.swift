@@ -303,28 +303,8 @@ extension NowPlayingMoreMenuItems {
 
     // MARK: 播放与歌词
 
-    /// 投放、字重、字号与翻译、动效与定时这几小节，组内顺序固定。
     @ViewBuilder
-    private var playbackSections: some View {
-        if snapshot.showsCastAction {
-            Section {
-                Button(action: onShowCastPicker) {
-                    if let rendererName = snapshot.castingRendererName {
-                        Label(
-                            String(
-                                format: String(localized: "cast_casting_to_format"),
-                                rendererName
-                            ),
-                            systemImage: "airplayaudio"
-                        )
-                    } else {
-                        Label(String(localized: "cast_to_device"), systemImage: "airplayaudio")
-                    }
-                }
-                .disabled(!snapshot.hasSong || snapshot.isAppleMusicMode)
-            }
-        }
-
+    var lyricsPreferenceSections: some View {
         if snapshot.showsLyricsWeight {
             Section {
                 LyricsWeightPicker().pickerStyle(.menu)
@@ -455,6 +435,31 @@ extension NowPlayingMoreMenuItems {
                 }
             }
         }
+    }
+
+    /// 投放、字重、字号与翻译、动效与定时这几小节，组内顺序固定。
+    @ViewBuilder
+    private var playbackSections: some View {
+        if snapshot.showsCastAction {
+            Section {
+                Button(action: onShowCastPicker) {
+                    if let rendererName = snapshot.castingRendererName {
+                        Label(
+                            String(
+                                format: String(localized: "cast_casting_to_format"),
+                                rendererName
+                            ),
+                            systemImage: "airplayaudio"
+                        )
+                    } else {
+                        Label(String(localized: "cast_to_device"), systemImage: "airplayaudio")
+                    }
+                }
+                .disabled(!snapshot.hasSong || snapshot.isAppleMusicMode)
+            }
+        }
+
+        lyricsPreferenceSections
 
         Section {
             if !snapshot.isSpokenWord, snapshot.showsLyricsMotion {

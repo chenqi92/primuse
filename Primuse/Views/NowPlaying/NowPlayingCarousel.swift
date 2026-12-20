@@ -250,6 +250,7 @@ final class NowPlayingCarouselState {
     @ObservationIgnored var isControlEditing = false
     /// 这一次拖动起手时整条已经挪开的量(上一次还没转到位就又按住了)。
     @ObservationIgnored private var gestureBaseOffset: Double = 0
+    @ObservationIgnored var canOpenLyricsPage = false
     /// 转轮这一刻的页序(容器给):换页时按它算从哪儿转过来、哪几页相邻。
     @ObservationIgnored var pages: [NowPlayingCarouselPage] = [.player]
     /// 减弱动态效果:松手不接手指的速度,两页交叉淡入淡出(容器给)。
@@ -722,6 +723,7 @@ struct NowPlayingCarouselFaceContext: Hashable {
 /// 不认横滑,结构不变;停着的那一面先记下,能转了再转回去。
 struct NowPlayingCarouselContainer<Center: View>: View {
     let isActive: Bool
+    let minimalLyrics: Bool
     let lyricsPresentation: NowPlayingLyricsPresentation?
     let configuration: NowPlayingCarouselConfiguration
     let cardSettings: NowPlayingCarouselCardSettings
@@ -745,7 +747,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
     @AppStorage(NowPlayingCarouselHintPolicy.shownStorageKey) private var hintShown = false
 
     init(
-        isActive: Bool,
+        isActive: Bool, minimalLyrics: Bool = false,
         lyricsPresentation: NowPlayingLyricsPresentation? = nil,
         configuration: NowPlayingCarouselConfiguration,
         cardSettings: NowPlayingCarouselCardSettings,
@@ -761,6 +763,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         @ViewBuilder center: () -> Center
     ) {
         self.isActive = isActive
+        self.minimalLyrics = minimalLyrics
         self.lyricsPresentation = lyricsPresentation
         self.configuration = configuration
         self.cardSettings = cardSettings
@@ -781,6 +784,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         configuration.visible(cardSettings: cardSettings, in: cardContext)
     }
 
+    private var showsDial: Bool { !minimalLyrics || configuration.leading.count + configuration.trailing.count > 1 }
     private var direction: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
 
     /// 页里的横向滑杆按下 / 松开。
@@ -807,24 +811,20 @@ struct NowPlayingCarouselContainer<Center: View>: View {
 
         ZStack {
             // 两侧页底下那层玻璃:不跟着页走,播放器移走多少就显出多少,两侧的面之间翻页时一直铺满,不出接缝。
-            if isActive, pages.count > 1 {
+            if isActive, showsDial, pages.count > 1 {
                 NowPlayingCarouselFaceBackdrop(state: state, playerSlot: playerSlot, appearance: appearance)
             }
 
             center
                 .overlay(alignment: .top) {
-                    if isActive, pages.count > 1 {
+                    if isActive, showsDial, pages.count > 1 {
                         NowPlayingCarouselDial(page: .player, pages: pages, state: state,
                             lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width)
                     }
                 }
                 .modifier(NowPlayingCarouselPageMotion(
-                    state: state,
-                    slot: playerSlot,
-                    width: width,
-                    direction: Double(direction),
-                    reducesMotion: reduceMotion,
-                    isActive: isActive
+                    state: state, slot: playerSlot, width: width,
+                    direction: Double(direction), reducesMotion: reduceMotion, isActive: isActive
                 ))
                 .allowsHitTesting(!isActive || settledIndex == playerIndex)
                 .accessibilityHidden(isActive && settledIndex != playerIndex)
@@ -843,9 +843,11 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                 )
                 .equatable()
                 .overlay(alignment: .top) {
-                    NowPlayingCarouselDial(page: .panel(kind), pages: pages, state: state,
-                        lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width,
-                        usesDarkStage: kind == .stage && context.cards.contains(.karaoke))
+                    if showsDial && !(minimalLyrics && kind == .lyrics) {
+                        NowPlayingCarouselDial(page: .panel(kind), pages: pages, state: state,
+                            lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width,
+                            usesDarkStage: kind == .stage && context.cards.contains(.karaoke))
+                    }
                 }
                 .modifier(NowPlayingCarouselPageMotion(
                     state: state,
@@ -854,10 +856,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                         settledIndex: settledIndex,
                         departingIndex: departingIndex
                     ),
-                    width: width,
-                    direction: Double(direction),
-                    reducesMotion: reduceMotion,
-                    isActive: true,
+                    width: width, direction: Double(direction), reducesMotion: reduceMotion, isActive: true,
                     freezesScrollingWhileDragging: index == settledIndex
                 ))
                 .allowsHitTesting(index == settledIndex)
@@ -866,7 +865,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         }
         .modifier(NowPlayingCarouselTopBarHost(
             state: state, lyricsPresentation: lyricsPresentation, pageCount: pages.count,
-            isActive: isActive, isSurfaceExposed: isSurfaceExposed, safeInsets: safeInsets
+            isActive: isActive && showsDial, isSurfaceExposed: isSurfaceExposed, safeInsets: safeInsets
         ))
         .contentShape(Rectangle())
         .simultaneousGesture(carouselDrag(settledIndex: settledIndex, playerIndex: playerIndex), including: isActive ? .all : .subviews)
@@ -880,20 +879,20 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             state.resetGesture()
             if state.isDragging { state.settle(on: state.settledPage) }
         }
+        .onChange(of: isActive && minimalLyrics, initial: true) { _, enabled in state.canOpenLyricsPage = enabled }
         .onChange(of: isActive) { _, active in
-            if active {
-                state.resume(in: pages)
-            } else {
-                state.suspend()
-            }
+            if active { state.resume(in: pages) } else { state.suspend() }
         }
         .onChange(of: pages, initial: true) { _, newPages in
             state.pagesDidChange(newPages)
             if !newPages.contains(state.settledPage) { state.returnToPlayer(animated: false) }
         }
-        .onChange(of: reduceMotion, initial: true) { _, reduces in
-            state.reducesMotion = reduces
+        .onChange(of: isActive && minimalLyrics && lyricsPresentation?.isVisible == true, initial: true) { _, transfer in
+            guard transfer else { return }
+            lyricsPresentation?.isVisible = false
+            state.settle(on: .panel(.lyrics), animated: false)
         }
+        .onChange(of: reduceMotion, initial: true) { _, reduces in state.reducesMotion = reduces }
         .onChange(of: isKaraokeCoverPresented) { _, presented in
             if !presented { state.isKaraokeHandedOff = false }
         }
@@ -902,22 +901,21 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             state.fullscreenEffectOverride = nil
             // 进全屏时面里的双指张开、滑杆还按着就被整页卸下,没机会说「松开了」;重新装上时一律当作没在调。
             state.isControlEditing = false
+            state.canOpenLyricsPage = isActive && minimalLyrics
             if isActive { state.resume(in: pages) }
         }
         .onDisappear {
+            state.canOpenLyricsPage = false
             // 手指还按着就被整个拿掉(进全屏、收起):手势没有结束回调,停在原处,拖动中开着的显示链接也跟着停。
             if state.isDragging { state.settle(on: state.settledPage, animated: false) }
         }
         .task(id: WarmUpKey(
-            settledPage: state.settledPage,
-            pages: pages,
+            settledPage: state.settledPage, pages: pages,
             isReady: isActive && isSurfaceExposed && !state.isDragging && !state.isSettling
         )) {
             await warmUpNeighbors(pages: pages, settledIndex: settledIndex)
         }
-        .task(id: hintTrigger) {
-            await playHintIfNeeded(visible, pages: pages, settledIndex: settledIndex)
-        }
+        .task(id: hintTrigger) { await playHintIfNeeded(visible, pages: pages, settledIndex: settledIndex) }
         #if DEBUG
         .task {
             // 取证:`PRIMUSE_DEBUG_CAROUSEL_FACE=sound|explore|upNext|stage|lyrics` 让播放页一出现就停在那一面。
@@ -1013,7 +1011,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
 
     /// 打开转轮后第一次停在露出来的播放器上。
     private var hintTrigger: Bool {
-        isActive && isSurfaceExposed && !hintShown && state.settledPage == .player
+        isActive && showsDial && isSurfaceExposed && !hintShown && state.settledPage == .player
     }
 
     private var isLyricsHiddenForHint: Bool {

@@ -8,7 +8,7 @@ import Foundation
 
 /// 竖屏看歌词时(歌词顶替封面)的按钮:默认和封面界面同一组,也可以单独摆;歌词页顶上歌名旁多一格
 /// (原来自动出现的卡拉OK键);上滑歌词时要不要收起播放控件;停一会儿要不要自动收起(默认不收)。
-/// 状态行与「更多」的开关仍跟封面那份。
+/// 精简时只收起歌词这一面的控件，原有的按钮排布与封面界面不变。
 public struct NowPlayingLyricsPageControls: Equatable, Sendable {
     public static let storageKey = "primuse.player.controls.music.lyrics.v1"
     /// 歌词页顶上多出来那一格默认放卡拉OK,和这个功能出现之前一样。
@@ -19,7 +19,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         ownStorage: nil,
         headerExtraRaw: nil,
         collapsesControlsOnScroll: true,
-        autoHidesControls: false
+        autoHidesControls: false,
+        minimal: false
     )
 
     public private(set) var usesOwnButtons: Bool
@@ -30,19 +31,22 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
     public private(set) var collapsesControlsOnScroll: Bool
     /// 停在歌词页几秒不操作就收起播放控件。和上滑收起各管各的,只开这一个也收。
     public private(set) var autoHidesControls: Bool
+    public private(set) var minimal: Bool
 
     private init(
         usesOwnButtons: Bool,
         ownStorage: String?,
         headerExtraRaw: String?,
         collapsesControlsOnScroll: Bool,
-        autoHidesControls: Bool
+        autoHidesControls: Bool,
+        minimal: Bool
     ) {
         self.usesOwnButtons = usesOwnButtons
         self.ownStorage = ownStorage
         self.headerExtraRaw = headerExtraRaw
         self.collapsesControlsOnScroll = collapsesControlsOnScroll
         self.autoHidesControls = autoHidesControls
+        self.minimal = minimal
     }
 
     private struct Stored: Codable {
@@ -52,6 +56,7 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         var collapses: Bool?
         /// 没有这个字段的旧配置按关着读。
         var autohide: Bool?
+        var minimal: Bool?
     }
 
     public static func decode(_ rawValue: String) -> NowPlayingLyricsPageControls {
@@ -65,7 +70,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
             ownStorage: stored.slots,
             headerExtraRaw: stored.extra,
             collapsesControlsOnScroll: stored.collapses ?? true,
-            autoHidesControls: stored.autohide ?? false
+            autoHidesControls: stored.autohide ?? false,
+            minimal: stored.minimal ?? false
         )
     }
 
@@ -76,7 +82,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
             slots: ownStorage,
             extra: headerExtraRaw,
             collapses: collapsesControlsOnScroll ? nil : false,
-            autohide: autoHidesControls ? true : nil
+            autohide: autoHidesControls ? true : nil,
+            minimal: minimal ? true : nil
         )
         return NowPlayingSurfaceStorage.encode(stored)
     }
@@ -147,6 +154,29 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         var copy = self
         copy.autoHidesControls = autoHides
         return copy
+    }
+
+    public func settingMinimal(_ minimal: Bool) -> Self {
+        var copy = self
+        copy.minimal = minimal
+        return copy
+    }
+}
+
+/// 只改变播放时的排布，不覆盖转轮设置。单独打开精简控件就能在信息和歌词之间来回滑。
+public extension NowPlayingLyricsPageControls {
+    func pagingConfiguration(carousel: NowPlayingCarouselConfiguration?) -> NowPlayingCarouselConfiguration? {
+        guard minimal else { return carousel }
+        guard let carousel else { return .init(leading: [.lyrics], trailing: []) }
+        let side = carousel.side(of: .lyrics) ?? (carousel.canAdd(to: .leading) ? .leading : .trailing)
+        var leading = carousel.leading.filter { $0 != .lyrics }
+        var trailing = carousel.trailing.filter { $0 != .lyrics }
+        if side == .leading {
+            leading.insert(.lyrics, at: 0)
+        } else {
+            trailing.insert(.lyrics, at: 0)
+        }
+        return .init(leading: leading, trailing: trailing)
     }
 }
 
