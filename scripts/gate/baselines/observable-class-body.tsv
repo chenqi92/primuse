@@ -8,7 +8,6 @@ Primuse/Services/AI/AISettingsStore.swift	LyricsTranscriptionSettingsStore	10
 Primuse/Services/AI/AliyunSpeechTranscriptionService.swift	AliyunSpeechTranscriptionAccount	11
 Primuse/Services/AI/MusicIntelligenceService.swift	AIRecommendationViewModel	11
 Primuse/Services/AI/MusicIntelligenceService.swift	BuiltInAIQuotaModel	2
-Primuse/Services/AppIconService.swift	AppIconService	11
 Primuse/Services/AppleMusic/NowPlayingLibraryActions.swift	NowPlayingLibraryActions	6
 Primuse/Services/AppleMusic/NowPlayingLibraryActions.swift	SongLibraryNavigation	1
 Primuse/Services/Audio/AudioEngine.swift	AudioEngine	1

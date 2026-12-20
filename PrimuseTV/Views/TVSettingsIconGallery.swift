@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// 全部可选图标排在一起,当前用的那个描边打勾。彩蛋图标只在正用着它时才列出来。
+/// 展示已选外观下的图标。彩蛋图标只在正用着它时才列出来。
 struct TVSettingsIconGallery: View {
     private var service: AppIconService { .shared }
 
     var body: some View {
         let current = service.currentIconID
-        let options = service.options + service.hiddenOptions.filter { $0.id == current }
+        let options = service.tvOptions(for: service.currentTVAppearance) + service.hiddenOptions.filter { $0.id == current }
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
             alignment: .leading,
@@ -24,7 +24,7 @@ struct TVSettingsIconThumbnail: View {
     let isCurrent: Bool
 
     var body: some View {
-        Image((option.id.isEmpty ? "AppIcon" : option.id) + "TVPreview")
+        Image(option.tvPreviewAsset)
             .resizable()
             .aspectRatio(5.0 / 3.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

@@ -145,7 +145,55 @@ final class AppIconServiceTests: XCTestCase {
         XCTAssertEqual(service.currentIconID, service.options[1].id)
     }
 
-    #if os(iOS)
+    #if os(tvOS)
+    func testTVAppearanceBrowsingAndSwitchingPreserveTheSystemChoice() async throws {
+        let system = IconSystem()
+        let (service, defaults) = try fixture(system)
+        let light = service.tvOptions(for: .light)
+        let dark = service.tvOptions(for: .dark)
+        XCTAssertEqual(light.map(\.displayName), dark.map(\.displayName))
+        XCTAssertEqual(light.map(\.previewAsset), dark.map(\.previewAsset))
+        XCTAssertEqual(light.count, 8)
+        XCTAssertEqual(Set((light + dark).map(\.id)).count, 16)
+        XCTAssertTrue(system.requested.isEmpty)
+        XCTAssertEqual(service.currentTVAppearance, .dark)
+        XCTAssertNil(dark.first?.alternateName)
+
+        for (day, night) in zip(light, dark) {
+            for choice in [day, night] {
+                let selected = await service.setIcon(choice)
+                XCTAssertTrue(selected)
+                XCTAssertEqual(system.current, choice.alternateName)
+                let stored = try XCTUnwrap(defaults.string(forKey: AppIconService.storageKey))
+                let (restored, _) = try fixture(system, stored: stored)
+                let count = system.requested.count
+                await restored.restorePrimaryIconIfNeeded()
+                XCTAssertEqual(system.requested.count, count)
+                XCTAssertEqual(restored.currentIconID, choice.id)
+                XCTAssertEqual(restored.currentTVAppearance, choice == day ? .light : .dark)
+            }
+        }
+    }
+
+    func testTVExistingIconsKeepTheirAppearanceAndFailedSwitchKeepsCurrentGroup() async throws {
+        let system = IconSystem()
+        for name in ["AppIcon20", "AppIcon19", "AppIcon22", "AppIcon23", "AppIcon15", "AppIcon12"] {
+            system.current = name
+            let (service, _) = try fixture(system, stored: name)
+            await service.restorePrimaryIconIfNeeded()
+            XCTAssertEqual(service.currentIconID, name)
+            XCTAssertEqual(service.currentTVAppearance, name == "AppIcon20" ? .light : .dark)
+        }
+        XCTAssertTrue(system.requested.isEmpty)
+        let (service, _) = try fixture(system, stored: "AppIcon12")
+        system.failure = NSError(domain: NSCocoaErrorDomain, code: 1)
+        let day = try XCTUnwrap(service.tvOptions(for: .light).first { $0.id == "AppIcon12Light" })
+        let selected = await service.setIcon(day)
+        XCTAssertFalse(selected)
+        XCTAssertEqual(service.currentTVAppearance, .dark)
+        XCTAssertEqual(service.currentIconID, "AppIcon12")
+    }
+    #else
     func testPrimaryIconUsesNewResourceIdentityForBundledDeviceFamilies() throws {
         var keys = ["CFBundleIcons"]
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons~ipad") != nil {
@@ -178,7 +226,11 @@ final class AppIconServiceTests: XCTestCase {
             XCTAssertNotNil(UIImage(named: option.previewAsset), option.id)
             #if os(tvOS)
             let name = option.id.isEmpty ? "AppIcon" : option.id
-            XCTAssertNotNil(UIImage(named: name + "TVPreview"), name)
+            let preview = try XCTUnwrap(UIImage(named: option.tvPreviewAsset), name)
+            XCTAssertEqual(preview.size.width / preview.size.height, 5.0 / 3.0, accuracy: 0.01)
+            if let alternate = option.alternateName {
+                XCTAssertNotNil(UIImage(named: alternate), alternate)
+            }
             XCTAssertNotNil(UIImage(named: name + "Mark"), name)
             #endif
         }

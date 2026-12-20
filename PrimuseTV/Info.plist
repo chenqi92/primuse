@@ -25,6 +25,15 @@
 			<string>AppIcon19</string>
 			<string>AppIcon20</string>
 			<string>AppIconGroove</string>
+			<string>AppIconLight</string>
+			<string>AppIconMascot</string>
+			<string>AppIconMascotDark</string>
+			<string>AppIcon20Dark</string>
+			<string>AppIcon19Light</string>
+			<string>AppIcon22Light</string>
+			<string>AppIcon23Light</string>
+			<string>AppIcon15Light</string>
+			<string>AppIcon12Light</string>
 		</array>
 	</dict>
 	<key>CFBundleIdentifier</key>

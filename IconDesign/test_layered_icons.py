@@ -104,5 +104,36 @@ class LayeredIconRenderingTests(unittest.TestCase):
                     self.assertEqual(group.get("LayerHasSpecular", False), stack["Appearance"] == "ISAppearanceTintable")
 
 
+class TVIconTests(unittest.TestCase):
+    def test_light_and_dark_previews_match_their_parallax_stacks_and_phone_plates(self):
+        catalog = ICONS.parents[2] / "PrimuseTV/Resources/Assets.xcassets"
+        for source in ICONS.glob("*.icon"):
+            if source.stem == "AppIconGroove":
+                continue
+            design = "AppIcon" if source.stem == "AppIconPrimary" else source.stem
+            original = "Light" if design in {"AppIcon20", "AppIconMascot"} else "Dark"
+            for style in ("Light", "Dark"):
+                with self.subTest(design=design, style=style):
+                    name = design if style == original else design + style
+                    stack = (catalog / "AppIcon.brandassets/App Icon.imagestack" if name == "AppIcon"
+                             else catalog / f"{name}.imagestack")
+                    preview = catalog / f"{name}TVPreview.imageset/{name}TVPreview.png"
+                    with Image.open(source / "Assets" / f"{style}.jpg") as phone:
+                        expected = phone.crop((0, 0, 16, phone.height)).resize((1, 1)).getpixel((0, 0))
+                    for width in (400, 800):
+                        back = stack / f"Back.imagestacklayer/Content.imageset/back_{width}.png"
+                        front = stack / f"Front.imagestacklayer/Content.imageset/front_{width}.png"
+                        with Image.open(back) as plate, Image.open(front) as glyph:
+                            self.assertEqual(plate.size, (width, width * 3 // 5))
+                            self.assertEqual(glyph.size, plate.size)
+                            self.assertEqual(glyph.getchannel("A").getextrema(), (0, 255))
+                            actual = plate.resize((1, 1)).getpixel((0, 0))
+                            self.assertLess(max(abs(a - b) for a, b in zip(actual, expected)), 12)
+                            if width == 800:
+                                plate.paste(glyph, mask=glyph.getchannel("A"))
+                                with Image.open(preview) as image:
+                                    self.assertIsNone(ImageChops.difference(plate, image).getbbox())
+
+
 if __name__ == "__main__":
     unittest.main()

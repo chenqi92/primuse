@@ -24,70 +24,7 @@ import PrimuseKit
 @MainActor
 @Observable
 final class AppIconService {
-    static let shared = AppIconService()
-
-    /// One selectable icon design. Each design ships a single asset-catalog
-    /// iconset that bundles its light/dark/tinted appearance variants — iOS
-    /// auto-renders the right one when system appearance changes, so we only
-    /// pass a single name to `setAlternateIconName`.
-    struct IconOption: Identifiable, Equatable {
-        /// Stable identifier for the design — matches the alternate iconset
-        /// name (or empty string for the default primary icon). Used as the
-        /// selection key in UI and persisted state.
-        let id: String
-
-        /// Alternate-icon name to pass to `setAlternateIconName`. `nil` means
-        /// reset to the primary icon.
-        let alternateName: String?
-
-        let previewAsset: String
-        let displayName: String
-
-        /// True if the design ships a separate dark artwork variant — used by
-        /// the settings UI to render the "auto-switch" badge.
-        let supportsAppearance: Bool
-    }
-
-    private static let themeOrder = [20, 19, 22, 23, 15, 12]
-
-    /// Themes that ship only a single visual variant (no dark counterpart in
-    /// the asset catalog). Add a theme index here when no dark image exists.
-    private static let singleVariantThemes: Set<Int> = []
-
-    let options: [IconOption] = {
-        var list: [IconOption] = [
-            IconOption(
-                id: "",
-                alternateName: nil,
-                previewAsset: "AppIconPreview",
-                displayName: NSLocalizedString("icon_default", comment: ""),
-                supportsAppearance: true
-            )
-        ]
-        #if os(iOS)
-        // 「萌宠」：戴耳机的小猴。选了它整页加载才换成小猴，见 `MascotIconPolicy`；冷启动开场不看图标。
-        // Apple TV 的图标是分层格式，这一轮没有加。
-        list.append(IconOption(
-            id: MascotIconPolicy.iconName,
-            alternateName: MascotIconPolicy.iconName,
-            previewAsset: "AppIconMascotPreview",
-            displayName: NSLocalizedString("icon_mascot", comment: ""),
-            supportsAppearance: true
-        ))
-        #endif
-        for i in AppIconService.themeOrder {
-            let name = "AppIcon\(i)"
-            list.append(IconOption(
-                id: name,
-                alternateName: name,
-                previewAsset: "AppIcon\(i)Preview",
-                displayName: NSLocalizedString("icon_theme_\(i)", comment: ""),
-                supportsAppearance: !AppIconService.singleVariantThemes.contains(i)
-            ))
-        }
-        return list
-    }()
-
+    let options = AppIconService.makeOptions()
     let hiddenOptions = [IconOption(
         id: "AppIconGroove",
         alternateName: "AppIconGroove",
@@ -96,29 +33,21 @@ final class AppIconService {
         supportsAppearance: true
     )]
 
-    var availableOptions: [IconOption] { options + hiddenOptions }
-
     /// Persisted user choice — the option's `id`. Survives launches.
     @ObservationIgnored
     private let defaults: UserDefaults
     @ObservationIgnored private let supportsIcons: () -> Bool
     @ObservationIgnored private let liveIconName: () -> String?
-    @ObservationIgnored private let changeIcon: (String?) async throws -> Void
-    static let storageKey = "primuse.appIconChoice"
-
+    @ObservationIgnored private let changeIcon: @MainActor (String?) async throws -> Void
     private(set) var currentIconID: String
     private(set) var isChangingIcon = false
     private(set) var lastError: String?
-
-    var supportsAlternateIcons: Bool {
-        supportsIcons()
-    }
 
     init(
         defaults: UserDefaults = .standard,
         supportsIcons: @escaping () -> Bool = { UIApplication.shared.supportsAlternateIcons },
         liveIconName: @escaping () -> String? = { UIApplication.shared.alternateIconName },
-        changeIcon: @escaping (String?) async throws -> Void = {
+        changeIcon: @escaping @MainActor (String?) async throws -> Void = {
             try await UIApplication.shared.setAlternateIconName($0)
         }
     ) {
@@ -139,6 +68,78 @@ final class AppIconService {
         // launch — without this, fresh installs render the widget with
         // whatever fallback the design system picks.
         publishTintToWidget()
+    }
+}
+
+extension AppIconService {
+    static let shared = AppIconService()
+    static let storageKey = "primuse.appIconChoice"
+
+    struct IconOption: Identifiable, Equatable {
+        let id: String
+        let alternateName: String?
+        let previewAsset: String
+        let displayName: String
+        let supportsAppearance: Bool
+
+        #if os(tvOS)
+        var tvAppearance: TVIconAppearance?
+
+        var tvPreviewAsset: String { (alternateName ?? "AppIcon") + "TVPreview" }
+        #endif
+    }
+
+    private static func makeOptions() -> [IconOption] {
+        let designs = [("AppIcon", "icon_default"), (MascotIconPolicy.iconName, "icon_mascot")]
+            + [20, 19, 22, 23, 15, 12].map { ("AppIcon\($0)", "icon_theme_\($0)") }
+        #if os(tvOS)
+        // 已分发的清新音符是绿底白标，其余常规图标是深色。原名要继续指向同一张图。
+        return designs.flatMap { design, key in
+            let original: TVIconAppearance = (design == "AppIcon20" || design == MascotIconPolicy.iconName)
+                ? .light : .dark
+            return [original, original == .dark ? .light : .dark].map { appearance in
+                let name = design == "AppIcon" && appearance == .dark ? nil
+                    : design + (appearance == original ? "" : appearance.rawValue)
+                return IconOption(id: name ?? "", alternateName: name, previewAsset: design + "Preview",
+                                  displayName: NSLocalizedString(key, comment: ""), supportsAppearance: false,
+                                  tvAppearance: appearance)
+            }
+        }
+        #else
+        return designs.map { design, key in
+            let name = design == "AppIcon" ? nil : design
+            return IconOption(id: name ?? "", alternateName: name, previewAsset: design + "Preview",
+                              displayName: NSLocalizedString(key, comment: ""), supportsAppearance: true)
+        }
+        #endif
+    }
+
+    #if os(tvOS)
+    enum TVIconAppearance: String, CaseIterable {
+        case light = "Light"
+        case dark = "Dark"
+
+        var title: String {
+            switch self {
+            case .light: PMString("ext.tv.settings.appearance.light")
+            case .dark: PMString("ext.tv.settings.appearance.dark")
+            }
+        }
+    }
+
+    var currentTVAppearance: TVIconAppearance {
+        options.first { $0.id == currentIconID }?.tvAppearance ?? .light
+    }
+
+    func tvOptions(for appearance: TVIconAppearance) -> [IconOption] {
+        options.filter { $0.tvAppearance == appearance }
+    }
+    #endif
+
+    var availableOptions: [IconOption] { options + hiddenOptions }
+
+    var supportsAlternateIcons: Bool {
+        supportsIcons()
     }
 
     /// An icon selected by an older build can remain active after its asset is

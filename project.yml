@@ -1321,6 +1321,15 @@ targets:
             - AppIcon19
             - AppIcon20
             - AppIconGroove
+            - AppIconLight
+            - AppIconMascot
+            - AppIconMascotDark
+            - AppIcon20Dark
+            - AppIcon19Light
+            - AppIcon22Light
+            - AppIcon23Light
+            - AppIcon15Light
+            - AppIcon12Light
         CFBundleName: "Primuse"
         UIBackgroundModes:
           - audio
