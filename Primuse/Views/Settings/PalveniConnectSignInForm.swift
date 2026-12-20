@@ -423,18 +423,24 @@ struct MacPalveniConnectSignInSections: View {
             }
         }
         if options.collapsesPassword {
-            MacSTSection(
-                showsPasswordSignIn ? String(localized: "palveni_connect_account_section") : nil,
-                help: showsPasswordSignIn ? String(localized: "palveni_connect_sign_in_password_footer") : nil
-            ) {
+            MacSTSection {
                 MacSTGroup {
                     Button {
                         showsPasswordSignIn.toggle()
                     } label: {
-                        MacSTRow(String(localized: "palveni_connect_sign_in_password_existing"), divider: false) {
+                        HStack(spacing: 12) {
+                            Text("palveni_connect_sign_in_password_existing")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(PMColor.text)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: showsPasswordSignIn ? "chevron.up" : "chevron.down")
                                 .foregroundStyle(PMColor.textMuted)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 40)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -446,15 +452,19 @@ struct MacPalveniConnectSignInSections: View {
 
     @ViewBuilder
     private func passwordRows(divider: Bool, showsError: Bool) -> some View {
-        MacSTRow(String(localized: "palveni_connect_username"), divider: divider) {
+        MacSTRow(
+            String(localized: "palveni_connect_username"),
+            help: options.collapsesPassword ? String(localized: "palveni_connect_sign_in_password_footer") : nil,
+            divider: divider
+        ) {
             TextField("", text: $username)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
+                .frame(width: MacPalveniConnectSettingsSheet.controlWidth)
         }
         MacSTRow(String(localized: "palveni_connect_password")) {
             SecureField("", text: $password)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
+                .frame(width: MacPalveniConnectSettingsSheet.controlWidth)
                 .onSubmit(signIn)
         }
         MacSTRow("") {

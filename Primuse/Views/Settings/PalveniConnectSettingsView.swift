@@ -498,11 +498,12 @@ struct PalveniConnectSettingsView: View {
                                 prompt: Text(verbatim: PalveniConnectService.bundledControlURL ?? "connect.example.com")
                             )
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 260)
                             .onSubmit(saveServer)
                             Button("palveni_connect_server_save", action: saveServer)
+                                .fixedSize()
                                 .disabled(!serverTextChanged)
                         }
+                        .frame(width: MacPalveniConnectSettingsSheet.controlWidth)
                     }
                     if let serverError {
                         macNote(serverError, tint: .red)
@@ -531,7 +532,7 @@ struct PalveniConnectSettingsView: View {
                         MacSTRow(String(localized: "palveni_connect_device_name"), divider: false) {
                             TextField("", text: $deviceNameText)
                                 .textFieldStyle(.roundedBorder)
-                                .frame(width: 220)
+                                .frame(width: MacPalveniConnectSettingsSheet.controlWidth)
                                 .onSubmit { Task { await service.setDeviceName(deviceNameText) } }
                         }
                     }
@@ -707,12 +708,13 @@ struct PalveniConnectSettingsView: View {
                         // 完整代码有 16 位(XXXX-XXXX-XXXX-XXXX),输入框放得下整串。
                         TextField("", text: $nodeCode)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 220)
                             .focused($nodeCodeFocused)
                             .onSubmit(approveNode)
                         Button("palveni_connect_add_node_action", action: approveNode)
+                            .fixedSize()
                             .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    .frame(width: MacPalveniConnectSettingsSheet.controlWidth)
                 }
             }
         }

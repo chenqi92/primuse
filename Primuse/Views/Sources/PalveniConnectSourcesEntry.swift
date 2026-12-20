@@ -479,28 +479,23 @@ struct MacPalveniConnectSourcesCard: View {
 
 /// 弹出的 Palveni Connect 设置窗口;内容和以前设置里那一页相同。
 struct MacPalveniConnectSettingsSheet: View {
+    static let controlWidth: CGFloat = 320
+
     var onAddSource: ((PalveniConnectSourcePrefill) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("palveni_connect_title")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer(minLength: 12)
+            MacSheetHeader(Text("palveni_connect_title")) {
                 Button("done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            Divider()
             ScrollView {
                 PalveniConnectSettingsView(onAddSource: onAddSource)
-                    .padding(20)
+                    .padding([.horizontal, .top], MacSheetMetrics.horizontalPadding)
             }
         }
-        .frame(minWidth: 640, idealWidth: 720, minHeight: 560, idealHeight: 680)
+        .frame(minWidth: 640, idealWidth: 720, minHeight: 480, idealHeight: 560, alignment: .top)
     }
 }
 #endif
