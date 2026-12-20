@@ -108,10 +108,10 @@ struct GaplessPreparedTrack: @unchecked Sendable {
     let url: URL
     let decoderKind: AudioPlayerService.DecoderKind
     let followingTransition: GaplessTransitionState
-    /// True when the successor's samples already carry its ReplayGain
-    /// relative to the shared node volume, so activation must leave the node
-    /// volume alone.
+    /// True when the successor's samples carry its ReplayGain against the shared node volume; activation leaves the node.
     let carriesProgramGain: Bool
+    /// The factor those samples were multiplied by, nil when they are unscaled.
+    let sampleScale: Float?
     /// The successor's rate as the output pipeline will read it (an offline
     /// compact copy reports its own), so the boundary judges the same plan.
     let sourceSampleRate: Double?

@@ -853,3 +853,13 @@ extension KaraokeSingAlong {
         publishedActivity = nil
     }
 }
+
+extension KaraokeStemGainEstimator {
+    /// 减人声轨时乘的比例。不开 ReplayGain 时消除单元之前的音量本来就是 1。开着时用播放器实际
+    /// 加在消除单元之前的增益(`AudioPlayerService.karaokeStemProgramGain`),拿不到时才用对齐估计:
+    /// 遮罩分离的人声轨带着和伴奏相关的串音,最小二乘估计偏大,减多了原唱反而更响。
+    func scale(replayGainEnabled: Bool, exactGain: Float?) -> Double {
+        guard replayGainEnabled else { return 1 }
+        return exactGain.map { Double($0) } ?? scale
+    }
+}

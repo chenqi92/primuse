@@ -179,7 +179,8 @@ public final class KaraokeHarmonyMaskSeparator: @unchecked Sendable {
                 nyquistRight: &nyquistR
             )
             let mask = try maskProvider(specPatch)
-            guard mask.count == patchElemCount else {
+            // A NaN or infinite mask would reach the stem file as full-scale samples.
+            guard mask.count == patchElemCount, !mask.contains(where: { !$0.isFinite }) else {
                 throw SeparationError.unexpectedModelOutput
             }
             accumulateISTFTPatch(
@@ -244,11 +245,15 @@ public final class KaraokeHarmonyMaskSeparator: @unchecked Sendable {
             }
         }
 
-        lock.lock()
-        let output = try model.prediction(
-            from: MLDictionaryFeatureProvider(dictionary: ["spec": MLFeatureValue(multiArray: specArray)])
-        )
-        lock.unlock()
+        let output: MLFeatureProvider
+        do {
+            // A failed prediction must not leave the lock held: the next one would wait forever.
+            lock.lock()
+            defer { lock.unlock() }
+            output = try model.prediction(
+                from: MLDictionaryFeatureProvider(dictionary: ["spec": MLFeatureValue(multiArray: specArray)])
+            )
+        }
 
         guard let maskArray = output.featureValue(for: "mask")?.multiArrayValue else {
             throw SeparationError.unexpectedModelOutput
@@ -256,12 +261,14 @@ public final class KaraokeHarmonyMaskSeparator: @unchecked Sendable {
         return try Self.read4CPatch(maskArray)
     }
 
-    private static func read4CPatch(_ array: MLMultiArray) throws -> [Float] {
+    static func read4CPatch(_ array: MLMultiArray) throws -> [Float] {
         let total = 4 * modelBins * framesPerPatch
-        guard array.count == total else { throw SeparationError.unexpectedModelOutput }
+        // The strided reads below index four dimensions; any other layout would trap.
+        guard array.count == total,
+              array.shape.map(\.intValue) == [1, 4, modelBins, framesPerPatch],
+              array.strides.count == 4 else { throw SeparationError.unexpectedModelOutput }
         let strides = array.strides.map(\.intValue)
-        let isContiguous = strides.count == 4
-            && strides[1] == modelBins * framesPerPatch
+        let isContiguous = strides[1] == modelBins * framesPerPatch
             && strides[2] == framesPerPatch
             && strides[3] == 1
 

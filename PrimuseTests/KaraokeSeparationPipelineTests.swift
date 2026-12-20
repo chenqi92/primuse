@@ -604,6 +604,147 @@ private final class ReferenceInput: @unchecked Sendable {
     func take() -> AVAudioPCMBuffer? { defer { buffer = nil }; return buffer }
 }
 
+/// With ReplayGain on, the AI stem is subtracted at the gain the player applied in front of the remover.
+@MainActor
+final class KaraokeStemProgramGainTests: XCTestCase {
+    /// A mask-separated stem carries leakage correlated with the accompaniment, which inflates the
+    /// least-squares estimate; subtracting at the applied gain removes the lead and nothing else.
+    func testReplayGainSubtractsTheAppliedGainDespiteCorrelatedLeakage() throws {
+        let gain: Float = 0.5
+        let leakage: Float = 0.3
+        let frames = 8_000
+        // 441 Hz and 1,102.5 Hz both complete whole cycles every 200 samples: the parts are orthogonal.
+        let lead = (0..<frames).map { Float(0.2 * sin(2 * Double.pi * 441 * Double($0) / 44_100)) }
+        let backing = (0..<frames).map { Float(0.4 * sin(2 * Double.pi * 1_102.5 * Double($0) / 44_100)) }
+        let stem = zip(lead, backing).map { $0 + leakage * $1 }
+        let live = zip(lead, backing).map { gain * ($0 + $1) }
+
+        var estimator = KaraokeStemGainEstimator()
+        let estimate = try XCTUnwrap(KaraokeStemAligner.gain(live: live, excerpt: stem, excerptStart: 0, stemIndex: 0))
+        for _ in 0..<KaraokeStemGainEstimator.minimumCount { estimator.record(estimate) }
+        XCTAssertGreaterThan(estimator.scale, Double(gain) * 1.4, "leakage in the stem inflates the estimate")
+
+        let scale = estimator.scale(replayGainEnabled: true, exactGain: gain)
+        XCTAssertEqual(scale, Double(gain), accuracy: 1e-9)
+        let output = try renderStemSubtraction(live: live, stem: stem, stemScale: Float(scale))
+        // The first block ramps in; after it only the accompaniment the model kept remains.
+        let error = (500..<frames).map { abs(output[$0] - gain * (1 - leakage) * backing[$0]) }.max() ?? 1
+        XCTAssertLessThan(error, 1e-4)
+    }
+
+    func testReplayGainOffStaysUnityAndNormalPlaybackUsesThePrimaryNodeVolume() throws {
+        let (player, settings) = try makePlayer(replayGain: false)
+        var estimator = KaraokeStemGainEstimator()
+        for _ in 0..<KaraokeStemGainEstimator.minimumCount { estimator.record(0.9) }
+        player.audioEngine.applyProgramVolume(0.5)
+        XCTAssertEqual(estimator.scale(appliesTo: player), 1)
+        XCTAssertEqual(estimator.scale(replayGainEnabled: false, exactGain: 0.5), 1)
+
+        settings.replayGainEnabled = true
+        XCTAssertEqual(try XCTUnwrap(player.karaokeStemProgramGain), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(estimator.scale(appliesTo: player), 0.5, accuracy: 1e-6)
+
+        // Mid-crossfade both nodes ramp: the applied gain is unknown and the estimate stays the fallback.
+        player.isCrossfading = true
+        XCTAssertNil(player.karaokeStemProgramGain)
+        XCTAssertEqual(estimator.scale(appliesTo: player), 0.9, accuracy: 1e-9)
+        XCTAssertEqual(KaraokeStemGainEstimator().scale(appliesTo: player), 1)
+        player.isCrossfading = false
+    }
+
+    func testGaplessSuccessorCarriesItsSampleFactorAndNeverTheNodeVolumeAlone() throws {
+        let (player, _) = try makePlayer(replayGain: true)
+        let first = Song(id: UUID().uuidString, title: "Lantern Quay", fileFormat: .flac,
+                         filePath: "/fixture/lantern-quay.flac", sourceID: "karaoke-gain-test")
+        let next = Song(id: UUID().uuidString, title: "Saltglass Morning", fileFormat: .flac,
+                        filePath: "/fixture/saltglass-morning.flac", sourceID: "karaoke-gain-test")
+        // The chain's node plays at 0.5; the successor's own ReplayGain volume is 0.8.
+        player.audioEngine.applyProgramVolume(0.5)
+        let factor = try XCTUnwrap(ReplayGainPolicy.gaplessSampleScale(targetVolume: 0.8, nodeVolume: 0.5))
+        let playID = UUID()
+        player.playID = playID
+        player.currentSong = next
+        player.activeGaplessFeed = .init(playID: playID, transition: completedTransition(for: next, sampleScale: factor))
+        XCTAssertEqual(try XCTUnwrap(player.karaokeStemProgramGain), 0.8, accuracy: 1e-6)
+        XCTAssertEqual(KaraokeStemGainEstimator().scale(appliesTo: player), 0.8, accuracy: 1e-6)
+
+        // Unscaled samples: the successor's gain is whatever the node carries.
+        player.activeGaplessFeed = .init(playID: playID, transition: completedTransition(for: next, sampleScale: nil))
+        XCTAssertEqual(try XCTUnwrap(player.karaokeStemProgramGain), 0.5, accuracy: 1e-6)
+
+        // A successor feed that is not the audible song tells nothing: fall back to the estimate.
+        player.activeGaplessFeed = .init(playID: playID, transition: completedTransition(for: first, sampleScale: factor))
+        XCTAssertNil(player.karaokeStemProgramGain)
+
+        // A seek starts a new play at the song's own node volume; the old factor no longer applies.
+        player.activeGaplessFeed = .init(playID: playID, transition: completedTransition(for: next, sampleScale: factor))
+        player.playID = UUID()
+        player.audioEngine.applyProgramVolume(0.8)
+        XCTAssertEqual(try XCTUnwrap(player.karaokeStemProgramGain), 0.8, accuracy: 1e-6)
+    }
+
+    private func makePlayer(replayGain: Bool) throws -> (AudioPlayerService, PlaybackSettingsStore) {
+        let suite = "KaraokeStemProgramGain.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.outputMode = .effects
+        settings.replayGainEnabled = replayGain
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            audioEngine: AudioEngine(volumeDefaults: defaults, outputDefaults: defaults),
+            activateAudioSession: { _ in }
+        )
+        return (player, settings)
+    }
+
+    private func completedTransition(for song: Song, sampleScale: Float?) -> GaplessTransitionState {
+        let ticket = PlaybackAdvanceTicket(generation: 0, itemID: song.id)
+        let transition = GaplessTransitionState(queueGeneration: 0, advanceTicket: ticket)
+        transition.prepared = GaplessPreparedTrack(
+            queueEntryID: UUID(), song: song, url: URL(fileURLWithPath: song.filePath), decoderKind: .native,
+            followingTransition: GaplessTransitionState(queueGeneration: 0, advanceTicket: ticket),
+            carriesProgramGain: true, sampleScale: sampleScale, sourceSampleRate: 44_100, sampleRateHandoff: nil
+        )
+        return transition
+    }
+
+    /// Plays `live` on both channels through the vocal-reducer unit with `stem` locked at offset 0.
+    private func renderStemSubtraction(live: [Float], stem: [Float], stemScale: Float) throws -> [Float] {
+        let control = KaraokeRenderControl()
+        let track = KaraokeStemTrack(left: stem, right: stem, sampleRate: 44_100)
+        defer { withExtendedLifetime(track) { control.installStem(nil) } }
+        control.installStem(track)
+        control.publishLock(delta: 0, epoch: control.currentEpoch)
+        control.reduction = 1
+        control.stemScale = stemScale
+        let unit = try KaraokeVocalReducerUnit(componentDescription: KaraokeVocalReducerUnit.componentDescription)
+        unit.control = control
+        try unit.allocateRenderResources()
+        defer { unit.deallocateRenderResources() }
+        let block = 500
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: unit.outputBusses[0].format,
+                                                    frameCapacity: AVAudioFrameCount(block)))
+        buffer.frameLength = AVAudioFrameCount(block)
+        let render = unit.internalRenderBlock
+        var output: [Float] = []
+        for start in Swift.stride(from: 0, to: live.count, by: block) {
+            var flags = AudioUnitRenderActionFlags()
+            var time = AudioTimeStamp()
+            let status = render(&flags, &time, AUAudioFrameCount(block), 0, buffer.mutableAudioBufferList, nil) { _, _, frames, _, buffers in
+                for channel in UnsafeMutableAudioBufferListPointer(buffers) {
+                    let samples = channel.mData!.assumingMemoryBound(to: Float.self)
+                    for i in 0..<Int(frames) { samples[i] = live[start + i] }
+                }
+                return noErr
+            }
+            XCTAssertEqual(status, noErr)
+            output.append(contentsOf: UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData)[0], count: block))
+        }
+        return output
+    }
+}
+
 @MainActor
 final class KaraokeRecordingTests: XCTestCase {
     func testMixdownFinishesAtEOFForPartialAndFullChunks() async throws {

@@ -1317,9 +1317,9 @@ struct KaraokeStemAlignmentResult: Sendable {
 }
 
 extension KaraokeStemGainEstimator {
-    /// 只在开着 ReplayGain 时缩放:不开时消除单元之前的音量本来就是 1,估计里只剩伴奏带来的噪声。
+    /// 舞台与伴唱共用,取法见 `scale(replayGainEnabled:exactGain:)`。
     @MainActor
     func scale(appliesTo player: AudioPlayerService) -> Double {
-        player.playbackSettings.replayGainEnabled ? scale : 1
+        scale(replayGainEnabled: player.playbackSettings.replayGainEnabled, exactGain: player.karaokeStemProgramGain)
     }
 }

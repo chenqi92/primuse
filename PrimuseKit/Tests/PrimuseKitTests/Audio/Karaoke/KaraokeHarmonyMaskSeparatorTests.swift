@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import Testing
 @testable import PrimuseKit
@@ -86,6 +87,68 @@ struct KaraokeHarmonyMaskSeparatorTests {
         }
         #expect(harmonyErr / harmonyEnergy < 0.01)
         #expect(isolatedLeadErr / harmonyEnergy < 0.02)
+    }
+
+    @Test("Malformed masks from any patch stop the separation instead of reaching the stem")
+    func malformedMasksAreRejected() throws {
+        let separator = try KaraokeHarmonyMaskSeparator()
+        // 96,000 samples take two patches, so the second call exercises the loop past the first patch.
+        let sampleCount = 96_000
+        let left = (0..<sampleCount).map { Float(0.3 * sin(2.0 * .pi * 330.0 * Double($0) / KaraokeHarmonyMaskSeparator.sampleRate)) }
+        let right = left.map { $0 * 0.8 }
+        let count = 4 * KaraokeHarmonyMaskSeparator.modelBins * KaraokeHarmonyMaskSeparator.framesPerPatch
+        let valid = [Float](repeating: 0.5, count: count)
+        var poisoned: [[Float]] = []
+        for value in [Float.nan, .infinity, -.infinity] {
+            var mask = valid
+            mask[count / 2] = value
+            poisoned.append(mask)
+        }
+        let malformed = [Array(valid.dropLast()), valid + [0.5]] + poisoned
+
+        var calls = 0
+        _ = try separator.separateWithMaskProvider(left: left, right: right) { _ in
+            calls += 1
+            return valid
+        }
+        #expect(calls == 2)
+
+        for mask in malformed {
+            for badPatch in 0..<calls {
+                var patch = 0
+                do {
+                    _ = try separator.separateWithMaskProvider(left: left, right: right) { _ in
+                        defer { patch += 1 }
+                        return patch == badPatch ? mask : valid
+                    }
+                    Issue.record("A malformed mask in patch \(badPatch) must stop the separation")
+                } catch let error as KaraokeHarmonyMaskSeparator.SeparationError {
+                    #expect(error == .unexpectedModelOutput)
+                }
+                #expect(patch == badPatch + 1, "Nothing runs past the malformed patch")
+            }
+        }
+    }
+
+    @Test("Model output in any layout other than [1, 4, 512, 128] throws instead of trapping")
+    func wrongMaskLayoutThrows() throws {
+        let bins = KaraokeHarmonyMaskSeparator.modelBins
+        let frames = KaraokeHarmonyMaskSeparator.framesPerPatch
+        func multiArray(_ shape: [Int]) throws -> MLMultiArray {
+            let result = try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: .float32)
+            let pointer = result.dataPointer.assumingMemoryBound(to: Float.self)
+            for index in 0..<result.count { pointer[index] = Float(index % 7) / 7 }
+            return result
+        }
+        // The model's element count in other layouts, and one frame short.
+        for shape in [[4, bins, frames], [1, bins, 4, frames], [1, 4, bins, frames - 1]] {
+            let malformed = try multiArray(shape)
+            #expect(throws: KaraokeHarmonyMaskSeparator.SeparationError.unexpectedModelOutput) {
+                try KaraokeHarmonyMaskSeparator.read4CPatch(malformed)
+            }
+        }
+        let expected = (0..<(4 * bins * frames)).map { Float($0 % 7) / 7 }
+        #expect(try KaraokeHarmonyMaskSeparator.read4CPatch(multiArray([1, 4, bins, frames])) == expected)
     }
 
     @Test("Compiles and runs real exported PrimuseKaraokeHarmony CoreML model when staged locally")

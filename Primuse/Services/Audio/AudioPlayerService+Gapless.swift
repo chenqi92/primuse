@@ -704,6 +704,7 @@ extension AudioPlayerService {
                 decoderKind: nextDecoderKind,
                 followingTransition: followingTransition,
                 carriesProgramGain: carriesProgramGain,
+                sampleScale: appliedScale,
                 sourceSampleRate: nextSourceSampleRate,
                 sampleRateHandoff: sampleRateHandoff
             )
@@ -916,5 +917,36 @@ extension AudioPlayerService {
                 vDSP_vsmul(channels[channel], 1, &factor, channels[channel], 1, vDSP_Length(frameCount))
             }
         }
+    }
+
+    /// The gain the audible song carries into the karaoke vocal remover, so a
+    /// separated vocal is subtracted at the level it is heard at. In the
+    /// effects graph the program volume sits on the primary player node,
+    /// ahead of the remover; a gapless successor also carries the factor its
+    /// samples were multiplied by. Nil when that is not known exactly: during
+    /// a crossfade both nodes ramp, and the AirPlay sample-buffer path applies
+    /// the program volume after the remover.
+    var karaokeStemProgramGain: Float? {
+        let feed = activeGaplessFeed.flatMap { $0.playID == playID ? $0 : nil }
+        let successor = feed?.transition.prepared
+        // A successor feed that is not the audible song says nothing about it.
+        if feed != nil, successor?.song.id != currentSong?.id { return nil }
+        return Self.karaokeStemProgramGain(
+            primaryProgramVolume: audioEngine.primaryProgramVolume,
+            isOnPrimaryNode: audioEngine.outputMode == .effects
+                && !audioEngine.usesAirPlaySampleBufferBackend
+                && !isCrossfading,
+            successorSampleScale: successor?.sampleScale
+        )
+    }
+
+    nonisolated static func karaokeStemProgramGain(
+        primaryProgramVolume: Float,
+        isOnPrimaryNode: Bool,
+        successorSampleScale: Float?
+    ) -> Float? {
+        guard isOnPrimaryNode else { return nil }
+        let gain = primaryProgramVolume * (successorSampleScale ?? 1)
+        return gain.isFinite && gain >= 0 ? gain : nil
     }
 }
