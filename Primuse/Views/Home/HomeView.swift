@@ -1470,6 +1470,7 @@ struct HomeView: View {
     @Environment(\.pmIsPhoneIdiom) private var isPhoneIdiom
     @AppStorage(HomeWideArrangement.storageKey) private var wideArrangement: HomeWideArrangement = .automatic
     @AppStorage(HomeWideSpanOverrides.storageKey) private var wideSpansRawValue = ""
+    @State private var startListeningPreviewIsHalf = false
     /// 首页滚动区的尺寸,决定要不要排成两栏。
     @State private var homeCanvasSize: CGSize = .zero
     /// 折叠屏上根视图写入的窗口尺寸(与尺寸等级同一次更新);其它设备为 nil。
@@ -1628,8 +1629,8 @@ struct HomeView: View {
     }
 
     /// 宽画布(iPad 横屏、Duo 内屏横握)按 `HomeWideBandsLayout` 排:横排占整行,列表、网格两两并排(可在「自定义」里改)。
-    private var usesWideHome: Bool {
-        !editorMode && HomeWideArrangementPolicy.usesWideArrangement(isRegularWidth: sizeClass == .regular,
+    private var isWideHomeCanvas: Bool {
+        HomeWideArrangementPolicy.usesWideArrangement(isRegularWidth: sizeClass == .regular,
             isCompactHeight: heightClass.isCompact, width: Double(homeCanvas.width), height: Double(homeCanvas.height))
     }
 
@@ -2147,7 +2148,7 @@ struct HomeView: View {
                         usesWideMetrics: usesPadMetrics,
                         isCompactHeight: heightClass.isCompact,
                         horizontalInset: 20,
-                        allowsWideArrangement: usesWideHome,
+                        allowsWideArrangement: !editorMode && isWideHomeCanvas,
                         cardSurface: homeCardSurface,
                         onOpenSlice: { pushedFreeformRoute = .slice($0) },
                         onOpenBuiltin: { pushedFreeformRoute = .builtin($0) },
@@ -2188,8 +2189,12 @@ struct HomeView: View {
         let sectionLayout = homeLayout
         let sectionOrder = homeSectionOrder
         let revealsEntrance = !editorMode && HomeColdStartEntrance.isRevealing
-        let wideSpans = usesWideHome ? HomeWideSpanOverrides.decode(wideSpansRawValue) : nil
-        let layout = wideSpans != nil
+        let wideSpans = isWideHomeCanvas ? HomeWideSpanOverrides.decode(wideSpansRawValue) : nil
+        let span: (HomeSectionKind) -> Bool? = { section in
+            wideSpans.map { HomeWideArrangementPolicy.isFullSpan(section,
+                style: sectionLayout.style(for: section), overrides: $0, arrangement: wideArrangement) }
+        }
+        let layout = !editorMode && wideSpans != nil
             ? AnyLayout(HomeWideBandsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
         // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
@@ -2197,9 +2202,8 @@ struct HomeView: View {
         return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
             face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
             canvasWidth: homeCanvas.width, isEnabled: !editorMode
-        ), wideSpan: { section in wideSpans.map { HomeWideArrangementPolicy.isFullSpan(section,
-            style: sectionLayout.style(for: section), overrides: $0, arrangement: wideArrangement) } }) { section in
-            homeSectionRow(section, books: books)
+        ), wideSpan: { editorMode ? nil : span($0) }) { section in
+            homeSectionRow(section, books: books, previewSpan: editorMode && showStartListening ? span(section) : nil)
                 // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
                 .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
                 // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
@@ -2211,13 +2215,16 @@ struct HomeView: View {
                     isActive: revealsEntrance
                 )
         }
+        .onPreferenceChange(HomeEditorContentSection.self) { sections in
+            startListeningPreviewIsHalf = HomeEditorContentSection.startListeningUsesHalfWidth(sections)
+        }
         .environment(\.horizontalSizeClass, twoColumns ? .compact : sizeClass)
         // 两栏时左栏的网格不贴着竖栏,铺过去会压到右栏上:两栏都不铺,封面网格停在竖栏左侧。
         .transformEnvironment(\.pmVerticalBarOverlap) { overlap in
             if twoColumns { overlap = 0 }
         }
         // iPhone Duo 开合、转屏时单栏 ⇄ 宽画布:各区块从原位置滑到新位置。
-        .pmLayoutSwitchAnimation(wideSpans != nil)
+        .pmLayoutSwitchAnimation(!editorMode && wideSpans != nil)
     }
 
     /// 分区本身经 `HomeDeferredSection` 推迟构造，别直接内联回来（见那个类型的说明）；
@@ -2238,7 +2245,14 @@ struct HomeView: View {
         case .startListening:
             // 音乐的区块: 「全部」与筛到音乐时都在。
             if showStartListening {
-                HomeDeferredSection { StartListeningShelf(arrangement: startListeningArrangement(style)) }
+                HomeDeferredSection {
+                    let preview = editorMode ? startListeningPreview : nil
+                    StartListeningShelf(
+                        arrangement: .home(homeLayout, isCompactHeight: heightClass.isCompact),
+                        horizontalInset: preview?.horizontalInset ?? 20
+                    )
+                    .padding(.horizontal, preview?.margin ?? 0)
+                }
             }
         case .albumPick:
             // 音乐的区块: 「全部」与筛到音乐时都在。
@@ -2348,22 +2362,6 @@ struct HomeView: View {
     /// 用户没设过条目数时,沿用各排布原本按尺寸类给的默认值。
     func sectionItemCount(_ section: HomeSectionKind, _ fallback: Int) -> Int {
         homeLayout.itemCount(for: section) ?? fallback
-    }
-
-    /// 「开始听」按首页编辑里选的排布与张数摆。网格的列数随宽度定,张数凑满整行,
-    /// 所以默认张数各尺寸都一样:手机三行两列,iPad 两行四列。
-    private func startListeningArrangement(_ style: HomeSectionLayoutStyle) -> StartListeningShelf.Arrangement {
-        let limit = sectionItemCount(.startListening, HomeSectionLayoutPolicy.defaultItemCount(for: .startListening))
-        guard style == .carousel else {
-            return .grid(limit: limit, narrowColumns: homeLayout.columnCount(for: .startListening))
-        }
-        return .carousel(
-            rows: HomeSectionLayoutPolicy.renderedRowCount(
-                configured: homeLayout.rowCount(for: .startListening),
-                isCompactHeight: heightClass.isCompact
-            ),
-            limit: limit
-        )
     }
 
     // MARK: - 编辑态
@@ -2607,7 +2605,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func homeSectionRow(_ section: HomeSectionKind, books: SpokenWordLibrarySnapshot) -> some View {
+    private func homeSectionRow(_ section: HomeSectionKind, books: SpokenWordLibrarySnapshot, previewSpan: Bool?) -> some View {
         if editorMode {
             editorBlockFrame(visible: isSectionVisible(section)) {
                 homeSectionEditBar(section)
@@ -2615,6 +2613,7 @@ struct HomeView: View {
                     // 编辑的是版面，不是内容：区块里的封面和按钮一律不响应，
                     // 免得一边排版一边误触播放或跳转。
                     homeSectionContent(section, books: books)
+                        .homeEditorContentSection(section, isFull: previewSpan)
                         .allowsHitTesting(false)
                 }
             }
@@ -2721,13 +2720,11 @@ struct HomeView: View {
         }
     }
 
-    /// 「开始听」的列数只管手机竖着拿这种窄网格;iPad、横屏按宽度分列,编辑条上不给这个按钮。
-    /// 编辑态是单栏,网格宽度是画布减去外框与左右留白。
-    private var startListeningFollowsPickedColumns: Bool {
-        let width = homeCanvas.width > 0 ? homeCanvas.width - 24 - 40 : 0
-        return ListeningIntentShelfPolicy.followsPickedColumns(
-            width: Double(width),
-            spacing: Double(StartListeningShelf.gridSpacing)
+    private var startListeningPreview: StartListeningPreviewMetrics {
+        StartListeningPreviewMetrics(
+            canvasWidth: homeCanvasSize.width,
+            halfWidth: isWideHomeCanvas && startListeningPreviewIsHalf,
+            style: homeLayout.style(for: .startListening)
         )
     }
 
@@ -2802,7 +2799,7 @@ struct HomeView: View {
             }
 
             if HomeSectionLayoutPolicy.columnsRange(for: section, style: style) != nil,
-               startListeningFollowsPickedColumns {
+               startListeningPreview.followsPickedColumns {
                 Button {
                     pmWithAnimation(.list) { advanceSectionColumns(section) }
                 } label: {
@@ -3527,7 +3524,7 @@ struct HomeView: View {
             layout {
                 ForEach(sections) { section in
                     if section == .startListening && hasResume {
-                        StartListeningShelf(arrangement: startListeningArrangement(homeLayout.style(for: section)))
+                        StartListeningShelf(arrangement: .home(homeLayout, isCompactHeight: heightClass.isCompact))
                     } else if section == .continueSpaces && hasSavedQueue {
                         if activeHomeFilter == nil {
                             HomeContinueSpacesRow(books: [], openSpace: openSpace)

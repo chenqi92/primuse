@@ -102,7 +102,70 @@ struct HomeWideSpanLayoutKey: LayoutValueKey {
     static let defaultValue: Bool? = nil
 }
 
+/// 编辑条始终有高度，只有下面的实际内容参与首页的半栏配对。
+struct HomeEditorContentSection: PreferenceKey, Equatable {
+    let section: HomeSectionKind
+    let isFull: Bool
+
+    static let defaultValue: [Self] = []
+
+    static func reduce(value: inout [Self], nextValue: () -> [Self]) {
+        value.append(contentsOf: nextValue())
+    }
+
+    static func startListeningUsesHalfWidth(_ sections: [Self]) -> Bool {
+        guard let index = sections.firstIndex(where: { $0.section == .startListening }) else { return false }
+        return !HomeWideArrangementPolicy.resolvedFullSpans(sections.map(\.isFull))[index]
+    }
+}
+
+extension StartListeningShelf.Arrangement {
+    static func home(_ layout: HomeSectionLayoutConfiguration, isCompactHeight: Bool) -> Self {
+        let section = HomeSectionKind.startListening
+        let limit = layout.itemCount(for: section) ?? HomeSectionLayoutPolicy.defaultItemCount(for: section)
+        guard layout.style(for: section) == .carousel else {
+            return .grid(limit: limit, narrowColumns: layout.columnCount(for: section))
+        }
+        let rows = HomeSectionLayoutPolicy.renderedRowCount(
+            configured: layout.rowCount(for: section), isCompactHeight: isCompactHeight
+        )
+        return .carousel(rows: rows, limit: limit)
+    }
+}
+
+/// 编辑框保留单栏，框内的「开始听」按首页分栏后的宽度居中。
+struct StartListeningPreviewMetrics {
+    let margin: CGFloat
+    let horizontalInset: CGFloat
+    let gridWidth: CGFloat
+
+    init(canvasWidth: CGFloat, halfWidth: Bool, style: HomeSectionLayoutStyle) {
+        let inset = HomeEditorBlockMetrics.horizontalInset
+        let shelfInset: CGFloat = 20
+        margin = halfWidth ? max(0, canvasWidth / 4 - inset) : 0
+        // 整行网格的编辑框已经占掉一部分留白，重复扣会让临界宽度少一列。
+        horizontalInset = !halfWidth && style == .grid ? shelfInset - inset : shelfInset
+        gridWidth = max(0, (halfWidth ? canvasWidth / 2 : canvasWidth) - 2 * shelfInset)
+    }
+
+    var followsPickedColumns: Bool {
+        ListeningIntentShelfPolicy.followsPickedColumns(width: Double(gridWidth), spacing: Double(StartListeningShelf.gridSpacing))
+    }
+}
+
 extension View {
+    func homeEditorContentSection(_ section: HomeSectionKind, isFull: Bool?) -> some View {
+        background {
+            if let isFull {
+                GeometryReader { proxy in
+                    if proxy.size.height > 0 {
+                        Color.clear.preference(key: HomeEditorContentSection.self, value: [.init(section: section, isFull: isFull)])
+                    }
+                }
+            }
+        }
+    }
+
     /// 标出这一块在宽画布上占整行还是半栏;只有 `HomeWideBandsLayout` 读它。
     func homeWideSpan(isFull: Bool) -> some View {
         layoutValue(key: HomeWideSpanLayoutKey.self, value: isFull)

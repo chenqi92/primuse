@@ -80,6 +80,68 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         XCTAssertTrue(InterfaceLayoutSync.keys.contains(HomeWideSpanOverrides.storageKey))
     }
 
+    func testStartListeningPreviewMatchesGridWidthWithAndWithoutANeighbor() async throws {
+        let paired = BandsProbe()
+        let alone = BandsProbe()
+        try await host(VStack {
+            ListeningPreviewHarness(probe: paired, rankingHeight: 60)
+            ListeningPreviewHarness(probe: alone, rankingHeight: 0)
+        })
+
+        for (probe, expectedWidth, columns, lead, count) in [
+            (paired, CGFloat(376), 2, ListeningIntentLeadPlacement.fullRow, 4),
+            (alone, CGFloat(792), 5, ListeningIntentLeadPlacement.block, 6)
+        ] {
+            let actual = try XCTUnwrap(probe.frames["home"])
+            let preview = try XCTUnwrap(probe.frames["editor"])
+            XCTAssertEqual(actual.width, expectedWidth, accuracy: 0.5)
+            XCTAssertEqual(preview.width, actual.width, accuracy: 0.5)
+            XCTAssertEqual(preview.midX, 416, accuracy: 0.5)
+            let rendered = ListeningIntentShelfPolicy.gridColumns(width: preview.width, spacing: 8, narrowColumns: 2)
+            XCTAssertEqual(rendered, columns)
+            let placement = ListeningIntentShelfPolicy.leadPlacement(columns: rendered, otherTiles: 31)
+            XCTAssertEqual(placement, lead)
+            XCTAssertEqual(ListeningIntentShelfPolicy.collapsedGridCount(
+                limit: 6, columns: rendered, available: 31, lead: placement
+            ), count)
+        }
+    }
+
+    func testStartListeningPreviewRespectsStoredSpansAndIndependentStyleSettings() {
+        var layout = HomeSectionLayoutConfiguration()
+        layout.setColumnCount(3, for: .startListening)
+        layout.setItemCount(11, for: .startListening)
+        layout.setStyle(.carousel, for: .startListening)
+        layout.setRowCount(2, for: .startListening)
+        layout = .decode(layout.encoded())
+        XCTAssertEqual(StartListeningShelf.Arrangement.home(layout, isCompactHeight: false), .carousel(rows: 2, limit: 11))
+        XCTAssertEqual(StartListeningShelf.Arrangement.home(layout, isCompactHeight: true), .carousel(rows: 1, limit: 11))
+
+        func preview(_ arrangement: HomeWideArrangement, _ span: HomeWideSpan) -> StartListeningPreviewMetrics {
+            let overrides = HomeWideSpanOverrides(spans: [HomeSectionKind.startListening.rawValue: span])
+            let sections = [HomeSectionKind.listeningRanking, .startListening].map { section in
+                HomeEditorContentSection(section: section, isFull: HomeWideArrangementPolicy.isFullSpan(
+                    section, style: layout.style(for: section), overrides: .decode(overrides.encoded()), arrangement: arrangement
+                ))
+            }
+            return StartListeningPreviewMetrics(
+                canvasWidth: 832, halfWidth: HomeEditorContentSection.startListeningUsesHalfWidth(sections),
+                style: layout.style(for: .startListening)
+            )
+        }
+
+        XCTAssertEqual(preview(.automatic, .automatic).margin, 0)
+        XCTAssertGreaterThan(preview(.automatic, .half).margin, 0)
+        layout.setStyle(.grid, for: .startListening)
+        layout = .decode(layout.encoded())
+        XCTAssertEqual(StartListeningShelf.Arrangement.home(layout, isCompactHeight: false), .grid(limit: 11, narrowColumns: 3))
+        XCTAssertTrue(preview(.automatic, .automatic).followsPickedColumns)
+        XCTAssertFalse(preview(.twoColumns, .full).followsPickedColumns)
+        XCTAssertFalse(preview(.fullWidth, .automatic).followsPickedColumns)
+        layout.setStyle(.carousel, for: .startListening)
+        XCTAssertEqual(StartListeningShelf.Arrangement.home(.decode(layout.encoded()), isCompactHeight: false), .carousel(rows: 2, limit: 11))
+    }
+
     private func host(_ view: some View) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -97,6 +159,46 @@ final class HomeWideBandsLayoutTests: XCTestCase {
 private final class BandsProbe {
     var frames: [String: CGRect] = [:]
     var containerHeight: CGFloat = 0
+}
+
+/// 同一组内容同时放入首页和单栏编辑框。排行没内容时仍有编辑条，不能算作半栏邻居。
+private struct ListeningPreviewHarness: View {
+    let probe: BandsProbe
+    let rankingHeight: CGFloat
+    @State private var halfWidth = false
+
+    var body: some View {
+        let metrics = StartListeningPreviewMetrics(canvasWidth: 832, halfWidth: halfWidth, style: .grid)
+        VStack {
+            HomeWideBandsLayout(spacing: 24) {
+                Color.gray.frame(height: rankingHeight).homeWideSpan(isFull: false)
+                grid("home").padding(.horizontal, 20).homeWideSpan(isFull: false)
+                Color.gray.frame(height: 20).homeWideSpan(isFull: true)
+            }
+            VStack {
+                Color.gray.frame(height: 24)
+                Color.gray.frame(height: rankingHeight).homeEditorContentSection(.listeningRanking, isFull: false)
+                grid("editor")
+                    .padding(.horizontal, metrics.horizontalInset)
+                    .padding(.horizontal, metrics.margin)
+                    .homeEditorContentSection(.startListening, isFull: false)
+                Color.gray.frame(height: 20).homeEditorContentSection(.forYou, isFull: true)
+            }
+            .padding(.horizontal, HomeEditorBlockMetrics.horizontalInset)
+            .onPreferenceChange(HomeEditorContentSection.self) {
+                halfWidth = HomeEditorContentSection.startListeningUsesHalfWidth($0)
+            }
+        }
+        .frame(width: 832)
+        .coordinateSpace(.named("listening.preview"))
+    }
+
+    private func grid(_ id: String) -> some View {
+        Color.red.frame(height: 80)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("listening.preview")) } action: {
+                probe.frames[id] = $0
+            }
+    }
 }
 
 private struct BandsBlock: Identifiable {
