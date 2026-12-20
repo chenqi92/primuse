@@ -1,0 +1,1173 @@
+{
+  "version": "1.15.2",
+  "build": "151",
+  "previousBuild": "150",
+  "date": "2026-12-20",
+  "changes": [
+    {
+      "id": "ambient",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "混合播放多段环境音",
+          "在「环境音混音器」中选择最多 5 段本地环境音一起循环，分别调整音量。关闭混音器后停止混音，原播放队列保留。"
+        ],
+        "en": [
+          "Mix ambient sounds",
+          "Loop up to five local sounds together in the Ambient Sound Mixer and adjust each volume separately. Closing the mixer stops the mix and keeps your original queue."
+        ],
+        "zh-Hant": [
+          "混合播放多段環境音",
+          "在「環境音混音器」中選擇最多 5 段本機環境音一起循環播放，分別調整音量。關閉混音器後會停止混音，並保留原本的播放佇列。"
+        ],
+        "de": [
+          "Umgebungsgeräusche mischen",
+          "Lass bis zu fünf lokale Sounds im Mixer in Schleife laufen und regle sie einzeln. Beim Schließen endet der Mix. Die Warteschlange bleibt erhalten."
+        ],
+        "fr": [
+          "Mixez des sons d’ambiance",
+          "Combinez jusqu’à cinq sons locaux en boucle et réglez leur volume séparément. Fermer le mixeur arrête le mixage et conserve la file d’attente."
+        ],
+        "es-MX": [
+          "Mezcla sonidos ambientales",
+          "Combina hasta cinco sonidos locales en bucle y ajusta el volumen de cada uno. Al cerrar el mezclador, la mezcla se detiene y se conserva la fila de reproducción."
+        ],
+        "pt-BR": [
+          "Combine sons ambientes",
+          "No mixer, reproduza até cinco sons ambientes locais em loop e ajuste o volume de cada um. Fechar o mixer interrompe a mixagem e mantém a fila de reprodução."
+        ],
+        "ja": [
+          "複数の環境音をミックス",
+          "「環境音ミキサー」で端末内の環境音を最大5つまで同時に繰り返し再生し、音量を個別に調整できます。ミキサーを閉じるとミックスは停止し、元の再生キューは残ります。"
+        ],
+        "ko": [
+          "여러 주변 소리 함께 듣기",
+          "‘주변 소리 믹서’에서 기기에 저장된 주변 소리를 최대 5개까지 함께 반복 재생하고 각각의 음량을 조절할 수 있습니다. 믹서를 닫으면 소리가 멈추고 기존 재생 대기열은 그대로 유지됩니다."
+        ],
+        "ar": [
+          "امزج عدة أصوات محيطة",
+          "اختر ما يصل إلى 5 مقاطع محلية في «مازج الأصوات المحيطة» لتتكرر معًا، واضبط مستوى صوت كل منها على حدة. عند إغلاق المازج يتوقف المزج وتبقى قائمة الانتظار الأصلية كما هي."
+        ],
+        "hi": [
+          "कई परिवेशी आवाज़ें एक साथ चलाएँ",
+          "“परिवेशी ध्वनि मिक्सर” में डिवाइस की ज़्यादा से ज़्यादा 5 क्लिप एक साथ लूप में चलाएँ। हर क्लिप का वॉल्यूम अलग से बदलें। मिक्सर बंद करने पर मिक्स रुकता है और मूल कतार बनी रहती है।"
+        ],
+        "pl": [
+          "Miksuj dźwięki otoczenia",
+          "W mikserze możesz zapętlić do pięciu lokalnych nagrań i osobno ustawić ich głośność. Zamknięcie miksera zatrzymuje miks i zachowuje dotychczasową kolejkę."
+        ],
+        "ru": [
+          "Смешивайте фоновые звуки",
+          "В «Микшере фоновых звуков» зациклите вместе до 5 записей с устройства и настройте громкость каждой. Когда вы закроете микшер, микс остановится, а очередь сохранится."
+        ],
+        "uk": [
+          "Поєднуйте фонові звуки",
+          "У «Мікшері фонових звуків» зацикліть разом до 5 записів із пристрою та налаштуйте гучність кожного. Коли ви закриєте мікшер, мікс зупиниться, а черга збережеться."
+        ],
+        "th": [
+          "ผสมเสียงบรรยากาศหลายเสียง",
+          "เลือกเสียงบรรยากาศในเครื่องได้สูงสุด 5 เสียงในมิกเซอร์เสียงบรรยากาศ เล่นวนพร้อมกันและปรับความดังแยกแต่ละเสียงได้ เมื่อปิดมิกเซอร์ เสียงผสมจะหยุดและคิวเล่นเดิมจะยังอยู่"
+        ],
+        "tr": [
+          "Ortam seslerini karıştırın",
+          "“Ortam Sesi Mikseri”nde aygıtınızdan en fazla 5 kaydı birlikte döngüye alın. Her birinin sesini ayrı ayarlayın. Mikseri kapatınca karışım durur, çalma sırası korunur."
+        ]
+      }
+    },
+    {
+      "id": "player",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "滑到歌词页，收起多余的控件",
+          "在「播放页样式与按钮」中打开「精简播放控件」，滑回信息页仍保留原有布局。设置页恢复全高列表和浮动预览，封面下方的单行和多行歌词也能逐字高亮。"
+        ],
+        "en": [
+          "Fewer controls on the lyrics page",
+          "Enable Minimal Playback Controls in Player Style & Buttons. Swipe back to song info for the original layout. The full-height settings list and floating preview are back. Lyrics below the artwork highlight word by word on one line or several."
+        ],
+        "zh-Hant": [
+          "滑到歌詞頁，收起多餘的控制項",
+          "在「播放頁樣式與按鈕」中開啟「精簡播放控制項」，滑回歌曲資訊頁時仍保留原本的配置。設定頁恢復全高列表與浮動預覽，封面下方的單行和多行歌詞也能逐字醒目顯示。"
+        ],
+        "de": [
+          "Weniger Tasten beim Liedtext",
+          "Aktiviere unter „Player-Stil & Tasten“ „Reduzierte Wiedergabesteuerung“. Das Layout der Titelinfos bleibt gleich. Die Liste der Einstellungen nutzt wieder die volle Höhe mit schwebender Vorschau. Ein- und mehrzeilige Texte unter dem Cover werden Wort für Wort hervorgehoben."
+        ],
+        "fr": [
+          "Moins de boutons sur la page des paroles",
+          "Activez « Commandes de lecture simplifiées » dans « Style et boutons du lecteur ». La page d’infos reste inchangée. Les réglages retrouvent leur liste pleine hauteur et l’aperçu flottant. Les paroles sous la pochette sont surlignées mot à mot, même sur plusieurs lignes."
+        ],
+        "es-MX": [
+          "Menos controles al leer la letra",
+          "Activa «Controles de reproducción simplificados» en «Estilo y botones del reproductor». Los datos del tema conservan su diseño. Los ajustes recuperan la lista a toda altura y la vista previa flotante. La letra bajo la portada se resalta palabra por palabra en una o varias líneas."
+        ],
+        "pt-BR": [
+          "Menos controles na tela da letra",
+          "Ative “Controles de reprodução simplificados” em “Estilo e botões do player”. A tela de informações mantém o layout. A lista de ajustes volta a ocupar toda a altura com uma prévia flutuante. A letra abaixo da capa também ganha destaque palavra por palavra em uma ou várias linhas."
+        ],
+        "ja": [
+          "歌詞ページの再生ボタンをすっきりと",
+          "「再生画面のスタイルとボタン」で「シンプルな再生コントロール」をオンにしても、曲情報にスワイプして戻ると元の配置が保たれます。設定画面に縦いっぱいのリストとフローティングプレビューが戻り、ジャケット下の歌詞は1行でも複数行でも歌に合わせて文字ごとに色が変わります。"
+        ],
+        "ko": [
+          "가사 화면에서 재생 버튼 줄이기",
+          "‘재생 화면 스타일 및 버튼’에서 ‘간소화된 재생 제어’를 켜도 쓸어넘겨 곡 정보로 돌아가면 기존 배치가 유지됩니다. 설정 목록이 다시 화면 높이를 가득 채우고 미리보기가 그 위에 떠 있습니다. 앨범 표지 아래의 한 줄 또는 여러 줄 가사도 노래에 맞춰 한 글자씩 강조됩니다."
+        ],
+        "ar": [
+          "أخفِ عناصر التحكم الزائدة عند السحب إلى كلمات الأغنية",
+          "فعّل «عناصر تحكم مبسطة للتشغيل» في «نمط المشغل والأزرار». عند الرجوع بالسحب إلى صفحة المعلومات تجد الأزرار في أماكنها. عادت قائمة الإعدادات بارتفاع الصفحة الكامل مع معاينة عائمة، وأصبح تمييز الكلمات متاحًا كلمة بكلمة أسفل الغلاف في سطر واحد أو عدة أسطر."
+        ],
+        "hi": [
+          "बोल पर स्वाइप करते ही अतिरिक्त कंट्रोल छिपाएँ",
+          "“प्लेयर स्टाइल और बटन” में “सरल प्लेबैक कंट्रोल” चालू करें। जानकारी पर लौटने पर बटन अपनी जगह रहेंगे। सेटिंग्ज़ में पूरी ऊँचाई वाली सूची और फ़्लोटिंग प्रीव्यू वापस आ गए हैं। कवर के नीचे एक या कई पंक्तियों में हर शब्द हाइलाइट हो सकता है।"
+        ],
+        "pl": [
+          "Mniej przycisków na ekranie tekstu",
+          "W sekcji „Styl i przyciski odtwarzacza” włącz „Uproszczone sterowanie odtwarzaniem”. Ekran informacji zachowa swój układ. Lista ustawień znów zajmuje całą wysokość i ma pływający podgląd. Tekst pod okładką jest podświetlany słowo po słowie w jednym lub kilku wierszach."
+        ],
+        "ru": [
+          "Меньше кнопок на экране текста",
+          "Включите «Минимальные элементы управления» в разделе «Стиль и кнопки плеера». Смахните назад к сведениям о песне. Кнопки останутся на месте. В настройках снова есть список на всю высоту и плавающий предпросмотр. Слова под обложкой подсвечиваются в одну или несколько строк."
+        ],
+        "uk": [
+          "Менше кнопок на екрані тексту",
+          "Увімкніть «Спрощені елементи керування відтворенням» в розділі «Стиль і кнопки плеєра». Змахніть назад до відомостей про пісню. Кнопки лишаться на місці. У параметрах знову є список на всю висоту й рухоме вікно перегляду. Слова під обкладинкою підсвічуються в одному чи кількох рядках."
+        ],
+        "th": [
+          "ปัดไปดูเนื้อเพลงพร้อมปุ่มควบคุมที่น้อยลง",
+          "เปิด “ตัวควบคุมการเล่นแบบเรียบง่าย” ใน “สไตล์และปุ่มของเครื่องเล่น” เมื่อปัดกลับไปหน้าข้อมูลเพลง ปุ่มต่าง ๆ จะยังอยู่ที่เดิม หน้าตั้งค่ากลับมาแสดงรายการเต็มความสูงพร้อมตัวอย่างแบบลอย เนื้อเพลงใต้ปกทั้งแบบบรรทัดเดียวและหลายบรรทัดไฮไลท์ตามเสียงร้องได้ทีละคำ"
+        ],
+        "tr": [
+          "Sözlere kaydırınca ek denetimleri gizleyin",
+          "“Oynatıcı Stili ve Düğmeler” bölümünde “Sade oynatma kontrolleri”ni açın. Geri kaydırınca bilgi sayfasındaki düğmeler yerinde kalır. Ayarlara tam boy liste ve yüzen önizleme geri döndü. Kapağın altındaki sözler tek veya çok satırda sözcük sözcük vurgulanır."
+        ]
+      }
+    },
+    {
+      "id": "rows",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "自定义歌曲行和菜单",
+          "在资料库设置中选择是否显示音乐源和「不喜欢」标记，隐藏不常用的菜单项，还能把歌单中「更多」按钮的三个点改为横排或竖排。"
+        ],
+        "en": [
+          "Customize song rows and menus",
+          "In Library settings, choose whether to show song sources and Dislike markers, hide rarely used menu items, and arrange the dots on the More button in playlists vertically or horizontally."
+        ],
+        "zh-Hant": [
+          "自訂歌曲列與選單",
+          "在資料庫設定中選擇是否顯示音樂來源和「不喜歡」標記，隱藏不常用的選單項目，還能將播放列表中「更多」按鈕的三個點改為橫排或直排。"
+        ],
+        "de": [
+          "Titelzeilen und Menüs anpassen",
+          "Blende in den Mediathekseinstellungen Musikquelle, „Gefällt mir nicht“ und selten genutzte Menüpunkte ein oder aus. Ordne die drei Punkte der Taste „Mehr“ in Playlists waagerecht oder senkrecht an."
+        ],
+        "fr": [
+          "Personnalisez les lignes et les menus",
+          "Dans les réglages de la bibliothèque, affichez ou masquez la source, la mention « Je n’aime pas » et les options peu utilisées. Dans les playlists, alignez les points de « Plus » horizontalement ou verticalement."
+        ],
+        "es-MX": [
+          "Personaliza las filas y los menús",
+          "En los ajustes de la biblioteca, muestra u oculta la fuente y la marca «No me gusta». Oculta opciones que no usas y coloca los tres puntos de «Más» en las playlists en horizontal o vertical."
+        ],
+        "pt-BR": [
+          "Personalize as linhas e os menus",
+          "Nos ajustes da biblioteca, mostre ou oculte a fonte e a marca “Não gostei”. Oculte opções pouco usadas e escolha se os três pontos do botão “Mais” nas playlists ficam na horizontal ou na vertical."
+        ],
+        "ja": [
+          "曲の行とメニューをカスタマイズ",
+          "ライブラリ設定で音楽ソースや「好きではない」マークの表示を選び、使わないメニュー項目を隠せます。プレイリストの「その他」ボタンの3つの点も縦並びと横並びを選べます。"
+        ],
+        "ko": [
+          "곡 목록과 메뉴 맞춤 설정",
+          "보관함 설정에서 음악 소스와 ‘싫어요’ 표시를 켜거나 끄고 자주 쓰지 않는 메뉴 항목을 숨길 수 있습니다. 플레이리스트의 ‘더 보기’ 버튼에 있는 점 세 개를 가로나 세로로 배치할 수도 있습니다."
+        ],
+        "ar": [
+          "خصّص صفوف الأغاني وقوائمها",
+          "من إعدادات المكتبة، اختر إظهار مصدر الموسيقى وعلامة «لا يعجبني» أو إخفاءهما. يمكنك إخفاء خيارات القائمة التي نادرًا ما تستخدمها وترتيب النقاط الثلاث لزر «المزيد» في قوائم التشغيل أفقيًا أو رأسيًا."
+        ],
+        "hi": [
+          "गानों की पंक्तियाँ और मेनू बदलें",
+          "लाइब्रेरी सेटिंग्ज़ में संगीत का स्रोत और “नापसंद” का निशान दिखाएँ या छिपाएँ। कम इस्तेमाल वाले विकल्प छिपाएँ और प्लेलिस्ट के “अधिक” बटन के तीन बिंदु आड़े या खड़े रखें।"
+        ],
+        "pl": [
+          "Dostosuj wiersze utworów i menu",
+          "W ustawieniach biblioteki zdecyduj, czy pokazywać źródło muzyki i oznaczenie „Nie lubię”. Ukryj rzadko używane opcje i ustaw trzy kropki przycisku „Więcej” na playlistach w pionie lub poziomie."
+        ],
+        "ru": [
+          "Настройка строк песен и меню",
+          "В настройках медиатеки можно скрыть источник музыки, отметку «Не нравится» и лишние пункты меню, а три точки кнопки «Ещё» в плейлистах расположить по горизонтали или вертикали."
+        ],
+        "uk": [
+          "Налаштування рядків пісень і меню",
+          "У параметрах медіатеки можна сховати джерело музики, позначку «Не подобається» й зайві пункти меню, а три крапки кнопки «Ще» в добірках розмістити горизонтально чи вертикально."
+        ],
+        "th": [
+          "ปรับแต่งแถวเพลงและเมนู",
+          "ในการตั้งค่าคลัง เลือกแสดงหรือซ่อนแหล่งเพลงและเครื่องหมาย “ไม่ชอบ” ซ่อนรายการเมนูที่ไม่ค่อยได้ใช้ และเลือกเรียงจุดสามจุดบนปุ่ม “เพิ่มเติม” ในเพลย์ลิสต์ตามแนวนอนหรือแนวตั้งได้"
+        ],
+        "tr": [
+          "Şarkı satırlarını ve menüleri özelleştirin",
+          "Arşiv ayarlarında müzik kaynağını, “Beğenmedim” işaretini ve az kullanılan menü öğelerini gizleyebilir, listelerdeki “Daha Fazla” düğmesinin üç noktasını yatay veya dikey dizebilirsiniz."
+        ]
+      }
+    },
+    {
+      "id": "haptics",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "音乐触感新增「经典」风格",
+          "在支持触感的 iPhone 上，可从播放页「更多」菜单开关音乐触感。听书或播客时触感暂停，切回音乐后恢复。"
+        ],
+        "en": [
+          "A Classic style for Music Haptics",
+          "On supported iPhones, toggle Music Haptics from the More menu in Now Playing. Haptics pause for audiobooks and podcasts and resume when you return to music."
+        ],
+        "zh-Hant": [
+          "音樂觸覺回饋新增「經典」風格",
+          "在支援的 iPhone 上，可從播放頁的「更多」選單開關音樂觸覺回饋。聽有聲書或 Podcast 時會暫停觸覺回饋，切回音樂後恢復。"
+        ],
+        "de": [
+          "Musikhaptik im Stil „Klassisch“",
+          "Auf unterstützten iPhones schaltest du die Musikhaptik im Player unter „Mehr“ ein oder aus. Bei Hörbüchern und Podcasts pausiert sie, bei Musik setzt sie wieder ein."
+        ],
+        "fr": [
+          "Style « Classique » pour la musique tactile",
+          "Sur les iPhone compatibles, activez ou désactivez la musique tactile dans « Plus » du lecteur. Elle s’interrompt pour les livres audio et les podcasts et reprend avec la musique."
+        ],
+        "es-MX": [
+          "Estilo clásico para la música háptica",
+          "En iPhone compatibles, activa o desactiva la música háptica en «Más» del reproductor. Se pausa con audiolibros y podcasts y se reanuda al volver a la música."
+        ],
+        "pt-BR": [
+          "Estilo clássico para a música tátil",
+          "Em iPhones compatíveis, ative ou desative a música tátil em “Mais” no player. Ela pausa durante audiolivros e podcasts e volta quando você retoma a música."
+        ],
+        "ja": [
+          "ミュージックの触覚に「クラシック」を追加",
+          "対応するiPhoneでは再生画面の「その他」メニューで触覚のオンとオフを切り替えられます。オーディオブックやポッドキャストでは触覚が一時停止し、音楽に戻ると再開します。"
+        ],
+        "ko": [
+          "음악 햅틱에 ‘클래식’ 스타일 추가",
+          "지원되는 iPhone에서는 재생 화면의 ‘더 보기’ 메뉴에서 음악 햅틱을 켜거나 끌 수 있습니다. 오디오북과 팟캐스트를 들을 때는 햅틱이 멈추고 음악으로 돌아가면 다시 작동합니다."
+        ],
+        "ar": [
+          "نمط «كلاسيكي» للحس اللمسي للموسيقى",
+          "على أجهزة iPhone المتوافقة، شغّل الحس اللمسي للموسيقى أو أوقفه من قائمة «المزيد» في المشغّل. يتوقف مؤقتًا مع الكتب الصوتية والبودكاست ويعود عند تشغيل الموسيقى."
+        ],
+        "hi": [
+          "संगीत हैप्टिक्स के लिए नई “क्लासिक” शैली",
+          "संगत iPhone पर प्लेयर के “अधिक” मेनू से संगीत हैप्टिक्स चालू या बंद करें। ऑडियोबुक या पॉडकास्ट सुनते समय हैप्टिक्स रुक जाते हैं और संगीत पर लौटते ही फिर शुरू हो जाते हैं।"
+        ],
+        "pl": [
+          "Klasyczny styl haptyki muzyki",
+          "Na zgodnych iPhone’ach włączaj i wyłączaj haptykę muzyki w menu „Więcej” odtwarzacza. Haptyka wyłącza się na czas audiobooków i podcastów i wraca wraz z muzyką."
+        ],
+        "ru": [
+          "Стиль «Классический» для тактильного отклика",
+          "На совместимых iPhone включайте и выключайте отклик в меню «Ещё» плеера. Во время аудиокниг и подкастов он отключается и возвращается вместе с музыкой."
+        ],
+        "uk": [
+          "Стиль «Класичний» для тактильного відгуку",
+          "На сумісних iPhone вмикайте й вимикайте відгук у меню «Ще» програвача. Під час аудіокнижок і подкастів він зникає й повертається разом із музикою."
+        ],
+        "th": [
+          "เพิ่มสไตล์ “คลาสสิก” ให้การสั่นตามเพลง",
+          "บน iPhone รุ่นที่รองรับ เปิดหรือปิดการสั่นตามเพลงได้ในเมนู “เพิ่มเติม” บนหน้าเล่นเพลง การสั่นจะพักเมื่อฟังหนังสือเสียงหรือพ็อดคาสท์และกลับมาทำงานเมื่อฟังเพลงอีกครั้ง"
+        ],
+        "tr": [
+          "Müzik Dokunuşları için “Klasik” stil",
+          "Uyumlu iPhone’larda çaların “Daha Fazla” menüsünden dokunuşları açıp kapatın. Dokunuşlar sesli kitap ve podcast dinlerken durur, müziğe dönünce sürer."
+        ]
+      }
+    },
+    {
+      "id": "stats",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "按时间对比听歌统计，批量选取自定义标签",
+          "统计图表新增近 7、30 和 90 天，可与上个周期对比。批量编辑歌曲时可点选已有的自定义标签，修改也能跨设备同步。"
+        ],
+        "en": [
+          "Compare listening periods and tag songs in bulk",
+          "Charts compare the last 7, 30 or 90 days with the previous period. Apply existing custom tags to multiple songs and sync edits across devices."
+        ],
+        "zh-Hant": [
+          "比較不同時段的聆聽統計，批次選取自訂標籤",
+          "統計圖表新增近 7、30 和 90 天，可與上一期比較。批次編輯歌曲時可點選已有的自訂標籤，變更也能跨裝置同步。"
+        ],
+        "de": [
+          "Hörstatistiken vergleichen und Tags zuweisen",
+          "Vergleiche die letzten 7, 30 oder 90 Tage im Diagramm mit dem vorigen Zeitraum. Weise mehreren Titeln vorhandene eigene Tags zu. Änderungen werden geräteübergreifend synchronisiert."
+        ],
+        "fr": [
+          "Comparez vos écoutes et étiquetez par lot",
+          "Comparez les 7, 30 ou 90 derniers jours à la période précédente. Appliquez vos étiquettes personnalisées à plusieurs titres à la fois. Les changements se synchronisent entre appareils."
+        ],
+        "es-MX": [
+          "Compara periodos y aplica etiquetas en grupo",
+          "Compara los últimos 7, 30 o 90 días con el periodo anterior en las gráficas. Aplica tus etiquetas personalizadas a varias canciones. Los cambios se sincronizan entre dispositivos."
+        ],
+        "pt-BR": [
+          "Compare períodos e aplique etiquetas em lote",
+          "Compare os últimos 7, 30 ou 90 dias com o período anterior nos gráficos. Ao editar várias músicas, selecione etiquetas personalizadas já existentes. As alterações são sincronizadas entre dispositivos."
+        ],
+        "ja": [
+          "期間別の再生統計とカスタムタグの一括選択",
+          "統計グラフで直近7日間、30日間、90日間をそれぞれ前の期間と比較できます。複数の曲をまとめて編集するときに既存のカスタムタグを選べるようになり、変更はデバイス間で同期できます。"
+        ],
+        "ko": [
+          "기간별 감상 통계 비교 및 사용자 설정 태그 일괄 선택",
+          "통계 차트에서 최근 7일, 30일, 90일을 각각 이전 기간과 비교할 수 있습니다. 여러 곡을 한꺼번에 편집할 때 기존 사용자 설정 태그를 선택하고 변경 사항을 기기 간에 동기화할 수 있습니다."
+        ],
+        "ar": [
+          "قارن إحصاءات الاستماع واختر وسومًا مخصّصة لعدة أغانٍ",
+          "تعرض الرسوم البيانية الآن آخر 7 أو 30 أو 90 يومًا مع إمكانية المقارنة بالفترة السابقة. عند تحرير عدة أغانٍ معًا، يمكنك اختيار وسوم مخصّصة موجودة ومزامنة التغييرات بين أجهزتك."
+        ],
+        "hi": [
+          "आँकड़ों की तुलना करें और कई गानों के टैग चुनें",
+          "चार्ट में पिछले 7, 30 या 90 दिनों के आँकड़ों की तुलना उससे पिछली अवधि से करें। कई गाने एक साथ संपादित करते समय मौजूदा कस्टम टैग चुनें। बदलाव डिवाइसों के बीच सिंक होते हैं।"
+        ],
+        "pl": [
+          "Porównuj okresy i dodawaj tagi zbiorczo",
+          "Na wykresach porównasz ostatnie 7, 30 lub 90 dni z poprzednim okresem. Przy edycji wielu utworów możesz wybrać własne tagi z listy. Zmiany synchronizują się między urządzeniami."
+        ],
+        "ru": [
+          "Сравнение периодов и выбор тегов для нескольких песен",
+          "Сравните на графиках статистику за последние 7, 30 или 90 дней с предыдущим периодом. При групповом редактировании песен можно выбрать свои готовые теги. Изменения синхронизируются между устройствами."
+        ],
+        "uk": [
+          "Порівняння періодів і вибір міток для кількох пісень",
+          "На діаграмах порівняйте останні 7, 30 чи 90 днів із попереднім періодом. Під час групового редагування пісень вибирайте вже створені власні мітки. Зміни синхронізуються між пристроями."
+        ],
+        "th": [
+          "เปรียบเทียบสถิติการฟังและเลือกแท็กให้หลายเพลงพร้อมกัน",
+          "กราฟสถิติแสดงข้อมูลย้อนหลัง 7, 30 หรือ 90 วันเพื่อเปรียบเทียบกับช่วงก่อนหน้าได้ เมื่อแก้ไขหลายเพลงพร้อมกัน คุณเลือกแท็กที่เคยกำหนดไว้และซิงค์การเปลี่ยนแปลงข้ามอุปกรณ์ได้"
+        ],
+        "tr": [
+          "Dönemleri karşılaştırın, toplu özel etiket seçin",
+          "Grafiklerde son 7, 30 veya 90 günü önceki dönemle karşılaştırın. Birden çok şarkıyı düzenlerken var olan özel etiketleri seçebilirsiniz. Değişiklikler aygıtlar arasında eşzamanlanır."
+        ]
+      }
+    },
+    {
+      "id": "artists",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "播放艺人作品时跳过不喜欢的歌",
+          "从艺人页全部播放或随机播放时，会跳过标为「不喜欢」的歌曲。艺人资料卡按需加载，来自维基共享资源的头像附有出处。"
+        ],
+        "en": [
+          "Skip disliked songs on artist pages",
+          "Play All and Shuffle on artist pages skip songs marked as disliked. Artist profiles load on demand, with credits for portraits from Wikimedia Commons."
+        ],
+        "zh-Hant": [
+          "播放藝人作品時略過不喜歡的歌曲",
+          "在藝人頁選擇全部播放或隨機播放，會略過標為「不喜歡」的歌曲。藝人資料卡會在需要時載入，取自維基共享資源的頭像也會標明出處。"
+        ],
+        "de": [
+          "Ungeliebte Titel überspringen",
+          "Auf Künstlerseiten überspringen „Alle abspielen“ und die Zufallswiedergabe Titel mit „Gefällt mir nicht“. Künstlerinfos laden bei Bedarf. Fotos von Wikimedia Commons tragen einen Quellenhinweis."
+        ],
+        "fr": [
+          "Ignorez les titres que vous n’aimez pas",
+          "Sur la page d’un artiste, la lecture intégrale ou aléatoire exclut les titres marqués « Je n’aime pas ». Les fiches se chargent à la demande. Les photos de Wikimedia Commons citent leur source."
+        ],
+        "es-MX": [
+          "Omite canciones que no te gustan",
+          "En la página del artista, la reproducción completa o aleatoria omite las canciones marcadas con «No me gusta». Las fichas se cargan al abrirlas y las fotos de Wikimedia Commons incluyen la fuente."
+        ],
+        "pt-BR": [
+          "Pule as músicas de que não gosta",
+          "Na página do artista, a reprodução de todas as faixas ou em ordem aleatória pula músicas marcadas com “Não gostei”. Os perfis são carregados sob demanda e as fotos do Wikimedia Commons indicam a fonte."
+        ],
+        "ja": [
+          "アーティストの曲を再生するときに好みでない曲をスキップ",
+          "アーティストのページで全曲再生やシャッフルを選ぶと、「好きではない」とマークした曲を飛ばします。プロフィールは必要なときに読み込まれ、ウィキメディア・コモンズの写真には出典が表示されます。"
+        ],
+        "ko": [
+          "아티스트의 곡을 재생할 때 싫어하는 곡 건너뛰기",
+          "아티스트 페이지에서 전체 재생 또는 임의 재생을 선택하면 ‘싫어요’를 표시한 곡을 건너뜁니다. 아티스트 정보 카드는 필요할 때 불러오며 위키미디어 공용에서 가져온 사진에는 출처가 표시됩니다."
+        ],
+        "ar": [
+          "تخطَّ الأغاني التي لا تعجبك عند تشغيل أعمال فنان",
+          "عند تشغيل كل الأغاني بالترتيب أو عشوائيًا من صفحة الفنان، تُتخطى الأغاني المعلّمة بعلامة «لا يعجبني». تُحمّل بطاقات الفنانين عند الحاجة ويظهر مصدر الصور المأخوذة من ويكيميديا كومنز."
+        ],
+        "hi": [
+          "कलाकार के गाने चलाते समय नापसंद गाने छोड़ें",
+          "कलाकार के पेज से सभी गाने चलाने या शफ़ल करने पर “नापसंद” चिह्नित गाने छूट जाते हैं। कलाकार की जानकारी वाले कार्ड ज़रूरत पड़ने पर लोड होते हैं। Wikimedia Commons की तस्वीरों का स्रोत भी दिखता है।"
+        ],
+        "pl": [
+          "Pomijaj utwory, których nie lubisz",
+          "Na stronie wykonawcy odtwarzanie wszystkich utworów lub losowe pomija pozycje oznaczone „Nie lubię”. Profile wczytują się w razie potrzeby. Zdjęcia z Wikimedia Commons mają podane źródło."
+        ],
+        "ru": [
+          "Пропуск песен с отметкой «Не нравится»",
+          "Такие песни пропускаются при запуске всех треков со страницы исполнителя по порядку или вперемешку. Карточки загружаются по мере необходимости, у фото с Викисклада указан источник."
+        ],
+        "uk": [
+          "Пропуск пісень із позначкою «Не подобається»",
+          "Такі пісні пропускаються, коли зі сторінки виконавця ви запускаєте всі пісні за порядком чи впереміш. Картки завантажуються за потреби, а для фото з Вікісховища вказано джерело."
+        ],
+        "th": [
+          "ข้ามเพลงที่ไม่ชอบเมื่อเล่นเพลงจากหน้าศิลปิน",
+          "เมื่อเลือกเล่นทั้งหมดหรือสุ่มเล่นในหน้าศิลปิน ระบบจะข้ามเพลงที่ทำเครื่องหมาย “ไม่ชอบ” การ์ดข้อมูลศิลปินจะโหลดเมื่อจำเป็น และภาพศิลปินจาก Wikimedia Commons จะแสดงที่มา"
+        ],
+        "tr": [
+          "Beğenmediğiniz şarkılar atlanır",
+          "Sanatçı sayfasından tümünü sırayla veya karışık çalarken “Beğenmedim” işaretli şarkılar atlanır. Sanatçı kartları gerektiğinde yüklenir. Wikimedia Commons fotoğraflarının kaynağı gösterilir."
+        ]
+      }
+    },
+    {
+      "id": "lyrics",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "150",
+      "text": {
+        "zh-Hans": [
+          "逐字歌词跟上长音",
+          "长音会按演唱时长匀速高亮，减少一个字还没唱完就已全部亮起的情况。"
+        ],
+        "en": [
+          "Lyric highlighting follows sustained notes",
+          "Highlighting now moves evenly across each held syllable for as long as it’s sung, so it’s less likely to finish ahead of the singer."
+        ],
+        "zh-Hant": [
+          "逐字歌詞跟上長音",
+          "長音的醒目效果會按實際演唱時間等速推進，減少一個字還沒唱完就已全部亮起的情況。"
+        ],
+        "de": [
+          "Liedtexte folgen langen Tönen",
+          "Die Hervorhebung folgt gleichmäßig der gesungenen Dauer, damit das Wort nicht zu früh ganz aufleuchtet."
+        ],
+        "fr": [
+          "Les paroles suivent les notes tenues",
+          "Le surlignage progresse au rythme de la note pour éviter de surligner tout le mot trop tôt."
+        ],
+        "es-MX": [
+          "La letra sigue las notas largas",
+          "El resaltado avanza al ritmo de la nota sostenida para que la palabra no se ilumine por completo antes de tiempo."
+        ],
+        "pt-BR": [
+          "A letra acompanha notas longas",
+          "O destaque avança de forma uniforme durante a nota para evitar que a palavra inteira se ilumine antes da hora."
+        ],
+        "ja": [
+          "長く伸ばす音に歌詞のハイライトが追従",
+          "音を伸ばす長さに合わせてハイライトが一定の速さで進み、歌い終わる前に文字全体が光ってしまうことが減りました。"
+        ],
+        "ko": [
+          "긴 음에 맞춰 가사 강조 표시",
+          "음을 길게 끄는 동안 일정한 속도로 가사가 강조되어 한 글자를 다 부르기도 전에 강조 표시가 끝나는 일이 줄었습니다."
+        ],
+        "ar": [
+          "تمييز الكلمات يواكب النغمات الممتدة",
+          "يتقدم التمييز بوتيرة ثابتة على امتداد النغمة، ما يقلل من ظهور الكلمة مميّزة بالكامل قبل أن ينتهي غناؤها."
+        ],
+        "hi": [
+          "लंबे सुरों के साथ शब्दों की हाइलाइट",
+          "लंबे सुर के दौरान हाइलाइट एक समान गति से आगे बढ़ती है। इससे शब्द का गायन खत्म होने से पहले ही पूरा शब्द हाइलाइट होने की समस्या कम हुई है।"
+        ],
+        "pl": [
+          "Tekst nadąża za długimi nutami",
+          "Podświetlenie przesuwa się równomiernie przez czas trwania nuty, więc rzadziej obejmuje całe słowo za wcześnie."
+        ],
+        "ru": [
+          "Подсветка в такт длинным нотам",
+          "На длинных нотах подсветка идёт равномерно в такт голосу и реже доходит до конца слова раньше времени."
+        ],
+        "uk": [
+          "Підсвічування в такт довгим нотам",
+          "На довгих нотах підсвічування рівномірно рухається в такт голосу й рідше сягає кінця слова завчасно."
+        ],
+        "th": [
+          "ไฮไลท์เนื้อเพลงตามเสียงลากยาว",
+          "ไฮไลท์จะเลื่อนไปอย่างสม่ำเสมอตามระยะเวลาที่ร้องลากเสียง ช่วยลดกรณีที่ไฮไลท์เต็มคำก่อนร้องจบคำนั้น"
+        ],
+        "tr": [
+          "Vurgular uzun notaları izler",
+          "Vurgu, uzun nota boyunca sabit hızla ilerler. Böylece sözcüğün tamamının erkenden vurgulanması azalır."
+        ]
+      }
+    },
+    {
+      "id": "library",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "浏览曲库和有声书架更顺畅",
+          "减少快速滚动歌曲和专辑列表时的空行，改善歌曲定位和离线标记刷新。无封面的有声书显示书名和作者，长章节列表的首尾定位更准确。"
+        ],
+        "en": [
+          "Smoother browsing for music and audiobooks",
+          "See fewer gaps when scrolling through songs and albums. Song positioning and offline badges are more reliable. Audiobooks without covers show the title and author. Jumps to either end of long chapter lists are more accurate."
+        ],
+        "zh-Hant": [
+          "更順暢地瀏覽音樂資料庫與有聲書架",
+          "快速捲動歌曲和專輯列表時較少出現空白列，歌曲定位和離線標記更新也更可靠。沒有封面的有聲書會顯示書名與作者，跳到長篇章節列表的開頭或結尾時也更準確。"
+        ],
+        "de": [
+          "Flüssiger durch Musik und Hörbücher blättern",
+          "Beim Scrollen durch Titel und Alben bleiben weniger Zeilen leer. Titelsprünge und Offline-Markierungen sind zuverlässiger. Bücher ohne Cover zeigen Titel und Autor. Sprünge zum Anfang und Ende langer Kapitellisten sind genauer."
+        ],
+        "fr": [
+          "Parcourez facilement musique et livres audio",
+          "Moins de lignes vides en parcourant vite titres et albums. Repérage et indicateurs hors ligne plus fiables. Les livres sans couverture affichent titre et auteur. L’accès au début et à la fin des longues listes de chapitres est plus précis."
+        ],
+        "es-MX": [
+          "Explora mejor tu música y tus audiolibros",
+          "Hay menos filas vacías al recorrer canciones y álbumes. Mejoran la ubicación de canciones y los indicadores sin conexión. Los libros sin portada muestran título y autor. Los saltos a ambos extremos de listas largas de capítulos son más precisos."
+        ],
+        "pt-BR": [
+          "Navegue melhor pela música e pelos audiolivros",
+          "Há menos linhas vazias ao rolar músicas e álbuns rapidamente. A localização das faixas e os indicadores offline estão mais precisos. Livros sem capa exibem título e autor. É mais fácil ir ao início e ao fim de listas longas de capítulos."
+        ],
+        "ja": [
+          "ライブラリとオーディオブックの本棚を快適に",
+          "曲やアルバムのリストを素早くスクロールしたときの空白行を減らし、曲の位置への移動とオフライン表示の更新を改善しました。表紙のない本には書名と著者を表示し、長いチャプター一覧の先頭や末尾にも正確に移動できます。"
+        ],
+        "ko": [
+          "음악 보관함과 오디오북 책장을 더 편하게 탐색",
+          "곡과 앨범 목록을 빠르게 스크롤할 때 빈 줄이 줄어들고 곡 위치 찾기와 오프라인 표시 갱신이 더 정확해졌습니다. 표지가 없는 오디오북에는 제목과 저자가 표시되며 긴 챕터 목록의 처음과 끝으로 더 정확하게 이동할 수 있습니다."
+        ],
+        "ar": [
+          "تصفّح أسهل للمكتبة ورف الكتب الصوتية",
+          "قلّت الصفوف الفارغة عند التمرير السريع بين الأغاني والألبومات، وتحسّن الانتقال إلى الأغنية وتحديث علامات التوفّر دون اتصال. يظهر العنوان والمؤلف للكتب الصوتية بلا غلاف، وأصبح الوصول إلى أول قائمة الفصول الطويلة وآخرها أدق."
+        ],
+        "hi": [
+          "लाइब्रेरी और ऑडियोबुक शेल्फ़ में आसान ब्राउज़िंग",
+          "गाने और ऐल्बम तेज़ी से स्क्रॉल करने पर खाली पंक्तियाँ कम दिखती हैं। गाने पर पहुँचना और ऑफ़लाइन चिह्नों का अपडेट बेहतर हुआ है। बिना कवर की ऑडियोबुक में शीर्षक और लेखक दिखते हैं। लंबी सूची के पहले और आख़िरी अध्याय पर पहुँचना ज़्यादा सटीक है।"
+        ],
+        "pl": [
+          "Płynniejsze przeglądanie muzyki i audiobooków",
+          "Przy szybkim przewijaniu utworów i albumów jest mniej pustych wierszy. Łatwiej znaleźć utwór, a oznaczenia offline odświeżają się sprawniej. Książki bez okładki pokazują tytuł i autora. Skoki na początek i koniec długich list rozdziałów są dokładniejsze."
+        ],
+        "ru": [
+          "Удобнее листать медиатеку и аудиокниги",
+          "При быстрой прокрутке песен и альбомов меньше пустых строк. Точнее работают переход к песне и обновление отметок доступности офлайн. У книг без обложки видны название и автор. Переход к краям длинного списка глав стал точнее."
+        ],
+        "uk": [
+          "Плавніше гортання медіатеки й аудіокнижок",
+          "Коли швидко гортаєте пісні й альбоми, менше порожніх рядків. Поліпшено перехід до пісні й оновлення позначок доступності офлайн. Для книжок без обкладинки видно назву й автора. Перехід на початок і кінець довгого списку розділів точніший."
+        ],
+        "th": [
+          "เรียกดูคลังเพลงและชั้นหนังสือเสียงได้ลื่นไหลขึ้น",
+          "ลดแถวว่างเมื่อเลื่อนรายการเพลงและอัลบั้มอย่างรวดเร็ว ปรับปรุงการค้นหาตำแหน่งเพลงและการอัปเดตสถานะออฟไลน์ หนังสือเสียงที่ไม่มีปกจะแสดงชื่อเรื่องและผู้แต่ง และการข้ามไปต้นหรือท้ายรายการบทที่ยาวทำได้แม่นยำขึ้น"
+        ],
+        "tr": [
+          "Arşivde ve sesli kitap rafında akıcı gezinme",
+          "Şarkı ve albüm listelerini hızla kaydırırken daha az boş satır görünür. Şarkıya gitme ve çevrimdışı işaretlerinin güncellenmesi iyileşti. Kapaksız kitapların adı ve yazarı görünür. Uzun bölüm listelerinin başına ve sonuna geçiş daha isabetlidir."
+        ]
+      }
+    },
+    {
+      "id": "scan",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "减少网盘重复扫描",
+          "增量扫描时复用已核对的目录，减少重复读取。pCloud 会参考账号变更记录，百度网盘会核对目录是否有变化。"
+        ],
+        "en": [
+          "Fewer repeat scans of cloud storage",
+          "Incremental scans reuse verified folder listings, checking account changes on pCloud and folder changes on Baidu Netdisk."
+        ],
+        "zh-Hant": [
+          "減少重複掃描雲端硬碟",
+          "增量掃描會沿用已核對的資料夾資訊，減少重複讀取。pCloud 會參考帳號的變更紀錄，百度網盤則會檢查資料夾是否有變動。"
+        ],
+        "de": [
+          "Weniger doppelte Cloudscans",
+          "Inkrementelle Scans nutzen geprüfte Ordnerdaten weiter. Bei pCloud wird der Kontoverlauf geprüft, bei Baidu Netdisk werden Ordneränderungen abgeglichen."
+        ],
+        "fr": [
+          "Moins d’analyses répétées dans le cloud",
+          "L’analyse incrémentielle réutilise les dossiers vérifiés. Elle consulte le journal des modifications du compte pCloud et vérifie les changements de dossiers sur Baidu Netdisk."
+        ],
+        "es-MX": [
+          "Menos lecturas repetidas en la nube",
+          "El análisis incremental reutiliza datos de carpetas verificadas. Revisa el historial de cambios de la cuenta en pCloud y los cambios de carpeta en Baidu Netdisk."
+        ],
+        "pt-BR": [
+          "Menos leituras repetidas na nuvem",
+          "A análise incremental reaproveita os dados das pastas verificadas. No pCloud, consulta o histórico de alterações da conta. No Baidu Netdisk, verifica se as pastas mudaram."
+        ],
+        "ja": [
+          "クラウドストレージの重複スキャンを削減",
+          "差分スキャンで確認済みのフォルダ情報を再利用します。pCloudではアカウントの変更履歴を参照し、Baidu Netdiskではフォルダの変更を確認します。"
+        ],
+        "ko": [
+          "클라우드 저장 공간의 중복 스캔 감소",
+          "증분 스캔에서 확인한 폴더 정보를 재사용해 중복 읽기를 줄입니다. pCloud에서는 계정 변경 기록을 참조하고 바이두 넷디스크에서는 폴더의 변경 여부를 확인합니다."
+        ],
+        "ar": [
+          "عمليات فحص أقل تكرارًا للتخزين السحابي",
+          "يستفيد الفحص التزايدي من المجلدات التي سبق التحقق منها لتقليل إعادة قراءتها. يُراجع سجل تغييرات الحساب في pCloud ويُتحقق من تغيّر المجلدات في Baidu Netdisk."
+        ],
+        "hi": [
+          "क्लाउड की बार-बार स्कैनिंग कम हुई",
+          "इन्क्रिमेंटल स्कैन में पिछली जाँच की जानकारी से फ़ोल्डर कम बार पढ़ने पड़ते हैं। pCloud में खाते के बदलावों का रिकॉर्ड देखा जाता है और Baidu Netdisk में फ़ोल्डर के बदलाव जाँचे जाते हैं।"
+        ],
+        "pl": [
+          "Mniej powtórnych odczytów z chmury",
+          "Skanowanie przyrostowe korzysta z danych sprawdzonych folderów. W pCloud uwzględnia historię zmian na koncie, a w Baidu Netdisk sprawdza zmiany w folderach."
+        ],
+        "ru": [
+          "Меньше повторных проверок в облаке",
+          "При поиске изменений используются результаты прошлых проверок папок. Для pCloud учитывается история изменений в аккаунте, для Baidu Netdisk проверяется, менялись ли папки."
+        ],
+        "uk": [
+          "Менше повторних перевірок у хмарі",
+          "Пошук змін враховує результати минулих перевірок папок. У pCloud використовується історія змін облікового запису, у Baidu Netdisk перевіряється, чи змінилися папки."
+        ],
+        "th": [
+          "ลดการสแกนคลาวด์ซ้ำ",
+          "การสแกนเฉพาะส่วนที่เปลี่ยนแปลงจะนำข้อมูลโฟลเดอร์ที่ตรวจแล้วมาใช้เพื่อลดการอ่านซ้ำ แอปจะดูประวัติการเปลี่ยนแปลงในบัญชี pCloud และตรวจสอบการเปลี่ยนแปลงของโฟลเดอร์ใน Baidu Netdisk"
+        ],
+        "tr": [
+          "Bulutta daha az yinelenen tarama",
+          "Artımlı tarama, eski klasör denetimlerini kullanarak yeniden okuma sayısını azaltır. pCloud’da hesap geçmişine bakılır, Baidu Netdisk’te klasörlerin değişip değişmediği denetlenir."
+        ]
+      }
+    },
+    {
+      "id": "audio",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "150",
+      "text": {
+        "zh-Hans": [
+          "改善伴唱和远程播放的稳定性",
+          "伴唱会按实际播放音量分离原唱和伴奏，减少原唱残留。修复分离失败或网盘歌曲读取中断时可能卡住，以及 DLNA 投屏连接超时时可能闪退的问题。"
+        ],
+        "en": [
+          "More reliable Sing Along and remote playback",
+          "Sing Along adjusts vocal separation to the playback level, leaving less of the original voice. Fixed freezes on separation errors or interrupted cloud streams and a crash on DLNA casting timeouts."
+        ],
+        "zh-Hant": [
+          "伴唱和遠端播放更穩定",
+          "伴唱會依實際播放音量分離原唱與伴奏，減少原唱殘留。修正分離失敗或雲端歌曲讀取中斷時可能卡住，以及 DLNA 投放連線逾時可能閃退的問題。"
+        ],
+        "de": [
+          "Stabileres Karaoke und Streaming",
+          "Karaoke trennt Stimme und Begleitung nach der Wiedergabelautstärke. So bleibt weniger Gesang hörbar. Hänger bei fehlgeschlagener Trennung oder unterbrochenem Cloudzugriff und Abstürze bei DLNA-Zeitüberschreitungen wurden behoben."
+        ],
+        "fr": [
+          "Karaoké et lecture à distance plus stables",
+          "La séparation tient compte du volume réel pour mieux atténuer la voix. Correction des blocages en cas d’échec de la séparation ou de coupure du cloud et des plantages à l’expiration du délai de connexion DLNA."
+        ],
+        "es-MX": [
+          "Karaoke y reproducción remota más estables",
+          "El karaoke usa el volumen real para separar voz y acompañamiento y dejar menos voz residual. Se corrigieron bloqueos al fallar la separación o cortarse la lectura en la nube y cierres al expirar la conexión DLNA."
+        ],
+        "pt-BR": [
+          "Karaokê e reprodução remota mais estáveis",
+          "A separação entre voz e acompanhamento usa o volume real para reduzir a voz residual. Corrigimos travamentos em falhas na separação ou na leitura da nuvem e fechamentos ao esgotar o tempo de conexão DLNA."
+        ],
+        "ja": [
+          "伴奏モードとリモート再生の安定性を改善",
+          "実際の再生音量に合わせてボーカルと伴奏を分離し、元の歌声が残りにくくなりました。分離の失敗やクラウドの曲の読み込み中断で動作が止まる問題と、DLNAキャストの接続タイムアウトでアプリが終了する問題を修正しました。"
+        ],
+        "ko": [
+          "반주 모드와 원격 재생 안정성 개선",
+          "실제 재생 음량에 맞춰 보컬과 반주를 분리해 원곡의 목소리가 덜 남습니다. 분리에 실패하거나 클라우드 곡을 읽다가 중단될 때 앱이 멈추는 문제와 DLNA 전송 연결 시간이 초과될 때 앱이 종료되는 문제를 수정했습니다."
+        ],
+        "ar": [
+          "استقرار أفضل للغناء مع الموسيقى والتشغيل عن بُعد",
+          "يراعي فصل صوت المغني عن الموسيقى مستوى صوت التشغيل الفعلي لتقليل بقايا الغناء الأصلي. عالجنا توقف الاستجابة عند فشل الفصل أو انقطاع قراءة أغنية من السحابة، وتعطل التطبيق أحيانًا عند انتهاء مهلة الاتصال للبث عبر DLNA."
+        ],
+        "hi": [
+          "कराओके और रिमोट प्लेबैक ज़्यादा स्थिर",
+          "आवाज़ और संगीत अलग करते समय वास्तविक प्लेबैक वॉल्यूम का ध्यान रखा जाता है, ताकि मूल आवाज़ कम सुनाई दे। अलग करने में विफलता या क्लाउड से गाना पढ़ने में रुकावट पर प्लेयर अटकने और DLNA कनेक्शन टाइमआउट पर ऐप क्रैश होने की समस्या ठीक हुई।"
+        ],
+        "pl": [
+          "Stabilniejsze karaoke i odtwarzanie zdalne",
+          "Karaoke uwzględnia głośność odtwarzania przy oddzielaniu wokalu od podkładu, więc mniej słychać głos. Naprawiono zawieszanie po błędzie separacji lub przerwaniu odczytu z chmury i awarie po przekroczeniu czasu połączenia DLNA."
+        ],
+        "ru": [
+          "Стабильнее караоке и удалённое воспроизведение",
+          "При отделении вокала от музыки учитывается громкость воспроизведения, и исходный голос слышен меньше. Исправлены зависания при сбое разделения или чтения песни из облака и вылеты при истечении времени подключения по DLNA."
+        ],
+        "uk": [
+          "Стабільніші караоке й віддалене відтворення",
+          "Під час відокремлення вокалу від музики враховується гучність відтворення, тож голос чути менше. Усунено зависання в разі збою розділення чи читання пісні з хмари й аварійні закриття після спливу часу очікування DLNA."
+        ],
+        "th": [
+          "การร้องตามและการเล่นจากระยะไกลเสถียรขึ้น",
+          "โหมดร้องตามแยกเสียงร้องและดนตรีตามความดังที่เล่นจริงเพื่อลดเสียงร้องเดิมที่ตกค้าง แก้ปัญหาแอปค้างเมื่อแยกเสียงไม่สำเร็จหรืออ่านเพลงจากคลาวด์สะดุด และแอปปิดตัวเมื่อเชื่อมต่อเพื่อแคสต์ผ่าน DLNA หมดเวลา"
+        ],
+        "tr": [
+          "Karaoke ve uzaktan çalma daha kararlı",
+          "Vokal ile eşlik ayrılırken çalma ses düzeyi dikkate alınır. Böylece asıl vokal daha az duyulur. Ayırma hatasında veya buluttan okuma kesildiğinde donmalar ve DLNA bağlantısı zaman aşımına uğradığında çökmeler giderildi."
+        ]
+      }
+    },
+    {
+      "id": "navigation",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "150",
+      "text": {
+        "zh-Hans": [
+          "快速重开播放页时保持展开",
+          "修复快速收起再打开时播放页意外关闭、返回目录后列表一直加载的问题。iPad 横屏展开再收起歌词时，保留原来的列表和滚动位置。"
+        ],
+        "en": [
+          "Now Playing stays open when reopened quickly",
+          "Fixed unexpected closures after minimizing and reopening the player, and endless loading when returning to a folder. On iPad in landscape, toggling lyrics keeps your list and scroll position."
+        ],
+        "zh-Hant": [
+          "快速重開播放頁時保持展開",
+          "修正快速收合再開啟時播放頁意外關閉、返回資料夾後列表持續載入的問題。iPad 橫向使用時，展開再收合歌詞會保留原本的列表和捲動位置。"
+        ],
+        "de": [
+          "Kein ungewolltes Einklappen des Players",
+          "Der Player klappt beim schnellen Wiederöffnen nicht mehr zu. Ordnerlisten laden nicht mehr endlos. Auf dem iPad im Querformat bleiben Liste und Scrollposition beim Ein- und Ausblenden des Liedtexts erhalten."
+        ],
+        "fr": [
+          "Réouverture rapide du lecteur",
+          "Le lecteur ne se referme plus après une réouverture rapide. Les dossiers ne chargent plus indéfiniment au retour. Sur iPad en paysage, agrandir puis réduire les paroles préserve la liste et sa position."
+        ],
+        "es-MX": [
+          "El reproductor se mantiene abierto",
+          "Al minimizarlo y abrirlo de inmediato, ya no se cierra solo. Las listas dejan de cargar sin fin al volver a una carpeta. En el iPad horizontal, ampliar y reducir la letra conserva la lista y su posición."
+        ],
+        "pt-BR": [
+          "O player não fecha mais sozinho",
+          "O player permanece aberto após ser minimizado e reaberto rapidamente. As listas não travam mais ao voltar à pasta. No iPad na horizontal, expandir e recolher a letra mantém a lista e a posição de rolagem."
+        ],
+        "ja": [
+          "再生画面をすぐに開き直しても表示を維持",
+          "再生画面を閉じてすぐに開くと勝手に閉じたり、フォルダに戻ると読み込みが終わらなくなったりする問題を修正しました。横向きのiPadで歌詞を開いて閉じても、元のリストとスクロール位置が保たれます。"
+        ],
+        "ko": [
+          "빠르게 다시 연 재생 화면 유지",
+          "재생 화면을 접었다가 바로 열면 다시 닫히거나 폴더로 돌아가면 목록을 계속 불러오던 문제를 수정했습니다. iPad 가로 모드에서 가사를 펼쳤다가 접어도 기존 목록과 스크롤 위치가 유지됩니다."
+        ],
+        "ar": [
+          "يبقى المشغّل مفتوحًا عند إعادة فتحه بسرعة",
+          "عالجنا إغلاق المشغّل فجأة عند تصغيره وإعادة فتحه بسرعة، واستمرار تحميل القائمة بعد الرجوع إلى المجلد. على iPad بالوضع الأفقي، تحتفظ القائمة بموضع التمرير عند توسيع كلمات الأغنية ثم طيّها."
+        ],
+        "hi": [
+          "दोबारा खोलने पर प्लेयर खुला रहता है",
+          "प्लेयर छोटा करके तुरंत खोलने पर अचानक बंद होने और फ़ोल्डर में लौटने पर सूची लगातार लोड होने की समस्या ठीक हुई। iPad पर लैंडस्केप मोड में बोल फैलाकर समेटने पर वही सूची और स्क्रॉल की जगह बनी रहती है।"
+        ],
+        "pl": [
+          "Odtwarzacz pozostaje otwarty",
+          "Szybkie zwinięcie i ponowne otwarcie odtwarzacza już go nie zamyka. Listy po powrocie do folderu nie wczytują się bez końca. Na iPadzie w poziomie rozwinięcie i zwinięcie tekstu zachowuje listę i pozycję przewijania."
+        ],
+        "ru": [
+          "Плеер остаётся открытым",
+          "Плеер больше не закрывается сам, если быстро свернуть и снова открыть его. Устранена бесконечная загрузка списка при возврате в папку. На iPad в альбомной ориентации после показа и скрытия текста сохраняются список и позиция прокрутки."
+        ],
+        "uk": [
+          "Програвач не закривається сам",
+          "Швидке згортання й розгортання не закриває програвач. Усунено нескінченне завантаження списку після повернення до папки. На iPad у горизонтальній орієнтації після показу й приховування тексту зберігаються список і місце гортання."
+        ],
+        "th": [
+          "หน้าเล่นเพลงยังเปิดอยู่เมื่อเปิดซ้ำอย่างรวดเร็ว",
+          "แก้ปัญหาหน้าเล่นเพลงปิดเองเมื่อย่อแล้วเปิดใหม่ทันที และรายการโหลดไม่หยุดเมื่อกลับไปที่โฟลเดอร์ บน iPad แนวนอน เมื่อขยายแล้วย่อเนื้อเพลง รายการและตำแหน่งที่เลื่อนไว้จะยังอยู่ที่เดิม"
+        ],
+        "tr": [
+          "Yeniden açınca çalar açık kalır",
+          "Çaları küçültüp hemen açınca kendi kendine kapanması ve klasöre dönünce listenin sürekli yüklenmesi düzeltildi. Yatay iPad’de sözleri genişletip daraltınca liste ve kaydırma konumu korunur."
+        ]
+      }
+    },
+    {
+      "id": "tabs",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "在首页和资料库之间切换更顺畅",
+          "减少大曲库切换底部标签、开合播放页和切换歌词时的卡顿。「开始听」预览与首页的分栏和顺序一致。"
+        ],
+        "en": [
+          "Smoother switching between Home and Library",
+          "In large libraries, switching tabs, opening and closing Now Playing, and toggling lyrics feel smoother. The Start Listening preview matches the columns and order on Home."
+        ],
+        "zh-Hant": [
+          "在首頁和資料庫間切換更順暢",
+          "大型音樂資料庫在切換底部分頁、開關播放頁和切換歌詞時較少卡頓。「開始聽」的預覽與首頁的欄數和排列順序一致。"
+        ],
+        "de": [
+          "Flüssiger zwischen Startseite und Mediathek wechseln",
+          "Bei großen Mediatheken ruckelt es seltener beim Tabwechsel, beim Öffnen und Schließen des Players und beim Wechsel zum Liedtext. Die Vorschau „Jetzt hören“ übernimmt Spalten und Reihenfolge der Startseite."
+        ],
+        "fr": [
+          "Navigation plus fluide entre les onglets",
+          "Les grandes bibliothèques ralentissent moins les changements d’onglet, l’ouverture et la fermeture du lecteur et le passage aux paroles. L’aperçu « Écouter » suit l’ordre et les colonnes de l’accueil."
+        ],
+        "es-MX": [
+          "Más fluidez entre Inicio y Biblioteca",
+          "En bibliotecas grandes hay menos pausas al cambiar de pestaña, abrir y cerrar el reproductor o ver la letra. La vista previa de «Empezar a escuchar» sigue las columnas y el orden de Inicio."
+        ],
+        "pt-BR": [
+          "Trocas mais suaves entre Início e Biblioteca",
+          "Em bibliotecas grandes, há menos engasgos ao trocar de aba, abrir e fechar o player ou acessar a letra. A prévia de “Começar a ouvir” segue as colunas e a ordem da tela Início."
+        ],
+        "ja": [
+          "ホームとライブラリの切り替えがスムーズに",
+          "大きなライブラリでも画面下のタブの切り替え、再生画面の開閉、歌詞表示の切り替えが滑らかになりました。「聴きはじめる」のプレビューはホームと同じ列数と並び順で表示されます。"
+        ],
+        "ko": [
+          "홈과 보관함 사이를 더 부드럽게 전환",
+          "대용량 보관함에서 하단 탭을 전환하거나 재생 화면을 열고 닫을 때, 가사 표시를 전환할 때 끊김이 줄었습니다. ‘바로 듣기’ 미리보기의 열 구성과 순서가 홈과 일치합니다."
+        ],
+        "ar": [
+          "تنقّل أسلس بين الصفحة الرئيسية والمكتبة",
+          "قلّ التقطّع مع المكتبات الكبيرة عند تبديل علامات التبويب السفلية وفتح المشغّل وطيّه والتبديل إلى كلمات الأغنية ومنها. تتطابق أعمدة معاينة «ابدأ الاستماع» وترتيبها مع الصفحة الرئيسية."
+        ],
+        "hi": [
+          "होम और लाइब्रेरी के बीच आसानी से जाएँ",
+          "बड़ी लाइब्रेरी में नीचे के टैब बदलने, प्लेयर खोलने और समेटने या बोल दिखाने और छिपाने पर रुकावटें कम हुई हैं। “सुनना शुरू करें” के प्रीव्यू में कॉलम और उनका क्रम होम पेज के समान हैं।"
+        ],
+        "pl": [
+          "Płynniej między ekranem głównym a biblioteką",
+          "W dużych bibliotekach rzadziej widać zacięcia przy zmianie kart, otwieraniu i zamykaniu odtwarzacza oraz przełączaniu tekstu. Podgląd „Zacznij słuchać” zachowuje kolumny i kolejność z ekranu głównego."
+        ],
+        "ru": [
+          "Плавное переключение вкладок",
+          "В большой медиатеке меньше задержек при смене нижних вкладок, открытии и сворачивании плеера, показе и скрытии текста. В предпросмотре «Начать слушать» столбцы идут в том же порядке, что на главной."
+        ],
+        "uk": [
+          "Плавне перемикання вкладок",
+          "У великій медіатеці менше затримок під час зміни нижніх вкладок, відкриття й згортання програвача, показу й приховування тексту. У перегляді «Почати слухати» стовпці йдуть у тому ж порядку, що й на головній."
+        ],
+        "th": [
+          "สลับระหว่างหน้าแรกกับคลังได้ลื่นไหลขึ้น",
+          "ลดอาการกระตุกในคลังขนาดใหญ่เมื่อสลับแท็บด้านล่าง เปิดหรือปิดหน้าเล่นเพลง และสลับการแสดงเนื้อเพลง ตัวอย่าง “เริ่มฟัง” แสดงคอลัมน์และลำดับตรงกับหน้าแรก"
+        ],
+        "tr": [
+          "Ana sayfa ve Arşiv arasında akıcı geçiş",
+          "Büyük arşivlerde alt sekmeleri değiştirirken, çaları açıp küçültürken ve sözleri gösterip gizlerken takılmalar azaldı. “Dinlemeye Başla” önizlemesinin sütunları ve sırası ana sayfayla aynı."
+        ]
+      }
+    },
+    {
+      "id": "watch",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "Apple Watch 表盘和 CarPlay 显示更清晰",
+          "切歌、暂停或继续播放时，优先向已添加的表盘组件发送最新状态，实际刷新时间受系统限制。矩形组件的进度条更细，CarPlay 底栏分两行显示 Hi-Res。"
+        ],
+        "en": [
+          "Clearer Apple Watch complications and CarPlay labels",
+          "When you skip, pause or resume, Primuse prioritizes updates to complications on your watch face. The system controls refresh timing. The rectangular progress bar is thinner, and Hi-Res spans two lines in the CarPlay bottom bar."
+        ],
+        "zh-Hant": [
+          "Apple Watch 錶面和 CarPlay 顯示更清楚",
+          "切歌、暫停或繼續播放時，會優先將最新狀態傳送到已加入錶面的複雜功能，實際更新時間受系統限制。矩形複雜功能的進度列更細，CarPlay 底部工具列分兩行顯示 Hi-Res。"
+        ],
+        "de": [
+          "Klarere Anzeige auf Apple Watch und CarPlay",
+          "Bei Titelwechsel, Pause und Fortsetzen erhält die eingerichtete Komplikation bevorzugt den aktuellen Status. Das System legt den Aktualisierungszeitpunkt fest. Der Balken der rechteckigen Komplikation ist dünner. CarPlay zeigt Hi-Res unten zweizeilig an."
+        ],
+        "fr": [
+          "Apple Watch et CarPlay plus lisibles",
+          "Le dernier état est envoyé en priorité à la complication à chaque changement de titre, pause ou reprise. Le système décide du délai. La barre de progression de la complication rectangulaire est plus fine. CarPlay affiche Hi-Res sur deux lignes en bas."
+        ],
+        "es-MX": [
+          "Más claridad en Apple Watch y CarPlay",
+          "Al cambiar de canción, pausar o reanudar, se prioriza enviar el estado a la complicación. El sistema decide cuándo actualizarla. La barra de progreso de la complicación rectangular es más fina. CarPlay muestra Hi-Res en dos líneas en la barra inferior."
+        ],
+        "pt-BR": [
+          "Mais clareza no Apple Watch e no CarPlay",
+          "Ao trocar de música, pausar ou retomar, o envio do estado à complicação do mostrador tem prioridade. O sistema define quando atualizá-la. A barra de progresso da complicação retangular ficou mais fina. O CarPlay mostra Hi-Res em duas linhas na barra inferior."
+        ],
+        "ja": [
+          "Apple Watchの文字盤とCarPlayの表示を改善",
+          "曲の切り替えや再生の一時停止、再開時に、文字盤に追加したコンプリケーションへ最新の状態を優先的に送ります。実際の更新時期はシステムによって決まります。長方形のコンプリケーションの進捗バーを細くし、CarPlayの下部バーではHi-Resを2行で表示します。"
+        ],
+        "ko": [
+          "Apple Watch 시계 페이스와 CarPlay 표시 개선",
+          "곡을 넘기거나 재생을 일시 정지하고 다시 시작할 때 시계 페이스에 추가한 컴플리케이션에 최신 상태를 우선 전송합니다. 실제 갱신 시점은 시스템이 결정합니다. 직사각형 컴플리케이션의 진행 막대가 얇아지고 CarPlay 하단 막대에는 Hi-Res가 두 줄로 표시됩니다."
+        ],
+        "ar": [
+          "عرض أوضح على واجهة Apple Watch وفي CarPlay",
+          "عند تغيير الأغنية أو إيقافها مؤقتًا أو استئنافها، تُعطى الأولوية لإرسال أحدث حالة إلى الإضافات الموضوعة على واجهة الساعة. يحدّد النظام وقت التحديث الفعلي. أصبح شريط التقدم أرفع في الإضافة المستطيلة، ويظهر Hi-Res على سطرين في الشريط السفلي في CarPlay."
+        ],
+        "hi": [
+          "Apple Watch और CarPlay पर साफ़ जानकारी",
+          "गाना बदलते, रोकते या फिर चलाते समय वॉच फ़ेस के कॉम्प्लिकेशन को ताज़ा स्थिति भेजने में प्राथमिकता मिलती है। अपडेट का समय सिस्टम तय करता है। आयताकार कॉम्प्लिकेशन का प्रोग्रेस बार अब पतला है। CarPlay की निचली पट्टी में Hi-Res दो पंक्तियों में दिखता है।"
+        ],
+        "pl": [
+          "Czytelniejszy Apple Watch i CarPlay",
+          "Po zmianie utworu, wstrzymaniu lub wznowieniu odtwarzania wysyłanie stanu do komplikacji na tarczy ma priorytet. System decyduje o czasie odświeżenia. Prostokątna komplikacja ma cieńszy pasek postępu. CarPlay pokazuje Hi-Res w dwóch wierszach na dolnym pasku."
+        ],
+        "ru": [
+          "Чётче на Apple Watch и в CarPlay",
+          "При смене песни, паузе и продолжении воспроизведения данные в первую очередь отправляются расширениям циферблата. Время обновления определяет система. Полоса прогресса в прямоугольном расширении стала тоньше. Внизу в CarPlay метка Hi-Res занимает две строки."
+        ],
+        "uk": [
+          "Чіткіше на Apple Watch і в CarPlay",
+          "Коли ви змінюєте пісню, призупиняєте чи поновлюєте відтворення, дані насамперед надсилаються доповненням циферблата. Час оновлення визначає система. У прямокутному доповненні смужка перебігу тонша. Внизу в CarPlay напис Hi-Res займає два рядки."
+        ],
+        "th": [
+          "หน้าปัด Apple Watch และ CarPlay อ่านง่ายขึ้น",
+          "เมื่อข้ามเพลง หยุดพัก หรือเล่นต่อ แอปจะส่งสถานะล่าสุดไปยังกลไกหน้าปัดที่เพิ่มไว้ก่อน โดยระบบกำหนดเวลาอัปเดต แถบความคืบหน้าในกลไกหน้าปัดสี่เหลี่ยมผืนผ้าบางลง และแถบล่างของ CarPlay แสดง Hi-Res เป็นสองบรรทัด"
+        ],
+        "tr": [
+          "Apple Watch ve CarPlay’de daha net görünüm",
+          "Şarkı değişince, çalma duraklatılınca veya sürdürülünce son durum öncelikle kadrandaki komplikasyonlara gönderilir. Yenileme zamanını sistem belirler. Dikdörtgen komplikasyonda ilerleme çubuğu inceldi. CarPlay alt çubuğunda Hi-Res iki satırda gösterilir."
+        ]
+      }
+    },
+    {
+      "id": "tv-home",
+      "kind": "improvement",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "精简三种首页，应用图标随外观切换",
+          "精简听歌榜、智能推荐和经典首页的卡片布局，改善遥控器移动焦点时的偏移。在设置中选择常规图标后，同一图案会随外观切换浅色和深色版本。"
+        ],
+        "en": [
+          "Simpler Home layouts and icons that match your appearance",
+          "Listening Charts, Smart Recommendations and Classic have cleaner card layouts and more accurate remote focus. Choose a standard app icon in Settings and the same design switches between light and dark versions with your appearance."
+        ],
+        "zh-Hant": [
+          "精簡三種首頁，App 圖像隨外觀切換",
+          "精簡聽歌榜、智慧推薦和經典首頁的卡片配置，改善以遙控器移動焦點時的偏移。在設定中選擇一般圖像後，同一圖案會隨外觀切換淺色和深色版本。"
+        ],
+        "de": [
+          "Aufgeräumte Startseiten und passende App-Symbole",
+          "Die Karten in den Hörcharts, den intelligenten Empfehlungen und der klassischen Startseite sind übersichtlicher. Der Fokus verrutscht bei der Bedienung mit der Fernbedienung seltener. Reguläre App-Symbole wechseln je nach Erscheinungsbild zwischen einer hellen und einer dunklen Variante desselben Motivs."
+        ],
+        "fr": [
+          "Trois accueils épurés et des icônes adaptées à l’apparence",
+          "Les cartes du classement des écoutes, des recommandations intelligentes et de l’accueil classique sont mieux agencées. La sélection se décale moins avec la télécommande. Dans les réglages, choisissez une icône standard pour retrouver le même motif en version claire et sombre."
+        ],
+        "es-MX": [
+          "Tres diseños de Inicio más simples e íconos adaptables",
+          "Las tarjetas de las listas de éxitos, las recomendaciones inteligentes y el inicio clásico son más sencillas. El enfoque se desvía menos al usar el control remoto. Elige un ícono estándar en Ajustes para que alterne entre claro y oscuro sin cambiar de diseño."
+        ],
+        "pt-BR": [
+          "Telas iniciais mais simples e ícones adaptáveis",
+          "Os cartões das mais ouvidas, das recomendações inteligentes e da tela clássica estão mais simples. O foco se desvia menos com o controle remoto. Escolha um ícone padrão nos ajustes para alternar entre as versões clara e escura do mesmo desenho conforme a aparência."
+        ],
+        "ja": [
+          "3種類のホームを整理し、外観に合わせてアイコンを切り替え",
+          "再生ランキング、おすすめ、クラシックのカード配置を整理し、リモコン操作時のフォーカスのずれを軽減しました。設定で通常のアプリアイコンを選ぶと、同じデザインのままライトとダークが外観に合わせて切り替わります。"
+        ],
+        "ko": [
+          "세 가지 홈 구성 간소화 및 화면 모드에 따른 아이콘 변경",
+          "감상 순위, 스마트 추천, 클래식 홈의 카드 배치를 정리하고 리모컨으로 이동할 때 초점이 어긋나는 현상을 줄였습니다. 설정에서 일반 앱 아이콘을 선택하면 같은 디자인이 화면 모드에 맞춰 라이트 또는 다크 버전으로 바뀝니다."
+        ],
+        "ar": [
+          "ثلاث صفحات رئيسية أبسط وأيقونة تتبع المظهر",
+          "بسّطنا ترتيب البطاقات في صفحات الأكثر استماعًا والتوصيات الذكية والصفحة الكلاسيكية، وقلّلنا انزياح التركيز عند التنقّل بجهاز التحكم. اختر أيقونة عادية من الإعدادات ليتبدل تصميمها نفسه بين الألوان الفاتحة والداكنة حسب المظهر."
+        ],
+        "hi": [
+          "तीनों होम पेज सरल हुए और आइकॉन रंगरूप के साथ बदलता है",
+          "सबसे ज़्यादा सुने गए गानों, स्मार्ट सुझावों और क्लासिक होम पेज पर कार्ड का लेआउट सरल हुआ है। रिमोट से नेविगेट करते समय फ़ोकस कम भटकता है। सेटिंग्ज़ में सामान्य आइकॉन चुनने पर उसी डिज़ाइन का हल्का या गहरा रूप सिस्टम के रंगरूप के अनुसार दिखता है।"
+        ],
+        "pl": [
+          "Prostsze ekrany główne i ikony dopasowane do wyglądu",
+          "Uprościliśmy karty w zestawieniu odsłuchów, inteligentnych poleceniach i widoku klasycznym. Zaznaczenie rzadziej się przesuwa przy obsłudze pilotem. Wybierz standardową ikonę w ustawieniach, aby jej jasna i ciemna wersja zmieniały się zgodnie z wyglądem systemu bez zmiany wzoru."
+        ],
+        "ru": [
+          "Три варианта главной страницы стали проще, а значок меняется вместе с темой",
+          "Упрощено расположение карточек на главных страницах с рейтингом прослушиваний, умными рекомендациями и классическим оформлением. При навигации с пульта фокус реже смещается. Выберите обычный значок в настройках, чтобы при смене темы переключались светлая и тёмная версии одного рисунка."
+        ],
+        "uk": [
+          "Три простіші головні сторінки та іконка, що змінюється з оформленням",
+          "Спрощено розташування карток у рейтингу прослуховувань, розумних рекомендаціях і на класичній головній сторінці. Під час навігації пультом фокус рідше зміщується. Виберіть у параметрах звичайну іконку, щоб зі зміною оформлення перемикалися світла й темна версії того самого малюнка."
+        ],
+        "th": [
+          "จัดหน้าแรกทั้งสามแบบให้เรียบง่ายและเปลี่ยนไอคอนตามโหมดสี",
+          "ปรับการจัดวางการ์ดในหน้าแรกแบบอันดับการฟัง คำแนะนำอัจฉริยะ และคลาสสิก ช่วยให้โฟกัสตรงกับการ์ดเมื่อใช้รีโมต เมื่อเลือกไอคอนแอปแบบปกติในการตั้งค่า ไอคอนจะใช้ลายเดิมและสลับสีตามโหมดสว่างหรือมืด"
+        ],
+        "tr": [
+          "Üç ana sayfa sadeleşti, simge görünüme uyum sağlıyor",
+          "En çok dinlenenler, akıllı öneriler ve klasik ana sayfa stillerinde kart düzeni sadeleştirildi. Kumandayla gezinirken odak daha az kayıyor. Ayarlardan normal bir simge seçtiğinizde görünüme göre aynı desenin açık veya koyu sürümü kullanılır."
+        ]
+      }
+    },
+    {
+      "id": "connect",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "通过邀请码申请访问共享节点",
+          "在 Palveni Connect 的「节点共享」中输入邀请码，等待节点主人确认。使用官方服务时，还可以通过配对码关联 Palveni 网站账号。授权撤销或恢复后，音乐源的可用状态会随之更新。"
+        ],
+        "en": [
+          "Request access to a shared node with an invite code",
+          "Enter an invite code in Palveni Connect’s Node Sharing and wait for owner approval. The official service also supports pairing your Palveni website account by code. Music sources reflect revoked or restored access."
+        ],
+        "zh-Hant": [
+          "透過邀請碼申請存取共享節點",
+          "在 Palveni Connect 的「節點共享」中輸入邀請碼，等待節點擁有者確認。使用官方服務時，也可透過配對碼連結 Palveni 網站帳號。存取權撤銷或恢復後，音樂來源的可用狀態會隨之更新。"
+        ],
+        "de": [
+          "Zugriff per Einladungscode anfragen",
+          "Gib den Code in Palveni Connect unter „Knotenfreigabe“ ein und warte auf die Zustimmung des Besitzers. Beim offiziellen Dienst kannst du dein Palveni-Webkonto per Kopplungscode verknüpfen. Die Quellen zeigen an, wenn der Zugriff entfällt oder zurückkehrt."
+        ],
+        "fr": [
+          "Accès par code d’invitation",
+          "Dans « Partage de nœuds » de Palveni Connect, saisissez le code et attendez l’accord du propriétaire. Sur le service officiel, liez votre compte web Palveni par code de jumelage. Les sources reflètent tout retrait ou rétablissement d’accès."
+        ],
+        "es-MX": [
+          "Solicita acceso con un código de invitación",
+          "Ingresa el código en «Compartir nodos» de Palveni Connect y espera la aprobación del propietario. Con el servicio oficial, vincula tu cuenta web de Palveni mediante un código de enlace. Las fuentes reflejan si se revoca o restablece el acceso."
+        ],
+        "pt-BR": [
+          "Peça acesso com um código de convite",
+          "Em “Compartilhamento de nós” do Palveni Connect, insira o código e aguarde a aprovação do proprietário. No serviço oficial, vincule sua conta web do Palveni por código de pareamento. As fontes indicam quando o acesso é revogado ou restaurado."
+        ],
+        "ja": [
+          "招待コードで共有ノードへのアクセスを申請",
+          "Palveni Connectの「ノードの共有」に招待コードを入力し、所有者の承認をお待ちください。公式サービスではペアリングコードでPalveniのウェブサイトのアカウントとも連携できます。アクセス権が取り消されたり復元されたりすると、音楽ソースの利用状況も更新されます。"
+        ],
+        "ko": [
+          "초대 코드로 공유 노드 접근 요청",
+          "Palveni Connect의 ‘노드 공유’에 초대 코드를 입력하고 소유자의 승인을 기다리세요. 공식 서비스에서는 페어링 코드로 Palveni 웹사이트 계정도 연결할 수 있습니다. 권한이 취소되거나 복원되면 음악 소스의 사용 가능 상태도 갱신됩니다."
+        ],
+        "ar": [
+          "اطلب الوصول إلى عقدة مشتركة برمز دعوة",
+          "أدخل رمز الدعوة في «مشاركة العقد» في Palveni Connect وانتظر موافقة مالك العقدة. عند استخدام الخدمة الرسمية يمكنك أيضًا ربط حسابك على موقع Palveni برمز اقتران. تتحدّث حالة توفّر مصدر الموسيقى عند سحب الإذن أو إعادته."
+        ],
+        "hi": [
+          "निमंत्रण कोड से साझा नोड का ऐक्सेस माँगें",
+          "Palveni Connect में “नोड शेयरिंग” खोलें, निमंत्रण कोड डालें और नोड के मालिक की स्वीकृति का इंतज़ार करें। आधिकारिक सेवा पर पेयरिंग कोड से Palveni वेबसाइट का खाता भी जोड़ सकते हैं। अनुमति हटने या बहाल होने पर संगीत स्रोत की उपलब्धता अपडेट होती है।"
+        ],
+        "pl": [
+          "Poproś o dostęp za pomocą kodu zaproszenia",
+          "W sekcji „Udostępnianie węzłów” w Palveni Connect wpisz kod i poczekaj na zgodę właściciela. W oficjalnej usłudze połączysz konto z witryny Palveni kodem parowania. Dostępność źródeł zmienia się po cofnięciu i przywróceniu dostępu."
+        ],
+        "ru": [
+          "Доступ к общему узлу по приглашению",
+          "В разделе «Общий доступ к узлам» в Palveni Connect введите код приглашения и дождитесь одобрения владельца. В официальном сервисе можно привязать аккаунт сайта Palveni по коду сопряжения. Статус источника обновляется при отзыве и возврате доступа."
+        ],
+        "uk": [
+          "Доступ до спільного вузла за запрошенням",
+          "У розділі «Спільний доступ до вузлів» у Palveni Connect введіть код запрошення й дочекайтеся згоди власника. В офіційному сервісі можна прив’язати обліковий запис сайту Palveni кодом сполучення. Стан джерела оновлюється після відкликання чи поновлення доступу."
+        ],
+        "th": [
+          "ขอเข้าถึงโหนดที่แชร์ด้วยรหัสเชิญ",
+          "กรอกรหัสเชิญใน “การแชร์โหนด” ของ Palveni Connect แล้วรอเจ้าของโหนดอนุมัติ หากใช้บริการอย่างเป็นทางการ คุณยังเชื่อมโยงบัญชีเว็บไซต์ Palveni ด้วยรหัสจับคู่ได้ สถานะความพร้อมใช้งานของแหล่งเพลงจะอัปเดตเมื่อสิทธิ์ถูกเพิกถอนหรือคืนให้"
+        ],
+        "tr": [
+          "Davet koduyla ortak düğüme erişim isteyin",
+          "Palveni Connect’te “Düğüm Paylaşımı”na davet kodunu girip sahibinin onayını bekleyin. Resmî hizmette Palveni web hesabınızı eşleme koduyla bağlayabilirsiniz. İzin kaldırılınca veya geri verilince müzik kaynağının durumu güncellenir."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "打开「精简播放控件」，在歌曲信息和歌词页间来回滑动，信息页的按钮应保持原位。若有 Apple Watch，把 Primuse 矩形组件加入表盘，退出手表 App 后在 iPhone 连续切歌再暂停，检查末曲、暂停图标和进度条。若歌名滞后、控件错位或播放页意外收起，请反馈设备型号、系统版本、操作顺序和等待时间。",
+      "en": "In Player Style & Buttons, enable Minimal Playback Controls and swipe between song info and lyrics. The buttons on the info page should stay in place. On Apple Watch, add the rectangular Primuse complication and return to the watch face. Skip several songs on iPhone, then pause. Check the final title, pause icon and progress bar. If the title lags, controls shift or Now Playing collapses unexpectedly, report your device models, OS versions, steps and wait time.",
+      "zh-Hant": "在「播放頁樣式與按鈕」中開啟「精簡播放控制項」，在歌曲資訊與歌詞頁間來回滑動，資訊頁的按鈕應保持原位。若有 Apple Watch，請將 Primuse 矩形複雜功能加入錶面，離開手錶 App 後在 iPhone 連續切歌再暫停，檢查最後一首的歌名、暫停圖像和進度列。若歌名延遲更新、控制項錯位或播放頁意外收合，請回報裝置型號、系統版本、操作順序和等待時間。",
+      "de": "Aktiviere „Reduzierte Wiedergabesteuerung“. Wische zwischen Titelinfos und Liedtext hin und her. Die Tasten der Infos sollten an Ort und Stelle bleiben. Falls vorhanden, füge die rechteckige Primuse-Komplikation zur Apple Watch hinzu. Verlasse die Watch-App, wechsle am iPhone mehrmals den Titel und pausiere. Prüfe letzten Titel, Pausensymbol und Fortschrittsbalken. Melde bei Verzögerung, verschobenen Tasten oder ungewolltem Zuklappen Gerätemodell, Systemversion, Schritte und Wartezeit.",
+      "fr": "Activez « Commandes de lecture simplifiées ». Balayez dans les deux sens entre infos et paroles. Les boutons des infos doivent rester en place. Sur Apple Watch, ajoutez la complication rectangulaire Primuse. Quittez l’app sur la montre, changez de titre plusieurs fois sur l’iPhone et mettez en pause. Vérifiez le dernier titre, l’icône de pause et la progression. Si le titre tarde, les boutons bougent ou le lecteur se réduit seul, précisez le modèle, la version du système, les étapes et le délai.",
+      "es-MX": "Activa «Controles de reproducción simplificados» y desliza entre la información y la letra. Los botones de información deben quedar en su lugar. Si usas Apple Watch, agrega la complicación rectangular de Primuse a la carátula y sal de la app del reloj. Cambia varias veces de canción en el iPhone y pausa. Revisa el último título, el ícono de pausa y la barra de progreso. Si el título tarda, los botones se mueven o el reproductor se minimiza solo, indica modelo, versión del sistema, pasos y tiempo de espera.",
+      "pt-BR": "Ative “Controles de reprodução simplificados” e deslize entre as informações da música e a letra. Os botões da tela de informações devem ficar no lugar. Se usar Apple Watch, adicione a complicação retangular do Primuse ao mostrador e saia do app do relógio. Troque de música várias vezes no iPhone e pause. Confira o último título, o ícone de pausa e a barra de progresso. Se o título atrasar, os botões saírem do lugar ou o player se recolher sozinho, informe modelo, versão do sistema, passos e tempo de espera.",
+      "ja": "「再生画面のスタイルとボタン」で「シンプルな再生コントロール」をオンにして曲情報と歌詞をスワイプで行き来し、曲情報のボタンが元の位置にあることを確認してください。Apple Watchでは文字盤にPrimuseの長方形のコンプリケーションを追加し、時計のアプリを離れてからiPhoneで数曲続けてスキップして一時停止します。最後の曲名、一時停止アイコン、進捗バーを確認し、曲名の更新の遅れ、ボタンのずれ、再生画面が勝手に閉じる現象があれば、機種、OSバージョン、操作手順、待ち時間をお知らせください。",
+      "ko": "‘재생 화면 스타일 및 버튼’에서 ‘간소화된 재생 제어’를 켜고 곡 정보와 가사 화면 사이를 여러 번 쓸어넘겨 정보 화면의 버튼이 제자리에 있는지 확인하세요. Apple Watch가 있으면 시계 페이스에 Primuse 직사각형 컴플리케이션을 추가하고 시계 앱에서 나온 뒤 iPhone에서 여러 곡을 연속으로 넘기고 일시 정지하세요. 마지막 곡 제목, 일시 정지 아이콘, 진행 막대를 확인하세요. 제목 갱신이 늦거나 버튼이 어긋나거나 재생 화면이 저절로 접히면 기기 모델, OS 버전, 조작 순서, 대기 시간을 알려 주세요.",
+      "ar": "فعّل «عناصر تحكم مبسطة للتشغيل» واسحب ذهابًا وإيابًا بين معلومات الأغنية وكلماتها. يجب أن تبقى أزرار المعلومات في أماكنها. إذا كانت لديك Apple Watch، فأضف إضافة Primuse المستطيلة إلى واجهة الساعة ثم غادر تطبيق الساعة. بدّل عدة أغانٍ متتالية على iPhone ثم أوقف التشغيل مؤقتًا وتحقق من الأغنية الأخيرة ورمز الإيقاف المؤقت وشريط التقدم. إذا تأخر العنوان أو تحركت الأزرار أو طُوي المشغّل فجأة، أرسل طراز الجهاز وإصدار النظام وتسلسل الخطوات ومدة الانتظار.",
+      "hi": "“सरल प्लेबैक कंट्रोल” चालू करें। गाने की जानकारी और बोल के बीच कई बार स्वाइप करें। जानकारी वाले बटन अपनी जगह रहने चाहिए। Apple Watch है तो वॉच फ़ेस पर Primuse का आयताकार कॉम्प्लिकेशन जोड़कर घड़ी के ऐप से बाहर आएँ। iPhone पर लगातार गाने बदलें, फिर प्लेबैक रोकें। आख़िरी गाना, पॉज़ आइकॉन और प्रोग्रेस बार जाँचें। शीर्षक देर से दिखे, बटन खिसकें या प्लेयर अचानक सिमटे तो डिवाइस मॉडल, सिस्टम संस्करण, चरणों का क्रम और इंतज़ार का समय बताएँ।",
+      "pl": "Włącz „Uproszczone sterowanie odtwarzaniem” i przesuwaj palcem między informacjami o utworze a tekstem. Przyciski informacji powinny pozostać na miejscu. Jeśli masz Apple Watch, dodaj prostokątną komplikację Primuse do tarczy. Wyjdź z aplikacji na zegarku, zmień kilka razy utwór na iPhonie i wstrzymaj odtwarzanie. Sprawdź ostatni tytuł, ikonę pauzy i pasek postępu. Jeśli tytuł pojawia się z opóźnieniem, przyciski się przesuwają lub odtwarzacz sam się zwija, podaj model, wersję systemu, kroki i czas oczekiwania.",
+      "ru": "Включите «Минимальные элементы управления» и несколько раз смахните от сведений о песне к тексту и обратно. Кнопки в сведениях должны остаться на месте. На Apple Watch добавьте прямоугольное расширение Primuse на циферблат и выйдите из приложения на часах. На iPhone смените несколько треков подряд и нажмите паузу. Проверьте последний трек, значок паузы и полосу прогресса. Если название запаздывает, кнопки смещаются или плеер сам сворачивается, укажите модель устройства, версию системы, шаги и время ожидания.",
+      "uk": "Увімкніть «Спрощені елементи керування відтворенням» й змахніть від відомостей про пісню до тексту й назад. Кнопки у відомостях мають лишитися на місці. На Apple Watch додайте прямокутне доповнення Primuse на циферблат і вийдіть із застосунку на годиннику. На iPhone змініть кілька пісень поспіль і натисніть паузу. Перевірте останню пісню, значок паузи й смужку перебігу. Якщо назва запізнюється, кнопки зміщуються чи програвач сам згортається, вкажіть модель пристрою, версію системи, кроки й час очікування.",
+      "th": "ใน “สไตล์และปุ่มของเครื่องเล่น” ให้เปิด “ตัวควบคุมการเล่นแบบเรียบง่าย” แล้วปัดสลับระหว่างหน้าข้อมูลเพลงกับเนื้อเพลง ปุ่มในหน้าข้อมูลควรอยู่ที่เดิม หากมี Apple Watch ให้เพิ่มกลไกหน้าปัด Primuse แบบสี่เหลี่ยมผืนผ้า ออกจากแอปบนนาฬิกา แล้วข้ามหลายเพลงติดกันบน iPhone และหยุดพัก ตรวจสอบชื่อเพลงสุดท้าย ไอคอนหยุดพัก และแถบความคืบหน้า หากชื่อเพลงอัปเดตช้า ปุ่มเลื่อนผิดตำแหน่ง หรือหน้าเล่นเพลงย่อเอง โปรดแจ้งรุ่นอุปกรณ์ เวอร์ชันระบบ ขั้นตอนที่ทำ และเวลาที่รอ",
+      "tr": "“Sade oynatma kontrolleri”ni açın. Bilgiler ve sözler arasında ileri geri kaydırın. Bilgi sayfasındaki düğmeler yerinde kalmalı. Apple Watch’unuz varsa kadrana dikdörtgen Primuse komplikasyonunu ekleyip saatteki uygulamadan çıkın. iPhone’da peş peşe şarkı değiştirip duraklatın. Son şarkıyı, duraklatma simgesini ve ilerleme çubuğunu kontrol edin. Ad gecikirse, düğmeler kayarsa veya çalar kendiliğinden küçülürse aygıt modelini, sistem sürümünü, adımları ve bekleme süresini bildirin."
+    },
+    "MAC_OS": {
+      "zh-Hans": "在听歌统计图表中切换近 7 天和近 30 天，核对日期和上个周期的数据。给几首测试歌曲批量添加已有标签，重开后检查标签是否保留。播放带长音的逐字歌词，观察高亮是否跟随人声。若统计有误、标签丢失或高亮提前，请反馈系统版本、音乐源、所选日期或播放时间点。",
+      "en": "Switch between the last 7 and 30 days in Listening Stats charts. Check the dates and previous period’s figures. Apply an existing tag to several test songs at once and reopen them to check that it’s saved. Play a song with word-synced lyrics and held notes. Highlighting should follow the vocals. For incorrect stats, missing tags or early highlights, report your macOS version, music source and the selected dates or playback timestamp.",
+      "zh-Hant": "在聆聽統計圖表中切換近 7 天與近 30 天，核對日期和上一期的資料。將已有的標籤批次加入幾首測試歌曲，重新開啟後確認標籤仍在。播放有長音的逐字歌詞，觀察醒目效果是否跟上人聲。若統計有誤、標籤遺失或歌詞提早亮起，請回報系統版本、音樂來源、所選日期或播放時間點。",
+      "de": "Wechsle in der Hörstatistik zwischen den letzten 7 und 30 Tagen. Prüfe die Datumsangaben und die Werte des vorherigen Zeitraums. Weise mehreren Testtiteln gleichzeitig ein vorhandenes Tag zu. Prüfe nach dem erneuten Öffnen, ob es erhalten bleibt. Spiele ein Lied mit langen Tönen ab und achte darauf, ob die wortweise Hervorhebung dem Gesang folgt. Bei falschen Zahlen, fehlenden Tags oder zu früher Hervorhebung nenne bitte Systemversion, Musikquelle und gewählten Zeitraum oder Wiedergabeposition.",
+      "fr": "Dans les statistiques d’écoute, passez des 7 aux 30 derniers jours. Vérifiez les dates et les chiffres de la période précédente. Ajoutez une étiquette existante à plusieurs morceaux à la fois et vérifiez qu’elle reste après réouverture. Écoutez des notes tenues avec les paroles synchronisées mot à mot. Le surlignage doit suivre la voix. Si les chiffres sont faux, si une étiquette disparaît ou si le surlignage est en avance, indiquez la version du système, la source, les dates ou le moment de lecture.",
+      "es-MX": "En las estadísticas de escucha, cambia de los últimos 7 días a los últimos 30. Verifica las fechas y los datos del periodo anterior. Aplica una etiqueta existente a varias canciones de prueba a la vez y comprueba que se conserve al volver a abrir la app. Reproduce una canción con notas largas y letra sincronizada palabra por palabra. El resaltado debe seguir la voz. Si hay cifras erróneas, se pierden etiquetas o el resaltado se adelanta, indica la versión del sistema, la fuente, las fechas o el punto de reproducción.",
+      "pt-BR": "Nos gráficos de escuta, alterne entre os últimos 7 e 30 dias. Confira as datas e os dados do período anterior. Adicione uma etiqueta existente a várias músicas de teste de uma vez e confira se ela permanece ao reabrir o app. Ouça notas longas com a letra sincronizada palavra por palavra. O destaque deve acompanhar a voz. Se os dados estiverem incorretos, alguma etiqueta sumir ou o destaque se adiantar, informe a versão do sistema, a fonte e as datas ou o momento da reprodução.",
+      "ja": "再生統計のグラフで直近7日間と30日間を切り替え、日付と前の期間の数値を確認してください。テスト用の数曲に既存のタグを一括で追加し、開き直しても残るか確認します。歌詞が文字ごとに同期する曲で、伸ばす音にハイライトが合うかもお試しください。集計の誤り、タグの消失、ハイライトの先走りがあれば、OSバージョン、音楽ソース、選択した日付または再生位置をお知らせください。",
+      "ko": "감상 통계 차트에서 최근 7일과 30일을 번갈아 선택해 날짜와 이전 기간의 수치를 확인하세요. 테스트용 곡 몇 개에 기존 태그를 한꺼번에 추가하고 다시 열었을 때도 남아 있는지 확인하세요. 글자별 가사가 있는 곡에서 길게 부르는 음에 맞춰 가사가 강조되는지 살펴보세요. 통계 오류, 태그 누락, 너무 이른 강조 표시가 있으면 OS 버전, 음악 소스, 선택한 날짜나 재생 위치를 알려 주세요.",
+      "ar": "بدّل بين آخر 7 أيام وآخر 30 يومًا في رسوم إحصاءات الاستماع وتحقق من التواريخ وبيانات الفترة السابقة. أضف وسمًا موجودًا إلى عدة أغانٍ تجريبية دفعة واحدة، ثم أعد فتح التطبيق وتأكد من بقاء الوسم. شغّل أغنية بنغمات ممتدة وتمييز كلمة بكلمة ولاحظ توافق التمييز مع الغناء. إذا أخطأت الإحصاءات أو اختفت الوسوم أو سبق التمييز الغناء، أرسل إصدار النظام ومصدر الموسيقى والتواريخ المحددة أو موضع التشغيل.",
+      "hi": "सुनने के आँकड़ों के चार्ट में पिछले 7 और 30 दिनों के बीच बदलें और तारीख़ों व उससे पिछली अवधि के आँकड़ों की जाँच करें। कुछ परीक्षण गानों में एक साथ मौजूदा टैग जोड़ें और ऐप दोबारा खोलकर देखें कि टैग बने हुए हैं। लंबे सुरों और हर शब्द पर हाइलाइट वाले गाने में जाँचें कि हाइलाइट गायन के साथ चलता है। ग़लत आँकड़े, ग़ायब टैग या समय से पहले हाइलाइट दिखे तो सिस्टम का संस्करण, संगीत स्रोत और चुनी तारीख़ें या गाने में उस समय का स्थान बताएँ।",
+      "pl": "Na wykresach odsłuchów przełączaj zakres między ostatnimi 7 i 30 dniami. Sprawdź daty i dane poprzedniego okresu. Dodaj istniejący tag do kilku utworów testowych naraz i sprawdź, czy pozostanie po ponownym otwarciu. Odtwórz utwór z długimi nutami i tekstem synchronizowanym słowo po słowie. Podświetlenie powinno nadążać za głosem. W razie błędnych danych, utraty tagów lub przedwczesnego podświetlenia podaj wersję systemu, źródło muzyki oraz daty lub moment odtwarzania.",
+      "ru": "На графиках прослушиваний переключитесь с последних 7 дней на 30 и обратно. Сверьте даты и данные предыдущего периода. Добавьте существующие теги сразу к нескольким тестовым песням и убедитесь, что они сохранились после повторного открытия приложения. Включите песню с длинными нотами и подсветкой по словам. Проверьте, совпадает ли подсветка с вокалом. Если в статистике есть ошибки, теги пропадают или подсветка спешит, укажите версию системы, источник музыки и выбранные даты или позицию воспроизведения.",
+      "uk": "На діаграмах прослуховувань перемкніться між останніми 7 і 30 днями. Звірте дати й дані за попередній період. Додайте наявні мітки одразу до кількох тестових пісень і перевірте, чи збереглися вони після повторного відкриття застосунку. Увімкніть пісню з довгими нотами й підсвічуванням окремих слів. Перевірте, чи збігається підсвічування з вокалом. Якщо в статистиці є помилки, мітки зникають або підсвічування поспішає, вкажіть версію системи, джерело музики й вибрані дати або позицію відтворення.",
+      "th": "สลับระหว่าง 7 วันและ 30 วันล่าสุดในกราฟสถิติการฟัง ตรวจสอบวันที่และข้อมูลช่วงก่อนหน้า เพิ่มแท็กที่มีอยู่ให้เพลงทดสอบหลายเพลงพร้อมกัน แล้วเปิดใหม่เพื่อดูว่าแท็กยังอยู่หรือไม่ เล่นเพลงที่มีเสียงลากยาวและเนื้อเพลงแบบไฮไลท์ทีละคำ ไฮไลท์ควรตรงกับเสียงร้อง หากสถิติผิด แท็กหาย หรือไฮไลท์เร็วเกินไป โปรดแจ้งเวอร์ชันระบบ แหล่งเพลง และวันที่เลือกหรือเวลาในเพลงที่พบปัญหา",
+      "tr": "Dinleme grafiklerinde son 7 gün ile son 30 gün arasında geçiş yapın. Tarihleri ve önceki dönemin verilerini doğrulayın. Birkaç deneme şarkısına mevcut etiketleri topluca ekleyin. Uygulamayı yeniden açıp etiketlerin korunduğunu kontrol edin. Uzun notaları olan, sözleri sözcük sözcük vurgulanan bir şarkı çalın. Vurgunun vokalle uyumunu izleyin. İstatistikler hatalıysa, etiketler kaybolursa veya vurgu erken gelirse sistem sürümünü, müzik kaynağını ve seçilen tarihleri ya da şarkının hangi saniyesinde olduğunu bildirin."
+    },
+    "TV_OS": {
+      "zh-Hans": "切换三种首页风格，用遥控器在卡片间移动，检查焦点是否跟随选中的卡片。选择一个常规应用图标，切换浅色和深色外观，回到主屏幕确认图案不变、颜色随之切换。若焦点偏移或图标不匹配，请反馈 tvOS 版本、首页风格、图标名称和操作步骤。",
+      "en": "Try all three Home styles. Move between cards with the remote and check that focus follows your selection. Choose a standard app icon, switch between light and dark appearance and return to the Home Screen. The colors should change while the design stays the same. If focus drifts or the icon doesn’t match, report your tvOS version, Home style, icon name and steps.",
+      "zh-Hant": "切換三種首頁風格，用遙控器在卡片間移動，確認焦點跟隨選取的卡片。選擇一般 App 圖像，切換淺色和深色外觀，回到主畫面確認圖案不變、顏色隨之切換。若焦點偏移或圖像與外觀不符，請回報 tvOS 版本、首頁風格、圖像名稱和操作步驟。",
+      "de": "Probiere alle drei Startseiten aus. Wechsle mit der Fernbedienung zwischen den Karten und prüfe, ob der Fokus der Auswahl folgt. Wähle ein reguläres App-Symbol und wechsle zwischen hellem und dunklem Erscheinungsbild. Auf dem Home-Bildschirm sollte sich die Farbe ändern und das Motiv gleich bleiben. Bei versetztem Fokus oder falschem Symbol melde bitte tvOS-Version, Startseitenstil, Symbolname und Schritte.",
+      "fr": "Essayez les trois styles d’accueil. Passez d’une carte à l’autre avec la télécommande et vérifiez que la surbrillance suit la sélection. Choisissez une icône standard, alternez entre les modes clair et sombre et revenez à l’écran d’accueil. La couleur doit changer sans modifier le motif. Si la sélection se décale ou si l’icône ne correspond pas, indiquez la version de tvOS, le style d’accueil, le nom de l’icône et les étapes.",
+      "es-MX": "Prueba los tres estilos de Inicio. Usa el control remoto para moverte entre tarjetas y verifica que el enfoque siga la selección. Elige un ícono estándar y alterna entre los modos claro y oscuro. Vuelve a la pantalla de inicio y confirma que cambie el color y se conserve el diseño. Si el enfoque se desvía o el ícono no corresponde, indica la versión de tvOS, el estilo de Inicio, el nombre del ícono y los pasos.",
+      "pt-BR": "Experimente os três estilos de tela inicial. Passe pelos cartões com o controle remoto e confira se o foco acompanha a seleção. Escolha um ícone padrão, alterne entre as aparências clara e escura e volte à Tela de Início. A cor deve mudar e o desenho deve permanecer. Se o foco se desviar ou o ícone não corresponder, informe a versão do tvOS, o estilo da tela inicial, o nome do ícone e os passos.",
+      "ja": "3種類のホームでリモコンを使ってカード間を移動し、選んだカードにフォーカスが合うか確認してください。通常のアプリアイコンを選び、ライトとダークを切り替えてホーム画面に戻り、同じデザインで色が変わることを確認します。フォーカスがずれる場合やアイコンが外観と合わない場合は、tvOSバージョン、ホームのスタイル、アイコン名、操作手順をお知らせください。",
+      "ko": "세 가지 홈 스타일에서 리모컨으로 카드 사이를 이동하며 선택한 카드에 초점이 맞는지 확인하세요. 일반 앱 아이콘을 선택하고 라이트 모드와 다크 모드를 전환한 후 홈 화면으로 돌아가 디자인은 그대로이고 색상만 바뀌는지 확인하세요. 초점이 어긋나거나 아이콘이 화면 모드와 맞지 않으면 tvOS 버전, 홈 스타일, 아이콘 이름과 조작 순서를 알려 주세요.",
+      "ar": "جرّب الأنماط الثلاثة للصفحة الرئيسية وتنقّل بين البطاقات بجهاز التحكم. تأكد من أن التركيز يتبع البطاقة المحددة. اختر أيقونة تطبيق عادية وبدّل بين المظهرين الفاتح والداكن ثم عد إلى الشاشة الرئيسية. يجب أن يبقى الرسم نفسه وتتغيّر الألوان. إذا انزاح التركيز أو لم تتطابق الأيقونة، أرسل إصدار tvOS ونمط الصفحة الرئيسية واسم الأيقونة والخطوات المتبعة.",
+      "hi": "होम पेज की तीनों शैलियाँ आज़माएँ। रिमोट से कार्ड बदलकर देखें कि फ़ोकस चुने गए कार्ड पर ही रहता है। ऐप का कोई सामान्य आइकॉन चुनें, हल्के और गहरे रंगरूप के बीच बदलें और होम स्क्रीन पर लौटें। डिज़ाइन वही रहना चाहिए और रंग बदलने चाहिए। फ़ोकस खिसके या आइकॉन मेल न खाए तो tvOS का संस्करण, होम पेज की शैली, आइकॉन का नाम और उठाए गए कदम बताएँ।",
+      "pl": "Wypróbuj trzy style ekranu głównego. Przechodź pilotem między kartami i sprawdź, czy zaznaczenie podąża za wyborem. Wybierz standardową ikonę aplikacji i przełącz wygląd między jasnym a ciemnym. Wróć na ekran główny i sprawdź, czy zmienił się kolor, a wzór pozostał ten sam. Jeśli zaznaczenie się przesuwa lub ikona nie pasuje, podaj wersję tvOS, styl ekranu głównego, nazwę ikony i wykonane kroki.",
+      "ru": "Попробуйте все три варианта главной страницы. Перемещайтесь между карточками с пульта и проверяйте, следует ли фокус за выбранной карточкой. Выберите обычный значок приложения, переключитесь между светлым и тёмным оформлением и вернитесь на экран «Домой». Рисунок должен остаться прежним, а цвета измениться. Если фокус смещается или значок не соответствует выбору, укажите версию tvOS, стиль главной страницы, название значка и порядок действий.",
+      "uk": "Спробуйте три стилі головної сторінки. Переміщуйтеся між картками за допомогою пульта й перевірте, чи фокус переходить на вибрану картку. Виберіть звичайну іконку застосунку, перемкніться між світлим і темним оформленням і поверніться на початковий екран. Малюнок має лишитися тим самим, а кольори змінитися. Якщо фокус зміщується або іконка не відповідає вибору, вкажіть версію tvOS, стиль головної сторінки, назву іконки й послідовність дій.",
+      "th": "ลองหน้าแรกทั้งสามแบบ ใช้รีโมตเลื่อนระหว่างการ์ดแล้วตรวจสอบว่าโฟกัสตรงกับการ์ดที่เลือก เลือกไอคอนแอปแบบปกติ สลับระหว่างโหมดสว่างกับโหมดมืด แล้วกลับไปหน้าจอโฮม ไอคอนควรเปลี่ยนสีโดยใช้ลายเดิม หากโฟกัสคลาดเคลื่อนหรือไอคอนไม่ตรงกับโหมดสี โปรดแจ้งเวอร์ชัน tvOS รูปแบบหน้าแรก ชื่อไอคอน และขั้นตอนที่ทำ",
+      "tr": "Üç ana sayfa stilini deneyin. Kumandayla kartlar arasında gezinip odağın seçilen kartı takip ettiğini doğrulayın. Normal bir uygulama simgesi seçin, açık ve koyu görünüm arasında geçiş yapıp Ana Ekran’a dönün. Desen aynı kalmalı, renkler değişmeli. Odak kayarsa veya simge seçiminizle uyuşmazsa tvOS sürümünü, ana sayfa stilini, simgenin adını ve izlediğiniz adımları bildirin."
+    }
+  }
+}
