@@ -28,7 +28,7 @@ extension SearchCollectionRows {
     /// 不存在的行号:换不到行号(不可见、目录里没有)的 id 占着这个位置,物化不出歌,这一行就不画。
     nonisolated static let missingRowid: Int32 = 0
 
-    /// 第 `position` 行(从 0 起)那首。目录那条路上这一页还没到时是 nil(先不画,已排期取那一页,到了重画)。
+    /// 第 `position` 行(从 0 起)那首。目录那条路上这一页还没到时是 nil(先画占位,已排期取那一页,到了重画)。
     func song(at position: Int, id: String, library: MusicLibrary) -> Song? {
         if let rows {
             return rows.item(at: position).flatMap { $0.id == id ? $0 : nil }
@@ -36,6 +36,16 @@ extension SearchCollectionRows {
         // Unobserved: a metadata write elsewhere must not make
         // the page walk every ID of a huge folder again.
         return library.unobservedVisibleSong(id: id)
+    }
+
+    /// `song(at:)` 是 nil 时,第 `position` 行那一页是不是还在从目录取:还在取就先画占位;
+    /// 取完了还没有歌(删掉了、不可见)就不占位,同模型在内存里时那样。
+    func isLoading(at position: Int) -> Bool {
+        rows?.isLoadingItem(at: position) == true
+    }
+
+    func prefetch(visibleRange: Range<Int>) {
+        rows?.prefetch(visibleRange: visibleRange)
     }
 
     /// 按这一页的 id 准备行。读不了目录时不建(行退回按 id 取)。

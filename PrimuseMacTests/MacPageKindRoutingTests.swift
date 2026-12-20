@@ -1,4 +1,5 @@
 import AppKit
+import os
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -800,7 +801,9 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
     func testCatalogListModelPrefetchPopulatesAheadWithoutBumpingLoadedGeneration() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MacListModel-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let catalog = try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
+        defer { catalog.close() }
         let songs = (0..<60).map { i in
             Song(
                 id: String(format: "s-%03d", i),
@@ -816,10 +819,6 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
         _ = try catalog.apply(upserts: songs)
         try catalog.markAuthoritative(minimumSongsContentRevision: try catalog.songsContentRevision())
         let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
-        defer {
-            Task { await host.mirror.stop() }
-            try? FileManager.default.removeItem(at: directory)
-        }
         await host.mirror.waitUntilIdle()
         for _ in 0..<5 { await Task.yield() }
 
@@ -853,6 +852,30 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
         }
         XCTAssertGreaterThan(model.loadedGeneration, baselineGeneration)
         await host.mirror.stop()
+        host.mirror.caughtUpCatalog?.close()
+    }
+
+    func testSongRowDeferredMenuAndLatestAvoidEagerWorkDuringRowBuild() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let song = Song(id: "deferred-1", title: "Deferred Track", fileFormat: .flac, filePath: "/deferred.flac", sourceID: "src-1")
+        library.addSongs([song])
+        await library.waitForCatalogMirror()
+        let observed = OSAllocatedUnfairLock(initialState: false)
+        let resolved = withObservationTracking { SongRowLatest.song(song, library: library) }
+            onChange: { observed.withLock { $0 = true } }
+        XCTAssertEqual(resolved, song)
+        library.visibleSongCollectionRevision &+= 1
+        XCTAssertFalse(observed.withLock { $0 })
+        var evaluations = 0
+        let deferred = SongRowDeferredMenuContent { evaluations += 1; return EmptyView() }
+        XCTAssertEqual(evaluations, 0)
+        _ = deferred.body
+        XCTAssertEqual(evaluations, 1)
+        await library.stopCatalogMirror()
+        library.catalogHost?.mirror.caughtUpCatalog?.close()
     }
 
     private func findDescendant<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {

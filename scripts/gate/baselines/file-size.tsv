@@ -55,7 +55,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	2618
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1439
-Primuse/Services/Sources/SourceManager.swift	18267
+Primuse/Services/Sources/SourceManager.swift	18265
 Primuse/Services/Sources/SourcesStore.swift	1471
 Primuse/Services/Sources/SubsonicSource.swift	4265
 Primuse/Services/Sources/SynologyScanner.swift	1343
@@ -69,7 +69,7 @@ Primuse/Views/Components/CachedArtworkView.swift	2925
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1081
-Primuse/Views/Components/SongRowView.swift	2792
+Primuse/Views/Components/SongRowView.swift	2790
 Primuse/Views/Components/StoredCoverArtView.swift	2285
 Primuse/Views/ContentView.swift	4021
 Primuse/Views/Home/HomeFoldersSection.swift	2377
@@ -80,7 +80,7 @@ Primuse/Views/Home/HomeStartListeningSection.swift	1563
 Primuse/Views/Home/HomeView.swift	5268
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625
-Primuse/Views/Library/AlbumGridView.swift	1115
+Primuse/Views/Library/AlbumGridView.swift	1112
 Primuse/Views/Library/ArtistDetailView.swift	1243
 Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2416
@@ -89,7 +89,7 @@ Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	3300
 Primuse/Views/Library/PlaylistListView.swift	1743
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
-Primuse/Views/Library/SongListView.swift	7176
+Primuse/Views/Library/SongListView.swift	7175
 Primuse/Views/Library/SpokenWordLibraryView.swift	2997
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159

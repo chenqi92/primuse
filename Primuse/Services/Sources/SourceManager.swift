@@ -3966,7 +3966,7 @@ extension SourceManager {
         .appendingPathComponent(audioCacheDirName, isDirectory: true)
 
     /// 歌曲行的观察节点按最近使用留至多 `offlineAudioEntryCapacity` 个:滑过整个大曲库不再每行留一个。
-    /// 屏上的行每次重画都会取一次,被挤掉的是很久没画过的行;它再出现时取到的是新节点和当前状态。
+    /// 屏上的行每次重画都会取一次,被挤掉的是很久没画过的行,状态随观察一起放掉;它再出现时取到新节点并重新探测。
     private static let offlineAudioEntryCapacity = 4_096
 
     private static let offlineSnapshotProbeBatchSize = 1000
@@ -8251,12 +8251,8 @@ extension SourceManager {
             offlineAudioSnapshotEntries[song.id] = entry
             return entry
         }
-        if let entry = offlineAudioSnapshotEntries[song.id] {
-            return entry
-        }
-        let entry = OfflineAudioSnapshotEntry(
-            snapshot: offlineAudioSnapshots[song.id] ?? .notCached
-        )
+        if let entry = offlineAudioSnapshotEntries[song.id] { return entry }
+        let entry = OfflineAudioSnapshotEntry(snapshot: offlineAudioSnapshots[song.id] ?? .notCached)
         offlineAudioSnapshotEntries[song.id] = entry
         return entry
     }
@@ -8268,6 +8264,10 @@ extension SourceManager {
         let keep = Self.offlineAudioEntryCapacity / 2
         let recent = offlineAudioEntryAccess.sorted { $0.value > $1.value }.prefix(keep).map(\.key)
         let retained = Set(recent).union(offlineDownloadingSongIDs)
+        for id in offlineAudioSnapshotEntries.keys where !retained.contains(id) {
+            stopObservingOfflineAudioSong(id)
+            offlineAudioSnapshots[id] = nil
+        }
         offlineAudioSnapshotEntries = offlineAudioSnapshotEntries.filter { retained.contains($0.key) }
         offlineAudioEntryAccess = offlineAudioEntryAccess.filter { retained.contains($0.key) }
     }

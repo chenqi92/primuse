@@ -1,6 +1,10 @@
 import Foundation
 import PrimuseKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+import Vision
+#endif
 import XCTest
 @testable import Primuse
 
@@ -201,6 +205,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
                 _ = cache.orderedSongIDs(in: node, scope: .visible, listCache: SongListCache())
                 try await waitUntil("rows of \(node)") { cache.hasCatalogAnswer(in: node, scope: .visible) }
                 let ids = cache.orderedSongIDs(in: node, scope: .visible, listCache: SongListCache())
+                cache.prefetch(in: node, visibleRange: 0..<ids.count)
                 for (position, id) in ids.enumerated() {
                     try await waitUntil("row \(position) of \(node)") {
                         cache.catalogRowModel(in: node, at: position, id: id) != nil
@@ -414,6 +419,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
 
         let before = try await releaseForReal(library)
         await rows.refresh(ids: ids, library: library)
+        rows.prefetch(visibleRange: 0..<ids.count)
         let paged = try XCTUnwrap(rows.rows, "rows are paged from the catalog")
         for (position, id) in ids.enumerated() {
             let item = await paged.waitForItem(at: position)
@@ -424,4 +430,141 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNil(rows.rows)
         assertNoLoadAndNoArrayRead(library, since: before, "see-all rows while released")
     }
+
+    #if os(iOS)
+    /// 搜索结果里点开的文件夹那一页(400 首):要定位的歌在第 60、150、300 行时,列表滚到那一行。
+    /// 滚动目标在行里面时,懒加载列表找不到还没建出来的行,列表停在顶上。
+    /// 定位走 `initialLocation`,与「定位正在播放」同一条 `SongListLocation.locate` 与 `songLocationReader`。
+    func testSearchFolderPageLocatesSongsFarDownALongFolder() async throws {
+        let prefix = "u9b-see-all-locate"
+        let marked = [60: "Marigold Harbor", 150: "Velvet Comet", 300: "Quiet Orchard"]
+        let songs = Self.longFolder(prefix: prefix, count: 400, titles: marked)
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: songs)
+        await assertShadowMatches(library, "long folder")
+        let result = try searchFolderResult(library, ids: songs.map(\.id))
+        let sources = searchFolderSources(prefix)
+
+        for (row, title) in marked.sorted(by: { $0.key < $1.key }) {
+            let window = try host(searchFolderPage(result, library: library, sources: sources, locating: songs[row].id))
+            defer { unhost(window) }
+            let shown = try await waitForText(title, in: window)
+            XCTAssertTrue(shown, "row \(row): the located song is scrolled on screen")
+            let scroll = try XCTUnwrap(scrollViews(in: window).max { $0.contentSize.height < $1.contentSize.height })
+            XCTAssertGreaterThan(scroll.contentOffset.y + scroll.adjustedContentInset.top, 1_000,
+                                 "row \(row): the list scrolled away from the top")
+        }
+    }
+
+    /// 同一页上删掉一首:那一页重新读完之后这一行不留空位,与没有这首歌的同一页一样高;只有还在读的那一页才占位。
+    func testSearchFolderPageDropsTheRowOfADeletedSong() async throws {
+        let prefix = "u9b-see-all-delete"
+        let songs = Self.longFolder(prefix: prefix, count: 6)
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: songs)
+        await assertShadowMatches(library, "short folder")
+        let deleted = songs[2]
+        let sources = searchFolderSources(prefix)
+
+        let withoutDeleted = try searchFolderResult(library, ids: songs.map(\.id).filter { $0 != deleted.id })
+        let reference = try host(searchFolderPage(withoutDeleted, library: library, sources: sources))
+        let expected = try await settledContentHeight(in: reference)
+        unhost(reference)
+
+        let result = try searchFolderResult(library, ids: songs.map(\.id))
+        let window = try host(searchFolderPage(result, library: library, sources: sources))
+        defer { unhost(window) }
+        let before = try await settledContentHeight(in: window)
+        XCTAssertGreaterThan(before, expected + 20, "the song's row takes room before it is deleted")
+
+        _ = library.deleteSongs([deleted])
+        try await waitUntil("the deleted song's row leaves no gap") { abs(self.contentHeight(in: window) - expected) < 1 }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(contentHeight(in: window), expected, accuracy: 1, "no empty row stays where the deleted song was")
+    }
+
+    private static func longFolder(prefix: String, count: Int, titles: [Int: String] = [:]) -> [Song] {
+        (0..<count).map { row in
+            var song = Song(
+                id: "\(prefix)-row-\(row)", title: titles[row] ?? String(format: "Lantern %03d", row),
+                albumTitle: "Long Folder", artistName: "Ada", trackNumber: row + 1, discNumber: 1, duration: 180,
+                fileFormat: .flac, filePath: String(format: "/Music/Long Folder/%03d.flac", row), sourceID: sourceA
+            )
+            song.dateAdded = Date(timeIntervalSince1970: 1_700_700_000 + Double(row))
+            return song
+        }
+    }
+
+    private func searchFolderResult(_ library: MusicLibrary, ids: [String]) throws -> SearchCollectionResult {
+        let first = try XCTUnwrap(ids.first)
+        let node = try XCTUnwrap(memoryIndex(library).nodeID(containingSongID: first))
+        return SearchCollectionResult(target: .folder(node), title: "Long Folder", detail: "", folderSongIDs: ids)
+    }
+
+    private func searchFolderSources(_ name: String) -> SourcesStore {
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("\(name)-sources"))
+        store.add(MusicSource(id: Self.sourceA, name: "Music", type: .webdav))
+        return store
+    }
+
+    private func searchFolderPage(
+        _ result: SearchCollectionResult, library: MusicLibrary, sources: SourcesStore, locating songID: String? = nil
+    ) -> some View {
+        let services = AppServices.shared
+        return NavigationStack {
+            SearchCollectionDetailView(result: result, initialLocation: songID.map { SongLibraryLocationRequest(songID: $0) })
+        }
+        .environment(library).environment(sources).environment(services.playerService)
+        .environment(services.sourceManager).environment(services.scanService)
+        .environment(services.metadataBackfill).environment(services.scraperService)
+        .environment(services.scraperSettingsStore).environment(services.themeService)
+        .environment(services.batchRemoval).environment(services.musicIntelligence)
+        .environment(services.playbackSettingsStore).environment(services.coverTintProvider)
+        .environment(\.appNavigationMode, .standard)
+    }
+
+    private func scrollViews(in view: UIView) -> [UIScrollView] {
+        var found = view.subviews.flatMap { scrollViews(in: $0) }
+        if let scroll = view as? UIScrollView { found.append(scroll) }
+        return found
+    }
+
+    private func contentHeight(in window: UIWindow) -> CGFloat {
+        window.layoutIfNeeded()
+        return scrollViews(in: window).map(\.contentSize.height).max() ?? 0
+    }
+
+    /// 行从内存那条路换成按页物化、页读完之后,内容高度连续半秒不变。
+    private func settledContentHeight(in window: UIWindow) async throws -> CGFloat {
+        var height: CGFloat = -1
+        var steady = 0
+        let deadline = ContinuousClock.now + .seconds(10)
+        while steady < 5, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            let next = contentHeight(in: window)
+            steady = next > 0 && abs(next - height) < 0.5 ? steady + 1 : 0
+            height = next
+        }
+        XCTAssertEqual(steady, 5, "the page settles")
+        return height
+    }
+
+    /// 窗口此刻画出来的字里有没有 `text`(比较时去掉空白)。
+    private func waitForText(_ text: String, in window: UIWindow, timeout: Duration = .seconds(10)) async throws -> Bool {
+        let wanted = text.filter { !$0.isWhitespace }
+        let deadline = ContinuousClock.now + timeout
+        repeat {
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["en-US"]
+            try VNImageRequestHandler(cgImage: XCTUnwrap(image.cgImage)).perform([request])
+            let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            if recognized.joined().filter({ !$0.isWhitespace }).contains(wanted) { return true }
+            try await Task.sleep(for: .milliseconds(150))
+        } while ContinuousClock.now < deadline
+        return false
+    }
+    #endif
 }

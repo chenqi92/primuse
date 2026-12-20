@@ -280,6 +280,10 @@ struct ReleaseDateCatalogPage: View {
         .padding(.horizontal, horizontalInset)
         .padding(.top, 6)
         .padding(.bottom, 18)
+        .onAppear {
+            let end = min(year.range.upperBound, year.range.lowerBound + 48)
+            model.prefetch(visibleRange: year.range.lowerBound..<end)
+        }
     }
 
     @ViewBuilder

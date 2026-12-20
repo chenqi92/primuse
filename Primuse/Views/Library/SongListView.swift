@@ -6015,7 +6015,10 @@ private struct LibraryFolderSongRow: View {
             }
         }
         .environment(\.defersUncachedRowArtwork, true)
-        .onAppear { folderCache.catalogRows(in: nodeID)?.prefetch(visibleRange: (ordinal - 1)..<ordinal) }
+        .onAppear {
+            guard ordinal > 0, ordinal <= totalCount else { return }
+            folderCache.prefetch(in: nodeID, visibleRange: (ordinal - 1)..<min(totalCount, ordinal + 15))
+        }
     }
 }
 
@@ -6047,12 +6050,8 @@ private struct IOSSongListPositionRow: View {
                ) {
                 #if os(iOS)
                 IOSSongListRow(
-                    model: model,
-                    ordinal: position + 1,
-                    totalCount: cache.positionCount,
-                    selection: selection,
-                    onPlay: onPlay,
-                    isLocated: row.id == locatedSongID
+                    model: model, ordinal: position + 1, totalCount: cache.positionCount,
+                    selection: selection, onPlay: onPlay, isLocated: row.id == locatedSongID
                 )
                     // The structural List identity stays bound to `position`,
                     // while VoiceOver tracks the song currently occupying it.
@@ -6916,7 +6915,7 @@ private struct IOSSongListRow: View {
             }
         }
         .songLocationRow(song.id, assignsScrollID: false, appearance: appearance)
-        .task(id: scenePhase == .active ? song.id : nil) {
+        .task(id: scenePhase == .active && sourcesStore.source(id: song.sourceID)?.type == .local ? song.id : nil) {
             guard scenePhase == .active, sourcesStore.source(id: song.sourceID)?.type == .local else { return }
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             backfill.verifyVisibleLocalFile?(song)

@@ -490,6 +490,53 @@ final class OfflineAudioSnapshotTests: XCTestCase {
         await fixture.manager.deleteLocalCaches(for: [songs[128], fixture.song])?.value
     }
 
+    /// Scrolling past about 4,100 rows evicts an early row: it stops observing its cache path, and the
+    /// state it had is dropped with it. When its caching finishes off screen and the row scrolls back,
+    /// the row probes again and shows the cached song.
+    func testEvictedOfflineAudioEntryShowsCacheThatCompletedWhileOffScreen() async throws {
+        let fixture = try await fixture()
+        var retained = fixture.song
+        retained.id = UUID().uuidString
+        retained.filePath = "/songs/retained-eviction.flac"
+        let retainedURL = fixture.manager.cacheURL(for: retained)
+        let retainedPath = retained.sourceID + "/" + retainedURL.lastPathComponent
+        defer { fixture.manager.deleteLocalCaches(for: [fixture.song, retained]) }
+
+        await fixture.manager.ensureOfflineAudioSnapshot(for: fixture.song)
+        let evictedEntry = fixture.manager.offlineAudioSnapshotEntry(for: fixture.song)
+        XCTAssertFalse(evictedEntry.snapshot.isAvailableLocally)
+
+        for index in 0..<4_100 {
+            let filler = Song(
+                id: "evict-filler-\(index)", title: "Filler \(index)", fileFormat: .flac,
+                filePath: "/songs/evict-filler-\(index).flac", sourceID: fixture.song.sourceID,
+                fileSize: 128
+            )
+            _ = fixture.manager.offlineAudioSnapshotEntry(for: filler)
+        }
+        await fixture.manager.ensureOfflineAudioSnapshot(for: retained)
+        let retainedEntry = fixture.manager.offlineAudioSnapshotEntry(for: retained)
+
+        try Data(repeating: 7, count: 128).write(to: fixture.url)
+        try Data(repeating: 7, count: 128).write(to: retainedURL)
+        await AudioCacheManager.shared.recordAccess(path: fixture.path)
+        await AudioCacheManager.shared.recordAccess(path: retainedPath)
+
+        // The evicted song's path changed first, so its change has been handled by now too.
+        try await waitUntil { retainedEntry.snapshot.isAvailableLocally }
+        XCTAssertFalse(evictedEntry.snapshot.isAvailableLocally, "An evicted row no longer observes cache-path updates")
+
+        // Scrolling back: the row asks for its entry and probes its first snapshot, as SongRowView does.
+        let returningEntry = fixture.manager.offlineAudioSnapshotEntry(for: fixture.song)
+        XCTAssertFalse(returningEntry === evictedEntry, "The early row was evicted")
+        await fixture.manager.ensureOfflineAudioSnapshot(for: fixture.song)
+        XCTAssertTrue(
+            returningEntry.snapshot.isAvailableLocally,
+            "The returning row shows the cache that completed while it was off screen"
+        )
+        XCTAssertTrue(fixture.manager.offlineAudioSnapshot(for: fixture.song).isAvailableLocally)
+    }
+
     private func fixture() async throws -> (manager: SourceManager, song: Song, url: URL, path: String) {
         let source = MusicSource(id: UUID().uuidString, name: "Cache fixture", type: .navidrome)
         let song = Song(id: UUID().uuidString, title: "Cache fixture", fileFormat: .flac,

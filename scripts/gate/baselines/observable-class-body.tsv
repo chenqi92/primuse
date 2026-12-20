@@ -68,7 +68,7 @@ Primuse/Views/Home/HomeView.swift	HomeView.Model	3
 Primuse/Views/Library/LibraryOrganizationViews.swift	LibraryReleaseCategoryIndex	4
 Primuse/Views/Library/LibrarySectionRail.swift	LibrarySectionRailState	13
 Primuse/Views/Library/LibraryView.swift	LibraryStartupPlaybackCoordinator	9
-Primuse/Views/Library/SongListView.swift	SongListLocation	7
+Primuse/Views/Library/SongListView.swift	SongListLocation	6
 Primuse/Views/Library/SongListView.swift	SongListPositionModel	1
 Primuse/Views/Library/SongListView.swift	SongListRowModel	3
 Primuse/Views/Library/SongListView.swift	SongListSortProgressModel	9
