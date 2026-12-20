@@ -1,10 +1,11 @@
 #if os(tvOS)
+import CoreImage.CIFilterBuiltins
 import ImageIO
 import SwiftUI
 import PrimuseKit
 
 extension TVArtworkLoader {
-    static func decodeThumbnail(_ data: Data, maximumPixelSize: Int) async -> CGImage? {
+    static func decodeThumbnail(_ data: Data, maximumPixelSize: Int, homeMainCover: Bool = false) async -> CGImage? {
         let decode = Task.detached(priority: .utility) { () -> CGImage? in
             guard !Task.isCancelled,
                   let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
@@ -14,13 +15,49 @@ extension TVArtworkLoader {
                 kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
                 kCGImageSourceShouldCacheImmediately: true,
             ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  !Task.isCancelled else { return nil }
+            guard homeMainCover else { return image }
+            return TVHomeCoverRenderer.render(image, type: CGImageSourceGetType(source) as String?, limit: maximumPixelSize)
         }
         return await withTaskCancellationHandler {
             await decode.value
         } onCancel: {
             decode.cancel()
         }
+    }
+}
+
+/// 只处理首页主图解码出来的静帧。处理结果沿用解码缓存的内存预算，不写回原图、调色板或磁盘。
+private enum TVHomeCoverRenderer {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func render(_ image: CGImage, type: String?, limit: Int) -> CGImage {
+        let side = max(image.width, image.height)
+        guard side > 0, side < min(1_024, limit), !Task.isCancelled else { return image }
+        let scale = min(2, CGFloat(limit) / CGFloat(side))
+        let source = CIImage(cgImage: image)
+        var input = source.clampedToExtent()
+        if type == "public.jpeg" || type == "public.heic" || type == "org.webmproject.webp" {
+            // 放大前只柔化低对比度的噪点和色块边界，避免给印刷网点和轮廓再加锐化。
+            let filter = CIFilter.noiseReduction()
+            filter.inputImage = input
+            filter.noiseLevel = 0.015
+            filter.sharpness = 0
+            input = filter.outputImage ?? input
+        }
+        // 三次插值的负瓣会在深浅相接处产生亮边。C 取零，B 只保留少量平滑。
+        let resize = CIFilter.bicubicScaleTransform()
+        resize.inputImage = input
+        resize.scale = Float(scale)
+        resize.aspectRatio = 1
+        resize.parameterB = 0.10
+        resize.parameterC = 0
+        let bounds = CGRect(x: 0, y: 0, width: (source.extent.width * scale).rounded(),
+                            height: (source.extent.height * scale).rounded())
+        guard let result = resize.outputImage, !Task.isCancelled else { return image }
+        let color = image.colorSpace?.model == .rgb ? image.colorSpace : CGColorSpace(name: CGColorSpace.sRGB)
+        return context.createCGImage(result, from: bounds, format: .RGBA8, colorSpace: color) ?? image
     }
 }
 

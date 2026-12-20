@@ -16,6 +16,7 @@
 "rising" = "الأسرع صعودًا";
 "longest" = "أطول مدة استماع";
 "play_count" = "%d مرات تشغيل";
+"tv_chart_play_count" = "%d مرات تشغيل";
 "positions_gained" = "صعود %d مراكز";
 "positions_lost" = "هبوط %d مراكز";
 "new_entry" = "جديد";

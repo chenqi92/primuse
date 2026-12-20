@@ -16,6 +16,7 @@
 "rising" = "Maior subida";
 "longest" = "Maior tempo de escuta";
 "play_count" = "%d reproduções";
+"tv_chart_play_count" = "%d reproduções";
 "positions_gained" = "Subiu %d posições";
 "positions_lost" = "Caiu %d posições";
 "new_entry" = "NOVO";

@@ -16,6 +16,7 @@
 "rising" = "Fastest rising";
 "longest" = "Most time listened";
 "play_count" = "%d plays";
+"tv_chart_play_count" = "%d plays";
 "positions_gained" = "Up %d places";
 "positions_lost" = "Down %d places";
 "new_entry" = "NEW";

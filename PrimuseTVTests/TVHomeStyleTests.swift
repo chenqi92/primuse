@@ -65,16 +65,16 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertFalse(TVHomeRotation.canAdvance(count: 6, visible: false, automatic: true, focus: nil))
         XCTAssertFalse(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: false, focus: nil))
         XCTAssertFalse(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: true, focus: "home.play"))
-        XCTAssertTrue(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: true, focus: "home.rotate.next"))
+        XCTAssertTrue(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: true, focus: TVHomeStageFocus.pages))
         XCTAssertTrue(TVHomeRotation.canAdvance(count: 6, visible: true, automatic: true, focus: nil))
     }
 
     func testStageOnlyClaimsItsOwnFocusSoRowsBelowStayReachable() {
-        for id in ["home.play", "home.feature", "home.shuffle", "home.more", "home.rotate.previous", "home.rotate.next"] {
+        for id in ["home.play", "home.feature", "home.more", TVHomeStageFocus.pages] {
             XCTAssertTrue(TVHomeStageFocus.owns(id), id)
         }
         // 「最近播放」下面的流派排、自由画布的「添加」也以 home. 开头，舞台接走它们焦点就移不下去。
-        for id in ["home.genre.rock", "home.genres.all", "home.add", "recent:song-1", "added:play-recent", ""] {
+        for id in ["home.shuffle", "home.rotate.previous", "home.rotate.next", "home.genre.rock", "home.genres.all", "home.add", "recent:song-1", "added:play-recent", ""] {
             XCTAssertFalse(TVHomeStageFocus.owns(id), id)
         }
     }
@@ -189,7 +189,7 @@ final class TVHomeStyleTests: XCTestCase {
                  fileFormat: .flac, filePath: "/1.flac", sourceID: "local"),
             Song(id: "c-2", title: "灯塔", albumTitle: "群岛", artistName: "晴岛", duration: 200,
                  fileFormat: .flac, filePath: "/2.flac", sourceID: "local"),
-            Song(id: "c-3", title: "晚风", albumTitle: "长街", artistName: "蓝色公路", duration: 180,
+            Song(id: "c-3", title: "晚风", albumTitle: "长街", artistName: "蓝色公路", duration: 267,
                  fileFormat: .flac, filePath: "/3.flac", sourceID: "local"),
         ]
         library.addSongs(tracks)
@@ -221,13 +221,55 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(slides.count, 5)
         XCTAssertEqual(slides.prefix(3).map(\.category), [.songs, .albums, .artists])
         XCTAssertEqual(slides[0].title, "潮声")
-        XCTAssertEqual(slides[0].podium.map(\.title), ["潮声", "灯塔", "晚风"])
+        XCTAssertEqual(board.topSongs.prefix(3).map(\.title), ["潮声", "灯塔", "晚风"])
+        let single = try XCTUnwrap(slides.first { $0.category == .songs && $0.ordinal == 3 })
+        XCTAssertEqual(single.metricTokens, [String(format: TVDiscoveryText.string("tv_chart_play_count"), 2), "4:27"])
+        XCTAssertEqual(slides[0].metricTokens.last, "4:00")
+        XCTAssertTrue(slides[1].metricTokens.contains(PMString("ext.tv.minCount", 18)))
+        XCTAssertFalse(slides[2].metricTokens.contains("4:00"))
         XCTAssertEqual(slides[1].title, "北纬")
         XCTAssertEqual(slides[2].title, "海湾乐团")
 
         let secondRank = try XCTUnwrap(board.topSongs.dropFirst().first)
         XCTAssertEqual(board.playableSongIDs(for: .songs, in: store), ["c-1", "c-2", "c-3"])
         XCTAssertEqual(board.playableSongIDs(for: .songs, startingAt: secondRank.id, in: store), ["c-2", "c-3", "c-1"])
+    }
+
+    func testMainCoverOnlyEnlargesSmallImagesAndKeepsComposition() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func artwork(width: Int) throws -> Data {
+            let size = CGSize(width: width, height: width / 2)
+            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor(white: 0.2, alpha: 1).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor(white: 0.8, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: size.width / 2, height: size.height))
+            }
+            return try XCTUnwrap(rendered.jpegData(compressionQuality: 0.65))
+        }
+        let jpeg = try artwork(width: 400)
+        let ordinary = await TVArtworkLoader.decodeThumbnail(jpeg, maximumPixelSize: 1_536)
+        XCTAssertEqual(ordinary?.width, 400)
+        let restored = await TVArtworkLoader.decodeThumbnail(jpeg, maximumPixelSize: 1_536, homeMainCover: true)
+        let output = try XCTUnwrap(restored)
+        XCTAssertEqual(output.width, 800)
+        XCTAssertEqual(output.height, 400)
+        let picture = UIImage(cgImage: output)
+        let left = CGRect(x: 0, y: 0, width: 396, height: 400)
+        let right = CGRect(x: 404, y: 0, width: 396, height: 400)
+        XCTAssertEqual(nonBlackPixelCount(in: picture, rect: left, threshold: 185), 396 * 400)
+        XCTAssertEqual(nonBlackPixelCount(in: picture, rect: right, threshold: 70), 0)
+        // 两侧故意留出明暗余量，以便发现过冲形成的亮边或黑边。
+        XCTAssertEqual(nonBlackPixelCount(in: picture, threshold: 211), 0)
+        XCTAssertEqual(nonBlackPixelCount(in: picture, threshold: 44), 800 * 400)
+        let capped = await TVArtworkLoader.decodeThumbnail(try artwork(width: 900), maximumPixelSize: 1_536, homeMainCover: true)
+        XCTAssertEqual(capped?.width, 1_536)
+        XCTAssertEqual(capped?.height, 768)
+        let original = await TVArtworkLoader.decodeThumbnail(try artwork(width: 1_200), maximumPixelSize: 1_536, homeMainCover: true)
+        XCTAssertEqual(original?.width, 1_200)
+        let invalid = await TVArtworkLoader.decodeThumbnail(Data(), maximumPixelSize: 1_536, homeMainCover: true)
+        XCTAssertNil(invalid)
     }
 
     // MARK: - tvOS UI & Focus Regressions
@@ -254,10 +296,20 @@ final class TVHomeStyleTests: XCTestCase {
         )
         addTeardownBlock { @MainActor in
             store.engine.stop()
+            await library.waitForCatalogMirror()
             await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
             try? FileManager.default.removeItem(at: directory)
         }
         return (directory, defaults, library, store)
+    }
+
+    private final class FocusHost: UIHostingController<AnyView> {
+        weak var target: (any UIFocusItem)?
+        override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+            if let target { return [target] }
+            return super.preferredFocusEnvironments
+        }
     }
 
     @MainActor
@@ -265,8 +317,9 @@ final class TVHomeStyleTests: XCTestCase {
         _ content: Content,
         store: TVStore,
         defaults: UserDefaults,
+        colorScheme: ColorScheme = .dark,
         waitMilliseconds: Int = 500
-    ) async throws -> (window: UIWindow, host: UIHostingController<AnyView>, focusSystem: UIFocusSystem, teardown: () -> Void) {
+    ) async throws -> (window: UIWindow, host: FocusHost, focusSystem: UIFocusSystem, teardown: () -> Void) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -278,9 +331,9 @@ final class TVHomeStyleTests: XCTestCase {
                 .environment(TVThemeState.shared)
                 .environment(TVAppearanceState())
                 .environment(MusicIntelligenceService())
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(colorScheme)
         )
-        let host = UIHostingController(rootView: wrapped)
+        let host = FocusHost(rootView: wrapped)
         window.rootViewController = host
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(waitMilliseconds))
@@ -298,15 +351,19 @@ final class TVHomeStyleTests: XCTestCase {
 
     @MainActor
     private func collectFocusableRects(in root: UIWindow) -> [CGRect] {
+        focusTargets(in: root).map(\.rect)
+    }
+
+    private func focusTargets(in root: UIWindow) -> [(item: any UIFocusItem, rect: CGRect)] {
         var visited = Set<ObjectIdentifier>()
-        var rects: [CGRect] = []
+        var targets: [(any UIFocusItem, CGRect)] = []
         func scan(_ container: any UIFocusItemContainer, depth: Int) {
             guard depth < 14, visited.insert(ObjectIdentifier(container as AnyObject)).inserted else { return }
             for item in container.focusItems(in: CGRect(x: -5000, y: -5000, width: 10000, height: 10000)) {
                 if item.canBecomeFocused {
                     let frame = (item as? UIView).map { $0.convert($0.bounds, to: root) }
                         ?? container.coordinateSpace.convert(item.frame, to: root.coordinateSpace)
-                    rects.append(frame)
+                    targets.append((item, frame))
                 }
                 if let child = item as? any UIFocusItemContainer {
                     scan(child, depth: depth + 1)
@@ -316,7 +373,7 @@ final class TVHomeStyleTests: XCTestCase {
             }
         }
         scan(root, depth: 0)
-        return rects
+        return targets
     }
 
     @MainActor
@@ -333,15 +390,9 @@ final class TVHomeStyleTests: XCTestCase {
         let height = cgImage.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: &bytes,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return 0 }
+        guard let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         let scale = image.scale
@@ -366,24 +417,19 @@ final class TVHomeStyleTests: XCTestCase {
         return count
     }
 
-    @MainActor
-    func testDiscoveryCollageButtonsClippedToCardGeometryAndBackdropHidesPlaceholder() async throws {
+    func testDiscoveryPreviewAvoidsFirstCoverAndKeepsThreeCardsAndNoBackdropPlaceholder() async throws {
         let env = try await makeTestEnvironment()
         let songs = (0..<5).map { i in
-            Song(id: "mix-\(i)", title: "Song \(i)", albumTitle: "Album \(i)", artistName: "Artist \(i)",
+            Song(id: UUID().uuidString, title: "Song \(i)", albumTitle: "Album \(i)", artistName: "Artist \(i)",
                  duration: 200, fileFormat: .flac, filePath: "/m\(i).flac", sourceID: "local")
         }
         env.library.addSongs(songs)
         await env.library.waitForPendingIndex()
 
-        let squareImage = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { ctx in
-            UIColor.systemPink.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
-        }
-        if let png = squareImage.pngData() {
-            for i in 0..<2 {
-                _ = await MetadataAssetStore.shared.cacheCover(png, forSongID: "mix-\(i)")
-            }
+        let cover = try XCTUnwrap(UIImage(named: "TVHomeCharts")?.jpegData(compressionQuality: 0.7))
+        for song in songs.prefix(2) {
+            _ = await MetadataAssetStore.shared.cacheCover(cover, forSongID: song.id)
+            addTeardownBlock { await MetadataAssetStore.shared.invalidateCoverCache(forSongID: song.id) }
         }
 
         let albums = Array(env.store.albums.prefix(5))
@@ -393,15 +439,13 @@ final class TVHomeStyleTests: XCTestCase {
 
         struct MixHost: View {
             let items: [TVHomeMixItem]
+            var classic = false
             @FocusState var focus: String?
             var body: some View {
                 TVHomeDiscoveryMix(
                     expanded: false,
                     links: TVHomeLinks(focus: $focus, open: { _, _ in }, album: { _, _ in }, player: {}),
-                    items: items,
-                    scene: .automatic,
-                    chooseScene: { _ in },
-                    summary: nil
+                    items: items, scene: .automatic, chooseScene: { _ in }, summary: nil, classic: classic
                 )
                 .padding(.horizontal, TVSpace.pageH)
                 .frame(width: 1920, height: 1080, alignment: .topLeading)
@@ -413,18 +457,37 @@ final class TVHomeStyleTests: XCTestCase {
         defer { mixWindow.teardown() }
 
         let rects = collectFocusableRects(in: mixWindow.window)
-        let prominentCards = rects.filter { $0.width > 800 }
-        let quadCards = rects.filter { (400...450).contains($0.width) }
-        XCTAssertEqual(prominentCards.count, 1, "rects=\(rects)")
-        XCTAssertEqual(quadCards.count, 4, "rects=\(rects)")
+        let header = rects.filter { $0.height >= 64 && $0.height <= 80 }
+        XCTAssertEqual(header.count, 2, "Expected the scene picker and See All in the header")
+        let cards = rects.filter { $0.height > 160 }.sorted { $0.minX < $1.minX }
+        XCTAssertEqual(cards.count, 3, "rects=\(rects)")
+        let first = try XCTUnwrap(cards.first)
+        XCTAssertGreaterThan(first.width, 500)
+        for (left, right) in zip(cards, cards.dropFirst()) {
+            XCTAssertEqual(left.width, right.width, accuracy: 2)
+            XCTAssertEqual(left.midY, right.midY, accuracy: 2)
+            XCTAssertGreaterThan(right.minX - left.maxX, left.width * 0.025)
+        }
+        let preview = TVHomeMixItem.preview(mixItems, firstCoverID: albums.first?.id)
+        XCTAssertEqual(preview.map(\.id), mixItems.dropFirst().prefix(3).map(\.id))
+        let lone = [try XCTUnwrap(mixItems.first)]
+        XCTAssertEqual(TVHomeMixItem.preview(lone, firstCoverID: albums.first?.id).map(\.id), lone.map(\.id))
 
-        let prominent = try XCTUnwrap(prominentCards.first)
-        XCTAssertEqual(prominent.width, 870, accuracy: 2, "rects=\(rects)")
-        XCTAssertEqual(prominent.height, 412, accuracy: 2, "rects=\(rects)")
-        for card in quadCards {
-            XCTAssertEqual(card.width, 425, accuracy: 2, "rects=\(rects)")
-            XCTAssertEqual(card.height, 196, accuracy: 2, "rects=\(rects)")
-            XCTAssertFalse(prominent.intersects(card), "prominent=\(prominent) overlaps quad=\(card)")
+        let mixed = [TVHomeMixItem.song(try XCTUnwrap(env.store.song(songs[0].id)), "Reason")] + mixItems
+        let classic = try await hostInWindow(MixHost(items: mixed, classic: true), store: env.store, defaults: env.defaults)
+        defer { classic.teardown() }
+        let shown = focusTargets(in: classic.window).filter { classic.window.bounds.contains($0.rect) }
+        XCTAssertEqual(shown.filter { (64...80).contains($0.rect.height) }.count, 2)
+        let row = shown.filter { $0.rect.height >= 155 }.sorted { $0.rect.minX < $1.rect.minX }
+        XCTAssertEqual(row.count, 4)
+        for card in row.suffix(2).reversed() {
+            classic.host.target = card.item
+            classic.focusSystem.requestFocusUpdate(to: classic.host)
+            classic.focusSystem.updateFocusIfNeeded()
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertTrue(classic.focusSystem.focusedItem === card.item)
+            let current = try XCTUnwrap(focusTargets(in: classic.window).first { $0.item === card.item })
+            XCTAssertEqual(current.rect.midX, card.rect.midX, accuracy: 2)
         }
 
         // Coverless backdrop (`showsPlaceholder: false`) must not draw a `music.note` placeholder on black.
@@ -440,40 +503,274 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertEqual(nonBlackPixelCount(in: rendered), 0, "coverless backdrop with showsPlaceholder=false rendered visible placeholder pixels")
     }
 
-    @MainActor
-    func testSpotlightRecommendationsSingleActionRowAndSingleScenePicker() async throws {
+    private func attach(_ image: UIImage, named name: String) {
+        let shot = XCTAttachment(image: image)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func homeWithBar(_ memory: TVHomeBrowseMemory, history: TVListeningHistory = .init()) -> some View {
+        ZStack(alignment: .top) {
+            TVHomeView(browseMemory: memory)
+                .modifier(TVTabBarClearance(item: .home))
+                .environment(\.tvListeningHistory, history)
+            TVTabBar(active: .home, onSelect: { _ in }, onContentDown: { _ in }, focusRequest: 0,
+                     onFocusChanged: { _ in }, onSettings: {})
+        }
+        .environment(\.scenePhase, .active)
+    }
+
+    func testChartHomeKeepsThreeEqualCardsAndOnePagerFocusBelowActions() async throws {
         let env = try await makeTestEnvironment()
-        let songs = (0..<6).map { i in
-            Song(id: "sp-\(i)", title: "Track \(i)", albumTitle: "Album \(i)", artistName: "Artist \(i)",
-                 duration: 210, fileFormat: .flac, filePath: "/s\(i).flac", sourceID: "local")
+        env.defaults.set(TVHomeStyle.charts.rawValue, forKey: TVHomeStyle.storageKey)
+        let sample = try XCTUnwrap(UIImage(named: "TVHomeCharts"))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let tile = UIGraphicsImageRenderer(size: CGSize(width: 620, height: 620), format: format).image { _ in
+            sample.draw(in: CGRect(x: -626, y: -2, width: 1_248, height: 1_248))
+        }
+        let data = try XCTUnwrap(tile.jpegData(compressionQuality: 0.78))
+        let ledger = try ListeningLedger(path: "")
+        let titles = ["潮声", "北纬三十度以南的夏天", "夜航星"]
+        let artists = ["海湾乐团", "晴岛", "蓝色公路"]
+        let albums = ["群岛", "回声与海", "午夜电台"]
+        let songs = titles.indices.map { i in
+            Song(id: UUID().uuidString, title: titles[i], albumTitle: albums[i], artistName: artists[i],
+                 duration: 267, fileFormat: .flac, filePath: "/chart-\(i).flac", sourceID: "local")
         }
         env.library.addSongs(songs)
         await env.library.waitForPendingIndex()
-        for i in 0..<3 {
-            env.library.updateLibraryReview(for: .song(songs[i].id), rating: 5 - i, comment: "")
+        for (index, song) in songs.enumerated() {
+            let id = song.id
+            let stored = await MetadataAssetStore.shared.cacheCover(data, forSongID: id)
+            XCTAssertTrue(stored)
+            addTeardownBlock { await MetadataAssetStore.shared.invalidateCoverCache(forSongID: id) }
+            let plays = (0..<[27, 14, 9][index]).map { number in
+                ListeningLedger.Play(
+                    songID: id, title: titles[index], artist: artists[index], album: albums[index],
+                    playedAt: Date.now.addingTimeInterval(-Double(60 + number * 300 + index)), listenedSec: 250, sourceID: "local")
+            }
+            _ = try ledger.insert(plays)
         }
-
-        env.defaults.set(TVHomeStyle.recommendations.rawValue, forKey: TVHomeStyle.storageKey)
-        let memory = TVHomeBrowseMemory()
-        memory.recommendationCandidates = Array(songs.prefix(4))
-
-        let home = TVHomeView(browseMemory: memory)
-        let hosted = try await hostInWindow(home, store: env.store, defaults: env.defaults, waitMilliseconds: 700)
-        defer { hosted.teardown() }
-
-        let rects = collectFocusableRects(in: hosted.window)
-        // Spotlight action row buttons (`Play`, `Charts`, `Shuffle`, `More`) sit at `y in 330...520`, height `68...76`
-        // (`rotationBar` buttons below them have `54×54` size). All 4 must fit on one row with zero wrapped `More`.
-        let spotlightActions = rects.filter { $0.minX < 960 && (330...520).contains($0.midY) && $0.height >= 64 }
-        XCTAssertEqual(spotlightActions.count, 4, "Expected 4 Spotlight action buttons (no duplicate scene picker): \(spotlightActions) all=\(rects)")
-        let midYs = spotlightActions.map { $0.midY }
-        if let minY = midYs.min(), let maxY = midYs.max() {
-            XCTAssertLessThan(maxY - minY, 6, "Spotlight actions wrapped onto multiple rows: \(spotlightActions)")
+        for scheme in [ColorScheme.dark, .light] {
+            if scheme == .light { try await Task.sleep(for: .milliseconds(180)) }
+            let memory = TVHomeBrowseMemory()
+            memory.chartsBoard.selectPeriod(.all)
+            let home = homeWithBar(memory, history: TVListeningHistory(ledger: ledger))
+            let hosted = try await hostInWindow(home, store: env.store, defaults: env.defaults,
+                                                colorScheme: scheme, waitMilliseconds: 1_100)
+            defer { hosted.teardown() }
+            let hero = CGRect(x: 1160, y: 210, width: 580, height: 340)
+            func hasArtwork(_ screenshot: UIImage) -> Bool {
+                let bright = nonBlackPixelCount(in: screenshot, rect: hero, threshold: 175)
+                let pixels = hero.width * hero.height * screenshot.scale * screenshot.scale
+                return (0.025...0.94).contains(CGFloat(bright) / pixels)
+            }
+            var screenshot = renderImage(of: hosted.host.view)
+            for _ in 0..<6 {
+                if hasArtwork(screenshot) { break }
+                try await Task.sleep(for: .milliseconds(250))
+                screenshot = renderImage(of: hosted.host.view)
+            }
+            attach(screenshot, named: scheme == .dark ? "ChartsDark" : "ChartsLight")
+            XCTAssertTrue(hasArtwork(screenshot))
+            // 焦点进入榜单后页面会自动上滚，只有位于页首时主封面才在固定的取样区。
+            if scheme == .dark {
+                hosted.host.traitOverrides.accessibilityContrast = .high
+                try await Task.sleep(for: .milliseconds(350))
+                XCTAssertTrue(hasArtwork(renderImage(of: hosted.host.view)))
+            }
+            let targets = focusTargets(in: hosted.window)
+            let rects = targets.map(\.rect)
+            let cards = rects.filter { $0.width > 400 && $0.height > 120 && $0.minY < 1080 }.sorted { $0.minX < $1.minX }
+            XCTAssertEqual(cards.count, 3, "rects=\(rects)")
+            guard cards.count == 3 else { continue }
+            let rtl = hosted.host.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let topButtons = rects.filter { $0.maxY < 200 }
+            if rtl {
+                XCTAssertEqual(try XCTUnwrap(topButtons.map(\.minX).min()), cards[0].minX, accuracy: 2)
+            } else {
+                XCTAssertEqual(try XCTUnwrap(topButtons.map(\.maxX).max()), cards[2].maxX, accuracy: 2)
+            }
+            if scheme == .dark {
+                let logoX = rtl ? cards[2].maxX - 50 : cards[0].minX
+                let logo = CGRect(x: logoX, y: try XCTUnwrap(topButtons.first).midY - 25, width: 50, height: 50)
+                XCTAssertGreaterThan(nonBlackPixelCount(in: screenshot, rect: logo, threshold: 105), 60)
+            }
+            for card in cards {
+                XCTAssertEqual(card.width, cards[0].width, accuracy: 2)
+                XCTAssertEqual(card.midY, cards[0].midY, accuracy: 2)
+                XCTAssertLessThanOrEqual(card.maxY, hosted.window.bounds.maxY)
+            }
+            let controls = rects.filter { $0.minY > 300 && $0.maxY < cards[0].minY && $0.height < 60 }
+            XCTAssertEqual(controls.count, 1, "rects=\(rects)")
+            guard scheme == .dark, let pager = controls.first else { continue }
+            for rect in [pager, cards[1]] {
+                let item = try XCTUnwrap(targets.first { $0.rect == rect }?.item)
+                hosted.host.target = item
+                hosted.host.setNeedsFocusUpdate()
+                hosted.focusSystem.requestFocusUpdate(to: hosted.host)
+                hosted.focusSystem.updateFocusIfNeeded()
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertTrue(hosted.focusSystem.focusedItem === item, "Expected focus at \(rect)")
+            }
+            // 焦点先落到卡片，滚动和顶栏渐变随后结束。等几何位置稳定再采样。
+            var lastY: CGFloat?
+            var stableFrames = 0
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(100))
+                let focused = hosted.focusSystem.focusedItem
+                guard let y = focusTargets(in: hosted.window).first(where: { $0.item === focused })?.rect.midY else { continue }
+                stableFrames = lastY.map { abs($0 - y) < 1 } == true ? stableFrames + 1 : 0
+                if stableFrames >= 3 { break }
+                lastY = y
+            }
+            let highContrast = renderImage(of: hosted.host.view)
+            attach(highContrast, named: "ChartsContrast")
+            let visibleCards = collectFocusableRects(in: hosted.window).filter {
+                $0.width > 400 && $0.height > 120 && $0.intersects(hosted.window.bounds)
+            }
+            XCTAssertEqual(visibleCards.count, 3)
+            for card in visibleCards {
+                let artX = rtl ? card.minX + 20 : card.maxX - 130
+                let area = CGRect(x: artX, y: card.midY - 70, width: 110, height: 140)
+                let ink = nonBlackPixelCount(in: highContrast, rect: area, threshold: 64)
+                XCTAssertGreaterThan(ink, 300, "Missing chart texture at \(area)")
+            }
+            let selected = try XCTUnwrap(hosted.focusSystem.focusedItem)
+            hosted.host.traitOverrides.accessibilityContrast = .normal
+            try await Task.sleep(for: .milliseconds(450))
+            XCTAssertTrue(hosted.focusSystem.focusedItem === selected)
+            let glass = renderImage(of: hosted.host.view)
+            attach(glass, named: "ChartsFocused")
+            let frame = try XCTUnwrap(focusTargets(in: hosted.window).first { $0.item === selected }?.rect)
+            let edge = CGRect(x: frame.minX + 40, y: frame.minY - 9, width: frame.width - 80, height: 18)
+            let rim = nonBlackPixelCount(in: glass, rect: edge, threshold: 190)
+            XCTAssertGreaterThan(CGFloat(rim), edge.width * glass.scale * glass.scale, "Missing focus ring at \(frame)")
         }
+    }
 
-        // `智能推荐` retains the single scene picker control below Spotlight (`y in 560...760`).
-        let discoveryHeaderPickers = rects.filter { (560...760).contains($0.midY) && $0.height >= 64 }
-        XCTAssertEqual(discoveryHeaderPickers.count, 1, "Expected 1 scene picker in Smart Recommendations header: \(discoveryHeaderPickers) all=\(rects)")
+    func testClassicAndRecommendedHomeAlignment() async throws {
+        let env = try await makeTestEnvironment()
+        #if targetEnvironment(simulator)
+        typealias AXSetter = @convention(c) (Bool) -> Void
+        let lib = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        defer { dlclose(lib) }
+        var setters: [AXSetter] = []
+        for name in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
+            setters.append(unsafeBitCast(try XCTUnwrap(dlsym(lib, name)), to: AXSetter.self))
+        }
+        setters.forEach { $0(true) }
+        defer { setters.forEach { $0(false) } }
+        #endif
+        let samples = try ["TVHomeCharts", "TVHomeSample"].map { try XCTUnwrap(UIImage(named: $0)) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 620, height: 620), format: format)
+        let albums = ["群岛", "回声与海", "午夜电台", "月色来信", "雨的形状", "山谷与风", "日落之前", "旧时光"]
+        let artists = ["海湾乐团", "晴岛", "蓝色公路", "南枝", "拾音社", "林夏", "西洲", "北岸乐团"]
+        let songs = (0..<16).map { i in
+            Song(id: UUID().uuidString, title: "\(albums[i % 8]) · \(i / 8 + 1)", albumTitle: albums[i % 8],
+                 artistName: artists[i % 8], duration: 267, fileFormat: .flac, filePath: "/home-\(i).flac", sourceID: "local")
+        }
+        env.library.addSongs(songs)
+        await env.library.waitForPendingIndex()
+        for (i, song) in songs.enumerated() {
+            let id = song.id
+            let tile = renderer.image { _ in
+                samples[i % 8 / 4].draw(in: CGRect(x: -2 - 624 * (i % 2), y: -2 - 624 * (i / 2 % 2),
+                                                   width: 1_248, height: 1_248))
+            }
+            let data = try XCTUnwrap(tile.jpegData(compressionQuality: 0.8))
+            _ = await MetadataAssetStore.shared.cacheCover(data, forSongID: id)
+            addTeardownBlock { await MetadataAssetStore.shared.invalidateCoverCache(forSongID: id) }
+            if i < 3 { env.library.updateLibraryReview(for: .song(id), rating: 5 - i, comment: "") }
+        }
+        for style in [TVHomeStyle.recommendations, .classic] {
+            env.defaults.set(style.rawValue, forKey: TVHomeStyle.storageKey)
+            let name = style == .classic ? "Classic" : "Smart"
+            for scheme in [ColorScheme.dark, .light] {
+                if scheme == .light { try await Task.sleep(for: .milliseconds(180)) }
+                let memory = TVHomeBrowseMemory()
+                memory.recommendationCandidates = Array(songs.prefix(4))
+                let home = homeWithBar(memory)
+                let hosted = try await hostInWindow(home, store: env.store, defaults: env.defaults,
+                                                    colorScheme: scheme, waitMilliseconds: 1_100)
+                defer { hosted.teardown() }
+                attach(renderImage(of: hosted.host.view), named: name + (scheme == .dark ? "Dark" : "Light"))
+                if style == .recommendations { XCTAssertEqual(TVHomeTopChrome.shared.stageAtTop, true) }
+                let targets = focusTargets(in: hosted.window).filter { $0.rect.intersects(hosted.window.bounds) }
+                let rtl = hosted.host.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                let nav = targets.map(\.rect).filter { $0.minY < 160 }
+                let controls = targets.map(\.rect).filter { $0.minY > 165 && (64...80).contains($0.height) }
+                let actions = controls.filter { $0.minY > 300 && $0.minY < 700 }
+                XCTAssertEqual(actions.count, 3, "actions=\(actions)")
+                XCTAssertEqual(try XCTUnwrap(actions.first).midY, try XCTUnwrap(actions.last).midY, accuracy: 4)
+                if rtl {
+                    XCTAssertEqual(try XCTUnwrap(controls.map(\.minX).min()), try XCTUnwrap(nav.map(\.minX).min()), accuracy: 2)
+                } else {
+                    XCTAssertEqual(try XCTUnwrap(controls.map(\.maxX).max()), try XCTUnwrap(nav.map(\.maxX).max()), accuracy: 2)
+                }
+                let cards = targets.filter { $0.rect.height > 155 && hosted.window.bounds.contains($0.rect) }
+                    .sorted { $0.rect.minX < $1.rect.minX }
+                let firstCard = try XCTUnwrap(cards.first)
+                XCTAssertEqual(firstCard.rect.minX, TVSpace.pageH, accuracy: 2)
+                XCTAssertEqual(cards.count, style == .classic ? 4 : 3, "rects=\(targets.map(\.rect))")
+                XCTAssertEqual(cards.last?.rect.maxX ?? 0, hosted.window.bounds.maxX - TVSpace.pageH, accuracy: 2)
+                guard scheme == .dark else { continue }
+                let target = try XCTUnwrap(cards.dropFirst().first?.item)
+                hosted.host.target = target
+                hosted.host.setNeedsFocusUpdate()
+                hosted.focusSystem.requestFocusUpdate(to: hosted.host)
+                hosted.focusSystem.updateFocusIfNeeded()
+                try await Task.sleep(for: .milliseconds(650))
+                XCTAssertTrue(hosted.focusSystem.focusedItem === target)
+                hosted.host.target = nil
+                attach(renderImage(of: hosted.host.view), named: name + "Focused")
+                #if targetEnvironment(simulator)
+                guard style == .recommendations else { continue }
+                let preview = TVHomeMixItem.preview(memory.cachedMixItems, firstCoverID: memory.cachedRecAlbumIDs.first)
+                let middle = try XCTUnwrap(preview.dropFirst().first)
+                guard let button = homeButton(in: hosted.window, id: "tv.home." + middle.id) else {
+                    XCTFail("Missing recommendation button for \(middle.title)")
+                    continue
+                }
+                guard button.accessibilityActivate() else { XCTFail("Could not open album"); continue }
+                try await Task.sleep(for: .milliseconds(850))
+                XCTAssertEqual(memory.cardID, middle.id)
+                let detail = try XCTUnwrap(hosted.host.presentedViewController)
+                detail.dismiss(animated: false)
+                try await Task.sleep(for: .milliseconds(650))
+                XCTAssertNil(hosted.host.presentedViewController)
+                XCTAssertTrue(hosted.focusSystem.focusedItem === target)
+                #endif
+            }
+        }
+    }
+
+    private func homeButton(in root: NSObject, id: String) -> NSObject? {
+        var visited: Set<ObjectIdentifier> = []
+        func find(_ node: NSObject) -> NSObject? {
+            guard visited.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if node.responds(to: NSSelectorFromString("accessibilityIdentifier")),
+               let identifier = node.value(forKey: "accessibilityIdentifier") as? String {
+                if identifier == id { return node }
+            }
+            let count = node.accessibilityElementCount()
+            if (1..<2_000).contains(count) {
+                for index in 0..<count {
+                    if let child = node.accessibilityElement(at: index) as? NSObject, let hit = find(child) { return hit }
+                }
+            }
+            if let view = node as? UIView {
+                for child in view.subviews where !child.isHidden {
+                    if let hit = find(child) { return hit }
+                }
+            }
+            return nil
+        }
+        return find(root)
     }
 
     @MainActor

@@ -25,24 +25,24 @@ enum TVHomeRotation {
     }
 
     static func canAdvance(count: Int, visible: Bool, automatic: Bool, focus: String?) -> Bool {
-        count > 1 && visible && automatic && (focus == nil || focus?.hasPrefix(TVHomeStageFocus.rotatePrefix) == true)
+        count > 1 && visible && automatic && (focus == nil || focus == TVHomeStageFocus.pages)
     }
 }
 
 /// 主舞台自己那几颗按钮的焦点编号。从舞台上打开的页关掉时，首页把记住的编号写进外层焦点，舞台只接走这几个。
 /// 流派卡片、自由画布的「添加」也以 `home.` 开头：接走它们会把焦点从那一排拽回来，在「最近播放」下面就移不下去。
 enum TVHomeStageFocus {
-    static let rotatePrefix = "home.rotate."
-    private static let buttons: Set<String> = ["home.play", "home.feature", "home.shuffle", "home.more"]
+    static let pages = "home.rotate.pages"
+    private static let buttons: Set<String> = ["home.play", "home.feature", "home.more"]
 
     static func owns(_ id: String) -> Bool {
-        buttons.contains(id) || id.hasPrefix(rotatePrefix)
+        buttons.contains(id) || id == pages
     }
 }
 
 /// 双模式无边框全出血主舞台：
-/// - `recommendations`（智能推荐优先）：无边框三联拼贴海报画境 + 衬线音乐策展排版 + 实时场景切换；
-/// - `charts`（听歌榜优先）：无边框榜首巨幕海报 + 建筑感巨型名次雕塑字 + 右侧实时三甲领奖台连拼。
+/// - `recommendations`（智能推荐优先）：单张封面、推荐理由和播放入口；
+/// - `charts`（听歌榜优先）：封面海报、名次和播放统计。
 struct TVHomeSpotlight: View {
     let snapshot: TVHomeHeroSnapshot
     let style: TVHomeStyle
@@ -50,9 +50,7 @@ struct TVHomeSpotlight: View {
     var chartsBoard: TVHomeChartsBoard? = nil
     var recommendedAlbumIDs: [String] = []
     var recommendedReasons: [String: String] = [:]
-    var mixCompanions: [TVHomeMixItem] = []
     var scene: AIRecommendationScene? = nil
-    var chooseScene: ((AIRecommendationScene) -> Void)? = nil
     var onPaletteChange: ((Color, Color) -> Void)? = nil
     /// 舞台之外往上、往下还有多少屏幕：背景一层（`TVHomeStageBackdrop`）铺满整屏高、钉在屏幕上，
     /// 文字和按钮照旧排在舞台里。外面的纵向滚动不裁边（`scrollClipDisabled`），不然伸出去的部分被裁掉。
@@ -62,6 +60,7 @@ struct TVHomeSpotlight: View {
     @Environment(\.tvHomeCanRotate) private var enabled
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("primuse.tv.homeAutoRotate.v1") private var autoRotate = true
@@ -70,7 +69,6 @@ struct TVHomeSpotlight: View {
     @State private var selectedChartSlideID: String?
     @State private var visible = false
     @State private var pendingMedley: [String]?
-    @State private var anchor = Date.now
     @FocusState private var menuFocused: Bool
     @FocusState private var stageFocus: String?
     @Namespace private var spotlightScope
@@ -112,7 +110,7 @@ struct TVHomeSpotlight: View {
         }
     }
 
-    // MARK: - 智能推荐优先：无边框三联拼贴画境主舞台
+    // MARK: - 智能推荐优先
 
     private var recommendationsStageBody: some View {
         let candidates = recommendationIDs
@@ -137,7 +135,7 @@ struct TVHomeSpotlight: View {
         let reason = recommendedReasons[album.id]
             ?? pick?.reason.text
             ?? (album.id == snapshot.hero.id ? snapshot.reason : nil)
-        let companions = companionArtworks(excluding: album.id, candidates: candidates, after: index)
+        let song = album.id == snapshot.hero.id ? snapshot.heroSong : nil
         let specs = recommendationSpecs(album: album, selection: resolvedSelection)
 
         return GeometryReader { geometry in
@@ -145,21 +143,16 @@ struct TVHomeSpotlight: View {
             let height = max(1, geometry.size.height)
             ZStack(alignment: .leading) {
                 TVHomeStageBackdrop(
-                    art: .collage(album: album, heroSong: album.id == snapshot.hero.id ? snapshot.heroSong : nil, companions: companions),
+                    album: song == nil ? album : nil, song: song,
                     artID: album.id, tint: album.tint, tint2: album.tint2,
                     width: width, stageHeight: height, room: room
                 )
 
                 VStack(alignment: .leading, spacing: 13) {
-                    HStack(spacing: 12) {
-                        Capsule()
-                            .fill(album.tint)
-                            .frame(width: 32, height: 5)
-                        Label(scene?.localizedName ?? snapshot.eyebrow, systemImage: "sparkles")
-                            .tvFont(.caption, weight: .bold)
-                            .foregroundStyle(TVColor.text.opacity(0.90))
-                            .lineLimit(1)
-                    }
+                    Label(scene?.localizedName ?? snapshot.eyebrow, systemImage: "sparkles")
+                        .tvFont(.caption, weight: .semibold)
+                        .foregroundStyle(TVColor.text.opacity(0.85))
+                        .lineLimit(1)
 
                     Text(album.displayTitle)
                         .tvFont(size: 72, weight: .bold, design: .serif, relativeTo: .largeTitle)
@@ -167,20 +160,11 @@ struct TVHomeSpotlight: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.66)
 
-                    HStack(spacing: 14) {
-                        if !album.artist.isEmpty {
-                            Text(album.artist)
-                                .tvFont(size: 30, weight: .medium, relativeTo: .title3)
-                                .foregroundStyle(TVColor.textMuted)
-                                .lineLimit(1)
-                        }
-                        if !specs.isEmpty {
-                            HStack(spacing: 8) {
-                                ForEach(specs, id: \.self) { token in
-                                    stageMicroPill(token)
-                                }
-                            }
-                        }
+                    if !specs.isEmpty {
+                        Text(verbatim: specs.joined(separator: "  ·  "))
+                            .tvFont(size: 30, weight: .medium, relativeTo: .title3)
+                            .foregroundStyle(TVColor.textMuted)
+                            .lineLimit(1)
                     }
 
                     if let reason, !reason.isEmpty {
@@ -204,7 +188,6 @@ struct TVHomeSpotlight: View {
                         rotationBar(
                             count: candidates.count,
                             index: index,
-                            running: run,
                             onStep: { moveRecommendation(by: $0, candidates: candidates, current: album.id) }
                         )
                         .padding(.top, 4)
@@ -213,13 +196,13 @@ struct TVHomeSpotlight: View {
                 .foregroundStyle(TVColor.text)
                 .frame(width: min(880, width * 0.48), alignment: .leading)
                 .padding(.leading, TVSpace.pageH)
-                .padding(.top, 22)
+                .padding(.bottom, 16)
             }
             .frame(width: width, height: height)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 504)
-        .defaultFocus($stageFocus, candidates.count > 1 ? "home.rotate.previous" : "home.play")
+        .frame(height: 528)
+        .defaultFocus($stageFocus, candidates.count > 1 ? TVHomeStageFocus.pages : "home.play")
         .focusScope(spotlightScope)
         .focusSection()
         .onChange(of: links.focus.wrappedValue) { _, external in
@@ -234,7 +217,19 @@ struct TVHomeSpotlight: View {
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: links.player))
     }
 
-    // MARK: - 听歌榜优先：无边框榜首巨幕海报 + 右侧三甲领奖台连拼主舞台
+    // MARK: - 听歌榜优先：封面与排行
+
+    private func rankInk(_ ordinal: Int) -> LinearGradient {
+        let colors: [Color]
+        if ordinal == 1 {
+            colors = colorScheme == .dark
+                ? [Color(hex: "#FFE7A6"), Color(hex: "#DDA867")]
+                : [Color(hex: "#995E19"), Color(hex: "#72421C")]
+        } else {
+            colors = [TVColor.text, TVColor.text.opacity(0.62)]
+        }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
 
     private var chartsStageBody: some View {
         let slides = chartSlides
@@ -249,7 +244,7 @@ struct TVHomeSpotlight: View {
                 songCount: snapshot.displayedSongCount, song: snapshot.heroSong,
                 album: snapshot.heroAlbum ?? snapshot.hero, artist: nil,
                 firstSongID: snapshot.heroSong?.id,
-                tint: snapshot.hero.tint, tint2: snapshot.hero.tint2, podium: []
+                tint: snapshot.hero.tint, tint2: snapshot.hero.tint2
             )
         let index = slideIDs.firstIndex(of: activeSlide.id) ?? 0
         let automatic = autoRotate && !reduceMotion && !voiceOver
@@ -260,44 +255,35 @@ struct TVHomeSpotlight: View {
             focus: stageFocus
         )
         let dwell = Dwell(mode: "charts", item: activeSlide.id, running: run)
-        let hasPodium = activeSlide.podium.count >= 2
-        let chartTokens = chartMetricTokens(for: activeSlide)
+        let chartTokens = activeSlide.metricTokens
 
         return GeometryReader { geometry in
             let width = max(1, geometry.size.width)
             let height = max(1, geometry.size.height)
             ZStack(alignment: .leading) {
                 TVHomeStageBackdrop(
-                    art: .champion(activeSlide), artID: activeSlide.id, tint: activeSlide.tint, tint2: activeSlide.tint2,
+                    album: activeSlide.album, song: activeSlide.song, artist: activeSlide.artist,
+                    artID: activeSlide.id, tint: activeSlide.tint, tint2: activeSlide.tint2,
                     width: width, stageHeight: height, room: room
                 )
 
-                // 前三名小榜单跟着舞台的文字滚，不钉在背景上。
-                if hasPodium {
-                    chartPodiumWing(slide: activeSlide)
-                        .padding(.trailing, TVSpace.pageH)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .allowsHitTesting(false)
-                }
-
-                // 左下主视觉区：建筑感巨型名次字 + 冠军主标题 + 统计微胶囊 + 操控栏
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 14) {
                         Label(activeSlide.eyebrow, systemImage: "chart.bar.fill")
                             .tvFont(.caption, weight: .bold)
-                            .foregroundStyle(Color(hex: "#ffe394"))
+                            .foregroundStyle(Color(hex: colorScheme == .dark ? "#FFE394" : "#744914"))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 7)
-                            .background(.black.opacity(0.44), in: Capsule())
+                            .background(TVColor.bg.opacity(0.44), in: Capsule())
 
                         if let badge = activeSlide.badgeText, !badge.isEmpty {
                             Text(verbatim: badge)
                                 .tvFont(.meta, weight: .bold)
-                                .foregroundStyle(activeSlide.isHighlightBadge ? .black : .white)
+                                .foregroundStyle(activeSlide.isHighlightBadge ? .black : TVColor.text)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 6)
                                 .background(
-                                    activeSlide.isHighlightBadge ? Color(hex: "#ffd97d") : .white.opacity(0.18),
+                                    activeSlide.isHighlightBadge ? Color(hex: "#ffd97d") : TVColor.surfaceStrong,
                                     in: Capsule()
                                 )
                         }
@@ -309,13 +295,7 @@ struct TVHomeSpotlight: View {
                             .monospacedDigit()
                             .italic()
                             .tracking(-6)
-                            .foregroundStyle(LinearGradient(
-                                colors: activeSlide.ordinal == 1
-                                    ? [Color(hex: "#ffe494"), Color(hex: "#d68b38").opacity(0.32)]
-                                    : [TVColor.text.opacity(0.88), TVColor.text.opacity(0.18)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ))
+                            .foregroundStyle(rankInk(activeSlide.ordinal))
                             .lineLimit(1)
                             .fixedSize()
                             .offset(y: 12)
@@ -351,14 +331,13 @@ struct TVHomeSpotlight: View {
                         rotationBar(
                             count: slideIDs.count,
                             index: index,
-                            running: run,
                             onStep: { moveChart(by: $0, slideIDs: slideIDs, current: activeSlide.id) }
                         )
                         .padding(.top, 6)
                     }
                 }
                 .foregroundStyle(TVColor.text)
-                .frame(width: hasPodium ? min(960, width * 0.54) : min(1060, width * 0.60), alignment: .leading)
+                .frame(width: min(960, width * 0.54), alignment: .leading)
                 .padding(.leading, TVSpace.pageH)
                 .padding(.bottom, 16)
             }
@@ -366,7 +345,7 @@ struct TVHomeSpotlight: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 528)
-        .defaultFocus($stageFocus, slideIDs.count > 1 ? "home.rotate.previous" : "home.play")
+        .defaultFocus($stageFocus, slideIDs.count > 1 ? TVHomeStageFocus.pages : "home.play")
         .focusScope(spotlightScope)
         .focusSection()
         .onChange(of: links.focus.wrappedValue) { _, external in
@@ -379,83 +358,6 @@ struct TVHomeSpotlight: View {
         })
         .onChange(of: chartsBoard?.period) { _, _ in selectedChartSlideID = nil }
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: links.player))
-    }
-
-    // MARK: - 拼贴的陪衬封面（背景一层见 `TVHomeStageBackdrop`）
-
-    private func companionArtworks(excluding activeAlbumID: String, candidates: [String], after index: Int) -> [TVHomeStageCompanion] {
-        var output: [TVHomeStageCompanion] = []
-        var used = Set([activeAlbumID])
-        if candidates.count > 1 {
-            for step in 1..<candidates.count {
-                let nextID = candidates[(index + step) % candidates.count]
-                guard used.insert(nextID).inserted, let album = store.album(nextID) else { continue }
-                output.append(.album(album))
-                if output.count == 2 { return output }
-            }
-        }
-        for item in mixCompanions {
-            switch item {
-            case .album(let album, _) where used.insert(album.id).inserted:
-                output.append(.album(album))
-            case .song(let song, _) where used.insert(song.albumID.isEmpty ? song.id : song.albumID).inserted:
-                output.append(.song(song))
-            default:
-                break
-            }
-            if output.count == 2 { break }
-        }
-        return output
-    }
-
-    /// 听歌榜主舞台右侧三甲实时连拼翼
-    private func chartPodiumWing(slide: TVHomeChartSlide) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(slide.category.chartTitle)
-                .tvFont(.meta, weight: .bold)
-                .tracking(1.2)
-                .foregroundStyle(.white.opacity(0.72))
-                .padding(.horizontal, 6)
-
-            ForEach(slide.podium) { entry in
-                let isCurrent = entry.ordinal == slide.ordinal
-                HStack(spacing: 14) {
-                    Text(verbatim: "0\(entry.ordinal)")
-                        .tvFont(size: 24, weight: .black, design: .rounded, relativeTo: .caption)
-                        .monospacedDigit()
-                        .italic()
-                        .foregroundStyle(entry.ordinal == 1 ? Color(hex: "#ffe08a") : .white.opacity(0.84))
-                        .frame(width: 34, alignment: .leading)
-
-                    if let artist = entry.artist {
-                        TVArtistArtworkView(artist: artist, size: 64)
-                    } else {
-                        TVBorderlessArtwork(album: entry.album, song: entry.song, width: 64, height: 64, cornerRadius: 10)
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: entry.title)
-                            .tvFont(.caption, weight: .bold)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(String(format: TVDiscoveryText.string("play_count"), entry.playCount))
-                            .tvFont(.meta, weight: .medium)
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.74))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(12)
-                .background(
-                    isCurrent ? .white.opacity(0.20) : .black.opacity(0.42),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
-            }
-        }
-        .padding(18)
-        .frame(width: 392)
-        .background(.black.opacity(colorScheme == .dark ? 0.46 : 0.68), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     // MARK: - 信息胶囊与动作栏
@@ -472,25 +374,11 @@ struct TVHomeSpotlight: View {
     }
 
     private func recommendationSpecs(album: TVAlbum, selection: Album?) -> [String] {
-        var tokens: [String] = []
+        var tokens = album.artist.isEmpty ? [] : [album.artist]
         if album.year > 0 { tokens.append(String(album.year)) }
         let count = selection?.songCount
             ?? (album.id == snapshot.hero.id ? snapshot.displayedSongCount : (store.library.visibleAlbum(id: album.id)?.songCount ?? 0))
         if count > 0 { tokens.append(PMString("ext.tv.songsCount", count)) }
-        return tokens
-    }
-
-    private func chartMetricTokens(for slide: TVHomeChartSlide) -> [String] {
-        var tokens: [String] = []
-        if slide.playCount > 0 {
-            tokens.append(String(format: TVDiscoveryText.string("play_count"), slide.playCount))
-        }
-        if slide.listenedMinutes > 0 {
-            tokens.append(PMString("ext.tv.minCount", slide.listenedMinutes))
-        }
-        if slide.songCount > 1 || (slide.playCount == 0 && slide.songCount > 0) {
-            tokens.append(PMString("ext.tv.songsCount", slide.songCount))
-        }
         return tokens
     }
 
@@ -501,7 +389,6 @@ struct TVHomeSpotlight: View {
             TVPillButton(
                 title: hasHeroAlbum ? String(localized: "album_pick_play") : PMString("ext.tv.home.playAll"),
                 systemImage: "play.fill",
-                style: .solid,
                 focusBinding: $stageFocus,
                 focusID: "home.play"
             ) {
@@ -518,14 +405,6 @@ struct TVHomeSpotlight: View {
                 hasHeroAlbum ? s.albumPlaybackSongIDs(albumID).first : nil
             }
 
-            if let scene, let chooseScene {
-                TVHomeMenu(title: scene.localizedName, icon: "sparkles") {
-                    ForEach(AIRecommendationScene.allCases, id: \.self) { option in
-                        Button(option.localizedName) { chooseScene(option) }
-                    }
-                }
-            }
-
             TVPillButton(
                 title: style.featureTitle,
                 systemImage: style.featureIcon,
@@ -536,15 +415,6 @@ struct TVHomeSpotlight: View {
             }
             .accessibilityIdentifier("tv.home.feature")
 
-            TVPillButton(
-                title: PMString("ext.tv.home.shuffle"),
-                systemImage: "shuffle",
-                focusBinding: $stageFocus,
-                focusID: "home.shuffle"
-            ) {
-                if store.playAll(shuffle: true) { links.player() }
-            }
-
             moreMenu(pick: pick, chartSlide: nil)
         }
     }
@@ -554,7 +424,6 @@ struct TVHomeSpotlight: View {
             TVPillButton(
                 title: slide.playCount > 0 ? PMString("ext.tv.home.playAll") : String(localized: "album_pick_play"),
                 systemImage: "play.fill",
-                style: .solid,
                 focusBinding: $stageFocus,
                 focusID: "home.play"
             ) {
@@ -607,89 +476,73 @@ struct TVHomeSpotlight: View {
     }
 
     private func moreMenu(pick: AlbumRecommendation?, chartSlide: TVHomeChartSlide?) -> some View {
-        Menu {
-            TVDeferredMenuContent {
-                if let chartSlide, let chartsBoard {
-                    Button(chartSlide.category.chartTitle, systemImage: "list.number") {
-                        links.open(.ranking(chartsBoard.period, chartSlide.category), "home.more")
-                    }
-                }
-                Button(PMString("ext.tv.home.shuffle"), systemImage: "shuffle") {
-                    if store.playAll(shuffle: true) { links.player() }
-                }
-                Button("medley_play_selection", systemImage: "waveform.path.ecg") {
-                    pendingMedley = store.songIDs
-                }
-                .disabled(!store.canPlayLibraryMedley)
-                Button(TVDiscoveryText.string("home_freeform_customize"), systemImage: "slider.horizontal.3") {
-                    links.open(.settings, "home.more")
-                }
-                if let pick {
-                    Button("album_pick_dismiss", systemImage: "hand.thumbsdown") {
-                        selectedAlbum = nil
-                        AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
-                    }
+        TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, player: links.player) {
+            if let chartSlide, let chartsBoard {
+                Button(chartSlide.category.chartTitle, systemImage: "list.number") {
+                    links.open(.ranking(chartsBoard.period, chartSlide.category), "home.more")
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: 24, weight: .bold))
-                .foregroundStyle(menuFocused ? TVColor.onFocusFill : TVColor.text)
-                .frame(width: 68, height: 68)
-                .background(menuFocused ? TVColor.focusFill : TVColor.surfaceStrong, in: Circle())
+            Button(TVDiscoveryText.string("home_freeform_customize"), systemImage: "slider.horizontal.3") {
+                links.open(.settings, "home.more")
+            }
+            if let pick {
+                Button("album_pick_dismiss", systemImage: "hand.thumbsdown") {
+                    selectedAlbum = nil
+                    AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
+                }
+            }
         }
-        .buttonStyle(TVBareButtonStyle())
-        .focused($menuFocused)
         .focused($stageFocus, equals: "home.more")
-        .focusEffectDisabled()
-        .accessibilityLabel(Text("more"))
     }
 
-    // MARK: - 轮播进度条与控制键
+    // MARK: - 轮播
 
-    private func rotationBar(
-        count: Int,
-        index: Int,
-        running: Bool,
-        onStep: @escaping (Int) -> Void
-    ) -> some View {
-        HStack(spacing: 14) {
-            control("previous", icon: "chevron.backward", label: PMString("ext.tv.homeStyle.previous")) {
-                onStep(-1)
-            }
-            if !reduceMotion && !voiceOver {
-                control(
-                    "pause",
-                    icon: autoRotate ? "pause.fill" : "play.fill",
-                    label: autoRotate ? PMString("ext.tv.homeStyle.pause") : PMString("ext.tv.homeStyle.resume")
-                ) {
-                    autoRotate.toggle()
+    private func rotationBar(count: Int, index: Int, onStep: @escaping (Int) -> Void) -> some View {
+        let manualOnly = reduceMotion || voiceOver
+        let label = manualOnly ? String(localized: "album_pick_another")
+            : PMString(autoRotate ? "ext.tv.homeStyle.pause" : "ext.tv.homeStyle.resume")
+        return TVFocusButton(
+            capsule: true, scale: 1.04, lift: 0,
+            action: {
+                if manualOnly { onStep(1) } else { autoRotate.toggle() }
+            },
+            focusBinding: $stageFocus, focusID: TVHomeStageFocus.pages
+        ) { focused in
+            HStack(spacing: 12) {
+                ForEach(0..<count, id: \.self) { page in
+                    let current = page == index
+                    Circle()
+                        .fill(TVColor.text.opacity(current ? 1 : 0.38))
+                        .frame(width: 10, height: 10)
+                        .scaleEffect(current ? 1.35 : 1)
+                        .overlay {
+                            if current && !manualOnly && !autoRotate {
+                                Circle().stroke(TVColor.text, lineWidth: 1.5).padding(-5)
+                            }
+                        }
                 }
             }
-            control("next", icon: "chevron.forward", label: String(localized: "album_pick_another")) {
-                onStep(1)
-            }
-            TVSpotlightRotationDots(count: count, index: index, running: running, anchor: anchor)
-                .accessibilityHidden(true)
+            .padding(.horizontal, 21)
+            .frame(minWidth: 96, minHeight: 48)
+            .background(focused ? TVColor.surface : .clear, in: Capsule())
         }
-    }
-
-    private func control(_ id: String, icon: String, label: String, action: @escaping () -> Void) -> some View {
-        TVFocusButton(
-            capsule: true,
-            scale: 1.08,
-            lift: 1,
-            action: action,
-            focusBinding: $stageFocus,
-            focusID: "home.rotate." + id
-        ) { focused in
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-                .frame(width: 54, height: 54)
-                .background(focused ? TVColor.focusFill : TVColor.surfaceStrong, in: Circle())
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: onStep(layoutDirection == .rightToLeft ? 1 : -1)
+            case .right: onStep(layoutDirection == .rightToLeft ? -1 : 1)
+            default: break
+            }
         }
         .accessibilityLabel(Text(label))
-        .accessibilityIdentifier("tv.home.rotate." + id)
+        .accessibilityValue(Text(verbatim: "\(index + 1) / \(count)"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onStep(1)
+            case .decrement: onStep(-1)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("tv.home.rotate.pages")
     }
 
     private func spotlightLifecycle(
@@ -704,7 +557,6 @@ struct TVHomeSpotlight: View {
             tint: albumTint,
             tint2: albumTint2,
             visible: $visible,
-            anchor: $anchor,
             onPaletteChange: onPaletteChange,
             advance: advance
         )
@@ -737,7 +589,6 @@ private struct TVSpotlightLifecycleModifier<DwellKey: Equatable>: ViewModifier {
     let tint: Color
     let tint2: Color
     @Binding var visible: Bool
-    @Binding var anchor: Date
     let onPaletteChange: ((Color, Color) -> Void)?
     let advance: () -> Void
 
@@ -751,40 +602,46 @@ private struct TVSpotlightLifecycleModifier<DwellKey: Equatable>: ViewModifier {
             .onChange(of: dwell) { _, _ in onPaletteChange?(tint, tint2) }
             .task(id: dwell) {
                 guard isRunning else { return }
-                anchor = .now
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(9)) } catch { return }
                     guard !Task.isCancelled else { return }
                     if !TVNavigationStylePromptGate.windowHasPresentation && !TVPlayerPresentationCenter.shared.isPresented {
                         advance()
                     }
-                    anchor = .now
                 }
             }
     }
 }
 
-private struct TVSpotlightRotationDots: View {
-    let count: Int
-    let index: Int
-    let running: Bool
-    let anchor: Date
+struct TVHomeMoreMenu<Content: View>: View {
+    @Environment(TVStore.self) private var store
+    let focus: FocusState<Bool>.Binding
+    @Binding var pendingMedley: [String]?
+    let player: () -> Void
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.25, paused: !running)) { context in
-            let fraction = running ? min(1, max(0.04, context.date.timeIntervalSince(anchor) / 9)) : 1
-            HStack(spacing: 9) {
-                ForEach(0..<count, id: \.self) { i in
-                    Capsule().fill(TVColor.text.opacity(0.34))
-                        .frame(width: i == index ? 62 : 10, height: 9)
-                        .overlay(alignment: .leading) {
-                            if i == index {
-                                Capsule().fill(TVColor.text).frame(width: 62 * fraction)
-                            }
-                        }
+        Menu {
+            TVDeferredMenuContent {
+                Button(PMString("ext.tv.home.shuffle"), systemImage: "shuffle") {
+                    if store.playAll(shuffle: true) { player() }
                 }
+                Button("medley_play_selection", systemImage: "waveform.path.ecg") {
+                    pendingMedley = store.songIDs
+                }
+                .disabled(!store.canPlayLibraryMedley)
+                content()
             }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 24, weight: .bold))
+                .foregroundStyle(focus.wrappedValue ? TVColor.onFocusFill : TVColor.text)
+                .frame(width: 68, height: 68)
+                .background(focus.wrappedValue ? TVColor.focusFill : TVColor.surfaceStrong, in: Circle())
         }
+        .buttonStyle(TVBareButtonStyle())
+        .focused(focus)
+        .focusEffectDisabled()
+        .accessibilityLabel(Text("more"))
     }
 }
 #endif

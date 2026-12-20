@@ -16,6 +16,7 @@
 "rising" = "急上昇";
 "longest" = "最長再生時間";
 "play_count" = "%d回再生";
+"tv_chart_play_count" = "%d回再生";
 "positions_gained" = "%d位上昇";
 "positions_lost" = "%d位下降";
 "new_entry" = "初登場";

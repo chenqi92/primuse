@@ -16,6 +16,7 @@
 "rising" = "Größter Aufstieg";
 "longest" = "Längste Hörzeit";
 "play_count" = "%d Wiedergaben";
+"tv_chart_play_count" = "%d Wiedergaben";
 "positions_gained" = "%d Plätze höher";
 "positions_lost" = "%d Plätze tiefer";
 "new_entry" = "NEU";

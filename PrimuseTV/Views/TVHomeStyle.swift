@@ -248,28 +248,26 @@ private struct TVHomeStylePreview: View {
             .frame(height: 136)
 
             HStack(spacing: 8) {
-                ForEach(0..<3, id: \.self) { index in
-                    ZStack(alignment: .bottomLeading) {
-                        HStack(spacing: 2) {
-                            TVHomeIllustration(tile: index).frame(maxWidth: .infinity)
-                            VStack(spacing: 2) {
-                                TVHomeIllustration(tile: (index + 1) % 4, sample: true)
-                                TVHomeIllustration(tile: (index + 2) % 4, sample: true)
+                ForEach(TVHomeChartsBoard.categories, id: \.self) { category in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Capsule().frame(width: 38, height: 6).padding(.bottom, 2)
+                        ForEach(0..<3, id: \.self) { index in
+                            HStack(spacing: 5) {
+                                Circle().fill(index == 0 ? Color(hex: "#F3D89B") : .white.opacity(0.6))
+                                    .frame(width: 4, height: 4)
+                                Capsule().opacity(0.58).frame(width: index == 1 ? 33 : 43, height: 4)
                             }
-                            .frame(width: 40)
                         }
-                        LinearGradient(
-                            colors: [.black.opacity(0.18), [Color(hex: "#762d4e"), Color(hex: "#31255a"), Color(hex: "#104858")][index].opacity(0.92)],
-                            startPoint: .topTrailing, endPoint: .bottomLeading
-                        )
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: "0\(index + 1)").font(.system(size: 13, weight: .black)).italic()
-                                .foregroundStyle(Color(hex: "#ffe08a"))
-                            Capsule().frame(width: 54, height: 5)
-                            Capsule().opacity(0.6).frame(width: 36, height: 4)
-                        }
-                        .padding(9)
                     }
+                    .padding(.leading, 11)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(alignment: .trailing) {
+                        TVChartTexture(category: category)
+                            .environment(\.colorScheme, .dark)
+                            .frame(width: 60)
+                            .opacity(0.68)
+                    }
+                    .background(.white.opacity(0.11))
                     .clipShape(.rect(cornerRadius: 8))
                 }
             }
@@ -282,20 +280,14 @@ private struct TVHomeStylePreview: View {
     private var recommendationsArtboard: some View {
         VStack(spacing: 10) {
             ZStack(alignment: .leading) {
-                HStack(spacing: 3) {
-                    Spacer(minLength: 146)
-                    TVHomeIllustration(tile: 1, sample: true).frame(width: 148, height: 132)
-                    VStack(spacing: 3) {
-                        TVHomeIllustration(tile: 2, sample: true)
-                        TVHomeIllustration(tile: 3, sample: true)
-                    }
-                    .frame(width: 124, height: 132)
-                }
-                .mask(LinearGradient(stops: [
-                    .init(color: .clear, location: 0.28),
-                    .init(color: .white.opacity(0.75), location: 0.52),
-                    .init(color: .white, location: 0.76)
-                ], startPoint: .leading, endPoint: .trailing))
+                TVHomeIllustration(tile: 1, sample: true)
+                    .frame(width: 280, height: 132)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0.28),
+                        .init(color: .white.opacity(0.75), location: 0.52),
+                        .init(color: .white, location: 0.76)
+                    ], startPoint: .leading, endPoint: .trailing))
                 LinearGradient(colors: [.clear, .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 5) {
@@ -318,31 +310,18 @@ private struct TVHomeStylePreview: View {
             .frame(height: 132)
 
             HStack(spacing: 8) {
-                ZStack(alignment: .bottomLeading) {
-                    TVHomeIllustration(tile: 0, sample: true)
-                    LinearGradient(colors: [.clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Capsule().fill(Color(hex: "#ff85a1")).frame(width: 32, height: 4)
-                        Capsule().frame(width: 86, height: 7)
-                    }
-                    .padding(10)
-                }
-                .frame(width: 184)
-                .clipShape(.rect(cornerRadius: 9))
-
-                VStack(spacing: 6) {
-                    ForEach(0..<2, id: \.self) { row in
-                        HStack(spacing: 6) {
-                            ForEach(0..<2, id: \.self) { col in
-                                ZStack(alignment: .bottomLeading) {
-                                    TVHomeIllustration(tile: (row * 2 + col + 1) % 4, sample: true)
-                                    LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-                                    Capsule().frame(width: 42, height: 4).padding(7)
-                                }
-                                .clipShape(.rect(cornerRadius: 7))
-                            }
+                ForEach([0, 2, 3], id: \.self) { tile in
+                    HStack(spacing: 7) {
+                        TVHomeIllustration(tile: tile, sample: true)
+                            .frame(width: 40, height: 40)
+                            .clipShape(.rect(cornerRadius: 5))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Capsule().frame(width: 48, height: 6)
+                            Capsule().opacity(0.45).frame(width: 34, height: 4)
                         }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 58)
+                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 9))
                 }
             }
             .frame(height: 80)
@@ -386,9 +365,18 @@ private struct TVHomeStylePreview: View {
             Rectangle().fill(.white.opacity(0.18)).frame(height: 1).padding(.horizontal, 20)
 
             HStack(spacing: 7) {
-                ForEach(0..<6, id: \.self) { index in
-                    TVHomeIllustration(tile: (index + 1) % 4, sample: true)
-                        .clipShape(.rect(cornerRadius: 5))
+                ForEach(0..<4, id: \.self) { index in
+                    HStack(spacing: 5) {
+                        TVHomeIllustration(tile: index, sample: true)
+                            .frame(width: 28, height: 28)
+                            .clipShape(.rect(cornerRadius: 5))
+                        VStack(alignment: .leading, spacing: 5) {
+                            Capsule().frame(width: 32, height: 4)
+                            Capsule().opacity(0.45).frame(width: 22, height: 3)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.1), in: .rect(cornerRadius: 7))
                 }
             }
             .frame(height: 54)
@@ -398,7 +386,50 @@ private struct TVHomeStylePreview: View {
     }
 }
 
-// MARK: - 智能推荐优先：不对称 Bento 巨幅海报 + 2×2 组合拼贴 + 横向声波带
+// MARK: - 首页推荐
+
+struct TVHomeRecommendationCard<Artwork: View>: View {
+    let title: String
+    let artist: String
+    var reason = ""
+    var compact = false
+    let action: () -> Void
+    let focus: FocusState<String?>.Binding?
+    let id: String?
+    @ViewBuilder var artwork: () -> Artwork
+
+    var body: some View {
+        let radius: CGFloat = compact ? 22 : 26
+        TVFocusButton(radius: radius, scale: 1.025, lift: 0, action: action, focusBinding: focus, focusID: id) { focused in
+            HStack(spacing: compact ? 20 : 24) {
+                artwork()
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(verbatim: title)
+                        .tvFont(.cardTitle, weight: .bold)
+                        .lineLimit(reason.isEmpty ? 2 : 1)
+                        .foregroundStyle(TVColor.text)
+                    if !artist.isEmpty {
+                        Text(verbatim: artist)
+                            .tvFont(.caption)
+                            .foregroundStyle(TVColor.textMuted)
+                            .lineLimit(1)
+                    }
+                    if !reason.isEmpty {
+                        Text(verbatim: reason)
+                            .tvFont(.meta)
+                            .foregroundStyle(focused ? TVColor.text : TVColor.textMuted)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, compact ? 22 : 26)
+            .padding(.vertical, compact ? 22 : 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { TVHomeCardSurface(shape: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
+        }
+    }
+}
 
 enum TVHomeMixItem: Identifiable {
     case album(TVAlbum, String)
@@ -409,6 +440,18 @@ enum TVHomeMixItem: Identifiable {
         case .song(let song, _): "mix.song." + song.id
         case .album(let album, _): "mix.album." + album.id
         }
+    }
+
+    func matchesCover(_ id: String?) -> Bool {
+        switch self {
+        case .album(let album, _): album.id == id
+        case .song(let song, _): song.albumID == id || "song:" + song.id == id
+        }
+    }
+
+    static func preview(_ items: [Self], firstCoverID: String?) -> [Self] {
+        let preview = Array(items.lazy.filter { !$0.matchesCover(firstCoverID) }.prefix(3))
+        return preview.isEmpty ? Array(items.prefix(3)) : preview
     }
 
     var title: String {
@@ -447,6 +490,8 @@ struct TVHomeDiscoveryMix: View {
     let chooseScene: (AIRecommendationScene) -> Void
     let summary: String?
     var cameo = false
+    var classic = false
+    var firstCoverID: String?
 
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -458,8 +503,61 @@ struct TVHomeDiscoveryMix: View {
             expandedGallery
         } else if cameo {
             cameoStrip
+        } else if classic {
+            classicShelf
         } else {
-            bentoCollage
+            recommendationShelf
+        }
+    }
+
+    private var classicShelf: some View {
+        // 保留整排的所有入口，把首屏上已有的封面移到末尾。
+        let ordered = items.filter { !$0.matchesCover(firstCoverID) } + items.filter { $0.matchesCover(firstCoverID) }
+        return VStack(alignment: .leading, spacing: 20) {
+            Rectangle().fill(TVColor.text.opacity(0.18)).frame(height: 1)
+            heading
+                .frame(minHeight: 68)
+            // tvOS 在滚动区两侧为焦点留出安全区。让滚动区占满屏宽，只给内容加页边距，
+            // 否则聚焦首屏第四张就会把整排推走一个页边距。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: TVSpace.row) {
+                    ForEach(ordered) { item in
+                        classicCard(item)
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                max(1, (width - 2 * TVSpace.pageH - 3 * TVSpace.row) / 4)
+                            }
+                    }
+                }
+                .padding(.horizontal, TVSpace.pageH)
+            }
+            .scrollClipDisabled()
+            .padding(.horizontal, -TVSpace.pageH)
+            .clipShape(Rectangle().inset(by: -20))
+            .focusSection()
+            .padding(.bottom, 30)
+        }
+        #if DEBUG
+        .task(id: ordered.first?.id) {
+            guard TVDebugLaunch.screen == "homeAI", let first = ordered.first else { return }
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { links.focus.wrappedValue = first.id }
+        }
+        #endif
+    }
+
+    @ViewBuilder private func classicCard(_ item: TVHomeMixItem) -> some View {
+        switch item {
+        case .album(let album, _):
+            TVAlbumCard(album: album, width: 116, subtitleOverride: item.subtitle, action: links.player,
+                        onOpen: { links.album(album, item.id) }, focusBinding: links.focus, focusID: item.id,
+                        captionStyle: .homePreview)
+        case .song(let song, _):
+            TVHomeRecommendationCard(title: item.title, artist: item.artistName, reason: item.reasonText,
+                                     compact: true, action: { store.play(song); links.player() },
+                                     focus: links.focus, id: item.id) {
+                TVBorderlessArtwork(song: song, width: 116, height: 116, cornerRadius: TVRadius.cover)
+            }
+            .tvFocusedSpeculativeWarmStart(dwellMilliseconds: TVSpeculativeWarmStartCoordinator.cardDwellMilliseconds) { _ in song.id }
         }
     }
 
@@ -474,7 +572,7 @@ struct TVHomeDiscoveryMix: View {
                     ProgressView(PMString("ext.tv.scan.loading"))
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 26), count: 4), spacing: 28) {
-                    ForEach(items) { posterTile($0, height: 320, prominent: false) }
+                    ForEach(items) { posterTile($0) }
                 }
             }
             .padding(.horizontal, 70).padding(.vertical, 58)
@@ -484,63 +582,22 @@ struct TVHomeDiscoveryMix: View {
         .modifier(TVAlbumDetailPresenter(album: $selectedAlbum, openPlayer: links.player))
     }
 
-    /// 智能推荐优先核心区：左侧无边框巨幅主推海报 + 右侧 2×2 严密组合拼贴 + 底部横向声轨漫游带
-    private var bentoCollage: some View {
-        let lead = items.first
-        let quad = Array(items.dropFirst().prefix(4))
-        let ribbon = Array(items.dropFirst(5).prefix(8))
-
+    /// 仅首屏预览避开首张主图。轮播时保持卡片顺序和焦点，完整列表和播放队列沿用原顺序。
+    private var recommendationShelf: some View {
+        let preview = TVHomeMixItem.preview(items, firstCoverID: firstCoverID)
         return VStack(alignment: .leading, spacing: 22) {
             heading
-            if let summary, !summary.isEmpty {
-                Text(summary)
-                    .tvFont(.caption)
-                    .foregroundStyle(TVColor.textMuted)
-                    .lineLimit(2)
-            }
-
-            if let lead {
-                if quad.isEmpty {
-                    posterTile(lead, height: 420, prominent: true)
-                        .focusSection()
-                } else {
-                    let stageHeight: CGFloat = 412
-                    let gap: CGFloat = 20
-                    let cellHeight = (stageHeight - gap) / 2
-                    HStack(alignment: .top, spacing: gap) {
-                        posterTile(lead, height: stageHeight, prominent: true)
-                            .frame(maxWidth: .infinity)
-
-                        VStack(spacing: gap) {
-                            ForEach(0..<2, id: \.self) { row in
-                                HStack(spacing: gap) {
-                                    ForEach(0..<2, id: \.self) { col in
-                                        let index = row * 2 + col
-                                        if index < quad.count {
-                                            posterTile(quad[index], height: cellHeight, prominent: false)
-                                        } else {
-                                            Color.clear.frame(maxWidth: .infinity).frame(height: cellHeight)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .focusSection()
+            if preview.isEmpty {
+                if let summary, !summary.isEmpty {
+                    Text(summary).tvFont(.caption).foregroundStyle(TVColor.textMuted).lineLimit(2)
                 }
-            }
-
-            if !ribbon.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 22) {
-                        ForEach(ribbon) { duetRibbonCard($0) }
-                    }
-                    .padding(.vertical, 14)
-                    .padding(.horizontal, 8)
+            } else {
+                HStack(spacing: 26) {
+                    ForEach(preview) { recommendationCard($0) }
+                    ForEach(preview.count..<3, id: \.self) { _ in Color.clear }
                 }
-                .scrollClipDisabled()
                 .focusSection()
+                .padding(.bottom, 12)
             }
         }
     }
@@ -575,12 +632,12 @@ struct TVHomeDiscoveryMix: View {
                 }
             }
             Spacer()
-            if !expanded {
+            if !expanded && (!classic || scene != nil) {
                 TVPillButton(title: String(localized: "see_all"), systemImage: "chevron.forward",
                              focusBinding: links.focus, focusID: cameo ? "mix.cameo.all" : "mix.all") {
                     links.open(.recommendations, cameo ? "mix.cameo.all" : "mix.all")
                 }
-            } else if !items.isEmpty {
+            } else if expanded && !items.isEmpty {
                 TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid) {
                     let ids = items.flatMap { item -> [String] in
                         switch item {
@@ -615,14 +672,13 @@ struct TVHomeDiscoveryMix: View {
         }
     }
 
-    private func posterTile(_ item: TVHomeMixItem, height: CGFloat, prominent: Bool) -> some View {
-        let radius: CGFloat = prominent ? 28 : 22
-        return TVFocusButton(
-            radius: radius,
-            scale: prominent ? 1.028 : 1.038,
+    private func posterTile(_ item: TVHomeMixItem) -> some View {
+        TVFocusButton(
+            radius: 22,
+            scale: 1.038,
             lift: 4,
             action: { activate(item) },
-            focusBinding: expanded ? $focused : links.focus,
+            focusBinding: $focused,
             focusID: item.id
         ) { isFocused in
             GeometryReader { geo in
@@ -640,7 +696,7 @@ struct TVHomeDiscoveryMix: View {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0.12),
-                                .init(color: .black.opacity(prominent ? 0.34 : 0.42), location: 0.54),
+                                .init(color: .black.opacity(0.42), location: 0.54),
                                 .init(color: .black.opacity(0.92), location: 1.0)
                             ],
                             startPoint: .top,
@@ -649,81 +705,48 @@ struct TVHomeDiscoveryMix: View {
                     }
                     .drawingGroup()
 
-                    VStack(alignment: .leading, spacing: prominent ? 10 : 6) {
+                    VStack(alignment: .leading, spacing: 6) {
                         if !item.reasonText.isEmpty {
                             Label(item.reasonText, systemImage: "sparkles")
                                 .tvFont(.meta, weight: .semibold)
                                 .foregroundStyle(Color(hex: "#ffd9e2"))
-                                .lineLimit(prominent ? 2 : 1)
+                                .lineLimit(1)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
                                 .background(.white.opacity(0.14), in: Capsule())
                         }
                         Text(verbatim: item.title)
-                            .tvFont(
-                                size: prominent ? 40 : 27,
-                                weight: .bold,
-                                design: prominent ? .serif : .default,
-                                relativeTo: prominent ? .title2 : .headline
-                            )
-                            .lineLimit(prominent ? 2 : 1)
+                            .tvFont(size: 27, weight: .bold, relativeTo: .headline)
+                            .lineLimit(1)
                         Text(verbatim: item.artistName)
-                            .tvFont(prominent ? .body : .caption)
+                            .tvFont(.caption)
                             .foregroundStyle(.white.opacity(isFocused ? 0.95 : 0.80))
                             .lineLimit(1)
                     }
-                    .padding(prominent ? 32 : 20)
+                    .padding(20)
                 }
                 .foregroundStyle(.white)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .clipShape(.rect(cornerRadius: radius))
+            .frame(height: 320)
+            .clipShape(.rect(cornerRadius: 22))
         }
     }
 
-    private func duetRibbonCard(_ item: TVHomeMixItem) -> some View {
-        let id = "ribbon." + item.id
-        return TVFocusButton(
-            radius: 20,
-            scale: 1.03,
-            lift: 2,
-            action: { activate(item) },
-            focusBinding: links.focus,
-            focusID: id
-        ) { isFocused in
-            HStack(spacing: 18) {
-                Group {
-                    switch item {
-                    case .album(let album, _):
-                        TVBorderlessArtwork(album: album, width: 124, height: 124)
-                    case .song(let song, _):
-                        TVBorderlessArtwork(song: song, width: 124, height: 124)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: item.title)
-                        .tvFont(.cardTitle, weight: .bold)
-                        .foregroundStyle(isFocused ? TVColor.onFocusFill : TVColor.text)
-                        .lineLimit(1)
-                    Text(verbatim: item.artistName)
-                        .tvFont(.caption)
-                        .foregroundStyle(isFocused ? TVColor.onFocusFill.opacity(0.75) : TVColor.textMuted)
-                        .lineLimit(1)
-                    if !item.reasonText.isEmpty {
-                        Label(item.reasonText, systemImage: "sparkles")
-                            .tvFont(.meta, weight: .semibold)
-                            .foregroundStyle(isFocused ? TVColor.onFocusFill.opacity(0.88) : TVColor.brand)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.trailing, 22)
-                Spacer(minLength: 0)
+    private func recommendationCard(_ item: TVHomeMixItem) -> some View {
+        let side: CGFloat = 156
+        return TVHomeRecommendationCard(
+            title: item.title, artist: item.artistName, reason: item.reasonText,
+            action: { activate(item) }, focus: links.focus, id: item.id
+        ) {
+            switch item {
+            case .album(let album, _):
+                TVBorderlessArtwork(album: album, width: side, height: side, cornerRadius: 14)
+            case .song(let song, _):
+                TVBorderlessArtwork(song: song, width: side, height: side, cornerRadius: 14)
             }
-            .frame(width: 440, height: 124)
-            .background(isFocused ? TVColor.focusFill : TVColor.cardElev)
-            .clipShape(.rect(cornerRadius: 20))
         }
+        .accessibilityIdentifier("tv.home." + item.id)
     }
 
     private func cameoCard(_ item: TVHomeMixItem) -> some View {

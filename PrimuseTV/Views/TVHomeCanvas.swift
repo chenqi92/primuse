@@ -721,19 +721,13 @@ struct TVHomeClassicMasthead: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 24) {
-            Text(verbatim: "PRIMUSE")
-                .tvFont(size: 28, weight: .black, design: .serif, relativeTo: .title3)
-                .tracking(7)
-                .foregroundStyle(TVColor.text)
-            Rectangle()
-                .fill(TVColor.text.opacity(0.28))
-                .frame(height: 1)
             Text(verbatim: issueDate)
                 .tvFont(.meta, weight: .semibold)
                 .tracking(1.4)
                 .foregroundStyle(TVColor.textMuted)
                 .lineLimit(1)
                 .fixedSize()
+            Rectangle().fill(TVColor.text.opacity(0.16)).frame(height: 1)
             TVHomeSchemePicker(rawValue: $layoutRawValue, onEdit: onOpenSettings)
         }
         .accessibilityElement(children: .contain)
@@ -750,6 +744,8 @@ struct TVHomeClassicHeroView: View {
     let openPlayer: () -> Void
 
     @Environment(TVStore.self) private var store
+    @FocusState private var menuFocused: Bool
+    @State private var pendingMedley: [String]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -795,29 +791,24 @@ struct TVHomeClassicHeroView: View {
                 }
                 Spacer(minLength: 0)
                 heroArtwork
-                    .shadow(color: .black.opacity(0.5), radius: 36, y: 18)
+                    .shadow(color: .black.opacity(0.24), radius: 28, y: 14)
             }
             .padding(.top, 34)
             .focusSection()
         }
         .frame(minHeight: 420)
         .padding(.bottom, 10)
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: openPlayer))
     }
 
     private func pullQuote(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: "\u{201C}")
-                .tvFont(size: 72, weight: .bold, design: .serif, relativeTo: .largeTitle)
-                .foregroundStyle(ambientTint)
-                .accessibilityHidden(true)
-            Text(verbatim: text)
-                .tvFont(size: 30, design: .serif, relativeTo: .body)
-                .foregroundStyle(TVColor.text.opacity(0.9))
-                .lineSpacing(4)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: 820, alignment: .leading)
+        Text(verbatim: text)
+            .tvFont(size: 28, design: .serif, relativeTo: .body)
+            .foregroundStyle(TVColor.text.opacity(0.9))
+            .lineSpacing(4)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 820, alignment: .leading)
     }
 
     private var factStrip: some View {
@@ -841,35 +832,27 @@ struct TVHomeClassicHeroView: View {
 
     private var heroButtons: some View {
         TVButtonFlow(spacing: 16, lineSpacing: 16) {
-            if let heroAlbum = snap.heroAlbum, snap.albumPick != nil {
-                TVPillButton(title: String(localized: "album_pick_play"), systemImage: "play.fill", style: .solid,
-                             action: {
-                                 if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(heroAlbum.id), shuffled: false) {
-                                     openPlayer()
-                                 }
-                             })
+            if let heroAlbum = snap.heroAlbum, let pick = snap.albumPick {
+                TVPillButton(title: String(localized: "album_pick_play"), systemImage: "play.fill") {
+                    if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(heroAlbum.id), shuffled: false) {
+                        openPlayer()
+                    }
+                }
                 TVPillButton(title: String(localized: "album_pick_another"), systemImage: "arrow.triangle.2.circlepath",
                              action: { AlbumRecommendationService.shared.showAnother() })
                     .disabled(!AlbumRecommendationService.shared.canShowAnother)
-                TVFocusButton(radius: 14, scale: 1.04, lift: 6, action: {
-                    guard let pick = snap.albumPick else { return }
-                    AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
-                }) { focused in
-                    Image(systemName: "hand.thumbsdown")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-                        .frame(width: 36, height: 36)
-                        .padding(18)
-                        .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
+                TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, player: openPlayer) {
+                    Button("album_pick_dismiss", systemImage: "hand.thumbsdown") {
+                        AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
+                    }
                 }
-                .accessibilityLabel(Text("album_pick_dismiss"))
             } else {
-                TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill", style: .solid,
+                TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill",
                              action: { if store.playAll(shuffle: false) { openPlayer() } })
+                TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
+                             action: { if store.playAll(shuffle: true) { openPlayer() } })
+                TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
             }
-            TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
-                         action: { if store.playAll(shuffle: true) { openPlayer() } })
-            TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
         }
     }
 

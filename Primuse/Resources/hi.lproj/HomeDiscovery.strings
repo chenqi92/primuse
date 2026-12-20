@@ -16,6 +16,7 @@
 "rising" = "सबसे तेज़ बढ़त";
 "longest" = "सबसे अधिक समय सुना";
 "play_count" = "%d बार चलाया";
+"tv_chart_play_count" = "%d बार चलाया";
 "positions_gained" = "%d स्थान ऊपर";
 "positions_lost" = "%d स्थान नीचे";
 "new_entry" = "नया";

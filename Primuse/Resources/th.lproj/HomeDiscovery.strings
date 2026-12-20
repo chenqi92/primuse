@@ -16,6 +16,7 @@
 "rising" = "อันดับเพิ่มเร็วที่สุด";
 "longest" = "ฟังนานที่สุด";
 "play_count" = "เล่น %d ครั้ง";
+"tv_chart_play_count" = "เล่น %d ครั้ง";
 "positions_gained" = "เพิ่มขึ้น %d อันดับ";
 "positions_lost" = "ลดลง %d อันดับ";
 "new_entry" = "ใหม่";

@@ -389,9 +389,9 @@ struct TVRow<Content: View>: View {
                         HStack(alignment: .top, spacing: 28) { content() }
                     }
                 }
-                // 为首尾卡片的系统 `.card` 放大、视差倾角与立体投影保留空间。
+                // 带分隔线的首页栏目已有整页边距，首张卡与栏目标题对齐。
                 .padding(.vertical, 30)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, rule ? 0 : 20)
             }
             .scrollClipDisabled()
         }
@@ -525,13 +525,19 @@ struct TVAlbumCard: View {
     }
 
     var body: some View {
+        let title = titleOverride ?? album.displayTitle
+        let artist = subtitleOverride ?? album.artist
+        let caption = TVAlbumCardCaption(title: title, subtitle: artist, style: captionStyle, width: width)
         Group {
-            if captionStyle == .singleLine {
+            if captionStyle == .homePreview {
+                TVHomeRecommendationCard(title: title, artist: artist, compact: true, action: performPrimaryAction,
+                                         focus: focusBinding, id: focusID) { lidArtwork }
+                    .contextMenu { albumContextMenu }
+            } else if captionStyle == .singleLine {
                 Button(action: performPrimaryAction) {
                     VStack(alignment: .leading, spacing: 0) {
                         lidArtwork
-                        TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
-                                           style: captionStyle, width: width)
+                        caption
                     }
                     .frame(width: width, alignment: .leading)
                     .modifier(TVAlbumCardFrame(style: captionStyle))
@@ -540,25 +546,19 @@ struct TVAlbumCard: View {
                 .focused($focused)
                 .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
                 .onChange(of: focused) { _, value in onFocusChanged(value) }
-                .tvSpeculativeWarmStart(
-                    songID: onOpen == nil ? store.albumPlaybackSongIDs(album.id).first : nil,
-                    active: focused && onOpen == nil,
-                    dwellMilliseconds: TVSpeculativeWarmStartCoordinator.cardDwellMilliseconds
-                )
+                .tvSpeculativeWarmStart(songID: onOpen == nil ? store.albumPlaybackSongIDs(album.id).first : nil,
+                                        active: focused && onOpen == nil,
+                                        dwellMilliseconds: TVSpeculativeWarmStartCoordinator.cardDwellMilliseconds)
                 .contextMenu { albumContextMenu }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    Button(action: performPrimaryAction) {
-                        lidArtwork
-                    }
-                    .buttonStyle(.card)
-                    .focused($focused)
-                    .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
-                    .onChange(of: focused) { _, value in onFocusChanged(value) }
-                    .contextMenu { albumContextMenu }
-
-                    TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
-                                       style: captionStyle, width: width)
+                    Button(action: performPrimaryAction) { lidArtwork }
+                        .buttonStyle(.card)
+                        .focused($focused)
+                        .modifier(TVExternalFocusModifier(binding: focusBinding, id: focusID))
+                        .onChange(of: focused) { _, value in onFocusChanged(value) }
+                        .contextMenu { albumContextMenu }
+                    caption
                 }
                 .frame(width: width, alignment: .leading)
             }
@@ -566,8 +566,8 @@ struct TVAlbumCard: View {
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, onStarted: action))
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))
-        .accessibilityLabel(Text(titleOverride ?? album.displayTitle))
-        .accessibilityValue(Text(subtitleOverride ?? album.artist))
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(artist))
         // 掀开的盖子会伸到左边那张卡片上面。
         .zIndex(casePhase == .closed ? 0 : 2)
         .onDisappear {

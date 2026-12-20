@@ -2,6 +2,10 @@
 import SwiftUI
 import PrimuseKit
 
+extension EnvironmentValues {
+    @Entry var tvHomeMainCover = false
+}
+
 /// 首页主舞台在纵向滚动里那一段之外，往上、往下还有多少屏幕（由 `TVHomeView` 按滚动区的安全区量出来）。
 struct TVHomeStageRoom: Equatable {
     /// 滚动区上沿到屏幕上沿：顶栏、侧栏标签让出的安全区。
@@ -16,19 +20,6 @@ struct TVHomeStageRoom: Equatable {
 
     init(_ geo: GeometryProxy) {
         self.init(above: geo.safeAreaInsets.top, toBottom: geo.size.height + geo.safeAreaInsets.bottom)
-    }
-}
-
-/// 智能推荐舞台拼贴里陪衬主封面的两张。
-enum TVHomeStageCompanion: Identifiable {
-    case album(TVAlbum)
-    case song(TVSong)
-
-    var id: String {
-        switch self {
-        case .album(let a): "a." + a.id
-        case .song(let s): "s." + s.id
-        }
     }
 }
 
@@ -55,16 +46,13 @@ enum TVHomeStageBackdropPolicy {
     }
 }
 
-/// 两种新风格主舞台的背景：光晕、海报（或拼贴）、托字的暗晕画成整屏高的一层，钉在屏幕上不跟着滚（同 Viozi 首页的整屏背景）。
-/// 舞台下沿不收边，一路淡进下面几排；往下滚时整层慢慢压暗。舞台的文字、按钮、前三名小榜单照旧跟着滚。
+/// 两种新风格主舞台的背景：光晕、封面、托字的暗晕画成整屏高的一层，钉在屏幕上不跟着滚（同 Viozi 首页的整屏背景）。
+/// 舞台下沿不收边，一路淡进下面几排；往下滚时整层慢慢压暗。舞台的文字和按钮跟着滚。
 /// 在布局里只占舞台那一段（上下都用负的内边距伸出去），外面的纵向滚动要不裁边（`scrollClipDisabled`）。
 struct TVHomeStageBackdrop: View {
-    enum Art {
-        case collage(album: TVAlbum, heroSong: TVSong?, companions: [TVHomeStageCompanion])
-        case champion(TVHomeChartSlide)
-    }
-
-    let art: Art
+    let album: TVAlbum?
+    let song: TVSong?
+    var artist: TVArtist?
     /// 换了这个才交叉淡入换图。
     let artID: String
     let tint: Color
@@ -143,102 +131,30 @@ struct TVHomeStageBackdrop: View {
         .frame(width: width, height: canvas)
     }
 
-    // MARK: - 海报与拼贴
-
-    @ViewBuilder
-    private func artwork(canvas: CGFloat, band: CGFloat, above: CGFloat) -> some View {
-        switch art {
-        case let .collage(album, heroSong, companions):
-            collage(album: album, heroSong: heroSong, companions: companions, canvas: canvas, band: band, above: above)
-        case .champion(let slide):
-            champion(slide: slide, canvas: canvas, band: band, above: above)
-        }
-    }
-
-    private static let collageHorizontalStops: [Gradient.Stop] = [
-        .init(color: .clear, location: 0.0),
-        .init(color: .white.opacity(0.32), location: 0.18),
-        .init(color: .white.opacity(0.88), location: 0.36),
-        .init(color: .white, location: 0.52),
-        .init(color: .white, location: 1.0)
-    ]
-
-    private static let championHorizontalStops: [Gradient.Stop] = [
+    private static let coverHorizontalStops: [Gradient.Stop] = [
         .init(color: .clear, location: 0.0),
         .init(color: .white.opacity(0.38), location: 0.24),
         .init(color: .white.opacity(0.92), location: 0.50),
         .init(color: .white, location: 1.0)
     ]
 
-    /// 智能推荐：主封面 + 右翼两张陪衬封面拼在舞台那一段，底下垫一张淡的大封面铺满整屏高。
-    /// 拼贴自己在下半段就淡完，方块的下沿不会留在画面上。
-    private func collage(
-        album: TVAlbum, heroSong: TVSong?, companions: [TVHomeStageCompanion],
-        canvas: CGFloat, band: CGFloat, above: CGFloat
-    ) -> some View {
-        let canvasW = width * 0.66
-        let gap: CGFloat = 6
-        let subSide = (band - gap) / 2
-        return ZStack(alignment: .topTrailing) {
-            cover(album: album, song: heroSong, width: canvasW, height: canvas, maxSampleSide: 280)
-                .opacity(colorScheme == .dark ? 0.30 : 0.18)
-                .frame(width: canvasW, height: canvas)
-                .mask { featherMask(horizontal: Self.collageHorizontalStops, vertical: topStops(above: above)) }
-
-            HStack(alignment: .center, spacing: gap) {
-                cover(album: album, song: heroSong, width: band, height: band)
-                if !companions.isEmpty {
-                    VStack(spacing: gap) {
-                        ForEach(companions) { companion in
-                            Group {
-                                switch companion {
-                                case .album(let compAlbum):
-                                    TVBorderlessArtwork(album: compAlbum, width: subSide + 54, height: subSide)
-                                case .song(let compSong):
-                                    TVBorderlessArtwork(song: compSong, width: subSide + 54, height: subSide)
-                                }
-                            }
-                            .opacity(0.92)
-                        }
-                        if companions.count == 1 {
-                            TVBorderlessArtwork(album: album, width: subSide + 54, height: subSide)
-                                .opacity(0.50)
-                        }
-                    }
-                }
-            }
-            .frame(width: canvasW, height: band, alignment: .trailing)
-            .mask { featherMask(horizontal: Self.collageHorizontalStops, vertical: tileStops(above: above)) }
-        }
-        .frame(width: width, height: canvas, alignment: .topTrailing)
-    }
-
-    /// 听歌榜：冠军的封面铺满整屏高（艺人榜上叠一枚圆形肖像，居中在舞台那一段里）。
-    private func champion(slide: TVHomeChartSlide, canvas: CGFloat, band: CGFloat, above: CGFloat) -> some View {
+    private func artwork(canvas: CGFloat, band: CGFloat, above: CGFloat) -> some View {
         let canvasW = width * 0.68
         return ZStack(alignment: .top) {
-            TVBorderlessArtwork(album: slide.album, song: slide.song, width: canvasW, height: canvas, showsPlaceholder: false)
-                .opacity(slide.artist != nil ? 0.52 : 0.94)
+            TVBorderlessArtwork(album: album, song: song, width: canvasW, height: canvas, showsPlaceholder: false)
+                .environment(\.tvHomeMainCover, true)
+                .opacity(artist != nil ? 0.52 : 1)
 
-            if let artist = slide.artist {
+            if let artist {
                 TVArtistArtworkView(artist: artist, size: min(370, stageHeight * 0.66))
                     .shadow(color: .black.opacity(0.62), radius: 36, y: 16)
                     .frame(width: canvasW, height: band)
-                    .offset(x: slide.podium.count >= 2 ? -110 : 20, y: above / 2)
+                    .offset(y: above / 2)
             }
         }
         .frame(width: canvasW, height: canvas, alignment: .top)
-        .mask { featherMask(horizontal: Self.championHorizontalStops, vertical: topStops(above: above)) }
+        .mask { featherMask(horizontal: Self.coverHorizontalStops, vertical: topStops(above: above)) }
         .frame(width: width, height: canvas, alignment: .topTrailing)
-    }
-
-    @ViewBuilder
-    private func cover(album: TVAlbum, song: TVSong?, width: CGFloat, height: CGFloat, maxSampleSide: CGFloat? = nil) -> some View {
-        if let song {
-            TVBorderlessArtwork(song: song, width: width, height: height, showsPlaceholder: maxSampleSide == nil, maxSampleSide: maxSampleSide)
-        } else {
-            TVBorderlessArtwork(album: album, width: width, height: height, showsPlaceholder: maxSampleSide == nil, maxSampleSide: maxSampleSide)
-        }
     }
 
     /// 铺满整屏高的图：上沿铺到顶栏底下时只略压淡托住顶栏的字；下沿交给整层的淡出。
@@ -246,15 +162,6 @@ struct TVHomeStageBackdrop: View {
         above > 0
             ? [.init(color: .white.opacity(0.62), location: 0), .init(color: .white, location: 0.12), .init(color: .white, location: 1)]
             : [.init(color: .clear, location: 0), .init(color: .white, location: 0.2), .init(color: .white, location: 1)]
-    }
-
-    /// 拼贴的方块：上沿同上，下半段自己淡完。
-    private func tileStops(above: CGFloat) -> [Gradient.Stop] {
-        [.init(color: above > 0 ? .white.opacity(0.62) : .clear, location: 0),
-         .init(color: .white, location: above > 0 ? 0.12 : 0.2),
-         .init(color: .white, location: 0.6),
-         .init(color: .white.opacity(0.35), location: 0.84),
-         .init(color: .clear, location: 1)]
     }
 
     /// 水平渐隐与垂直羽化合成单层 Canvas 遮罩，不嵌套两层 `.mask`（各要一套 4K 离屏纹理）。

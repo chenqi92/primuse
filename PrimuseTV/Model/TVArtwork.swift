@@ -1147,6 +1147,7 @@ final class TVArtworkRefresh {
 /// 封面视图:加载到真实封面就显示,否则用程序化封面占位/兜底。
 struct TVArtworkView: View {
     @Environment(\.tvAlbumPagePixels) private var pagePixels
+    @Environment(\.tvHomeMainCover) private var homeMainCover
     @Environment(TVStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1201,14 +1202,11 @@ struct TVArtworkView: View {
     @State private var retryRevision = 0
     @State private var animationPolicyRevision = 0
 
-    private var sampledSide: CGFloat {
-        let base = max(size, height ?? size)
-        guard let maxSampleSide, maxSampleSide > 0 else { return base }
-        return min(base, maxSampleSide)
-    }
-
     private var thumbnailPixels: Int {
-        min(pagePixels ?? 1_536, max(1, Int((sampledSide * 2).rounded(.up))))
+        if homeMainCover { return SubsonicArtworkPolicy.fullResolutionPixels }
+        let base = max(size, height ?? size)
+        let side = min(base, maxSampleSide.flatMap { $0 > 0 ? $0 : nil } ?? base)
+        return min(pagePixels ?? 1_536, max(1, Int((side * 2).rounded(.up))))
     }
 
     private var artworkIdentity: String { resolvedArtworkIdentity(song: sourceArtworkSong, override: albumArtworkOverride) }
@@ -1219,7 +1217,7 @@ struct TVArtworkView: View {
         let overrideSuffix = albumArtworkOverrideIdentity(for: override).map { "|override:\($0)" } ?? ""
         let refreshSuffix = self.refreshSuffix(songID: resolvedSongID) + "|fresh:" + MetadataAssetStore.shared.artworkFreshnessToken(
             sourceID: song?.sourceID, reference: resolvedCoverRef
-        ) + "|pixels:\(Int(sampledSide * 2))"
+        ) + "|pixels:\(thumbnailPixels)" + (homeMainCover ? "|home" : "")
         if !coverKey.isEmpty {
             guard let resolvedSongID, !resolvedSongID.isEmpty else { return "album:\(coverKey)\(overrideSuffix)\(refreshSuffix)" }
             return "album:\(coverKey)|song:\(resolvedSongID)|\(resolvedCoverRef ?? "")\(overrideSuffix)\(refreshSuffix)"
@@ -1675,7 +1673,8 @@ struct TVArtworkView: View {
         songScoped: Bool = false
     ) async -> Bool {
         let maximumPixelSize = thumbnailPixels
-        let decoded = await TVArtworkLoader.decodeThumbnail(data, maximumPixelSize: maximumPixelSize)
+        let decoded = await TVArtworkLoader.decodeThumbnail(
+            data, maximumPixelSize: maximumPixelSize, homeMainCover: homeMainCover)
         guard let decoded, activeIdentity == identity,
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }

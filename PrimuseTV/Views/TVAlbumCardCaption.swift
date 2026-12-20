@@ -6,6 +6,8 @@ import PrimuseKit
 enum TVAlbumCardCaptionStyle {
     /// 封面下两行标题(留足两行的高度)加一行艺人:首页、搜索、艺人页这些横排照旧用它。
     case standard
+    /// 经典首页推荐排的小方封面，专辑名和艺人排在右侧。
+    case homePreview
     /// 封面下标题、艺人各一行:资料库专辑墙选了「始终显示」。
     case singleLine
     /// 封面下不写字,焦点落在哪张就在那张封面底部浮出:资料库专辑墙的「聚焦时显示」。

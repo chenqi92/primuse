@@ -38,7 +38,7 @@ final class TVHomeBrowseMemory {
     }
 }
 
-/// tvOS 首页 — 支持经典杂志版式、智能推荐优先无界拼贴画布与听歌榜优先巨幕领奖台。
+/// tvOS 首页，支持经典杂志、智能推荐和听歌榜三种版式。
 struct TVHomeView: View {
     @Environment(TVStore.self) private var store
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -193,7 +193,7 @@ struct TVHomeView: View {
                         }
                     }
                     .scrollClipDisabled(bleeds)
-                    .ignoresSafeArea(.container, edges: homeStyle == .classic ? [] : [.horizontal, .bottom])
+                    .ignoresSafeArea(.container, edges: homeStyle == .classic ? .horizontal : [.horizontal, .bottom])
                     .overlay(alignment: .top) {
                         if bleeds { TVHomeTopScrim(safeAreaTop: geo.safeAreaInsets.top) }
                     }
@@ -359,10 +359,7 @@ struct TVHomeView: View {
 
     private func modernScrollContent(snap: TVHomeHeroSnapshot, scheme: HomeFreeformScheme?, room: TVHomeStageRoom) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
-        let feed = cachedModernDiscoveryFeed(snap: snap, remote: remote)
-        let mixItems = feed.mixItems
-        let recAlbumIDs = feed.recAlbumIDs
-        let recReasons = feed.recReasons
+        let (mixItems, recAlbumIDs, recReasons) = cachedModernDiscoveryFeed(snap: snap, remote: remote)
 
         return VStack(alignment: .leading, spacing: 26) {
             if !snap.hasRealLibrary && store.cloudSnapshotNeedsUpload {
@@ -380,10 +377,7 @@ struct TVHomeView: View {
                     chartsBoard: homeStyle == .charts ? chartsBoard : nil,
                     recommendedAlbumIDs: recAlbumIDs,
                     recommendedReasons: recReasons,
-                    mixCompanions: mixItems,
                     scene: homeStyle == .recommendations && remote ? recommendationScene : nil,
-                    // 场景切换入口留在紧邻下方的「智能推荐」标题栏，Spotlight 只展示场景眉标，避免上下重复且操作栏折行。
-                    chooseScene: nil,
                     onPaletteChange: { primary, secondary in
                         if spotlightTint != primary { spotlightTint = primary }
                         if spotlightTint2 != secondary { spotlightTint2 = secondary }
@@ -398,7 +392,7 @@ struct TVHomeView: View {
                         TVHomeChartsShelf(board: chartsBoard, links: homeLinks)
                         TVHomeTopTenShelf(board: chartsBoard, links: homeLinks)
                     } else {
-                        discoveryMix(expanded: false, items: mixItems)
+                        discoveryMix(expanded: false, items: mixItems, firstCoverID: recAlbumIDs.first ?? snap.hero.id)
                     }
                 }
                 if snap.hasRealLibrary, let scheme {
@@ -495,19 +489,10 @@ struct TVHomeView: View {
         case .recommendations:
             if homeStyle == .charts {
                 discoveryMix(expanded: false, cameo: true)
-            } else if intelligence.shouldShowRemoteRecommendations,
-                      !recommendationCandidates.isEmpty {
-                intelligentRecommendationSection
-            } else {
-                // 主线程外读好的那一份(`TVHomeAlbumRow`),一次求值只取一遍;冷启动第一份到之前这一排不画。
-                let recommended = store.recommended
-                if !recommended.isEmpty {
-                    TVRow(label: PMString("ext.tv.home.madeForYou"), rule: homeStyle == .classic) {
-                        ForEach(Array(recommended.enumerated()), id: \.offset) { _, album in
-                            albumCard(album, row: "made")
-                        }
-                    }
-                }
+            } else if (intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty)
+                        || !store.recommended.isEmpty {
+                let cover = homeSections.visibleSections.first == .albumPick ? snap.hero.id : nil
+                discoveryMix(expanded: false, firstCoverID: cover)
             }
         case .recentlyPlayed:
             if snap.hasRealLibrary {
@@ -746,23 +731,6 @@ struct TVHomeView: View {
         return recommendationAlbumPool.first { $0.albumID == albumID }?.reason.text ?? ""
     }
 
-    /// 按下进专辑页(与首页其它专辑卡一致),整张播放在专辑页里按原曲序进行。
-    private func recommendedAlbumCard(_ album: TVAlbum, reason: String? = nil) -> some View {
-        let id = cardID("aiAlbum", album.id)
-        let resolvedReason = reason ?? recommendedAlbumReason(album.id)
-        return TVAlbumCard(
-            album: album,
-            subtitleOverride: resolvedReason.isEmpty ? nil : resolvedReason,
-            action: openPlayer,
-            onOpen: {
-                browseMemory.cardID = id
-                selectedAlbum = album
-            },
-            focusBinding: $focusedCardID,
-            focusID: id
-        )
-    }
-
     private var recommendationCandidateRefreshKey: String {
         "\(store.recommendationRevision)#\(recommendationHistoryRevision)#"
             + "\(intelligence.settingsStore.recommendationsEnabled)#\(showsRecommendations)"
@@ -790,8 +758,7 @@ struct TVHomeView: View {
         }
     }
 
-    private func resolvedDiscoveryItems(snap: TVHomeHeroSnapshot? = nil) -> [TVHomeMixItem] {
-        let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
+    private func resolvedDiscoveryItems(snap: TVHomeHeroSnapshot, remote: Bool, local: [TVAlbum]) -> [TVHomeMixItem] {
         let songs = remote ? displayedRecommendationSongs : []
         let entries = remote ? recommendationEntries(songs: songs, albums: recommendationAlbumPool) : []
         let items = entries.compactMap { entry -> TVHomeMixItem? in
@@ -802,14 +769,11 @@ struct TVHomeView: View {
                 return songs.first { $0.id == id }.map { .song($0, aiRecommendation.reason(for: id) ?? "") }
             }
         }
-        var resolved = items
-        if resolved.isEmpty { resolved = store.recommended.map { .album($0, "") } }
-        if resolved.isEmpty {
-            let snapshot = snap ?? TVHomeHeroSnapshot.current(store: store)
-            if let album = snapshot.heroAlbum { resolved = [.album(album, "")] }
-            else if let song = snapshot.heroSong { resolved = [.song(song, "")] }
-        }
-        return resolved
+        if !items.isEmpty { return items }
+        if !local.isEmpty { return local.map { .album($0, "") } }
+        if let album = snap.heroAlbum { return [.album(album, "")] }
+        if let song = snap.heroSong { return [.song(song, "")] }
+        return []
     }
 
     private func cachedModernDiscoveryFeed(
@@ -818,6 +782,9 @@ struct TVHomeView: View {
     ) -> (mixItems: [TVHomeMixItem], recAlbumIDs: [String], recReasons: [String: String]) {
         let aiKeys = remote && !aiRecommendation.isStreaming ? aiRecommendation.orderedAlbumKeys.joined(separator: ",") : ""
         let candKeys = remote ? recommendationCandidates.map(\.id).joined(separator: ",") : ""
+        // 首次加载时推荐排比封面故事晚到，曲库修订号不变，也要换掉临时的单张封面。
+        let local = store.recommended
+        let localIDs = local.map(\.id)
         let cacheKey = [
             String(store.libraryBrowseRevision),
             String(store.recommendationRevision),
@@ -829,17 +796,18 @@ struct TVHomeView: View {
             String(aiRecommendation.isStreaming),
             aiKeys,
             candKeys,
+            localIDs.joined(separator: ","),
             aiRecommendation.summaryText ?? "",
             snap.hero.id,
         ].joined(separator: "#")
         if browseMemory.cachedDiscoveryKey == cacheKey, !browseMemory.cachedMixItems.isEmpty {
             return (browseMemory.cachedMixItems, browseMemory.cachedRecAlbumIDs, browseMemory.cachedRecReasons)
         }
-        let mix = resolvedDiscoveryItems(snap: snap)
+        let mix = resolvedDiscoveryItems(snap: snap, remote: remote, local: local)
         let pool = remote ? recommendationAlbumPool : []
         let albumIDs = remote
             ? (aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys) + pool.map(\.albumID)
-            : store.recommended.map(\.id)
+            : localIDs
         let reasons = Dictionary(
             albumIDs.compactMap { id -> (String, String)? in
                 let text = aiRecommendation.albumReason(for: id).flatMap { $0.isEmpty ? nil : $0 }
@@ -855,7 +823,7 @@ struct TVHomeView: View {
         return (mix, albumIDs, reasons)
     }
 
-    private func discoveryMix(expanded: Bool, cameo: Bool = false, items: [TVHomeMixItem]? = nil) -> some View {
+    private func discoveryMix(expanded: Bool, cameo: Bool = false, items: [TVHomeMixItem]? = nil, firstCoverID: String? = nil) -> some View {
         let remote = intelligence.shouldShowRemoteRecommendations && !recommendationCandidates.isEmpty
         let resolved = items ?? cachedModernDiscoveryFeed(snap: TVHomeHeroSnapshot.current(store: store), remote: remote).mixItems
         return TVHomeDiscoveryMix(
@@ -865,104 +833,8 @@ struct TVHomeView: View {
             scene: remote ? recommendationScene : nil,
             chooseScene: { recommendationSceneRawValue = $0.rawValue },
             summary: remote ? (aiRecommendation.summaryText ?? aiRecommendation.statusText) : nil,
-            cameo: cameo
+            cameo: cameo, classic: homeStyle == .classic, firstCoverID: firstCoverID
         )
-    }
-
-    private var intelligentRecommendationSection: some View {
-        let albumPool = recommendationAlbumPool
-        let albumsByID = Dictionary(
-            albumPool.compactMap { candidate in store.album(candidate.albumID).map { (candidate.albumID, $0) } },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let songs = displayedRecommendationSongs
-        let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = recommendationEntries(songs: songs, albums: albumPool)
-        return VStack(alignment: .leading, spacing: 14) {
-            // 和其它排一样一个栏目一道细线,线压在情景按钮上面。
-            Rectangle()
-                .fill(TVColor.text.opacity(0.18))
-                .frame(height: 1)
-                .padding(.bottom, 6)
-                .accessibilityHidden(true)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(AIRecommendationScene.allCases, id: \.self) { scene in
-                        recommendationSceneButton(scene)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-            }
-            if let summary = aiRecommendation.summaryText {
-                Text(summary)
-                    .tvFont(.caption)
-                    .foregroundStyle(TVColor.textMuted)
-                    .lineLimit(2)
-                    .padding(.horizontal, 20)
-            }
-            let songOrdinals = Dictionary(entries.compactMap { entry -> String? in
-                if case .song(let id) = entry { return id }
-                return nil
-            }.enumerated().map { ($0.element, $0.offset + 1) }, uniquingKeysWith: { first, _ in first })
-            TVRow(
-                label: PMString("ai_recommendation_home_title"),
-                sub: aiRecommendation.statusText
-            ) {
-                ForEach(entries) { entry in
-                    switch entry {
-                    case .album(let albumID):
-                        if let album = albumsByID[albumID] {
-                            let reason = aiRecommendation.albumReason(for: albumID).flatMap { $0.isEmpty ? nil : $0 }
-                                ?? albumPool.first { $0.albumID == albumID }?.reason.text ?? ""
-                            recommendedAlbumCard(album, reason: reason)
-                        }
-                    case .song(let songID):
-                        if let song = songsByID[songID] {
-                            TVSongCard(
-                                song: song,
-                                ordinal: songOrdinals[songID],
-                                reason: aiRecommendation.reason(for: song.id) ?? "",
-                                action: openPlayer
-                            )
-                            .focused($focusedCardID, equals: cardID("ai", song.id))
-                        }
-                    }
-                }
-            }
-        }
-        #if DEBUG
-        .task(id: entries.first?.id) {
-            // 截图钩子 TV_SCREEN=homeAI:焦点放到智能推荐这一排的第一张,首页滚到这一排。
-            guard TVDebugLaunch.screen == "homeAI", let first = entries.first else { return }
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            switch first {
-            case .album(let albumID): focusedCardID = cardID("aiAlbum", albumID)
-            case .song(let songID): focusedCardID = cardID("ai", songID)
-            }
-        }
-        #endif
-    }
-
-    private func recommendationSceneButton(_ scene: AIRecommendationScene) -> some View {
-        let selected = recommendationScene == scene
-        return TVFocusButton(
-            capsule: true,
-            scale: 1.05,
-            lift: 4,
-            action: { recommendationSceneRawValue = scene.rawValue }
-        ) { focused in
-            Text(scene.localizedName)
-                .tvFont(.caption, weight: .semibold)
-                .foregroundStyle(focused ? TVColor.onFocusFill : (selected ? TVColor.onBrand : TVColor.text))
-                .padding(.horizontal, 24)
-                .padding(.vertical, 13)
-                .background(
-                    focused ? TVColor.focusFill : (selected ? TVColor.brand : TVColor.surface),
-                    in: Capsule()
-                )
-        }
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     private func heroZone(_ snap: TVHomeHeroSnapshot) -> some View {

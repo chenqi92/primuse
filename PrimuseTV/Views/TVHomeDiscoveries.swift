@@ -138,19 +138,6 @@ struct TVBorderlessArtwork: View {
 // MARK: - 听歌榜优先共享实时榜单数据板
 
 struct TVHomeChartSlide: Identifiable, Equatable {
-    struct PodiumEntry: Identifiable, Equatable {
-        let id: String
-        let ordinal: Int
-        let title: String
-        let subtitle: String
-        let playCount: Int
-        let deltaText: String?
-        let isPositiveDelta: Bool
-        let song: TVSong?
-        let album: TVAlbum?
-        let artist: TVArtist?
-    }
-
     let id: String
     let category: HomeListeningCategory
     let rankID: String?
@@ -169,7 +156,25 @@ struct TVHomeChartSlide: Identifiable, Equatable {
     let firstSongID: String?
     let tint: Color
     let tint2: Color
-    let podium: [PodiumEntry]
+
+    var metricTokens: [String] {
+        var tokens: [String] = []
+        if playCount > 0 {
+            tokens.append(String(format: TVDiscoveryText.string("tv_chart_play_count"), playCount))
+        }
+        if category == .songs {
+            // 排行记录的 listenedSeconds 是这段时间内的累计收听量，不能替代曲长。
+            if rankID != nil, let duration = song?.duration, duration.isFinite, duration >= 1, duration < Double(Int.max) {
+                tokens.append(TVFmt.time(duration))
+            }
+        } else if listenedMinutes > 0 {
+            tokens.append(PMString("ext.tv.minCount", listenedMinutes))
+        }
+        if (category == .albums && songCount > 1) || (rankID == nil && songCount > 0) {
+            tokens.append(PMString("ext.tv.songsCount", songCount))
+        }
+        return tokens
+    }
 }
 
 struct TVHomeResolvedRankVisual: Equatable {
@@ -368,15 +373,6 @@ extension TVHomeChartsBoard {
         return built
     }
 
-    func resolveVisuals(
-        for rank: HomeListeningRank,
-        category: HomeListeningCategory,
-        in store: TVStore
-    ) -> (song: TVSong?, album: TVAlbum?, artist: TVArtist?, tint: Color, tint2: Color) {
-        let v = cachedVisual(for: rank, category: category, in: store)
-        return (v.song, v.album, v.artist, v.tint, v.tint2)
-    }
-
     func slides(store: TVStore, fallback: TVHomeHeroSnapshot) -> [TVHomeChartSlide] {
         ensureVisualCacheValid(in: store)
         let slideCacheKey = "\(cachedVisualRevisionKey ?? "")#\(fallback.hero.id)#\(fallback.displayedSongCount)"
@@ -385,36 +381,6 @@ extension TVHomeChartsBoard {
         }
         let rangeLabel = Self.rangeTitle(period)
         var result: [TVHomeChartSlide] = []
-
-        func makePodium(for category: HomeListeningCategory) -> [TVHomeChartSlide.PodiumEntry] {
-            Array(ranks(for: category).prefix(3).enumerated()).map { offset, entry in
-                let visuals = cachedVisual(for: entry, category: category, in: store)
-                let badge = Self.movementBadge(for: entry, ordinal: offset + 1)
-                let count = entry.totalSongCount ?? 0
-                let sub: String = switch category {
-                case .artists:
-                    count > 0 ? PMString("ext.tv.songsCount", count) : ""
-                default:
-                    entry.subtitle
-                }
-                return TVHomeChartSlide.PodiumEntry(
-                    id: entry.id,
-                    ordinal: offset + 1,
-                    title: entry.title,
-                    subtitle: sub,
-                    playCount: entry.playCount,
-                    deltaText: badge?.text,
-                    isPositiveDelta: badge?.highlight ?? false,
-                    song: visuals.song,
-                    album: visuals.album,
-                    artist: visuals.artist
-                )
-            }
-        }
-
-        let podiums: [HomeListeningCategory: [TVHomeChartSlide.PodiumEntry]] = Dictionary(
-            uniqueKeysWithValues: Self.categories.map { ($0, makePodium(for: $0)) }
-        )
 
         // 1. 三榜各自冠军轮番登台（单曲榜 NO.1 → 专辑榜 NO.1 → 艺人榜 NO.1）
         for category in [HomeListeningCategory.songs, .albums, .artists] {
@@ -446,8 +412,7 @@ extension TVHomeChartsBoard {
                 artist: visuals.artist,
                 firstSongID: visuals.firstSongID,
                 tint: visuals.tint,
-                tint2: visuals.tint2,
-                podium: podiums[category] ?? []
+                tint2: visuals.tint2
             ))
         }
 
@@ -475,8 +440,7 @@ extension TVHomeChartsBoard {
                 artist: visuals.artist,
                 firstSongID: visuals.firstSongID,
                 tint: visuals.tint,
-                tint2: visuals.tint2,
-                podium: podiums[.songs] ?? []
+                tint2: visuals.tint2
             ))
         }
 
@@ -505,8 +469,7 @@ extension TVHomeChartsBoard {
                     artist: nil,
                     firstSongID: heroSong?.id,
                     tint: fallback.hero.tint,
-                    tint2: fallback.hero.tint2,
-                    podium: []
+                    tint2: fallback.hero.tint2
                 )
             ]
         }
@@ -516,13 +479,43 @@ extension TVHomeChartsBoard {
     }
 }
 
-// MARK: - 听歌榜优先：三榜真封面三联拼贴画廊
+/// 玻璃只合成底板。整组按钮放进同一个玻璃容器会把焦点描边一起折射到卡片内部。
+struct TVHomeCardSurface: View {
+    let shape: RoundedRectangle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if reduceTransparency || contrast == .increased {
+            shape.fill(TVColor.bgElev)
+                .overlay { shape.strokeBorder(TVColor.cardBorder, lineWidth: 1) }
+        } else if #available(tvOS 26.0, *) {
+            Color.clear.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            shape.fill(.thinMaterial)
+                .overlay {
+                    shape.fill(LinearGradient(
+                        colors: scheme == .dark
+                            ? [.white.opacity(0.13), .white.opacity(0.055)]
+                            : [.white.opacity(0.32), .white.opacity(0.08)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                }
+                .overlay { shape.strokeBorder(TVColor.cardBorder, lineWidth: 1) }
+        }
+    }
+}
+
+// MARK: - 我的听歌榜
 
 struct TVHomeChartsShelf: View {
     let board: TVHomeChartsBoard
     let links: TVHomeLinks
 
-    @Environment(TVStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 32
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -544,7 +537,7 @@ struct TVHomeChartsShelf: View {
             }
             HStack(spacing: 26) {
                 ForEach(TVHomeChartsBoard.categories, id: \.self) { category in
-                    chartCollageCard(category)
+                    chartCard(category)
                 }
             }
             .focusSection()
@@ -552,180 +545,188 @@ struct TVHomeChartsShelf: View {
         .foregroundStyle(TVColor.text)
     }
 
-    private func chartCollageCard(_ category: HomeListeningCategory) -> some View {
+    private func chartCard(_ category: HomeListeningCategory) -> some View {
         let id = "chart." + category.rawValue
-        let entries = Array(board.ranks(for: category).prefix(3))
-        return TVFocusButton(radius: 26, scale: 1.035, lift: 4, action: {
+        let entries = board.ranks(for: category).prefix(3)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return TVFocusButton(radius: 26, scale: 1.025, lift: 0, action: {
             links.open(.ranking(board.period, category), id)
         }, focusBinding: links.focus, focusID: id) { focused in
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height
-                let firstVisual = entries.first.map { board.resolveVisuals(for: $0, category: category, in: store) }
-                let primaryTint = firstVisual?.tint ?? category.stageTint
-                let secondaryTint = firstVisual?.tint2 ?? category.stageSecondaryTint
+            VStack(alignment: .leading, spacing: 12) {
+                Text(category.chartTitle)
+                    .tvFont(.cardTitle, weight: .bold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.bottom, 6)
 
-                ZStack(alignment: .leading) {
-                    LinearGradient(
-                        colors: [primaryTint.opacity(0.92), secondaryTint, Color(hex: "#090a10")],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-
-                    // 右侧 54%：真实 Top 3 封面 1+2 无缝三联拼贴海报
-                    triptychCollage(entries: entries, category: category, width: w * 0.56, height: h)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .mask(LinearGradient(stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.62), location: 0.28),
-                            .init(color: .white.opacity(0.96), location: 0.54),
-                            .init(color: .white, location: 1.0)
-                        ], startPoint: .leading, endPoint: .trailing))
-
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.66), location: 0.0),
-                            .init(color: .black.opacity(0.52), location: 0.48),
-                            .init(color: .black.opacity(0.14), location: 0.72),
-                            .init(color: .black.opacity(0.32), location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(category.chartTitle)
-                                .tvFont(size: 32, weight: .heavy, relativeTo: .title2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                            Spacer(minLength: 4)
-                        }
-                        .padding(.bottom, 4)
-
-                        if entries.isEmpty {
-                            Text(TVDiscoveryText.string("empty_ranking"))
-                                .tvFont(.caption)
-                                .foregroundStyle(.white.opacity(0.76))
-                                .lineLimit(2)
-                        } else {
-                            ForEach(Array(entries.enumerated()), id: \.element.id) { index, rank in
-                                podiumLine(rank: rank, index: index, highlighted: focused && index == 0)
-                            }
-                        }
-                        Spacer(minLength: 0)
+                if entries.isEmpty {
+                    Text(TVDiscoveryText.string("empty_ranking"))
+                        .tvFont(.caption)
+                        .foregroundStyle(TVColor.textMuted)
+                        .lineLimit(2)
+                } else {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, rank in
+                        rankLine(rank, index: index)
+                            .frame(minHeight: rowHeight)
                     }
-                    .padding(.leading, 26)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 26)
-                    .frame(width: w * 0.56, alignment: .leading)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: rowHeight * 4 + 46, alignment: .topLeading)
+            .padding(.leading, 28)
+            .padding(.trailing, 180)
+            .padding(.vertical, 25)
             .frame(maxWidth: .infinity)
-            .frame(height: 318)
-            .foregroundStyle(.white)
-            .drawingGroup()
-            .clipShape(.rect(cornerRadius: 26))
+            .background {
+                TVChartTexture(category: category)
+                    .frame(width: 256)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .clipShape(shape)
+                    .opacity(focused ? 0.72 : (scheme == .dark ? 0.55 : 0.48))
+            }
+            .background { TVHomeCardSurface(shape: shape) }
         }
         .accessibilityIdentifier("tv.home." + id)
     }
 
-    @ViewBuilder
-    private func triptychCollage(
-        entries: [HomeListeningRank],
-        category: HomeListeningCategory,
-        width: CGFloat,
-        height: CGFloat
-    ) -> some View {
-        if entries.isEmpty {
-            TVHomeIllustration(tile: category.posterTile)
-                .frame(width: width, height: height)
-        } else if category == .artists {
-            let lead = board.resolveVisuals(for: entries[0], category: .artists, in: store)
-            ZStack(alignment: .trailing) {
-                TVBorderlessArtwork(album: lead.album, song: lead.song, width: width, height: height)
-                    .opacity(0.55)
-                HStack(spacing: -22) {
-                    ForEach(Array(entries.prefix(2).reversed().enumerated()), id: \.offset) { idx, entry in
-                        let vis = board.resolveVisuals(for: entry, category: .artists, in: store)
-                        let diameter = idx == 1 ? min(height * 0.68, 212) : min(height * 0.48, 150)
-                        if let artist = vis.artist {
-                            TVArtistArtworkView(artist: artist, size: diameter)
-                                .shadow(color: .black.opacity(0.48), radius: 18, y: 8)
-                        } else {
-                            TVBorderlessArtwork(album: vis.album, song: vis.song, width: diameter, height: diameter, cornerRadius: diameter / 2)
-                                .shadow(color: .black.opacity(0.48), radius: 18, y: 8)
-                        }
-                    }
-                }
-                .padding(.trailing, 24)
-            }
-            .frame(width: width, height: height)
-            .clipped()
-        } else if entries.count == 1 {
-            let lead = board.resolveVisuals(for: entries[0], category: category, in: store)
-            TVBorderlessArtwork(album: lead.album, song: lead.song, width: width, height: height)
-        } else {
-            let gap: CGFloat = 3
-            let mainW = (width * 0.62).rounded(.down)
-            let sideW = max(1, width - mainW - gap)
-            let lead = board.resolveVisuals(for: entries[0], category: category, in: store)
-            let second = board.resolveVisuals(for: entries[1], category: category, in: store)
-            HStack(spacing: gap) {
-                TVBorderlessArtwork(album: lead.album, song: lead.song, width: mainW, height: height)
-                if entries.count >= 3 {
-                    let third = board.resolveVisuals(for: entries[2], category: category, in: store)
-                    let topH = ((height - gap) / 2).rounded(.down)
-                    let bottomH = max(1, height - topH - gap)
-                    VStack(spacing: gap) {
-                        TVBorderlessArtwork(album: second.album, song: second.song, width: sideW, height: topH)
-                        TVBorderlessArtwork(album: third.album, song: third.song, width: sideW, height: bottomH)
-                    }
-                } else {
-                    TVBorderlessArtwork(album: second.album, song: second.song, width: sideW, height: height)
-                }
-            }
-            .frame(width: width, height: height)
-            .clipped()
+    private func rankLine(_ rank: HomeListeningRank, index: Int) -> some View {
+        let color: Color = switch index {
+        case 0: Color(hex: scheme == .dark ? "#F3D89B" : "#805517")
+        case 1: Color(hex: scheme == .dark ? "#B8CEDE" : "#405D76")
+        default: Color(hex: scheme == .dark ? "#DEB5AB" : "#864E43")
         }
+        return HStack(spacing: 14) {
+            Text(verbatim: "0\(index + 1)")
+                .tvFont(.caption, weight: .bold, design: .rounded)
+                .monospacedDigit()
+                .foregroundStyle(contrast == .increased ? TVColor.text : color)
+            Text(verbatim: rank.title)
+                .tvFont(.caption, weight: .medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                Text(String(format: TVDiscoveryText.string("play_count"), rank.playCount))
+                Text(verbatim: TVFmt.count(rank.playCount))
+            }
+            .tvFont(.meta, weight: .medium)
+            .monospacedDigit()
+            .foregroundStyle(contrast == .increased ? TVColor.text : TVColor.textMuted)
+            .frame(maxWidth: 110, alignment: .trailing)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .lineLimit(1)
+    }
+}
+
+/// 小尺寸的首页风格预览要减少纹路并加粗，避免相邻细线混叠。
+struct TVChartTexture: View {
+    let category: HomeListeningCategory
+    @Environment(\.colorScheme) private var scheme
+
+    private var pearl: Color { Color(hex: scheme == .dark ? "#EAF4FF" : "#334C66") }
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            context.scaleBy(x: size.width / 256, y: size.height / 224)
+            let compact = size.width < 128
+            switch category {
+            case .songs: melody(in: &context, compact: compact)
+            case .artists: timbre(in: &context, compact: compact)
+            case .albums: grooves(in: &context, compact: compact)
+            case .folders: return
+            }
+            context.blendMode = .destinationIn
+            context.fill(Path(CGRect(x: -4, y: -4, width: 264, height: 232)), with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0.60),
+                    .init(color: .white.opacity(0.18), location: 0.72),
+                    .init(color: .white, location: 1),
+                ]),
+                startPoint: .zero, endPoint: CGPoint(x: 146, y: 0)
+            ))
+        }
+        .flipsForRightToLeftLayoutDirection(true)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
-    private func podiumLine(rank: HomeListeningRank, index: Int, highlighted: Bool) -> some View {
-        let rankColor: Color = switch index {
-        case 0: Color(hex: "#ffe08a")
-        case 1: Color(hex: "#dce6f7")
-        default: Color(hex: "#e7b99a")
+    private func melody(in context: inout GraphicsContext, compact: Bool) {
+        let glass = Color(hex: scheme == .dark ? "#7CDAD9" : "#1C737F")
+        let iris = Color(hex: scheme == .dark ? "#B4BFFA" : "#565A9C")
+        let ink = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [glass.opacity(0.55), glass, pearl, iris.opacity(0.55), iris]),
+            startPoint: CGPoint(x: 82, y: 168), endPoint: CGPoint(x: 250, y: 56)
+        )
+        let count = compact ? 9 : 24
+        var strands = Path()
+        for i in 0...count {
+            let t = CGFloat(i) / CGFloat(count)
+            let point = CGPoint(x: 156 + 16 * t, y: 93 + 65 * t)
+            let tangent = CGPoint(x: 55 + 8 * t, y: 139 - 135 * t)
+            strands.move(to: CGPoint(x: 0, y: 157 + 22 * t))
+            strands.addCurve(to: point,
+                             control1: CGPoint(x: 59, y: 208 - 32 * t),
+                             control2: CGPoint(x: point.x - tangent.x, y: point.y - tangent.y))
+            strands.addCurve(to: CGPoint(x: 280, y: 98 - 58 * t),
+                             control1: CGPoint(x: point.x + tangent.x, y: point.y + tangent.y),
+                             control2: CGPoint(x: 218 - 10 * t, y: 210 - 198 * t))
         }
-        return HStack(spacing: 12) {
-            Text(verbatim: "0\(index + 1)")
-                .tvFont(size: index == 0 ? 27 : 23, weight: .black, design: .rounded, relativeTo: .caption)
-                .monospacedDigit()
-                .italic()
-                .foregroundStyle(rankColor)
-                .frame(width: 40, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: rank.title)
-                    .tvFont(.caption, weight: index == 0 ? .bold : .semibold)
-                    .foregroundStyle(highlighted ? Color(hex: "#fff4d2") : .white)
-                    .lineLimit(1)
-                if !rank.subtitle.isEmpty && index == 0 {
-                    Text(verbatim: rank.subtitle)
-                        .tvFont(.meta)
-                        .foregroundStyle(.white.opacity(0.72))
-                        .lineLimit(1)
-                }
+        context.stroke(strands, with: ink, lineWidth: compact ? 3.6 : 1.45)
+    }
+
+    private func timbre(in context: inout GraphicsContext, compact: Bool) {
+        let rose = Color(hex: scheme == .dark ? "#E8B4C9" : "#944B6B")
+        let lilac = Color(hex: scheme == .dark ? "#B0A3EB" : "#54448B")
+        let ink = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [lilac.opacity(0.65), pearl, rose.opacity(0.45), rose, lilac.opacity(0.38)]),
+            startPoint: CGPoint(x: 132, y: 18), endPoint: CGPoint(x: 211, y: 195)
+        )
+        let count = compact ? 8 : 19
+        let diameter: CGFloat = compact ? 10 : 5.4
+        let pitch: CGFloat = compact ? 14 : 8
+        var dots = Path()
+        for i in 0...count {
+            let t = CGFloat(i) / CGFloat(count)
+            let envelope = sin(t * .pi)
+            let x = 75 + 190 * t
+            let h = 9 + (36 + 29 * cos(t * .pi * 5.2 - 1.6) + 15 * t) * envelope
+            let y = 112 + 11 * sin(t * .pi * 2)
+            let n = Int(h / pitch)
+            for j in (-n)...n {
+                let offset = CGFloat(j) * pitch
+                let radius = diameter * (0.63 - 0.32 * pow(offset / h, 2))
+                dots.addEllipse(in: CGRect(x: x - radius, y: y + offset - radius,
+                                           width: 2 * radius, height: 2 * radius))
             }
-            Spacer(minLength: 6)
-            Text(String(format: TVDiscoveryText.string("play_count"), rank.playCount))
-                .tvFont(.meta, weight: .semibold)
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.86))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.white.opacity(index == 0 ? 0.18 : 0.10), in: Capsule())
-                .lineLimit(1)
-                .fixedSize()
         }
+        context.fill(dots, with: ink)
+    }
+
+    private func grooves(in context: inout GraphicsContext, compact: Bool) {
+        let center = CGPoint(x: 226, y: 121)
+        let gold = Color(hex: scheme == .dark ? "#FBCBA0" : "#996834")
+        let ice = Color(hex: scheme == .dark ? "#ACCDE2" : "#426681")
+        let sheen: [Color] = [ice.opacity(0.25), ice, pearl.opacity(0.25), gold.opacity(0.55), pearl, gold.opacity(0.32)]
+        let reflection = GraphicsContext.Shading.conicGradient(
+            Gradient(colors: sheen + sheen + [sheen[0]]), center: center, angle: .degrees(-89)
+        )
+        func ring(_ radius: CGFloat) -> Path {
+            Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
+        }
+        var base = context
+        base.opacity = 0.47
+        base.stroke(ring(99), with: reflection, lineWidth: 100)
+        let count = compact ? 8 : 26
+        var tracks = Path()
+        for i in 0...count {
+            let radius = 53 + 94 * CGFloat(i) / CGFloat(count)
+            if !compact && (i == 6 || i == 18) { continue }
+            tracks.addPath(ring(radius))
+        }
+        context.stroke(tracks, with: reflection, lineWidth: compact ? 3.6 : 1.15)
+        context.stroke(ring(150), with: reflection, lineWidth: 2.5)
+        context.fill(ring(44), with: .color(gold.opacity(0.13)))
+        context.stroke(ring(44), with: reflection, lineWidth: 2)
+        context.stroke(ring(8), with: .color(pearl.opacity(0.55)), lineWidth: 2.5)
     }
 }
 

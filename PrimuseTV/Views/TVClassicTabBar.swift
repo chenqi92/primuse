@@ -204,6 +204,8 @@ struct TVTabBar: View {
         .padding(.horizontal, TVSpace.pageH)
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
+        // 和全宽首页、曲库共用一份横向边距，保留系统的上方安全区。
+        .ignoresSafeArea(.container, edges: .horizontal)
         .background(TVTabBarBackdrop(style: active == .home ? .home(stageAtTop: TVHomeTopChrome.shared.stageAtTop) : .solid))
         .focusSection()
     }
@@ -221,7 +223,7 @@ private struct TVTabBarBackdrop: View {
     }
 
     let style: Style
-    /// 深压暗伸出顶栏底边多少。
+    /// 渐变在顶栏文字下方收尾，避免浅色封面把末尾的播放入口和齿轮淹没。
     private static let scrolledTail: CGFloat = 80
 
     var body: some View {
@@ -236,10 +238,14 @@ private struct TVTabBarBackdrop: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .horizontal)
                 .opacity(solid ? 1 : 0)
-            LinearGradient(colors: [TVColor.bg.opacity(0.62), TVColor.bg.opacity(0.26), .clear],
+            LinearGradient(stops: [.init(color: TVColor.bg.opacity(0.72), location: 0),
+                                   .init(color: TVColor.bg.opacity(0.68), location: 0.50),
+                                   .init(color: TVColor.bg.opacity(0.54), location: 0.60),
+                                   .init(color: TVColor.bg.opacity(0), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+                .padding(.bottom, -Self.scrolledTail)
                 .ignoresSafeArea(edges: [.top, .horizontal])
-                .opacity(blended ? 1 : 0)
+                .opacity(solid ? 0 : 1)
             LinearGradient(stops: [.init(color: TVColor.bg, location: 0),
                                    .init(color: TVColor.bg, location: 0.66),
                                    .init(color: TVColor.bg.opacity(0.55), location: 0.82),
@@ -249,7 +255,7 @@ private struct TVTabBarBackdrop: View {
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .opacity(scrolled ? 1 : 0)
         }
-        .animation(.easeInOut(duration: 0.3), value: style)
+        .animation(scrolled ? .easeOut(duration: 0.08) : .easeInOut(duration: 0.25), value: style)
         .allowsHitTesting(false)
     }
 }

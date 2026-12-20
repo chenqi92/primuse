@@ -16,6 +16,7 @@
 "rising" = "上升最快";
 "longest" = "聆聽最久";
 "play_count" = "%d 次";
+"tv_chart_play_count" = "%d 頻次";
 "positions_gained" = "上升 %d 名";
 "positions_lost" = "下降 %d 名";
 "new_entry" = "新上榜";

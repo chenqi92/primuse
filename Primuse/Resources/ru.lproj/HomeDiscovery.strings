@@ -16,6 +16,7 @@
 "rising" = "Самый быстрый рост";
 "longest" = "Больше всего времени";
 "play_count" = "Прослушиваний: %d";
+"tv_chart_play_count" = "Прослушиваний: %d";
 "positions_gained" = "Рост на %d позиций";
 "positions_lost" = "Падение на %d позиций";
 "new_entry" = "НОВОЕ";
