@@ -891,7 +891,6 @@ private struct LibraryDisplaySettingsView: View {
     @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
-    @AppStorage(SongRowSwipePolicy.enabledKey) private var songRowSwipesEnabled = true
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesPlaylistCoverWall = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.coverTintKey)
     private var tintsPlaylistFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
@@ -950,9 +949,7 @@ private struct LibraryDisplaySettingsView: View {
                     .settingsAnchor("library.showRowNumbers")
                     .accessibilityIdentifier("library.showRowNumbers")
                 #if os(iOS)
-                Toggle("library_song_row_swipe_actions", isOn: $songRowSwipesEnabled)
-                    .settingsAnchor("library.songRowSwipeActions")
-                    .accessibilityIdentifier("library.songRowSwipeActions")
+                SongRowSettingsRows()
                 #endif
             }
 

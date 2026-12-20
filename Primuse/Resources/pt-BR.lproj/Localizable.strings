@@ -7646,6 +7646,14 @@
 "listening_scene_studying_prompt" = "Música instrumental calma para estudar, com poucas vozes e sem mudanças bruscas, para manter a concentração.";
 
 "library_song_row_swipe_actions" = "Ações ao deslizar faixas";
+"library_song_row_show_source" = "Mostrar fonte da música";
+"library_song_row_show_dislike_icon" = "Mostrar ícone de Não Curti";
+"library_song_row_playlist_more_button" = "Mostrar botão Mais nas playlists";
+"library_song_row_more_button_style" = "Estilo do botão Mais";
+"library_song_row_more_button_horizontal" = "Horizontal";
+"library_song_row_more_button_vertical" = "Vertical";
+"library_song_row_menu_actions" = "Itens do menu de músicas";
+"library_song_row_menu_actions_hidden_format" = "%d ocultos";
 "library_show_row_numbers" = "Mostrar números na biblioteca";
 
 "spoken_chapters_manage" = "Capítulos";

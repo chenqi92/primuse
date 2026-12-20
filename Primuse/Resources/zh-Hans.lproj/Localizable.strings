@@ -7833,6 +7833,14 @@
 "listening_scene_studying_prompt" = "适合学习的舒缓纯音乐，少人声、少突变，不分散注意力。";
 
 "library_song_row_swipe_actions" = "歌曲行左右滑动操作";
+"library_song_row_show_source" = "显示音乐源";
+"library_song_row_show_dislike_icon" = "显示不喜欢标记";
+"library_song_row_playlist_more_button" = "在歌单中显示更多按钮";
+"library_song_row_more_button_style" = "更多按钮样式";
+"library_song_row_more_button_horizontal" = "横向";
+"library_song_row_more_button_vertical" = "竖向";
+"library_song_row_menu_actions" = "歌曲菜单项目";
+"library_song_row_menu_actions_hidden_format" = "已隐藏 %d 项";
 "library_show_row_numbers" = "显示资料库序号";
 
 "spoken_chapters_manage" = "章节管理";

@@ -7740,6 +7740,14 @@
 "listening_scene_studying_prompt" = "Musique instrumentale douce pour étudier, peu de voix et de changements brusques, pour rester concentré.";
 
 "library_song_row_swipe_actions" = "Actions par balayage sur les morceaux";
+"library_song_row_show_source" = "Afficher la source musicale";
+"library_song_row_show_dislike_icon" = "Afficher l’icône Je n’aime pas";
+"library_song_row_playlist_more_button" = "Bouton Plus dans les playlists";
+"library_song_row_more_button_style" = "Style du bouton Plus";
+"library_song_row_more_button_horizontal" = "Horizontal";
+"library_song_row_more_button_vertical" = "Vertical";
+"library_song_row_menu_actions" = "Menu des morceaux";
+"library_song_row_menu_actions_hidden_format" = "%d masqués";
 "library_show_row_numbers" = "Afficher les numéros dans la bibliothèque";
 
 "spoken_chapters_manage" = "Chapitres";

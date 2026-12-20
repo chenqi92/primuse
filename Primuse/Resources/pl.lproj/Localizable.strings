@@ -7646,6 +7646,14 @@
 "listening_scene_studying_prompt" = "Spokojna muzyka instrumentalna do nauki, mało śpiewu i nagłych zmian, sprzyjająca skupieniu.";
 
 "library_song_row_swipe_actions" = "Akcje po przesunięciu wiersza utworu";
+"library_song_row_show_source" = "Pokaż źródło muzyki";
+"library_song_row_show_dislike_icon" = "Pokaż ikonę Nie lubię";
+"library_song_row_playlist_more_button" = "Pokaż przycisk Więcej na playlistach";
+"library_song_row_more_button_style" = "Styl przycisku Więcej";
+"library_song_row_more_button_horizontal" = "Poziomy";
+"library_song_row_more_button_vertical" = "Pionowy";
+"library_song_row_menu_actions" = "Elementy menu utworu";
+"library_song_row_menu_actions_hidden_format" = "Ukryte: %d";
 "library_show_row_numbers" = "Pokaż numery w bibliotece";
 
 "spoken_chapters_manage" = "Rozdziały";

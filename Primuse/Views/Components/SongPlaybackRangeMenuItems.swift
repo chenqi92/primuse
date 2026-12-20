@@ -9,6 +9,9 @@ struct SongPlaybackRangeMenuItems: View {
     var showsClipExport = true
     let onEdit: (SongPlaybackRangeEditor.Purpose) -> Void
 
+    /// 菜单项和歌曲行设置里「播放时间段」那一行共用的图标。
+    nonisolated static let playbackRangeSymbol = "selection.pin.in.out"
+
     var body: some View {
         let store = SongPlaybackRangeStore.shared
         if showsPlaybackRange, SongPlaybackRangeAvailability.supports(song) {
@@ -21,7 +24,7 @@ struct SongPlaybackRangeMenuItems: View {
                         Text("playback_range_title")
                         Text(verbatim: SongPlaybackRangePolicy.rangeLabel(range))
                     } icon: {
-                        Image(systemName: "selection.pin.in.out")
+                        Image(systemName: Self.playbackRangeSymbol)
                     }
                     .labelStyle(.titleAndIcon)
                 }
@@ -31,7 +34,7 @@ struct SongPlaybackRangeMenuItems: View {
                 }
             } else {
                 Button { onEdit(.playbackRange) } label: {
-                    Label(String(localized: "playback_range_set"), systemImage: "selection.pin.in.out")
+                    Label(String(localized: "playback_range_set"), systemImage: Self.playbackRangeSymbol)
                         .labelStyle(.titleAndIcon)
                 }
             }
@@ -42,5 +45,17 @@ struct SongPlaybackRangeMenuItems: View {
                     .labelStyle(.titleAndIcon)
             }
         }
+    }
+}
+
+extension SongPlaybackRangeMenuItems {
+    /// 歌曲行的单曲菜单:「播放时间段」与「铃声与导出」各按这份菜单给的几项显示(`SongRowPreferences`)。
+    init(song: Song, shown: SongRowMenuActions, onEdit: @escaping (SongPlaybackRangeEditor.Purpose) -> Void) {
+        self.init(
+            song: song,
+            showsPlaybackRange: shown.contains(.playbackRange),
+            showsClipExport: shown.contains(.clipExport),
+            onEdit: onEdit
+        )
     }
 }

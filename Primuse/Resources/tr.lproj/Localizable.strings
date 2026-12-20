@@ -7646,6 +7646,14 @@
 "listening_scene_studying_prompt" = "Ders çalışmak için sakin enstrümantal müzik, az vokal ve ani değişimler olmadan, odaklanmaya yardımcı olsun.";
 
 "library_song_row_swipe_actions" = "Şarkı satırını kaydırma eylemleri";
+"library_song_row_show_source" = "Müzik kaynağını göster";
+"library_song_row_show_dislike_icon" = "Beğenmedim simgesini göster";
+"library_song_row_playlist_more_button" = "Listelerde Daha Fazla düğmesini göster";
+"library_song_row_more_button_style" = "Daha Fazla düğmesi stili";
+"library_song_row_more_button_horizontal" = "Yatay";
+"library_song_row_more_button_vertical" = "Dikey";
+"library_song_row_menu_actions" = "Şarkı menüsü öğeleri";
+"library_song_row_menu_actions_hidden_format" = "%d öğe gizli";
 "library_show_row_numbers" = "Arşivde sıra numaralarını göster";
 
 "spoken_chapters_manage" = "Bölümler";

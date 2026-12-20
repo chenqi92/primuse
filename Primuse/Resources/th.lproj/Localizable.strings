@@ -7646,6 +7646,14 @@
 "listening_scene_studying_prompt" = "ดนตรีบรรเลงสงบสำหรับอ่านหนังสือ เสียงร้องน้อย ไม่เปลี่ยนอารมณ์ฉับพลัน ช่วยให้มีสมาธิ";
 
 "library_song_row_swipe_actions" = "การปัดแถวเพลงเพื่อแสดงคำสั่ง";
+"library_song_row_show_source" = "แสดงแหล่งเพลง";
+"library_song_row_show_dislike_icon" = "แสดงไอคอนไม่ชอบ";
+"library_song_row_playlist_more_button" = "แสดงปุ่มเพิ่มเติมในเพลย์ลิสต์";
+"library_song_row_more_button_style" = "รูปแบบปุ่มเพิ่มเติม";
+"library_song_row_more_button_horizontal" = "แนวนอน";
+"library_song_row_more_button_vertical" = "แนวตั้ง";
+"library_song_row_menu_actions" = "รายการเมนูเพลง";
+"library_song_row_menu_actions_hidden_format" = "ซ่อน %d รายการ";
 "library_show_row_numbers" = "แสดงหมายเลขในคลัง";
 
 "spoken_chapters_manage" = "บท";

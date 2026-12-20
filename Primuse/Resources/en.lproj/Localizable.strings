@@ -7508,6 +7508,14 @@
 "listening_scene_studying_prompt" = "Calm instrumental music for studying, with little singing or sudden changes, to help concentration.";
 
 "library_song_row_swipe_actions" = "Song Row Swipe Actions";
+"library_song_row_show_source" = "Show Music Source";
+"library_song_row_show_dislike_icon" = "Show Dislike Icon";
+"library_song_row_playlist_more_button" = "Show More Button in Playlists";
+"library_song_row_more_button_style" = "More Button Style";
+"library_song_row_more_button_horizontal" = "Horizontal";
+"library_song_row_more_button_vertical" = "Vertical";
+"library_song_row_menu_actions" = "Song Menu Items";
+"library_song_row_menu_actions_hidden_format" = "%d hidden";
 "library_show_row_numbers" = "Show Library Row Numbers";
 
 "spoken_chapters_manage" = "Chapters";

@@ -7740,6 +7740,14 @@
 "listening_scene_studying_prompt" = "공부에 집중할 수 있는 차분한 연주곡. 보컬과 급격한 변화가 적은 음악으로 골라 주세요.";
 
 "library_song_row_swipe_actions" = "곡 항목 쓸어넘기기 동작";
+"library_song_row_show_source" = "음악 소스 표시";
+"library_song_row_show_dislike_icon" = "싫어요 아이콘 표시";
+"library_song_row_playlist_more_button" = "플레이리스트에서 더 보기 버튼 표시";
+"library_song_row_more_button_style" = "더 보기 버튼 스타일";
+"library_song_row_more_button_horizontal" = "가로";
+"library_song_row_more_button_vertical" = "세로";
+"library_song_row_menu_actions" = "노래 메뉴 항목";
+"library_song_row_menu_actions_hidden_format" = "%d개 가림";
 "library_show_row_numbers" = "보관함 번호 표시";
 
 "spoken_chapters_manage" = "챕터";

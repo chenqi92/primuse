@@ -399,7 +399,7 @@ struct SmartPlaylistDetailView: View {
                         showsDuration: showsRowDuration,
                         trackNumber: index + 1,
                         largestTrackNumber: rows.count,
-                        showsActions: false,
+                        showsActions: SongRowPreferences.showsPlaylistActionButton(),
                         context: SongRowView.context(for: song, sourcesStore: sourcesStore, backfill: backfill)
                     )
                     .songLocationRow(song.id)

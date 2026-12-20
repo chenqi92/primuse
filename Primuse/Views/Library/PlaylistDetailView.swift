@@ -1317,7 +1317,7 @@ struct PlaylistDetailView: View {
             showsDuration: showsRowDuration,
             trackNumber: number,
             largestTrackNumber: count,
-            showsActions: false,
+            showsActions: SongRowPreferences.showsPlaylistActionButton(isSelecting: selection.isActive, isReordering: isReorderingSongs),
             selection: selection,
             onRemoveFromPlaylist: canRemove(song)
                 ? { removeSongs([song]) }

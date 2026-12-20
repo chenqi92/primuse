@@ -24,13 +24,14 @@ private struct SongRowDislikeDimming: ViewModifier {
 }
 
 /// 行尾那枚「不喜欢」标记，和歌曲菜单里「不喜欢」用同一个符号。不压暗，看得清是为什么暗下去的。
+/// iPhone、iPad 上可以在设置里只收起这枚标记：压暗和整张播放时跳过照旧。设置关着时不再读「不喜欢」名单。
 struct SongRowDislikeMarker: View {
     let songID: String
     @Environment(MusicLibrary.self) private var library
     @Environment(\.songRowListsDislikedSongs) private var listsDislikedSongs
 
     var body: some View {
-        if DislikedSongsPlaylistPolicy.marksRow(
+        if Self.showsMarker, DislikedSongsPlaylistPolicy.marksRow(
             isDisliked: library.isDisliked(songID: songID), listsDislikedSongs: listsDislikedSongs
         ) {
             Image(systemName: "hand.thumbsdown.fill")
@@ -38,6 +39,14 @@ struct SongRowDislikeMarker: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(Text("song_disliked_badge"))
         }
+    }
+
+    private static var showsMarker: Bool {
+        #if os(iOS)
+        SongRowPreferences.shared.showsDislikeMarker
+        #else
+        true
+        #endif
     }
 }
 

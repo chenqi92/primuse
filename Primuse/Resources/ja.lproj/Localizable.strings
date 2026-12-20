@@ -7741,6 +7741,14 @@
 "listening_scene_studying_prompt" = "勉強に集中できる穏やかなインスト曲。歌声や急な変化の少ない曲を選んでください。";
 
 "library_song_row_swipe_actions" = "曲の行のスワイプ操作";
+"library_song_row_show_source" = "音楽ソースを表示";
+"library_song_row_show_dislike_icon" = "低評価アイコンを表示";
+"library_song_row_playlist_more_button" = "プレイリストにその他ボタンを表示";
+"library_song_row_more_button_style" = "その他ボタンのスタイル";
+"library_song_row_more_button_horizontal" = "横向き";
+"library_song_row_more_button_vertical" = "縦向き";
+"library_song_row_menu_actions" = "曲のメニュー項目";
+"library_song_row_menu_actions_hidden_format" = "%d件を非表示";
 "library_show_row_numbers" = "ライブラリの番号を表示";
 
 "spoken_chapters_manage" = "チャプター";

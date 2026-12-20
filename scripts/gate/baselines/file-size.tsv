@@ -69,7 +69,7 @@ Primuse/Views/Components/CachedArtworkView.swift	2925
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1081
-Primuse/Views/Components/SongRowView.swift	2790
+Primuse/Views/Components/SongRowView.swift	2781
 Primuse/Views/Components/StoredCoverArtView.swift	2285
 Primuse/Views/ContentView.swift	4021
 Primuse/Views/Home/HomeFoldersSection.swift	2377
@@ -129,7 +129,7 @@ Primuse/Views/Settings/NowPlayingStylePreview.swift	1221
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207
 Primuse/Views/Settings/PlaylistImportView.swift	3819
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1161
-Primuse/Views/Settings/SettingsView.swift	4281
+Primuse/Views/Settings/SettingsView.swift	4054
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2862

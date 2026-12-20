@@ -7717,6 +7717,14 @@
 "listening_scene_studying_prompt" = "適合學習的舒緩純音樂，少人聲、少突變，不分散注意力。";
 
 "library_song_row_swipe_actions" = "歌曲列左右滑動操作";
+"library_song_row_show_source" = "顯示音樂來源";
+"library_song_row_show_dislike_icon" = "顯示不喜歡標記";
+"library_song_row_playlist_more_button" = "在播放列表中顯示更多按鈕";
+"library_song_row_more_button_style" = "更多按鈕樣式";
+"library_song_row_more_button_horizontal" = "橫向";
+"library_song_row_more_button_vertical" = "直向";
+"library_song_row_menu_actions" = "歌曲選單項目";
+"library_song_row_menu_actions_hidden_format" = "已隱藏 %d 項";
 "library_show_row_numbers" = "顯示資料庫序號";
 
 "spoken_chapters_manage" = "章節管理";

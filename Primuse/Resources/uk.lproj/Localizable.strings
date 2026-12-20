@@ -7646,6 +7646,14 @@
 "listening_scene_studying_prompt" = "Спокійна інструментальна музика для навчання, мінімум вокалу та різких змін, щоб зосередитися.";
 
 "library_song_row_swipe_actions" = "Дії під час змахування рядка пісні";
+"library_song_row_show_source" = "Показувати джерело музики";
+"library_song_row_show_dislike_icon" = "Показувати значок «Не подобається»";
+"library_song_row_playlist_more_button" = "Кнопка «Ще» в списках відтворення";
+"library_song_row_more_button_style" = "Вигляд кнопки «Ще»";
+"library_song_row_more_button_horizontal" = "Горизонтально";
+"library_song_row_more_button_vertical" = "Вертикально";
+"library_song_row_menu_actions" = "Пункти меню пісні";
+"library_song_row_menu_actions_hidden_format" = "Приховано: %d";
 "library_show_row_numbers" = "Показувати номери в медіатеці";
 
 "spoken_chapters_manage" = "Розділи";

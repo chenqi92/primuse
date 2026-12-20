@@ -533,13 +533,7 @@ struct SongRowView: View {
                         case .ready:
                             EmptyView()
                         }
-                        if let sourceName {
-                            Text("·")
-                            if let sourceIconName {
-                                Image(systemName: sourceIconName)
-                            }
-                            Text(sourceName)
-                        }
+                        SongRowSourceBadge(name: sourceName, iconName: sourceIconName, leadingSeparator: true)
                     } else {
                         if style.showsQualityBadge, let qualityBadge {
                             SongRowQualityBadge(text: qualityBadge)
@@ -577,15 +571,10 @@ struct SongRowView: View {
                             Text(formatDuration(song.duration))
                                 .monospacedDigit()
                         }
-                        if let sourceName {
-                            if leadsWithStatus || artist != nil || album != nil || durationInSubtitle {
-                                Text("·")
-                            }
-                            if let sourceIconName {
-                                Image(systemName: sourceIconName)
-                            }
-                            Text(sourceName)
-                        }
+                        SongRowSourceBadge(
+                            name: sourceName, iconName: sourceIconName,
+                            leadingSeparator: leadsWithStatus || artist != nil || album != nil || durationInSubtitle
+                        )
                     }
                 }
                 .font(style.subtitleFont)
@@ -817,11 +806,7 @@ struct SongRowView: View {
         Menu {
             SongRowDeferredMenuContent { songActionMenuContent(entryPoint: .songRowActionMenu, offline: offlineSnapshot) }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
+            SongRowActionMenuLabel(followsPreferences: !actionsOnly)
         }
         .menuStyle(.borderlessButton)
         .menuOrder(.fixed)
@@ -829,8 +814,8 @@ struct SongRowView: View {
         .accessibilityIdentifier("song.actions.\(song.id)")
     }
 
-    /// 长按菜单和尾部 ⋯ 菜单共用这一份 —— 两个入口给的是同一组能力，
-    /// 不该有哪个少一项。`entryPoint` 只区分刮削的来路统计，内容两边一样。
+    /// 长按菜单和尾部 ⋯ 菜单共用这一份。尾部 ⋯ 只按设置收起几项可选操作，长按菜单一项不少；
+    /// `entryPoint` 还区分刮削的来路统计。
     /// 把一首歌在「音乐」「有声书」「播客」之间搬家。判定平时是推断出来的
     /// (.m4b 容器、点名了类别的流派), 这里只记下与推断不同的那一次决定 ——
     /// 改完标签或换了文件之后, 没被手动改过的歌仍然跟着文件走。
@@ -910,35 +895,39 @@ struct SongRowView: View {
         }
 
         Section {
-            // 改这首歌自身信息的几项收进一层子菜单：菜单平时短一半，
-            // 真要整理标签的人多点一下也还在原地。
-            Menu {
-                Button {
-                    requestScrape(from: entryPoint)
+            // 尾部 ⋯ 收起设置里关掉的几项；长按同一行的菜单一项不少（`SongRowPreferences`）。
+            let shown = SongRowPreferences.visibleMenuActions(entryPoint: entryPoint, isStandaloneMenu: actionsOnly)
+            if shown.contains(.edit) {
+                // 改这首歌自身信息的几项收进一层子菜单：菜单平时短一半，
+                // 真要整理标签的人多点一下也还在原地。
+                Menu {
+                    Button {
+                        requestScrape(from: entryPoint)
+                    } label: {
+                        Label(String(localized: "scrape_song"), systemImage: "wand.and.stars")
+                    }
+
+                    Button {
+                        showTagEditor = true
+                    } label: {
+                        Label(String(localized: "tag_editor_menu"), systemImage: "tag")
+                    }
+
+                    Button {
+                        showLyricsEditor = true
+                    } label: {
+                        Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
+                    }
+
+                    spokenWordClassificationButton
+
+                    metadataRecoveryButtons()
                 } label: {
-                    Label(String(localized: "scrape_song"), systemImage: "wand.and.stars")
+                    Label(String(localized: "edit"), systemImage: "pencil")
                 }
-
-                Button {
-                    showTagEditor = true
-                } label: {
-                    Label(String(localized: "tag_editor_menu"), systemImage: "tag")
-                }
-
-                Button {
-                    showLyricsEditor = true
-                } label: {
-                    Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
-                }
-
-                spokenWordClassificationButton
-
-                metadataRecoveryButtons()
-            } label: {
-                Label(String(localized: "edit"), systemImage: "pencil")
             }
 
-            if song.isPlayable {
+            if shown.contains(.radio), song.isPlayable {
                 Button {
                     let seed = song
                     Task { @MainActor in
@@ -952,19 +941,21 @@ struct SongRowView: View {
                 }
             }
 
-            Button {
-                showSimilarSongs = true
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
+            if shown.contains(.similar) {
+                Button {
+                    showSimilarSongs = true
+                } label: {
+                    Label(String(localized: "similar_songs"), systemImage: "sparkles")
+                }
             }
 
-            SongPlaybackRangeMenuItems(song: song) { purpose in
+            SongPlaybackRangeMenuItems(song: song, shown: shown) { purpose in
                 playbackRangeEditorRequest = .init(song: song, purpose: purpose)
             }
 
-            SongShuffleLinkMenu(songID: song.id)
+            if shown.contains(.shuffleLink) { SongShuffleLinkMenu(songID: song.id) }
 
-            if supportsOfflineAudioCache {
+            if shown.contains(.offlineDownload), supportsOfflineAudioCache {
                 SongOfflineActionButtons(song: song, snapshot: offline)
             }
 
