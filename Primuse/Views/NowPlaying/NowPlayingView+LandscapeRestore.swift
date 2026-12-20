@@ -204,4 +204,41 @@ extension NowPlayingView {
         if showLyrics { setStandardLyricsVisible(false) }
     }
     #endif
+
+    /// iPad 横屏的音乐:平时(左栏封面与控件、右栏歌词)和打开歌词(歌词铺满整页)是 `wideLandscapeLayout` 同一棵树,
+    /// 打开、收起时歌词列表不拆掉重建,只换位置。有声内容的右栏是目录,打开文字稿照旧换成 `standardLandscapeLyricsLayout`。
+    static func retainsWideLyricsTree(_ landscapeMode: NowPlayingLandscapeMode, layout: NowPlayingPlayerLayoutMode, spokenWord: Bool) -> Bool {
+        layout == .wideLandscape && !spokenWord
+            && (landscapeMode == .none || landscapeMode == .standardLyrics)
+    }
+
+    /// iPad 横屏歌词栏的位置。平时在右栏:左栏半宽再加 1 点分隔线之后,顶端跟左栏 grabber 对齐;铺满时左右各留一成宽
+    /// (至少 72,且躲开安全区),顶上给胶囊、下面给浮着的控制条让出位置。
+    static func wideLyricsInsets(width: CGFloat, safeInsets: EdgeInsets, topSafeArea: CGFloat, expanded: Bool) -> EdgeInsets {
+        guard expanded else {
+            return EdgeInsets(top: topSafeArea + 21, leading: width / 2 + 1, bottom: 24, trailing: safeInsets.trailing)
+        }
+        let side = max(72, width * 0.10)
+        return EdgeInsets(top: 56, leading: max(side, safeInsets.leading + 18),
+                          bottom: 88, trailing: max(side, safeInsets.trailing + 18))
+    }
+}
+
+/// iPad 横屏打开、收起歌词时那一份歌词列表的交接:栏的位置一下子到位,列表不随弹簧逐帧重排(同常驻歌词的做法);
+/// 只在合成器上按常驻歌词的节奏从透明淡进来,和左栏、胶囊的淡入淡出搭成一次交叉淡化。只在开关那一下跑,平时不动。
+struct NowPlayingWideLyricsHandoff: ViewModifier {
+    let expanded: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .transaction { $0.animation = nil }
+            .keyframeAnimator(initialValue: 1.0, trigger: expanded) { view, opacity in
+                view.opacity(opacity)
+            } keyframes: { _ in
+                MoveKeyframe(0.0)
+                LinearKeyframe(0.0, duration: reduceMotion ? 0 : NowPlayingLyricsHandoffAnimation.fadeInDelay)
+                CubicKeyframe(1.0, duration: reduceMotion ? 0.16 : NowPlayingLyricsHandoffAnimation.fadeInDuration)
+            }
+    }
 }

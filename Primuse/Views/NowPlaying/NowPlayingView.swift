@@ -3971,6 +3971,11 @@ struct NowPlayingView: View {
                 )
             }
             .transition(PMLayoutSwitchTransition())
+        } else if Self.retainsWideLyricsTree(landscapeMode, layout: playerLayoutMode, spokenWord: usesSpokenWordTransport) {
+            NowPlayingDeferredContent {
+                wideLandscapeLayout(geo: geo, safeInsets: safeInsets)
+            }
+            .transition(showLyrics ? lyricsPanelTransition : .opacity)
         } else {
             switch landscapeMode {
             case .musicVideo:
@@ -7439,24 +7444,24 @@ struct NowPlayingView: View {
     private func wideLandscapeLayout(geo: GeometryProxy, safeInsets: EdgeInsets) -> some View {
         let halfWidth = geo.size.width / 2
         let artSize = min(halfWidth - 80, geo.size.height * 0.6)
-
-        HStack(spacing: 0) {
-            wideLeftPane(geo: geo, halfWidth: halfWidth, leadingInset: safeInsets.leading, artSize: artSize)
-                .padding(.leading, safeInsets.leading)
-                .frame(width: halfWidth, height: geo.size.height)
-                .backgroundPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
-                    fullBleedArtworkExtension(anchor: usesFullBleedArtwork ? anchors[.cover] : nil)
+        let expands = showLyrics && !usesSpokenWordTransport
+        ZStack(alignment: .leading) {
+            if !expands {
+                HStack(spacing: 0) {
+                    wideLeftPane(geo: geo, halfWidth: halfWidth, leadingInset: safeInsets.leading, artSize: artSize)
+                        .padding(.leading, safeInsets.leading)
+                        .frame(width: halfWidth, height: geo.size.height)
+                        .backgroundPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
+                            fullBleedArtworkExtension(anchor: usesFullBleedArtwork ? anchors[.cover] : nil)
+                        }
+                        .clipped()
+                    Rectangle().fill(appearance.divider).frame(width: 1).padding(.vertical, 40)
                 }
-                .clipped()
-
-            Rectangle()
-                .fill(appearance.divider)
-                .frame(width: 1)
-                .padding(.vertical, 40)
-
-            wideRightPane()
-                .padding(.trailing, safeInsets.trailing)
-                .frame(maxWidth: .infinity)
+                .transition(.opacity)
+            }
+            wideRightPane(insets: Self.wideLyricsInsets(width: geo.size.width, safeInsets: safeInsets,
+                                                        topSafeArea: topSafeArea, expanded: expands), expanded: expands)
+            if expands { expandedLyricsChrome(safeInsets: safeInsets).transition(lyricsPanelTransition) }
         }
     }
 
@@ -7574,18 +7579,13 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func wideRightPane() -> some View {
-        VStack(spacing: 0) {
-            // 跟左栏 grabber 顶端对齐
-            Spacer().frame(height: topSafeArea + 21)
-            if usesSpokenWordTransport {
-                // 有声内容的右栏是这本书的目录、书签与文字稿。
-                spokenWordContentsPane
-                    .padding(.bottom, 24)
-            } else {
-                lyricsFullView
-                    .padding(.bottom, 24)
-            }
+    private func wideRightPane(insets: EdgeInsets, expanded: Bool) -> some View {
+        if usesSpokenWordTransport {
+            // 有声内容的右栏是这本书的目录、书签与文字稿。
+            spokenWordContentsPane.padding(insets)
+        } else {
+            // 打开、收起歌词只换这一栏的位置，列表留着不重建（见 `NowPlayingWideLyricsHandoff`）。
+            lyricsFullView.padding(insets).modifier(NowPlayingWideLyricsHandoff(expanded: expanded, reduceMotion: reduceMotion))
         }
     }
 
@@ -7601,66 +7601,66 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func standardLandscapeLyricsLayout(geo: GeometryProxy) -> some View {
         let safeInsets = resolvedSafeAreaInsets(for: geo)
-        let baseHorizontalPadding = max(72, geo.size.width * 0.10)
         ZStack {
             lyricsFullView
-                .padding(.leading, max(baseHorizontalPadding, safeInsets.leading + 18))
-                .padding(.trailing, max(baseHorizontalPadding, safeInsets.trailing + 18))
-                .padding(.top, 56)
-                .padding(.bottom, 88)
+                .padding(Self.wideLyricsInsets(width: geo.size.width, safeInsets: safeInsets, topSafeArea: topSafeArea, expanded: true))
+            expandedLyricsChrome(safeInsets: safeInsets)
+        }
+    }
 
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button { returnToArtworkFromLyricsHeader() } label: {
-                        HStack(spacing: 10) {
-                            lyricsThumbnailArtwork(size: 40, cornerRadius: 7)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(player.currentSong?.title ?? "")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                Text(currentArtistDisplayName)
-                                    .font(.caption)
-                                    .foregroundStyle(appearance.secondary)
-                                    .lineLimit(1)
-                            }
+    /// 歌词铺满时顶上的胶囊（小封面、歌名、按钮、更多）和下面浮着的控制条；iPad 横屏的音乐在 `wideLandscapeLayout` 里也用它。
+    private func expandedLyricsChrome(safeInsets: EdgeInsets) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { returnToArtworkFromLyricsHeader() } label: {
+                    HStack(spacing: 10) {
+                        lyricsThumbnailArtwork(size: 40, cornerRadius: 7)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(player.currentSong?.title ?? "")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Text(currentArtistDisplayName)
+                                .font(.caption)
+                                .foregroundStyle(appearance.secondary)
+                                .lineLimit(1)
                         }
-                        .foregroundStyle(appearance.primary)
-                        .padding(.trailing, 14)
-                        .nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("a11y_close_lyrics"))
-
-                    Spacer()
-
-                    let topActions = immersiveLyricsTopActions
-                    if let extra = lyricsHeaderExtraAction(onSurface: .configuredImmersiveLyrics(visible: Set(topActions))) {
-                        controlButton(extra, style: .glass)
-                    }
-
-                    // 心形那一格:音乐按「全屏歌词」那份配置(默认跟歌名旁那一格),有声内容跟「喜欢」开关走。
-                    if !usesSpokenWordTransport {
-                        ForEach(topActions) { action in
-                            controlButton(action, style: .glass)
-                        }
-                    } else if offersLikeAction, spokenWordControlLayout.showsLike {
-                        controlButton(.like, style: .glass)
-                    }
-
-                    immersiveMoreMenu(offersArtworkToggle: false)
+                    .foregroundStyle(appearance.primary)
+                    .padding(.trailing, 14)
+                    .nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
                 }
-                .modifier(NowPlayingControlDragCancellation())
-                .padding(.leading, max(safeInsets.leading, 18))
-                .padding(.trailing, max(safeInsets.trailing, 18))
-                .padding(.top, max(safeInsets.top, 10))
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("a11y_close_lyrics"))
 
                 Spacer()
 
-                playbackDock(floats: true)
-                    .frame(maxWidth: 420)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, max(safeInsets.bottom, 10))
+                let topActions = immersiveLyricsTopActions
+                if let extra = lyricsHeaderExtraAction(onSurface: .configuredImmersiveLyrics(visible: Set(topActions))) {
+                    controlButton(extra, style: .glass)
+                }
+
+                // 心形那一格:音乐按「全屏歌词」那份配置(默认跟歌名旁那一格),有声内容跟「喜欢」开关走。
+                if !usesSpokenWordTransport {
+                    ForEach(topActions) { action in
+                        controlButton(action, style: .glass)
+                    }
+                } else if offersLikeAction, spokenWordControlLayout.showsLike {
+                    controlButton(.like, style: .glass)
+                }
+
+                immersiveMoreMenu(offersArtworkToggle: false)
             }
+            .modifier(NowPlayingControlDragCancellation())
+            .padding(.leading, max(safeInsets.leading, 18))
+            .padding(.trailing, max(safeInsets.trailing, 18))
+            .padding(.top, max(safeInsets.top, 10))
+
+            Spacer()
+
+            playbackDock(floats: true)
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 24)
+                .padding(.bottom, max(safeInsets.bottom, 10))
         }
     }
 
