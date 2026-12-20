@@ -2147,8 +2147,6 @@ struct ContentView: View {
                 .zIndex(1)
             }
 
-            // 播放页第一次展开时挂上,之后收起也留着,收着时休眠(#322):每次展开、收起不再重建、
-            // 拆掉整棵播放页。休眠时看不见、不接触摸,里面跟着时间走的东西都停下,见 `PlayerOverlay`。
             PlayerOverlayMount(
                 isPresented: $showNowPlaying,
                 isCoveringContent: $isPlayerCoveringContent,
@@ -2763,68 +2761,6 @@ struct PlayerCoveredContentLayout: ViewModifier {
     }
 }
 
-/// 播放页挂不挂由这一层读，ContentView 的 body 只递绑定、不读值。读值放在 ContentView 里，
-/// 每次展开、收起整个 ContentView 都要重算，底下的首页跟着重建、重新排版，正好压在展开的
-/// 第一帧和收起落到迷你条的那一帧上（#322）。迷你条每次点开换的编号同样经绑定传进来。
-///
-/// 第一次展开后常驻：收起时播放页留在原地休眠，下次展开不必重新建一整棵播放页（首次展开那几百毫秒
-/// 建图、每次展开开头的挂载与收起落定的卸载都没有了）。锁屏、切到别的 App 也留着，回来展开照样快；
-/// 队列清空、放着 MV、收到内存警告时不再常驻，收着的就拿掉，等下次展开再挂。
-private struct PlayerOverlayMount: View {
-    @Binding var isPresented: Bool
-    @Binding var isCoveringContent: Bool
-    @Binding var presentationID: UUID
-    let onOpenAlbum: (PrimuseKit.Album) -> Void
-    let onOpenArtist: (PrimuseKit.Artist) -> Void
-    @Environment(AudioPlayerService.self) private var player
-    @State private var isResident = false
-
-    private var allowsResidency: Bool {
-        PlayerOverlayResidencyPolicy.allowsResidency(
-            hasCurrentItem: player.hasCurrentSong,
-            isMusicVideoActive: player.isMusicVideoPlaybackActive
-        )
-    }
-
-    var body: some View {
-        Group {
-            if isPresented || isResident {
-                PlayerOverlay(
-                    isPresented: $isPresented,
-                    isResident: $isResident,
-                    isCoveringContent: $isCoveringContent,
-                    presentationRequest: presentationID,
-                    onOpenAlbum: onOpenAlbum,
-                    onOpenArtist: onOpenArtist
-                )
-            }
-        }
-        // 常驻由播放页第一次入场停稳时置上;没停稳就收起的照旧整页拿掉。
-        .onChange(of: isPresented) { _, presented in
-            if !presented {
-                isCoveringContent = false
-                if !allowsResidency { isResident = false }
-            }
-        }
-        .onChange(of: allowsResidency) { _, allows in
-            if !allows, !isPresented { isResident = false }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            releaseForMemoryRelief()
-        }
-        // 退到后台和内存警告一样处理:收着的播放页在后台只是白占内存,回来第一次展开再搭。
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            releaseForMemoryRelief()
-        }
-    }
-
-    private func releaseForMemoryRelief() {
-        let survives = PlayerOverlayResidencyPolicy.survivesMemoryRelief(isPresented: isPresented)
-        if !survives { isResident = false }
-        PlayerBackdropResolver.shared.releaseDecodedFrames(keepingCurrent: survives)
-    }
-}
-
 /// 第一次切到「设置」标签时，设置页的列表、导航栏里的系统搜索框和工具栏菜单都是在点下去的那一刻才第一次建出来，
 /// 主线程要卡一阵（模拟器上 0.5–0.9 秒，搜索与其他标签连在一起时更久），标签栏的选中水滴就停在半空，
 /// 等页面出来才落下去。这份成本绝大部分是整个进程只付一次的（类型、系统控件第一次创建），所以启动稳定后
@@ -2895,7 +2831,7 @@ struct PlayerOverlay: View {
 
     @Environment(AudioPlayerService.self) private var player
     @Binding var isPresented: Bool
-    /// 第一次入场停稳后置上:从此收起时留下休眠,不再拿掉(#322)。
+    /// 空闲时已备好首屏，或已经展示过一次。
     @Binding var isResident: Bool
     @Binding var isCoveringContent: Bool
     /// 迷你条每点一次换一个编号。已经展开着又收到一次(系统界面打断后留下一层透明的播放页),
@@ -2921,11 +2857,9 @@ struct PlayerOverlay: View {
             source: backdrop.effectiveSource(for: mode), style: settings.ambientStyle
         )
     }
-    @State private var presentationPhase = PresentationPhase.staging
-    /// 第一次入场停稳后一直为真:推迟的内容(歌词、大图)建好以后休眠也留着。
-    @State private var presentationHasSettled = false
+    @State private var presentationPhase = PresentationPhase.dormant
     /// 播放页正被看着:入场停稳之后、收进休眠之前。休眠时里面跟着时间走的东西据此停下。
-    @State private var isSurfaceLive = false
+    @State private var activity = PlayerOverlayActivity()
     @State private var entranceTask: Task<Void, Never>?
     @State private var dormancyTask: Task<Void, Never>?
     /// 变形进度与拖动位移。展开、收起、拖动时每帧都在变，放在引用模型里、只由偏移修饰符读取，
@@ -2941,11 +2875,7 @@ struct PlayerOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             PlayerRenderHost(content: PlayerOverlayContent(
-                // 播放页里用到它的三处都同时要求已落定；落定前固定为 false，展开动画开始那一刻
-                // 这个值不翻转，播放页就不必在动画第一帧上整页重算。开始收起时同样不翻转：
-                // 要停的动画改由 `surfaceMotion` 告诉那几处，不再让整页在收起的第一帧重建（#322）。
-                isPresentationSettled: presentationHasSettled,
-                isPresentationActive: isSurfaceLive,
+                activity: activity,
                 surfaceMotion: surfaceMotion,
                 reduceMotion: reduceMotion,
                 layoutDirection: layoutDirection,
@@ -2977,8 +2907,7 @@ struct PlayerOverlay: View {
                         phase: .dismissingLeading
                     )
                 }
-            )
-                .equatable(),
+            ),
                 motion: motion,
                 capsule: capsuleRect(in: geometry),
                 containerSize: geometry.size,
@@ -3001,7 +2930,7 @@ struct PlayerOverlay: View {
         .ignoresSafeArea()
         .background {
             PlayerTouchShield(isBlocking: PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
-                isStaging: presentationPhase == .staging,
+                isStaging: presentationPhase == .staging || (isPresented && presentationPhase == .dormant),
                 isVisible: presentationPhase == .visible,
                 isDismissing: dismissalState.isDismissing
             ))
@@ -3018,41 +2947,31 @@ struct PlayerOverlay: View {
         .defersSystemGestures(
             on: verticalBarEdge != nil && topEdgeIsBare && presentationPhase == .visible ? .top : []
         )
-        .task {
-            if isPresented {
+        .onChange(of: isPresented ? presentationRequest : nil, initial: true) { _, request in
+            if request != nil {
                 beginEntrance()
-            } else {
+            } else if presentationPhase != .dormant {
                 enterDormancy()
             }
         }
-        .onChange(of: isPresented) { _, presented in
-            if presented {
-                beginEntrance()
-            } else {
-                enterDormancy()
-            }
-        }
-        .onChange(of: presentationRequest) { _, _ in
-            if isPresented { beginEntrance() }
+        .onChange(of: player.currentSong?.id) { _, _ in
+            stopHiddenActivity()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 completeEntranceIfPossible()
                 return
             }
+            stopHiddenActivity()
+            activity.isInteracting = false
             guard presentationPhase != .dormant,
                   dismissalState.isDismissing || motion.offset != .zero else { return }
-            // Control Center / screen recording can interrupt an in-flight
-            // transition. Invalidate its delayed completion and restore the
-            // mounted player so an old callback cannot leave an invisible
-            // hit-test surface over the mini player when the scene returns.
+            // 系统中断拖动时作废旧回调，恢复能正常交互的播放页。
             dismissalTask?.cancel()
             dismissalTask = nil
             // 已经落到迷你条上、只剩回弹，就当收完了，不再把播放页拉回来。
             if motion.hasLanded { return completeDismissal(generation: dismissalState.generation) }
-            if dismissalState.isDismissing {
-                dismissalState.cancelForSystemInterruption()
-            }
+            if dismissalState.isDismissing { dismissalState.cancelForSystemInterruption() }
             surfaceMotion.isDismissing = false
             surfaceMotion.pullDistance = 0
             presentationPhase = .visible
@@ -3090,9 +3009,9 @@ struct PlayerOverlay: View {
         return CGRect(x: (size.width - width) / 2, y: size.height - 150, width: width, height: 56)
     }
 
-    /// 从迷你条胶囊长成整页。第一次挂上时先让轻量的播放页在屏外提交一帧;常驻的那棵树早就建好了,
-    /// 下一轮就开始。中途收起、收起途中被打断的,都从当前的进度与位移接着展开。
+    /// 从当前进度与位移展开。首次挂载先在屏外完成布局，避免首轮布局耗掉弹簧的前半段。
     private func beginEntrance() {
+        activity.isInteracting = false
         dormancyTask?.cancel()
         dormancyTask = nil
         dismissalTask?.cancel()
@@ -3104,22 +3023,15 @@ struct PlayerOverlay: View {
             completeEntranceIfPossible()
             return
         }
-        let firstCommit = !presentationHasSettled
+        let firstCommit = !isResident
         entranceTask?.cancel()
         presentationPhase = .staging
         syncCoverageState()
         entranceTask = Task { @MainActor in
-            // Commit the lightweight player tree off-screen first. Artwork
-            // may reuse a decoded thumbnail here, while large decode, dynamic
-            // artwork, and lyrics work remain suspended until completion.
-            do {
-                if firstCommit {
-                    try await Task.sleep(for: .milliseconds(20))
-                } else {
-                    await Task.yield()
-                }
-            } catch {
-                return
+            if firstCommit {
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            } else {
+                await Task.yield()
             }
             guard !Task.isCancelled, isPresented else { return }
             syncMiniPlayerPlacement()
@@ -3135,14 +3047,17 @@ struct PlayerOverlay: View {
     }
 
     private func completeEntranceIfPossible() {
+        // 展开弹簧停下时手指可能已经开始下拉。列表和大图等取消下拉、回弹结束再首次加载。
+        guard !activity.isInteracting || activity.isLive else { return }
         guard PlayerOverlayDeferredContentPolicy.allowsLoading(
             isPresented: isPresented,
             isSceneActive: scenePhase == .active,
             isVisible: presentationPhase == .visible,
             isDismissing: dismissalState.isDismissing
         ) else { return }
-        presentationHasSettled = true
-        isSurfaceLive = true
+        activity.hasSettled = true
+        activity.isLive = true
+        activity.settledAt = .now
         isResident = true
         syncCoverageState()
     }
@@ -3150,7 +3065,7 @@ struct PlayerOverlay: View {
     private var coversUnderlying: Bool {
         PlayerOverlayCoveragePolicy.coversUnderlyingContent(
             isPresented: isPresented, isVisible: presentationPhase == .visible,
-            isSurfaceLive: isSurfaceLive, isDismissing: dismissalState.isDismissing
+            isSurfaceLive: activity.isLive, isDismissing: dismissalState.isDismissing
         )
     }
 
@@ -3161,7 +3076,14 @@ struct PlayerOverlay: View {
         if isCoveringContent != covered { isCoveringContent = covered }
     }
 
-    /// 收进休眠:卡片停在胶囊上、由 `PlayerOverlayMorph` 置零透明度。收起动画走完后再过一会儿停下内部动画。
+    private func stopHiddenActivity() {
+        guard presentationPhase == .dormant, !isPresented, activity.isLive else { return }
+        dormancyTask?.cancel()
+        dormancyTask = nil
+        activity.isLive = false
+    }
+
+    /// 收起后立即冻结封面和背景。只有歌词和控件的休眠稍作延迟，避免快速重开时重建整页。
     private func enterDormancy() {
         let collapsedByAnimation = presentationPhase == .dismissingDown
             || presentationPhase == .dismissingLeading
@@ -3170,7 +3092,7 @@ struct PlayerOverlay: View {
         dismissalTask?.cancel()
         dismissalTask = nil
         if dismissalState.isDismissing { dismissalState.cancelForSystemInterruption() }
-        surfaceMotion.isDismissing = false
+        surfaceMotion.isDismissing = collapsedByAnimation
         surfaceMotion.pullDistance = 0
         motion.stop()
         motion.setOffset(.zero)
@@ -3179,24 +3101,26 @@ struct PlayerOverlay: View {
         syncCoverageState()
         dormancyTask?.cancel()
         dormancyTask = nil
-        guard isSurfaceLive else { return }
-        guard collapsedByAnimation else {
-            isSurfaceLive = false
+        guard activity.isLive else { return }
+        guard collapsedByAnimation, scenePhase == .active else {
+            activity.isLive = false
             return
         }
+        let delay = PlayerCoveredSettlePolicy.dormancyDelay(
+            sinceEntrance: activity.settledAt?.duration(to: .now),
+            canReuse: !player.isLoading && PlayerCoveredSettlePolicy.canKeepMounted(player)
+                && PlayerCoveredSettlePolicy.allowsPreparation
+        )
         dormancyTask = Task { @MainActor in
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard presentationPhase == .dormant else { return }
-            isSurfaceLive = false
+            activity.isLive = false
         }
     }
 
     private func updateInteractiveOffset(axis: InteractiveAxis, value: CGFloat) {
         guard presentationPhase == .visible, !dismissalState.isDismissing else { return }
+        activity.isInteracting = true
         switch axis {
         case .horizontal:
             motion.setOffset(CGSize(width: value, height: 0))
@@ -3207,10 +3131,7 @@ struct PlayerOverlay: View {
         }
     }
 
-    private func finishInteractiveDrag(
-        shouldDismiss: Bool,
-        phase: PresentationPhase
-    ) {
+    private func finishInteractiveDrag(shouldDismiss: Bool, phase: PresentationPhase) {
         if shouldDismiss {
             beginDismissal(phase)
         } else {
@@ -3220,7 +3141,10 @@ struct PlayerOverlay: View {
             let snapBack = phase == .dismissingDown
                 ? Spring(duration: 0.42, bounce: bounce)
                 : Spring(response: 0.34, dampingRatio: 0.86)
-            motion.animateOffset(to: .zero, spring: snapBack, inheritingInteractiveVelocity: true)
+            motion.animateOffset(to: .zero, spring: snapBack, inheritingInteractiveVelocity: true) {
+                activity.isInteracting = false
+                if !activity.isLive, motion.progress == 1 { completeEntranceIfPossible() }
+            }
             // 拉回去时顶上的柔化跟着整页回弹一起淡回来。
             if surfaceMotion.pullDistance != 0 {
                 withAnimation(.spring(snapBack)) { surfaceMotion.pullDistance = 0 }
@@ -3299,6 +3223,8 @@ struct PlayerOverlay: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            // 首次展开未停稳就收回时，保留已经搭好的休眠界面。
+            if !isResident, scenePhase == .active, PlayerCoveredSettlePolicy.canKeepMounted(player) { isResident = true }
             isPresented = false
         }
     }
@@ -3353,15 +3279,20 @@ private struct LibraryTabPage: View, @MainActor Equatable {
     var body: some View { LibraryView(deepLink: deepLink, targetMinimalSection: targetMinimalSection, onActiveSectionChange: onActiveSectionChange) }
 }
 
-/// 播放页本身。展开、收起途中 PlayerOverlay 每改一次相位、进度或胶囊外框都要重新求值，
-/// 它构造的播放页每次都带着新的回调闭包，SwiftUI 比不出「没变」，整页（连同推迟构造的
-/// 布局）都要跟着重算 —— 落在动画第一帧上就是一下顿挫。这里只按真正影响播放页的几个值比较：
-/// 回调只经 PlayerOverlay 的 @State 与绑定读写，换不换都是同一件事；回调里直接读的
-/// 减少动态效果与书写方向一并比较，变了照样换新。
+/// 休眠和唤醒在常驻播放器内部生效，避免每次切换都替换宿主的根视图。
+@MainActor @Observable
+private final class PlayerOverlayActivity {
+    /// 歌词和大图在首次入场停稳后才加载，休眠时保留。
+    var hasSettled = false
+    var isLive = false
+    @ObservationIgnored var isInteracting = false
+    @ObservationIgnored var settledAt: ContinuousClock.Instant?
+}
+
+/// 回调通过外层状态和绑定读写。直接捕获的减弱动态效果与书写方向也要参与比较。
 private struct PlayerOverlayContent: View, @MainActor Equatable {
-    let isPresentationSettled: Bool
-    let isPresentationActive: Bool
-    /// PlayerOverlay 的 @State，始终是同一个对象，不参与比较。
+    let activity: PlayerOverlayActivity
+    /// 只比较引用，拖动中的位移由动画层自行观察。
     let surfaceMotion: NowPlayingSurfaceMotion
     let reduceMotion: Bool
     let layoutDirection: LayoutDirection
@@ -3374,13 +3305,14 @@ private struct PlayerOverlayContent: View, @MainActor Equatable {
     let onLeadingMinimizeDragEnded: (Bool) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.isPresentationSettled == rhs.isPresentationSettled
-            && lhs.isPresentationActive == rhs.isPresentationActive
+        lhs.activity === rhs.activity
+            && lhs.surfaceMotion === rhs.surfaceMotion
             && lhs.reduceMotion == rhs.reduceMotion
             && lhs.layoutDirection == rhs.layoutDirection
     }
 
     var body: some View {
+        let isPresentationActive = activity.isLive
         NowPlayingView(
             onOpenAlbum: onOpenAlbum,
             onOpenArtist: onOpenArtist,
@@ -3389,12 +3321,11 @@ private struct PlayerOverlayContent: View, @MainActor Equatable {
             onTopMinimizeDragEnded: onTopMinimizeDragEnded,
             onLeadingMinimizeDragChanged: onLeadingMinimizeDragChanged,
             onLeadingMinimizeDragEnded: onLeadingMinimizeDragEnded,
-            isPresentationSettled: isPresentationSettled,
+            isPresentationSettled: activity.hasSettled,
             isPresentationActive: isPresentationActive,
             surfaceMotionFromHost: surfaceMotion
         )
-        // 收进休眠(第一次停稳过、现在不是展示面)时告诉里面自己走钟的零件停下(#322)。
-        .environment(\.playerSurfaceIsAwake, isPresentationActive || !isPresentationSettled)
+        .environment(\.playerSurfaceIsAwake, isPresentationActive)
     }
 }
 

@@ -1618,7 +1618,7 @@ final class FnMusicSourceTests: XCTestCase {
         let host = sourceID.lowercased() + ".invalid"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("FnMusicPlaylistSync-\(sourceID)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         FnMusicSourceURLProtocol.register(host: host, loginDelay: 0, discoveryDelay: 0)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FnMusicSourceURLProtocol.self]
@@ -1627,7 +1627,7 @@ final class FnMusicSourceTests: XCTestCase {
                                      username: "qa", password: "test", session: URLSession(configuration: configuration))
         let source = MusicSource(id: sourceID, name: "Feiniu", type: .fnMusic, host: host)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let library = MusicLibrary(storageDirectory: root)
+        let library = makePlaylistFixtureLibrary(at: root)
         if includeCatalogSong {
             library.addSongs([Song(id: "song", title: "Song", fileFormat: .flac,
                                    filePath: "/fnmusic/tracks/song.flac", sourceID: source.id)])
@@ -1637,7 +1637,7 @@ final class FnMusicSourceTests: XCTestCase {
         guard case .success = await library.persistNowAndWait() else {
             return XCTFail("Playlist fixture failed to persist")
         }
-        let reloaded = MusicLibrary(storageDirectory: root)
+        let reloaded = makePlaylistFixtureLibrary(at: root)
         XCTAssertEqual(Set(reloaded.playlists.map(\.id)), Set(library.playlists.map(\.id)))
         XCTAssertEqual(reloaded.hiddenMirrorPlaylists.map(\.key), library.hiddenMirrorPlaylists.map(\.key))
         for (restored, expected) in zip(reloaded.hiddenMirrorPlaylists, library.hiddenMirrorPlaylists) {
@@ -1653,8 +1653,8 @@ final class FnMusicSourceTests: XCTestCase {
 
     func testProgressiveMirrorShowsMetadataWithoutPruningOrClearingUnresolvedSongs() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("FnMusicMirror-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let library = MusicLibrary(storageDirectory: root)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = makePlaylistFixtureLibrary(at: root)
         let source = MusicSource(id: "fn", name: "Feiniu", type: .fnMusic)
         library.addSongs([
             Song(id: "one", title: "One", fileFormat: .flac, filePath: "/fnmusic/tracks/one.flac", sourceID: source.id),

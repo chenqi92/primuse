@@ -5,6 +5,164 @@ import SwiftUI
 /// 播放页收起落定后，让弹簧收尾、迷你条与底栏先以满帧稳定，再唤醒首页观察者与后台推荐任务。
 enum PlayerCoveredSettlePolicy {
     static let uncoverReleaseDelay: Duration = .milliseconds(320)
+
+    static var allowsPreparation: Bool {
+        let process = ProcessInfo.processInfo
+        return !process.isLowPowerModeEnabled && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    @MainActor static func canKeepMounted(_ player: AudioPlayerService) -> Bool {
+        !player.isLiveRadio &&
+        PlayerOverlayResidencyPolicy.allowsResidency(
+            hasCurrentItem: player.hasCurrentSong, isMusicVideoActive: player.isMusicVideoPlaybackActive
+        )
+    }
+
+    // 刚展开就收起时，给下一次点开留一个很短的复用窗口。正常听歌后收起仍按原时机停表。
+    static func dormancyDelay(sinceEntrance: Duration?, canReuse: Bool) -> Duration {
+        guard canReuse, let sinceEntrance, sinceEntrance <= .seconds(2) else { return .milliseconds(350) }
+        return .milliseconds(1_200)
+    }
+}
+
+/// 仅空闲预备时使用。壳、竖屏布局和按钮分开挂载，用户点开时同步跳过余下的等待。
+@MainActor @Observable
+final class PlayerOverlayPreparation {
+    private(set) var hasLayout = false
+    private(set) var hasControls = false
+}
+
+extension PlayerOverlayPreparation {
+    func prepareWhileIdle() async {
+        while !hasControls {
+            // SwiftUI 的 task 可能在首轮布局前启动。先交还主线程，再给这一层留出提交时间。
+            await Task.yield()
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !hasControls else { return }
+            let monitor = UserScrollActivityMonitor.shared
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled, !hasControls, PlayerCoveredSettlePolicy.allowsPreparation,
+                  LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) else { return }
+            if hasLayout { hasControls = true } else { hasLayout = true }
+        }
+    }
+
+    func finish() {
+        guard !hasControls else { return }
+        hasLayout = true
+        hasControls = true
+    }
+}
+
+extension NowPlayingLyricsPresentation {
+    func rowCount(for total: Int) -> Int {
+        guard let hiddenRowLimit, !isVisible else { return total }
+        return min(total, hiddenRowLimit)
+    }
+
+    // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
+    func prepareHiddenRows(count: Int) async {
+        guard var prepared = hiddenRowLimit else { return }
+        let monitor = UserScrollActivityMonitor.shared
+        while prepared < count && !isVisible {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled else { return }
+            guard !isVisible else { break }
+            prepared = prepared == 0 ? 1 : min(prepared + 8, count)
+            hiddenRowLimit = prepared
+        }
+        if !Task.isCancelled { hiddenRowLimit = nil }
+    }
+}
+
+/// 开合绑定留在这一层，避免每次进入播放器都重算下方的标签页。
+/// 有曲目时只在空闲期准备休眠中的界面，歌词、动效和大图仍等真正入场后启动。
+struct PlayerOverlayMount: View {
+    @Binding var isPresented: Bool
+    @Binding var isCoveringContent: Bool
+    @Binding var presentationID: UUID
+    let onOpenAlbum: (PrimuseKit.Album) -> Void
+    let onOpenArtist: (PrimuseKit.Artist) -> Void
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isResident = false
+    @State private var canPrepare = true
+    @State private var preparation: PlayerOverlayPreparation?
+
+    private var allowsResidency: Bool {
+        PlayerOverlayResidencyPolicy.allowsResidency(
+            hasCurrentItem: player.hasCurrentSong,
+            isMusicVideoActive: player.isMusicVideoPlaybackActive
+        )
+    }
+
+    private var waitsForIdle: Bool {
+        canPrepare && !isResident && !isPresented && scenePhase == .active && allowsResidency
+            && !player.isLoading && !player.isLiveRadio
+    }
+
+    var body: some View {
+        ZStack {
+            if isPresented || isResident {
+                PlayerOverlay(
+                    isPresented: $isPresented,
+                    isResident: $isResident,
+                    isCoveringContent: $isCoveringContent,
+                    presentationRequest: presentationID,
+                    onOpenAlbum: onOpenAlbum,
+                    onOpenArtist: onOpenArtist
+                )
+                .environment(preparation)
+                .task(id: scenePhase) {
+                    guard !isPresented, scenePhase == .active else { return }
+                    await preparation?.prepareWhileIdle()
+                }
+            }
+        }
+        .task(id: waitsForIdle) {
+            guard waitsForIdle else { return }
+            // 给起播、首屏滚动和设置页预热让路。用户先点开时直接走正常入场，不等预备任务。
+            do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+            let monitor = UserScrollActivityMonitor.shared
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled, waitsForIdle,
+                  LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()),
+                  PlayerCoveredSettlePolicy.allowsPreparation
+            else { return }
+            canPrepare = false
+            preparation = PlayerOverlayPreparation()
+            isResident = true
+        }
+        .onChange(of: isPresented, initial: true) { _, presented in
+            if presented {
+                canPrepare = false
+                preparation?.finish()
+            } else {
+                isCoveringContent = false
+                if !allowsResidency { isResident = false }
+            }
+        }
+        .onChange(of: allowsResidency) { _, allows in
+            if !allows, !isPresented { isResident = false }
+        }
+        .onChange(of: isResident) { _, resident in
+            if !resident { preparation = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            canPrepare = false
+            releaseForMemoryRelief()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            releaseForMemoryRelief()
+        }
+    }
+
+    private func releaseForMemoryRelief() {
+        let survives = PlayerOverlayResidencyPolicy.survivesMemoryRelief(isPresented: isPresented)
+        if !survives { isResident = false }
+        PlayerBackdropResolver.shared.releaseDecodedFrames(keepingCurrent: survives)
+    }
 }
 
 /// 独立记录播放页开合交互与全屏遮挡期间的推荐推算暂停，不再包裹下层 `TabView` 容器。

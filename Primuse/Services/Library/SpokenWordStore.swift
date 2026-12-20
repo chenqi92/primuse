@@ -37,9 +37,9 @@ final class SpokenWordStore {
     @ObservationIgnored private(set) var revision = 0
     /// 归类、标签、书签、速度或归档使用这一项，不随自动保存的进度和完成标记刷新。
     @ObservationIgnored private(set) var nonProgressRevision = 0
-    /// 设置里的「单独归类环境音」(`AmbientSoundPreferences`)。本机设置,不跟着修正记录同步;
-    /// 关掉时手动归属与目录标签照旧记着,只是分类时一律按音乐算。
+    /// 本机关闭单独归类时，环境音按音乐算，手动归属与目录标签照旧保留。
     private(set) var separatesAmbient = AmbientSoundPreferences.isEnabled(in: .standard)
+    @ObservationIgnored var recentGenres = RecentListeningGenres()
     /// 「自动归为环境音」的规则:单独一个 iCloud 键值(`AmbientSoundRules.storageKey`),只经 `setAmbientRules` 与同步改。
     var ambientRules = AmbientSoundRules.empty
 

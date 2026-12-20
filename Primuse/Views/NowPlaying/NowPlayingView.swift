@@ -705,11 +705,11 @@ private extension CGRect {
 private struct LyricsArtworkAnchorKey: PreferenceKey {
     static let defaultValue: [LyricsArtworkPlacement: LyricsArtworkAnchor] = [:]
 
-    static func reduce(
-        value: inout [LyricsArtworkPlacement: LyricsArtworkAnchor],
-        nextValue: () -> [LyricsArtworkPlacement: LyricsArtworkAnchor]
-    ) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    static func reduce(value: inout [LyricsArtworkPlacement: LyricsArtworkAnchor],
+                       nextValue: () -> [LyricsArtworkPlacement: LyricsArtworkAnchor]) {
+        let additions = nextValue()
+        if value.isEmpty { value = additions }
+        else if !additions.isEmpty { value.merge(additions) { _, new in new } }
     }
 }
 
@@ -1243,29 +1243,33 @@ private extension View {
     }
 }
 
-/// 把一段视图的构造推迟到这一层自己的 `body` 里，由 SwiftUI 单独求值。
-///
-/// Debug（-Onone）构建不复用栈槽：一个构造视图的闭包里，每个分支、每个中间值都各占一块栈，
-/// 没走到的分支也照样预留。播放页 `body` 的 GeometryReader 闭包原先在两层 ZStack 闭包里
-/// 现场构造全部布局，这几帧都要为「所有布局拼成的条件类型」留好几份，再叠上
-/// 竖屏布局 → 歌名栏 → 「更多」菜单这一串，iPhone 主线程 1MB 的栈会被吃满，
-/// 打开播放页就撞上栈保护页崩溃。包进这一层后，外层闭包只持有一个闭包大小的值，
-/// 布局本身等到这一层更新时才构造，那时外层那几帧已经返回。
-///
-/// 这一层不带泛型参数、内容擦成 AnyView：带着布局类型时，播放页 `body` 的静态类型
-/// 是「所有布局拼成的条件类型」，第一次展开播放页 SwiftUI 就要把横屏骨架、平板分栏、
-/// 电台、MV 等每一套布局的类型元数据都实例化一遍（采样里首次展开那一卡的大头），
-/// 而竖屏 iPhone 只会用到其中一套。擦掉之后只有真正走到的那一支才实例化。
+/// Debug 不复用栈槽，多套布局内联到 GeometryReader 会耗尽 iPhone 主线程栈。
+/// 在独立 body 里构造，擦成 AnyView，首开只解析当前布局的泛型元数据。
 private struct NowPlayingDeferredContent: View {
+    enum Part { case portrait, controls(height: CGFloat) }
+    #if os(iOS)
+    @Environment(PlayerOverlayPreparation.self) private var preparation: PlayerOverlayPreparation?
+    #endif
+    private let part: Part?
     private let debugLabel: String?
     private let content: () -> AnyView
 
-    init<Content: View>(debugLabel: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+    init<Content: View>(_ part: Part? = nil, debugLabel: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.part = part
         self.debugLabel = debugLabel
         self.content = { AnyView(content()) }
     }
 
     var body: AnyView {
+        #if os(iOS)
+        if let part, let preparation {
+            switch part {
+            case .portrait where !preparation.hasLayout: return AnyView(Color.clear)
+            case .controls(let height) where !preparation.hasControls: return AnyView(Color.clear.frame(height: height))
+            default: break
+            }
+        }
+        #endif
         #if DEBUG && os(iOS)
         if let debugLabel {
             DebugLyricRowBuildCounter.noteDeferredBody(debugLabel)
@@ -1297,9 +1301,17 @@ struct NowPlayingLazyMenu<Label: View>: View {
 @MainActor @Observable
 final class NowPlayingLyricsPresentation {
     var isVisible = false
+    var isSurfaceAwake = true
+    var hiddenRowLimit: Int?
+    // 收起时只记下原来的任务输入。休眠状态已经触发更新，快照本身不应再刷新整页。
+    @ObservationIgnored fileprivate var dormantSubject: NowPlayingView.LyricTaskSubject?
     fileprivate var settledArtworkPlacement: LyricsArtworkPlacement = .cover
     /// 挂着几份会照收起状态让出播放控件的歌词(竖屏歌词那几处);自动收起只在有的时候计时。
     fileprivate var collapsibleHostCount = 0
+}
+
+extension NowPlayingLyricsPresentation {
+    var isFollowingPlayback: Bool { isVisible && isSurfaceAwake }
 }
 
 /// 播放页对歌词开关的后续处理(收起沉浸歌词、记下封面落定的位置)。开关只在这层零尺寸视图的
@@ -1843,8 +1855,6 @@ struct NowPlayingView: View {
     private var availableCompanionTracks: LyricBundledTranslationPolicy.Tracks { availableTrackCatalog.tracks }
     /// `lyrics` 是哪一首的读取结果。播放页刚挂载、还没读过时是 nil。
     @State private var lyricsSongID: String?
-    /// 收进休眠时看着的那一首,见 `lyricTaskSubject`。
-    @State private var dormantLyricTaskSubject: LyricTaskSubject?
     /// 当前歌词各行的译文（文件自带的优先，其次是翻译任务给出的）。翻译任务挂在
     /// 播放页常驻的零尺寸视图上，这份结果同时供歌词面板、全屏舞台和歌词海报读取。
     @State private var lyricTranslationsByLineID: [String: String] = [:]
@@ -1956,11 +1966,9 @@ struct NowPlayingView: View {
         #endif
     }
 
-    /// 常驻的播放页收着(#322):第一次入场停稳过、现在不是展示面。再展开的入场途中也算,停稳才醒,
-    /// 醒来那一下的整页重算落在动作停住之后。休眠时歌词、封面下歌词、背景这些跟着时间走的东西都停,
-    /// 也不跟着换歌去读歌词、翻译。
+    /// 预备首屏和收起后都保持休眠，入场停稳才打开歌词、背景和进度时钟。
     private var isPlayerDormant: Bool {
-        isPresentationSettled && !isPresentationActive
+        !isPresentationActive
     }
 
     private var isAlbumPresentationActive: Bool {
@@ -2035,7 +2043,7 @@ struct NowPlayingView: View {
 
     /// 翻译、罗马音按哪一首算。休眠时停在收起前那一首:换了歌它们的输入不变、不会去算新的一首
     /// (智能翻译不白花次数);再展开停稳后换成当前这首,没换歌时什么都不重来,译文不闪。
-    private struct LyricTaskSubject: Equatable {
+    fileprivate struct LyricTaskSubject: Equatable {
         let songID: String?
         let title: String?
         let artist: String?
@@ -2052,7 +2060,7 @@ struct NowPlayingView: View {
     }
 
     private var lyricTaskSubject: LyricTaskSubject {
-        if isPlayerDormant, let dormantLyricTaskSubject { return dormantLyricTaskSubject }
+        if isPlayerDormant, let subject = lyricsPresentation.dormantSubject { return subject }
         return currentLyricTaskSubject
     }
 
@@ -2573,7 +2581,7 @@ struct NowPlayingView: View {
     /// 不然从播放页里跳去资料库、设置时弹出页还盖在 App 上,再展开时也不该停在全屏里。
     /// 封面 / 歌词哪一面照旧留着,下次展开回到原来那一面。
     private func enterPlayerDormancy() {
-        dormantLyricTaskSubject = currentLyricTaskSubject
+        lyricsPresentation.dormantSubject = currentLyricTaskSubject
         immersiveControlsAutoHideTask?.cancel()
         compactLandscapeUnlockAutoHideTask?.cancel()
         var transaction = Transaction()
@@ -4005,7 +4013,7 @@ struct NowPlayingView: View {
             case .none:
                 switch playerLayoutMode {
                 case .portrait:
-                    NowPlayingDeferredContent(debugLabel: "portrait") {
+                    NowPlayingDeferredContent(.portrait, debugLabel: "portrait") {
                         portraitLayout(
                             geo: geo,
                             artSize: artSize,
@@ -4478,12 +4486,13 @@ struct NowPlayingView: View {
                 }
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
-                .onChange(of: isPlayerDormant) { _, dormant in
-                    if dormant {
+                .onChange(of: isPlayerDormant, initial: true) { _, dormant in
+                    lyricsPresentation.isSurfaceAwake = !dormant
+                    if dormant && isPresentationSettled {
                         enterPlayerDormancy()
                     } else {
                         // 醒来就不再用记下的那首;下次收起时先按当前这首算,翻译任务的输入不跳。
-                        dormantLyricTaskSubject = nil
+                        lyricsPresentation.dormantSubject = nil
                     }
                 }
 
@@ -5365,17 +5374,7 @@ struct NowPlayingView: View {
             immersiveControlsAutoHideTask?.cancel()
             compactLandscapeUnlockAutoHideTask?.cancel()
         }
-        // Handoff —— 用户在当前设备播,旁边的 Mac / iPad 在 Spotlight / 任务
-        // 切换器底部出现"在 Primuse 中继续"的 chip。打开后通过 ContentView
-        // 的 onContinueUserActivity 拿到完整队列上下文,在另一台设备上无缝接
-        // 着播下去 (同一首歌、同样的队列顺序、相同的播放位置、同样的播放/
-        // 暂停状态)。
-        //
-        // 队列截 50 首是 payload size 安全垫: NSUserActivity userInfo 总
-        // 大小 ~128KB,单 song.id (SHA256 hex) 64 字符,50 首 ~3.2KB,余量
-        // 充裕。窗口以 currentIndex 为基准 (前 5 首上下文 + 之后 45 首),
-        // 保证当前歌一定在 payload 内, 超出的尾部由 receiver 进入队列后下一
-        // 首靠 setQueue 自然推进继续 ── 主接力点是当前歌 + 接下来几首。
+        // Handoff 保留当前歌曲、进度和播放状态。队列只取含当前曲及前五首的 50 首窗口，限制接力数据量。
         .userActivity(
             "com.welape.yuanyin.nowplaying",
             // 进场动画结束后再挂 Handoff：激活时要拼一份队列窗口与显示名，
@@ -7992,7 +7991,7 @@ struct NowPlayingView: View {
                         // 传输键一排在进度条与底排之间上下居中(#336):高屏上 controlGap 原来上面给满、
                         // 底排只给一半,播放键看着偏下。总留白不变,上下各分 0.75。上面多的 12 是进度条
                         // 下面那行时间的余量,和底排键自己的内边距差不多抵平。歌名、进度条的位置不动(#329)。
-                        NowPlayingDeferredContent {
+                        NowPlayingDeferredContent(.controls(height: usesExpandedLandscapeCanvas ? 64 : 56)) {
                             portraitTransportRow(spokenControls: spokenPortraitControls, playDiameter: usesExpandedLandscapeCanvas ? 64 : 56)
                         }
                         .matchedLayoutElement(.transport, in: layoutNamespace)
@@ -8010,7 +8009,7 @@ struct NowPlayingView: View {
                         // 竖栏里排着那一列按钮时(iPhone Duo)这一排的键都在那一列里,这里不再重复。
                         if !usesToolColumn {
                             let barLift = Self.portraitBottomBarLift(bottomSafeArea: bottomSafeArea)
-                            NowPlayingDeferredContent {
+                            NowPlayingDeferredContent(.controls(height: 44)) {
                                 portraitBottomBar(spokenControls: spokenPortraitControls)
                             }
                             .padding(.top, max(0, controlGap * 0.75 + volumeSlack * 0.3 - barLift))
@@ -10733,12 +10732,10 @@ struct NowPlayingView: View {
     }
 
     private func persistentPhoneLyricsOverlay(isActive: Bool) -> some ViewModifier {
-        let readyToPrewarm = isPresentationSettled && !isPlayerDormant && !lyrics.isEmpty
+        let hasLyrics = isPresentationSettled && !lyrics.isEmpty
         return PlayerLyricsViewportOverlay(
-            isActive: isActive,
-            presentation: lyricsPresentation,
-            mountsHiddenViewport: readyToPrewarm,
-            prewarmsLyrics: readyToPrewarm,
+            isActive: isActive, presentation: lyricsPresentation, prewarmMotion: surfaceMotionFromHost,
+            mountsHiddenViewport: hasLyrics && !isPlayerDormant, prewarmsLyrics: hasLyrics,
             prewarmCollapsesChrome: textCollapsesOnScroll
         ) { collapsesChrome in
             lyricsScrollView(collapsesChromeOnScroll: collapsesChrome,
@@ -10773,7 +10770,9 @@ struct NowPlayingView: View {
         canvasFontScale: Double = 1,
         onBackgroundTap backgroundTapOverride: (() -> Void)? = nil
     ) -> some View {
-        LyricsScrollView(
+        // 常驻列表的休眠只切换跟随任务和正在唱的行，不把休眠状态当成整份歌词的输入。
+        let activeScene = presentation == nil ? isVisualSceneActive : scenePhase == .active
+        return LyricsScrollView(
             document: romanizedLyricsDocument,
             showsSimulatedWordTiming: usesSimulatedWordTiming,
             companionTracks: availableCompanionTracks,
@@ -10786,9 +10785,9 @@ struct NowPlayingView: View {
             songID: player.currentSong?.id,
             commentSongID: lyricsSongID,
             commentAnchors: commentAnchors,
-            isSceneActive: isVisualSceneActive && isVisible,
+            isSceneActive: activeScene && isVisible,
             presentation: presentation,
-            preparesHiddenPosition: isVisualSceneActive && prewarmsPosition,
+            preparesHiddenPosition: activeScene && prewarmsPosition,
             isScrapingCurrentSong: isScrapingCurrentSong,
             canTranscribeAudio: canTranscribeCurrentSongAudio,
             isScrapeActionUnavailable: isScrapeActionUnavailable,
@@ -17479,7 +17478,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     var presentation: NowPlayingLyricsPresentation? = nil
 
     private var isLyricsSceneActive: Bool {
-        isSceneActive && (presentation?.isVisible ?? true)
+        isSceneActive && (presentation?.isFollowingPlayback ?? true)
     }
     /// 隐藏的常驻列表提前定位当前句；定时跟随与逐字动画仍只在可见时运行。
     var preparesHiddenPosition = false
@@ -17589,16 +17588,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 写入不触发重绘；滚动时按它找出定位线上的那一句。
     @State private var rowAnchorYs = LyricRowAnchorYs()
     @State private var scrollRestoreState = LyricScrollRestoreState()
-    /// 惰性排版的文稿从这一行往下才建真的行,往上的格子只占空位;为空时全是空位。打开那一帧列表
-    /// 还停在最上面,开头十来格建出来后惰性列表会一直留着,当场换成真的行就白建一遍(滚走之后
-    /// 再换也一样)。滚到当前句时把下限定在它往上 `lazyRowFloorMargin` 行;往回跳过下限时跟着
-    /// 往上挪,一拖动歌词就整个放开。
+    /// 惰性列表定位前只占位，定位后从当前句上方 `lazyRowFloorMargin` 行起建行。回跳时上移，手动拖动则全放开。
     @State private var lazyRowFloor: Int?
     private static let lazyRowFloorMargin = 16
 
-    // 用户手动拖动歌词时, 暂时冻结自动滚动 ── 否则刚拖到想看的位置, 下一帧
-    // auto follow 又把视图拽回当前行, 等于不能浏览。lastUserScrollTime 静止
-    // 超过 manualScrollGracePeriod 后恢复 auto follow。
+    // 手动浏览后静止超过 manualScrollGracePeriod 再恢复自动跟随。
     @State private var lastUserScrollTime: Date = .distantPast
     /// 歌词在手动浏览保护期结束时必须主动归位。旧实现只在歌词索引
     /// 下一次变化时尝试 scrollTo，遇到长句/间奏就会长期停在错误位置。
@@ -17754,7 +17748,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 },
                 onSceneDeactivated: {
                     resetLyricsInteraction()
-                    _ = updateCurrentLine(disableAnimations: true)
                 }
             )
         }
@@ -18202,6 +18195,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private func restoreScrollPositionIfNeeded(proxy: ScrollViewProxy, viewportSize: CGSize) async {
+        await presentation?.prepareHiddenRows(count: usesLazyRows ? 0 : lyrics.count)
+        guard !Task.isCancelled else { return }
         let target = updateCurrentLine(disableAnimations: true)
         if viewportSize.width > 0, viewportSize.height > 0,
            scrollRestoreState.isAligned(
@@ -18330,7 +18325,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let onSceneDeactivated: () -> Void
 
         var body: some View {
-            let active = isSceneActive && (presentation?.isVisible ?? true)
+            let active = isSceneActive && (presentation?.isFollowingPlayback ?? true)
             let policy = NowPlayingVisualActivityPolicy(
                 isSceneActive: active,
                 isPlaying: player.isPlaying,
@@ -18393,14 +18388,15 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let onRestore: () async -> Void
 
         var body: some View {
-            let active = isSceneActive && (presentation?.isVisible ?? true)
-            let identity = "\(songID ?? "")|\(lyricsRevision)|\(active)"
+            let awake = isSceneActive && (presentation?.isSurfaceAwake ?? true)
+            let active = awake && (presentation?.isVisible ?? true)
+            let identity = "\(songID ?? "")|\(lyricsRevision)|\(awake)|\(active)"
             Color.clear
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .task(id: identity) {
-                    guard active || preparesHiddenPosition else { return }
+                    guard awake, active || preparesHiddenPosition else { return }
                     await onRestore()
                 }
         }
@@ -18732,7 +18728,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             isPlaying: player.isPlaying,
             isSceneActive: isSceneActive,
             isSceneActiveProvider: isActive
-                ? { [presentation, isSceneActive] in isSceneActive && (presentation?.isVisible ?? true) }
+                ? { [presentation, isSceneActive] in isSceneActive && (presentation?.isFollowingPlayback ?? true) }
                 : nil,
             phase: {
                 LyricPlaybackPositionPolicy.phase(
@@ -18801,7 +18797,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         activity: @escaping (Int) -> RowActivity
     ) -> some View {
         // 不带主线程隔离:SwiftUI 会在别的线程取 ForEach 的元素,隔离检查当场 trap(PM-EQ2KCC,iOS 18)。
-        let entries = lyrics.indices.lazy.map { @Sendable [lyrics] index in LyricRowEntry(index: index, line: lyrics[index]) }
+        let end = usesLazyRows ? lyrics.count : presentation?.rowCount(for: lyrics.count) ?? lyrics.count
+        let entries = (0..<end).lazy.map { @Sendable [lyrics] index in LyricRowEntry(index: index, line: lyrics[index]) }
         if usesLazyRows {
             let placeholderHeight = lazyRowPlaceholderHeight
             ForEach(entries) { entry in
@@ -19127,7 +19124,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         .if(usesPulseStyle) { view in
             view.modifier(LyricsPulseScale(
                 isActive: isActive,
-                isEnabled: animatesLyricPulse,
+                isEnabled: isActive && animatesLyricPulse,
                 anchor: rowAlignment.scaleAnchor(in: .leftToRight)
             ))
         }
@@ -19236,13 +19233,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let usesLiveTimeline = animatesWords
                 && isLoadedCurrentSong
                 && visualActivityPolicy.shouldRunWordTimeline
-            let fixedPlaybackTime = usesLiveTimeline
-                ? timelineTime
-                : (timelineTime ?? visualPlaybackTime)
-            // dimmedByAmbient 模式: KaraokeLineView 内部用固定 active=1.0 / inactive=0.4
-            // 对比, 外层 ambient opacity 接管 row 整体明暗。这样无论 row 处于 future /
-            // active / past, syllable 扫光的对比度都一致, 只是整体亮度被 ambient
-            // 平滑过渡。
+            // 静态行不读时间快照，否则每次轮询都要重新排版所有已挂载的逐字行。
+            let fixedPlaybackTime = animatesWords && !usesLiveTimeline ? (timelineTime ?? visualPlaybackTime) : timelineTime
             let inactiveOpacity: Double = dimmedByAmbient ? appearance.inactiveSyllableOpacity
                 : (isActive
                     ? appearance.inactiveSyllableOpacity
@@ -19266,7 +19258,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 fixedTime: fixedPlaybackTime,
                 isPlaybackActive: usesLiveTimeline,
                 isAnimationEnabled: animatesWords,
-                animatesSyllableBounce: isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline,
+                animatesSyllableBounce: usesLiveTimeline,
                 // 文字稿一句动辄几十个词,逐帧重排整句(还要逐字上浮)手机会发烫、换句掉帧:
                 // 正在念的那句只让扫光那层遮罩跟着时钟走(同 Mac),每秒刷 30 次,念书用不着更细。
                 isolatesAnimatedProgressFromLayout: isSpokenWordTranscript,
@@ -19404,16 +19396,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     private func shouldRenderWordTimeline(line: LyricLine, index: Int, isActive: Bool, dimmedByAmbient: Bool = false) -> Bool {
         guard line.isWordLevel else { return false }
-        // dimmedByAmbient 模式 (字级歌词): 只让 active 行走 KaraokeLineView 扫光,
-        // 相邻 ±1 行也走普通 Text。
-        //
-        // 原因: KaraokeLineView 内部 inactive syllable 用较低透明度的语义前景色实现
-        // 双层 Text 的"扫光底色对比"; 而 row 外层 ambient opacity 在非 active 行
-        // 也是 0.4。两者 multiply → 0.16, 比远行 (普通 Text × 0.4 = 0.4) 显著
-        // 暗一档 ── 用户看到的"下一行比下下行还暗"就是这个双重 multiply 造成。
-        //
-        // 代价: 下一行失去"提前 100ms 预热扫光"的细节, 行真正切到 active 时才
-        // 启动扫光。lookahead 100ms 在视觉上几乎不可察觉, 取舍合理。
+        // 整行已经按远近调暗时只让当前句扫光，避免相邻行叠两次暗色。
         if dimmedByAmbient { return isActive }
         return isActive || abs(index - currentLineIndex) == 1
     }
@@ -20487,16 +20470,23 @@ struct PlayerLyricsViewportSlot: View {
 
 /// 布局分支只提供位置，歌词列表留在共同父层，转屏不会重建滚动视图和所有歌词行。
 struct PlayerLyricsViewportOverlay<Lyrics: View>: ViewModifier {
+    @Environment(\.displayScale) private var displayScale
     var isActive: Bool
     var isVisible = true
-    /// 给了就按它的 `isVisible` 显隐(只在显隐那一层读)，`isVisible` 不再起作用：
-    /// 播放页切歌词时不用为传这个值整页重算。
+    /// 在显隐层读歌词开关，切换时不重算整页。
     var presentation: NowPlayingLyricsPresentation? = nil
+    var prewarmMotion: NowPlayingSurfaceMotion? = nil
     /// 常驻槽位还在封面页后面隐藏时是否允许提前挂载歌词列表；迷你条展开途中置假，停稳后再置真。
     var mountsHiddenViewport = true
     var prewarmsLyrics = false
     var prewarmCollapsesChrome = false
     @ViewBuilder var lyrics: (Bool) -> Lyrics
+
+    // 缩放中的锚点换算会产生亚像素误差。稳定到屏幕像素，避免每一帧都让列表重新排版。
+    private func aligned(_ rect: CGRect) -> CGRect {
+        func snap(_ value: CGFloat) -> CGFloat { (value * displayScale).rounded() / displayScale }
+        return CGRect(x: snap(rect.minX), y: snap(rect.minY), width: snap(rect.width), height: snap(rect.height))
+    }
 
     func body(content: Content) -> some View {
         content.overlayPreferenceValue(PlayerLyricsViewportKey.self) { viewport in
@@ -20504,11 +20494,12 @@ struct PlayerLyricsViewportOverlay<Lyrics: View>: ViewModifier {
                 GeometryReader { geometry in
                     PlayerLyricsRetainedSurface(
                         viewport: viewport.map {
-                            .init(rect: geometry[$0.bounds], collapsesChrome: $0.collapsesChromeOnScroll,
+                            .init(rect: aligned(geometry[$0.bounds]), collapsesChrome: $0.collapsesChromeOnScroll,
                                   allowsInteraction: $0.allowsInteraction)
                         },
                         isVisible: isVisible,
                         presentation: presentation,
+                        prewarmMotion: prewarmMotion,
                         mountsHiddenViewport: mountsHiddenViewport,
                         prewarmViewport: prewarmsLyrics ? .init(
                             rect: CGRect(origin: .zero, size: geometry.size),
@@ -20644,6 +20635,7 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
     var viewport: Viewport?
     var isVisible: Bool
     var presentation: NowPlayingLyricsPresentation?
+    var prewarmMotion: NowPlayingSurfaceMotion?
     var mountsHiddenViewport = true
     var prewarmViewport: Viewport?
     @ViewBuilder var lyrics: (Bool) -> Lyrics
@@ -20651,8 +20643,9 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
     @State private var hasMountedContent = false
 
     var body: some View {
-        // 播放页停稳后直接按真实槽位建立隐藏列表；第一次点击只切换合成器显隐，不再改槽位尺寸或现场建行。
-        let shouldMount = mountsHiddenViewport || hasMountedContent || (presentation?.isVisible ?? isVisible)
+        // 只推迟第一次隐藏排版。点开歌词立即使用真实槽位，已经挂载的列表不随手势拆建。
+        let shouldMount = hasMountedContent || (mountsHiddenViewport && prewarmMotion == nil) || (presentation?.isVisible ?? isVisible)
+        let preparing = !shouldMount && mountsHiddenViewport && prewarmMotion?.isHeld == false
         let resolved = shouldMount ? (viewport ?? retainedViewport ?? prewarmViewport) : nil
         ZStack {
             if let resolved {
@@ -20670,16 +20663,21 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
                         active: PlayerLyricsHandoffOpacity(progress: 0),
                         identity: PlayerLyricsHandoffOpacity(progress: 1)
                     ))
-                    .onAppear {
-                        if !hasMountedContent { hasMountedContent = true }
-                    }
+                    .onAppear { if !hasMountedContent { hasMountedContent = true } }
             }
+        }
+        .task(id: preparing) {
+            guard preparing else { return }
+            let monitor = UserScrollActivityMonitor.shared
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled, prewarmMotion?.isHeld == false,
+                  LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) else { return }
+            presentation?.hiddenRowLimit = 0
+            hasMountedContent = true
         }
         .onChange(of: viewport, initial: true) { _, viewport in
             // 封面页没有歌词槽位时保留最后的尺寸和原生滚动视图，淡出时不压成零尺寸。
-            if let viewport, viewport.rect.width > 0, viewport.rect.height > 0 {
-                retainedViewport = viewport
-            }
+            if let viewport, viewport.rect.width > 0, viewport.rect.height > 0 { retainedViewport = viewport }
         }
     }
 }

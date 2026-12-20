@@ -671,7 +671,7 @@ struct PlayerTouchShield: UIViewRepresentable {
 
 /// 播放器拥有独立的更新图，动画帧不再传播到下面的资料库、首页和设置页。
 /// 控制器常驻，rootView 更新只传真正变化了的环境与状态，歌词滚动视图仍保留原来的身份。
-struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
+struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentable {
     let content: Content
     let motion: PlayerOverlayMotion
     let capsule: CGRect
@@ -682,56 +682,13 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
     var prefersLightStatusBar = false
     var isInteractive = true
     var coversUnderlyingContent = false
-    private var contentEquivalence: (@MainActor (Content, Content) -> Bool)?
-
-    init(
-        content: Content,
-        motion: PlayerOverlayMotion,
-        capsule: CGRect,
-        containerSize: CGSize,
-        isShowing: Bool = true,
-        prefersLightStatusBar: Bool = false,
-        isInteractive: Bool = true,
-        coversUnderlyingContent: Bool = false
-    ) {
-        self.content = content
-        self.motion = motion
-        self.capsule = capsule
-        self.containerSize = containerSize
-        self.isShowing = isShowing
-        self.prefersLightStatusBar = prefersLightStatusBar
-        self.isInteractive = isInteractive
-        self.coversUnderlyingContent = coversUnderlyingContent
-        self.contentEquivalence = nil
-    }
-
-    init(
-        content: Content,
-        motion: PlayerOverlayMotion,
-        capsule: CGRect,
-        containerSize: CGSize,
-        isShowing: Bool = true,
-        prefersLightStatusBar: Bool = false,
-        isInteractive: Bool = true,
-        coversUnderlyingContent: Bool = false
-    ) where Content: Equatable {
-        self.content = content
-        self.motion = motion
-        self.capsule = capsule
-        self.containerSize = containerSize
-        self.isShowing = isShowing
-        self.prefersLightStatusBar = prefersLightStatusBar
-        self.isInteractive = isInteractive
-        self.coversUnderlyingContent = coversUnderlyingContent
-        self.contentEquivalence = { $0 == $1 }
-    }
 
     struct Root: View {
         let content: Content
         let environment: EnvironmentValues
 
         var body: some View {
-            content.environment(\.self, environment)
+            content.equatable().environment(\.self, environment)
         }
     }
 
@@ -751,15 +708,8 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
             rootAssignmentCount = 1
         }
 
-        func shouldAssignRoot(
-            content: Content,
-            signature: PlayerHostEnvironmentSignature,
-            equivalence: (@MainActor (Content, Content) -> Bool)?
-        ) -> Bool {
-            if let equivalence, let previousSignature = lastSignature,
-               previousSignature == signature, equivalence(lastContent, content) {
-                return false
-            }
+        func shouldAssignRoot(content: Content, signature: PlayerHostEnvironmentSignature) -> Bool {
+            if lastSignature == signature, lastContent == content { return false }
             lastContent = content
             lastSignature = signature
             rootAssignmentCount += 1
@@ -787,11 +737,7 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
         let signature = PlayerHostEnvironmentSignature(context.environment)
-        if context.coordinator.shouldAssignRoot(
-            content: content,
-            signature: signature,
-            equivalence: contentEquivalence
-        ) {
+        if context.coordinator.shouldAssignRoot(content: content, signature: signature) {
             controller.rootView = Root(content: content, environment: context.environment)
         }
         motion.capsule = capsule
@@ -809,15 +755,25 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
 /// Apple Music 的歌封面由 MusicKit 自己加载，不在这里备。换歌后稍等一会儿再做，不跟起播抢资源。
 struct NowPlayingArtworkPrewarmer: View {
     /// 初次点击时解析播放页的泛型类型会占住主线程。只在后台解析一次，不构造视图或挂载播放页。
-    private static let preparePlayerType = Task.detached(priority: .utility) {
+    private static let preparePlayerTypes = Task.detached(priority: .utility) {
         #if DEBUG
         let start = CACurrentMediaTime()
         #endif
-        let type = ObjectIdentifier(NowPlayingView.Body.self)
+        let types = [
+            ObjectIdentifier(PlayerOverlay.Body.self),
+            ObjectIdentifier(NowPlayingView.Body.self),
+            ObjectIdentifier(AdaptiveNowPlayingBackdrop.Body.self),
+            ObjectIdentifier(ProgressSlider.Body.self),
+            ObjectIdentifier(PlayerOutputVolumeSlider.Body.self),
+            ObjectIdentifier(NowPlayingStatusLine.Body.self),
+            ObjectIdentifier(AirPlayButton.Body.self),
+            ObjectIdentifier(LyricsScrollView.Body.self),
+            ObjectIdentifier(KaraokeLineView.Body.self)
+        ]
         #if DEBUG
         pdiag(String(format: "player body metadata %.1fms", (CACurrentMediaTime() - start) * 1000))
         #endif
-        return type
+        return types
     }
 
     var isActive = true
@@ -847,13 +803,13 @@ struct NowPlayingArtworkPrewarmer: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: identity) {
-                guard isActive, scenePhase == .active, let song,
-                      song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
+                guard isActive, scenePhase == .active, player.hasCurrentSong else { return }
+                _ = Self.preparePlayerTypes
+                guard let song, song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
                 for delay in [600, 3_000] {
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled else { return }
                     if delay == 600, prewarmsCard {
-                        _ = Self.preparePlayerType
                         let side = NowPlayingView.artworkRenderSize
                         let ratio = side / 320
                         _ = await LyricsCoverShadowSpriteCache.cardShadow(

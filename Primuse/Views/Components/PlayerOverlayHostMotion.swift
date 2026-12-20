@@ -178,8 +178,10 @@ final class PlayerOverlayMorphStageView: UIView {
             screen: screen
         )
 
-        CATransaction.begin()
+        // 跟随系统的帧事务提交，避免在显示回调里同步刷新整个 SwiftUI 视图树。
+        let actionsWereDisabled = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(actionsWereDisabled) }
 
         let width = resolvedSize.width
         let clipHeight = max(0, geometry.clipHeight)
@@ -262,8 +264,6 @@ final class PlayerOverlayMorphStageView: UIView {
         }
         applyArtworkFlight(geometry)
         carryStrip(geometry, restingAt: capsule, around: cardClipView, isCoverInFlight: flightArtwork != nil, isIdle: isIdle)
-
-        CATransaction.commit()
     }
 }
 
@@ -647,6 +647,7 @@ final class PlayerOverlayMotion {
         if value == .zero {
             dragSamples.removeAll(keepingCapacity: true)
         } else {
+            if offset == .zero { UserScrollActivityMonitor.shared.recordInteraction() }
             recordDragSample(offset: value, timestamp: timestamp)
         }
         offset = value
@@ -923,6 +924,8 @@ final class PlayerOverlayMotion {
 
     private func startLink() {
         guard link == nil else { return }
+        // 收起时展示绑定要等到落地才翻转，曲库交付从弹簧起步就要避开这段动画。
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: PlayerCoveredContentLayout.presentationTransitionDuration)
         let link = CADisplayLink(
             target: PlayerOverlayDisplayLinkTarget(motion: self),
             selector: #selector(PlayerOverlayDisplayLinkTarget.tick(_:))

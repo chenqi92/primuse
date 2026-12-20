@@ -1,6 +1,22 @@
 import Foundation
 import PrimuseKit
 
+/// 播放器多次读取当前曲目的收听空间。只复用流派的文本判定，曲目更正、目录和规则每次照常匹配。
+struct RecentListeningGenres {
+    private var verdicts: [String: ListeningContentKind] = [:]
+    private var separatesAmbient = true
+
+    mutating func kind(of song: Song, using inputs: SpokenWordClassificationInputs) -> ListeningContentKind {
+        guard let genre = song.genre, genre.utf8.count <= 256 else { return inputs.kind(of: song) }
+        // fileKind 记下的是应用环境音开关之后的结果。
+        if separatesAmbient != inputs.separatesAmbient || (verdicts.count >= 16 && verdicts[genre] == nil) {
+            verdicts.removeAll(keepingCapacity: true)
+            separatesAmbient = inputs.separatesAmbient
+        }
+        return inputs.kind(of: song, genreVerdicts: &verdicts)
+    }
+}
+
 // 「自动归为环境音」的规则(#586),以及按整首歌判断类别的几个入口。
 //
 // 规则存在 UserDefaults 的 `AmbientSoundRules.storageKey` 里,经 `CloudKVSSync` 的普通键同步:整份覆盖,
@@ -11,7 +27,7 @@ extension SpokenWordStore {
     // MARK: - Classification by whole song
 
     func kind(for song: Song) -> ListeningContentKind {
-        classificationSnapshot.kind(of: song)
+        recentGenres.kind(of: song, using: classificationSnapshot)
     }
 
     /// The kind the song falls back to once its own correction is removed:

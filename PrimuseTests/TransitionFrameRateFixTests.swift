@@ -21,8 +21,251 @@ private final class CoveredScopeTestDriver {
     var isCovered = false
 }
 
+@Observable
+@MainActor
+private final class PlayerMountDriver {
+    var presented = false
+    var covering = false
+    var request = UUID()
+}
+
+extension XCTestCase {
+    /// 同一目录可能还会重开一次验证落盘结果。按打开的逆序停写、关闭连接，再由最先登记的清理删除目录。
+    @MainActor
+    func makePlaylistFixtureLibrary(at folder: URL) -> MusicLibrary {
+        let library = MusicLibrary(storageDirectory: folder)
+        addTeardownBlock { @MainActor in
+            await library.waitForPendingIndex()
+            #if DEBUG
+            await library.waitForCatalogFollowForTesting()
+            #else
+            await library.waitForCatalogMirror()
+            #endif
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+        }
+        return library
+    }
+}
+
 @MainActor
 final class TransitionFrameRateFixTests: XCTestCase {
+    func testOpeningDuringPreparationDoesNotWaitForAnIdleScrollWindow() async {
+        let preparation = PlayerOverlayPreparation()
+        UserScrollActivityMonitor.shared.recordInteraction()
+        let pending = Task { await preparation.prepareWhileIdle() }
+        await Task.yield()
+        XCTAssertFalse(preparation.hasLayout)
+        XCTAssertFalse(preparation.hasControls)
+        preparation.finish()
+        XCTAssertTrue(preparation.hasLayout)
+        XCTAssertTrue(preparation.hasControls)
+        pending.cancel()
+        await pending.value
+        XCTAssertTrue(preparation.hasControls)
+    }
+
+    func testOnlyQuickReopensGetExtraTimeBeforeDormancy() {
+        func delay(_ time: Duration?, canReuse: Bool = true) -> Duration {
+            PlayerCoveredSettlePolicy.dormancyDelay(sinceEntrance: time, canReuse: canReuse)
+        }
+        let ordinary = delay(.seconds(15))
+        XCTAssertLessThan(ordinary, .milliseconds(500))
+        XCTAssertEqual(delay(nil), ordinary)
+        XCTAssertEqual(delay(.seconds(1), canReuse: false), ordinary)
+        XCTAssertGreaterThan(delay(.seconds(1)), .seconds(1))
+        XCTAssertLessThan(delay(.seconds(1)), .milliseconds(1_500))
+    }
+
+    func testIdlePlayerStaysInertUntilFirstTapAndReleasesOnEmptyQueue() async throws {
+        try await checkIdlePlayer(isPlaying: true)
+    }
+
+    func testRestoredPausedPlayerPreparesWithoutStartingAudioAndReusesTheSameStage() async throws {
+        try await checkIdlePlayer(isPlaying: false)
+    }
+
+    func testHiddenLyricsWaitForThePullButOpeningThemDoesNotWaitForIdle() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let motion = NowPlayingSurfaceMotion()
+        let presentation = NowPlayingLyricsPresentation()
+        motion.isDragging = true
+        var appearances = 0
+        var disappearances = 0
+        let root = Color.clear.modifier(PlayerLyricsViewportOverlay(
+            isActive: true, presentation: presentation, prewarmMotion: motion, prewarmsLyrics: true
+        ) { _ in
+            Color.clear.onAppear { appearances += 1 }.onDisappear { disappearances += 1 }
+        })
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(appearances, 0)
+        UserScrollActivityMonitor.shared.recordInteraction()
+        motion.isDragging = false
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(appearances, 0)
+        presentation.isVisible = true
+        for _ in 0..<10 where appearances == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(appearances, 1)
+        presentation.isVisible = false
+        motion.isDismissing = true
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(appearances, 1)
+        XCTAssertEqual(disappearances, 0)
+    }
+
+    func testShowingLyricsBypassesAnInterruptedHiddenLayoutAndRestoresAllLines() async {
+        let presentation = NowPlayingLyricsPresentation()
+        presentation.hiddenRowLimit = 9
+        XCTAssertEqual(presentation.rowCount(for: 24), 9)
+        XCTAssertEqual(presentation.rowCount(for: 5), 5)
+        UserScrollActivityMonitor.shared.recordInteraction()
+        let preparing = Task { await presentation.prepareHiddenRows(count: 24) }
+        await Task.yield()
+        preparing.cancel()
+        await preparing.value
+        presentation.isVisible = true
+        XCTAssertEqual(presentation.rowCount(for: 24), 24)
+        await presentation.prepareHiddenRows(count: 24)
+        presentation.isVisible = false
+        XCTAssertEqual(presentation.rowCount(for: 24), 24)
+    }
+
+    #if DEBUG
+    func testInterruptingFirstExpansionKeepsThePausedStageForTheNextTap() async throws {
+        try await checkIdlePlayer(isPlaying: false, interruptFirstExpansion: true)
+    }
+    #endif
+
+    private func checkIdlePlayer(isPlaying: Bool, interruptFirstExpansion: Bool = false) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let services = AppServices.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = makePlaylistFixtureLibrary(at: directory)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        let player = AudioPlayerService(library: library, playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("Preparing a player must not start audio") })
+        player.currentSong = Song(id: "lantern", title: "Lantern", duration: 180, fileFormat: .flac,
+            filePath: directory.appendingPathComponent("lantern.flac").path, sourceID: "fixture")
+        player.duration = 180
+        player.isLoading = !interruptFirstExpansion
+        player.isPlaying = isPlaying
+        @Bindable var driver = PlayerMountDriver()
+        driver.presented = interruptFirstExpansion
+        let root = PlayerOverlayMount(isPresented: $driver.presented, isCoveringContent: $driver.covering,
+                                      presentationID: $driver.request, onOpenAlbum: { _ in }, onOpenArtist: { _ in })
+            .environment(player).environment(library).environment(settings)
+            .environment(services.sourceManager).environment(services.sourcesStore)
+            .environment(services.scraperService).environment(services.scraperSettingsStore)
+            .environment(services.themeService).environment(services.coverTintProvider)
+            .environment(services.musicIntelligence).environment(services.batchRemoval)
+            .environment(services.appleMusic).environment(services.dlnaRenderer)
+            .environment(player.audioEngine).environment(player.equalizerService).environment(player.audioEffectsService)
+            .environment(services.visualizer).environment(services.audioCacheSync).environment(services.radioStationsStore)
+            .environment(\.scenePhase, .active)
+            .defaultAppStorage(defaults)
+        let previous = scene.keyWindow
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            player.isPlaying = false
+            player.currentSong = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func stage() -> PlayerOverlayMorphStageView? {
+            host.children.compactMap { $0.viewIfLoaded as? PlayerOverlayMorphStageView }.first
+        }
+        host.view.layoutIfNeeded()
+        if interruptFirstExpansion {
+            #if DEBUG
+            for _ in 0..<120 where stage()?.isUserInteractionEnabled != true {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            let initial = try XCTUnwrap(stage())
+            XCTAssertFalse(driver.covering)
+            NotificationCenter.default.post(name: .primuseDebugMinimizeNowPlaying, object: nil)
+            for _ in 0..<60 where driver.presented { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertFalse(driver.presented)
+            XCTAssertTrue(stage() === initial)
+            #endif
+        } else {
+            try await Task.sleep(for: .milliseconds(1_350))
+            XCTAssertNil(stage(), "Do not compete with an in-flight playback load")
+            player.isLoading = false
+        }
+        for _ in 0..<100 where stage() == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let prepared = try XCTUnwrap(stage())
+        XCTAssertEqual(player.isPlaying, isPlaying)
+        XCTAssertFalse(driver.covering)
+        XCTAssertFalse(prepared.isUserInteractionEnabled)
+        XCTAssertTrue(prepared.accessibilityElementsHidden)
+        XCTAssertFalse(prepared.accessibilityViewIsModal)
+        driver.request = UUID()
+        driver.presented = true
+        for _ in 0..<80 where !driver.covering { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(driver.covering)
+        XCTAssertTrue(stage() === prepared)
+        XCTAssertTrue(prepared.isUserInteractionEnabled)
+        XCTAssertFalse(prepared.accessibilityElementsHidden)
+        driver.presented = false
+        for _ in 0..<30 where driver.covering { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(driver.covering)
+        XCTAssertTrue(stage() === prepared)
+        player.currentSong = nil
+        for _ in 0..<30 where stage() != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(stage())
+    }
+
+    func testDismissalDefersLibraryPublishingBeforeThePlayerIsHidden() {
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = CGSize(width: 393, height: 852)
+        motion.capsule = CGRect(x: 16, y: 748, width: 361, height: 56)
+        motion.setProgress(1)
+        defer { motion.stop() }
+        let start = Date()
+        motion.animateDownwardDismissal(spring: Spring(duration: 0.42, bounce: 0))
+        let during = start.addingTimeInterval(0.4)
+        let activity = UserScrollActivityMonitor.shared.activity(now: during)
+        XCTAssertGreaterThanOrEqual(activity.lastActivityAt ?? .distantPast, during)
+        XCTAssertFalse(LibraryPublishTimingPolicy.isSettled(activity, now: during))
+    }
+
+    func testMovingPlayerDoesNotChangeOtherViewsAnimationSettings() {
+        let size = CGSize(width: 393, height: 852)
+        let stage = PlayerOverlayMorphStageView(frame: CGRect(origin: .zero, size: size))
+        let hosted = UIView()
+        stage.installHostedView(hosted)
+        stage.layoutIfNeeded()
+        let bar = CGRect(x: 16, y: 740, width: 361, height: 56)
+        for disabled in [false, true] {
+            CATransaction.begin()
+            defer { CATransaction.commit() }
+            CATransaction.setDisableActions(disabled)
+            stage.apply(progress: 0.65, offset: .zero, capsule: bar, container: size, isIdle: false)
+            XCTAssertEqual(CATransaction.disableActions(), disabled)
+            XCTAssertEqual(hosted.bounds.size, size)
+            stage.apply(progress: 1, offset: .zero, capsule: bar, container: size)
+            XCTAssertEqual(CATransaction.disableActions(), disabled)
+            XCTAssertEqual(hosted.transform, .identity)
+        }
+    }
+
     func testPlayerRenderHostSkipsRootReassignmentWhenEquatableContentAndEnvironmentMatch() async throws {
         final class Probe {
             var bodyEvaluations = 0
@@ -33,6 +276,7 @@ final class TransitionFrameRateFixTests: XCTestCase {
         struct EquatableSurface: View, @MainActor Equatable {
             let step: Int
             let probe: Probe
+            let instance = UUID()
 
             static func == (lhs: Self, rhs: Self) -> Bool {
                 lhs.step == rhs.step
@@ -95,6 +339,9 @@ final class TransitionFrameRateFixTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         let initialEvaluations = probe.bodyEvaluations
         XCTAssertGreaterThanOrEqual(initialEvaluations, 1)
+        typealias Controller = PlayerRenderHostController<PlayerRenderHost<EquatableSurface>.Root>
+        let controller = try XCTUnwrap(host.children.compactMap { $0 as? Controller }.first)
+        let initialInstance = controller.rootView.content.instance
 
         // Phase / capsule / status-bar flips with identical Equatable content and environment must not re-dirty rootView.
         driver.capsule.origin.y = 736
@@ -102,18 +349,25 @@ final class TransitionFrameRateFixTests: XCTestCase {
         driver.coversUnderlying = true
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(controller.view.accessibilityViewIsModal)
+        XCTAssertEqual(controller.rootView.content.instance, initialInstance)
         driver.isInteractive = false
         driver.isShowing = false
         driver.coversUnderlying = false
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(probe.bodyEvaluations, initialEvaluations)
+        XCTAssertEqual(controller.rootView.content.instance, initialInstance)
+        XCTAssertFalse(controller.view.isUserInteractionEnabled)
+        XCTAssertTrue(controller.view.accessibilityElementsHidden)
+        XCTAssertFalse(controller.view.accessibilityViewIsModal)
 
         // Changing a relevant environment value or Equatable content must still propagate immediately.
         driver.scheme = .dark
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(probe.observedSchemes.last, .dark)
+        XCTAssertNotEqual(controller.rootView.content.instance, initialInstance)
 
         driver.step = 2
         host.view.layoutIfNeeded()
@@ -186,6 +440,110 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertFalse(probe.latest, "Uncover release completes after settle window")
     }
 
+    func testRetainedWordLyricsIgnoreInactiveRowTicksAndCatchUpAfterSleep() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let previous = scene.keyWindow
+        let suite = "RetainedWordLyrics.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                       activateAudioSession: { _ in XCTFail("No audio should start") })
+        let lines = (0..<80).map { index in
+            let start = Double(index * 6)
+            return LyricLine(id: "boat-\(index)", timestamp: start, text: "Silver paper boats \(index)",
+                             isSynchronized: true, syllables: [
+                                .init(text: "Silver ", start: start, end: start + 3),
+                                .init(text: "paper boats \(index)", start: start + 3, end: start + 6)
+                             ], manualTranslation: .init(text: "银色纸船 \(index)", source: .embeddedField))
+        }
+        let presentation = NowPlayingLyricsPresentation()
+        presentation.isVisible = true
+        player.currentTime = 151
+        let lyrics = LyricsScrollView(
+            document: PlayerLyricsDocument(lines), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
+            isResolvingLyrics: false, player: player, songID: "boats", isSceneActive: true,
+            presentation: presentation, preparesHiddenPosition: true, isScrapingCurrentSong: false,
+            canTranscribeAudio: false, isScrapeActionUnavailable: true, onAutomaticScrape: {},
+            onTranscribeAudio: {}, onBackgroundTap: {}, onShareLyricLine: { _ in },
+            translatedTextByLineID: [:], translationActivity: .idle
+        )
+        let surface = PlayerLyricsViewportSlot()
+            .modifier(PlayerLyricsViewportOverlay(isActive: true, presentation: presentation) { _ in
+                lyrics.equatable()
+            })
+            .defaultAppStorage(defaults)
+        let host = PlayerRenderHostController(rootView: surface)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func scrollView(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView($0) }.first
+        }
+        host.view.layoutIfNeeded()
+        let container = host.stageView.bounds.size
+        let bar = CGRect(x: 16, y: container.height - 110, width: container.width - 32, height: 56)
+        func applyCard(_ progress: CGFloat) {
+            host.stageView.apply(progress: progress, offset: .zero, capsule: bar, container: container,
+                                 isIdle: progress == 1)
+        }
+        applyCard(1)
+        for _ in 0..<40 where (scrollView(host.view)?.contentOffset.y ?? 0) < 500 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let scroll = try XCTUnwrap(scrollView(host.view))
+        try await Task.sleep(for: .milliseconds(200))
+        let firstOffset = scroll.contentOffset.y
+        XCTAssertGreaterThan(firstOffset, 500)
+        #if DEBUG
+        let before = DebugLyricRowBuildCounter.count
+        XCTAssertGreaterThan(before, 0)
+        #endif
+        let localSize = scroll.bounds.size
+        let fullWidth = scroll.convert(scroll.bounds, to: window).width
+        var narrowest = fullWidth
+        for progress: CGFloat in [0.84, 0.65, 0.42, 0.56, 0.89, 1] {
+            applyCard(progress)
+            try await Task.sleep(for: .milliseconds(32))
+            XCTAssertEqual(scroll.bounds.size, localSize)
+            narrowest = min(narrowest, scroll.convert(scroll.bounds, to: window).width)
+        }
+        XCTAssertLessThan(narrowest, fullWidth - 1)
+        XCTAssertTrue(scrollView(host.view) === scroll)
+        XCTAssertEqual(scroll.contentOffset.y, firstOffset, accuracy: 2)
+        #if DEBUG
+        let afterTransform = DebugLyricRowBuildCounter.count
+        XCTAssertLessThanOrEqual(afterTransform - before, 6)
+        #endif
+        // Paused scrubbing changes the highlight within one line without rebuilding its neighbors.
+        for time in [152.0, 153.5, 154.0] {
+            player.currentTime = time
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        #if DEBUG
+        XCTAssertLessThanOrEqual(DebugLyricRowBuildCounter.count - afterTransform, 6)
+        #endif
+        presentation.isSurfaceAwake = false
+        try await Task.sleep(for: .milliseconds(120))
+        player.currentTime = 280
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(scroll.contentOffset.y, firstOffset, accuracy: 2)
+        presentation.isSurfaceAwake = true
+        for _ in 0..<40 where scroll.contentOffset.y < firstOffset + 300 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(scrollView(host.view) === scroll)
+        XCTAssertGreaterThan(scroll.contentOffset.y, firstOffset + 300)
+        player.currentTime = 151
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(scroll.contentOffset.y, firstOffset, accuracy: 2)
+    }
+
     func testSourcesStoreCachesDerivedCollectionsAndInvalidatesOnMutations() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("SourcesStoreDerivedCache.\(UUID().uuidString)", isDirectory: true)
@@ -217,13 +575,64 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertEqual(store.enabledSourceIDs, ["s2"])
     }
 
+    func testProgressivePlaylistDeliveryDefersCachedTracksAndHonorsNewerWritesDuringPlayerMotion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = makePlaylistFixtureLibrary(at: root)
+        let source = MusicSource(id: UUID().uuidString, name: "Sync", type: .fnMusic)
+        let songs = ["one", "two"].map { key in
+            Song(id: "local-\(key)", title: key, fileFormat: .flac,
+                 filePath: "/fnmusic/tracks/\(key).flac", sourceID: source.id)
+        }
+        library.addSongs(songs, affectedSourceIDs: [source.id])
+        await library.waitForPendingIndex()
+        let applier = ServerPlaylistMirror.ProgressiveApplier(source: source, library: library)
+        defer { applier.finish() }
+        await applier.prepareIndex()
+        func id(_ key: String) -> String {
+            ServerPlaylistIdentity.playlistID(sourceID: source.id, serverPlaylistID: key)
+        }
+        func waitForPlaylist(_ key: String) async throws {
+            for _ in 0..<100 where library.playlist(id: id(key)) == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertNotNil(library.playlist(id: id(key)))
+        }
+        let pending = PlaylistPendingEntry.idPrefix + id("missing")
+        applier.enqueue(ServerPlaylist(id: "first", name: "First",
+            trackIDs: ["two", "missing", "one", "two", "missing"],
+            tracks: [.init(title: "Later", artists: [], externalID: "missing")]))
+        try await waitForPlaylist("first")
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: id("first")), ["local-two", pending, "local-one"])
+        XCTAssertEqual(library.pendingEntry(id: pending)?.title, "Later")
+
+        UserScrollActivityMonitor.shared.recordInteraction()
+        applier.enqueue(ServerPlaylist(id: "first", name: "Older", trackIDs: ["one"]))
+        applier.enqueue(ServerPlaylist(id: "second", name: "Second", trackIDs: ["one", "two"]))
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertNil(library.playlist(id: id("second")))
+        ServerPlaylistMirror.applyRename(localID: id("first"), name: "Edited", library: library)
+        try await waitForPlaylist("second")
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: id("second")), ["local-one", "local-two"])
+        XCTAssertEqual(library.playlist(id: id("first"))?.name, "Edited")
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: id("first")), ["local-two", pending, "local-one"])
+
+        UserScrollActivityMonitor.shared.recordInteraction()
+        applier.enqueue(ServerPlaylist(id: "cancelled", name: "Cancelled", trackIDs: ["two"]))
+        try await Task.sleep(for: .milliseconds(80))
+        applier.finish()
+        try await Task.sleep(for: .milliseconds(1_100))
+        XCTAssertNil(library.playlist(id: id("cancelled")))
+    }
+
     func testApplyMirrorPlaylistBatchShortCircuitsUnchangedPlaylistsIncludingPendingEntries() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("MirrorBatchShortCircuit.\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
 
-        let library = MusicLibrary(storageDirectory: root)
+        let library = makePlaylistFixtureLibrary(at: root)
         for _ in 0..<40 where !library.isReady {
             try await Task.sleep(for: .milliseconds(25))
         }

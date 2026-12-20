@@ -36,6 +36,25 @@ final class AmbientSoundRulesStoreTests: XCTestCase {
         ])
     }
 
+    func testReusingGenreVerdictsRespectsCurrentRulesOverridesAndAmbientSwitch() {
+        var cache = RecentListeningGenres()
+        var inputs = SpokenWordClassificationInputs()
+        let noise = song("n", title: "Ocean", genre: "White Noise")
+        let rain = song("r", title: "Rain", genre: "Rock")
+        XCTAssertEqual(cache.kind(of: noise, using: inputs), .ambient)
+        inputs.separatesAmbient = false
+        XCTAssertEqual(cache.kind(of: noise, using: inputs), .music)
+        inputs.separatesAmbient = true
+        XCTAssertEqual(cache.kind(of: noise, using: inputs), .ambient)
+        XCTAssertEqual(cache.kind(of: rain, using: inputs), .music)
+        inputs.ambientRules = rainRules
+        XCTAssertEqual(cache.kind(of: rain, using: inputs), .ambient)
+        inputs.overrides[rain.id] = .spokenWord
+        XCTAssertEqual(cache.kind(of: rain, using: inputs), .spokenWord)
+        XCTAssertEqual(cache.kind(of: song("b", title: "Sunny", genre: "Rock"), using: inputs), .music)
+        XCTAssertEqual(cache.kind(of: song("b", title: "Sunny", genre: "Podcast"), using: inputs), .podcast)
+    }
+
     func testRepeatedSceneFlushPreservesUnchangedFileAndRetriesFailedProgress() throws {
         let url = directory.appendingPathComponent("spoken.json")
         store.flush()

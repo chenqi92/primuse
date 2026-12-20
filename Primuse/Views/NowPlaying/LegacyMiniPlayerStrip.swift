@@ -104,6 +104,10 @@ final class LegacyStripSurface: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard borrower == nil else { return }
+        layoutRestingStrip()
+    }
+
+    private func layoutRestingStrip() {
         material.frame = bounds
         foreground.bounds = CGRect(origin: .zero, size: bounds.size)
         foreground.center = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -165,16 +169,17 @@ final class LegacyStripSurface: UIView {
     func takeBack() {
         guard borrower != nil else { return }
         borrower = nil
+        // 回到原来的深浅环境再解除覆盖，避免条里的按钮在同一帧切换两次外观。
+        insertSubview(material, at: 0)
+        addSubview(foreground)
         for layer: UIView in [material, foreground] {
             if layer.overrideUserInterfaceStyle != .unspecified { layer.overrideUserInterfaceStyle = .unspecified }
             layer.isHidden = false
             layer.alpha = 1
         }
         material.layer.cornerRadius = 0
-        insertSubview(material, at: 0)
-        addSubview(foreground)
-        setNeedsLayout()
-        layoutIfNeeded()
+        // 归位这一帧就要能点到整条，但不必在显示回调里同步排版托管的 SwiftUI 子树。
+        layoutRestingStrip()
     }
 }
 

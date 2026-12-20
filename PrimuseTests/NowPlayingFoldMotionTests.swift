@@ -81,6 +81,21 @@ final class NowPlayingFoldMotionTests: XCTestCase {
         XCTAssertEqual(motion.energy, 0)
     }
 
+    func testOnlySplittableLayoutsObserveFoldGeometry() {
+        var reads = 0
+        func verticalFold() -> Bool {
+            reads += 1
+            return true
+        }
+        XCTAssertEqual(NowPlayingFoldPosture(arrangement: nil, hasVerticalFold: verticalFold()), .flat)
+        XCTAssertEqual(NowPlayingFoldPosture(arrangement: .split(canSplit: false), hasVerticalFold: verticalFold()), .flat)
+        let table = NowPlayingArrangement.tabletop(foldMinY: 460, foldMaxY: 480)
+        XCTAssertEqual(NowPlayingFoldPosture(arrangement: table, hasVerticalFold: verticalFold()), .tabletop)
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(NowPlayingFoldPosture(arrangement: .split(canSplit: true), hasVerticalFold: verticalFold()), .book)
+        XCTAssertEqual(reads, 1)
+    }
+
     /// 折叠姿态由排法和折痕方向看出来;换构图的键不带折痕坐标。
     func testFoldPostureAndArrangementKind() {
         XCTAssertEqual(NowPlayingFoldPosture(arrangement: nil, hasVerticalFold: false), .flat)

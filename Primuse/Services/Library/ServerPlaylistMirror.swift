@@ -255,7 +255,7 @@ enum ServerPlaylistMirror {
         index: [String: String],
         matcher: PlaylistEntryMatcher? = nil
     ) -> PreparedSnapshot.Entry {
-        let metadata = Dictionary(playlist.tracks.compactMap { track in
+        lazy var metadata = Dictionary(playlist.tracks.compactMap { track in
             track.externalID.map { ($0, track) }
         }, uniquingKeysWith: { first, _ in first })
         var songIDs: [String] = []
@@ -266,8 +266,15 @@ enum ServerPlaylistMirror {
         var missingCount = 0
         for trackID in playlist.trackIDs {
             guard !trackID.isEmpty else { continue }
-            let track = metadata[trackID]
-            let entry = PlaylistPendingEntry(
+            // 目录命中优先，其次用服务端可以直接播放的歌。只有两边都缺失才需要建占位或跨源匹配。
+            let indexed = index[trackID]
+            let playable = indexed == nil ? playlist.playableSongs[trackID] : nil
+            let songID: String
+            if let resolved = indexed ?? playable?.id {
+                songID = resolved
+            } else {
+                let track = metadata[trackID]
+                let entry = PlaylistPendingEntry(
                     id: PlaylistPendingEntry.idPrefix + ServerPlaylistIdentity.playlistID(
                         sourceID: sourceID, serverPlaylistID: trackID
                     ),
@@ -275,22 +282,20 @@ enum ServerPlaylistMirror {
                     duration: track?.duration, origin: sourceType.rawValue,
                     externalID: trackID, serverSourceID: sourceID
                 )
-            // 曲库里没有、服务端能按这个 ID 直接播的(插件塞进歌单的在线歌曲), 用服务端给的这一首,
-            // 不去别的源里按标题猜。
-            let playable = index[trackID] == nil ? playlist.playableSongs[trackID] : nil
-            if let songID = index[trackID] ?? playable?.id ?? matcher?.matchServerEntry(entry)?.id {
-                if seen.insert(songID).inserted {
-                    songIDs.append(songID)
-                    members.append(songID)
-                    if let playable, playable.id == songID { playlistOnlySongs.append(playable) }
+                guard let match = matcher?.matchServerEntry(entry) else {
+                    missingCount += 1
+                    if seen.insert(entry.id).inserted {
+                        members.append(entry.id)
+                        pending.append(entry)
+                    }
+                    continue
                 }
-            } else {
-                missingCount += 1
-                if seen.insert(entry.id).inserted {
-                    members.append(entry.id)
-                    pending.append(entry)
-                }
+                songID = match.id
             }
+            guard seen.insert(songID).inserted else { continue }
+            songIDs.append(songID)
+            members.append(songID)
+            if let playable { playlistOnlySongs.append(playable) }
         }
         let context = logContext(sourceID: sourceID, sourceType: sourceType)
         return PreparedSnapshot.Entry(
@@ -393,8 +398,9 @@ enum ServerPlaylistMirror {
             pruneWithPrefix: snapshot.isIndexComplete ? prefix : nil,
             keepingIDs: keepIDs
         )
-        // 换掉的那批(每日推荐换了歌、歌单删了)只按落地后的成员算: 读失败而保留的旧镜像照样引用着。
-        if didMutatePlaylists || !playlistOnlySongs.isEmpty {
+        // 渐进写入可能已把歌单更新到最终状态。即使成员没变，播放队列和收藏也可能刚释放仅歌单曲目。
+        if didMutatePlaylists || !playlistOnlySongs.isEmpty
+            || !CollectionOnlySongStore.shared.songIDs(forSourceID: source.id).isEmpty {
             library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
         }
         let remainingMirrors = library.allPlaylists.filter { $0.id.hasPrefix(prefix) }
@@ -432,8 +438,7 @@ enum ServerPlaylistMirror {
         /// 不为整源几十万首歌构建全量 `[String: String]` 堆字典。
         private var resolvedItemIDs: [String: String] = [:]
         private var queriedItemIDs: Set<String> = []
-        /// 对照还没建好时读回来的歌单, 按到达顺序排着。下一张读回来时(调用方刚过了闸)一并落地;
-        /// 读完都没轮到的交给收尾的 `apply`, 它本来就会把整轮全部落一遍。
+        /// 保留正在后台对照的队首，后到的排在它后面。没轮到的交给整轮收尾。
         private var waiting: [ServerPlaylist] = []
         private var isFinished = false
 
@@ -467,8 +472,7 @@ enum ServerPlaylistMirror {
         /// 对照还没按批查回之前先排着, 不在主线程上走目录。
         func enqueue(_ serverPlaylist: ServerPlaylist) {
             guard !isFinished, library.isUsable || library.hasAuthoritativeCatalog else { return }
-            let missing = ServerPlaylistMirror.referencedItemIDs(in: [serverPlaylist]).subtracting(queriedItemIDs)
-            if missing.isEmpty, waiting.isEmpty {
+            if waiting.isEmpty, serverPlaylist.trackIDs.isEmpty, serverPlaylist.tracks.isEmpty {
                 applyEntry(serverPlaylist, index: resolvedItemIDs)
                 return
             }
@@ -506,6 +510,9 @@ enum ServerPlaylistMirror {
                 queriedItemIDs.formUnion(missing)
                 for (itemID, songID) in fetched { resolvedItemIDs[itemID] = songID }
             }
+            // 同步写入接管了队首，不能再让旧的异步结果覆盖它。
+            indexTask?.cancel()
+            indexTask = nil
             let pending = waiting
             waiting = []
             applyEntries(pending, index: resolvedItemIDs)
@@ -513,41 +520,49 @@ enum ServerPlaylistMirror {
 
         private func startIndexIfNeeded() {
             guard indexTask == nil, !isFinished, !waiting.isEmpty else { return }
-            let wanted = ServerPlaylistMirror.referencedItemIDs(in: waiting).subtracting(queriedItemIDs)
-            if wanted.isEmpty {
-                flushReadyWaiting()
-                return
-            }
-            let sourceID = source.id
-            let library = library
             indexTask = Task { @MainActor [weak self] in
-                let fetched = await ServerPlaylistMirror.catalogServerItemIndex(
-                    sourceID: sourceID, library: library, wanting: wanted
-                )
-                await UserScrollActivityMonitor.shared.waitUntilSettled()
-                guard let self else { return }
-                self.indexTask = nil
-                guard !self.isFinished, !Task.isCancelled else { return }
-                if let fetched {
+                guard let self, !Task.isCancelled else { return }
+                while !self.waiting.isEmpty {
+                    let batch = self.waiting
+                    let wanted = await Self.missingIDs(in: batch, queried: self.queriedItemIDs)
+                    guard !Task.isCancelled else { return }
+                    let fetched = await ServerPlaylistMirror.catalogServerItemIndex(
+                        sourceID: self.source.id, library: self.library, wanting: wanted
+                    )
+                    guard !Task.isCancelled, !self.isFinished else { return }
+                    guard let fetched else { break }
                     self.queriedItemIDs.formUnion(wanted)
                     for (itemID, songID) in fetched { self.resolvedItemIDs[itemID] = songID }
-                    self.flushReadyWaiting()
-                    self.startIndexIfNeeded()
+                    let entries = await Self.prepareBatch(
+                        batch, sourceID: self.source.id, sourceType: self.source.type, index: self.resolvedItemIDs
+                    )
+                    await UserScrollActivityMonitor.shared.waitUntilSettled()
+                    guard !Task.isCancelled, !self.isFinished else { return }
+                    self.waiting.removeFirst(batch.count)
+                    self.applyPreparedEntries(entries)
+                    if Task.isCancelled { return }
                 }
+                self.indexTask = nil
             }
         }
 
-        private func flushReadyWaiting() {
-            var ready: [ServerPlaylist] = []
-            while let next = waiting.first {
-                let missing = ServerPlaylistMirror.referencedItemIDs(in: [next]).subtracting(queriedItemIDs)
-                guard missing.isEmpty else { break }
-                waiting.removeFirst()
-                ready.append(next)
+        @concurrent
+        private nonisolated static func missingIDs(in batch: [ServerPlaylist], queried: Set<String>) async -> Set<String> {
+            ServerPlaylistMirror.referencedItemIDs(in: batch).subtracting(queried)
+        }
+
+        @concurrent
+        private nonisolated static func prepareBatch(
+            _ batch: [ServerPlaylist], sourceID: String, sourceType: MusicSourceType, index: [String: String]
+        ) async -> [PreparedSnapshot.Entry] {
+            var entries: [PreparedSnapshot.Entry] = []
+            for playlist in batch {
+                guard !Task.isCancelled else { return [] }
+                entries.append(ServerPlaylistMirror.preparedEntry(
+                    playlist, sourceID: sourceID, sourceType: sourceType, index: index
+                ))
             }
-            if !ready.isEmpty {
-                applyEntries(ready, index: resolvedItemIDs)
-            }
+            return entries
         }
 
         private func applyEntry(_ serverPlaylist: ServerPlaylist, index: [String: String]) {
@@ -555,14 +570,17 @@ enum ServerPlaylistMirror {
         }
 
         private func applyEntries(_ serverPlaylists: [ServerPlaylist], index: [String: String]) {
-            guard !serverPlaylists.isEmpty else { return }
+            applyPreparedEntries(serverPlaylists.map {
+                ServerPlaylistMirror.preparedEntry($0, sourceID: source.id, sourceType: source.type, index: index)
+            })
+        }
+
+        private func applyPreparedEntries(_ entries: [PreparedSnapshot.Entry]) {
             var batchItems: [MusicLibrary.MirrorPlaylistBatchItem] = []
-            batchItems.reserveCapacity(serverPlaylists.count)
+            batchItems.reserveCapacity(entries.count)
             var playlistOnlySongs: [Song] = []
-            for serverPlaylist in serverPlaylists {
-                let entry = ServerPlaylistMirror.preparedEntry(
-                    serverPlaylist, sourceID: source.id, sourceType: source.type, index: index
-                )
+            for entry in entries {
+                let serverPlaylist = entry.serverPlaylist
                 let localID = entry.localID
                 guard (confirmedWriteRevisions[localID] ?? 0) <= readRevision else { continue }
                 if !entry.playlistOnlySongs.isEmpty {

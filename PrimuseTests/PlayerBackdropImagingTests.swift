@@ -287,14 +287,14 @@ final class PlayerBackdropImagingTests: XCTestCase {
             var schemes: [ColorScheme] = []
             var localChanges: [Int] = []
         }
-        struct Surface: View {
+        struct Surface: View, @MainActor Equatable {
             let observations: Observations
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.observations === rhs.observations }
             @Environment(\.colorScheme) private var scheme
             @Environment(\.playerSurfaceIsAwake) private var awake
             @State private var localChanges = 0
             var body: some View {
-                Color.clear
-                    .onAppear { observations.mounts += 1 }
+                Color.clear.onAppear { observations.mounts += 1 }
                     .onChange(of: scheme, initial: true) { _, value in observations.schemes.append(value) }
                     .onChange(of: awake) { _, _ in
                         localChanges += 1
@@ -563,6 +563,7 @@ final class PlayerBackdropImagingTests: XCTestCase {
 
     private func assertLyricsSurfaceSurvivesCoverSwitches(wordTimed: Bool, lineCount: Int = 80,
                                                         hasCompanions: Bool = false) async throws {
+        await UserScrollActivityMonitor.shared.waitUntilSettled()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
@@ -1758,10 +1759,8 @@ private final class PlayerRotationProbeController: UIHostingController<PlayerRot
 @Observable
 private final class PlayerCoverLyricsFixture {
     let presentation = NowPlayingLyricsPresentation()
-    var visible: Bool {
-        get { presentation.isVisible }
-        set { presentation.isVisible = newValue }
-    }
+    let motion = NowPlayingSurfaceMotion()
+    var visible: Bool { get { presentation.isVisible } set { presentation.isVisible = newValue } }
 }
 
 private struct PlayerCoverLyricsProbeView: View {
@@ -1781,8 +1780,8 @@ private struct PlayerCoverLyricsProbeView: View {
             }
             Color.cyan.frame(height: 120)
         }
-        .modifier(PlayerLyricsViewportOverlay(isActive: true, isVisible: fixture.visible,
-                                             prewarmsLyrics: true) { _ in
+        .modifier(PlayerLyricsViewportOverlay(isActive: true, presentation: fixture.presentation,
+                                             prewarmMotion: fixture.motion, prewarmsLyrics: true) { _ in
             LyricsScrollView(document: PlayerLyricsDocument(lyrics), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
                 isResolvingLyrics: false, player: player, songID: "switch-lyrics",
                 isSceneActive: true, presentation: fixture.presentation, preparesHiddenPosition: true,

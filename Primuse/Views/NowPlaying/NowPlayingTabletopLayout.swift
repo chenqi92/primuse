@@ -74,10 +74,11 @@ enum NowPlayingFoldPosture: Equatable {
     case book
     case tabletop
 
-    init(arrangement: NowPlayingArrangement?, hasVerticalFold: Bool) {
+    // 读取折痕会让布局依赖窗口坐标，播放页缩放时每帧都会失效。只有能分栏时才需要读。
+    init(arrangement: NowPlayingArrangement?, hasVerticalFold: @autoclosure () -> Bool) {
         switch arrangement {
         case .tabletop?: self = .tabletop
-        case .split(let canSplit)? where canSplit && hasVerticalFold: self = .book
+        case .split(let canSplit)? where canSplit && hasVerticalFold(): self = .book
         default: self = .flat
         }
     }
