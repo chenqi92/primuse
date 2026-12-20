@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import XCTest
 import PrimuseKit
 @testable import Primuse
@@ -573,6 +574,227 @@ final class ArtistMetadataStoreTests: XCTestCase {
         XCTAssertEqual(draft?.summary, "A short bio.")
         XCTAssertNil(ArtistMetadataStore.shared.record(forArtistName: "Isolated Artist"))
     }
+
+    // MARK: - Commons portrait
+
+    private nonisolated static let portraitThumb =
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Sample_portrait.jpg/500px-Sample_portrait.jpg"
+
+    func testManualFetchAttachesCommonsPortraitAndKeepsItWhenWikimediaIsUnavailable() async throws {
+        let dir = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mode = FixtureMode(WikimediaFixture.portrait)
+        let counter = RequestCounter()
+        let imageRequests = RequestCounter()
+        let png = try Self.syntheticPNG(width: 1_200, height: 900)
+        let portraitLoader = ArtistCommonsPortraitLoader(cacheDirectory: dir, loader: { request in
+            let url = try XCTUnwrap(request.url)
+            await imageRequests.record(url)
+            return (png, Self.response(url: url, headers: ["Content-Type": "image/png"]))
+        })
+        let store = ArtistMetadataStore(
+            storageURL: nil,
+            client: Self.wikimediaClient(mode: mode, counter: counter),
+            fetchGateProvider: { .allowed },
+            portraitLoader: portraitLoader
+        )
+
+        let blocked = await store.fetchProfile(artistName: "Lumen Harbor", albums: [], gate: .blocked(.offlineMode))
+        XCTAssertFalse(blocked)
+        let blockedRequests = await counter.urls
+        let blockedImages = await imageRequests.urls
+        XCTAssertTrue(blockedRequests.isEmpty && blockedImages.isEmpty, "Fetch gates must also block portrait downloads")
+
+        let fetched = await store.fetchProfile(artistName: "Lumen Harbor", albums: [])
+        XCTAssertTrue(fetched)
+        let record = try XCTUnwrap(store.record(forArtistName: "Lumen Harbor"))
+        let portrait = try XCTUnwrap(record.portrait)
+        XCTAssertEqual(portrait.author, "Sample Photographer")
+        XCTAssertEqual(portrait.licenseName, "CC BY-SA 4.0")
+        XCTAssertTrue(record.links.contains { $0.kind == .wikipedia })
+        let wikidataRequests = await counter.urls.filter { $0.host == "www.wikidata.org" }
+        XCTAssertEqual(wikidataRequests.count, 1, "Sitelinks and the image claim must come from one entity request")
+        let downloaded = await imageRequests.urls
+        XCTAssertEqual(downloaded.map(\.absoluteString), [Self.portraitThumb])
+        let cachedImage = await portraitLoader.cachedImage(for: portrait)
+        let image = try XCTUnwrap(cachedImage)
+        XCTAssertLessThanOrEqual(max(image.cgImage.width, image.cgImage.height), ArtistCommonsPortraitPolicy.maxDecodedPixelSize)
+
+        for failing in [WikimediaFixture.commonsUnavailable, .entityUnavailable] {
+            await mode.set(failing)
+            let refreshed = await store.fetchProfile(artistName: "Lumen Harbor", albums: [], forceRefresh: true)
+            XCTAssertTrue(refreshed)
+            let kept = try XCTUnwrap(store.record(forArtistName: "Lumen Harbor"))
+            XCTAssertEqual(kept.portrait, portrait, "A transient Wikimedia failure must not erase the portrait (\(failing))")
+            XCTAssertTrue(kept.links.contains { $0.kind == .wikipedia })
+        }
+        let downloadsAfterRefresh = await imageRequests.urls
+        XCTAssertEqual(downloadsAfterRefresh.count, 1, "Reading or refreshing a cached portrait must not download it again")
+
+        await mode.set(.noImage)
+        _ = await store.fetchProfile(artistName: "Lumen Harbor", albums: [], forceRefresh: true)
+        XCTAssertNil(try XCTUnwrap(store.record(forArtistName: "Lumen Harbor")).portrait, "A removed image claim clears the portrait")
+    }
+
+    func testCommonsPortraitRejectsNonFreeLicenseAndOffHostImageWithoutDownloading() async throws {
+        let dir = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mode = FixtureMode(WikimediaFixture.nonCommercial)
+        let imageRequests = RequestCounter()
+        let store = ArtistMetadataStore(
+            storageURL: nil,
+            client: Self.wikimediaClient(mode: mode, counter: RequestCounter()),
+            fetchGateProvider: { .allowed },
+            portraitLoader: ArtistCommonsPortraitLoader(cacheDirectory: dir, loader: { request in
+                await imageRequests.record(request.url)
+                return (Data(), Self.response(url: try XCTUnwrap(request.url)))
+            })
+        )
+        for rejected in [WikimediaFixture.nonCommercial, .offHostImage] {
+            await mode.set(rejected)
+            let fetched = await store.fetchProfile(artistName: "Lumen Harbor", albums: [], forceRefresh: true)
+            XCTAssertTrue(fetched, "The rest of the profile is still saved (\(rejected))")
+            XCTAssertNil(store.record(forArtistName: "Lumen Harbor")?.portrait)
+        }
+        let images = await imageRequests.urls
+        XCTAssertTrue(images.isEmpty)
+    }
+
+    func testPortraitLoaderOnlyCachesVerifiedBoundedImages() async throws {
+        let dir = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let png = try Self.syntheticPNG(width: 1_200, height: 900)
+        let tooLarge = try Self.syntheticPNG(width: ArtistCommonsPortraitPolicy.maxSourcePixelDimension + 1, height: 1)
+        let fixture = FixtureMode(PortraitImageFixture.redirected)
+        let requests = RequestCounter()
+        let loader = ArtistCommonsPortraitLoader(cacheDirectory: dir, loader: { request in
+            let url = try XCTUnwrap(request.url)
+            await requests.record(url)
+            let image = ["Content-Type": "image/png"]
+            switch await fixture.value {
+            case .redirected: return (png, Self.response(url: try XCTUnwrap(URL(string: "https://images.example/p.png")), headers: image))
+            case .html: return (png, Self.response(url: url, headers: ["Content-Type": "text/html"]))
+            case .oversized: return (Data(count: ArtistCommonsPortraitPolicy.maxImageBytes + 1), Self.response(url: url, headers: image))
+            case .notFound: return (png, Self.response(url: url, status: 404, headers: image))
+            case .garbage: return (Data("not an image".utf8), Self.response(url: url, headers: image))
+            case .hugeDimensions: return (tooLarge, Self.response(url: url, headers: image))
+            case .valid: return (png, Self.response(url: url, headers: image))
+            }
+        })
+        let portrait = Self.samplePortrait(imageURL: Self.portraitThumb)
+        for rejected in [PortraitImageFixture.redirected, .html, .oversized, .notFound, .garbage, .hugeDimensions] {
+            await fixture.set(rejected)
+            let cachedOK = await loader.prefetch(portrait)
+            let cached = await loader.cachedImage(for: portrait)
+            XCTAssertFalse(cachedOK, "\(rejected)")
+            XCTAssertNil(cached, "\(rejected)")
+        }
+        let requestCount = await requests.urls.count
+        let offHostOK = await loader.prefetch(Self.samplePortrait(imageURL: "https://images.example/wikipedia/commons/a/ab/P.jpg"))
+        XCTAssertFalse(offHostOK)
+        let requestCountAfterOffHost = await requests.urls.count
+        XCTAssertEqual(requestCountAfterOffHost, requestCount, "Off-host portraits must never be requested")
+
+        await fixture.set(.valid)
+        let validOK = await loader.prefetch(portrait)
+        XCTAssertTrue(validOK)
+        let cachedValid = await loader.cachedImage(for: portrait)
+        let image = try XCTUnwrap(cachedValid)
+        XCTAssertEqual(image.sourceURL, portrait.imageURL)
+        XCTAssertLessThanOrEqual(max(image.cgImage.width, image.cgImage.height), ArtistCommonsPortraitPolicy.maxDecodedPixelSize)
+    }
+
+    private nonisolated static func samplePortrait(imageURL: String) -> ArtistCommonsPortrait {
+        ArtistCommonsPortrait(
+            fileTitle: "File:Sample portrait.jpg",
+            imageURL: URL(string: imageURL)!,
+            descriptionURL: URL(string: "https://commons.wikimedia.org/wiki/File:Sample_portrait.jpg")!,
+            author: "Sample Photographer",
+            licenseName: "CC BY-SA 4.0",
+            licenseURL: URL(string: "https://creativecommons.org/licenses/by-sa/4.0")
+        )
+    }
+
+    private nonisolated static func syntheticPNG(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        guard CGImageDestinationFinalize(destination) else { throw URLError(.cannotDecodeContentData) }
+        return output as Data
+    }
+
+    private nonisolated static func commonsImageInfo(
+        license: String = "cc-by-sa-4.0",
+        shortName: String = "CC BY-SA 4.0",
+        licenseURL: String = "https://creativecommons.org/licenses/by-sa/4.0",
+        thumbURL: String = ArtistMetadataStoreTests.portraitThumb
+    ) -> Data {
+        Data("""
+        {"query":{"pages":[{"title":"File:Sample portrait.jpg","imageinfo":[{
+          "thumburl":"\(thumbURL)",
+          "descriptionurl":"https://commons.wikimedia.org/wiki/File:Sample_portrait.jpg",
+          "extmetadata":{"License":{"value":"\(license)"},"LicenseShortName":{"value":"\(shortName)"},
+            "LicenseUrl":{"value":"\(licenseURL)"},"Artist":{"value":"<b>Sample Photographer</b>"}}
+        }]}]}}
+        """.utf8)
+    }
+
+    private nonisolated static func wikimediaClient(
+        mode: FixtureMode<WikimediaFixture>,
+        counter: RequestCounter
+    ) -> ArtistMetadataClient {
+        let mbid = "44444444-4444-4444-4444-444444444444"
+        let clock = InstantTestClock()
+        return ArtistMetadataClient(
+            loader: { request in
+                let url = try XCTUnwrap(request.url)
+                await counter.record(url)
+                let fixture = await mode.value
+                let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                switch url.host ?? "" {
+                case "musicbrainz.org" where path == "ws/2/artist":
+                    return (Data(#"{"artists":[{"id":"\#(mbid)","name":"Lumen Harbor"}]}"#.utf8), Self.response(url: url))
+                case "musicbrainz.org" where path == "ws/2/artist/\(mbid)":
+                    let body = #"{"id":"\#(mbid)","name":"Lumen Harbor","type":"Group","relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q4242"}}]}"#
+                    return (Data(body.utf8), Self.response(url: url))
+                case "www.wikidata.org":
+                    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    XCTAssertEqual(query.first(where: { $0.name == "props" })?.value, "sitelinks|claims")
+                    if fixture == .entityUnavailable { return (Data(), Self.response(url: url, status: 503)) }
+                    let claims = fixture == .noImage ? "{}"
+                        : #"{"P18":[{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"type":"string","value":"Sample portrait.jpg"}}}]}"#
+                    let body = #"{"entities":{"Q4242":{"sitelinks":{"enwiki":{"title":"Lumen Harbor"}},"claims":\#(claims)}}}"#
+                    return (Data(body.utf8), Self.response(url: url))
+                case "commons.wikimedia.org":
+                    if fixture == .commonsUnavailable { return (Data(), Self.response(url: url, status: 503)) }
+                    let info = switch fixture {
+                    case .nonCommercial: Self.commonsImageInfo(license: "cc-by-nc-sa-4.0", shortName: "CC BY-NC-SA 4.0",
+                                                               licenseURL: "https://creativecommons.org/licenses/by-nc-sa/4.0")
+                    case .offHostImage: Self.commonsImageInfo(thumbURL: "https://images.example/wikipedia/commons/a/ab/P.jpg")
+                    default: Self.commonsImageInfo()
+                    }
+                    return (info, Self.response(url: url))
+                default:
+                    XCTFail("Unexpected URL: \(url)")
+                    return (Data(), Self.response(url: url, status: 404))
+                }
+            },
+            quotaRegistry: RequestQuotaRegistry(timing: clock.timing)
+        )
+    }
+}
+
+private enum WikimediaFixture: Sendable { case portrait, commonsUnavailable, entityUnavailable, noImage, nonCommercial, offHostImage }
+private enum PortraitImageFixture: Sendable { case redirected, html, oversized, notFound, garbage, hugeDimensions, valid }
+
+private actor FixtureMode<Value: Sendable> {
+    private(set) var value: Value
+    init(_ value: Value) { self.value = value }
+    func set(_ newValue: Value) { value = newValue }
 }
 
 private actor RequestCounter {

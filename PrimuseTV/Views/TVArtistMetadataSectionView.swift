@@ -16,6 +16,7 @@ struct TVArtistMetadataSectionView: View {
     }
 
     @State private var fetchRequest: FetchRequest?
+    @State private var portraitImage: ArtistCommonsPortraitImage?
 
     private var metadataStore: ArtistMetadataStore { .shared }
 
@@ -52,6 +53,11 @@ struct TVArtistMetadataSectionView: View {
                 forceRefresh: request.forceRefresh,
                 gate: currentFetchGate
             )
+        }
+        .task(id: ArtistCommonsPortraitTaskKey(record: record)) {
+            let image = await ArtistCommonsPortraitView.cachedImage(for: ArtistCommonsPortraitTaskKey(record: record))
+            guard !Task.isCancelled else { return }
+            portraitImage = image
         }
     }
 
@@ -96,6 +102,15 @@ struct TVArtistMetadataSectionView: View {
         let memberOfNames = record.memberOf.prefix(6).map(\.name)
 
         return VStack(alignment: .leading, spacing: 12) {
+            if let shown = ArtistCommonsPortraitView.displayable(record.portrait, image: portraitImage) {
+                ArtistCommonsPortraitView(
+                    portrait: shown.portrait,
+                    image: shown.image,
+                    side: 140,
+                    font: .caption,
+                    color: TVColor.textMuted
+                )
+            }
             if !facts.isEmpty {
                 Text(verbatim: facts.joined(separator: " \u{00B7} "))
                     .tvFont(.body)

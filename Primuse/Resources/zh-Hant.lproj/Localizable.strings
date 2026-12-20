@@ -8950,6 +8950,7 @@
 "scraper_opensubsonic_connected" = "連線成功";
 
 "artist_profile_section" = "藝人檔案";
+"artist_profile_portrait_credit_format" = "攝影 %@";
 "artist_profile_setting_title" = "藝人檔案";
 "artist_profile_setting_footer" = "在藝人詳細頁面顯示來自 MusicBrainz 與 Wikidata 的按需藝人檔案。開啟後僅在手動點擊取得時才會發出網路請求，並傳送藝人名稱及少量專輯標題以比對藝人。";
 "artist_profile_fetch" = "取得藝人檔案";

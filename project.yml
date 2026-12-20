@@ -1140,6 +1140,8 @@ targets:
       - path: Primuse/Services/PalveniDiagnosticsClient.swift
       - path: Primuse/Services/AI/LibraryInsightStore.swift
       - path: Primuse/Services/Metadata/ArtistMetadataStore.swift
+      - path: Primuse/Services/Metadata/ArtistCommonsPortraitLoader.swift
+      - path: Primuse/Views/Components/ArtistCommonsPortraitView.swift
       - path: Primuse/Views/Library/LibraryInsightAddMenu.swift
       - path: Primuse/Views/Library/ArtistSelections
       - path: Primuse/Services/Discovery/LastFmSimilarAPI.swift

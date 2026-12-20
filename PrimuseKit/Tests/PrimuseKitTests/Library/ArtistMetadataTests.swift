@@ -168,6 +168,31 @@ struct ArtistMetadataTests {
         #expect(ArtistMetadataPolicy.wikipediaArticleURL(for: .init(site: "evil.com/x", title: "Test", variant: nil)) == nil)
     }
 
+    @Test func recordsCachedBeforePortraitsDecodeAndPortraitRoundTrips() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacy = json(#"""
+        {"id":"artist:testora","artistName":"Testora","musicBrainzID":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "aliases":[],"relations":[],"links":[{"kind":"musicBrainz","url":"https://musicbrainz.org/artist/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"}],
+         "updatedAt":"2026-01-01T00:00:00Z"}
+        """#)
+        var record = try decoder.decode(ArtistMetadataRecord.self, from: legacy)
+        #expect(record.portrait == nil)
+        #expect(record.links.map(\.kind) == [.musicBrainz])
+
+        record.portrait = ArtistCommonsPortrait(
+            fileTitle: "File:Sample portrait.jpg",
+            imageURL: try #require(URL(string: "https://upload.wikimedia.org/wikipedia/commons/a/ab/Sample_portrait.jpg")),
+            descriptionURL: try #require(URL(string: "https://commons.wikimedia.org/wiki/File:Sample_portrait.jpg")),
+            author: "Sample Photographer",
+            licenseName: "CC BY-SA 4.0",
+            licenseURL: URL(string: "https://creativecommons.org/licenses/by-sa/4.0")
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        #expect(try decoder.decode(ArtistMetadataRecord.self, from: encoder.encode(record)) == record)
+    }
+
     @Test func fetchGateBlocksDisabledOfflineAndUnavailable() {
         #expect(ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: false, isOfflineMode: false, isNetworkUnavailable: false

@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "Підключено";
 
 "artist_profile_section" = "Профіль виконавця";
+"artist_profile_portrait_credit_format" = "Фото %@";
 "artist_profile_setting_title" = "Профілі виконавців";
 "artist_profile_setting_footer" = "Показує на сторінках виконавців розділ профілю за запитом із MusicBrainz та Wikidata. Запити надсилаються лише після натискання кнопки завантаження; при цьому для пошуку виконавця передаються його ім’я та кілька назв альбомів.";
 "artist_profile_fetch" = "Завантажити профіль виконавця";

@@ -35,6 +35,7 @@ struct ArtistMetadataSectionView: View {
 
     @State private var fetchRequest: FetchRequest?
     @State private var resolvedRelations = ResolvedRelationArtists()
+    @State private var portraitImage: ArtistCommonsPortraitImage?
 
     private var store: ArtistMetadataStore { .shared }
 
@@ -122,6 +123,11 @@ struct ArtistMetadataSectionView: View {
             guard !Task.isCancelled else { return }
             resolvedRelations = ResolvedRelationArtists(artistID: currentArtistID, byKey: matched)
         }
+        .task(id: ArtistCommonsPortraitTaskKey(record: record)) {
+            let image = await ArtistCommonsPortraitView.cachedImage(for: ArtistCommonsPortraitTaskKey(record: record))
+            guard !Task.isCancelled else { return }
+            portraitImage = image
+        }
     }
 
     @ViewBuilder
@@ -148,6 +154,15 @@ struct ArtistMetadataSectionView: View {
         let links = record.links
 
         VStack(alignment: .leading, spacing: 14) {
+            if let shown = ArtistCommonsPortraitView.displayable(record.portrait, image: portraitImage) {
+                ArtistCommonsPortraitView(
+                    portrait: shown.portrait,
+                    image: shown.image,
+                    side: portraitSide,
+                    font: .caption2,
+                    color: secondaryTextColor
+                )
+            }
             if !facts.isEmpty {
                 Text(verbatim: facts.joined(separator: " \u{00B7} "))
                     .font(bodyFont)
@@ -455,6 +470,7 @@ struct ArtistMetadataSectionView: View {
     private var labelFont: Font { .system(size: 11.5, weight: .semibold) }
     private var chipFont: Font { .system(size: 12, weight: .medium) }
     private var cardPadding: CGFloat { 14 }
+    private var portraitSide: CGFloat { 56 }
     private var primaryTextColor: Color { PMColor.text }
     private var secondaryTextColor: Color { PMColor.textMuted }
     private var linkedChipBackground: Color { PMColor.brand.opacity(0.16) }
@@ -464,6 +480,7 @@ struct ArtistMetadataSectionView: View {
     private var labelFont: Font { .caption.weight(.semibold) }
     private var chipFont: Font { .caption.weight(.medium) }
     private var cardPadding: CGFloat { 14 }
+    private var portraitSide: CGFloat { 64 }
     private var primaryTextColor: Color { .primary }
     private var secondaryTextColor: Color { .secondary }
     private var linkedChipBackground: Color { .white.opacity(0.18) }

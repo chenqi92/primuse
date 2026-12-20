@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "เชื่อมต่อแล้ว";
 
 "artist_profile_section" = "ข้อมูลศิลปิน";
+"artist_profile_portrait_credit_format" = "ภาพโดย %@";
 "artist_profile_setting_title" = "ข้อมูลศิลปิน";
 "artist_profile_setting_footer" = "แสดงส่วนข้อมูลศิลปินแบบเรียกดูตามต้องการในหน้าศิลปินจาก MusicBrainz และ Wikidata จะไม่มีการเชื่อมต่อเครือข่ายจนกว่าคุณจะแตะเพื่อดึงข้อมูล ซึ่งจะส่งชื่อศิลปินและชื่ออัลบั้มบางส่วนเพื่อจับคู่ศิลปิน";
 "artist_profile_fetch" = "ดึงข้อมูลศิลปิน";

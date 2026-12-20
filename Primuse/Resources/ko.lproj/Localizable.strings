@@ -8973,6 +8973,7 @@
 "scraper_opensubsonic_connected" = "연결됨";
 
 "artist_profile_section" = "아티스트 프로필";
+"artist_profile_portrait_credit_format" = "사진 %@";
 "artist_profile_setting_title" = "아티스트 프로필";
 "artist_profile_setting_footer" = "아티스트 페이지에서 MusicBrainz와 Wikidata 기반 프로필 섹션을 표시합니다. 직접 가져오기를 누르기 전에는 네트워크 요청을 보내지 않으며, 요청 시 아티스트 이름과 몇 개의 앨범 제목을 전송해 아티스트를 일치시킵니다.";
 "artist_profile_fetch" = "아티스트 프로필 가져오기";

@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "متصل";
 
 "artist_profile_section" = "ملف الفنان";
+"artist_profile_portrait_credit_format" = "تصوير %@";
 "artist_profile_setting_title" = "ملفات الفنانين";
 "artist_profile_setting_footer" = "يعرض قسم ملف الفنان عند الطلب في صفحات الفنانين باستخدام MusicBrainz وWikidata. لا يتم إرسال أي طلب إلا عند النقر للجلب، وعندها يُرسل اسم الفنان وبضعة عناوين ألبومات لمطابقة الفنان.";
 "artist_profile_fetch" = "جلب ملف الفنان";

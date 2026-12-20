@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import PrimuseKit
 
-/// MusicBrainz + Wikidata structured artist profile client.
+/// MusicBrainz + Wikidata structured artist profile client, including the open-licensed Wikimedia Commons portrait.
 /// All MusicBrainz requests go through `RequestQuotaRegistry` (`RequestQuota.Service.musicBrainz`),
 /// sharing the unified 1 req/s serialized quota and HTTP 503 backoff with `MusicBrainzScraper`.
 actor ArtistMetadataClient {
@@ -45,6 +45,7 @@ actor ArtistMetadataClient {
         recordID: String,
         languageCode: String,
         knownMBID: String? = nil,
+        previous: ArtistMetadataRecord? = nil,
         now: Date = Date()
     ) async throws -> ArtistMetadataRecord? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,11 +71,42 @@ actor ArtistMetadataClient {
             return nil
         }
 
-        if let wikidataID = profile.wikidataID,
-           let sitelinksURL = WikipediaInsightPolicy.sitelinksURL(wikidataID: wikidataID),
-           let wikidataData = try? await get(sitelinksURL),
-           let article = WikipediaInsightPolicy.article(
-               fromSitelinks: wikidataData,
+        if let wikidataID = profile.wikidataID {
+            await attachWikidataEntity(
+                to: &profile,
+                wikidataID: wikidataID,
+                languageCode: languageCode,
+                previous: previous?.wikidataID == wikidataID ? previous : nil
+            )
+        }
+        return profile
+    }
+
+    /// One Wikidata entity request supplies the Wikipedia link (sitelinks) and the Commons portrait (P18).
+    /// A lookup that cannot complete keeps what the previous record of the same entity had instead of erasing it.
+    private func attachWikidataEntity(
+        to profile: inout ArtistMetadataRecord,
+        wikidataID: String,
+        languageCode: String,
+        previous: ArtistMetadataRecord?
+    ) async {
+        let entity: Data
+        let fileName: String?
+        do {
+            guard let entityURL = ArtistCommonsPortraitPolicy.entityURL(wikidataID: wikidataID) else { return }
+            entity = try await get(entityURL, maxBytes: ArtistCommonsPortraitPolicy.maxEntityResponseBytes)
+            fileName = try ArtistCommonsPortraitPolicy.imageFileName(fromEntity: entity, wikidataID: wikidataID)
+        } catch {
+            if let link = previous?.links.first(where: { $0.kind == .wikipedia }),
+               !profile.links.contains(where: { $0.kind == .wikipedia }) {
+                profile.links.insert(link, at: 0)
+            }
+            profile.portrait = previous?.portrait
+            return
+        }
+
+        if let article = WikipediaInsightPolicy.article(
+               fromSitelinks: entity,
                wikidataID: wikidataID,
                languageCode: languageCode
            ),
@@ -83,7 +115,15 @@ actor ArtistMetadataClient {
             profile.links.insert(ArtistExternalLink(kind: .wikipedia, url: wikipediaURL), at: 0)
         }
 
-        return profile
+        guard let fileName, let infoURL = ArtistCommonsPortraitPolicy.imageInfoURL(fileName: fileName) else { return }
+        do {
+            let info = try await get(infoURL, maxBytes: ArtistCommonsPortraitPolicy.maxImageInfoResponseBytes)
+            profile.portrait = try ArtistCommonsPortraitPolicy.portrait(fromImageInfo: info, fileName: fileName)
+        } catch {
+            if let kept = previous?.portrait, kept.fileTitle == "File:" + fileName {
+                profile.portrait = kept
+            }
+        }
     }
 
     private func resolveArtistMBID(
@@ -154,7 +194,8 @@ actor ArtistMetadataClient {
         }
     }
 
-    private func get(_ url: URL) async throws -> Data {
+    /// Wikimedia API read: the final response must come from the requested host and stay within `maxBytes`.
+    private func get(_ url: URL, maxBytes: Int) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response): (Data, URLResponse)
@@ -166,7 +207,9 @@ actor ArtistMetadataClient {
             throw LookupError.unreachable
         }
         guard let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode) else {
+              (200...299).contains(http.statusCode),
+              let host = url.host?.lowercased(), http.url?.host?.lowercased() == host,
+              data.count <= maxBytes else {
             throw LookupError.badResponse
         }
         return data
@@ -201,6 +244,7 @@ final class ArtistMetadataStore {
     @ObservationIgnored private let diskLoader: @Sendable (URL) async -> [ArtistMetadataRecord]
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private let persistDebounce: Duration
+    @ObservationIgnored private let portraitLoader: ArtistCommonsPortraitLoader
 
     init(
         storageURL: URL? = ArtistMetadataStore.defaultStorageURL(),
@@ -210,9 +254,11 @@ final class ArtistMetadataStore {
         fetchGateProvider: (@MainActor () -> ArtistProfileFetchGate)? = nil,
         diskLoader: (@Sendable (URL) async -> [ArtistMetadataRecord])? = nil,
         nowProvider: @escaping @Sendable () -> Date = { Date() },
-        persistDebounce: Duration = .milliseconds(500)
+        persistDebounce: Duration = .milliseconds(500),
+        portraitLoader: ArtistCommonsPortraitLoader = .shared
     ) {
         self.storageURL = storageURL
+        self.portraitLoader = portraitLoader
         self.client = client
         self.maxCachedRecords = max(1, maxCachedRecords)
         self.maxDiagnosticEntries = max(1, maxDiagnosticEntries)
@@ -383,6 +429,8 @@ extension ArtistMetadataStore {
             task = existingTask
         } else {
             let knownMBID = forceRefresh ? nil : recordsByID[id]?.musicBrainzID
+            let previous = recordsByID[id]
+            let portraitLoader = self.portraitLoader
             let client = self.client
             let languageCode = LibraryInsightStore.languageCode
             let nowProvider = self.nowProvider
@@ -400,6 +448,7 @@ extension ArtistMetadataStore {
                         recordID: id,
                         languageCode: languageCode,
                         knownMBID: knownMBID,
+                        previous: previous,
                         now: nowProvider()
                     )
                     try Task.checkCancellation()
@@ -409,6 +458,12 @@ extension ArtistMetadataStore {
                         self.setNotFound(true, for: id)
                         self.setFailure(nil, for: id)
                         return nil
+                    }
+                    // Cache the image before the record appears so the page shows portrait and credit together;
+                    // a failed download keeps the metadata and only leaves the portrait hidden.
+                    if let portrait = profile.portrait {
+                        await portraitLoader.prefetch(portrait)
+                        try Task.checkCancellation()
                     }
                     self.save(profile)
                     return profile

@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "Conectado";
 
 "artist_profile_section" = "Perfil do artista";
+"artist_profile_portrait_credit_format" = "Foto de %@";
 "artist_profile_setting_title" = "Perfis de artistas";
 "artist_profile_setting_footer" = "Mostra uma seção de perfil do artista sob demanda nas páginas de artistas usando MusicBrainz e Wikidata. Nada é solicitado até você tocar para buscar, o que envia o nome do artista e alguns títulos de álbuns para identificá-lo.";
 "artist_profile_fetch" = "Buscar perfil do artista";

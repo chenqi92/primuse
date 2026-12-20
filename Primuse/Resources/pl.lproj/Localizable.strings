@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "Połączono";
 
 "artist_profile_section" = "Profil wykonawcy";
+"artist_profile_portrait_credit_format" = "Zdjęcie autorstwa %@";
 "artist_profile_setting_title" = "Profile wykonawców";
 "artist_profile_setting_footer" = "Wyświetla na stronach wykonawców sekcję profilu na żądanie z MusicBrainz i Wikidata. Żadne żądania nie są wysyłane, dopóki nie stukniesz przycisku pobierania — wtedy przesyłana jest nazwa wykonawcy i kilka tytułów albumów w celu jego dopasowania.";
 "artist_profile_fetch" = "Pobierz profil wykonawcy";

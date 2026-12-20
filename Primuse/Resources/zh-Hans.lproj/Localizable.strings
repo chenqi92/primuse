@@ -9066,6 +9066,7 @@
 "scraper_opensubsonic_connected" = "连接成功";
 
 "artist_profile_section" = "艺人档案";
+"artist_profile_portrait_credit_format" = "摄影 %@";
 "artist_profile_setting_title" = "艺人档案";
 "artist_profile_setting_footer" = "在艺人详情页显示来自 MusicBrainz 与 Wikidata 的按需艺人档案。开启后仅在手动点击获取时发起网络请求，并发送艺人名称及少量专辑标题以匹配对应艺人。";
 "artist_profile_fetch" = "获取艺人档案";

@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "कनेक्टेड";
 
 "artist_profile_section" = "कलाकार प्रोफ़ाइल";
+"artist_profile_portrait_credit_format" = "फ़ोटो %@";
 "artist_profile_setting_title" = "कलाकार प्रोफ़ाइल";
 "artist_profile_setting_footer" = "कलाकार पृष्ठों पर MusicBrainz और Wikidata से मांग पर कलाकार प्रोफ़ाइल दिखाता है। जब तक आप लाने के लिए टैप नहीं करते, कोई अनुरोध नहीं भेजा जाता; टैप करने पर कलाकार का मिलान करने के लिए उसका नाम और कुछ एल्बम शीर्षक भेजे जाते हैं।";
 "artist_profile_fetch" = "कलाकार प्रोफ़ाइल लाएं";

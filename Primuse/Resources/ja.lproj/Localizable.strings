@@ -8974,6 +8974,7 @@
 "scraper_opensubsonic_connected" = "接続しました";
 
 "artist_profile_section" = "アーティストプロフィール";
+"artist_profile_portrait_credit_format" = "撮影者 %@";
 "artist_profile_setting_title" = "アーティストプロフィール";
 "artist_profile_setting_footer" = "アーティスト詳細ページに MusicBrainz と Wikidata からのプロフィール欄を表示します。手動で取得をタップするまで通信は行われず、取得時にアーティスト名と数件のアルバムタイトルを送信して一致するアーティストを検索します。";
 "artist_profile_fetch" = "プロフィールを取得";

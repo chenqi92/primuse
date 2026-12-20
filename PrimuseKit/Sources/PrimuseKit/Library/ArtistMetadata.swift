@@ -115,6 +115,8 @@ public struct ArtistMetadataRecord: Codable, Hashable, Sendable, Identifiable {
     public var aliases: [String]
     public var relations: [ArtistRelation]
     public var links: [ArtistExternalLink]
+    /// Open-licensed Commons portrait with its attribution. Optional, so records cached before it existed still decode.
+    public var portrait: ArtistCommonsPortrait?
     public var updatedAt: Date
 
     public init(
@@ -130,6 +132,7 @@ public struct ArtistMetadataRecord: Codable, Hashable, Sendable, Identifiable {
         aliases: [String] = [],
         relations: [ArtistRelation] = [],
         links: [ArtistExternalLink] = [],
+        portrait: ArtistCommonsPortrait? = nil,
         updatedAt: Date
     ) {
         self.id = id
@@ -144,6 +147,7 @@ public struct ArtistMetadataRecord: Codable, Hashable, Sendable, Identifiable {
         self.aliases = aliases
         self.relations = relations
         self.links = links
+        self.portrait = portrait
         self.updatedAt = updatedAt
     }
 

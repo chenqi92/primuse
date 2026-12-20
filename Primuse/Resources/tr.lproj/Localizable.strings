@@ -8879,6 +8879,7 @@
 "scraper_opensubsonic_connected" = "Bağlandı";
 
 "artist_profile_section" = "Sanatçı Profili";
+"artist_profile_portrait_credit_format" = "Fotoğraf %@";
 "artist_profile_setting_title" = "Sanatçı Profilleri";
 "artist_profile_setting_footer" = "Sanatçı sayfalarında MusicBrainz ve Wikidata tabanlı isteğe bağlı Sanatçı Profili bölümünü gösterir. Getirmek için dokunana kadar istek gönderilmez; dokunduğunuzda sanatçıyı eşleştirmek için sanatçı adı ve birkaç albüm adı gönderilir.";
 "artist_profile_fetch" = "Sanatçı Profilini Getir";
