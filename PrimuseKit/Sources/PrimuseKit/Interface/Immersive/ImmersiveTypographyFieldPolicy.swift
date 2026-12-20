@@ -222,10 +222,8 @@ public enum ImmersiveLyricHighlightProgressPolicy {
             guard playbackTime > syllable.start else {
                 return min(1, max(0, completed / total))
             }
-            let duration = max(end - syllable.start, LyricSyllablePlaybackTimingPolicy.minimumTransitionDuration)
-            let raw = min(1, max(0, (playbackTime - syllable.start) / duration))
-            let eased = 1 - (1 - raw) * (1 - raw)
-            return min(1, max(0, (completed + weights[index] * eased) / total))
+            let fill = LyricSyllableSweepPolicy.progress(from: syllable.start, to: end, at: playbackTime)
+            return min(1, max(0, (completed + weights[index] * fill) / total))
         }
         return 1
     }

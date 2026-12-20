@@ -94,26 +94,17 @@ public enum ImmersiveSyllableCrestPolicy {
         at time: TimeInterval
     ) -> Appearance {
         guard start.isFinite, end.isFinite, time.isFinite else { return .resting }
-        let duration = max(end - start, 0)
-
         if time < start {
             let ahead = start - time
             guard ahead < anticipationLead else { return .resting }
             return Appearance(fill: 0, crest: 0, anticipation: 1 - ahead / anticipationLead)
         }
 
-        let fill: Double
-        if duration <= 0 || time >= end {
-            fill = 1
-        } else {
-            let progress = (time - start) / duration
-            fill = 1 - (1 - progress) * (1 - progress)
-        }
-
         // 按开唱后过了多久升浪尖，不在字的结尾处截住：截住的话越短的字浪越低，又成了按时长分档。
         let peak = easeOutCubic(min(1, (time - start) / crestAttack))
 
         guard time >= end else {
+            let fill = LyricSyllableSweepPolicy.progress(from: start, to: end, at: time)
             return Appearance(fill: fill, crest: peak, anticipation: 0)
         }
         let released = (time - end) / crestRelease

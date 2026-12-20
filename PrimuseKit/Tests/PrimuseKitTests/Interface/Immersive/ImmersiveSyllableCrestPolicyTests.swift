@@ -34,8 +34,8 @@ struct ImmersiveSyllableCrestPolicyTests {
         #expect(Policy.appearance(start: 10, end: 11, at: 10).fill == 0)
         #expect(Policy.appearance(start: 10, end: 11, at: 11).fill == 1)
         #expect(Policy.appearance(start: 10, end: 11, at: 30).fill == 1)
-        // 先快后慢：唱到一半时已经亮了一大半。
-        #expect(Policy.appearance(start: 10, end: 11, at: 10.5).fill == 0.75)
+        #expect(Policy.appearance(start: 10, end: 11, at: 10.5).fill == 0.5)
+        #expect(Policy.appearance(start: 10, end: 10.5, at: 10.25).fill == 0.75)
     }
 
     @Test func crestPeaksQuicklyAndShortSyllablesStillRiseFully() {

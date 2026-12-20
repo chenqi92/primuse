@@ -39,9 +39,7 @@ struct LyricsFlowMeasurementKey: Equatable {
 ///   唱完半秒内落回 (`LyricSyllableWavePolicy`)。逐帧排版时用同一个上浮变换; 布局隔离时(Mac)
 ///   暗字那层也改由时钟画, 两层一起浮起。
 /// - **柔光**: 深色歌词上正在唱的字带一圈同色柔光, 唱完后散去。
-/// - **lookahead 提前唤醒 100ms**: 字真正唱出来那一刻, 扫光已基本到位。
-///   放大不提前, 避免切行前先抬一下旧句子。
-/// - **easeOut 曲线**: 前快后慢, 跟唱字的能量曲线吻合。
+/// - **扫光节奏**: 快字最多提前 100ms 预热，长音按演唱时间匀速推进。放大不提前。
 struct KaraokeLineView: View {
     let line: LyricLine
     let fontSize: CGFloat
@@ -193,9 +191,6 @@ struct KaraokeLineView: View {
             wavesSyllables: wavesSyllables
         )
     }
-
-    /// 扫光提前进入过渡的时间 — 让字真正唱出来的时刻已经亮了 80-90%。
-    private static let lookaheadSec: TimeInterval = 0.10
 
     /// 柔光半径与字号之比、最亮时的不透明度。
     private static let glowRadiusRatio: CGFloat = 0.22
@@ -753,33 +748,17 @@ struct KaraokeLineView: View {
         showsSyllableWave ? 0 : emphasis * raise * raise
     }
 
-    /// 扫光 progress 0..1: 可以提前预热, 让唱到该字时亮度已经跟上。
     private func computeSweepProgress(
         syl: LyricSyllable,
         nextSyllableStart: TimeInterval?,
         now: TimeInterval
     ) -> Double {
-        let transitionStart = syl.start - Self.lookaheadSec
-        let dur = LyricSyllablePlaybackTimingPolicy.effectiveDuration(
+        LyricSyllableSweepPolicy.progress(
             for: syl,
-            nextSyllableStart: nextSyllableStart
+            nextSyllableStart: nextSyllableStart,
+            at: now,
+            completingBy: holdsCompletedFillOnDeactivation ? deactivationTime : nil
         )
-        var transitionEnd = syl.start + dur
-        if holdsCompletedFillOnDeactivation,
-           let deactivationTime,
-           transitionStart < deactivationTime,
-           transitionEnd > deactivationTime {
-            transitionEnd = max(transitionStart + 0.05, deactivationTime)
-        }
-        if now <= transitionStart { return 0 }
-        if now >= transitionEnd { return 1 }
-        let raw = (now - transitionStart) / (transitionEnd - transitionStart)
-        return easeOut(raw)
-    }
-
-    private func easeOut(_ t: Double) -> Double {
-        let c = max(0, min(1, t))
-        return 1 - (1 - c) * (1 - c)
     }
 }
 

@@ -100,6 +100,23 @@ struct ImmersiveTypographyFieldPolicyTests {
 
 @Suite("Immersive word highlight progress")
 struct ImmersiveLyricHighlightProgressPolicyTests {
+    @Test("A held middle word advances evenly in both immersive renderers")
+    func heldWordProgress() {
+        let syllables = [
+            LyricSyllable(text: "雾", start: 9, end: 9.5),
+            LyricSyllable(text: "谷", start: 10, end: 14),
+            LyricSyllable(text: "灯", start: 15, end: 15.5),
+        ]
+        for step in 0...4 {
+            let time = 10 + Double(step)
+            let expected = Double(step) / 4
+            let states = ImmersiveSyllableCrestPolicy.appearances(for: syllables, at: time)
+            #expect(states.map(\.fill) == [1, expected, 0])
+            let weighted = ImmersiveLyricHighlightProgressPolicy.progress(in: syllables, at: time)
+            #expect(abs(weighted - (1 + expected) / 3) < 1e-9)
+        }
+    }
+
     @Test("Line timing provides a bounded fallback highlight")
     func lineProgress() {
         #expect(ImmersiveLyricHighlightProgressPolicy.progress(from: 10, to: 14, at: 9) == 0)

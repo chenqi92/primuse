@@ -278,6 +278,43 @@ public enum NowPlayingLightAmbientPolicy {
     }
 }
 
+/// 播放页和全屏歌词共用字内填充进度，上浮与柔光仍各自计算。
+public enum LyricSyllableSweepPolicy {
+    public static func progress(
+        for syllable: LyricSyllable,
+        nextSyllableStart: TimeInterval? = nil,
+        at time: TimeInterval,
+        completingBy handover: TimeInterval? = nil
+    ) -> Double {
+        let end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(
+            for: syllable, nextSyllableStart: nextSyllableStart
+        )
+        return progress(from: syllable.start, to: end, at: time, lookahead: 0.10, completingBy: handover)
+    }
+
+    static func progress(
+        from start: TimeInterval,
+        to end: TimeInterval,
+        at time: TimeInterval,
+        lookahead: TimeInterval = 0,
+        completingBy handover: TimeInterval? = nil
+    ) -> Double {
+        guard start.isFinite, end.isFinite, time.isFinite else { return 0 }
+        guard end > start else { return time < start ? 0 : 1 }
+        // 半秒以内保留快字的预热和缓出，随后逐渐减弱。一秒起整段匀速，避免尾音只剩几个像素可扫。
+        let easing = min(1, max(0, (1 - (end - start)) / 0.5))
+        let sweepStart = start - lookahead * easing
+        guard time > sweepStart else { return 0 }
+        var sweepEnd = end
+        if let handover, sweepStart < handover, handover < end {
+            sweepEnd = max(sweepStart + 0.05, handover)
+        }
+        guard time < sweepEnd else { return 1 }
+        let fraction = (time - sweepStart) / (sweepEnd - sweepStart)
+        return fraction + easing * fraction * (1 - fraction)
+    }
+}
+
 public enum KaraokeTimelineInvalidationScope: Equatable, Sendable {
     case none
     case progressMask
