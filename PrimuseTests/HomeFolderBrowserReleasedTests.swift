@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -8,6 +9,38 @@ import XCTest
 /// 与模型在内存里时相同;歌曲页多选按目录修剪的结果与按内存修剪的相同。都不装模型、不读整库数组。目录答不了时什么都不做。
 @MainActor
 final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
+    func testBrowserRecoversMissingIndexWhenPlayerClosesWithoutReturningHome() async throws {
+        let (library, _) = try makeLaunchedTwin("folder-return", songs: Self.fixture(prefix: "return"))
+        await assertShadowMatches(library, "folder return")
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        store.add(MusicSource(id: Self.sourceA, name: "Music", type: .webdav))
+        let model = HomeDiscoveryModel()
+        let services = AppServices.shared
+        func screen(covered: Bool) -> some View {
+            NavigationStack { HomeFolderBrowser(showsInlineBack: true) }
+                .environment(model).environment(library).environment(store)
+                .environment(services.playerService).environment(services.sourceManager)
+                .environment(services.scanService).environment(services.themeService)
+                .environment(\.scenePhase, .active)
+                .environment(\.playerCoversContent, covered)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: screen(covered: true))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { unhost(window) }
+        controller.view.layoutIfNeeded()
+        await Task.yield()
+        XCTAssertNil(model.index)
+
+        controller.rootView = screen(covered: false)
+        try await waitUntil("visible browser loads without a home observer", timeout: .seconds(4)) {
+            model.index?.sourceNode(for: Self.sourceA) != nil
+        }
+        XCTAssertNotNil(model.index?.nodeID(containingSongID: "return-blue-1"))
+    }
+
     private static let orders: [HomeFolderSongOrder] = [
         .trackOrder, .sorted(.title), .sorted(.artistDescending), .sorted(.album), .originalName(ascending: false),
         .titleLanguageFirst(.chineseFirst, ascending: true), .sorted(.dateAddedOldest),

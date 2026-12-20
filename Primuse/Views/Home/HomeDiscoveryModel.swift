@@ -628,6 +628,8 @@ extension HomeDiscoveryModel {
 struct HomeDiscoveryObserver: View {
     let model: HomeDiscoveryModel
     var isSuspended = false
+    /// 首页能继续用卡片快照，停在目录页时索引一旦被回收就要重新加载。
+    var requiresIndex = false
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(ScanService.self) private var scanService
@@ -640,6 +642,7 @@ struct HomeDiscoveryObserver: View {
     private struct RefreshRequest: Equatable {
         let content: HomeDiscoveryModel.Request
         let isActive: Bool
+        let needsIndex: Bool
     }
 
     private struct ProviderInput: Sendable {
@@ -661,7 +664,10 @@ struct HomeDiscoveryObserver: View {
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
-            .task(id: RefreshRequest(content: request, isActive: scenePhase == .active && !isSuspended)) {
+            .task(id: RefreshRequest(
+                content: request, isActive: scenePhase == .active && !isSuspended,
+                needsIndex: requiresIndex && model.index == nil
+            )) {
                 isObserverVisible = true
                 guard scenePhase == .active, !isSuspended else { return }
                 let currentRequest = request

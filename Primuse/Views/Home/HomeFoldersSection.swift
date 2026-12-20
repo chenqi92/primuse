@@ -256,7 +256,6 @@ struct HomeFolderManagementView: View {
     var body: some View {
         HomeFolderBrowser(nodeID: nodeID, usesInlineControls: usesInlineControls)
             .environment(model)
-            .background { HomeDiscoveryObserver(model: model) }
             #if os(iOS)
             .environment(\.editMode, $editMode)
             #endif
@@ -452,6 +451,7 @@ struct HomeFolderBrowser: View {
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:工具栏按钮带上标题,收进系统溢出菜单时看得懂。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @Environment(\.librarySectionRailActive) private var sectionRailActive
+    @Environment(\.playerCoversContent) private var playerCoversContent
     var nodeID: LibraryFolderNodeID?
     var usesInlineControls = false
     var showsInlineBack = false
@@ -547,6 +547,15 @@ struct HomeFolderBrowser: View {
 
     var body: some View {
         content
+            .background {
+                HomeDiscoveryObserver(model: model, isSuspended: playerCoversContent, requiresIndex: true)
+            }
+            .task(id: directSongsKey) { [key = directSongsKey] in
+                await refreshDirectSongIDs(key)
+            }
+            .sheet(item: $albumMetadataSelection) { batch in
+                AlbumMetadataView(songs: batch.songs)
+            }
             .modifier(HomeFolderCacheConfirmation(action: cacheAction, sourceManager: sourceManager))
             .onAppear {
                 if let initialLocation, consumedInitialLocationID != initialLocation.id {
@@ -598,20 +607,8 @@ struct HomeFolderBrowser: View {
         .onChange(of: model.revision) { _, _ in
             refreshMacSearchContext()
         }
-        .task(id: directSongsKey) { [key = directSongsKey] in
-            await refreshDirectSongIDs(key)
-        }
-        .sheet(item: $albumMetadataSelection) { batch in
-            AlbumMetadataView(songs: batch.songs)
-        }
         #else
         folderList
-            .task(id: directSongsKey) { [key = directSongsKey] in
-                await refreshDirectSongIDs(key)
-            }
-            .sheet(item: $albumMetadataSelection) { batch in
-                AlbumMetadataView(songs: batch.songs)
-            }
         #endif
     }
 
