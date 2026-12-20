@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Sofort abspielen";
 "home_freeform_tap_openDetail" = "Sammlung öffnen";
 "home_freeform_tag_language" = "Sprache";
-"home_freeform_tag_mood" = "Stimmung";
+"home_freeform_tag_mood" = "Eigene Tags";
 "home_freeform_tag_decade" = "Jahrzehnt";
 "home_freeform_entry_kind_presetRule" = "Vorlage";
 "home_freeform_entry_kind_customRule" = "Eigener Filter";
 "home_freeform_entry_kind_genre" = "Musikrichtung";
 "home_freeform_entry_kind_language" = "Sprache";
-"home_freeform_entry_kind_mood" = "Stimmung";
+"home_freeform_entry_kind_mood" = "Eigene Tags";
 "home_freeform_entry_kind_decade" = "Jahrzehnt";
 "home_freeform_entry_kind_playlist" = "Wiedergabeliste";
 "home_freeform_entry_kind_smartPlaylist" = "Intelligente Liste";

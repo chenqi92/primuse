@@ -101,7 +101,7 @@ enum LibraryDisplayConfiguration {
     static let sectionOrderKey = LibrarySectionLayoutPolicy.orderKey
     static let hiddenSectionsKey = LibrarySectionLayoutPolicy.hiddenKey
 
-    /// 资料库先是藏品本身;智能推荐与听歌统计排在最后,默认还收起来。
+    /// 资料库先是藏品本身，智能推荐与听歌统计排在最后。
     static let defaultSectionOrder: [LibrarySection] = [
         .favorites,
         .songs,
@@ -120,16 +120,7 @@ enum LibraryDisplayConfiguration {
         .statistics,
     ]
 
-    /// 没设过显隐时收起来的分类。推荐与排行、统计在首页都有自己的区块;Mac 首页没有
-    /// 统计入口,侧栏那一行就留着。播客要订阅了才有内容,用的人打开。环境音第一次识别到
-    /// 内容时亮出来一次(`revealAmbientIfNeeded`)。
-    static var defaultHiddenSections: Set<LibrarySection> {
-        #if os(macOS)
-        [.recommendations, .podcasts, .ambient]
-        #else
-        [.recommendations, .statistics, .podcasts, .ambient]
-        #endif
-    }
+    static let defaultHiddenSections: Set<LibrarySection> = [.recommendations, .podcasts, .ambient]
 
     /// 播客分类上线时已经存过显隐的人:补进隐藏集合一次,别凭空多出一行。
     static let podcastsDefaultHiddenMigrationKey = "primuse.library.podcastsDefaultHidden.v1"

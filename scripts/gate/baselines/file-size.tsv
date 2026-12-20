@@ -83,7 +83,7 @@ Primuse/Views/Library/AlbumDetailView.swift	1625
 Primuse/Views/Library/AlbumGridView.swift	1115
 Primuse/Views/Library/ArtistDetailView.swift	1243
 Primuse/Views/Library/LibraryInsightCard.swift	1011
-Primuse/Views/Library/LibraryView.swift	2432
+Primuse/Views/Library/LibraryView.swift	2422
 Primuse/Views/Library/LyricsEditorView.swift	3952
 Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	3300
@@ -123,7 +123,7 @@ Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5411
 Primuse/Views/Settings/AISettingsView.swift	2588
 Primuse/Views/Settings/DuplicateSongsView.swift	1779
-Primuse/Views/Settings/ListeningStatsChartsView.swift	1077
+Primuse/Views/Settings/ListeningStatsChartsView.swift	1056
 Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2454
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1221
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207

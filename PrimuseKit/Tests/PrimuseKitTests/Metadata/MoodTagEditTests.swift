@@ -3,6 +3,14 @@ import Testing
 @testable import PrimuseKit
 
 struct MoodTagEditTests {
+    @Test func pickingTagsKeepsFirstSpellingAndCanToggleValuesOff() {
+        let values: [String?] = [nil, "Calm；Live, Acoustic", "ＣＡＬＭ; energetic; Night"]
+        #expect(MoodTagEdit.suggestions(in: values, limit: 3) == ["Calm", "Live, Acoustic", "energetic"])
+        #expect(MoodTagEdit.toggling("Energetic", in: "") == "Energetic")
+        #expect(MoodTagEdit.toggling("Calm", in: "calm；Live") == "Live")
+        #expect(MoodTagEdit.toggling("Live", in: "Live") == "")
+    }
+
     @Test func addKeepsExistingValuesAndSkipsDuplicates() {
         #expect(MoodTagEdit.add.applied("Rainy Night", to: nil) == "Rainy Night")
         #expect(MoodTagEdit.add.applied("Rainy Night; Road Trip", to: "Calm") == "Calm; Rainy Night; Road Trip")

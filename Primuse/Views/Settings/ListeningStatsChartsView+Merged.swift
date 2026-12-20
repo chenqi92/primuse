@@ -2,9 +2,7 @@ import SwiftUI
 import PrimuseKit
 
 extension ListeningStatsChartsView {
-    /// 上一个同长度范围（本周对上周），用来算「比上期多了几次」。「全部」没有上一期。
-    /// 原先是 `ListeningStatsChartsView.swift` 里的私有函数，合并统计也要用它定服务端播放要转多远，
-    /// 内容原样搬出来。
+    /// Compare equal portions of adjacent periods in local time, including days with clock changes.
     nonisolated static func statsPreviousRangeInterval(
         range: PlayHistoryStore.Range,
         now: Date,
@@ -12,14 +10,18 @@ extension ListeningStatsChartsView {
         calendar: Calendar
     ) -> DateInterval? {
         let component: Calendar.Component
+        let shift: Int
         switch range {
-        case .week: component = .weekOfYear
-        case .month: component = .month
-        case .year: component = .year
+        case .week: (component, shift) = (.weekOfYear, -1)
+        case .month: (component, shift) = (.month, -1)
+        case .year: (component, shift) = (.year, -1)
+        case .last7Days, .last30Days, .last90Days:
+            guard let days = range.rollingDays else { return nil }
+            (component, shift) = (.day, -days)
         case .all: return nil
         }
-        guard let start = calendar.date(byAdding: component, value: -1, to: currentStart),
-              let end = calendar.date(byAdding: component, value: -1, to: now) else {
+        guard let start = calendar.date(byAdding: component, value: shift, to: currentStart),
+              let end = calendar.date(byAdding: component, value: shift, to: now) else {
             return nil
         }
         return DateInterval(start: start, end: end)

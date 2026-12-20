@@ -4045,6 +4045,9 @@
 "stats_range_all" = "Wszystko";
 "stats_range_month" = "W tym miesiącu";
 "stats_range_subtitle_format" = "%1$@ — Dzisiaj · %2$d dni";
+"stats_range_last_7" = "Ostatnie 7 dni";
+"stats_range_last_30" = "Ostatnie 30 dni";
+"stats_range_last_90" = "Ostatnie 90 dni";
 "stats_range_week" = "W tym tygodniu";
 "stats_range_year" = "W tym roku";
 "stats_rank_albums" = "Albumy";
@@ -5242,7 +5245,6 @@
 "batch_edit_mood_replace" = "Zastąp";
 "batch_edit_mood_add_prompt" = "Tagi do dodania, oddzielone średnikami";
 "batch_edit_mood_remove_prompt" = "Tagi do usunięcia, oddzielone średnikami";
-"batch_edit_mood_hint" = "Nastrój może służyć jako własne tagi: dodaj lub usuń tag w zaznaczonych utworach bez zmiany ich innych tagów, a potem filtruj po nastroju w inteligentnych playlistach. Zapis do plików lub tylko w Primuse zależy od ustawienia miejsca zapisu tagów.";
 "batch_edit_mixed_values_format" = "Różnych wartości: %lld";
 "batch_edit_value_empty" = "Puste";
 "batch_edit_value_cleared" = "Wyczyszczone";
@@ -6707,6 +6709,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Ranking według";
 "stats_top_header" = "Najczęściej słuchane";
+"stats_previous_period" = "poprzedni okres";
 "stats_previous_week" = "w zeszłym tygodniu";
 "stats_previous_month" = "w zeszłym miesiącu";
 "stats_previous_year" = "w zeszłym roku";
@@ -7815,7 +7818,7 @@
 "lyrics_comment_save_failed" = "Nie można otworzyć komentarzy. Spróbuj ponownie.";
 
 "genre_split_title" = "Dzielenie gatunków";
-"genre_split_footer" = "Domyślnie gatunki są dzielone na średnikach. W tagach ID3, np. w plikach MP3, ukośnik zwyczajowo też jest separatorem, ale nazwy, które same go zawierają, jak „R&B/Soul” czy „Hip-Hop/Rap”, pozostają w całości. Włącz dzielenie na ukośnikach, aby dzielić na każdym. Nastroje w inteligentnych playlistach też są dzielone na średnikach i na włączonych tu znakach. Dotyczy to tylko przeglądania; tagi w plikach nie są zmieniane.";
+"genre_split_footer" = "Domyślnie gatunki są dzielone na średnikach. W tagach ID3, np. w plikach MP3, ukośnik zwyczajowo też jest separatorem, ale nazwy, które same go zawierają, jak „R&B/Soul” czy „Hip-Hop/Rap”, pozostają w całości. Włącz dzielenie na ukośnikach, aby dzielić na każdym. Własne tagi w inteligentnych playlistach też są dzielone na średnikach i na włączonych tu znakach. Dotyczy to tylko przeglądania; tagi w plikach nie są zmieniane.";
 "genre_split_slash" = "Dziel gatunki na ukośnikach";
 "genre_split_comma" = "Dziel gatunki na przecinkach";
 "genre_split_bar" = "Dziel gatunki na pionowych kreskach i ukośnikach wstecznych";
@@ -8592,7 +8595,7 @@
 "podcast_keep_latest_confirm_keep" = "Zachowaj";
 "smart_field_albumArtist" = "Wykonawca albumu";
 "smart_field_composer" = "Kompozytor";
-"smart_field_mood" = "Nastrój";
+"smart_field_mood" = "Własne tagi";
 "smart_field_language" = "Język";
 "smart_field_comment" = "Komentarz";
 "smart_field_discNumber" = "Numer płyty";
@@ -8605,7 +8608,7 @@
 "smart_value_favorite_yes" = "Polubione";
 "smart_value_favorite_no" = "Niepolubione";
 "tag_editor_comment" = "Komentarz";
-"tag_editor_mood" = "Nastrój";
+"tag_editor_mood" = "Własne tagi";
 "tag_editor_language" = "Język";
 "tag_editor_composer" = "Kompozytor";
 "tag_editor_bpm" = "BPM";

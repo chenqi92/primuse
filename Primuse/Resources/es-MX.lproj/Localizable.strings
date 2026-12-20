@@ -4045,6 +4045,9 @@
 "stats_range_all" = "Todos";
 "stats_range_month" = "Este mes";
 "stats_range_subtitle_format" = "%1$@ — Hoy · %2$d días";
+"stats_range_last_7" = "Últimos 7 días";
+"stats_range_last_30" = "Últimos 30 días";
+"stats_range_last_90" = "Últimos 90 días";
 "stats_range_week" = "Esta semana";
 "stats_range_year" = "Este año";
 "stats_rank_albums" = "Álbumes";
@@ -5242,7 +5245,6 @@
 "batch_edit_mood_replace" = "Reemplazar";
 "batch_edit_mood_add_prompt" = "Etiquetas para agregar, separadas por punto y coma";
 "batch_edit_mood_remove_prompt" = "Etiquetas para quitar, separadas por punto y coma";
-"batch_edit_mood_hint" = "El estado de ánimo sirve como etiquetas propias: agrega o quita una etiqueta en las canciones seleccionadas sin tocar sus otras etiquetas y filtra por estado de ánimo en las listas inteligentes. Si se guarda en los archivos o solo en Primuse depende de la ubicación de guardado de etiquetas.";
 "batch_edit_mixed_values_format" = "%lld valores distintos";
 "batch_edit_value_empty" = "Vacío";
 "batch_edit_value_cleared" = "Borrado";
@@ -6707,6 +6709,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Clasificar por";
 "stats_top_header" = "Lo más escuchado";
+"stats_previous_period" = "periodo anterior";
 "stats_previous_week" = "la semana pasada";
 "stats_previous_month" = "el mes pasado";
 "stats_previous_year" = "el año pasado";
@@ -7815,7 +7818,7 @@
 "lyrics_comment_save_failed" = "No se pudo acceder a tus comentarios. Inténtalo de nuevo.";
 
 "genre_split_title" = "División de géneros";
-"genre_split_footer" = "De forma predeterminada, los géneros se dividen en los puntos y coma. En las etiquetas ID3, como las de MP3, las barras también se tratan como separadores, como es costumbre, pero los nombres que ya llevan una barra, como “R&B/Soul” o “Hip-Hop/Rap”, se mantienen completos. Activa la división por barras para dividir en todas. Los estados de ánimo en las listas de reproducción inteligentes también se dividen en los puntos y coma y en los símbolos que actives aquí. Solo afecta la exploración; las etiquetas de tus archivos no cambian.";
+"genre_split_footer" = "De forma predeterminada, los géneros se dividen en los puntos y coma. En las etiquetas ID3, como las de MP3, las barras también se tratan como separadores, como es costumbre, pero los nombres que ya llevan una barra, como “R&B/Soul” o “Hip-Hop/Rap”, se mantienen completos. Activa la división por barras para dividir en todas. Las etiquetas personalizadas en las listas de reproducción inteligentes también se dividen en los puntos y coma y en los símbolos que actives aquí. Solo afecta la exploración; las etiquetas de tus archivos no cambian.";
 "genre_split_slash" = "Dividir géneros en las barras";
 "genre_split_comma" = "Dividir géneros en las comas";
 "genre_split_bar" = "Dividir géneros en las barras verticales e invertidas";
@@ -8592,7 +8595,7 @@
 "podcast_keep_latest_confirm_keep" = "Conservar";
 "smart_field_albumArtist" = "Artista del álbum";
 "smart_field_composer" = "Compositor";
-"smart_field_mood" = "Estado de ánimo";
+"smart_field_mood" = "Etiquetas personalizadas";
 "smart_field_language" = "Idioma";
 "smart_field_comment" = "Comentario";
 "smart_field_discNumber" = "Número de disco";
@@ -8605,7 +8608,7 @@
 "smart_value_favorite_yes" = "Me gusta";
 "smart_value_favorite_no" = "Sin Me gusta";
 "tag_editor_comment" = "Comentario";
-"tag_editor_mood" = "Estado de ánimo";
+"tag_editor_mood" = "Etiquetas personalizadas";
 "tag_editor_language" = "Idioma";
 "tag_editor_composer" = "Compositor";
 "tag_editor_bpm" = "BPM";

@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Play Right Away";
 "home_freeform_tap_openDetail" = "Open Collection";
 "home_freeform_tag_language" = "Song Language";
-"home_freeform_tag_mood" = "Listening Mood";
+"home_freeform_tag_mood" = "Custom Tags";
 "home_freeform_tag_decade" = "Release Era";
 "home_freeform_entry_kind_presetRule" = "Preset Category";
 "home_freeform_entry_kind_customRule" = "Custom Filter";
 "home_freeform_entry_kind_genre" = "Music Genre";
 "home_freeform_entry_kind_language" = "Song Language";
-"home_freeform_entry_kind_mood" = "Listening Mood";
+"home_freeform_entry_kind_mood" = "Custom Tags";
 "home_freeform_entry_kind_decade" = "Release Era";
 "home_freeform_entry_kind_playlist" = "User Playlist";
 "home_freeform_entry_kind_smartPlaylist" = "Smart Playlist";

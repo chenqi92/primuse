@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "तुरंत चलाएँ";
 "home_freeform_tap_openDetail" = "संग्रह खोलें";
 "home_freeform_tag_language" = "भाषा";
-"home_freeform_tag_mood" = "मूड";
+"home_freeform_tag_mood" = "कस्टम टैग";
 "home_freeform_tag_decade" = "दशक";
 "home_freeform_entry_kind_presetRule" = "त्वरित श्रेणी";
 "home_freeform_entry_kind_customRule" = "कस्टम फ़िल्टर";
 "home_freeform_entry_kind_genre" = "शैली";
 "home_freeform_entry_kind_language" = "भाषा";
-"home_freeform_entry_kind_mood" = "मूड";
+"home_freeform_entry_kind_mood" = "कस्टम टैग";
 "home_freeform_entry_kind_decade" = "दशक";
 "home_freeform_entry_kind_playlist" = "प्लेलिस्ट";
 "home_freeform_entry_kind_smartPlaylist" = "स्मार्ट प्लेलिस्ट";

@@ -30,6 +30,27 @@ public enum MoodTagEdit: String, CaseIterable, Identifiable, Sendable {
         return result.isEmpty ? nil : result.joined(separator: "; ")
     }
 
+    public static func toggling(_ tag: String, in text: String) -> String {
+        let removed = Self.remove.applied(tag, to: text)
+        if removed != text { return removed ?? "" }
+        return Self.add.applied(tag, to: text) ?? ""
+    }
+
+    /// Keep the spelling of the first occurrence and stop reading as soon as the row is full.
+    public static func suggestions(in values: some Sequence<String?>, limit: Int = 24) -> [String] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        for value in values {
+            for name in GenreTagValues.names(in: value)
+            where seen.insert(LibraryGenreIndexBuilder.normalizedID(for: name)).inserted {
+                result.append(name)
+                if result.count == limit { return result }
+            }
+        }
+        return result
+    }
+
     /// 选了「加上」「去掉」却没填值时什么也不改。
     public func changesNothing(_ entered: String) -> Bool {
         self != .replace && GenreTagValues.names(in: entered).isEmpty

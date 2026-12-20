@@ -4045,6 +4045,9 @@
 "stats_range_all" = "सभी";
 "stats_range_month" = "इस महीने";
 "stats_range_subtitle_format" = "%1$@ — आज · %2$d दिन";
+"stats_range_last_7" = "पिछले 7 दिन";
+"stats_range_last_30" = "पिछले 30 दिन";
+"stats_range_last_90" = "पिछले 90 दिन";
 "stats_range_week" = "इस सप्ताह";
 "stats_range_year" = "इस वर्ष";
 "stats_rank_albums" = "एल्बम";
@@ -5242,7 +5245,6 @@
 "batch_edit_mood_replace" = "बदलें";
 "batch_edit_mood_add_prompt" = "जोड़ने वाले टैग, सेमीकोलन से अलग करें";
 "batch_edit_mood_remove_prompt" = "हटाने वाले टैग, सेमीकोलन से अलग करें";
-"batch_edit_mood_hint" = "मूड को अपने टैग की तरह इस्तेमाल करें: चुने हुए गानों में कोई टैग जोड़ें या हटाएँ, बाकी टैग वैसे ही रहेंगे, फिर स्मार्ट प्लेलिस्ट में मूड से छाँटें। यह फ़ाइलों में लिखा जाए या सिर्फ़ Primuse में रहे, यह टैग सेव करने की जगह वाली सेटिंग पर निर्भर है।";
 "batch_edit_mixed_values_format" = "%lld अलग मान";
 "batch_edit_value_empty" = "खाली";
 "batch_edit_value_cleared" = "हटाया गया";
@@ -6707,6 +6709,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "रैंक द्वारा";
 "stats_top_header" = "शीर्ष";
+"stats_previous_period" = "पिछली अवधि";
 "stats_previous_week" = "पिछले सप्ताह";
 "stats_previous_month" = "पिछले महीने";
 "stats_previous_year" = "पिछले वर्ष";
@@ -7815,7 +7818,7 @@
 "lyrics_comment_save_failed" = "टिप्पणियाँ खोली नहीं जा सकीं। फिर कोशिश करें।";
 
 "genre_split_title" = "शैली विभाजन";
-"genre_split_footer" = "डिफ़ॉल्ट रूप से शैलियाँ अर्धविराम पर अलग होती हैं। MP3 जैसे ID3 टैग में स्लैश को भी परंपरा के अनुसार विभाजक माना जाता है, लेकिन “R&B/Soul” और “Hip-Hop/Rap” जैसे नाम, जिनमें स्लैश खुद शामिल है, पूरे रहते हैं। हर स्लैश पर अलग करने के लिए स्लैश से विभाजन चालू करें। स्मार्ट प्लेलिस्ट में मूड भी अर्धविराम पर और यहाँ चालू किए गए चिह्नों पर अलग होते हैं। यह केवल ब्राउज़िंग को प्रभावित करता है; आपकी फ़ाइलों के टैग नहीं बदलते।";
+"genre_split_footer" = "डिफ़ॉल्ट रूप से शैलियाँ अर्धविराम पर अलग होती हैं। MP3 जैसे ID3 टैग में स्लैश को भी परंपरा के अनुसार विभाजक माना जाता है, लेकिन “R&B/Soul” और “Hip-Hop/Rap” जैसे नाम, जिनमें स्लैश खुद शामिल है, पूरे रहते हैं। हर स्लैश पर अलग करने के लिए स्लैश से विभाजन चालू करें। स्मार्ट प्लेलिस्ट में कस्टम टैग भी अर्धविराम पर और यहाँ चालू किए गए चिह्नों पर अलग होते हैं। यह केवल ब्राउज़िंग को प्रभावित करता है; आपकी फ़ाइलों के टैग नहीं बदलते।";
 "genre_split_slash" = "स्लैश पर शैलियाँ अलग करें";
 "genre_split_comma" = "अल्पविराम पर शैलियाँ अलग करें";
 "genre_split_bar" = "खड़ी रेखा और बैकस्लैश पर शैलियाँ अलग करें";
@@ -8592,7 +8595,7 @@
 "podcast_keep_latest_confirm_keep" = "रखें";
 "smart_field_albumArtist" = "एल्बम कलाकार";
 "smart_field_composer" = "संगीतकार";
-"smart_field_mood" = "मूड";
+"smart_field_mood" = "कस्टम टैग";
 "smart_field_language" = "भाषा";
 "smart_field_comment" = "टिप्पणी";
 "smart_field_discNumber" = "डिस्क संख्या";
@@ -8605,7 +8608,7 @@
 "smart_value_favorite_yes" = "पसंद किया गया";
 "smart_value_favorite_no" = "पसंद नहीं किया गया";
 "tag_editor_comment" = "टिप्पणी";
-"tag_editor_mood" = "मूड";
+"tag_editor_mood" = "कस्टम टैग";
 "tag_editor_language" = "भाषा";
 "tag_editor_composer" = "संगीतकार";
 "tag_editor_bpm" = "BPM";

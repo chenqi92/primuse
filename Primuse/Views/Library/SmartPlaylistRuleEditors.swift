@@ -350,6 +350,7 @@ private struct MacSmartRuleRow: View {
             .buttonStyle(.plain)
 
             macValueControl
+            if rule.field == .mood { CustomTagRuleMenu(value: $rule.value) }
 
             Button(action: onDelete) {
                 Image(systemName: "xmark")
@@ -462,7 +463,14 @@ private struct SmartPlaylistRuleEditorRow: View {
             }
 
             // 下行: 值输入。统一圆角容器, 内部按字段类型变形。
-            valueInput
+            if rule.field == .mood {
+                HStack {
+                    valueInput
+                    CustomTagRuleMenu(value: $rule.value)
+                }
+            } else {
+                valueInput
+            }
         }
         .padding(.vertical, 6)
     }
@@ -583,7 +591,7 @@ private extension SmartPlaylistField {
         case .albumArtist: "person.2.fill"
         case .composer: "music.quarternote.3"
         case .genre: "guitars"
-        case .mood: "face.smiling"
+        case .mood: "tag"
         case .language: "globe"
         case .comment: "text.bubble"
         case .year: "calendar"
@@ -807,4 +815,37 @@ private func pickerLabel(systemImage: String, text: String) -> some View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(primuseRuleBoxBackground())
+}
+
+private struct CustomTagRuleMenu: View {
+    @Binding var value: String
+    @Environment(MusicLibrary.self) private var library: MusicLibrary?
+    @State private var tags: [String] = []
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if !tags.isEmpty {
+                Menu {
+                    ForEach(tags, id: \.self) { tag in
+                        Button { value = tag } label: { Text(verbatim: tag) }
+                    }
+                } label: {
+                    Label("smart_field_mood", systemImage: "tag")
+                        .labelStyle(.iconOnly)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #endif
+                }
+                .fixedSize()
+            }
+        }
+        .task {
+            guard let reader = await library?.catalogReaderCaughtUp(),
+                  let candidates = try? await reader.read({ try $0.customTagSuggestions() }),
+                  !Task.isCancelled else { return }
+            tags = MoodTagEdit.suggestions(in: candidates.lazy.flatMap {
+                MoodTagValues.browseNames(in: $0)
+            }.map { Optional($0) })
+        }
+    }
 }

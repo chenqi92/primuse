@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "تشغيل فوري";
 "home_freeform_tap_openDetail" = "فتح المجموعة";
 "home_freeform_tag_language" = "اللغة";
-"home_freeform_tag_mood" = "المزاج";
+"home_freeform_tag_mood" = "وسوم مخصصة";
 "home_freeform_tag_decade" = "العقد";
 "home_freeform_entry_kind_presetRule" = "فئة سريعة";
 "home_freeform_entry_kind_customRule" = "تصفية مخصصة";
 "home_freeform_entry_kind_genre" = "النوع الموسيقي";
 "home_freeform_entry_kind_language" = "اللغة";
-"home_freeform_entry_kind_mood" = "المزاج";
+"home_freeform_entry_kind_mood" = "وسوم مخصصة";
 "home_freeform_entry_kind_decade" = "العقد";
 "home_freeform_entry_kind_playlist" = "قائمة تشغيل";
 "home_freeform_entry_kind_smartPlaylist" = "قائمة ذكية";

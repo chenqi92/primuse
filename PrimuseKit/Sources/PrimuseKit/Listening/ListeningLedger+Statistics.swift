@@ -54,6 +54,8 @@ extension ListeningLedger {
         public let albums: [HomeListeningRank]
         public let spokenWordSeconds: Double
         public let uniqueArtists: Int
+        public let genres: [ListeningStatsBreakdown.GenreShare]
+        public let streak: ListeningStatsBreakdown.Streak
         public let uniqueAlbums: Int
         public let topFiveArtistShare: Double
         public let discoveries: Int?
@@ -129,13 +131,27 @@ extension ListeningLedger {
         displayYear: Int? = nil, previous: DateInterval? = nil,
         configuration: ArtistNameConfiguration = .defaultValue, limit: Int = 20
     ) throws -> Statistics {
+        try statistics(
+            interval: period.interval(now: now, calendar: calendar), calendar: calendar,
+            displayYear: displayYear, previous: previous, configuration: configuration, limit: limit)
+    }
+
+    /// The report and charts share one calendar interval. Only all-time totals include undated plays.
+    public func statistics(
+        interval: DateInterval, calendar: Calendar, displayYear: Int? = nil, previous: DateInterval? = nil,
+        configuration: ArtistNameConfiguration = .defaultValue, limit: Int = 20, includeChartBreakdown: Bool = true
+    ) throws -> Statistics {
         try database.write { db in
             try Self.ensureCalendar(db, calendar)
             defer { Self.discardScope(db) }
-            let all = period == .all
-            let interval = period.interval(now: now, calendar: calendar)
+            let all = interval.start == .distantPast
+            let now = interval.end
             try Self.scope(db, interval: interval, all: all)
             let events = try Self.activities(db, through: now, calendar: calendar)
+            let genres = includeChartBreakdown ? try Self.genreSharesInScope(db) : []
+            let streak = includeChartBreakdown
+                ? ListeningStatsBreakdown.streak(playDates: events.lazy.map(\.date), now: now, calendar: calendar)
+                : .init(current: 0, longest: 0)
             let timeline = ListeningActivityTimeline(
                 events: events, selectedStart: all ? nil : interval.start,
                 displayYear: displayYear, now: now, calendar: calendar)
@@ -184,10 +200,53 @@ extension ListeningLedger {
             return Statistics(
                 hasHistory: hasHistory, summary: summary, timeline: timeline, previous: previousCount,
                 heavyRotation: repeated, songs: songs, artists: artists, albums: albums, spokenWordSeconds: spoken,
-                uniqueArtists: artistCount, uniqueAlbums: albumCount,
+                uniqueArtists: artistCount, genres: genres, streak: streak, uniqueAlbums: albumCount,
                 topFiveArtistShare: Double(topPlays) / Double(max(1, artistPlays)),
                 discoveries: discoveries, years: years.sorted(by: >))
         }
+    }
+
+    /// Count one primary genre per play. Keep spellings and counts in SQLite so a large
+    /// collection of distinct tags never becomes a dictionary of every track in the app.
+    private static func genreSharesInScope(_ db: Database) throws -> [ListeningStatsBreakdown.GenreShare] {
+        try db.execute(sql: """
+            CREATE TEMP TABLE chartGenre(
+                key TEXT, name TEXT, plays INTEGER, firstID INTEGER, PRIMARY KEY(key,name)
+            ) WITHOUT ROWID
+            """)
+        defer { try? db.execute(sql: "DROP TABLE temp.chartGenre") }
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT c.genre, sum(s.plays), min(c.id)
+            FROM rankScope s JOIN listenCopy c ON c.id=s.copyID
+            WHERE c.genre IS NOT NULL AND s.plays>0 GROUP BY c.genre
+            """)
+        let add = try db.makeStatement(sql: """
+            INSERT INTO chartGenre VALUES (?,?,?,?)
+            ON CONFLICT(key,name) DO UPDATE SET plays=plays+excluded.plays, firstID=min(firstID,excluded.firstID)
+            """)
+        while let row = try rows.next() {
+            try Task.checkCancellation()
+            guard let name = GenreTagValues.names(in: row[0]).first else { continue }
+            let key = LibraryGenreIndexBuilder.normalizedID(for: name)
+            guard !key.isEmpty else { continue }
+            try add.execute(arguments: [key, name, row[1] as Int, row[2] as Int64])
+        }
+        let top = try Row.fetchAll(db, sql: """
+            WITH spellings AS (
+                SELECT name, sum(plays) OVER (PARTITION BY key) AS n,
+                       min(firstID) OVER (PARTITION BY key) AS firstID,
+                       row_number() OVER (PARTITION BY key ORDER BY plays DESC, name) AS preferred
+                FROM chartGenre
+            )
+            SELECT name, n, sum(n) OVER () AS total FROM spellings WHERE preferred=1
+            ORDER BY n DESC, firstID LIMIT 6
+            """)
+        var shares = top.map { ListeningStatsBreakdown.GenreShare(name: $0[0], plays: $0[1]) }
+        let remainder = (top.first?[2] as Int? ?? 0) - shares.reduce(0) { $0 + $1.plays }
+        if remainder > 0, let sixth = shares.popLast() {
+            shares.append(.init(name: nil, plays: sixth.plays + remainder))
+        }
+        return shares
     }
 
     /// Unusually diverse histories can overflow the bounded streaming counters.

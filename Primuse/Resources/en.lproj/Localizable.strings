@@ -1249,6 +1249,9 @@
 // MARK: - Listening Stats
 "stats_title" = "Listening Stats";
 "stats_range" = "Range";
+"stats_range_last_7" = "Last 7 Days";
+"stats_range_last_30" = "Last 30 Days";
+"stats_range_last_90" = "Last 90 Days";
 "stats_range_week" = "This Week";
 "stats_range_month" = "This Month";
 "stats_range_year" = "This Year";
@@ -5105,7 +5108,6 @@
 "batch_edit_mood_replace" = "Replace";
 "batch_edit_mood_add_prompt" = "Tags to add, separated by semicolons";
 "batch_edit_mood_remove_prompt" = "Tags to remove, separated by semicolons";
-"batch_edit_mood_hint" = "Mood works as custom tags: add or remove a tag on the selected songs without touching their other tags, then filter by Mood in Smart Playlists. Whether it goes into the files or stays in Primuse follows your tag save location setting.";
 "batch_edit_mixed_values_format" = "%lld different values";
 "batch_edit_value_empty" = "Empty";
 "batch_edit_value_cleared" = "Cleared";
@@ -6569,6 +6571,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Rank by";
 "stats_top_header" = "Top";
+"stats_previous_period" = "previous period";
 "stats_previous_week" = "last week";
 "stats_previous_month" = "last month";
 "stats_previous_year" = "last year";
@@ -7677,7 +7680,7 @@
 "lyrics_comment_save_failed" = "Couldn’t access your comments. Please try again.";
 
 "genre_split_title" = "Genre Splitting";
-"genre_split_footer" = "By default, genres are split at semicolons. In MP3 and other ID3 tags, slashes are customarily treated as separators too, while names that contain a slash themselves, such as “R&B/Soul” and “Hip-Hop/Rap”, stay whole. Turn on slash splitting to split at every slash. Moods in smart playlists are split at semicolons too, and at the symbols you turn on here. This only affects browsing; tags in your files are not changed.";
+"genre_split_footer" = "By default, genres are split at semicolons. In MP3 and other ID3 tags, slashes are customarily treated as separators too, while names that contain a slash themselves, such as “R&B/Soul” and “Hip-Hop/Rap”, stay whole. Turn on slash splitting to split at every slash. Custom tags in smart playlists are split at semicolons too, and at the symbols you turn on here. This only affects browsing; tags in your files are not changed.";
 "genre_split_slash" = "Split Genres at Slashes";
 "genre_split_comma" = "Split Genres at Commas";
 "genre_split_bar" = "Split Genres at Vertical Bars and Backslashes";
@@ -8454,7 +8457,7 @@
 "podcast_keep_latest_confirm_keep" = "Keep";
 "smart_field_albumArtist" = "Album Artist";
 "smart_field_composer" = "Composer";
-"smart_field_mood" = "Mood";
+"smart_field_mood" = "Custom Tags";
 "smart_field_language" = "Language";
 "smart_field_comment" = "Comment";
 "smart_field_discNumber" = "Disc Number";
@@ -8467,7 +8470,7 @@
 "smart_value_favorite_yes" = "Liked";
 "smart_value_favorite_no" = "Not Liked";
 "tag_editor_comment" = "Comment";
-"tag_editor_mood" = "Mood";
+"tag_editor_mood" = "Custom Tags";
 "tag_editor_language" = "Language";
 "tag_editor_composer" = "Composer";
 "tag_editor_bpm" = "BPM";

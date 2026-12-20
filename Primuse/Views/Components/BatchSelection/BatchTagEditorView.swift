@@ -99,7 +99,7 @@ struct BatchTagEditorView: View {
                         fieldRow(field)
                     }
                     BatchMoodEditRow(isOn: $moodEnabled, edit: $moodEdit, text: $moodText,
-                                     summary: BatchMoodEditRow.summary(of: songs))
+                                     summary: BatchMoodEditRow.summary(of: songs)) { [songs] in MoodTagEdit.suggestions(in: songs.lazy.map(\.mood)) }
                 } header: {
                     Text(String(format: String(localized: "batch_edit_songs_count_format"), songs.count))
                 } footer: {

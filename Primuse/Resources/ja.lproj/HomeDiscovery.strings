@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "すぐ再生";
 "home_freeform_tap_openDetail" = "一覧を開く";
 "home_freeform_tag_language" = "言語";
-"home_freeform_tag_mood" = "ムード";
+"home_freeform_tag_mood" = "カスタムタグ";
 "home_freeform_tag_decade" = "年代";
 "home_freeform_entry_kind_presetRule" = "プリセット分類";
 "home_freeform_entry_kind_customRule" = "カスタム条件";
 "home_freeform_entry_kind_genre" = "ジャンル";
 "home_freeform_entry_kind_language" = "言語";
-"home_freeform_entry_kind_mood" = "ムード";
+"home_freeform_entry_kind_mood" = "カスタムタグ";
 "home_freeform_entry_kind_decade" = "年代";
 "home_freeform_entry_kind_playlist" = "プレイリスト";
 "home_freeform_entry_kind_smartPlaylist" = "スマートリスト";

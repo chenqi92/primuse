@@ -44,6 +44,37 @@ extension LibraryCatalog {
     private static let extraLanguageKeyMarker = Data("\"language\":".utf8)
     private static let extraMoodKeyMarker = Data("\"mood\":".utf8)
 
+    /// 手改过的歌曲优先。两个窗口分别走手改索引和 rowid，避免每次打开编辑器遍历整个曲库。
+    public func customTagSuggestions(limit: Int = 24) throws -> [String] {
+        let cap = min(64, limit)
+        guard cap > 0 else { return [] }
+        return try reader.read { db in
+            let edited = LibraryCatalogSongFlags.userEdited
+            var seen = Set<String>()
+            var tags: [String] = []
+            for window in [
+                "SELECT rowid FROM song WHERE (flags & \(edited)) != 0 LIMIT 4096",
+                "SELECT rowid FROM song ORDER BY rowid DESC LIMIT 8192"
+            ] {
+                let rows = try Data.fetchCursor(db, sql: """
+                    SELECT s.extra FROM (\(window)) AS w JOIN song s ON s.rowid = w.rowid
+                    WHERE +s.kind = 0 AND +s.sourceKey IN (\(Self.enabledSourcesSQL))
+                      AND instr(s.extra, ?) > 0
+                    """, arguments: [Self.extraMoodKeyMarker])
+                while let data = try rows.next() {
+                    try Task.checkCancellation()
+                    let value = Self.decodeContentMetadata(from: data)?.mood
+                    for name in GenreTagValues.names(in: value)
+                    where seen.insert(LibraryGenreIndexBuilder.normalizedID(for: name)).inserted {
+                        tags.append(name)
+                        if tags.count == cap { return tags }
+                    }
+                }
+            }
+            return tags
+        }
+    }
+
     /// 快速探测当前曲库内是否存在写有 `language` 或 `mood` 辅助标签的曲目(单趟扫描最近窗口,省去双倍 I/O)。
     public func freeformHasAuxiliaryTags(probeWindow: Int = 16_000) throws -> (hasLanguage: Bool, hasMood: Bool) {
         try reader.read { db in
@@ -121,7 +152,7 @@ extension LibraryCatalog {
                     }
                 }
                 if let rawMood = meta.mood {
-                    for part in Self.splitAuxiliaryTagValues(rawMood) {
+                    for part in MoodTagValues.browseNames(in: rawMood) {
                         let key = part.lowercased()
                         if var entry = moodCounts[key] {
                             entry.count += 1
@@ -468,10 +499,10 @@ extension LibraryCatalog {
                 try Task.checkCancellation()
                 if let tag {
                     guard let metadata = Self.decodeContentMetadata(from: row[1]) else { continue }
-                    let raw = tag.field == .language ? metadata.language : metadata.mood
-                    guard let raw, Self.splitAuxiliaryTagValues(raw).contains(where: {
-                        $0.caseInsensitiveCompare(tag.value) == .orderedSame
-                    }) else { continue }
+                    let values = tag.field == .language
+                        ? Self.splitAuxiliaryTagValues(metadata.language ?? "")
+                        : MoodTagValues.browseNames(in: metadata.mood)
+                    guard values.contains(where: { $0.caseInsensitiveCompare(tag.value) == .orderedSame }) else { continue }
                 }
                 let id: String = row[0]
                 if !albums || seenAlbums.insert(id).inserted { ids.append(id) }
@@ -639,17 +670,15 @@ extension LibraryCatalog {
     ) -> Bool {
         let meta = extraBlob.flatMap(decodeContentMetadata(from:))
         func eval(_ rule: SmartPlaylistRule) -> Bool {
-            let candidate = (rule.field == .language ? meta?.language : meta?.mood) ?? ""
+            let values = rule.field == .language ? [meta?.language ?? ""] : MoodTagValues.browseNames(in: meta?.mood)
             let target = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
             switch rule.op {
-            case .contains:
-                return !target.isEmpty && candidate.localizedCaseInsensitiveContains(target)
-            case .notContains:
-                return target.isEmpty || !candidate.localizedCaseInsensitiveContains(target)
-            case .equals:
-                return candidate.caseInsensitiveCompare(target) == .orderedSame
-            case .notEquals:
-                return candidate.caseInsensitiveCompare(target) != .orderedSame
+            case .contains, .notContains:
+                let found = !target.isEmpty && values.contains { $0.localizedCaseInsensitiveContains(target) }
+                return rule.op == .contains ? found : !found
+            case .equals, .notEquals:
+                let found = values.isEmpty ? target.isEmpty : values.contains { $0.caseInsensitiveCompare(target) == .orderedSame }
+                return rule.op == .equals ? found : !found
             default:
                 return false
             }

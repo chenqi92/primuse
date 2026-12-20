@@ -673,39 +673,8 @@ extension PlayHistoryStore {
     // MARK: - 查询 / 聚合
 
     enum Range: String, CaseIterable, Identifiable, Sendable {
-        case week, month, year, all
+        case all, last7Days, last30Days, last90Days, week, month, year
         var id: String { rawValue }
-        var localizationKey: String {
-            switch self {
-            case .week: return "stats_range_week"
-            case .month: return "stats_range_month"
-            case .year: return "stats_range_year"
-            case .all: return "stats_range_all"
-            }
-        }
-        var calendarComponent: Calendar.Component? {
-            switch self {
-            case .week: return .weekOfYear
-            case .month: return .month
-            case .year: return .year
-            case .all: return nil
-            }
-        }
-
-        func startDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
-            let days: Int
-            switch self {
-            case .week: days = 7
-            case .month: days = 30
-            case .year: days = 365
-            case .all: return .distantPast
-            }
-            return calendar.date(byAdding: .day, value: -days, to: now) ?? now
-        }
-
-        func statisticsStartDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
-            ListeningCalendar.interval(component: calendarComponent, now: now, calendar: calendar).start
-        }
     }
 
     // Discovery uses these rolling windows for "not recently played". Calendar

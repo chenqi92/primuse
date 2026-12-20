@@ -7,6 +7,7 @@ public enum SongTagEditField: String, CaseIterable, Sendable {
     case album
     case albumArtist
     case genre
+    case mood
     case year
     case trackNumber
     case discNumber
@@ -184,6 +185,7 @@ public enum SongTagEditPolicy {
         case .albumArtist:
             return SongTagEditValue(text: song.albumArtistName, names: song.sourceAlbumArtistNames, modifiedAt: modifiedAt)
         case .genre: return SongTagEditValue(text: song.genre, modifiedAt: modifiedAt)
+        case .mood: return SongTagEditValue(text: song.mood, modifiedAt: modifiedAt)
         case .year: return SongTagEditValue(number: song.year, modifiedAt: modifiedAt)
         case .trackNumber: return SongTagEditValue(number: song.trackNumber, modifiedAt: modifiedAt)
         case .discNumber: return SongTagEditValue(number: song.discNumber, modifiedAt: modifiedAt)
@@ -349,6 +351,7 @@ public enum SongTagEditPolicy {
                 result.albumArtistName = value.text
                 result.sourceAlbumArtistNames = value.names
             case .genre: result.genre = value.text
+            case .mood: result.mood = value.text
             case .year: result.year = value.number
             case .trackNumber: result.trackNumber = value.number
             case .discNumber: result.discNumber = value.number

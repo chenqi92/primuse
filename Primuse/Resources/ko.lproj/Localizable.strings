@@ -1490,6 +1490,9 @@
 "dup_clean_failed_format" = "중복본 %d개를 삭제하지 못해 보관함에 유지했습니다";
 "stats_title" = "청취 통계";
 "stats_range" = "범위";
+"stats_range_last_7" = "최근 7일";
+"stats_range_last_30" = "최근 30일";
+"stats_range_last_90" = "최근 90일";
 "stats_range_week" = "이번 주";
 "stats_range_month" = "이번 달";
 "stats_range_year" = "올해";
@@ -5336,7 +5339,6 @@
 "batch_edit_mood_replace" = "바꾸기";
 "batch_edit_mood_add_prompt" = "추가할 태그, 세미콜론으로 구분";
 "batch_edit_mood_remove_prompt" = "제거할 태그, 세미콜론으로 구분";
-"batch_edit_mood_hint" = "분위기를 나만의 태그로 쓸 수 있습니다. 선택한 곡에 태그를 추가하거나 제거해도 다른 태그는 그대로이며, 스마트 재생 목록에서 분위기로 골라낼 수 있습니다. 파일에 쓸지 Primuse에만 저장할지는 태그 저장 위치 설정을 따릅니다.";
 "batch_edit_mixed_values_format" = "값 %lld개";
 "batch_edit_value_empty" = "비어 있음";
 "batch_edit_value_cleared" = "지움";
@@ -6801,6 +6803,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "정렬 기준";
 "stats_top_header" = "순위";
+"stats_previous_period" = "이전 기간";
 "stats_previous_week" = "지난주";
 "stats_previous_month" = "지난달";
 "stats_previous_year" = "작년";
@@ -7909,7 +7912,7 @@
 "lyrics_comment_save_failed" = "댓글에 접근할 수 없습니다. 다시 시도해 주세요.";
 
 "genre_split_title" = "장르 분리";
-"genre_split_footer" = "장르는 기본적으로 세미콜론에서 분리됩니다. MP3 같은 ID3 태그에서는 관례대로 슬래시도 구분자로 보지만, “R&B/Soul”, “Hip-Hop/Rap”처럼 이름에 슬래시가 들어간 장르는 그대로 둡니다. 슬래시로 분리를 켜면 모든 슬래시에서 분리합니다. 스마트 재생 목록의 분위기도 세미콜론과 여기서 켠 기호에서 분리됩니다. 탐색에만 영향을 주며 파일의 태그는 바뀌지 않습니다.";
+"genre_split_footer" = "장르는 기본적으로 세미콜론에서 분리됩니다. MP3 같은 ID3 태그에서는 관례대로 슬래시도 구분자로 보지만, “R&B/Soul”, “Hip-Hop/Rap”처럼 이름에 슬래시가 들어간 장르는 그대로 둡니다. 슬래시로 분리를 켜면 모든 슬래시에서 분리합니다. 스마트 재생 목록의 사용자 지정 태그도 세미콜론과 여기서 켠 기호에서 분리됩니다. 탐색에만 영향을 주며 파일의 태그는 바뀌지 않습니다.";
 "genre_split_slash" = "슬래시로 장르 분리";
 "genre_split_comma" = "쉼표로 장르 분리";
 "genre_split_bar" = "세로선과 백슬래시로 장르 분리";
@@ -8686,7 +8689,7 @@
 "podcast_keep_latest_confirm_keep" = "유지";
 "smart_field_albumArtist" = "앨범 아티스트";
 "smart_field_composer" = "작곡가";
-"smart_field_mood" = "분위기";
+"smart_field_mood" = "사용자 지정 태그";
 "smart_field_language" = "언어";
 "smart_field_comment" = "설명";
 "smart_field_discNumber" = "디스크 번호";
@@ -8699,7 +8702,7 @@
 "smart_value_favorite_yes" = "좋아요 표시됨";
 "smart_value_favorite_no" = "좋아요 표시 안 됨";
 "tag_editor_comment" = "설명";
-"tag_editor_mood" = "분위기";
+"tag_editor_mood" = "사용자 지정 태그";
 "tag_editor_language" = "언어";
 "tag_editor_composer" = "작곡가";
 "tag_editor_bpm" = "BPM";

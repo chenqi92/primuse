@@ -419,6 +419,22 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
         try assertRule(.equals, "", expected: ["none"])
     }
 
+    @Test func tagSuggestionsPreferEditsAndRespectSourceVisibility() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var edited = Song(id: "a", title: "A", fileFormat: .mp3, filePath: "/a.mp3", sourceID: "nas")
+        edited.mood = "Energetic; Live, Acoustic"
+        edited.userMetadataEditedAt = Date()
+        var fromFile = Song(id: "b", title: "B", fileFormat: .mp3, filePath: "/b.mp3", sourceID: "disk")
+        fromFile.mood = "energetic；Calm"
+        try catalog.apply(upserts: [edited, fromFile])
+        #expect(try catalog.customTagSuggestions(limit: 2) == ["Energetic", "Live, Acoustic"])
+        #expect(try catalog.customTagSuggestions() == ["Energetic", "Live, Acoustic", "Calm"])
+        #expect(try catalog.customTagSuggestions(limit: 0).isEmpty)
+        try catalog.setSourceEnabled(false, sourceID: "nas")
+        #expect(try catalog.customTagSuggestions() == ["energetic", "Calm"])
+    }
+
     @Test("Moods split at semicolons and the user's genre separators, without the genre slash convention")
     func moodNamesFollowTheGenreSeparators() {
         #expect(MoodTagValues.browseNames(in: nil).isEmpty)

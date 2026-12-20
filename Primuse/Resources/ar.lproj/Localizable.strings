@@ -4045,6 +4045,9 @@
 "stats_range_all" = "الكل";
 "stats_range_month" = "هذا الشهر";
 "stats_range_subtitle_format" = "%1$@ — اليوم · %2$d يوم";
+"stats_range_last_7" = "آخر 7 أيام";
+"stats_range_last_30" = "آخر 30 يومًا";
+"stats_range_last_90" = "آخر 90 يومًا";
 "stats_range_week" = "هذا الأسبوع";
 "stats_range_year" = "هذا العام";
 "stats_rank_albums" = "الالبومات";
@@ -5242,7 +5245,6 @@
 "batch_edit_mood_replace" = "استبدال";
 "batch_edit_mood_add_prompt" = "الوسوم المراد إضافتها، مفصولة بفاصلة منقوطة";
 "batch_edit_mood_remove_prompt" = "الوسوم المراد إزالتها، مفصولة بفاصلة منقوطة";
-"batch_edit_mood_hint" = "يمكن استخدام المزاج كوسوم خاصة بك: أضف وسمًا إلى الأغاني المحددة أو أزله دون المساس بوسومها الأخرى، ثم صفِّ حسب المزاج في قوائم التشغيل الذكية. الحفظ في الملفات أو في Primuse فقط يتبع إعداد مكان حفظ الوسوم.";
 "batch_edit_mixed_values_format" = "%lld قيم مختلفة";
 "batch_edit_value_empty" = "فارغ";
 "batch_edit_value_cleared" = "ممسوح";
@@ -6707,6 +6709,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "الترتيب حسب";
 "stats_top_header" = "الأكثر استماعًا";
+"stats_previous_period" = "الفترة السابقة";
 "stats_previous_week" = "الأسبوع الماضي";
 "stats_previous_month" = "الشهر الماضي";
 "stats_previous_year" = "العام الماضي";
@@ -7815,7 +7818,7 @@
 "lyrics_comment_save_failed" = "تعذّر الوصول إلى تعليقاتك. يُرجى المحاولة مجددًا.";
 
 "genre_split_title" = "تقسيم الأنواع الموسيقية";
-"genre_split_footer" = "تُقسَّم الأنواع افتراضيًا عند الفاصلة المنقوطة. وفي وسوم ID3 مثل ملفات MP3 تُعامَل الشرطة المائلة أيضًا كفاصل كما جرت العادة، بينما تبقى الأسماء التي تحتوي شرطة مائلة بذاتها مثل “R&B/Soul” و“Hip-Hop/Rap” كاملة. شغّل التقسيم عند الشرطة المائلة لتقسيمها كلها. وتُقسَّم الأمزجة في قوائم التشغيل الذكية عند الفاصلة المنقوطة أيضًا، وعند الرموز التي تشغّلها هنا. يؤثر هذا في التصفح فقط؛ ولا تتغير الوسوم في ملفاتك.";
+"genre_split_footer" = "تُقسَّم الأنواع افتراضيًا عند الفاصلة المنقوطة. وفي وسوم ID3 مثل ملفات MP3 تُعامَل الشرطة المائلة أيضًا كفاصل كما جرت العادة، بينما تبقى الأسماء التي تحتوي شرطة مائلة بذاتها مثل “R&B/Soul” و“Hip-Hop/Rap” كاملة. شغّل التقسيم عند الشرطة المائلة لتقسيمها كلها. وتُقسَّم الوسوم المخصصة في قوائم التشغيل الذكية عند الفاصلة المنقوطة أيضًا، وعند الرموز التي تشغّلها هنا. يؤثر هذا في التصفح فقط؛ ولا تتغير الوسوم في ملفاتك.";
 "genre_split_slash" = "تقسيم الأنواع عند الشرطة المائلة";
 "genre_split_comma" = "تقسيم الأنواع عند الفواصل";
 "genre_split_bar" = "تقسيم الأنواع عند الخط العمودي والشرطة المائلة العكسية";
@@ -8592,7 +8595,7 @@
 "podcast_keep_latest_confirm_keep" = "احتفاظ";
 "smart_field_albumArtist" = "فنان الألبوم";
 "smart_field_composer" = "الملحن";
-"smart_field_mood" = "المزاج";
+"smart_field_mood" = "وسوم مخصصة";
 "smart_field_language" = "اللغة";
 "smart_field_comment" = "تعليق";
 "smart_field_discNumber" = "رقم القرص";
@@ -8605,7 +8608,7 @@
 "smart_value_favorite_yes" = "معجب به";
 "smart_value_favorite_no" = "غير معجب به";
 "tag_editor_comment" = "تعليق";
-"tag_editor_mood" = "المزاج";
+"tag_editor_mood" = "وسوم مخصصة";
 "tag_editor_language" = "اللغة";
 "tag_editor_composer" = "الملحن";
 "tag_editor_bpm" = "BPM";

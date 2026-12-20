@@ -52,6 +52,51 @@ final class MergedListeningStatsTests: XCTestCase {
         )
     }
 
+    func testRollingRangesCoverCalendarDaysAndMatchReports() throws {
+        var zone = calendar
+        zone.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(zone.date(from: .init(year: 2026, month: 3, day: 10, hour: 14)))
+        for (range, days) in [(PlayHistoryStore.Range.last7Days, 7), (.last30Days, 30), (.last90Days, 90)] {
+            let interval = range.statisticsInterval(now: now, calendar: zone)
+            XCTAssertEqual(zone.component(.hour, from: interval.start), 0)
+            XCTAssertEqual(zone.dateComponents([.day], from: interval.start, to: zone.startOfDay(for: now)).day, days - 1)
+            var scope = ListeningReportScope(range: .year, selectedYear: 2025)
+            scope.chartRange = range
+            XCTAssertEqual(scope, ListeningReportScope(range: range))
+            XCTAssertEqual(scope.interval(now: now, calendar: zone), interval)
+            let previous = try XCTUnwrap(ListeningStatsChartsView.statsPreviousRangeInterval(
+                range: range, now: now, currentStart: interval.start, calendar: zone))
+            XCTAssertEqual(zone.date(byAdding: .day, value: days, to: previous.start), interval.start)
+            XCTAssertEqual(zone.date(byAdding: .day, value: days, to: previous.end), interval.end)
+        }
+    }
+
+    func testLedgerFeedsBreakdownAndComparisonIntoChartSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true)
+        let ledger = try await store.historyDatabase()
+        let today = calendar.startOfDay(for: base)
+        let entries = [0, 1, 6, 7].map { offset in
+            ListeningLedger.Play(
+                songID: "track\(offset)", title: "Title \(offset)", artist: "Artist \(offset)", album: "Album",
+                playedAt: today.addingTimeInterval(Double(-offset * 86_400)), listenedSec: 120, sourceID: "nas",
+                genre: offset == 6 ? "Pop" : "Folk; Indie")
+        }
+        try ledger.insert(entries, calendar: calendar)
+        let input = try await store.statisticsInput(
+            range: .last7Days, calendar: calendar, now: base, displayYear: nil, library: nil,
+            gathered: .init(), configuration: .defaultValue, limit: 1
+        )
+        let charts = input.snapshot
+        XCTAssertEqual(charts.summary.totalPlays, 3)
+        XCTAssertEqual(charts.previousPlayCount, 1)
+        XCTAssertEqual(charts.breakdown.uniqueArtists, 3)
+        XCTAssertEqual(charts.breakdown.genres.map(\.name), ["Folk", "Pop"])
+        XCTAssertEqual(charts.breakdown.genres.map(\.plays), [2, 1])
+        XCTAssertEqual(charts.breakdown.streak, .init(current: 2, longest: 2))
+    }
+
     func testAPlayOnBothSidesCountsOnceAndAnotherClientsPlayIsKept() throws {
         let server = try input(events: [
             event("e1", track: "t1", songID: "song-1", at: 100),

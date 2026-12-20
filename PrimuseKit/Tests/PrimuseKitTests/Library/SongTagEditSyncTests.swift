@@ -33,6 +33,30 @@ struct SongTagEditSyncTests {
 
     private let contentKey = String(repeating: "ab", count: 32)
 
+    @Test func customTagsMergeIndependentlyOfGenreAndCanBeCleared() throws {
+        var updated = song()
+        updated.mood = "Energetic; Live"
+        let phone = try #require(SongTagEditPolicy.recordingEdit(
+            previous: song(), updated: updated, existing: nil, clock: 10
+        ))
+        let payload = try JSONEncoder().encode(phone)
+        let received = try JSONDecoder().decode(SongTagEdit.self, from: payload)
+        var mac = SongTagEdit(songID: updated.id)
+        mac[.genre] = SongTagEditValue(text: "Pop", modifiedAt: 11)
+        let combined = SongTagEditPolicy.merged(mac, received)
+        let result = SongTagEditPolicy.applyingTextFields(combined, to: song())
+        #expect(result.genre == "Pop")
+        #expect(result.mood == "Energetic; Live")
+        var cleared = result
+        cleared.mood = nil
+        let clear = try #require(SongTagEditPolicy.recordingEdit(
+            previous: result, updated: cleared, existing: combined, clock: 12
+        ))
+        let synced = SongTagEditPolicy.applyingTextFields(SongTagEditPolicy.merged(clear, phone), to: result)
+        #expect(synced.mood == nil)
+        #expect(synced.genre == "Pop")
+    }
+
     @Test("A local edit records only the fields that changed, at the edit clock")
     func recordsChangedFields() throws {
         var edited = song(title: "晚风 (Live)", year: 2006)

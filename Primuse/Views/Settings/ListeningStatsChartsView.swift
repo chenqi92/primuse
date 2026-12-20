@@ -2,14 +2,6 @@ import SwiftUI
 import PrimuseKit
 import Charts
 
-/// 「数据图表」样式的听歌统计 — 本地播放历史的可视化。数据来源 PlayHistoryStore (纯本地,
-/// 不上传)。包含:
-/// - 时间段选择 (本周 / 本月 / 本年 / 全部)
-/// - 摘要数字 (播放次数 / 总时长 / 活跃天数 / 不重复曲目)
-/// - 日历活跃度、时长趋势与播放时段
-/// - Top 排行 (歌曲 / 艺术家 / 专辑 三个 tab)
-/// - 有启用的服务器源（Navidrome、Emby……）时，它们自己记下的播放和本机的历史合在一起看，没有数据来源的选择
-///
 struct ListeningStatsChartsView: View {
     @Environment(SourcesStore.self) private var sourcesStore
     @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
@@ -19,11 +11,10 @@ struct ListeningStatsChartsView: View {
               configuration.isSupported else { return .defaultValue }
         return configuration.normalized()
     }
+    @Binding var range: PlayHistoryStore.Range
     #if os(macOS)
-    @State var range: PlayHistoryStore.Range
     @Environment(MusicLibrary.self) private var library: MusicLibrary?
     #else
-    @State var range: PlayHistoryStore.Range
     @State private var activityChart: MobileActivityChart = .duration
     @Environment(\.pmHeightClass) private var heightClass
     #endif
@@ -35,15 +26,15 @@ struct ListeningStatsChartsView: View {
 
     #if os(macOS)
     init(
-        initialRange: PlayHistoryStore.Range? = nil,
+        range: Binding<PlayHistoryStore.Range>,
         model: Model = Model()
     ) {
-        _range = State(initialValue: initialRange ?? .all)
+        _range = range
         _merged = State(initialValue: model)
     }
     #else
-    init(initialRange: PlayHistoryStore.Range? = nil) {
-        _range = State(initialValue: initialRange ?? .all)
+    init(range: Binding<PlayHistoryStore.Range>) {
+        _range = range
     }
     #endif
 
@@ -80,12 +71,9 @@ struct ListeningStatsChartsView: View {
         #else
         Form {
             Section {
-                Picker("stats_range", selection: $range) {
-                    ForEach(PlayHistoryStore.Range.allCases) { r in
-                        Text(LocalizedStringKey(r.localizationKey)).tag(r)
-                    }
-                }
-                .pickerStyle(.segmented)
+                RecapPillPicker(options: PlayHistoryStore.Range.allCases, selection: $range,
+                                scrolls: true, centersWhenFitting: true) { Text(LocalizedStringKey($0.localizationKey)) }
+                    .accessibilityIdentifier("statistics.charts.range")
             }
 
             mergedNotesView
@@ -178,27 +166,16 @@ struct ListeningStatsChartsView: View {
                         .foregroundStyle(PMColor.text)
                 }
                 Spacer()
-                HStack(spacing: 5) {
+                Picker("stats_range", selection: $range) {
                     ForEach(PlayHistoryStore.Range.allCases) { item in
-                        let selected = item == range
-                        Button {
-                            range = item
-                            heatmapYear = nil
-                        } label: {
-                            Text(LocalizedStringKey(item.localizationKey))
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .white : PMColor.text)
-                                .padding(.horizontal, 12)
-                                .frame(height: 26)
-                                .background(selected ? PMColor.brand : PMColor.glassBtn, in: .capsule)
-                                .overlay {
-                                    Capsule().strokeBorder(selected ? .clear : PMColor.cardBorder, lineWidth: 0.5)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        Text(LocalizedStringKey(item.localizationKey)).tag(item)
                     }
                 }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityIdentifier("statistics.charts.range")
+                .onChange(of: range) { heatmapYear = nil }
             }
             if let snapshot {
                 Text(statsRangeSubtitle(days: snapshot.dailyStats))
@@ -341,6 +318,7 @@ struct ListeningStatsChartsView: View {
         case .week:  vs = String(localized: "stats_previous_week")
         case .month: vs = String(localized: "stats_previous_month")
         case .year:  vs = String(localized: "stats_previous_year")
+        case .last7Days, .last30Days, .last90Days: vs = String(localized: "stats_previous_period")
         case .all:   vs = ""
         }
         return String(
@@ -370,12 +348,13 @@ struct ListeningStatsChartsView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(PMColor.brand.opacity(0.10), in: .capsule)
-                if range == .all && timeline.availableYears.count > 1 {
+                let years = timeline.availableYears.filter { range == .all || $0 >= calendar.component(.year, from: timeline.selectedStart) }
+                if years.count > 1 {
                     Picker("stats_range_year", selection: Binding(
                         get: { heatmapYear ?? calendar.component(.year, from: Date()) },
                         set: { heatmapYear = $0 }
                     )) {
-                        ForEach(timeline.availableYears, id: \.self) { year in
+                        ForEach(years, id: \.self) { year in
                             Text(verbatim: String(year)).tag(year)
                         }
                     }
@@ -677,7 +656,7 @@ struct ListeningStatsChartsView: View {
                 isFuture: day.date > today,
                 isInDisplayRange: day.date.timeIntervalSinceReferenceDate >= timeline.yearInterval.start.timeIntervalSinceReferenceDate && day.date < timeline.yearInterval.end,
                 isSelected: selected,
-                isOutlined: selected && (range == .week || range == .month),
+                isOutlined: selected && range != .all && range != .year,
                 tooltip: day.date > today ? "\(dateLabel)\n—" : "\(dateLabel)\n\(plays) · \(formattedHours(day.totalSec))"
             )
         }
@@ -766,7 +745,7 @@ struct ListeningStatsChartsView: View {
         /// Time spent on audiobooks and other spoken word in the range. Kept
         /// apart: everything else in the snapshot is music only.
         var spokenWordSec: TimeInterval = 0
-        var breakdown = ListeningStatsBreakdownSnapshot()
+        let breakdown: ListeningStatsBreakdownSnapshot
         #if os(macOS)
         var heatmap = MacHeatmapSnapshot()
         #endif
@@ -842,10 +821,10 @@ struct ListeningStatsChartsView: View {
                                                    songKeys: songKeys, artistNameConfiguration: artistNameConfiguration, extraEvents: extra.events),
             topAlbums: PlayHistoryStore.rankedItems(from: scopedEntries, category: .albums, limit: rankLimit, songKeys: songKeys,
                                                   extraEvents: extra.events),
-            spokenWordSec: spokenWordSec
+            spokenWordSec: spokenWordSec,
+            breakdown: makeBreakdown(scoped: scopedEntries, dated: entries, extraEvents: extra.events, timeline: timeline,
+                                     artistNameConfiguration: artistNameConfiguration, now: now, calendar: calendar)
         )
-        snapshot.breakdown = makeBreakdown(scoped: scopedEntries, dated: entries, extraEvents: extra.events, timeline: timeline,
-                                           artistNameConfiguration: artistNameConfiguration, now: now, calendar: calendar)
         #if os(macOS)
         snapshot.heatmap = makeMacHeatmapSnapshot(timeline: timeline, range: range, now: now, calendar: calendar)
         #endif
@@ -980,7 +959,7 @@ private extension ListeningStatsChartsView {
         Section {
             MobileListeningActivityView(
                 counts: timeline.dailyStats.map { (date: $0.date, count: $0.count) },
-                range: ServerListeningStatsRange(rawValue: range.rawValue) ?? .month
+                range: range
             )
             .padding(.vertical, 4)
         } header: {

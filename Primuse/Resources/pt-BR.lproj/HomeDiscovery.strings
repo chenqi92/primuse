@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Tocar na hora";
 "home_freeform_tap_openDetail" = "Abrir coleção";
 "home_freeform_tag_language" = "Idioma";
-"home_freeform_tag_mood" = "Clima";
+"home_freeform_tag_mood" = "Etiquetas personalizadas";
 "home_freeform_tag_decade" = "Década";
 "home_freeform_entry_kind_presetRule" = "Categoria rápida";
 "home_freeform_entry_kind_customRule" = "Filtro próprio";
 "home_freeform_entry_kind_genre" = "Gênero musical";
 "home_freeform_entry_kind_language" = "Idioma";
-"home_freeform_entry_kind_mood" = "Clima";
+"home_freeform_entry_kind_mood" = "Etiquetas personalizadas";
 "home_freeform_entry_kind_decade" = "Década";
 "home_freeform_entry_kind_playlist" = "Lista musical";
 "home_freeform_entry_kind_smartPlaylist" = "Lista inteligente";

@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Сразу воспроизвести";
 "home_freeform_tap_openDetail" = "Открыть подборку";
 "home_freeform_tag_language" = "Язык";
-"home_freeform_tag_mood" = "Настроение";
+"home_freeform_tag_mood" = "Свои теги";
 "home_freeform_tag_decade" = "Десятилетие";
 "home_freeform_entry_kind_presetRule" = "Готовая категория";
 "home_freeform_entry_kind_customRule" = "Свой фильтр";
 "home_freeform_entry_kind_genre" = "Жанр";
 "home_freeform_entry_kind_language" = "Язык";
-"home_freeform_entry_kind_mood" = "Настроение";
+"home_freeform_entry_kind_mood" = "Свои теги";
 "home_freeform_entry_kind_decade" = "Десятилетие";
 "home_freeform_entry_kind_playlist" = "Плейлист";
 "home_freeform_entry_kind_smartPlaylist" = "Смарт-плейлист";

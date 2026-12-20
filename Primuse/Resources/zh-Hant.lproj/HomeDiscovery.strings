@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "直接播放";
 "home_freeform_tap_openDetail" = "打開列表";
 "home_freeform_tag_language" = "語種";
-"home_freeform_tag_mood" = "情緒";
+"home_freeform_tag_mood" = "自訂標籤";
 "home_freeform_tag_decade" = "年代";
 "home_freeform_entry_kind_presetRule" = "快捷分類";
 "home_freeform_entry_kind_customRule" = "自由篩選";
 "home_freeform_entry_kind_genre" = "曲風";
 "home_freeform_entry_kind_language" = "語種";
-"home_freeform_entry_kind_mood" = "情緒";
+"home_freeform_entry_kind_mood" = "自訂標籤";
 "home_freeform_entry_kind_decade" = "年代";
 "home_freeform_entry_kind_playlist" = "播放列表";
 "home_freeform_entry_kind_smartPlaylist" = "智慧播放列表";

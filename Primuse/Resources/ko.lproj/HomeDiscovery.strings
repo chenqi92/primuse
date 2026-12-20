@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "바로 재생";
 "home_freeform_tap_openDetail" = "목록 열기";
 "home_freeform_tag_language" = "언어";
-"home_freeform_tag_mood" = "분위기";
+"home_freeform_tag_mood" = "사용자 지정 태그";
 "home_freeform_tag_decade" = "연대";
 "home_freeform_entry_kind_presetRule" = "빠른 분류";
 "home_freeform_entry_kind_customRule" = "맞춤 조건";
 "home_freeform_entry_kind_genre" = "장르";
 "home_freeform_entry_kind_language" = "언어";
-"home_freeform_entry_kind_mood" = "분위기";
+"home_freeform_entry_kind_mood" = "사용자 지정 태그";
 "home_freeform_entry_kind_decade" = "연대";
 "home_freeform_entry_kind_playlist" = "플레이리스트";
 "home_freeform_entry_kind_smartPlaylist" = "스마트 플레이리스트";

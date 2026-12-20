@@ -50,7 +50,7 @@ struct ListeningStatsStyleMenu: View {
 struct ListeningStatsScreen: View {
     @AppStorage(ListeningStatsStyle.storageKey) private var style = ListeningStatsStyle.report
     @State private var model: Model
-    private let initialRange: PlayHistoryStore.Range?
+    @State private var scope: ListeningReportScope
     private let showsStylePicker: Bool
 
     init(
@@ -59,7 +59,14 @@ struct ListeningStatsScreen: View {
         showsStylePicker: Bool = true
     ) {
         _model = State(initialValue: model)
-        self.initialRange = initialRange
+        var initialYear: Int?
+        #if DEBUG
+        // 截图钩子：`PRIMUSE_DEBUG_STATS_YEAR=2025` 直接打开那一年的报告。
+        if let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_STATS_YEAR"] {
+            initialYear = Int(raw)
+        }
+        #endif
+        _scope = State(initialValue: ListeningReportScope(range: initialRange ?? .all, selectedYear: initialYear))
         self.showsStylePicker = showsStylePicker
     }
 
@@ -99,12 +106,12 @@ struct ListeningStatsScreen: View {
     private var selectedContent: some View {
         switch style {
         case .report:
-            ListeningStatsView(initialRange: initialRange, model: model.report)
+            ListeningStatsView(scope: $scope, model: model.report)
         case .charts:
             #if os(macOS)
-            ListeningStatsChartsView(initialRange: initialRange, model: model.charts)
+            ListeningStatsChartsView(range: $scope.chartRange, model: model.charts)
             #else
-            ListeningStatsChartsView(initialRange: initialRange)
+            ListeningStatsChartsView(range: $scope.chartRange)
             #endif
         case .history:
             ListeningHistoryView(model: model.history)
@@ -130,7 +137,7 @@ struct ListeningStatsView: View {
     @Environment(MusicLibrary.self) private var library: MusicLibrary?
     @Environment(ServerListeningStatsService.self) private var stats: ServerListeningStatsService?
     @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
-    @State private var scope: ListeningReportScope
+    @Binding private var scope: ListeningReportScope
     @State private var model: Model
     @State private var statsCalendar = ListeningCalendar.current
     @State private var refreshGeneration = 0
@@ -138,18 +145,11 @@ struct ListeningStatsView: View {
     private let store: PlayHistoryStore
 
     init(
-        initialRange: PlayHistoryStore.Range? = nil,
+        scope: Binding<ListeningReportScope> = .constant(.init(range: .all)),
         model: Model = Model(),
         history: PlayHistoryStore = .shared
     ) {
-        var initialYear: Int?
-        #if DEBUG
-        // 截图钩子：`PRIMUSE_DEBUG_STATS_YEAR=2025` 直接打开那一年的报告。
-        if let raw = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_STATS_YEAR"] {
-            initialYear = Int(raw)
-        }
-        #endif
-        _scope = State(initialValue: ListeningReportScope(range: initialRange ?? .all, selectedYear: initialYear))
+        _scope = scope
         _model = State(initialValue: model)
         self.store = history
     }
@@ -248,7 +248,7 @@ struct ListeningStatsView: View {
 
     private func rangeHeader(_ snapshot: Snapshot) -> some View {
         let year = statsCalendar.component(.year, from: Date())
-        let ranges = [PlayHistoryStore.Range.all, .week, .month, .year].map { ListeningReportScope(range: $0) }
+        let ranges = PlayHistoryStore.Range.allCases.map { ListeningReportScope(range: $0) }
         let past = snapshot.years.filter { $0 < year }.map { ListeningReportScope(range: .year, selectedYear: $0) }
         return VStack(spacing: 10) {
             RecapPillPicker(options: ranges + past, selection: $scope, scrolls: true, centersWhenFitting: true) {

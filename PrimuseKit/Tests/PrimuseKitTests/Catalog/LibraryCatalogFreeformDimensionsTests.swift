@@ -36,6 +36,11 @@ struct LibraryCatalogFreeformDimensionsTests {
         #expect(try ids(.decade, "1991").isEmpty)
         #expect(try ids(.language, "zh") == ["A", "B", "C"])
         #expect(try ids(.mood, "Calm") == ["A", "B"])
+        for (op, expected) in [(SmartPlaylistOperator.equals, ["A", "B"]), (.notEquals, ["C"])] {
+            let group = SmartPlaylistRuleGroup(rules: [.init(field: .mood, op: op, value: "Calm")])
+            let result = try catalog.matchFreeformRuleGroup(group, sortOrder: .title, limit: 10)
+            #expect(result?.songIDs == expected)
+        }
     }
 
     @Test("Aggregates visible languages, moods, and decades while excluding disabled sources")

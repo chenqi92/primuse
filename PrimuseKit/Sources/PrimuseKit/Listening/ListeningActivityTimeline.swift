@@ -76,7 +76,7 @@ public struct ListeningActivityTimeline: Sendable {
         let lastCell = calendar.date(byAdding: .day, value: -1, to: lastWeekEnd) ?? lastDay
         calendarDays = days(from: firstWeek, through: lastCell)
 
-        trendUsesMonths = dailyStats.count > 62
+        trendUsesMonths = dailyStats.count > 90
         if trendUsesMonths {
             let months = Dictionary(grouping: dailyStats) {
                 calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date
@@ -126,6 +126,21 @@ public struct ListeningActivityCalendar: Sendable {
             cursor = next
         }
         return result
+    }
+
+    /// A rolling range can cross months and years. Only the leading cells of the first week are blank.
+    public func cells(from first: Date, through last: Date) -> [Day?] {
+        var cursor = calendar.startOfDay(for: first)
+        let end = min(today, calendar.startOfDay(for: last))
+        guard cursor.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate else { return [] }
+        let offset = (calendar.component(.weekday, from: cursor) - calendar.firstWeekday + 7) % 7
+        var cells = Array<Day?>(repeating: nil, count: offset)
+        while cursor.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate {
+            cells.append(Day(date: cursor, count: counts[cursor, default: 0]))
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }
+            cursor = next
+        }
+        return cells
     }
 
     public func monthCells(containing date: Date) -> [Day?] {

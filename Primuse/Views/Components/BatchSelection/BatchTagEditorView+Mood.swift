@@ -1,14 +1,13 @@
 import PrimuseKit
 import SwiftUI
 
-/// 批量编辑里的「情绪」一行(#616)：给选中的歌加上、去掉几个值，或者整个换掉。
-/// 情绪可以当自定义标签用，智能歌单按其中任意一个值都能筛出来。
 struct BatchMoodEditRow: View {
     @Binding var isOn: Bool
     @Binding var edit: MoodTagEdit
     @Binding var text: String
     /// 没打开时显示的现状：几种不同的值、唯一的值或者空。
     let summary: String
+    let selectionTags: () -> [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -39,10 +38,7 @@ struct BatchMoodEditRow: View {
                 SwiftUI.TextField(String(localized: String.LocalizationValue(edit.promptKey)), text: $text)
                     .textFieldStyle(.roundedBorder)
                 #endif
-                Text("batch_edit_mood_hint")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                CustomTagChips(text: $text, includeLibrary: edit != .remove, existing: selectionTags)
             }
         }
     }
@@ -54,6 +50,58 @@ struct BatchMoodEditRow: View {
         }
         let only = distinct.first ?? ""
         return only.isEmpty ? String(localized: "batch_edit_value_empty") : only
+    }
+}
+
+struct CustomTagChips: View {
+    @Binding var text: String
+    var includeLibrary = true
+    let existing: () -> [String]
+
+    @Environment(MusicLibrary.self) private var library
+    @State private var tags: [String] = []
+
+    var body: some View {
+        let selected = Set(GenreTagValues.names(in: text).map { LibraryGenreIndexBuilder.normalizedID(for: $0) })
+        VStack(alignment: .leading, spacing: 0) {
+            if !tags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(tags, id: \.self) { tag in
+                            let chosen = selected.contains(LibraryGenreIndexBuilder.normalizedID(for: tag))
+                            Button {
+                                text = MoodTagEdit.toggling(tag, in: text)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if chosen { Image(systemName: "checkmark").accessibilityHidden(true) }
+                                    Text(verbatim: tag).lineLimit(1)
+                                }
+                                .font(.subheadline)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(chosen ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12), in: Capsule())
+                                #if os(iOS)
+                                .frame(minHeight: 44)
+                                #endif
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .pmStopsAtVerticalBar()
+            }
+        }
+        .task(id: includeLibrary) {
+            let local = existing()
+            tags = local
+            guard includeLibrary, let reader = await library.catalogReaderCaughtUp(),
+                  let more = try? await reader.read({ try $0.customTagSuggestions() }),
+                  !Task.isCancelled else { return }
+            tags = MoodTagEdit.suggestions(in: (local + more).lazy.map { Optional($0) }, limit: 48)
+        }
     }
 }
 

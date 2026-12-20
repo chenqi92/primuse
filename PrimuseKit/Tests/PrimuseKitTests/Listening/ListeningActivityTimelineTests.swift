@@ -14,6 +14,20 @@ struct ListeningActivityTimelineTests {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
     }
 
+    @Test func rollingCalendarKeepsEveryDateAcrossNewYearAndDaylightSavingTime() {
+        let now = date(2024, 3, 12)
+        let start = date(2023, 12, 14)
+        let model = ListeningActivityCalendar(counts: [(date(2024, 3, 10, 0), 4)], now: now, calendar: calendar)
+        let cells = model.cells(from: date(2024, 2, 12), through: date(2024, 3, 15))
+        #expect(cells.compactMap { $0 }.count == 30)
+        #expect(cells.compactMap { $0 }.filter { $0.count == 4 }.count == 1)
+        let timeline = ListeningActivityTimeline(events: [], selectedStart: start, displayYear: nil, now: now, calendar: calendar)
+        #expect(timeline.trend.count == 90)
+        #expect(!timeline.trendUsesMonths)
+        #expect(timeline.availableYears == [2024, 2023])
+        #expect(model.cells(from: start, through: now).firstIndex { $0 != nil } == 3)
+    }
+
     @Test func periodChangesPreserveFullLeapYearCalendarAndHistoricalCounts() {
         let now = date(2024, 3, 12)
         let events: [ListeningActivityTimeline.Event] = [

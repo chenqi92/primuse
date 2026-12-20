@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Odtwórz od razu";
 "home_freeform_tap_openDetail" = "Otwórz kolekcję";
 "home_freeform_tag_language" = "Język";
-"home_freeform_tag_mood" = "Nastrój";
+"home_freeform_tag_mood" = "Własne tagi";
 "home_freeform_tag_decade" = "Dekada";
 "home_freeform_entry_kind_presetRule" = "Szybka kategoria";
 "home_freeform_entry_kind_customRule" = "Własny filtr";
 "home_freeform_entry_kind_genre" = "Gatunek";
 "home_freeform_entry_kind_language" = "Język";
-"home_freeform_entry_kind_mood" = "Nastrój";
+"home_freeform_entry_kind_mood" = "Własne tagi";
 "home_freeform_entry_kind_decade" = "Dekada";
 "home_freeform_entry_kind_playlist" = "Playlista";
 "home_freeform_entry_kind_smartPlaylist" = "Lista inteligentna";

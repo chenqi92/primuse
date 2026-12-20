@@ -18,6 +18,37 @@ struct ListeningLedgerTests {
             kind: kind, duration: 180)
     }
 
+    @Test func chartBreakdownUsesScopedMusicAndUntruncatedArtistCounts() throws {
+        let ledger = try ListeningLedger(path: "")
+        let today = calendar.startOfDay(for: start)
+        let now = today.addingTimeInterval(3_600)
+        let window = DateInterval(start: today.addingTimeInterval(-6 * 86_400), end: now)
+        let genres = ["Rock; Jazz", "rock", "Ｒｏｃｋ", "Jazz", "Pop", "Folk", "Soul", "Latin", "Punk"]
+        let entries = genres.enumerated().map { index, genre in
+            ListeningLedger.Play(
+                songID: "s\(index)", title: "Track \(index)", artist: "Artist \(index)", album: "Album",
+                playedAt: today.addingTimeInterval(Double(index - 2) * 60), listenedSec: 15,
+                sourceID: "nas", genre: genre)
+        }
+        try ledger.insert(entries + [
+            .init(songID: "old", title: "Old", artist: "Earlier", album: "A",
+                  playedAt: window.start.addingTimeInterval(-1), listenedSec: 30, sourceID: "nas", genre: "Country"),
+            .init(songID: "talk", title: "Talk", artist: "Host", album: "B",
+                  playedAt: today, listenedSec: 30, sourceID: "nas", kind: .podcast, genre: "Radio")
+        ], calendar: calendar)
+        let stats = try ledger.statistics(interval: window, calendar: calendar, limit: 1)
+        #expect(stats.uniqueArtists == 9)
+        #expect(stats.artists.count == 1)
+        #expect(stats.genres.first?.plays == 3)
+        #expect(stats.genres.count == 6)
+        #expect(stats.genres.last == .init(name: nil, plays: 2))
+        #expect(stats.genres.reduce(0) { $0 + $1.plays } == 9)
+        #expect(stats.streak == .init(current: 2, longest: 2))
+        #expect(stats.timeline.dailyStats.count == 7)
+        let all = try ledger.statistics(period: .all, now: now, calendar: calendar)
+        #expect(all.genres.reduce(0) { $0 + $1.plays } == 10)
+    }
+
     @Test func chartPreviewsMatchFullChartsWithoutIncludingOtherPeriodsOrPodcasts() throws {
         let ledger = try ListeningLedger(path: "")
         let now = start.addingTimeInterval(300)

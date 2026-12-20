@@ -32,10 +32,15 @@ struct RecapPillPicker<Value: Hashable>: View {
 
     var body: some View {
         if scrolls {
-            ScrollView(.horizontal, showsIndicators: false) {
-                pills
-                    .padding(.horizontal, RecapStyle.horizontalPadding)
-                    .frame(minWidth: centersWhenFitting && scrollViewportWidth > 0 ? scrollViewportWidth : nil)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    pills
+                        .padding(.horizontal, RecapStyle.horizontalPadding)
+                        .frame(minWidth: centersWhenFitting && scrollViewportWidth > 0 ? scrollViewportWidth : nil)
+                }
+                .onChange(of: selection, initial: true) { _, value in
+                    proxy.scrollTo(value, anchor: .center)
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 guard centersWhenFitting, abs(scrollViewportWidth - width) > 0.5 else { return }

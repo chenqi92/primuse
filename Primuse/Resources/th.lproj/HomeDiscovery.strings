@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "เล่นทันที";
 "home_freeform_tap_openDetail" = "เปิดรายการ";
 "home_freeform_tag_language" = "ภาษา";
-"home_freeform_tag_mood" = "อารมณ์";
+"home_freeform_tag_mood" = "แท็กที่กำหนดเอง";
 "home_freeform_tag_decade" = "ทศวรรษ";
 "home_freeform_entry_kind_presetRule" = "หมวดด่วน";
 "home_freeform_entry_kind_customRule" = "ตัวกรองกำหนดเอง";
 "home_freeform_entry_kind_genre" = "แนวเพลง";
 "home_freeform_entry_kind_language" = "ภาษา";
-"home_freeform_entry_kind_mood" = "อารมณ์";
+"home_freeform_entry_kind_mood" = "แท็กที่กำหนดเอง";
 "home_freeform_entry_kind_decade" = "ทศวรรษ";
 "home_freeform_entry_kind_playlist" = "เพลย์ลิสต์";
 "home_freeform_entry_kind_smartPlaylist" = "สมาร์ทเพลย์ลิสต์";

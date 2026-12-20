@@ -568,17 +568,15 @@ final class LibraryDisplayConfigurationTests: XCTestCase {
     }
 
     func testFreshLibraryStartsWithTheCollectionAndHidesRecommendations() {
-        XCTAssertEqual(
-            LibraryDisplayConfiguration.decodeSectionOrder(""),
-            LibraryDisplayConfiguration.defaultSectionOrder
-        )
-        XCTAssertEqual(
-            Array(LibraryDisplayConfiguration.defaultSectionOrder.prefix(9)),
-            [.favorites, .songs, .musicVideos, .albums, .artists, .genres, .folders, .releaseDate, .playlists]
-        )
+        let order = LibraryDisplayConfiguration.defaultSectionOrder
+        XCTAssertEqual(LibraryDisplayConfiguration.decodeSectionOrder(""), order)
+        XCTAssertEqual(Array(order.prefix(9)),
+                       [.favorites, .songs, .musicVideos, .albums, .artists, .genres, .folders, .releaseDate, .playlists])
         let visible = LibraryDisplayConfiguration.visibleSections(orderRawValue: "", hiddenRawValue: "")
         XCTAssertFalse(visible.contains(.recommendations))
-        XCTAssertFalse(visible.contains(.statistics))
+        XCTAssertTrue(visible.contains(.statistics))
+        let hidden = LibraryDisplayConfiguration.encodeHiddenSections([.statistics])
+        XCTAssertFalse(LibraryDisplayConfiguration.visibleSections(orderRawValue: "", hiddenRawValue: hidden).contains(.statistics))
         XCTAssertFalse(visible.contains(.podcasts))
         // 环境音默认收着,第一次识别到内容时才亮出来。
         XCTAssertFalse(visible.contains(.ambient))
@@ -1005,24 +1003,27 @@ final class SongSelectionLayoutTests: XCTestCase {
 final class ListeningStatsLayoutTests: XCTestCase {
     func testWeeklyCalendarFormLayoutSettlesOnCompactPhone() async throws {
         try await assertCalendarLayoutSettles(range: .week)
+        try await assertCalendarLayoutSettles(range: .last7Days)
     }
 
     func testMonthlyCalendarFormLayoutSettlesOnCompactPhone() async throws {
         try await assertCalendarLayoutSettles(range: .month)
+        try await assertCalendarLayoutSettles(range: .last30Days)
     }
 
     func testYearlyCalendarFormLayoutSettlesOnCompactPhone() async throws {
         try await assertCalendarLayoutSettles(range: .year)
+        try await assertCalendarLayoutSettles(range: .last90Days)
     }
 
     func testAllTimeCalendarFormLayoutSettlesOnCompactPhone() async throws {
         try await assertCalendarLayoutSettles(range: .all)
     }
 
-    private func assertCalendarLayoutSettles(range: ServerListeningStatsRange) async throws {
+    private func assertCalendarLayoutSettles(range: PlayHistoryStore.Range) async throws {
         let calendar = ListeningCalendar.current
         let today = calendar.startOfDay(for: Date())
-        let counts = (0..<400).map { offset in
+        let counts = (0..<400).reversed().map { offset in
             (date: calendar.date(byAdding: .day, value: -offset, to: today)!, count: offset % 13)
         }
         for typeSize in [DynamicTypeSize.large, .accessibility3] {
@@ -3698,12 +3699,11 @@ final class LibrarySearchNavigationTests: XCTestCase {
 
     func testScopeIsResolvedWhenSearchOpensAndIsolatedByTab() {
         let navigation = LibrarySearchNavigation()
-        var songs: Set<String> = ["first"]
+        @MainActor final class Playlist { var songIDs: Set<String> = ["first"] }
+        let playlist = Playlist()
         let owner = UUID()
-        navigation.register(owner: owner, tab: 1) {
-            LibrarySearchScope(title: "Playlist", songIDs: songs)
-        }
-        songs.insert("new")
+        navigation.register(owner: owner, tab: 1) { LibrarySearchScope(title: "Playlist", songIDs: playlist.songIDs) }
+        playlist.songIDs.insert("new")
         let captured = navigation.scope(for: 1)
         navigation.remove(owner: owner)
         XCTAssertEqual(captured?.songIDs, ["first", "new"])
@@ -3965,18 +3965,18 @@ final class LibraryStartupNavigationTests: XCTestCase {
             coordinator.setContext(isVisible: true, isActive: true)
             let gate = ReadinessGate()
             var intent = LibraryStartupPlaybackIntent(commandGeneration: 7, queueRequest: 3, playID: nil)
-            var sources: Set<String> = ["nas"]
+            @MainActor final class Sources { var ids: Set<String> = ["nas"] }
+            let sources = Sources()
             var plays = 0
-            coordinator.request(shuffled: false, intent: intent, sourceIDs: sources,
-                prepare: { await gate.wait() ? true : nil }, currentIntent: { intent }, currentSourceIDs: { sources }) { _ in
-                    plays += 1
-                }
+            coordinator.request(shuffled: false, intent: intent, sourceIDs: sources.ids,
+                prepare: { await gate.wait() ? true : nil }, currentIntent: { intent },
+                currentSourceIDs: { sources.ids }) { _ in plays += 1 }
             await drain()
             switch change {
             case 0: intent = .init(commandGeneration: 8, queueRequest: 3, playID: nil)
             case 1: intent = .init(commandGeneration: 7, queueRequest: 4, playID: nil)
             case 2: intent = .init(commandGeneration: 7, queueRequest: 3, playID: UUID())
-            default: sources = ["cloud"]
+            default: sources.ids = ["cloud"]
             }
             gate.release()
             await drain()

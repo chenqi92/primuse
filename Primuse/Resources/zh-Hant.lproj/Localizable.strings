@@ -1203,6 +1203,9 @@
 "dup_clean_failed_format" = "有 %d 首冗餘刪除失敗，已保留在資料庫中";
 "stats_title" = "聽歌統計";
 "stats_range" = "時間範圍";
+"stats_range_last_7" = "近 7 天";
+"stats_range_last_30" = "近 30 天";
+"stats_range_last_90" = "近 90 天";
 "stats_range_week" = "本週";
 "stats_range_month" = "本月";
 "stats_range_year" = "本年";
@@ -5313,7 +5316,6 @@
 "batch_edit_mood_replace" = "整個換成";
 "batch_edit_mood_add_prompt" = "要加上的標籤，多個用分號隔開";
 "batch_edit_mood_remove_prompt" = "要去掉的標籤，多個用分號隔開";
-"batch_edit_mood_hint" = "情緒可以當自訂標籤用：給選中的歌加上或去掉一個標籤，不動它們已有的其他標籤；智慧歌單按「情緒」就能把它們篩出來。存進檔案還是只存在 Primuse，跟標籤儲存位置的設定走。";
 "batch_edit_mixed_values_format" = "共 %lld 種不同的值";
 "batch_edit_value_empty" = "空";
 "batch_edit_value_cleared" = "清除";
@@ -6778,6 +6780,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "排序方式";
 "stats_top_header" = "Top 排行";
+"stats_previous_period" = "上一個週期";
 "stats_previous_week" = "上週";
 "stats_previous_month" = "上月";
 "stats_previous_year" = "去年";
@@ -7886,7 +7889,7 @@
 "lyrics_comment_save_failed" = "暫時無法存取評論，請重試。";
 
 "genre_split_title" = "類型拆分";
-"genre_split_footer" = "類型預設按分號拆開。MP3 這類 ID3 標籤裡的斜線依慣例也當作分隔，「R&B/Soul」「Hip-Hop/Rap」這類本身帶斜線的類型名稱保持完整。開啟按斜線拆分後，所有斜線都會拆開。智慧歌單裡的情緒同樣按分號拆開，也按這裡開啟的符號拆。只影響瀏覽，不會更動檔案裡的標籤。";
+"genre_split_footer" = "類型預設按分號拆開。MP3 這類 ID3 標籤裡的斜線依慣例也當作分隔，「R&B/Soul」「Hip-Hop/Rap」這類本身帶斜線的類型名稱保持完整。開啟按斜線拆分後，所有斜線都會拆開。智慧歌單裡的自訂標籤同樣按分號拆開，也按這裡開啟的符號拆。只影響瀏覽，不會更動檔案裡的標籤。";
 "genre_split_slash" = "按斜線拆分類型";
 "genre_split_comma" = "按逗號和頓號拆分類型";
 "genre_split_bar" = "按直線和反斜線拆分類型";
@@ -8663,7 +8666,7 @@
 "podcast_keep_latest_confirm_keep" = "保留";
 "smart_field_albumArtist" = "專輯演出者";
 "smart_field_composer" = "作曲";
-"smart_field_mood" = "情境";
+"smart_field_mood" = "自訂標籤";
 "smart_field_language" = "語言";
 "smart_field_comment" = "備註";
 "smart_field_discNumber" = "光碟編號";
@@ -8676,7 +8679,7 @@
 "smart_value_favorite_yes" = "已喜歡";
 "smart_value_favorite_no" = "未喜歡";
 "tag_editor_comment" = "備註";
-"tag_editor_mood" = "情緒";
+"tag_editor_mood" = "自訂標籤";
 "tag_editor_language" = "語言";
 "tag_editor_composer" = "作曲";
 "tag_editor_bpm" = "BPM";

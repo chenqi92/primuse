@@ -10,6 +10,11 @@ struct ListeningReportScope: Hashable, Sendable {
         self.selectedYear = selectedYear
     }
 
+    var chartRange: PlayHistoryStore.Range {
+        get { range }
+        set { self = ListeningReportScope(range: newValue) }
+    }
+
     var label: String {
         if let selectedYear { return String(selectedYear) }
         return String(localized: String.LocalizationValue(range.localizationKey))
@@ -19,7 +24,7 @@ struct ListeningReportScope: Hashable, Sendable {
         if let selectedYear {
             return ListeningYearReportPolicy.interval(year: selectedYear, now: now, calendar: calendar)
         }
-        return ListeningCalendar.interval(component: range.calendarComponent, now: now, calendar: calendar)
+        return range.statisticsInterval(now: now, calendar: calendar)
     }
 }
 
@@ -225,7 +230,7 @@ struct YearlyReportData: Sendable, Identifiable {
         switch scope.range {
         case .all: String(localized: "stats_style_report")
         case .year: String(format: String(localized: "yearly_report_entry_title"), year)
-        case .week, .month: scope.label
+        case .week, .month, .last7Days, .last30Days, .last90Days: scope.label
         }
     }
 

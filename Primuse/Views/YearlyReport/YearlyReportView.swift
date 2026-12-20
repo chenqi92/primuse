@@ -177,7 +177,7 @@ struct YearlyReportPages<Header: View, Footer: View>: View {
 
     private var shareTitle: String {
         switch data.scope.range {
-        case .week, .month: coverLead ?? data.title
+        case .week, .month, .last7Days, .last30Days, .last90Days: coverLead ?? data.title
         case .year, .all: data.title
         }
     }

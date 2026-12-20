@@ -856,15 +856,14 @@ struct TagEditorView: View {
                 fieldLabel("tag_editor_composer")
                 editableField(text: $composer, placeholder: "tag_editor_composer")
             }
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 7) {
-                    fieldLabel("tag_editor_mood")
-                    editableField(text: $mood, placeholder: "tag_editor_mood")
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    fieldLabel("tag_editor_language")
-                    editableField(text: $language, placeholder: "tag_editor_language")
-                }
+            VStack(alignment: .leading, spacing: 7) {
+                fieldLabel("tag_editor_mood")
+                editableField(text: $mood, placeholder: "tag_editor_mood")
+                CustomTagChips(text: $mood) { GenreTagValues.names(in: initialSong.mood) }
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                fieldLabel("tag_editor_language")
+                editableField(text: $language, placeholder: "tag_editor_language")
             }
             VStack(alignment: .leading, spacing: 7) {
                 fieldLabel("tag_editor_comment")
@@ -1196,6 +1195,7 @@ struct TagEditorView: View {
                     }
                     macField(String(localized: "tag_editor_bpm"), text: $bpmText, original: initialSong.bpm.map(String.init) ?? "")
                     macField(String(localized: "tag_editor_mood"), text: $mood, original: initialSong.mood ?? "")
+                    CustomTagChips(text: $mood) { GenreTagValues.names(in: initialSong.mood) }
                     macField(String(localized: "tag_editor_language"), text: $language, original: initialSong.language ?? "")
                     macField(String(localized: "tag_editor_comment"), text: $comment, original: initialSong.comment ?? "")
 

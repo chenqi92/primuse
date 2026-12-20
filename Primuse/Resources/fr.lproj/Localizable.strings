@@ -1490,6 +1490,9 @@
 "dup_clean_failed_format" = "%d copies n’ont pas pu être supprimées et ont été conservées";
 "stats_title" = "Statistiques d'écoute";
 "stats_range" = "Plage";
+"stats_range_last_7" = "7 derniers jours";
+"stats_range_last_30" = "30 derniers jours";
+"stats_range_last_90" = "90 derniers jours";
 "stats_range_week" = "Cette semaine";
 "stats_range_month" = "Ce mois-ci";
 "stats_range_year" = "Cette année";
@@ -5336,7 +5339,6 @@
 "batch_edit_mood_replace" = "Remplacer";
 "batch_edit_mood_add_prompt" = "Tags à ajouter, séparés par des points-virgules";
 "batch_edit_mood_remove_prompt" = "Tags à retirer, séparés par des points-virgules";
-"batch_edit_mood_hint" = "L’ambiance sert de tags personnalisés : ajoutez ou retirez un tag sur les morceaux sélectionnés sans toucher à leurs autres tags, puis filtrez par ambiance dans les listes intelligentes. L’écriture dans les fichiers ou dans Primuse seulement suit le réglage d’emplacement des tags.";
 "batch_edit_mixed_values_format" = "%lld valeurs différentes";
 "batch_edit_value_empty" = "Vide";
 "batch_edit_value_cleared" = "Effacé";
@@ -6801,6 +6803,7 @@
 /* 听歌统计样式：全部统计数据 / 数据图表 */
 "rank_by" = "Classer par";
 "stats_top_header" = "Top";
+"stats_previous_period" = "période précédente";
 "stats_previous_week" = "la semaine dernière";
 "stats_previous_month" = "le mois dernier";
 "stats_previous_year" = "l’année dernière";
@@ -7909,7 +7912,7 @@
 "lyrics_comment_save_failed" = "Impossible d’accéder aux commentaires. Veuillez réessayer.";
 
 "genre_split_title" = "Séparation des genres";
-"genre_split_footer" = "Par défaut, les genres sont séparés aux points-virgules. Dans les étiquettes ID3, comme celles des MP3, les barres obliques servent aussi de séparateur selon l’usage, mais les noms qui en contiennent une, comme « R&B/Soul » ou « Hip-Hop/Rap », restent entiers. Activez la séparation aux barres obliques pour séparer à chacune. Les ambiances des listes de lecture intelligentes sont aussi séparées aux points-virgules et aux symboles activés ici. Cela ne concerne que la navigation ; les étiquettes de vos fichiers ne sont pas modifiées.";
+"genre_split_footer" = "Par défaut, les genres sont séparés aux points-virgules. Dans les étiquettes ID3, comme celles des MP3, les barres obliques servent aussi de séparateur selon l’usage, mais les noms qui en contiennent une, comme « R&B/Soul » ou « Hip-Hop/Rap », restent entiers. Activez la séparation aux barres obliques pour séparer à chacune. Les étiquettes personnalisées des listes de lecture intelligentes sont aussi séparées aux points-virgules et aux symboles activés ici. Cela ne concerne que la navigation ; les étiquettes de vos fichiers ne sont pas modifiées.";
 "genre_split_slash" = "Séparer les genres aux barres obliques";
 "genre_split_comma" = "Séparer les genres aux virgules";
 "genre_split_bar" = "Séparer les genres aux barres verticales et obliques inverses";
@@ -8686,7 +8689,7 @@
 "podcast_keep_latest_confirm_keep" = "Conserver";
 "smart_field_albumArtist" = "Artiste de l’album";
 "smart_field_composer" = "Compositeur";
-"smart_field_mood" = "Ambiance";
+"smart_field_mood" = "Étiquettes personnalisées";
 "smart_field_language" = "Langue";
 "smart_field_comment" = "Commentaire";
 "smart_field_discNumber" = "N° de disque";
@@ -8699,7 +8702,7 @@
 "smart_value_favorite_yes" = "Aimé";
 "smart_value_favorite_no" = "Non aimé";
 "tag_editor_comment" = "Commentaire";
-"tag_editor_mood" = "Ambiance";
+"tag_editor_mood" = "Étiquettes personnalisées";
 "tag_editor_language" = "Langue";
 "tag_editor_composer" = "Compositeur";
 "tag_editor_bpm" = "BPM";

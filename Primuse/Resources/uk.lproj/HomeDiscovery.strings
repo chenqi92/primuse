@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Відтворити одразу";
 "home_freeform_tap_openDetail" = "Відкрити добірку";
 "home_freeform_tag_language" = "Мова";
-"home_freeform_tag_mood" = "Настрій";
+"home_freeform_tag_mood" = "Власні теги";
 "home_freeform_tag_decade" = "Десятиліття";
 "home_freeform_entry_kind_presetRule" = "Швидка категорія";
 "home_freeform_entry_kind_customRule" = "Власний фільтр";
 "home_freeform_entry_kind_genre" = "Жанр";
 "home_freeform_entry_kind_language" = "Мова";
-"home_freeform_entry_kind_mood" = "Настрій";
+"home_freeform_entry_kind_mood" = "Власні теги";
 "home_freeform_entry_kind_decade" = "Десятиліття";
 "home_freeform_entry_kind_playlist" = "Плейлист";
 "home_freeform_entry_kind_smartPlaylist" = "Смарт-плейлист";

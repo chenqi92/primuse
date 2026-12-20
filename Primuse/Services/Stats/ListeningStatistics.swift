@@ -1,6 +1,55 @@
 import Foundation
 import PrimuseKit
 
+extension PlayHistoryStore.Range {
+    var localizationKey: String {
+        switch self {
+        case .week: "stats_range_week"
+        case .month: "stats_range_month"
+        case .year: "stats_range_year"
+        case .last7Days: "stats_range_last_7"
+        case .last30Days: "stats_range_last_30"
+        case .last90Days: "stats_range_last_90"
+        case .all: "stats_range_all"
+        }
+    }
+
+    var rollingDays: Int? {
+        switch self {
+        case .last7Days: 7
+        case .last30Days: 30
+        case .last90Days: 90
+        case .week, .month, .year, .all: nil
+        }
+    }
+
+    /// Discovery measures elapsed time. Charts include today and the preceding N−1 calendar dates.
+    func startDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
+        let days: Int
+        switch self {
+        case .week, .last7Days: days = 7
+        case .month, .last30Days: days = 30
+        case .last90Days: days = 90
+        case .year: days = 365
+        case .all: return .distantPast
+        }
+        return calendar.date(byAdding: .day, value: -days, to: now) ?? now
+    }
+
+    func statisticsStartDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
+        if let days = rollingDays {
+            let today = calendar.startOfDay(for: now)
+            let first = calendar.date(byAdding: .day, value: 1 - days, to: today) ?? today
+            return calendar.startOfDay(for: first)
+        }
+        return HomeListeningPeriod(rawValue: rawValue)?.interval(now: now, calendar: calendar).start ?? .distantPast
+    }
+
+    func statisticsInterval(now: Date, calendar: Calendar) -> DateInterval {
+        DateInterval(start: statisticsStartDate(now: now, calendar: calendar), end: now)
+    }
+}
+
 struct ListeningReportInput: Sendable {
     let snapshot: ListeningStatsChartsView.StatsSnapshot
     let notes: MergedListeningNotes
@@ -135,14 +184,14 @@ extension PlayHistoryStore {
         return try await statisticsInput(
             range: selection, calendar: calendar, now: end, displayYear: selectedYear, library: library,
             gathered: gathered,
-            configuration: artistNameConfiguration, limit: 20, includeRecent: surface == .statisticsPage
+            configuration: artistNameConfiguration, limit: 20, includeRecent: surface == .statisticsPage, includeChartBreakdown: false
         )
     }
 
     func statisticsInput(
         range: Range, calendar: Calendar, now: Date, displayYear: Int?, library: MusicLibrary?,
         gathered: MergedListeningServers.Gathered, configuration: ArtistNameConfiguration, limit: Int,
-        includeRecent: Bool = false
+        includeRecent: Bool = false, includeChartBreakdown: Bool = true
     ) async throws -> ListeningReportInput {
         let projection = try await statistics(
             gathered: gathered, reader: library.flatMap { PlaybackCatalogAccess.reader(for: $0) },
@@ -150,21 +199,21 @@ extension PlayHistoryStore {
         )
         let local = try await historyDatabase()
         let worker = Task.detached(priority: .userInitiated) {
-            let period = HomeListeningPeriod(rawValue: range.rawValue) ?? .all
-            let interval = period.interval(now: now, calendar: calendar)
+            let interval = range.statisticsInterval(now: now, calendar: calendar)
             let previous = ListeningStatsChartsView.statsPreviousRangeInterval(
                 range: range, now: now, currentStart: interval.start, calendar: calendar
             )
             let data = try projection.ledger.statistics(
-                period: period, now: now, calendar: calendar, displayYear: displayYear, previous: previous,
-                configuration: configuration, limit: limit
+                interval: interval, calendar: calendar, displayYear: displayYear, previous: previous,
+                configuration: configuration, limit: limit, includeChartBreakdown: includeChartBreakdown
             )
             var snapshot = ListeningStatsChartsView.StatsSnapshot(
                 hasHistory: data.hasHistory, summary: Summary(data.summary), timeline: data.timeline,
                 previousPlayCount: data.previous,
                 heavyRotationCount: data.heavyRotation, topSongs: Self.items(data.songs, .songs),
                 topArtists: Self.items(data.artists, .artists), topAlbums: Self.items(data.albums, .albums),
-                spokenWordSec: data.spokenWordSeconds
+                spokenWordSec: data.spokenWordSeconds,
+                breakdown: .init(genres: data.genres, uniqueArtists: data.uniqueArtists, streak: data.streak)
             )
             #if os(macOS)
             snapshot.heatmap = ListeningStatsChartsView.makeMacHeatmapSnapshot(

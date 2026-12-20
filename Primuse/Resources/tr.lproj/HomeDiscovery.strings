@@ -57,13 +57,13 @@
 "home_freeform_tap_playImmediately" = "Hemen Çal";
 "home_freeform_tap_openDetail" = "Listeyi Aç";
 "home_freeform_tag_language" = "Dil";
-"home_freeform_tag_mood" = "Ruh Hali";
+"home_freeform_tag_mood" = "Özel Etiketler";
 "home_freeform_tag_decade" = "Dönem";
 "home_freeform_entry_kind_presetRule" = "Hazır Kategori";
 "home_freeform_entry_kind_customRule" = "Özel Filtre";
 "home_freeform_entry_kind_genre" = "Müzik Türü";
 "home_freeform_entry_kind_language" = "Dil";
-"home_freeform_entry_kind_mood" = "Ruh Hali";
+"home_freeform_entry_kind_mood" = "Özel Etiketler";
 "home_freeform_entry_kind_decade" = "Dönem";
 "home_freeform_entry_kind_playlist" = "Çalma Listesi";
 "home_freeform_entry_kind_smartPlaylist" = "Akıllı Liste";
