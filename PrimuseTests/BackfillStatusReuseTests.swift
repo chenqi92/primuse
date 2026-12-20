@@ -1,9 +1,10 @@
-import Foundation
 import AVFAudio
 import CoreGraphics
+import Darwin
+import Foundation
 import ImageIO
-import UniformTypeIdentifiers
 import PrimuseKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import Primuse
 
@@ -195,5 +196,207 @@ final class BackfillStatusReuseTests: XCTestCase {
         XCTAssertEqual(decision.ran, 1, "still in the foreground: the decision runs once the count landed")
         XCTAssertEqual(backfill.mainActorRemainingCountsComputationCount, onMainAfterUserStart,
                        "after the user's own start nothing counts on the main actor")
+    }
+
+    func testTruncatedFLACPicturePrefixParsesNativelyWithoutLeakingMemory() async throws {
+        let prefix = try makeTruncatedFLACPrefix(declaredPictureBytes: 8 * 1024 * 1024)
+        let before = currentPhysicalFootprintBytes()
+        for _ in 0..<12 {
+            let sessionResult = await FileMetadataReader.RangeReadSession().read(from: prefix, fileExtension: "flac")
+            XCTAssertEqual(sessionResult.title, "Harbor Lights")
+            XCTAssertEqual(sessionResult.artist, "North Pier")
+            XCTAssertEqual(sessionResult.albumTitle, "Evening Tide")
+            XCTAssertEqual(sessionResult.sampleRate, 44_100)
+            XCTAssertEqual(sessionResult.bitDepth, 16)
+            XCTAssertNil(sessionResult.coverArtData)
+
+            let directResult = await FileMetadataReader.read(from: prefix, fileExtension: "flac")
+            XCTAssertEqual(directResult.title, "Harbor Lights")
+            XCTAssertEqual(directResult.artist, "North Pier")
+            XCTAssertNil(directResult.coverArtData)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let after = currentPhysicalFootprintBytes()
+        let delta = after > before ? after - before : 0
+        XCTAssertLessThan(
+            delta,
+            32 * 1024 * 1024,
+            "Truncated FLAC picture prefixes must not enter AVFoundation and leak declared CFData buffers (delta=\(delta))"
+        )
+    }
+
+    func testDirectFileFLACWithOversizedCoverSkipsFourMegabyteRangeExpansion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oversizedJPEG = try makeOversizedValidJPEGData(targetBytes: 4_500_000)
+        let flacFile = root.appendingPathComponent("oversized-cover.flac")
+        let flacData = try makeCompleteFLACData(title: "Harbor Lights", artist: "North Pier", coverJPEG: oversizedJPEG)
+        try flacData.write(to: flacFile)
+
+        let source = MusicSource(id: "direct-flac-\(UUID().uuidString)", name: "Local", type: .local)
+        let connector = DirectFLACRangeSpyConnector(sourceID: source.id, fileURL: flacFile)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        await library.whenReady()
+        let song = Song(
+            id: "direct-flac-song-\(UUID().uuidString)",
+            title: "oversized-cover",
+            duration: 0,
+            fileFormat: .flac,
+            filePath: "/oversized-cover.flac",
+            sourceID: source.id,
+            fileSize: Int64(flacData.count)
+        )
+        defer { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: song.id) }
+        library.addSongs([song], affectedSourceIDs: [source.id])
+        await library.waitForPendingIndex()
+
+        let worker = MetadataBackfillService(
+            library: library,
+            sourceManager: manager,
+            backfillableSourceIDs: { [source.id] },
+            offlineReadableSourceIDs: { [source.id] },
+            directFileSourceIDs: { [source.id] },
+            storageDirectory: root.appendingPathComponent("backfill")
+        )
+        worker.refreshStatusSnapshot()
+        worker.start()
+        await worker.waitUntilIdle()
+        await library.waitForPendingIndex()
+        let stored = library.song(id: song.id)
+        worker.stop()
+        await worker.maintenance.flushNow()
+        await library.waitForCatalogMirror()
+        await library.stopCatalogMirror()
+        library.catalogHost?.mirror.caughtUpCatalog?.close()
+
+        let result = try XCTUnwrap(stored)
+        XCTAssertEqual(result.title, "Harbor Lights")
+        XCTAssertEqual(result.artistName, "North Pier")
+        XCTAssertGreaterThan(result.duration, 0.5)
+        XCTAssertNotNil(result.coverArtFileName, "Complete-file fallback must still recover the >4 MiB cover")
+        let requestedOffsets = await connector.requestedOffsets
+        XCTAssertEqual(
+            requestedOffsets,
+            [0],
+            "Direct local FLAC with a >4 MiB cover must skip the useless 4 MiB head expansion before complete-file read"
+        )
+    }
+
+    private func currentPhysicalFootprintBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    private func makeFLACBlock(type: UInt8, isLast: Bool, payload: Data) -> Data {
+        let header = isLast ? (type | 0x80) : (type & 0x7F)
+        let length = payload.count
+        return Data([header, UInt8((length >> 16) & 0xFF), UInt8((length >> 8) & 0xFF), UInt8(length & 0xFF)]) + payload
+    }
+
+    private func makeVorbisCommentPayload(_ entries: [String]) -> Data {
+        func le32(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+        var out = le32(0) + le32(entries.count)
+        for entry in entries { out += le32(entry.utf8.count) + Data(entry.utf8) }
+        return out
+    }
+
+    private func makeTruncatedFLACPrefix(declaredPictureBytes: Int) throws -> Data {
+        func be32(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) } }
+        let streamInfo = try XCTUnwrap(Data(base64Encoded: "EgASAAAADgAAEArEQvAAAKxE0rEgGZAZtjnVp+KzRj6clw=="))
+        let comments = makeVorbisCommentPayload(["TITLE=Harbor Lights", "ARTIST=North Pier", "ALBUM=Evening Tide"])
+        let mime = Data("image/jpeg".utf8)
+        let pictureHeader = be32(3) + be32(mime.count) + mime + be32(0) + be32(100) + be32(100) + be32(24) + be32(0) + be32(declaredPictureBytes)
+        let declaredBlockLength = pictureHeader.count + declaredPictureBytes
+        var out = Data("fLaC".utf8)
+        out += makeFLACBlock(type: 0, isLast: false, payload: streamInfo)
+        out += makeFLACBlock(type: 4, isLast: false, payload: comments)
+        out += Data([0x86, UInt8((declaredBlockLength >> 16) & 0xFF), UInt8((declaredBlockLength >> 8) & 0xFF), UInt8(declaredBlockLength & 0xFF)])
+        out += pictureHeader
+        out += Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]) + Data("JFIF".utf8) + Data(repeating: 0, count: 1024)
+        return out
+    }
+
+    private func makeCompleteFLACData(title: String, artist: String, coverJPEG: Data) throws -> Data {
+        func be32(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) } }
+        let streamInfo = try XCTUnwrap(Data(base64Encoded: "EgASAAAADgAAEArEQvAAAKxE0rEgGZAZtjnVp+KzRj6clw=="))
+        let frames = try XCTUnwrap(Data(base64Encoded: "//hZGABrAAAAAAAAEIr/+FkYAWwAAAAAAACH///4WRgCZQAAAAAAAL5l//hZGANiAAAAAAAAKRD/+FkYBHcAAAAAAADNUf/4WRgFcAAAAAAAAFok//hZGAZ5AAAAAAAAY77/+FkYB34AAAAAAAD0y//4WRgIUwAAAAAAACs5//h5GAkKQ3AAAAAAAACYhQ=="))
+        let comments = makeVorbisCommentPayload(["TITLE=\(title)", "ARTIST=\(artist)", "ALBUM=Evening Tide"])
+        let mime = Data("image/jpeg".utf8)
+        let picturePayload = be32(3) + be32(mime.count) + mime + be32(0) + be32(16) + be32(16) + be32(24) + be32(0) + be32(coverJPEG.count) + coverJPEG
+        var out = Data("fLaC".utf8)
+        out += makeFLACBlock(type: 0, isLast: false, payload: streamInfo)
+        out += makeFLACBlock(type: 4, isLast: false, payload: comments)
+        out += makeFLACBlock(type: 6, isLast: true, payload: picturePayload)
+        out += frames
+        return out
+    }
+
+    private func makeOversizedValidJPEGData(targetBytes: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 0.1, green: 0.6, blue: 0.4, alpha: 1.0)
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let cgImage = try XCTUnwrap(context.makeImage())
+        let encoded = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let base = encoded as Data
+        XCTAssertTrue(base.starts(with: [0xFF, 0xD8]))
+
+        // Insert valid JPEG COM (0xFFFE) padding segments immediately after SOI.
+        let segmentPayloadLength = 65_530
+        let segmentLength = segmentPayloadLength + 2
+        let segment = Data([0xFF, 0xFE, UInt8((segmentLength >> 8) & 0xFF), UInt8(segmentLength & 0xFF)])
+            + Data(repeating: 0x20, count: segmentPayloadLength)
+        let segmentCount = max(1, (targetBytes - base.count + segment.count - 1) / segment.count)
+        var padded = Data([0xFF, 0xD8])
+        padded.reserveCapacity(base.count + segmentCount * segment.count)
+        for _ in 0..<segmentCount { padded.append(segment) }
+        padded.append(base.dropFirst(2))
+        return padded
+    }
+}
+
+private actor DirectFLACRangeSpyConnector: MusicSourceConnector {
+    let sourceID: String
+    private let fileURL: URL
+    private(set) var requestedOffsets: [Int64] = []
+
+    init(sourceID: String, fileURL: URL) {
+        self.sourceID = sourceID
+        self.fileURL = fileURL
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { fileURL }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        requestedOffsets.append(offset)
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let total = try handle.seekToEnd()
+        let start = offset < 0 ? max(0, Int64(total) + offset) : offset
+        try handle.seek(toOffset: UInt64(max(0, start)))
+        return try handle.read(upToCount: Int(max(0, length))) ?? Data()
     }
 }

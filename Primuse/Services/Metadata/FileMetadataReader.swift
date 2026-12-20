@@ -766,15 +766,14 @@ enum FileMetadataReader {
     }
 
     private static func readAssetMetadata(from data: Data, fileExtension: String) async -> Metadata {
-        guard !data.isEmpty, !Task.isCancelled else { return Metadata() }
+        guard !data.isEmpty, !Task.isCancelled,
+              !FLACMetadataPrefixPolicy.hasIncompleteMetadataChain(in: data) else { return Metadata() }
         let loader = InMemoryAudioAssetLoader(
             data: data,
             contentType: AudioFormat.from(fileExtension: fileExtension)?.avPlayerContentType
         )
-        let asset = loader.makeAsset(fileExtension: fileExtension)
-        let metadata = await read(from: asset)
-        // AVAssetResourceLoader does not retain its delegate.
-        withExtendedLifetime(loader) {}
+        let metadata = await read(from: loader.makeAsset(fileExtension: fileExtension))
+        withExtendedLifetime(loader) {} // AVAssetResourceLoader does not retain its delegate.
         return metadata
     }
 
