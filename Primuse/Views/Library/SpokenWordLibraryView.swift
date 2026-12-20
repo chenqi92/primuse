@@ -2436,104 +2436,6 @@ private struct SpokenWordBookMenuGlass: ViewModifier {
     }
 }
 
-/// One book on the shelf: a book-shaped cover with its progress underneath, a
-/// check when it has been heard to the end.
-private struct SpokenWordBookCoverCell: View {
-    let book: SpokenWordBook
-    let coverSong: Song?
-    let isPlaying: Bool
-    let tint: Color
-    /// 「只显示封面」时为 false:书名和副标题不画,读屏仍照常读出来。
-    var showsText = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SpokenWordBookCover(song: coverSong, cornerRadius: 10)
-                .overlay(alignment: .topLeading) {
-                    if book.isFinished {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.title3)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, tint)
-                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                            .padding(6)
-                            .accessibilityLabel(Text("spoken_word_finished"))
-                    }
-                }
-                .overlay {
-                    // 正在放的书留在书架原位,封面压暗并写上「正在播放」(#418)。
-                    if isPlaying {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(.black.opacity(0.5))
-                            VStack(spacing: 4) {
-                                Image(systemName: "waveform")
-                                    .font(.title3.weight(.semibold))
-                                Text("now_playing")
-                                    .font(.caption2.weight(.semibold))
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(6)
-                        }
-                        .allowsHitTesting(false)
-                    }
-                }
-                .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10))
-
-            // Always laid out so covers line up whether a book is started or
-            // not; only drawn once there is progress to show.
-            SpokenWordProgressBar(value: book.fractionComplete, tint: tint)
-                .opacity(book.lastListenedAt != nil && !book.isFinished ? 1 : 0)
-                .accessibilityHidden(book.lastListenedAt == nil || book.isFinished)
-
-            if showsText {
-                let info = SpokenWordBookPresentationResolver.shelfHeader(for: book, coverSong: coverSong)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: info.displayTitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(isPlaying ? tint : .primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(SpokenWordBookSupport.subtitle(book, authorOverride: info.creditLine))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .modifier(SpokenWordCoverOnlyAccessibility(book: book, isActive: !showsText))
-    }
-}
-
-/// 只显示封面时书名不在画面上, 合并出来的读屏标签里就没有它:补上书名, 副标题与「已听完」放进值里。
-private struct SpokenWordCoverOnlyAccessibility: ViewModifier {
-    let book: SpokenWordBook
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content
-                .accessibilityLabel(Text(book.title))
-                .accessibilityValue(Text(verbatim: value))
-        } else {
-            content
-        }
-    }
-
-    private var value: String {
-        let subtitle = SpokenWordBookSupport.subtitle(book)
-        guard book.isFinished else { return subtitle }
-        return [subtitle, String(localized: "spoken_word_finished")]
-            .filter { !$0.isEmpty }
-            .joined(separator: ", ")
-    }
-}
-
 struct SpokenWordChapterList<Header: View, Row: View>: View {
     let items: [SpokenWordBookItem]
     var scrubberTitle: ((Int) -> String)? = nil
@@ -2561,6 +2463,9 @@ struct SpokenWordChapterList<Header: View, Row: View>: View {
                 header()
                     .padding(.horizontal, inset)
                     .padding(.vertical, 16)
+                    .background(alignment: .top) {
+                        if showsScrubber { edgeMarker(.top) }
+                    }
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     row(index, item)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -2568,6 +2473,7 @@ struct SpokenWordChapterList<Header: View, Row: View>: View {
                         .overlay(alignment: .bottom) {
                             Divider().padding(.leading, inset + 40)
                                 .padding(.trailing, inset)
+                            if showsScrubber, index == items.count - 1 { edgeMarker(.bottom) }
                         }
                         .id(item.id)
                 }
@@ -2576,6 +2482,7 @@ struct SpokenWordChapterList<Header: View, Row: View>: View {
         }
         // 锚点要挂在修饰符上，章节速滚条按 id 跳过去才会顶到最上面（只给 `scrollTo` 的锚点不起作用）。
         .scrollPosition($position, anchor: .top)
+        .defaultScrollAnchor(scroll.resizeAnchor, for: .sizeChanges)
         .scrollIndicators(showsScrubber ? .hidden : .automatic)
         .onScrollGeometryChange(for: Double.self) { geometry in
             SpokenWordChapterScrubber.scrollFraction(
@@ -2611,6 +2518,17 @@ struct SpokenWordChapterList<Header: View, Row: View>: View {
         }
         // iPhone Duo 竖栏：章节行和快速拖动条停在竖栏左侧，不压在竖排状态栏和系统胶囊底下。
         .pmExtendsUnderVerticalBar()
+    }
+
+    // 大字下页头可能比一屏还高，只观察页头起点和末章终点，不要求整行可见。
+    private func edgeMarker(_ edge: VerticalEdge) -> some View {
+        Color.clear.frame(height: 4)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.75) { visible in
+                scroll.setVisible(visible, at: edge)
+            }
+            .onDisappear { scroll.setVisible(false, at: edge) }
     }
 }
 
@@ -2649,12 +2567,39 @@ private struct SpokenWordScrubberThumbGlass: ViewModifier {
 @MainActor
 @Observable
 final class SpokenWordChapterScrollState {
-    var fraction: Double = 0
+    fileprivate var estimatedFraction: Double = 0
+    fileprivate var visibleEdge: VerticalEdge?
+}
+
+extension SpokenWordChapterScrollState {
+    // LazyVStack 跳过未测量的行后，偏移量和总高度仍可能是估值。到边时以实际布局为准。
+    var fraction: Double {
+        switch visibleEdge {
+        case .top: 0
+        case .bottom: 1
+        case nil: estimatedFraction
+        }
+    }
+
+    var resizeAnchor: UnitPoint? {
+        switch visibleEdge {
+        case .top: .top
+        case .bottom: .bottom
+        case nil: nil
+        }
+    }
+
+    func setVisible(_ visible: Bool, at edge: VerticalEdge) {
+        if visible {
+            visibleEdge = edge
+        } else if visibleEdge == edge {
+            visibleEdge = nil
+        }
+    }
 
     func update(fraction newValue: Double) {
-        // Sub-pixel changes are not worth a redraw.
-        guard abs(newValue - fraction) > 0.0005 else { return }
-        fraction = newValue
+        guard newValue == 0 || newValue == 1 || abs(newValue - estimatedFraction) > 0.0005 else { return }
+        estimatedFraction = newValue
     }
 }
 
@@ -2713,7 +2658,7 @@ struct SpokenWordChapterScrubber: View {
     var body: some View {
         GeometryReader { geometry in
             let track = max(1, geometry.size.height - verticalInset * 2 - thumbHeight)
-            let fraction = dragFraction ?? scroll.fraction
+            let fraction = isDragging ? (dragFraction ?? scroll.fraction) : scroll.fraction
             let thumbTop = verticalInset + track * CGFloat(min(1, max(0, fraction)))
 
             ZStack(alignment: .topTrailing) {
@@ -2746,7 +2691,7 @@ struct SpokenWordChapterScrubber: View {
                 }
                 .accessibilityIdentifier("spokenWord.chapterScrubber")
 
-                if let scrubbedIndex {
+                if isDragging, let scrubbedIndex, scrubbedIndex < count {
                     bubble(for: scrubbedIndex)
                         .offset(x: -48, y: bubbleTop(thumbTop: thumbTop, height: geometry.size.height))
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))

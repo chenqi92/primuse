@@ -7,6 +7,56 @@ import XCTest
 import UIKit
 #endif
 
+@MainActor
+final class SpokenWordShelfPresentationTests: XCTestCase {
+    func testChapterScrubberKeepsVisibleEndsThroughLateGeometryAndResizing() {
+        let scroll = SpokenWordChapterScrollState()
+        func chapter() -> Int {
+            SpokenWordChapterScrubber.index(forFraction: scroll.fraction, count: 1_000) + 1
+        }
+
+        scroll.update(fraction: 0.5)
+        XCTAssertEqual(chapter(), 501)
+        scroll.setVisible(true, at: .top)
+        for stale in [15, 28, 66, 49] {
+            scroll.update(fraction: Double(stale - 1) / 999)
+            XCTAssertEqual(scroll.resizeAnchor, .top)
+            XCTAssertEqual(scroll.fraction, 0)
+            XCTAssertEqual(chapter(), 1)
+        }
+        scroll.setVisible(true, at: .bottom)
+        scroll.setVisible(false, at: .top)
+        for stale in [998, 997, 994] {
+            scroll.update(fraction: Double(stale - 1) / 999)
+            XCTAssertEqual(scroll.resizeAnchor, .bottom)
+            XCTAssertEqual(scroll.fraction, 1)
+            XCTAssertEqual(chapter(), 1_000)
+        }
+
+        scroll.update(fraction: 0.25)
+        scroll.setVisible(false, at: .bottom)
+        XCTAssertNil(scroll.resizeAnchor)
+        XCTAssertEqual(chapter(), 251)
+    }
+
+    func testCoversOnlyShelfDistinguishesMissingArtworkByTitleAndCredit() throws {
+        func pixels(title: String, author: String) throws -> Data {
+            let item = SpokenWordBookItem(id: "chapter", title: "第一章", albumTitle: title, albumArtist: author, duration: 60)
+            let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [item]).first)
+            let cell = SpokenWordBookCoverCell(book: book, coverSong: nil, isPlaying: false, tint: .blue, showsText: false)
+            let renderer = ImageRenderer(content: cell.frame(width: 100).dynamicTypeSize(.large))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertEqual(image.width, 100)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+
+        let first = try pixels(title: "书籍 0001 · 故事", author: "云舟")
+        XCTAssertNotEqual(first, try pixels(title: "书籍 0002 · 故事", author: "云舟"))
+        XCTAssertNotEqual(first, try pixels(title: "书籍 0001 · 故事", author: "晓风"))
+    }
+}
+
 /// 6c 单元 4 U8a(S4):有声书架与本机播客节目从曲库目录取,与歌曲模型在内存里时分出来的逐项相同(书、先后、
 /// 章节与章节标题、作者、进度、章数)—— 模型放掉之后、这次启动根本没装模型两种状态都测;取的时候不装模型、
 /// 不读整库数组。书架页的刷新在模型不在内存里时从目录分、只是进度变了不重分,本机播客按节目的几件事从目录答。
