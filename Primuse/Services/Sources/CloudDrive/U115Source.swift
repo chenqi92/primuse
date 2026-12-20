@@ -123,7 +123,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
                         path: dirID,
                         isDirectory: true,
                         size: 0,
-                        modifiedDate: nil,
+                        modifiedDate: Pan115APIProtocol.date(fromTimestamp: item["upt"] ?? item["uet"]),
                         revision: nil,
                         providerID: dirID,
                         parentPath: cid

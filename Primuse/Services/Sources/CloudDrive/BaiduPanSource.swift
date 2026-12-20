@@ -1208,7 +1208,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
 
     /// 统一封装百度 API 调用：节流 + errno 检查 + 31034 退避重试。
     /// queryItems 不要包含 access_token，本方法会自动附加最新 token。
-    private func callAPI(
+    func callAPI(
         base: String,
         queryItems: [URLQueryItem],
         snapshotBudget: BaiduSnapshotBudgetTracker? = nil
@@ -1379,7 +1379,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     // MARK: - Foreground snapshot refresh
 
     func initialSnapshotMarker(for roots: [String]) async throws -> [String: String] {
-        [BaiduSnapshotIdentity.cursorKey: BaiduSnapshotIdentity.cursorVersion]
+        BaiduDirectoryRefresh.marker(start: Date())
     }
 
     func resolveRootIdentities(
@@ -1490,6 +1490,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
 
         var inFlight: Set<String> = []
         do {
+            if !resumed { traversal = try await verifiedSnapshot(traversal, state: state, tracker: tracker) }
             try await withThrowingTaskGroup(of: SnapshotDirectoryListingOutcome.self) { group in
                 var exhaustedBudget: Error?
                 var completedSinceProgress = 0
@@ -1506,8 +1507,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
                         } catch {
                             traversal.pendingDirectories.append(directory)
                             guard error.isBaiduSnapshotBudgetExhaustion else { throw error }
-                            // Finish admitted directories before parking the queue, so a
-                            // directory-count boundary does not cancel successful siblings.
+                            // Drain admitted directories before parking the queue.
                             exhaustedBudget = error
                             break
                         }
@@ -1626,7 +1626,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         try await tracker.check()
         let telemetry = await tracker.telemetry()
         return IncrementalSourceChanges(
-            cursors: [BaiduSnapshotIdentity.cursorKey: BaiduSnapshotIdentity.cursorVersion],
+            cursors: BaiduDirectoryRefresh.marker(start: traversal.createdAt),
             changedParentPaths: diff.changedParentPaths,
             deletedStableKeys: diff.deletedStableKeys,
             requiresDeepScan: false,
@@ -1837,7 +1837,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     }
 }
 
-private actor BaiduSnapshotBudgetTracker {
+actor BaiduSnapshotBudgetTracker {
     private let budget: BaiduSnapshotRefreshBudget
     private let resumed: Bool
     private let startedAt: Date

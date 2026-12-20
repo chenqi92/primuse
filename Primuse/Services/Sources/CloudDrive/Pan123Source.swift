@@ -97,7 +97,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
                     path: fileID,
                     isDirectory: isDir,
                     size: isDir ? 0 : size,
-                    modifiedDate: nil,
+                    modifiedDate: Self.listingDate(item["updateAt"] ?? item["updateTime"] ?? item["lastUpdateAt"]),
                     revision: etag,
                     providerID: fileID,
                     parentPath: parent
@@ -866,6 +866,15 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     }
 
     /// JSON 数字可能被 JSONSerialization 解析为 Int / NSNumber / String,统一取 Int。
+    private static func listingDate(_ value: Any?) -> Date? {
+        if let raw = value as? String {
+            if let date = try? Date(raw, strategy: .iso8601) { return date }
+            if let date = try? Date(raw, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) { return date }
+        }
+        guard let seconds = intValue(value), seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(seconds) / (seconds > 100_000_000_000 ? 1000 : 1))
+    }
+
     private static func intValue(_ v: Any?) -> Int? {
         if let i = v as? Int { return i }
         if let n = v as? NSNumber { return n.intValue }

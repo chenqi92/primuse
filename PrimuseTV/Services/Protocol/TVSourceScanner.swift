@@ -6,7 +6,7 @@ import SMBKit
 import UIKit
 
 /// 目录项(浏览/扫描用)。
-struct TVDirEntry: Sendable, Identifiable, Hashable {
+struct TVDirEntry: Sendable, Identifiable, Hashable, Codable {
     let name: String
     let isDir: Bool
     let size: Int64
@@ -1646,7 +1646,6 @@ extension TVSourceScanner {
         MusicLibrary.fillDerivedIDs(&song)
         return song
     }
-
     private func scanDirectories(
         source: MusicSource,
         lister: TVDirectoryLister,
@@ -1667,6 +1666,7 @@ extension TVSourceScanner {
             let systemSongs = ScanSystemFolderPolicy.songsBySystemFolder(existingSongs, folders: TVNFSPathPolicy.systemFolders(enclosing:))
             return (byID, byLocation, cueSongs, systemSongs)
         }.value
+        await (lister as? TVConnectorLister)?.beginScan(sourceID: source.id, roots: dirs, deep: rereadMetadata)
         var state: SourceScanResumeState
         let isResuming = suppliedResumeState?.isUsable == true
             && suppliedResumeState?.pendingDirectories.isEmpty == false

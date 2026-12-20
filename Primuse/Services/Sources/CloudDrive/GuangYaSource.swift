@@ -83,18 +83,19 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
                 throw CloudDriveError.invalidResponse
             }
             let data = try await authedGET(url, notFoundPath: path)
-            guard let listPage = GuangYaAPIProtocol.parseFileList(data) else {
+            guard let listPage = GuangYaAPIProtocol.parseFileList(data, requireComplete: true) else {
                 plog("⚠️ GuangYa file list unreadable page=\(page) \(GuangYaAPIProtocol.describeFileListShape(data))")
                 throw CloudDriveError.invalidResponse
             }
             let countBeforePage = items.count
-            for entry in listPage.entries where seenFileIDs.insert(entry.fileID).inserted {
+            for entry in listPage.entries {
+                guard seenFileIDs.insert(entry.fileID).inserted else { throw CloudDriveError.invalidResponse }
                 items.append(RemoteFileItem(
                     name: entry.fileName,
                     path: entry.fileID,
                     isDirectory: entry.isDirectory,
                     size: entry.size,
-                    modifiedDate: entry.createdAt,
+                    modifiedDate: entry.updatedAt,
                     // 开放平台不返回内容哈希 / etag,没有可信的版本标识。
                     revision: nil,
                     providerID: entry.fileID,
@@ -106,7 +107,6 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
                 ))
             }
             if reportedTotal == nil, listPage.total > 0 { reportedTotal = listPage.total }
-            // 本页没带来任何新条目 → 服务端在重复同一页,再翻下去也是原地踏步。
             guard items.count > countBeforePage else { break }
             page += 1
             guard GuangYaAPIProtocol.shouldRequestNextPage(
@@ -117,6 +117,7 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
                 nextPage: page
             ) else { break }
         }
+        if let reportedTotal, items.count != reportedTotal { throw CloudDriveError.invalidResponse }
         return items
     }
 

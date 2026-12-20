@@ -18,7 +18,8 @@ import PrimuseKit
 /// 定位本目录的标识,与光鸭、123 等 ID 寻址网盘一致。
 ///
 /// 标签和伴随文件通过 uploadfile 同名覆盖，pCloud 保留旧内容为文件修订。
-actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWritebackAdapter, LyricsSidecarTargetResolving {
+actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWritebackAdapter, LyricsSidecarTargetResolving,
+    IncrementalMusicSourceConnector {
     let sourceID: String
     nonisolated let supportsSidecarWriting = true
     private let helper: CloudDriveHelper
@@ -58,6 +59,42 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         return info.userID
     }
 
+    func currentAccountChangeToken() async throws -> String {
+        let data = try await authorizedCall { host in PCloudAPIProtocol.diffURL(host: host, since: nil) }
+        guard let state = PCloudAPIProtocol.parseDiff(data) else { throw CloudDriveError.invalidResponse }
+        return String(state.diffID)
+    }
+
+    func initialChangeCursors(for roots: [String]) async throws -> [String: String] {
+        let started = Date().timeIntervalSince1970
+        return ["account": try await currentAccountChangeToken(), "diffCheckedAt": String(started)]
+    }
+
+    func changes(
+        since cursors: [String: String], roots: [String], index: SourceSyncIndex
+    ) async throws -> IncrementalSourceChanges {
+        let restart = IncrementalSourceChanges(cursors: cursors, requiresDeepScan: true)
+        let started = Date().timeIntervalSince1970
+        // pCloud 会压缩六个月前的历史，过期的游标不足以证明没有删除。
+        guard let token = cursors["account"], var since = Int64(token), since >= 0,
+              let saved = cursors["diffCheckedAt"].flatMap(Double.init),
+              (0..<15_552_000).contains(started - saved) else { return restart }
+        var diff = PCloudAPIProtocol.ScopedDiff(roots: roots, index: index)
+        for _ in 0..<256 {
+            try Task.checkCancellation()
+            let data = try await authorizedCall { host in PCloudAPIProtocol.diffEventsURL(host: host, since: since) }
+            guard let page = PCloudAPIProtocol.parseDiffEvents(data),
+                  !index.isEmpty || page.events.isEmpty,
+                  diff.apply(page, since: since, index: index) else { return restart }
+            since = page.diffID
+            if page.events.isEmpty {
+                return IncrementalSourceChanges(cursors: ["account": String(since), "diffCheckedAt": String(started)],
+                                                changedParentPaths: diff.parents, deletedStableKeys: diff.deletions)
+            }
+        }
+        return restart
+    }
+
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
         guard let folderID = PCloudAPIProtocol.folderID(from: path) else {
             throw CloudDriveError.fileNotFound(path)
@@ -65,7 +102,7 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         let data = try await authorizedCall(notFoundPath: path) { host in
             PCloudAPIProtocol.listFolderURL(host: host, folderID: folderID)
         }
-        guard let entries = PCloudAPIProtocol.parseFolderListing(data) else {
+        guard let entries = PCloudAPIProtocol.parseFolderListing(data, requireComplete: true) else {
             throw CloudDriveError.invalidResponse
         }
         return entries.map { entry in

@@ -234,7 +234,7 @@ struct ServerCatalogAutoRefreshPolicyTests {
     @Test func nativeCursorSourcesKeepTheirOwnPeriodicPath() {
         // Cloud drives refresh from a durable changes cursor on a 6-hour
         // cadence; they must not also be pulled into the status-probe path.
-        for type in [MusicSourceType.dropbox, .googleDrive, .oneDrive] {
+        for type in [MusicSourceType.dropbox, .googleDrive, .oneDrive, .pcloud] {
             #expect(SourcePeriodicSyncPolicy.supportsAutomaticRefresh(type))
             #expect(!ServerCatalogAutoRefreshPolicy.supportsStatusProbe(type))
         }

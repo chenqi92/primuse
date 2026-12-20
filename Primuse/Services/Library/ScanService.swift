@@ -3274,9 +3274,7 @@ extension ScanService {
 
         let storedState = syncStates[source.id]
         let scopedState = storedState.flatMap { state in
-            state.matchesScope(sourceID: source.id, scopeFingerprint: scopeFingerprint)
-                ? state
-                : nil
+            state.matchesScope(sourceID: source.id, scopeFingerprint: scopeFingerprint) ? state : nil
         }
         var workingState = scopedState
 
@@ -3663,6 +3661,7 @@ extension ScanService {
         lastExistingLookupShadowReports[source.id] = nil
         lastFileWalkCommitShadowReports[source.id] = nil
         let commitsFileWalkChanges = true
+        await scanner.configureCloudListings(source.type, baseline: workingState, deep: mode == .deep)
         let stream = await scanner.scan(
             directories: effectiveDirectories,
             existingSongs: [],
@@ -4004,6 +4003,7 @@ extension ScanService {
             }
             let startIndex = catalogStart.start
             let committedAt = Date()
+            if let listings = await scanner.cloudListings { baselineCursors = listings.current }
             let candidateState: SourceSyncState
             if !allowsAuthoritativeCatalogPrune, mergeBaseState != nil {
                 candidateState = await Self.offMainNonPruningCandidateSyncState(

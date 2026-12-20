@@ -190,6 +190,22 @@ public enum PCloudAPIProtocol {
         methodURL(host: host, method: "userinfo")
     }
 
+    /// 账号的变更流（`diff`）。`since` 为 nil 时只问现在的变更编号（`last=0`，不带事件）；给了编号就问
+    /// 那之后有没有事件 —— 只要知道有没有，取一条就够。
+    public static func diffURL(host: String, since diffID: Int64?) -> URL? {
+        methodURL(host: host, method: "diff", queryItems: diffID.map {
+            [URLQueryItem(name: "diffid", value: String($0)), URLQueryItem(name: "limit", value: "1")]
+        } ?? [URLQueryItem(name: "last", value: "0")])
+    }
+
+    /// 分页拉取 `since` 之后的变更事件，供增量同步定位变更目录与已删条目。
+    public static func diffEventsURL(host: String, since diffID: Int64, limit: Int = 1_000) -> URL? {
+        methodURL(host: host, method: "diff", queryItems: [
+            URLQueryItem(name: "diffid", value: String(diffID)),
+            URLQueryItem(name: "limit", value: String(max(1, limit))),
+        ])
+    }
+
     // MARK: - 授权
 
     /// 授权回调与轮询应答里拿到的一份授权。
@@ -352,11 +368,13 @@ public enum PCloudAPIProtocol {
     }
 
     /// `listfolder` 的直接子项。单条读不出来就跳过,不让一行脏数据拖垮整个目录。
-    public static func parseFolderListing(_ data: Data) -> [Entry]? {
+    public static func parseFolderListing(_ data: Data, requireComplete: Bool = false) -> [Entry]? {
         guard let json = object(data), envelope(json).isSuccess,
               let metadata = json["metadata"] as? [String: Any] else { return nil }
-        guard let contents = metadata["contents"] as? [Any] else { return [] }
-        return contents.compactMap { ($0 as? [String: Any]).flatMap(entry) }
+        guard let contents = metadata["contents"] as? [Any] else { return requireComplete ? nil : [] }
+        let rows = contents.compactMap { ($0 as? [String: Any]).flatMap(entry) }
+        guard !requireComplete || (rows.count == contents.count && Set(rows.map(\.id)).count == rows.count) else { return nil }
+        return rows
     }
 
     static func entry(_ item: [String: Any]) -> Entry? {
@@ -414,6 +432,83 @@ public enum PCloudAPIProtocol {
         return UserInfo(userID: userID, email: json["email"] as? String)
     }
 
+    /// `diff` 的应答：现在的变更编号，和这一页带回了几条事件。
+    public struct DiffState: Sendable, Equatable {
+        public let diffID: Int64
+        public let eventCount: Int
+    }
+
+    /// 应答不成功、没有变更编号、没有 `entries` 数组都算读不出（nil）：调用方只在明确读到「零条事件」时
+    /// 才当账号没变，读不出一律按有变化处理。
+    public static func parseDiff(_ data: Data) -> DiffState? {
+        guard let json = object(data), envelope(json).isSuccess,
+              let diffID = int64(json["diffid"]), diffID >= 0,
+              let entries = json["entries"] as? [Any] else { return nil }
+        return DiffState(diffID: diffID, eventCount: entries.count)
+    }
+
+    public struct DiffEvent: Sendable, Equatable {
+        public let diffID: Int64
+        public let event: String
+        public let itemID: String?
+        public let name: String?
+        public let isFolder: Bool
+        public let parentFolderID: Int64?
+        public let isDeleted: Bool
+        public let replacedID: String?
+    }
+
+    public struct DiffEventsPage: Sendable, Equatable {
+        public let diffID: Int64
+        public let events: [DiffEvent]
+    }
+
+    public static func parseDiffEvents(_ data: Data) -> DiffEventsPage? {
+        guard let json = object(data), envelope(json).isSuccess,
+              let diffID = int64(json["diffid"]), diffID >= 0,
+              let rawEntries = json["entries"] as? [Any] else { return nil }
+        var parsed: [DiffEvent] = []
+        parsed.reserveCapacity(rawEntries.count)
+        for raw in rawEntries {
+            guard let item = raw as? [String: Any],
+                  let eventName = item["event"] as? String, !eventName.isEmpty else {
+                return nil
+            }
+            let entryDiffID = int64(item["diffid"]) ?? diffID
+            let metadata = item["metadata"] as? [String: Any]
+            let isFolder = metadata.flatMap { bool($0["isfolder"]) }
+                ?? eventName.lowercased().contains("folder")
+            let prefix = isFolder ? "d" : "f"
+            let itemID: String? = if let rawID = metadata?["id"] as? String,
+                                     rawID.hasPrefix(prefix),
+                                     unsignedID(String(rawID.dropFirst())) != nil {
+                rawID
+            } else if let num = metadata.flatMap({ int64($0[isFolder ? "folderid" : "fileid"]) }), num >= 0 {
+                prefix + String(num)
+            } else {
+                nil
+            }
+            let isDeleted = eventName == "deletefile" || eventName == "deletefolder"
+                || (metadata.flatMap { bool($0["isdeleted"]) } == true)
+            var replaced: String?
+            if let raw = metadata?["deletedfileid"] {
+                guard let id = int64(raw), id > 0 else { return nil }
+                replaced = "f" + String(id)
+            }
+            parsed.append(DiffEvent(
+                diffID: entryDiffID,
+                event: eventName,
+                itemID: itemID,
+                name: metadata?["name"] as? String,
+                isFolder: isFolder,
+                parentFolderID: metadata.flatMap { int64($0["parentfolderid"]) },
+                isDeleted: isDeleted,
+                replacedID: replaced
+            ))
+        }
+        return DiffEventsPage(diffID: diffID, events: parsed)
+    }
+
     /// `deletefile` 成功时回被删文件的元数据,并带 `isdeleted: true`。
     public static func confirmsDeletion(_ data: Data) -> Bool {
         guard let json = object(data), envelope(json).isSuccess,
@@ -461,5 +556,71 @@ public enum PCloudAPIProtocol {
         }
         if let number = value as? NSNumber { return number.stringValue }
         return nil
+    }
+}
+
+extension PCloudAPIProtocol {
+    /// diff 是账号级的。只对选中的根和已经确认在根下的目录发起列举，移动时同时核对原位置。
+    public struct ScopedDiff: Sendable {
+        private let roots: [Int64: String]
+        private var folders: Set<String>
+        public private(set) var parents = Set<String>()
+        public private(set) var deletions = Set<String>()
+
+        public init(roots: [String], index: SourceSyncIndex) {
+            var identifiers = [Int64: String]()
+            for root in roots {
+                if let id = PCloudAPIProtocol.folderID(from: root) { identifiers[id] = root }
+            }
+            self.roots = identifiers
+            folders = Set(identifiers.values)
+            for item in index.directoryItems { folders.insert(item.path) }
+        }
+
+        /// 返回 false 表示不能从事件还原范围，保留旧游标，让常规扫描重新建立基线。
+        public mutating func apply(_ page: DiffEventsPage, since: Int64, index: SourceSyncIndex) -> Bool {
+            guard page.diffID >= since, !roots.isEmpty, page.events.isEmpty || page.diffID > since else { return false }
+            for event in page.events {
+                guard event.diffID > since, event.diffID <= page.diffID else { return false }
+                switch event.event {
+                case "createfile", "modifyfile", "deletefile", "createfolder", "modifyfolder", "deletefolder": break
+                case "reset": return false
+                default:
+                    if event.event.contains("share") { return false }
+                    continue
+                }
+                guard let key = event.itemID, let number = event.parentFolderID, number >= 0,
+                      event.event.hasSuffix("folder") == event.isFolder else { return false }
+                if event.isFolder, let id = PCloudAPIProtocol.folderID(from: key), roots[id] != nil {
+                    guard !event.isDeleted else { return false }
+                    continue
+                }
+                let parent = roots[number] ?? "d\(number)"
+                let inScope = folders.contains(parent)
+                let prior = index[key]
+                if let replaced = event.replacedID, let old = index[replaced] {
+                    deletions.insert(replaced)
+                    if let previous = old.parentPath, folders.contains(previous) { parents.insert(previous) }
+                }
+                if let previous = prior?.parentPath, folders.contains(previous) { parents.insert(previous) }
+                if event.isDeleted || !inScope {
+                    if prior != nil { deletions.insert(key) }
+                    if inScope { parents.insert(parent) }
+                    if event.isFolder {
+                        // 事件里的子节点可能没有逐一上报，不到已移走的目录里追查。
+                        if prior != nil || folders.contains(key) { return false }
+                    }
+                } else {
+                    deletions.remove(key)
+                    parents.insert(parent)
+                    if event.isFolder {
+                        if prior == nil && event.event != "createfolder" { return false }
+                        if folders.insert(key).inserted { parents.insert(key) }
+                    }
+                }
+                guard parents.count + deletions.count <= 4096 else { return false }
+            }
+            return true
+        }
     }
 }

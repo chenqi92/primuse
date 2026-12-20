@@ -279,3 +279,40 @@ struct PCloudAPIProtocolTests {
         #expect(!PCloudAPIProtocol.confirmsDeletion(Data(#"{"result":2009,"error":"File not found."}"#.utf8)))
     }
 }
+
+extension PCloudAPIProtocolTests {
+    @Test func scopedDiffIsBoundedByTheSelectedRootEvenAfterAMove() throws {
+        var index = SourceSyncIndex()
+        index["f5"] = SourceSyncIndexedItem(stableKey: "f5", path: "f5", parentPath: "d7", isDirectory: false,
+                                            songIDs: ["5"], size: 7, modifiedDate: nil, revision: nil)
+        let data = Data(#"""
+        {"result":0,"diffid":19,"entries":[
+          {"event":"createfile","diffid":11,"metadata":{"fileid":9,"parentfolderid":99}},
+          {"event":"modifyfile","diffid":13,"metadata":{"fileid":5,"parentfolderid":99}},
+          {"event":"createfolder","diffid":14,"metadata":{"folderid":8,"parentfolderid":7}},
+          {"event":"createfile","diffid":19,"metadata":{"fileid":11,"parentfolderid":8}}]}
+        """#.utf8)
+        let page = try #require(PCloudAPIProtocol.parseDiffEvents(data))
+        var diff = PCloudAPIProtocol.ScopedDiff(roots: ["d7"], index: index)
+        let applied = diff.apply(page, since: 10, index: index)
+        #expect(applied)
+        #expect(diff.parents == ["d7", "d8"])
+        #expect(diff.deletions == ["f5"])
+        let repeated = diff.apply(page, since: 19, index: index)
+        #expect(!repeated)
+    }
+
+    @Test func scopedDiffDoesNotCommitUnknownFolderContentsOrIncompleteEvents() throws {
+        for payload in [
+            #"{"event":"modifyfolder","metadata":{"folderid":9,"parentfolderid":7}}"#,
+            #"{"event":"createfile","metadata":{"fileid":5}}"#,
+            #"{"event":"reset"}"#
+        ] {
+            let data = Data("{\"result\":0,\"diffid\":99,\"entries\":[\(payload)]}".utf8)
+            let page = try #require(PCloudAPIProtocol.parseDiffEvents(data))
+            var diff = PCloudAPIProtocol.ScopedDiff(roots: ["d7"], index: SourceSyncIndex())
+            let applied = diff.apply(page, since: 7, index: SourceSyncIndex())
+            #expect(!applied)
+        }
+    }
+}

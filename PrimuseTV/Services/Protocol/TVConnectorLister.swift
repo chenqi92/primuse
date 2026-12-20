@@ -1,4 +1,5 @@
 #if os(tvOS)
+import CryptoKit
 import Foundation
 import PrimuseKit
 
@@ -36,6 +37,45 @@ actor TVConnectorLister: TVDirectoryLister {
 
     nonisolated var usesStableProviderSongIdentity: Bool { stableIdentity }
 
+    // 只有扫描会启动缓存。浏览器、播放和强制重读一直使用实时列表。
+    private var folderCache: TVCloudFolderCache?
+    private var pCloudVersion: TVCloudFolderCache.Version?
+    private var checkedAccount = false
+    private var folders: [String: BaiduDirectoryRefresh.Metadata] = [:]
+
+    func beginScan(sourceID: String, roots: [String], deep: Bool) {
+        folders.removeAll()
+        guard connector is BaiduPanSource || connector is PCloudSource else { return }
+        checkedAccount = false
+        pCloudVersion = nil
+        folderCache = TVCloudFolderCache(sourceID: sourceID, roots: roots, deep: deep)
+    }
+
+    private func verifiedEntries(_ target: String, cache: TVCloudFolderCache,
+                                 baidu: BaiduPanSource) async throws -> [TVDirEntry]? {
+        guard let folder = folders[target],
+              let entries = cache.read(target, version: .baidu(folder.id, folder.modified)) else { return nil }
+        var expected = [Int64: String]()
+        for entry in entries where entry.isDir {
+            guard let key = entry.providerID, let id = BaiduSnapshotIdentity.fsID(from: key),
+                  expected.updateValue(entry.path, forKey: id) == nil else { return nil }
+        }
+        do {
+            guard let current = try await BaiduDirectoryRefresh.checkChildren(expected, lookup: { ids in
+                try await baidu.directoryMetadata(ids)
+            }) else { return nil }
+            return entries.map { item in
+                guard let child = current[item.path], item.isDir else { return item }
+                return TVDirEntry(name: item.name, isDir: true, size: item.size, path: item.path,
+                                  providerID: item.providerID, parentPath: item.parentPath,
+                                  modifiedDate: child.modified, revision: item.revision)
+            }
+        } catch CloudDriveError.invalidResponse, CloudDriveError.fileNotFound, CloudDriveError.apiError {
+            try Task.checkCancellation()
+            return nil
+        }
+    }
+
     func list(_ path: String) async throws -> [TVDirEntry] {
         if !prepared {
             await prepare?()
@@ -46,6 +86,48 @@ actor TVConnectorLister: TVDirectoryLister {
             connected = true
         }
         let target = (path.isEmpty || path == "/") ? rootPath : path
+        if let folderCache, let pcloud = connector as? PCloudSource {
+            if !checkedAccount {
+                checkedAccount = true
+                do {
+                    let user = try await pcloud.accountIdentifier()
+                    let token = try await pcloud.currentAccountChangeToken()
+                    pCloudVersion = .pcloud(Data(SHA256.hash(data: Data((user + "\0" + token).utf8))))
+                } catch {
+                    try Task.checkCancellation()
+                    return try await liveEntries(target)
+                }
+            }
+            guard let version = pCloudVersion else { return try await liveEntries(target) }
+            if let entries = folderCache.read(target, version: version) { return entries }
+            let entries = try await liveEntries(target)
+            folderCache.store(entries, path: target, version: version)
+            return entries
+        }
+        let entries: [TVDirEntry]
+        if let folderCache, let baidu = connector as? BaiduPanSource,
+           let cached = try await verifiedEntries(target, cache: folderCache, baidu: baidu) {
+            entries = cached
+        } else {
+            entries = try await liveEntries(target)
+            if let folder = folders[target] {
+                folderCache?.store(entries, path: target, version: .baidu(folder.id, folder.modified))
+            }
+        }
+        if folderCache != nil {
+            for child in entries where child.isDir {
+                guard let key = child.providerID, let id = BaiduSnapshotIdentity.fsID(from: key), id > 0,
+                      let modified = child.modifiedDate, modified.timeIntervalSince1970 > 0 else {
+                    folders[child.path] = nil
+                    continue
+                }
+                folders[child.path] = .init(id: id, path: child.path, modified: modified)
+            }
+        }
+        return entries
+    }
+
+    private func liveEntries(_ target: String) async throws -> [TVDirEntry] {
         let items = try await connector.listFiles(at: target)
         return items.map {
             TVDirEntry(
@@ -59,6 +141,62 @@ actor TVConnectorLister: TVDirectoryLister {
                 revision: $0.revision
             )
         }
+    }
+}
+
+/// 固定槽位限制整份缓存的空间。碰撞、过期、缺字段或同秒写入时均重新列目录。
+private struct TVCloudFolderCache {
+    enum Version: Codable, Equatable {
+        case baidu(Int64, Date)
+        case pcloud(Data)
+    }
+
+    private struct Listing: Codable {
+        let scope: String
+        let version: Version
+        let path: String
+        let captured: Date
+        let entries: [TVDirEntry]
+    }
+
+    private let scope: String
+    private let deep: Bool
+    private let started = Date()
+    private static let byteLimit = 64 * 1024
+    private static let base = URL.cachesDirectory.appendingPathComponent("CloudFolderListings-v1", isDirectory: true)
+
+    init(sourceID: String, roots: [String], deep: Bool) {
+        self.deep = deep
+        scope = ([sourceID] + roots.sorted()).joined(separator: "\0")
+        try? FileManager.default.createDirectory(at: Self.base, withIntermediateDirectories: true)
+    }
+
+    private func location(_ path: String) -> URL {
+        let hash = Data(SHA256.hash(data: Data((scope + "\0" + path).utf8)))
+        let slot = Int(hash[0]) * 16 + Int(hash[1] >> 4)
+        return Self.base.appendingPathComponent(String(slot))
+    }
+
+    func read(_ path: String, version: Version) -> [TVDirEntry]? {
+        guard !deep, let file = try? FileHandle(forReadingFrom: location(path)) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: Self.byteLimit + 1), data.count <= Self.byteLimit,
+              let listing = try? PropertyListDecoder().decode(Listing.self, from: data),
+              listing.scope == scope, listing.path == path, listing.version == version,
+              (0..<86_400).contains(started.timeIntervalSince(listing.captured)),
+              listing.entries.allSatisfy({ $0.parentPath == path }) else { return nil }
+        if case .baidu(_, let modified) = version {
+            guard listing.captured.timeIntervalSince(modified) > 2,
+                  listing.entries.allSatisfy({ ($0.path as NSString).deletingLastPathComponent == path }) else { return nil }
+        }
+        return listing.entries
+    }
+
+    func store(_ entries: [TVDirEntry], path: String, version: Version) {
+        guard entries.count <= 1024 else { return }
+        let listing = Listing(scope: scope, version: version, path: path, captured: started, entries: entries)
+        guard let data = try? PropertyListEncoder().encode(listing), data.count <= Self.byteLimit else { return }
+        try? data.write(to: location(path), options: .atomic)
     }
 }
 

@@ -693,7 +693,7 @@ public enum SourcePeriodicSyncPolicy {
     /// can reconcile the result incrementally afterward.
     public static func supportsAutomaticRefresh(_ sourceType: MusicSourceType) -> Bool {
         switch sourceType {
-        case .dropbox, .googleDrive, .oneDrive:
+        case .dropbox, .googleDrive, .oneDrive, .pcloud:
             true
         default:
             false
@@ -1243,7 +1243,7 @@ public enum BaiduSnapshotDiffPolicy {
             || previous.displayName != current.displayName
             || previous.isDirectory != current.isDirectory
             || previous.size != current.size
-            || previous.modifiedDate != current.modifiedDate
+            || (!current.isDirectory && previous.modifiedDate != current.modifiedDate)
             || normalizedRevision(previous.revision) != normalizedRevision(current.revision)
             || previous.sidecarFingerprint != current.sidecarFingerprint
     }

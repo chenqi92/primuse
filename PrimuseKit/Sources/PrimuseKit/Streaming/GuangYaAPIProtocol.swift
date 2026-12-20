@@ -423,6 +423,7 @@ public enum GuangYaAPIProtocol {
         public let fileType: Int?
         public let fileExtension: String?
         public let createdAt: Date?
+        public let updatedAt: Date?
         public let thumbnail: String?
 
         public init(
@@ -435,6 +436,7 @@ public enum GuangYaAPIProtocol {
             fileType: Int?,
             fileExtension: String?,
             createdAt: Date?,
+            updatedAt: Date? = nil,
             thumbnail: String?
         ) {
             self.fileID = fileID
@@ -446,6 +448,7 @@ public enum GuangYaAPIProtocol {
             self.fileType = fileType
             self.fileExtension = fileExtension
             self.createdAt = createdAt
+            self.updatedAt = updatedAt
             self.thumbnail = thumbnail
         }
     }
@@ -597,7 +600,7 @@ public enum GuangYaAPIProtocol {
         return Envelope(code: code, message: stringValue(json["msg"]) ?? "")
     }
 
-    public static func parseFileList(_ data: Data) -> FileListPage? {
+    public static func parseFileList(_ data: Data, requireComplete: Bool = false) -> FileListPage? {
         guard let json = jsonObject(data), intValue(json["code"]) == ResultCode.success else { return nil }
         // 开放平台会省略零值字段:空目录可能回 {"total":0}、{}、data 为 null 或干脆不带 data。
         // 业务码成功又没有条目、也没说有条目时就是空页。
@@ -616,7 +619,8 @@ public enum GuangYaAPIProtocol {
         // 用户侧的表现是「歌进来了但没有文件夹」外加反复重试。整页都读不出
         // 条目时才当成应答不可用。
         guard !entries.isEmpty || list.isEmpty else { return nil }
-        return FileListPage(total: intValue(payload["total"]) ?? entries.count, entries: entries)
+        guard !requireComplete || entries.count == list.count else { return nil }
+        return FileListPage(total: intValue(payload["total"]) ?? (requireComplete ? 0 : entries.count), entries: entries)
     }
 
     /// 列表应答解不开时记日志用的形状说明:业务码、data 的类型与键、total、list 条数和首条的键。
@@ -716,6 +720,7 @@ public enum GuangYaAPIProtocol {
             fileType: intValue(item["fileType"]),
             fileExtension: stringValue(item["ext"]),
             createdAt: created,
+            updatedAt: intValue(item["utime"]).flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil },
             thumbnail: stringValue(item["thumbnail"])
         )
     }

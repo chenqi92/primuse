@@ -9,14 +9,13 @@ actor ConnectorScanner {
         let listing: Result<[RemoteFileItem], Error>
     }
 
-    /// A re-scan that finds nothing new never advances `addedCount`, so a
-    /// stride-only rule would leave the card frozen on its opening update for
-    /// the whole walk. Time-based ticks keep a slow remote scan visibly alive.
+    /// 没有新增内容的慢速网盘也需要定时刷新扫描进度。
     private static let progressHeartbeatInterval: TimeInterval = 1
 
     let connector: any MusicSourceConnector
     let sourceID: String
     private let metadataService = MetadataService()
+    var cloudListings: CloudListingSnapshot?
     private var completedSyncIndex = SourceSyncIndex()
     private var completedReconciliation: SourceSyncReconciliation?
     private var completedMissingStableKeys: [String: Int] = [:]
@@ -954,9 +953,12 @@ actor ConnectorScanner {
                                 // Keep directory I/O moving while CUE/STRM reads process this result.
                                 // Admitted children stay pending until consumed, including on cancellation.
                                 if listingConcurrency > 1 { enqueueListings(&group) }
-                                let cueListing = try await loadCueTracks(from: siblings)
+                                let pendingFiles = filesNeedingScan(siblings, directory: directory, sidecars: sidecarIndex,
+                                    baseline: identityBaseline, epoch: scanEpoch, walk: &walk, claimed: &claimedIdentityKeys,
+                                    exists: { existingByID.contains($0) })
+                                let cueListing = try await loadCueTracks(from: pendingFiles)
                                 let cueTracksByAudioPath = cueListing.tracks
-                                for rawItem in siblings where !rawItem.isDirectory {
+                                for rawItem in pendingFiles where !rawItem.isDirectory {
                                     if Self.isArtistArtworkCandidate(rawItem.name) {
                                         try validateStableIdentity(
                                             for: rawItem,
@@ -1186,14 +1188,7 @@ actor ConnectorScanner {
                                     scannedCount += 1
                                     addedCount += 1
 
-                                    // Yield progress every 20 items — yielding on every
-                                    // file made the SwiftUI publisher chain the bottleneck
-                                    // when scanning fast cloud listings.
-                                    //
-                                    // 不带累积数组: 这一条的 resume 状态把正在走的目录
-                                    // 原样排回队列, checkpoint 要的本来就是上一个走完的
-                                    // 目录那份快照。附上整份 allSongs 只会让下一次
-                                    // append 触发整份写时复制。
+                                    // 中间进度只携带恢复点，避免每次更新都复制全部结果。
                                     if addedCount % Self.progressYieldStride == 0 {
                                         continuation.yield(
                                             ScanUpdate(
