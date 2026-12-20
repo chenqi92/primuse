@@ -639,9 +639,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             let output: MacKeyboardEventBox? = MainActor.assumeIsolated {
                 let event = input.event
                 let window = event.window ?? NSApp.keyWindow
-                if window?.firstResponder is MacPlaybackBarDragHandleView,
+                if let handle = window?.firstResponder as? MacPlaybackBarDragHandleView, handle.isDragging,
                    event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                   [36, 49, 53].contains(event.keyCode) { return input }
+                   event.keyCode == 53 { return input }
                 if let songTable = window?.firstResponder as? MacSongNativeTableNSView,
                    songTable.isSelectionActive?() == true,
                    event.keyCode == 49,

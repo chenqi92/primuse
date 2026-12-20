@@ -93,6 +93,95 @@ final class MacPlaybackBarPlacementTests: XCTestCase {
         XCTAssertTrue(placement.mode.isInWindow)
     }
 
+    func testDragHandleClickAndKeyActivationDoNotOpenModeMenu() throws {
+        let placement = MacPlaybackBarPlacement.shared
+        placement.set(.docked)
+        defer { placement.set(.docked) }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 180, y: 160, width: 840, height: 560),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let handle = MacPlaybackBarDragHandleView(frame: NSRect(x: 395, y: 63, width: 48, height: 12))
+        let content = try XCTUnwrap(window.contentView)
+        content.addSubview(handle)
+
+        @MainActor
+        final class MenuProbe: NSObject {
+            var opened = false
+            @objc func menuDidBeginTracking(_ notification: Notification) {
+                opened = true
+                // NSMenu.popUp enters .eventTracking right after didBeginTracking;
+                // cancel on that mode so a regression fails fast instead of hanging.
+                perform(
+                    #selector(cancelTrackedMenu(_:)),
+                    with: notification.object,
+                    afterDelay: 0,
+                    inModes: [.eventTracking, .common]
+                )
+            }
+
+            @objc func cancelTrackedMenu(_ object: Any?) {
+                (object as? NSMenu)?.cancelTrackingWithoutAnimation()
+            }
+        }
+        let probe = MenuProbe()
+        NotificationCenter.default.addObserver(
+            probe,
+            selector: #selector(MenuProbe.menuDidBeginTracking(_:)),
+            name: NSMenu.didBeginTrackingNotification,
+            object: nil
+        )
+        defer { NotificationCenter.default.removeObserver(probe) }
+
+        func mouse(_ type: NSEvent.EventType, y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 420, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+
+        func key(_ keyCode: UInt16, characters: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            ))
+        }
+
+        // Plain click without dragging must not pop up a mode menu or change mode.
+        handle.mouseDown(with: try mouse(.leftMouseDown, y: 69))
+        handle.mouseUp(with: try mouse(.leftMouseUp, y: 69))
+        XCTAssertFalse(probe.opened, "Clicking the drag handle must not open a mode menu")
+        XCTAssertEqual(placement.mode, .docked)
+
+        // Return and Space key activation must not pop up a mode menu.
+        handle.keyDown(with: try key(36, characters: "\r"))
+        handle.keyDown(with: try key(49, characters: " "))
+        XCTAssertFalse(probe.opened, "Return/Space on the drag handle must not open a mode menu")
+
+        // Accessibility role reflects a drag handle and press does not pop up a mode menu.
+        XCTAssertEqual(handle.accessibilityRole(), .handle)
+        XCTAssertFalse(handle.accessibilityPerformPress())
+        XCTAssertFalse(probe.opened, "Accessibility press on the drag handle must not open a mode menu")
+        XCTAssertFalse(handle.isDragging)
+
+        // Esc during an active drag still cancels the drag cleanly.
+        var preview: MacPlaybackBarDrop.Preview?
+        handle.onPreview = { preview = $0 }
+        handle.mouseDown(with: try mouse(.leftMouseDown, y: 69))
+        XCTAssertTrue(handle.isDragging)
+        handle.mouseDragged(with: try mouse(.leftMouseDragged, y: 110))
+        XCTAssertEqual(preview?.mode, .floating)
+        handle.keyDown(with: try key(53, characters: "\u{1B}"))
+        XCTAssertFalse(handle.isDragging)
+        XCTAssertNil(preview)
+        XCTAssertEqual(placement.mode, .docked)
+    }
+
     func testNowPlayingControlsVisibilityFollowsPlaybackBarMode() {
         let docked = MacNowPlayingControlsPolicy.visibility(
             isWindowFullScreen: false,

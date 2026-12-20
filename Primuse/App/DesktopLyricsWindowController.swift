@@ -600,20 +600,11 @@ final class DesktopLyricsWindowController {
     }
 }
 
-enum MacPlaybackBarMode: Int {
+enum MacPlaybackBarMode {
     case docked, floating, desktopLyrics, hidden
 
     var isInWindow: Bool { self == .docked || self == .floating }
     var windowInset: CGFloat { self == .floating ? 10 : 0 }
-
-    var menuTitle: String {
-        switch self {
-        case .docked: String(localized: "playback_bar_dock")
-        case .floating: String(localized: "playback_bar_float")
-        case .desktopLyrics: String(localized: "desktop_lyrics_title")
-        case .hidden: String(localized: "playback_bar_hide")
-        }
-    }
 }
 
 enum MacPlaybackBarDrop {
@@ -693,6 +684,7 @@ extension MacPlaybackBarPlacement {
 
 final class MacPlaybackBarDragHandleView: NSView {
     var onPreview: (MacPlaybackBarDrop.Preview?) -> Void = { _ in }
+    var isDragging: Bool { start != nil }
     private var start: (point: CGPoint, mode: MacPlaybackBarMode)?
     private var didDrag = false
     private var previewPanel: NSPanel?
@@ -702,7 +694,7 @@ final class MacPlaybackBarDragHandleView: NSView {
         let title = String(localized: "playback_bar_position")
         toolTip = title
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(.handle)
         setAccessibilityLabel(title)
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidResignActive(_:)),
@@ -744,17 +736,15 @@ final class MacPlaybackBarDragHandleView: NSView {
         cancelDrag()
         if dragged {
             MacPlaybackBarPlacement.shared.set(drop(at: point, from: start, in: window).mode, from: window, at: point)
-        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
-            showMenu()
         }
     }
 
     override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 53 where start != nil: cancelDrag()
-        case 36, 49: showMenu()
-        default: super.keyDown(with: event)
+        if event.keyCode == 53, start != nil {
+            cancelDrag()
+            return
         }
+        super.keyDown(with: event)
     }
 
     override func viewDidMoveToWindow() {
@@ -764,11 +754,6 @@ final class MacPlaybackBarDragHandleView: NSView {
             previewPanel?.orderOut(nil)
             previewPanel = nil
         }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        showMenu()
-        return true
     }
 
     @objc private func appDidResignActive(_ notification: Notification) {
@@ -790,24 +775,6 @@ final class MacPlaybackBarDragHandleView: NSView {
             at: point, from: start.point, mode: start.mode,
             window: MacPlaybackBarDrop.contentFrame(of: window), screens: NSScreen.screens.map(\.visibleFrame)
         )
-    }
-
-    private func showMenu() {
-        let menu = NSMenu()
-        let current = MacPlaybackBarPlacement.shared.mode
-        for mode in [MacPlaybackBarMode.docked, .floating, .desktopLyrics, .hidden] {
-            let item = NSMenuItem(title: mode.menuTitle, action: #selector(selectMode(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = mode.rawValue
-            item.state = current == mode ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
-    }
-
-    @objc private func selectMode(_ item: NSMenuItem) {
-        guard let mode = MacPlaybackBarMode(rawValue: item.tag) else { return }
-        MacPlaybackBarPlacement.shared.set(mode, from: window)
     }
 
     private func updatePreviewPanel(at point: CGPoint?) {
