@@ -119,6 +119,18 @@ final class TVHomeStyleTests: XCTestCase {
         XCTAssertEqual(TVHomeStageRoom(above: -4, toBottom: -1), TVHomeStageRoom(above: 0, toBottom: 0))
     }
 
+    func testDiscoveryAndChartsUseDifferentCutoffsAtTheTurnOfTheMonth() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 1, hour: 12)))
+        let month = PlayHistoryStore.Range.month
+        let discovery = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 30, hour: 12)))
+        let rolling = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 31)))
+        XCTAssertEqual(month.startDate(now: now, calendar: calendar), discovery)
+        XCTAssertEqual(month.statisticsStartDate(now: now, calendar: calendar), calendar.startOfDay(for: now))
+        XCTAssertEqual(PlayHistoryStore.Range.last30Days.statisticsStartDate(now: now, calendar: calendar), rolling)
+    }
+
     func testChartsBoardFallsBackFromEmptyWeekAndHonorsManualPeriodSelection() async throws {
         let ledger = try ListeningLedger(path: "")
         let olderDate = Date.now.addingTimeInterval(-20 * 24 * 3600)
@@ -153,12 +165,17 @@ final class TVHomeStyleTests: XCTestCase {
     func testChartsBoardBuildsChampionSlidesAndCountdownPlayQueue() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
         let defaults = try preferences()
-        defer { try? FileManager.default.removeItem(at: directory) }
 
         let sources = SourcesStore(storageDirectoryURL: directory)
         try sources.addDurably(MusicSource(id: "local", name: "Local", type: .local))
         let library = MusicLibrary(storageDirectory: directory)
+        addTeardownBlock { @MainActor in
+            await library.waitForCatalogMirror()
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+        }
         await library.whenReady()
         let store = TVStore(
             sourcesStore: sources,
@@ -211,8 +228,6 @@ final class TVHomeStyleTests: XCTestCase {
         let secondRank = try XCTUnwrap(board.topSongs.dropFirst().first)
         XCTAssertEqual(board.playableSongIDs(for: .songs, in: store), ["c-1", "c-2", "c-3"])
         XCTAssertEqual(board.playableSongIDs(for: .songs, startingAt: secondRank.id, in: store), ["c-2", "c-3", "c-1"])
-
-        await library.stopCatalogMirror()
     }
 
     // MARK: - tvOS UI & Focus Regressions

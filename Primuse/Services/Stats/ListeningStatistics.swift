@@ -14,37 +14,6 @@ extension PlayHistoryStore.Range {
         }
     }
 
-    var rollingDays: Int? {
-        switch self {
-        case .last7Days: 7
-        case .last30Days: 30
-        case .last90Days: 90
-        case .week, .month, .year, .all: nil
-        }
-    }
-
-    /// Discovery measures elapsed time. Charts include today and the preceding N−1 calendar dates.
-    func startDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
-        let days: Int
-        switch self {
-        case .week, .last7Days: days = 7
-        case .month, .last30Days: days = 30
-        case .last90Days: days = 90
-        case .year: days = 365
-        case .all: return .distantPast
-        }
-        return calendar.date(byAdding: .day, value: -days, to: now) ?? now
-    }
-
-    func statisticsStartDate(now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> Date {
-        if let days = rollingDays {
-            let today = calendar.startOfDay(for: now)
-            let first = calendar.date(byAdding: .day, value: 1 - days, to: today) ?? today
-            return calendar.startOfDay(for: first)
-        }
-        return HomeListeningPeriod(rawValue: rawValue)?.interval(now: now, calendar: calendar).start ?? .distantPast
-    }
-
     func statisticsInterval(now: Date, calendar: Calendar) -> DateInterval {
         DateInterval(start: statisticsStartDate(now: now, calendar: calendar), end: now)
     }
