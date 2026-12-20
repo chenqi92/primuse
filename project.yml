@@ -447,6 +447,7 @@ targets:
       - path: PrimuseTests/SongloftHistoryConnectorTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
       - path: PrimuseTests/HighFidelityDirectProcessingTests.swift
+      - path: PrimuseTests/OpenLibraryDestinationActionTests.swift
       - path: PrimuseTests/SmartShufflePlayerTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift
       - path: PrimuseTests/SpokenChapterGeneratorTests.swift

@@ -650,12 +650,12 @@ struct SongLocationEvidenceHost: View {
                 .environment(fixture.player)
                 .environment(fixture.sources)
                 .environment(fixture.folderModel)
-                .environment(\.openLibraryDestination, { link in
+                .onOpenLibraryDestination { link in
                     guard case .song(let songID) = link else { return }
                     playerPresented = false
                     page = "songs"
                     request = SongLibraryLocationRequest(songID: songID)
-                })
+                }
             } else {
                 ProgressView()
             }

@@ -2009,10 +2009,10 @@ struct ContentView: View {
             } else {
                 mainContent
                     .modifier(FloatingLyricsRootModifier())
-                    .environment(\.openLibraryDestination, { link in
+                    .onOpenLibraryDestination { link in
                         showNowPlaying = false
                         openLibraryDeepLink(link)
-                    })
+                    }
                     .environment(\.presentSleepTimer, { showSleepTimerSheet = true })
                     .sheet(isPresented: $showSleepTimerSheet) {
                         SleepTimerSheet()

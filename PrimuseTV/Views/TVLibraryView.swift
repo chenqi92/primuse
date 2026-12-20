@@ -1029,12 +1029,11 @@ struct TVArtistDetailView: View {
                         TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill",
                                      style: .solid, action: { play(shuffled: false) })
                         .prefersDefaultFocus(true, in: artistActions)
-                        .tvFocusedSpeculativeWarmStart { _ in artistSongIDs.first }
-                        TVPillButton(
-                            title: PMString("ext.tv.home.shuffle"),
-                            systemImage: "shuffle",
-                            action: { play(shuffled: true) }
-                        )
+                        .tvFocusedSpeculativeWarmStart { store in
+                            artistSongIDs.first { !store.isDisliked($0) } ?? artistSongIDs.first
+                        }
+                        TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
+                                     action: { play(shuffled: true) })
                         TVArtistSelectionsButton(artist: artist, openPlayer: finishPlayback)
                         TVMedleyButton(songIDs: artistSongIDs) { finishPlayback() }
                     }
@@ -1074,10 +1073,10 @@ struct TVArtistDetailView: View {
                             .frame(minHeight: 360)
                         } else {
                             TVPagedSongIDList(
-                                songIDs: artistSongIDs,
-                                alignment: .leading,
-                                action: { finishPlayback() },
-                                focusBinding: $focusedSongID
+                                songIDs: artistSongIDs, alignment: .leading,
+                                playInList: { song in
+                                    store.play(song, in: artistSongIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: song.id))
+                                }, action: finishPlayback, focusBinding: $focusedSongID
                             )
                         }
                     }
@@ -1205,7 +1204,8 @@ struct TVArtistDetailView: View {
     }
 
     private func play(shuffled: Bool) {
-        if store.playResolvedQueue(songIDs: songs.map(\.id), shuffled: shuffled) { finishPlayback() }
+        let ids = songs.map(\.id).skippingDisliked(store.library.dislikedSongIDs)
+        if store.playResolvedQueue(songIDs: ids, shuffled: shuffled) { finishPlayback() }
     }
 
     /// 在这一页开始播放了(歌曲行、全部 / 随机、串烧、专辑卡片的长按菜单、叠在上面的专辑页):
@@ -2153,6 +2153,7 @@ struct TVPagedSongIDList: View {
     let songIDs: [String]
     var alignment: HorizontalAlignment = .center
     var spacing: CGFloat = 10
+    var playInList: (@MainActor (TVSong) async -> Bool)? = nil
     var action: () -> Void = {}
     /// 父视图的焦点绑定,每一行的焦点 id 是 `focusIDPrefix` + 歌曲 id(从播放页回来时放回刚播的那首)。
     var focusBinding: FocusState<String?>.Binding? = nil
@@ -2172,8 +2173,7 @@ struct TVPagedSongIDList: View {
                     song: song,
                     ordinal: index + 1,
                     largestOrdinal: songIDs.count,
-                    queueSongIDs: songIDs,
-                    action: action,
+                    queueSongIDs: songIDs, playInList: playInList, action: action,
                     onFocusChanged: onFocusChanged,
                     focusBinding: focusBinding,
                     focusID: focusBinding == nil ? nil : focusIDPrefix + songID

@@ -372,6 +372,39 @@ final class SongLocationUITests: XCTestCase {
         attach(app, "song-location-artist-all-songs")
     }
 
+    /// 艺人页定位一首不在「常听」里的歌（4,000 首里的第 3,990 首）：推进「全部歌曲」就停在那一首上；滚开再定位、
+    /// 转成竖屏之后、竖屏再定位，那一行都看得见（QA 见过停在 0000，重试 15 秒后还在 0006 附近）。
+    func testArtistAllSongsShowsLocatedTrackOnEntryRetryAndRotation() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch("artist")
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+        tapLocate(app)
+        assertArtistTargetVisible(app, "entry")
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        tapLocate(app)
+        assertArtistTargetVisible(app, "retry")
+        XCUIDevice.shared.orientation = .portrait
+        assertArtistTargetVisible(app, "rotation")
+        app.swipeDown(velocity: .fast)
+        tapLocate(app)
+        assertArtistTargetVisible(app, "retry after rotation")
+        attach(app, "song-location-artist-all-songs-rotation")
+    }
+
+    private func assertArtistTargetVisible(_ app: XCUIApplication, _ step: String) {
+        let row = app.descendants(matching: .any).matching(identifier: "artistSong.location-3990").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "\(step): the located row exists")
+        let hittable = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
+        wait(for: [hittable], timeout: 15)
+        let bounds = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(row.frame.midY, bounds.minY + 100, "\(step): below the navigation bar")
+        XCTAssertLessThan(row.frame.midY, bounds.maxY - 130, "\(step): above the mini player")
+    }
+
     func testArtistOfflineFailureHintKeepsCurrentSongUntilTitleIsTapped() {
         let app = launch("artistOfflineFailure")
         defer { app.terminate() }

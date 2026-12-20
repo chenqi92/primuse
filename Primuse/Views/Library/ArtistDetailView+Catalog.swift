@@ -183,6 +183,11 @@ struct ArtistAllSongsView: View {
     @State private var songLocation = SongListLocation()
     @State private var selection = SongSelectionModel()
     @State private var loadedSongs = CatalogGroupSongs()
+    #if os(iOS)
+    /// 进页面要定位的那一首已经要过了：之后歌又读了一遍、从下一层返回时不再跳回去。
+    @State private var initialLocationHandled = false
+    @State private var locateTask: Task<Void, Never>?
+    #endif
     #if os(macOS)
     @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var showViewOptions = false
@@ -259,7 +264,12 @@ struct ArtistAllSongsView: View {
         .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) {
             await loadedSongs.load(.artist(artist.id), library: library)
         }
-        .onDisappear { songLocation.cancel() }
+        .onDisappear {
+            #if os(iOS)
+            locateTask?.cancel()
+            #endif
+            songLocation.cancel()
+        }
         .songBatchActions(
             selection: selection,
             orderedIDs: { batchOrderedSongIDs },
@@ -307,11 +317,10 @@ struct ArtistAllSongsView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { playSong(song, in: songs) }
                             .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("artistSong.\(song.id)")
-                            .songLocationRow(song.id)
-                            .songSelectable(
-                                songID: song.id,
+                            .songSelectableLocationRow(
+                                song.id,
                                 selection: selection,
+                                identifier: "artistSong.\(song.id)",
                                 orderedIDs: { songs.map(\.id) }
                             )
 
@@ -327,8 +336,12 @@ struct ArtistAllSongsView: View {
             }
         }
         .songLocationReader(songLocation, revision: songs.map(\.id))
-        .onAppear {
-            if let initialLocationID { songLocation.locate(initialLocationID) }
+        // 进页面时歌还在读：读到了、列表换上来之后再定位，不对着转圈的占位滚。
+        .task(id: loadedSongs.isLoaded(.artist(artist.id))) {
+            guard let initialLocationID, !initialLocationHandled,
+                  songs.contains(where: { $0.id == initialLocationID }) else { return }
+            initialLocationHandled = true
+            locate(initialLocationID)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -336,7 +349,7 @@ struct ArtistAllSongsView: View {
                     player: player, library: library,
                     isEditing: selection.isActive,
                     contains: { id in songs.contains { $0.id == id } }
-                ) { songID, _ in songLocation.locate(songID) }
+                ) { songID, _ in locate(songID) }
             }
         }
         .navigationTitle("all_songs_section")
@@ -357,6 +370,12 @@ struct ArtistAllSongsView: View {
                 kind: .artist
             )
         }
+    }
+
+    private func locate(_ songID: String) {
+        locateTask?.cancel()
+        let location = songLocation
+        locateTask = Task { _ = await location.locateUntilRevealed(songID) }
     }
     #endif
 
@@ -629,11 +648,13 @@ struct ArtistAllSongsView: View {
     }
     #endif
 
+    /// 点一首:按列表先后排队,跳过别的「不喜欢」的歌,点的这一首照放(`ArtistPlaybackQueue`)。
     private func playSong(_ song: Song, in orderedSongs: [Song]) {
-        let playable = orderedSongs.filteredPlayable()
-        guard let index = playable.firstIndex(where: { $0.id == song.id }) else { return }
+        guard let start = ArtistPlaybackQueue.songs(
+            orderedSongs, disliked: library.dislikedSongIDs, startingAt: song.id
+        ) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queue: playable, startingAt: index, startsAtChosenSong: true) }
+        Task { await player.play(queue: start.queue, startingAt: start.index, startsAtChosenSong: true) }
     }
 }
 
@@ -643,5 +664,44 @@ extension ArtistAlbumsGrid {
             return String(year)
         }
         return LibraryCountText.songs(album.songCount)
+    }
+}
+
+extension View {
+    /// 能多选又能定位的歌曲行：先套多选，界面测试的标识和定位的滚动身份挂在最外层。多选在 iOS 上把行包进 `HStack`，
+    /// 滚动身份留在里面时懒加载列表找不到还没建出来的那一行，「定位」就停在原处（艺人「全部歌曲」4,000 首时停在第一首）。
+    func songSelectableLocationRow(
+        _ songID: String,
+        selection: SongSelectionModel,
+        identifier: String,
+        orderedIDs: @escaping () -> [String]
+    ) -> some View {
+        songSelectable(songID: songID, selection: selection, orderedIDs: orderedIDs)
+            .accessibilityIdentifier(identifier)
+            .songLocationRow(songID)
+    }
+}
+
+extension SongListLocation {
+    static let locateRetryPauses: [Duration] = [.milliseconds(150), .milliseconds(300), .milliseconds(500)]
+
+    /// 定位一首，那一行没露出来就隔一会儿再要一次：列表刚换上来（进页面时歌还在读）头一回滚的时候可能还没排版，
+    /// 懒加载列表远处的行高也还是估的。露出来（`reveal` 落下 `needsScroll`）、手指一拖（`cancel`）、换了目标或任务取消就停，
+    /// 至多 `retryPauses.count + 1` 次、一秒以内，没有待滚的定位时不空转。返回要了几次。
+    @discardableResult
+    func locateUntilRevealed(
+        _ songID: String,
+        retryPauses: [Duration] = SongListLocation.locateRetryPauses
+    ) async -> Int {
+        guard !Task.isCancelled else { return 0 }
+        locate(songID)
+        var attempts = 1
+        for pause in retryPauses where needsScroll {
+            try? await Task.sleep(for: pause)
+            guard !Task.isCancelled, needsScroll, request?.songID == songID else { break }
+            locate(songID)
+            attempts += 1
+        }
+        return attempts
     }
 }
