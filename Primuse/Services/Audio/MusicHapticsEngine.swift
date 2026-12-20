@@ -25,7 +25,7 @@ final class MusicHapticsEngine {
 
     @ObservationIgnored private var configuration = MusicHapticsConfiguration()
     @ObservationIgnored private var trackGenreHint: MusicHapticsGenreHint = .unknown
-    @ObservationIgnored private var isPlaybackEligible = false
+    @ObservationIgnored private(set) var isPlaybackEligible = false
     @ObservationIgnored private weak var audioEngine: AudioEngine?
     #if os(iOS)
     @ObservationIgnored private var tappedNode: AVAudioNode?

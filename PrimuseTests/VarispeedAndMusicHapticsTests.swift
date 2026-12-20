@@ -169,4 +169,133 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         XCTAssertEqual(engine.varispeedNode?.rate ?? -1, 1.0, accuracy: 0.0001)
         XCTAssertFalse(engine.isVarispeedActive)
     }
+
+    // MARK: - Audiobooks and podcasts
+
+    /// Music Haptics only runs on iPhone; elsewhere nothing that plays is eligible.
+    private var playingMusicIsEligible: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// A player with Music Haptics turned on in its own settings. Its audio engine is never
+    /// started, so nothing reaches the audio output or the Taptic Engine.
+    private func makeHapticsPlayer() -> AudioPlayerService {
+        let defaults = makeIsolatedDefaults()
+        var seeded = PlaybackSettings()
+        seeded.musicHapticsEnabled = true
+        seeded.save(defaults: defaults)
+        return AudioPlayerService(
+            playbackSettings: PlaybackSettingsStore(
+                defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+            ),
+            activateAudioSession: { _ in }
+        )
+    }
+
+    private func hapticsFixture(
+        _ title: String,
+        genre: String,
+        path: String,
+        id: String? = nil,
+        sourceID: String = "haptics-fixture"
+    ) -> Song {
+        Song(
+            id: id ?? "haptics-\(UUID().uuidString)",
+            title: title,
+            albumTitle: "\(title) Collection",
+            artistName: "Marlow Vey",
+            duration: 1_800,
+            fileFormat: .mp3,
+            filePath: path,
+            sourceID: sourceID,
+            genre: genre
+        )
+    }
+
+    /// Lets the player's main-actor follow-ups (notification blocks, observation hops) run.
+    private func settle(until condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// An audiobook or a podcast, however it is filed, keeps Music Haptics off, and the music
+    /// after it brings them back. The item change decides the kind before haptics sync, so the
+    /// engine is told in the same turn.
+    func testMusicHapticsStayOffForAudiobooksAndPodcastsAcrossItemChanges() {
+        let player = makeHapticsPlayer()
+        defer {
+            player.isPlaying = false
+            player.currentSong = nil
+        }
+        let music = hapticsFixture("Night Harbour", genre: "Pop", path: "/Fixtures/Music/Night Harbour.mp3")
+        let book = hapticsFixture("Lantern Road", genre: "Audiobook", path: "/Fixtures/Books/Lantern Road/01.m4b")
+        let libraryPodcast = hapticsFixture("Tide Notes", genre: "Podcast", path: "/Fixtures/Shows/Tide Notes/01.mp3")
+        let episode = hapticsFixture(
+            "Harbour Hours",
+            genre: PodcastPlaybackSong.genre,
+            path: "/Fixtures/Downloads/harbour-hours.mp3",
+            sourceID: PodcastPlaybackSong.sourceID
+        )
+        // A downloaded subscription episode whose own tags say music.
+        let musicTaggedEpisode = hapticsFixture(
+            "Quiet Ferry",
+            genre: "Pop",
+            path: "/Fixtures/Downloads/quiet-ferry.mp3",
+            id: PodcastIdentity.episodeIDPrefix + UUID().uuidString
+        )
+
+        player.currentSong = music
+        player.isPlaying = true
+        XCTAssertFalse(player.currentItemIsSpokenWord)
+        XCTAssertEqual(player.canRunMusicHaptics, playingMusicIsEligible)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+
+        let items: [(song: Song, isSpokenWord: Bool)] = [
+            (book, true), (libraryPodcast, true), (episode, true), (musicTaggedEpisode, false),
+        ]
+        for item in items {
+            player.currentSong = item.song
+            XCTAssertEqual(player.currentItemIsSpokenWord, item.isSpokenWord, item.song.title)
+            XCTAssertFalse(player.canRunMusicHaptics, item.song.title)
+            XCTAssertFalse(player.musicHapticsEngine.isPlaybackEligible, item.song.title)
+
+            player.currentSong = music
+            XCTAssertEqual(player.canRunMusicHaptics, playingMusicIsEligible, item.song.title)
+            XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible, item.song.title)
+        }
+        XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
+    }
+
+    /// A library classification override can change the player's resolved kind without changing
+    /// the track or genre. Editing genre here would also trigger a ReplayGain decoder rebuild.
+    func testMusicHapticsFollowReclassificationWhilePlaying() async throws {
+        let player = makeHapticsPlayer()
+        defer {
+            player.isPlaying = false
+            player.currentSong = nil
+        }
+        player.currentSong = hapticsFixture("Copper Tide", genre: "Pop", path: "/Fixtures/Music/Copper Tide.mp3")
+        player.isPlaying = true
+        await Task.yield()
+        XCTAssertFalse(player.currentItemIsSpokenWord)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+
+        player.currentItemIsSpokenWord = true
+        try await settle { !player.musicHapticsEngine.isPlaybackEligible }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertFalse(player.canRunMusicHaptics)
+        XCTAssertFalse(player.musicHapticsEngine.isPlaybackEligible)
+
+        player.currentItemIsSpokenWord = false
+        try await settle { player.musicHapticsEngine.isPlaybackEligible == playingMusicIsEligible }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.canRunMusicHaptics, playingMusicIsEligible)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+        XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
+    }
 }

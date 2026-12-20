@@ -4,10 +4,14 @@ import PrimuseKit
 
 extension AudioPlayerService {
     /// True when current playback runs through the local PCM effects graph and can drive Music Haptics.
+    /// Audiobooks and podcasts never do: the spoken-word flag covers books and podcasts from the
+    /// library, and a subscribed podcast episode stays excluded even if its classification says music.
     var canRunMusicHaptics: Bool {
         #if os(iOS)
         isPlaying
             && !isLoading
+            && !currentItemIsSpokenWord
+            && !PodcastPlaybackSong.isEpisode(currentSong)
             && !isAppleMusicMode
             && !isCastingMode
             && !isLiveRadio
@@ -25,7 +29,7 @@ extension AudioPlayerService {
         musicHapticsEngine.updateTrackGenre(currentSong?.genre)
         syncMusicHapticsState()
         observeMusicHapticsSettings()
-        observeMusicHapticsTrackGenre()
+        observeMusicHapticsTrack()
     }
 
     func syncMusicHapticsState() {
@@ -56,14 +60,16 @@ extension AudioPlayerService {
         }
     }
 
-    private func observeMusicHapticsTrackGenre() {
+    private func observeMusicHapticsTrack() {
         withObservationTracking {
             _ = currentSong?.genre
+            // Changing the classification need not change the track or its genre.
+            _ = currentItemIsSpokenWord
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.musicHapticsEngine.updateTrackGenre(self.currentSong?.genre)
-                self.observeMusicHapticsTrackGenre()
+                self.syncMusicHapticsState()
+                self.observeMusicHapticsTrack()
             }
         }
     }
