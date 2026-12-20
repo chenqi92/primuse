@@ -923,9 +923,9 @@ final class PlayerOverlayMotion {
     }
 
     private func startLink() {
-        guard link == nil else { return }
-        // 收起时展示绑定要等到落地才翻转，曲库交付从弹簧起步就要避开这段动画。
+        // 半途反向收起或松手回弹会复用同一条显示链接，后台排版和曲库交付仍要避开新弹簧。
         UserScrollActivityMonitor.shared.recordInteraction(lasting: PlayerCoveredContentLayout.presentationTransitionDuration)
+        guard link == nil else { return }
         let link = CADisplayLink(
             target: PlayerOverlayDisplayLinkTarget(motion: self),
             selector: #selector(PlayerOverlayDisplayLinkTarget.tick(_:))

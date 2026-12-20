@@ -2836,7 +2836,7 @@ struct PlayerOverlay: View {
     @Binding var isCoveringContent: Bool
     /// 迷你条每点一次换一个编号。已经展开着又收到一次(系统界面打断后留下一层透明的播放页),
     /// 就重新走一遍入场,迷你条始终能把播放页叫回来。
-    let presentationRequest: UUID
+    @Binding var presentationRequest: UUID
     let onOpenAlbum: (PrimuseKit.Album) -> Void
     let onOpenArtist: (PrimuseKit.Artist) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2948,7 +2948,8 @@ struct PlayerOverlay: View {
             on: verticalBarEdge != nil && topEdgeIsBare && presentationPhase == .visible ? .top : []
         )
         .onChange(of: isPresented ? presentationRequest : nil, initial: true) { _, request in
-            if request != nil {
+            if let request {
+                activity.willPresent(request)
                 beginEntrance()
             } else if presentationPhase != .dormant {
                 enterDormancy()
@@ -3055,9 +3056,7 @@ struct PlayerOverlay: View {
             isVisible: presentationPhase == .visible,
             isDismissing: dismissalState.isDismissing
         ) else { return }
-        activity.hasSettled = true
-        activity.isLive = true
-        activity.settledAt = .now
+        activity.didSettle()
         isResident = true
         syncCoverageState()
     }
@@ -3107,14 +3106,14 @@ struct PlayerOverlay: View {
             return
         }
         let delay = PlayerCoveredSettlePolicy.dormancyDelay(
-            sinceEntrance: activity.settledAt?.duration(to: .now),
+            sinceEntrance: activity.visibleDuration,
             canReuse: !player.isLoading && PlayerCoveredSettlePolicy.canKeepMounted(player)
                 && PlayerCoveredSettlePolicy.allowsPreparation
         )
         dormancyTask = Task { @MainActor in
             do { try await Task.sleep(for: delay) } catch { return }
-            guard presentationPhase == .dormant else { return }
-            activity.isLive = false
+            // 展开绑定可能已经改变，下一次 SwiftUI 更新才会把阶段改成 staging。
+            stopHiddenActivity()
         }
     }
 
@@ -3158,6 +3157,7 @@ struct PlayerOverlay: View {
               !dismissalState.isDismissing else { return }
 
         let generation = dismissalState.begin()
+        activity.willDismiss()
         dismissalTask?.cancel()
         surfaceMotion.isDismissing = true
         if reduceMotion {
@@ -3219,7 +3219,7 @@ struct PlayerOverlay: View {
     private static let fullWidthDismissalSpring = Spring(duration: PlayerSheetMotionPolicy.collapseDuration, bounce: 0)
 
     private func completeDismissal(generation: UInt64) {
-        guard dismissalState.complete(generation: generation) else { return }
+        guard activity.finishDismissal(&dismissalState, generation: generation, latestRequest: presentationRequest) else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -3277,16 +3277,6 @@ private struct LibraryTabPage: View, @MainActor Equatable {
     }
 
     var body: some View { LibraryView(deepLink: deepLink, targetMinimalSection: targetMinimalSection, onActiveSectionChange: onActiveSectionChange) }
-}
-
-/// 休眠和唤醒在常驻播放器内部生效，避免每次切换都替换宿主的根视图。
-@MainActor @Observable
-private final class PlayerOverlayActivity {
-    /// 歌词和大图在首次入场停稳后才加载，休眠时保留。
-    var hasSettled = false
-    var isLive = false
-    @ObservationIgnored var isInteracting = false
-    @ObservationIgnored var settledAt: ContinuousClock.Instant?
 }
 
 /// 回调通过外层状态和绑定读写。直接捕获的减弱动态效果与书写方向也要参与比较。

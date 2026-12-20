@@ -23,6 +23,59 @@ enum PlayerCoveredSettlePolicy {
         guard canReuse, let sinceEntrance, sinceEntrance <= .seconds(2) else { return .milliseconds(350) }
         return .milliseconds(1_200)
     }
+
+    // 后台曲库任务超时后允许继续交付，隐藏歌词可以等到真正空闲。用户切到歌词时由可见任务直接接管。
+    @MainActor static func waitForHiddenLyrics(
+        thermalState: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
+    ) async {
+        let monitor = UserScrollActivityMonitor.shared
+        while !Task.isCancelled {
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled else { return }
+            if thermalState().rawValue < ProcessInfo.ThermalState.serious.rawValue,
+               LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+}
+
+/// 休眠和唤醒在常驻播放器内部生效，避免每次切换都替换宿主的根视图。
+@MainActor @Observable
+final class PlayerOverlayActivity {
+    /// 歌词和大图在首次入场停稳后才加载，休眠时保留。
+    private(set) var hasSettled = false
+    var isLive = false
+    @ObservationIgnored var isInteracting = false
+    @ObservationIgnored private var activeRequest: UUID?
+    @ObservationIgnored private var settledAt: ContinuousClock.Instant?
+    @ObservationIgnored private(set) var visibleDuration: Duration?
+}
+
+extension PlayerOverlayActivity {
+    func willPresent(_ request: UUID) {
+        activeRequest = request
+        settledAt = nil
+        visibleDuration = nil
+    }
+
+    func didSettle(at now: ContinuousClock.Instant = .now) {
+        hasSettled = true
+        isLive = true
+        settledAt = now
+        visibleDuration = nil
+    }
+
+    // 收起弹簧的时长随样式和手势变化，不计入用户停留时间。
+    func willDismiss(at now: ContinuousClock.Instant = .now) {
+        visibleDuration = settledAt?.duration(to: now) ?? (isLive ? .zero : nil)
+    }
+
+    func finishDismissal(
+        _ state: inout PlayerOverlayDismissalState, generation: UInt64, latestRequest: UUID
+    ) -> Bool {
+        // 点开已更新绑定，但 onChange 还未来得及取消上次收起时，旧回调不能关掉新请求。
+        activeRequest == latestRequest && state.complete(generation: generation)
+    }
 }
 
 /// 仅空闲预备时使用。壳、竖屏布局和按钮分开挂载，用户点开时同步跳过余下的等待。
@@ -63,10 +116,9 @@ extension NowPlayingLyricsPresentation {
     // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
     func prepareHiddenRows(count: Int) async {
         guard var prepared = hiddenRowLimit else { return }
-        let monitor = UserScrollActivityMonitor.shared
         while prepared < count && !isVisible {
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            await monitor.waitUntilSettled()
+            await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
             guard !Task.isCancelled else { return }
             guard !isVisible else { break }
             prepared = prepared == 0 ? 1 : min(prepared + 8, count)
@@ -109,7 +161,7 @@ struct PlayerOverlayMount: View {
                     isPresented: $isPresented,
                     isResident: $isResident,
                     isCoveringContent: $isCoveringContent,
-                    presentationRequest: presentationID,
+                    presentationRequest: $presentationID,
                     onOpenAlbum: onOpenAlbum,
                     onOpenArtist: onOpenArtist
                 )

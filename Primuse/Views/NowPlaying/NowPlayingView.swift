@@ -20665,10 +20665,8 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
         }
         .task(id: preparing) {
             guard preparing else { return }
-            let monitor = UserScrollActivityMonitor.shared
-            await monitor.waitUntilSettled()
-            guard !Task.isCancelled, prewarmMotion?.isHeld == false,
-                  LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) else { return }
+            await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
+            guard !Task.isCancelled, prewarmMotion?.isHeld == false else { return }
             presentation?.hiddenRowLimit = 0
             hasMountedContent = true
         }

@@ -77,6 +77,46 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertLessThan(delay(.seconds(1)), .milliseconds(1_500))
     }
 
+    func testReopenWinsWhenTheOldSpringLandsBeforeTheNextViewUpdate() {
+        let activity = PlayerOverlayActivity()
+        let first = UUID()
+        let second = UUID()
+        var state = PlayerOverlayDismissalState()
+        activity.willPresent(first)
+        activity.didSettle()
+        let old = state.begin()
+        activity.willDismiss()
+
+        XCTAssertFalse(activity.finishDismissal(&state, generation: old, latestRequest: second))
+        XCTAssertTrue(state.isDismissing)
+        activity.willPresent(second)
+        state.cancelForSystemInterruption()
+        let fresh = state.begin()
+        activity.willDismiss()
+        XCTAssertEqual(activity.visibleDuration, .zero)
+        XCTAssertFalse(activity.finishDismissal(&state, generation: old, latestRequest: second))
+        XCTAssertTrue(activity.finishDismissal(&state, generation: fresh, latestRequest: second))
+        XCTAssertFalse(activity.finishDismissal(&state, generation: fresh, latestRequest: second))
+    }
+
+    func testPlayerReuseWindowExcludesTheClosingSpringAndResetsOnReopen() {
+        let activity = PlayerOverlayActivity()
+        let start = ContinuousClock.now
+        activity.willDismiss(at: start)
+        XCTAssertNil(activity.visibleDuration)
+
+        activity.didSettle(at: start)
+        activity.willDismiss(at: start + .milliseconds(1_950))
+        let quick = PlayerCoveredSettlePolicy.dormancyDelay(sinceEntrance: activity.visibleDuration, canReuse: true)
+        XCTAssertGreaterThan(quick, .seconds(1))
+        activity.didSettle(at: start + .seconds(3))
+        XCTAssertNil(activity.visibleDuration)
+        activity.willDismiss(at: start + .seconds(8))
+        XCTAssertLessThan(PlayerCoveredSettlePolicy.dormancyDelay(
+            sinceEntrance: activity.visibleDuration, canReuse: true
+        ), .milliseconds(500))
+    }
+
     func testIdlePlayerStaysInertUntilFirstTapAndReleasesOnEmptyQueue() async throws {
         try await checkIdlePlayer(isPlaying: true)
     }
@@ -135,6 +175,32 @@ final class TransitionFrameRateFixTests: XCTestCase {
         await presentation.prepareHiddenRows(count: 24)
         presentation.isVisible = false
         XCTAssertEqual(presentation.rowCount(for: 24), 24)
+    }
+
+    func testHiddenLyricsWaitForCoolingAndCancelWithoutPublishingRows() async throws {
+        var checks = 0
+        var resumed = false
+        let waiting = Task { @MainActor in
+            await PlayerCoveredSettlePolicy.waitForHiddenLyrics {
+                checks += 1
+                return .serious
+            }
+            if !Task.isCancelled { resumed = true }
+        }
+        defer { waiting.cancel() }
+        for _ in 0..<100 where checks == 0 { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertGreaterThan(checks, 0)
+        XCTAssertFalse(resumed)
+        waiting.cancel()
+        await waiting.value
+        XCTAssertFalse(resumed)
+
+        var attempts = 0
+        await PlayerCoveredSettlePolicy.waitForHiddenLyrics {
+            attempts += 1
+            return attempts == 1 ? .critical : .fair
+        }
+        XCTAssertEqual(attempts, 2)
     }
 
     #if DEBUG
@@ -244,6 +310,27 @@ final class TransitionFrameRateFixTests: XCTestCase {
         let activity = UserScrollActivityMonitor.shared.activity(now: during)
         XCTAssertGreaterThanOrEqual(activity.lastActivityAt ?? .distantPast, during)
         XCTAssertFalse(LibraryPublishTimingPolicy.isSettled(activity, now: during))
+    }
+
+    func testReversingAnActiveExpansionDefersBackgroundWorkPastTheOriginalWindow() async throws {
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = CGSize(width: 393, height: 852)
+        motion.capsule = CGRect(x: 0, y: 748, width: 393, height: 56)
+        defer { motion.stop() }
+        let monitor = UserScrollActivityMonitor.shared
+        motion.animateExpansion(spring: Spring(duration: 0.42, bounce: 0)) {}
+        let opening = monitor.activity()
+        let originalDelivery = try XCTUnwrap(opening.lastActivityAt)
+            .addingTimeInterval(LibraryPublishTimingPolicy.scrollSettleDelay + 0.01)
+        try await Task.sleep(for: .milliseconds(60))
+        motion.setOffset(CGSize(width: 0, height: 100))
+        motion.animateOffset(to: .zero, spring: Spring(duration: 0.42, bounce: 0.12))
+        let returning = monitor.activity()
+        XCTAssertTrue(LibraryPublishTimingPolicy.isSettled(opening, now: originalDelivery))
+        XCTAssertFalse(LibraryPublishTimingPolicy.isSettled(returning, now: originalDelivery))
+        let nextDelivery = try XCTUnwrap(returning.lastActivityAt)
+            .addingTimeInterval(LibraryPublishTimingPolicy.scrollSettleDelay + 0.01)
+        XCTAssertTrue(LibraryPublishTimingPolicy.isSettled(returning, now: nextDelivery))
     }
 
     func testMovingPlayerDoesNotChangeOtherViewsAnimationSettings() {
