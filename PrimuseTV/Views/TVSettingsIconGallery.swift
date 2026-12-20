@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// 展示已选外观下的图标。彩蛋图标只在正用着它时才列出来。
+/// 彩蛋图标只在正用着它时才列出来。
 struct TVSettingsIconGallery: View {
+    @Environment(\.colorScheme) private var colorScheme
     private var service: AppIconService { .shared }
 
     var body: some View {
         let current = service.currentIconID
-        let options = service.tvOptions(for: service.currentTVAppearance) + service.hiddenOptions.filter { $0.id == current }
+        let options = service.tvOptions(for: colorScheme) + service.hiddenOptions.filter { $0.id == current }
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
             alignment: .leading,

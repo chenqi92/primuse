@@ -146,52 +146,81 @@ final class AppIconServiceTests: XCTestCase {
     }
 
     #if os(tvOS)
-    func testTVAppearanceBrowsingAndSwitchingPreserveTheSystemChoice() async throws {
-        let system = IconSystem()
-        let (service, defaults) = try fixture(system)
-        let light = service.tvOptions(for: .light)
-        let dark = service.tvOptions(for: .dark)
-        XCTAssertEqual(light.map(\.displayName), dark.map(\.displayName))
-        XCTAssertEqual(light.map(\.previewAsset), dark.map(\.previewAsset))
-        XCTAssertEqual(light.count, 8)
-        XCTAssertEqual(Set((light + dark).map(\.id)).count, 16)
-        XCTAssertTrue(system.requested.isEmpty)
-        XCTAssertEqual(service.currentTVAppearance, .dark)
-        XCTAssertNil(dark.first?.alternateName)
-
-        for (day, night) in zip(light, dark) {
-            for choice in [day, night] {
-                let selected = await service.setIcon(choice)
-                XCTAssertTrue(selected)
-                XCTAssertEqual(system.current, choice.alternateName)
-                let stored = try XCTUnwrap(defaults.string(forKey: AppIconService.storageKey))
-                let (restored, _) = try fixture(system, stored: stored)
-                let count = system.requested.count
-                await restored.restorePrimaryIconIfNeeded()
-                XCTAssertEqual(system.requested.count, count)
-                XCTAssertEqual(restored.currentIconID, choice.id)
-                XCTAssertEqual(restored.currentTVAppearance, choice == day ? .light : .dark)
-            }
+    func testTVGlobalAppearancePreservesEachDesignAcrossLaunches() async throws {
+        let pairs: [(String?, String)] = [
+            (nil, "AppIconLight"), ("AppIconMascotDark", "AppIconMascot"), ("AppIcon20Dark", "AppIcon20"),
+            ("AppIcon19", "AppIcon19Light"), ("AppIcon22", "AppIcon22Light"), ("AppIcon23", "AppIcon23Light"),
+            ("AppIcon15", "AppIcon15Light"), ("AppIcon12", "AppIcon12Light")
+        ]
+        let catalog = try fixture(IconSystem()).0
+        let light = catalog.tvOptions(for: .light)
+        let dark = catalog.tvOptions(for: .dark)
+        XCTAssertEqual(light.map(\.alternateName), pairs.map { $0.1 })
+        XCTAssertEqual(dark.map(\.alternateName), pairs.map { $0.0 })
+        XCTAssertEqual(light.map(\.tvFocusID), dark.map(\.tvFocusID))
+        XCTAssertEqual(Set(light.map(\.tvFocusID)).count, 8)
+        for (night, day) in pairs {
+            let system = IconSystem()
+            system.current = night
+            let (service, defaults) = try fixture(system, stored: "AppIcon20")
+            await service.syncTVIcon(to: .light)
+            XCTAssertEqual(system.current, day)
+            XCTAssertEqual(defaults.string(forKey: AppIconService.storageKey), day)
+            let (restored, _) = try fixture(system, stored: day)
+            await restored.syncTVIcon(to: .light)
+            XCTAssertEqual(restored.currentIconID, day)
+            XCTAssertEqual(system.requested, [day])
+            await restored.syncTVIcon(to: .dark)
+            await restored.syncTVIcon(to: .dark)
+            XCTAssertEqual(system.current, night)
+            XCTAssertEqual(restored.currentIconID, night ?? "")
+            XCTAssertEqual(system.requested, [day, night])
         }
     }
 
-    func testTVExistingIconsKeepTheirAppearanceAndFailedSwitchKeepsCurrentGroup() async throws {
+    func testTVGlobalAppearanceKeepsHiddenIconAndReplacesRetiredIcon() async throws {
         let system = IconSystem()
-        for name in ["AppIcon20", "AppIcon19", "AppIcon22", "AppIcon23", "AppIcon15", "AppIcon12"] {
-            system.current = name
-            let (service, _) = try fixture(system, stored: name)
-            await service.restorePrimaryIconIfNeeded()
-            XCTAssertEqual(service.currentIconID, name)
-            XCTAssertEqual(service.currentTVAppearance, name == "AppIcon20" ? .light : .dark)
-        }
+        let (service, _) = try fixture(system)
+        system.current = "AppIconGroove"
+        await service.syncTVIcon(to: .light)
+        await service.syncTVIcon(to: .dark)
+        XCTAssertEqual(service.currentIconID, "AppIconGroove")
         XCTAssertTrue(system.requested.isEmpty)
-        let (service, _) = try fixture(system, stored: "AppIcon12")
+        system.current = "AppIcon21"
+        await service.syncTVIcon(to: .light)
+        XCTAssertEqual(system.requested, ["AppIconLight"])
+        XCTAssertEqual(service.currentIconID, "AppIconLight")
+    }
+
+    func testTVFailedAppearanceChangeKeepsActualSelectionAndRetriesOnActivation() async throws {
+        let system = IconSystem()
+        system.current = "AppIcon12"
+        let (service, defaults) = try fixture(system, stored: "AppIcon12")
         system.failure = NSError(domain: NSCocoaErrorDomain, code: 1)
-        let day = try XCTUnwrap(service.tvOptions(for: .light).first { $0.id == "AppIcon12Light" })
-        let selected = await service.setIcon(day)
-        XCTAssertFalse(selected)
-        XCTAssertEqual(service.currentTVAppearance, .dark)
+        await service.syncTVIcon(to: .light)
         XCTAssertEqual(service.currentIconID, "AppIcon12")
+        XCTAssertEqual(defaults.string(forKey: AppIconService.storageKey), "AppIcon12")
+        system.failure = nil
+        await service.syncTVIcon(to: .light)
+        XCTAssertEqual(system.current, "AppIcon12Light")
+        XCTAssertNil(service.lastError)
+    }
+
+    func testTVAppearanceChangeWhilePickingUsesTheNewDesign() async throws {
+        let defaults = try fixture(IconSystem()).1
+        weak var changingService: AppIconService?
+        var current: String?
+        let service = AppIconService(defaults: defaults, supportsIcons: { true }, liveIconName: { current }) { name in
+            if name == "AppIcon20" { await changingService?.syncTVIcon(to: .dark) }
+            current = name
+        }
+        changingService = service
+        let choice = try XCTUnwrap(service.options.first { $0.id == "AppIcon20" })
+        let selected = await service.setIcon(choice)
+        XCTAssertTrue(selected)
+        XCTAssertEqual(current, "AppIcon20Dark")
+        XCTAssertEqual(service.currentIconID, "AppIcon20Dark")
+        XCTAssertFalse(service.isChangingIcon)
     }
     #else
     func testPrimaryIconUsesNewResourceIdentityForBundledDeviceFamilies() throws {
@@ -214,6 +243,7 @@ final class AppIconServiceTests: XCTestCase {
         let service = try fixture(IconSystem()).0
         let bundleIcons = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any])
         #if os(tvOS)
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String, "Automatic")
         let names = try XCTUnwrap(bundleIcons["CFBundleAlternateIcons"] as? [String])
         #else
         let names = Array(try XCTUnwrap(bundleIcons["CFBundleAlternateIcons"] as? [String: Any]).keys)

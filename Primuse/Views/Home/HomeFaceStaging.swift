@@ -197,6 +197,22 @@ struct HomeStagedSections<Row: View>: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        if session.isEnabled && UIDevice.current.userInterfaceIdiom == .phone && !PMFoldableDevice.isFoldable {
+            // 普通手机始终是单栏，切回首页时只挂载视口附近的封面。折叠屏沿用同一棵可转为双栏的视图树。
+            HomePhoneSections(sections: sections) { section in
+                HomeStagedSectionSlot(section: section, session: session) { row(section) }
+            }
+            .task { await session.buildDeferredSections() }
+        } else {
+            adaptiveSections
+        }
+        #else
+        adaptiveSections
+        #endif
+    }
+
+    private var adaptiveSections: some View {
         layout {
             ForEach(sections) { section in
                 HomeStagedSectionSlot(section: section, session: session) {
@@ -208,6 +224,69 @@ struct HomeStagedSections<Row: View>: View {
         .task { await session.buildDeferredSections() }
     }
 }
+
+/// 惰性列表的行会随滚动卸载。将跳转状态和目标留在列表外，复用原来的详情页和缩放来源。
+struct HomeSectionNavigation {
+    let album: Binding<Album?>
+    let allIntents: Binding<Bool>
+    let songs: Binding<ListeningIntent?>
+}
+
+extension EnvironmentValues {
+    @Entry var homeSectionNavigation: HomeSectionNavigation? = nil
+}
+
+extension View {
+    func homeSectionAlbumDestination(_ album: Binding<Album?>, parent: HomeSectionNavigation?) -> some View {
+        self.if(parent == nil) { view in
+            view.navigationDestination(item: album) { value in
+                AlbumDetailView(album: value).mediaZoomDestination(.album, id: value.id)
+            }
+        }
+    }
+}
+
+#if os(iOS)
+struct HomePhoneSections<Row: View>: View {
+    let sections: [HomeSectionKind]
+    @ViewBuilder let row: (HomeSectionKind) -> Row
+    @State private var album: Album?
+    @State private var showsAllIntents = false
+    @State private var songs: ListeningIntent?
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(sections, content: cell)
+        }
+        .padding(.bottom, -HomePhoneSectionLayout.spacing)
+        .frame(minHeight: 0)
+        .environment(\.homeSectionNavigation, HomeSectionNavigation(album: $album, allIntents: $showsAllIntents, songs: $songs))
+        .homeSectionAlbumDestination($album, parent: nil)
+        .navigationDestination(isPresented: $showsAllIntents) { ListeningIntentsPage() }
+        .navigationDestination(item: $songs) { ListeningIntentSongsView(intent: $0) }
+    }
+
+    nonisolated private func cell(_ section: HomeSectionKind) -> some View {
+        LazyItemCell { HomePhoneSectionLayout { row(section) } }
+    }
+}
+
+/// LazyVStack 会给零高度的区块也留间距。只让有内容的行带下间距，末尾统一扣掉一次。
+private struct HomePhoneSectionLayout: Layout {
+    static let spacing: CGFloat = 24
+    private let column = HomeSingleColumnSectionsLayout(spacing: spacing)
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var size = column.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+        if size.height > 0 { size.height += Self.spacing }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        column.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+    }
+}
+#endif
 
 private struct HomeStagedSectionSlot<Content: View>: View {
     let section: HomeSectionKind

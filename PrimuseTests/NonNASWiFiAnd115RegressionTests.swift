@@ -340,6 +340,38 @@ private actor RouteSwitchStubConnector: MusicSourceConnector {
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }
 
+final class DLNAMediaServerTests: XCTestCase {
+    func testIncompleteHeaderTimesOutAndNextRequestIsServed() async throws {
+        let server = await DLNAMediaServer(headerTimeout: 0.25)
+        let listener = try LoopbackTCPAcceptServer()
+        defer { listener.stop() }
+        let port = try await listener.start { connection in
+            Task { @MainActor in server.handleConnection(connection) }
+        }
+
+        let client = NWConnection(host: .ipv4(.loopback), port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: .tcp)
+        defer { client.cancel() }
+        let closed = expectation(description: "Server closes the incomplete request without a response")
+        let start = ContinuousClock.now
+        client.start(queue: .global())
+        client.send(content: Data("GET /missing HTTP/1.1\r\n".utf8), completion: .contentProcessed { error in
+            XCTAssertNil(error)
+        })
+        client.receive(minimumIncompleteLength: 1, maximumLength: 1) { data, _, complete, error in
+            XCTAssertNil(error)
+            XCTAssertTrue(complete)
+            XCTAssertTrue(data?.isEmpty ?? true)
+            XCTAssertGreaterThanOrEqual(start.duration(to: .now), .milliseconds(200))
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 3)
+
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/missing"))
+        let (_, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
+    }
+}
+
 private final class LoopbackTCPAcceptServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.primuse.tests.loopback-tcp")
@@ -350,11 +382,11 @@ private final class LoopbackTCPAcceptServer: @unchecked Sendable {
         self.listener = try NWListener(using: params)
     }
 
-    func start() async throws -> UInt16 {
+    func start(accept: (@Sendable (NWConnection) -> Void)? = nil) async throws -> UInt16 {
         try await withCheckedThrowingContinuation { continuation in
             let settled = LockedFlag(false)
-            listener.newConnectionHandler = { connection in
-                connection.start(queue: self.queue)
+            listener.newConnectionHandler = accept ?? { [queue] connection in
+                connection.start(queue: queue)
             }
             listener.stateUpdateHandler = { [weak listener] state in
                 switch state {

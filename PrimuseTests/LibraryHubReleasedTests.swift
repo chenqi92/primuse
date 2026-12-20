@@ -10,6 +10,24 @@ import XCTest
 /// 这里的证明是放掉之后的答案与装着时相同,读到空的就对不上。
 @MainActor
 final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
+    func testHubPreviewSkipsEquivalentDataAndWritesChangedCovers() async throws {
+        let (library, _) = try makeLaunchedTwin("hub-cache", songs: Self.fixture(prefix: "hub-cache"))
+        await library.waitForCatalogMirror()
+        let current = await library.presentationCacheStamp()
+        let stamp = try XCTUnwrap(current)
+        let scope = LibraryHubStartupPreview.Scope(sources: [Self.sourceA], artistMode: "all", hidesSingleOnlyAlbumArtists: false)
+        let preview = LibraryHubStartupPreview(scope: scope, stamp: stamp, counts: ["songs": 1], chapters: 0,
+                                              coverSongIDs: ["songs": ["one"]])
+        let data = try XCTUnwrap(preview.encoded())
+        let xml = PropertyListEncoder()
+        xml.outputFormat = .xml
+        XCTAssertNil(preview.encoded(replacing: try xml.encode(preview)), "the same preview need not wake preferences again")
+        let changedCover = LibraryHubStartupPreview(scope: scope, stamp: stamp, counts: preview.counts, chapters: 0,
+                                                   coverSongIDs: ["songs": ["two"]])
+        let updated = try XCTUnwrap(changedCover.encoded(replacing: data))
+        XCTAssertEqual(LibraryHubStartupPreview.decode(updated, scope: scope, stamp: stamp), changedCover)
+    }
+
     func testHubCountsAndTilePreviewsAnswerFromTheCatalogWhileReleased() async throws {
         var songs = Self.fixture(prefix: "hub-released")
         songs[0].mvPath = "/Videos/blue-1.mp4"

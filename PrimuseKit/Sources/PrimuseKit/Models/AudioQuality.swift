@@ -381,13 +381,15 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
     }
 
     public func lines(for action: CarPlayNowPlayingAction) -> [String] {
-        switch action {
+        let lines: [String] = switch action {
         case .audioBadge: tierBadgeLines.isEmpty ? ["—"] : tierBadgeLines
         case .audioFormat: [formatName ?? "—"]
         case .audioBitRate: bitRateKbps.map { [String($0), "kbps"] } ?? ["—"]
         case .audioResolution: resolutionLines.isEmpty ? ["—"] : resolutionLines
         default: badgeLines.isEmpty ? ["—"] : badgeLines
         }
+        // 车机底栏的方形按钮很窄，分两行才能看清；右上角和弹窗仍用完整名称。
+        return lines == [AudioQuality.hiRes.displayName] ? ["Hi-", "Res"] : lines
     }
 
     public func topRightTitle(style: CarPlayTopRightAudioInfoStyle) -> String {
@@ -411,13 +413,13 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
 
     public init(
         song: Song, transcodePlan: SourceTranscodePlan,
-        appleMusicBadge: (symbol: String, title: String)? = nil
+        appleMusicBadge: (symbol: String?, title: String)? = nil
     ) {
         // Catalog variants do not describe the active MusicKit stream.
         guard song.sourceID != AppleMusicLibraryIdentity.sourceID else {
             badgeLines = appleMusicBadge.map { [$0.title] } ?? []
-            badgeSymbol = appleMusicBadge?.symbol ?? "waveform.badge.magnifyingglass"
-            tierBadgeLines = []
+            badgeSymbol = appleMusicBadge == nil ? "waveform.badge.magnifyingglass" : appleMusicBadge?.symbol
+            tierBadgeLines = badgeLines
             tierBadgeSymbol = badgeSymbol
             tierLabel = appleMusicBadge?.title
             details = appleMusicBadge.map { "Apple Music · \($0.title)" } ?? "Apple Music"
@@ -475,12 +477,12 @@ public struct CarPlayAudioQualityText: Equatable, Sendable {
             tierLabel = resolvedFormat
         } else {
             switch song.audioQuality {
-            case .hiRes, .lossless:
+            case .lossless:
                 tierBadgeLines = []
                 tierBadgeSymbol = NowPlayingAudioTagBadgePolicy.symbolName(for: song.audioQuality, isTranscoded: false)
                 tierLabel = song.audioQuality.displayName
-            case .dsd:
-                tierBadgeLines = ["DSD"]
+            case .hiRes, .dsd:
+                tierBadgeLines = [song.audioQuality.displayName]
                 tierBadgeSymbol = nil
                 tierLabel = song.audioQuality.displayName
             case .standard:

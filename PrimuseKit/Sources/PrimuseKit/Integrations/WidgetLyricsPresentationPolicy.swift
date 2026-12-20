@@ -308,3 +308,82 @@ public enum WatchBridgeDeliveryPolicy {
         isReachable ? .milliseconds(350) : .milliseconds(1_200)
     }
 }
+
+/// 表盘优先传输和智能叠放的普通传输共用去重，封面补发不重启倒计时。
+public struct WatchComplicationDelivery: Sendable {
+    public struct State: Equatable, Sendable {
+        let songID: String
+        let isPlaying: Bool
+
+        public init(songID: String, isPlaying: Bool) {
+            self.songID = songID
+            self.isPlaying = isPlaying
+        }
+    }
+
+    public enum Action: Equatable, Sendable {
+        case keep
+        case cancel
+        case schedule(Duration)
+    }
+
+    public enum Channel: Sendable {
+        case priority, smartStack
+
+        fileprivate init?(enabled: Bool, remaining: Int, hasWidget: Bool) {
+            if enabled {
+                guard remaining > 0 else { return nil }
+                self = .priority
+            } else {
+                guard hasWidget else { return nil }
+                self = .smartStack
+            }
+        }
+    }
+
+    private var delivered = State(songID: "", isPlaying: false)
+    private var beforeMessage: State?
+    private var pending: (state: State, channel: Channel)?
+    private var hasPlayed = false
+    private var lastTransfer: TimeInterval?
+
+    public init() {}
+
+    public mutating func update(
+        _ state: State, isLoading: Bool, realtime: Bool, enabled: Bool,
+        remaining: Int, hasWidget: Bool = false, uptime: TimeInterval, retry: Bool = false
+    ) -> Action {
+        // 即时通道没有成功回调。仅在最新一次投递失败时撤销该次去重。
+        if retry, let beforeMessage { delivered = beforeMessage }
+        beforeMessage = realtime && !isLoading ? delivered : nil
+        if realtime && !isLoading { delivered = state }
+        // 手机冷启动时恢复的暂停曲目只写 applicationContext。
+        if !isLoading && state.isPlaying { hasPlayed = true }
+        guard !realtime, !isLoading, hasPlayed, state != delivered,
+              let channel = Channel(enabled: enabled, remaining: remaining, hasWidget: hasWidget) else {
+            pending = nil
+            return .cancel
+        }
+        guard pending?.state != state || pending?.channel != channel else { return .keep }
+        pending = (state, channel)
+        // 普通传输会逐条排队，等连续切歌结束再发送。暂停优先，避免手机挂起。
+        let interval: TimeInterval = channel == .smartStack || remaining <= 5 ? 15 : 4
+        let cooldown = lastTransfer.map { interval - (uptime - $0) } ?? 0
+        let pause = !state.isPlaying && (delivered.isPlaying || lastTransfer == nil)
+        let delay = pause ? 0.25 : max(channel == .smartStack ? 4 : 1, cooldown)
+        return .schedule(.seconds(delay))
+    }
+
+    public mutating func take(
+        _ current: State, isLoading: Bool, reachable: Bool, enabled: Bool,
+        remaining: Int, hasWidget: Bool = false, uptime: TimeInterval
+    ) -> Channel? {
+        defer { pending = nil }
+        guard let pending, pending.state == current, !isLoading, !reachable,
+              let channel = Channel(enabled: enabled, remaining: remaining, hasWidget: hasWidget),
+              pending.channel == channel || channel == .priority else { return nil }
+        delivered = current
+        lastTransfer = uptime
+        return channel
+    }
+}

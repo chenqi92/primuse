@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchKit
+import WidgetKit
 @preconcurrency import WatchConnectivity
 
 @main
@@ -264,12 +265,13 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
         guard !tasks.isEmpty, completionTask == nil else { return }
         store.activateSessionIfNeeded()
         completionTask = Task { [weak self] in
-            while let self, !self.tasks.isEmpty {
-                if self.store.canFinishConnectivityRefresh {
+            while let self, let last = self.tasks.last {
+                // Give each new wake a chance to deliver its state before checking the cached context.
+                try? await Task.sleep(for: .milliseconds(400))
+                if self.tasks.last === last, self.store.prepareToFinishConnectivityRefresh() {
                     for task in self.tasks { self.finish(task) }
                     break
                 }
-                try? await Task.sleep(for: .milliseconds(250))
             }
             self?.completionTask = nil
         }
@@ -280,5 +282,21 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
         tasks.removeAll { $0 === task }
         task.expirationHandler = nil
         task.setTaskCompletedWithSnapshot(false)
+    }
+}
+
+// iOS 的 isComplicationEnabled 只反映当前表盘。智能叠放也有同一份组件，
+// 只在手表前台查询配置，变化时才告知手机，后台收到播放状态不反查。
+enum WatchWidgetAvailability {
+    static func report(to session: WCSession?) {
+        guard let session, session.activationState == .activated else { return }
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            guard case .success(let widgets) = result else { return }
+            let configured = widgets.contains { $0.kind == SharedNowPlayingState.widgetKind }
+            var context = session.applicationContext
+            guard (context["hasNowPlayingWidget"] as? Bool ?? false) != configured else { return }
+            context["hasNowPlayingWidget"] = configured
+            try? session.updateApplicationContext(context)
+        }
     }
 }

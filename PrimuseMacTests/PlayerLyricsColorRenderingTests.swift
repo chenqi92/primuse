@@ -7,6 +7,25 @@ import PrimuseKit
 @testable import Primuse
 
 @MainActor
+final class MacLyricsPresentationTests: XCTestCase {
+    func testOpeningLyricsAfterInterruptedPreparationRestoresAllRows() async {
+        let presentation = NowPlayingLyricsPresentation()
+        presentation.hiddenRowLimit = 1
+        XCTAssertEqual(presentation.rowCount(for: 12), 1)
+
+        let preparing = Task { await presentation.prepareHiddenRows(count: 12) }
+        await Task.yield()
+        preparing.cancel()
+        await preparing.value
+        presentation.isVisible = true
+        XCTAssertEqual(presentation.rowCount(for: 12), 12)
+        await presentation.prepareHiddenRows(count: 12)
+        presentation.isVisible = false
+        XCTAssertEqual(presentation.rowCount(for: 12), 12)
+    }
+}
+
+@MainActor
 final class PlayerLyricsColorRenderingTests: XCTestCase {
     private struct Sample: View {
         var colors = PlayerLyricsColors()

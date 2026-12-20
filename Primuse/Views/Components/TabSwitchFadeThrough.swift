@@ -3,6 +3,81 @@ import PrimuseKit
 import SwiftUI
 import UIKit
 
+/// 切页时写偏好会唤醒已访问页面的 AppStorage。选中状态立即生效，连续点按只在停稳后写一次。
+@MainActor @Observable
+final class AppTabSelection {
+    private(set) var pending: Change?
+    private var committed: Int?
+}
+
+extension AppTabSelection {
+    struct Change: Equatable {
+        let source: Int
+        let destination: Int
+    }
+
+    static let key = "primuse.navigation.selectedTab.v1"
+    private(set) static weak var latest: AppTabSelection?
+
+    func value(stored: Int) -> Int {
+        // 导航回调可能保留上一次渲染的 AppStorage，落盘后仍要读到最新选择。
+        pending?.destination ?? committed ?? stored
+    }
+
+    func select(_ tab: Int, stored: Binding<Int>, afterTransition: Bool = false) {
+        Self.latest = self
+        let source = committed ?? stored.wrappedValue
+        if afterTransition, tab != source {
+            pending = Change(source: source, destination: tab)
+        } else {
+            committed = tab
+            pending = nil
+            if source != tab { stored.wrappedValue = tab }
+        }
+    }
+
+    func restore(_ tab: Int) {
+        if committed != tab { committed = tab }
+        if let pending, pending.source != tab { self.pending = nil }
+    }
+
+    func flush(to stored: Binding<Int>) {
+        guard let pending else { return }
+        // 另一窗口或外部导航已改过选择时，以它为准。
+        let current = stored.wrappedValue
+        guard current == pending.source else { restore(current); return }
+        committed = pending.destination
+        self.pending = nil
+        stored.wrappedValue = pending.destination
+    }
+}
+
+struct TabSelectionObserver: View {
+    let selection: AppTabSelection
+    @Binding var stored: Int
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        let change = selection.pending
+        Color.clear.frame(width: 0, height: 0)
+            .task(id: change) {
+                guard change != nil else { return }
+                await UserScrollActivityMonitor.shared.waitUntilSettled()
+                guard !Task.isCancelled, change == selection.pending else { return }
+                selection.flush(to: $stored)
+            }
+            .onChange(of: stored) { _, tab in selection.restore(tab) }
+            .onChange(of: phase) { _, phase in if phase != .active { selection.flush(to: $stored) } }
+            .onDisappear { selection.flush(to: $stored) }
+    }
+}
+
+/// Binding 初始化会读取当前标签，将这次观察限制在 TabView 内。
+struct TabSelectionHost<Content: View>: View {
+    let content: () -> Content
+    var body: some View { content() }
+}
+
 /// 底部标签换页的「淡出淡入」（规则见 `TabSwitchTransitionPolicy`）：换之前截下旧页盖住内容区，换完旧页先淡出，
 /// 新页随后淡入并从略小一点放大到原大。系统的标签页（`TabView`）本身换页没有过渡。
 ///
@@ -12,6 +87,7 @@ import UIKit
 enum TabSwitchFadeThrough {
     /// 各窗口里标签页根上的锚点（iPad 多窗口时各有一个），从它找到窗口和标签控制器。
     private static let anchors = NSHashTable<UIView>.weakObjects()
+    private static weak var pendingCover: UIView?
 
     static func attach(_ anchor: UIView) {
         anchors.add(anchor)
@@ -19,6 +95,8 @@ enum TabSwitchFadeThrough {
 
     /// 用户点了另一个标签、真的换页之前调用。
     static func begin(from: Int, to: Int) {
+        pendingCover?.removeFromSuperview()
+        pendingCover = nil
         guard TabSwitchTransitionPolicy.animates(from: from, to: to) else { return }
         let windows = anchors.allObjects.compactMap(\.window)
         guard let window = windows.first(where: \.isKeyWindow) ?? windows.first,
@@ -32,10 +110,19 @@ enum TabSwitchFadeThrough {
         )
         guard let cover = PageSwitchCover.cover(content, from: outgoing, in: window) else { return }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        // 下一拍再走：这一拍里换页、建新页，盖着的旧页跟新页的第一帧一起提交。
-        Task { @MainActor in
+        // SwiftUI 可能到下一次布局才把选中页交给 UIKit。等到换页再揭开，取消选择时也要撤掉截图。
+        pendingCover = cover
+        Task { @MainActor [weak tabs, weak outgoing, weak cover] in
+            for _ in 0..<4 {
+                guard let cover, cover === pendingCover, cover.window != nil else { return }
+                if let incoming = tabs?.selectedViewController?.viewIfLoaded, incoming !== outgoing { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            guard let cover, cover === pendingCover else { return }
+            pendingCover = nil
             PageSwitchCover.fade(cover, duration: TabSwitchTransitionPolicy.fadeOutDuration)
-            guard let incoming = tabs.selectedViewController?.view, incoming !== outgoing else { return }
+            guard let incoming = tabs?.selectedViewController?.viewIfLoaded, incoming !== outgoing,
+                  incoming.window != nil else { return }
             let scale = CGFloat(TabSwitchTransitionPolicy.startScale(reduceMotion: reduceMotion))
             incoming.alpha = 0
             incoming.transform = CGAffineTransform(scaleX: scale, y: scale)

@@ -52,6 +52,34 @@ final class PageSwitchTransitionTests: XCTestCase {
         XCTAssertNil(motion.takeEntry(for: "music"), "but the new face does not move")
     }
 
+    func testSwitchesCoalesceAndExternalSelectionWinsDuringTransition() async throws {
+        let selection = AppTabSelection()
+        let state = TabStorageHarness()
+        let stored = Binding(get: { state.tab }, set: { state.tab = $0 })
+        selection.select(0, stored: stored, afterTransition: true)
+        selection.select(1, stored: stored, afterTransition: true)
+        XCTAssertEqual(selection.value(stored: state.tab), 1)
+        XCTAssertEqual(state.writes, [])
+        selection.flush(to: stored)
+        XCTAssertEqual(state.writes, [1])
+        XCTAssertEqual(selection.value(stored: 3), 1, "a retained callback must not jump back to the launch tab")
+
+        selection.select(3, stored: .constant(3), afterTransition: true)
+        XCTAssertEqual(selection.pending?.source, 1)
+        selection.select(0, stored: stored, afterTransition: true)
+        state.tab = 3
+        selection.flush(to: stored)
+        XCTAssertEqual(selection.value(stored: state.tab), 3)
+        XCTAssertEqual(state.writes, [1, 3])
+        selection.select(2, stored: stored)
+        XCTAssertEqual(state.writes, [1, 3, 2])
+    }
+
+    private final class TabStorageHarness {
+        var tab = 3 { didSet { writes.append(tab) } }
+        var writes: [Int] = []
+    }
+
     func testTabSwitchCoversThePageAboveTheTabBarButNotForSearch() async throws {
         let window = try await host(TabView(selection: .constant(0)) {
             Tab("A", systemImage: "house", value: 0) { Color.red }
@@ -66,6 +94,39 @@ final class PageSwitchTransitionTests: XCTestCase {
         XCTAssertEqual(window.subviews.count, before + 1)
         let cover = try XCTUnwrap(window.subviews.last)
         XCTAssertLessThan(cover.frame.maxY, window.bounds.maxY - 40, "the tab bar is not part of the cover")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(cover.superview, "a rejected selection must not leave a snapshot in the window")
+    }
+
+    func testTabEntryWaitsForSelectionAndReleasesInterruptedCover() async throws {
+        let window = try await host(Color.clear)
+        let tabs = UITabBarController()
+        let first = UIViewController(), second = UIViewController()
+        first.view.backgroundColor = .red
+        second.view.backgroundColor = .blue
+        tabs.viewControllers = [first, second]
+        window.rootViewController = tabs
+        tabs.view.layoutIfNeeded()
+        TabSwitchFadeThrough.attach(tabs.view)
+        try await Task.sleep(for: .milliseconds(100))
+
+        TabSwitchFadeThrough.begin(from: 0, to: 1)
+        let cancelled = try XCTUnwrap(window.subviews.last)
+        TabSwitchFadeThrough.begin(from: 1, to: 2)
+        XCTAssertNil(cancelled.superview)
+
+        TabSwitchFadeThrough.begin(from: 0, to: 1)
+        let cover = try XCTUnwrap(window.subviews.last)
+        try await Task.sleep(for: .milliseconds(10))
+        XCTAssertEqual(cover.alpha, 1, "the old page stays covered until the controller has switched")
+        UIView.performWithoutAnimation { tabs.selectedIndex = 1 }
+        try await Task.sleep(for: .milliseconds(55))
+        XCTAssertEqual(cover.alpha, 0)
+        XCTAssertTrue(second.view.layer.animationKeys()?.contains("opacity") == true)
+        try await Task.sleep(for: .milliseconds(470))
+        XCTAssertNil(cover.superview)
+        XCTAssertEqual(second.view.alpha, 1)
+        XCTAssertEqual(second.view.transform, .identity)
     }
 
     func testDuoLibraryKeepsSectionsInVerticalRailAndFallsBackToTitleMenuWhenTight() async throws {

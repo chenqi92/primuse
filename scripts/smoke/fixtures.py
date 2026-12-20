@@ -27,6 +27,43 @@ def block(source, marker):
     raise ValueError(f'Unclosed Swift block {marker!r}')
 
 
+def watch_connection(output):
+    stores = ROOT / 'PrimuseWatch/Stores'
+    source = (stores / 'WatchPlayerStore.swift').read_text()
+    offline = (stores / 'WatchOfflinePlayer.swift').read_text()
+    context = (stores / 'WatchPlayerStore+SpokenWordEffects.swift').read_text()
+    # Keep the observable store and its real lifecycle, stopping at the system I/O boundary.
+    fields = source[source.index('@MainActor\n@Observable'):source.index('    override init()')]
+    methods = [
+        'private var updatesPlaybackInterface:', 'var isOfflinePlayback:', 'var hasSong:',
+        'private var desiredTickerInterval:', 'private func extrapolateCurrentTimeOnce(', 'private func refreshTicker(',
+        'func setActive(', 'func returnToPhone(', 'private func setReachable(',
+        'private func refreshConnectionPresentation(', 'fileprivate enum CoverUpdate:',
+        'private func receivePhoneQueue(', 'private func presentPhoneQueue(',
+        'func prepareToFinishConnectivityRefresh(', 'nonisolated private func receivePhoneState(',
+        'nonisolated private static func decodeCoverUpdate(', 'nonisolated private func applyLibraryUserInfo(',
+        'private func applyContext(', 'private func presentContext(',
+        'private struct ComplicationKey:', 'static func isLight(',
+    ]
+    publish = block(source, 'private func publishComplicationIfNeeded(')
+    parts = [
+        block(context, 'struct DelayedWatchPlayback'), block(context, 'struct ContextSnapshot:'),
+        block(offline, 'enum WatchPlaybackMode:'),
+        block(offline, 'struct WatchLibrarySong:'),
+        fields.replace(': NSObject, WCSessionDelegate', '')
+              .replace('    private let session: WCSession?', '    private let session: WCSession? = WCSession()')
+              .replace('    nonisolated let offlineStorage: WatchOfflineStorage?', ''),
+        '}\nextension WatchPlayerStore {',
+        *(block(source, marker) for marker in methods),
+        block(source[source.rindex('nonisolated func session(', 0, source.index('didReceiveUserInfo userInfo:')):],
+              'nonisolated func session('),
+        publish[:publish.index('let previous = complicationTask')] + 'recordWrite(coverToWrite)\n}',
+        '}',
+    ]
+    fixture = (HERE / 'WatchConnectionSmoke.swift').read_text()
+    (output / 'WatchConnectionSmoke.swift').write_text(fixture.replace('/* PRODUCTION_STORE */', '\n'.join(parts)))
+
+
 def album_artwork_layers(output):
     source = (ROOT / 'Primuse/Views/Components/StoredCoverArtView.swift').read_text()
     start = source.index('struct AlbumArtworkView: View {')

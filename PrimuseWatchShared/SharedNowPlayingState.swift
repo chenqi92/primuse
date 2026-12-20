@@ -779,6 +779,10 @@ enum SharedNowPlayingState {
             .appendingPathComponent("watch-now-playing-cover.jpg")
     }
 
+    static var lastPhoneAnchor: TimeInterval {
+        defaults?.double(forKey: "wnp.phoneAnchor") ?? 0
+    }
+
     static func write(
         songID: String,
         title: String,
@@ -787,6 +791,7 @@ enum SharedNowPlayingState {
         isLiveStream: Bool = false,
         duration: TimeInterval = 0,
         elapsed: TimeInterval = 0,
+        phoneAnchor: TimeInterval? = nil,
         playbackRate: Double = 1,
         accent: (r: Double, g: Double, b: Double)? = nil
     ) {
@@ -798,6 +803,7 @@ enum SharedNowPlayingState {
         d.set(isLiveStream, forKey: "wnp.isLiveStream")
         d.set(duration, forKey: "wnp.duration")
         d.set(elapsed, forKey: "wnp.elapsed")
+        if let phoneAnchor { d.set(phoneAnchor, forKey: "wnp.phoneAnchor") }
         d.set(playbackRate, forKey: "wnp.rate")
         if let accent {
             d.set([accent.r, accent.g, accent.b], forKey: "wnp.accent")

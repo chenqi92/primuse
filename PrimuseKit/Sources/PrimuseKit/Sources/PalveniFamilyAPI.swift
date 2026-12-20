@@ -48,7 +48,9 @@ public struct PalveniFamilyAPI: Sendable {
             guard status != .ended else { return }
             guard let claims = snapshot.claims else {
                 // Older servers cannot identify the grant. Briefly refresh the list without guessing approval.
-                if status != .pending || now >= legacyDeadline { status = .ended }
+                if status != .pending || now.timeIntervalSinceReferenceDate >= legacyDeadline.timeIntervalSinceReferenceDate {
+                    status = .ended
+                }
                 return
             }
             guard let claim = claims.first(where: { $0.id == id }) else {

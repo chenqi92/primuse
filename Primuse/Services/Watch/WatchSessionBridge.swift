@@ -1,5 +1,3 @@
-// WatchConnectivity 在 macOS 上不可用, 整个文件 iOS-only。macOS 端的
-// Mac app 没有 Watch 伴侣关系 ── Watch app 跟 Mac 桌面端不配对。
 #if os(iOS)
 import AVFoundation
 import Foundation
@@ -19,9 +17,7 @@ final class WatchSessionBridge: NSObject {
     private weak var player: AudioPlayerService?
     private weak var library: MusicLibrary?
     private weak var theme: ThemeService?
-    /// 推送是事件驱动的 ── 只在以下字段真正变化时才发, 不再 1Hz 推 currentTime
-    /// (那会让 watch 乐观更新撞车 + iPhone 旧 anchor 导致进度跳变)。Watch 端
-    /// 拿 sentCurrentTime + 100ms 外推自己跑时间。
+    /// 仅推送状态变化，手表根据时间锚点自行外推播放进度。
     private var lastPushedSongID: String = ""
     private var lastPushedIsPlaying: Bool = false
     private var lastPushedIsLoading: Bool = false
@@ -57,6 +53,9 @@ final class WatchSessionBridge: NSObject {
     private var queueTransferSequence = 0
     private var queueDigestDebounceTask: Task<Void, Never>?
     private var stateRequestResponseTask: Task<Void, Never>?
+    private var complication = WatchComplicationDelivery()
+    private var complicationTask: Task<Void, Never>?
+    private var latestState: [String: Any] = [:]
     private var cachedLyricsForSongID: String?
     private var cachedLyrics: [LyricLine] = []
     private var cachedLyricsHasBackground = false
@@ -161,6 +160,9 @@ final class WatchSessionBridge: NSObject {
               session.isWatchAppInstalled else {
             stateTickerTask?.cancel()
             stateTickerTask = nil
+            complicationTask?.cancel()
+            complication = WatchComplicationDelivery()
+            latestState = [:]
             queueDigestDebounceTask?.cancel()
             queueDigestDebounceTask = nil
             lastLibraryHash = 0
@@ -173,13 +175,7 @@ final class WatchSessionBridge: NSObject {
     }
 
     private func startStateTicker() {
-        // 0.5s tick ── 状态推送 (歌词行 / 播放状态变化) 和 队列推送 各自
-        // 跑一遍。两者都有 hash 去重, 没变化就不发; 都独立检测, 互不
-        // 阻塞 (queue 变化但 state 没变也能被推到)。
-        //
-        // 只在播放/加载中才轮询: 暂停或空闲时歌词行和时间基准都不会自己
-        // 变, ticker 挂起等播放状态变化 (见 `waitForPlaybackStateChange`),
-        // 进入挂起前后各推一次, 不丢任何一次快照。
+        // 状态与队列独立去重。暂停时挂起，恢复后立即补发变化。
         stateTickerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -314,11 +310,10 @@ final class WatchSessionBridge: NSObject {
 
     private func push(song: Song?, isPlaying: Bool, isLoading: Bool,
                       lyric: String, includeCover: Bool) {
-        guard player != nil else { return }
-
-        let payload = stateScalars(song: song, isPlaying: isPlaying,
-                                   isLoading: isLoading, lyric: lyric)
-        plog("⌚️ deliver payload reachable=\(session?.isReachable ?? false) (cover pending=\(includeCover))")
+        var payload = stateScalars(song: song, isPlaying: isPlaying, isLoading: isLoading, lyric: lyric)
+        let cached = includeCover && song?.id == lastCoverJPEGSongID ? lastCoverJPEG : nil
+        if let cached { payload["coverJPEG"] = cached }
+        plog("⌚️ deliver payload reachable=\(session?.isReachable ?? false) playing=\(isPlaying) loading=\(isLoading) cover=\(includeCover)")
         deliver(payload)
 
         guard let song else {
@@ -326,23 +321,15 @@ final class WatchSessionBridge: NSObject {
             missingCoverKey = nil
             lastCoverJPEG = nil
             lastCoverJPEGSongID = nil
-            if includeCover {
-                var clear = stateScalars(song: nil, isPlaying: isPlaying, isLoading: isLoading, lyric: lyric)
-                clear["coverJPEG"] = Data()
-                deliver(clear)
-            }
             return
         }
         guard includeCover else { return }
 
         let songID = song.id
         let expectedKey = WatchBridgeDeliveryPolicy.coverLookupKey(songID: songID, coverArtFileName: song.coverArtFileName)
-        if lastCoverJPEGSongID == songID, let cachedCover = lastCoverJPEG {
-            var withCover = payload
-            withCover["coverJPEG"] = cachedCover
+        if cached != nil {
             lastSentCoverKey = expectedKey
             missingCoverKey = nil
-            deliver(withCover)
             return
         }
         guard coverLoadingSongID != songID else { return }
@@ -354,45 +341,32 @@ final class WatchSessionBridge: NSObject {
             await MainActor.run {
                 let bridge = Self.shared
                 if bridge.coverLoadingSongID == songID { bridge.coverLoadingSongID = nil }
-                guard bridge.player?.currentSong?.id == songID else { return }
+                guard let player = bridge.player, let current = player.currentSong, current.id == songID else { return }
                 let liveKey = WatchBridgeDeliveryPolicy.coverLookupKey(
-                    songID: songID, coverArtFileName: bridge.player?.currentSong?.coverArtFileName
+                    songID: songID, coverArtFileName: current.coverArtFileName
                 ) ?? expectedKey
-                guard let cover else {
+                if let cover {
+                    bridge.missingCoverKey = nil
+                    bridge.lastSentCoverKey = liveKey
+                    bridge.lastCoverJPEG = cover
+                    bridge.lastCoverJPEGSongID = songID
+                    plog("⌚️ pushing cover \(cover.count)B for \(songTitle)")
+                } else {
                     bridge.missingCoverKey = liveKey
-                    if bridge.lastCoverJPEGSongID != nil && bridge.lastCoverJPEGSongID != songID {
-                        bridge.lastCoverJPEG = nil
-                        bridge.lastCoverJPEGSongID = nil
-                        var clear = bridge.stateScalars(
-                            song: bridge.player?.currentSong,
-                            isPlaying: bridge.player?.isPlaying ?? false,
-                            isLoading: bridge.player?.isLoading ?? false,
-                            lyric: bridge.lastPushedLyric)
-                        clear["coverJPEG"] = Data()
-                        bridge.deliver(clear)
-                    }
                     plog("⌚️ no cover available for \(songTitle) (ref=\(coverRef ?? "nil"))")
-                    return
+                    guard let id = bridge.lastCoverJPEGSongID, id != songID else { return }
+                    bridge.lastCoverJPEG = nil
+                    bridge.lastCoverJPEGSongID = nil
                 }
-                var withCover = bridge.stateScalars(
-                    song: bridge.player?.currentSong,
-                    isPlaying: bridge.player?.isPlaying ?? false,
-                    isLoading: bridge.player?.isLoading ?? false,
-                    lyric: bridge.lastPushedLyric)
-                withCover["coverJPEG"] = cover
-                bridge.missingCoverKey = nil
-                bridge.lastSentCoverKey = liveKey
-                bridge.lastCoverJPEG = cover
-                bridge.lastCoverJPEGSongID = songID
-                plog("⌚️ pushing cover \(cover.count)B for \(songTitle)")
+                var withCover = bridge.stateScalars(song: current, isPlaying: player.isPlaying,
+                                                   isLoading: player.isLoading, lyric: bridge.lastPushedLyric)
+                withCover["coverJPEG"] = cover ?? Data()
                 bridge.deliver(withCover)
             }
         }
     }
 
-    /// 组装一条状态 payload 的标量字段 (不含封面)。push 的首发和封面就绪后的
-    /// 补发都用它, 保证两条消息字段一致, watch 端 applyContext 不会因缺字段
-    /// 回落默认值。
+    /// 首发和封面补发使用同一份字段，避免手表因缺字段回落默认值。
     private func stateScalars(song: Song?, isPlaying: Bool, isLoading: Bool,
                               lyric: String) -> [String: Any] {
         let (r, g, b) = currentAccentRGB()
@@ -419,43 +393,75 @@ final class WatchSessionBridge: NSObject {
         return payload
     }
 
-    /// 优先 sendMessage 即时投递; watch 不可达时退到 applicationContext。
-    /// applicationContext 是系统覆盖式存储 (latest-only), 即便 watch 此刻
-    /// 离线也能在下次启动时拿到最新快照, 但延迟几秒级。
-    ///
-    /// errorHandler 必须是 nonisolated `@Sendable` ── WCSession 在后台
-    /// NSOperationQueue 调用它, 如果闭包继承了 main actor 隔离 (默认),
-    /// Swift 6 严格并发会在那个 queue 触发 isolation check trap (崩溃)。
-    private func deliver(_ payload: [String: Any]) {
-        guard let session else { return }
-        if session.isReachable {
-            session.sendMessage(payload, replyHandler: nil, errorHandler: Self.deliverErrorHandler)
-        } else {
-            // applicationContext 是 latest-only 覆盖式存储 ── 给每条快照都补上
-            // 当前歌曲的封面, 否则后续不带 cover 的歌词推送会覆盖含 cover 的
-            // 快照, watch 下次唤醒只剩占位渐变。仅当 payload 自己没带 cover、
-            // 且 songID 跟缓存的封面匹配时补。
-            var ctx = payload
-            if ctx["coverJPEG"] == nil,
-               let cover = lastCoverJPEG,
-               let coverSongID = lastCoverJPEGSongID,
-               (ctx["songID"] as? String) == coverSongID {
-                ctx["coverJPEG"] = cover
+    private func deliver(_ payload: [String: Any], retry: Bool = false) {
+        guard let session, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
+              let anchor = payload["currentTimeAnchor"] as? TimeInterval else { return }
+        let realtime = session.isReachable && !retry
+        let state = WatchComplicationDelivery.State(songID: payload["songID"] as? String ?? "",
+                                                     isPlaying: payload["isPlaying"] as? Bool ?? false)
+        let enabled = !realtime && session.isComplicationEnabled
+        let loading = payload["isLoading"] as? Bool ?? false
+        let action = complication.update(state, isLoading: loading,
+                                         realtime: realtime, enabled: enabled,
+                                         remaining: enabled ? session.remainingComplicationUserInfoTransfers : 0,
+                                         hasWidget: !realtime && !enabled && session.receivedApplicationContext["hasNowPlayingWidget"] as? Bool == true,
+                                         uptime: ProcessInfo.processInfo.systemUptime, retry: retry)
+        latestState = payload
+        if realtime {
+            session.sendMessage(payload, replyHandler: nil, errorHandler: Self.failureHandler(anchor))
+        } else if !loading {
+            if payload["coverJPEG"] == nil, let cover = lastCoverJPEG,
+               let id = lastCoverJPEGSongID, payload["songID"] as? String == id {
+                latestState["coverJPEG"] = cover
             }
-            do {
-                try session.updateApplicationContext(ctx)
-            } catch {
-                plog("⌚️ updateApplicationContext failed: \(error)")
-            }
+            do { try session.updateApplicationContext(latestState) }
+            catch { plog("⌚️ updateApplicationContext failed: \(error)") }
+        }
+        guard action != .keep else { return }
+        complicationTask?.cancel()
+        guard case .schedule(let delay) = action else { return }
+        complicationTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.flushComplication()
         }
     }
 
-    /// 静态 @Sendable 闭包 ── 不捕获 self / 任何 actor 状态, 安全地从
-    /// 后台 queue 调用。
-    nonisolated static let deliverErrorHandler: @Sendable (Error) -> Void = { error in
-        // 从 background queue 跨回 main actor 再走 plog (plog 可能是 main-isolated)。
-        Task { @MainActor in
-            plog("⌚️ sendMessage failed: \(error.localizedDescription)")
+    private func flushComplication() {
+        guard let session, session.activationState == .activated, session.isPaired,
+              session.isWatchAppInstalled, let player else { return }
+        let state = WatchComplicationDelivery.State(songID: player.currentSong?.id ?? "", isPlaying: player.isPlaying)
+        guard let channel = complication.take(
+            state, isLoading: player.isLoading, reachable: session.isReachable,
+            enabled: session.isComplicationEnabled, remaining: session.remainingComplicationUserInfoTransfers,
+            hasWidget: session.receivedApplicationContext["hasNowPlayingWidget"] as? Bool == true,
+            uptime: ProcessInfo.processInfo.systemUptime
+        ) else { return }
+        // 替换优先级不会移除旧 userInfo，主动撤销以免旧歌排队唤醒手表。
+        for transfer in session.outstandingUserInfoTransfers where transfer.userInfo["complicationState"] as? Bool == true {
+            transfer.cancel()
+        }
+        var info = latestState
+        info["complicationState"] = true
+        switch channel {
+        case .priority:
+            _ = session.transferCurrentComplicationUserInfo(info)
+            plog("⌚️ complicationState submitted remaining=\(session.remainingComplicationUserInfoTransfers)")
+        case .smartStack:
+            info.removeValue(forKey: "coverJPEG")
+            _ = session.transferUserInfo(info)
+            plog("⌚️ complicationState submitted smartStack")
+        }
+    }
+
+    // WCSession 在后台调用。只为最新快照回退，避免旧消息的失败回调倒灌过时状态。
+    nonisolated private static func failureHandler(_ anchor: TimeInterval) -> @Sendable (Error) -> Void {
+        { error in
+            Task { @MainActor in
+                plog("⌚️ sendMessage failed: \(error.localizedDescription)")
+                guard shared.latestState["currentTimeAnchor"] as? TimeInterval == anchor else { return }
+                shared.deliver(shared.latestState, retry: true)
+            }
         }
     }
 
@@ -799,6 +805,7 @@ extension WatchSessionBridge: WCSessionDelegate {
             plog("⌚️ WCSession activate error: \(error)")
         } else {
             plog("⌚️ WCSession activated state=\(activationState.rawValue) paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable)")
+            Self.logComplicationAvailability(session)
         }
         Task { @MainActor in
             Self.shared.refreshStateTicker()
@@ -817,9 +824,7 @@ extension WatchSessionBridge: WCSessionDelegate {
         WCSession.default.activate()
     }
 
-    /// transferUserInfo 完成回调 ── 之前完全没实现, 队列走排队通道失败
-    /// (payloadTooLarge 等) 时错误被彻底吞掉。这里捕获失败, 把队列推送的
-    /// 去重 hash 清零, 让下个 tick 重发。
+    /// 队列传输失败时清除去重记录，留给后续 tick 重试。
     nonisolated func session(_ session: WCSession,
                              didFinish userInfoTransfer: WCSessionUserInfoTransfer,
                              error: Error?) {
@@ -838,20 +843,26 @@ extension WatchSessionBridge: WCSessionDelegate {
         }
     }
 
-    /// Reachability 改变 (e.g. watch app 进入前台) ── 立刻推一份最新状态,
-    /// 而不是等下一次 tick (播放中 0.5s, 暂停时 ticker 已挂起)。这能让
-    /// watch 切回前台立刻看到当前曲目。
+    /// 后台收包也会短暂可达，刚发过的状态无需再发。抬腕时手表会主动 requestState。
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor in
             if session.isReachable {
                 Self.shared.resetQueueDeliveryRetry()
             }
-            Self.shared.pushIfMeaningfulChange(force: true)
+            let last = Self.shared.latestState["currentTimeAnchor"] as? TimeInterval ?? 0
+            let stale = Date().timeIntervalSince1970 - last > 4
+            Self.shared.pushIfMeaningfulChange(force: session.isReachable && stale)
             Self.shared.pushLibraryDigest()
         }
     }
 
+    nonisolated private static func logComplicationAvailability(_ session: WCSession) {
+        guard session.activationState == .activated, session.isWatchAppInstalled else { return }
+        plog("⌚️ complicationState enabled=\(session.isComplicationEnabled) remaining=\(session.remainingComplicationUserInfoTransfers)")
+    }
+
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Self.logComplicationAvailability(session)
         Task { @MainActor in
             Self.shared.refreshStateTicker()
             WatchFileTransferService.shared.refresh()
@@ -871,6 +882,12 @@ extension WatchSessionBridge: WCSessionDelegate {
     nonisolated func session(_ session: WCSession,
                              didReceiveMessage message: [String: Any],
                              replyHandler: @escaping ([String: Any]) -> Void) {
+        if message["command"] as? String == "latestWidgetState" {
+            var state = session.applicationContext
+            state.removeValue(forKey: "coverJPEG")
+            replyHandler(state)
+            return
+        }
         let cmd = WatchCommand(message)
         replyHandler(["ok": true])
         Task { @MainActor in

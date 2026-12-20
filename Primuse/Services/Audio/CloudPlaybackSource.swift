@@ -1608,15 +1608,11 @@ private final class State: @unchecked Sendable {
             errorOut?.pointee = NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
             return nil
         }
-        if isClosed() {
-            errorOut?.pointee = Self.sessionClosedError()
-            return nil
-        }
-        let endOffset = min(requestedEnd, totalLength)
-        if let error = lock.withLock({ terminalReadError }) {
+        if let error = lock.withLock({ closed ? Self.sessionClosedError : terminalReadError }) {
             errorOut?.pointee = error
             return nil
         }
+        let endOffset = min(requestedEnd, totalLength)
 
         let served: Data?
 
@@ -1700,7 +1696,7 @@ private final class State: @unchecked Sendable {
                     guard !isClosed(), CloudPlaybackSource.isCurrentStreamEpoch(
                         sourceID: sourceID, epoch: streamEpoch
                     ) else {
-                        errorOut?.pointee = NSError(domain: NSPOSIXErrorDomain, code: Int(ECANCELED))
+                        errorOut?.pointee = Self.sessionClosedError
                         return nil
                     }
                     if let cached = readFromCacheIfAvailable(offset: offset, endOffset: endOffset) {
@@ -1843,7 +1839,7 @@ private final class State: @unchecked Sendable {
             }
             guard let fetchID = registerForegroundFetch(fetchTask) else {
                 fetchTask.cancel()
-                errorOut?.pointee = Self.sessionClosedError()
+                errorOut?.pointee = Self.sessionClosedError
                 return nil
             }
             var deadlineVerdict = RangeFetchDeadline.Verdict.waiting
@@ -1881,7 +1877,7 @@ private final class State: @unchecked Sendable {
                       epoch: streamEpoch
                   ) else {
                 fetchTask.cancel()
-                errorOut?.pointee = Self.sessionClosedError()
+                errorOut?.pointee = Self.sessionClosedError
                 return nil
             }
 
@@ -1963,11 +1959,14 @@ private final class State: @unchecked Sendable {
         }
 
         // Always keep one chunk ahead when not already cached or in-flight.
-        guard CloudPlaybackSource.isCurrentStreamEpoch(
+        guard !isClosed(), CloudPlaybackSource.isCurrentStreamEpoch(
             sourceID: sourceID,
             epoch: streamEpoch
-        ) else { return nil }
-        if let served, !served.isEmpty, !isClosed() {
+        ) else {
+            errorOut?.pointee = Self.sessionClosedError
+            return nil
+        }
+        if let served, !served.isEmpty {
             prefetchIfNeeded(startOffset: offset)
         }
         return served
@@ -2061,9 +2060,10 @@ private final class State: @unchecked Sendable {
         launchPrefetch(window: tailWindow, continuesAhead: false)
     }
 
-    private static func sessionClosedError() -> NSError {
-        NSError(domain: NSPOSIXErrorDomain, code: Int(ECANCELED), userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"])
-    }
+    private static let sessionClosedError = NSError(
+        domain: NSPOSIXErrorDomain, code: Int(ECANCELED),
+        userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
+    )
 
     /// 在后台拉 `window` 写进缓存;读这一块的用户读取会等它。
     @discardableResult
@@ -2312,7 +2312,7 @@ private final class State: @unchecked Sendable {
             guard !isClosed(), CloudPlaybackSource.isCurrentStreamEpoch(
                 sourceID: sourceID, epoch: streamEpoch
             ) else {
-                errorOut?.pointee = NSError(domain: NSPOSIXErrorDomain, code: Int(ECANCELED))
+                errorOut?.pointee = Self.sessionClosedError
                 return .failed
             }
             if let cached = readFromCacheIfAvailable(offset: offset, endOffset: endOffset) {

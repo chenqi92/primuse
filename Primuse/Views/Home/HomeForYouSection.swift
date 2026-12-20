@@ -186,6 +186,7 @@ struct HomeForYouSection: View {
     private var unitRawValue = AIRecommendationUnit.defaultUnit.rawValue
     @AppStorage(AlbumRecommendationService.homeVisibilityKey) private var showsAlbumPick = true
     @State private var openedAlbum: Album?
+    @Environment(\.homeSectionNavigation) private var sectionNavigation
     @State private var presentationCache = ObservedDerivation<HomeForYouPresentation.Inputs, HomeForYouPresentation>()
 
     private var feed: HomeForYouAIFeed { .shared }
@@ -228,10 +229,7 @@ struct HomeForYouSection: View {
             }
         }
         .pmAnimation(.contentAppear, value: presentation.isIntelligent)
-        .navigationDestination(item: $openedAlbum) { album in
-            AlbumDetailView(album: album)
-                .mediaZoomDestination(.album, id: album.id)
-        }
+        .homeSectionAlbumDestination($openedAlbum, parent: sectionNavigation)
         .task(id: AlbumPoolRefreshKey(includesAlbums: unit.includesAlbums, libraryRevision: library.searchRevision)) {
             // 情景推荐那一块关着时没人替这里算专辑候选;算过的五分钟内直接复用。
             if unit.includesAlbums { AlbumRecommendationService.shared.refresh(library: library) }
@@ -561,7 +559,7 @@ struct HomeForYouSection: View {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
-            openedAlbum = album
+            (sectionNavigation?.album ?? $openedAlbum).wrappedValue = album
         } label: {
             Label("go_to_album", systemImage: "square.stack")
         }

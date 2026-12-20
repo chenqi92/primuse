@@ -42,6 +42,9 @@ final class AppIconService {
     private(set) var currentIconID: String
     private(set) var isChangingIcon = false
     private(set) var lastError: String?
+    #if os(tvOS)
+    @ObservationIgnored private var pendingTVScheme: ColorScheme?
+    #endif
 
     init(
         defaults: UserDefaults = .standard,
@@ -83,9 +86,11 @@ extension AppIconService {
         let supportsAppearance: Bool
 
         #if os(tvOS)
-        var tvAppearance: TVIconAppearance?
+        var tvDesign: String?
+        var tvAppearance: ColorScheme?
 
         var tvPreviewAsset: String { (alternateName ?? "AppIcon") + "TVPreview" }
+        var tvFocusID: String { tvDesign ?? id }
         #endif
     }
 
@@ -95,14 +100,15 @@ extension AppIconService {
         #if os(tvOS)
         // 已分发的清新音符是绿底白标，其余常规图标是深色。原名要继续指向同一张图。
         return designs.flatMap { design, key in
-            let original: TVIconAppearance = (design == "AppIcon20" || design == MascotIconPolicy.iconName)
+            let original: ColorScheme = (design == "AppIcon20" || design == MascotIconPolicy.iconName)
                 ? .light : .dark
             return [original, original == .dark ? .light : .dark].map { appearance in
+                let suffix = appearance == .light ? "Light" : "Dark"
                 let name = design == "AppIcon" && appearance == .dark ? nil
-                    : design + (appearance == original ? "" : appearance.rawValue)
+                    : design + (appearance == original ? "" : suffix)
                 return IconOption(id: name ?? "", alternateName: name, previewAsset: design + "Preview",
                                   displayName: NSLocalizedString(key, comment: ""), supportsAppearance: false,
-                                  tvAppearance: appearance)
+                                  tvDesign: design, tvAppearance: appearance)
             }
         }
         #else
@@ -115,24 +121,25 @@ extension AppIconService {
     }
 
     #if os(tvOS)
-    enum TVIconAppearance: String, CaseIterable {
-        case light = "Light"
-        case dark = "Dark"
-
-        var title: String {
-            switch self {
-            case .light: PMString("ext.tv.settings.appearance.light")
-            case .dark: PMString("ext.tv.settings.appearance.dark")
-            }
-        }
-    }
-
-    var currentTVAppearance: TVIconAppearance {
-        options.first { $0.id == currentIconID }?.tvAppearance ?? .light
-    }
-
-    func tvOptions(for appearance: TVIconAppearance) -> [IconOption] {
+    func tvOptions(for appearance: ColorScheme) -> [IconOption] {
         options.filter { $0.tvAppearance == appearance }
+    }
+
+    /// 以系统正在用的图案为准，只切换同一图案的明暗版本。彩蛋只有一个版本。
+    func syncTVIcon(to scheme: ColorScheme) async {
+        guard supportsAlternateIcons else { return }
+        guard !isChangingIcon else {
+            pendingTVScheme = scheme
+            return
+        }
+        let live = liveIconName()
+        let current = availableOptions.first { $0.alternateName == live } ?? options[0]
+        let target = tvOptions(for: scheme).first { $0.tvDesign == current.tvDesign } ?? current
+        if target.alternateName == live {
+            if currentIconID != target.id { persist(target.id) }
+            return
+        }
+        await setIcon(target)
     }
     #endif
 
@@ -164,20 +171,27 @@ extension AppIconService {
             return true
         }
         isChangingIcon = true
-        defer { isChangingIcon = false }
-
+        let succeeded: Bool
         do {
             try await changeIcon(option.alternateName)
             persist(option.id)
-            return true
+            succeeded = true
         } catch {
             // Reconcile with whatever the system actually has, in case the
             // call partially applied.
             let live = liveIconName()
             persist(availableOptions.first { $0.alternateName == live }?.id ?? "")
             lastError = error.localizedDescription
-            return false
+            succeeded = false
         }
+        isChangingIcon = false
+        #if os(tvOS)
+        if let scheme = pendingTVScheme {
+            pendingTVScheme = nil
+            if succeeded || scheme != option.tvAppearance { await syncTVIcon(to: scheme) }
+        }
+        #endif
+        return succeeded
     }
 
     private func persist(_ id: String) {

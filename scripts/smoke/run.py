@@ -50,7 +50,7 @@ MAC = {
     "window-chrome": Probe(fixtures.window_chrome),
 }
 WATCH_PROBES = {
-    "watch-connection": Probe(sources=(WATCH / "WatchConnectionPresentation.swift",)),
+    "watch-connection": Probe(fixtures.watch_connection, (WATCH / "WatchConnectionPresentation.swift",)),
     "watch-seek-dial-drag": Probe(sources=(WATCH / "WatchSeekDialDrag.swift",)),
     "watch-offline-storage": Probe(sources=(WATCH / "WatchOfflineMedia.swift", WATCH / "WatchOfflineLocalization.swift")),
 }

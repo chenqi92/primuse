@@ -82,6 +82,7 @@ struct WatchTransportSideButton: View {
 struct WatchPlayPauseButton: View {
     var isOnScreen: Bool = true
     @Environment(WatchPlayerStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let diameter = WatchNowPlayingMetrics.playDiameter
@@ -115,7 +116,7 @@ struct WatchPlayPauseButton: View {
 
     @ViewBuilder
     private func icon(diameter: CGFloat) -> some View {
-        if store.isLoading, !store.isLiveStream {
+        if scenePhase != .background, isOnScreen, store.isLoading, !store.isLiveStream {
             ProgressView()
                 .tint(iconColor)
                 .accessibilityHidden(true)

@@ -1297,16 +1297,16 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AppNavigationMode.storageKey)
     private var navigationModeRawValue = AppNavigationMode.standard.rawValue
-    @AppStorage("primuse.navigation.selectedTab.v1") private var selectedTab = 0
+    @State private var tabSelection = AppTabSelection()
+    @AppStorage(AppTabSelection.key) private var storedTab = 0
+    private var selectedTab: Int { tabSelection.value(stored: storedTab) }
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
     @State var supplementaryTab: AppNavigationTab?
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
     private var pinsMiniPlayer = PlayerAppearancePreferences.pinsMiniPlayerByDefault
-    /// iPad sidebar 当前选中项。iPhone 不用,sidebar 隐藏。值跟 selectedTab
-    /// 保持联动 (sidebar 改 → selectedTab 也改; selectedTab 改 → sidebar
-    /// 跟到对应顶级项, 但子项不自动猜测)。
+    /// iPad 侧栏与标签双向联动；标签变化时只同步顶级项。
     @AppStorage("primuse.navigation.sidebarItem.v1")
     var sidebarSelection: SidebarItem = .home
     /// iPad sidebar 的资料库子面板自成一层导航栈,zoom 转场的命名空间也要
@@ -1505,11 +1505,8 @@ struct ContentView: View {
     private var idlePrewarmers: some View {
         NowPlayingPrewarmers(isPlayerPresented: $showNowPlaying)
         PlayerCoveredWorkTracker(isPlayerPresented: $showNowPlaying, isPlayerCovering: $isPlayerCoveringContent)
-        SettingsTabPrewarmer(
-            isPlayerPresented: $showNowPlaying,
-            isEnabled: prewarmsSettingsTab,
-            isShowingSettings: selectedTab == AppNavigationTab.settings.rawValue
-        )
+        TabSelectionObserver(selection: tabSelection, stored: $storedTab)
+        SettingsTabPrewarmer(isPlayerPresented: $showNowPlaying, isEnabled: prewarmsSettingsTab, selection: tabSelection, stored: storedTab)
     }
 
     /// 只在底部标签栏布局、设置标签看得见时预建。
@@ -1623,7 +1620,8 @@ struct ContentView: View {
         }
     }
 
-    private var tabRoot: some View {
+    private var tabRoot: some View { TabSelectionHost { selectableTabs } }
+    private var selectableTabs: some View {
         TabView(selection: searchAwareTabSelection) {
             Tab(String(localized: "home_title"), systemImage: "house.fill", value: 0) {
                 visibleTabPage(.home)
@@ -1914,7 +1912,7 @@ struct ContentView: View {
             HomeView(
                 switchToSettingsTab: {
                     sidebarSelection = .settings
-                    selectedTab = 3
+                    tabSelection.select(3, stored: $storedTab)
                 },
                 model: homeModel,
                 openLibrarySongs: { openLibraryDeepLink(.section(.songs)) }
@@ -2219,7 +2217,7 @@ struct ContentView: View {
             }
             let restoredTab = tabConfiguration.selection(for: selectedTab)
             if restoredTab != selectedTab {
-                selectedTab = restoredTab
+                tabSelection.select(restoredTab, stored: $storedTab)
                 synchronizeSidebarForCurrentSelection()
             }
             // 6c: 等的是「可用」:落地页只看小状态与入口标志(放掉歌曲模型时照样留着),不为它装模型。
@@ -2240,9 +2238,9 @@ struct ContentView: View {
         .onChange(of: tabConfiguration) { _, configuration in
             if let presented = supplementaryTab, configuration.isVisible(presented) {
                 supplementaryTab = nil
-                selectedTab = presented.rawValue
+                tabSelection.select(presented.rawValue, stored: $storedTab)
             } else {
-                selectedTab = configuration.selection(for: selectedTab)
+                tabSelection.select(configuration.selection(for: selectedTab), stored: $storedTab)
             }
             synchronizeSidebarForCurrentSelection()
         }
@@ -2473,12 +2471,12 @@ struct ContentView: View {
                     searchFieldActivationRequested = true
                 }
                 TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab))
-                selectTab(tab)
+                selectTab(tab, afterTransition: true)
             }
         )
     }
 
-    func selectTab(_ tab: Int, requestedSearch: String? = nil) {
+    func selectTab(_ tab: Int, requestedSearch: String? = nil, afterTransition: Bool = false) {
         let tab = AppTabSelectionPolicy.resolve(tab)
         if tab == 2, selectedTab != 2 || requestedSearch != nil {
             searchText = SearchReopenBehavior.load().query(previous: searchText, requested: requestedSearch)
@@ -2497,7 +2495,7 @@ struct ContentView: View {
         } else {
             pendingSupplementaryTab = nil
             supplementaryTab = nil
-            selectedTab = tab
+            tabSelection.select(tab, stored: $storedTab, afterTransition: afterTransition)
         }
     }
 
@@ -2517,7 +2515,7 @@ struct ContentView: View {
                !presenter.isBeingPresented, !presenter.isBeingDismissed {
                 pendingSupplementaryTab = nil
                 if tabConfiguration.isVisible(destination) {
-                    selectedTab = destination.rawValue
+                    tabSelection.select(destination.rawValue, stored: $storedTab)
                     synchronizeSidebarForCurrentSelection()
                 } else {
                     supplementaryTab = destination
@@ -2769,7 +2767,9 @@ struct PlayerCoveredContentLayout: ViewModifier {
 private struct SettingsTabPrewarmer: View {
     @Binding var isPlayerPresented: Bool
     let isEnabled: Bool
-    let isShowingSettings: Bool
+    let selection: AppTabSelection
+    let stored: Int
+    private var isShowingSettings: Bool { selection.value(stored: stored) == AppNavigationTab.settings.rawValue }
     @State private var mounted = false
     @MainActor private static var finished = false
 

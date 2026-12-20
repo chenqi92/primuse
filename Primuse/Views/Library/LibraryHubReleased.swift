@@ -11,7 +11,7 @@ enum LibraryHubReleased {
         do {
             let ids = try await reader.read { catalog -> [String: [String]] in
                 [
-                    LibrarySection.musicVideos.rawValue: try catalog.musicVideoCandidates().prefix(3).map(\.id),
+                    LibrarySection.musicVideos.rawValue: try catalog.firstMusicVideoIDs(limit: 3),
                     LibrarySection.spokenWord.rawValue: try catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: 3),
                     LibrarySection.ambient.rawValue: try catalog.firstSongIDs(LibrarySongScope(kinds: [.ambient]), limit: 3),
                 ]

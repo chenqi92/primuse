@@ -1,4 +1,5 @@
 #import "CloudInputSourceObjC.h"
+#include <errno.h>
 
 // Re-declaration of SFBInputSource's hidden designated initializer.
 // The implementation lives in the SFBAudioEngine package, but the
@@ -52,11 +53,13 @@
            length:(NSInteger)length
         bytesRead:(NSInteger *)bytesRead
             error:(NSError **)error {
-    if (!_open) {
+    CloudInputFetchBlock fetch = self.fetchBlock;
+    if (!_open || !fetch) {
         if (error) {
             *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EBADF userInfo:nil];
         }
         *bytesRead = 0;
+        errno = EBADF;
         return NO;
     }
     if (length <= 0 || _offset >= _totalLength) {
@@ -75,12 +78,13 @@
     NSInteger copied = 0;
     while (copied < toRead) {
         NSError *fetchError = nil;
-        NSData *data = self.fetchBlock(_offset + copied, toRead - copied, &fetchError);
+        NSData *data = fetch(_offset + copied, toRead - copied, &fetchError);
         NSInteger chunk = data == nil ? 0 : (NSInteger)MIN((NSUInteger)(toRead - copied), data.length);
         if (chunk == 0) {
-            self.lastReadError = fetchError ?: [NSError errorWithDomain:NSPOSIXErrorDomain
-                                                                  code:EIO
-                                                              userInfo:@{NSLocalizedDescriptionKey: @"Cloud source returned no bytes mid-stream"}];
+            NSError *failure = fetchError ?: [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                                 code:EIO
+                                                             userInfo:@{NSLocalizedDescriptionKey: @"Cloud source returned no bytes mid-stream"}];
+            self.lastReadError = failure;
             // Bytes already copied are real data; hand them over and let the
             // next read report the failure.
             if (copied > 0) { break; }
@@ -91,9 +95,13 @@
             // gapless boundary callback —— 用户体感就是歌没播完就切下一首。
             // 返回错误让上层走 retry / autoAdvance 路径而不是误判 EOF。
             if (error) {
-                *error = self.lastReadError;
+                *error = failure;
             }
             *bytesRead = 0;
+            // SFB's Vorbis callback drops NSError and returns zero on failure.
+            // Without errno, libvorbis treats that as EOF and can scan backwards forever.
+            errno = [failure.domain isEqualToString:NSPOSIXErrorDomain] && failure.code == ECANCELED
+                ? ECANCELED : EIO;
             return NO;
         }
         memcpy((uint8_t *)buffer + copied, data.bytes, (size_t)chunk);

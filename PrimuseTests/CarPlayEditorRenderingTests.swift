@@ -383,7 +383,7 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         model.flush()
         XCTAssertEqual(CarPlaySettingsStore(defaults: defaults).configuration.nowPlayingButtons(isSpokenWord: false), [.audioQuality, .like, .album])
 
-        let qualityBadges: [([String], UIImage)] = [["Hi", "Res"], ["DSD"], ["FLAC", "24/96"], ["2304", "kbps"], ["16bit", "44.1kHz"], ["DSF", "DSD256"], ["ALAC"], ["—"]]
+        let qualityBadges: [([String], UIImage)] = [["Hi-", "Res"], ["DSD"], ["FLAC", "24/96"], ["2304", "kbps"], ["16bit", "44.1kHz"], ["DSF", "DSD256"], ["ALAC"], ["—"]]
             .map { ($0, CarPlaySceneDelegate.audioQualityButtonImage($0, scale: 2)) }
         // 速度键自己写字(#423),最宽的「0.75×」「1.25×」也不能被裁。
         let rateBadges: [([String], UIImage)] = SpokenWordPlaybackRatePolicy.presets
@@ -415,13 +415,13 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         for action in [CarPlayNowPlayingAction.playbackRate, .slowerPlaybackRate, .fasterPlaybackRate] {
             XCTAssertTrue(delegate.makeNowPlayingButton(action) is CPNowPlayingImageButton)
         }
-        try await render(List {
-            CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: .constant(false))
-        }.environment(\.editMode, .constant(.active)), size: CGSize(width: 390, height: 520), name: "CarPlay-buttons-editor")
+        try await render(List { CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: .constant(false)) }
+            .environment(\.editMode, .constant(.active)), size: CGSize(width: 390, height: 520), name: "CarPlay-buttons-editor")
 
+        var configuration = CarPlayLayoutConfiguration()
+        configuration.customNowPlayingButtons = [.like, .artist, .shuffle, .songActions, .audioBadge]
         for spoken in [false, true] {
-            let canvas = CarPlayEditorCanvas(blocks: [], configuration: CarPlayLayoutConfiguration(), selectedID: nil,
-                editing: false, playerPage: true, wide: false,
+            let canvas = CarPlayEditorCanvas(blocks: [], configuration: configuration, selectedID: nil, editing: false, playerPage: true, wide: false,
                 previewItem: CarPlayHomeItem(id: "song", title: "公路音乐", subtitle: "歌手 · 专辑", symbol: "music.note", target: .nowPlaying),
                 select: { _ in }, activate: { _ in }, drop: { _, _, _ in false }, addContent: { _ in },
                 spokenWordPlaybackPreview: spoken)

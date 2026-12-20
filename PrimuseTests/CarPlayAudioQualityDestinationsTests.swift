@@ -32,9 +32,9 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
         player.audioEngine.refreshObservedOutputSampleRate()
         let popup = delegate.audioQualityPopupPresentation(for: song, player: player)
         XCTAssertEqual(popup.titleVariants, ["Apple Music"])
-        let variants: [(MusicKit.AudioVariant?, String, String?)] = [
+        let variants: [(MusicKit.AudioVariant?, String?, String?)] = [
             (.lossless, "waveform", AudioQuality.lossless.displayName),
-            (.highResolutionLossless, "waveform.circle.fill", "Hi-Res"),
+            (.highResolutionLossless, nil, "Hi-Res"),
             (.lossyStereo, "waveform.path", PMString("audio_variant_lossy_stereo")),
             (.dolbyAtmos, "person.wave.2.fill", PMString("audio_variant_dolby_atmos")),
             (.dolbyAudio, "person.wave.2.fill", PMString("audio_variant_dolby_audio")),
@@ -47,10 +47,16 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
             }
             let quality = player.carPlayAudioQuality(for: song, playback: playback)
             XCTAssertEqual(quality.topRightTitle(style: .badgeAndSpecs), title ?? "")
-            let expected = try XCTUnwrap(UIImage(systemName: symbol)?.pngData(), symbol)
             for action in [CarPlayNowPlayingAction.audioBadge, .audioQuality] {
                 let button = try XCTUnwrap(delegate.makeNowPlayingButton(action, quality: quality) as? CPNowPlayingImageButton)
-                XCTAssertEqual(button.image?.pngData(), expected, symbol)
+                let image = try XCTUnwrap(button.image)
+                if let symbol {
+                    XCTAssertEqual(image.pngData(), try XCTUnwrap(UIImage(systemName: symbol)?.pngData()), symbol)
+                } else {
+                    let expected = CarPlaySceneDelegate.audioQualityButtonImage(["Hi-", "Res"], scale: delegate.artworkScale)
+                    XCTAssertEqual(try XCTUnwrap(image.cgImage?.dataProvider?.data) as Data,
+                                   try XCTUnwrap(expected.cgImage?.dataProvider?.data) as Data)
+                }
                 XCTAssertEqual(button.accessibilityLabel, title.map { "Apple Music · \($0)" } ?? "Apple Music")
             }
         }

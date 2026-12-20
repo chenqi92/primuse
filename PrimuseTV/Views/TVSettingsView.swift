@@ -81,7 +81,6 @@ struct TVSettingsView: View {
     let onNavigate: (TVRoot.Tab) -> Void
     /// 截图路由要停的那一类:出现后再把左栏焦点设一次(冷启动时默认焦点不总是及时)。
     private let debugLanding: TVSettingsCategory?
-    @Environment(TVAppearanceState.self) private var appearanceState
     @Environment(\.dismiss) private var dismiss
     @State private var bridge: TVSettingsFocusBridge
     @State private var pageState: TVSettingsPageState
@@ -181,7 +180,6 @@ struct TVSettingsView: View {
             bridge: bridge,
             isEmbeddedInSidebar: isEmbeddedInSidebar
         ))
-        .preferredColorScheme(appearanceState.preference.colorScheme)
         .onAppear { FullscreenPlayerEffectSync.shared.install() }
     }
 

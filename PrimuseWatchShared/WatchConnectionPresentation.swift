@@ -1,4 +1,15 @@
 import Foundation
+import os
+
+/// WCSession may clear hasContentPending before the main actor has applied the
+/// message and the App Group write has finished.
+struct WatchStateDelivery: Sendable {
+    private let pending = OSAllocatedUnfairLock(initialState: 0)
+
+    func begin() { pending.withLock { $0 += 1 } }
+    func finish() { pending.withLock { $0 -= 1 } }
+    var isIdle: Bool { pending.withLock { $0 == 0 } }
+}
 
 /// A failed activation leaves WCSession in the same state as an activation
 /// still in flight. Only the latter can deliver content for this wake.

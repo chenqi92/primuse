@@ -248,7 +248,7 @@ extension FrameRateMonitor {
     }
 
     private static var currentTab: String {
-        switch UserDefaults.standard.integer(forKey: "primuse.navigation.selectedTab.v1") {
+        switch AppTabSelection.latest?.pending?.destination ?? UserDefaults.standard.integer(forKey: AppTabSelection.key) {
         case 1: "library"
         case 2: "search"
         case 3: "settings"

@@ -1,5 +1,38 @@
 import Foundation
+@preconcurrency import WatchConnectivity
 import WatchKit
+
+/// 普通后台投递可能比暂停晚几分钟。只在这次唤醒内核对，不等网络、不重试。
+struct DelayedWatchPlayback {
+    private var lastQuery = Date.distantPast
+
+    static func isNewer(_ context: [String: Any], than anchor: TimeInterval) -> Bool {
+        guard context["type"] as? String == "state",
+              let time = context["currentTimeAnchor"] as? Double, time.isFinite else { return false }
+        return time > anchor
+    }
+
+    @MainActor
+    mutating func replaceIfStale(
+        _ snapshot: ContextSnapshot, session: WCSession, now: Date = Date(),
+        receive: @escaping @Sendable ([String: Any]) -> Void
+    ) -> Bool {
+        let anchor = snapshot.currentTimeAnchor
+        guard snapshot.isPlaying, now.timeIntervalSince1970 - anchor > 15,
+              session.activationState == .activated else { return false }
+        let cached = session.receivedApplicationContext
+        if Self.isNewer(cached, than: anchor) {
+            receive(cached)
+            return true
+        }
+        guard session.isReachable, now.timeIntervalSince(lastQuery) >= 30 else { return false }
+        lastQuery = now
+        session.sendMessage(["command": "latestWidgetState"], replyHandler: { @Sendable reply in
+            if Self.isNewer(reply, than: anchor) { receive(reply) }
+        }, errorHandler: nil)
+        return false
+    }
+}
 
 /// Sendable 状态快照 ── 把 WCSession 传过来的 `[String: Any]` 在 nonisolated
 /// 上下文里立刻解包成具体类型, 再跨 actor 投递。Swift 6 严格并发下 [String:
@@ -42,6 +75,19 @@ struct ContextSnapshot: Sendable {
     let smartSpeedLevel: String
     let canCyclePlaybackRate: Bool
 
+    static func isComplicationState(_ info: [String: Any]) -> Bool {
+        info["complicationState"] as? Bool == true && info["type"] as? String == "state"
+            && info["songID"] is String && info["isPlaying"] is Bool
+            && (info["currentTimeAnchor"] as? Double)?.isFinite == true
+    }
+
+    /// The phone samples the playhead before transmission. A delayed state
+    /// must not restart the progress bar from that earlier position.
+    func elapsed(at now: TimeInterval, playing: Bool, position: TimeInterval) -> TimeInterval {
+        guard playing, !isLoading, !isLiveStream, duration > 0 else { return position }
+        return min(duration, position + max(0, now - currentTimeAnchor) * playbackRate)
+    }
+
     init(_ ctx: [String: Any]) {
         songID = ctx["songID"] as? String ?? ""
         title = ctx["title"] as? String ?? ""
@@ -52,7 +98,8 @@ struct ContextSnapshot: Sendable {
         isLiveStream = ctx["isLiveStream"] as? Bool ?? false
         duration = (ctx["duration"] as? Double).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
         currentTime = (ctx["currentTime"] as? Double).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
-        currentTimeAnchor = ctx["currentTimeAnchor"] as? Double ?? Date().timeIntervalSince1970
+        currentTimeAnchor = (ctx["currentTimeAnchor"] as? Double).flatMap { $0.isFinite ? $0 : nil }
+            ?? Date().timeIntervalSince1970
         queueCount = ctx["queueCount"] as? Int ?? 0
         currentLyric = ctx["currentLyric"] as? String ?? ""
         accentR = ctx["accentR"] as? Double ?? 0.078

@@ -17,6 +17,7 @@ struct HomeAlbumPickSection: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.pmHeightClass) private var heightClass
     @State private var openedAlbum: Album?
+    @Environment(\.homeSectionNavigation) private var sectionNavigation
 
     private var service: AlbumRecommendationService { .shared }
 
@@ -62,10 +63,7 @@ struct HomeAlbumPickSection: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { service.refresh(library: library) }
         }
-        .navigationDestination(item: $openedAlbum) { album in
-            AlbumDetailView(album: album)
-                .mediaZoomDestination(.album, id: album.id)
-        }
+        .homeSectionAlbumDestination($openedAlbum, parent: sectionNavigation)
     }
 
     private func header(_ moment: ListeningMoment, showsAnotherBatch: Bool, canShowAnotherBatch: Bool) -> some View {
@@ -243,7 +241,7 @@ struct HomeAlbumPickSection: View {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
-            openedAlbum = album
+            (sectionNavigation?.album ?? $openedAlbum).wrappedValue = album
         } label: {
             Label("go_to_album", systemImage: "square.stack")
         }

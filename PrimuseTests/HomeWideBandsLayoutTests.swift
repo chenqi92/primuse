@@ -19,6 +19,56 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testPhoneSectionsSkipEmptyRowsAndKeepSpacingBetweenVisibleBlocks() async throws {
+        let probe = BandsProbe()
+        let blocks = [
+            BandsBlock(section: .startListening, height: 100, isFull: nil),
+            BandsBlock(section: .albumPick, height: 0, isFull: nil),
+            BandsBlock(section: .radio, height: 80, isFull: nil),
+        ]
+        try await host(ScrollView {
+            HomePhoneSections(sections: blocks.map(\.section)) { section in
+                if let block = blocks.first(where: { $0.section == section }) {
+                    BandsBlockView(block: block, probe: probe)
+                }
+            }
+            .coordinateSpace(.named("home.wideBands.test"))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { probe.containerHeight = $0 }
+        })
+        XCTAssertEqual(probe.frames["startListening"]?.minY, 0)
+        XCTAssertEqual(probe.frames["radio"]?.minY, 124)
+        XCTAssertEqual(probe.containerHeight, 204)
+    }
+
+    func testPhoneSectionCanOpenAndReturnFromAllIntents() async throws {
+        let probe = BandsProbe()
+        let services = AppServices.shared
+        try await host(NavigationStack {
+            ScrollView {
+                HomePhoneSections(sections: [.startListening]) { _ in
+                    PhoneSectionLink(probe: probe)
+                }
+            }
+        }
+        .environment(services.musicLibrary)
+        .environment(services.playerService)
+        .environment(services.sourceManager))
+        func navigation(in controller: UIViewController) -> UINavigationController? {
+            if let nav = controller as? UINavigationController { return nav }
+            return controller.children.lazy.compactMap { navigation(in: $0) }.first
+        }
+        let root = try XCTUnwrap(window?.rootViewController)
+        let nav = try XCTUnwrap(navigation(in: root))
+        let depth = nav.viewControllers.count
+        let routes = try XCTUnwrap(probe.routes)
+        routes.allIntents.wrappedValue = true
+        try await Task.sleep(for: .milliseconds(750))
+        XCTAssertEqual(nav.viewControllers.count, depth + 1)
+        routes.allIntents.wrappedValue = false
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(nav.viewControllers.count, depth)
+    }
+
     func testStagedHomeSectionsStackFullRowsAndPairHalfRuns() async throws {
         let probe = BandsProbe()
         try await host(StagedBandsHarness(probe: probe, blocks: [
@@ -159,6 +209,16 @@ final class HomeWideBandsLayoutTests: XCTestCase {
 private final class BandsProbe {
     var frames: [String: CGRect] = [:]
     var containerHeight: CGFloat = 0
+    @ObservationIgnored var routes: HomeSectionNavigation?
+}
+
+private struct PhoneSectionLink: View {
+    let probe: BandsProbe
+    @Environment(\.homeSectionNavigation) private var routes
+
+    var body: some View {
+        Color.blue.frame(height: 100).onAppear { probe.routes = routes }
+    }
 }
 
 /// 同一组内容同时放入首页和单栏编辑框。排行没内容时仍有编辑条，不能算作半栏邻居。

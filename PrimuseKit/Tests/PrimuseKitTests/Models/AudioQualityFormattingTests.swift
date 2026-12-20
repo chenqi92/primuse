@@ -110,6 +110,13 @@ struct AudioQualityFormattingTests {
         for action in [CarPlayNowPlayingAction.audioFormat, .audioBitRate, .audioResolution] {
             #expect(active.lines(for: action) == ["—"])
         }
+
+        let hiRes = CarPlayAudioQualityText(song: song, transcodePlan: .original, appleMusicBadge: (nil, "Hi-Res"))
+        for action in [CarPlayNowPlayingAction.audioBadge, .audioQuality] {
+            #expect(hiRes.symbol(for: action) == nil)
+            #expect(hiRes.lines(for: action) == ["Hi-", "Res"])
+        }
+        #expect(hiRes.summary == "Hi-Res")
     }
 
     @Test func carPlayQualityHandlesDSDMissingMetadataAndEffectiveBitDepth() {
@@ -154,7 +161,8 @@ struct AudioQualityFormattingTests {
     @Test func carPlayAudioBadgeAndTopRightStylesFollowQualityAndTranscoding() {
         let hiRes = makeSong(bitRate: 2304, sampleRate: 96_000, bitDepth: 24)
         let hiResText = CarPlayAudioQualityText(song: hiRes, transcodePlan: .original)
-        #expect(hiResText.symbol(for: .audioBadge) == "waveform.circle.fill")
+        #expect(hiResText.symbol(for: .audioBadge) == nil)
+        #expect(hiResText.lines(for: .audioBadge) == ["Hi-", "Res"])
         #expect(hiResText.lines(for: .audioQuality) == ["FLAC", "24/96"])
         #expect(hiResText.topRightTitle(style: .specs) == "FLAC · 24/96 · 2304k")
         #expect(hiResText.topRightTitle(style: .badge) == "Hi-Res")

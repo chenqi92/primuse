@@ -2673,7 +2673,7 @@ final class DLNAMediaServer {
     private var boundPort: UInt16 = 0
     private static let preferredPort: UInt16 = 49160
     nonisolated private static let networkQueue = DispatchQueue(label: "com.welape.yuanyin.dlna.mediaserver")
-    private static let headerTimeout: TimeInterval = 12
+    private let headerTimeout: TimeInterval
     private static let maxConnections = 16
     /// 非固定租约条目的空闲过期时间（2 小时），活跃投屏条目由 `pinnedTokens` 持续保活。
     private static let idleTTL: TimeInterval = 7_200
@@ -2683,7 +2683,7 @@ final class DLNAMediaServer {
     private var entries: [String: Entry] = [:]
     private var pinnedTokens: Set<String> = []
 
-    private init() {}
+    init(headerTimeout: TimeInterval = 12) { self.headerTimeout = headerTimeout }
 
     func ensureStarted() throws {
         guard listener == nil else { return }
@@ -2804,15 +2804,15 @@ final class DLNAMediaServer {
 
     // MARK: Connection handling
 
-    private func handleConnection(_ conn: NWConnection) {
+    func handleConnection(_ conn: NWConnection) {
         guard activeConnections < Self.maxConnections else {
             conn.cancel(); return
         }
         activeConnections += 1
         let cancelled = OSAllocatedUnfairLock<Bool>(initialState: false)
         let headerTimer = DispatchSource.makeTimerSource(queue: Self.networkQueue)
-        headerTimer.schedule(deadline: .now() + Self.headerTimeout)
-        headerTimer.setEventHandler { [weak conn] in
+        headerTimer.schedule(deadline: .now() + headerTimeout)
+        headerTimer.setEventHandler { @Sendable [weak conn] in
             plog("[DLNA] MediaServer connection header timeout, closing")
             conn?.cancel()
         }

@@ -98,9 +98,11 @@ final class DLNAReceiverPlaybackTests: XCTestCase {
         XCTAssertNotEqual(start, replacement)
         await replacement.value
         await start.value
-        // The test host declines unapproved public HTTP. No probe or decoder may run after that decision.
+        // Credential-free DLNA may probe the stream without granting the origin permanent HTTP trust.
         let endpoint = try XCTUnwrap(TrustedHTTPTransport.trustTarget(for: next.url))
-        XCTAssertEqual(renderer.statusText, TrustedHTTPTransportError.permissionRequired(host: endpoint).localizedDescription)
+        XCTAssertTrue(renderer.recentEvents.contains { $0.detail.hasPrefix("Media probe ") })
+        XCTAssertFalse(SSLTrustStore.allowsInsecureHTTPHostSync(domain: endpoint))
+        XCTAssertEqual(renderer.statusText, String(format: String(localized: "dlna_status_error_format"), "Playback failed"))
         XCTAssertNil(player.currentSong)
         XCTAssertEqual(renderer.transportState, "STOPPED")
     }

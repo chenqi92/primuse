@@ -120,7 +120,6 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
 
     func sceneDidBecomeActive() {
         PalveniConnectService.shared.sceneDidBecomeActive()
-        Task { await AppIconService.shared.restorePrimaryIconIfNeeded() }
         playMediaHandler.refreshRadioVocabulary()
         store.applicationDidBecomeActive()
         PodcastStore.shared.refreshAllIfDue()
@@ -344,7 +343,6 @@ struct PrimuseTVApp: App {
                 .environment(themeState)
                 .environment(appearanceState)
                 .environment(musicIntelligence)
-                .preferredColorScheme(appearance.colorScheme)
                 .modifier(TVWindowAppearanceModifier(preference: appearance))
                 // 歌词字体(#332):播放页、卡拉OK、全屏效果的歌词都从这里取。
                 .modifier(LyricsTypefaceProvider())
@@ -447,20 +445,27 @@ struct PrimuseTVApp: App {
     }
 }
 
-/// SwiftUI 的外观偏好负责环境值，窗口覆盖则确保由 `UIColor` 动态提供的
-/// 语义 token 与所有全屏 presentation 使用同一套 trait。
+/// 窗口是唯一的外观覆盖来源。再设置 preferredColorScheme 会让切回跟随时沿用旧外观。
 private struct TVWindowAppearanceModifier: ViewModifier {
     let preference: TVAppearancePreference
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let scheme = preference.colorScheme ?? colorScheme
+        let activeScheme = scenePhase == .active ? scheme : nil
         content
+            .environment(\.colorScheme, scheme)
             .onAppear { apply(preference) }
             .onChange(of: preference) { _, newPreference in
                 apply(newPreference)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { apply(preference) }
+            }
+            .task(id: activeScheme) {
+                guard let activeScheme, !Task.isCancelled else { return }
+                await AppIconService.shared.syncTVIcon(to: activeScheme)
             }
     }
 

@@ -1,9 +1,46 @@
-#if os(iOS)
 import PrimuseKit
 import SwiftUI
 
-/// 播放页收起落定后，让弹簧收尾、迷你条与底栏先以满帧稳定，再唤醒首页观察者与后台推荐任务。
 enum PlayerCoveredSettlePolicy {
+    // 后台曲库任务超时后允许继续交付，隐藏歌词可以等到真正空闲。用户切到歌词时由可见任务直接接管。
+    @MainActor static func waitForHiddenLyrics(
+        thermalState: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
+    ) async {
+        let monitor = UserScrollActivityMonitor.shared
+        while !Task.isCancelled {
+            await monitor.waitUntilSettled()
+            guard !Task.isCancelled else { return }
+            if thermalState().rawValue < ProcessInfo.ThermalState.serious.rawValue,
+               LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+}
+
+extension NowPlayingLyricsPresentation {
+    func rowCount(for total: Int) -> Int {
+        guard let hiddenRowLimit, !isVisible else { return total }
+        return min(total, hiddenRowLimit)
+    }
+
+    // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
+    func prepareHiddenRows(count: Int) async {
+        guard var prepared = hiddenRowLimit else { return }
+        while prepared < count && !isVisible {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
+            guard !Task.isCancelled else { return }
+            guard !isVisible else { break }
+            prepared = prepared == 0 ? 1 : min(prepared + 8, count)
+            hiddenRowLimit = prepared
+        }
+        if !Task.isCancelled { hiddenRowLimit = nil }
+    }
+}
+
+#if os(iOS)
+/// 播放页收起落定后，让弹簧收尾、迷你条与底栏先以满帧稳定，再唤醒首页观察者与后台推荐任务。
+extension PlayerCoveredSettlePolicy {
     static let uncoverReleaseDelay: Duration = .milliseconds(320)
 
     static var allowsPreparation: Bool {
@@ -22,20 +59,6 @@ enum PlayerCoveredSettlePolicy {
     static func dormancyDelay(sinceEntrance: Duration?, canReuse: Bool) -> Duration {
         guard canReuse, let sinceEntrance, sinceEntrance <= .seconds(2) else { return .milliseconds(350) }
         return .milliseconds(1_200)
-    }
-
-    // 后台曲库任务超时后允许继续交付，隐藏歌词可以等到真正空闲。用户切到歌词时由可见任务直接接管。
-    @MainActor static func waitForHiddenLyrics(
-        thermalState: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
-    ) async {
-        let monitor = UserScrollActivityMonitor.shared
-        while !Task.isCancelled {
-            await monitor.waitUntilSettled()
-            guard !Task.isCancelled else { return }
-            if thermalState().rawValue < ProcessInfo.ThermalState.serious.rawValue,
-               LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) { return }
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-        }
     }
 }
 
@@ -104,27 +127,6 @@ extension PlayerOverlayPreparation {
         guard !hasControls else { return }
         hasLayout = true
         hasControls = true
-    }
-}
-
-extension NowPlayingLyricsPresentation {
-    func rowCount(for total: Int) -> Int {
-        guard let hiddenRowLimit, !isVisible else { return total }
-        return min(total, hiddenRowLimit)
-    }
-
-    // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
-    func prepareHiddenRows(count: Int) async {
-        guard var prepared = hiddenRowLimit else { return }
-        while prepared < count && !isVisible {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
-            guard !Task.isCancelled else { return }
-            guard !isVisible else { break }
-            prepared = prepared == 0 ? 1 : min(prepared + 8, count)
-            hiddenRowLimit = prepared
-        }
-        if !Task.isCancelled { hiddenRowLimit = nil }
     }
 }
 

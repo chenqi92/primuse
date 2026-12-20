@@ -60,12 +60,12 @@ private extension AppleMusicService.PlaybackAudio {
         return itemID == song.filePath
     }
 
-    var carPlayBadge: (symbol: String, title: String)? {
+    var carPlayBadge: (symbol: String?, title: String)? {
         func waveform(_ quality: AudioQuality, title: String? = nil) -> (String, String) {
             (NowPlayingAudioTagBadgePolicy.symbolName(for: quality, isTranscoded: false), title ?? quality.displayName)
         }
         switch variant {
-        case .highResolutionLossless: return waveform(.hiRes)
+        case .highResolutionLossless: return (nil, AudioQuality.hiRes.displayName)
         case .lossless: return waveform(.lossless)
         case .lossyStereo: return waveform(.standard, title: PMString(PrimuseKit.AudioVariant.lossyStereo.localizationKey))
         case .dolbyAtmos, .dolbyAudio:

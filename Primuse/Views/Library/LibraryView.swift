@@ -596,7 +596,7 @@ private enum LibraryPodcastCover: Identifiable {
     }
 }
 
-struct LibraryHubStartupPreview: Codable {
+struct LibraryHubStartupPreview: Codable, Equatable {
     struct Scope: Codable, Equatable {
         let sources: Set<String>
         let artistMode: String
@@ -617,8 +617,9 @@ struct LibraryHubStartupPreview: Codable {
         return saved
     }
 
-    func encoded() -> Data? {
-        guard let data = try? PropertyListEncoder().encode(self), data.count <= 64 * 1024 else { return nil }
+    func encoded(replacing previous: Data? = nil) -> Data? {
+        guard Self.decode(previous, scope: scope, stamp: stamp) != self,
+              let data = try? PropertyListEncoder().encode(self), data.count <= 64 * 1024 else { return nil }
         return data
     }
 }
@@ -753,6 +754,7 @@ struct LibraryView: View {
     @State private var startupCoverSongs: [String: Song] = [:] // crash-pattern: allow library-array-property bounded up to 3 startup preview cover songs per LibrarySection
     /// 歌曲模型不在内存里时 MV、有声书、环境音入口上的头三首(从曲库目录读,见 `LibraryHubReleased`)。
     @State private var releasedTileSongs: [LibrarySection: [Song]] = [:]
+    @State private var loadedTileKey: HubRefreshKey?
     /// 最后一次答出的收藏区显示顺序(模型在内存里现算,不在时从曲库目录对;此刻答不了时照它摆,见 `shownPins`)。
     @State private var lastVisiblePins: [LibraryPinReference]?
     @AppStorage(LibraryHubStartupPreview.storageKey) private var hubPreviewData: Data?
@@ -1231,7 +1233,7 @@ struct LibraryView: View {
     #endif
 
     private var libraryHub: some View {
-        let previewRevision = artworkPreviewRevision
+        let key = HubRefreshKey(scope: hubScope, ready: library.isReady, live: hubIsLive, revision: artworkPreviewRevision)
         return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 LibraryOfflineModeBanner(horizontalInset: 16)
@@ -1257,21 +1259,20 @@ struct LibraryView: View {
                 HomeDiscoveryObserver(model: favoriteFolderModel)
             }
         }
-        .task(id: HubRefreshKey(scope: hubScope, ready: library.isReady, live: hubIsLive, revision: previewRevision)) {
-            if !hubIsLive {
-                await restoreHubPreview()
+        .task(id: key) {
+            guard key.live else {
+                loadedTileKey = nil
+                return await restoreHubPreview()
             }
-            if hubIsLive, !Task.isCancelled, let tiles = await LibraryHubReleased.tileSongs(library: library),
-               !Task.isCancelled {
+            if loadedTileKey != key, !Task.isCancelled, let tiles = await LibraryHubReleased.tileSongs(library: library) {
+                guard !Task.isCancelled, key.scope == hubScope, key.revision == artworkPreviewRevision else { return }
                 releasedTileSongs = tiles
+                loadedTileKey = key
             }
-            if hubIsLive, !Task.isCancelled {
-                await refreshArtworkPreviews(for: previewRevision)
-                if !Task.isCancelled, artworkPreviewSelection.revision == previewRevision {
-                    startupPreview = nil
-                    startupCoverSongs = [:]
-                }
-            }
+            guard !Task.isCancelled else { return }
+            await refreshArtworkPreviews(for: key.revision)
+            guard !Task.isCancelled, artworkPreviewSelection.revision == key.revision else { return }
+            if startupPreview != nil { startupPreview = nil; startupCoverSongs = [:] }
         }
         .serverCatalogPullToRefresh(alsoRefresh: {
             LibraryArtworkPreviewSessionStore.shared.invalidateForManualRefresh()
@@ -1999,15 +2000,13 @@ struct LibraryView: View {
         .frame(width: 68, height: 36, alignment: .trailing)
     }
 
-    @ViewBuilder
     private func playlistArtwork(_ playlist: Playlist, size: CGFloat, cornerRadius: CGFloat) -> some View {
         PlaylistArtworkView(playlist: playlist, size: size, cornerRadius: cornerRadius)
     }
 
     private struct HubRefreshKey: Equatable {
         let scope: LibraryHubStartupPreview.Scope
-        let ready: Bool
-        let live: Bool
+        let ready, live: Bool
         let revision: String
     }
 
@@ -2037,7 +2036,8 @@ struct LibraryView: View {
 
     private func saveHubPreview(_ selection: LibraryArtworkPreviewSelection, revision: String) async {
         let scope = hubScope
-        guard hubIsLive, let stamp = await library.presentationCacheStamp(),
+        await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 5)
+        guard !Task.isCancelled, hubIsLive, let stamp = await library.presentationCacheStamp(),
               !Task.isCancelled, scope == hubScope, revision == artworkPreviewRevision else { return }
         let counts: [LibrarySection: Int] = [
             .songs: musicSongCount, .folders: visibleSongCount, .albums: albumCount, .artists: artistCount,
@@ -2060,7 +2060,7 @@ struct LibraryView: View {
             counts: Dictionary(uniqueKeysWithValues: counts.map { ($0.key.rawValue, $0.value) }),
             chapters: catalogHubCounts?.spokenWordChapters ?? library.spokenWordChapterCount,
             coverSongIDs: Dictionary(uniqueKeysWithValues: covers.map { ($0.key.rawValue, $0.value) }))
-        if let data = saved.encoded(), data != hubPreviewData { hubPreviewData = data }
+        if let data = saved.encoded(replacing: hubPreviewData) { hubPreviewData = data }
     }
 
     @MainActor

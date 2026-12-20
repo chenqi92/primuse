@@ -161,6 +161,9 @@ struct NowPlayingComplicationView: View {
                     Text(WatchString("ext.watch.appName")).font(.caption2).foregroundStyle(.secondary)
                 }
                 linearProgress
+                    .scaleEffect(x: 1, y: 0.5)
+                    .frame(height: 2)
+                    .clipShape(Capsule())
             }
             Spacer(minLength: 0)
         }

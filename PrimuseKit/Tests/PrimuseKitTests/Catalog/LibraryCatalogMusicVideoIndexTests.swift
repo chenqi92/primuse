@@ -96,10 +96,17 @@ struct LibraryCatalogMusicVideoIndexTests {
         let rowids = Array(try catalog.musicVideoRowList().rowids)
         #expect(rowids.count == (try Self.scannedCount(catalog)))
         #expect(rowids == rowids.sorted())
-        #expect(try catalog.musicVideoCandidates().map(\.id) == catalog.songs(rowids: rowids).map(\.id))
+        let ids = try catalog.songs(rowids: rowids).map(\.id)
+        #expect(try catalog.musicVideoCandidates().map(\.id) == ids)
+        #expect(ids.count > 3)
+        #expect(try catalog.firstMusicVideoIDs(limit: 3) == Array(ids.prefix(3)))
+        #expect(try catalog.firstMusicVideoIDs(limit: ids.count + 1) == ids)
+        #expect(try catalog.firstMusicVideoIDs(limit: 0).isEmpty)
+        #expect(try catalog.firstMusicVideoIDs(limit: -1).isEmpty)
         for plan in [
             try Self.plan(path: fixture.temporary.path, { _ = try $0.musicVideoRowList() }),
             try Self.plan(path: fixture.temporary.path, { _ = try $0.musicVideoCandidates() }),
+            try Self.plan(path: fixture.temporary.path, { _ = try $0.firstMusicVideoIDs(limit: 3) }),
         ] {
             #expect(plan.contains("USING INDEX song_mv"), "plan: \(plan)")
         }

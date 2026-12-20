@@ -1331,6 +1331,7 @@ targets:
             - AppIcon15Light
             - AppIcon12Light
         CFBundleName: "Primuse"
+        UIUserInterfaceStyle: Automatic
         UIBackgroundModes:
           - audio
           # CloudKit 的静默推送靠它才能送到 app,CKSyncEngine 据此拉取远端变更。

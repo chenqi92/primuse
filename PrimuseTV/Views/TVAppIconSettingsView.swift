@@ -3,14 +3,15 @@ import SwiftUI
 
 struct TVAppIconSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focusedID: String?
     @State private var showsError = false
-    @State private var appearance = AppIconService.shared.currentTVAppearance
     private let service = AppIconService.shared
     var hiddenOnly = false
 
     private var options: [AppIconService.IconOption] {
-        hiddenOnly ? service.hiddenOptions + [service.options[0]] : service.tvOptions(for: appearance)
+        let regular = service.tvOptions(for: colorScheme)
+        return hiddenOnly ? service.hiddenOptions + regular.prefix(1) : regular
     }
 
     var body: some View {
@@ -19,23 +20,12 @@ struct TVAppIconSettingsView: View {
                 Text("app_icon")
                     .tvFont(size: 44, weight: .bold, relativeTo: .title)
                 Spacer()
-                if !hiddenOnly {
-                    Picker("app_icon", selection: $appearance) {
-                        ForEach(AppIconService.TVIconAppearance.allCases, id: \.self) { style in
-                            Text(style.title).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 500)
-                    .accessibilityIdentifier("appIcon.appearance")
-                    Spacer()
-                }
                 Button("done") { dismiss() }
             }
             .focusSection()
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 40), count: hiddenOnly ? 2 : 4), spacing: 36) {
-                ForEach(options) { option in
+                ForEach(options, id: \.tvFocusID) { option in
                     iconButton(option)
                 }
             }
@@ -46,7 +36,8 @@ struct TVAppIconSettingsView: View {
         .background(TVColor.bg.ignoresSafeArea())
         .foregroundStyle(TVColor.text)
         .onAppear {
-            focusedID = options.first { $0.id == service.currentIconID }?.id ?? options.first?.id
+            let current = service.availableOptions.first { $0.id == service.currentIconID }
+            focusedID = options.first { $0.tvFocusID == current?.tvFocusID }?.tvFocusID ?? options.first?.tvFocusID
         }
         .onExitCommand { dismiss() }
         .alert(Text("app_icon"), isPresented: $showsError) {
@@ -78,11 +69,10 @@ struct TVAppIconSettingsView: View {
                     }
             }
             .buttonStyle(.card)
-            .focused($focusedID, equals: option.id)
+            .focused($focusedID, equals: option.tvFocusID)
             .disabled(!service.supportsAlternateIcons || service.isChangingIcon)
-            .accessibilityIdentifier("appIcon.\(option.id.isEmpty ? "default" : option.id)")
+            .accessibilityIdentifier("appIcon.\(option.tvFocusID == "AppIcon" ? "default" : option.tvFocusID)")
             .accessibilityLabel(option.displayName)
-            .accessibilityValue(option.tvAppearance?.title ?? "")
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
 
             HStack {
