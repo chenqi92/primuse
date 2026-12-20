@@ -524,17 +524,20 @@ extension AudioPlayerService {
                 guard self.nowPlayingArtworkLoadTokens[songID] == loadToken else { return }
                 self.nowPlayingArtworkLoadTask = nil
                 self.nowPlayingArtworkLoadTokens[songID] = nil
-                if let image = loadedImage {
+                let loadedArtwork = loadedImage.map(Self.makeArtwork(from:))
+                if let image = loadedImage, let loadedArtwork {
                     // 歌已切走也照样入缓存: 切回来 / 之后再播到这首时,
                     // 第一份快照就能同步带图。
                     self.nowPlayingArtworkCache.setObject(
-                        Self.makeArtwork(from: image),
+                        loadedArtwork,
                         forKey: artworkCacheKey as NSString,
                         cost: Self.nowPlayingArtworkCost(image)
                     )
                 }
                 guard self.currentSong?.id == songID else { return }
-                if let artwork = self.nowPlayingArtworkCache.object(forKey: artworkCacheKey as NSString) {
+                // NSCache may evict immediately under memory pressure; publish
+                // the decoded artwork directly instead of reading it back.
+                if let artwork = loadedArtwork ?? self.nowPlayingArtworkCache.object(forKey: artworkCacheKey as NSString) {
                     self.publishedArtworkSongID = songID
                     self.updateNowPlayingInfo(artwork: artwork, artworkSongID: songID)
                 } else if shouldClearArtwork {
