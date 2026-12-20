@@ -177,12 +177,51 @@ extension SourceManager {
         }
     }
 
-    /// 判断「源连不上」时算哪些线路。隧道只在登录着、节点没有报不在线时算一条可能通的线路 ——
-    /// 它没有能探测的地址,算进去这个源就永远是「也许连得上」。
-    func availabilityCandidates(for source: MusicSource) -> [SourceConnectionCandidate] {
-        source.connectionCandidates.filter { candidate in
-            candidate.kind != .palveniConnect || PalveniConnectService.shared.mayReach(source.palveniConnect)
+    /// 权限变化不会改变网络或音乐源的配置代次,需要跳过这两者对应的旧探测结果。
+    func observePalveniConnectAvailability() {
+        let previous = connectAvailability()
+        withObservationTracking { _ = connectAvailability() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.observePalveniConnectAvailability()
+                guard previous != self.connectAvailability(),
+                      let sources = try? await self.sourcesProvider() else { return }
+                let current = self.connectAvailability()
+                await withTaskGroup(of: Void.self) { group in
+                    for source in sources where !source.isDeleted && !self.isSourceManuallyOffline(source) {
+                        guard let binding = source.usablePalveniConnectBinding,
+                              previous.mayReach(binding) != current.mayReach(binding),
+                              source.connectionCandidates.contains(where: { $0.kind == .palveniConnect }) else { continue }
+                        group.addTask {
+                            _ = await self.playbackSourceEndpointsAreUnavailable(for: source, refresh: true)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    func sourceRoutesAreUnreachable(
+        for source: MusicSource,
+        preferredKind: SourceConnectionCandidateKind? = nil,
+        probe: @escaping SourceNetworkFailurePolicy.EndpointProbe
+    ) async -> Bool {
+        let candidates = source.connectionCandidates.sorted { lhs, rhs in
+            lhs.kind == preferredKind && rhs.kind != preferredKind
+        }
+        let backedOff = await SourceConnectionRuntime.shared.isLocalRouteBackedOff(for: source.id)
+        let usesConnect = candidates.contains { $0.kind == .palveniConnect }
+        while !Task.isCancelled {
+            let canUseTunnel = usesConnect && connectAvailability().mayReach(source.palveniConnect)
+            let unavailable = await SourceNetworkFailurePolicy.allRoutesAreUnreachable(
+                candidates, palveniConnectAvailable: canUseTunnel, localRouteBackedOff: backedOff, probe: probe
+            )
+            // 探测直连的过程中授权可能变化,不能让旧结果覆盖最新的状态。
+            if !usesConnect || canUseTunnel == connectAvailability().mayReach(source.palveniConnect) {
+                return unavailable
+            }
+        }
+        return false
     }
 }
 

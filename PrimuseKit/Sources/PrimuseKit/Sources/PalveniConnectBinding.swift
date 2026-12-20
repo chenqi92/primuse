@@ -108,6 +108,26 @@ public extension PalveniConnectBinding {
     }
 }
 
+/// 服务清单为 nil 时尚未取得节点列表。成功取得空列表则明确没有可用的隧道。
+public struct PalveniConnectRouteAvailability: Equatable, Sendable {
+    private let signedInServer: String?
+    private let onlineServices: [String: Set<String>]?
+
+    public init(signedInServer: String?, onlineServices: [String: Set<String>]?) {
+        self.signedInServer = signedInServer
+        self.onlineServices = onlineServices
+    }
+
+    public func mayReach(_ binding: PalveniConnectBinding?) -> Bool {
+        guard let binding, let signedInServer,
+              PalveniConnectServerAddress.isSameServer(binding.controlURL, signedInServer) else { return false }
+        guard let onlineServices else { return true }
+        let node = binding.nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let service = binding.serviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return onlineServices[node]?.contains(service) == true
+    }
+}
+
 /// App 层实现:第一次请求某个绑定时开好本机回环端点,之后复用同一个。给出的端口只在本进程内有效,
 /// 不能写盘。
 public protocol PalveniConnectPortProvider: Sendable {

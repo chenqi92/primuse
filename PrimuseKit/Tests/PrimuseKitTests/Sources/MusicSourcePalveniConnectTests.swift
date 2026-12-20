@@ -172,6 +172,42 @@ struct MusicSourcePalveniConnectTests {
         #expect(source.projectingPreferredConnectionForLegacy() == source)
     }
 
+    @Test func accessDependsOnTheLastLoadedServiceListForThisServer() {
+        let binding = Self.binding
+        func reachable(_ services: [String: Set<String>]?, server: String? = "connect.example.com") -> Bool {
+            PalveniConnectRouteAvailability(signedInServer: server, onlineServices: services).mayReach(binding)
+        }
+        #expect(reachable(nil))
+        #expect(!reachable([:]))
+        #expect(!reachable(["node-2": ["navidrome"]]))
+        #expect(!reachable(["node-1": ["video"]]))
+        #expect(reachable(["node-1": ["navidrome", "video"]]))
+        #expect(!reachable(["node-1": ["navidrome"]], server: "other.example.com"))
+        #expect(!reachable(nil, server: nil))
+    }
+
+    @Test func revokedTunnelOnlyRulesOutRoutesThatRequireIt() async {
+        func unreachable(_ candidates: [SourceConnectionCandidate], granted: Bool = false,
+                         publicRouteWorks: Bool = false) async -> Bool {
+            await SourceNetworkFailurePolicy.allRoutesAreUnreachable(
+                candidates, palveniConnectAvailable: granted, localRouteBackedOff: false
+            ) { endpoint in
+                if publicRouteWorks && endpoint.host == "music.example.com" { return }
+                throw URLError(.cannotConnectToHost)
+            }
+        }
+        let source = MusicSource(
+            name: "WebDAV", type: .webdav, connectionConfiguration: .init(), palveniConnect: Self.binding
+        )
+        #expect(await unreachable(source.connectionCandidates, granted: true) == false)
+        #expect(await unreachable(source.connectionCandidates))
+        #expect(await unreachable(navidrome().connectionCandidates))
+        #expect(await unreachable(navidrome().connectionCandidates, publicRouteWorks: true) == false)
+        #expect(await unreachable(navidrome(selectedRoute: .palveniConnect).connectionCandidates, publicRouteWorks: true))
+        #expect(await unreachable([tunnel, .init(kind: .vendorRemote)]) == false)
+        #expect(await unreachable([]) == false)
+    }
+
     @Test func aManualSelectionLeavesTheTunnelOut() {
         let source = navidrome(selectedRoute: .localAddress)
         #expect(source.connectionCandidates.map(\.kind) == [.localAddress])

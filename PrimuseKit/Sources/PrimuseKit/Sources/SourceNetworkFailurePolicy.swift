@@ -117,6 +117,22 @@ public enum SourceNetworkFailurePolicy {
         }
     }
 
+    /// A missing Connect grant is evidence against that route alone. An empty
+    /// original list (for example a local source) still says nothing about reachability.
+    public static func allRoutesAreUnreachable(
+        _ candidates: [SourceConnectionCandidate],
+        palveniConnectAvailable: Bool,
+        localRouteBackedOff: Bool,
+        probe: @escaping EndpointProbe
+    ) async -> Bool {
+        let eligible = candidates.filter { $0.kind != .palveniConnect || palveniConnectAvailable }
+        if eligible.isEmpty { return !candidates.isEmpty && !Task.isCancelled }
+        return await allEndpointsAreUnreachable(
+            availabilityEndpoints(eligible, localRouteBackedOff: localRouteBackedOff),
+            probe: probe
+        )
+    }
+
     /// Endpoints that can still speak for a source's reachability. A private
     /// route inside its handshake cooldown has already shown that a TCP answer
     /// on this path does not reach the service — a VPN or proxy can complete

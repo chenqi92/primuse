@@ -279,16 +279,16 @@ struct PalveniConnectSourceBindingSection: View {
     }
 
     private func boundSummary(_ binding: PalveniConnectBinding) -> some View {
-        let node = service.node(id: binding.nodeID)
+        let online = service.nodesLoadedAt.map { _ in service.mayReach(binding) }
         return VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: binding.displayDescription)
                 .font(.subheadline.weight(.medium))
             HStack(spacing: 6) {
-                if let node {
+                if let online {
                     Circle()
-                        .fill(node.online ? Color.green : Color.secondary)
+                        .fill(online ? Color.green : Color.secondary)
                         .frame(width: 7, height: 7)
-                    PalveniConnectNodeStateText(online: node.online)
+                    PalveniConnectNodeStateText(online: online)
                 }
                 if binding.usesTLS {
                     Text(verbatim: "HTTPS")

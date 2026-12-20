@@ -29,10 +29,17 @@ extension MusicSource {
 }
 
 extension PalveniConnectService {
-    /// 这份绑定此刻可能走得通:登录着同一个控制端,节点列表里没说它不在线(还没问到节点时算可能)。
+    var routeAvailability: PalveniConnectRouteAvailability {
+        let services = nodesLoadedAt.map { _ in
+            nodes.reduce(into: [String: Set<String>]()) { result, node in
+                guard node.online else { return }
+                result[node.id, default: []].formUnion(node.services.map(\.id))
+            }
+        }
+        return .init(signedInServer: isSignedIn ? controlURL : nil, onlineServices: services)
+    }
+
     func mayReach(_ binding: PalveniConnectBinding?) -> Bool {
-        guard let binding, isSignedIn, let controlURL,
-              PalveniConnectServerAddress.isSameServer(binding.controlURL, controlURL) else { return false }
-        return node(id: binding.nodeID)?.online != false
+        routeAvailability.mayReach(binding)
     }
 }

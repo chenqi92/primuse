@@ -123,6 +123,17 @@ private struct AdaptiveSourceRoutesRefreshModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .task(id: scenePhase == .active ? triggerToken : nil) {
+                let service = PalveniConnectService.shared
+                guard scenePhase == .active, service.isSignedIn, !service.isSettlingSession,
+                      NetworkMonitor.shared.allowsAutomaticInternetRequests,
+                      sources.contains(where: { source in
+                          source.isEnabled && !source.isDeleted && !sourceManager.isSourceManuallyOffline(source)
+                              && source.usablePalveniConnectBinding != nil
+                      }) else { return }
+                if let loaded = service.nodesLoadedAt, Date().timeIntervalSince(loaded) < 30 { return }
+                await service.refreshNodes()
+            }
             .onAppear {
                 sourceManager.scheduleAdaptiveRouteRefreshIfNeeded(sources: sources)
             }

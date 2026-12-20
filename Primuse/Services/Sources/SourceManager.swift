@@ -3681,10 +3681,10 @@ final class SourceManager {
     @ObservationIgnored private var connectorScopeValidationPendingSourceIDs: Set<String> = []
     @ObservationIgnored private var connectorScopeValidationGenerationBySourceID: [String: Int] = [:]
     @ObservationIgnored private var playbackSourceAvailability = PlaybackSourceAvailabilityPolicy()
-    /// Sources whose every configured address failed an independent probe on
-    /// the current network path. Views read this to mark songs that cannot
-    /// start right now. Traversal asks the policy instead, which already knows
-    /// about a path change before this projection is republished.
+    @ObservationIgnored var connectAvailability: @MainActor () -> PalveniConnectRouteAvailability = {
+        PalveniConnectService.shared.routeAvailability
+    }
+    /// The projection for views. Traversal reads the path-specific policy directly.
     private(set) var unreachablePlaybackSourceIDs: Set<String> = []
     /// 主动离线模式状态（全局 + 单源），由用户显式开关控制。
     private(set) var offlineModeState: OfflineModeState = OfflineModeState.decode(
@@ -15550,7 +15550,7 @@ extension SourceManager {
         return await playbackSourceEndpointsAreUnavailable(for: source, refresh: refresh, probe: probe)
     }
 
-    private func playbackSourceEndpointsAreUnavailable(
+    func playbackSourceEndpointsAreUnavailable(
         for source: MusicSource,
         refresh: Bool = false,
         probe: @escaping SourceNetworkFailurePolicy.EndpointProbe = SourceConnectionPreflight.availabilityCheck
@@ -15573,24 +15573,15 @@ extension SourceManager {
 
         let preferredKind = activeConnectionRoutes[source.id]
             ?? (NetworkMonitor.shared.prefersLocalConnections ? .localAddress : .publicAddress)
-        let candidates = availabilityCandidates(for: source).sorted { lhs, rhs in
-            lhs.kind == preferredKind && rhs.kind != preferredKind
-        }
-        // A private address whose handshake keeps failing on this path does
-        // not count as reachable just because something answers its port.
-        let localRouteBackedOff = await SourceConnectionRuntime.shared
-            .isLocalRouteBackedOff(for: source.id)
-        let unavailable = await SourceNetworkFailurePolicy.allEndpointsAreUnreachable(
-            SourceNetworkFailurePolicy.availabilityEndpoints(
-                candidates,
-                localRouteBackedOff: localRouteBackedOff
-            ),
-            probe: probe
-        )
+        let unavailable = await sourceRoutesAreUnreachable(for: source, preferredKind: preferredKind, probe: probe)
         guard !Task.isCancelled,
               NetworkMonitor.shared.pathGeneration == networkGeneration,
               (connectorScopeValidationGenerationBySourceID[source.id] ?? 0) == sourceGeneration else {
             return false
+        }
+        if activeConnectionRoutes[source.id] == .palveniConnect,
+           !connectAvailability().mayReach(source.palveniConnect) {
+            activeConnectionRoutes[source.id] = nil
         }
         playbackSourceAvailability.record(
             isUnreachable: unavailable,
@@ -15632,6 +15623,7 @@ extension SourceManager {
             }
         }
         observePlaybackNetworkPath()
+        observePalveniConnectAvailability()
         // Before the first path arrives there is nothing to key a verdict to; that first callback starts the pass instead.
         if NetworkMonitor.shared.hasDeterminedPath {
             schedulePlaybackAvailabilityPathPass()
@@ -15848,15 +15840,7 @@ extension SourceManager {
         // A failed request may use a CDN or an older active route. Test all
         // configured routes before parking the entire source, without changing
         // the route selected by the connector.
-        let localRouteBackedOff = await SourceConnectionRuntime.shared
-            .isLocalRouteBackedOff(for: source.id)
-        return await SourceNetworkFailurePolicy.allEndpointsAreUnreachable(
-            SourceNetworkFailurePolicy.availabilityEndpoints(
-                availabilityCandidates(for: source),
-                localRouteBackedOff: localRouteBackedOff
-            ),
-            probe: SourceConnectionPreflight.availabilityCheck
-        )
+        return await sourceRoutesAreUnreachable(for: source, probe: SourceConnectionPreflight.availabilityCheck)
     }
 
     /// Metadata reads use the same runtime STRM resolution as playback. This

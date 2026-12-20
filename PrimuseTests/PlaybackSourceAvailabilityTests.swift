@@ -500,6 +500,42 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         XCTAssertEqual(changes, 2)
     }
 
+    @MainActor @Observable
+    fileprivate final class ConnectServices {
+        var online: [String: Set<String>] = ["node-1": ["navidrome", "video"]]
+    }
+
+    @MainActor
+    func testRevocationAndRegrantUpdateSourceCardDespiteCachedPlaybackVerdicts() async {
+        let source = MusicSource(
+            id: UUID().uuidString, name: "WebDAV", type: .webdav, connectionConfiguration: .init(),
+            palveniConnect: makePalveniConnectDiagnosticSource().palveniConnect
+        )
+        let manager = SourceManager(sourcesProvider: { [source] })
+        let services = ConnectServices()
+        manager.connectAvailability = {
+            .init(signedInServer: "https://connect.palveni.com", onlineServices: services.online)
+        }
+        manager.observePalveniConnectAvailability()
+        let initiallyUnavailable = await manager.playbackSourceEndpointsAreUnavailable(sourceID: source.id)
+        XCTAssertFalse(initiallyUnavailable)
+        manager.notePlaybackTransferSucceeded(sourceID: source.id)
+
+        let offline = expectation(description: "Music service revoked while node is still online")
+        manager.onPlaybackSourceAvailabilityChange = { offline.fulfill() }
+        services.online["node-1"] = ["video"]
+        await fulfillment(of: [offline], timeout: 3)
+        XCTAssertTrue(manager.isSourceOfflineOrUnreachable(source.id))
+        XCTAssertTrue(manager.isSourceKnownUnavailableForPlayback(source.id))
+
+        let online = expectation(description: "Service restored before outage timer expires")
+        manager.onPlaybackSourceAvailabilityChange = { online.fulfill() }
+        services.online["node-1"] = ["navidrome"]
+        await fulfillment(of: [online], timeout: 3)
+        XCTAssertFalse(manager.isSourceOfflineOrUnreachable(source.id))
+        XCTAssertFalse(manager.isSourceKnownUnavailableForPlayback(source.id))
+    }
+
     @MainActor
     func testWorkingPublicRouteKeepsSongsEligibleWhenLANIsUnreachable() async {
         var source = MusicSource(
