@@ -95,6 +95,40 @@ private final class LyricsSettingsProbeCalls: @unchecked Sendable {
 
 final class SettingsDiscoveryTests: XCTestCase {
     @MainActor
+    func testFloatingPlayerPreviewKeepsPhoneFormAtFullHeight() async throws {
+        let name = "PreviewLayout.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let size = CGSize(width: 390, height: 720)
+        let services = AppServices.shared
+        let editor = NowPlayingControlsEditorView()
+            .defaultAppStorage(defaults)
+            .environment(services.playerService).environment(services.themeService)
+            .environment(services.musicLibrary).environment(services.sourceManager)
+            .environment(services.sourcesStore).environment(services.coverTintProvider)
+            .frame(width: size.width, height: size.height)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: editor)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func scrollViews(in view: UIView) -> [UIScrollView] {
+            view.subviews.compactMap { $0 as? UIScrollView } + view.subviews.flatMap(scrollViews)
+        }
+        for position in ["1,1", "0,0"] {
+            defaults.set(position, forKey: FloatingPreviewWindowMetrics.positionKey)
+            controller.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let form = try XCTUnwrap(scrollViews(in: controller.view).max { $0.bounds.height < $1.bounds.height })
+            XCTAssertEqual(form.bounds.height, size.height, accuracy: 1, position)
+        }
+    }
+
+    @MainActor
     func testHelpTextWrapsWhenThePopoverIsNarrowerThanItsPreferredWidth() throws {
         let bubble = SettingsInfoBubble {
             Text(verbatim: String(repeating: "跟着封面颜色流动的色场。", count: 8))

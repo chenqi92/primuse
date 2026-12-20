@@ -186,14 +186,14 @@ struct NowPlayingControlsEditorView: View {
         let canvas = previewCanvas
         GeometryReader { geometry in
             let window = FloatingPreviewWindowMetrics.frame(
-                position: previewPosition,
-                storedWidth: previewWidth,
-                shape: .player(canvas),
-                in: geometry.size
+                position: previewPosition, storedWidth: previewWidth, shape: .player(canvas), in: geometry.size
             )
+            let insets = FloatingPreviewWindowMetrics.reservedInsets(for: window, in: geometry.size)
             form
-                // 列表让开预览占的那一块(宽画布让一侧竖条,竖着的让上下一截):赞、随机、循环这些行尾的开关不被预览盖住。
-                .padding(FloatingPreviewWindowMetrics.reservedInsets(for: window, in: geometry.size))
+                // 上下只给滚动内容留余量，首尾的开关能滚出浮窗；宽屏仍可并排。
+                .contentMargins(.vertical, insets, for: .scrollContent)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .overlay {
                     FloatingPreviewWindow(
