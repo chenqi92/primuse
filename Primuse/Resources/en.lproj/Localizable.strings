@@ -8389,6 +8389,14 @@
 "song_radio_building" = "Building Song Radio…";
 "song_radio_started_format" = "Song Radio started · %d up next";
 "song_radio_no_matches" = "No more similar songs found";
+"song_radio_source" = "Song Radio Source";
+"song_radio_source_automatic" = "Automatic";
+"song_radio_source_server_only" = "Server Only";
+"song_radio_source_server_first" = "Server First";
+"song_radio_use_lastfm" = "Use Last.fm for Song Radio";
+"song_radio_origin_server" = "Server";
+"song_radio_origin_local" = "Local";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "This music source is turned off on this device. Enable it to browse and play its songs.";
 "source_state_unauthorized" = "Authorization Required";
 "sources_manage_action" = "Manage Sources";

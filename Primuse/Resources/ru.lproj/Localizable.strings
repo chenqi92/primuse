@@ -8527,6 +8527,14 @@
 "song_radio_building" = "Создание радио по треку…";
 "song_radio_started_format" = "Радио запущено · далее %d";
 "song_radio_no_matches" = "Похожих треков больше не найдено";
+"song_radio_source" = "Источник радио по песне";
+"song_radio_source_automatic" = "Автоматически";
+"song_radio_source_server_only" = "Только сервер";
+"song_radio_source_server_first" = "Сначала сервер";
+"song_radio_use_lastfm" = "Использовать Last.fm в радио по песне";
+"song_radio_origin_server" = "Сервер";
+"song_radio_origin_local" = "Локально";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "Этот источник музыки отключён на этом устройстве. Включите его для просмотра и воспроизведения треков.";
 "source_state_unauthorized" = "Требуется авторизация";
 "sources_manage_action" = "Управление источниками";

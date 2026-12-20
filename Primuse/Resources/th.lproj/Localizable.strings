@@ -8527,6 +8527,14 @@
 "song_radio_building" = "กำลังสร้างวิทยุเพลง…";
 "song_radio_started_format" = "เริ่มวิทยุเพลงแล้ว · ถัดไป %d เพลง";
 "song_radio_no_matches" = "ไม่พบเพลงที่คล้ายกันเพิ่มเติม";
+"song_radio_source" = "แหล่งที่มาของวิทยุจากเพลง";
+"song_radio_source_automatic" = "อัตโนมัติ";
+"song_radio_source_server_only" = "เฉพาะเซิร์ฟเวอร์";
+"song_radio_source_server_first" = "ใช้เซิร์ฟเวอร์ก่อน";
+"song_radio_use_lastfm" = "ใช้ Last.fm ในวิทยุจากเพลง";
+"song_radio_origin_server" = "เซิร์ฟเวอร์";
+"song_radio_origin_local" = "ในเครื่อง";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "แหล่งเพลงนี้ถูกปิดใช้งานบนอุปกรณ์นี้ เปิดใช้งานเพื่อเลือกดูและเล่นเพลง";
 "source_state_unauthorized" = "ต้องได้รับอนุญาต";
 "sources_manage_action" = "จัดการแหล่งเพลง";

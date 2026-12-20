@@ -9460,16 +9460,15 @@ struct NowPlayingView: View {
         songRadioNoticeMessage = String(localized: "song_radio_building")
         Task { @MainActor in
             await Task.yield()
-            let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
+            let radio = await SongRadioBuilder.queue(from: seed, in: library)
             isStartingSongRadio = false
-            guard queue.count > 1 else {
+            guard let radio else {
                 showSongRadioNotice(String(localized: "song_radio_no_matches"))
                 return
             }
-            player.shuffleEnabled = false
-            await player.play(queue: queue, startingAt: 0)
+            await radio.play(on: player)
             showSongRadioNotice(
-                String(format: String(localized: "song_radio_started_format"), queue.count - 1)
+                String(format: String(localized: "song_radio_started_format"), radio.songs.count - 1)
             )
         }
     }

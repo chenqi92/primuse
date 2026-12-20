@@ -259,8 +259,7 @@ extension AudioPlayerService {
         }
         let prepared = preparedWithTail.prepared
 
-        // The user may have started a new queue while the old session was being
-        // decoded off-main. Never let delayed restoration replace live intent.
+        // 读盘时用户可能已开始播放，旧会话不能覆盖新队列。
         guard playbackSessionRestoreLifecycle.permitsApply(token: restoreToken),
               queueGeneration == initialQueueGeneration,
               playbackAdvancePolicy.generation == initialAdvanceGeneration,
@@ -292,6 +291,7 @@ extension AudioPlayerService {
             && listeningSpace(of: prepared.entries[plan.currentIndex].song) == .music
         queueIdentity = plan.queueIdentity ?? UUID()
         queueEntries = prepared.entries
+        installSongRadio(plan.songRadio)
         currentIndex = plan.currentIndex
         // Apply these while currentSong is nil so restoring an Apple Music
         // item cannot write into ApplicationMusicPlayer during AppServices init.
@@ -475,8 +475,9 @@ extension AudioPlayerService {
         let snapshotShuffleOrder: [Int]
         let snapshotShufflePosition: Int
         let snapshotPendingOrder: [Int]?
-        if !isLiveRadio, queueEntries.indices.contains(currentIndex),
-           queueEntries[currentIndex].song.id == song.id {
+        let isQueued = !isLiveRadio && queueEntries.indices.contains(currentIndex)
+            && queueEntries[currentIndex].song.id == song.id
+        if isQueued {
             snapshotQueueIDs = queueEntries.map(\.song.id)
             snapshotCurrentIndex = currentIndex
             snapshotShuffleOrder = shuffleEnabled ? shuffledIndices : []
@@ -485,8 +486,7 @@ extension AudioPlayerService {
                 : 0
             snapshotPendingOrder = shuffleEnabled ? pendingNextShuffleIndices : nil
         } else {
-            // Direct playback can briefly have no canonical queue. Persisting
-            // a one-item queue still restores the selected track safely.
+            // 直接播放还未安装队列时只保存当前曲目。
             snapshotQueueIDs = [song.id]
             snapshotCurrentIndex = 0
             snapshotShuffleOrder = shuffleEnabled ? [0] : []
@@ -521,7 +521,7 @@ extension AudioPlayerService {
             podcastQueue: podcastQueue.isEmpty ? nil : podcastQueue,
             eachTrackStop: eachTrackStop,
             remembersMusicQueue: remembersMusicQueue,
-            queueIdentity: queueIdentity
+            queueIdentity: queueIdentity, songRadio: isQueued ? songRadioSnapshot : nil
         )
         // 只有在协调器确认这一代(或更顶掉它的更新一代)真的落盘之后, 才允许
         // 后续的空状态清空旧快照: 写失败时上一次启动留下的有效快照必须保留。

@@ -8621,6 +8621,14 @@
 "song_radio_building" = "곡 라디오 생성 중…";
 "song_radio_started_format" = "곡 라디오 시작됨 · 다음 %d곡";
 "song_radio_no_matches" = "비슷한 곡을 더 찾을 수 없습니다";
+"song_radio_source" = "곡 라디오 소스";
+"song_radio_source_automatic" = "자동";
+"song_radio_source_server_only" = "서버만";
+"song_radio_source_server_first" = "서버 우선";
+"song_radio_use_lastfm" = "곡 라디오에서 Last.fm 사용";
+"song_radio_origin_server" = "서버";
+"song_radio_origin_local" = "로컬";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "이 음악 소스는 이 기기에서 꺼져 있습니다. 곡을 탐색하고 재생하려면 활성화하세요.";
 "source_state_unauthorized" = "권한 필요";
 "sources_manage_action" = "소스 관리";

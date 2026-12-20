@@ -44,6 +44,7 @@ enum OfflineSettingsCatalog {
         AppleMusicFeatureSettings.catalogSearchEnabledKey, AppleMusicFeatureSettings.syncUserLibraryKey,
         ServerSearchFeatureSettings.enabledKey, ServerSearchFeatureSettings.sourceOverridesKey,
         PlaybackArtworkAutoFill.enabledKey, LyricsPlaybackCheckPolicy.modeKey, SimilarArtistsPreferences.enabledKey,
+        SongRadioSource.defaultsKey, SongRadioSource.lastFmEnabledKey,
         MusicScraperService.sidecarCoverWriteEnabledKey, MusicScraperService.sidecarLyricsWriteEnabledKey,
         MusicScraperService.sidecarWriteTimeoutKey, UserNotificationService.notifyLongTasksKey,
         NoticeSoundChoice.storageKey, NoticeInAppSetting.storageKey,

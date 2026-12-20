@@ -301,7 +301,8 @@ struct MacQueuePanel: View {
         let playbackNotice: String? = unreachable
             ? String(localized: "song_row_source_unreachable")
             : restriction?.rowLabel
-        let accessibilityLabel = [ordinal.formatted(), song.title, library.artistDisplayName(for: song), playbackNotice]
+        let origin = player.songRadioOrigin(for: entry)?.queueLabel
+        let accessibilityLabel = [ordinal.formatted(), song.title, library.artistDisplayName(for: song), origin, playbackNotice]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: ", ")
         let playbackTarget = HStack(alignment: .center, spacing: 8) {
@@ -323,6 +324,11 @@ struct MacQueuePanel: View {
                         .font(.system(size: 12, weight: isPlaying ? .semibold : .medium))
                         .foregroundStyle(isPlaying ? PMColor.brand : PMColor.text)
                         .lineLimit(1)
+                    if let origin {
+                        Text(verbatim: origin)
+                            .font(.system(size: 10.5)).foregroundStyle(PMColor.textFaint)
+                            .lineLimit(1).layoutPriority(1)
+                    }
                 }
                 if unreachable || restriction != nil {
                     // Playback steps over this entry until its source answers

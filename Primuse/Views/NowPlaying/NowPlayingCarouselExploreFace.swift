@@ -719,9 +719,9 @@ private struct NowPlayingCarouselSimilarCard: View {
         isBuildingRadio = true
         Task { @MainActor in
             await Task.yield()
-            let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
+            let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
             isBuildingRadio = false
-            startQueue(queue)
+            await radio?.play(on: player)
         }
     }
 }

@@ -138,6 +138,34 @@ struct DiscoveryFeatureTableTests {
         #expect(DiscoveryFeatureTable.openMapped(at: url, revision: seed, count: songs.count, token: UUID()) == nil)
     }
 
+    @Test("Radio keeps specific album IDs and same-source folders when several artists share a title")
+    func radioDistinguishesAlbumAndFolderKeys() throws {
+        let songs = (0..<7).map { index in
+            Song(id: "song-\(index)", title: "Track \(index)", albumID: index < 2 ? "record" : "other-\(index)",
+                 artistID: "artist-\(index)", albumTitle: "Collection", fileFormat: .flac,
+                 filePath: "Music/Collection/\(index).flac", sourceID: index < 2 ? "nas" : "other")
+        }
+        let table = try #require(DiscoveryFeatureTable.make(songs: songs))
+        let seed = table.radioSeedFeature(for: songs[0])
+        #expect(table.similarity(between: seed, at: 1).reasons == [.sameAlbum, .sameFolder])
+        #expect(table.similarity(between: seed, at: 2).reasons.isEmpty)
+        #expect(table.similarity(between: table.feature(for: songs[0]), at: 2).reasons == [.sameAlbum])
+    }
+
+    @Test("Radio counts distinct known artists, including normalized names")
+    func radioIgnoresRepeatedAndMissingArtists() throws {
+        let artists: [String?] = ["North", "South", "East", "West", " north ", nil, nil, "Center"]
+        let songs = artists.enumerated().map { index, artist in
+            Song(id: "song-\(index)", title: "Track \(index)", albumID: "mix", albumTitle: "Mix",
+                 artistName: artist, fileFormat: .flac, filePath: "Music/Mix/\(index).flac", sourceID: "nas")
+        }
+        let four = try #require(DiscoveryFeatureTable.make(songs: songs.dropLast()))
+        let five = try #require(DiscoveryFeatureTable.make(songs: songs))
+        #expect(four.similarity(between: four.radioSeedFeature(for: songs[0]), at: 1).reasons == [.sameAlbum, .sameFolder])
+        #expect(five.similarity(between: five.radioSeedFeature(for: songs[0]), at: 1).reasons.isEmpty)
+        #expect(five.similarity(between: five.radioSeedFeature(for: songs[0]), at: 4).reasons == [.sameArtist])
+    }
+
     @Test("Paged slices and empty lists match too")
     func slicesAndEmpty() throws {
         let songs = Self.library(seed: 77, count: 600)

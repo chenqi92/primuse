@@ -365,6 +365,18 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSongRadioSettingsAreSearchableAndIncludedInOfflineBackups() throws {
+        let item = try XCTUnwrap(SettingsCatalog.byID["playback.songRadioSource"])
+        XCTAssertEqual(item.iosPage, .playback)
+        XCTAssertEqual(item.macPage, .playback)
+        for query in ["歌曲电台", "server only", "Last.fm", "Navidrome"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == item.id }, query)
+        }
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(SongRadioSource.defaultsKey))
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(SongRadioSource.lastFmEnabledKey))
+    }
+
     func testKaraokeModelAndCacheHaveSeparateStorageDestinations() throws {
         let model = try XCTUnwrap(SettingsCatalog.byID["storage.removeKaraokeModel"])
         XCTAssertEqual(model.iosPage, .storage)

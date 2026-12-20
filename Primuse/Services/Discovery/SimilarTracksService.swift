@@ -363,145 +363,141 @@ struct SimilarTracksCandidate: Identifiable, Sendable {
     var isPlayable: Bool { librarySong != nil }
 }
 
-/// 「歌曲电台」: 音乐源原生推荐（Subsonic/Navidrome `getSimilarSongs2`、Jellyfin/Emby `InstantMix`）、
-/// Last.fm 相似歌曲、本地按标签算的相似歌、Last.fm 相似艺人四路轮流，按专辑和艺人限量 (`SongRadioMixPolicy`)。
-/// 任一外部源不可用或超时时自动降级到本地相似度；离线模式下只保留本地可播放曲目。
+struct SongRadioQueue: Sendable {
+    // crash-pattern: allow library-array-property 起始歌曲和最多 48 首电台推荐
+    let songs: [Song]
+    let context: SongRadioContext
+
+    @MainActor
+    func play(on player: AudioPlayerService) async {
+        player.shuffleEnabled = false
+        await player.play(queue: songs, songRadio: context)
+    }
+}
+
 @MainActor
 enum SongRadioBuilder {
-    /// 等 Last.fm / 服务端推荐最多这么久; 过了就先用已有结果起播。
-    static let lastFmWait: Duration = .seconds(5)
-    static let serverWait: Duration = .seconds(4)
-
     static func queue(
-        from seed: Song, in library: MusicLibrary, limit: Int = 48,
-        fallbackHold: MusicDiscoveryEngine.FallbackReason = .userAction
-    ) async -> [Song] {
-        guard seed.isPlayable, limit > 0 else { return [] }
-        let sourceManager = AppServices.shared.sourceManager
-        let seedOffline = sourceManager.isSourceManuallyOffline(seed.sourceID)
-        let globalOffline = sourceManager.isGlobalOfflineMode
-
-        // 并行发起音乐源原生电台接口与 Last.fm 查询，本地相似度同时在主线程算(装着歌曲模型时);
-        // 模型不在内存里时在曲库目录建的特征表上、主线程外算,目录答不了才占用模型(`songRadioAnswer`)。
-        let serverFetch = seedOffline ? nil : serverSimilarFetch(for: seed, in: library, limit: limit)
-        let lastFmFetchTask = globalOffline ? nil : lastFmFetch(for: seed, in: library)
-        let local = await MusicDiscoveryEngine.songRadioAnswer(
-            from: seed, in: library, limit: limit, fallback: .hold(fallbackHold)
-        ) ?? []
-
-        let serverSongs = await serverFetch?.value ?? []
-        let fetchedLastFm = await lastFmFetchTask?.value ?? nil
-        guard !Task.isCancelled else {
-            serverFetch?.cancel()
-            lastFmFetchTask?.cancel()
-            return []
-        }
-
-        func toResults(_ songs: [Song]) -> [MusicDiscoveryResult] {
-            songs.filter(\.isPlayable).map { MusicDiscoveryResult(song: $0, score: 0, reasons: []) }
-        }
-        func results(_ ids: [String]) -> [MusicDiscoveryResult] {
-            ids.compactMap { library.song(id: $0) }
-                .filter(\.isPlayable)
-                .map { MusicDiscoveryResult(song: $0, score: 0, reasons: []) }
-        }
-
-        let rawQueue: [Song]
-        if serverSongs.isEmpty && (fetchedLastFm == nil || fetchedLastFm?.isEmpty == true) {
-            rawQueue = local.map(\.song)
-        } else {
-            var channels: [[MusicDiscoveryResult]] = []
-            if !serverSongs.isEmpty {
-                channels.append(toResults(serverSongs))
+        from seed: Song, in library: MusicLibrary,
+        fallbackHold: MusicDiscoveryEngine.FallbackReason = .userAction,
+        manager: SourceManager = AppServices.shared.sourceManager, defaults: UserDefaults = .standard
+    ) async -> SongRadioQueue? {
+        let source = SongRadioSource.preference(in: defaults)
+        let limit = 48
+        return await build(
+            from: seed, source: source, limit: limit,
+            usesLastFm: SongRadioSource.lastFmEnabled(in: defaults) && !manager.isGlobalOfflineMode,
+            server: {
+                guard !manager.isSourceManuallyOffline(seed.sourceID) else { return [] }
+                return (try? await SourceManager.withTimeout(seconds: 4) {
+                    await manager.fetchServerSimilarSongs(for: seed, in: library, limit: limit)
+                }) ?? []
+            },
+            lastFm: { await lastFmFetch(for: seed, in: library) },
+            local: {
+                // 本地算法返回的第一首是起始歌曲。自动模式沿用原来的队列总长。
+                let answer = await MusicDiscoveryEngine.songRadioAnswer(
+                    from: seed, in: library, limit: source == .automatic ? limit : limit + 1,
+                    fallback: .hold(fallbackHold)
+                )
+                return (answer ?? []).dropFirst().map(\.song)
+            },
+            lookup: { library.song(id: $0) },
+            eligible: { song in
+                !library.isDisliked(songID: song.id) && (!manager.isSourceManuallyOffline(song.sourceID)
+                    || manager.hasUsableCachedAudioForPlayback(song))
             }
-            if let lastFm = fetchedLastFm, !lastFm.trackSongIDs.isEmpty {
-                channels.append(results(lastFm.trackSongIDs))
-            }
-            channels.append(Array(local.dropFirst()))
-            if let lastFm = fetchedLastFm, !lastFm.artistSongIDs.isEmpty {
-                channels.append(results(lastFm.artistSongIDs))
-            }
-            let mixed = MusicDiscoveryEngine.mixed(
-                seed: seed,
-                sources: channels,
-                excluding: library.dislikedSongIDs,
-                limit: limit - 1,
-                limits: .radio
-            )
-            rawQueue = [seed] + mixed.map(\.song)
-        }
+        )
+    }
 
-        guard sourceManager.hasActiveManualOfflineMode else { return rawQueue }
-        return rawQueue.enumerated().compactMap { index, song in
-            if index == 0 { return song }
-            guard !sourceManager.isSourceManuallyOffline(song.sourceID)
-                    || sourceManager.hasUsableCachedAudioForPlayback(song) else {
-                return nil
-            }
-            return song
+    static func intentQueue(from seed: Song, in library: MusicLibrary) async -> SongRadioQueue? {
+        try? await SourceManager.withTimeout(seconds: 6) {
+            await queue(from: seed, in: library, fallbackHold: .siri)
         }
     }
 
-    private static func serverSimilarFetch(
-        for seed: Song,
-        in library: MusicLibrary,
-        limit: Int
-    ) -> Task<[Song], Never> {
-        let wait = serverWait
-        let fetchTask = Task { @MainActor in
-            await AppServices.shared.sourceManager.fetchServerSimilarSongs(
-                for: seed,
-                in: library,
-                limit: limit
-            )
+    /// 服务器优先时，先在可用歌曲里去重、计数。补位只排剩余位置，不能重排服务器的推荐。
+    static func build(
+        from seed: Song, source: SongRadioSource, limit: Int, usesLastFm: Bool,
+        server: @MainActor @Sendable () async -> [Song],
+        lastFm: @MainActor @Sendable () async -> SimilarRadioCandidates,
+        local: @MainActor @Sendable () async -> [Song],
+        lookup: (String) -> Song?,
+        eligible: (Song) -> Bool
+    ) async -> SongRadioQueue? {
+        guard seed.isPlayable, limit > 0, !Task.isCancelled else { return nil }
+        let count = min(limit, 48) - (source == .automatic ? 1 : 0)
+        guard count > 0 else { return nil }
+        var tail: [Song] = []
+        var origins: [String: SongRadioOrigin] = [:]
+        var seen = Set([seed.id])
+
+        func usable(_ song: Song) -> Bool {
+            !song.id.isEmpty && song.isPlayable && !seen.contains(song.id) && eligible(song)
         }
-        return Task { @MainActor in
-            let result = await withTaskGroup(of: [Song]?.self) { group in
-                group.addTask { await fetchTask.value }
-                group.addTask {
-                    try? await Task.sleep(for: wait)
-                    return nil
-                }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
+        func append(_ songs: [Song], from origin: SongRadioOrigin) {
+            for song in songs where usable(song) {
+                seen.insert(song.id)
+                tail.append(song)
+                origins[song.id] = origin
+                if tail.count == count { break }
             }
-            if result == nil {
-                fetchTask.cancel()
-            }
-            return result ?? []
         }
+        func result() -> SongRadioQueue? {
+            guard !Task.isCancelled, !tail.isEmpty else { return nil }
+            return SongRadioQueue(songs: [seed] + tail, context: .init(source: source, origins: origins))
+        }
+
+        async let serverSongs = server()
+        if source != .automatic {
+            append(await serverSongs, from: .server)
+            if source == .serverOnly || tail.count == count || Task.isCancelled { return result() }
+        }
+
+        async let lastFmAnswer = usesLastFm ? lastFm() : SimilarRadioCandidates()
+        let localSongs = await local()
+        let matches = await lastFmAnswer
+        let automaticServer = source == .automatic ? await serverSongs : []
+        guard !Task.isCancelled else { return nil }
+        if automaticServer.isEmpty && matches.isEmpty {
+            append(localSongs, from: .local)
+            return result()
+        }
+
+        let channels: [(SongRadioOrigin, [Song])] = [
+            (.server, automaticServer),
+            (.lastFm, matches.trackSongIDs.compactMap(lookup)),
+            (.local, localSongs),
+            (.lastFm, matches.artistSongIDs.compactMap(lookup))
+        ]
+        let candidates = channels.map { _, songs in
+            songs.filter(usable).map { MusicDiscoveryResult(song: $0, score: 0, reasons: []) }
+        }
+        var proposed: [String: SongRadioOrigin] = [:]
+        let mixed = MusicDiscoveryEngine.mixed(
+            seed: seed, sources: candidates, limit: count - tail.count, limits: .radio,
+            onCandidate: { id, channel in proposed[id] = channels[channel].0 }
+        )
+        for item in mixed {
+            tail.append(item.song)
+            origins[item.song.id] = proposed[item.song.id]
+        }
+        return result()
     }
 
-    private static func lastFmFetch(
-        for seed: Song,
-        in library: MusicLibrary
-    ) -> Task<SimilarRadioCandidates?, Never>? {
-        guard !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return nil }
+    private static func lastFmFetch(for seed: Song, in library: MusicLibrary) async -> SimilarRadioCandidates {
+        guard !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return .init() }
         let service = AppServices.shared.similarTracks
-        // 歌曲模型不在内存里时对回曲库目录(流式扫,不读整库数组);目录也答不了时这一路不给。
         let songs = SimilarTrackLibrary.loaded(library)
         let excluded = library.dislikedSongIDs
         let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
-        let wait = lastFmWait
-        return Task.detached(priority: .userInitiated) {
-            await withTaskGroup(of: SimilarRadioCandidates?.self) { group in
-                group.addTask {
-                    let pool: SimilarTrackLibrary?
-                    if let songs { pool = songs } else {
-                        pool = await library.continuationCatalogOutsideTheModel().map(SimilarTrackLibrary.catalog)
-                    }
-                    guard let pool else { return nil }
-                    return try? await service.radioCandidates(for: seed, in: pool, excluding: excluded, day: day)
-                }
-                group.addTask {
-                    try? await Task.sleep(for: wait)
-                    return nil
-                }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
+        return (try? await SourceManager.withTimeout(seconds: 5) {
+            let pool: SimilarTrackLibrary?
+            if let songs { pool = songs } else {
+                pool = await library.continuationCatalogOutsideTheModel().map(SimilarTrackLibrary.catalog)
             }
-        }
+            guard let pool else { return SimilarRadioCandidates() }
+            return try await service.radioCandidates(for: seed, in: pool, excluding: excluded, day: day)
+        }) ?? .init()
     }
 }

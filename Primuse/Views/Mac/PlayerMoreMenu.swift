@@ -561,10 +561,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     guard let seed = player.currentSong else { return }
                     menuShown = false
                     Task { @MainActor in
-                        let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
-                        guard queue.count > 1 else { return }
-                        player.shuffleEnabled = false
-                        await player.play(queue: queue, startingAt: 0)
+                        let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
+                        await radio?.play(on: player)
                     }
                 }
             }
@@ -2208,12 +2206,11 @@ struct MacSimilarSongsPopover: View {
         isBuildingRadio = true
         Task { @MainActor in
             await Task.yield()
-            let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
+            let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
             isBuildingRadio = false
-            guard !queue.isEmpty else { return }
-            player.shuffleEnabled = false
+            guard let radio else { return }
             onClose()
-            await player.play(queue: queue, startingAt: 0)
+            await radio.play(on: player)
         }
     }
 

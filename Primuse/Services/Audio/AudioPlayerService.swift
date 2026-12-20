@@ -479,13 +479,17 @@ final class AudioPlayerService {
     /// 这首导入的歌文件打不开过, 改回 MusicKit 播放。
     @ObservationIgnored var appleMusicImportedFileRejectedSongID: String?
 
+    var installedSongRadio: InstalledSongRadio?
     /// Stored backing for the queue. Each entry pairs a Song with a
     /// stable UUID — see `QueueEntry`. Mutate via `setQueue`,
     /// `clearQueue`, `moveQueueItems`, or `syncSongMetadata`; do NOT
     /// hand-edit from outside.
     @ObservationIgnored private var queueSnapshotRevision = 0
     var queueEntries: [QueueEntry] = [] {
-        didSet { queueSnapshotRevision &+= 1 }
+        didSet {
+            queueSnapshotRevision &+= 1
+            if queueEntries.isEmpty { installedSongRadio = nil }
+        }
     }
     /// The rest of a request too large to install at once (see
     /// `QueueWindowPolicy`); topped up into `queueEntries` as playback nears
@@ -6204,13 +6208,8 @@ extension AudioPlayerService {
              updateNowPlayingInfo()
              updatePlaybackState()
          }
-         // A MusicKit queue can only describe Apple Music entries. Mirroring
-         // it over a mixed queue used to discard thousands of local songs as
-         // soon as shuffle landed on one Apple Music track.
-         // MusicKit briefly publishes an empty queue while stopping or while a
-         // new queue is being installed. An empty transient snapshot must not
-         // erase Primuse's canonical queue; explicit stop/clear paths already
-         // clear it intentionally.
+         // MusicKit 的纯音乐库队列不能覆盖 Primuse 的混合队列。
+         // 停止或切歌时的瞬时空快照也不应清空队列，清空由播放器显式处理。
          if AppleMusicQueueMirrorPolicy.shouldApplySnapshot(
             sessionGeneration: sessionGeneration,
             activeGeneration: appleMusicMirrorGeneration,
@@ -6220,6 +6219,7 @@ extension AudioPlayerService {
          ) {
              let newIDs = am.queueSongs.map(\.id)
              if newIDs != queueEntries.map(\.song.id) {
+                 installedSongRadio = nil
                  queueEntries = am.queueSongs.map { QueueEntry(song: $0) }
              }
              if let currentID = currentSong?.id,

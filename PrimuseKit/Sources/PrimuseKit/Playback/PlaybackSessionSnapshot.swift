@@ -32,6 +32,7 @@ public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
     /// False for single-song requests, even after autoplay adds more songs.
     public var remembersMusicQueue: Bool?
     public var queueIdentity: UUID?
+    public var songRadio: SongRadioSnapshot?
 
     public init(
         version: Int = PlaybackSessionSnapshot.currentVersion,
@@ -42,7 +43,8 @@ public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
         updatedAt: Date = Date(), queueContinuationToken: String? = nil,
         radioStation: RadioStation? = nil, radioStationOrderIDs: [String]? = nil,
         podcastQueue: [Song]? = nil, eachTrackStop: EachTrackStop? = nil,
-        remembersMusicQueue: Bool? = nil, queueIdentity: UUID? = nil
+        remembersMusicQueue: Bool? = nil, queueIdentity: UUID? = nil,
+        songRadio: SongRadioSnapshot? = nil
     ) {
         self.version = version
         self.queueSongIDs = queueSongIDs
@@ -65,6 +67,7 @@ public struct PlaybackSessionSnapshot: Codable, Equatable, Sendable {
         self.eachTrackStop = eachTrackStop
         self.remembersMusicQueue = remembersMusicQueue
         self.queueIdentity = queueIdentity
+        self.songRadio = songRadio
     }
 }
 
@@ -193,6 +196,7 @@ public struct PlaybackSessionRestorationPlan: Equatable, Sendable {
     public var eachTrackStop: EachTrackStop? = nil
     public var remembersMusicQueue: Bool? = nil
     public var queueIdentity: UUID? = nil
+    public var songRadio: SongRadioSnapshot? = nil
 }
 
 public enum PlaybackSessionRestorationPolicy {
@@ -241,10 +245,7 @@ public enum PlaybackSessionRestorationPolicy {
             restoredIDs.append(songID)
         }
 
-        guard let restoredCurrentIndex = oldToNew[snapshot.currentIndex],
-              !restoredIDs.isEmpty else {
-            return nil
-        }
+        guard let restoredCurrentIndex = oldToNew[snapshot.currentIndex] else { return nil }
 
         let shuffleOrder: [Int]
         let shufflePosition: Int
@@ -304,7 +305,8 @@ public enum PlaybackSessionRestorationPolicy {
             shouldStartPlayback: false,
             eachTrackStop: snapshot.repeatMode == .off ? snapshot.eachTrackStop : nil,
             remembersMusicQueue: snapshot.remembersMusicQueue,
-            queueIdentity: snapshot.queueIdentity
+            queueIdentity: snapshot.queueIdentity,
+            songRadio: snapshot.songRadio?.remapped(oldToNew)
         )
     }
 
@@ -546,11 +548,8 @@ public enum QueueWindowPolicy {
         return (snapshot, nil, false)
     }
 
-    /// Session files written before the window existed can hold the whole
-    /// library. Restore them as a window plus continuation: in order around
-    /// the current song, or — under shuffle — the rest of the current round in
-    /// its saved random order, starting with the current song. Nil when the
-    /// saved queue already fits.
+    /// 旧会话超出窗口时，顺序播放取当前歌曲附近的一段，随机播放按当轮顺序从当前歌曲开始取。
+    /// 剩余歌曲由续接保留。已经装得下时返回 nil。
     public static func windowed(
         _ snapshot: PlaybackSessionSnapshot
     ) -> (snapshot: PlaybackSessionSnapshot, continuation: QueueContinuation)? {
@@ -560,26 +559,27 @@ public enum QueueWindowPolicy {
         let continuation: QueueContinuation
         if snapshot.shuffleEnabled {
             let order = snapshot.shuffledIndices
-            var sequence: [String]
+            let remaining: ArraySlice<Int>
             if order.indices.contains(snapshot.shufflePosition),
                order[snapshot.shufflePosition] == snapshot.currentIndex,
                order.allSatisfy({ ids.indices.contains($0) }) {
-                sequence = order[snapshot.shufflePosition...].map { ids[$0] }
+                remaining = order[snapshot.shufflePosition...]
             } else {
-                sequence = [ids[snapshot.currentIndex]]
-                    + ids.indices.filter { $0 != snapshot.currentIndex }.map { ids[$0] }
+                remaining = ([snapshot.currentIndex] + ids.indices.filter { $0 != snapshot.currentIndex })[...]
             }
+            let sequence = remaining.map { ids[$0] }
             let count = min(windowLimit, sequence.count)
             continuation = QueueContinuation(requestedIDs: sequence, window: 0..<count)
             windowed.queueSongIDs = Array(sequence.prefix(count))
+            windowed.songRadio = snapshot.songRadio?.remapped(Dictionary(zip(remaining.prefix(count), 0...), uniquingKeysWith: min))
             windowed.currentIndex = 0
             windowed.shuffledIndices = Array(0..<count)
             windowed.shufflePosition = 0
-            sequence = []
         } else {
             guard let window = window(count: ids.count, selectedIndex: snapshot.currentIndex) else { return nil }
             continuation = QueueContinuation(requestedIDs: ids, window: window)
             windowed.queueSongIDs = Array(ids[window])
+            windowed.songRadio = snapshot.songRadio?.remapped(Dictionary(uniqueKeysWithValues: zip(window, 0...)))
             windowed.currentIndex = snapshot.currentIndex - window.lowerBound
             windowed.shuffledIndices = []
             windowed.shufflePosition = 0

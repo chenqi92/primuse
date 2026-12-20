@@ -2357,18 +2357,15 @@ extension CarPlaySceneDelegate {
         let player = services.playerService
         let queueToken = player.queueRequestToken
         songRadioTask = Task { @MainActor [weak self] in
-            // 本地相似度:模型不在内存里时在曲库目录建的特征表上算,不占用(R1);目录答不了时才为这一下占用它(`.carPlay`)。
-            let queue = await SongRadioBuilder.queue(from: song, in: services.musicLibrary, fallbackHold: .carPlay)
-                .filteredPlayable()
+            let radio = await SongRadioBuilder.queue(from: song, in: services.musicLibrary, fallbackHold: .carPlay)
             guard !Task.isCancelled, let self, self.interfaceController != nil,
                   player.queueRequestToken == queueToken, player.currentSong?.id == song.id,
                   !player.isLiveRadio, !player.currentItemIsSpokenWord else { return }
-            guard queue.contains(where: { $0.id != song.id }) else {
+            guard let radio else {
                 self.presentMessage(String(localized: "similar_songs_empty"))
                 return
             }
-            player.shuffleEnabled = false
-            await player.play(queue: queue, startingAt: 0)
+            await radio.play(on: player)
         }
     }
 

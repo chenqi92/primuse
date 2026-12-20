@@ -4,6 +4,35 @@ import Testing
 
 @Suite("Song radio mixes similar songs instead of replaying one album")
 struct SongRadioMixTests {
+    @Test("Unknown preferences use automatic mode, and disabling Last.fm survives source changes")
+    func sourcePreferences() throws {
+        let name = "SongRadioMixTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(SongRadioSource.preference(in: defaults) == .automatic)
+        #expect(SongRadioSource.lastFmEnabled(in: defaults))
+        defaults.set(false, forKey: SongRadioSource.lastFmEnabledKey)
+        for mode in SongRadioSource.allCases {
+            defaults.set(mode.rawValue, forKey: SongRadioSource.defaultsKey)
+            #expect(SongRadioSource.preference(in: defaults) == mode)
+            #expect(!SongRadioSource.lastFmEnabled(in: defaults))
+        }
+        defaults.set("unknown", forKey: SongRadioSource.defaultsKey)
+        #expect(SongRadioSource.preference(in: defaults) == .automatic)
+    }
+
+    @Test("A duplicate belongs to the channel that actually reached it first")
+    func originsFollowRoundRobin() {
+        var origins: [String: Int] = [:]
+        let picked = SongRadioMixPolicy.compose(
+            seedID: "seed", sources: [["first", "shared"], ["shared", "third"]],
+            limit: 3, album: { _ in nil }, artist: { _ in nil },
+            onCandidate: { origins[$0] = $1 }
+        )
+        #expect(picked == ["first", "shared", "third"])
+        #expect(origins == ["first": 0, "shared": 1, "third": 1])
+    }
+
     /// id → (album, artist):「a1-3」= 专辑 a1 的第 3 首,艺人取专辑名第一个字母。
     private func album(_ id: String) -> String? {
         id.split(separator: "-").first.map(String.init)

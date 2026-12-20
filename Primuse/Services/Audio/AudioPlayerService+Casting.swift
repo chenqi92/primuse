@@ -2085,6 +2085,7 @@ extension AudioPlayerService {
         startingAt index: Int = 0,
         startsAtChosenSong: Bool = false,
         recentItem: RecentPlaybackItem? = nil,
+        songRadio: SongRadioContext? = nil,
         caller: String = #fileID,
         callerLine: Int = #line
     ) async {
@@ -2093,7 +2094,7 @@ extension AudioPlayerService {
             resume: !startsAtChosenSong, shuffled: false, indexOf: { id in songs.firstIndex { $0.id == id } })
         guard !selection.cancelled else { return }
         await play(queue: songs, startingAt: selection.index ?? index, startsAtChosenSong: startsAtChosenSong,
-                   preparedContinuation: nil, recentItem: recentItem, caller: caller, callerLine: callerLine)
+                   preparedContinuation: nil, recentItem: recentItem, songRadio: songRadio, caller: caller, callerLine: callerLine)
     }
 
     func play(prepared: PreparedQueueRequest<Song>, startsAtChosenSong: Bool = false, recentItem: RecentPlaybackItem? = nil,
@@ -2108,6 +2109,7 @@ extension AudioPlayerService {
         startsAtChosenSong: Bool,
         preparedContinuation: QueueContinuation?,
         recentItem: RecentPlaybackItem? = nil,
+        songRadio: SongRadioContext? = nil,
         caller: String,
         callerLine: Int
     ) async {
@@ -2115,7 +2117,8 @@ extension AudioPlayerService {
             clearQueue()
             return
         }
-        // 连不上的源里的歌, 别的源有同一首就先换过去, 剩下的才走下面的跳过逻辑。
+        // 按推荐时的歌曲记下位置，源连不上时换用另一份同曲也保留原来的推荐来源。
+        let radio = songRadio.map { SongRadioSnapshot(context: $0, songs: songs) }
         let songs = substitutingReachableCopies(in: songs, startingAt: index)
         // 起点那首放不了:点的那一首不换成别的歌(说明原因、什么也不装);「播放全部」这类从后面第一首能放的开始,
         // 队列里每首都留着,源回来了还能放。系统音乐库里没订阅放不了的歌同样处理。
@@ -2136,10 +2139,9 @@ extension AudioPlayerService {
         installQueue(
             songs,
             startAt: selectedIndex,
-            transition: decision == .preserveCurrentTransport
-                ? .preserveCurrentTransport
-                : .prepareNewSelection,
-            preparedContinuation: preparedContinuation
+            transition: decision == .preserveCurrentTransport ? .preserveCurrentTransport : .prepareNewSelection,
+            preparedContinuation: preparedContinuation,
+            songRadio: radio
         )
         songloftQueueInstalled(selectedSong)
         if let recentItem, listeningSpace(of: selectedSong) == .music {
@@ -2169,10 +2171,9 @@ extension AudioPlayerService {
         if let skippedSourceID { await announceSkippedUnreachableSource(skippedSourceID) }
     }
 
-    /// `keepsContinuation` is for callers that rebuild the current queue (for
-    /// example without one removed song): the songs still owed from a large
-    /// request keep flowing in after it.
-    func setQueue(_ songs: [Song], startAt index: Int = 0, keepsContinuation: Bool = false) {
+    /// 重建当前队列时，`keepsContinuation` 保留大队列尚未接上的后续歌曲。
+    func setQueue(_ songs: [Song], startAt index: Int = 0, keepsContinuation: Bool = false,
+                  songRadio: SongRadioSnapshot? = nil) {
         guard !songs.isEmpty else {
             clearQueue()
             return
@@ -2189,10 +2190,9 @@ extension AudioPlayerService {
         installQueue(
             songs,
             startAt: selectedIndex,
-            transition: decision == .preserveCurrentTransport
-                ? .preserveCurrentTransport
-                : .prepareNewSelection,
-            keepsContinuation: keepsContinuation
+            transition: decision == .preserveCurrentTransport ? .preserveCurrentTransport : .prepareNewSelection,
+            keepsContinuation: keepsContinuation,
+            songRadio: songRadio
         )
     }
 
@@ -2203,7 +2203,8 @@ extension AudioPlayerService {
         startAt requestedIndex: Int,
         transition: QueueReplacementTransition,
         keepsContinuation: Bool = false,
-        preparedContinuation: QueueContinuation? = nil
+        preparedContinuation: QueueContinuation? = nil,
+        songRadio: SongRadioSnapshot? = nil
     ) {
         // 整库请求的 id 在映射文件里:比较、记下这张请求时都不读成数组。
         let requested = preparedContinuation.map(QueueRequestedSongs.continuation) ?? .ids(requestedSongs.map(\.id))
@@ -2259,6 +2260,7 @@ extension AudioPlayerService {
             let id = offset == index ? preservedEntryID : reusableEntryIDs[song.id]?.popLast()
             return QueueEntry(song: song, id: id ?? UUID())
         }
+        installSongRadio(songRadio)
         if keepsContinuation, !autoContinuationEntryIDs.isEmpty {
             autoContinuationEntryIDs.formIntersection(queueEntries.map(\.id))
         }
@@ -2270,13 +2272,10 @@ extension AudioPlayerService {
         let firstTitle = queueEntries.first?.song.title ?? "-"
         let lastTitle = queueEntries.last?.song.title ?? "-"
         plog("🎶 setQueue count=\(songs.count) startIndex=\(currentIndex) current='\(currentTitle)' first='\(firstTitle)' last='\(lastTitle)'")
-        // Drop any pre-built next round — the queue itself changed, so
-        // prior shuffle plans (and their indices into the old queue)
-        // are stale and would index out-of-bounds on wrap.
-        // A book plays in reading order; music gets its own shuffle and
-        // repeat back when it replaces a book.
+        // 有声书保持章节顺序，切回音乐恢复随机和循环。旧队列的随机索引不能沿用。
         if !isInstallingMedleyQueue {
             applyListeningPlayMode(forQueueStartingWith: queueEntries[currentIndex].song)
+            if !keepsContinuation, songRadio != nil, shuffleEnabled { shuffleEnabled = false }
         }
         pendingNextShuffleIndices = nil
         if shuffleEnabled { rebuildShuffleOrder() }
@@ -2594,6 +2593,7 @@ extension AudioPlayerService {
             }
         }
 
+        let retainedRadio = songRadioSnapshot?.retaining(plan.retainedIndices)
         switch effectiveAction {
         case .unchanged:
             return
@@ -2602,7 +2602,7 @@ extension AudioPlayerService {
                 remembersMusicQueue = false
                 clearQueue()
             } else {
-                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true)
+                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true, songRadio: retainedRadio)
             }
         case let .playReplacement(startAt):
             guard retainedSongs.indices.contains(startAt) else {
@@ -2612,14 +2612,14 @@ extension AudioPlayerService {
                 return
             }
             if isPlaybackActive {
-                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true)
+                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true, songRadio: retainedRadio)
                 await play(song: retainedSongs[startAt])
             } else {
                 let wasRemembering = remembersMusicQueue
                 remembersMusicQueue = false
                 stop()
                 remembersMusicQueue = wasRemembering && retainedSongs.count > 1
-                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true)
+                setQueue(retainedSongs, startAt: startAt, keepsContinuation: true, songRadio: retainedRadio)
                 stagePausedHandoff(song: retainedSongs[startAt], at: 0)
                 persistPlaybackSession()
             }

@@ -8527,6 +8527,14 @@
 "song_radio_building" = "Creando radio de la canción…";
 "song_radio_started_format" = "Radio iniciada · %d a continuación";
 "song_radio_no_matches" = "No se encontraron más canciones similares";
+"song_radio_source" = "Fuente de la radio del tema";
+"song_radio_source_automatic" = "Automática";
+"song_radio_source_server_only" = "Solo el servidor";
+"song_radio_source_server_first" = "Servidor primero";
+"song_radio_use_lastfm" = "Usar Last.fm en la radio del tema";
+"song_radio_origin_server" = "Servidor";
+"song_radio_origin_local" = "Local";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "Esta fuente de música está desactivada en este dispositivo. Actívala para explorar y reproducir sus canciones.";
 "source_state_unauthorized" = "Requiere autorización";
 "sources_manage_action" = "Administrar fuentes";

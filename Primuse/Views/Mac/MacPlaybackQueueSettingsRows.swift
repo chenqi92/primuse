@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// 设置 › 播放「过渡与无缝」一组里「上一首先回到开头」和「播放列表保持」两行。
+/// 设置 › 播放「过渡与无缝」里的切歌、队列与歌曲电台选项。
 /// 「播放列表保持」在队列面板右上角「⋯」里也有,是同一个开关(`PlaybackSettings.queueKeepsOrder`)。
 struct MacPlaybackQueueSettingsRows: View {
     @Bindable var settings: PlaybackSettingsStore
@@ -21,6 +21,7 @@ struct MacPlaybackQueueSettingsRows: View {
             MacSTToggle(isOn: $settings.queueKeepsOrder)
         }
         .settingsAnchor("playback.queueKeepsOrder")
+        SongRadioSettingsRows()
     }
 }
 #endif

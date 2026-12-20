@@ -8527,6 +8527,14 @@
 "song_radio_building" = "Şarkı Radyosu oluşturuluyor…";
 "song_radio_started_format" = "Şarkı Radyosu başlatıldı · sırada %d şarkı";
 "song_radio_no_matches" = "Başka benzer şarkı bulunamadı";
+"song_radio_source" = "Şarkı Radyosu kaynağı";
+"song_radio_source_automatic" = "Otomatik";
+"song_radio_source_server_only" = "Yalnızca sunucu";
+"song_radio_source_server_first" = "Önce sunucu";
+"song_radio_use_lastfm" = "Şarkı Radyosunda Last.fm kullan";
+"song_radio_origin_server" = "Sunucu";
+"song_radio_origin_local" = "Yerel";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "Bu müzik kaynağı bu aygıtta kapalı. Şarkılarına göz atmak ve çalmak için etkinleştirin.";
 "source_state_unauthorized" = "Yetkilendirme Gerekli";
 "sources_manage_action" = "Kaynakları Yönet";

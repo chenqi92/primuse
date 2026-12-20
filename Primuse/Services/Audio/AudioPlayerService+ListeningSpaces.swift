@@ -217,6 +217,7 @@ extension MusicSessionMemoryStore {
         }
 
         let boundedIndex = min(max(0, startIndex), retainedIDs.count - 1)
+        current.snapshot.songRadio = current.snapshot.songRadio?.retaining(plan.retainedIndices)
         current.snapshot.queueSongIDs = retainedIDs
         current.snapshot.currentIndex = boundedIndex
         current.snapshot.shuffledIndices = []
@@ -474,7 +475,8 @@ extension AudioPlayerService {
             shufflePosition: shuffleEnabled ? (shuffleAnchorPosition ?? shufflePosition) : 0,
             pendingNextShuffleIndices: pendingNextShuffleIndices, repeatMode: repeatMode,
             isAtTrackEnd: isAtTrackEnd, queueContinuationToken: queueContinuation?.token,
-            eachTrackStop: eachTrackStop, remembersMusicQueue: true, queueIdentity: queueIdentity
+            eachTrackStop: eachTrackStop, remembersMusicQueue: true, queueIdentity: queueIdentity,
+            songRadio: songRadioSnapshot
         )
         musicSessionMemoryStore.save(.init(
             snapshot: snapshot, title: song.title, subtitle: song.artistName,
@@ -494,6 +496,7 @@ extension AudioPlayerService {
         }
         rememberCurrentMusicQueue()
         queueIdentity = UUID()
+        installedSongRadio = nil
         remembersMusicQueue = false
     }
 
@@ -650,7 +653,7 @@ extension AudioPlayerService {
         isRestoringPlaybackSession = true
         musicSessionMemoryStore.clear()
         stop()
-        setQueue(songs, startAt: plan.currentIndex, keepsContinuation: true)
+        setQueue(songs, startAt: plan.currentIndex, keepsContinuation: true, songRadio: plan.songRadio)
         setQueueContinuation(continuation)
         repeatBehavior = RepeatBehavior(repeatMode: plan.repeatMode, eachTrackStop: plan.eachTrackStop)
         shuffleEnabled = plan.shuffleEnabled
@@ -900,7 +903,8 @@ extension AudioPlayerService {
                 shufflePosition: shuffleEnabled ? (shuffleAnchorPosition ?? shufflePosition) : 0,
                 pendingNextShuffleIndices: pendingNextShuffleIndices, repeatMode: repeatMode,
                 isAtTrackEnd: isAtTrackEnd, queueContinuationToken: queueContinuation?.token,
-                eachTrackStop: eachTrackStop, remembersMusicQueue: remembersMusicQueue, queueIdentity: queueIdentity
+                eachTrackStop: eachTrackStop, remembersMusicQueue: remembersMusicQueue, queueIdentity: queueIdentity,
+                songRadio: songRadioSnapshot
             )
             try await queueBookmarkStore.save(.init(
                 snapshot: snapshot, title: song.title, subtitle: song.artistName,

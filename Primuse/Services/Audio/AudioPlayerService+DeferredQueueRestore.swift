@@ -421,6 +421,7 @@ extension AudioPlayerService {
         defer { isRestoringPlaybackSession = wasRestoring }
 
         queueEntries = mergedEntries
+        installSongRadio(fullPlan.songRadio)
         currentIndex = resolvedCurrentIndex
         shuffledIndices = fullPlan.shuffledIndices
         shufflePosition = resolvedShufflePosition
@@ -546,7 +547,8 @@ extension AudioPlayerService {
             podcastQueue: nil,
             eachTrackStop: snapshot.eachTrackStop,
             remembersMusicQueue: snapshot.remembersMusicQueue ?? (snapshot.queueSongIDs.count > 1),
-            queueIdentity: snapshot.queueIdentity
+            queueIdentity: snapshot.queueIdentity,
+            songRadio: snapshot.songRadio?.remapped(oldToCompact)
         )
         return (compactSnapshot, compactOriginalSlots)
     }

@@ -205,7 +205,7 @@ extension AudioPlayerService {
     /// into the library, and chapters are never shuffled in among songs.
     @discardableResult
     func extendExhaustedShuffleFromLibrary() -> Bool {
-        guard shuffleEnabled,
+        guard shuffleEnabled, installedSongRadio?.source != .serverOnly,
               repeatMode != .one,
               ShuffleLibraryContinuationPolicy.continuesFromLibrary(currentSpace: currentListeningSpace),
               nextSongInQueue() == nil,
@@ -231,7 +231,7 @@ extension AudioPlayerService {
 
     @discardableResult
     func extendExhaustedShuffleHoldingTheSongModel() async -> Bool {
-        guard shuffleEnabled,
+        guard shuffleEnabled, installedSongRadio?.source != .serverOnly,
               repeatMode != .one,
               ShuffleLibraryContinuationPolicy.continuesFromLibrary(currentSpace: currentListeningSpace),
               nextSongInQueue() == nil,

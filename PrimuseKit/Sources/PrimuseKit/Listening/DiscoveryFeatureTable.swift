@@ -174,6 +174,33 @@ public final class DiscoveryFeatureTable: @unchecked Sendable {
         )
     }
 
+    /// 电台不为至少五位艺人共用的专辑或文件夹加分。分开判断专辑名和 ID，
+    /// 避免不同艺人的同名专辑影响同一张唱片内的推荐。
+    public func radioSeedFeature(for song: Song) -> DiscoveryFeature {
+        let seed = feature(for: song)
+        func specificKey(_ key: Int32, in column: DiscoveryInt32Column, sameSource: Bool = false) -> Int32 {
+            guard key >= 0 else { return key }
+            var artists = Set<Int32>()
+            for position in column.indices where column[position] == key {
+                if sameSource && source[position] != seed.source { continue }
+                let name = artistName[position]
+                let artist = name >= 0 ? name : artistID[position]
+                guard artist >= 0 else { continue }
+                artists.insert(artist)
+                if artists.count >= 5 { return Self.noKey }
+            }
+            return key
+        }
+        return DiscoveryFeature(
+            id: seed.id,
+            albumID: specificKey(seed.albumID, in: albumID),
+            albumTitle: specificKey(seed.albumTitle, in: albumTitle),
+            artistID: seed.artistID, artistName: seed.artistName, genre: seed.genre,
+            folder: specificKey(seed.folder, in: folder, sameSource: true),
+            source: seed.source, year: seed.year, duration: seed.duration
+        )
+    }
+
     private static func keysMatch(_ lhs: Int32, _ rhs: Int32) -> Bool {
         lhs >= 0 && lhs == rhs
     }

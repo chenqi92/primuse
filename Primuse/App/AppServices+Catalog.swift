@@ -341,12 +341,8 @@ extension AppServices {
         bridge.playSongRadio = { [self] in
             guard let seed = siriMusicSeedSong else { return nil }
             await awaitLibraryForIntent()
-            guard let radio = await MusicDiscoveryEngine.songRadioAnswer(from: seed, in: library, limit: 48, within: .seconds(6)) else {
-                plog("🎙️ Siri song radio: catalog cannot answer in time; cannot answer now")
-                return nil
-            }
-            let queue = radio.map(\.song)
-            guard startIntentQueue(queue) != nil else { return nil }
+            guard let radio = await SongRadioBuilder.intentQueue(from: seed, in: library) else { return nil }
+            Task { @MainActor [playerService] in await radio.play(on: playerService) }
             return String(
                 format: String(localized: "intent_playing_similar_format"),
                 seed.title

@@ -178,6 +178,70 @@ final class PlaybackSessionShuffleRestoreTests: XCTestCase {
         XCTAssertFalse(relaunched.isPlaying)
     }
 
+    func testServerRadioDoesNotExtendAtEndAndReusingEntriesForOrdinaryPlaybackClearsOrigins() async throws {
+        let catalog = songs(12)
+        let player = try await makePlayer(librarySongs: catalog, sessionDirectory: makeSessionDirectory())
+        let radio = SongRadioContext(source: .serverOnly, origins: [catalog[1].id: .server])
+        player.playbackSettings.autoContinueSimilarEnabled = true
+        player.currentSong = catalog[0]
+        player.isLoading = true
+        await player.play(queue: [catalog[0], catalog[1]], songRadio: radio)
+        player.repeatMode = .off
+        player.shuffleEnabled = false
+        XCTAssertNil(player.songRadioOrigin(for: try XCTUnwrap(player.queueEntries.first)))
+        let last = try XCTUnwrap(player.queueEntries.last)
+        XCTAssertEqual(player.songRadioOrigin(for: last), .server)
+        advance(player, steps: 1)
+        XCTAssertNil(player.nextSongInQueue())
+        await player.awaitAutoContinuationAtQueueEnd()
+        XCTAssertEqual(player.queueCount, 2)
+        turnShuffleOn(player)
+        advance(player, steps: 1)
+        XCTAssertNil(player.nextSongInQueue())
+        let extended = await player.extendExhaustedShuffleHoldingTheSongModel()
+        XCTAssertFalse(extended)
+        XCTAssertEqual(player.queueCount, 2)
+
+        player.shuffleEnabled = false
+        player.setQueue([catalog[0], catalog[1]])
+        XCTAssertEqual(player.queueEntries.last?.id, last.id)
+        XCTAssertNil(player.songRadioOrigin(for: try XCTUnwrap(player.queueEntries.last)))
+        advance(player, steps: 1)
+        XCTAssertEqual(player.autoContinuationDecision, .similarSongs)
+        player.isLoading = false
+    }
+
+    func testRadioRestoresOriginsByOccurrenceAcrossDeferredQueueAndMissingTracks() async throws {
+        let catalog = songs(48)
+        let directory = try makeSessionDirectory()
+        let player = try await makePlayer(librarySongs: catalog, sessionDirectory: directory)
+        let context = SongRadioContext(source: .serverOnly, origins: Dictionary(
+            uniqueKeysWithValues: catalog.dropFirst().map { ($0.id, SongRadioOrigin.server) }
+        ))
+        player.currentSong = catalog[0]
+        player.isLoading = true
+        await player.play(queue: catalog, songRadio: context)
+        player.isLoading = false
+        player.shuffleEnabled = false
+        player.repeatMode = .off
+        player.appendToQueue([catalog[1]])
+        XCTAssertNil(player.songRadioOrigin(for: try XCTUnwrap(player.queueEntries.last)))
+        player.persistPlaybackSession(flushImmediately: true)
+
+        var available = catalog
+        available.remove(at: 4)
+        let reopened = try await makePlayer(librarySongs: available, sessionDirectory: directory)
+        await reopened.restorePlaybackSessionIfAvailable(startupSourceIDs: ["local-source"])
+        XCTAssertEqual(reopened.queue.map(\.id), available.map(\.id) + [catalog[1].id])
+        XCTAssertNil(reopened.songRadioOrigin(for: try XCTUnwrap(reopened.queueEntries.first)))
+        for entry in reopened.queueEntries.dropFirst().dropLast() {
+            XCTAssertEqual(reopened.songRadioOrigin(for: entry), .server)
+        }
+        XCTAssertNil(reopened.songRadioOrigin(for: try XCTUnwrap(reopened.queueEntries.last)))
+        advance(reopened, steps: max(0, reopened.queueCount - 1))
+        XCTAssertEqual(reopened.autoContinuationDecision, .none)
+    }
+
     func testShuffledLargeQueueRestoresItsWindowContinuationAndOrder() async throws {
         let request = songs(2_000)
         let directory = try makeSessionDirectory()

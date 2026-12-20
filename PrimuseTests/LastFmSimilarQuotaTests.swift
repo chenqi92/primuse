@@ -678,3 +678,150 @@ private final class SimilarProtocol: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() { }
 }
+
+@MainActor
+final class SongRadioBuilderTests: XCTestCase {
+    private static func song(_ id: String) -> Song {
+        Song(id: id, title: id, albumTitle: "Compilation", artistName: "Artist",
+             duration: 180, fileFormat: .mp3, filePath: "\(id).mp3", sourceID: "server")
+    }
+
+    func testFortyEightServerSongsKeepOrderAndBypassEveryOtherProvider() async throws {
+        let recommendations = (1...48).map { Self.song("song-\($0)") }
+        for source in [SongRadioSource.serverOnly, .serverFirst] {
+            let queue = await SongRadioBuilder.build(
+                from: Self.song("seed"), source: source, limit: 48, usesLastFm: true,
+                server: { recommendations },
+                lastFm: { XCTFail("Last.fm should not be queried"); return .init() },
+                local: { XCTFail("The local catalog should not be ranked"); return [] },
+                lookup: { _ in XCTFail("Unexpected lookup"); return nil }, eligible: { _ in true }
+            )
+            let radio = try XCTUnwrap(queue)
+            XCTAssertEqual(radio.songs.map(\.id), ["seed"] + recommendations.map(\.id))
+            XCTAssertEqual(radio.context.source, source)
+            XCTAssertNil(radio.context.origins["seed"])
+            XCTAssertEqual(radio.context.origins.count, 48)
+            XCTAssertTrue(radio.context.origins.values.allSatisfy { $0 == .server })
+        }
+    }
+
+    func testServerOnlyNeverPadsShortOrEmptyResponses() async {
+        for ids in [[], ["seed", "a", "a", "disliked", "b", "offline"]] {
+            let queue = await SongRadioBuilder.build(
+                from: Self.song("seed"), source: .serverOnly, limit: 48, usesLastFm: true,
+                server: { ids.map { Self.song($0) } },
+                lastFm: { XCTFail("Unexpected fallback"); return .init() },
+                local: { XCTFail("Unexpected fallback"); return [] },
+                lookup: { _ in nil }, eligible: { !["disliked", "offline"].contains($0.id) }
+            )
+            XCTAssertEqual(queue?.songs.map(\.id), ids.isEmpty ? nil : ["seed", "a", "b"])
+        }
+    }
+
+    func testServerFirstOnlyFillsTheMissingPlayableSlots() async throws {
+        let queue = await SongRadioBuilder.build(
+            from: Self.song("seed"), source: .serverFirst, limit: 4, usesLastFm: true,
+            server: { ["a", "a", "blocked", "b"].map { Self.song($0) } },
+            lastFm: { .init(trackSongIDs: ["a", "missing", "c"], artistSongIDs: ["e"]) },
+            local: { [Self.song("b"), Self.song("d")] },
+            lookup: { $0 == "missing" ? nil : Self.song($0) }, eligible: { $0.id != "blocked" }
+        )
+        let radio = try XCTUnwrap(queue)
+        XCTAssertEqual(radio.songs.map(\.id), ["seed", "a", "b", "c", "d"])
+        XCTAssertEqual(radio.context.origins, ["a": .server, "b": .server, "c": .lastFm, "d": .local])
+    }
+
+    func testDisablingLastFmStillAllowsLocalRecommendations() async {
+        for mode in [SongRadioSource.automatic, .serverFirst] {
+            let queue = await SongRadioBuilder.build(
+                from: Self.song("seed"), source: mode, limit: 48, usesLastFm: false,
+                server: { [] }, lastFm: { XCTFail("Last.fm was disabled"); return .init() },
+                local: { [Self.song("a"), Self.song("b")] }, lookup: { _ in nil }, eligible: { _ in true }
+            )
+            XCTAssertEqual(queue?.songs.map(\.id), ["seed", "a", "b"])
+            XCTAssertEqual(queue?.context.origins, ["a": .local, "b": .local])
+        }
+    }
+
+    func testAutomaticInterleavesAllChannelsAndAttributesSharedSongsToThePickingChannel() async throws {
+        let queue = await SongRadioBuilder.build(
+            from: Self.song("seed"), source: .automatic, limit: 5, usesLastFm: true,
+            server: { [Self.song("a"), Self.song("shared"), Self.song("extra")] },
+            lastFm: { .init(trackSongIDs: ["shared"], artistSongIDs: ["artist"]) },
+            local: { [Self.song("local")] },
+            lookup: { Self.song($0) }, eligible: { _ in true }
+        )
+        let radio = try XCTUnwrap(queue)
+        XCTAssertEqual(radio.songs.map(\.id), ["seed", "a", "shared", "local", "artist"])
+        XCTAssertEqual(radio.context.origins, ["a": .server, "shared": .lastFm, "local": .local, "artist": .lastFm])
+    }
+}
+
+extension SongRadioBuilderTests {
+    func testNavidromeRadioFollowsServerOrderInsteadOfCatalogOrder() async throws {
+        let host = "radio-\(UUID().uuidString.lowercased()).invalid"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: host))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(host)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SongRadioNavidromeProtocol.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            defaults.removePersistentDomain(forName: host)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let connector = SubsonicSource(
+            sourceID: host, sourceType: .navidrome, host: host, port: nil, useSsl: true,
+            basePath: nil, username: "fixture", password: "fixture", session: session
+        )
+        let source = MusicSource(id: host, name: "Fixture", type: .navidrome, host: host)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let library = MusicLibrary(storageDirectory: directory, catalogMirroring: .automatic)
+        let songs = (0...49).map { i in
+            Song(id: "local-\(i)", title: "Track \(i)", albumTitle: "Compilation", artistName: "Artist",
+                 duration: 180, fileFormat: .mp3, filePath: "/songs/remote-\(i).mp3", sourceID: host)
+        }
+        library.addSongs(songs, affectedSourceIDs: [host])
+        await library.waitForPendingIndex()
+
+        for mode in [SongRadioSource.serverOnly, .serverFirst] {
+            defaults.set(mode.rawValue, forKey: SongRadioSource.defaultsKey)
+            let result = await SongRadioBuilder.queue(from: songs[0], in: library, manager: manager, defaults: defaults)
+            let radio = try XCTUnwrap(result)
+            XCTAssertEqual(radio.songs.map(\.id), ["local-0"] + (1...48).reversed().map { "local-\($0)" })
+            XCTAssertEqual(radio.context.source, mode)
+            XCTAssertEqual(radio.context.origins.count, 48)
+            XCTAssertTrue(radio.context.origins.values.allSatisfy { $0 == .server })
+        }
+    }
+}
+
+private final class SongRadioNavidromeProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let body: String
+        switch url.path {
+        case "/rest/ping.view":
+            body = #"{"status":"ok","type":"navidrome","openSubsonic":true}"#
+        case "/rest/getSimilarSongs2.view":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertTrue(query.contains(.init(name: "id", value: "remote-0")))
+            XCTAssertTrue(query.contains(.init(name: "count", value: "48")))
+            let songs = (1...48).reversed().map { #"{"id":"remote-\#($0)"}"# }.joined(separator: ",")
+            body = #"{"status":"ok","similarSongs2":{"song":[\#(songs)]}}"#
+        default:
+            XCTFail("Unexpected radio endpoint \(url.path)")
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"subsonic-response":\#(body)}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

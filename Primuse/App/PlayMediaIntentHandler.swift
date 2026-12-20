@@ -109,7 +109,7 @@ final class PlayMediaIntentHandler: NSObject,
             Self.applyPlaybackOptions(from: intent, to: player, appliesSpeed: target.isSongs)
 
             switch target {
-            case .songs(var queue, let shouldShuffle):
+            case .songs(var queue, let shouldShuffle, let songRadio):
                 guard !queue.isEmpty else {
                     Self.respond(
                         .failureUnknownMediaType,
@@ -143,23 +143,23 @@ final class PlayMediaIntentHandler: NSObject,
                 case .next:
                     if player.currentSong == nil {
                         player.shuffleEnabled = shouldShuffle
-                        Self.startPlayback(queue, with: player)
+                        Self.startPlayback(queue, with: player, songRadio: songRadio)
                     } else {
                         player.insertNextInQueue(queue)
                     }
                 case .later:
                     if player.currentSong == nil {
                         player.shuffleEnabled = shouldShuffle
-                        Self.startPlayback(queue, with: player)
+                        Self.startPlayback(queue, with: player, songRadio: songRadio)
                     } else {
                         player.appendToQueue(queue)
                     }
                 case .unknown, .now:
                     player.shuffleEnabled = shouldShuffle
-                    Self.startPlayback(queue, with: player)
+                    Self.startPlayback(queue, with: player, songRadio: songRadio)
                 @unknown default:
                     player.shuffleEnabled = shouldShuffle
-                    Self.startPlayback(queue, with: player)
+                    Self.startPlayback(queue, with: player, songRadio: songRadio)
                 }
 
                 // `play(song:)` can spend tens of seconds resolving a remote
@@ -1065,12 +1065,8 @@ final class PlayMediaIntentHandler: NSObject,
         }
         guard let seed else { return nil }
 
-        // 歌曲模型不在内存里时在曲库目录建的特征表上算(R1),不装模型;答不了(或超出预算)时不给。
-        let queue = (await MusicDiscoveryEngine.songRadioAnswer(
-            from: seed, in: services.musicLibrary, limit: 48, within: .seconds(6)
-        ) ?? []).map(\.song).filteredPlayable()
-        guard !queue.isEmpty else { return nil }
-        return .songs(queue, shouldShuffle: false)
+        guard let radio = await SongRadioBuilder.intentQueue(from: seed, in: services.musicLibrary) else { return nil }
+        return .songs(radio.songs, shouldShuffle: false, songRadio: radio.context)
     }
 
     @MainActor
@@ -1360,9 +1356,9 @@ final class PlayMediaIntentHandler: NSObject,
     }
 
     @MainActor
-    private static func startPlayback(_ queue: [Song], with player: AudioPlayerService) {
+    private static func startPlayback(_ queue: [Song], with player: AudioPlayerService, songRadio: SongRadioContext?) {
         Task { @MainActor in
-            await player.play(queue: queue, startingAt: 0, caller: "SiriKit")
+            await player.play(queue: queue, startingAt: 0, songRadio: songRadio, caller: "SiriKit")
         }
     }
 
@@ -1399,7 +1395,7 @@ final class PlayMediaIntentHandler: NSObject,
 }
 
 private enum IntentTarget {
-    case songs([Song], shouldShuffle: Bool)
+    case songs([Song], shouldShuffle: Bool, songRadio: SongRadioContext? = nil)
     /// 点名的歌单:只带成员 id,按 id 排队(歌单再大也不物化成歌曲数组)。
     case memberIDs([String], shouldShuffle: Bool)
     /// 「播放音乐」什么都没点名、现在就放:整库在目录上排队,不先物化成歌曲数组。

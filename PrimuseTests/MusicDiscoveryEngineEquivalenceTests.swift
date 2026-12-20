@@ -273,6 +273,20 @@ final class MusicDiscoveryEngineEquivalenceTests: XCTestCase {
         return songs
     }
 
+    func testSongRadioPrefersMatchingGenreOverAnUnrelatedCatchAllAlbum() {
+        let collection = (0..<8).map { index in
+            Song(id: "track-\(index)", title: "Track \(index)", albumID: "collection", albumTitle: "Collection",
+                 artistName: "Artist \(index)", fileFormat: .flac, filePath: "Music/Collection/\(index).flac",
+                 sourceID: "server", genre: index == 0 ? "Jazz" : "Rock")
+        }
+        let match = Song(id: "match", title: "Match", albumTitle: "Studio", artistName: "Another Artist",
+                         fileFormat: .flac, filePath: "Music/Studio/match.flac", sourceID: "server", genre: "Jazz")
+        let radio = MusicDiscoveryEngine.songRadio(
+            from: collection[0], songs: collection + [match], recentMonthIDs: [], fallbacks: [], limit: 5, now: now
+        )
+        XCTAssertEqual(radio.map(\.song.id), [collection[0].id, match.id])
+    }
+
     func testSongRadioDoesNotReplayTheSeedsAlbum() {
         let songs = makeRadioLibrary()
         let seed = songs[0]

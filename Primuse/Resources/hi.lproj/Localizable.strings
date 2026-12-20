@@ -8527,6 +8527,14 @@
 "song_radio_building" = "सॉन्ग रेडियो बनाया जा रहा है…";
 "song_radio_started_format" = "सॉन्ग रेडियो शुरू हुआ · आगे %d गाने";
 "song_radio_no_matches" = "और मिलते-जुलते गाने नहीं मिले";
+"song_radio_source" = "गाना रेडियो का स्रोत";
+"song_radio_source_automatic" = "अपने आप";
+"song_radio_source_server_only" = "सिर्फ़ सर्वर";
+"song_radio_source_server_first" = "पहले सर्वर";
+"song_radio_use_lastfm" = "गाना रेडियो में Last.fm का उपयोग करें";
+"song_radio_origin_server" = "सर्वर";
+"song_radio_origin_local" = "स्थानीय";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "यह संगीत स्रोत इस डिवाइस पर बंद है। इसके गाने देखने और चलाने के लिए इसे सक्षम करें।";
 "source_state_unauthorized" = "अनुमति आवश्यक";
 "sources_manage_action" = "स्रोत प्रबंधित करें";

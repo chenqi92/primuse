@@ -1,6 +1,29 @@
 import SwiftUI
 import PrimuseKit
 
+extension SongRadioBuilder {
+    static func queueForPlayback(from seed: Song, in library: MusicLibrary) async -> SongRadioQueue? {
+        let radio = await queue(from: seed, in: library)
+        if radio == nil, !Task.isCancelled {
+            PMToastPresenter.shared.show(.init(
+                key: "songRadio", message: String(localized: "song_radio_no_matches"),
+                systemImage: "dot.radiowaves.left.and.right"
+            ))
+        }
+        return radio
+    }
+}
+
+extension SongRadioOrigin {
+    var queueLabel: String {
+        switch self {
+        case .server: String(localized: "song_radio_origin_server")
+        case .local: String(localized: "song_radio_origin_local")
+        case .lastFm: String(localized: "song_radio_origin_lastfm")
+        }
+    }
+}
+
 struct QueueView: View {
     let player: AudioPlayerService
     /// 嵌在播放页分栏的右栏里(iPhone Duo 内屏):不套导航栈、不带导航栏按钮 ——
@@ -523,7 +546,8 @@ struct QueueView: View {
         let showsStopPoint = offersStopPoint && player.supportsEachTrackStop
         let stopsHere = player.stopsAfterQueueEntry(entry.id)
         let isDropTarget = dropTarget == reorderID && reorderID != nil
-        let accessibilityLabel = [ordinal.formatted(), song.title, library.artistDisplayName(for: song)]
+        let origin = player.songRadioOrigin(for: entry)?.queueLabel
+        let accessibilityLabel = [ordinal.formatted(), song.title, library.artistDisplayName(for: song), origin]
             .compactMap { value in
                 guard let value, !value.isEmpty else { return nil }
                 return value
@@ -561,6 +585,11 @@ struct QueueView: View {
                         .font(.subheadline.weight(isPlaying ? .semibold : .regular))
                         .foregroundStyle(isPlaying ? Color.accentColor : Color.primary)
                         .lineLimit(1)
+                    if let origin {
+                        Text(verbatim: origin)
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1).layoutPriority(1)
+                    }
                 }
                 if unreachable || restriction != nil {
                     // Playback steps over this entry until its source answers

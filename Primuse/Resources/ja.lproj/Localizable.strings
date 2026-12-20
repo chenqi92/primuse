@@ -8622,6 +8622,14 @@
 "song_radio_building" = "ソングラジオを作成中…";
 "song_radio_started_format" = "ソングラジオを開始 · 次は %d 曲";
 "song_radio_no_matches" = "類似する曲がこれ以上見つかりませんでした";
+"song_radio_source" = "曲のラジオのソース";
+"song_radio_source_automatic" = "自動";
+"song_radio_source_server_only" = "サーバーのみ";
+"song_radio_source_server_first" = "サーバー優先";
+"song_radio_use_lastfm" = "曲のラジオでLast.fmを使用";
+"song_radio_origin_server" = "サーバー";
+"song_radio_origin_local" = "ローカル";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "この音楽ソースはこのデバイスでオフになっています。有効にすると曲を閲覧・再生できます。";
 "source_state_unauthorized" = "認証が必要";
 "sources_manage_action" = "ソースを管理";

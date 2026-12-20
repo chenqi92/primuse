@@ -1,6 +1,55 @@
 import Foundation
 import PrimuseKit
 
+/// 同一首歌可以手动再加一次。播放时按队列项识别，存盘才换成队列位置。
+struct InstalledSongRadio {
+    let source: SongRadioSource
+    let origins: [UUID: SongRadioOrigin]
+}
+
+extension SongRadioSnapshot {
+    init(context: SongRadioContext, songs: [Song]) {
+        var origins: [Int: SongRadioOrigin] = [:]
+        for (index, song) in songs.enumerated() {
+            if let origin = context.origins[song.id] { origins[index] = origin }
+        }
+        self.init(source: context.source, origins: origins)
+    }
+
+    func retaining(_ indices: [Int]) -> Self {
+        var remapped: [Int: SongRadioOrigin] = [:]
+        for (index, previous) in indices.enumerated() {
+            if let origin = origins[previous] { remapped[index] = origin }
+        }
+        return Self(source: source, origins: remapped)
+    }
+}
+
+extension AudioPlayerService {
+    func songRadioOrigin(for entry: QueueEntry) -> SongRadioOrigin? {
+        installedSongRadio?.origins[entry.id]
+    }
+
+    func installSongRadio(_ snapshot: SongRadioSnapshot?) {
+        installedSongRadio = snapshot.map { radio in
+            var origins: [UUID: SongRadioOrigin] = [:]
+            for (index, origin) in radio.origins where queueEntries.indices.contains(index) {
+                origins[queueEntries[index].id] = origin
+            }
+            return InstalledSongRadio(source: radio.source, origins: origins)
+        }
+    }
+
+    var songRadioSnapshot: SongRadioSnapshot? {
+        guard let installedSongRadio else { return nil }
+        var origins: [Int: SongRadioOrigin] = [:]
+        for (index, entry) in queueEntries.enumerated() {
+            if let origin = installedSongRadio.origins[entry.id] { origins[index] = origin }
+        }
+        return SongRadioSnapshot(source: installedSongRadio.source, origins: origins)
+    }
+}
+
 /// "Keep playing similar songs" (#166). Once the song that is playing is the
 /// last one of a music queue, songs like the queue's last few are worked out
 /// off the main actor and appended, so they already sit in Up Next — and in
@@ -20,7 +69,7 @@ extension AudioPlayerService {
     /// queue entry rather than `currentSong`, which lags behind a queue that
     /// was just installed and whose first song is still loading.
     var autoContinuationDecision: QueueContinuationPolicy.Decision {
-        guard queueEntries.indices.contains(currentIndex) else { return .none }
+        guard installedSongRadio?.source != .serverOnly, queueEntries.indices.contains(currentIndex) else { return .none }
         let song = queueEntries[currentIndex].song
         guard !isDLNACast(song) else { return .none }
         return QueueContinuationPolicy.decision(
@@ -153,6 +202,7 @@ extension AudioPlayerService {
     /// title + artist (multi-source / multi-edition duplicates) — are left out.
     @discardableResult
     func appendAutoContinuation(songs: [Song]) -> Bool {
+        guard installedSongRadio?.source != .serverOnly else { return false }
         let queuedIDs = Set(queueEntries.map(\.song.id))
         var seenSongKeys = Set(queueEntries.compactMap { Self.autoContinuationSongKey(for: $0.song) })
         var seenIDs = Set<String>()

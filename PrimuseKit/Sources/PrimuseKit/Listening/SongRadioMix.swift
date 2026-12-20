@@ -1,5 +1,52 @@
 import Foundation
 
+public enum SongRadioSource: String, Codable, CaseIterable, Sendable {
+    case automatic, serverOnly, serverFirst
+
+    public static let defaultsKey = "primuse.songRadio.source"
+    public static let lastFmEnabledKey = "primuse.songRadio.lastFmEnabled"
+
+    public static func preference(in defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? .automatic
+    }
+
+    public static func lastFmEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: lastFmEnabledKey) as? Bool ?? true
+    }
+}
+
+public enum SongRadioOrigin: String, Codable, Sendable {
+    case server, lastFm, local
+}
+
+/// 建台时每首歌只出现一次，起始歌曲没有推荐来源。
+public struct SongRadioContext: Codable, Equatable, Sendable {
+    public let source: SongRadioSource
+    public let origins: [String: SongRadioOrigin]
+
+    public init(source: SongRadioSource, origins: [String: SongRadioOrigin]) {
+        self.source = source
+        self.origins = origins
+    }
+}
+
+/// 保存队列时用位置区分同一首歌的多次入队。
+public struct SongRadioSnapshot: Codable, Equatable, Sendable {
+    public let source: SongRadioSource
+    public let origins: [Int: SongRadioOrigin]
+
+    public init(source: SongRadioSource, origins: [Int: SongRadioOrigin]) {
+        self.source = source
+        self.origins = origins
+    }
+
+    public func remapped(_ oldToNew: [Int: Int]) -> Self {
+        Self(source: source, origins: Dictionary(uniqueKeysWithValues: origins.compactMap { old, origin in
+            oldToNew[old].map { ($0, origin) }
+        }))
+    }
+}
+
 /// 「歌曲电台」「相似歌曲」的出歌顺序。
 ///
 /// 几路候选(Last.fm 相似歌曲、Last.fm 相似艺人在曲库里的歌、本地按标签算的相似度)
@@ -34,6 +81,7 @@ public enum SongRadioMixPolicy {
     ///   - sources: 各路候选,每一路从最像到最不像。轮流各取一首。
     ///   - fallback: 各路都取完还不够时按顺序补的歌(比如每日推荐)。
     ///   - album / artist: 一首歌所属的专辑、艺人;nil 表示不限量。
+    ///   - onCandidate: 轮流取歌时首次选中该候选的通道，包含因限量暂缓的歌。
     /// - Returns: 不含种子的歌曲 id,按播放顺序。限量之后仍不够 `limit` 时,
     ///   用被限量挡下的歌补齐,曲库里只有一两位艺人时电台也不会早早停下。
     public static func compose(
@@ -44,7 +92,8 @@ public enum SongRadioMixPolicy {
         limit: Int,
         limits: Limits = .radio,
         album: (String) -> String?,
-        artist: (String) -> String?
+        artist: (String) -> String?,
+        onCandidate: (String, Int) -> Void = { _, _ in }
     ) -> [String] {
         guard limit > 0 else { return [] }
         var seen = excluded
@@ -83,6 +132,7 @@ public enum SongRadioMixPolicy {
                     let id = list[cursors[index]]
                     cursors[index] += 1
                     guard !id.isEmpty, seen.insert(id).inserted else { continue }
+                    onCandidate(id, index)
                     if admit(id) {
                         progressed = true
                         break

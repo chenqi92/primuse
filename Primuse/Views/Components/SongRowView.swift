@@ -931,10 +931,8 @@ struct SongRowView: View {
                 Button {
                     let seed = song
                     Task { @MainActor in
-                        let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
-                        guard !queue.isEmpty else { return }
-                        player.shuffleEnabled = false
-                        await player.play(queue: queue, startingAt: 0)
+                        let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
+                        await radio?.play(on: player)
                     }
                 } label: {
                     Label(String(localized: "start_song_radio"), systemImage: "dot.radiowaves.left.and.right")
@@ -2041,17 +2039,13 @@ struct SimilarSongsSheet: View {
     private func startSongRadio() {
         guard !isBuildingRadio else { return }
         isBuildingRadio = true
-        // 本地那一路是 @MainActor 的全库扫描, 没法搬离主线程; 先 yield
-        // 让按钮 loading 态上屏, 万首库上点这个按钮才不会像彻底卡死。
         Task { @MainActor in
             await Task.yield()
-            // 本地那一路:放掉了在曲库目录建的特征表上算,目录答不了才占用模型(都在 `SongRadioBuilder` 里,R1)。
-            let queue = await SongRadioBuilder.queue(from: seed, in: library, limit: 48).filteredPlayable()
+            let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
             isBuildingRadio = false
-            guard !queue.isEmpty else { return }
-            player.shuffleEnabled = false
+            guard let radio else { return }
             dismiss()
-            await player.play(queue: queue, startingAt: 0)
+            await radio.play(on: player)
         }
     }
 

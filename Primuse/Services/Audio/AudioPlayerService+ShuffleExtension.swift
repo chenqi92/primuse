@@ -337,7 +337,7 @@ extension AudioPlayerService {
     /// 把续进来的那一段接到队列末尾, 只让这些新歌组成下一轮随机(`extendExhaustedShuffleFromLibrary` 与目录那条路共用)。
     /// 一首都没有时什么也不动。
     func appendShuffleExtension(_ additions: [Song]) -> Bool {
-        guard !additions.isEmpty else { return false }
+        guard installedSongRadio?.source != .serverOnly, !additions.isEmpty else { return false }
         let firstNewIndex = queueEntries.count
         invalidatePreparedQueueSuccessor()
         queueEntries.append(contentsOf: additions.map { QueueEntry(song: $0) })

@@ -2275,12 +2275,11 @@ enum MusicDiscoveryEngine {
 
     /// 几路候选按专辑、艺人限量后轮流出歌(`SongRadioMixPolicy`),不含种子。
     static func mixed(
-        seed: Song,
-        sources: [[MusicDiscoveryResult]],
+        seed: Song, sources: [[MusicDiscoveryResult]],
         fallback: [MusicDiscoveryResult] = [],
         excluding excluded: Set<String> = [],
-        limit: Int,
-        limits: SongRadioMixPolicy.Limits
+        limit: Int, limits: SongRadioMixPolicy.Limits,
+        onCandidate: (String, Int) -> Void = { _, _ in }
     ) -> [MusicDiscoveryResult] {
         var resultsByID: [String: MusicDiscoveryResult] = [:]
         var groups: [String: RadioGroups] = [seed.id: RadioGroups(seed)]
@@ -2296,7 +2295,8 @@ enum MusicDiscoveryEngine {
             limit: limit,
             limits: limits,
             album: { groups[$0]?.album },
-            artist: { groups[$0]?.artist }
+            artist: { groups[$0]?.artist },
+            onCandidate: onCandidate
         )
         return ids.compactMap { resultsByID[$0] }
     }

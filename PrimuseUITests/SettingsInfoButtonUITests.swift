@@ -2,6 +2,42 @@ import XCTest
 
 @MainActor
 final class SettingsInfoButtonUITests: XCTestCase {
+    func testSongRadioSourceKeepsLastFmPreferenceAcrossServerOnlyMode() {
+        continueAfterFailure = false
+        let app = settingsApp("playback.songRadioSource")
+        app.launch()
+        defer { app.terminate() }
+        let picker = app.buttons["playback.songRadioSource"].firstMatch
+        let toggle = app.switches["playback.songRadioLastFm"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 30))
+        let initial = ["仅服务器", "服务器优先"].first { title in
+            picker.label.contains(title) || (picker.value as? String)?.contains(title) == true
+        } ?? "自动"
+        func select(_ title: String) {
+            picker.tap()
+            let option = app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+        if initial != "自动" { select("自动") }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let initialValue = toggle.value as? String
+        let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        if initialValue == "1" { control.tap() }
+        XCTAssertEqual(toggle.value as? String, "0")
+        select("仅服务器")
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+        attach(app, "song-radio-server-only")
+        select("服务器优先")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        attach(app, "song-radio-server-first")
+        if initialValue == "1" { control.tap() }
+        XCTAssertEqual(toggle.value as? String, initialValue)
+        select(initial)
+        XCTAssertTrue(picker.label.contains(initial) || (picker.value as? String)?.contains(initial) == true)
+    }
+
     func testPrimuseAIDismissingPrivacyPolicyDoesNotGrantConsent() {
         continueAfterFailure = false
         let app = settingsApp("intelligence.primusePrivacy")

@@ -279,7 +279,7 @@ extension MusicDiscoveryEngine {
         from seed: Song, index: FeatureIndex, recentMonthIDs: Set<String>, excluding excluded: Set<String>,
         limit: Int, now: Date
     ) -> [Candidate] {
-        let seedFeature = index.feature(for: seed)
+        let seedFeature = index.radioSeedFeature(for: seed)
         let day = dailyNoiseDay(now)
         // 限量会挡下一部分,多留几倍再交给限量去挑。
         let keep = (limit - 1) * 4

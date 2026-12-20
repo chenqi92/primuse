@@ -8621,6 +8621,14 @@
 "song_radio_building" = "Song-Radio wird erstellt…";
 "song_radio_started_format" = "Song-Radio gestartet · %d Titel als Nächstes";
 "song_radio_no_matches" = "Keine weiteren ähnlichen Titel gefunden";
+"song_radio_source" = "Quelle für Titelradio";
+"song_radio_source_automatic" = "Automatisch";
+"song_radio_source_server_only" = "Nur Server";
+"song_radio_source_server_first" = "Server bevorzugen";
+"song_radio_use_lastfm" = "Last.fm im Titelradio verwenden";
+"song_radio_origin_server" = "Server";
+"song_radio_origin_local" = "Lokal";
+"song_radio_origin_lastfm" = "Last.fm";
 "source_disabled_empty_desc" = "Diese Musikquelle ist auf diesem Gerät deaktiviert. Aktiviere sie, um ihre Titel anzusehen und abzuspielen.";
 "source_state_unauthorized" = "Autorisierung erforderlich";
 "sources_manage_action" = "Quellen verwalten";
