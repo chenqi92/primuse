@@ -17,6 +17,8 @@ import UIKit
 ///   beat-gap silence, blooming smoothly only on genuine dynamic crescendos / drops or orchestral swells.
 /// - **Layer B (HPSS Rhythmic Accents + Short Decay Bodies)**: Kick, punch, snare, bass attack, and
 ///   hi-hat transients paired with `30–80 ms` non-sustained decaying envelopes.
+/// - **Classic style (opt-in)**: The original always-on texture and plain taps through the same tap,
+///   silence gate, resets and driver, without the neural model.
 /// - **Zero overhead when off**: No tap, no worker, no `CHHapticEngine` when disabled or unsupported.
 @MainActor
 @Observable
@@ -258,7 +260,10 @@ extension MusicHapticsEngine {
         runtimeBox.setConfiguration(effective)
         runtimeBox.setAudioOutputDelay(audioEngine?.hapticsOutputDelaySeconds ?? 0)
         runtimeBox.requestReset()
-        neuralPredictor.prepareIfAvailable()
+        // Classic never consults the model; it loads lazily if the listener switches style later.
+        if !configuration.style.usesClassicMapping {
+            neuralPredictor.prepareIfAvailable()
+        }
 
         pipelineGeneration &+= 1
         let generation = pipelineGeneration

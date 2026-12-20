@@ -503,6 +503,14 @@ extension NowPlayingMoreMenuItems {
                 )
             }
 
+            #if os(iOS)
+            if snapshot.hasSong, !snapshot.isSpokenWord, !snapshot.isPodcastEpisode,
+               !snapshot.isAppleMusicMode, snapshot.castingRendererName == nil,
+               snapshot.shows(.musicHaptics), MusicHapticsEngine.isHardwareSupported {
+                NowPlayingMusicHapticsToggle()
+            }
+            #endif
+
             if snapshot.offersPlaybackRateControls, snapshot.shows(.playbackRate) {
                 Picker(selection: $playbackRate) {
                     Text("0.5×").tag(Float(0.5))
@@ -538,3 +546,17 @@ extension NowPlayingMoreMenuItems {
         }
     }
 }
+
+#if os(iOS)
+private struct NowPlayingMusicHapticsToggle: View {
+    @Environment(PlaybackSettingsStore.self) private var playbackSettings
+
+    var body: some View {
+        @Bindable var settings = playbackSettings
+        Toggle(isOn: $settings.musicHapticsEnabled) {
+            Label("music_haptics_title", systemImage: "iphone.radiowaves.left.and.right")
+        }
+        .disabled(settings.outputMode != .effects)
+    }
+}
+#endif

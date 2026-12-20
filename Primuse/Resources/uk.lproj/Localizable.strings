@@ -8574,6 +8574,7 @@
 "music_haptics_style_rhythm_focus" = "Акцент на ритм";
 "music_haptics_style_subtle" = "Делікатний";
 "music_haptics_style_immersive" = "Імерсивний";
+"music_haptics_style_classic" = "Класика";
 "music_haptics_unsupported" = "Музична тактильність не підтримується на цьому пристрої.";
 "lyrics_track_language" = "Мова";
 "lyrics_track_original" = "Оригінал";

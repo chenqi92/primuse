@@ -8669,6 +8669,7 @@
 "music_haptics_style_rhythm_focus" = "リズム重視";
 "music_haptics_style_subtle" = "繊細";
 "music_haptics_style_immersive" = "イマーシブ";
+"music_haptics_style_classic" = "クラシック";
 "music_haptics_unsupported" = "このデバイスはミュージック触覚に対応していません。";
 "lyrics_track_language" = "言語";
 "lyrics_track_original" = "オリジナル";

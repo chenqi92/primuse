@@ -358,4 +358,243 @@ struct MusicHapticsAnalyzerTests {
         }
         #expect(faded < peak * 0.15)
     }
+
+    // MARK: - Classic style
+
+    private struct StreamedFrame {
+        let time: Double
+        let frame: MusicHapticsFrame
+    }
+
+    /// Center frequency of a 2048-point FFT bin. Steady tones placed there keep a constant
+    /// magnitude while the window slides, so only real changes in the track produce flux.
+    private func binCenter(_ bin: Int) -> Double {
+        Double(bin) * sampleRate / 2048
+    }
+
+    /// Phase-continuous synthesized track: an optional quiet underlay, a bass-and-pad bed that
+    /// starts and stops with a 5 ms ramp, and kicks falling from 110 Hz to 50 Hz over ~70 ms.
+    private func synthesizeTrack(
+        seconds: Double,
+        bed: [(frequency: Double, amplitude: Float)],
+        bedStartsAt bedStart: Double = 0,
+        bedEndsAt bedEnd: Double = .infinity,
+        underlay: [(frequency: Double, amplitude: Float)] = [],
+        kicksAt kickTimes: [Double] = [],
+        kickAmplitude: Float = 0.55
+    ) -> [Float] {
+        let count = Int(seconds * sampleRate)
+        let ramp = 0.005
+        var samples = Array(repeating: Float(0), count: count)
+        for i in 0..<count {
+            let t = Double(i) / sampleRate
+            var value = 0.0
+            for tone in underlay {
+                value += Double(tone.amplitude) * sin(2 * .pi * tone.frequency * t)
+            }
+            let bedGain = min(1, max(0, (t - bedStart) / ramp), max(0, (bedEnd - t) / ramp))
+            if bedGain > 0 {
+                for tone in bed {
+                    value += bedGain * Double(tone.amplitude) * sin(2 * .pi * tone.frequency * t)
+                }
+            }
+            samples[i] = Float(value)
+        }
+        for start in kickTimes {
+            let first = Int(start * sampleRate)
+            var phase = 0.0
+            for n in 0..<Int(0.22 * sampleRate) where first + n < count {
+                let t = Double(n) / sampleRate
+                phase += 2 * .pi * (50 + 60 * exp(-t / 0.03)) / sampleRate
+                let envelope = min(1, t / 0.002) * exp(-t / 0.07)
+                samples[first + n] += Float(Double(kickAmplitude) * envelope * sin(phase))
+            }
+        }
+        return samples
+    }
+
+    /// Slides the analyzer's window across `track` the way the playback worker does: newest sample
+    /// at the window end, 10 ms hops by default, configuration chosen by the window end time.
+    private func stream(
+        _ track: [Float],
+        through analyzer: MusicHapticsAnalyzer,
+        hopSeconds: Double = 0.01,
+        firstWindowEnd: Int? = nil,
+        guidance: MusicHapticsNeuralGuidance? = nil,
+        configuration: (Double) -> MusicHapticsConfiguration
+    ) -> [StreamedFrame] {
+        let window = analyzer.fftSize
+        let hop = Int((hopSeconds * sampleRate).rounded())
+        var frames: [StreamedFrame] = []
+        track.withUnsafeBufferPointer { all in
+            var end = firstWindowEnd ?? window
+            while end <= all.count {
+                let time = Double(end) / sampleRate
+                let frame = analyzer.analyzeWindow(
+                    UnsafeBufferPointer(rebasing: all[(end - window)..<end]),
+                    sampleRate: sampleRate,
+                    deltaTime: hopSeconds,
+                    configuration: configuration(time),
+                    neuralGuidance: guidance
+                )
+                frames.append(StreamedFrame(time: time, frame: frame))
+                end += hop
+            }
+        }
+        return frames
+    }
+
+    private func classicConfiguration(intensity: Double = 0.85) -> MusicHapticsConfiguration {
+        MusicHapticsConfiguration(isEnabled: true, intensity: intensity, style: .classic, genreHint: .pop)
+    }
+
+    @Test("Classic is an extra opt-in style; the existing styles and the default stay as they were")
+    func classicIsOptIn() {
+        #expect(MusicHapticsStyle.allCases == [.balanced, .bassFocus, .rhythmFocus, .subtle, .immersive, .classic])
+        #expect(MusicHapticsStyle.allCases.filter(\.usesClassicMapping) == [.classic])
+        #expect(MusicHapticsStyle(rawValue: "classic") == .classic)
+        #expect(MusicHapticsConfiguration().style == .balanced)
+    }
+
+    @Test("Classic keeps the original always-on texture and plain taps where the default gates the bed")
+    func classicKeepsOriginalTextureAndPlainTaps() {
+        let beats = Array(stride(from: 0.25, to: 4.0, by: 0.5))
+        let track = synthesizeTrack(
+            seconds: 4.0,
+            bed: [(binCenter(3), 0.30), (binCenter(9), 0.12), (binCenter(19), 0.08)],
+            kicksAt: beats
+        )
+        let classicConfig = classicConfiguration()
+        let defaultConfig = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: .balanced, genreHint: .pop)
+        let classicFrames = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in classicConfig }
+        let defaultFrames = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in defaultConfig }
+
+        // Texture between kicks once both mappings have settled.
+        func meanBetweenBeats(_ frames: [StreamedFrame]) -> Float {
+            let gaps = frames.filter { entry in
+                guard entry.time >= 2.0 else { return false }
+                let phase = (entry.time - 0.25).truncatingRemainder(dividingBy: 0.5)
+                return phase >= 0.22 && phase <= 0.42
+            }
+            return gaps.map(\.frame.continuousIntensity).reduce(0, +) / Float(max(1, gaps.count))
+        }
+        let classicGap = meanBetweenBeats(classicFrames)
+        let defaultGap = meanBetweenBeats(defaultFrames)
+        #expect(classicGap > 0.2)
+        #expect(classicGap > defaultGap + 0.1)
+
+        let classicTaps = classicFrames.flatMap(\.frame.transients)
+        #expect(classicTaps.filter { $0.kind == .kick }.count >= 6)
+        #expect(classicTaps.allSatisfy { $0.kind != .punch && $0.bodyDuration == 0 && $0.offsetSeconds == 0 })
+        #expect(classicFrames.allSatisfy { !$0.frame.neuralGuidanceActive && $0.frame.harmonicSwell == 0 })
+    }
+
+    @Test("Classic ignores neural guidance entirely")
+    func classicIgnoresNeuralGuidance() {
+        let track = synthesizeTrack(
+            seconds: 2.0,
+            bed: [(binCenter(3), 0.30), (binCenter(9), 0.12)],
+            kicksAt: [0.25, 0.75, 1.25, 1.75]
+        )
+        let config = classicConfiguration()
+        let guidance = MusicHapticsNeuralGuidance(
+            kickAccent: 1,
+            snareCrisp: 1,
+            groovePulse: 1,
+            harmonicSwell: 1,
+            classicalAcousticWeight: 1,
+            confidence: 1
+        )
+        let plain = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+        let guided = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048), guidance: guidance) { _ in config }
+
+        #expect(plain.map(\.frame) == guided.map(\.frame))
+        #expect(guided.allSatisfy { !$0.frame.neuralGuidanceActive })
+        #expect(!plain.flatMap(\.frame.transients).isEmpty)
+    }
+
+    @Test("Classic analyzes on its original 20 ms hop and never repeats a tap on the hops in between")
+    func classicRunsOnOriginalHop() {
+        let track = synthesizeTrack(
+            seconds: 2.0,
+            bed: [(binCenter(3), 0.30), (binCenter(9), 0.12)],
+            kicksAt: [0.25, 0.75, 1.25, 1.75]
+        )
+        let config = classicConfiguration()
+        let fine = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+        // The same windows that the 10 ms stream analyzes, fed directly at the original cadence.
+        let original = stream(
+            track,
+            through: MusicHapticsAnalyzer(fftSize: 2048),
+            hopSeconds: 0.02,
+            firstWindowEnd: 2048 + 480
+        ) { _ in config }
+
+        let analyzed = stride(from: 1, to: fine.count, by: 2).map { fine[$0].frame }
+        #expect(analyzed.count == original.count)
+        #expect(analyzed == original.map(\.frame))
+        #expect(!analyzed.flatMap(\.transients).isEmpty)
+
+        let held = stride(from: 0, to: fine.count, by: 2).map { fine[$0].frame }
+        #expect(held.allSatisfy { $0.transients.isEmpty })
+        for index in stride(from: 2, to: fine.count, by: 2) {
+            #expect(fine[index].frame.continuousIntensity == fine[index - 1].frame.continuousIntensity)
+        }
+    }
+
+    @Test("Switching between Classic and the default never resumes stale state into a pulse")
+    func styleSwitchesDoNotReplayStaleState() {
+        // A quiet tone, then a loud bass-and-pad bed from 1.0 s that stays steady to the end.
+        let track = synthesizeTrack(
+            seconds: 3.0,
+            bed: [(binCenter(3), 0.40), (binCenter(9), 0.12)],
+            bedStartsAt: 1.0,
+            underlay: [(binCenter(13), 0.02)]
+        )
+        let classicConfig = classicConfiguration(intensity: 0.9)
+        let defaultConfig = MusicHapticsConfiguration(isEnabled: true, intensity: 0.9, style: .balanced)
+
+        // Each mapping last hears the quiet tone, sits out the entrance, then returns on the steady bed.
+        let backToClassic = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { time in
+            time < 0.9 || time >= 2.0 ? classicConfig : defaultConfig
+        }
+        let backToDefault = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { time in
+            time < 0.9 || time >= 2.0 ? defaultConfig : classicConfig
+        }
+        func taps(_ frames: [StreamedFrame], from start: Double, to end: Double) -> [MusicHapticsTransient] {
+            frames.filter { $0.time >= start && $0.time < end }.flatMap(\.frame.transients)
+        }
+
+        // The entrance itself is a real onset, and Classic taps on it.
+        #expect(!taps(backToDefault, from: 1.0, to: 1.3).isEmpty)
+        #expect(taps(backToClassic, from: 2.0, to: 3.0).isEmpty)
+        #expect(taps(backToDefault, from: 2.0, to: 3.0).isEmpty)
+    }
+
+    @Test("Classic follows user intensity and releases to silence without taps")
+    func classicIntensityAndSilence() {
+        let track = synthesizeTrack(
+            seconds: 1.8,
+            bed: [(binCenter(3), 0.35), (binCenter(9), 0.12)],
+            bedEndsAt: 1.0
+        )
+        let strong = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in
+            classicConfiguration(intensity: 0.9)
+        }
+        let gentle = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in
+            classicConfiguration(intensity: 0.3)
+        }
+        func peak(_ frames: [StreamedFrame]) -> Float {
+            frames.filter { $0.time < 1.0 }.map(\.frame.continuousIntensity).max() ?? 0
+        }
+        #expect(peak(strong) > 0.2)
+        #expect(peak(gentle) < peak(strong) * 0.5)
+
+        // Windows ending after 1.05 s no longer contain any of the bed.
+        let quiet = strong.filter { $0.time >= 1.05 }
+        #expect(!quiet.isEmpty)
+        #expect(quiet.allSatisfy { $0.frame.transients.isEmpty })
+        #expect(quiet.last?.frame.isSilent == true)
+        #expect(quiet.last?.frame.continuousIntensity == 0)
+    }
 }

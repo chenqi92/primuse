@@ -2,14 +2,21 @@ import Foundation
 
 /// User-selectable tactile profiles shaping rhythmic transient clarity, micro-body weight,
 /// beat-gap silence gating, and controlled harmonic swells (#469).
+///
+/// `classic` is opt-in and brings back the original onset and bass mapping
+/// (`MusicHapticsClassicAnalyzer`): an always-on texture plus plain taps, without neural guidance.
 public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
     case balanced
     case bassFocus
     case rhythmFocus
     case subtle
     case immersive
+    case classic
 
     public var id: String { rawValue }
+
+    /// True when this style is analyzed by the original mapping instead of the HPSS pipeline.
+    public var usesClassicMapping: Bool { self == .classic }
 
     public var parameters: MusicHapticsStyleParameters {
         switch self {
@@ -127,6 +134,31 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 transientMinSpacingSeconds: 0.050,
                 attackTimeSeconds: 0.028,
                 releaseTimeSeconds: 0.115
+            )
+        case .classic:
+            // The original default profile. Classic has no beat-gap gate, decaying bodies or
+            // punch layer; the punch values only let the Settings preview stand in a bass attack.
+            MusicHapticsStyleParameters(
+                continuousGain: 0.72,
+                continuousBassWeight: 0.56,
+                continuousMidWeight: 0.30,
+                continuousHighWeight: 0.14,
+                continuousSharpnessBase: 0.16,
+                continuousSharpnessSpectralScale: 0.44,
+                beatGapSuppression: 0,
+                transientBodyScale: 0,
+                kickThreshold: 1.45,
+                punchThreshold: 1.13,
+                snareThreshold: 1.65,
+                hiHatThreshold: 2.05,
+                kickGain: 0.90,
+                punchGain: 0.58,
+                snareGain: 0.74,
+                hiHatGain: 0.34,
+                bassAttackGain: 0.58,
+                transientMinSpacingSeconds: 0.060,
+                attackTimeSeconds: 0.042,
+                releaseTimeSeconds: 0.175
             )
         }
     }

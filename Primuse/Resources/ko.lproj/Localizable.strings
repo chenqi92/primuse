@@ -8668,6 +8668,7 @@
 "music_haptics_style_rhythm_focus" = "리듬 중심";
 "music_haptics_style_subtle" = "은은함";
 "music_haptics_style_immersive" = "몰입형";
+"music_haptics_style_classic" = "클래식";
 "music_haptics_unsupported" = "이 기기에서는 음악 햅틱을 지원하지 않습니다.";
 "lyrics_track_language" = "언어";
 "lyrics_track_original" = "원문";

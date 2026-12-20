@@ -8574,6 +8574,7 @@
 "music_haptics_style_rhythm_focus" = "Ritim Odaklı";
 "music_haptics_style_subtle" = "Hafif";
 "music_haptics_style_immersive" = "Sürükleyici";
+"music_haptics_style_classic" = "Klasik";
 "music_haptics_unsupported" = "Müzik Dokunsalı bu aygıtta desteklenmiyor.";
 "lyrics_track_language" = "Dil";
 "lyrics_track_original" = "Orijinal";

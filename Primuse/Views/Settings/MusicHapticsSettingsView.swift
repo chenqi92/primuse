@@ -9,6 +9,7 @@ extension MusicHapticsStyle {
         case .rhythmFocus: String(localized: "music_haptics_style_rhythm_focus")
         case .subtle: String(localized: "music_haptics_style_subtle")
         case .immersive: String(localized: "music_haptics_style_immersive")
+        case .classic: String(localized: "music_haptics_style_classic")
         }
     }
 
@@ -19,6 +20,7 @@ extension MusicHapticsStyle {
         case .rhythmFocus: "metronome.fill"
         case .subtle: "wind"
         case .immersive: "sparkles"
+        case .classic: "clock.arrow.circlepath"
         }
     }
 }

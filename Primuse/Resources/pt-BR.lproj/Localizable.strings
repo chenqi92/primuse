@@ -8574,6 +8574,7 @@
 "music_haptics_style_rhythm_focus" = "Foco em ritmo";
 "music_haptics_style_subtle" = "Sutil";
 "music_haptics_style_immersive" = "Imersivo";
+"music_haptics_style_classic" = "Clássico";
 "music_haptics_unsupported" = "A háptica musical não é compatível com este dispositivo.";
 "lyrics_track_language" = "Idioma";
 "lyrics_track_original" = "Original";

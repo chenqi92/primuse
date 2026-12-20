@@ -1207,6 +1207,7 @@
 		3D564C4F029EAEE087B638FE /* RadioStationStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57DE7B8C5035D8C74F2E397 /* RadioStationStrip.swift */; };
 		3D59D6C10F8BBCB963FD2C52 /* DecodedBufferSchedulingLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 650391EDB30441C5FBE612BC /* DecodedBufferSchedulingLoop.swift */; };
 		3D5B0D110E921643707BA1A8 /* PMHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92290B82B054C09E84F16173 /* PMHaptics.swift */; };
+		3D65A549C2FF8D9A14E6C5FA /* MusicHapticsClassicAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A960CF7DF71C29E5CDCE0C1 /* MusicHapticsClassicAnalyzer.swift */; };
 		3DB2D944BC6083DFCF50FC79 /* SFTPSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D64868ED9B01B2808EEFF51 /* SFTPSource.swift */; };
 		3DB35BA7BA5DF8173F45CA98 /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92713492CA49F4357602CCA3 /* ImageCache.swift */; };
 		3DB73508E1F2F7398C73DEC1 /* S3ListParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DFCA331E6F42B56BA7100F2 /* S3ListParserTests.swift */; };
@@ -6158,6 +6159,7 @@
 		3A841284C4AD23DCF2EE2EDA /* InterfaceEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InterfaceEditorView.swift; sourceTree = "<group>"; };
 		3A895C0BB7B716450DBD0A73 /* RadioBatchAddView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioBatchAddView.swift; sourceTree = "<group>"; };
 		3A930ADF5581E01E27D291CD /* MusicLibrary+SourceCounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicLibrary+SourceCounts.swift"; sourceTree = "<group>"; };
+		3A960CF7DF71C29E5CDCE0C1 /* MusicHapticsClassicAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHapticsClassicAnalyzer.swift; sourceTree = "<group>"; };
 		3A9F02F38F737BF2CAF5AE68 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		3AC84C4DCD1ECF02B4F5ED50 /* SourceCreationPersistencePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceCreationPersistencePolicy.swift; sourceTree = "<group>"; };
 		3AFB51187BCABA4FAC770730 /* AudiobookshelfAPIProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudiobookshelfAPIProtocol.swift; sourceTree = "<group>"; };
@@ -9330,6 +9332,7 @@
 				D25F1265B5AD1E99CF84ABA6 /* HardwareSampleRateNegotiator.swift */,
 				4DE13308D24F64589429E7B3 /* MediaDecodingPathPolicy.swift */,
 				7926CA96CD465662E09CE5C5 /* MusicHapticsAnalyzer.swift */,
+				3A960CF7DF71C29E5CDCE0C1 /* MusicHapticsClassicAnalyzer.swift */,
 				162FBD335CFC8EFF7BE3305D /* MusicHapticsHPSS.swift */,
 				706A0D2C88E3A3B8AB38B414 /* MusicHapticsMelFrontend.swift */,
 				F252F29944959E971BA9E893 /* MusicHapticsTypes.swift */,
@@ -15016,6 +15019,7 @@
 				62AE17FDDADAE0299EA4DE2B /* MusicGenreVocabulary+Terms.swift in Sources */,
 				E2F239A12BF6E89816BCF2F9 /* MusicGenreVocabulary.swift in Sources */,
 				06929EE7475088939801783D /* MusicHapticsAnalyzer.swift in Sources */,
+				3D65A549C2FF8D9A14E6C5FA /* MusicHapticsClassicAnalyzer.swift in Sources */,
 				8E558D3207A32EAFAAEDDC7F /* MusicHapticsHPSS.swift in Sources */,
 				D97B0DFE8C3EC7A30A866FCB /* MusicHapticsMelFrontend.swift in Sources */,
 				B7E037FD7F3B21ACA3406035 /* MusicHapticsTypes.swift in Sources */,

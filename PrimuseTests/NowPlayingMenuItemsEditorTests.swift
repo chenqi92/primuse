@@ -47,6 +47,17 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
         }
     }
 
+    func testMusicHapticsVisibilityPersistsIndependentlyOfOtherPlaybackActions() {
+        XCTAssertTrue(NowPlayingMenuGroup.playback.defaultItems.contains(.musicHaptics))
+        XCTAssertFalse(SpokenWordMenuItemsEditor.audiobookGroups.flatMap(\.1).contains(.musicHaptics))
+        XCTAssertFalse(SpokenWordMenuItemsEditor.podcastGroups.flatMap(\.1).contains(.musicHaptics))
+        let hidden = NowPlayingControlLayout.default.settingMenuItem(.musicHaptics, visible: false)
+        let restored = NowPlayingControlLayout.decode(hidden.encoded())
+        XCTAssertFalse(restored.showsMenuItem(.musicHaptics))
+        XCTAssertTrue(restored.showsMenuItem(.equalizer))
+        XCTAssertTrue(restored.settingMenuItem(.musicHaptics, visible: true).showsMenuItem(.musicHaptics))
+    }
+
     func testDuoTitleGroupOnlyReservesSpaceForVisibleButtonTargets() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TitleGroup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

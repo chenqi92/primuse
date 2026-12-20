@@ -27,7 +27,7 @@ public enum NowPlayingMenuGroup: String, CaseIterable, Identifiable, Hashable, S
             [
                 .lyrics, .queue, .cast, .miniPlayerLyrics, .floatingLyrics, .lyricsFontSize, .lyricsFont, .lyricsWeight,
                 .lyricsScrollMotion, .translationFontSize, .lyricsTranslation, .lyricsTiming, .lyricsMotion, .fullScreenEffect,
-                .lockControls, .orientation, .sleepTimer, .equalizer, .playbackRate, .pitch,
+                .lockControls, .orientation, .sleepTimer, .equalizer, .musicHaptics, .playbackRate, .pitch,
             ]
         }
     }

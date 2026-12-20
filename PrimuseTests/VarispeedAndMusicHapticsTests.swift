@@ -183,10 +183,11 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
 
     /// A player with Music Haptics turned on in its own settings. Its audio engine is never
     /// started, so nothing reaches the audio output or the Taptic Engine.
-    private func makeHapticsPlayer() -> AudioPlayerService {
+    private func makeHapticsPlayer(style: MusicHapticsStyle = .balanced) -> AudioPlayerService {
         let defaults = makeIsolatedDefaults()
         var seeded = PlaybackSettings()
         seeded.musicHapticsEnabled = true
+        seeded.musicHapticsStyle = style
         seeded.save(defaults: defaults)
         return AudioPlayerService(
             playbackSettings: PlaybackSettingsStore(
@@ -298,4 +299,93 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
         XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
     }
+
+    // MARK: - Classic style
+
+    /// Classic is opt-in: the default stays Balanced, and a chosen Classic survives a relaunch
+    /// and reaches the haptics configuration.
+    func testClassicHapticsStyleIsOptInAndPersists() {
+        let defaults = makeIsolatedDefaults()
+        let cloudSync = CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        let store = PlaybackSettingsStore(defaults: defaults, cloudSync: cloudSync)
+        XCTAssertEqual(store.musicHapticsStyle, .balanced)
+        XCTAssertFalse(store.musicHapticsConfiguration.style.usesClassicMapping)
+
+        store.musicHapticsStyle = .classic
+        XCTAssertEqual(store.musicHapticsConfiguration.style, .classic)
+
+        let relaunched = PlaybackSettingsStore(defaults: defaults, cloudSync: cloudSync)
+        XCTAssertEqual(relaunched.musicHapticsStyle, .classic)
+        XCTAssertTrue(relaunched.musicHapticsConfiguration.style.usesClassicMapping)
+    }
+
+    /// Picking Classic changes how music feels, not what counts as music.
+    func testClassicHapticsStillStayOffForAudiobooksAndPodcasts() {
+        let player = makeHapticsPlayer(style: .classic)
+        defer {
+            player.isPlaying = false
+            player.currentSong = nil
+        }
+        let music = hapticsFixture("Amber Quay", genre: "Pop", path: "/Fixtures/Music/Amber Quay.mp3")
+        let book = hapticsFixture("Salt Meadow", genre: "Audiobook", path: "/Fixtures/Books/Salt Meadow/01.m4b")
+        let episode = hapticsFixture(
+            "Low Tide Talk",
+            genre: PodcastPlaybackSong.genre,
+            path: "/Fixtures/Downloads/low-tide-talk.mp3",
+            sourceID: PodcastPlaybackSong.sourceID
+        )
+
+        player.currentSong = music
+        player.isPlaying = true
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+        for item in [book, episode] {
+            player.currentSong = item
+            XCTAssertFalse(player.canRunMusicHaptics, item.title)
+            XCTAssertFalse(player.musicHapticsEngine.isPlaybackEligible, item.title)
+        }
+        player.currentSong = music
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+        XCTAssertEqual(player.playbackSettings.musicHapticsStyle, .classic)
+    }
+
+    #if os(iOS)
+    /// Moving between Classic and the other styles restarts analysis and drops the old mapping's
+    /// scheduled taps once, in the same snapshot that carries the new style. Other changes don't.
+    func testRuntimeBoxRestartsAnalysisOnlyWhenTheMappingChanges() {
+        let box = MusicHapticsRuntimeBox()
+        _ = box.takeSnapshot()
+
+        box.setConfiguration(MusicHapticsConfiguration(isEnabled: true, intensity: 0.8, style: .balanced))
+        box.setConfiguration(MusicHapticsConfiguration(isEnabled: true, intensity: 0.6, style: .immersive))
+        let otherStyle = box.takeSnapshot()
+        XCTAssertFalse(otherStyle.needsReset)
+        XCTAssertFalse(otherStyle.switchedMapping)
+
+        box.setConfiguration(MusicHapticsConfiguration(isEnabled: true, intensity: 0.6, style: .classic))
+        let intoClassic = box.takeSnapshot()
+        XCTAssertEqual(intoClassic.configuration.style, .classic)
+        XCTAssertTrue(intoClassic.needsReset)
+        XCTAssertTrue(intoClassic.switchedMapping)
+        let settled = box.takeSnapshot()
+        XCTAssertFalse(settled.needsReset)
+        XCTAssertFalse(settled.switchedMapping)
+
+        // A track's genre hint or a new intensity keeps the current mapping running.
+        box.setConfiguration(
+            MusicHapticsConfiguration(isEnabled: true, intensity: 0.9, style: .classic, genreHint: .rockHipHop)
+        )
+        XCTAssertFalse(box.takeSnapshot().needsReset)
+
+        box.setConfiguration(MusicHapticsConfiguration(isEnabled: true, intensity: 0.9, style: .subtle))
+        let outOfClassic = box.takeSnapshot()
+        XCTAssertTrue(outOfClassic.needsReset)
+        XCTAssertTrue(outOfClassic.switchedMapping)
+
+        // A seek or track change restarts analysis without counting as a mapping switch.
+        box.requestReset()
+        let seek = box.takeSnapshot()
+        XCTAssertTrue(seek.needsReset)
+        XCTAssertFalse(seek.switchedMapping)
+    }
+    #endif
 }

@@ -254,6 +254,7 @@ extension NowPlayingMenuItem {
         case .lyricsMotion: "text.line.first.and.arrowtriangle.forward"
         case .sleepTimer: "moon.zzz"
         case .equalizer: "slider.vertical.3"
+        case .musicHaptics: "iphone.radiowaves.left.and.right"
         case .playbackRate: "speedometer"
         case .goToBook: "books.vertical"
         case .chaptersAndBookmarks: "list.bullet.indent"
@@ -282,6 +283,7 @@ extension NowPlayingMenuItem {
     var isOfferedInEditor: Bool {
         switch self {
         case .orientation: NowPlayingControlsEditorView.offersOrientationControl
+        case .musicHaptics: MusicHapticsEngine.isHardwareSupported
         case .comments: SongCommentsEntry.isOffered()
         default: true
         }
@@ -334,6 +336,7 @@ extension NowPlayingMenuItem {
         case .lyricsMotion: "immersive_lyrics_motion_title"
         case .sleepTimer: "sleep_timer"
         case .equalizer: "equalizer"
+        case .musicHaptics: "music_haptics_title"
         case .playbackRate: "playback_rate"
         case .goToBook: "spoken_word_go_to_book"
         case .chaptersAndBookmarks: "spoken_word_chapters_and_bookmarks"

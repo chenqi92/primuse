@@ -195,10 +195,16 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
                 neuralPredictor.reset()
                 cursorWritten = 0
             }
+            if snapshot.switchedMapping {
+                // Drop taps still scheduled by the mapping the listener just left.
+                driver.silenceImmediate()
+            }
             guard snapshot.configuration.isEnabled, snapshot.configuration.intensity > 0.001 else {
                 driver.silenceImmediate()
                 continue
             }
+            // Classic keeps the original feel, so the Core ML model neither runs nor steers it.
+            let usesNeuralGuidance = !snapshot.configuration.style.usesClassicMapping
 
             let state = ring.state()
             guard state.written > 0 else { continue }
@@ -220,7 +226,9 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
                     ring.copyWindow(endingAt: cursorWritten, count: fftSize, into: base)
                 }
 
-                let neuralGuidance = neuralPredictor.currentGuidance(atHostSeconds: renderHostSeconds)
+                let neuralGuidance = usesNeuralGuidance
+                    ? neuralPredictor.currentGuidance(atHostSeconds: renderHostSeconds)
+                    : nil
                 let frame = scratch.withUnsafeBufferPointer { buf in
                     analyzer.analyzeWindow(
                         buf,
@@ -230,7 +238,7 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
                         neuralGuidance: neuralGuidance
                     )
                 }
-                if MusicHapticsNeuralPredictor.isAvailable {
+                if usesNeuralGuidance, MusicHapticsNeuralPredictor.isAvailable {
                     neuralPredictor.submitWindowIfIdle(hostSeconds: renderHostSeconds) { dest in
                         analyzer.copyNeuralMelWindow(into: dest)
                     }
@@ -255,15 +263,24 @@ final class MusicHapticsRuntimeBox: @unchecked Sendable {
         let configuration: MusicHapticsConfiguration
         let audioOutputDelay: TimeInterval
         let needsReset: Bool
+        /// The style moved between Classic and the other styles since the previous snapshot.
+        let switchedMapping: Bool
     }
 
     private let lock = NSLock()
     private var configuration = MusicHapticsConfiguration()
     private var audioOutputDelay: TimeInterval = 0
     private var resetRequested = false
+    private var mappingSwitched = false
 
+    /// Moving between Classic and the other styles restarts analysis in the same snapshot that
+    /// carries the new style, so the worker never analyzes one hop with the other mapping's state.
     func setConfiguration(_ value: MusicHapticsConfiguration) {
         lock.lock()
+        if value.style.usesClassicMapping != configuration.style.usesClassicMapping {
+            resetRequested = true
+            mappingSwitched = true
+        }
         configuration = value
         lock.unlock()
     }
@@ -285,9 +302,11 @@ final class MusicHapticsRuntimeBox: @unchecked Sendable {
         let snap = Snapshot(
             configuration: configuration,
             audioOutputDelay: audioOutputDelay,
-            needsReset: resetRequested
+            needsReset: resetRequested,
+            switchedMapping: mappingSwitched
         )
         resetRequested = false
+        mappingSwitched = false
         lock.unlock()
         return snap
     }

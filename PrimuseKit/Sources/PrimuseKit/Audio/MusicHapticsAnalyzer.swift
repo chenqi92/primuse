@@ -17,6 +17,9 @@ import Accelerate
 ///   hi-hat density across Pop/EDM, Rock/Hip-Hop, Classical/Acoustic, and Ballad/Ambient tracks.
 /// - **Seamless Neural Guidance Fusion**: Optionally fuses causal `PrimuseMusicHaptics` Core ML
 ///   predictions when available, falling back seamlessly to 100% DSP when absent.
+/// - **Classic style**: `MusicHapticsStyle.classic` reuses this window copy, RMS and FFT but maps
+///   them with `MusicHapticsClassicAnalyzer` and ignores neural guidance. Switching between the
+///   classic and the other styles resets all state so neither mapping resumes from stale history.
 ///
 /// Owners must call `analyzeWindow` from a single serialized queue or task.
 public final class MusicHapticsAnalyzer: @unchecked Sendable {
@@ -38,6 +41,8 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
     private var melFilterbankSampleRate: Double = 0
     private let melRing: MusicHapticsMelWindowRing
     private let hpss: MusicHapticsHPSS
+    private var classic: MusicHapticsClassicAnalyzer
+    private var lastWindowUsedClassicMapping = false
     #if canImport(Accelerate)
     private let fft: vDSP.FFT<DSPSplitComplex>?
     #endif
@@ -119,6 +124,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         self.melPower = Array(repeating: 0, count: MusicHapticsMelSpec.melBins)
         self.melRing = MusicHapticsMelWindowRing()
         self.hpss = MusicHapticsHPSS(maxBins: max(512, self.halfSize), timeWindowFrames: 9)
+        self.classic = MusicHapticsClassicAnalyzer(binCount: self.halfSize)
 
         #if canImport(Accelerate)
         vDSP_hann_window(&self.hannWindow, vDSP_Length(self.fftSize), Int32(vDSP_HANN_NORM))
@@ -177,6 +183,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         for i in 0..<halfSize { magnitudes[i] = 0 }
         hpss.reset()
         melRing.reset()
+        classic.reset()
     }
 
     public var filledNeuralFrames: Int { melRing.filledFrameCount }
@@ -220,26 +227,20 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             return .silent
         }
 
+        let usesClassicMapping = configuration.style.usesClassicMapping
+        if usesClassicMapping != lastWindowUsedClassicMapping {
+            reset()
+            lastWindowUsedClassicMapping = usesClassicMapping
+        }
+        if usesClassicMapping {
+            return analyzeClassicWindow(samples, sampleRate: sampleRate, deltaTime: deltaTime, userIntensity: userIntensity)
+        }
+
         let dt = deltaTime.isFinite && deltaTime > 0 ? min(deltaTime, 0.25) : 0.01
         elapsedTime += dt
         let params = configuration.style.parameters
 
-        // Copy samples into pre-allocated input buffer (right-aligned so newest samples sit at end).
-        let copyCount = min(samples.count, fftSize)
-        if copyCount < fftSize {
-            let pad = fftSize - copyCount
-            for i in 0..<pad { inputBuffer[i] = 0 }
-            if let base = samples.baseAddress {
-                inputBuffer.withUnsafeMutableBufferPointer { dst in
-                    (dst.baseAddress! + pad).update(from: base, count: copyCount)
-                }
-            }
-        } else if let base = samples.baseAddress {
-            let srcOffset = samples.count - fftSize
-            inputBuffer.withUnsafeMutableBufferPointer { dst in
-                dst.baseAddress!.update(from: base + srcOffset, count: fftSize)
-            }
-        }
+        loadInput(samples)
 
         let rms = computeRMS(buffer: inputBuffer, start: 0, count: fftSize)
         let tailCount = min(fftSize, max(96, Int(sampleRate * 0.012)))
@@ -666,7 +667,59 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
     }
 
+    // MARK: - Classic Style
+
+    /// Original onset and bass mapping on its 20 ms hop, sharing this analyzer's window copy,
+    /// RMS and FFT. Neural guidance never reaches it.
+    private func analyzeClassicWindow(
+        _ samples: UnsafeBufferPointer<Float>,
+        sampleRate: Double,
+        deltaTime: TimeInterval,
+        userIntensity: Float
+    ) -> MusicHapticsFrame {
+        guard let dt = classic.takeAnalysisStep(deltaTime: deltaTime) else {
+            return classic.heldFrame
+        }
+        loadInput(samples)
+        let tailCount = MusicHapticsClassicAnalyzer.tailSampleCount(sampleRate: sampleRate, fftSize: fftSize)
+        let activeRMS = max(
+            computeRMS(buffer: inputBuffer, start: 0, count: fftSize),
+            computeRMS(buffer: inputBuffer, start: fftSize - tailCount, count: tailCount)
+        )
+        if activeRMS < MusicHapticsClassicAnalyzer.silenceRMSThreshold {
+            return classic.decayForSilence(deltaTime: dt)
+        }
+        computeMagnitudeSpectrum()
+        return classic.analyze(
+            magnitudes: magnitudes,
+            activeRMS: activeRMS,
+            sampleRate: sampleRate,
+            fftSize: fftSize,
+            deltaTime: dt,
+            userIntensity: userIntensity
+        )
+    }
+
     // MARK: - DSP Primitives
+
+    /// Copies the newest samples into `inputBuffer`, right-aligned and zero-padded when short.
+    private func loadInput(_ samples: UnsafeBufferPointer<Float>) {
+        let copyCount = min(samples.count, fftSize)
+        if copyCount < fftSize {
+            let pad = fftSize - copyCount
+            for i in 0..<pad { inputBuffer[i] = 0 }
+            if let base = samples.baseAddress {
+                inputBuffer.withUnsafeMutableBufferPointer { dst in
+                    (dst.baseAddress! + pad).update(from: base, count: copyCount)
+                }
+            }
+        } else if let base = samples.baseAddress {
+            let srcOffset = samples.count - fftSize
+            inputBuffer.withUnsafeMutableBufferPointer { dst in
+                dst.baseAddress!.update(from: base + srcOffset, count: fftSize)
+            }
+        }
+    }
 
     private func ensureFilterbank(sampleRate: Double) {
         if melFilterbank != nil, abs(melFilterbankSampleRate - sampleRate) < 1.0 {

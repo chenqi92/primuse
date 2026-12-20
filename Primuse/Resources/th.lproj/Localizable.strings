@@ -8574,6 +8574,7 @@
 "music_haptics_style_rhythm_focus" = "เน้นจังหวะ";
 "music_haptics_style_subtle" = "นุ่มนวล";
 "music_haptics_style_immersive" = "สมจริง";
+"music_haptics_style_classic" = "คลาสสิค";
 "music_haptics_unsupported" = "อุปกรณ์นี้ไม่รองรับการสั่นตามจังหวะเพลง";
 "lyrics_track_language" = "ภาษา";
 "lyrics_track_original" = "ต้นฉบับ";
