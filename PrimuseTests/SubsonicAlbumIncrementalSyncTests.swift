@@ -488,7 +488,7 @@ final class FakeNavidrome: @unchecked Sendable {
     }
 }
 
-final class FakeNavidromeURLProtocol: URLProtocol, @unchecked Sendable {
+final class FakeNavidromeURLProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var servers: [String: FakeNavidrome] = [:]
 

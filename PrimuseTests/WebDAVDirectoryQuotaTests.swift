@@ -862,7 +862,7 @@ private final class DirectoryAttemptCounter: @unchecked Sendable {
     func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
-private final class DirectoryQuotaProtocol: URLProtocol, @unchecked Sendable {
+private final class DirectoryQuotaProtocol: URLProtocol {
     private let completionLock = NSLock()
     private var finished = false
     private static let lock = NSLock()

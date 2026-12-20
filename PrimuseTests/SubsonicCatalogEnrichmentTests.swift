@@ -305,7 +305,7 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
     }
 }
 
-private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendable {
+private final class CatalogEnrichmentURLProtocol: URLProtocol {
     enum ScanStatusMode {
         case unsupported
         case numericPlugin

@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Security
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -868,23 +869,21 @@ private final class MediaCompatibilityProtocol: URLProtocol, @unchecked Sendable
 final class SourceAuthAlertRegressionTests: XCTestCase {
     private func recordAuthAlerts(for sourceIDs: Set<String>, body: () async throws -> Void) async rethrows -> [(String, String)] {
         for id in sourceIDs { SourceAuthAlert.clear(sourceID: id) }
-        var alerts: [(String, String)] = []
+        let alerts = OSAllocatedUnfairLock(initialState: [(String, String)]())
         let token = NotificationCenter.default.addObserver(
-            forName: .primuseSourceAuthFailed,
-            object: nil,
-            queue: .main
+            forName: .primuseSourceAuthFailed, object: nil, queue: .main
         ) { note in
             guard let id = note.userInfo?["sourceID"] as? String,
                   sourceIDs.contains(id) else { return }
             let message = note.userInfo?["message"] as? String ?? ""
-            alerts.append((id, message))
+            alerts.withLock { $0.append((id, message)) }
         }
         defer {
             NotificationCenter.default.removeObserver(token)
             for id in sourceIDs { SourceAuthAlert.clear(sourceID: id) }
         }
         try await body()
-        return alerts
+        return alerts.withLock { $0 }
     }
 
     func testCancellationAndTransientFailuresNeverTriggerPasswordPrompt() async throws {

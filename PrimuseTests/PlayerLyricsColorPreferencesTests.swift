@@ -342,7 +342,7 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
         XCTAssertEqual(PlayerLyricsMotion(rawValue: "pulse"), .pulse)
     }
 
-    func testTransportIconStylesFallBackToTheOriginalLook() {
+    @MainActor func testTransportIconStylesFallBackToTheOriginalLook() {
         XCTAssertEqual(PlayerAppearancePreferences.playButtonStyle(rawValue: ""), .filledCircle)
         XCTAssertEqual(PlayerAppearancePreferences.playButtonStyle(rawValue: "sparkly"), .filledCircle)
         XCTAssertEqual(PlayerAppearancePreferences.skipButtonStyle(rawValue: ""), .standard)

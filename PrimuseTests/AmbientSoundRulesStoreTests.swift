@@ -11,13 +11,13 @@ final class AmbientSoundRulesStoreTests: XCTestCase {
     private var directory: URL!
     private var store: SpokenWordStore!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = SpokenWordStore(storeURL: directory.appendingPathComponent("spoken.json"))
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         store = nil
         try FileManager.default.removeItem(at: directory)
     }

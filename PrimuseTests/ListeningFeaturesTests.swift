@@ -500,18 +500,18 @@ final class ListeningFeaturesTests: XCTestCase {
     private var initialHistorySuspension = false
     private var initialScrobblingSuspension = false
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         initialHistorySuspension = PlayHistoryStore.shared.isRecordingSuspended
         initialScrobblingSuspension = ScrobbleService.shared.isSuspended
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         cleanups.reversed().forEach { $0() }
         cleanups = []
         PlayHistoryStore.shared.isRecordingSuspended = initialHistorySuspension
         ScrobbleService.shared.isSuspended = initialScrobblingSuspension
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeDefaults() throws -> UserDefaults {
@@ -1490,17 +1490,16 @@ final class ListeningFeaturesTests: XCTestCase {
         var chapter = song("chapter", duration: 3_600, path: "/tingreader/books/book/chapters/chapter.mp3")
         chapter.sourceID = source.id
         let records = try [tingProgress(chapter: "chapter", position: 500, at: Date())]
-        var loaded = false
+        @MainActor final class LibraryState { var loaded = false }
+        let library = LibraryState()
         var requests = 0
         let sync = ServerSpokenWordProgressSyncCoordinator(defaults: try makeDefaults(), store: store,
-            sources: { [source] }, songs: { _, _ in loaded ? [chapter] : nil }, fetch: { _ in
-                requests += 1
-                return records
-            }, protectedSongID: { nil })
+            sources: { [source] }, songs: { _, _ in library.loaded ? [chapter] : nil },
+            fetch: { _ in requests += 1; return records }, protectedSongID: { nil })
         await sync.refresh()
         XCTAssertEqual(requests, 1)
         XCTAssertNil(store.position(forSongID: chapter.id), "nothing adopted while the chapters cannot be listed")
-        loaded = true
+        library.loaded = true
         await sync.refresh()
         XCTAssertEqual(requests, 2, "the unanswered round did not start the cooldown")
         XCTAssertEqual(store.position(forSongID: chapter.id)?.position, 500)

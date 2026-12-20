@@ -142,7 +142,7 @@ final class SubsonicPlaylistCreateTests: XCTestCase {
     }
 }
 
-private final class SubsonicPlaylistCreateURLProtocol: URLProtocol, @unchecked Sendable {
+private final class SubsonicPlaylistCreateURLProtocol: URLProtocol {
     enum Mode { case success, smart, admin, otherOwner, changed, denied, ignored, wrongID }
 
     private struct State {

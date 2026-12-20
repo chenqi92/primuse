@@ -12,18 +12,18 @@ import XCTest
 final class StreamingSnapshotReceiveTests: XCTestCase {
     private var rootDirectory: URL!
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
+    override func setUp() async throws {
+        try await super.setUp()
         rootDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("StreamingSnapshotReceiveTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         if let rootDirectory {
             try? FileManager.default.removeItem(at: rootDirectory)
         }
-        try super.tearDownWithError()
+        try await super.tearDown()
     }
 
     private static func makeSong(

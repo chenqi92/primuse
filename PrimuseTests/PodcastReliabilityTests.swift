@@ -8,10 +8,10 @@ import XCTest
 final class PodcastReliabilityTests: XCTestCase {
     private var cleanups: [() -> Void] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for cleanup in cleanups.reversed() { cleanup() }
         cleanups.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeDefaults() throws -> UserDefaults {
@@ -522,8 +522,11 @@ final class PodcastReliabilityTests: XCTestCase {
         let id1 = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: absSource.id, trackPath: path1))
         let song1 = Song(id: id1, title: "Book 1", duration: 3600, fileFormat: .m4a, filePath: path1, sourceID: absSource.id, genre: "Audiobook")
 
-        var libraryReady = false
-        var shouldThrow = false
+        @MainActor final class SyncState {
+            var libraryReady = false
+            var shouldThrow = false
+        }
+        let state = SyncState()
         var fetchCount = 0
         let stamp = Date(timeIntervalSince1970: 1_730_000_000)
 
@@ -531,11 +534,11 @@ final class PodcastReliabilityTests: XCTestCase {
             defaults: defaults,
             store: store,
             sources: { [absSource] },
-            songs: { _, ids in libraryReady ? [song1].filter { ids.contains($0.id) } : nil },
+            songs: { _, ids in state.libraryReady ? [song1].filter { ids.contains($0.id) } : nil },
             fetch: { _ in [] },
             fetchAudiobookshelf: { _ in
                 fetchCount += 1
-                if shouldThrow { throw URLError(.cannotConnectToHost) }
+                if state.shouldThrow { throw URLError(.cannotConnectToHost) }
                 return [ServerListeningProgress(songPath: path1, position: 500, duration: 3600, isFinished: false, updatedAt: stamp)]
             },
             protectedSongID: { nil }
@@ -545,12 +548,12 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertEqual(fetchCount, 1)
         XCTAssertNil(store.position(forSongID: song1.id))
 
-        libraryReady = true
+        state.libraryReady = true
         await coordinator.refresh()
         XCTAssertEqual(fetchCount, 2, "Unanswered library round must not start cooldown")
         XCTAssertEqual(store.position(forSongID: song1.id)?.position ?? -1, 500, accuracy: 0.5)
 
-        shouldThrow = true
+        state.shouldThrow = true
         await coordinator.refresh(manual: true)
         XCTAssertTrue(coordinator.failedSourceIDs.contains(absSource.id))
     }

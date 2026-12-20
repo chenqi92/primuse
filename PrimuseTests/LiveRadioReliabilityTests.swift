@@ -9,12 +9,12 @@ import XCTest
 final class LiveRadioReliabilityTests: XCTestCase {
     private var cleanups: [@MainActor () -> Void] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for cleanup in cleanups.reversed() {
             cleanup()
         }
         cleanups.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testPerStationRadioVoiceEnhancementDefaultsOffAndRespectsHLSAndOutputMode() {

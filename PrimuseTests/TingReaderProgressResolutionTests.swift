@@ -70,14 +70,16 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         let store = SpokenWordStore(storeURL: directory.appendingPathComponent("progress.json"))
         let defaults = try makeDefaults()
         let source = MusicSource(id: Self.sourceA, name: "Ting", type: .tingReader)
-        var records = try [record(for: late)]
+        @MainActor final class Server { var records: [TingReaderListeningProgress] = [] }
+        let server = Server()
+        server.records = try [record(for: late)]
 
         // 以前的取法:整个源的前 5,000 行里没有这一章,进度丢掉。
         var adoptedFromTheList: [String] = []
         let fromTheList = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: store, sources: { [source] },
             songs: { sourceID, _ in library.sourceVisibleSongs(sourceID) },
-            fetch: { _ in records }, protectedSongID: { nil },
+            fetch: { _ in server.records }, protectedSongID: { nil },
             didAdopt: { adoptedFromTheList.append($0.id) }
         )
         await fromTheList.refresh(manual: true)
@@ -92,7 +94,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
                 requested.append(ids)
                 return library.sourceVisibleSongs(sourceID, ids: ids)
             },
-            fetch: { _ in records }, protectedSongID: { nil },
+            fetch: { _ in server.records }, protectedSongID: { nil },
             didAdopt: { adopted.append($0.id) }
         )
         await sync.refresh(manual: true)
@@ -101,7 +103,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(store.position(forSongID: late.id)?.position, 600)
         XCTAssertNil(store.position(forSongID: early.id))
 
-        records = try [record(for: early, position: 900)]
+        server.records = try [record(for: early, position: 900)]
         await sync.refresh(manual: true)
         XCTAssertEqual(requested.last, [early.id])
         XCTAssertEqual(adopted, [late.id, early.id])
@@ -119,7 +121,8 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         let store = SpokenWordStore(storeURL: directory.appendingPathComponent("progress.json"))
         let source = MusicSource(id: Self.sourceA, name: "Ting", type: .tingReader)
         var batches: [Int] = []
-        var answersEveryBatch = false
+        @MainActor final class LibraryState { var answersEveryBatch = false }
+        let library = LibraryState()
         var requests = 0
         var adopted: [String] = []
         let sync = ServerSpokenWordProgressSyncCoordinator(
@@ -127,7 +130,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
             songs: { _, ids in
                 batches.append(ids.count)
                 // 曲库里只有头尾两章;第一轮的第二批答不了。
-                guard answersEveryBatch || batches.count == 1 else { return nil }
+                guard library.answersEveryBatch || batches.count == 1 else { return nil }
                 return [first, last].filter { ids.contains($0.id) }
             },
             fetch: { _ in requests += 1; return records }, protectedSongID: { nil },
@@ -139,7 +142,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(adopted, [], "nothing is adopted from a round the library could not fully answer")
         XCTAssertNil(store.position(forSongID: first.id))
 
-        answersEveryBatch = true
+        library.answersEveryBatch = true
         batches = []
         await sync.refresh()
         XCTAssertEqual(requests, 2, "the unanswered round did not start the cooldown")

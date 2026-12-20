@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -72,17 +73,17 @@ final class RelocationsWithoutTheModelTests: IncomingRowsTwinTestCase {
     private func capturingLocationNotifications(
         _ body: () async throws -> Void
     ) async rethrows -> [(previous: [String], updated: [String])] {
-        var events: [(previous: [String], updated: [String])] = []
+        let events = OSAllocatedUnfairLock(initialState: [(previous: [String], updated: [String])]())
         let token = NotificationCenter.default.addObserver(
             forName: .primuseSongLocationChanged, object: nil, queue: nil
         ) { note in
             let prev = (note.userInfo?["previousSongs"] as? [Song])?.map(\.filePath) ?? []
             let next = (note.userInfo?["songs"] as? [Song])?.map(\.filePath) ?? []
-            events.append((prev, next))
+            events.withLock { $0.append((prev, next)) }
         }
         defer { NotificationCenter.default.removeObserver(token) }
         try await body()
-        return events
+        return events.withLock { $0 }
     }
 
     func testFileAndFolderRelocationsWhileTheModelIsOutLandLikeTheLoadedLibrary() async throws {

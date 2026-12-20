@@ -432,7 +432,7 @@ extension SpokenTranscriptGenerator {
             return try await OnDeviceSpeechTranscription.transcribe(
                 fileURL: url,
                 localeIdentifier: localeIdentifier
-            ) { phase in
+            ) { [weak self] phase in
                 Task { @MainActor [weak self] in
                     switch phase {
                     case .preparingModel: self?.setPhase(.preparingModel)
@@ -539,7 +539,7 @@ extension SpokenTranscriptGenerator {
                 defer { if removesUpload { try? FileManager.default.removeItem(at: upload) } }
                 try Task.checkCancellation()
                 setPhase(.uploadingAudio(nil))
-                let ossURL = try await client.upload(fileURL: upload, credentials: credentials) { fraction in
+                let ossURL = try await client.upload(fileURL: upload, credentials: credentials) { [weak self] fraction in
                     Task { @MainActor [weak self] in
                         // 进度回调晚到时,已经进了下一步就别再拨回「上传中」。
                         guard let self, case .uploadingAudio? = self.activeJob?.phase else { return }

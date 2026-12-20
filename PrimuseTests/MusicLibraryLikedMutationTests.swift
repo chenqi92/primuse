@@ -813,10 +813,10 @@ final class MusicLibraryMetadataReplacementTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseDeferredMaintenance-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        var allowsMaintenance = false
+        @MainActor final class MaintenancePolicy { var allowsMaintenance = false }
+        let policy = MaintenancePolicy()
         let library = MusicLibrary(
-            storageDirectory: directory,
-            deferredMaintenanceAllowed: { allowsMaintenance }
+            storageDirectory: directory, deferredMaintenanceAllowed: { policy.allowsMaintenance }
         )
         var song = makeSong(id: "deferred", path: "/music/deferred.mp3")
         song.albumTitle = "Original"
@@ -840,7 +840,7 @@ final class MusicLibraryMetadataReplacementTests: XCTestCase {
         let restored = MusicLibrary(storageDirectory: directory)
         XCTAssertEqual(restored.song(id: song.id)?.albumTitle, "Latest")
 
-        allowsMaintenance = true
+        policy.allowsMaintenance = true
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         for _ in 0..<100 where library.spotlightIndexRevision == revision {
             try await Task.sleep(for: .milliseconds(10))

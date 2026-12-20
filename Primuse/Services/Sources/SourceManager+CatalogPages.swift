@@ -110,12 +110,13 @@ extension SourceManager {
             }
             // 正在下的那几首的零头按资料库记的大小折算:只留这一页和上一页的大小(并发的几首可能还在上一页)。
             let window = OfflineSourceCachePageSizes()
-            return await self.downloadForOfflineBatch(pages: pages) { [weak self] songs in
-                guard let self, self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
+            // 两个回调只在这次 `downloadForOfflineBatch` 调用里跑，外层任务本来就强持有 `self`，照它强持有，不另写弱引用。
+            return await self.downloadForOfflineBatch(pages: pages) { songs in
+                guard self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
                 self.offlineSourceCacheSongSizes[sourceID] = window.sizes(entering: songs)
-            } onSongFinished: { [weak self] song, completed in
+            } onSongFinished: { song, completed in
                 backgroundRun.recordSongFinished()
-                guard let self, self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
+                guard self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
                 self.offlineSourceCacheTallies[sourceID]?.record(size: song.fileSize, completed: completed)
             }
         }

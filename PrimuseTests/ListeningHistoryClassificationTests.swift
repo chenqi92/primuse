@@ -15,7 +15,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
     private var history: PlayHistoryStore!
     private let now = Date()
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defaults = UserDefaults(suiteName: directory.lastPathComponent)!
@@ -23,7 +23,7 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         history = makeHistory()
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         history.flush()
         defaults.removePersistentDomain(forName: directory.lastPathComponent)
         try FileManager.default.removeItem(at: directory)

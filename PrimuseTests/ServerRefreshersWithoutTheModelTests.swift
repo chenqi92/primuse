@@ -261,6 +261,36 @@ final class ServerRefreshersWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
     }
 
+    /// 书架收藏变了照样排一轮对账，但通知中心的观察者不替服务续命：服务放掉之后 deinit 摘掉观察者，再来的通知什么都不排。
+    func testBookFavoriteSyncFollowsShelfChangesWithoutKeepingItselfAlive() async throws {
+        let (defaults, name) = try suite("bks-lifetime")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let collection = FavoriteCollectionStore(
+            defaults: defaults,
+            favorites: LibraryFavoritesStore(fileURL: directory.appendingPathComponent("bks-lifetime-favorites.json"))
+        )
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("bks-lifetime"))
+        let rounds = CloudTestCounter()
+        var service: ServerBookFavoriteSyncService? = ServerBookFavoriteSyncService(
+            sourcesProvider: { rounds.increment(); return [] }, connectorProvider: { _ in nil }, library: library,
+            collection: collection, defaults: defaults, localChangeDelay: .milliseconds(10)
+        )
+        weak var released: ServerBookFavoriteSyncService? = service
+        XCTAssertNotNil(released)
+
+        NotificationCenter.default.post(name: FavoriteCollectionStore.collectedBooksDidChange, object: nil)
+        for _ in 0..<300 where rounds.value == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(rounds.value, 1, "a shelf change still schedules a round while the service is alive")
+
+        service = nil
+        for _ in 0..<100 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(released, "the collection observer must not keep the service alive")
+        let roundsAfterRelease = rounds.value
+        NotificationCenter.default.post(name: FavoriteCollectionStore.collectedBooksDidChange, object: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(rounds.value, roundsAfterRelease, "a released service schedules nothing")
+    }
+
     // MARK: - Ratings
 
     /// 评分同步的几步:一次性的迁移(本机原有的正评分绑上服务端条目、上传);本机改了一首;本机给一张专辑打分(反查服务端专辑、

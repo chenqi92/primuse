@@ -57,12 +57,13 @@ final class SpokenChapterGeneratorTests: XCTestCase {
         let url = try directory(); defer { try? FileManager.default.removeItem(at: url) }
         let library = MusicLibrary(storageDirectory: url)
         let generator = SpokenChapterGenerator(usesDefaultStorage: false)
-        var changed = false
+        @MainActor final class TranscriptState { var changed = false }
+        let state = TranscriptState()
         generator.start(songs: [song(), song("two")], library: library, loadTranscript: { song in
-            changed && song.id == "two" ? [.init(timestamp: 0, text: "New transcript", isSynchronized: true)] : self.transcript
+            state.changed && song.id == "two" ? [.init(timestamp: 0, text: "New transcript", isSynchronized: true)] : self.transcript
         }, request: answer)
         await generator.waitForCompletion()
-        changed = true
+        state.changed = true
         do { try await generator.apply(to: library); XCTFail("Expected stale transcript rejection") }
         catch { XCTAssertEqual(error as? G.Failure, .changedDuringGeneration) }
         XCTAssertNil(library.generatedChapterRecord(id: "one"))

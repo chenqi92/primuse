@@ -294,7 +294,7 @@ private final class InMemoryHeaderBackend: @unchecked Sendable {
     }
 }
 
-private final class CustomHeaderRecordingProtocol: URLProtocol, @unchecked Sendable {
+private final class CustomHeaderRecordingProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var recorded: [String: [URLRequest]] = [:]
     nonisolated(unsafe) private static var thirdParty: [String: String] = [:]

@@ -224,14 +224,13 @@ final class LifecycleRegressionTests: XCTestCase {
 
     @MainActor
     func testSceneSettlementRechecksCurrentApplicationState() async throws {
-        var isBackground = true
-        let coordinator = BackgroundLibraryMaintenanceCoordinator(isApplicationInBackground: { isBackground })
+        @MainActor final class Scene { var isBackground = true }
+        let scene = Scene()
+        let coordinator = BackgroundLibraryMaintenanceCoordinator(isApplicationInBackground: { scene.isBackground })
         var settlementCount = 0
-        coordinator.scheduleSceneSettle(after: .milliseconds(20)) {
-            settlementCount += 1
-        }
+        coordinator.scheduleSceneSettle(after: .milliseconds(20)) { settlementCount += 1 }
 
-        isBackground = false
+        scene.isBackground = false
         try await Task.sleep(for: .milliseconds(60))
 
         XCTAssertEqual(settlementCount, 0)

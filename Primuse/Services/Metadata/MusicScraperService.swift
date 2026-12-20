@@ -1568,8 +1568,8 @@ extension MusicScraperService {
                 }
                 if !pendingStaleClears.isEmpty {
                     let entries = pendingStaleClears
-                    Task { @MainActor [weak self] in
-                        await self?.clearStaleAssetReferences(entries, in: library)
+                    Task { @MainActor in
+                        await self.clearStaleAssetReferences(entries, in: library)
                     }
                 }
                 for pending in pendingSidecarOperations {
@@ -1682,12 +1682,12 @@ extension MusicScraperService {
                         // library batch is visible. Otherwise a fast
                         // local sidecar write could publish its path and
                         // then be overwritten by the delayed song batch.
-                        pendingSidecarOperations.append((songID: songID, title: title, operation: { [weak self] in
+                        pendingSidecarOperations.append((songID: songID, title: title, operation: {
                             let result = await MusicScraperService.performScrapedAssetWriteback(
                                 job, sourceManager: sourceManager, library: library,
                                 circuitBreaker: sidecarCircuitBreaker
                             )
-                            await self?.finishBatchWriteback(
+                            await self.finishBatchWriteback(
                                 serverWriteback.outcome.combined(with: result.outcome),
                                 detail: serverWriteback.detail ?? result.failureDetail,
                                 songID: songID, title: title, runID: runID,

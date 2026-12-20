@@ -10,10 +10,10 @@ import XCTest
 final class RepeatOneLoopTransitionTests: XCTestCase {
     private var cleanups: [() -> Void] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         cleanups.reversed().forEach { $0() }
         cleanups = []
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func song(_ id: String) -> Song {

@@ -227,7 +227,7 @@ private final class RatingHTTPFixture: @unchecked Sendable {
     }
 }
 
-private final class RatingHTTPProtocol: URLProtocol, @unchecked Sendable {
+private final class RatingHTTPProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: RatingHTTPFixture] = [:]
     static func register(_ fixture: RatingHTTPFixture, host: String) { lock.withLock { fixtures[host] = fixture } }
@@ -501,7 +501,7 @@ private final class AirsonicTagHTTPFixture: @unchecked Sendable {
     }
 }
 
-private final class AirsonicTagHTTPProtocol: URLProtocol, @unchecked Sendable {
+private final class AirsonicTagHTTPProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: AirsonicTagHTTPFixture] = [:]
     static func register(_ fixture: AirsonicTagHTTPFixture) { lock.withLock { fixtures[fixture.host] = fixture } }
@@ -782,7 +782,7 @@ private final class ArtistArtworkFixture: @unchecked Sendable {
     }
 }
 
-private final class ArtistArtworkProtocol: URLProtocol, @unchecked Sendable {
+private final class ArtistArtworkProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: ArtistArtworkFixture] = [:]
     static func register(_ fixture: ArtistArtworkFixture) { lock.withLock { fixtures[fixture.host] = fixture } }
@@ -1364,7 +1364,7 @@ private final class PlaylistDescriptionHTTPFixture: @unchecked Sendable {
     }
 }
 
-private final class PlaylistDescriptionHTTPProtocol: URLProtocol, @unchecked Sendable {
+private final class PlaylistDescriptionHTTPProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: PlaylistDescriptionHTTPFixture] = [:]
     static func register(_ fixture: PlaylistDescriptionHTTPFixture, host: String) { lock.withLock { fixtures[host] = fixture } }

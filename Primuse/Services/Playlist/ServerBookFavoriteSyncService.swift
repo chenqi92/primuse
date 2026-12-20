@@ -52,7 +52,7 @@ final class ServerBookFavoriteSyncService {
             forName: FavoriteCollectionStore.collectedBooksDidChange,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.scheduleLocalChangeSync() }
         }
     }

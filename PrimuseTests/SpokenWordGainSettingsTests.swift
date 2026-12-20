@@ -56,10 +56,10 @@ final class SpokenWordGainSettingsTests: XCTestCase {
 final class SpokenWordGainPlaybackTests: XCTestCase {
     private var cleanups: [@MainActor () -> Void] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for cleanup in cleanups.reversed() { cleanup() }
         cleanups.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makePlayer() -> AudioPlayerService {

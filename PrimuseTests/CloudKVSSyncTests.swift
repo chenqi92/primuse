@@ -16,8 +16,8 @@ final class CloudKVSSyncTests: XCTestCase {
     private var revisionKey: String { "\(key)__updatedAt" }
     private var writerKey: String { "\(key)__writerID" }
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         suiteName = "CloudKVSSyncTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
         defaults.set(true, forKey: CloudSyncChannel.masterDefaultsKey)
@@ -26,9 +26,9 @@ final class CloudKVSSyncTests: XCTestCase {
         sync = CloudKVSSync(store: store, defaults: defaults, observing: nil)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suiteName)
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testOfflineSnapshotPublishesWholeScopeBeforeReloadAndDoesNotPushToCloud() {

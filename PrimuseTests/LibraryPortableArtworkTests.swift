@@ -3,6 +3,7 @@ import CloudKit
 import CryptoKit
 import ImageIO
 import MediaPlayer
+import os
 import PrimuseKit
 import UIKit
 import UniformTypeIdentifiers
@@ -2618,14 +2619,13 @@ final class LibraryPortableArtworkTests: XCTestCase {
         // 专辑封面是派生副本, 键也不同, 不该混进这份通知里。
         _ = await store.storeAlbumCover(cover, forAlbumID: "album-1")
 
-        var observedRefs: Set<String>?
+        let observedRefs = OSAllocatedUnfairLock<Set<String>?>(initialState: nil)
         let received = XCTestExpectation(description: "artwork content evicted")
         let token = NotificationCenter.default.addObserver(
-            forName: .primuseArtworkContentEvicted,
-            object: nil,
-            queue: .main
+            forName: .primuseArtworkContentEvicted, object: nil, queue: .main
         ) { note in
-            observedRefs = note.userInfo?["refs"] as? Set<String>
+            let refs = note.userInfo?["refs"] as? Set<String>
+            observedRefs.withLock { $0 = refs }
             received.fulfill()
         }
         defer { NotificationCenter.default.removeObserver(token) }
@@ -2634,7 +2634,7 @@ final class LibraryPortableArtworkTests: XCTestCase {
         await fulfillment(of: [received], timeout: 5)
 
         XCTAssertEqual(
-            observedRefs,
+            observedRefs.withLock { $0 },
             Set(songIDs.map { store.expectedCoverFileName(for: $0) })
         )
         for songID in songIDs {

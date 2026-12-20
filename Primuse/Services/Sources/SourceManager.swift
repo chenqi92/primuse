@@ -9072,9 +9072,9 @@ extension SourceManager {
                 previousRun.cancelRun()
                 _ = await previousRun.task.value
             }
-            return await self.downloadForOfflineBatch(songs: songs) { [weak self] song, completed in
+            return await self.downloadForOfflineBatch(songs: songs) { song, completed in
                 backgroundRun.recordSongFinished()
-                guard let self, self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
+                guard self.offlineSourceCacheTallyRunIDs[sourceID] == runID else { return }
                 self.offlineSourceCacheTallies[sourceID]?.record(size: song.fileSize, completed: completed)
             }
         }
@@ -15626,7 +15626,7 @@ extension SourceManager {
     func startMonitoringPlaybackSourceAvailability() {
         guard !isMonitoringPlaybackSourceAvailability else { return }
         isMonitoringPlaybackSourceAvailability = true
-        CloudPlaybackSource.setTransferObserver { sourceID in
+        CloudPlaybackSource.setTransferObserver { [weak self] sourceID in
             Task { @MainActor [weak self] in
                 self?.notePlaybackTransferSucceeded(sourceID: sourceID)
             }

@@ -145,8 +145,9 @@ final class BackfillStatusReuseTests: XCTestCase {
             backfillableSourceIDs: { ["count-source"] }, bareOnlySourceIDs: { ["count-source"] },
             storageDirectory: root.appendingPathComponent("state"))
         defer { backfill.stop() }
-        var active = true
-        backfill.foregroundIsActive = { active }
+        @MainActor final class Scene { var isActive = true }
+        let scene = Scene()
+        backfill.foregroundIsActive = { scene.isActive }
         // 用户点了这个源的读取(前台意图),随后工作线程停下(场景切换之类),意图还在。
         _ = backfill.startUserInitiated(sourceID: "count-source")
         backfill.stop()
@@ -174,7 +175,7 @@ final class BackfillStatusReuseTests: XCTestCase {
         let leavingCount = decide()
         let leaving = try XCTUnwrap(leavingCount, "the count has to be redone first")
         XCTAssertEqual(decision.ran, 0, "the decision waits for the count")
-        active = false
+        scene.isActive = false
         await leaving.value
         XCTAssertGreaterThan(backfill.remainingCountsComputationCount, before)
         XCTAssertEqual(decision.ran, 0, "the scene left the foreground: nothing is resumed")
@@ -182,7 +183,7 @@ final class BackfillStatusReuseTests: XCTestCase {
         XCTAssertEqual(backfill.userInitiatedSourceID, "count-source")
 
         // 同样要重数,这回数完时还在前台:照常决定。
-        active = true
+        scene.isActive = true
         library.addSongs([Song(id: "intent-newer", title: "Newer", fileFormat: .m4a, filePath: "/Music/newer.m4a",
                                sourceID: "count-source")])
         await library.waitForPendingIndex()

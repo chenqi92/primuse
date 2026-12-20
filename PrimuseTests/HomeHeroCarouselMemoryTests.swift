@@ -12,14 +12,14 @@ final class HomeHeroCarouselMemoryTests: XCTestCase {
         }
     }
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         HomeHeroCarouselMemory.reset()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         HomeHeroCarouselMemory.reset()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testNothingRememberedAtFirst() {

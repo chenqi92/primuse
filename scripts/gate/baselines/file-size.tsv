@@ -90,7 +90,7 @@ Primuse/Views/Library/PlaylistDetailView.swift	3300
 Primuse/Views/Library/PlaylistListView.swift	1743
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
 Primuse/Views/Library/SongListView.swift	7176
-Primuse/Views/Library/SpokenWordLibraryView.swift	3053
+Primuse/Views/Library/SpokenWordLibraryView.swift	2997
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1583
@@ -227,8 +227,8 @@ PrimuseTests/FolderPlaylistTests.swift	1560
 PrimuseTests/LibraryDisplayConfigurationTests.swift	4021
 PrimuseTests/LibraryPortableArtworkTests.swift	3457
 PrimuseTests/LibraryPreviewSessionTests.swift	1626
-PrimuseTests/LifecycleRegressionTests.swift	1189
-PrimuseTests/ListeningFeaturesTests.swift	3197
+PrimuseTests/LifecycleRegressionTests.swift	1188
+PrimuseTests/ListeningFeaturesTests.swift	3196
 PrimuseTests/LyricsDocumentSourcesResolutionTests.swift	1666
 PrimuseTests/MediaServerSTRMRedirectTests.swift	1858
 PrimuseTests/MotionArtworkEndpointClientTests.swift	1420

@@ -7,12 +7,12 @@ import XCTest
 final class PodcastSmartPlaylistStoreTests: XCTestCase {
     private var suitesToClean: [String] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for suite in suitesToClean {
             UserDefaults().removePersistentDomain(forName: suite)
         }
         suitesToClean.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeDefaults() throws -> UserDefaults {
@@ -385,7 +385,8 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         let notifications = NotificationCenter()
         let show = makeShow(id: "show", title: "Show")
         let episode = makeEpisode(id: "episode", showID: show.id, publishedAt: Date(), duration: 120)
-        var downloadedIDs: Set<String> = []
+        @MainActor final class Downloads { var ids: Set<String> = [] }
+        let downloads = Downloads()
         var snapshotReads = 0
         let store = PodcastSmartPlaylistStore(
             defaults: try makeDefaults(),
@@ -396,7 +397,7 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
                 snapshotReads += 1
                 return PodcastSmartPlaylistLibrarySnapshot(
                     shows: [show], episodesByShow: [show.id: [episode]],
-                    finishedIDs: [], positions: [:], downloadedIDs: downloadedIDs
+                    finishedIDs: [], positions: [:], downloadedIDs: downloads.ids
                 )
             }
         )
@@ -411,7 +412,7 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
             notificationCenter: notifications
         )
 
-        downloadedIDs.insert(episode.id)
+        downloads.ids.insert(episode.id)
         for _ in 0..<10 {
             notifications.post(name: .primusePodcastDownloadsDidChange, object: nil)
             notifications.post(name: .primusePodcastsDidChange, object: nil)

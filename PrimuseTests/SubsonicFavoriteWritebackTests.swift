@@ -478,7 +478,7 @@ final class SubsonicLegacyCatalogSafetyTests: XCTestCase {
     }
 }
 
-private final class SubsonicLegacyCatalogURLProtocol: URLProtocol, @unchecked Sendable {
+private final class SubsonicLegacyCatalogURLProtocol: URLProtocol {
     enum Mode {
         case cappedPages, repeatedFullPage, repeatedShortPage, laterPageFailure
         case missingSongs, truncatedSongs, wrongAlbum, duplicateSongs, missingPayload, emptyAlbum
@@ -578,7 +578,7 @@ private final class SubsonicLegacyCatalogURLProtocol: URLProtocol, @unchecked Se
     }
 }
 
-private final class SubsonicFavoriteURLProtocol: URLProtocol, @unchecked Sendable {
+private final class SubsonicFavoriteURLProtocol: URLProtocol {
     enum Mode: Equatable {
         case success
         case httpForbidden
@@ -1191,7 +1191,7 @@ final class SubsonicServerScanTests: XCTestCase {
     }
 }
 
-private final class SubsonicServerScanURLProtocol: URLProtocol, @unchecked Sendable {
+private final class SubsonicServerScanURLProtocol: URLProtocol {
     enum Mode: Equatable {
         case success
         case applicationPermissionDenied

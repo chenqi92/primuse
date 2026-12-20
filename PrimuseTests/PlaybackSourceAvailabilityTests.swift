@@ -59,14 +59,15 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         await fulfillment(of: [entered], timeout: 3)
         let returnedEarly = expectation(description: "Playback must wait for the existing local scope check")
         returnedEarly.isInverted = true
-        var didRelease = false
+        @MainActor final class ReleaseState { var didRelease = false }
+        let state = ReleaseState()
         let preparation = Task { @MainActor in
             let result = await relaunched.prepareAutomaticOfflineDownload(song: song, forceRedownload: false)
-            if !didRelease { returnedEarly.fulfill() }
+            if !state.didRelease { returnedEarly.fulfill() }
             return result
         }
         await fulfillment(of: [returnedEarly], timeout: 0.1)
-        didRelease = true
+        state.didRelease = true
         await gate.release()
         let prepared = await preparation.value
         XCTAssertTrue(prepared)
