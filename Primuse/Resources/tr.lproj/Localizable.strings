@@ -8742,6 +8742,7 @@
 "palveni_connect_ticket_device_check_format" = "Bu aygıt Primuse hizmetinin aygıt denetiminden geçemedi (%@). Daha sonra yeniden deneyin.";
 "palveni_connect_ticket_rate_limited" = "Çok fazla istek. Bir dakika bekleyip yeniden deneyin.";
 "palveni_connect_ticket_account_blocked" = "Bu hesap devre dışı bırakıldığı için uzaktan erişim açılamıyor.";
+"palveni_connect_device_approval_format" = "Yönetici onayı bekleniyor\nEşleştirme kodu: %@";
 "palveni_connect_ticket_server_format" = "Primuse hizmeti giriş bileti veremedi (%@). Daha sonra yeniden deneyin.";
 "palveni_connect_ticket_no_store_receipt" = "Uygulamanın bu sürümünde App Store satın alma kaydı yok (Xcode’dan yüklenen geliştirme derlemelerinde olmaz); bu yüzden Apple hesabınızı bağlayamaz ve uzaktan erişimi açamaz.";
 "palveni_connect_ticket_receipt_rejected" = "Primuse hizmeti bu sürümün App Store satın alma kaydını kabul etmedi (geliştirme derlemeleri ve kayıtlı olmayan test derlemeleri kabul edilmez); bu yüzden Apple hesabınız bağlanamıyor ve uzaktan erişim açılamıyor. App Store veya TestFlight sürümünü kullanın.";

@@ -8836,6 +8836,7 @@
 "palveni_connect_ticket_device_check_format" = "Cet appareil n’a pas passé la vérification d’appareil du service Primuse (%@). Réessayez plus tard.";
 "palveni_connect_ticket_rate_limited" = "Trop de requêtes. Patientez une minute, puis réessayez.";
 "palveni_connect_ticket_account_blocked" = "Ce compte a été désactivé ; l’accès à distance ne peut pas être activé.";
+"palveni_connect_device_approval_format" = "En attente de l’autorisation de l’administrateur\nCode de jumelage : %@";
 "palveni_connect_ticket_server_format" = "Le service Primuse n’a pas pu délivrer de ticket de connexion (%@). Réessayez plus tard.";
 "palveni_connect_ticket_no_store_receipt" = "Cette version de l’app n’a pas de preuve d’achat de l’App Store (c’est le cas des versions de développement installées depuis Xcode) : elle ne peut pas associer votre compte Apple ni activer l’accès à distance.";
 "palveni_connect_ticket_receipt_rejected" = "Le service Primuse n’a pas accepté la preuve d’achat de l’App Store de cette version (les versions de développement et les versions de test non enregistrées ne sont pas acceptées) : votre compte Apple ne peut pas être associé et l’accès à distance ne peut pas être activé. Utilisez la version de l’App Store ou de TestFlight.";

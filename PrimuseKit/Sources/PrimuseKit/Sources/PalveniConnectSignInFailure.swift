@@ -17,6 +17,7 @@ public enum PalveniConnectSignInFailure: Equatable, Sendable {
     /// 请求太频繁(限速)。
     case rateLimited
     case primuseAIAccountBlocked
+    case deviceApprovalPending(pairingCode: String)
     /// 其他服务端错误:HTTP 状态和错误码原样带上,用户报问题时能对上。
     case primuseAIServer(status: Int, code: String)
     /// 回来的票据不像样(空的、太长、没有到期时间)。
@@ -53,6 +54,7 @@ public enum PalveniConnectSignInFailure: Equatable, Sendable {
         case .primuseAITicketsUnavailable: "palveni_connect_ticket_not_configured"
         case .rateLimited: "palveni_connect_ticket_rate_limited"
         case .primuseAIAccountBlocked: "palveni_connect_ticket_account_blocked"
+        case .deviceApprovalPending: "palveni_connect_device_approval_format"
         case .primuseAIServer: "palveni_connect_ticket_server_format"
         case .primuseAIInvalidTicket: "palveni_connect_ticket_failed"
         case .appleAccountLink(let problem):
@@ -69,9 +71,11 @@ public enum PalveniConnectSignInFailure: Equatable, Sendable {
         }
     }
 
-    /// 填进说明里的那一小段(错误码、HTTP 状态);说明不带 `%@` 时为 nil。不含票据和凭据。
+    /// 填进说明里的那一小段(错误码、HTTP 状态或配对码);说明不带 `%@` 时为 nil。不含票据和凭据。
     public var detail: String? {
         switch self {
+        case .deviceApprovalPending(let pairingCode):
+            return pairingCode
         case .primuseAIDeviceCheck(let code):
             return code
         case .primuseAIServer(let status, let code):
@@ -102,6 +106,10 @@ public enum PalveniConnectSignInFailure: Equatable, Sendable {
 
     /// 领票据时 Primuse 的服务回的错误(HTTP 状态和错误码)。
     public static func primuseAI(status: Int, code: String) -> Self {
+        if status == 403,
+           let match = code.wholeMatch(of: /connect_pair_([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})/) {
+            return .deviceApprovalPending(pairingCode: "\(match.1) \(match.2) \(match.3) \(match.4)")
+        }
         switch code {
         case "account_link_required": return .primuseAIAccountLinkRequired
         case "connect_tickets_not_configured": return .primuseAITicketsUnavailable

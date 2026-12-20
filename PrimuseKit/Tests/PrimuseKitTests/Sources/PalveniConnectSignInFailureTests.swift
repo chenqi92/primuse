@@ -23,6 +23,28 @@ struct PalveniConnectSignInFailureTests {
         #expect(Failure.primuseAI(status: 404, code: "app_unavailable") == .primuseAIServer(status: 404, code: "app_unavailable"))
     }
 
+    @Test func pendingDeviceApprovalShowsOnlyTheGroupedPairingCode() {
+        let code = "connect_pair_01ab23cd45ef6789"
+        let failure = Failure.primuseAI(status: 403, code: code)
+        #expect(failure.messageKey == "palveni_connect_device_approval_format")
+        #expect(failure.detail == "01ab 23cd 45ef 6789")
+        #expect(Failure.appleAccountLink(status: 403, code: code) == failure)
+        #expect(!failure.suggestsAnotherWay)
+        #expect(!failure.meansBuildHasNoUsableStoreReceipt)
+    }
+
+    @Test func onlyACompleteLowercasePairingCodeOnForbiddenIsRecognized() {
+        let valid = "connect_pair_0123456789abcdef"
+        for code in ["forbidden", "", "connect_pair_", String(valid.dropLast()), valid + "0",
+                     "x" + valid, valid + "\n", valid + " ", "connect_pair_0123456789abcdeF",
+                     "connect_pair_0123456789abcdeg", "connect_pair_０123456789abcdef"] {
+            #expect(Failure.primuseAI(status: 403, code: code) == .primuseAIServer(status: 403, code: code))
+        }
+        #expect(Failure.primuseAI(status: 401, code: valid) == .primuseAIServer(status: 401, code: valid))
+        #expect(Failure.primuseAI(status: 403, code: "account_blocked") == .primuseAIAccountBlocked)
+        #expect(Failure.primuseAI(status: 403, code: "forbidden").detail == "HTTP 403 · forbidden")
+    }
+
     @Test func appleAccountLinkFailuresSaySoAndNameDevelopmentBuilds() {
         // 开发版、没登记的测试版:服务端只回 invalid_app_transaction。
         #expect(Failure.appleAccountLink(status: 401, code: "invalid_app_transaction") == .appleAccountLink(.receiptRejected))
@@ -81,7 +103,8 @@ struct PalveniConnectSignInFailureTests {
 
     static let all: [Failure] = [
         .primuseAINetwork, .primuseAIDeviceCheck(code: "c"), .primuseAIAccountLinkRequired, .primuseAITicketsUnavailable,
-        .rateLimited, .primuseAIAccountBlocked, .primuseAIServer(status: 500, code: "c"), .primuseAIInvalidTicket,
+        .rateLimited, .primuseAIAccountBlocked, .deviceApprovalPending(pairingCode: "01ab 23cd 45ef 6789"),
+        .primuseAIServer(status: 500, code: "c"), .primuseAIInvalidTicket,
         .appleAccountLink(.noStoreReceipt), .appleAccountLink(.receiptRejected),
         .appleAccountLink(.storeReceiptUnavailable), .appleAccountLink(.cancelled),
         .appleAccountLink(.failed(code: "c")), .exchangeRefused, .exchangeSignupClosed, .connect(.network),

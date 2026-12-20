@@ -8742,6 +8742,7 @@
 "palveni_connect_ticket_device_check_format" = "อุปกรณ์นี้ไม่ผ่านการตรวจสอบอุปกรณ์ของบริการ Primuse (%@) โปรดลองอีกครั้งในภายหลัง";
 "palveni_connect_ticket_rate_limited" = "มีคำขอมากเกินไป โปรดรอหนึ่งนาทีแล้วลองอีกครั้ง";
 "palveni_connect_ticket_account_blocked" = "บัญชีนี้ถูกปิดใช้งาน จึงเปิดการเข้าถึงระยะไกลไม่ได้";
+"palveni_connect_device_approval_format" = "กำลังรอการอนุมัติจากผู้ดูแลระบบ\nรหัสจับคู่: %@";
 "palveni_connect_ticket_server_format" = "บริการ Primuse ออกตั๋วลงชื่อเข้าไม่ได้ (%@) โปรดลองอีกครั้งในภายหลัง";
 "palveni_connect_ticket_no_store_receipt" = "แอปเวอร์ชันนี้ไม่มีหลักฐานการซื้อจาก App Store (บิลด์สำหรับพัฒนาที่ติดตั้งจาก Xcode จะไม่มี) จึงเชื่อมบัญชี Apple และเปิดการเข้าถึงระยะไกลไม่ได้";
 "palveni_connect_ticket_receipt_rejected" = "บริการ Primuse ไม่ยอมรับหลักฐานการซื้อจาก App Store ของเวอร์ชันนี้ (ไม่ยอมรับบิลด์สำหรับพัฒนาและบิลด์ทดสอบที่ยังไม่ลงทะเบียน) จึงเชื่อมบัญชี Apple และเปิดการเข้าถึงระยะไกลไม่ได้ โปรดใช้เวอร์ชันจาก App Store หรือ TestFlight";

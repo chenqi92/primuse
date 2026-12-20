@@ -8837,6 +8837,7 @@
 "palveni_connect_ticket_device_check_format" = "このデバイスは Primuse のサービスのデバイス確認を通過しませんでした（%@）。しばらくしてからもう一度お試しください。";
 "palveni_connect_ticket_rate_limited" = "リクエストが多すぎます。1 分ほど待ってからもう一度お試しください。";
 "palveni_connect_ticket_account_blocked" = "このアカウントは無効になっているため、リモートアクセスをオンにできません。";
+"palveni_connect_device_approval_format" = "管理者の承認待ち\nペアリングコード：%@";
 "palveni_connect_ticket_server_format" = "Primuse のサービスがサインインチケットを発行できませんでした（%@）。しばらくしてからもう一度お試しください。";
 "palveni_connect_ticket_no_store_receipt" = "このバージョンの App には App Store の購入記録がありません（Xcode からインストールした開発版など）。Apple アカウントに関連付けできないため、リモートアクセスをオンにできません。";
 "palveni_connect_ticket_receipt_rejected" = "このバージョンの App Store 購入記録は Primuse のサービスに受け付けられませんでした（開発版や未登録のテスト版は受け付けられません）。Apple アカウントに関連付けできないため、リモートアクセスをオンにできません。App Store 版または TestFlight 版を使ってください。";

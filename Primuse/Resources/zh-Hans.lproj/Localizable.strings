@@ -8929,6 +8929,7 @@
 "palveni_connect_ticket_device_check_format" = "这台设备没有通过 Primuse 服务的设备验证（%@），请稍后再试。";
 "palveni_connect_ticket_rate_limited" = "请求太频繁，请过一分钟再试。";
 "palveni_connect_ticket_account_blocked" = "这个账号已被停用，不能开启远程访问。";
+"palveni_connect_device_approval_format" = "等待管理员授权\n配对码：%@";
 "palveni_connect_ticket_server_format" = "Primuse 的服务没能给出登录票据（%@），请稍后再试。";
 "palveni_connect_ticket_no_store_receipt" = "当前安装包缺少 App Store 凭证，无法开启远程访问。请使用 App Store 或 TestFlight 版本。";
 "palveni_connect_ticket_receipt_rejected" = "未能验证 App Store 凭证，无法开启远程访问。请使用 App Store 或 TestFlight 版本。";

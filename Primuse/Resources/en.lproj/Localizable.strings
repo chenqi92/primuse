@@ -8604,6 +8604,7 @@
 "palveni_connect_ticket_device_check_format" = "This device didn’t pass the Primuse service’s device check (%@). Try again later.";
 "palveni_connect_ticket_rate_limited" = "Too many requests. Wait a minute and try again.";
 "palveni_connect_ticket_account_blocked" = "This account has been disabled, so remote access can’t be turned on.";
+"palveni_connect_device_approval_format" = "Waiting for administrator approval\nPairing code: %@";
 "palveni_connect_ticket_server_format" = "The Primuse service couldn’t issue a sign-in ticket (%@). Try again later.";
 "palveni_connect_ticket_no_store_receipt" = "This build has no App Store receipt, so remote access is unavailable. Use the App Store or TestFlight version.";
 "palveni_connect_ticket_receipt_rejected" = "Could not verify the App Store receipt for remote access. Use the App Store or TestFlight version.";

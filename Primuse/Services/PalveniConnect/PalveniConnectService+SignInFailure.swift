@@ -4,7 +4,7 @@ import PalveniConnect
 import PrimuseKit
 
 /// 一键开启远程访问失败时说清是哪一步、因为什么:把中转、StoreKit、App Attest 和 `ConnectError` 的错误对应到
-/// `PalveniConnectSignInFailure`,日志里写全错误码和 HTTP 状态(不写票据和凭据)。
+/// `PalveniConnectSignInFailure`,日志不写票据、凭据或配对码。
 extension PalveniConnectService {
     /// 一键开启或关联失败时给用户看的一句话。
     nonisolated static func ticketSignInMessage(for error: any Error) -> String {
@@ -116,6 +116,9 @@ extension PalveniConnectService {
         }
         if let relay = error as? PrimuseAIRelayError {
             if case .requestFailed(let status, let code, _) = relay {
+                if case .deviceApprovalPending = PalveniConnectSignInFailure.primuseAI(status: status, code: code) {
+                    return "PrimuseAIRelayError.deviceApprovalPending"
+                }
                 return "PrimuseAIRelayError.requestFailed status=\(status) code=\(code.isEmpty ? "-" : code)"
             }
             return "PrimuseAIRelayError.\(relay)"

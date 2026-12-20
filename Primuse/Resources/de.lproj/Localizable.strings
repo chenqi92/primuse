@@ -8836,6 +8836,7 @@
 "palveni_connect_ticket_device_check_format" = "Dieses Gerät hat die Geräteprüfung des Primuse-Dienstes nicht bestanden (%@). Versuche es später erneut.";
 "palveni_connect_ticket_rate_limited" = "Zu viele Anfragen. Warte eine Minute und versuche es erneut.";
 "palveni_connect_ticket_account_blocked" = "Dieses Konto wurde deaktiviert, daher kann der Fernzugriff nicht aktiviert werden.";
+"palveni_connect_device_approval_format" = "Warten auf Freigabe durch den Administrator\nKopplungscode: %@";
 "palveni_connect_ticket_server_format" = "Der Primuse-Dienst konnte kein Anmeldeticket ausstellen (%@). Versuche es später erneut.";
 "palveni_connect_ticket_no_store_receipt" = "Diese Version der App hat keinen App-Store-Kaufnachweis (aus Xcode installierte Entwicklungs-Builds haben keinen). Sie kann deinen Apple Account nicht verknüpfen und den Fernzugriff nicht aktivieren.";
 "palveni_connect_ticket_receipt_rejected" = "Der Primuse-Dienst hat den App-Store-Kaufnachweis dieser Version nicht akzeptiert (Entwicklungs-Builds und nicht registrierte Test-Builds werden nicht akzeptiert). Dein Apple Account kann daher nicht verknüpft und der Fernzugriff nicht aktiviert werden. Verwende die Version aus dem App Store oder TestFlight.";

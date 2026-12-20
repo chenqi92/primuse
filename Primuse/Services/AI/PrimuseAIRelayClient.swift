@@ -2030,13 +2030,12 @@ actor PrimuseAIRelayClient {
         return now.addingTimeInterval(delay)
     }
 
-    private nonisolated static func safeDiagnosticCode(
-        _ rawCode: String?,
-        statusCode: Int
-    ) -> String {
+    private nonisolated static func safeDiagnosticCode(_ rawCode: String?, statusCode: Int) -> String {
         let fallback = "http_\(statusCode)"
         guard let rawCode else { return fallback }
         let normalized = rawCode.lowercased()
+        if rawCode != normalized,
+           case .deviceApprovalPending = PalveniConnectSignInFailure.primuseAI(status: statusCode, code: normalized) { return fallback }
         guard !normalized.isEmpty,
               normalized.count <= 64,
               normalized.unicodeScalars.allSatisfy({ scalar in

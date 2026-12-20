@@ -8742,6 +8742,7 @@
 "palveni_connect_ticket_device_check_format" = "To urządzenie nie przeszło weryfikacji urządzenia w usłudze Primuse (%@). Spróbuj ponownie później.";
 "palveni_connect_ticket_rate_limited" = "Zbyt wiele żądań. Odczekaj minutę i spróbuj ponownie.";
 "palveni_connect_ticket_account_blocked" = "To konto zostało wyłączone, więc nie można włączyć dostępu zdalnego.";
+"palveni_connect_device_approval_format" = "Oczekiwanie na zgodę administratora\nKod parowania: %@";
 "palveni_connect_ticket_server_format" = "Usługa Primuse nie wydała biletu logowania (%@). Spróbuj ponownie później.";
 "palveni_connect_ticket_no_store_receipt" = "Ta wersja aplikacji nie ma potwierdzenia zakupu z App Store (tak jest w wersjach deweloperskich zainstalowanych z Xcode), więc nie może powiązać konta Apple ani włączyć dostępu zdalnego.";
 "palveni_connect_ticket_receipt_rejected" = "Usługa Primuse nie zaakceptowała potwierdzenia zakupu z App Store dla tej wersji (wersje deweloperskie i niezarejestrowane wersje testowe nie są akceptowane), więc nie można powiązać konta Apple ani włączyć dostępu zdalnego. Użyj wersji z App Store lub TestFlight.";

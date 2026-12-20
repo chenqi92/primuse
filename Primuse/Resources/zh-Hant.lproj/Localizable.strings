@@ -8813,6 +8813,7 @@
 "palveni_connect_ticket_device_check_format" = "這部裝置沒有通過 Primuse 服務的裝置驗證（%@），請稍後再試。";
 "palveni_connect_ticket_rate_limited" = "請求太頻繁，請過一分鐘再試。";
 "palveni_connect_ticket_account_blocked" = "這個帳號已被停用，無法開啟遠端存取。";
+"palveni_connect_device_approval_format" = "等待管理員授權\n配對碼：%@";
 "palveni_connect_ticket_server_format" = "Primuse 的服務無法提供登入票證（%@），請稍後再試。";
 "palveni_connect_ticket_no_store_receipt" = "目前安裝套件缺少 App Store 憑證，無法開啟遠端存取。請使用 App Store 或 TestFlight 版本。";
 "palveni_connect_ticket_receipt_rejected" = "未能驗證 App Store 憑證，無法開啟遠端存取。請使用 App Store 或 TestFlight 版本。";

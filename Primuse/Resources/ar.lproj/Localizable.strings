@@ -8742,6 +8742,7 @@
 "palveni_connect_ticket_device_check_format" = "لم يجتز هذا الجهاز التحقق من الجهاز لدى خدمة Primuse (%@). حاول مرة أخرى لاحقًا.";
 "palveni_connect_ticket_rate_limited" = "طلبات كثيرة جدًا. انتظر دقيقة ثم حاول مرة أخرى.";
 "palveni_connect_ticket_account_blocked" = "تم إيقاف هذا الحساب، لذا لا يمكن تشغيل الوصول عن بُعد.";
+"palveni_connect_device_approval_format" = "بانتظار موافقة المسؤول\nرمز الاقتران: \U2066%@\U2069";
 "palveni_connect_ticket_server_format" = "تعذّر على خدمة Primuse إصدار تذكرة تسجيل الدخول (%@). حاول مرة أخرى لاحقًا.";
 "palveni_connect_ticket_no_store_receipt" = "لا يحتوي هذا الإصدار من التطبيق على إثبات شراء من App Store (كما في إصدارات التطوير المثبتة من Xcode)، لذا لا يمكنه ربط حساب Apple أو تشغيل الوصول عن بُعد.";
 "palveni_connect_ticket_receipt_rejected" = "لم تقبل خدمة Primuse إثبات الشراء من App Store لهذا الإصدار (لا تُقبل إصدارات التطوير وإصدارات الاختبار غير المسجّلة)، لذا لا يمكن ربط حساب Apple أو تشغيل الوصول عن بُعد. استخدم الإصدار من App Store أو TestFlight.";

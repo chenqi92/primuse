@@ -8836,6 +8836,7 @@
 "palveni_connect_ticket_device_check_format" = "이 기기가 Primuse 서비스의 기기 확인을 통과하지 못했습니다(%@). 나중에 다시 시도하십시오.";
 "palveni_connect_ticket_rate_limited" = "요청이 너무 많습니다. 1분 후에 다시 시도하십시오.";
 "palveni_connect_ticket_account_blocked" = "이 계정은 사용 중지되어 원격 접속을 켤 수 없습니다.";
+"palveni_connect_device_approval_format" = "관리자 승인 대기 중\n페어링 코드: %@";
 "palveni_connect_ticket_server_format" = "Primuse 서비스가 로그인 티켓을 발급하지 못했습니다(%@). 나중에 다시 시도하십시오.";
 "palveni_connect_ticket_no_store_receipt" = "이 버전의 앱에는 App Store 구매 기록이 없어(Xcode로 설치한 개발 빌드 등) Apple 계정에 연결할 수 없으므로 원격 접속을 켤 수 없습니다.";
 "palveni_connect_ticket_receipt_rejected" = "Primuse 서비스가 이 버전의 App Store 구매 기록을 받아들이지 않았습니다(개발 빌드와 등록되지 않은 테스트 빌드는 받아들이지 않음). Apple 계정에 연결할 수 없어 원격 접속을 켤 수 없습니다. App Store 또는 TestFlight 버전을 사용하십시오.";

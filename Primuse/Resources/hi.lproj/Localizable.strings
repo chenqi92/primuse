@@ -8742,6 +8742,7 @@
 "palveni_connect_ticket_device_check_format" = "यह डिवाइस Primuse सेवा की डिवाइस जाँच में पास नहीं हुआ (%@)। बाद में फिर से कोशिश करें।";
 "palveni_connect_ticket_rate_limited" = "बहुत ज़्यादा अनुरोध। एक मिनट रुककर फिर से कोशिश करें।";
 "palveni_connect_ticket_account_blocked" = "यह खाता बंद कर दिया गया है, इसलिए रिमोट एक्सेस चालू नहीं किया जा सकता।";
+"palveni_connect_device_approval_format" = "व्यवस्थापक की मंज़ूरी का इंतज़ार है\nपेयरिंग कोड: %@";
 "palveni_connect_ticket_server_format" = "Primuse सेवा साइन-इन टिकट जारी नहीं कर सकी (%@)। बाद में फिर से कोशिश करें।";
 "palveni_connect_ticket_no_store_receipt" = "ऐप के इस संस्करण में App Store का खरीद रिकॉर्ड नहीं है (Xcode से इंस्टॉल किए डेवलपमेंट बिल्ड में नहीं होता), इसलिए यह Apple खाता नहीं जोड़ सकता और रिमोट एक्सेस चालू नहीं कर सकता।";
 "palveni_connect_ticket_receipt_rejected" = "Primuse सेवा ने इस संस्करण का App Store खरीद रिकॉर्ड स्वीकार नहीं किया (डेवलपमेंट बिल्ड और बिना पंजीकरण वाले टेस्ट बिल्ड स्वीकार नहीं होते), इसलिए Apple खाता नहीं जोड़ा जा सकता और रिमोट एक्सेस चालू नहीं हो सकता। App Store या TestFlight वाला संस्करण इस्तेमाल करें।";
