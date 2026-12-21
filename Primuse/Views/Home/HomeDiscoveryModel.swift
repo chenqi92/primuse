@@ -239,6 +239,8 @@ final class HomeDiscoveryModel {
     /// 首页文件夹区的置顶照这份索引解析好的结果(没置顶过时是各源前几个有歌的目录,要把每个源的子目录走一遍):建好索引时
     /// 在后台算好一起发布,视图的 body 只取它;置顶或显示张数改了才在主线程上重算一次。
     @ObservationIgnored private var resolvedPins: HomeFolderResolvedPins?
+    /// 正显示着的目录页(`requiresIndex` 的观察者出现时登记、消失时注销;退到后台不算消失)。
+    @ObservationIgnored private var visibleIndexClients: Set<UUID> = []
     #if DEBUG
     /// 测试:在主线程上解析置顶的次数。
     @ObservationIgnored private(set) var pinResolutionsForTesting = 0
@@ -247,20 +249,16 @@ final class HomeDiscoveryModel {
 
     init() {
         memoryPressureObserver = NotificationCenter.default.addObserver(
-            forName: .primuseMemoryPressure,
-            object: nil,
-            queue: .main
+            forName: .primuseMemoryPressure, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.releaseRebuildableIndex()
+                self?.releaseRebuildableIndex(keepingVisible: HomeDiscoveryModel.isApplicationForegroundActive)
             }
         }
     }
 
     deinit {
-        if let memoryPressureObserver {
-            NotificationCenter.default.removeObserver(memoryPressureObserver)
-        }
+        if let memoryPressureObserver { NotificationCenter.default.removeObserver(memoryPressureObserver) }
     }
 }
 
@@ -515,6 +513,24 @@ extension HomeDiscoveryModel {
         }
     }
 
+    /// 退后台、前台的内存告警(`keepingVisible`)时有目录页正显示着:只放共用的索引缓存,页面用的这份留着,
+    /// 回来页面原样、不用整库重建(前台放了也是马上重建)。后台的内存告警照样全放。返回是否放了这份索引。
+    @discardableResult func releaseRebuildableIndex(keepingVisible: Bool) -> Bool {
+        guard keepingVisible, !visibleIndexClients.isEmpty else { releaseRebuildableIndex(); return true }
+        HomeDiscoveryFolderIndexCache.shared.releaseAll()
+        return false
+    }
+
+    func setIndexVisible(_ visible: Bool, for client: UUID) {
+        if visible { visibleIndexClients.insert(client) } else { visibleIndexClients.remove(client) }
+    }
+
+    #if canImport(UIKit)
+    static var isApplicationForegroundActive: Bool { UIApplication.shared.applicationState == .active }
+    #else
+    static var isApplicationForegroundActive: Bool { false }
+    #endif
+
     private func buildHomePreview(
         pinsRawValue: String,
         displayCount: Int,
@@ -628,7 +644,7 @@ extension HomeDiscoveryModel {
 struct HomeDiscoveryObserver: View {
     let model: HomeDiscoveryModel
     var isSuspended = false
-    /// 首页能继续用卡片快照，停在目录页时索引一旦被回收就要重新加载。
+    /// 首页能继续用卡片快照；目录页显示着时登记、退后台不放索引，内存告警等放掉了就重新加载。
     var requiresIndex = false
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
@@ -636,6 +652,7 @@ struct HomeDiscoveryObserver: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingMetadataIDs: Set<String> = []
     @State private var isObserverVisible = false
+    @State private var indexClientID = UUID()
     @State private var completedRequest: HomeDiscoveryModel.Request?
     @State private var completedMetadataToken: UUID?
 
@@ -740,13 +757,14 @@ struct HomeDiscoveryObserver: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     model.refreshHistory()
-                } else if phase == .background, !Self.isApplicationForegroundActive {
+                } else if phase == .background, !HomeDiscoveryModel.isApplicationForegroundActive,
+                          model.releaseRebuildableIndex(keepingVisible: true) {
                     completedRequest = nil
                     completedMetadataToken = nil
-                    model.releaseRebuildableIndex()
                 }
             }
-            .onDisappear { isObserverVisible = false }
+            .onAppear { if requiresIndex { model.setIndexVisible(true, for: indexClientID) } }
+            .onDisappear { isObserverVisible = false; model.setIndexVisible(false, for: indexClientID) }
     }
 
     private func rebuild() async {
@@ -865,7 +883,7 @@ struct HomeDiscoveryObserver: View {
             task.cancel()
         }
         guard !Task.isCancelled,
-              scenePhase == .active || Self.isApplicationForegroundActive,
+              scenePhase == .active || HomeDiscoveryModel.isApplicationForegroundActive,
               self.request == request,
               case let (builtIndex, prewarmed, resolvedPins)? = built else {
             if let built {
@@ -918,7 +936,7 @@ struct HomeDiscoveryObserver: View {
         }
         // 取消或请求换了也算处理过：调用方别再拿过期的输入去建一份。
         guard !Task.isCancelled,
-              scenePhase == .active || Self.isApplicationForegroundActive,
+              scenePhase == .active || HomeDiscoveryModel.isApplicationForegroundActive,
               self.request == request else {
             Task.detached(priority: .utility) { withExtendedLifetime((cachedIndex, prewarmed, resolvedPins)) {} }
             return true
@@ -977,13 +995,5 @@ struct HomeDiscoveryObserver: View {
         }
         model.handledMetadataToken = patchedMetadataToken
         pendingMetadataIDs.removeAll()
-    }
-
-    private static var isApplicationForegroundActive: Bool {
-        #if canImport(UIKit)
-        UIApplication.shared.applicationState == .active
-        #else
-        false
-        #endif
     }
 }

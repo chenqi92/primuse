@@ -41,6 +41,98 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNotNil(model.index?.nodeID(containingSongID: "return-blue-1"))
     }
 
+    /// 停在目录页退到后台再回来:页面用的索引留着,回来不清空、不整库重建。后台的内存告警照样放,回前台页面自己重建;
+    /// 离开目录页后退后台照旧放。
+    func testFolderPageKeepsItsIndexThroughTheBackground() async throws {
+        let (library, _) = try makeLaunchedTwin("folder-background", songs: Self.fixture(prefix: "background"))
+        await assertShadowMatches(library, "folder background")
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        store.add(MusicSource(id: Self.sourceA, name: "Music", type: .webdav))
+        let model = HomeDiscoveryModel()
+        let services = AppServices.shared
+        let folder = LibraryFolderNodeID(sourceID: Self.sourceA, kind: .source, normalizedRelativePath: "")
+        func screen(_ phase: ScenePhase, showsFolder: Bool = true) -> some View {
+            NavigationStack {
+                if showsFolder { HomeFolderBrowser(nodeID: folder) } else { Color.clear }
+            }
+            .environment(model).environment(library).environment(store)
+            .environment(services.playerService).environment(services.sourceManager)
+            .environment(services.scanService).environment(services.themeService)
+            .environment(\.scenePhase, phase)
+            .environment(\.playerCoversContent, false)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: screen(.active))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { unhost(window) }
+        func move(through phases: [ScenePhase]) {
+            for phase in phases {
+                controller.rootView = screen(phase)
+                controller.view.layoutIfNeeded()
+            }
+        }
+        try await waitUntil("the folder page loads", timeout: .seconds(4)) { model.index?.node(withID: folder) != nil }
+        let shown = try XCTUnwrap(model.index)
+
+        move(through: [.inactive, .background])
+        // 观察者在 App 真到后台时调的就是这一步(测试宿主一直在前台,不会自己调)。
+        XCTAssertFalse(model.releaseRebuildableIndex(keepingVisible: true), "a folder page is showing")
+        move(through: [.inactive, .active])
+        await Task.yield()
+        XCTAssertTrue(model.index === shown, "back in the foreground: the same index, nothing rebuilt")
+        if HomeDiscoveryModel.isApplicationForegroundActive {
+            NotificationCenter.default.post(name: .primuseMemoryPressure, object: nil)
+            XCTAssertTrue(model.index === shown, "memory pressure in the foreground keeps what the page shows")
+        }
+
+        move(through: [.inactive, .background])
+        XCTAssertTrue(model.releaseRebuildableIndex(keepingVisible: false), "memory pressure in the background")
+        XCTAssertNil(model.index)
+        move(through: [.inactive, .active])
+        try await waitUntil("the page rebuilds its index back in the foreground", timeout: .seconds(4)) {
+            model.index?.node(withID: folder) != nil
+        }
+
+        controller.rootView = screen(.active, showsFolder: false)
+        controller.view.layoutIfNeeded()
+        try await waitUntil("left the folder page: the background releases again") {
+            model.releaseRebuildableIndex(keepingVisible: true)
+        }
+        XCTAssertNil(model.index)
+    }
+
+    /// 退后台(`keepingVisible`)时有目录页登记着就留着索引;后台的内存告警、注销之后照旧放。
+    func testVisibleFolderPagesDecideWhetherTheIndexIsReleased() {
+        let source = LibraryFolderSourceDescriptor(
+            sourceID: "keep", displayName: "Music", scanRoots: ["/Music"], pathSemantics: .hierarchical
+        )
+        let songs = (0..<3).map {
+            Song(id: "keep-\($0)", title: "Song \($0)", fileFormat: .flac, filePath: "/Music/A/\($0).flac", sourceID: "keep")
+        }
+        let index = LibraryFolderIndexBuilder.build(sources: [source], songs: songs)
+        let model = HomeDiscoveryModel()
+        let request = HomeDiscoveryModel.Request(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: [source])
+        func publish() {
+            model.publish(index: index, songs: [:], covers: [:], request: request, metadataToken: UUID(), directoryNames: [:])
+        }
+        let page = UUID(), childPage = UUID()
+        publish()
+        model.setIndexVisible(true, for: page)
+        model.setIndexVisible(true, for: childPage)
+        model.setIndexVisible(false, for: page)
+        XCTAssertFalse(model.releaseRebuildableIndex(keepingVisible: true), "the child folder page is still showing")
+        XCTAssertTrue(model.index === index)
+        XCTAssertTrue(model.releaseRebuildableIndex(keepingVisible: false), "memory pressure in the background")
+        XCTAssertNil(model.index)
+
+        publish()
+        model.setIndexVisible(false, for: childPage)
+        XCTAssertTrue(model.releaseRebuildableIndex(keepingVisible: true), "no folder page is showing")
+        XCTAssertNil(model.index)
+    }
+
     private static let orders: [HomeFolderSongOrder] = [
         .trackOrder, .sorted(.title), .sorted(.artistDescending), .sorted(.album), .originalName(ascending: false),
         .titleLanguageFirst(.chineseFirst, ascending: true), .sorted(.dateAddedOldest),
