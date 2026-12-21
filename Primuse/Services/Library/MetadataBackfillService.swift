@@ -6401,8 +6401,7 @@ extension MetadataBackfillService {
                 case .deferredFrontPicture(let headerOffset):
                     // 截到 4 MiB 仍是半张图，块后的标签也读不到。
                     flacPictureHeader = headerOffset
-                    if !request.directFile { break flacBlocks }
-                    expandedByteCount = Self.maxMetadataHeadBytes
+                    break flacBlocks
                 }
                 optionalRange = plan.isPicture && !needsArtistExpansion && primaryTagsReady()
                 defer { optionalRange = false }
