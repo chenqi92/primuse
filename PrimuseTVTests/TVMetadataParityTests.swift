@@ -29,7 +29,7 @@ final class TVMetadataParityTests: XCTestCase {
                                           (first, "alternate", "Other Account")] {
             let song = Song(id: "track", title: "Episode", fileFormat: .mp3, filePath: path, sourceID: source.id)
             let details = await reader.audiobookshelfListeningDetails(for: song, source: source, credential: SourceCredential(token: token))
-            XCTAssertEqual(details.chapters.map(\.title), [expected])
+            XCTAssertEqual(details.server.chapters.map(\.title), [expected])
             XCTAssertEqual(details.showNotes, expected)
         }
     }

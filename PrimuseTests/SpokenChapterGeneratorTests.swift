@@ -317,6 +317,42 @@ final class SpokenChapterGeneratorTests: XCTestCase {
     }
 
     #if !os(tvOS)
+    func testBookContentsFollowLockScreenAndSavedChapterNames() async throws {
+        let url = try directory(); defer { try? FileManager.default.removeItem(at: url) }
+        let library = MusicLibrary(storageDirectory: url)
+        func part(_ number: Int) -> Song {
+            let name = "\(number)_纸塔（预告）"
+            return Song(id: UUID().uuidString, title: name, albumTitle: "纸塔", trackNumber: number,
+                        duration: 440, fileFormat: .mp3, filePath: "/Books/纸塔/\(name).mp3",
+                        sourceID: "books", genre: "Audiobook")
+        }
+        let first = part(1), second = part(2)
+        library.addSongs([first, second])
+        await library.waitForPendingIndex()
+        try await library.persistNowAndWait().get()
+        library.saveGeneratedChapterRecord(.init(
+            id: first.id, chapters: [.init(startTime: 0, title: "第1集 纸船")],
+            transcriptFingerprint: "text", providerName: "Local"
+        ))
+        let player = AudioPlayerService(library: library,
+            playbackSessionStore: PlaybackSessionStore(url: url.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("Reading contents must not start playback") })
+        defer { player.currentSong = nil }
+        player.currentSong = second
+        let marks = [MediaChapter(startTime: 0, title: "第2集 归途")]
+        player.serverSpokenWordChapters = .init(chapters: marks, fileTitles: [first.id: "旧名", second.id: marks[0].title])
+        player.spokenWordChapters = marks
+        player.currentTime = 206
+        player.refreshCurrentChapter()
+        let rows = player.spokenWordContentsRows()
+        XCTAssertEqual(rows.map(\.title), ["第1集 纸船", "第2集 归途"])
+        XCTAssertEqual(rows.last?.title, player.audiobookNowPlayingPresentation?.artist)
+        player.currentSong = first
+        player.refreshCurrentChapter()
+        XCTAssertEqual(player.spokenWordContentsRows().map(\.title), ["第1集 纸船", second.title])
+        XCTAssertEqual(player.audiobookNowPlayingPresentation?.artist, "第1集 纸船")
+    }
+
     func testImportedChaptersDriveSelectedSleepAndRestoreOriginals() async throws {
         let url = try directory(); defer { try? FileManager.default.removeItem(at: url) }
         let suite = "ImportedChapterSleep-\(UUID().uuidString)"

@@ -211,6 +211,55 @@ struct SpokenWordNowPlayingPolicyTests {
 
     // MARK: Contents
 
+    @Test("整轨只有一章时目录采用章节名，保持文件跳转和进度")
+    func singleMarkNamesThePlayingFile() {
+        let rows = SpokenWordContentsPolicy.rows(
+            book: book([item("a", finished: true), item("b"), item("c")]),
+            currentItemID: "b", currentItemTitle: "002_纸塔 第2集 归途（预告）",
+            position: 150, duration: 600,
+            chapters: [.init(startTime: 0, title: "  第2集 归途  ")], currentChapterIndex: 0
+        )
+        #expect(rows.map(\.title) == ["Part a", "第2集 归途", "Part c"])
+        #expect(rows.map(\.number) == [1, 2, 3])
+        #expect(rows[1].kind == .item)
+        #expect(rows[1].state == .current(fraction: 0.25))
+        #expect(rows[1].id == "item:b")
+    }
+
+    @Test("无效章节标题不遮住标签名，多章文件仍显示文件标题和子章节")
+    func singleMarkFallbacks() {
+        func rows(_ marks: [MediaChapter]) -> [SpokenWordContentsRow] {
+            SpokenWordContentsPolicy.rows(
+                book: book([item("a"), item("b")]), currentItemID: "a",
+                position: 150, duration: 600, chapters: marks, currentChapterIndex: 0
+            )
+        }
+        #expect(rows([.init(startTime: 0, title: "  \n ")]).first?.title == "Part a")
+        #expect(rows([.init(startTime: 60, title: "插曲")]).first?.title == "Part a")
+        #expect(rows([.init(startTime: 0, title: "片头", endTime: 12)]).first?.title == "Part a")
+        #expect(rows(chapters).map(\.title) == ["Part a", "One", "Two", "Three", "Part b"])
+    }
+
+    @Test("播放标签可以替换旧文件名，其他行读取已启用的本地章节，播客保留单集名")
+    func localTitleOverrides() {
+        let stored = SpokenWordBookItem(id: "a", title: "001_旧标题", duration: 600, fileName: "书/001_旧标题.mp3")
+        let book = book([stored, item("b"), item("c")])
+        let saved: [String: [MediaChapter]] = [
+            "b": [.init(startTime: 0, title: "已改章节")], "c": chapters
+        ]
+        let rows = SpokenWordContentsPolicy.rows(
+            book: book, currentItemID: "a", currentItemTitle: "标签标题", position: 30, duration: 600,
+            chapters: [], currentChapterIndex: nil, server: .init(fileTitles: ["b": "服务器标题"]),
+            savedChapters: { saved[$0] }
+        )
+        #expect(rows.map(\.title) == ["标签标题", "已改章节", "Part c"])
+        let podcast = SpokenWordContentsPolicy.rows(
+            book: nil, currentItemID: "episode", currentItemTitle: "节目名", position: 30, duration: 600,
+            chapters: [.init(startTime: 0, title: "片头")], currentChapterIndex: 0, isPodcast: true
+        )
+        #expect(podcast.map(\.title) == ["节目名"])
+    }
+
     @Test("A book of several files lists them with their states")
     func contentsOfFiles() {
         let rows = SpokenWordContentsPolicy.rows(

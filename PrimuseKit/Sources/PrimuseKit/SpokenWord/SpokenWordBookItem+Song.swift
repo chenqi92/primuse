@@ -29,6 +29,7 @@ extension SpokenWordBookItem {
             finishedAt: finishedAt,
             addedAt: Self.addedDate(dateAdded: song.dateAdded, fileModified: song.lastModified)
         )
+        hasUserEditedMetadata = song.userMetadataEditedAt != nil
         if let playlist = SongloftAudiobookIndex.bookID(song) {
             serverBookKey = "songloft:\(song.sourceID):\(playlist)"
         }

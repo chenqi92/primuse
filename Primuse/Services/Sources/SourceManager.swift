@@ -3090,9 +3090,9 @@ struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMetadataSo
         }
     }
 
-    func fetchServerChapters(songPath: String) async throws -> [MediaChapter] {
+    func fetchServerChapters(songPath: String) async throws -> SpokenWordServerChapters? {
         try await routing.withRead { connector in
-            guard let provider = connector as? any ServerChapterProvidingConnector else { return [] }
+            guard let provider = connector as? any ServerChapterProvidingConnector else { return nil }
             return try await provider.fetchServerChapters(songPath: songPath)
         }
     }
@@ -16860,10 +16860,10 @@ extension SourceManager {
         }
     }
 
-    func fetchServerChapters(for song: Song) async -> [MediaChapter] {
+    func fetchServerChapters(for song: Song) async -> SpokenWordServerChapters? {
         guard let source = await source(withID: song.sourceID),
-              let provider = connector(for: source) as? any ServerChapterProvidingConnector else { return [] }
-        return (try? await provider.fetchServerChapters(songPath: song.filePath)) ?? []
+              let provider = connector(for: source) as? any ServerChapterProvidingConnector else { return nil }
+        return try? await provider.fetchServerChapters(songPath: song.filePath)
     }
 
     func serverPodcastNotes(for song: Song) async -> String? {

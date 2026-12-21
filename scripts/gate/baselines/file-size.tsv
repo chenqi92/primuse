@@ -14,8 +14,8 @@ Primuse/Services/Audio/AudioEngine.swift	2661
 Primuse/Services/Audio/AudioPlayerService+Casting.swift	3099
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1096
-Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1848
-Primuse/Services/Audio/AudioPlayerService.swift	9522
+Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1847
+Primuse/Services/Audio/AudioPlayerService.swift	9521
 Primuse/Services/Audio/CloudPlaybackSource.swift	3101
 Primuse/Services/Audio/KaraokeSession.swift	1325
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1438
@@ -169,7 +169,7 @@ PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017
-PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1586
+PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1582
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
 PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift	1733
 PrimuseKit/Sources/PrimuseKit/Streaming/FnMusicAPIProtocol.swift	1139
@@ -198,7 +198,7 @@ PrimuseTV/Audio/TVAudioEngine.swift	2835
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
 PrimuseTV/Model/TVArtwork.swift	2059
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
-PrimuseTV/Model/TVStore.swift	10066
+PrimuseTV/Model/TVStore.swift	10065
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1057
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3347
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035

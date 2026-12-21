@@ -158,6 +158,100 @@ struct AudiobookshelfServiceTests {
         #expect(item.chapters(forIno: "99").isEmpty)
     }
 
+    private func bookWithChapters(_ chapters: [[String: Any]]) throws -> AudiobookshelfCatalogItem {
+        let files: [[String: Any]] = [
+            ["ino": "b", "index": 2, "duration": 120, "metadata": ["filename": "002_纸塔 第2集 归途（预告）.mp3"]],
+            ["ino": "a", "index": 1, "duration": 60, "metadata": ["filename": "001.mp3"],
+             "metaTags": ["tagTitle": "旧标签"]],
+        ]
+        let media: [String: Any] = ["metadata": ["title": "纸塔"], "audioFiles": files, "chapters": chapters]
+        return try #require(AudiobookshelfCatalogItem(json: ["id": "novel", "mediaType": "book", "media": media]))
+    }
+
+    @Test("服务端逐文件编辑的章节名按时间轴对应到标签和文件名不同的音轨")
+    func alignedChapterNames() throws {
+        let item = try bookWithChapters([
+            ["start": 60.1, "end": 180, "title": "  第2集 归途 "],
+            ["start": 0, "end": 60.1, "title": "第1集 纸船"],
+        ])
+        let songs = item.makeSongs(sourceID: "src")
+        #expect(songs.map(\.title) == ["第1集 纸船", "第2集 归途"])
+        #expect(songs.map(\.trackNumber) == [1, 2])
+        #expect(songs[1].serverFilePath == "002_纸塔 第2集 归途（预告）.mp3")
+        #expect(songs[1].title == item.chapters(forIno: "b").first?.title)
+    }
+
+    @Test("章节数相同但跨文件、文件内有多章或标题空白时保留音轨标题")
+    func ambiguousChapterNames() throws {
+        for chapters: [[String: Any]] in [
+            [["start": 0, "end": 80, "title": "上"], ["start": 80, "end": 180, "title": "下"]],
+            [["start": 0, "end": 30, "title": "引子"], ["start": 30, "end": 180, "title": "正文"]],
+            [["start": 0, "end": 180, "title": "跨两轨"]],
+            [["start": 0, "end": 60, "title": " "], ["start": 60, "end": 180, "title": ""]],
+        ] {
+            let item = try bookWithChapters(chapters)
+            #expect(item.makeSongs(sourceID: "src").map(\.title) == ["旧标签", "002_纸塔 第2集 归途（预告）"])
+            #expect(item.playbackChapters(for: .file(ino: "a"), sourceID: "src").fileTitles.isEmpty)
+        }
+    }
+
+    @Test("旧书库在播放时按 ID 更新整书目录，兼容手动顺序、不同来源和电视短 ID")
+    func previouslyScannedBook() throws {
+        let item = try bookWithChapters([
+            ["start": 0, "title": "第1集 初遇"], ["start": 60, "title": "第2集 重逢"],
+        ])
+        for isTV in [false, true] {
+            let canonical: (String) -> String = { isTV ? TVScanPipelinePolicy.canonicalSongID($0) : $0 }
+            let metadata = item.playbackChapters(for: .file(ino: "a"), sourceID: "src", songID: canonical)
+            func oldItem(_ ino: String, source: String = "src") -> SpokenWordBookItem {
+                let key = AudiobookshelfAPIProtocol.songID(sourceID: source, itemID: item.id, kind: .file(ino: ino))
+                return .init(id: canonical(key), title: "文件_\(ino)", duration: ino == "a" ? 60 : 120, sourceID: source)
+            }
+            let items = [oldItem("b"), oldItem("a"), oldItem("b", source: "other")]
+            let book = SpokenWordBook(id: "shelf", title: "纸塔", author: nil, items: items,
+                                     resumeItemID: nil, lastListenedAt: nil)
+            let rows = SpokenWordContentsPolicy.rows(
+                book: book, currentItemID: items[1].id, position: 15, duration: 60,
+                chapters: metadata.chapters, currentChapterIndex: 0, server: metadata
+            )
+            #expect(rows.map(\.title) == ["第2集 重逢", "第1集 初遇", "文件_b"])
+            #expect(rows.map(\.itemID) == items.map(\.id))
+            #expect(rows[1].state == .current(fraction: 0.25))
+        }
+    }
+
+    @Test("千集旧目录保持顺序、选中行和播放进度，仅替换能对应到音轨的标题")
+    func longBookContents() throws {
+        let count = 2_421, current = 1_849
+        var files: [[String: Any]] = [], chapters: [[String: Any]] = []
+        var offset = 0.0
+        for n in 1...count {
+            let duration = n == current ? 440.0 : 420.2 + Double(n % 5)
+            files.append(["ino": "\(n)", "index": n, "duration": duration,
+                          "metadata": ["filename": "\(n)_纸塔 第\(n)集 灯下归人（预告）.mp3"]])
+            chapters.append(["start": offset, "end": offset + duration, "title": "第\(n)集 灯下归人"])
+            offset += duration
+        }
+        var media: [String: Any] = ["metadata": ["title": "纸塔"], "audioFiles": files]
+        func catalogItem() throws -> AudiobookshelfCatalogItem {
+            try #require(AudiobookshelfCatalogItem(json: ["id": "long", "mediaType": "book", "media": media]))
+        }
+        let items = try catalogItem().makeSongs(sourceID: "src").map { SpokenWordBookItem(song: $0) }
+        let book = SpokenWordBook(id: "long", title: "纸塔", author: nil, items: items,
+                                  resumeItemID: nil, lastListenedAt: nil)
+        media["chapters"] = chapters
+        let server = try catalogItem().playbackChapters(for: .file(ino: "\(current)"), sourceID: "src")
+        let rows = SpokenWordContentsPolicy.rows(
+            book: book, currentItemID: items[current - 1].id, position: 206, duration: 440,
+            chapters: server.chapters, currentChapterIndex: 0, server: server
+        )
+        try #require(rows.count == count)
+        #expect(SpokenWordContentsPolicy.initialRowIndex(in: rows, resumeItemID: nil) == current - 1)
+        #expect(rows[1847...1849].map(\.title) == ["第1848集 灯下归人", "第1849集 灯下归人", "第1850集 灯下归人"])
+        #expect(rows[current - 1].state == .current(fraction: 206.0 / 440))
+        #expect(rows.last?.title == "第2421集 灯下归人")
+    }
+
     @Test("Listening positions convert between a file and the whole book")
     func positions() throws {
         let item = try #require(AudiobookshelfCatalogItem(json: Self.bookJSON))
@@ -345,6 +439,9 @@ struct AudiobookshelfServiceTests {
         #expect(songs[0].artistName == "Some Host")
         #expect(songs[0].year == 2023)
         let second = item.chapters(for: .episode(id: "ep_2"))
+        let episode = item.playbackChapters(for: .episode(id: "ep_2"), sourceID: "src")
+        #expect(episode.chapters == second)
+        #expect(episode.fileTitles.isEmpty)
         #expect(second.map(\.startTime) == [0, 40])
         #expect(second.map(\.title) == ["Welcome", "Guest"])
         #expect(item.chapters(for: .episode(id: "ep_1")).isEmpty)

@@ -236,7 +236,7 @@ extension LibraryCatalog {
                               OR instr(coalesce(s.albumTitle, ''), char(65533)) > 0
                               OR instr(coalesce(s.albumArtistName, ''), char(65533)) > 0
                               OR instr(s.filePath, char(65533)) > 0
-                            THEN s.extra ELSE NULL END
+                            THEN s.extra ELSE NULL END, s.flags
                 FROM song s
                 JOIN source src ON src.key = s.sourceKey
                 JOIN songBook b ON b.songRowid = s.rowid
@@ -285,7 +285,7 @@ extension LibraryCatalog {
             let lastModified = lastModifiedRef.map(Date.init(timeIntervalSinceReferenceDate:))
             let state = progress[id]
             let effectiveDuration = rawDuration > 0 ? rawDuration : (state?.duration ?? 0)
-            let item = SpokenWordBookItem(
+            var item = SpokenWordBookItem(
                 id: id,
                 title: title,
                 albumTitle: albumTitle,
@@ -301,6 +301,7 @@ extension LibraryCatalog {
                 finishedAt: state?.finishedAt,
                 addedAt: SpokenWordBookItem.addedDate(dateAdded: dateAdded, fileModified: lastModified)
             )
+            item.hasUserEditedMetadata = (row[17] as Int) & LibraryCatalogSongFlags.userEdited != 0
             let entry = SpokenWordBookGrouping.PreplacedItem(
                 item: item, bookID: placedBookID, displayTitle: displayTitle, bookTitle: bookTitle
             )

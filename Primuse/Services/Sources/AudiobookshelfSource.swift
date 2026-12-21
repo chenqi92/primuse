@@ -614,10 +614,10 @@ extension AudiobookshelfSource: ServerListeningProgressConnector {
 }
 
 extension AudiobookshelfSource: ServerChapterProvidingConnector {
-    func fetchServerChapters(songPath: String) async throws -> [MediaChapter] {
+    func fetchServerChapters(songPath: String) async throws -> SpokenWordServerChapters? {
         guard let reference = AudiobookshelfAPIProtocol.trackReference(from: songPath),
-              let item = try await catalogItem(id: reference.itemID) else { return [] }
-        return item.chapters(for: reference.kind)
+              let item = try await catalogItem(id: reference.itemID) else { return nil }
+        return item.playbackChapters(for: reference.kind, sourceID: sourceID)
     }
 }
 

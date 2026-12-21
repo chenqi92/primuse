@@ -270,6 +270,17 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// 播放时拿到的当前文件章节，以及同一本书里能一一对应到文件的章节名。
+public struct SpokenWordServerChapters: Sendable {
+    public let chapters: [MediaChapter]
+    public let fileTitles: [String: String]
+
+    public init(chapters: [MediaChapter] = [], fileTitles: [String: String] = [:]) {
+        self.chapters = chapters
+        self.fileTitles = fileTitles
+    }
+}
+
 public enum SpokenWordContentsPolicy {
     /// The contents list of the book being heard.
     ///
@@ -285,6 +296,7 @@ public enum SpokenWordContentsPolicy {
     ///   - currentItemID: the item playing, nil when the book is not playing.
     ///   - position / duration: the live play head in the playing item.
     ///   - chapters: the playing item's marks.
+    ///   - savedChapters: enabled chapter edits already in memory, keyed by item ID.
     public static func rows(
         book: SpokenWordBook?,
         currentItemID: String?,
@@ -292,7 +304,10 @@ public enum SpokenWordContentsPolicy {
         position: TimeInterval,
         duration: TimeInterval,
         chapters: [MediaChapter],
-        currentChapterIndex: Int?
+        currentChapterIndex: Int?,
+        isPodcast: Bool = false,
+        server: SpokenWordServerChapters? = nil,
+        savedChapters: (String) -> [MediaChapter]? = { _ in nil }
     ) -> [SpokenWordContentsRow] {
         let livePosition = position.isFinite ? max(0, position) : 0
         var items = book?.items ?? []
@@ -331,11 +346,15 @@ public enum SpokenWordContentsPolicy {
             } else {
                 state = .unplayed
             }
+            let title = isPodcast ? item.title : fileTitle(
+                item, duration: itemDuration, playingTitle: isPlaying ? currentItemTitle : nil,
+                chapters: isPlaying ? chapters : [], saved: savedChapters(item.id), server: server
+            )
             rows.append(SpokenWordContentsRow(
                 kind: .item,
                 itemID: item.id,
                 number: offset + 1,
-                title: item.title,
+                title: title,
                 duration: itemDuration > 0 ? itemDuration : nil,
                 state: state,
                 isNested: false
@@ -352,6 +371,31 @@ public enum SpokenWordContentsPolicy {
             }
         }
         return rows
+    }
+
+    private static func fileTitle(
+        _ item: SpokenWordBookItem, duration: TimeInterval, playingTitle: String?,
+        chapters: [MediaChapter], saved: [MediaChapter]?, server: SpokenWordServerChapters?
+    ) -> String {
+        if let saved { return wholeFileTitle(saved, duration: duration) ?? item.title }
+        guard !item.hasUserEditedMetadata else { return item.title }
+        guard chapters.count <= 1 else { return item.title }
+        // 服务端把跨文件的章也切到 0 秒，只有整书时间轴能分辨。
+        if !chapters.isEmpty, chapters != server?.chapters,
+           let title = wholeFileTitle(chapters, duration: duration) { return title }
+        if let title = server?.fileTitles[item.id] { return title }
+        if let playingTitle, !playingTitle.isEmpty, playingTitle != item.title,
+           MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
+               currentTitle: item.title, filePath: item.fileName, userEdited: false, isCueTrack: false
+           ) { return playingTitle }
+        return item.title
+    }
+
+    private static func wholeFileTitle(_ marks: [MediaChapter], duration: TimeInterval) -> String? {
+        guard marks.count == 1, let mark = marks.first, abs(mark.startTime) <= 0.5 else { return nil }
+        if let end = mark.endTime, duration > 0, abs(end - duration) > 0.5 { return nil }
+        let title = mark.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
     }
 
     private static func chapterRows(

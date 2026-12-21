@@ -65,3 +65,48 @@ public enum AudiobookshelfTrackOrder {
         return places
     }
 }
+
+extension AudiobookshelfCatalogItem {
+    static let chapterBoundaryTolerance: TimeInterval = 0.5
+
+    /// 时间轴和文件都已按播放顺序排好。一次走完两者，跳过跨文件、一轨多章和未覆盖整轨的标记。
+    func alignedChapterTitles(key: (String) -> String = { $0 }) -> [String: String] {
+        guard !chapters.isEmpty else { return [:] }
+        let tolerance = Self.chapterBoundaryTolerance
+        var titles: [String: String] = [:]
+        var offset: TimeInterval = 0
+        var next = 0
+        for file in audioFiles {
+            guard file.duration.isFinite, file.duration > 0, next < chapters.count else { break }
+            let start = offset
+            offset += file.duration
+            while next < chapters.count, chapters[next].start < start - tolerance { next += 1 }
+            let first = next
+            while next < chapters.count, chapters[next].start < offset - tolerance { next += 1 }
+            guard next == first + 1 else { continue }
+            let chapter = chapters[first]
+            guard abs(chapter.start - start) <= tolerance, chapter.end >= chapter.start, !chapter.title.isEmpty,
+                  first == 0 || chapters[first - 1].end <= start + tolerance else { continue }
+            let end = chapter.end > chapter.start ? chapter.end
+                : (next < chapters.count ? chapters[next].start : bookDuration)
+            guard abs(end - offset) <= tolerance else { continue }
+            titles[key(file.ino)] = chapter.title
+        }
+        return titles
+    }
+
+    /// 已入库的书可能还存着文件名。用本次播放已经取得的书目补齐目录，按稳定 ID 匹配手动排序后的行。
+    public func playbackChapters(
+        for kind: AudiobookshelfAPIProtocol.TrackKind, sourceID: String,
+        songID: (String) -> String = { $0 }
+    ) -> SpokenWordServerChapters {
+        let marks = chapters(for: kind)
+        guard case .file = kind, audioFiles.count <= LibraryScale.maxMaterializedRows else {
+            return .init(chapters: marks)
+        }
+        let titles = alignedChapterTitles { ino in
+            songID(AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: .file(ino: ino)))
+        }
+        return .init(chapters: marks, fileTitles: titles)
+    }
+}

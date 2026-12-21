@@ -754,9 +754,8 @@ final class AudioPlayerService {
 
     // MARK: - Spoken word
 
-    /// Chapter marks for the current item, empty for everything without them.
-    /// Populated off the main actor after playback starts; see
-    /// `AudioPlayerService+SpokenWord`.
+    /// 原始标记可能来自本地文件，服务端的整书目录仍用于其他音轨。
+    var serverSpokenWordChapters: SpokenWordServerChapters?
     var originalSpokenWordChapters: [MediaChapter] = []
     /// Which of `spokenWordChapters` covers the play head, or nil before the
     /// first mark. Refreshed on the playback clock.

@@ -118,19 +118,19 @@ actor TVSourceAssetReader {
 
     func audiobookshelfListeningDetails(
         for song: Song, source: MusicSource, credential: SourceCredential?
-    ) async -> (chapters: [MediaChapter], showNotes: String?) {
+    ) async -> (server: SpokenWordServerChapters, showNotes: String?) {
         guard source.type == .audiobookshelf,
-              let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return ([], nil) }
+              let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return (.init(), nil) }
         guard let item = try? await readAudiobookshelf(source, operation: { route in
             let cache = self.audiobookshelfCache(for: route, credential: credential)
             return try await self.audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache)
-        }) else { return ([], nil) }
+        }) else { return (.init(), nil) }
         let notes: String?
         switch reference.kind {
         case .episode(let id): notes = item.episodes.first { $0.id == id }?.showNotes
         case .file: notes = nil
         }
-        return (item.chapters(for: reference.kind), notes)
+        return (item.playbackChapters(for: reference.kind, sourceID: song.sourceID, songID: TVScanPipelinePolicy.canonicalSongID), notes)
     }
 
     private struct CachedTingReaderClient {

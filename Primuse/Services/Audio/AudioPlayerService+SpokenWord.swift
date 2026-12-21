@@ -27,6 +27,7 @@ extension AudioPlayerService {
         serverSpokenWordStateRequestID = nil
         serverSpokenWordStateSongID = nil
         pendingServerSpokenWordResume = nil
+        serverSpokenWordChapters = nil
         spokenWordChapters = []
         currentChapterIndex = nil
         chapterLoadedSongID = nil
@@ -250,13 +251,14 @@ extension AudioPlayerService {
             }
             self.serverSpokenWordStateSongID = nil
             await self.refreshServerSpokenWordIntroOutro(for: song, allowsIntroSeek: followsServer)
-            let chapters = await manager.fetchServerChapters(for: song)
-            guard !Task.isCancelled, self.currentSong?.id == songID,
-                  !chapters.isEmpty, self.originalSpokenWordChapters.isEmpty else { return }
-            self.spokenWordChapters = chapters
+            guard let server = await manager.fetchServerChapters(for: song), !Task.isCancelled,
+                  self.currentSong?.id == songID, self.serverSpokenWordStateRequestID == requestID else { return }
+            self.serverSpokenWordChapters = server
+            guard !server.chapters.isEmpty, self.originalSpokenWordChapters.isEmpty else { return }
+            self.spokenWordChapters = server.chapters
             self.refreshCurrentChapter()
             self.reconcileSpokenWordChapterRepeat()
-            plog("🎧 Chapters: \(chapters.count) marks from the server for '\(song.title)'")
+            plog("🎧 Chapters: \(server.chapters.count) marks from the server for '\(song.title)'")
         }
     }
 
@@ -940,12 +942,7 @@ extension AudioPlayerService {
         return part
     }
 
-    /// The contents list of the playing book.
-    ///
-    /// Lists run to a thousand parts, so by default the playing item is
-    /// placed at its stored position (written every few seconds) and the
-    /// list does not observe the clock; the current chapter still follows
-    /// `currentChapterIndex`. `live` reads the play head instead.
+    /// 千章目录默认跟随保存的进度和当前章节，不逐帧刷新。车机打开目录时读取实时位置。
     func spokenWordContentsRows(live: Bool = false) -> [SpokenWordContentsRow] {
         guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return [] }
         let position = live
@@ -958,7 +955,9 @@ extension AudioPlayerService {
             position: position,
             duration: duration > 0 ? duration : song.duration,
             chapters: spokenWordChapters,
-            currentChapterIndex: currentChapterIndex
+            currentChapterIndex: currentChapterIndex,
+            isPodcast: !currentItemIsAudiobook, server: serverSpokenWordChapters,
+            savedChapters: { library?.generatedChapters(for: $0) }
         )
     }
 

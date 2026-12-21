@@ -1363,7 +1363,7 @@ final class TVStore {
     /// 这一集的片尾已经跳过了,别每拍再触发一次。
     @ObservationIgnored private var podcastOutroHandledEpisodeID: String?
     /// 媒体流没有章节时使用 ABS 条目或 RSS 单集提供的章节。
-    private var sourceChapters: [MediaChapter] = []
+    private var sourceChapterInfo = SpokenWordServerChapters()
     private(set) var libraryPodcastShowNotes: String?
     @ObservationIgnored private var sourceChapterTask: Task<Void, Never>?
 }
@@ -6197,7 +6197,7 @@ extension TVStore {
                         for: raw, source: source, credential: credential
                     )
                     guard !Task.isCancelled, let self, self.currentSongID == raw.id else { return }
-                    self.sourceChapters = details.chapters
+                    self.sourceChapterInfo = details.server
                     self.libraryPodcastShowNotes = details.showNotes
                     self.reconcileSpokenWordChapterRepeatForCurrentItem()
                 }
@@ -6542,7 +6542,7 @@ extension TVStore {
     var spokenWordChapters: [MediaChapter] {
         guard currentItemIsSpokenWord, !isLiveRadio else { return [] }
         if let chapters = library.generatedChapters(for: nowPlaying.songID) { return chapters }
-        return engine.chapters.isEmpty ? sourceChapters : engine.chapters
+        return engine.chapters.isEmpty ? sourceChapterInfo.chapters : engine.chapters
     }
 
     /// 播放头所在的章节;读播放头。
@@ -6565,8 +6565,7 @@ extension TVStore {
         )
     }
 
-    /// 这本书的目录。用存档位置而不是播放头:上千章的列表不该每拍重排。
-    /// 正在播的文件带章节标记时,标记列在它下面(单文件的书直接列标记)。
+    /// 目录按存档位置刷新，上千章的列表不随播放头每拍重排。
     func spokenWordContentsRows() -> [SpokenWordContentsRow] {
         guard currentItemIsSpokenWord, hasNowPlaying, !isLiveRadio else { return [] }
         let songID = nowPlaying.songID
@@ -6578,8 +6577,8 @@ extension TVStore {
             currentItemTitle: nowPlaying.title,
             position: stored,
             duration: duration > 0 ? duration : nowPlaying.duration,
-            chapters: chapters,
-            currentChapterIndex: chapters.chapterIndex(at: stored)
+            chapters: chapters, currentChapterIndex: chapters.chapterIndex(at: stored),
+            isPodcast: currentItemIsPodcast, server: sourceChapterInfo, savedChapters: { library.generatedChapters(for: $0) }
         )
     }
 
@@ -8461,20 +8460,20 @@ extension TVStore {
         podcastOutroHandledEpisodeID = nil
         sourceChapterTask?.cancel()
         sourceChapterTask = nil
-        sourceChapters = []
+        sourceChapterInfo = .init()
         libraryPodcastShowNotes = nil
     }
 
     /// 换到一集时找它的章节:feed 里直接写的立刻有,JSON 和音频文件里的取回来再换上。
     private func loadPodcastChapters(for episode: PodcastEpisode) {
         sourceChapterTask?.cancel()
-        sourceChapters = episode.chapters.map(\.mediaChapter)
-        guard sourceChapters.isEmpty else { return }
+        sourceChapterInfo = .init(chapters: episode.chapters.map(\.mediaChapter))
+        guard sourceChapterInfo.chapters.isEmpty else { return }
         let episodeID = episode.id
         sourceChapterTask = Task { @MainActor [weak self] in
             let chapters = await PodcastChapterLoader.chapters(for: episode)
             guard !Task.isCancelled, let self, self.currentPodcastEpisodeID == episodeID else { return }
-            self.sourceChapters = chapters
+            self.sourceChapterInfo = .init(chapters: chapters)
         }
     }
 

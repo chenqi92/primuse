@@ -200,6 +200,7 @@ public enum SpokenWordChapterSleepPolicy {
 /// list.
 public struct SpokenWordBookItem: Hashable, Sendable {
     var serverBookKey: String?
+    var hasUserEditedMetadata = false
     public var id: String
     public var title: String
     public var albumTitle: String?
@@ -356,7 +357,7 @@ public enum SpokenWordBookGrouping {
             guard let key = assignment.bookIDs[item.id] else { continue }
             if groups[key] == nil { order.append(key) }
             // A file renamed after tagging is listed by its file name (rule 6).
-            if let title = assignment.displayTitles[item.id] {
+            if !item.hasUserEditedMetadata, let title = assignment.displayTitles[item.id] {
                 var renamed = item
                 renamed.title = title
                 groups[key, default: []].append(renamed)
@@ -434,7 +435,7 @@ public enum SpokenWordBookGrouping {
             if let displayTitle = entry.displayTitle {
                 pathOrderedBookIDs.insert(key)
                 var renamed = entry.item
-                renamed.title = displayTitle
+                if !renamed.hasUserEditedMetadata { renamed.title = displayTitle }
                 groups[key, default: []].append(renamed)
             } else {
                 groups[key, default: []].append(entry.item)

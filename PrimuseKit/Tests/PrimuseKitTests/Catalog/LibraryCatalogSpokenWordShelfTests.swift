@@ -3,6 +3,27 @@ import XCTest
 @testable import PrimuseKit
 
 final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
+    func testEditedTitleSurvivesFilenameNumberingAndServerOverlay() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.setGroupingConfiguration(.init(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist))
+        let edited = Song(id: "one", title: "第11集 手动命名", albumTitle: "纸塔", trackNumber: 1,
+                          duration: 60, fileFormat: .mp3, filePath: "/Books/纸塔/第1集 旧名.mp3",
+                          sourceID: "books", genre: "Audiobook", userMetadataEditedAt: Date())
+        let next = Song(id: "two", title: "第2集 重逢", albumTitle: "纸塔", trackNumber: 2,
+                        duration: 60, fileFormat: .mp3, filePath: "/Books/纸塔/第2集 重逢.mp3",
+                        sourceID: "books", genre: "Audiobook")
+        try catalog.apply(upserts: [edited, next])
+        let books = try catalog.spokenWordBooks(kind: .spokenWord)
+        XCTAssertEqual(books, SpokenWordBookGrouping.books(from: [edited, next].map { .init(song: $0) }))
+        let book = try XCTUnwrap(books.first)
+        let rows = SpokenWordContentsPolicy.rows(
+            book: book, currentItemID: next.id, position: 0, duration: 60,
+            chapters: [], currentChapterIndex: nil, server: .init(fileTitles: [edited.id: "服务器旧名"])
+        )
+        XCTAssertEqual(rows.map(\.title), [edited.title, next.title])
+    }
+
     func testCatalogSpokenWordShelfMatchesReferenceGroupingAcrossComplexRulesAndRandomSeeds() throws {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog

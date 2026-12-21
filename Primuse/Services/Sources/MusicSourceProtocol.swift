@@ -1757,7 +1757,7 @@ protocol ServerSpokenWordIntroOutroConnector: MusicSourceConnector {
 
 /// 服务端给得出章节标记的源:流式播放时本机没有文件可解析,章节从这里来。
 protocol ServerChapterProvidingConnector: MusicSourceConnector {
-    func fetchServerChapters(songPath: String) async throws -> [MediaChapter]
+    func fetchServerChapters(songPath: String) async throws -> SpokenWordServerChapters?
 }
 
 /// Authoritative catalogue pages that can be staged without publishing a

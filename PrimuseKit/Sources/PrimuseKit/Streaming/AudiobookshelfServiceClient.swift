@@ -362,7 +362,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
 
     public static func fileChapters(_ chapters: [AudiobookshelfChapter], track: AudiobookshelfTrack) -> [MediaChapter] {
         guard track.duration > 0 else { return [] }
-        let tolerance: TimeInterval = 0.5
+        let tolerance = chapterBoundaryTolerance
         let start = track.startOffset
         let end = track.startOffset + track.duration
         var result: [MediaChapter] = []
@@ -516,18 +516,14 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
 
     private func bookSongs(sourceID: String) -> [Song] {
         let files = audioFiles, numbers = AudiobookshelfTrackOrder.numbers(for: audioFiles)
+        let titles = alignedChapterTitles()
         let coverReference = hasCover
             ? AudiobookshelfAPIProtocol.coverReference(itemID: id, updatedAt: updatedAt)
             : nil
         return files.enumerated().map { position, file in
-            let title: String
-            if files.count == 1 {
-                title = self.title
-            } else {
-                title = file.tagTitle
-                    ?? file.fileName.map { ($0 as NSString).deletingPathExtension }
-                    ?? "\(self.title) \(position + 1)"
-            }
+            let title = files.count == 1 ? self.title : titles[file.ino] ?? file.tagTitle
+                ?? file.fileName.map { ($0 as NSString).deletingPathExtension }
+                ?? "\(self.title) \(position + 1)"
             return Song(
                 id: AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: .file(ino: file.ino)),
                 title: title,
