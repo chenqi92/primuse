@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import PrimuseKit
 import XCTest
 #if SWIFT_PACKAGE
@@ -234,6 +236,54 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertEqual(model.loadedGeneration, 1, "Only the final missed page should invalidate rows")
         let first = await model.waitForItem(at: 0)
         XCTAssertNotNil(first, "A discarded page must be requestable on the way back")
+    }
+
+    func testMountedPlaceholderRefreshesWhenVisibleRangeReplacesCancelledRead() async throws {
+        try await checkMountedPlaceholderAfterCancellation(park: false)
+    }
+
+    func testMountedPlaceholderRefreshesWhenParkedListResumes() async throws {
+        try await checkMountedPlaceholderAfterCancellation(park: true)
+    }
+
+    private func checkMountedPlaceholderAfterCancellation(park: Bool) async throws {
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)),
+            reader: host.reader, revisions: host.revisions, pageSize: 5, prefetchDistance: 0
+        )
+        await model.reload()
+        model.activate(initialReload: false)
+        defer { model.deactivate() }
+        await waitUntil { model.cachedItem(at: 0) != nil }
+        XCTAssertNotNil(model.cachedItem(at: 0))
+
+        let refreshed = OSAllocatedUnfairLock(initialState: false)
+        let placeholder = withObservationTracking {
+            model.item(at: 50)
+        } onChange: {
+            refreshed.withLock { $0 = true }
+        }
+        XCTAssertNil(placeholder)
+        XCTAssertTrue(model.isLoadingItem(at: 50))
+        if park {
+            model.parkKeepingFirstPage(maxItems: 5)
+            model.resumeFromPark()
+        } else {
+            model.prefetch(visibleRange: 0..<2)
+        }
+        XCTAssertFalse(model.isLoadingItem(at: 50))
+
+        // 占位行只读过一次。过渡期间别的页先到，最后由目标视口重新请求这一页。
+        model.prefetch(visibleRange: 20..<22)
+        await waitUntil { model.cachedItem(at: 20) != nil }
+        XCTAssertNotNil(model.cachedItem(at: 20))
+        XCTAssertFalse(refreshed.withLock { $0 })
+        let generation = model.loadedGeneration
+        model.prefetch(visibleRange: 50..<52)
+        await waitUntil { model.cachedItem(at: 50) != nil }
+        XCTAssertNotNil(model.cachedItem(at: 50))
+        XCTAssertTrue(refreshed.withLock { $0 })
+        XCTAssertEqual(model.loadedGeneration, generation, "A prefetched page must not invalidate unrelated rows")
     }
 
     func testPlaceholderEndsWhenTheCatalogReturnsAMissingRow() async throws {

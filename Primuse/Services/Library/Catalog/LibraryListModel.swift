@@ -175,8 +175,8 @@ struct LibraryArtistListQuery: LibraryListQuery {
 /// }
 /// .onAppear { model.activate() }
 /// ```
-/// `item(at:)` 拿不到时返回 nil(占位行),同时排期取那一页;页到了 `loadedGeneration` 变化,
-/// 读过它的行会重画。目录有相关变化时防抖后在主线程外重查,换掉行号、保留还在的已物化行。
+/// `item(at:)` 拿不到时返回 nil(占位行),同时排期取那一页;占位行按页号观察结果。
+/// 目录有相关变化时防抖后在主线程外重查,换掉行号、保留还在的已物化行。
 @MainActor
 @Observable
 final class LibraryListModel<Query: LibraryListQuery> {
@@ -292,21 +292,29 @@ extension LibraryListModel {
     /// 第 `index` 行的内容;还没取到时返回 nil(占位),并排期取那一页。
     func item(at index: Int) -> Query.Item? {
         _ = listGeneration
-        _ = loadedGeneration
         guard rows.ids.indices.contains(index) else { return nil }
         if let item = loaded[rows.ids[index]] {
+            _ = loadedGeneration
             if abs(index - focusIndex) > pageSize / 2 { prefetch(around: index) }
             return item
         }
-        missedPages.insert(index / pageSize)
         prefetch(around: index)
+        let page = index / pageSize
+        if self[loadingPage: page] { missedPages.insert(page) }
         return nil
+    }
+
+    // 跳转时旧视口可能取消新页的请求，随后新视口只做预取，已挂载的占位行不会再调用 item。
+    // 订阅跟着页号保留到读完，取消和重新排期都不触发重绘。
+    private subscript(loadingPage page: Int) -> Bool {
+        access(keyPath: \.[loadingPage: page])
+        return pageTasks[page] != nil
     }
 
     /// 在 item(at:) 返回 nil 后区分尚在加载的页和读完后仍不存在的行。
     func isLoadingItem(at index: Int) -> Bool {
-        _ = loadedGeneration
-        return rows.ids.indices.contains(index) && pageTasks[index / pageSize] != nil && cachedItem(at: index) == nil
+        _ = listGeneration
+        return rows.ids.indices.contains(index) && self[loadingPage: index / pageSize] && cachedItem(at: index) == nil
     }
 
     /// 让 `index` 上下各 `prefetchDistance` 行物化;窗口外的已物化行丢掉。
@@ -468,12 +476,15 @@ extension LibraryListModel {
             }
             // 同一页可能在离开后又被请求过，旧任务不能移除新任务或发布旧结果。
             guard let self, !Task.isCancelled else { return }
-            self.pageTasks[page] = nil
             guard listGeneration == self.listGeneration, let items else {
+                self.pageTasks[page] = nil
                 self.requestedPages.remove(page)
                 return
             }
             for (rowid, item) in items { self.loaded[rowid] = item }
+            self.withMutation(keyPath: \.[loadingPage: page]) {
+                self.pageTasks[page] = nil
+            }
             if !items.isEmpty {
                 self.materializedGeneration &+= 1
             }
