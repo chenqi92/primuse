@@ -626,7 +626,8 @@ final class KaraokeStemProgramGainTests: XCTestCase {
 
         let scale = estimator.scale(replayGainEnabled: true, exactGain: gain)
         XCTAssertEqual(scale, Double(gain), accuracy: 1e-9)
-        let output = try renderStemSubtraction(live: live, stem: stem, stemScale: Float(scale))
+        let track = KaraokeStemTrack(left: stem, right: stem, sampleRate: 44_100)
+        let output = try renderStemSubtraction(live: live, track: track, stemScale: Float(scale))
         // The first block ramps in; after it only the accompaniment the model kept remains.
         let error = (500..<frames).map { abs(output[$0] - gain * (1 - leakage) * backing[$0]) }.max() ?? 1
         XCTAssertLessThan(error, 1e-4)
@@ -709,13 +710,62 @@ final class KaraokeStemProgramGainTests: XCTestCase {
         return transition
     }
 
-    /// Plays `live` on both channels through the vocal-reducer unit with `stem` locked at offset 0.
-    private func renderStemSubtraction(live: [Float], stem: [Float], stemScale: Float) throws -> [Float] {
+    func testSingAlongKeepsReducingAfterLockOnFaintLeakageAndUsesRecoveredVocals() throws {
+        let span = 44_000
+        let frames = span * 6
+        func wave(_ period: Int, _ volume: Float) -> [Float] {
+            (0..<frames).map { volume * Float(sin(2 * Double.pi * Double($0) / Double(period))) }
+        }
+        let lead = wave(100, 0.3), instrument = wave(40, 0.16), side = wave(20, 0.2)
+        let live = (0..<frames).map { (4 * span..<5 * span).contains($0) ? instrument[$0] : lead[$0] + instrument[$0] }
+        // Two weak intervals with perfect timing, two clean vocal phrases,
+        // an instrumental break and a preview running out mid-phrase.
+        var progress = KaraokeStemFile.InProgress(url: FileManager.default.temporaryDirectory)
+        progress.publish(0..<(5 * span + span / 2))
+        let preview = try XCTUnwrap(progress.window(at: 0))
+        let count = preview.range.count
+        let track = try KaraokeStemTrack(sampleRate: 44_100, frameCapacity: count, preview: preview) { pcm in
+            for i in 0..<count {
+                let voice: Float = switch i / span {
+                case 0, 2: live[i] * 0.003
+                case 4: 0
+                default: lead[i]
+                }
+                pcm[2 * i] = Int16((voice * 32_767).rounded())
+                pcm[2 * i + 1] = pcm[2 * i]
+            }
+            return count
+        }
+        let output = try renderStemSubtraction(live: live, track: track, stemScale: 1, side: side, singAlongLockAt: span / 2)
+        func amplitude(_ period: Int, in section: Int) -> Double {
+            let end = section == 5 ? count + 5_000 : (section + 1) * span
+            var x = 0.0, y = 0.0
+            for i in (end - 10_000)..<end {
+                let angle = 2 * Double.pi * Double(i) / Double(period)
+                x += Double(output[i]) * sin(angle)
+                y += Double(output[i]) * cos(angle)
+            }
+            return hypot(x, y) / 5_000
+        }
+        for section in 0..<6 {
+            XCTAssertLessThan(amplitude(100, in: section), 0.03, "lead in section \(section)")
+            XCTAssertEqual(amplitude(20, in: section), 0.2, accuracy: 0.01)
+        }
+        for section in [1, 3, 4] {
+            XCTAssertEqual(amplitude(40, in: section), 0.16, accuracy: 0.01, "centred backing in section \(section)")
+        }
+    }
+
+    private func renderStemSubtraction(
+        live: [Float], track: KaraokeStemTrack, stemScale: Float, side: [Float]? = nil, singAlongLockAt: Int? = nil
+    ) throws -> [Float] {
         let control = KaraokeRenderControl()
-        let track = KaraokeStemTrack(left: stem, right: stem, sampleRate: 44_100)
         defer { withExtendedLifetime(track) { control.installStem(nil) } }
         control.installStem(track)
-        control.publishLock(delta: 0, epoch: control.currentEpoch)
+        if singAlongLockAt != nil {
+            control.stemBridge = .singAlong
+            control.stemFadeDuration = 0.3
+        }
         control.reduction = 1
         control.stemScale = stemScale
         let unit = try KaraokeVocalReducerUnit(componentDescription: KaraokeVocalReducerUnit.componentDescription)
@@ -729,12 +779,16 @@ final class KaraokeStemProgramGainTests: XCTestCase {
         let render = unit.internalRenderBlock
         var output: [Float] = []
         for start in Swift.stride(from: 0, to: live.count, by: block) {
+            if start == (singAlongLockAt ?? 0) { control.publishLock(delta: 0, epoch: control.currentEpoch) }
             var flags = AudioUnitRenderActionFlags()
             var time = AudioTimeStamp()
             let status = render(&flags, &time, AUAudioFrameCount(block), 0, buffer.mutableAudioBufferList, nil) { _, _, frames, _, buffers in
-                for channel in UnsafeMutableAudioBufferListPointer(buffers) {
+                for (index, channel) in UnsafeMutableAudioBufferListPointer(buffers).enumerated() {
                     let samples = channel.mData!.assumingMemoryBound(to: Float.self)
-                    for i in 0..<Int(frames) { samples[i] = live[start + i] }
+                    for i in 0..<Int(frames) {
+                        let difference = side?[start + i] ?? 0
+                        samples[i] = live[start + i] + (index == 0 ? difference : -difference)
+                    }
                 }
                 return noErr
             }

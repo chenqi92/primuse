@@ -621,14 +621,14 @@ extension KaraokeSingAlong {
         ownsSpectralReduction = false
         control.isActive = false
         control.capturesVocal = capturesVocalForQuickSing
-        control.bridgesStem = true
+        control.stemBridge = .singAlong
         control.installStem(track, keepingAlignment: keepLock)
         if let previous { retire(previous) }
         ownsRenderControl = true
         applyRenderSettings()
     }
 
-    /// 伴唱占着消除单元时每拍写一次:AI 人声轨锁定后做精确相位抵消;分离或对齐期间由频谱消除即时桥接,不再空放原唱。
+    /// 分离、对齐或人声轨过弱时由频谱消音接替，混音比例仍由用户控制。
     private func applyRenderSettings(adjustingMix: Bool = false) {
         guard let player else { return }
         let control = player.audioEngine.karaokeControl
@@ -637,7 +637,7 @@ extension KaraokeSingAlong {
             ownsSpectralReduction = false
             control.isActive = false
             control.capturesVocal = capturesVocalForQuickSing
-            control.bridgesStem = true
+            control.stemBridge = .singAlong
             control.stemFadeDuration = adjustingMix && control.isStemLocked ? 0.035 : Self.fadeDuration
             control.reduction = Float(1 - currentMix.vocal)
             control.backingGain = Float(currentMix.backing)

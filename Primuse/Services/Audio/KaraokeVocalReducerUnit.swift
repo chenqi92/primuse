@@ -169,13 +169,15 @@ final class KaraokeStemTrack: @unchecked Sendable {
 /// Settings the main actor writes and the render thread reads, plus what the
 /// render thread reports back. Shared across graph rebuilds.
 final class KaraokeRenderControl: Sendable {
+    enum StemBridge: UInt8, AtomicRepresentable { case off, untilAligned, singAlong }
+
     private let activeFlag = Atomic<Bool>(false)
     private let reductionBits = Atomic<UInt32>(Float(1).bitPattern)
     private let backingBits = Atomic<UInt32>(Float(1).bitPattern)
     private let stemScaleBits = Atomic<UInt32>(Float(1).bitPattern)
     private let stemFadeBits = Atomic<UInt32>(Float(0).bitPattern)
     private let capturesVocalFlag = Atomic<Bool>(false)
-    private let bridgesStemFlag = Atomic<Bool>(false)
+    private let bridgeMode = Atomic<StemBridge>(.off)
     private let effectivelyMonoFlag = Atomic<Bool>(false)
     private let processingFlag = Atomic<Bool>(false)
     private let discontinuityFlag = Atomic<Bool>(false)
@@ -249,11 +251,16 @@ final class KaraokeRenderControl: Sendable {
         }
     }
 
-    /// With a stem loaded: reduce spectrally until it is locked (song start,
-    /// after every seek), instead of letting the whole vocal through.
+    var stemBridge: StemBridge {
+        get { bridgeMode.load(ordering: .relaxed) }
+        set { bridgeMode.store(newValue, ordering: .relaxed) }
+    }
+
+    /// The stage only needs a bridge until alignment. Sing-along also checks
+    /// that the aligned samples actually attenuate the centre of the mix.
     var bridgesStem: Bool {
-        get { bridgesStemFlag.load(ordering: .relaxed) }
-        set { bridgesStemFlag.store(newValue, ordering: .relaxed) }
+        get { stemBridge != .off }
+        set { stemBridge = newValue ? .untilAligned : .off }
     }
 
     /// Reported by the render thread.
@@ -382,6 +389,54 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
         text.utf8.reduce(0) { ($0 << 8) | FourCharCode($1) }
     }
 
+    /// Normalised correlation also locks onto a very faint copy of the mix.
+    /// Check the effect of subtracting the aligned stem at program gain,
+    /// independently of the two faders. Keep the offset for the next phrase.
+    private struct StemAttenuation {
+        private(set) var usesStem: Bool
+        private var count = 0
+        private var inputEnergy: Float = 0
+        private var stemEnergy: Float = 0
+        private var cross: Float = 0
+        private var consecutive = 0
+
+        init(usesStem: Bool = false) {
+            self.usesStem = usesStem
+        }
+
+        mutating func observe(
+            mono: UnsafePointer<Float>, vocal: UnsafePointer<Int16>, frames: Int,
+            scale: Float, sampleRate: Double
+        ) {
+            let factor = scale * (0.5 / 32_767)
+            for i in 0..<frames {
+                let centre = mono[i]
+                let voice = (Float(vocal[i * 2]) + Float(vocal[i * 2 + 1])) * factor
+                inputEnergy += centre * centre
+                stemEnergy += voice * voice
+                cross += centre * voice
+            }
+            count += frames
+            guard count >= Int(sampleRate * 0.1) else { return }
+            // Energy lost by subtracting the stem: |mix|² - |mix - voice|².
+            // A silent stem in a real instrumental break is not a failed
+            // separation. Switch back only on sustained, correlated leakage.
+            let removed = 2 * cross - stemEnergy
+            let minimum = Float(KaraokeStemAligner.lockConfidence)
+            let correlated = cross > 0 && cross * cross >= minimum * minimum * inputEnergy * stemEnergy
+            let change = usesStem ? correlated && removed < inputEnergy * 0.03 : removed > inputEnergy * 0.10
+            consecutive = change && inputEnergy > Float(count) * 1e-8 ? consecutive + 1 : 0
+            if consecutive >= (usesStem ? 2 : 3) {
+                usesStem.toggle()
+                consecutive = 0
+            }
+            count = 0
+            inputEnergy = 0
+            stemEnergy = 0
+            cross = 0
+        }
+    }
+
     /// Everything the render block touches, rebuilt per allocation.
     private final class RenderResources: @unchecked Sendable {
         let reducer: KaraokeVocalReducer?
@@ -394,6 +449,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
         /// Last applied stem gain, ramped per block.
         var stemGain: Float = 0
         var backingGain: Float = 1
+        var attenuation = StemAttenuation()
 
         init(
             reducer: KaraokeVocalReducer?,
@@ -527,8 +583,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 control.advanceEpoch()
             }
 
-            // Stem mode: subtract the pre-separated vocal where it is locked
-            // to the playback. The spectral reducer stays off meanwhile.
+            let bridge = control.stemBridge
             if let stem = control.renderStem() {
                 let startIndex = control.inputRing.totalWritten
                 for i in 0..<frames {
@@ -537,9 +592,33 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 control.inputRing.write(resources.mono, count: frames)
                 let from = resources.stemGain
                 let backingFrom = resources.backingGain
-                let backing = (stem.delta != nil || control.bridgesStem) ? control.backingGain : 1
+                let backing = (stem.delta != nil || bridge != .off) ? control.backingGain : 1
+                let reduction = control.reduction
+                let programGain = control.stemScale
                 // B * mix + (V - B) * vocal. The stage always uses B = 1.
-                let requested: Float = stem.delta == nil ? 0 : (control.reduction - (1 - backing)) * control.stemScale
+                let difference = reduction - (1 - backing)
+                let requested: Float = stem.delta == nil ? 0 : difference * programGain
+                var bridges = stem.delta == nil && bridge != .off
+                var primeBridge = false
+                if bridge == .singAlong, let delta = stem.delta {
+                    let start = startIndex + delta
+                    if start >= 0, start <= stem.frames - frames {
+                        resources.attenuation.observe(
+                            mono: resources.mono, vocal: stem.samples + 2 * start, frames: frames,
+                            scale: programGain, sampleRate: resources.sampleRate
+                        )
+                        bridges = difference > 0 && !resources.attenuation.usesStem
+                        // Prime the delay line before a stalled preview runs out.
+                        primeBridge = stem.isPreview && difference > 0 && !bridges
+                            && stem.frames - start - frames < Int(resources.sampleRate * 0.25)
+                    } else {
+                        resources.attenuation = StemAttenuation()
+                        bridges = true
+                    }
+                } else {
+                    // Keep a locked stage playing through a direct handoff to sing-along.
+                    resources.attenuation = StemAttenuation(usesStem: stem.delta != nil)
+                }
                 let fade = control.stemFadeDuration
                 let limit: Float = fade > 0 ? Float(Double(frames) / (Double(fade) * resources.sampleRate)) : .infinity
                 let target = from + min(max(requested - from, -limit), limit)
@@ -547,7 +626,7 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 resources.stemGain = target
                 resources.backingGain = backingTarget
                 let captures = control.capturesVocal
-                if let delta = stem.delta, frames > 0,
+                if let delta = stem.delta, !bridges, frames > 0,
                    from != 0 || target != 0 || backingFrom != 1 || backingTarget != 1 || captures {
                     let scale: Float = 1 / 32_767
                     let step = (target - from) / Float(frames)
@@ -561,10 +640,9 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                         }
                         let stemLeft = Float(stem.samples[2 * index]) * scale
                         let stemRight = Float(stem.samples[2 * index + 1]) * scale
-                        // Return gently to the original if a thermal hold drains the preview.
                         let wet = stem.isPreview ? min(1, Float(min(index, stem.frames - 1 - index)) * edge) : 1
                         let gain = (from + step * Float(i)) * wet
-                        let mix = 1 + (backingFrom - 1 + backingStep * Float(i)) * wet
+                        let mix = backingFrom + backingStep * Float(i)
                         left[i] = mix * left[i] - gain * stemLeft
                         right[i] = mix * right[i] - gain * stemRight
                         resources.vocal[i] = (stemLeft + stemRight) * 0.5
@@ -574,17 +652,14 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                         control.vocalRing.write(resources.vocal, count: frames)
                     }
                 }
-                // Unlocked: the spectral reducer stands in, and hands over
-                // with a crossfade once the lock lands.
-                let bridges = stem.delta == nil && control.bridgesStem
-                if bridges || reducer.phase != .bypassed {
+                if bridges || primeBridge || reducer.phase != .bypassed {
                     let capturesBridge = bridges && captures
                     reducer.process(
                         left: left,
                         right: right,
                         frameCount: frames,
-                        isActive: bridges,
-                        reduction: control.reduction,
+                        isActive: bridges || primeBridge,
+                        reduction: bridge == .singAlong && backing > 0 ? max(0, difference / backing) : reduction,
                         vocal: capturesBridge ? resources.vocal : nil
                     )
                     if bridges, frames > 0, (backingFrom != 1 || backingTarget != 1) {
@@ -603,8 +678,9 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 return noErr
             }
             resources.stemGain = 0
+            resources.attenuation = StemAttenuation()
 
-            let active = control.isActive
+            let active = control.isActive || bridge == .singAlong
             if !active, reducer.phase == .bypassed {
                 resources.backingGain = 1
                 return noErr
