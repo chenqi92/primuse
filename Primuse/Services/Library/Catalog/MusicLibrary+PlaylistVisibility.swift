@@ -337,13 +337,17 @@ extension MusicLibrary {
     }
 
     func playlistCountForDisplay(_ id: String) -> Int {
+        playlistCountIfReadyForDisplay(id) ?? playlistVisibleSummaries[id]?.count ?? 0
+    }
+
+    func playlistCountIfReadyForDisplay(_ id: String) -> Int? {
         _ = visibleSongCollectionRevision
         _ = playlistSongIDs
         if let count = knownSongCount(forPlaylist: id) { return count }
         _ = playlistDisplay.revision
         _ = catalogHost?.revisions.isReadable
         if lookupOutsideTheModel != nil { playlistDisplay.requestCount(id, in: self) }
-        return playlistVisibleSummaries[id]?.count ?? 0
+        return nil
     }
 
     struct MirrorPlaylistBatchItem {

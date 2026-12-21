@@ -110,7 +110,6 @@ private struct HomeLibraryRevisionObserver: View {
     let onPlaylistRevisionChange: () -> Void
     let onScanningChange: (Bool) -> Void
     let onFavoritesChange: () -> Void // 收藏对上目录要读目录的专辑、艺人修订(每批写入都变):只在这一层读,首页整页不跟着重算
-    @AppStorage(PlaylistListOrder.storageKey) private var playlistOrder = PlaylistListOrder.custom.rawValue // 歌单页换了排序,首页歌单跟着重排
 
     var body: some View {
         Color.clear
@@ -123,7 +122,7 @@ private struct HomeLibraryRevisionObserver: View {
                 onScanningChange(!idle)
             }
             .onChange(of: [library.playlistCollectionRevision, PlaylistHiddenState.shared.revision]) { _, _ in onPlaylistRevisionChange() }
-            .onChange(of: playlistOrder) { _, _ in onFavoritesChange() }
+            .onChange(of: library.catalogHost?.revisions.isReadable) { _, _ in onFavoritesChange() }
             .onChange(of: [FavoriteCollectionStore.shared.catalogLikes.current(library: library, favorites: .shared)?.generation,
                            library.playlistDisplay.revision]) { _, _ in onFavoritesChange() }
     }
@@ -1747,6 +1746,7 @@ struct HomeView: View {
 
     private var homeSettingsObservedContent: some View {
         homeDataObservedContent
+        .onChange(of: playlistOrder) { _, _ in updateHomeFavorites() }
         .onChange(of: quickAccessRawValue) { _, _ in
             // Quick access is part of the cached home snapshot. Without an
             // explicit refresh, edits made in Library remained invisible
@@ -1951,6 +1951,7 @@ struct HomeView: View {
     @AppStorage(HomeSectionConfiguration.orderKey) private var homeSectionOrderRawValue = ""
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var homeSectionLayoutRawValue = ""
     @AppStorage(LibraryPinStorage.defaultsKey) private var quickAccessRawValue = ""
+    @AppStorage(PlaylistListOrder.storageKey) private var playlistOrder = PlaylistListOrder.custom
     /// 首页这一层导航栈的 zoom 命名空间:卡片放大成详情页,返回时缩回卡片。
     @Namespace private var homeZoomNamespace
     @State private var needsHomeRefreshWhenActive = false
@@ -2072,13 +2073,6 @@ struct HomeView: View {
         var firstCoveredSong: Song?
     }
 
-    struct HomePlaylistTile: Identifiable {
-        let playlist: Playlist
-        let songCount: Int
-
-        var id: String { playlist.id }
-    }
-
     enum HomeQuickItem: Identifiable {
         case liked(Playlist)
         case album(Album)
@@ -2108,7 +2102,8 @@ struct HomeView: View {
         var recentlyAddedSongs: [Song] = [] // crash-pattern: allow library-array-property bounded top 60 recently added songs on Home
         var topArtists: [Artist] = []
         var topArtistsHasHistory = false
-        var playlists: [HomePlaylistTile] = []
+        var playlistSection = PlaylistSection()
+        var playlists: [HomePlaylistTile] { playlistSection.tiles }
         var quickItems: [HomeQuickItem] = []
         var likedPlaylist: Playlist?
     }
@@ -3249,6 +3244,9 @@ struct HomeView: View {
     private func refreshHomeSnapshotAfterPresentationIfNeeded() async {
         isHomeVisible = true
         guard showsMusicHomeSnapshot else { return }
+        if model.isPrepared, model.snapshot.playlistSection.needsRefresh(library, order: playlistOrder) {
+            updateHomeFavorites()
+        }
         // 6c: 歌曲模型放掉之后(目录读得到)与装着时一样刷新,只是改从曲库目录读;只有第一次发布之前走启动快照。
         let refreshesFully = library.isReady || Self.refreshesFromTheCatalog(library)
         if refreshesFully {
@@ -4054,7 +4052,7 @@ struct HomeView: View {
         let recentSongs = makeRecentSongs()
         let allPlaylists = library.playlistsForDisplay
         let likedPlaylist = allPlaylists.first { $0.id == MusicLibrary.likedSongsPlaylistID }
-        let playlistTiles = Self.homePlaylistTiles(allPlaylists) { library.playlistCountForDisplay($0) }
+        let playlistSection = PlaylistSection(allPlaylists, library: library, order: playlistOrder)
         let baseFinishedAt = Date()
 
         let heroFinishedAt = Date()
@@ -4077,7 +4075,7 @@ struct HomeView: View {
             recentlyAddedSongs: recentlyAddedSongs,
             topArtists: topArtists,
             topArtistsHasHistory: model.snapshot.topArtistsHasHistory,
-            playlists: playlistTiles,
+            playlistSection: playlistSection,
             quickItems: quickItems,
             likedPlaylist: likedPlaylist
         )
@@ -4100,7 +4098,7 @@ struct HomeView: View {
 
     private func updateHomeFavorites() {
         let listed = library.playlistsForDisplay
-        model.snapshot.playlists = Self.homePlaylistTiles(listed) { library.playlistCountForDisplay($0) }
+        model.snapshot.playlistSection = PlaylistSection(listed, library: library, order: playlistOrder)
         model.snapshot.likedPlaylist = listed.first { $0.id == MusicLibrary.likedSongsPlaylistID }
         model.snapshot.quickItems = makeHomeQuickItems(allPlaylists: listed)
     }

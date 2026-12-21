@@ -655,6 +655,9 @@ enum HomeFreeformDataResolver {
             )
 
         case .allPlaylists:
+            #if os(iOS)
+            let playlistTiles = snapshot.visiblePlaylistTiles
+            #else
             let playlistTiles: [HomeFreeformSnapshotContext.PlaylistTile]
             if !snapshot.playlists.isEmpty {
                 playlistTiles = snapshot.playlists
@@ -665,6 +668,7 @@ enum HomeFreeformDataResolver {
                     )
                 }
             }
+            #endif
             var items: [HomeFreeformCardItem] = []
             for tile in playlistTiles.prefix(limit) {
                 let ids = library.songIDs(forPlaylist: tile.playlist.id)

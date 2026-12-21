@@ -2,16 +2,69 @@ import PrimuseKit
 import SwiftUI
 
 extension HomeView {
+    struct HomePlaylistTile: Identifiable {
+        let playlist: Playlist
+        let songCount: Int
+
+        var id: String { playlist.id }
+    }
+
+    /// 侧栏切走时首页的观察者可能已卸载。回到首页时只核对这份列表，保留推荐等其他区块。
+    struct PlaylistSection {
+        private struct Inputs: Equatable {
+            let order: PlaylistListOrder
+            let collection: Int
+            let visibility: Int
+            let display: UInt64
+            let readable: Bool
+
+            @MainActor init(_ library: MusicLibrary, order: PlaylistListOrder) {
+                self.order = order
+                collection = library.playlistCollectionRevision
+                visibility = PlaylistHiddenState.shared.revision
+                display = library.playlistDisplay.revision
+                readable = library.catalogHost?.revisions.isReadable == true
+            }
+        }
+
+        private let inputs: Inputs?
+        let tiles: [HomePlaylistTile]
+
+        init() {
+            inputs = nil
+            tiles = []
+        }
+
+        @MainActor init(_ listed: [Playlist], library: MusicLibrary, order: PlaylistListOrder) {
+            inputs = Inputs(library, order: order)
+            tiles = HomeView.homePlaylistTiles(listed, order: order) { id in
+                order.criterion == .songCount
+                    ? library.playlistCountIfReadyForDisplay(id)
+                    : library.playlistCountForDisplay(id)
+            }
+        }
+
+        @MainActor func needsRefresh(_ library: MusicLibrary, order: PlaylistListOrder) -> Bool {
+            inputs != Inputs(library, order: order)
+        }
+    }
+
     /// 首页「我的歌单」和歌单页、Mac 侧栏用同一个排序方式（`PlaylistListOrder`），「自定义顺序」就是 `listed` 原来的先后。
     /// 按歌曲数排时用首页卡片上显示的那个数，不在主线程把每张歌单从头数一遍。
     static func homePlaylistTiles(
         _ listed: [Playlist],
-        order: PlaylistListOrder = .resolved(UserDefaults.standard.string(forKey: PlaylistListOrder.storageKey) ?? ""),
-        songCount: (String) -> Int
+        order: PlaylistListOrder,
+        songCount: (String) -> Int?
     ) -> [HomePlaylistTile] {
         let visible = PlaylistHiddenState.shared.visible(listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
-        return order.sorted(visible, songCount: songCount).prefix(playlistPoolLimit).map {
-            HomePlaylistTile(playlist: $0, songCount: songCount($0.id))
+        if order.criterion == .songCount {
+            // 每张缺数的歌单都要排入同一轮后台读取。全部就绪后再选前 30 张，未加载的不能按空歌单排。
+            var pending = false
+            for playlist in visible where songCount(playlist.id) == nil { pending = true }
+            if pending { return [] }
+        }
+        return order.sorted(visible) { songCount($0) ?? 0 }.prefix(playlistPoolLimit).map {
+            HomePlaylistTile(playlist: $0, songCount: songCount($0.id) ?? 0)
         }
     }
 

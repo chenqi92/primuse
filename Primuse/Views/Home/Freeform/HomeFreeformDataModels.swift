@@ -168,7 +168,7 @@ struct HomeFreeformSnapshotContext {
         let artworkSong: Song?
     }
 
-    struct PlaylistTile {
+    struct PlaylistTile: Hashable {
         let playlist: Playlist
         let songCount: Int
     }
@@ -204,6 +204,15 @@ struct HomeFreeformSnapshotContext {
     init() {}
 
     #if os(iOS)
+    /// 首页可能还保留着上次的快照，隐藏后不能等下次快照刷新才撤下卡片。
+    @MainActor var visiblePlaylistTiles: [PlaylistTile] {
+        playlists.filter {
+            let id = $0.playlist.id
+            return id != MusicLibrary.likedSongsPlaylistID
+                && !PlaylistHiddenState.shared.isHidden(PlaylistGrouping.reference(id: id))
+        }
+    }
+
     init(iosSnapshot: HomeView.HomeSnapshot) {
         self.forYouResults = iosSnapshot.forYouResults
         self.recentSongs = iosSnapshot.recentSongs

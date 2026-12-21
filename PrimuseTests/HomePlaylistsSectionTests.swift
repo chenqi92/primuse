@@ -65,6 +65,60 @@ final class HomePlaylistsSectionTests: LibraryReleasedTwinTestCase {
         )
     }
 
+    func testSongCountOrderWaitsForVisibleCountsIncludingActualZero() async throws {
+        let songs = Self.fixture(prefix: "home-sort")
+        let (library, _) = try makeTwin("home-sort", songs: songs)
+        let one = library.createPlaylist(name: "One", songIDs: [songs[0].id])
+        let empty = library.createPlaylist(name: "Empty")
+        let two = library.createPlaylist(name: "Two", songIDs: [songs[0].id, songs[1].id])
+        await library.waitForCatalogMirror()
+        library.playlistVisibleSummaries.removeAll()
+        let listed = [one, empty, two]
+        XCTAssertEqual(library.songCount(forPlaylist: empty.id), 0)
+        let pending = HomeView.PlaylistSection(listed, library: library, order: .songCountFewest)
+        XCTAssertTrue(pending.tiles.isEmpty)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline && !pending.needsRefresh(library, order: .songCountFewest) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let ascending = HomeView.PlaylistSection(listed, library: library, order: .songCountFewest)
+        XCTAssertEqual(ascending.tiles.map(\.id), [empty.id, one.id, two.id])
+        XCTAssertEqual(ascending.tiles.map(\.songCount), [0, 1, 2])
+        XCTAssertFalse(ascending.needsRefresh(library, order: .songCountFewest))
+        XCTAssertTrue(ascending.needsRefresh(library, order: .songCount))
+        let descending = HomeView.PlaylistSection(listed, library: library, order: .songCount)
+        XCTAssertEqual(descending.tiles.map(\.id), [two.id, one.id, empty.id])
+    }
+
+    func testFreeformPlaylistsRespectEmptyAndPreviouslyVisibleSnapshots() async throws {
+        let (library, _) = try makeTwin("home-hidden", songs: Self.fixture(prefix: "home-hidden"))
+        let first = library.createPlaylist(name: "First")
+        let second = library.createPlaylist(name: "Second")
+        let liked = Playlist(id: MusicLibrary.likedSongsPlaylistID, name: "Liked")
+        let block = HomeFreeformBlock(id: "lists", displayStyle: .verticalList, source: .dynamicFeed(.allPlaylists))
+        func names(_ snapshot: HomeFreeformSnapshotContext) async -> [String] {
+            let result = await HomeFreeformDataResolver.resolve(
+                block: block, library: library, snapshot: snapshot, books: nil,
+                radioStore: AppServices.shared.radioStationsStore
+            )
+            return result.items.map(\.title)
+        }
+        var snapshot = HomeFreeformSnapshotContext()
+        snapshot.playlists = [second, first, liked].map { .init(playlist: $0, songCount: 0) }
+        let before = await names(snapshot)
+        XCTAssertEqual(before, ["Second", "First"])
+        let references = [second, first].map { PlaylistGrouping.reference(id: $0.id) }
+        defer { PlaylistHiddenState.shared.setHidden(false, references) }
+        PlaylistHiddenState.shared.setHidden(true, [references[0]])
+        let partial = await names(snapshot)
+        XCTAssertEqual(partial, ["First"])
+        PlaylistHiddenState.shared.setHidden(true, references)
+        let stale = await names(snapshot)
+        let refreshed = await names(.init(iosSnapshot: HomeView.HomeSnapshot()))
+        XCTAssertTrue(stale.isEmpty)
+        XCTAssertTrue(refreshed.isEmpty)
+    }
+
     func testHomePlaylistsSectionRendersViewAllLinkAndNavigatesToPlaylistList() async throws {
         let suite = "HomePlaylistsNav-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -90,6 +144,7 @@ final class HomePlaylistsSectionTests: LibraryReleasedTwinTestCase {
         let cache = HomeInitialSnapshotCacheStore(directory: frozenDirectory, defaultsSuite: suite)
 
         defaults.set(false, forKey: "primuse.home.showHero")
+        defaults.set(PlaylistListOrder.name.rawValue, forKey: PlaylistListOrder.storageKey)
         defaults.set(HomeSectionConfiguration.encode([.playlists]), forKey: HomeSectionConfiguration.orderKey)
         defaults.set(true, forKey: "primuse.home.showPlaylists")
         for key in [
@@ -191,6 +246,20 @@ final class HomePlaylistsSectionTests: LibraryReleasedTwinTestCase {
             2,
             "Tapping view-all on Home playlists section should push the playlists page"
         )
+
+        // iPad 侧栏会重建首页视图，但沿用上一次的 Model。
+        window.rootViewController = nil
+        XCTAssertEqual(model.snapshot.playlists.map(\.playlist.name), ["Kept", "Morning Jazz", "Night Synth"])
+        defaults.set(PlaylistListOrder.nameDescending.rawValue, forKey: PlaylistListOrder.storageKey)
+        let returned = UIHostingController(rootView: makeRoot(phase: .active))
+        window.rootViewController = returned
+        let expected = ["Night Synth", "Morning Jazz", "Kept"]
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline && model.snapshot.playlists.map(\.playlist.name) != expected {
+            returned.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.snapshot.playlists.map(\.playlist.name), expected)
     }
 
     private static func navigationController(in controller: UIViewController) -> UINavigationController? {

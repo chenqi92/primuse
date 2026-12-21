@@ -147,8 +147,8 @@ struct HomeFreeformCanvasView: View {
     // MARK: - 单个区块包装
 
     @ViewBuilder
-    private func blockRow(_ block: HomeFreeformBlock, usesWideMetrics: Bool) -> some View {
-        let blockView = HomeFreeformBlockSectionView(
+    private func blockSection(_ block: HomeFreeformBlock, usesWideMetrics: Bool) -> some View {
+        let section = HomeFreeformBlockSectionView(
             block: block,
             snapshot: snapshot,
             books: books,
@@ -166,7 +166,20 @@ struct HomeFreeformCanvasView: View {
             onOpenSmartPlaylist: onOpenSmartPlaylist,
             onOpenSpace: onOpenSpace
         )
+        #if os(iOS)
+        if block.source == .dynamicFeed(.allPlaylists) {
+            section.id(snapshot.visiblePlaylistTiles)
+        } else {
+            section
+        }
+        #else
+        section
+        #endif
+    }
 
+    @ViewBuilder
+    private func blockRow(_ block: HomeFreeformBlock, usesWideMetrics: Bool) -> some View {
+        let blockView = blockSection(block, usesWideMetrics: usesWideMetrics)
         if editorMode {
             editorBlockFrame(visible: block.isVisible) {
                 blockEditBar(block)
