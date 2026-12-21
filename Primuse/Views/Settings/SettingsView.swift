@@ -335,7 +335,7 @@ struct LyricsAppearanceSections: View {
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
     @AppStorage(PlayerAppearancePreferences.spokenWordTranscriptHighlightsWordsKey)
     private var spokenWordTranscriptHighlightsWords = PlayerAppearancePreferences.spokenWordTranscriptHighlightsWordsByDefault
-    @Environment(\.playerLyricsArtworkTint) private var lyricsArtworkTint
+    @PlayerLyricsTint private var lyricsArtworkTint
     @Environment(\.colorScheme) private var colorScheme
 
     private var lyricsAlignment: Binding<PlayerLyricsAlignment> {

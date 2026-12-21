@@ -655,8 +655,7 @@ enum PlayerLyricsColorMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 正在播放的封面的代表色，给「封面取色」的歌词用。各窗口的根视图按当前封面注入，
-/// 没有封面、封面没有彩色时不注入，歌词用默认颜色。
+/// 「封面取色」的歌词用的代表色，缺少彩色封面时沿用默认颜色。
 struct PlayerLyricsArtworkTint: Equatable, Sendable {
     var red: Double
     var green: Double
@@ -702,15 +701,8 @@ struct PlayerLyricsArtworkTint: Equatable, Sendable {
     }
 }
 
-private struct PlayerLyricsArtworkTintKey: EnvironmentKey {
-    static let defaultValue: PlayerLyricsArtworkTint? = nil
-}
-
 extension EnvironmentValues {
-    var playerLyricsArtworkTint: PlayerLyricsArtworkTint? {
-        get { self[PlayerLyricsArtworkTintKey.self] }
-        set { self[PlayerLyricsArtworkTintKey.self] = newValue }
-    }
+    @Entry var playerLyricsArtworkTint: PlayerLyricsArtworkTint? = nil
 }
 
 /// 各平台共用歌词颜色存储与解析，保留默认外观和文字方向。
@@ -723,7 +715,11 @@ struct PlayerLyricsColors: DynamicProperty {
     var startHex = PlayerAppearancePreferences.defaultGradientLyricsStartColorHex
     @AppStorage(PlayerAppearancePreferences.gradientLyricsEndColorHexKey)
     var endHex = PlayerAppearancePreferences.defaultGradientLyricsEndColorHex
+    #if os(iOS) || os(macOS)
+    @PlayerLyricsTint var artworkTint
+    #else
     @Environment(\.playerLyricsArtworkTint) private var artworkTint
+    #endif
 
     static let keys = [
         PlayerAppearancePreferences.lyricsColorModeKey,
@@ -736,7 +732,7 @@ struct PlayerLyricsColors: DynamicProperty {
         PlayerLyricsColorMode(rawValue: modeRawValue) ?? .defaultValue
     }
 
-    func style(
+    @MainActor func style(
         defaultColor: Color,
         isActive: Bool = true,
         opacity: Double = 1,
@@ -748,7 +744,7 @@ struct PlayerLyricsColors: DynamicProperty {
     }
 
     /// 某一档颜色画出来的样子(不看现在选的是哪一档):设置里每一档的名字就用它写。
-    func style(
+    @MainActor func style(
         for mode: PlayerLyricsColorMode,
         defaultColor: Color,
         opacity: Double = 1,

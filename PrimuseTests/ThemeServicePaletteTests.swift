@@ -6,6 +6,102 @@ import XCTest
 
 @MainActor
 final class ThemeServicePaletteTests: XCTestCase {
+    func testVisibleLyricsFollowCoverChangesWithoutReopeningPlayer() async throws {
+        try await checkVisibleLyrics(lineCount: 64, wordTimed: false)
+    }
+
+    func testVisibleWordLyricsFollowCoverChangesWithoutReopeningPlayer() async throws {
+        try await checkVisibleLyrics(lineCount: 8, wordTimed: true)
+    }
+
+    /// 保持同一个播放页和同一句歌词，封面晚于歌词到达时也必须刷新高亮。
+    private func checkVisibleLyrics(lineCount: Int, wordTimed: Bool) async throws {
+        let suite = "LyricsCover.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = PlayerAppearancePreferences.lyricsColorModeKey
+        defaults.set(PlayerLyricsColorMode.artwork.rawValue, forKey: key)
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        activateAudioSession: { _ in XCTFail("Unexpected playback") })
+        player.currentTime = 2
+        let lines = (0..<lineCount).map { index in
+            let start = Double(index * 5)
+            return LyricLine(timestamp: start, text: "纸船驶过星光 \(index)", isSynchronized: true, syllables: wordTimed ? [
+                .init(text: "纸船驶过", start: start, end: start + 1),
+                .init(text: "星光 \(index)", start: start + 1, end: start + 5)
+            ] : nil)
+        }
+        let lyrics = LyricsScrollView(
+            document: PlayerLyricsDocument(lines), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
+            isResolvingLyrics: false, player: player, songID: suite, isSceneActive: true,
+            isScrapingCurrentSong: false, canTranscribeAudio: false, isScrapeActionUnavailable: true,
+            onAutomaticScrape: {}, onTranscribeAudio: {}, onBackgroundTap: {}, onShareLyricLine: { _ in },
+            translatedTextByLineID: [:], translationActivity: .idle
+        )
+        let theme = ThemeService()
+        let motion = PlayerOverlayMotion()
+        motion.setProgress(1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.session.role == .windowApplication && $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 360)
+        let root = PlayerRenderHost(content: lyrics, motion: motion, capsule: .zero, containerSize: window.bounds.size)
+            .environment(\.colorScheme, .dark)
+            .modifier(PlayerLyricsArtworkTintProvider(theme: theme))
+            .defaultAppStorage(defaults)
+        let host = UIHostingController(rootView: root)
+        host.safeAreaRegions = []
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+
+        enum Ink { case red, blue, white }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bounds = host.view.bounds
+        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let width = Int(bounds.width), height = Int(bounds.height)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        func expect(_ expected: Ink, line: UInt = #line) async throws {
+            for _ in 0..<24 {
+                try await Task.sleep(for: .milliseconds(75))
+                let image = renderer.image { _ in host.view.drawHierarchy(in: bounds, afterScreenUpdates: true) }
+                context.draw(try XCTUnwrap(image.cgImage), in: bounds)
+                let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+                var matching = 0, bright = 0
+                for offset in stride(from: 0, to: width * height * 4, by: 4) {
+                    let r = Int(bytes[offset]), g = Int(bytes[offset + 1]), b = Int(bytes[offset + 2])
+                    guard max(r, g, b) > 200 else { continue }
+                    bright += 1
+                    switch expected {
+                    case .red: if r - max(g, b) > 45 { matching += 1 }
+                    case .blue: if b - max(r, g) > 45 { matching += 1 }
+                    case .white: if min(r, g, b) > 200 { matching += 1 }
+                    }
+                }
+                if matching >= 100 && matching * 2 > bright { return }
+            }
+            XCTFail("当前歌词未更新为 \(expected)", line: line)
+        }
+
+        try await expect(.white)
+        theme.debugSetLyricsArtworkTint(.init(red: 1, green: 0, blue: 0))
+        try await expect(.red)
+        defaults.set(PlayerLyricsColorMode.defaultColor.rawValue, forKey: key)
+        try await expect(.white)
+        defaults.set(PlayerLyricsColorMode.artwork.rawValue, forKey: key)
+        try await expect(.red)
+        theme.debugSetLyricsArtworkTint(.init(red: 0, green: 0, blue: 1))
+        try await expect(.blue)
+        theme.debugSetLyricsArtworkTint(nil)
+        try await expect(.white)
+    }
+
     func testRapidSkipsApplyOnlyLastControlTintAndResetCancelsPendingTint() async throws {
         let theme = ThemeService()
         theme.setColorMode(.automatic, animated: false)

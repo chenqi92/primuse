@@ -1,6 +1,27 @@
 import PrimuseKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var playerLyricsArtworkSource: ThemeService? = nil
+}
+
+/// 根视图只传稳定的服务引用。把取色留给正在画歌词的行和设置预览，切歌时不改整棵导航树的环境。
+struct PlayerLyricsArtworkTintProvider: ViewModifier {
+    let theme: ThemeService
+
+    func body(content: Content) -> some View {
+        content.environment(\.playerLyricsArtworkSource, theme)
+    }
+}
+
+@propertyWrapper
+struct PlayerLyricsTint: DynamicProperty {
+    @Environment(\.playerLyricsArtworkTint) private var explicitTint
+    @Environment(\.playerLyricsArtworkSource) private var source
+
+    @MainActor var wrappedValue: PlayerLyricsArtworkTint? { explicitTint ?? source?.lyricsArtworkTint }
+}
+
 enum PlayerCoveredSettlePolicy {
     // 后台曲库任务超时后允许继续交付，隐藏歌词可以等到真正空闲。用户切到歌词时由可见任务直接接管。
     @MainActor static func waitForHiddenLyrics(
