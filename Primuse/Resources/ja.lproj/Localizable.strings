@@ -9296,3 +9296,11 @@
 "palveni.access.devices" = "承認済みの端末";
 "palveni.access.revoke" = "端末のアクセスを取り消す";
 "palveni.access.locked" = "ロック中のノードでは、ノード側でも承認が必要です。";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "前回は %lld 曲目まで";
+"playlist_resume_continue" = "続きから再生";
+"playlist_resume_restart" = "最初から再生";
+"playlist_resume_marker" = "前回ここまで";
+"playlist_open" = "プレイリストを開く";
+"playlist_page_continue_eyebrow" = "続きを聴く";

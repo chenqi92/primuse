@@ -9272,3 +9272,11 @@
 "palveni.access.devices" = "已授權裝置";
 "palveni.access.revoke" = "撤銷此裝置的存取權";
 "palveni.access.locked" = "鎖定的節點還需要在節點本機核准。";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "上次聽到第 %lld 首";
+"playlist_resume_continue" = "繼續播放";
+"playlist_resume_restart" = "從頭播放";
+"playlist_resume_marker" = "上次聽到這裡";
+"playlist_open" = "打開播放清單";
+"playlist_page_continue_eyebrow" = "繼續聽";

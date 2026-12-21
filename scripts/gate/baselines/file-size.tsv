@@ -86,9 +86,9 @@ Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2416
 Primuse/Views/Library/LyricsEditorView.swift	3952
 Primuse/Views/Library/LyricsSourcesView.swift	1070
-Primuse/Views/Library/PlaylistDetailView.swift	3300
+Primuse/Views/Library/PlaylistDetailView.swift	3212
 Primuse/Views/Library/PlaylistListView.swift	1743
-Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
+Primuse/Views/Library/SmartPlaylistDetailView.swift	1095
 Primuse/Views/Library/SongListView.swift	7175
 Primuse/Views/Library/SpokenWordLibraryView.swift	2997
 Primuse/Views/Library/TagEditorView.swift	2730

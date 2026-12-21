@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "Авторизовані пристрої";
 "palveni.access.revoke" = "Відкликати доступ пристрою";
 "palveni.access.locked" = "Заблокований вузол також потребує локального підтвердження.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Зупинилися на треку %lld";
+"playlist_resume_continue" = "Продовжити";
+"playlist_resume_restart" = "Відтворити з початку";
+"playlist_resume_marker" = "Ви зупинилися тут";
+"playlist_open" = "Відкрити плейлист";
+"playlist_page_continue_eyebrow" = "Продовжити слухати";

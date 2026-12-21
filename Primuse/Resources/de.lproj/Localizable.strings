@@ -9295,3 +9295,11 @@
 "palveni.access.devices" = "Autorisierte Geräte";
 "palveni.access.revoke" = "Gerätezugriff widerrufen";
 "palveni.access.locked" = "Gesperrte Knoten erfordern zusätzlich eine lokale Bestätigung.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Zuletzt bei Titel %lld";
+"playlist_resume_continue" = "Fortsetzen";
+"playlist_resume_restart" = "Von vorn abspielen";
+"playlist_resume_marker" = "Hier warst du stehen geblieben";
+"playlist_open" = "Playlist öffnen";
+"playlist_page_continue_eyebrow" = "Weiterhören";

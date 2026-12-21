@@ -30,6 +30,7 @@ extension AudioPlayerService {
         item: RecentPlaybackItem?, first: Song?, firstID: String? = nil, resume: Bool, shuffled: Bool,
         indexOf: (String) -> Int?
     ) async -> (index: Int?, cancelled: Bool) {
+        playlistResumeRequestStarted(item)
         let session = songloftSession
         if session.active { saveSongloft(force: true) }
         let ticket = session.reset()
@@ -48,6 +49,7 @@ extension AudioPlayerService {
         let start = await session.open(ticket, access: provider, source: sourceID, playlist: playlist, scope: scope)
         guard await manager.sourceScopeIsCurrent(sourceID: sourceID, expectedScope: scope),
               session.current(ticket) else { return (nil, true) }
+        if session.active { playlistResumeYieldsToSongloft() }
         guard let start else { return (nil, false) }
         if !shuffled, resume {
             songloftInitialMode = start.mode
@@ -66,7 +68,8 @@ extension AudioPlayerService {
         return (nil, false)
     }
 
-    func songloftQueueInstalled(_ song: Song) {
+    func songloftQueueInstalled(_ song: Song, recentItem: RecentPlaybackItem?) {
+        playlistResumeQueueInstalled(song, recentItem: recentItem)
         guard songloftSession.active else { return }
         songloftSession.select(song)
         guard songloftSession.active else { return }
@@ -96,6 +99,7 @@ extension AudioPlayerService {
     }
 
     func songloftTick() {
+        playlistResumeTick()
         guard songloftSession.active, let song = currentSong, isPlaying, !isLoading else { return }
         if let start = songloftStart, start.songID == song.id {
             songloftStart = nil
@@ -109,6 +113,7 @@ extension AudioPlayerService {
     }
 
     func saveSongloft(force: Bool, ended: Bool = false) {
+        playlistResumeSave(force: force, ended: ended)
         guard songloftSession.active, let song = currentSong,
               sourceManager?.isSourceManuallyOffline(song.sourceID) != true, songloftStart == nil || ended,
               !isLoading, pendingSpokenWordResumeSongID == nil || ended,

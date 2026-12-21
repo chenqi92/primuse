@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "Yetkili cihazlar";
 "palveni.access.revoke" = "Cihaz erişimini iptal et";
 "palveni.access.locked" = "Kilitli düğümlerde yerel onay da gerekir.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "En son %lld. parçada kaldınız";
+"playlist_resume_continue" = "Devam Et";
+"playlist_resume_restart" = "Baştan Çal";
+"playlist_resume_marker" = "Burada kalmıştınız";
+"playlist_open" = "Çalma listesini aç";
+"playlist_page_continue_eyebrow" = "Dinlemeye Devam Et";

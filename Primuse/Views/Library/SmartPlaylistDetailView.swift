@@ -181,6 +181,7 @@ struct SmartPlaylistDetailView: View {
             .songBatchActions(selection: selection, orderedIDs: { rows.map(\.id) }, resolve: { library.song(id: $0) })
             .task(id: matchTaskID) { await loadCatalogMatch() }
             .onDisappear { songLocation.cancel() }
+            .modifier(resumeOffer(matched))
             .playlistRemovalAlert($pendingRemoval) { _ in
                 NotificationCenter.default.post(name: .primuseSelectPlaylists, object: nil)
             }
@@ -192,6 +193,7 @@ struct SmartPlaylistDetailView: View {
                 .task(id: matchTaskID) { await loadCatalogMatch() }
                 .songLocationReader(songLocation, revision: shownRows(matched).map(\.id))
                 .onDisappear { songLocation.cancel() }
+                .modifier(resumeOffer(matched))
                 // 平时不占地方, 点右上角的放大镜才在导航栏下面钉出输入框。
                 .libraryDetailFind(isPresented: $isFindPresented, text: $findText, prompt: "playlist_find_prompt")
                 .minimalNavigationDetail()
@@ -205,6 +207,19 @@ struct SmartPlaylistDetailView: View {
                 .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
                 .playlistHiddenProtection(reference: PlaylistGrouping.reference(id: smartPlaylistID, smart: true), onMacInlineBack: onMacInlineBack))
         #endif
+    }
+
+    /// 打开时定位到上次听到的那首,底部问一句接着听还是从头放(`PlaylistResumeOffer`)。
+    private func resumeOffer(_ matched: [Song]) -> PlaylistResumeOfferModifier<Int> {
+        #if os(macOS)
+        let isEnabled = !isFinding && !selection.isActive
+        #else
+        let isEnabled = !isFinding
+        #endif
+        return PlaylistResumeOfferModifier(
+            playlistID: smartPlaylistID, revision: matched.count, isEnabled: isEnabled, location: songLocation,
+            rows: { matched.map(Optional.some) }, onResume: playSong, onRestart: { playAll() }
+        )
     }
 
     private func locateCurrentButton(_ songs: [Song]) -> LocateCurrentSongButton {
@@ -1076,77 +1091,5 @@ struct SmartPlaylistDetailView: View {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
         Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
-    }
-
-    // MARK: - Definition summary
-
-    @ViewBuilder
-    private func editor(for smart: SmartPlaylist) -> some View {
-        if smart.effectiveKind == .ai {
-            AIPlaylistEditorView(existing: smart)
-        } else {
-            SmartPlaylistEditorView(existing: smart)
-        }
-    }
-
-    private func emptyDescriptionKey(for smart: SmartPlaylist) -> LocalizedStringKey {
-        smart.effectiveKind == .ai
-            ? "ai_playlist_no_suggestions"
-            : "smart_playlist_no_matches_desc"
-    }
-
-    private func playlistSummary(_ smart: SmartPlaylist) -> String {
-        if smart.effectiveKind == .ai {
-            guard let prompt = smart.aiConfiguration?.lastPrompt, !prompt.isEmpty else {
-                return String(localized: "ai_smart_playlists_section")
-            }
-            return String(
-                format: String(localized: "ai_playlist_prompt_summary_format"),
-                prompt
-            )
-        }
-        return rulesSummary(smart)
-    }
-
-    private func rulesSummary(_ smart: SmartPlaylist) -> String {
-        let groups = smart.effectiveRuleGroups
-        if groups.isEmpty {
-            return String(localized: "smart_playlist_no_rules")
-        }
-        return groups.map { group in
-            let join = group.combinator == .and
-                ? String(localized: "smart_playlist_combinator_and")
-                : String(localized: "smart_playlist_combinator_or")
-            let body = group.rules
-                .map { ruleLabel($0) }
-                .joined(separator: " \(join) ")
-            if group.isExcluded {
-                return "\(String(localized: "smart_rule_group_excluded")): \(body)"
-            }
-            return body
-        }
-        .joined(separator: " · ")
-    }
-
-    private func ruleLabel(_ rule: SmartPlaylistRule) -> String {
-        let field = fieldLabel(rule.field)
-        let op = opLabel(rule.op)
-        return "\(field) \(op) \(rule.value)"
-    }
-
-    private func fieldLabel(_ field: SmartPlaylistField) -> String {
-        String(localized: LocalizedStringResource(stringLiteral: "smart_field_\(field.rawValue)"))
-    }
-
-    private func opLabel(_ op: SmartPlaylistOperator) -> String {
-        switch op {
-        case .equals: return "="
-        case .notEquals: return "≠"
-        case .contains: return "⊇"
-        case .notContains: return "⊉"
-        case .greaterThan: return ">"
-        case .lessThan: return "<"
-        case .between: return "∈"
-        }
     }
 }

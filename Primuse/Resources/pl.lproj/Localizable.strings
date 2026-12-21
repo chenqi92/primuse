@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "Upoważnione urządzenia";
 "palveni.access.revoke" = "Cofnij dostęp urządzenia";
 "palveni.access.locked" = "Zablokowane węzły wymagają też lokalnej zgody.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Ostatnio utwór %lld";
+"playlist_resume_continue" = "Wznów";
+"playlist_resume_restart" = "Odtwórz od początku";
+"playlist_resume_marker" = "Tu skończyłeś";
+"playlist_open" = "Otwórz playlistę";
+"playlist_page_continue_eyebrow" = "Słuchaj dalej";

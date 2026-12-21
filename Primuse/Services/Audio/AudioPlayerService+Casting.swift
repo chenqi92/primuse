@@ -2143,7 +2143,7 @@ extension AudioPlayerService {
             preparedContinuation: preparedContinuation,
             songRadio: radio
         )
-        songloftQueueInstalled(selectedSong)
+        songloftQueueInstalled(selectedSong, recentItem: recentItem)
         if let recentItem, listeningSpace(of: selectedSong) == .music {
             RecentPlaybackStore.shared.record(recentItem)
         }

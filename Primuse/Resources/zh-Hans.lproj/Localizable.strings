@@ -9388,3 +9388,11 @@
 "palveni.access.devices" = "已授权设备";
 "palveni.access.revoke" = "撤销此设备的访问权限";
 "palveni.access.locked" = "已锁定的节点还需在节点本机批准。";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "上次听到第 %lld 首";
+"playlist_resume_continue" = "继续播放";
+"playlist_resume_restart" = "从头播放";
+"playlist_resume_marker" = "上次听到这里";
+"playlist_open" = "打开歌单";
+"playlist_page_continue_eyebrow" = "继续听";

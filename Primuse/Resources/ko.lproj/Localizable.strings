@@ -9295,3 +9295,11 @@
 "palveni.access.devices" = "승인된 기기";
 "palveni.access.revoke" = "기기 접근 취소";
 "palveni.access.locked" = "잠긴 노드는 해당 노드에서도 승인해야 합니다.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "지난번 %lld번째 곡까지";
+"playlist_resume_continue" = "이어서 재생";
+"playlist_resume_restart" = "처음부터 재생";
+"playlist_resume_marker" = "지난번 여기까지";
+"playlist_open" = "재생 목록 열기";
+"playlist_page_continue_eyebrow" = "이어 듣기";

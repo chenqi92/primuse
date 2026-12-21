@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "อุปกรณ์ที่ได้รับอนุญาต";
 "palveni.access.revoke" = "เพิกถอนสิทธิ์อุปกรณ์";
 "palveni.access.locked" = "โหนดที่ล็อกต้องอนุมัติที่โหนดด้วย";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "ฟังค้างไว้ที่เพลงที่ %lld";
+"playlist_resume_continue" = "เล่นต่อ";
+"playlist_resume_restart" = "เล่นตั้งแต่ต้น";
+"playlist_resume_marker" = "ฟังค้างไว้ตรงนี้";
+"playlist_open" = "เปิดเพลย์ลิสต์";
+"playlist_page_continue_eyebrow" = "ฟังต่อ";

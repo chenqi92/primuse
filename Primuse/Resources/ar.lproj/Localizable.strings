@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "الأجهزة المصرح لها";
 "palveni.access.revoke" = "إلغاء وصول الجهاز";
 "palveni.access.locked" = "تحتاج العُقد المقفلة أيضًا إلى موافقة محلية.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "توقفت عند المقطع %lld";
+"playlist_resume_continue" = "استئناف";
+"playlist_resume_restart" = "التشغيل من البداية";
+"playlist_resume_marker" = "توقفت هنا";
+"playlist_open" = "فتح قائمة التشغيل";
+"playlist_page_continue_eyebrow" = "متابعة الاستماع";

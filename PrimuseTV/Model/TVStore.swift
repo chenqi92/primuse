@@ -6748,7 +6748,7 @@ extension TVStore {
     /// 记下有声内容听到哪里。`force` 用于暂停、停止、换条、跳过和退到后台;
     /// 其余时候按 15 秒间隔写。
     private func rememberSpokenWordPosition(force: Bool = false) {
-        if songloftSession.active { saveSongloft(force: force) }
+        saveSongloft(force: force)
         guard currentItemIsSpokenWord, spokenWordPositionArmed, hasNowPlaying, !isLiveRadio else { return }
         let songID = nowPlaying.songID
         guard !songID.isEmpty else { return }

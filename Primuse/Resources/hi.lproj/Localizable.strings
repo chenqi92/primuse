@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "अधिकृत डिवाइस";
 "palveni.access.revoke" = "डिवाइस का ऐक्सेस रद्द करें";
 "palveni.access.locked" = "लॉक किए गए नोड पर भी स्थानीय मंज़ूरी चाहिए।";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "पिछली बार ट्रैक %lld तक सुना";
+"playlist_resume_continue" = "जारी रखें";
+"playlist_resume_restart" = "शुरू से चलाएँ";
+"playlist_resume_marker" = "आपने यहाँ तक सुना था";
+"playlist_open" = "प्लेलिस्ट खोलें";
+"playlist_page_continue_eyebrow" = "सुनना जारी रखें";

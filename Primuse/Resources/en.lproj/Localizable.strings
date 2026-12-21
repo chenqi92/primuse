@@ -9063,3 +9063,11 @@
 "palveni.access.devices" = "Authorized Devices";
 "palveni.access.revoke" = "Revoke Device Access";
 "palveni.access.locked" = "Locked nodes also require approval on the node itself.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Left off at track %lld";
+"playlist_resume_continue" = "Resume";
+"playlist_resume_restart" = "Play from Start";
+"playlist_resume_marker" = "You left off here";
+"playlist_open" = "Open Playlist";
+"playlist_page_continue_eyebrow" = "Continue Listening";

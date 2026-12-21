@@ -9295,3 +9295,11 @@
 "palveni.access.devices" = "Appareils autorisés";
 "palveni.access.revoke" = "Révoquer l’accès de cet appareil";
 "palveni.access.locked" = "Un nœud verrouillé requiert aussi une approbation locale.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Arrêté au titre %lld";
+"playlist_resume_continue" = "Reprendre";
+"playlist_resume_restart" = "Lire depuis le début";
+"playlist_resume_marker" = "Vous vous êtes arrêté ici";
+"playlist_open" = "Ouvrir la liste de lecture";
+"playlist_page_continue_eyebrow" = "Reprendre l’écoute";

@@ -9201,3 +9201,11 @@
 "palveni.access.devices" = "Dispositivos autorizados";
 "palveni.access.revoke" = "Revocar acceso al dispositivo";
 "palveni.access.locked" = "Los nodos bloqueados también requieren aprobación local.";
+
+/* 歌单记住听到哪（各端）、电视歌单页 */
+"playlist_resume_heading_format" = "Te quedaste en la canción %lld";
+"playlist_resume_continue" = "Reanudar";
+"playlist_resume_restart" = "Reproducir desde el inicio";
+"playlist_resume_marker" = "Te quedaste aquí";
+"playlist_open" = "Abrir lista de reproducción";
+"playlist_page_continue_eyebrow" = "Seguir escuchando";

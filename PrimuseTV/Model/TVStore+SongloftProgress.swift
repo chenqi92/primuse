@@ -13,7 +13,8 @@ extension TVStore {
     /// Only an explicit playlist or a book on the shelf owns a progress cursor.
     func prepareSongloftQueue(_ ids: [String], playlistID: String?, shuffled: Bool, selected: String?,
                               book: Bool, resumeBook: Bool) -> Bool {
-        if songloftSession.active { saveSongloft(force: true) }
+        if songloftSession.active { saveSongloft(force: true) } else { playlistResumeSave(force: true, complete: false) }
+        playlistResume.begin(playlistID: playlistID)
         let ticket = songloftSession.reset()
         songloftSinglePlay = false
         songloftStart = nil
@@ -24,6 +25,8 @@ extension TVStore {
         let bookID = raw.flatMap(SongloftAudiobookIndex.bookID)
         guard let (sourceID, playlist) = mirror ?? bookID.map({ (raw?.sourceID ?? "", $0) }),
               let source = source(id: sourceID), source.type == .songloft else { return false }
+        // Songloft 的歌单进度存在服务端，本机的「听到哪了」不再另记。
+        playlistResume.begin(playlistID: nil)
         let scope = MusicSourceSecurityRevision.scopedFingerprint(for: source)
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -61,6 +64,7 @@ extension TVStore {
     }
 
     func selectSongloftItem(_ id: String, requested: Double) -> Double {
+        let requested = playlistResumeSelect(id, requested: requested)
         guard songloftSession.active else { return requested }
         songloftSession.select(library.song(id: id))
         defer { songloftStart = nil }
@@ -72,6 +76,7 @@ extension TVStore {
     }
 
     func saveSongloft(force: Bool, complete: Bool = false) {
+        playlistResumeSave(force: force, complete: complete)
         guard songloftSession.active, hasNowPlaying, !isLiveRadio, songloftStart == nil,
               engine.status != .loading, currentPlaybackRange == nil,
               !currentItemIsSpokenWord || spokenWordPositionArmed || complete else { return }
