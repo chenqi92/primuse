@@ -2666,6 +2666,12 @@
 "undo" = "取り消す";
 
 /* Local files and folders */
+"local_add_title" = "ファイルから追加";
+"local_add_subtitle" = "ファイルまたはフォルダを選択";
+"local_add_files_only" = "ファイルのみを選択";
+"local_add_reference" = "元の項目を参照";
+"local_add_cannot_reference" = "元の項目へのアクセスを維持できません";
+"local_add_count" = "%d項目を選択中";
 "local_import_folder_title" = "フォルダを参照";
 "local_import_folder_subtitle" = "その場で再生・サブフォルダ含む";
 "local_import_files_title" = "ファイルを参照";

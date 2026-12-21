@@ -2665,6 +2665,12 @@
 "undo" = "Annuler";
 
 /* Local files and folders */
+"local_add_title" = "Ajouter depuis Fichiers";
+"local_add_subtitle" = "Choisir des fichiers ou des dossiers";
+"local_add_files_only" = "Choisir uniquement des fichiers";
+"local_add_reference" = "Lier les originaux";
+"local_add_cannot_reference" = "Impossible de conserver l’accès aux originaux";
+"local_add_count" = "Éléments sélectionnés : %d";
 "local_import_folder_title" = "Référencer un dossier";
 "local_import_folder_subtitle" = "Lire sur place, sous-dossiers inclus";
 "local_import_files_title" = "Référencer des fichiers";

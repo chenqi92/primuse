@@ -233,39 +233,18 @@ enum LocalBookmarkStore {
     /// A single folder exposes its contents at `/` for compatibility with the
     /// existing local connector. Multiple roots and individual files receive
     /// stable virtual path components so song paths remain unambiguous.
-    static func saveReferences(
-        sourceID: String,
-        urls: [URL],
-        treatingAsDirectories: Bool? = nil
-    ) throws {
-        guard !urls.isEmpty else { return }
-
+    static func saveReferences(sourceID: String, selection: LocalFileSelection) throws {
+        guard !selection.items.isEmpty else { return }
         var usedComponents = Set<String>()
-        var references: [StoredReference] = []
-        references.reserveCapacity(urls.count)
-        for url in urls {
-            let reference = try withSecurityScope(url) {
-                let isDirectory: Bool
-                if let treatingAsDirectories {
-                    isDirectory = treatingAsDirectories
-                } else {
-                    isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey])
-                        .isDirectory ?? false
-                }
-                let virtualPathComponent = urls.count == 1 && isDirectory
-                    ? nil
-                    : uniqueVirtualPathComponent(for: url, used: &usedComponents)
-                return StoredReference(
-                    virtualPathComponent: virtualPathComponent,
-                    bookmarkData: try url.bookmarkData(
-                        options: bookmarkCreationOptions,
-                        includingResourceValuesForKeys: nil,
-                        relativeTo: nil
-                    ),
-                    isDirectory: isDirectory
-                )
-            }
-            references.append(reference)
+        let references = try selection.items.map { item in
+            let component = selection.singleDirectory != nil
+                ? nil
+                : uniqueVirtualPathComponent(for: item.url, used: &usedComponents)
+            return StoredReference(
+                virtualPathComponent: component,
+                bookmarkData: try makeBookmark(for: item.url),
+                isDirectory: item.isDirectory
+            )
         }
 
         let encoded = try JSONEncoder().encode(references)

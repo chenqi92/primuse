@@ -2018,6 +2018,12 @@
 "local_import_files_subtitle" = "Reproducir archivos elegidos donde están";
 "local_import_files_title" = "Archivos de referencia";
 "local_import_folder_subtitle" = "Reproducir donde está, con subcarpetas";
+"local_add_title" = "Agregar desde Archivos";
+"local_add_subtitle" = "Selecciona archivos o carpetas";
+"local_add_files_only" = "Seleccionar solo archivos";
+"local_add_reference" = "Enlazar originales";
+"local_add_cannot_reference" = "No se puede conservar el acceso a los originales";
+"local_add_count" = "Elementos seleccionados: %d";
 "local_import_folder_title" = "Hacer referencia a una carpeta";
 "local_import_none_added" = "No se importaron archivos de audio.";
 "local_import_none_added_message_format" = "Elementos %1$d procesados, pero no se importó ningún audio. Fallido: %2$d.";

@@ -2018,6 +2018,12 @@
 "local_import_files_subtitle" = "เล่นไฟล์ที่เลือกจากที่เดิม";
 "local_import_files_title" = "ไฟล์อ้างอิง";
 "local_import_folder_subtitle" = "เล่นจากที่เดิม รวมโฟลเดอร์ย่อย";
+"local_add_title" = "เพิ่มจากไฟล์";
+"local_add_subtitle" = "เลือกไฟล์หรือโฟลเดอร์";
+"local_add_files_only" = "เลือกเฉพาะไฟล์";
+"local_add_reference" = "อ้างอิงต้นฉบับ";
+"local_add_cannot_reference" = "ไม่สามารถคงสิทธิ์เข้าถึงต้นฉบับได้";
+"local_add_count" = "เลือกแล้ว %d รายการ";
 "local_import_folder_title" = "อ้างอิงโฟลเดอร์";
 "local_import_none_added" = "ไม่มีการนำเข้าไฟล์เสียง";
 "local_import_none_added_message_format" = "ประมวลผลแล้ว %1$d รายการ แต่ไม่มีการนำเข้าเสียง ล้มเหลว: %2$d";

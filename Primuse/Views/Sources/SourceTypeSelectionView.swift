@@ -89,19 +89,47 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     #if os(macOS)
     @State private var pendingType: MusicSourceType?
     #endif
-    #if os(iOS)
-    /// 正在弹的本地选择器。用 `sheet(item:)` 把这一次的模式直接交给选择器:之前 `sheet(isPresented:)` 的内容闭包
-    /// 读的是上一次算页面时的模式,第一次点「引用文件」弹出的是选文件夹的那种(文件全灰、只能「打开」),再点一次才对。
     @State private var presentedLocalImportMode: LocalImportPickerMode?
-    @State private var localImportPickerMode: LocalImportPickerMode = .referenceFolder
     @State private var localImportTask: Task<Void, Never>?
     @State private var localImportSession: LocalImportService.CopySession?
     @State private var localImportProgress: LocalImportService.CopyProgress?
     @State private var localImportAlert: LocalImportAlert?
-    #endif
 
     var body: some View {
         content
+        .modifier(LocalMediaPicker(
+            mode: $presentedLocalImportMode, onCopy: startLocalImport, onReference: addLocalReferences
+        ))
+        #if os(macOS)
+        .disabled(localImportProgress != nil)
+        .overlay {
+            if let progress = localImportProgress {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text(localImportProgressMessage(progress))
+                    Button("cancel", action: cancelLocalImport)
+                        .disabled(progress.phase == .cancelling)
+                }
+                .padding(24)
+                .background(.regularMaterial, in: .rect(cornerRadius: 12))
+            }
+        }
+        #endif
+        .interactiveDismissDisabled(localImportProgress != nil)
+        .onDisappear {
+            cancelLocalImport()
+        }
+        .alert(item: $localImportAlert) { alert in
+            Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("ok")) {
+                    if alert.dismissAfterOK {
+                        dismiss()
+                    }
+                }
+            )
+        }
         .sheet(item: $addTarget, onDismiss: {
             activeRestoredDraft = nil
             finishConnectionFlowIfNeeded()
@@ -148,6 +176,10 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     /// 网盘直接进连接页（见 `+CloudDrive`）; 其余进配置表单。
     private func selectSourceType(_ type: MusicSourceType) {
         guard !type.isAwaitingPublicAPI else { return }
+        if type == .local {
+            presentedLocalImportMode = .items
+            return
+        }
         guard type != .appleMusic else {
             addAppleMusicSource()
             return
@@ -401,11 +433,11 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                     .background(theme.uiAccentColor.opacity(0.16), in: .rect(cornerRadius: 6))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(type.displayName)
+                    Text(type == .local ? String(localized: "local_add_title") : type.displayName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)
-                    Text(type.subtitle)
+                    Text(type == .local ? String(localized: "local_add_subtitle") : type.subtitle)
                         .font(.system(size: 10.5))
                         .foregroundStyle(PMColor.textFaint)
                         .lineLimit(1)
@@ -832,33 +864,8 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         .navigationTitle("select_source_type")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleDisplayMode(.inline)
-        // 引用与复制入口都先走 open-in-place 安全域授权。引用会持久化书签；
-        // “复制到 Primuse”再由 LocalImportService 按需 materialize 并复制，
-        // 避免 asCopy:true 在第三方 File Provider 上提前产出占位小文件。
-        .sheet(item: $presentedLocalImportMode) { mode in
-            IOSLocalDocumentPicker(mode: mode) { result in
-                handleLocalImport(result)
-            }
-        }
-        .interactiveDismissDisabled(localImportProgress != nil)
-        .onDisappear {
-            cancelLocalImport()
-        }
-        .alert(item: $localImportAlert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                dismissButton: .default(Text("ok")) {
-                    if alert.dismissAfterOK {
-                        dismiss()
-                    }
-                }
-            )
-        }
     }
 
-    /// 新选择默认保留在原位置并以安全域书签直接引用。复制仍作为显式菜单
-    /// 提供；旧版本已经复制到 Documents/LocalMusic 的来源继续独立复用。
     private var iosLocalImportSection: some View {
         Section {
             NavigationLink {
@@ -881,47 +888,23 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             .accessibilityIdentifier("localImport.wifi")
 
             Button {
-                presentLocalImporter(.referenceFolder)
+                presentedLocalImportMode = .items
             } label: {
                 iosImportRow(icon: "folder.badge.plus",
-                             title: "local_import_folder_title",
-                             subtitle: "local_import_folder_subtitle")
+                             title: "local_add_title",
+                             subtitle: "local_add_subtitle")
             }
             .buttonStyle(.plain)
             .disabled(localImportProgress != nil)
-            .accessibilityIdentifier("localImport.folder")
-
-            Button {
-                presentLocalImporter(.referenceFiles)
-            } label: {
-                iosImportRow(icon: "doc.badge.plus",
-                             title: "local_import_files_title",
-                             subtitle: "local_import_files_subtitle")
+            .accessibilityIdentifier("localImport.add")
+            .contextMenu {
+                Button("local_add_files_only") { presentedLocalImportMode = .referenceFiles }
             }
-            .buttonStyle(.plain)
-            .disabled(localImportProgress != nil)
-            .accessibilityIdentifier("localImport.files")
-
-            Menu {
-                Button("local_import_copy_folder") {
-                    presentLocalImporter(.copyFolder)
-                }
-                Button("local_import_copy_files") {
-                    presentLocalImporter(.copyFiles)
-                }
-            } label: {
-                iosImportRow(
-                    icon: "square.and.arrow.down.on.square",
-                    title: "local_import_copy_title",
-                    subtitle: "local_import_copy_subtitle"
-                )
+            .accessibilityAction(named: Text("local_add_files_only")) {
+                presentedLocalImportMode = .referenceFiles
             }
-            .disabled(localImportProgress != nil)
-            .accessibilityIdentifier("localImport.copy")
         } header: {
             Text(SourceCategory.local.displayNameFallback)
-        } footer: {
-            Text("local_import_section_footer")
         }
     }
 
@@ -988,85 +971,24 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         }
     }
 
-    private func presentLocalImporter(_ mode: LocalImportPickerMode) {
-        localImportPickerMode = mode
-        presentedLocalImportMode = mode
-    }
+    #endif
 
-    private func handleLocalImport(_ result: Result<[URL], Error>) {
-        presentedLocalImportMode = nil
-        switch result {
-        case .success(let urls):
-            if localImportPickerMode.copiesToPrimuse {
-                startLocalImport(urls)
-            } else {
-                addLocalReferences(urls)
-            }
-        case .failure(let error):
-            localImportAlert = LocalImportAlert(
-                title: String(localized: "local_import_err_title"),
-                message: error.localizedDescription,
-                dismissAfterOK: false
-            )
-        }
-    }
-
-    private func addLocalReferences(_ urls: [URL]) {
-        var seenPaths = Set<String>()
-        let uniqueURLs = urls.filter { seenPaths.insert($0.standardizedFileURL.path).inserted }
-        guard !uniqueURLs.isEmpty else { return }
-
-        let sourceID = UUID().uuidString
-        do {
-            try LocalBookmarkStore.saveReferences(
-                sourceID: sourceID,
-                urls: uniqueURLs,
-                treatingAsDirectories: localImportPickerMode.selectsFolders
-            )
-            let sourceName: String
-            if uniqueURLs.count == 1 {
-                let url = uniqueURLs[0]
-                let suggestedName = localImportPickerMode.selectsFolders
-                    ? url.lastPathComponent
-                    : (url.lastPathComponent as NSString).deletingPathExtension
-                sourceName = suggestedName.isEmpty
-                    ? String(localized: "local_import_source_name")
-                    : suggestedName
-            } else {
-                sourceName = String(
-                    format: String(localized: "local_reference_source_name_format"),
-                    uniqueURLs.count
-                )
-            }
-            let source = MusicSource(
-                id: sourceID,
-                name: sourceName,
-                type: .local,
-                basePath: uniqueURLs[0].path,
-                authType: .none,
-                extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
-            )
-            do {
-                try onAdd(source)
-            } catch {
-                LocalBookmarkStore.remove(sourceID: sourceID)
-                throw error
-            }
-            dismiss()
-        } catch {
-            LocalBookmarkStore.remove(sourceID: sourceID)
-            localImportAlert = LocalImportAlert(
-                title: String(localized: "local_import_err_title"),
-                message: error.localizedDescription,
-                dismissAfterOK: false
-            )
-        }
+    private func addLocalReferences(_ id: String, _ selection: LocalFileSelection) throws {
+        let first = selection.items[0]
+        let suggested = first.isDirectory ? first.url.lastPathComponent : first.url.deletingPathExtension().lastPathComponent
+        let name = selection.items.count == 1
+            ? (suggested.isEmpty ? String(localized: "local_import_source_name") : suggested)
+            : String(format: String(localized: "local_reference_source_name_format"), selection.items.count)
+        try onAdd(MusicSource(
+            id: id, name: name, type: .local, basePath: first.url.path, authType: .none,
+            extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
+        ))
+        dismiss()
     }
 
     private func startLocalImport(_ urls: [URL]) {
         guard localImportSession == nil, localImportTask == nil else { return }
         localImportAlert = nil
-        let cleanupPickedCopies = localImportPickerMode.pickerImportsCopy
         localImportProgress = LocalImportService.CopyProgress(
             phase: .discovering,
             currentFileName: "",
@@ -1076,10 +998,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             duplicateSkipped: 0,
             failed: 0
         )
-        let session = LocalImportService.copySession(
-            urls,
-            cleanupPickedCopies: cleanupPickedCopies
-        )
+        let session = LocalImportService.copySession(urls)
         localImportSession = session
         localImportTask = Task {
             var finalResult: LocalImportService.CopyResult?
@@ -1309,19 +1228,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         let dismissAfterOK: Bool
     }
 
-    /// 文件选择器允许的类型: `.audio` 父类型 + 常见具体类型, 再用扩展名兜底
-    /// flac/ape/wv/dsf 等系统不一定声明为 audio 的格式, 让它们在选择器里可选。
-    nonisolated fileprivate static var audioContentTypes: [UTType] {
-        var set: Set<UTType> = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        for ext in PrimuseConstants.supportedAudioExtensions {
-            if let type = UTType(filenameExtension: ext) { set.insert(type) }
-        }
-        for ext in PrimuseConstants.supportedStreamDescriptorExtensions {
-            set.insert(UTType(filenameExtension: ext) ?? UTType(exportedAs: "com.welape.primuse.\(ext)", conformingTo: .plainText))
-        }
-        return Array(set)
-    }
-
+    #if os(iOS)
     @ViewBuilder
     private var iosDiscoverySection: some View {
         Section {
@@ -1422,46 +1329,3 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 extension MusicSourceType: @retroactive Identifiable {
     public var id: String { rawValue }
 }
-
-#if os(iOS)
-enum LocalImportPickerMode: Identifiable {
-    case referenceFolder
-    case referenceFiles
-    case copyFolder
-    case copyFiles
-
-    var id: Self { self }
-
-    var contentTypes: [UTType] {
-        switch self {
-        case .referenceFolder, .copyFolder:
-            return [.folder]
-        case .referenceFiles, .copyFiles:
-            return SourceTypeSelectionView<EmptyView>.audioContentTypes
-        }
-    }
-
-    var copiesToPrimuse: Bool {
-        switch self {
-        case .copyFolder, .copyFiles: return true
-        case .referenceFolder, .referenceFiles: return false
-        }
-    }
-
-    var selectsFolders: Bool {
-        switch self {
-        case .referenceFolder, .copyFolder: return true
-        case .referenceFiles, .copyFiles: return false
-        }
-    }
-
-    // 所有入口都走 open-in-place(asCopy:false): 拿到活的 security-scoped
-    // provider URL, LocalImportService 才能用 startDownloadingUbiquitousItem +
-    // NSFileCoordinator(.forUploading) 驱动按需 materialize。asCopy:true 时系统
-    // 在导出阶段就先复制进沙箱, 第三方网盘扩展常交出占位小文件(几十字节), 而那时
-    // 已是普通本地副本(非 ubiquitous), 兜底下载逻辑全部失效, 只能拒收。
-    var pickerImportsCopy: Bool {
-        false
-    }
-}
-#endif

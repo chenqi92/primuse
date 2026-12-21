@@ -50,7 +50,7 @@ struct MacSourcesView: View {
                 submitIntent: .continueToConnection,
                 initialPalveniPrefill: pendingPalveniPrefill,
                 onAdd: { source in
-                    if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
+                    if source.type == .local || MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
                         try sourceStore.addDurably(source)
                     } else {
                         sourceStore.add(source)
@@ -138,7 +138,8 @@ struct MacSourcesView: View {
             await backfill.refreshStatusSnapshotOffMain()
         }
         .confirmationDialog(
-            Text("source_remove_confirm_title"),
+            Text(sourceToDelete.map(LocalImportService.isManagedSource) == true
+                 ? LocalizedStringKey("source_remove_managed_confirm_title") : "source_remove_confirm_title"),
             isPresented: Binding(
                 snapshot: sourceToDelete != nil,
                 set: { if !$0 { sourceToDelete = nil } }
@@ -150,17 +151,15 @@ struct MacSourcesView: View {
                 deleteSource(source)
                 sourceToDelete = nil
             } label: {
-                Text(verbatim: String(
-                    format: String(localized: "source_remove_named_format"),
-                    source.name
-                ))
+                Text(verbatim: LocalImportService.isManagedSource(source)
+                     ? String(localized: "source_remove_managed_confirm_action")
+                     : String(format: String(localized: "source_remove_named_format"), source.name))
             }
             Button("cancel", role: .cancel) { sourceToDelete = nil }
         } message: { source in
-            // 移除 Apple Music 还会带走同步进来的歌与镜像歌单, 单独讲清楚。
-            Text(source.type == .appleMusic
-                 ? "source_remove_apple_music_confirm_message"
-                 : "source_remove_confirm_message")
+            if LocalImportService.isManagedSource(source) { Text("source_remove_managed_confirm_message") }
+            else if source.type == .appleMusic { Text("source_remove_apple_music_confirm_message") }
+            else { Text("source_remove_confirm_message") }
         }
     }
 

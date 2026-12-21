@@ -23,7 +23,7 @@ Primuse/Services/Cloud/CloudKitSyncService.swift	4671
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	1800
 Primuse/Services/DLNA/DLNARendererService.swift	3132
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2085
-Primuse/Services/Library/LocalImportService.swift	1383
+Primuse/Services/Library/LocalImportService.swift	1382
 Primuse/Services/Library/MetadataBackfillService.swift	8903
 Primuse/Services/Library/MusicLibrary.swift	15780
 Primuse/Services/Library/ScanService.swift	6765
@@ -48,7 +48,7 @@ Primuse/Services/Sources/CloudDrive/DrimeSource.swift	1023
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1060
 Primuse/Services/Sources/ConnectorScanner.swift	2359
 Primuse/Services/Sources/FnMusicAPI.swift	1159
-Primuse/Services/Sources/LocalBookmarkStore.swift	1295
+Primuse/Services/Sources/LocalBookmarkStore.swift	1274
 Primuse/Services/Sources/LocalFileSource.swift	2298
 Primuse/Services/Sources/MediaServerSource.swift	6297
 Primuse/Services/Sources/MusicSourceProtocol.swift	2618
@@ -99,7 +99,7 @@ Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934
 Primuse/Views/Mac/MacSettingsView.swift	10572
-Primuse/Views/Mac/MacSourcesView.swift	1396
+Primuse/Views/Mac/MacSourcesView.swift	1392
 Primuse/Views/Mac/PlayerMoreMenu.swift	2275
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2387
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
@@ -139,8 +139,8 @@ Primuse/Views/Sources/CloudDriveConnectionView.swift	1170
 Primuse/Views/Sources/ConnectionFlowView.swift	1756
 Primuse/Views/Sources/SourceFilesView.swift	1221
 Primuse/Views/Sources/SourceMetadataStatusView.swift	1568
-Primuse/Views/Sources/SourceTypeSelectionView.swift	1467
-Primuse/Views/Sources/SourcesView.swift	2914
+Primuse/Views/Sources/SourceTypeSelectionView.swift	1331
+Primuse/Views/Sources/SourcesView.swift	2887
 Primuse/Views/Sources/WiFiTransferSendView.swift	1024
 PrimuseKit/Sources/PrimuseKit/AI/AIIntelligenceModels.swift	1789
 PrimuseKit/Sources/PrimuseKit/AI/AIRemoteProviderConfiguration.swift	1438

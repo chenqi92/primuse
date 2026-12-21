@@ -2771,6 +2771,12 @@
 "undo" = "撤销";
 
 /* Local files and folders */
+"local_add_title" = "从文件添加";
+"local_add_subtitle" = "选择文件或文件夹";
+"local_add_files_only" = "仅选择文件";
+"local_add_reference" = "引用原件";
+"local_add_cannot_reference" = "无法保留对原件的访问权限";
+"local_add_count" = "已选择 %d 项";
 "local_import_folder_title" = "引用文件夹";
 "local_import_folder_subtitle" = "原地播放，含子文件夹";
 "local_import_files_title" = "引用文件";

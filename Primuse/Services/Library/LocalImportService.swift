@@ -5,9 +5,8 @@ import PrimuseKit
 import UIKit
 #endif
 
-/// iOS 本地音乐导入 —— 把用户经系统「文件」选中的音频拷进 app 沙箱固定目录,
+/// 本地导入 —— 把用户经系统「文件」选中的音频拷进 app 沙箱固定目录,
 /// 再由 `.local` 源的 ScanService / LocalFileSource 解析元数据并写入资料库。
-/// macOS 走「选文件夹 + 安全域书签」的 LocalFileSource 流程, 不经过这里。
 enum LocalImportService {
     /// 本地导入源 ID 在 UserDefaults 里的持久化 key。
     private static let sourceIDKey = "local_import_source_id"
@@ -1282,7 +1281,7 @@ enum LocalImportService {
         }
     }
 
-    private static func isImportableMediaDescriptor(_ url: URL) -> Bool {
+    static func isImportableMediaDescriptor(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         return PrimuseConstants.supportedAudioExtensions.contains(ext)
             || EmbeddedMediaTrackInventory.isStemFileName(url.lastPathComponent)

@@ -2018,6 +2018,12 @@
 "local_import_files_subtitle" = "चुनी गई फ़ाइलें मूल स्थान से चलाएँ";
 "local_import_files_title" = "संदर्भ फ़ाइलें";
 "local_import_folder_subtitle" = "मूल स्थान से चलाएँ, सबफ़ोल्डर सहित";
+"local_add_title" = "फ़ाइलों से जोड़ें";
+"local_add_subtitle" = "फ़ाइलें या फ़ोल्डर चुनें";
+"local_add_files_only" = "केवल फ़ाइलें चुनें";
+"local_add_reference" = "मूल आइटम लिंक करें";
+"local_add_cannot_reference" = "मूल आइटम का ऐक्सेस बनाए नहीं रख सकते";
+"local_add_count" = "चुने गए आइटम: %d";
 "local_import_folder_title" = "एक फ़ोल्डर का संदर्भ लें";
 "local_import_none_added" = "कोई ऑडियो फ़ाइलें आयात नहीं की गईं।";
 "local_import_none_added_message_format" = "संसाधित %1$d आइटम, लेकिन कोई ऑडियो आयात नहीं किया गया। विफल: %2$d.";

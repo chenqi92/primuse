@@ -2665,6 +2665,12 @@
 "undo" = "Widerrufen";
 
 /* Local files and folders */
+"local_add_title" = "Aus Dateien hinzufügen";
+"local_add_subtitle" = "Dateien oder Ordner auswählen";
+"local_add_files_only" = "Nur Dateien auswählen";
+"local_add_reference" = "Originale verknüpfen";
+"local_add_cannot_reference" = "Zugriff auf Originale kann nicht beibehalten werden";
+"local_add_count" = "Ausgewählte Objekte: %d";
 "local_import_folder_title" = "Ordner verknüpfen";
 "local_import_folder_subtitle" = "Am Speicherort abspielen, mit Unterordnern";
 "local_import_files_title" = "Dateien verknüpfen";

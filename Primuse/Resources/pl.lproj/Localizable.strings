@@ -2018,6 +2018,12 @@
 "local_import_files_subtitle" = "Odtwarzanie wybranych plików na miejscu";
 "local_import_files_title" = "Pliki referencyjne";
 "local_import_folder_subtitle" = "Odtwarzanie na miejscu, z podfolderami";
+"local_add_title" = "Dodaj z Plików";
+"local_add_subtitle" = "Wybierz pliki lub foldery";
+"local_add_files_only" = "Wybierz tylko pliki";
+"local_add_reference" = "Połącz z oryginałami";
+"local_add_cannot_reference" = "Nie można zachować dostępu do oryginałów";
+"local_add_count" = "Wybrane rzeczy: %d";
 "local_import_folder_title" = "Odwołaj się do folderu";
 "local_import_none_added" = "Nie zaimportowano żadnych plików audio.";
 "local_import_none_added_message_format" = "Przetworzono elementy %1$d, ale nie zaimportowano żadnego dźwięku. Niepowodzenie: %2$d.";

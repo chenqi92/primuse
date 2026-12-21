@@ -3,7 +3,6 @@ import SwiftUI
 import XCTest
 @testable import Primuse
 
-/// 添加音乐源时点「引用文件」:第一次弹出的就得是选音频文件的选择器,不能是选文件夹那种(文件全灰、只能「打开」)。
 @MainActor
 final class SourceTypeLocalImportPickerTests: XCTestCase {
     private var window: UIWindow?
@@ -20,25 +19,25 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
-    func testFirstTapOnReferenceFilesOpensTheAudioFilePicker() async throws {
+    func testFirstTapOpensFilesAndFoldersTogether() async throws {
         let window = try await hostSourceTypeSelection()
         var modes: [LocalImportPickerMode] = []
-        IOSLocalDocumentPicker.madeForTesting = { modes.append($0) }
+        IOSLocalDocumentPicker.madeForTesting = { mode, _ in modes.append(mode) }
 
-        var button = element("localImport.files", in: window)
+        var button = element("localImport.add", in: window)
         for _ in 0..<20 where button == nil {
             try await Task.sleep(for: .milliseconds(200))
             window.layoutIfNeeded()
-            button = element("localImport.files", in: window)
+            button = element("localImport.add", in: window)
         }
         guard let button else {
             let found = identifiers(in: window)
-            return XCTFail("missing the 引用文件 row; \(found.count) elements: \(found.prefix(60).joined(separator: " | "))")
+            return XCTFail("missing the 从文件添加 row; \(found.count) elements: \(found.prefix(60).joined(separator: " | "))")
         }
         XCTAssertTrue(button.accessibilityActivate())
         for _ in 0..<40 where modes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
 
-        XCTAssertEqual(modes.first, .referenceFiles, "the first picker must select audio files, not a folder")
+        XCTAssertEqual(modes.first, .items)
     }
 
     private func hostSourceTypeSelection() async throws -> UIWindow {
@@ -53,6 +52,7 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
             .environment(ThemeService())
             .environment(appleMusic)
             .environment(sources)
+            .environment(AppServices.shared.musicIntelligence)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // 无障碍树只在辅助功能开着时才建,用测试工具取窗口(见 `AccessibilityTreeForTests`)。
         let window = AccessibilityTreeForTests.makeWindow(in: scene)

@@ -2511,6 +2511,12 @@
 "undo" = "Undo";
 
 /* Local files and folders */
+"local_add_title" = "Add from Files";
+"local_add_subtitle" = "Choose files or folders";
+"local_add_files_only" = "Choose Files Only";
+"local_add_reference" = "Reference Originals";
+"local_add_cannot_reference" = "Can’t Keep Access to Originals";
+"local_add_count" = "%d items selected";
 "local_import_folder_title" = "Reference a Folder";
 "local_import_folder_subtitle" = "Play in place, with subfolders";
 "local_import_files_title" = "Reference Files";

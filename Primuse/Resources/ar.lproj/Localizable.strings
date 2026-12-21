@@ -2018,6 +2018,12 @@
 "local_import_files_subtitle" = "تشغيل الملفات المختارة من مكانها";
 "local_import_files_title" = "الملفات المرجعية";
 "local_import_folder_subtitle" = "التشغيل من مكانه مع المجلدات الفرعية";
+"local_add_title" = "إضافة من الملفات";
+"local_add_subtitle" = "اختيار ملفات أو مجلدات";
+"local_add_files_only" = "اختيار الملفات فقط";
+"local_add_reference" = "الرجوع إلى العناصر الأصلية";
+"local_add_cannot_reference" = "تعذّر الاحتفاظ بإمكانية الوصول إلى العناصر الأصلية";
+"local_add_count" = "عدد العناصر المحددة: %d";
 "local_import_folder_title" = "مرجع مجلد";
 "local_import_none_added" = "لم يتم استيراد أي ملفات صوتية.";
 "local_import_none_added_message_format" = "تمت معالجة %1$d عنصر/عناصر، ولكن لم يتم استيراد أي صوت. فشل: %2$d.";

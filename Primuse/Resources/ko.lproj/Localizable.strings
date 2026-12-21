@@ -2665,6 +2665,12 @@
 "undo" = "실행 취소";
 
 /* Local files and folders */
+"local_add_title" = "파일에서 추가";
+"local_add_subtitle" = "파일 또는 폴더 선택";
+"local_add_files_only" = "파일만 선택";
+"local_add_reference" = "원본 참조";
+"local_add_cannot_reference" = "원본에 대한 접근 권한을 유지할 수 없음";
+"local_add_count" = "%d개 항목 선택됨";
 "local_import_folder_title" = "폴더 참조";
 "local_import_folder_subtitle" = "원래 위치에서 재생, 하위 폴더 포함";
 "local_import_files_title" = "파일 참조";

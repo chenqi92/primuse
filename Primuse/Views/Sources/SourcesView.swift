@@ -657,7 +657,7 @@ struct SourcesContentView: View {
     /// 各源磁盘占用(字节), 后台 .task 填充, 卡片读取。键为 source.id。
     @State private var sourceSizes: [String: Int64] = [:]
     #if os(iOS)
-    @State private var showExistingLocalFileImporter = false
+    @State private var existingImportMode: LocalImportPickerMode?
     @State private var localImportTargetSource: MusicSource?
     /// 这一页在屏幕上, 或只是被点进去的源详情页盖住。导入的结果提示只在这时给,
     /// 不在时留在 `ExistingLocalImportCoordinator` 里, 回到这一页再给。
@@ -827,11 +827,7 @@ struct SourcesContentView: View {
                 }
             }
             #if os(iOS)
-            .sheet(isPresented: $showExistingLocalFileImporter) {
-                IOSLocalDocumentPicker(mode: .copyFiles) { result in
-                    handleExistingLocalImport(result)
-                }
-            }
+            .modifier(LocalMediaPicker(mode: $existingImportMode, onCopy: handleExistingLocalImport))
             #endif
             .alert(item: coordinatedSourceAlert) { alert in
                 switch alert {
@@ -1462,7 +1458,7 @@ struct SourcesContentView: View {
         } else if isManagedLocalImportSource(source) {
             #if os(iOS)
             sourceFooterButton(
-                "source_card_import",
+                "local_import_copy_title",
                 systemImage: "square.and.arrow.down.on.square",
                 prominence: .accent,
                 isLoading: localImport.targetSourceID == source.id && localImportProgress != nil,
@@ -1694,21 +1690,12 @@ struct SourcesContentView: View {
         guard localImportProgress == nil else { return }
         localImportTargetSource = currentSource(for: source)
         sourceAlert = nil
-        showExistingLocalFileImporter = true
+        existingImportMode = .items
     }
 
-    private func handleExistingLocalImport(_ result: Result<[URL], Error>) {
-        showExistingLocalFileImporter = false
-        switch result {
-        case .success(let urls):
-            guard !urls.isEmpty, let source = localImportTargetSource else { return }
-            startExistingLocalImport(urls, for: currentSource(for: source))
-        case .failure(let error):
-            sourceAlert = .localImport(SourceLocalImportAlert(
-                title: String(localized: "local_import_err_title"),
-                message: error.localizedDescription
-            ))
-        }
+    private func handleExistingLocalImport(_ urls: [URL]) {
+        guard !urls.isEmpty, let source = localImportTargetSource else { return }
+        startExistingLocalImport(urls, for: currentSource(for: source))
     }
 
     private func startExistingLocalImport(_ urls: [URL], for source: MusicSource) {
@@ -2631,11 +2618,7 @@ struct SourcesContentView: View {
     }
 
     private func isManagedLocalImportSource(_ source: MusicSource) -> Bool {
-        #if os(iOS)
-        return LocalImportService.isManagedSource(source)
-        #else
-        return false
-        #endif
+        LocalImportService.isManagedSource(source)
     }
 
     private func currentSource(for source: MusicSource) -> MusicSource {

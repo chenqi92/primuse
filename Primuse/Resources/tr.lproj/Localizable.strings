@@ -3391,6 +3391,12 @@
 "Processing…" = "İşleniyor…";
 "fullscreen_effect_collection_scene_motion" = "Hareketli Sahneler";
 "lyrics_offset_hint" = "Pozitif = gecikme";
+"local_add_title" = "Dosyalar’dan Ekle";
+"local_add_subtitle" = "Dosya veya klasör seçin";
+"local_add_files_only" = "Yalnızca Dosya Seç";
+"local_add_reference" = "Özgün Öğelere Bağla";
+"local_add_cannot_reference" = "Özgün öğelere erişim korunamıyor";
+"local_add_count" = "Seçilen öğe sayısı: %d";
 "local_import_folder_title" = "Klasörü kopyalamadan bağla";
 "save_location_lyrics_file_new %@" = "Aynı adlı söz dosyasına kaydedilir: %@ oluşturulur.";
 "save_location_lyrics_file_replace %@" = "Aynı adlı söz dosyasına kaydedilir: mevcut %@ güncellenir.";

@@ -2655,6 +2655,12 @@
 "undo" = "復原";
 
 /* Local files and folders */
+"local_add_title" = "從檔案加入";
+"local_add_subtitle" = "選擇檔案或檔案夾";
+"local_add_files_only" = "只選擇檔案";
+"local_add_reference" = "參照原始項目";
+"local_add_cannot_reference" = "無法保留原始項目的存取權";
+"local_add_count" = "已選擇 %d 個項目";
 "local_import_folder_title" = "引用資料夾";
 "local_import_folder_subtitle" = "原地播放，含子資料夾";
 "local_import_files_title" = "引用檔案";

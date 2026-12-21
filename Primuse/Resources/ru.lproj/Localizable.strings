@@ -3391,6 +3391,12 @@
 "Processing…" = "Обработка…";
 "fullscreen_effect_collection_scene_motion" = "Движущиеся сцены";
 "lyrics_offset_hint" = "Положительный = задержка";
+"local_add_title" = "Добавить из «Файлов»";
+"local_add_subtitle" = "Выберите файлы или папки";
+"local_add_files_only" = "Выбрать только файлы";
+"local_add_reference" = "Связать с оригиналами";
+"local_add_cannot_reference" = "Не удалось сохранить доступ к оригиналам";
+"local_add_count" = "Выбрано объектов: %d";
 "local_import_folder_title" = "Подключить папку без копирования";
 "save_location_lyrics_file_new %@" = "Сохраняется в одноимённый файл с текстом: будет создан %@.";
 "save_location_lyrics_file_replace %@" = "Сохраняется в одноимённый файл с текстом: будет обновлён %@.";
