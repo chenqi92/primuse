@@ -319,6 +319,34 @@ public enum SleepFadePolicy {
     }
 }
 
+/// 睡眠定时把「正在渐弱」「到点了」告诉跟着它走的另一路声音(iPhone / iPad 的环境音混音,#636)。
+///
+/// 倒数和渐弱曲线只在播放器里有一份,混音不另起一个定时。通知在主线程上同步发出,object 是发出的那个播放器;
+/// 订阅方按发出的顺序收到,渐弱和到点不会错序。
+public enum SleepTimerSignal {
+    /// 渐弱中的音量比例(userInfo 的 `levelKey`,0…1,同 `SleepFadePolicy.volume`)。
+    /// 渐弱中途取消、延长定时时发 1,把音量还回去。
+    public static let fade = Notification.Name("primuse.sleepTimer.fade")
+    /// 定时到点:播放器暂停的那一刻。
+    public static let ranOut = Notification.Name("primuse.sleepTimer.ranOut")
+    public static let levelKey = "level"
+
+    /// 通知里的音量比例,收进 0…1;没有或读不出时为 nil。
+    public static func level(in notification: Notification) -> Float? {
+        let raw = notification.userInfo?[levelKey]
+        let level: Float
+        if let value = raw as? Float {
+            level = value
+        } else if let value = raw as? Double {
+            level = Float(value)
+        } else {
+            return nil
+        }
+        guard level.isFinite else { return nil }
+        return min(max(level, 0), 1)
+    }
+}
+
 /// One "continue" card on the home page.
 public struct ListeningResumeCandidate: Equatable, Sendable {
     public var space: ListeningSpace

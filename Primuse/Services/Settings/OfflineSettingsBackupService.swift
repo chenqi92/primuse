@@ -165,6 +165,7 @@ enum OfflineSettingsBackupService {
         AppServices.shared.playerService.equalizerService.reloadAfterOfflineImport()
         #if os(iOS)
         CarPlaySettingsStore.shared.reloadAfterOfflineImport()
+        AmbientSoundMixStore.shared.reloadAfterOfflineImport()
         #else
         MacUIPreferences.shared.reloadAfterOfflineImport()
         #endif

@@ -35,7 +35,7 @@ enum OfflineSettingsCatalog {
         EmbeddedLyricsVariantPriority.formatOrderKey,
         ArtworkStoreLimitSetting.key, MissingArtworkStyle.storageKey,
         GenreSplitPreference.storageKey, LibrarySectionPagingPolicy.storageKey,
-        AmbientSoundPreferences.enabledKey, AmbientQuickTimerRow.storageKey,
+        AmbientSoundPreferences.enabledKey, AmbientQuickTimerRow.storageKey, AmbientSoundMixLibrary.storageKey,
         AIRecommendationRefreshInterval.storageKey, AIRecommendationUnit.storageKey,
         PlaybackSessionRestoreLifecycle.launchAutoplayKey, PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey, MedleyDataUsagePolicy.promptDisabledKey,
         PlayerAppearancePreferences.opensNowPlayingOnPlayKey, PlayerAppearancePreferences.musicVideoStartsFullScreenKey,
@@ -79,7 +79,7 @@ enum OfflineSettingsCatalog {
         PlayerBackdropSettings.storageKey, LyricsRomanizationSettingsStore.storageKey,
         "primuse.lyrics.translation.settings.v1", "primuse.scrobble.settings.v1",
         EQPresetLibrary.storageKey, CarPlayLayoutConfiguration.storageKey, "primuse.carplay.savedLayouts.v1",
-        PlayerAppearancePreferences.motionArtworkEndpointsKey,
+        PlayerAppearancePreferences.motionArtworkEndpointsKey, AmbientSoundMixLibrary.storageKey,
     ]
 
     private static let playerKeys: Set<String> = [

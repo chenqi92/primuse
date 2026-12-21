@@ -66,16 +66,24 @@ struct AmbientSoundBoard: View {
         let songs = loaded ?? []
         let groups = AmbientSoundGrouping.groups(for: songs)
         let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let mixIsActive = hasActiveMix
         VStack(alignment: .leading, spacing: 22) {
             if MusicSessionMemoryStore.shared.memory != nil {
                 AmbientBackToMusicButton()
             }
             if !songs.isEmpty {
                 AmbientQuickTimerRow()
-                #if os(iOS)
-                AmbientSoundMixerEntryButton { showsMixer = true }
-                #endif
             }
+            #if os(iOS)
+            // 混音放着(或暂停着)时,声音列表空了也留着那张卡,随时能回到混音器或停掉。
+            if !songs.isEmpty || mixIsActive {
+                AmbientSoundMixShelf(
+                    mixer: AmbientSoundMixer.shared,
+                    openMixer: { showsMixer = true },
+                    playSavedMix: playSavedMix
+                )
+            }
+            #endif
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 10) {
                     if groups.count > 1 || group.title != nil {
@@ -98,10 +106,10 @@ struct AmbientSoundBoard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
-            if loaded == nil {
+            if loaded == nil, !mixIsActive {
                 ProgressView()
                     .padding(.top, 40)
-            } else if songs.isEmpty {
+            } else if songs.isEmpty, !mixIsActive {
                 ContentUnavailableView {
                     Label("listening_space_ambient", systemImage: ListeningSpace.ambient.systemImage)
                 } description: {
@@ -120,11 +128,40 @@ struct AmbientSoundBoard: View {
         }
         #if os(iOS)
         .sheet(isPresented: $showsMixer) {
-            AmbientSoundMixerView(songs: songs)
+            AmbientSoundMixerView(mixer: AmbientSoundMixer.shared, songs: songs, onMixStarted: startQuickTimerForMix)
         }
         #endif
         .task(id: catalogKey) { await loadCatalogSongs(catalogKey) }
     }
+
+    /// 混音器里有一份混音(放着或暂停着)。只有 iPhone / iPad 有混音器。
+    private var hasActiveMix: Bool {
+        #if os(iOS)
+        return !AmbientSoundMixer.shared.channels.isEmpty
+        #else
+        return false
+        #endif
+    }
+
+    #if os(iOS)
+    /// 放一份存下的混音,和点声音卡开播一样带上快捷定时。
+    private func playSavedMix(_ mix: AmbientSoundMix) {
+        AmbientSavedMixPlayback.play(
+            mix,
+            mixer: AmbientSoundMixer.shared,
+            library: library,
+            player: player,
+            timerMinutes: quickTimerMinutes > 0 ? quickTimerMinutes : nil
+        )
+    }
+
+    /// 在混音器里从一段都没有到出声:带上快捷定时。
+    private func startQuickTimerForMix() {
+        if quickTimerMinutes > 0 {
+            player.scheduleSleep(minutes: quickTimerMinutes)
+        }
+    }
+    #endif
 
     /// 页尾:没列出的段数(可以搜到),和一行去「自动归为环境音」规则的小字链接。
     private var footer: some View {
@@ -263,7 +300,7 @@ struct AmbientQuickTimerRow: View {
     /// 亮哪一颗:记下的选择;正放环境音、倒数的又不是这一档时哪颗都不亮。
     private var highlightedMinutes: Int? {
         var runningLength: TimeInterval?
-        if player.currentItemIsAmbient,
+        if isAmbientCurrent,
            let end = player.sleepTimerEndDate,
            let start = player.sleepTimerStartDate {
             runningLength = end.timeIntervalSince(start)
@@ -274,6 +311,17 @@ struct AmbientQuickTimerRow: View {
         )
     }
 
+    /// 现在听的是环境音:播放器当前这一段是环境音,或者混音正在放(只有 iPhone / iPad 有混音)。
+    /// 混音跟着播放器的睡眠定时走,所以选一档也是马上照它定时。
+    private var isAmbientCurrent: Bool {
+        if player.currentItemIsAmbient { return true }
+        #if os(iOS)
+        return AmbientSoundMixer.shared.isPlaying
+        #else
+        return false
+        #endif
+    }
+
     private func chip(_ minutes: Int?, isSelected: Bool) -> some View {
         let value = minutes ?? AmbientQuickTimerSelection.unlimitedMinutes
         let title = minutes.map { String(format: String(localized: "minutes_value_format"), $0) }
@@ -281,7 +329,7 @@ struct AmbientQuickTimerRow: View {
         let tint = ListeningSpace.ambient.tint
         return Button {
             quickTimerMinutes = value
-            if player.currentItemIsAmbient {
+            if isAmbientCurrent {
                 if let minutes {
                     player.scheduleSleep(minutes: minutes)
                 } else if player.isSleepTimerActive {

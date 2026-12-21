@@ -44,6 +44,22 @@ struct ListeningSpacePolicyTests {
         }
     }
 
+    @Test("The sleep timer's fade level reaches the ambient mix clamped; a missing level is ignored")
+    func sleepTimerSignalLevel() {
+        func level(_ value: Any?) -> Float? {
+            let userInfo: [AnyHashable: Any]? = value.map { [SleepTimerSignal.levelKey: $0] }
+            return SleepTimerSignal.level(in: Notification(name: SleepTimerSignal.fade, object: nil, userInfo: userInfo))
+        }
+        #expect(level(Float(0.25)) == 0.25)
+        #expect(level(Double(0.5)) == 0.5)
+        #expect(level(Float(1.7)) == 1)
+        #expect(level(Float(-0.2)) == 0)
+        #expect(level(Float.nan) == nil)
+        #expect(level("loud") == nil)
+        #expect(level(nil) == nil)
+        #expect(SleepTimerSignal.fade != SleepTimerSignal.ranOut)
+    }
+
     @Test("Resume cards: newest first, one per space, not the one playing, not stale")
     func resumeCards() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)

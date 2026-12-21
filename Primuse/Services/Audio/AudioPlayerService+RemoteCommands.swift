@@ -568,6 +568,7 @@ extension AudioPlayerService {
                     PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
                 }
                 self.pause()
+                self.announceSleepTimerRanOut()
                 self.sleepTimerEndDate = nil
                 self.sleepTimerStartDate = nil
                 SleepTimerShakeExtender.shared.stop()
@@ -577,15 +578,16 @@ extension AudioPlayerService {
             while true {
                 let remaining = endDate.timeIntervalSinceNow
                 if remaining <= 0 { break }
-                self.setPlaybackVolume(
-                    restoreVolume * SleepFadePolicy.volume(remaining: remaining),
-                    persist: false
-                )
+                let level = SleepFadePolicy.volume(remaining: remaining)
+                self.setPlaybackVolume(restoreVolume * level, persist: false)
+                // 环境音混音跟着同一条曲线渐弱。
+                self.announceSleepTimerFade(level)
                 do {
                     try await Task.sleep(for: .milliseconds(250))
                 } catch {
                     // Cancelled mid-fade: give the listener their level back.
                     self.setPlaybackVolume(restoreVolume, persist: false)
+                    self.announceSleepTimerFade(1)
                     return
                 }
             }
@@ -593,11 +595,22 @@ extension AudioPlayerService {
                 PodcastPlaybackState.shared.sleepTimerPausedSongID = self.currentSong?.id
             }
             self.pause()
+            self.announceSleepTimerRanOut()
             self.setPlaybackVolume(restoreVolume, persist: false)
             self.sleepTimerEndDate = nil
             self.sleepTimerStartDate = nil
             SleepTimerShakeExtender.shared.stop()
         }
+    }
+
+    /// 渐弱走到 `level` 这一步(1 是还原),告诉跟着定时走的环境音混音(`SleepTimerSignal`)。
+    private func announceSleepTimerFade(_ level: Float) {
+        NotificationCenter.default.post(name: SleepTimerSignal.fade, object: self, userInfo: [SleepTimerSignal.levelKey: level])
+    }
+
+    /// 定时到点、播放器刚暂停:混音同一刻停下。
+    private func announceSleepTimerRanOut() {
+        NotificationCenter.default.post(name: SleepTimerSignal.ranOut, object: self)
     }
 
     /// 定时再过 `delay` 秒到点时,当前这首要不要播完再停。

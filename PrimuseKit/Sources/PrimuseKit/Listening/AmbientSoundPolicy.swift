@@ -287,3 +287,163 @@ public enum AmbientSoundMotif: String, CaseIterable, Sendable {
         return words.contains { $0.hasPrefix(key) }
     }
 }
+
+/// 存下来的一份环境音混音(#636):名字,和按加入顺序排的几段声音,每段记着自己的音量。
+///
+/// 只记歌曲 id,不记文件:放的时候按 id 回曲库找,找不到、本机打不开的段跳过,别的段照放。
+public struct AmbientSoundMix: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// 混音里的一段:哪一首,音量(0…1)。
+    public struct Track: Codable, Equatable, Hashable, Sendable {
+        public var songID: String
+        public var volume: Float
+
+        public init(songID: String, volume: Float) {
+            self.songID = songID
+            self.volume = volume
+        }
+    }
+
+    public var id: String
+    public var name: String
+    public var tracks: [Track]
+
+    public init(id: String, name: String, tracks: [Track]) {
+        self.id = id
+        self.name = name
+        self.tracks = tracks
+    }
+}
+
+/// 用户存下的环境音混音,整份存成一个 JSON 对象(`{"mixes": [...]}`)。
+///
+/// 和均衡器的命名预设(`EQPresetLibrary`)一样:存在本机 UserDefaults 的 `storageKey` 里,随「导出设置」
+/// 备份、导入,不经 iCloud 同步 —— 混音只放本机打得开的文件,别的设备上多半是另一批声音。
+/// 读进来时去掉坏的条目:没名字、没有一段的混音,空 id、重复的段;音量收进 0…1,段数、份数、名字长度有上限。
+public struct AmbientSoundMixLibrary: Codable, Equatable, Sendable {
+    public private(set) var mixes: [AmbientSoundMix]
+
+    public init(mixes: [AmbientSoundMix] = []) {
+        self.mixes = Self.sanitized(mixes)
+    }
+
+    public static let storageKey = "primuse.ambient.savedMixes.v1"
+    /// 一份混音最多几段,也是混音器一次最多同时放几路。
+    public static let maximumTracksPerMix = 5
+    /// 新加进混音的一段先放到这个音量,叠上几段也不会一下子太响;存下的音量读不出来时也按它。
+    public static let defaultTrackVolume: Float = 0.6
+    public static let maximumMixes = 50
+    public static let maximumNameLength = 40
+
+    /// 读存着的 JSON;读不懂时是空的(不报错,混音只是没了)。
+    public static func decode(_ data: Data?) -> AmbientSoundMixLibrary {
+        guard let data, let library = try? JSONDecoder().decode(AmbientSoundMixLibrary.self, from: data) else {
+            return AmbientSoundMixLibrary()
+        }
+        return AmbientSoundMixLibrary(mixes: library.mixes)
+    }
+
+    public func encoded() -> Data? {
+        try? JSONEncoder().encode(self)
+    }
+
+    public func mix(id: String) -> AmbientSoundMix? {
+        mixes.first { $0.id == id }
+    }
+
+    /// 还能不能再存一份新的。
+    public var canAddMore: Bool { mixes.count < Self.maximumMixes }
+
+    // MARK: - Names
+
+    /// 去掉首尾空白、把连续空白压成一个,超长截断;空名返回 nil。
+    public static func normalizedName(_ raw: String) -> String? {
+        let collapsed = raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        return String(collapsed.prefix(maximumNameLength))
+    }
+
+    /// 新混音的默认名:`format` 里带一个 %d(如「我的混音 %d」),取第一个没被占用的编号。
+    public func suggestedName(format: String) -> String {
+        let taken = Set(mixes.map { $0.name.lowercased() })
+        var index = mixes.count + 1
+        while taken.contains(String(format: format, index).lowercased()) {
+            index += 1
+        }
+        return String(format: format, index)
+    }
+
+    // MARK: - Editing
+
+    /// 存一份新的混音,返回它;名字为空、一段都没有、份数到上限时返回 nil。
+    @discardableResult
+    public mutating func add(
+        named rawName: String,
+        tracks: [AmbientSoundMix.Track],
+        id: String = UUID().uuidString
+    ) -> AmbientSoundMix? {
+        guard canAddMore, !id.isEmpty, mix(id: id) == nil, let name = Self.normalizedName(rawName) else { return nil }
+        let cleaned = Self.sanitized(tracks)
+        guard !cleaned.isEmpty else { return nil }
+        let mix = AmbientSoundMix(id: id, name: name, tracks: cleaned)
+        mixes.append(mix)
+        return mix
+    }
+
+    /// 用现在的几段换掉一份存下的混音(名字不变)。
+    @discardableResult
+    public mutating func update(id: String, tracks: [AmbientSoundMix.Track]) -> Bool {
+        let cleaned = Self.sanitized(tracks)
+        guard !cleaned.isEmpty, let index = mixes.firstIndex(where: { $0.id == id }) else { return false }
+        mixes[index].tracks = cleaned
+        return true
+    }
+
+    @discardableResult
+    public mutating func rename(id: String, to rawName: String) -> Bool {
+        guard let name = Self.normalizedName(rawName),
+              let index = mixes.firstIndex(where: { $0.id == id }) else { return false }
+        mixes[index].name = name
+        return true
+    }
+
+    public mutating func remove(id: String) {
+        mixes.removeAll { $0.id == id }
+    }
+
+    // MARK: - Sanitizing
+
+    /// 一份混音里能放的段:空 id 和重复的段去掉,音量收进 0…1(读不出的按默认音量),最多 `maximumTracksPerMix` 段。
+    public static func sanitized(_ tracks: [AmbientSoundMix.Track]) -> [AmbientSoundMix.Track] {
+        var seen = Set<String>()
+        var result: [AmbientSoundMix.Track] = []
+        for track in tracks where !track.songID.isEmpty && seen.insert(track.songID).inserted {
+            let volume = track.volume.isFinite ? min(max(track.volume, 0), 1) : defaultTrackVolume
+            result.append(AmbientSoundMix.Track(songID: track.songID, volume: volume))
+            if result.count == maximumTracksPerMix { break }
+        }
+        return result
+    }
+
+    private static func sanitized(_ mixes: [AmbientSoundMix]) -> [AmbientSoundMix] {
+        var seen = Set<String>()
+        var result: [AmbientSoundMix] = []
+        for mix in mixes where !mix.id.isEmpty && seen.insert(mix.id).inserted {
+            guard let name = normalizedName(mix.name) else { continue }
+            let tracks = sanitized(mix.tracks)
+            guard !tracks.isEmpty else { continue }
+            result.append(AmbientSoundMix(id: mix.id, name: name, tracks: tracks))
+            if result.count == maximumMixes { break }
+        }
+        return result
+    }
+}
+
+extension AmbientSoundMix {
+    /// 和这几段(按顺序、音量)一样:混音页据此判断「更新」有没有东西可存。
+    public func hasSameTracks(as other: [Track]) -> Bool {
+        AmbientSoundMixLibrary.sanitized(other) == tracks
+    }
+}

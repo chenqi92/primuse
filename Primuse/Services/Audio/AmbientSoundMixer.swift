@@ -37,14 +37,27 @@ enum AmbientSoundMixerInterruption: Equatable, Sendable {
     case ended(shouldResume: Bool)
 }
 
+/// 放一份存下的混音的结果。
+enum AmbientSoundMixLoadResult: Equatable, Sendable {
+    /// 换上了;另有 `skippedCount` 段曲库里没了或本机打不开,没放。
+    case played(skippedCount: Int)
+    /// 一段都放不了,原来的混音没动。
+    case noneAvailable
+    /// 还没换上就被停掉、换成别的或关掉了。
+    case cancelled
+}
+
 /// 环境音混音:同时循环放几段本机上的环境音,每段单独调音量,可以一起暂停、接着放或全部停掉。
 ///
+/// - 归 App 管(`shared`),不归混音页:关掉混音页、离开环境音页都接着放,跟音乐一样在后台出声;
+///   要停得点「停止混音」(混音页或环境音页上那张卡)。
 /// - 只放本机上直接打得开的整段文件(见 `AmbientSoundMixerLocalFiles`),不下载、不放远程媒体;
 ///   找不到的段记进 `lastUnavailableSongID`,主播放器的队列不动。
 /// - 和主播放器互斥:混音开始出声时先暂停主播放器;主播放器重新出声时混音暂停。
+/// - 跟着主播放器的睡眠定时走(`SleepTimerSignal`):最后一段跟音乐同一条曲线渐弱,到点暂停(不清空)。
 /// - 音频会话归 App 的 `AudioSessionManager` 管:这里只请它激活,不改类别、不停用会话。
 /// - 中断开始时暂停;中断结束时只有系统建议恢复、而且中断前确实在放才接着放。
-/// - `close()` 之后停掉并释放所有播放器,注销通知,之后的操作都不再生效。
+/// - `close()` 之后停掉并释放所有播放器,注销通知,之后的操作都不再生效(App 的那一个不关)。
 @MainActor
 @Observable
 final class AmbientSoundMixer {
@@ -56,6 +69,10 @@ final class AmbientSoundMixer {
     private(set) var pendingRequests: [String: UUID] = [:]
     /// 只在最近一次打开失败的声音旁标出错误。
     private(set) var lastUnavailableSongID: String?
+    /// 现在这份混音来自哪份存下的混音(放的那份,或刚存成的那份);混音页据此给「更新」。清空后为 nil。
+    private(set) var loadedMixID: String?
+    /// 正在找文件、准备换上的那份存下的混音。
+    private(set) var loadingMixID: String?
     @ObservationIgnored private(set) var isClosed = false
 
     @ObservationIgnored private var voices: [String: any AmbientSoundMixerVoice] = [:]
@@ -66,6 +83,10 @@ final class AmbientSoundMixer {
     @ObservationIgnored private let observers = AmbientSoundMixerObservers()
     @ObservationIgnored private var isInterrupted = false
     @ObservationIgnored private var resumesAfterInterruption = false
+    /// 换上存下的混音那一次的标记:停掉、换另一份之后,晚到的结果按它丢掉。
+    @ObservationIgnored private var mixLoadToken: UUID?
+    /// 睡眠定时渐弱时每路音量再乘的比例;不在渐弱时是 1。各路自己的音量(`channels`)不跟着变。
+    @ObservationIgnored private var sleepFadeLevel: Float = 1
 
     init(
         primary: (any AmbientSoundMixerPrimaryPlayback)?,
@@ -79,14 +100,21 @@ final class AmbientSoundMixer {
         self.activateSession = activateSession
         observeSystemInterruptions()
         observePrimaryPlayback()
+        observeSleepTimer()
     }
 }
 
 extension AmbientSoundMixer {
     /// 一次最多混几路。每路是一个边读边解的文件播放器,再多既听不出层次,也白占解码和内存。
-    nonisolated static let maximumChannels = 5
+    nonisolated static let maximumChannels = AmbientSoundMixLibrary.maximumTracksPerMix
     /// 新加的一路先放到这个音量,叠上几路也不会一下子太响。
-    nonisolated static let defaultVolume: Float = 0.6
+    nonisolated static let defaultVolume: Float = AmbientSoundMixLibrary.defaultTrackVolume
+
+    /// App 里的混音器,第一次用到时才建。混音页、环境音页只是打开它、改它,关掉页面它接着放。
+    static let shared: AmbientSoundMixer = .live(
+        sourceManager: AppServices.shared.sourceManager,
+        player: AppServices.shared.playerService
+    )
 
     /// App 里用的混音器:文件来自 `AmbientSoundMixerLocalFiles`,会话请 `AudioSessionManager` 激活。
     static func live(sourceManager: SourceManager, player: AudioPlayerService) -> AmbientSoundMixer {
@@ -138,7 +166,7 @@ extension AmbientSoundMixer {
             return
         }
         if lastUnavailableSongID == song.id { lastUnavailableSongID = nil }
-        voice.volume = Self.defaultVolume
+        voice.volume = Self.defaultVolume * sleepFadeLevel
         voices[song.id] = voice
         channels.append(AmbientSoundMixerChannel(songID: song.id, title: song.title, volume: Self.defaultVolume))
         // 中断期间加的先不出声,等中断结束或用户点播放。
@@ -146,7 +174,7 @@ extension AmbientSoundMixer {
         startPlayback()
     }
 
-    /// 移出一路(找文件中的也取消)。最后一路移走后混音就停了。
+    /// 移出一路(找文件中的也取消)。最后一路移走后混音就停了,也不再算哪份存下的混音。
     func remove(_ songID: String) {
         pendingRequests[songID] = nil
         voices.removeValue(forKey: songID)?.stop()
@@ -154,6 +182,7 @@ extension AmbientSoundMixer {
         if channels.isEmpty {
             isPlaying = false
             resumesAfterInterruption = false
+            loadedMixID = nil
         }
     }
 
@@ -162,7 +191,64 @@ extension AmbientSoundMixer {
         guard volume.isFinite, let index = channels.firstIndex(where: { $0.songID == songID }) else { return }
         let clamped = min(max(volume, 0), 1)
         channels[index].volume = clamped
-        voices[songID]?.volume = clamped
+        voices[songID]?.volume = clamped * sleepFadeLevel
+    }
+
+    /// 放一份存下的混音:先按存下的顺序在本机找每段的文件(`songs` 里没有的段、本机找不到或打不开的段跳过),
+    /// 一段都放不了时原来的混音不动;能放就换掉原来的混音,各段按存下的音量一起出声。
+    /// - Parameter songs: 按 id 从曲库取回的歌(曲库里已经没了的段不在里面)。
+    @discardableResult
+    func play(_ mix: AmbientSoundMix, songs: [Song]) async -> AmbientSoundMixLoadResult {
+        guard !isClosed else { return .cancelled }
+        let token = UUID()
+        mixLoadToken = token
+        loadingMixID = mix.id
+        defer {
+            if mixLoadToken == token {
+                mixLoadToken = nil
+                loadingMixID = nil
+            }
+        }
+        let tracks = AmbientSoundMixLibrary.sanitized(mix.tracks)
+        var prepared: [(song: Song, voice: any AmbientSoundMixerVoice, volume: Float)] = []
+        for track in tracks {
+            guard let song = songs.first(where: { $0.id == track.songID }),
+                  AmbientSoundMixerLocalFiles.isMixable(song) else { continue }
+            let url = await resolveLocalFile(song)
+            guard !isClosed, mixLoadToken == token else { return .cancelled }
+            guard let url else { continue }
+            do {
+                let voice = try makeVoice(url)
+                prepared.append((song: song, voice: voice, volume: track.volume))
+            } catch {
+                plog("Ambient mixer could not open a sound of a saved mix: \(error.localizedDescription)")
+            }
+        }
+        guard !prepared.isEmpty else { return .noneAvailable }
+        clearChannels()
+        for item in prepared {
+            item.voice.volume = item.volume * sleepFadeLevel
+            voices[item.song.id] = item.voice
+            channels.append(AmbientSoundMixerChannel(songID: item.song.id, title: item.song.title, volume: item.volume))
+        }
+        loadedMixID = mix.id
+        lastUnavailableSongID = nil
+        // 中断期间换上的先不出声,等中断结束或用户点播放。
+        if !isInterrupted {
+            startPlayback()
+        }
+        return .played(skippedCount: tracks.count - prepared.count)
+    }
+
+    /// 现在这份混音刚存成了 `id` 那一份:之后再存就给「更新」。
+    func adoptSavedMix(id: String) {
+        guard !isClosed, !channels.isEmpty else { return }
+        loadedMixID = id
+    }
+
+    /// 混音页关上了:混音接着放;只把「无法播放」的标记收起来,下次打开不再挂着旧的。
+    func mixerPageDidClose() {
+        lastUnavailableSongID = nil
     }
 
     func togglePlayback() {
@@ -184,18 +270,13 @@ extension AmbientSoundMixer {
         resumesAfterInterruption = false
     }
 
-    /// 全部停掉、清空,页面还开着可以重新挑。
+    /// 全部停掉、清空(正在换上的存下的混音也不换了),页面还开着可以重新挑。
     func stop() {
-        pendingRequests.removeAll()
-        let stopped = voices
-        voices.removeAll()
-        for voice in stopped.values { voice.stop() }
-        channels.removeAll()
-        isPlaying = false
-        resumesAfterInterruption = false
+        cancelMixLoad()
+        clearChannels()
     }
 
-    /// 关掉混音页时:停掉并释放所有播放器,注销通知。之后的调用都不再生效。
+    /// 停掉并释放所有播放器,注销通知。之后的调用都不再生效。App 里的那一个(`shared`)不关。
     func close() {
         guard !isClosed else { return }
         stop()
@@ -228,6 +309,48 @@ extension AmbientSoundMixer {
     func primaryPlaybackDidChange() {
         guard !isClosed, primary?.isPlaying == true, isPlaying || resumesAfterInterruption else { return }
         pause()
+    }
+
+    /// 睡眠定时渐弱到 `level`:每路跟着音乐的同一条曲线变小;1 是还原(定时在渐弱中被取消、延长)。
+    func followSleepTimerFade(_ level: Float) {
+        guard !isClosed, level.isFinite else { return }
+        sleepFadeLevel = min(max(level, 0), 1)
+        applyVolumes()
+    }
+
+    /// 睡眠定时到点:混音跟音乐同一刻停下。只暂停、不清空,醒来点一下接着放;音量还原,
+    /// 中断结束后也不自己接着放;正在找的段和正在换上的混音不再出声。
+    func sleepTimerDidRunOut() {
+        guard !isClosed else { return }
+        cancelMixLoad()
+        pendingRequests.removeAll()
+        if isPlaying || resumesAfterInterruption {
+            pause()
+        }
+        sleepFadeLevel = 1
+        applyVolumes()
+    }
+
+    private func applyVolumes() {
+        for channel in channels {
+            voices[channel.songID]?.volume = channel.volume * sleepFadeLevel
+        }
+    }
+
+    private func cancelMixLoad() {
+        mixLoadToken = nil
+        loadingMixID = nil
+    }
+
+    private func clearChannels() {
+        pendingRequests.removeAll()
+        let stopped = voices
+        voices.removeAll()
+        for voice in stopped.values { voice.stop() }
+        channels.removeAll()
+        loadedMixID = nil
+        isPlaying = false
+        resumesAfterInterruption = false
     }
 
     @discardableResult
@@ -279,6 +402,29 @@ extension AmbientSoundMixer {
             }
             observers.add(token)
         }
+    }
+
+    /// 只听自己那个主播放器的睡眠定时。定时在主线程上同步发通知,这里当场处理,渐弱和到点不会错序。
+    private func observeSleepTimer() {
+        guard let primary else { return }
+        let center = NotificationCenter.default
+        let fade = center.addObserver(forName: SleepTimerSignal.fade, object: primary, queue: nil) { [weak self] notification in
+            guard let level = SleepTimerSignal.level(in: notification) else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.followSleepTimerFade(level) }
+            } else {
+                Task { @MainActor in self?.followSleepTimerFade(level) }
+            }
+        }
+        observers.add(fade)
+        let ranOut = center.addObserver(forName: SleepTimerSignal.ranOut, object: primary, queue: nil) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.sleepTimerDidRunOut() }
+            } else {
+                Task { @MainActor in self?.sleepTimerDidRunOut() }
+            }
+        }
+        observers.add(ranOut)
     }
 }
 
@@ -402,6 +548,91 @@ private final class AmbientSoundMixerObservers: @unchecked Sendable {
 
     deinit {
         removeAll()
+    }
+}
+
+/// 存下来的环境音混音(环境音页上混音器下面那一排,#636)。
+///
+/// 和均衡器的命名预设一样:整份存在本机 UserDefaults 的一个 JSON 里(`AmbientSoundMixLibrary.storageKey`),
+/// 随「导出设置」备份、导入(`OfflineSettingsCatalog`),不经 iCloud 同步。只记歌曲 id 和音量。
+@MainActor
+@Observable
+final class AmbientSoundMixStore {
+    private(set) var library: AmbientSoundMixLibrary
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        library = AmbientSoundMixLibrary.decode(defaults.data(forKey: AmbientSoundMixLibrary.storageKey))
+    }
+}
+
+extension AmbientSoundMixStore {
+    static let shared = AmbientSoundMixStore()
+
+    var mixes: [AmbientSoundMix] { library.mixes }
+
+    var canSaveNew: Bool { library.canAddMore }
+
+    func mix(id: String?) -> AmbientSoundMix? {
+        guard let id else { return nil }
+        return library.mix(id: id)
+    }
+
+    /// 存新混音时名字框里先填的名字(「我的混音 1」……跳过已经用了的编号)。
+    var suggestedName: String {
+        library.suggestedName(format: String(localized: "ambient_mix_default_name_format"))
+    }
+
+    /// 把混音器里现在的几段存成一份新的混音,返回它;名字为空、一段都没有、份数到上限时返回 nil。
+    @discardableResult
+    func save(named name: String, channels: [AmbientSoundMixerChannel]) -> AmbientSoundMix? {
+        guard let mix = library.add(named: name, tracks: Self.tracks(channels)) else { return nil }
+        persist()
+        return mix
+    }
+
+    /// 用混音器里现在的几段换掉 `id` 那一份(名字不变)。
+    @discardableResult
+    func update(id: String, channels: [AmbientSoundMixerChannel]) -> Bool {
+        guard library.update(id: id, tracks: Self.tracks(channels)) else { return false }
+        persist()
+        return true
+    }
+
+    @discardableResult
+    func rename(id: String, to name: String) -> Bool {
+        guard library.rename(id: id, to: name) else { return false }
+        persist()
+        return true
+    }
+
+    func delete(id: String) {
+        guard library.mix(id: id) != nil else { return }
+        library.remove(id: id)
+        persist()
+    }
+
+    /// 混音器里现在的几段和 `mix` 存下的一样(段、顺序、音量):「更新」没有东西可存。
+    func isUnchanged(_ mix: AmbientSoundMix, channels: [AmbientSoundMixerChannel]) -> Bool {
+        mix.hasSameTracks(as: Self.tracks(channels))
+    }
+
+    /// 导入设置备份之后,按刚写进去的值重读。
+    func reloadAfterOfflineImport() {
+        library = AmbientSoundMixLibrary.decode(defaults.data(forKey: AmbientSoundMixLibrary.storageKey))
+    }
+
+    private static func tracks(_ channels: [AmbientSoundMixerChannel]) -> [AmbientSoundMix.Track] {
+        channels.map { AmbientSoundMix.Track(songID: $0.songID, volume: $0.volume) }
+    }
+
+    private func persist() {
+        if library.mixes.isEmpty {
+            defaults.removeObject(forKey: AmbientSoundMixLibrary.storageKey)
+        } else if let data = library.encoded() {
+            defaults.set(data, forKey: AmbientSoundMixLibrary.storageKey)
+        }
     }
 }
 #endif
