@@ -49,10 +49,8 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     /// 服务端类型与 OpenSubsonic 能力(从 ping 响应读),决定歌词接口走 `getLyricsBySongId` 还是 `getLyrics`。
     var serverType: String?
     var isOpenSubsonic = false
-    /// Navidrome 网页接口的会话(用户管理、变化源与真实路径共用)。只在内存里,连接器换掉就没了。
+    /// Navidrome 网页接口的会话(用户管理、变化源与歌曲信息里的真实路径共用)。只在内存里,连接器换掉就没了。
     var navidromeAdminSession: NavidromeAdmin.Session?
-    /// 当前连接周期内原生 `/api/song` 路径查询不可用时置位,后续分页直接回退 Subsonic `child.path`。
-    var navidromeNativeSongPathsUnavailable = false
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
     /// 走查读到的每首歌的 `userRating`(Navidrome 对未评分的歌省略这一项,按 0 记)。
@@ -278,7 +276,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         mediaTransportGeneration &+= 1
         if let scanID = catalogScanID { await endCatalogEnrichment(scanID: scanID) }
         clearCatalogObservations()
-        navidromeNativeSongPathsUnavailable = false
         isConnected = false
     }
 
@@ -846,18 +843,8 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                     }
                 }
             }
-            var sorted = results.sorted { $0.index < $1.index }
-            let realPaths = await navidromeRealPaths(for: sorted.flatMap(\.songs))
-            if !realPaths.isEmpty {
-                for albumIndex in sorted.indices {
-                    for songIndex in sorted[albumIndex].songs.indices {
-                        if let path = realPaths[sorted[albumIndex].songs[songIndex].id] {
-                            sorted[albumIndex].songs[songIndex].path = path
-                        }
-                    }
-                }
-            }
-            return sorted
+            // 真实路径只在打开歌曲信息时按需查(`fetchServerFilePath`),走查里一首都不问。
+            return results.sorted { $0.index < $1.index }
         }
     }
 
@@ -1135,10 +1122,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     private func catalogSongPage(offset: Int, path: String, pageSize: Int? = nil) async throws -> [SubsonicChild] {
         let width = pageSize ?? SubsonicCatalogPagingPolicy.songPageSize(serverType: serverType)
-        guard catalogScanID != nil else {
-            let page = try await search3SongPage(offset: offset, path: path, pageSize: width)
-            return await resolvingNavidromeRealPaths(in: page)
-        }
+        guard catalogScanID != nil else { return try await search3SongPage(offset: offset, path: path, pageSize: width) }
         let pageTask: Task<[SubsonicChild], Error>
         if let pending = prefetchedSongPage, pending.path == path, pending.offset == offset, pending.size == width {
             pageTask = pending.task
@@ -1165,7 +1149,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             prefetchedSongPage = (path, nextOffset, width, next)
             startAlbumMetadataIfNeeded()
         }
-        return await resolvingNavidromeRealPaths(in: page)
+        return page
     }
 
     private func loadAlbumMetadata(preparationID: UUID) async throws {
@@ -3561,7 +3545,7 @@ struct AlbumWithSongs: Decodable, Sendable {
 private struct LegacyAlbumResult: Sendable {
     let index: Int
     let album: AlbumSummary
-    var songs: [SubsonicChild]
+    let songs: [SubsonicChild]
 }
 
 /// Subsonic "Child" 元素(歌曲)。字段名遵循 Subsonic/OpenSubsonic 规范。
@@ -3590,7 +3574,7 @@ struct SubsonicChild: Decodable, Sendable {
     let suffix: String?
     let duration: Int?
     let bitRate: Int?
-    var path: String?
+    let path: String?
     let isVideo: Bool?
     let created: String?
     let playCount: Int?

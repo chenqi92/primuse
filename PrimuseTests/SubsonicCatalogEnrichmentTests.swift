@@ -231,7 +231,9 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         XCTAssertEqual(emptyCount, 0)
     }
 
-    func testNavidromeResolvesNativeRealPathsAndFallsBackCleanlyWhenUnavailable() async throws {
+    /// 真实路径只给歌曲信息、标签编辑看:走查一首都不问(主人 46 万首的库每页多问 14 次,远端线路上一页多等二三十秒),
+    /// 打开歌曲信息时才按需向 `/api/song/<id>` 要;原生接口用不了时退回 Subsonic `getSong`。
+    func testNavidromeWalkNeverAsksForRealPathsAndSongInfoResolvesThemOnDemand() async throws {
         let host = UUID().uuidString.lowercased() + ".invalid"
         CatalogEnrichmentURLProtocol.configure(
             host: host,
@@ -246,22 +248,19 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         let (source, session) = makeSource(host: host, store: nil)
         defer { session.invalidateAndCancel() }
         let firstPage = try await source.songCatalogPage(from: "/", offset: 0)
-        XCTAssertEqual(firstPage.songs.first?.song.serverFilePath, "/music/黄丽玲/后来的我们 - A-Lin.flac")
-        let absolute = try XCTUnwrap(firstPage.songs.first)
-        XCTAssertFalse(absolute.providerHierarchyItems.contains { $0.isDirectory && $0.displayName == "music" })
-
         let secondPage = try await source.songCatalogPage(from: "/", offset: 1)
-        XCTAssertEqual(secondPage.songs.first?.song.serverFilePath, "黄丽玲/拿走了什么.flac")
-        let relative = try XCTUnwrap(secondPage.songs.first)
-        let folders = relative.providerHierarchyItems.filter { $0.isDirectory && $0.parentPath != nil }
-        XCTAssertEqual(folders.compactMap(\.displayName), ["黄丽玲"])
+        XCTAssertEqual(firstPage.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
+        XCTAssertEqual(secondPage.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(host), 0, "the walk must not log in to the native API")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeSongListRequests(host), 0, "the walk must not ask /api/song")
 
         let fetchedSingle = try await source.fetchServerFilePath(for: "/songs/song-0.flac")
         XCTAssertEqual(fetchedSingle, "/music/黄丽玲/后来的我们 - A-Lin.flac")
         XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(host), 1)
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeSongListRequests(host), 0)
         await source.disconnect()
 
-        // 当 Subsonic 已上报绝对路径(服务端已开启 ReportRealPath)时,零原生请求。
+        // Subsonic 已经报绝对路径(服务端开了 ReportRealPath):走查照用。
         let realPathHost = UUID().uuidString.lowercased() + ".invalid"
         CatalogEnrichmentURLProtocol.configure(
             host: realPathHost,
@@ -276,7 +275,7 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(realPathHost), 0)
         await realPathSource.disconnect()
 
-        // 当原生接口不可达或未开放时,首轮自动熔断并无损兜底回退到 Subsonic 路径。
+        // 原生接口不可达或未开放:歌曲信息退回 Subsonic 路径。
         let fallbackHost = UUID().uuidString.lowercased() + ".invalid"
         CatalogEnrichmentURLProtocol.configure(
             host: fallbackHost,
@@ -285,13 +284,9 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         defer { CatalogEnrichmentURLProtocol.remove(fallbackHost) }
         let (fallbackSource, fallbackSession) = makeSource(host: fallbackHost, store: nil)
         defer { fallbackSession.invalidateAndCancel() }
-        let fallbackFirst = try await fallbackSource.songCatalogPage(from: "/", offset: 0)
-        let fallbackSecond = try await fallbackSource.songCatalogPage(from: "/", offset: 1)
-        XCTAssertEqual(fallbackFirst.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
-        XCTAssertEqual(fallbackSecond.songs.first?.song.serverFilePath, "A-Lin/女也 2/后来的我们.flac")
-        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(fallbackHost), 1)
         let fallbackSingle = try await fallbackSource.fetchServerFilePath(for: "/songs/song-0.flac")
         XCTAssertEqual(fallbackSingle, "A-Lin/女也 2/后来的我们.flac")
+        XCTAssertEqual(CatalogEnrichmentURLProtocol.nativeLoginCount(fallbackHost), 1)
         await fallbackSource.disconnect()
     }
 
@@ -320,6 +315,7 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
         var subsonicSongPath: String?
         var nativeSongPaths: [String: (libraryPath: String?, path: String)]?
         var nativeLogins = 0
+        var nativeSongListRequests = 0
         var scopes: [String] = []
         var albumOffsets: [Int] = []
         var songOffsets: [Int] = []
@@ -352,6 +348,7 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
         }
     }
     static func nativeLoginCount(_ host: String) -> Int { lock.withLock { states[host]?.nativeLogins ?? 0 } }
+    static func nativeSongListRequests(_ host: String) -> Int { lock.withLock { states[host]?.nativeSongListRequests ?? 0 } }
     static func scopes(_ host: String) -> [String] { lock.withLock { states[host]?.scopes ?? [] } }
     static func offsets(_ host: String, albums: Bool) -> [Int] {
         lock.withLock { albums ? states[host]?.albumOffsets ?? [] : states[host]?.songOffsets ?? [] }
@@ -390,6 +387,7 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
                 return
             }
             if url.path == "/api/song" {
+                Self.lock.withLock { Self.states[host]?.nativeSongListRequests += 1 }
                 let ids = query.filter { $0.name == "id" }.compactMap(\.value)
                 let rows: [[String: Any]] = ids.compactMap { id in
                     guard let entry = mapping[id] else { return nil }

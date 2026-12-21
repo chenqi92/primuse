@@ -48,6 +48,16 @@ public enum SongPathPresentationPolicy {
         return false
     }
 
+    /// 服务器目录走查给的路径与这一行已有的路径合并:已经确认过的绝对路径(打开歌曲信息时向服务端问到的真实路径,
+    /// 或者 150、151 版走查时补到的)不被目录里的相对路径(Navidrome 的 Subsonic 虚拟路径)盖掉;其余照目录给的。
+    /// 走查不再逐首问真实路径,不这样的话每一轮走查都会把这些行改回虚拟路径、整行重写。
+    public static func catalogServerFilePath(existing: String?, incoming: String?) -> String? {
+        guard let existing, let incoming, isAbsoluteServerPath(existing), !isAbsoluteServerPath(incoming) else {
+            return incoming
+        }
+        return existing
+    }
+
     public static func resolvedServerFilePath(existing rawExisting: String?, fetched rawFetched: String?) -> String? {
         let existing = providerPath(rawExisting)
         let fetched = providerPath(rawFetched)

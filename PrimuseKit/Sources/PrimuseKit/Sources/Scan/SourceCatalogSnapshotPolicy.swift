@@ -378,7 +378,9 @@ public enum ServerSongCatalogMergePolicy {
             refreshed.replayGainAlbumPeak = incoming.replayGainAlbumPeak
         }
         if let libraryID = incoming.serverLibraryID { refreshed.serverLibraryID = libraryID }
-        refreshed.serverFilePath = incoming.serverFilePath
+        refreshed.serverFilePath = SongPathPresentationPolicy.catalogServerFilePath(
+            existing: existing.serverFilePath, incoming: incoming.serverFilePath
+        )
         if !incoming.filePath.isEmpty { refreshed.filePath = incoming.filePath }
         if refreshed.coverArtFileName == nil {
             refreshed.coverArtFileName = incoming.coverArtFileName

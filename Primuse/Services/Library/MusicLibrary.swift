@@ -5173,7 +5173,7 @@ extension MusicLibrary {
             }
             merged.serverPlayCount = newSong.serverPlayCount
             if mergeServerCatalogRows {
-                merged.serverFilePath = newSong.serverFilePath
+                merged.serverFilePath = SongPathPresentationPolicy.catalogServerFilePath(existing: existing.serverFilePath, incoming: newSong.serverFilePath)
             } else if let serverFilePath = newSong.serverFilePath {
                 merged.serverFilePath = serverFilePath
             }

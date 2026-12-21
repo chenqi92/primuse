@@ -95,7 +95,7 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         // 仅为确认丢失而读取的专辑，不把未动的同专辑曲目再写一遍。
         let onlyRemovals = result.listing.count == 0 && hinted.isEmpty &&
             outcome.memberUpdates.values.allSatisfy { $0 == nil }
-        let rows = onlyRemovals ? [] : await ledgerScannedSongs(result.fetched, listing: result.listing)
+        let rows = onlyRemovals ? [] : ledgerScannedSongs(result.fetched, listing: result.listing)
         var requested = outcome.removedSongIDs
         for id in outcome.removedSongIDs { requested.insert(NavidromeCanonicalIDPolicy.canonicalID(id)) }
         for row in rows {
@@ -367,8 +367,7 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
 
     /// 重拉的专辑里的歌,按完整走查收尾时的样子造(先按专辑信息建行,再套专辑补全),
     /// 这样同一首歌在增量与完整走查里得到同一行,不会来回重写。
-    private func ledgerScannedSongs(_ fetched: [LedgerFetchedAlbum], listing: LedgerAlbumListing) async -> [ConnectorScannedSong] {
-        let realPaths = await navidromeRealPaths(for: fetched.flatMap { $0.children ?? [] })
+    private func ledgerScannedSongs(_ fetched: [LedgerFetchedAlbum], listing: LedgerAlbumListing) -> [ConnectorScannedSong] {
         var albums: [String: ServerCatalogAlbumMetadata] = [:]
         for entry in fetched where entry.children != nil {
             albums[entry.albumID] = listing.metadata[entry.albumID] ?? entry.album.map { album -> ServerCatalogAlbumMetadata in
@@ -387,16 +386,12 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         let enrichment = ServerCatalogEnrichment(albums: albums)
         return fetched.flatMap { entry in
             (entry.children ?? []).map { child in
-                var resolved = child
-                if let realPath = realPaths[child.id] {
-                    resolved.path = realPath
-                }
-                let song = enrichment.applying(to: buildSong(from: resolved))
+                let song = enrichment.applying(to: buildSong(from: child))
                 return ConnectorScannedSong(
                     song: song,
-                    displayName: resolved.title ?? song.title,
-                    titleMetadataInspected: ServerCatalogMetadataInspectionPolicy.hasUsableTitle(resolved.title),
-                    folderLocation: libraryFolderLocation(for: resolved)
+                    displayName: child.title ?? song.title,
+                    titleMetadataInspected: ServerCatalogMetadataInspectionPolicy.hasUsableTitle(child.title),
+                    folderLocation: libraryFolderLocation(for: child)
                 )
             }
         }

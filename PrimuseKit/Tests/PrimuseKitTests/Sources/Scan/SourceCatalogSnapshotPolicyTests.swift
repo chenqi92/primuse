@@ -441,6 +441,36 @@ struct ServerSongCatalogMergePolicyTests {
         #expect(merged.title == "Title From The File Header")
     }
 
+    /// 走查不再逐首问 Navidrome 的真实路径:打开歌曲信息时问到的(或者旧版走查补到的)绝对路径,
+    /// 不被下一轮走查里 Subsonic 的虚拟相对路径改回去,行不变、不重写;别的路径照服务端给的。
+    @Test func resolvedAbsolutePathSurvivesTheVirtualPathOfTheNextWalk() {
+        var resolved = song(revision: "r1")
+        resolved.serverFilePath = "/music/黄丽玲/后来的我们 - A-Lin.flac"
+        var walked = song(revision: "r1")
+        walked.serverFilePath = "A-Lin/女也 2/后来的我们.flac"
+        let kept = ServerSongCatalogMergePolicy.merged(existing: resolved, incoming: walked)
+        #expect(kept.serverFilePath == resolved.serverFilePath)
+        #expect(kept == resolved)
+
+        // 服务端自己报了绝对路径(开了 ReportRealPath)、或者以前存的就是相对路径:照新的来。
+        var reported = song(revision: "r1")
+        reported.serverFilePath = "/volume1/music/黄丽玲/后来的我们.flac"
+        #expect(ServerSongCatalogMergePolicy.merged(existing: resolved, incoming: reported).serverFilePath
+            == reported.serverFilePath)
+        var virtual = song(revision: "r1")
+        virtual.serverFilePath = "A-Lin/旧专辑名/后来的我们.flac"
+        #expect(ServerSongCatalogMergePolicy.merged(existing: virtual, incoming: walked).serverFilePath
+            == walked.serverFilePath)
+        // 文件本身换了(修订号变了)时整行跟服务端走,不留旧路径。
+        let replaced = song(revision: "r2")
+        #expect(ServerSongCatalogMergePolicy.merged(existing: resolved, incoming: replaced).serverFilePath == nil)
+
+        #expect(SongPathPresentationPolicy.catalogServerFilePath(existing: "D:/Music/a.flac", incoming: "Artist/a.flac")
+            == "D:/Music/a.flac")
+        #expect(SongPathPresentationPolicy.catalogServerFilePath(existing: "/music/a.flac", incoming: nil) == nil)
+        #expect(SongPathPresentationPolicy.catalogServerFilePath(existing: nil, incoming: "Artist/a.flac") == "Artist/a.flac")
+    }
+
     private func song(revision: String) -> Song {
         Song(
             id: "song",

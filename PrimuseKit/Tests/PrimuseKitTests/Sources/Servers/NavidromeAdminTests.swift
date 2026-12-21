@@ -117,7 +117,7 @@ struct NavidromeAdminTests {
         }
     }
 
-    @Test("Song path endpoints join admin library roots, preserve non-admin relative paths, and batch IDs")
+    @Test("Song path endpoint joins admin library roots and keeps the refreshed token")
     func songPaths() async throws {
         var session = NavidromeAdmin.Session(userID: "u1", username: "admin", isAdmin: true, token: "t1")
         let single = try await NavidromeAdmin.songPath(id: "s-1", baseURL: Self.base, session: &session) { request in
@@ -131,31 +131,13 @@ struct NavidromeAdminTests {
         #expect(single == "/music/黄丽玲/后来的我们 - A-Lin.flac")
         #expect(session.token == "t2")
 
-        let recorder = Recorder()
-        let batched = try await NavidromeAdmin.songPaths(
-            ids: ["s-1", "s-2", "s-1", "s-3"],
-            baseURL: Self.base,
-            session: &session,
-            batchSize: 2
-        ) { request in
-            await recorder.append(request)
-            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            let ids = items.filter { $0.name == "id" }.compactMap(\.value)
-            if ids == ["s-1", "s-2"] {
-                return Self.response(200, #"""
-                [
-                  {"id":"s-1","libraryPath":"D:\\Music\\","path":"黄丽玲\\后来的我们 - A-Lin.flac"},
-                  {"id":"s-2","libraryPath":"","path":"黄丽玲/拿走了什么.flac"}
-                ]
-                """#)
-            }
-            #expect(ids == ["s-3"])
-            return Self.response(200, "null")
+        let windows = try await NavidromeAdmin.songPath(id: "s-2", baseURL: Self.base, session: &session) { _ in
+            Self.response(200, #"{"id":"s-2","libraryPath":"D:\\Music\\","path":"黄丽玲\\后来的我们 - A-Lin.flac"}"#)
         }
-        #expect(await recorder.requests.count == 2)
-        #expect(batched == [
-            "s-1": "D:/Music/黄丽玲/后来的我们 - A-Lin.flac",
-            "s-2": "黄丽玲/拿走了什么.flac",
-        ])
+        #expect(windows == "D:/Music/黄丽玲/后来的我们 - A-Lin.flac")
+        let relative = try await NavidromeAdmin.songPath(id: "s-3", baseURL: Self.base, session: &session) { _ in
+            Self.response(200, #"{"id":"s-3","libraryPath":"","path":"黄丽玲/拿走了什么.flac"}"#)
+        }
+        #expect(relative == "黄丽玲/拿走了什么.flac")
     }
 }

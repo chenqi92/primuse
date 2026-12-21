@@ -217,10 +217,8 @@ public enum NavidromeAdmin {
 
     // MARK: 歌曲真实路径
 
-    /// 单次批量请求最多携带的曲目 ID 数,控制 URL 长度在反向代理默认上限以内。
-    public static let songPathBatchSize = 150
-
-    /// 读取单首歌曲在 Navidrome 原生接口(`/api/song/<id>`)中的真实路径。
+    /// 读取单首歌曲在 Navidrome 原生接口(`/api/song/<id>`)中的真实路径。只在用户打开那首歌的信息时按需调用,
+    /// 不进扫描:整库走查逐页补路径会让大曲库的扫描慢上好几倍。
     /// 管理员会一并收到 `libraryPath`,拼接为完整路径;非管理员服务端省略 `libraryPath`,返回媒体库内真实相对路径。
     public static func songPath(
         id: String,
@@ -241,55 +239,6 @@ public enum NavidromeAdmin {
             return nil
         }
         return resolvedSongFilePath(from: json)
-    }
-
-    /// 按曲目 ID 列表分批读取 `/api/song` 中的真实路径,供单页或增量批次有界补齐使用。
-    public static func songPaths(
-        ids: [String],
-        baseURL: URL,
-        session: inout Session,
-        batchSize: Int = NavidromeAdmin.songPathBatchSize,
-        load: RequestDataLoader
-    ) async throws -> [String: String] {
-        var uniqueIDs: [String] = []
-        uniqueIDs.reserveCapacity(ids.count)
-        var seen = Set<String>(minimumCapacity: ids.count)
-        for raw in ids {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
-                uniqueIDs.append(trimmed)
-            }
-        }
-        guard !uniqueIDs.isEmpty else { return [:] }
-
-        let chunkSize = max(1, min(batchSize, 200))
-        var pathsByID: [String: String] = [:]
-        pathsByID.reserveCapacity(uniqueIDs.count)
-        for start in stride(from: 0, to: uniqueIDs.count, by: chunkSize) {
-            try Task.checkCancellation()
-            let chunk = uniqueIDs[start..<min(start + chunkSize, uniqueIDs.count)]
-            var queryItems = [
-                URLQueryItem(name: "_start", value: "0"),
-                URLQueryItem(name: "_end", value: String(chunk.count)),
-            ]
-            queryItems.reserveCapacity(chunk.count + 2)
-            for id in chunk {
-                queryItems.append(URLQueryItem(name: "id", value: id))
-            }
-            let data = try await send(
-                baseURL: baseURL, path: "api/song", method: "GET",
-                queryItems: queryItems, session: &session, load: load
-            )
-            let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            if object is NSNull { continue }
-            guard let array = object as? [[String: Any]] else { throw Failure.invalidResponse }
-            for item in array {
-                guard let id = item["id"] as? String, !id.isEmpty,
-                      let path = resolvedSongFilePath(from: item) else { continue }
-                pathsByID[id] = path
-            }
-        }
-        return pathsByID
     }
 
     static func resolvedSongFilePath(from json: [String: Any]) -> String? {
