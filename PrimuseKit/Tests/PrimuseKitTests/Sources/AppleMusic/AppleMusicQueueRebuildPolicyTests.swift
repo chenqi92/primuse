@@ -6,6 +6,67 @@ import Testing
 struct AppleMusicQueueRebuildPolicyTests {
     private let playerDomain = AppleMusicQueueRecoveryPolicy.musicPlayerErrorDomain
 
+    @Test("A native pause, app pause or interruption prevents both playback and automatic recovery")
+    func respectsPauseBeforeReplacement() {
+        for (playing, paused, interrupted) in [(false, false, false), (true, true, false), (true, false, true)] {
+            let intent = AppleMusicQueueRebuildPolicy.EditIntent(
+                nativeIsPlaying: playing, pausedByUser: paused, interrupted: interrupted)
+            var policy = AppleMusicQueueRebuildPolicy()
+            let request = UUID()
+            #expect(!intent.shouldPlay)
+            let recovery = policy.decide(requestID: request, errorDomain: playerDomain, trigger: intent.trigger, at: 0)
+            #expect(recovery == .rebuildOnNextPlay)
+            #expect(!policy.resumesInPlace(requestID: request, hasCurrentEntry: true))
+        }
+    }
+
+    @Test("Only a fresh Play can undo a pause during queue replacement, even after repeated failures")
+    func mostRecentCommandWinsDuringReplacement() {
+        var intent = AppleMusicQueueRebuildPolicy.EditIntent(
+            nativeIsPlaying: true, pausedByUser: false, interrupted: false)
+        var policy = AppleMusicQueueRebuildPolicy()
+        for attempt in 0..<AppleMusicQueueRebuildPolicy.maximumAutomaticRebuilds {
+            let result = policy.decide(
+                requestID: UUID(), errorDomain: playerDomain, trigger: intent.trigger, at: Double(attempt))
+            #expect(result == .rebuildNow)
+        }
+        let request = UUID()
+        intent.pause()
+        #expect(!intent.shouldPlay)
+        intent.requestPlay()
+        #expect(intent.shouldPlay)
+        let resume = policy.decide(requestID: request, errorDomain: playerDomain, trigger: intent.trigger, at: 12)
+        #expect(resume == .rebuildNow)
+        intent.pause()
+        let lateError = policy.decide(requestID: request, errorDomain: playerDomain, trigger: intent.trigger, at: 13)
+        #expect(lateError == .rebuildOnNextPlay)
+        #expect(!intent.shouldPlay)
+    }
+
+    @Test("A repeated player error 6 gets one retry, then replaces the failed queue on Play")
+    @MainActor
+    func repeatedResumeFailureLeavesTheBrokenQueue() async {
+        let error6 = NSError(domain: playerDomain, code: 6)
+        var calls: [String] = []
+        var policy = AppleMusicQueueRebuildPolicy()
+        let request = UUID()
+        do {
+            try await AppleMusicQueueRecoveryPolicy.resumePlayback(
+                hasCurrentEntry: true, canContinue: { true }, isPlaying: { false },
+                play: { calls.append("play"); throw error6 },
+                prepare: { calls.append("prepare") }, restorePosition: { calls.append("restore") },
+                onRetry: { _ in }, waitBeforeRetry: {})
+            Issue.record("A failed resume cannot report success")
+        } catch {
+            let decision = policy.decide(
+                requestID: request, errorDomain: (error as NSError).domain, trigger: .resume, at: 1)
+            #expect(decision == .rebuildNow)
+        }
+        #expect(calls == ["play", "prepare", "restore", "play"])
+        #expect(!policy.resumesInPlace(requestID: request, hasCurrentEntry: true))
+        #expect(policy.resumesInPlace(requestID: UUID(), hasCurrentEntry: true))
+    }
+
     @Test("A failed edit while playing rebuilds at once and the lost queue is not resumed in place")
     func rebuildsPlayingQueueAtOnce() {
         var policy = AppleMusicQueueRebuildPolicy()

@@ -7,6 +7,16 @@ import Foundation
 /// with a frozen clock. Callers therefore retain the furthest observed time and
 /// use a short stall watchdog near the reported duration.
 public enum AppleMusicPlaybackEndPolicy {
+    /// MusicKit may mint a fresh native entry for the same song at teardown.
+    /// Only a different occurrence or resolved song can own a new paused clock.
+    public static func changedTrack(
+        previousEntry: UUID?, currentEntry: UUID?, previousSong: String?, currentSong: String?
+    ) -> Bool {
+        if let previousEntry, let currentEntry { return previousEntry != currentEntry }
+        guard let previousSong, let currentSong else { return false }
+        return previousSong != currentSong
+    }
+
     public static func isNearEnd(
         duration: TimeInterval,
         playbackTime: TimeInterval,
@@ -33,7 +43,9 @@ public enum AppleMusicPlaybackEndPolicy {
         hasCurrentEntry: Bool,
         duration: TimeInterval = 0
     ) -> Bool {
-        guard furthestObservedTime > 5 else { return false }
+        guard furthestObservedTime > 5 || (furthestObservedTime > 0 && isNearEnd(
+            duration: duration, playbackTime: 0, furthestObservedTime: furthestObservedTime
+        )) else { return false }
         if duration.isFinite, duration > 0,
            furthestObservedTime < duration - max(20, duration * 0.1) {
             return false
@@ -49,13 +61,14 @@ public enum AppleMusicPlaybackEndPolicy {
         isPlaybackInterrupted: Bool,
         isNearEnd: Bool,
         clockResetAfterPlayback: Bool = false,
+        reachedDuration: Bool = false,
         stalledNearEndSampleCount: Int,
         stallSampleThreshold: Int
     ) -> Bool {
-        guard hasObservedActivePlayback else { return false }
-        if isPlaybackInterrupted { return false }
+        guard hasObservedActivePlayback, !isPlaybackInterrupted, !wasPausedByUser else { return false }
         if isStopped { return true }
-        if isPaused && !wasPausedByUser && (isNearEnd || clockResetAfterPlayback) { return true }
+        // A lock-screen pause holds its clock even inside the near-end window.
+        if isPaused { return clockResetAfterPlayback || reachedDuration }
         return isNearEnd
             && stallSampleThreshold > 0
             && stalledNearEndSampleCount >= stallSampleThreshold

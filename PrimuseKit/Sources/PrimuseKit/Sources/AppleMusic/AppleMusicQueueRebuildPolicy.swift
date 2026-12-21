@@ -25,6 +25,21 @@ public struct AppleMusicQueueRebuildPolicy: Equatable, Sendable {
         case resume
     }
 
+    /// Replacing the native queue temporarily stops its clock. Take the intent
+    /// from the transport before replacement, then only accept explicit changes.
+    public struct EditIntent: Equatable, Sendable {
+        public private(set) var trigger: Trigger
+
+        public init(nativeIsPlaying: Bool, pausedByUser: Bool, interrupted: Bool) {
+            trigger = .queueEdit(wasPlaying: nativeIsPlaying && !pausedByUser && !interrupted)
+        }
+
+        public var shouldPlay: Bool { trigger != .queueEdit(wasPlaying: false) }
+
+        public mutating func pause() { trigger = .queueEdit(wasPlaying: false) }
+        public mutating func requestPlay() { trigger = .resume }
+    }
+
     public enum Decision: Equatable, Sendable {
         case keepErrorPath
         case rebuildNow

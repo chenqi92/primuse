@@ -819,25 +819,33 @@ struct AppleMusicPlaybackSourceResolverTests {
 
 @Suite("Apple Music playback-end policy")
 struct AppleMusicPlaybackEndPolicyTests {
-    @Test("A paused track still ends when MusicKit resets its current time")
-    func recognizesPausedEndAfterTimeReset() {
-        let nearEnd = AppleMusicPlaybackEndPolicy.isNearEnd(
-            duration: 240,
-            playbackTime: 0,
-            furthestObservedTime: 238.5
-        )
+    @Test("A new paused occurrence drops the previous clock, native teardown keeps it")
+    func differentiatesEntryChangeFromTeardown() {
+        let first = UUID()
+        #expect(AppleMusicPlaybackEndPolicy.changedTrack(
+            previousEntry: first, currentEntry: UUID(), previousSong: "same", currentSong: "same"))
+        #expect(AppleMusicPlaybackEndPolicy.changedTrack(
+            previousEntry: first, currentEntry: nil, previousSong: "a", currentSong: "b"))
+        #expect(!AppleMusicPlaybackEndPolicy.changedTrack(
+            previousEntry: first, currentEntry: nil, previousSong: "a", currentSong: nil))
+        #expect(!AppleMusicPlaybackEndPolicy.changedTrack(
+            previousEntry: first, currentEntry: first, previousSong: "library", currentSong: "catalog"))
+    }
 
-        #expect(nearEnd)
+    @Test("A paused track still ends when MusicKit resets its clock, including short tracks",
+          arguments: [3.0, 240.0])
+    func recognizesPausedEndAfterTimeReset(duration: Double) {
+        let reset = AppleMusicPlaybackEndPolicy.clockResetAfterPlayback(
+            playbackTime: 0, furthestObservedTime: duration - 0.25, hasCurrentEntry: true, duration: duration)
         #expect(AppleMusicPlaybackEndPolicy.shouldAdvance(
-            hasObservedActivePlayback: true,
-            isStopped: false,
-            isPaused: true,
-            wasPausedByUser: false,
-            isPlaybackInterrupted: false,
-            isNearEnd: nearEnd,
-            stalledNearEndSampleCount: 0,
-            stallSampleThreshold: 6
+            hasObservedActivePlayback: true, isStopped: false, isPaused: true, wasPausedByUser: false,
+            isPlaybackInterrupted: false, isNearEnd: true, clockResetAfterPlayback: reset,
+            stalledNearEndSampleCount: 0, stallSampleThreshold: 6
         ))
+        #expect(AppleMusicPlaybackEndPolicy.shouldAdvance(
+            hasObservedActivePlayback: true, isStopped: false, isPaused: true, wasPausedByUser: false,
+            isPlaybackInterrupted: false, isNearEnd: true, reachedDuration: true,
+            stalledNearEndSampleCount: 0, stallSampleThreshold: 6))
     }
 
     @Test("A frozen playing clock eventually advances")
@@ -871,23 +879,13 @@ struct AppleMusicPlaybackEndPolicyTests {
         ))
     }
 
-    @Test("User pauses and non-terminal stalls never advance")
-    func rejectsManualPauseAndEarlyStall() {
+    @Test("An app or lock-screen pause with a held clock never advances", arguments: [true, false])
+    func rejectsManualPauseAndEarlyStall(pausedByApp: Bool) {
         #expect(!AppleMusicPlaybackEndPolicy.shouldAdvance(
-            hasObservedActivePlayback: true,
-            isStopped: false,
-            isPaused: true,
-            wasPausedByUser: true,
-            isPlaybackInterrupted: false,
-            isNearEnd: true,
-            stalledNearEndSampleCount: 0,
-            stallSampleThreshold: 6
+            hasObservedActivePlayback: true, isStopped: false, isPaused: true, wasPausedByUser: pausedByApp,
+            isPlaybackInterrupted: false, isNearEnd: true, stalledNearEndSampleCount: 6, stallSampleThreshold: 6
         ))
-        #expect(!AppleMusicPlaybackEndPolicy.isNearEnd(
-            duration: 180,
-            playbackTime: 120,
-            furthestObservedTime: 120
-        ))
+        #expect(!AppleMusicPlaybackEndPolicy.isNearEnd(duration: 180, playbackTime: 120, furthestObservedTime: 120))
     }
 
     @Test("An audio-session interruption never advances near the end")
