@@ -73,10 +73,10 @@ Primuse/Views/Components/SongRowView.swift	2775
 Primuse/Views/Components/StoredCoverArtView.swift	2281
 Primuse/Views/ContentView.swift	4021
 Primuse/Views/Home/HomeFoldersSection.swift	2377
-Primuse/Views/Home/HomeForYouSection.swift	1024
+Primuse/Views/Home/HomeForYouSection.swift	1021
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
 Primuse/Views/Home/HomeListeningSpaces.swift	1281
-Primuse/Views/Home/HomeStartListeningSection.swift	1563
+Primuse/Views/Home/HomeStartListeningSection.swift	1560
 Primuse/Views/Home/HomeView.swift	5268
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1625

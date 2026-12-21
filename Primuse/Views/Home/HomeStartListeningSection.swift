@@ -75,7 +75,6 @@ struct StartListeningShelf: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsAllIntents = false
-    @Environment(\.homeSectionNavigation) private var sectionNavigation
     @State private var songsIntent: ListeningIntent?
     @State private var sceneEditor: ListeningSceneEditorRequest?
     /// 点下去到队列装好之间,那张卡片转个圈。
@@ -125,9 +124,10 @@ struct StartListeningShelf: View {
         #if DEBUG
         .task { await openDebugPageIfRequested() }
         #endif
-        // 惰性容器里的跳转由外层承接，歌单等其他入口就地推页。
-        .if(onOpenAll == nil && sectionNavigation == nil) { view in view.navigationDestination(isPresented: $showsAllIntents) { ListeningIntentsPage() } }
-        .if(onOpenSongs == nil && sectionNavigation == nil) { view in view.navigationDestination(item: $songsIntent) { ListeningIntentSongsView(intent: $0) } }
+        // 只在走导航栈推页时挂:Mac 首页交了 onOpenAll / onOpenSongs、由外层换整页,区块又在惰性容器里,
+        // 照挂的话用不上的 navigationDestination 每次进「全部」再回来都被重新声明一遍(系统报惰性容器里的路由)。
+        .if(onOpenAll == nil) { view in view.navigationDestination(isPresented: $showsAllIntents) { ListeningIntentsPage() } }
+        .if(onOpenSongs == nil) { view in view.navigationDestination(item: $songsIntent) { ListeningIntentSongsView(intent: $0) } }
         .sheet(item: $sceneEditor, onDismiss: { service.refresh(library: library) }) { request in
             request.editor
         }
@@ -390,11 +390,11 @@ struct StartListeningShelf: View {
     }
 
     private func openAll() {
-        if let onOpenAll { onOpenAll() } else { (sectionNavigation?.allIntents ?? $showsAllIntents).wrappedValue = true }
+        if let onOpenAll { onOpenAll() } else { showsAllIntents = true }
     }
 
     private func openSongs(_ intent: ListeningIntent) {
-        if let onOpenSongs { onOpenSongs(intent) } else { (sectionNavigation?.songs ?? $songsIntent).wrappedValue = intent }
+        if let onOpenSongs { onOpenSongs(intent) } else { songsIntent = intent }
     }
 
     private func start(_ intent: ListeningIntent) {

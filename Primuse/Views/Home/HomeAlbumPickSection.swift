@@ -17,7 +17,6 @@ struct HomeAlbumPickSection: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.pmHeightClass) private var heightClass
     @State private var openedAlbum: Album?
-    @Environment(\.homeSectionNavigation) private var sectionNavigation
 
     private var service: AlbumRecommendationService { .shared }
 
@@ -63,7 +62,7 @@ struct HomeAlbumPickSection: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { service.refresh(library: library) }
         }
-        .homeSectionAlbumDestination($openedAlbum, parent: sectionNavigation)
+        .homeAlbumDestination($openedAlbum)
     }
 
     private func header(_ moment: ListeningMoment, showsAnotherBatch: Bool, canShowAnotherBatch: Bool) -> some View {
@@ -241,7 +240,7 @@ struct HomeAlbumPickSection: View {
             Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
-            (sectionNavigation?.album ?? $openedAlbum).wrappedValue = album
+            openedAlbum = album
         } label: {
             Label("go_to_album", systemImage: "square.stack")
         }
@@ -276,5 +275,14 @@ struct HomeAlbumPickSection: View {
         #else
         Color(nsColor: .controlBackgroundColor)
         #endif
+    }
+}
+
+extension View {
+    /// 首页区块里「去专辑」推进来的专辑页，从卡片放大过去。区块直接排在首页里，挂在区块自己身上就行。
+    func homeAlbumDestination(_ album: Binding<Album?>) -> some View {
+        navigationDestination(item: album) { value in
+            AlbumDetailView(album: value).mediaZoomDestination(.album, id: value.id)
+        }
     }
 }

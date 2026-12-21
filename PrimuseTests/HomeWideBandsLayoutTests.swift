@@ -19,56 +19,6 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testPhoneSectionsSkipEmptyRowsAndKeepSpacingBetweenVisibleBlocks() async throws {
-        let probe = BandsProbe()
-        let blocks = [
-            BandsBlock(section: .startListening, height: 100, isFull: nil),
-            BandsBlock(section: .albumPick, height: 0, isFull: nil),
-            BandsBlock(section: .radio, height: 80, isFull: nil),
-        ]
-        try await host(ScrollView {
-            HomePhoneSections(sections: blocks.map(\.section)) { section in
-                if let block = blocks.first(where: { $0.section == section }) {
-                    BandsBlockView(block: block, probe: probe)
-                }
-            }
-            .coordinateSpace(.named("home.wideBands.test"))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { probe.containerHeight = $0 }
-        })
-        XCTAssertEqual(probe.frames["startListening"]?.minY, 0)
-        XCTAssertEqual(probe.frames["radio"]?.minY, 124)
-        XCTAssertEqual(probe.containerHeight, 204)
-    }
-
-    func testPhoneSectionCanOpenAndReturnFromAllIntents() async throws {
-        let probe = BandsProbe()
-        let services = AppServices.shared
-        try await host(NavigationStack {
-            ScrollView {
-                HomePhoneSections(sections: [.startListening]) { _ in
-                    PhoneSectionLink(probe: probe)
-                }
-            }
-        }
-        .environment(services.musicLibrary)
-        .environment(services.playerService)
-        .environment(services.sourceManager))
-        func navigation(in controller: UIViewController) -> UINavigationController? {
-            if let nav = controller as? UINavigationController { return nav }
-            return controller.children.lazy.compactMap { navigation(in: $0) }.first
-        }
-        let root = try XCTUnwrap(window?.rootViewController)
-        let nav = try XCTUnwrap(navigation(in: root))
-        let depth = nav.viewControllers.count
-        let routes = try XCTUnwrap(probe.routes)
-        routes.allIntents.wrappedValue = true
-        try await Task.sleep(for: .milliseconds(750))
-        XCTAssertEqual(nav.viewControllers.count, depth + 1)
-        routes.allIntents.wrappedValue = false
-        try await Task.sleep(for: .milliseconds(650))
-        XCTAssertEqual(nav.viewControllers.count, depth)
-    }
-
     func testStagedHomeSectionsStackFullRowsAndPairHalfRuns() async throws {
         let probe = BandsProbe()
         try await host(StagedBandsHarness(probe: probe, blocks: [
@@ -99,6 +49,16 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         XCTAssertEqual(probe.frames["albumPick"], CGRect(x: 0, y: 110, width: 1000, height: 50))
         XCTAssertEqual(probe.frames["radio"], CGRect(x: 0, y: 170, width: 1000, height: 70))
         XCTAssertEqual(probe.containerHeight, 240)
+    }
+
+    /// 手机首页的区块一次建好，视口下面的也建。区块要等数据到了才有高度，放进惰性列表就会滑出即拆、滑回再建，
+    /// 高度来回变：构建 151 这样做以后，iOS 27.2、27.3 真机上首页一滑就反复重排，界面卡死、放着的歌断音。
+    func testPhoneHomeBuildsSectionsBelowTheViewportUpFront() async throws {
+        let probe = BandsProbe()
+        let blocks = HomeSectionKind.allCases.prefix(8).map { BandsBlock(section: $0, height: 400, isFull: nil) }
+        try await host(PhoneStagedHarness(probe: probe, blocks: blocks), size: CGSize(width: 390, height: 844))
+        XCTAssertEqual(Set(probe.frames.keys), Set(blocks.map(\.id)), "视口下面的区块也要建出来")
+        XCTAssertEqual(probe.frames[blocks[7].id]?.minY, 7 * (400 + 24))
     }
 
     func testMarksOutsideEachBlockViewAreRead() async throws {
@@ -196,10 +156,10 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         XCTAssertEqual(StartListeningShelf.Arrangement.home(.decode(layout.encoded()), isCompactHeight: false), .carousel(rows: 2, limit: 11))
     }
 
-    private func host(_ view: some View) async throws {
+    private func host(_ view: some View, size: CGSize = CGSize(width: 1000, height: 1400)) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 1000, height: 1400)
+        window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = UIHostingController(rootView: view)
         window.isHidden = false
         self.window = window
@@ -213,16 +173,6 @@ final class HomeWideBandsLayoutTests: XCTestCase {
 private final class BandsProbe {
     var frames: [String: CGRect] = [:]
     var containerHeight: CGFloat = 0
-    @ObservationIgnored var routes: HomeSectionNavigation?
-}
-
-private struct PhoneSectionLink: View {
-    let probe: BandsProbe
-    @Environment(\.homeSectionNavigation) private var routes
-
-    var body: some View {
-        Color.blue.frame(height: 100).onAppear { probe.routes = routes }
-    }
 }
 
 /// 同一组内容同时放入首页和单栏编辑框。排行没内容时仍有编辑条，不能算作半栏邻居。
@@ -313,6 +263,29 @@ private struct StagedBandsHarness: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// 手机首页的写法:滚动视图里真实的 `HomeStagedSections`,单栏、开着分批建。
+private struct PhoneStagedHarness: View {
+    let probe: BandsProbe
+    let blocks: [BandsBlock]
+
+    var body: some View {
+        ScrollView {
+            HomeStagedSections(
+                layout: AnyLayout(HomeSingleColumnSectionsLayout(spacing: 24)),
+                sections: blocks.map(\.section),
+                staging: HomeFaceStaging.Context(
+                    face: "home.phone.test", scrollOffset: 0, viewportHeight: 844, canvasWidth: 390, isEnabled: true
+                )
+            ) { section in
+                if let block = blocks.first(where: { $0.section == section }) {
+                    BandsBlockView(block: block, probe: probe)
+                }
+            }
+            .coordinateSpace(.named("home.wideBands.test"))
+        }
     }
 }
 
