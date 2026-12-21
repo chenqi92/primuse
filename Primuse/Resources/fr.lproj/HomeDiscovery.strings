@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automatique";
 "home_wide_arrangement_fullWidth" = "Tout en pleine largeur";
 "home_wide_arrangement_twoColumns" = "Tout sur deux colonnes";
-"home_wide_arrangement_footer" = "S’applique aux grands écrans (iPad en paysage, iPhone Duo déplié à l’horizontale, fenêtres Mac larges). « Automatique » étend les rangées défilantes sur toute la largeur et place listes et grilles côte à côte ; chaque bloc peut passer en rangée entière ou en demi-largeur dans Réorganiser.";
+"home_wide_arrangement_footer" = "S’applique aux grands écrans (iPad en paysage, iPhone Duo déplié à l’horizontale, fenêtres Mac larges). « Automatique » étend les rangées défilantes et « Écouter maintenant » sur toute la largeur et place listes et grilles côte à côte ; chaque bloc peut passer en rangée entière ou en demi-largeur dans Réorganiser.";
 "home_wide_span_label" = "Largeur sur grand écran";
 "home_wide_span_automatic" = "Selon la disposition";
 "home_wide_span_full" = "Rangée entière";

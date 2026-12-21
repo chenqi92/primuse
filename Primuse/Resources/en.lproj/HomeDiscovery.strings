@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automatic";
 "home_wide_arrangement_fullWidth" = "Full-Width Rows";
 "home_wide_arrangement_twoColumns" = "Two Columns";
-"home_wide_arrangement_footer" = "Applies on wide screens (iPad in landscape, iPhone Duo unfolded sideways, wide Mac windows). Automatic lets scrolling rows span the full width and places lists and grids side by side; set any block to a full row or half width in Arrange.";
+"home_wide_arrangement_footer" = "Applies on wide screens (iPad in landscape, iPhone Duo unfolded sideways, wide Mac windows). Automatic lets scrolling rows and Start Listening span the full width and places lists and grids side by side; set any block to a full row or half width in Arrange.";
 "home_wide_span_label" = "Width on Wide Screens";
 "home_wide_span_automatic" = "Follow Layout";
 "home_wide_span_full" = "Full Row";

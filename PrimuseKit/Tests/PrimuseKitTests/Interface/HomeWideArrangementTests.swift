@@ -36,6 +36,8 @@ struct HomeWideArrangementTests {
         #expect(!HomeWideArrangementPolicy.prefersFullWidth(.recentlyAdded, style: .grid))
         #expect(HomeWideArrangementPolicy.prefersFullWidth(.radio, style: .list))
         #expect(HomeWideArrangementPolicy.prefersFullWidth(.continueSpaces, style: .list))
+        #expect(HomeWideArrangementPolicy.prefersFullWidth(.startListening, style: .grid))
+        #expect(HomeWideArrangementPolicy.prefersFullWidth(.startListening, style: .carousel))
         #expect(!HomeWideArrangementPolicy.prefersFullWidth(.stats, style: .carousel))
 
         var overrides = HomeWideSpanOverrides()

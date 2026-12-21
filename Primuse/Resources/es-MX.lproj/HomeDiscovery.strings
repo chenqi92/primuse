@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automático";
 "home_wide_arrangement_fullWidth" = "Todo a ancho completo";
 "home_wide_arrangement_twoColumns" = "Todo en dos columnas";
-"home_wide_arrangement_footer" = "Se aplica en pantallas anchas (iPad en horizontal, iPhone Duo abierto en horizontal, ventanas anchas de Mac). «Automático» extiende las filas deslizables a todo el ancho y coloca listas y cuadrículas lado a lado; en Reordenar puedes poner cualquier bloque en fila completa o medio ancho.";
+"home_wide_arrangement_footer" = "Se aplica en pantallas anchas (iPad en horizontal, iPhone Duo abierto en horizontal, ventanas anchas de Mac). «Automático» extiende las filas deslizables y «Empezar a escuchar» a todo el ancho y coloca listas y cuadrículas lado a lado; en Reordenar puedes poner cualquier bloque en fila completa o medio ancho.";
 "home_wide_span_label" = "Ancho en pantallas anchas";
 "home_wide_span_automatic" = "Según el diseño";
 "home_wide_span_full" = "Fila completa";

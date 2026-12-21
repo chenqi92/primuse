@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "自動";
 "home_wide_arrangement_fullWidth" = "すべて全幅";
 "home_wide_arrangement_twoColumns" = "すべて2列";
-"home_wide_arrangement_footer" = "ワイド画面で有効です（横向きの iPad、横に開いた iPhone Duo、幅の広い Mac ウインドウ）。「自動」では横スクロールのブロックを全幅に、リストやグリッドは2つずつ横に並べます。ブロックごとに「並べ替え」で全幅か半幅を指定することもできます。";
+"home_wide_arrangement_footer" = "ワイド画面で有効です（横向きの iPad、横に開いた iPhone Duo、幅の広い Mac ウインドウ）。「自動」では横スクロールのブロックと「聴きはじめる」を全幅に、リストやグリッドは2つずつ横に並べます。ブロックごとに「並べ替え」で全幅か半幅を指定することもできます。";
 "home_wide_span_label" = "ワイド画面での幅";
 "home_wide_span_automatic" = "レイアウトに合わせる";
 "home_wide_span_full" = "全幅";

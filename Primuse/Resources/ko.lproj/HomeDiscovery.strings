@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "자동";
 "home_wide_arrangement_fullWidth" = "모두 전체 너비";
 "home_wide_arrangement_twoColumns" = "모두 2열";
-"home_wide_arrangement_footer" = "와이드 화면에서 적용됩니다(가로 방향 iPad, 펼쳐서 가로로 든 iPhone Duo, 넓은 Mac 창). 자동은 가로로 넘기는 블록을 전체 너비로, 목록과 격자 블록은 두 개씩 나란히 놓습니다. 블록마다 ‘순서 조정’에서 전체 너비나 절반 너비로 지정할 수도 있습니다.";
+"home_wide_arrangement_footer" = "와이드 화면에서 적용됩니다(가로 방향 iPad, 펼쳐서 가로로 든 iPhone Duo, 넓은 Mac 창). 자동은 가로로 넘기는 블록과 ‘바로 듣기’를 전체 너비로, 목록과 격자 블록은 두 개씩 나란히 놓습니다. 블록마다 ‘순서 조정’에서 전체 너비나 절반 너비로 지정할 수도 있습니다.";
 "home_wide_span_label" = "와이드 화면 너비";
 "home_wide_span_automatic" = "레이아웃 따름";
 "home_wide_span_full" = "전체 너비";

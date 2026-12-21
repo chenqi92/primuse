@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Otomatik";
 "home_wide_arrangement_fullWidth" = "Tümü Tam Genişlikte";
 "home_wide_arrangement_twoColumns" = "Tümü İki Sütunda";
-"home_wide_arrangement_footer" = "Geniş ekranlarda geçerlidir (yatay iPad, açılıp yatay tutulan iPhone Duo, geniş Mac pencereleri). “Otomatik” kaydırılan sıraları tam genişliğe yayar, listeleri ve ızgaraları yan yana koyar; Sırala bölümünde her bloğu tam satır veya yarım genişlik yapabilirsiniz.";
+"home_wide_arrangement_footer" = "Geniş ekranlarda geçerlidir (yatay iPad, açılıp yatay tutulan iPhone Duo, geniş Mac pencereleri). “Otomatik” kaydırılan sıraları ve “Dinlemeye başla” bölümünü tam genişliğe yayar, listeleri ve ızgaraları yan yana koyar; Sırala bölümünde her bloğu tam satır veya yarım genişlik yapabilirsiniz.";
 "home_wide_span_label" = "Geniş Ekranda Genişlik";
 "home_wide_span_automatic" = "Düzene Uy";
 "home_wide_span_full" = "Tam Satır";

@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automático";
 "home_wide_arrangement_fullWidth" = "Tudo em largura total";
 "home_wide_arrangement_twoColumns" = "Tudo em duas colunas";
-"home_wide_arrangement_footer" = "Vale em telas largas (iPad na horizontal, iPhone Duo aberto na horizontal, janelas largas do Mac). “Automático” estende as fileiras roláveis por toda a largura e coloca listas e grades lado a lado; em Reordenar você pode deixar qualquer bloco em fileira inteira ou meia largura.";
+"home_wide_arrangement_footer" = "Vale em telas largas (iPad na horizontal, iPhone Duo aberto na horizontal, janelas largas do Mac). “Automático” estende as fileiras roláveis e “Começar a ouvir” por toda a largura e coloca listas e grades lado a lado; em Reordenar você pode deixar qualquer bloco em fileira inteira ou meia largura.";
 "home_wide_span_label" = "Largura em telas largas";
 "home_wide_span_automatic" = "Seguir o layout";
 "home_wide_span_full" = "Fileira inteira";

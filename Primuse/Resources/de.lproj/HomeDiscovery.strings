@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automatisch";
 "home_wide_arrangement_fullWidth" = "Alles in voller Breite";
 "home_wide_arrangement_twoColumns" = "Alles zweispaltig";
-"home_wide_arrangement_footer" = "Gilt auf breiten Bildschirmen (iPad im Querformat, aufgeklapptes iPhone Duo quer, breite Mac-Fenster). „Automatisch“ zieht scrollende Reihen über die volle Breite und stellt Listen und Raster nebeneinander; jeden Bereich kannst du unter „Anordnen“ auf volle oder halbe Breite stellen.";
+"home_wide_arrangement_footer" = "Gilt auf breiten Bildschirmen (iPad im Querformat, aufgeklapptes iPhone Duo quer, breite Mac-Fenster). „Automatisch“ zieht scrollende Reihen und „Jetzt hören“ über die volle Breite und stellt Listen und Raster nebeneinander; jeden Bereich kannst du unter „Anordnen“ auf volle oder halbe Breite stellen.";
 "home_wide_span_label" = "Breite auf großen Bildschirmen";
 "home_wide_span_automatic" = "Wie das Layout";
 "home_wide_span_full" = "Volle Breite";

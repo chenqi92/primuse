@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "自動";
 "home_wide_arrangement_fullWidth" = "全部整列";
 "home_wide_arrangement_twoColumns" = "全部兩欄";
-"home_wide_arrangement_footer" = "在寬螢幕上生效（iPad 橫向、iPhone Duo 展開橫握、Mac 寬視窗）。「自動」讓橫向滑動的區塊鋪滿整列，清單、網格這類區塊兩兩並排；單一區塊也能在「調整順序」裡改成整列或半欄。";
+"home_wide_arrangement_footer" = "在寬螢幕上生效（iPad 橫向、iPhone Duo 展開橫握、Mac 寬視窗）。「自動」讓橫向滑動的區塊和「開始聽」鋪滿整列，清單、網格這類區塊兩兩並排；單一區塊也能在「調整順序」裡改成整列或半欄。";
 "home_wide_span_label" = "寬螢幕占位";
 "home_wide_span_automatic" = "跟隨方案";
 "home_wide_span_full" = "整列";

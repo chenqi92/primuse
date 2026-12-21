@@ -160,7 +160,7 @@
 "home_wide_arrangement_automatic" = "Automatycznie";
 "home_wide_arrangement_fullWidth" = "Wszystko na całą szerokość";
 "home_wide_arrangement_twoColumns" = "Wszystko w dwóch kolumnach";
-"home_wide_arrangement_footer" = "Działa na szerokich ekranach (iPad w poziomie, rozłożony iPhone Duo trzymany poziomo, szerokie okna Maca). „Automatycznie” rozciąga przewijane rzędy na całą szerokość, a listy i siatki stawia obok siebie; w sekcji Kolejność każdą sekcję możesz ustawić na cały rząd albo pół szerokości.";
+"home_wide_arrangement_footer" = "Działa na szerokich ekranach (iPad w poziomie, rozłożony iPhone Duo trzymany poziomo, szerokie okna Maca). „Automatycznie” rozciąga przewijane rzędy i „Zacznij słuchać” na całą szerokość, a listy i siatki stawia obok siebie; w sekcji Kolejność każdą sekcję możesz ustawić na cały rząd albo pół szerokości.";
 "home_wide_span_label" = "Szerokość na szerokim ekranie";
 "home_wide_span_automatic" = "Jak w układzie";
 "home_wide_span_full" = "Cały rząd";

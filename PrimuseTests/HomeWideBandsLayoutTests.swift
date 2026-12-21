@@ -185,7 +185,11 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         layout.setStyle(.grid, for: .startListening)
         layout = .decode(layout.encoded())
         XCTAssertEqual(StartListeningShelf.Arrangement.home(layout, isCompactHeight: false), .grid(limit: 11, narrowColumns: 3))
-        XCTAssertTrue(preview(.automatic, .automatic).followsPickedColumns)
+        // 网格默认也占整行，与预览一样；改成半栏或「全部两栏」时才按半栏宽度给列数。
+        XCTAssertEqual(preview(.automatic, .automatic).margin, 0)
+        XCTAssertFalse(preview(.automatic, .automatic).followsPickedColumns)
+        XCTAssertTrue(preview(.automatic, .half).followsPickedColumns)
+        XCTAssertTrue(preview(.twoColumns, .automatic).followsPickedColumns)
         XCTAssertFalse(preview(.twoColumns, .full).followsPickedColumns)
         XCTAssertFalse(preview(.fullWidth, .automatic).followsPickedColumns)
         layout.setStyle(.carousel, for: .startListening)

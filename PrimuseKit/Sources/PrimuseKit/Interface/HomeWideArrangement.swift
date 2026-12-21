@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 默认首页存一份(`storageKey`),每套自由排版方案各存一份。窄画布(手机、竖着拿)始终单栏,这里的设置不起作用。
 public enum HomeWideArrangement: String, Codable, CaseIterable, Identifiable, Sendable {
-    /// 横着滑的区块(横排、轮播、焦点大卡)占整行,一眼铺满屏宽;列表、网格、卡片这类纵向区块相邻的两两并排。
+    /// 横着滑的区块(横排、轮播、焦点大卡)和「开始听」占整行,一眼铺满屏宽;列表、网格、卡片这类纵向区块相邻的两两并排。
     case automatic
     /// 每块都占整行。
     case fullWidth
@@ -135,15 +135,16 @@ public enum HomeWideArrangementPolicy {
     }
 
     /// 默认首页的区块哪些是横着滑的:选了横排的,以及只有横排一种样子的那几块(接着听、电台、书、播客、情景推荐专辑)。
-    /// 统计是一张固定卡片,放半栏正好。
+    /// 「开始听」网格也占整行:整行时「接着上次」是左边的大卡、小块排在右边,半栏只能排成一条加两列小块,
+    /// 旁边那栏短时还会空出半屏(MSG-160、MSG-173)。统计是一张固定卡片,放半栏正好。
     public static func prefersFullWidth(_ section: HomeSectionKind, style: HomeSectionLayoutStyle) -> Bool {
         switch section {
         case .stats:
             return false
-        case .continueSpaces, .albumPick, .radio, .booksInProgress, .audiobooks, .podcasts:
+        case .continueSpaces, .albumPick, .radio, .booksInProgress, .audiobooks, .podcasts, .startListening:
             return true
         case .continueListening, .forYou, .playlists, .topArtists, .recentlyAdded, .recentlyAddedSongs,
-             .musicVideos, .quickAccess, .folders, .listeningRanking, .startListening:
+             .musicVideos, .quickAccess, .folders, .listeningRanking:
             return style == .carousel
         }
     }
