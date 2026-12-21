@@ -5,6 +5,7 @@ import XCTest
 
 /// 歌曲行设置:没动过时和原来一样;每一项各存一个键、互不牵连;收起的操作只从整行尾部的 ⋯ 里拿掉,
 /// 长按菜单与单独摆的 ⋯ 一项不少;歌单页的 ⋯ 在多选、调整顺序时让开。
+/// 和行号、横滑一样设置搜索里找得到、随 iCloud 与设置备份走;同步、恢复写进来的值不用重开 App 就生效。
 @MainActor
 final class SongRowPreferencesTests: XCTestCase {
     private static let keys = [
@@ -40,6 +41,26 @@ final class SongRowPreferencesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(defaults)
+    }
+
+    /// 给异步的用例:测完清掉。`syncsSettings` 打开 iCloud 总开关与设置这一路。
+    private func makeDefaults(syncsSettings: Bool = false) throws -> UserDefaults {
+        let suite = "SongRowPreferencesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        if syncsSettings {
+            defaults.set(true, forKey: CloudSyncChannel.masterDefaultsKey)
+            defaults.set(true, forKey: CloudSyncChannel.settings.defaultsKey)
+        }
+        return defaults
+    }
+
+    /// 变更通知在写的那条线程上送达;等一小会儿,不靠它一定同步。
+    private func eventually(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<100 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), file: file, line: line)
     }
 
     func testUntouchedSettingsKeepTodaysRowsAndMenus() throws {
@@ -216,4 +237,162 @@ final class SongRowPreferencesTests: XCTestCase {
         shared.showsActionButtonInPlaylists = false
         XCTAssertFalse(SongRowPreferences.showsPlaylistActionButton())
     }
+
+    /// 设置搜索里找得到这几行,点进去落在「资料库」页它们自己那一行上(锚点就是 id,和行上的一样);
+    /// 和横滑一样只有 iPhone、iPad 有,Mac 不读这些设置。
+    func testSongRowSettingsAreSearchableOnTheLibraryPage() throws {
+        let queries: [String: [String]] = [
+            "library.songRowShowsSource": ["音乐源", "来源", "music source"],
+            "library.songRowShowsDislikeIcon": ["不喜欢", "thumbs down"],
+            "library.songRowPlaylistMoreButton": ["智能歌单", "三个点", "more button"],
+            "library.songRowMoreButtonStyle": [
+                "竖排", "orientation",
+                Bundle.main.localizedString(forKey: "library_song_row_more_button_vertical", value: nil, table: nil),
+            ],
+            "library.songRowMenuActions": [
+                "菜单", "收起", "song menu",
+                Bundle.main.localizedString(forKey: "similar_songs", value: nil, table: nil),
+            ],
+        ]
+        for (id, terms) in queries {
+            let definition = try XCTUnwrap(SettingsCatalog.byID[id], id)
+            XCTAssertEqual(definition.iosPage, .libraryDisplay, id)
+            XCTAssertNil(definition.macPage, id)
+            XCTAssertEqual(definition.anchorID, id)
+            for term in terms + [definition.title] {
+                XCTAssertTrue(SettingsCatalog.search(term).contains { $0.id == id }, "\(id) \(term)")
+            }
+        }
+        // 搜「歌曲行」一次列出这一节里管行样子的几项。
+        let rowResults = Set(SettingsCatalog.search("歌曲行").map(\.id))
+        XCTAssertTrue(rowResults.isSuperset(of: queries.keys), "\(rowResults)")
+    }
+
+    /// 和行号、横滑一样随 iCloud 键值同步与设置备份走。
+    func testSongRowSettingsTravelWithICloudAndSettingsBackup() {
+        let synced = Set(InterfaceLayoutSync.keys)
+        XCTAssertTrue(synced.contains(LibraryRowNumberPreferences.storageKey))
+        XCTAssertTrue(synced.contains(SongRowSwipePolicy.enabledKey))
+        for key in Self.keys {
+            XCTAssertTrue(synced.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+        }
+        XCTAssertEqual(synced.count, InterfaceLayoutSync.keys.count)
+    }
+
+    /// iCloud 拉下来、恢复备份时值直接写进 UserDefaults,不经过这一份:已经在用的这一份跟上,只动变了的那几项,
+    /// 不顺手写别的键;跟上之后在设置里改照样存下来。
+    func testValuesWrittenElsewhereTakeEffectWithoutRestart() async throws {
+        let defaults = try makeDefaults()
+        let preferences = SongRowPreferences(defaults: defaults)
+
+        defaults.set(false, forKey: SongRowPreferences.showsSourceBadgeKey)
+        await eventually { !preferences.showsSourceBadge }
+        XCTAssertEqual(Self.keys.filter { defaults.object(forKey: $0) != nil }, [SongRowPreferences.showsSourceBadgeKey])
+
+        // iCloud 键值同步把整数当小数推上去;认不出的方向按横排。
+        defaults.set(Double(SongRowMenuActions(.radio).rawValue), forKey: SongRowPreferences.hiddenMenuActionsKey)
+        defaults.set(SongRowActionButtonAxis.vertical.rawValue, forKey: SongRowPreferences.actionButtonAxisKey)
+        await eventually {
+            preferences.actionButtonAxis == .vertical && preferences.hiddenMenuActions == SongRowMenuActions(.radio)
+        }
+        defaults.set("diagonal", forKey: SongRowPreferences.actionButtonAxisKey)
+        await eventually { preferences.actionButtonAxis == .horizontal }
+
+        // 恢复的备份里没有这一项时键被删掉,回到原来的样子。
+        defaults.removeObject(forKey: SongRowPreferences.showsSourceBadgeKey)
+        await eventually { preferences.showsSourceBadge }
+        XCTAssertTrue(preferences.showsDislikeMarker)
+        XCTAssertFalse(preferences.showsActionButtonInPlaylists)
+
+        preferences.showsDislikeMarker = false
+        XCTAssertEqual(defaults.object(forKey: SongRowPreferences.showsDislikeMarkerKey) as? Bool, false)
+        XCTAssertFalse(SongRowPreferences(defaults: defaults).showsDislikeMarker)
+    }
+
+    /// 恢复设置备份:备份里带着这几项,恢复后已经在用的这一份照备份里的样子,不用重开 App。
+    func testRestoredSettingsBackupTakesEffectWithoutRestart() async throws {
+        let source = try makeDefaults()
+        let edited = SongRowPreferences(defaults: source)
+        edited.showsSourceBadge = false
+        edited.showsDislikeMarker = false
+        edited.showsActionButtonInPlaylists = true
+        edited.actionButtonAxis = .vertical
+        edited.setMenuAction(.offlineDownload, shown: false)
+        let expected = Snapshot(edited)
+        let backup = try OfflineSettingsBackupService.snapshot(defaults: source, sharedDefaults: nil)
+        for key in Self.keys {
+            XCTAssertNotNil(backup.standard.values[key], key)
+        }
+
+        let target = try makeDefaults()
+        let preferences = SongRowPreferences(defaults: target)
+        XCTAssertEqual(Snapshot(preferences), Snapshot())
+        try OfflineSettingsBackupService.restorePreferences(
+            backup, defaults: target, cloud: CloudKVSSync(store: nil, defaults: target, observing: nil), sharedDefaults: nil
+        )
+        await eventually { Snapshot(preferences) == expected }
+    }
+
+    /// 在一台设备上改了,经 iCloud 键值同步到另一台:那边已经在用的这一份跟上,不用重开 App;
+    /// 拉下来的值也不当成那台设备自己的修改再推回去。
+    func testChangeMadeOnAnotherDeviceTakesEffectWithoutRestart() async throws {
+        let cloud = SongRowCloudKeyValueStore()
+        let phone = try makeDefaults(syncsSettings: true)
+        let pad = try makeDefaults(syncsSettings: true)
+        let phoneSync = CloudKVSSync(store: cloud, defaults: phone, observing: nil)
+        let padSync = CloudKVSSync(store: cloud, defaults: pad, observing: nil)
+        let phoneLayout = InterfaceLayoutSync(cloud: phoneSync, defaults: phone)
+        let padLayout = InterfaceLayoutSync(cloud: padSync, defaults: pad)
+        phoneLayout.start()
+        padLayout.start()
+        let onPad = SongRowPreferences(defaults: pad)
+
+        let onPhone = SongRowPreferences(defaults: phone)
+        onPhone.showsDislikeMarker = false
+        onPhone.actionButtonAxis = .vertical
+        onPhone.setMenuAction(.similar, shown: false)
+        phoneLayout.pushEditedKeys()
+        XCTAssertEqual(cloud.string(forKey: SongRowPreferences.actionButtonAxisKey), SongRowActionButtonAxis.vertical.rawValue)
+
+        padSync.handleExternalChange(changedKeys: Self.keys, reason: .serverChange)
+        await eventually { Snapshot(onPad) == Snapshot(onPhone) }
+        XCTAssertNotEqual(Snapshot(onPad), Snapshot())
+
+        let writerKey = SongRowPreferences.hiddenMenuActionsKey + "__writerID"
+        let writer = cloud.string(forKey: writerKey)
+        padLayout.pushEditedKeys()
+        XCTAssertEqual(cloud.string(forKey: writerKey), writer)
+    }
+
+    /// App 里用的 `shared` 听的是标准的 UserDefaults:iCloud 拉下来与恢复备份都写在那里。
+    func testSharedPreferencesFollowWritesToStandardDefaults() async {
+        let shared = SongRowPreferences.shared
+        let standard = UserDefaults.standard
+        let key = SongRowPreferences.actionButtonAxisKey
+        let stored = standard.string(forKey: key)
+        let saved = shared.actionButtonAxis
+        defer {
+            if let stored {
+                standard.set(stored, forKey: key)
+            } else {
+                standard.removeObject(forKey: key)
+            }
+        }
+
+        let flipped: SongRowActionButtonAxis = saved == .vertical ? .horizontal : .vertical
+        standard.set(flipped.rawValue, forKey: key)
+        await eventually { shared.actionButtonAxis == flipped }
+    }
+}
+
+/// 几台设备共用的 iCloud 键值存储。
+private final class SongRowCloudKeyValueStore: CloudKeyValueStore {
+    var dictionaryRepresentation: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { dictionaryRepresentation[key] }
+    func set(_ value: Any?, forKey key: String) { dictionaryRepresentation[key] = value }
+    func removeObject(forKey key: String) { dictionaryRepresentation.removeValue(forKey: key) }
+    func double(forKey key: String) -> Double { (dictionaryRepresentation[key] as? NSNumber)?.doubleValue ?? 0 }
+    func string(forKey key: String) -> String? { dictionaryRepresentation[key] as? String }
+    func synchronize() -> Bool { true }
 }

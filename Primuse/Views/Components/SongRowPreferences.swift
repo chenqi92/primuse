@@ -56,40 +56,59 @@ enum SongRowActionButtonAxis: String, CaseIterable, Identifiable, Sendable {
 ///
 /// 每一项各存一个键,没设过时和原来的样子一样。启动时读一次、改的时候写回;行上读的是已经解开的值,
 /// 每行只是一次属性读取,不解析字符串,也不各自监听 `UserDefaults`。读到某一项的视图只在那一项变化时重画。
+/// 这几个键随 iCloud 与设置备份走(`InterfaceLayoutSync`):拉下来、恢复备份时值直接写进 UserDefaults,
+/// 整个 App 只在这一份上听一次变更,值真变了才跟上,不用重开 App。
 /// Mac 的歌曲行和菜单不读这些设置(见下面各个入口)。
 @MainActor
 @Observable
 final class SongRowPreferences {
     var showsSourceBadge: Bool {
-        didSet { defaults.set(showsSourceBadge, forKey: Self.showsSourceBadgeKey) }
+        didSet { persist(showsSourceBadge, forKey: Self.showsSourceBadgeKey) }
     }
     /// 只管行尾那枚标记;压暗与整张播放时跳过照旧。
     var showsDislikeMarker: Bool {
-        didSet { defaults.set(showsDislikeMarker, forKey: Self.showsDislikeMarkerKey) }
+        didSet { persist(showsDislikeMarker, forKey: Self.showsDislikeMarkerKey) }
     }
     /// 歌单、「我喜欢」、智能歌单的行尾放不放 ⋯。默认不放,和原来一样。
     var showsActionButtonInPlaylists: Bool {
-        didSet { defaults.set(showsActionButtonInPlaylists, forKey: Self.playlistActionButtonKey) }
+        didSet { persist(showsActionButtonInPlaylists, forKey: Self.playlistActionButtonKey) }
     }
     var actionButtonAxis: SongRowActionButtonAxis {
-        didSet { defaults.set(actionButtonAxis.rawValue, forKey: Self.actionButtonAxisKey) }
+        didSet { persist(actionButtonAxis.rawValue, forKey: Self.actionButtonAxisKey) }
     }
     /// 从行尾 ⋯ 里收起的几项。存的是收起的:没设过是空的,以后加的新项也默认显示。
     var hiddenMenuActions: SongRowMenuActions {
-        didSet { defaults.set(hiddenMenuActions.rawValue, forKey: Self.hiddenMenuActionsKey) }
+        didSet { persist(hiddenMenuActions.rawValue, forKey: Self.hiddenMenuActionsKey) }
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    /// 正照着 UserDefaults 里的值对齐:值本来就在那儿,不再写回去。
+    @ObservationIgnored private var isApplyingStoredValues = false
+    @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
 
     /// `defaults` 给测试用;App 里用 `shared`。
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        showsSourceBadge = defaults.object(forKey: Self.showsSourceBadgeKey) as? Bool ?? true
-        showsDislikeMarker = defaults.object(forKey: Self.showsDislikeMarkerKey) as? Bool ?? true
-        showsActionButtonInPlaylists = defaults.object(forKey: Self.playlistActionButtonKey) as? Bool ?? false
-        actionButtonAxis = defaults.string(forKey: Self.actionButtonAxisKey)
-            .flatMap(SongRowActionButtonAxis.init(rawValue:)) ?? .horizontal
-        hiddenMenuActions = SongRowMenuActions(rawValue: defaults.integer(forKey: Self.hiddenMenuActionsKey))
+        let stored = SongRowStoredPreferences(defaults)
+        showsSourceBadge = stored.showsSourceBadge
+        showsDislikeMarker = stored.showsDislikeMarker
+        showsActionButtonInPlaylists = stored.showsActionButtonInPlaylists
+        actionButtonAxis = stored.actionButtonAxis
+        hiddenMenuActions = stored.hiddenMenuActions
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { [weak self] _ in
+            // 变更通知在写偏好的那条线程上同步送达;不在主线程上时只投递过去,不等。
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.reloadFromDefaults() }
+            } else {
+                Task { @MainActor in self?.reloadFromDefaults() }
+            }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 }
 
@@ -101,6 +120,27 @@ extension SongRowPreferences {
     nonisolated static let playlistActionButtonKey = "primuse.library.songRow.playlistMoreButton"
     nonisolated static let actionButtonAxisKey = "primuse.library.songRow.moreButtonAxis"
     nonisolated static let hiddenMenuActionsKey = "primuse.library.songRow.hiddenMenuActions"
+
+    /// 设置里改的那一项写回 UserDefaults(`InterfaceLayoutSync` 看到后推 iCloud)。
+    private func persist(_ value: Any, forKey key: String) {
+        guard !isApplyingStoredValues else { return }
+        defaults.set(value, forKey: key)
+    }
+
+    /// 别处写了 UserDefaults(iCloud 拉下来、恢复设置备份):和手上不一样的那几项才赋值,只有读到它的视图重画。
+    /// 设置里改了一项、写回去时也会走到这里,那时读出来和手上的一样,什么也不做。
+    private func reloadFromDefaults() {
+        let stored = SongRowStoredPreferences(defaults)
+        isApplyingStoredValues = true
+        defer { isApplyingStoredValues = false }
+        if showsSourceBadge != stored.showsSourceBadge { showsSourceBadge = stored.showsSourceBadge }
+        if showsDislikeMarker != stored.showsDislikeMarker { showsDislikeMarker = stored.showsDislikeMarker }
+        if showsActionButtonInPlaylists != stored.showsActionButtonInPlaylists {
+            showsActionButtonInPlaylists = stored.showsActionButtonInPlaylists
+        }
+        if actionButtonAxis != stored.actionButtonAxis { actionButtonAxis = stored.actionButtonAxis }
+        if hiddenMenuActions != stored.hiddenMenuActions { hiddenMenuActions = stored.hiddenMenuActions }
+    }
 
     func showsMenuAction(_ action: SongRowMenuAction) -> Bool {
         !hiddenMenuActions.contains(action)
@@ -152,6 +192,25 @@ extension SongRowPreferences {
     ) -> SongRowMenuActions {
         guard entryPoint == .songRowActionMenu, !isStandaloneMenu else { return .all }
         return SongRowMenuActions.all.subtracting(hidden)
+    }
+}
+
+/// UserDefaults 里存着的那几项,启动时和别处写了之后都照这个读。没设过、认不出的值都按原来的样子;
+/// iCloud 键值同步把整数当小数推上去,读回来照样是那几位。
+private struct SongRowStoredPreferences {
+    let showsSourceBadge: Bool
+    let showsDislikeMarker: Bool
+    let showsActionButtonInPlaylists: Bool
+    let actionButtonAxis: SongRowActionButtonAxis
+    let hiddenMenuActions: SongRowMenuActions
+
+    init(_ defaults: UserDefaults) {
+        showsSourceBadge = defaults.object(forKey: SongRowPreferences.showsSourceBadgeKey) as? Bool ?? true
+        showsDislikeMarker = defaults.object(forKey: SongRowPreferences.showsDislikeMarkerKey) as? Bool ?? true
+        showsActionButtonInPlaylists = defaults.object(forKey: SongRowPreferences.playlistActionButtonKey) as? Bool ?? false
+        actionButtonAxis = defaults.string(forKey: SongRowPreferences.actionButtonAxisKey)
+            .flatMap(SongRowActionButtonAxis.init(rawValue:)) ?? .horizontal
+        hiddenMenuActions = SongRowMenuActions(rawValue: defaults.integer(forKey: SongRowPreferences.hiddenMenuActionsKey))
     }
 }
 

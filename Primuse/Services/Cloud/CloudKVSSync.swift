@@ -757,6 +757,13 @@ final class InterfaceLayoutSync {
         QuickAccessCoverStyle.storageKey,
         LibraryRowNumberPreferences.storageKey,
         SongRowSwipePolicy.enabledKey,
+        // 歌曲行的来源、「不喜欢」标记、歌单页的 ⋯ 与 ⋯ 的方向、⋯ 里收起的几项(`SongRowPreferences`,
+        // 只有 iPhone / iPad 读,Mac 照样转发)。
+        SongRowPreferences.showsSourceBadgeKey,
+        SongRowPreferences.showsDislikeMarkerKey,
+        SongRowPreferences.playlistActionButtonKey,
+        SongRowPreferences.actionButtonAxisKey,
+        SongRowPreferences.hiddenMenuActionsKey,
         // 歌单头图用封面墙(`CollectionCoverWall.preferenceKey`,只有 iPhone / iPad 用,Mac 照样转发)。
         "primuse.library.playlistCoverWall.v1",
         // 歌单页歌曲行写不写专辑、时长,整页底色跟不跟封面(`PlaylistDetailDisplayPreferences`)。
