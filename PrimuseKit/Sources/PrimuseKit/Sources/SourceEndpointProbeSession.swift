@@ -14,8 +14,8 @@ import FoundationNetworking
 /// 是不是这个服务"。请求里没有可被窃取的秘密,最坏情况只是选错端口,而随后真正的
 /// 登录仍然走原有传输层,该做的证书校验、该弹的信任框一个都不少。这里
 /// **不写入任何信任记录**:会话是 ephemeral 的,证书豁免随本次探测一起消失。
-public final class SourceEndpointProbeSession: @unchecked Sendable {
-    private let session: URLSession
+public final class SourceEndpointProbeSession: Sendable {
+    private let session: SourceRequestSession
 
     public init() {
         let configuration = URLSessionConfiguration.ephemeral
@@ -28,16 +28,11 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
         configuration.httpAdditionalHeaders = [:]
         // 端口试不通就该立刻换下一个,不是排队等网络恢复。
         configuration.waitsForConnectivity = false
-        session = URLSession(
+        session = SourceRequestSession(URLSession(
             configuration: configuration,
             delegate: SourceEndpointProbeDelegate(),
             delegateQueue: nil
-        )
-    }
-
-    deinit {
-        // 带 delegate 的 URLSession 会强引用它,不主动作废就一直留着。
-        session.finishTasksAndInvalidate()
+        ))
     }
 
     /// 闭包持有 self,所以只要加载器还在用,会话就活着;两边都释放后 deinit 作废它。
@@ -55,6 +50,7 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
         _ probe: SourceEndpointResolver.Probe,
         extraHeaders: (@Sendable (URL) -> [String: String])?
     ) async throws -> SourceServiceFingerprint.ProbeResponse {
+        try Task.checkCancellation()
         var request = URLRequest(url: probe.url)
         request.httpMethod = probe.method
         request.timeoutInterval = probe.timeout
@@ -64,7 +60,9 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
             request = FnConnectGatewayProtocol.applyingHeaders(headers, to: request)
         }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.withSession { [request] in
+                try await $0.data(for: request)
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw SourceServiceProbeFailure(.connectionFailed)
             }
@@ -73,6 +71,8 @@ public final class SourceEndpointProbeSession: @unchecked Sendable {
                 headerFields: Self.headerFields(of: http),
                 bodyPrefix: Self.bodyPrefix(of: data, limit: probe.maximumBodyBytes)
             )
+        } catch let cancellation as CancellationError {
+            throw cancellation
         } catch let probeFailure as SourceServiceProbeFailure {
             throw probeFailure
         } catch {

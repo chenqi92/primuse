@@ -33,7 +33,7 @@ extension TrustedHTTPTransport {
     }
 }
 
-private final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let maxBytes: Int
     private let policy: TrustedHTTPTransport.ResponseBodyPolicy
     private let progress: (@Sendable (Int) -> Void)?
@@ -57,8 +57,11 @@ private final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @
         task: URLSessionDataTask,
         continuation: CheckedContinuation<(Data, URLResponse), Error>
     ) {
+        // 会话可能在建任务后被作废。先接管回调，再检查之前的取消是否已经送达。
+        task.delegate = self
+        let canStart = task.state == .suspended
         lock.lock()
-        if isCancelled {
+        if isCancelled || !canStart {
             lock.unlock()
             task.cancel()
             continuation.resume(throwing: CancellationError())
@@ -67,7 +70,6 @@ private final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @
         self.task = task
         self.continuation = continuation
         lock.unlock()
-        task.delegate = self
         task.resume()
     }
 
@@ -147,7 +149,11 @@ private final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let continuation = self.continuation
+        guard let continuation = self.continuation else {
+            isCancelled = true
+            lock.unlock()
+            return
+        }
         self.continuation = nil
         self.task = nil
         let isCancelled = self.isCancelled
@@ -160,7 +166,6 @@ private final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @
         self.unreported = 0
         lock.unlock()
 
-        guard let continuation else { return }
         if isCancelled {
             continuation.resume(throwing: error ?? CancellationError())
             return

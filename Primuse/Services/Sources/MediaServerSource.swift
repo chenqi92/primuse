@@ -34,8 +34,8 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     private let authType: SourceAuthType
     private let sessionConfiguration: URLSessionConfiguration
     private let alternateTLSValidationHostname: String?
-    private var session: URLSession?
-    private var mediaSession: URLSession?
+    private var session: SourceRequestSession?
+    private var mediaSession: SourceRequestSession?
     private var transportGeneration: UInt64 = 0
     private let requestDataLoader: RequestDataLoader?
     private let deviceID: String
@@ -185,7 +185,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         media: Bool,
         endpoint: URL,
         alternateTLSValidationHostname: String?
-    ) -> URLSession {
+    ) -> SourceRequestSession {
         let configuration = (configuration.copy() as? URLSessionConfiguration) ?? .default
         let trustDelegate = SmartSSLDelegate(
             redirectPolicy: .sameEndpoint,
@@ -202,11 +202,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let delegate: any URLSessionDelegate = media
             ? MediaServerMediaSessionDelegate(trustDelegate: trustDelegate)
             : trustDelegate
-        return URLSession(
-            configuration: configuration,
-            delegate: delegate,
-            delegateQueue: nil
-        )
+        return SourceRequestSession(URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil))
     }
 
     private func checkTransportGeneration(_ generation: UInt64) throws {
@@ -214,7 +210,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         guard transportGeneration == generation else { throw CancellationError() }
     }
 
-    private func requireSession(_ session: URLSession?) throws -> URLSession {
+    private func requireSession(_ session: SourceRequestSession?) throws -> SourceRequestSession {
         try Task.checkCancellation()
         guard let session else { throw CancellationError() }
         return session
@@ -660,7 +656,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
 
     private func mediaResponseFollowingRedirects<Payload: Sendable>(
         for request: URLRequest,
-        load: @Sendable (URLRequest, URLSession) async throws -> (Payload, URLResponse),
+        load: @escaping @Sendable (URLRequest, URLSession) async throws -> (Payload, URLResponse),
         discard: @Sendable (Payload) -> Void
     ) async throws -> (Payload, URLResponse) {
         let generation = transportGeneration
@@ -672,7 +668,9 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 try checkTransportGeneration(generation)
                 let result: (Payload, URLResponse)
                 do {
-                    result = try await load(currentRequest, session)
+                    result = try await session.withSession { [currentRequest] in
+                        try await load(currentRequest, $0)
+                    }
                 } catch {
                     try checkTransportGeneration(generation)
                     if hasRedirected,

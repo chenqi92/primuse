@@ -23,8 +23,8 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     /// 长生命周期 session, fetchRange / localURL 复用 HTTP keep-alive。
     /// S3 协议天然支持 Range header (GetObject with Range), 不需要签名。
     /// disconnect() 中 finishTasksAndInvalidate(), 避免 session/线程/fd 泄漏。
-    private var _directorySession: URLSession?
-    private var directorySession: URLSession {
+    private var _directorySession: SourceRequestSession?
+    private var directorySession: SourceRequestSession {
         if let session = _directorySession { return session }
         let session = Self.makeSession(
             alternateTLSValidationHostname: alternateTLSValidationHostname,
@@ -37,8 +37,8 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         _directorySession = session
         return session
     }
-    private var _rangeSession: URLSession?
-    private var rangeSession: URLSession {
+    private var _rangeSession: SourceRequestSession?
+    private var rangeSession: SourceRequestSession {
         if let session = _rangeSession { return session }
         let session = Self.makeSession(
             alternateTLSValidationHostname: alternateTLSValidationHostname,
@@ -55,7 +55,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private static func makeSession(
         alternateTLSValidationHostname: String?,
         alternateTLSValidationEndpoint: NetworkEndpointIdentity?
-    ) -> URLSession {
+    ) -> SourceRequestSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 600
@@ -69,7 +69,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             ),
             delegateQueue: nil
         )
-        return session
+        return SourceRequestSession(session)
     }
 
     init(
@@ -494,7 +494,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         rangeHeader: String? = nil,
         timeout: TimeInterval = 30,
         maxBytes: Int = PlainHTTPClient.defaultMaxBytes,
-        session explicitSession: URLSession? = nil
+        session explicitSession: SourceRequestSession? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         for attempt in 0..<2 {
             var request = try signedRequest(url: url, method: method)
@@ -564,7 +564,9 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                     maxBytes: 1024 * 1024
                 )
             }
-            return try await self.rangeSession.upload(for: request, fromFile: localURL)
+            return try await self.rangeSession.withSession {
+                try await $0.upload(for: request, fromFile: localURL)
+            }
         }
     }
 

@@ -209,6 +209,16 @@ enum TrustedHTTPTransport {
 
     static func data(
         for request: URLRequest,
+        session: SourceRequestSession,
+        maxBytes: Int = PlainHTTPClient.defaultMaxBytes
+    ) async throws -> (Data, URLResponse) {
+        try await session.withSession {
+            try await data(for: request, session: $0, maxBytes: maxBytes)
+        }
+    }
+
+    static func data(
+        for request: URLRequest,
         session: URLSession,
         maxBytes: Int = PlainHTTPClient.defaultMaxBytes
     ) async throws -> (Data, URLResponse) {
@@ -275,6 +285,20 @@ enum TrustedHTTPTransport {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         return try await download(for: request, session: session)
+    }
+
+    static func download(
+        for request: URLRequest,
+        session: SourceRequestSession,
+        maximumRangedBodyBytes: Int? = nil,
+        wholeResponsePrefixLimit: Int? = nil
+    ) async throws -> (URL, URLResponse) {
+        try await session.withSession {
+            try await download(
+                for: request, session: $0, maximumRangedBodyBytes: maximumRangedBodyBytes,
+                wholeResponsePrefixLimit: wholeResponsePrefixLimit
+            )
+        }
     }
 
     static func download(
@@ -580,7 +604,7 @@ final class MediaHTTPRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, 
     }
 }
 
-private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let handle: FileHandle
     private let maximumRangedBodyBytes: Int?
     private let wholeResponsePrefixLimit: Int?
@@ -612,8 +636,11 @@ private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegat
         task: URLSessionDataTask,
         continuation: CheckedContinuation<URLResponse, Error>
     ) {
+        // 会话可能在建任务后被作废。先接管回调，再检查之前的取消是否已经送达。
+        task.delegate = self
+        let canStart = task.state == .suspended
         lock.lock()
-        if isCancelled {
+        if isCancelled || !canStart {
             lock.unlock()
             task.cancel()
             continuation.resume(throwing: CancellationError())
@@ -622,7 +649,6 @@ private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegat
         self.task = task
         self.continuation = continuation
         lock.unlock()
-        task.delegate = self
         task.resume()
     }
 
@@ -728,7 +754,11 @@ private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegat
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let continuation = self.continuation
+        guard let continuation = self.continuation else {
+            isCancelled = true
+            lock.unlock()
+            return
+        }
         self.continuation = nil
         self.task = nil
         let isCancelled = self.isCancelled
@@ -737,7 +767,6 @@ private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegat
         let finalResponse = self.response ?? task.response
         lock.unlock()
 
-        guard let continuation else { return }
         if isCancelled {
             continuation.resume(throwing: error ?? CancellationError())
             return

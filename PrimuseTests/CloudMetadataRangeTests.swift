@@ -11,6 +11,42 @@ final class CloudMetadataRangeTests: XCTestCase {
         var reports: [Int] { lock.withLock { values } }
     }
 
+    func testSessionInvalidationBeforeReaderRegistrationCompletesBothReaders() async throws {
+        let session = URLSession(configuration: .ephemeral)
+        let request = URLRequest(url: URL(string: "https://media.invalid/")!)
+        let dataTask = session.dataTask(with: request)
+        let fileTask = session.dataTask(with: request)
+        let data = BoundedDataTaskDelegate(maxBytes: 4, policy: .complete, progress: nil)
+        let file = BoundedDownloadTaskDelegate(
+            handle: .nullDevice, maximumRangedBodyBytes: 4, wholeResponsePrefixLimit: nil, progress: nil
+        )
+        dataTask.delegate = data
+        session.invalidateAndCancel()
+        for _ in 0..<200 where dataTask.state != .completed || fileTask.state != .completed {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(dataTask.state, .completed)
+        XCTAssertEqual(fileTask.state, .completed)
+
+        let completed = expectation(description: "Both readers observe cancellation")
+        completed.expectedFulfillmentCount = 2
+        Task {
+            defer { completed.fulfill() }
+            do {
+                _ = try await withCheckedThrowingContinuation { data.start(task: dataTask, continuation: $0) }
+                XCTFail("Cancelled task returned data")
+            } catch { XCTAssertTrue(error is CancellationError) }
+        }
+        Task {
+            defer { completed.fulfill() }
+            do {
+                _ = try await withCheckedThrowingContinuation { file.start(task: fileTask, continuation: $0) }
+                XCTFail("Cancelled task returned a file")
+            } catch { XCTAssertTrue(error is CancellationError) }
+        }
+        await fulfillment(of: [completed], timeout: 2)
+    }
+
     func testOverlongPartialResponseOnlyReportsAndReturnsTheRequestedPrefix() async throws {
         let payload = Data((0..<70_000).map { UInt8(truncatingIfNeeded: $0) })
         let server = try LocalCloudServer(response: .init(status: 206, body: payload))

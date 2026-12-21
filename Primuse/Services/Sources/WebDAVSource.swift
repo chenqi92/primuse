@@ -50,8 +50,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// 8 路并发: 配合 CloudPlaybackSource 小文件全 prefetch 时多 chunk 并发。
     private var directorySession: URLSession?
     private var activeDirectoryTasks: [UUID: (session: URLSession, task: Task<(Data, URLResponse), Error>)] = [:]
-    private var rangeSession: URLSession?
-    private var redirectedMediaSession: URLSession?
+    private var rangeSession: SourceRequestSession?
+    private var redirectedMediaSession: SourceRequestSession?
 
     init(
         sourceID: String,
@@ -92,16 +92,16 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             host: host, port: port, useSsl: useSsl, username: username, password: password,
             alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
         )
-        self.rangeSession = Self.makeRangeSession(
+        self.rangeSession = SourceRequestSession(Self.makeRangeSession(
             host: host, port: port, useSsl: useSsl, username: username, password: password,
             alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
-        )
-        self.redirectedMediaSession = Self.makeRangeSession(
+        ))
+        self.redirectedMediaSession = SourceRequestSession(Self.makeRangeSession(
             host: host, port: port, useSsl: useSsl,
             username: username, password: password,
             alternateTLSValidationHostname: alternateTLSValidationHostname,
             configuration: sessionConfiguration(), manualMediaRedirects: true
-        )
+        ))
     }
 
     private static func makeRangeSession(
@@ -313,7 +313,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         return second
     }
 
-    private func requireTransportSession(_ session: URLSession?) throws -> URLSession {
+    private func requireTransportSession<Session>(_ session: Session?) throws -> Session {
         try Task.checkCancellation()
         // Disconnect can run while a read awaits a redirect or retry. Late
         // requests must stop instead of unwrapping a cleared session.
@@ -331,8 +331,10 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
     private func ensureTransportSessions() {
         if directorySession == nil { directorySession = makeTransportSession() }
-        if rangeSession == nil { rangeSession = makeTransportSession() }
-        if redirectedMediaSession == nil { redirectedMediaSession = makeTransportSession(manualMediaRedirects: true) }
+        if rangeSession == nil { rangeSession = SourceRequestSession(makeTransportSession()) }
+        if redirectedMediaSession == nil {
+            redirectedMediaSession = SourceRequestSession(makeTransportSession(manualMediaRedirects: true))
+        }
     }
 
     private func resetDirectorySession() {
@@ -407,12 +409,20 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         return localPath
     }
 
+    private func mutationData(for request: URLRequest, maxBytes: Int = 1024 * 1024) async throws -> (Data, URLResponse) {
+        if let mutationSession {
+            try Task.checkCancellation()
+            return try await TrustedHTTPTransport.data(for: request, session: mutationSession, maxBytes: maxBytes)
+        }
+        return try await TrustedHTTPTransport.data(for: request, session: try requireTransportSession(rangeSession), maxBytes: maxBytes)
+    }
+
     func deleteFile(at path: String) async throws {
-        let session = try requireTransportSession(rangeSession)
+        _ = try requireTransportSession(rangeSession)
         let request = try makeWebDAVRequest(url: fileURL(for: path), method: "DELETE")
         // Use one response contract for HTTP and HTTPS. The provider callback
         // otherwise treats accepted/incomplete 202 and 207 replies as success.
-        let (_, response) = try await TrustedHTTPTransport.data(for: request, session: mutationSession ?? session)
+        let (_, response) = try await mutationData(for: request, maxBytes: PlainHTTPClient.defaultMaxBytes)
         guard let http = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid WebDAV delete response")
         }
@@ -469,8 +479,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         var request = try makeWebDAVRequest(url: collectionURL(for: path), method: "MOVE")
         request.setValue(try collectionURL(for: newPath).absoluteString, forHTTPHeaderField: "Destination")
         request.setValue("F", forHTTPHeaderField: "Overwrite")
-        let (_, response) = try await TrustedHTTPTransport.data(
-            for: request, session: try requireTransportSession(mutationSession ?? rangeSession), maxBytes: 1024 * 1024)
+        let (_, response) = try await mutationData(for: request)
         if (response as? HTTPURLResponse)?.statusCode == 412 {
             throw SourceFolderMutationError.destinationExists
         }
@@ -480,8 +489,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     func deleteDirectory(at path: String) async throws {
         guard !sourceRelativePath(path).isEmpty else { throw SourceFolderMutationError.unsupported }
         let request = try makeWebDAVRequest(url: collectionURL(for: path), method: "DELETE")
-        let (_, response) = try await TrustedHTTPTransport.data(
-            for: request, session: try requireTransportSession(mutationSession ?? rangeSession), maxBytes: 1024 * 1024)
+        let (_, response) = try await mutationData(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid WebDAV delete response")
         }
@@ -516,8 +524,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         var request = try makeWebDAVRequest(url: source, method: method)
         request.setValue(destination.absoluteString, forHTTPHeaderField: "Destination")
         request.setValue("F", forHTTPHeaderField: "Overwrite")
-        let (_, response) = try await TrustedHTTPTransport.data(
-            for: request, session: try requireTransportSession(mutationSession ?? rangeSession), maxBytes: 1024 * 1024)
+        let (_, response) = try await mutationData(for: request)
         if (response as? HTTPURLResponse)?.statusCode == 412 {
             throw SourceFolderMutationError.destinationExists
         }
@@ -543,8 +550,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         request.setValue(try fileURL(for: to).absoluteString, forHTTPHeaderField: "Destination")
         request.setValue("F", forHTTPHeaderField: "Overwrite")
         request.setValue(etag, forHTTPHeaderField: "If-Match")
-        let (_, response) = try await TrustedHTTPTransport.data(
-            for: request, session: try requireTransportSession(mutationSession ?? rangeSession), maxBytes: 1024 * 1024)
+        let (_, response) = try await mutationData(for: request)
         try validateMutationResponse(response, operation: "MOVE")
         invalidateLocalCache(for: from)
         invalidateLocalCache(for: to)
@@ -592,10 +598,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             }
             move.setValue(destinationCondition, forHTTPHeaderField: "If")
             let (_, moveResponse) = try await TrustedHTTPTransport.data(
-                for: move,
-                session: try requireTransportSession(rangeSession),
-                maxBytes: 1024 * 1024
-            )
+                for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
             if (moveResponse as? HTTPURLResponse)?.statusCode == 412 {
                 // 有的服务器（群晖这类前面隔着反向代理的）不按我们写的地址形式匹配 `If` 里的目标，
                 // 每次带条件的覆盖都回 412，重扫也没用。重新读一次目标：仍是下载、编辑的那一份
@@ -608,10 +611,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                 plog("⚠️ WebDAV conditional MOVE answered 412 although the destination is unchanged; replacing without the If condition path=\(path)")
                 move.setValue(nil, forHTTPHeaderField: "If")
                 let (_, retryResponse) = try await TrustedHTTPTransport.data(
-                    for: move,
-                    session: try requireTransportSession(rangeSession),
-                    maxBytes: 1024 * 1024
-                )
+                    for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
                 try validateMutationResponse(retryResponse, operation: "MOVE")
             } else {
                 try validateMutationResponse(moveResponse, operation: "MOVE")
@@ -1375,17 +1375,18 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
     private func mediaResponseFollowingRedirects<Payload: Sendable>(
         for request: URLRequest,
-        load: @Sendable (URLRequest, URLSession) async throws -> (Payload, URLResponse),
-        discard: @Sendable (Payload) -> Void
+        load: @escaping @Sendable (URLRequest, URLSession) async throws -> (Payload, URLResponse),
+        discard: @escaping @Sendable (Payload) -> Void
     ) async throws -> (Payload, URLResponse) {
         let generation = connectionGeneration
-        return try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
-            for: request,
-            session: try requireTransportSession(redirectedMediaSession),
-            validate: { try await self.checkMediaGeneration(generation) },
-            redirectRequest: { await self.redirectedMediaRequest(from: $0, response: $1) },
-            load: load, discard: discard
-        )
+        return try await requireTransportSession(redirectedMediaSession).withSession { session in
+            try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
+                for: request, session: session,
+                validate: { try await self.checkMediaGeneration(generation) },
+                redirectRequest: { await self.redirectedMediaRequest(from: $0, response: $1) },
+                load: load, discard: discard
+            )
+        }
     }
 
     private func checkMediaGeneration(_ generation: UUID) throws {
@@ -1786,11 +1787,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             </D:propfind>
             """.utf8
         )
-        let (data, response) = try await TrustedHTTPTransport.data(
-            for: request,
-            session: try requireTransportSession(mutationSession ?? rangeSession),
-            maxBytes: 1024 * 1024
-        )
+        let (data, response) = try await mutationData(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }
@@ -1888,19 +1885,20 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             var request = request
             request.httpBody = data
             return try await TrustedHTTPTransport.data(
-                for: request,
-                session: try requireTransportSession(rangeSession),
-                maxBytes: 1024 * 1024
-            ).1
+                for: request, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024).1
         }
-        return try await requireTransportSession(rangeSession).upload(for: request, from: data).1
+        return try await requireTransportSession(rangeSession).withSession {
+            try await $0.upload(for: request, from: data).1
+        }
     }
 
     private func send(fileAt localURL: URL, for request: URLRequest) async throws -> URLResponse {
         if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
             return try await send(data: Data(contentsOf: localURL), for: request)
         }
-        return try await requireTransportSession(rangeSession).upload(for: request, fromFile: localURL).1
+        return try await requireTransportSession(rangeSession).withSession {
+            try await $0.upload(for: request, fromFile: localURL).1
+        }
     }
 
     func validateMutationResponse(_ response: URLResponse, operation: String) throws {

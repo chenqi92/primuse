@@ -50,7 +50,7 @@ Primuse/Services/Sources/ConnectorScanner.swift	2359
 Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1295
 Primuse/Services/Sources/LocalFileSource.swift	2298
-Primuse/Services/Sources/MediaServerSource.swift	6299
+Primuse/Services/Sources/MediaServerSource.swift	6297
 Primuse/Services/Sources/MusicSourceProtocol.swift	2618
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
@@ -59,8 +59,8 @@ Primuse/Services/Sources/SourceManager.swift	18265
 Primuse/Services/Sources/SourcesStore.swift	1471
 Primuse/Services/Sources/SubsonicSource.swift	4265
 Primuse/Services/Sources/SynologyScanner.swift	1343
-Primuse/Services/Sources/UPnPSource.swift	1859
-Primuse/Services/Sources/WebDAVSource.swift	2133
+Primuse/Services/Sources/UPnPSource.swift	1858
+Primuse/Services/Sources/WebDAVSource.swift	2131
 Primuse/Services/ThemeService.swift	1134
 Primuse/Utilities/FileLogger.swift	1096
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1468

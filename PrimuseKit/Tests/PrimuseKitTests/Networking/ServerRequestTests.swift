@@ -2,6 +2,65 @@ import Foundation
 import Testing
 @testable import PrimuseKit
 
+struct SourceRequestSessionTests {
+    @Test func stoppingDiscoveryWhileBuildingHeadersRejectsCurrentAndQueuedProbes() async {
+        let session = SourceEndpointProbeSession()
+        let probe = SourceEndpointResolver.Probe(
+            url: URL(string: "https://probe.invalid/System/Info/Public")!,
+            method: "GET", timeout: 0.2, maximumBodyBytes: 1_024
+        )
+        let queued = session.loader()
+        let preparing = session.loader { _ in
+            session.invalidate()
+            return [:]
+        }
+        await #expect(throws: CancellationError.self) { _ = try await preparing(probe) }
+        await #expect(throws: CancellationError.self) { _ = try await queued(probe) }
+    }
+
+    @Test(arguments: [true, false])
+    func disconnectWhilePreparingFirstTaskDefersInvalidation(cancel: Bool) async throws {
+        let owner = SourceRequestSession(URLSession(configuration: .ephemeral))
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (resume, release) = AsyncStream<Void>.makeStream()
+        let request = Task {
+            try await owner.withSession { session in
+                start.finish()
+                for await _ in resume { break }
+                // 和传输层一样在最后一次取消检查后建任务，不启动网络传输。
+                let task = session.dataTask(with: URL(string: "https://media.invalid/")!)
+                task.cancel()
+                return Task.isCancelled
+            }
+        }
+        for await _ in started { break }
+        if cancel { owner.invalidateAndCancel() } else { owner.finishTasksAndInvalidate() }
+        release.finish()
+        await #expect(throws: CancellationError.self) {
+            try await owner.withSession { _ in Issue.record("Disconnected session accepted a request") }
+        }
+        #expect(try await request.value == cancel)
+    }
+
+    @Test func callerCancellationLeavesSiblingAndFutureRequestsUsable() async throws {
+        let owner = SourceRequestSession(URLSession(configuration: .ephemeral))
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let request = Task {
+            try await owner.withSession { _ in
+                start.finish()
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
+        for await _ in started { break }
+        try await owner.withSession { _ in
+            request.cancel()
+            await #expect(throws: CancellationError.self) { try await request.value }
+            try Task.checkCancellation()
+        }
+        try await owner.withSession { _ in try Task.checkCancellation() }
+    }
+}
+
 @Suite("Shared media-server request quotas", .serialized)
 struct ServerRequestTests {
     @Test(arguments: [URLError.Code.timedOut, .networkConnectionLost, .cannotConnectToHost])

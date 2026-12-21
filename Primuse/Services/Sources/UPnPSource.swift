@@ -10,9 +10,9 @@ actor UPnPSource: SongScanningConnector {
 
     /// 每条会话的基础配置；测试换成带假协议的配置。
     private let sessionConfiguration: @Sendable () -> URLSessionConfiguration
-    private var mediaSession: URLSession?
+    private var mediaSession: SourceRequestSession?
     /// 只给 Browse 用。只有 Browse 自己失败或 `disconnect()` 才会重置它。
-    private var catalogSession: URLSession?
+    private var catalogSession: SourceRequestSession?
     private let cacheDirectory: URL
     private var discoveredServers: [String: UPnPMediaServer] = [:]
     private var lastDiscoveryAt: Date?
@@ -27,8 +27,8 @@ actor UPnPSource: SongScanningConnector {
     ) {
         self.sourceID = sourceID
         self.sessionConfiguration = sessionConfiguration
-        self.mediaSession = Self.makeSession(sessionConfiguration)
-        self.catalogSession = Self.makeSession(sessionConfiguration)
+        self.mediaSession = SourceRequestSession(Self.makeSession(sessionConfiguration))
+        self.catalogSession = SourceRequestSession(Self.makeSession(sessionConfiguration))
 
         let cacheDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("primuse_upnp_cache")
@@ -81,22 +81,22 @@ actor UPnPSource: SongScanningConnector {
 
     /// 只在出错的那次 Browse 用的还是当前会话时才换新的：别的 Browse 已经换过了，
     /// 再换一次会把它正在重试的请求也取消掉。
-    private func resetCatalogSession(ifCurrent session: URLSession?) {
+    private func resetCatalogSession(ifCurrent session: SourceRequestSession?) {
         guard let session, catalogSession === session else { return }
         session.invalidateAndCancel()
-        catalogSession = Self.makeSession(sessionConfiguration)
+        catalogSession = SourceRequestSession(Self.makeSession(sessionConfiguration))
     }
 
-    private func activeMediaSession() -> URLSession {
+    private func activeMediaSession() -> SourceRequestSession {
         if let mediaSession { return mediaSession }
-        let session = Self.makeSession(sessionConfiguration)
+        let session = SourceRequestSession(Self.makeSession(sessionConfiguration))
         mediaSession = session
         return session
     }
 
-    private func activeCatalogSession() -> URLSession {
+    private func activeCatalogSession() -> SourceRequestSession {
         if let catalogSession { return catalogSession }
-        let session = Self.makeSession(sessionConfiguration)
+        let session = SourceRequestSession(Self.makeSession(sessionConfiguration))
         catalogSession = session
         return session
     }
@@ -181,11 +181,9 @@ actor UPnPSource: SongScanningConnector {
             return localURL
         }
 
-        let (temporaryURL, response) = try await TrustedHTTPTransport.download(
-            from: remoteURL,
-            session: activeMediaSession(),
-            timeout: 300
-        )
+        let (temporaryURL, response) = try await activeMediaSession().withSession {
+            try await TrustedHTTPTransport.download(from: remoteURL, session: $0, timeout: 300)
+        }
         do {
             try validate(response)
             if let http = response as? HTTPURLResponse {
@@ -531,7 +529,7 @@ actor UPnPSource: SongScanningConnector {
     ) async throws -> BrowsePage {
         var completedRetryAttempts = 0
         while true {
-            var attemptSession: URLSession?
+            var attemptSession: SourceRequestSession?
             do {
                 let server = try await server(for: serverID)
                 let request = makeBrowseRequest(
@@ -558,13 +556,14 @@ actor UPnPSource: SongScanningConnector {
                 lastContactAt = Date()
                 return page
             } catch {
-                if OperationCancellationPolicy.isCancellation(error) {
-                    throw CancellationError()
-                }
+                let replaced = attemptSession != nil && catalogSession != nil && attemptSession !== catalogSession
+                let retriableReset = replaced && !Task.isCancelled && error is CancellationError
+                if !retriableReset && OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+                let transportError = error as NSError
                 // 本任务没被取消却收到 -999：用的会话被别处作废了，换新会话再取。回包解析
                 // 不了（半截、夹了非法字符）也再取一次。都占同一份重试额度。
-                let retryable = RemoteDirectoryTransportErrorPolicy.isRetryable(error)
-                    || (error as? URLError)?.code == .cancelled
+                let retryable = retriableReset || RemoteDirectoryTransportErrorPolicy.isRetryable(error)
+                    || (transportError.domain == NSURLErrorDomain && transportError.code == NSURLErrorCancelled)
                     || error is UPnPUnreadableBrowseResponse
                 let outcome: RemoteDirectoryListingOutcome = retryable ? .retryableFailure : .permanentFailure
                 switch RemoteDirectoryRecoveryPolicy.decision(
