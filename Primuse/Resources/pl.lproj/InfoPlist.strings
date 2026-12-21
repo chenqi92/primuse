@@ -1,9 +1,9 @@
 "CFBundleDisplayName" = "Primuse";
 "NSAppleMusicUsageDescription" = "Primuse potrzebuje dostępu do biblioteki Apple Music / iTunes, aby zaimportować jej lokalne utwory jako źródło odtwarzania.";
 "NSLocalNetworkUsageDescription" = "Primuse potrzebuje dostępu do sieci lokalnej, aby wykrywać urządzenia NAS, serwery multimediów i inne źródła muzyki oraz łączyć się z nimi.";
-"NSCameraUsageDescription" = "Po włączeniu śledzenia Primuse używa przedniej kamery do dostosowania widoku gramofonu 3D do Twojej pozycji. Obrazy nie są zapisywane ani wysyłane.";
+"NSCameraUsageDescription" = "Po włączeniu śledzenia Primuse używa przedniej kamery do dostosowania widoku gramofonu 3D do Twojej pozycji. Obrazy nie są zapisywane ani wysyłane. Aparat skanuje kody dostępu Palveni Connect.";
 "NSMotionUsageDescription" = "Primuse wykorzystuje ruch słuchawek, aby utrzymywać stałe położenie dźwięku przestrzennego podczas poruszania głową.";
 "NSSiriUsageDescription" = "Umożliwia rozpoczynanie odtwarzania i sterowanie Primuse poleceniami głosowymi Siri.";
 "NSMicrophoneUsageDescription" = "Primuse używa mikrofonu w trybie karaoke, aby oceniać Twój śpiew, pozwolić Ci słyszeć się w słuchawkach i nagrywać występ na tym urządzeniu. Możesz też przesyłać swój śpiew z iPhone’a do Apple TV.";
 "NSSpeechRecognitionUsageDescription" = "Primuse używa rozpoznawania mowy na urządzeniu, aby tworzyć transkrypcje odcinków podcastów i audiobooków. Dźwięk nie opuszcza tego urządzenia.";
-"NSFaceIDUsageDescription" = "Primuse używa Face ID do odblokowywania ukrytych playlist.";
+"NSFaceIDUsageDescription" = "Primuse używa Face ID do odblokowywania ukrytych playlist. Face ID potwierdza dostęp urządzeń w Palveni Connect.";

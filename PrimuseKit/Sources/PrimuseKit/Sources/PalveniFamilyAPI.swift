@@ -204,3 +204,146 @@ public struct PalveniFamilyAPI: Sendable {
                         newRequest request: URLRequest) async -> URLRequest? { nil }
     }
 }
+
+// MARK: - Device-scoped app access
+
+extension PalveniFamilyAPI {
+    public struct Access: Decodable, Sendable {
+        public struct Service: Decodable, Identifiable, Sendable {
+            public let id, name, kind: String
+        }
+        public struct Node: Decodable, Identifiable, Sendable {
+            public let id, name: String
+            public let locked: Bool?
+            public let services: [Service]
+        }
+        public struct Request: Decodable, Identifiable, Sendable {
+            public let id, presenceKey: String
+            public let personal: Bool
+            public let expiresAt: UInt64
+            public let accessUntil: UInt64?
+            public let targets: [Node]
+            public let comparison, challenge, deviceKey, deviceName, app, account: String?
+
+            public func approvalMessage(now: Date = Date()) throws -> Data {
+                guard Double(expiresAt) > now.timeIntervalSince1970, id.hasPrefix("fa_"),
+                      let deviceKey, deviceKey.utf8.count == 64, deviceKey.allSatisfy(\.isHexDigit),
+                      let comparison, comparison.utf8.count == 6,
+                      comparison.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let challenge, challenge.hasPrefix("approval_"),
+                      !targets.isEmpty, personal || targets.count == 1,
+                      targets.allSatisfy({ !$0.services.isEmpty && $0.locked != nil }),
+                      [id, challenge].allSatisfy({ field in
+                          field.utf8.count <= 128 && field.allSatisfy {
+                              $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-")
+                          }
+                      }) else { throw Failure.invalid }
+                let purpose = personal ? "ME" : "SH"
+                return Data("palveni-connect/access/v1|\(purpose)|\(id)|\(deviceKey)|\(comparison)|\(challenge)".utf8)
+            }
+        }
+        public struct Check: Decodable, Identifiable, Sendable {
+            public let id, comparison: String
+            public let personal: Bool
+            public let expiresAt: UInt64
+        }
+        public struct Grant: Decodable, Identifiable, Sendable {
+            public let id, node, deviceName, account: String
+            public let app: String?
+            public let services: [String]
+            public let accessUntil: UInt64?
+        }
+        public let nodes: [Node]
+        public let incoming: [Check]
+        public let outgoing: [Request]
+        public let grants: [Grant]
+    }
+
+    public struct AccessReply: Decodable, Sendable {
+        public let id: String
+        public let code: String?
+        public let expiresAt: UInt64?
+        public let alreadyOwner: Bool
+    }
+
+    public static func accessCode(_ text: String) -> String? {
+        guard text.utf8.count <= 64, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let compact = text.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+        let prefix = String(compact.prefix(2))
+        guard compact.count == 18, prefix == "ME" || prefix == "SH",
+              let code = normalizedCode(String(compact.dropFirst(2))) else { return nil }
+        return prefix + "-" + code
+    }
+
+    public func access() async throws -> Access {
+        try await decoded(request(base.appending(path: "family/access")), as: Access.self)
+    }
+
+    struct AccessAction: Encodable {
+        let op: String
+        var id: String?
+        var presenceKey: String?
+        var code: String?
+        var nodeId: String?
+        var services: [String]?
+        var days: Int?
+        var signature: String?
+        var presenceSignature: String?
+    }
+
+    func accessRequest(_ action: AccessAction) throws -> URLRequest {
+        try post(base.appending(path: "family/access"), action)
+    }
+
+    private func submit(_ action: AccessAction) async throws -> AccessReply {
+        try await decoded(accessRequest(action), as: AccessReply.self)
+    }
+
+    public func personalCode(presenceKey: String) async throws -> AccessReply {
+        try await submit(AccessAction(op: "personal", presenceKey: presenceKey))
+    }
+
+    public func guestCode(presenceKey: String, node: String, services: Set<String>, days: Int) async throws -> AccessReply {
+        guard !node.isEmpty, !services.isEmpty, !services.contains("*"), [0, 1, 7, 30].contains(days) else {
+            throw Failure.invalid
+        }
+        return try await submit(AccessAction(op: "guest", presenceKey: presenceKey, nodeId: node,
+                                             services: services.sorted(), days: days))
+    }
+
+    public func claimAccess(_ text: String) async throws -> AccessReply {
+        guard let code = Self.accessCode(text) else { throw Failure.invalid }
+        return try await submit(AccessAction(op: "claim", code: code))
+    }
+
+    public func approveAccess(_ id: String, signature: String, presenceSignature: String) async throws {
+        _ = try await submit(AccessAction(op: "confirm", id: id, signature: signature, presenceSignature: presenceSignature))
+    }
+
+    public func cancelAccess(_ id: String) async throws {
+        _ = try await submit(AccessAction(op: "cancel", id: id))
+    }
+
+    public func revokeAccess(_ id: String) async throws {
+        _ = try await submit(AccessAction(op: "revoke", id: id))
+    }
+
+    public func cancelNodeRequest(_ id: String) async throws {
+        guard id.hasPrefix("fa_") else { throw Failure.invalid }
+        _ = try await send(request(resource("family/invites", id), method: "DELETE"))
+    }
+}
+
+extension PalveniFamilyAPI.Snapshot {
+    public var lockedRequests: [String] {
+        invites.filter { $0.id.hasPrefix("fa_") && $0.deviceKey != nil }.map(\.id)
+    }
+
+    public func accessStatus(_ id: String) -> PalveniFamilyAPI.ClaimReceipt.Status {
+        guard id.hasPrefix("fa_"), let claims else { return .ended }
+        let matches = claims.filter { $0.id.hasPrefix(id + "_") }
+        guard !matches.isEmpty else { return .ended }
+        if matches.contains(where: { $0.shareId == nil }) { return .pending }
+        return matches.allSatisfy { claim in received.contains { $0.id == claim.shareId } } ? .approved : .ended
+    }
+}

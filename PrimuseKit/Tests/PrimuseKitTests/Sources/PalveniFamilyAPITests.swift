@@ -135,3 +135,53 @@ struct PalveniFamilyAPITests {
         #expect(decoded == ["kind": "web"])
     }
 }
+
+extension PalveniFamilyAPITests {
+    @Test func appCodesAreSeparateFromWebsiteInvitationsAndOnlyAcceptPlainCodes() throws {
+        #expect(API.accessCode(" me abcd-efgh-2345-6789 ") == "ME-ABCD-EFGH-2345-6789")
+        #expect(API.accessCode("shabcdefgh23456789") == "SH-ABCD-EFGH-2345-6789")
+        for code in ["https://example.invalid/ME-ABCD-EFGH-2345-6789", "ME-12345678",
+                     "ABCD-EFGH-2345-6789", "XX-ABCD-EFGH-2345-6789", "SH-ＡBCD-EFGH-2345-6789"] {
+            #expect(API.accessCode(code) == nil)
+        }
+        let api = try client()
+        #expect(throws: API.Failure.self) { try api.claimRequest("ME-ABCD-EFGH-2345-6789") }
+        let req = try api.accessRequest(.init(op: "guest", presenceKey: "key", nodeId: "n", services: ["books"], days: 7))
+        #expect(req.url?.absoluteString == "https://control.example/connect/v1/family/access")
+        #expect(req.httpMethod == "POST")
+        let body = try JSONSerialization.jsonObject(with: #require(req.httpBody)) as? [String: Any]
+        #expect(body?["nodeId"] as? String == "n")
+        #expect(body?["services"] as? [String] == ["books"])
+        #expect(body?["op"] as? String == "guest")
+        #expect(body?["code"] == nil)
+    }
+
+    @Test func signedApprovalBindsModeDeviceAndChallengeAndExpires() throws {
+        let key = String(repeating: "ab", count: 32)
+        let json = """
+        {"id":"fa_1","personal":true,"presenceKey":"\(key)","deviceKey":"\(key)",
+        "expiresAt":1000,"comparison":"023456","challenge":"approval_abc",
+        "targets":[{"id":"n","name":"NAS","locked":false,"services":[{"id":"m","name":"Music","kind":"http"}]}]}
+        """
+        let decode = { (text: String) in try JSONDecoder().decode(API.Access.Request.self, from: Data(text.utf8)) }
+        let before = Date(timeIntervalSince1970: 999)
+        let request = try decode(json)
+        let payload = try request.approvalMessage(now: before)
+        #expect(String(decoding: payload, as: UTF8.self) == "palveni-connect/access/v1|ME|fa_1|\(key)|023456|approval_abc")
+        let guest = try decode(json.replacingOccurrences(of: "true", with: "false"))
+        #expect(try guest.approvalMessage(now: before) != payload)
+        #expect(throws: API.Failure.self) { try request.approvalMessage(now: Date(timeIntervalSince1970: 1000)) }
+        let tampered = try decode(json.replacingOccurrences(of: "approval_abc", with: "approval_abc|test"))
+        #expect(throws: API.Failure.self) { try tampered.approvalMessage(now: before) }
+    }
+
+    @Test func handoffReceiptsWaitForLockedNodesAndIgnoreOtherRequests() throws {
+        let partial = try family(claims: #"[{"id":"fa_1_0","shareId":"s"},{"id":"fa_1_1"}]"#, received: ["s"])
+        #expect(partial.accessStatus("fa_1") == .pending)
+        let confirmed = try family(claims: #"[{"id":"fa_1_0","shareId":"s"}]"#, received: ["s"])
+        #expect(confirmed.accessStatus("fa_1") == .approved)
+        #expect(confirmed.accessStatus("fa_12") == .ended)
+        let revoked = try family(claims: #"[{"id":"fa_1_0","shareId":"s"}]"#, received: [])
+        #expect(revoked.accessStatus("fa_1") == .ended)
+    }
+}

@@ -6,8 +6,8 @@
 "NSSiriUsageDescription" = "用 Siri 语音点播、控制 Primuse 播放。";
 "NSAppleMusicUsageDescription" = "Primuse 需要访问您的 Apple Music / iTunes 资料库，以将本机音乐导入为播放源。";
 "NSLocalNetworkUsageDescription" = "Primuse 需要访问本地网络以发现和连接您的 NAS 设备、媒体服务器及其他音乐源。";
-"NSCameraUsageDescription" = "开启视角跟随后，Primuse 会通过前置相机检测观看位置，让留声机随视角变化。不会保存或上传画面。";
+"NSCameraUsageDescription" = "开启视角跟随后，Primuse 会通过前置相机检测观看位置，让留声机随视角变化。不会保存或上传画面。 使用相机扫描 Palveni Connect 接入码。";
 "NSMotionUsageDescription" = "Primuse 会使用支持的耳机运动数据，让空间音频在您转动头部时保持稳定定位。";
 "NSMicrophoneUsageDescription" = "Primuse 在卡拉OK模式下使用麦克风为你的演唱打分、在耳机中播放你的声音，并在本机录下你的演唱。你也可以选择将 iPhone 拾取的歌声传送到 Apple TV 播放。";
 "NSSpeechRecognitionUsageDescription" = "Primuse 使用本机语音识别为播客单集和有声书生成文稿，音频不会离开这台设备。";
-"NSFaceIDUsageDescription" = "Primuse 使用面容 ID 来解锁已隐藏的歌单。";
+"NSFaceIDUsageDescription" = "Primuse 使用面容 ID 来解锁已隐藏的歌单。 使用面容 ID 确认 Palveni Connect 设备授权。";

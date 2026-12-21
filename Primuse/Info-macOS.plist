@@ -117,6 +117,10 @@
 		<string>_http._tcp.</string>
 		<string>_https._tcp.</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>The camera scans Palveni Connect access codes.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID confirms device access in Palveni Connect.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© Welape</string>
 	<key>NSLocalNetworkUsageDescription</key>

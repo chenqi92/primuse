@@ -7,8 +7,8 @@
 "NSSiriUsageDescription" = "Siriの音声コマンドで再生を開始し、Primuseを操作するために使用します。";
 "NSAppleMusicUsageDescription" = "ローカルの曲を再生ソースとして読み込むために、PrimuseはApple Music／iTunesライブラリへのアクセスを必要とします。";
 "NSLocalNetworkUsageDescription" = "PrimuseはNASデバイスやメディアサーバ、その他の音楽ソースを検出して接続するために、ローカルネットワークへのアクセスを必要とします。";
-"NSCameraUsageDescription" = "視点の追跡をオンにすると、Primuseは前面カメラを使い、見る位置に合わせて3D蓄音機の角度を調整します。映像は保存も送信もしません。";
+"NSCameraUsageDescription" = "視点の追跡をオンにすると、Primuseは前面カメラを使い、見る位置に合わせて3D蓄音機の角度を調整します。映像は保存も送信もしません。 カメラで Palveni Connect の接続コードを読み取ります。";
 "NSMotionUsageDescription" = "Primuseはヘッドフォンのモーションデータを使用して、頭を動かしても空間オーディオの定位を安定させます。";
 "NSMicrophoneUsageDescription" = "Primuse はカラオケモードでマイクを使い、歌を採点し、ヘッドフォンで自分の声を聴けるようにし、この端末に歌を録音します。iPhoneからApple TVに歌声を送信することもできます。";
 "NSSpeechRecognitionUsageDescription" = "Primuse は端末上の音声認識を使って、ポッドキャストのエピソードやオーディオブックの文字起こしを作成します。音声はこの端末から出ません。";
-"NSFaceIDUsageDescription" = "Primuseは非表示のプレイリストのロック解除にFace IDを使用します。";
+"NSFaceIDUsageDescription" = "Primuseは非表示のプレイリストのロック解除にFace IDを使用します。 Face ID で Palveni Connect の端末アクセスを承認します。";

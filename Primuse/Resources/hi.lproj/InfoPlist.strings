@@ -1,9 +1,9 @@
 "CFBundleDisplayName" = "Primuse";
 "NSAppleMusicUsageDescription" = "स्थानीय गानों को प्लेबैक स्रोत के रूप में आयात करने के लिए Primuse को आपकी Apple Music / iTunes लाइब्रेरी की पहुँच चाहिए।";
 "NSLocalNetworkUsageDescription" = "NAS डिवाइस, मीडिया सर्वर और अन्य संगीत स्रोत खोजने व उनसे जुड़ने के लिए Primuse को स्थानीय नेटवर्क की पहुँच चाहिए।";
-"NSCameraUsageDescription" = "ट्रैकिंग चालू करने पर Primuse फ़्रंट कैमरे से आपकी स्थिति के अनुसार 3D ग्रामोफ़ोन का दृश्य बदलता है। कोई छवि सहेजी या भेजी नहीं जाती।";
+"NSCameraUsageDescription" = "ट्रैकिंग चालू करने पर Primuse फ़्रंट कैमरे से आपकी स्थिति के अनुसार 3D ग्रामोफ़ोन का दृश्य बदलता है। कोई छवि सहेजी या भेजी नहीं जाती। कैमरा Palveni Connect ऐक्सेस कोड स्कैन करता है।";
 "NSMotionUsageDescription" = "सिर घुमाते समय स्थानिक ऑडियो को स्थिर रखने के लिए Primuse हेडफ़ोन की गति का उपयोग करता है।";
 "NSSiriUsageDescription" = "Siri के वॉइस कमांड से प्लेबैक शुरू करने और Primuse नियंत्रित करने के लिए उपयोग होता है।";
 "NSMicrophoneUsageDescription" = "Primuse कराओके मोड में माइक्रोफ़ोन का उपयोग आपके गाने का स्कोर देने, हेडफ़ोन में आपकी आवाज़ सुनाने और इस डिवाइस पर आपकी प्रस्तुति रिकॉर्ड करने के लिए करता है। आप चाहें तो अपनी आवाज़ iPhone से Apple TV पर भी भेज सकते हैं।";
 "NSSpeechRecognitionUsageDescription" = "Primuse पॉडकास्ट एपिसोड और ऑडियोबुक के लिए ट्रांसक्रिप्ट बनाने के लिए डिवाइस पर स्पीच पहचान का उपयोग करता है। ऑडियो इसी डिवाइस पर रहता है।";
-"NSFaceIDUsageDescription" = "छिपी हुई प्लेलिस्ट अनलॉक करने के लिए Primuse Face ID का उपयोग करता है।";
+"NSFaceIDUsageDescription" = "छिपी हुई प्लेलिस्ट अनलॉक करने के लिए Primuse Face ID का उपयोग करता है। Face ID से Palveni Connect में डिवाइस ऐक्सेस की पुष्टि होती है।";
