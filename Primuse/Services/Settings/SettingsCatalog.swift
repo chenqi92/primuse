@@ -243,6 +243,10 @@ struct SettingDefinition: Identifiable, Hashable, Sendable {
         return isPage ? String(localized: "settings_title") : page.title
         #else
         if page == .about || page == .appleTV { return page.category.title }
+        if id == SettingsCatalogData.minimalLyricsControlsID {
+            return [page.category.title, page.title, String(localized: "listening_space_music"),
+                    String(localized: "player_controls_surface_lyrics")].joined(separator: " › ")
+        }
         if page == .comments {
             let parent = page.category.title + " › " + SettingsPage.libraryDisplay.title
             return isPage ? parent : parent + " › " + page.title

@@ -169,6 +169,44 @@ final class SearchExperienceUITests: XCTestCase {
         attach(app, "settings-search-results")
     }
 
+    func testMinimalControlsSearchOpensMusicLyricsAndCarPlaySeparately() {
+        continueAfterFailure = false
+        let app = searchApp(navigationMode: "standard")
+        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "settings"
+        app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
+        app.launch()
+        defer { app.terminate() }
+
+        let field = app.searchFields.firstMatch
+        let music = app.buttons["settings.result.player.lyrics.minimalControls"]
+        let carPlay = app.buttons["settings.result.carplay.minimal"]
+        func search() {
+            XCTAssertTrue(field.waitForExistence(timeout: 25))
+            field.tap()
+            field.typeText("精简播放控件")
+            XCTAssertTrue(music.waitForExistence(timeout: 8))
+            XCTAssertTrue(carPlay.waitForExistence(timeout: 5))
+        }
+        search()
+        XCTAssertLessThan(music.frame.minY, carPlay.frame.minY)
+        XCTAssertTrue(music.label.contains("音乐 › 歌词"))
+        XCTAssertTrue(carPlay.label.contains("CarPlay"))
+        music.tap()
+        let toggle = app.switches["player.lyrics.minimalControls"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertTrue(toggle.isHittable)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        search()
+        carPlay.tap()
+        let options = app.descendants(matching: .any)["carplay.playbackOptions"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 8))
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(options.waitForNonExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+    }
+
     func testKaraokeCacheSearchOpensStorageWithoutClearingSongs() {
         continueAfterFailure = false
         let app = searchApp(navigationMode: "standard")

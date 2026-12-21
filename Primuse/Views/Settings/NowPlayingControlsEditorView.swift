@@ -238,11 +238,11 @@ struct NowPlayingControlsEditorView: View {
             NowPlayingActualSizePreview(surface: previewSurfaceBinding, surfaces: switchableSurfaces)
         }
         .onChange(of: focusedAnchor, initial: true) { _, anchor in
-            if anchor == "appearance.activityStatus" || anchor == "appearance.playerToolColumnTitleButtons" {
-                page = .music
-                surface = .cover
-            } else if let anchor, Self.globalAnchors.contains(anchor) {
-                page = .global
+            switch anchor {
+            case SettingsCatalogData.minimalLyricsControlsID: (page, surface) = (.music, .lyrics)
+            case "appearance.activityStatus", "appearance.playerToolColumnTitleButtons": (page, surface) = (.music, .cover)
+            case let id? where Self.globalAnchors.contains(id): page = .global
+            default: break
             }
         }
     }
@@ -544,7 +544,8 @@ struct NowPlayingControlsEditorView: View {
                 get: { controls.minimal },
                 set: { lyricsStorage = controls.settingMinimal($0).encoded() }
             ))
-            .accessibilityIdentifier("player.lyrics.minimalControls")
+            .accessibilityIdentifier(SettingsCatalogData.minimalLyricsControlsID)
+            .settingsAnchor(SettingsCatalogData.minimalLyricsControlsID)
             if !minimal {
                 Toggle(isOn: Binding(
                     get: { controls.usesOwnButtons },
@@ -591,10 +592,8 @@ struct NowPlayingControlsEditorView: View {
         }
 
         Section {
-            Button("player_controls_reset") {
-                lyricsStorage = ""
-            }
-            .disabled(controls.isDefault)
+            Button("player_controls_reset") { lyricsStorage = "" }
+                .disabled(controls.isDefault)
         }
     }
 

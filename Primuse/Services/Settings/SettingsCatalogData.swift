@@ -2,6 +2,8 @@ import Foundation
 import PrimuseKit
 
 enum SettingsCatalogData {
+    static let minimalLyricsControlsID = "player.lyrics.minimalControls"
+
     static let items: [SettingDefinition] = [
         SettingDefinition(id: "playback.autoplayOnLaunch", titleKey: "playback_autoplay_on_launch", iosPage: .playback, macPage: .playback, keywords: ["autoplay", "launch", "启动", "打开", "自动播放"]),
         SettingDefinition(id: "playback.rememberPositionOnLaunch", titleKey: "playback_remember_position_on_launch", iosPage: .playback, macPage: .playback, keywords: ["position", "resume", "launch", "restart", "启动", "打开", "记住位置", "播放位置", "上次播放", "从头"]),
@@ -184,6 +186,8 @@ enum SettingsCatalogData {
         SettingDefinition(id: "player.hidesGrabber", titleKey: "player_hides_grabber", iosPage: .player, macPage: nil, keywords: ["把手", "横条", "小横条", "下拉条", "顶部", "隐藏", "grabber", "handle", "drag indicator", "hide"]),
         SettingDefinition(id: "appearance.playerAlbumInSubtitle", titleKey: "player_album_in_subtitle", iosPage: .playerStyle, macPage: .appearance, keywords: ["专辑名", "专辑", "艺人", "歌手", "歌名下面", "截断", "album name", "album", "artist", "subtitle"]),
         SettingDefinition(id: "appearance.artworkLyrics", titleKey: "player_artwork_lyrics", iosPage: .playerStyle, macPage: nil, keywords: ["lyrics under artwork", "mini lyrics", "封面歌词", "小歌词", "播放页歌词"]),
+        SettingDefinition(id: minimalLyricsControlsID, titleKey: "carplay_minimal_controls", iosPage: .playerStyle, macPage: nil,
+                          keywords: ["精简播放控件", "精简播放按钮", "精简歌词", "歌词页", "minimal playback controls", "minimal lyrics"]),
         SettingDefinition(id: "appearance.artworkLyricsLines", titleKey: "player_artwork_lyrics_lines", iosPage: .playerStyle, macPage: nil, keywords: ["封面歌词", "几行", "多行", "行数", "lyrics lines", "rows", "multiple lines"], anchor: "appearance.artworkLyrics"),
         SettingDefinition(id: "appearance.artworkLyricsFontSize", titleKey: "player_artwork_lyrics_font_size", iosPage: .playerStyle, macPage: nil, keywords: ["封面歌词", "字号", "字体大小", "大字", "lyrics size", "font size", "text size"], anchor: "appearance.artworkLyrics"),
         SettingDefinition(id: "appearance.audioInfo", titleKey: "player_audio_info_title", iosPage: .player, macPage: .appearance, keywords: ["sample rate", "bit depth", "bitrate", "Hi-Res", "lossless", "equalizer", "EQ", "icon", "style", "采样率", "位深", "码率", "无损", "音质", "重采样", "均衡器", "图标", "样式"]),
@@ -431,7 +435,8 @@ enum SettingsCatalogData {
         SettingDefinition(id: "carplay.onConnect", titleKey: "carplay_open_on_connect", iosPage: .carplay, macPage: nil),
         SettingDefinition(id: "carplay.afterPlay", titleKey: "carplay_open_after_play", iosPage: .carplay, macPage: nil),
         SettingDefinition(id: "carplay.podcastTab", titleKey: "listening_space_podcast", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "podcast", "播客", "车机", "标签页", "tab"], anchor: "carplay.sections"),
-        SettingDefinition(id: "carplay.minimal", titleKey: "carplay_minimal_controls", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "沉浸", "专注", "全屏"]),
+        SettingDefinition(id: "carplay.minimal", titleKey: "carplay_player_style", iosPage: .carplay, macPage: nil,
+                          keywords: ["CarPlay", "车机", "沉浸", "专注", "全屏", "carplay_preset_focus", "carplay_minimal_controls", "精简播放控件", "minimal playback controls"]),
         SettingDefinition(id: "carplay.audioInfo", titleKey: "carplay_top_audioInfo_style", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "车机", "Hi-Res", "Hi-Fi", "HiFi", "无损", "音质标识", "音质与规格", "规格摘要", "lossless", "quality badge"]),
         SettingDefinition(id: "carplay.buttons", titleKey: "carplay_now_playing_buttons", iosPage: .carplay, macPage: nil, keywords: ["CarPlay", "车机", "车载", "按钮", "车机按钮", "底部", "下面一排", "五个按钮", "buttons", "bottom row"]),
         SettingDefinition(id: "security.httpsTrust", titleKey: "https_certificate_trust", iosPage: .domains, macPage: .domains, keywords: ["Trusted self-signed certificates"]),
