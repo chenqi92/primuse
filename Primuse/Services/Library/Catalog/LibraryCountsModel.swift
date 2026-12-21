@@ -6,7 +6,8 @@ import PrimuseKit
 typealias LibraryCatalogCountsSnapshot = LibraryCatalogCountsOverview
 
 /// 每个 `LibraryCatalogHost` 共用一份的节流目录计数模型(跨 iOS、macOS、tvOS):
-/// 目录空闲时立即在主线程外刷新,连续写入期间最多每秒刷新一次,并在收尾时补刷一次确保最终状态精确。
+/// 目录空闲时立即在主线程外刷新;连续写入期间两次之间至少隔一秒,大库按上一次花的时间拉长
+/// (`LibraryDerivedRefreshPolicy.catalogStatisticsInterval`),并在收尾时补刷一次确保最终状态精确。
 @MainActor
 @Observable
 final class LibraryCountsModel {
@@ -15,6 +16,8 @@ final class LibraryCountsModel {
     @ObservationIgnored private(set) weak var host: LibraryCatalogHost?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var lastRefreshAt: ContinuousClock.Instant?
+    /// 上一次整库计数在读连接上花的时间;决定连续写入期间下一次至少隔多久。
+    @ObservationIgnored private var lastRefreshCost: Duration?
     @ObservationIgnored private var dirty = false
 
     private init(host: LibraryCatalogHost) {
@@ -68,7 +71,10 @@ extension LibraryCountsModel {
             return
         }
         let now = ContinuousClock.now
-        let earliest = lastRefreshAt.map { $0.advanced(by: Self.minimumRefreshInterval) } ?? now
+        let interval = LibraryDerivedRefreshPolicy.catalogStatisticsInterval(
+            minimum: Self.minimumRefreshInterval, lastCost: lastRefreshCost
+        )
+        let earliest = lastRefreshAt.map { $0.advanced(by: interval) } ?? now
         scheduleRefresh(after: earliest > now ? earliest - now : .zero)
     }
 
@@ -89,9 +95,11 @@ extension LibraryCountsModel {
     private func refresh() async {
         guard let host, host.revisions.isReadable else { return }
         do {
-            let next = try await host.reader.read { catalog in
-                try catalog.countsOverview()
+            let (next, cost) = try await host.reader.read { catalog -> (LibraryCatalogCountsSnapshot, Duration) in
+                let started = ContinuousClock.now
+                return (try catalog.countsOverview(), ContinuousClock.now - started)
             }
+            lastRefreshCost = cost
             if counts != next { counts = next }
         } catch {
             plog("📚 catalog counts refresh failed: \(error)")

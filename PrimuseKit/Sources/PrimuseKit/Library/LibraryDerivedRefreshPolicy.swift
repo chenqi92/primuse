@@ -61,4 +61,21 @@ public enum LibraryDerivedRefreshPolicy {
         guard let elapsed, elapsed.isFinite, elapsed >= 0 else { return playlistDebounce }
         return max(playlistDebounce, playlistMinimumInterval - elapsed)
     }
+
+    /// 跟着曲库每一次落地整库重读一遍的统计(资料库入口的各项计数)占用的时间上限:
+    /// 两次之间至少隔上一次所花时间的这么多倍,也就是最多占二十分之一的时间。
+    public static let catalogStatisticsCostMultiple = 20
+
+    /// 统计间隔至多拉到这么长:大库扫描时计数晚一会儿跟上,扫描停下来以后照样补一次准的。
+    public static let catalogStatisticsMaximumInterval: Duration = .seconds(60)
+
+    /// 两次整库统计之间的间隔:不少于 `minimum`,也不少于上一次统计所花时间的 `catalogStatisticsCostMultiple` 倍
+    /// (至多 `catalogStatisticsMaximumInterval`)。小库一次几毫秒,节奏照旧;一百多万行的库一次要一两秒、还要落
+    /// 几十 MB 的临时文件,扫描每一两秒落一页时按固定的一秒节流几乎一直在算(PM-JX39RM:写盘超限的 1074 MB
+    /// 里约九成在资料库计数),手机跟着发烫。
+    public static func catalogStatisticsInterval(minimum: Duration, lastCost: Duration?) -> Duration {
+        guard let lastCost, lastCost > .zero else { return minimum }
+        let scaled = min(lastCost * catalogStatisticsCostMultiple, catalogStatisticsMaximumInterval)
+        return max(minimum, scaled)
+    }
 }
