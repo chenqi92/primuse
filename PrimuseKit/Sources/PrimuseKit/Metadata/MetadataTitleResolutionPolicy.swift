@@ -20,6 +20,37 @@ public struct EmbeddedTitleCandidate: Equatable, Sendable {
 }
 
 public enum MetadataTitleResolutionPolicy {
+    /// 仅用于完整读取后没有描述性标签的文件。旧曲库可能只留下了第一个点前的曲号。
+    /// 返回 nil 时没有可靠的检索词，保留原来的显示标题。
+    public static func untaggedScrapeTitle(fileStem: String, song: Song?) -> String? {
+        let stored = song?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if song?.userMetadataEditedAt != nil || song?.isCueTrack == true || song?.isDiscImageTrack == true {
+            return stored.isEmpty ? nil : stored
+        }
+        let stem = fileStem.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = stem.prefix { $0.isASCII && $0.isNumber }
+        let original = stored.isEmpty ? stem : stored
+        guard (1...3).contains(digits.count), stored.isEmpty || stored == stem || stored == digits else {
+            return original
+        }
+
+        if let (_, title) = TagCleanupPolicy.leadingTrackNumber(in: stem) {
+            // 「03-01 - 歌名」的碟号和曲号要一起剥离。
+            if let pair = MediaMetadataTextRepair.fileNameIdentity(fromBaseName: stem),
+               MediaMetadataTextRepair.isTrackNumberLabel(pair.artist) {
+                return pair.title
+            }
+            return title
+        }
+        // 只拦下无其他署名佐证的补零序号。普通数字歌名和「02 - 1994」中的歌名照常可搜。
+        if digits.count >= 2, digits.first == "0",
+           stem.dropFirst(digits.count).allSatisfy({ $0.isWhitespace || ".-_、．".contains($0) }),
+           song?.artistName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            return nil
+        }
+        return original
+    }
+
     /// A duplicated artist tag is not enough evidence by itself: the filename
     /// must independently identify that artist at one end of a separated pair.
     public static func titleCorrectingDuplicatedArtist(

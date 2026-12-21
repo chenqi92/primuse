@@ -502,10 +502,22 @@ actor MetadataService {
         guard !request.fields.isEmpty else { return }
         let tags = request.fields.intersection(ScrapeField.tags)
         let segment = librarySong?.isCueTrack == true
-        let seedTitle = (segment || result.embeddedTitle == nil) && librarySong?.title.isEmpty == false
-            ? librarySong?.title : nil
+        let searchTitle: String
+        if result.hasCompleteFileAccess, !result.hasEmbeddedDescriptiveMetadata,
+           MetadataReadEvidencePolicy.hasVerifiedAudioFile(
+               signature: result.detectedFileSignature, hasTechnicalProperties: result.hasTechnicalProperties
+           ) {
+            guard let title = MetadataTitleResolutionPolicy.untaggedScrapeTitle(
+                fileStem: result.title, song: librarySong
+            ) else { return }
+            searchTitle = title
+        } else if (segment || result.embeddedTitle == nil), let title = librarySong?.title, !title.isEmpty {
+            searchTitle = title
+        } else {
+            searchTitle = result.title
+        }
         let scrapeResult = await scraperManager.scrapeMetadata(
-            title: seedTitle ?? result.title,
+            title: searchTitle,
             artist: segment ? librarySong?.artistName : (result.artist ?? librarySong?.artistName),
             album: segment ? librarySong?.albumTitle : (result.albumTitle ?? librarySong?.albumTitle),
             duration: segment || result.duration <= 0 ? (librarySong?.duration ?? result.duration) : result.duration,

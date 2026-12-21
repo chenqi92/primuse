@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Testing
 @testable import PrimuseKit
@@ -47,6 +48,66 @@ struct ISOAlbumMetadataPolicyTests {
         #expect(external.sheet.filesForScanning(sheetFileName: external.name).isEmpty)
     }
 
+    @Test func chineseCueLabelsOnlyTheReferencedSACDWithoutAddingTracks() throws {
+        let text = """
+        TITLE "试音专辑"
+        PERFORMER "演唱者"
+        FILE "原碟.ISO" WAVE
+          TRACK 01 AUDIO
+            TITLE "第一曲"
+            INDEX 01 00:00:00
+          TRACK 02 AUDIO
+            TITLE "第二曲"
+            PERFORMER "嘉宾"
+            INDEX 01 03:20:00
+        """
+        let gb18030 = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        for encoding in [String.Encoding.utf8, .utf16, .init(rawValue: gb18030)] {
+            let bytes = try #require(text.data(using: encoding))
+            let cue = try #require(CueSheetParser.parse(data: bytes))
+            let sidecar = ISOAlbumMetadataPolicy.Sidecar(name: "另一张.cue", sheet: cue)
+            let other = image(name: "另一张.iso")
+            #expect(ISOAlbumMetadataPolicy.merging(other, imageFileName: "另一张.iso", sidecars: [sidecar]) == other)
+            let merged = ISOAlbumMetadataPolicy.merging(image(name: "原碟.iso"), imageFileName: "原碟.iso", sidecars: [sidecar])
+            let files = merged.filesForScanning(sheetFileName: "原碟.iso") + cue.filesForScanning(sheetFileName: sidecar.name)
+            let tracks = files.flatMap(\.tracks)
+            let identities = tracks.map { CueTrackIdentity(sheet: merged, track: $0) }
+            #expect(identities.map(\.title) == ["第一曲", "第二曲"])
+            #expect(identities.map(\.artist) == ["演唱者", "嘉宾"])
+            #expect(identities.map(\.albumTitle) == ["试音专辑", "试音专辑"])
+            #expect(tracks.map(\.identityKey) == ["1", "2"])
+            #expect(tracks.map(\.startTime) == [0, 0])
+            #expect(tracks.map(\.endTime) == [200, 180])
+        }
+    }
+
+    @Test func reorderedOrIncompleteCueKeepsSACDTrackTextEvenWhenDurationsMatch() throws {
+        let native = image()
+        for (first, second, start, extra) in [
+            ("02", "01", "03:00:00", ""),
+            ("01", "02", "03:20:00", "TRACK 03 AUDIO"),
+            ("01", "01", "03:20:00", ""),
+            ("01", "03", "03:20:00", "")
+        ] {
+            let cue = try #require(CueSheetParser.parse(text: """
+            TITLE "中文专辑"
+            FILE "Album.iso" WAVE
+              TRACK \(first) AUDIO
+                TITLE "第一曲"
+                INDEX 01 00:00:00
+              TRACK \(second) AUDIO
+                TITLE "第二曲"
+                INDEX 01 \(start)
+              \(extra)
+            """))
+            let result = ISOAlbumMetadataPolicy.merging(native, imageFileName: "Album.iso",
+                sidecars: [.init(name: "Album.cue", sheet: cue)])
+            #expect(result.title == "中文专辑")
+            #expect(result.files == native.files)
+            #expect(cue.filesForScanning(sheetFileName: "Album.cue").isEmpty)
+        }
+    }
+
     @Test func mismatchedTrackLayoutOnlyProvidesAlbumText() throws {
         let native = image()
         let merged = ISOAlbumMetadataPolicy.merging(native, imageFileName: "Album.iso",
@@ -62,7 +123,7 @@ struct ISOAlbumMetadataPolicyTests {
 
     @Test func referenceMustIdentifyThisImageInTheSameDirectory() throws {
         let native = image()
-        for file in ["Other.iso", "../Album.iso", "other/Album.iso", "/Album.iso"] {
+        for file in ["Other.iso", "Album.wav", "../Album.iso", "other/Album.iso", "/Album.iso"] {
             let merged = ISOAlbumMetadataPolicy.merging(native, imageFileName: "Album.iso", sidecars: [try sidecar(file: file)])
             #expect(merged == native)
         }

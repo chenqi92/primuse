@@ -139,18 +139,18 @@ public enum ISOAlbumMetadataPolicy {
     }
 
     private static func matchingTracks(_ internalTracks: [CueTrack], external: [CueTrack]) -> [Int: CueTrack] {
-        let audio = external.filter { $0.type == "AUDIO" && $0.startTime != nil }
-        guard !audio.isEmpty, audio.count == internalTracks.count,
-              Set(audio.map(\.number)).count == audio.count,
-              Set(internalTracks.map(\.number)).count == internalTracks.count,
-              Set(audio.map(\.number)) == Set(internalTracks.map(\.number)) else { return [:] }
-        let byNumber = Dictionary(uniqueKeysWithValues: audio.map { ($0.number, $0) })
-        for track in internalTracks {
-            guard let other = byNumber[track.number] else { return [:] }
-            if let end = other.endTime, let start = other.startTime {
+        let audio = external.filter { $0.type == "AUDIO" }
+        guard audio.count == internalTracks.count else { return [:] }
+        // The final INDEX has no end time. Durations alone cannot rule out a reordered sheet.
+        var byNumber: [Int: CueTrack] = [:]
+        for (track, other) in zip(internalTracks, audio) {
+            guard track.number == other.number, byNumber[track.number] == nil,
+                  let start = other.startTime else { return [:] }
+            if let end = other.endTime {
                 guard let duration = track.endTime.map({ $0 - (track.startTime ?? 0) }),
                       duration > 0, end > start, abs((end - start) - duration) <= 2 else { return [:] }
             }
+            byNumber[track.number] = other
         }
         return byNumber
     }

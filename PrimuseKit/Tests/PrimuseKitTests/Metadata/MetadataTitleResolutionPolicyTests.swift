@@ -1,7 +1,48 @@
+import Foundation
 import Testing
 @testable import PrimuseKit
 
 struct MetadataTitleResolutionPolicyTests {
+    @Test("An untagged filename recovers a title lost after the track number", arguments: [
+        "02.纸船夜航", "02. 纸船夜航", "02 - 纸船夜航", "02_纸船夜航", "02-纸船夜航", "02、纸船夜航"
+    ])
+    func numberedFilename(fileStem: String) {
+        for title in ["", "02", fileStem, "纸船夜航"] {
+            let song = Song(id: "file", title: title, fileFormat: .dts, filePath: "/music/\(fileStem).dts", sourceID: "local")
+            #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: fileStem, song: song) == "纸船夜航")
+        }
+    }
+
+    @Test("A bare padded index is not a query but a numeric title can be one")
+    func numericScrapeTitles() {
+        for stem in ["02", "002", "02 - ", "02_"] {
+            #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: stem, song: nil) == nil)
+        }
+        for title in ["7", "22", "520", "1994", "7th Street"] {
+            #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: title, song: nil) == title)
+        }
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: "02.1994", song: nil) == "1994")
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: "02 - 02", song: nil) == "02")
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: "03-01 - 小舟 (Live)", song: nil) == "小舟 (Live)")
+    }
+
+    @Test("A saved title, a credited numeric title and a cue segment survive an untagged container")
+    func authoritativeScrapeTitles() {
+        let stem = "02.整轨"
+        var song = Song(id: "source", title: "1994", fileFormat: .flac, filePath: "/\(stem).flac", sourceID: "local")
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: stem, song: song) == "1994")
+        song.title = "02"
+        song.artistName = "纸鸢"
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: "02", song: song) == "02")
+        song.artistName = nil
+        song.userMetadataEditedAt = Date()
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: stem, song: song) == "02")
+        song.userMetadataEditedAt = nil
+        song.cueSheetPath = "/disc.cue"
+        song.cueStartTime = 90
+        #expect(MetadataTitleResolutionPolicy.untaggedScrapeTitle(fileStem: stem, song: song) == "02")
+    }
+
     @Test("Artist duplicated into title is recovered from either filename order", arguments: [
         "站在旧码头 (Live) - 刘测涵",
         "刘测涵 - 站在旧码头 (Live)",

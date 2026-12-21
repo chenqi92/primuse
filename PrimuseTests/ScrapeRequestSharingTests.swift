@@ -14,6 +14,55 @@ final class ScrapeRequestSharingTests: XCTestCase {
                           album: "Paper Roads", durationMs: 180_000)
     }
 
+    func testNumberedDTSUsesTheTitleForSearchOnlyAndNeverAcceptsTheIndexAsAMatch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // One deflated silent DTS frame (48 kHz stereo, 384 kb/s), without container tags.
+        let compressed = try XCTUnwrap(Data(base64Encoded:
+            "q//XwPjHRv7DVgdGCwbm9/UP2E7KyfFuu53AAAQKDBDA+G7X09PT9Xa9vvd972bTAAYGudfrYnYWvV639331beNQBiSg4NDIxMIhoMCABeCWY/JUmaQEAVh1IitVQgJAbUhoYmjYqlWrVoyajNNk5v9/0AyoH43/EWQyZvwDAA=="
+        ))
+        let frame = try (compressed as NSData).decompressed(using: .zlib) as Data
+        let audio = frame + frame + frame + frame
+        let stub = SharingSearchStub(items: [
+            .init(externalId: "index", source: .itunes, title: "02", artist: "错误候选", durationMs: 43),
+            .init(externalId: "song", source: .itunes, title: "纸船夜航", artist: "北岸", durationMs: 43),
+        ])
+        let service = MetadataService(scraperManager: ScraperManager(scraperFactory: { _ in stub }))
+        var request = ScrapeFieldRequest()
+        request.fields = [.artist]
+        func scrape(_ stem: String, bytes: Data) async throws -> MetadataService.SongMetadata {
+            let file = directory.appendingPathComponent(stem + ".dts")
+            try bytes.write(to: file)
+            let song = Song(id: stem, title: "02", fileFormat: .dts, filePath: file.path, sourceID: "local")
+            return await service.loadMetadata(
+                for: file, trustedSource: false, fallbackTitle: stem, discoverSidecars: false,
+                scrapeRequest: request, scraperSettings: ScraperSettings(sources: [apple]), librarySong: song
+            )
+        }
+
+        let recovered = try await scrape("02.纸船夜航", bytes: audio)
+        XCTAssertEqual(recovered.detectedFileSignature, .dts)
+        XCTAssertFalse(recovered.hasEmbeddedDescriptiveMetadata)
+        XCTAssertEqual(recovered.artist, "北岸")
+        XCTAssertEqual(recovered.title, "02.纸船夜航")
+        let indexOnly = try await scrape("02", bytes: audio)
+        XCTAssertNil(indexOnly.artist)
+        let automatic = await stub.queries
+        XCTAssertEqual(automatic, ["纸船夜航"])
+
+        // ID3v2.3 TIT2 explicitly names the recording "02".
+        let tag = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, 13, 84, 73, 84, 50, 0, 0, 0, 3, 0, 0, 0, 48, 50])
+        let tagged = try await scrape("02 - 纸船夜航", bytes: tag + audio)
+        XCTAssertEqual(tagged.embeddedTitle, "02")
+        let serverSong = Song(id: "remote", title: "02", fileFormat: .dts, filePath: "/items/2.dts", sourceID: "server")
+        _ = await service.fillMissingOnline(
+            seed: serverSong, title: serverSong.title, request: request, settings: ScraperSettings(sources: [apple])
+        )
+        let all = await stub.queries
+        XCTAssertEqual(all, ["纸船夜航", "02", "02"])
+    }
+
     private func scrapeTagsAndCover(_ stub: SharingSearchStub) async -> ScrapeResult {
         let png = Self.png
         let manager = ScraperManager(scraperFactory: { _ in stub }, imageDownloader: { _, _ in png })
@@ -167,7 +216,8 @@ private actor SharingSearchStub: MusicScraper {
     let type = MusicScraperType.itunes
     private let items: [ScraperSearchItem]
     private var failingSearches: Int
-    private(set) var searches = 0
+    private(set) var queries: [String] = []
+    var searches: Int { queries.count }
 
     init(items: [ScraperSearchItem], failingSearches: Int = 0) {
         self.items = items
@@ -175,7 +225,7 @@ private actor SharingSearchStub: MusicScraper {
     }
 
     func search(query: String, artist: String?, album: String?, limit: Int) async throws -> ScraperSearchResult {
-        searches += 1
+        queries.append(query)
         if failingSearches > 0 {
             failingSearches -= 1
             throw ScraperError.networkError("fixture offline")
