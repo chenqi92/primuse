@@ -258,7 +258,124 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         XCTAssertEqual(cloud.uploadedPayloads, [expected])
     }
 
-    // MARK: - Huge library skipped in background grants (logs once) and prepared in BGProcessing idle drain
+    // MARK: - Portable size limit versus a short background grant
+
+    func testRejectedExportStaysPendingAcrossRelaunchUntilSongRevisionChanges() async throws {
+        let songs = Self.fixture(prefix: "size")
+        let (library, storage) = try makeLaunchedTwin("size", songs: songs)
+        let first = try await prepareSync(for: library, storage: storage)
+        let revision = try XCTUnwrap(first.base.automaticUploadFingerprint()?.songStoreRevision)
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let count = songs.count
+        first.base.setFullLibrarySnapshotExporter { _ in
+            calls.withLock { $0 += 1 }
+            return .tooLarge(songCount: count)
+        }
+        let now = Date()
+        let uploaded = await first.uploadAutomaticallyIfNeeded(now: now, trigger: "background", budget: .init { 22_000 })
+        XCTAssertFalse(uploaded)
+        XCTAssertEqual(calls.withLock { $0 }, 1)
+        XCTAssertTrue(first.base.hasPendingAutomaticUpload())
+
+        let again = CountingSync(directory: storage, library: library)
+        let later = now.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 30)
+        again.base.noteLibraryReadingProgress()
+        resetEvents()
+        for grant in [false, true] {
+            let outlook = again.base.automaticUploadOutlook(forBackgroundGrant: grant, now: later)
+            XCTAssertFalse(outlook.isOwed)
+            XCTAssertFalse(outlook.isBackgroundGrantFeasible)
+            XCTAssertFalse(again.base.shouldAttemptAutomaticUpload(now: later, forBackgroundGrant: grant))
+        }
+        for trigger in ["foreground", "background-processing", "reading progress", "background"] {
+            let budget = trigger == "background" ? AutomaticUploadBudget { 22_000 } : .unlimited
+            let retried = await again.uploadAutomaticallyIfNeeded(now: later, trigger: trigger, budget: budget)
+            XCTAssertFalse(retried, trigger)
+        }
+        XCTAssertEqual(again.exports, 0)
+        XCTAssertEqual(events(), ["skipped: background infeasible"])
+        XCTAssertTrue(cloud.uploadedPayloads.isEmpty)
+        XCTAssertTrue(again.base.hasPendingAutomaticUpload())
+
+        // Same count, different content. Skipping the obsolete export must not restart the cooldown.
+        var edited = songs[0]
+        edited.title = "Revised"
+        library.addSongs([edited], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
+        await library.waitForCatalogMirror()
+        let next = try XCTUnwrap(again.base.automaticUploadFingerprint()?.songStoreRevision)
+        XCTAssertNotEqual(next, revision)
+        XCTAssertTrue(again.shouldAttemptAutomaticUpload(now: later))
+        let resumed = await again.uploadAutomaticallyIfNeeded(now: later, trigger: "background-processing")
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(again.exports, 1)
+        let expected = try await expectedPayload(of: library, storage: storage)
+        XCTAssertEqual(cloud.uploadedPayloads, [expected])
+        XCTAssertFalse(again.base.hasPendingAutomaticUpload())
+    }
+
+    func testSmallerPlaylistDeltaAllowsRetryWithTheSameSongs() async throws {
+        let songs = Self.fixture(prefix: "head")
+        let (library, storage) = try makeLaunchedTwin("head", songs: songs)
+        let sync = try await prepareSync(for: library, storage: storage)
+        let playlist = library.createPlaylist(name: String(repeating: "Mix", count: 40), songIDs: [songs[0].id])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persist playlist") }
+        let original = try XCTUnwrap(sync.base.automaticUploadFingerprint())
+        let count = songs.count
+        sync.base.setFullLibrarySnapshotExporter { _ in .tooLarge(songCount: count) }
+        let now = Date()
+        _ = await sync.uploadAutomaticallyIfNeeded(now: now, trigger: "foreground")
+        let later = now.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 30)
+        XCTAssertFalse(sync.shouldAttemptAutomaticUpload(now: later))
+
+        XCTAssertTrue(library.renamePlaylist(id: playlist.id, to: String(repeating: "Mix", count: 70)))
+        guard case .success = await library.persistNowAndWait(materializePortableSnapshot: false) else {
+            return XCTFail("persist larger delta")
+        }
+        XCTAssertFalse(sync.shouldAttemptAutomaticUpload(now: later))
+
+        XCTAssertTrue(library.renamePlaylist(id: playlist.id, to: "Mix"))
+        guard case .success = await library.persistNowAndWait(materializePortableSnapshot: false) else {
+            return XCTFail("persist smaller delta")
+        }
+        let smaller = try XCTUnwrap(sync.base.automaticUploadFingerprint())
+        XCTAssertEqual(smaller.songStoreRevision, original.songStoreRevision)
+        XCTAssertEqual(smaller.library.size, original.library.size)
+        XCTAssertNotEqual(smaller.library.auxiliaryIdentity, original.library.auxiliaryIdentity)
+        XCTAssertTrue(sync.shouldAttemptAutomaticUpload(now: later))
+    }
+
+    func testCatalogLowerBoundSkipsFreshExportsButAllowsResumingKeptWork() async throws {
+        let songs = Self.fixture(prefix: "floor")
+        let (library, storage) = try makeLaunchedTwin("floor", songs: songs)
+        let sync = try await prepareSync(for: library, storage: storage)
+        let previous = LibrarySnapshotSync.portableSnapshotByteLimitForTesting
+        defer { LibrarySnapshotSync.portableSnapshotByteLimitForTesting = previous }
+        LibrarySnapshotSync.portableSnapshotByteLimitForTesting = 1
+        let now = Date()
+        XCTAssertFalse(sync.base.automaticUploadOutlook(forBackgroundGrant: true, now: now).isOwed)
+        XCTAssertFalse(sync.shouldAttemptAutomaticUpload(now: now))
+        let skipped = await sync.uploadAutomaticallyIfNeeded(now: now, trigger: "background-processing")
+        XCTAssertFalse(skipped)
+        XCTAssertEqual(sync.exports, 0)
+        XCTAssertTrue(sync.base.hasPendingAutomaticUpload())
+        XCTAssertTrue(cloud.uploadedPayloads.isEmpty)
+
+        LibrarySnapshotSync.portableSnapshotByteLimitForTesting = previous
+        XCTAssertTrue(sync.shouldAttemptAutomaticUpload(now: now))
+        let clock = forceStages()
+        clock.stop(afterMorePages: 2)
+        _ = await sync.uploadAutomaticallyIfNeeded(now: now, trigger: "background", budget: clock.budget)
+        XCTAssertTrue(sync.base.hasMatchingKeptStage())
+        XCTAssertEqual(sync.exports, 1)
+        LibrarySnapshotSync.portableSnapshotByteLimitForTesting = 1
+        let later = now.addingTimeInterval(30)
+        XCTAssertTrue(sync.shouldAttemptAutomaticUpload(now: later))
+        let resumed = await sync.uploadAutomaticallyIfNeeded(now: later, trigger: "background-processing")
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(sync.exports, 1)
+        let expected = try await expectedPayload(of: library, storage: storage)
+        XCTAssertEqual(cloud.uploadedPayloads, [expected])
+    }
 
     func testInfeasibleBackgroundLibraryLogsOnceAndPreparesInIdleBackgroundProcessingWithoutLoadingModel() async throws {
         let songs = Self.fixture(prefix: "dl8p")

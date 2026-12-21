@@ -4,7 +4,7 @@ import XCTest
 @testable import Primuse
 
 /// 退到后台时读连接争用(SYQ 真机 40.7 万首):整库快照导出在主线程上同步读目录修订号,两条读连接被整库的活占着时主线程等了
-/// 6.4 秒;导出光凭首数就超限时也照样列整库行号、抽样;首页文件夹区每次重画都把置顶重新解析一遍(1 秒)。
+/// 6.4 秒;导出光凭首数就超限时也照样列整库行号;首页文件夹区每次重画都把置顶重新解析一遍(1 秒)。
 /// 这里看:导出读的目录都不在主线程上、答案不变;数一数就超限的不列行号;置顶在索引建好时解析,body 只取结果。
 @MainActor
 final class BackgroundEntryExportOffTheMainTests: LibraryReleasedTwinTestCase {
@@ -47,7 +47,7 @@ final class BackgroundEntryExportOffTheMainTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(Set(try Self.exportedIDs(data)), Set(songs.map(\.id)), "the song removed on this device travels with the snapshot")
     }
 
-    /// 光凭首数就超过上限:答超限(首数相同),不列整库的行号;只有完整大小才超的,照旧列行号、抽样、编到超限为止。
+    /// 光凭首数就超过上限时不列整库行号，只有完整大小才超的则逐页编码到超限为止。
     func testALibraryOverTheLimitByItsSongCountIsNotListed() async throws {
         let songs = Self.fixture(prefix: "bgf")
         let (library, _) = try makeLaunchedTwin("bgf", songs: songs)
@@ -77,6 +77,37 @@ final class BackgroundEntryExportOffTheMainTests: LibraryReleasedTwinTestCase {
             try MusicLibrary.songCountPastTheLimit(read: read, retained: [], byteLimit: data.count, encoder: encoder)
         }.value
         XCTAssertNil(atTheRealSize)
+    }
+
+    func testUnevenLyricsFitAtExactSnapshotSizeAcrossPages() async throws {
+        // 先单独写进第一行。每隔两首抽一首时，这份长歌词会被算两次。
+        let first = Song(
+            id: "long", title: "Long", fileFormat: .mp3, filePath: "/long.mp3", sourceID: Self.sourceA,
+            lyricsText: String(repeating: "一行歌词\n", count: 10_000)
+        )
+        let library = try makeLaunchedTwin("lyrics", songs: [first]).library
+        let others = (1..<1_024).map { i in
+            Song(id: "s\(i)", title: "Track \(i)", fileFormat: .mp3, filePath: "/\(i).mp3", sourceID: Self.sourceA)
+        }
+        library.addSongs(others, affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
+        await assertShadowMatches(library, "uneven lyrics")
+
+        guard case .snapshot(let full) = await library.portableSnapshotIncludingSongs(byteLimit: 64 << 20),
+              case .snapshot(let exact) = await library.portableSnapshotIncludingSongs(byteLimit: full.count) else {
+            return XCTFail("the complete snapshot fits at its encoded byte count")
+        }
+        XCTAssertEqual(exact, full)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let exported = try decoder.decode(MusicLibrary.Snapshot.self, from: exact).songs
+        XCTAssertEqual(exported.count, others.count + 1)
+        XCTAssertEqual(Set(exported.map(\.id)), Set(others.map(\.id)).union([first.id]))
+        XCTAssertEqual(exported.first?.lyricsText, first.lyricsText)
+
+        guard case .tooLarge(let count) = await library.portableSnapshotIncludingSongs(byteLimit: full.count - 1) else {
+            return XCTFail("one byte short must reject the entire snapshot")
+        }
+        XCTAssertEqual(count, others.count + 1)
     }
 
     /// 每首歌编出来至少有下限那么多字节:各种歌(含空字段、极端的加入时间、最短的格式名)都不比它短。

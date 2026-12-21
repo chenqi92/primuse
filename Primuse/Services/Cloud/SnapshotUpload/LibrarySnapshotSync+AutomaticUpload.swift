@@ -112,8 +112,16 @@ extension LibrarySnapshotSync {
     private struct RecordedTooLargeExport: Codable, Equatable {
         let exportKey: KeptExportKey
         let byteLimit: Int
+        // 旧记录只有导出键与上限。旧库的导出键只含文件身份，另存修订号以免掩盖目录更新。
+        let songStoreRevision: Int64?
+        let formatVersion: Int?
+        let library: FileIdentity?
+        let headerBytes: Int?
     }
 
+    private static let lastHeaderMeasurement = OSAllocatedUnfairLock<(path: String, library: FileIdentity, bytes: Int)?>(
+        initialState: nil
+    )
     private static let exportLimitProbeCache = OSAllocatedUnfairLock<[ExportLimitProbeKey: Int?]>(initialState: [:])
 
     private static let minimumEncodedSongBytesForLimitCheck: Int = {
@@ -155,7 +163,13 @@ extension LibrarySnapshotSync {
                 hasPreparedSnapshot: stages.snapshot != nil
             ) {
             case .feasible:
-                infeasibleReason = backgroundOversizedInfeasibleReason(fingerprint: current, stages: stages)
+                // 旧库的文件大小不能证明重新编码也会超限，仅在普通退后台时避开。
+                if stages.newest == nil, let current, current.songStoreRevision == nil,
+                   current.library.size > Int64(effectivePortableSnapshotByteLimit), persistedSmallStateSnapshot() == nil {
+                    infeasibleReason = "legacy library exceeds background export budget"
+                } else {
+                    infeasibleReason = nil
+                }
             case .infeasible(let reason):
                 infeasibleReason = reason
             }
@@ -187,11 +201,12 @@ extension LibrarySnapshotSync {
     /// `forBackgroundGrant`:普通场景退后台(二十几秒一段)时传 true,超大曲库在那里做不完就跳过并记一行原因。
     func shouldAttemptAutomaticUpload(now: Date = Date(), forBackgroundGrant: Bool = false) -> Bool {
         let facts = automaticUploadFacts(forBackgroundGrant: forBackgroundGrant)
-        switch AutomaticLibraryUploadPolicy.decide(facts.state, now: now) {
+        switch automaticUploadDecision(facts, now: now) {
         case .resume, .export:
             return true
         case .infeasibleInBackground(let reason):
-            noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint, trigger: "background")
+            noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint,
+                                             trigger: forBackgroundGrant ? "background" : "automatic")
             return false
         case .nothingOwed, .waitForExport, .waitForRetry:
             return false
@@ -226,13 +241,15 @@ extension LibrarySnapshotSync {
             let needsTime = hasAutomaticUploadNeedingBackgroundTime
             return AutomaticUploadOutlook(isOwed: needsTime, isBackgroundGrantFeasible: needsTime, hasKeptStage: hasKeptStage)
         }
-        var anyTime = facts.state
-        anyTime.backgroundInfeasibleReason = nil
-        let isOwed = Self.attempts(AutomaticLibraryUploadPolicy.decide(anyTime, now: now))
+        var anyTime = facts
+        anyTime.state.backgroundInfeasibleReason = nil
+        let unrestricted = automaticUploadDecision(anyTime, now: now)
+        let isOwed = Self.attempts(unrestricted)
         guard forBackgroundGrant else {
             return AutomaticUploadOutlook(isOwed: isOwed, isBackgroundGrantFeasible: isOwed, hasKeptStage: hasKeptStage)
         }
-        let decision = AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
+        let decision = facts.state.backgroundInfeasibleReason == nil
+            ? unrestricted : AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
         if case .infeasibleInBackground(let reason) = decision {
             noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint, trigger: "background")
         }
@@ -293,7 +310,7 @@ extension LibrarySnapshotSync {
             facts.stages, reason: facts.state.matchesLastUpload ? "the library matches the last upload" : "the library changed"
         )
         noteAutomaticUploadSkipped(
-            AutomaticLibraryUploadPolicy.decide(facts.state, now: now),
+            automaticUploadDecision(facts, now: now),
             fingerprint: facts.fingerprint, trigger: trigger, now: now
         )
     }
@@ -305,7 +322,7 @@ extension LibrarySnapshotSync {
         guard automaticUploadDefaults.string(forKey: Self.automaticUploadInfeasibleLoggedKey) != token else { return }
         automaticUploadDefaults.set(token, forKey: Self.automaticUploadInfeasibleLoggedKey)
         noteAutomaticUpload(
-            "skipped: not attempted in background — \(reason) trigger=\(trigger)",
+            "skipped: \(reason) trigger=\(trigger)",
             event: "skipped: background infeasible"
         )
     }
@@ -357,7 +374,7 @@ extension LibrarySnapshotSync {
         }
         let isFiniteBackgroundGrant = trigger == "background" && budget.leftMilliseconds() != nil
         let facts = automaticUploadFacts(forBackgroundGrant: isFiniteBackgroundGrant)
-        let decision = AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
+        let decision = automaticUploadDecision(facts, now: now)
         let discardedStale = discardStaleKeptStages(
             facts.stages, reason: facts.state.matchesLastUpload ? "the library matches the last upload" : "the library changed"
         )
@@ -437,27 +454,19 @@ extension LibrarySnapshotSync {
         return false
     }
 
-    private func backgroundOversizedInfeasibleReason(
-        fingerprint: AutomaticUploadFingerprint?,
-        stages: KeptUploadStages
-    ) -> String? {
-        guard stages.snapshot == nil, stages.export == nil, let fingerprint else { return nil }
+    /// 时间不够可以留给系统空闲任务，导出字节上限却对所有自动入口都一样。
+    /// 先看上传间隔与已完成的阶段，只有确实要从头导出才探测目录。
+    private func automaticUploadDecision(
+        _ facts: AutomaticUploadFacts, now: Date
+    ) -> AutomaticLibraryUploadPolicy.Decision {
+        let decision = AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
+        guard case .export = decision, let fingerprint = facts.fingerprint else { return decision }
         let byteLimit = effectivePortableSnapshotByteLimit
-        if fingerprint.songStoreRevision != nil,
-           let recorded = recordedTooLargeExport(),
-           recorded.byteLimit == byteLimit,
-           recorded.exportKey == keptExportKey(for: fingerprint) {
-            return "library exceeds portable snapshot limit"
+        if matchesRejectedExport(fingerprint, byteLimit: byteLimit)
+            || authoritativeCatalogSongCountPastLimit(fingerprint: fingerprint, byteLimit: byteLimit) != nil {
+            return .infeasibleInBackground(reason: "library exceeds portable snapshot limit")
         }
-        if authoritativeCatalogSongCountPastLimit(fingerprint: fingerprint, byteLimit: byteLimit) != nil {
-            return "library exceeds portable snapshot limit"
-        }
-        if fingerprint.songStoreRevision == nil,
-           fingerprint.library.size > Int64(byteLimit),
-           persistedSmallStateSnapshot() == nil {
-            return "library exceeds portable snapshot limit"
-        }
-        return nil
+        return decision
     }
 
     private func authoritativeCatalogSongCountPastLimit(
@@ -496,11 +505,49 @@ extension LibrarySnapshotSync {
             .flatMap { try? JSONDecoder().decode(RecordedTooLargeExport.self, from: $0) }
     }
 
+    private func matchesRejectedExport(_ fingerprint: AutomaticUploadFingerprint, byteLimit: Int) -> Bool {
+        guard let revision = fingerprint.songStoreRevision, let record = recordedTooLargeExport(),
+              record.byteLimit == byteLimit,
+              (record.songStoreRevision ?? record.exportKey.songStoreRevision) == revision,
+              record.formatVersion == nil || record.formatVersion == fingerprint.formatVersion else { return false }
+        if record.exportKey.songStoreRevision == nil { return record.library == fingerprint.library }
+        guard record.exportKey == keptExportKey(for: fingerprint) else { return false }
+        if record.library == fingerprint.library { return true }
+        guard let previous = record.headerBytes else {
+            // 早期记录没有头的大小。若后来写过小状态或有增量，就需要重新评估一次。
+            guard record.library == nil, fingerprint.library.auxiliaryIdentity == nil,
+                  let attempt = automaticUploadDefaults.object(forKey: Self.automaticUploadLastAttemptKey) as? Date
+            else { return false }
+            return Double(fingerprint.library.modificationNanoseconds) <= attempt.timeIntervalSince1970 * 1_000_000_000
+        }
+        guard let current = portableHeaderBytes(for: fingerprint.library) else { return false }
+        return current >= previous
+    }
+
+    // 歌单等小状态可能只改了增量文件。只有首次超限或文件身份改变时才量合并后的头，不编码歌曲。
+    private func portableHeaderBytes(for library: FileIdentity) -> Int? {
+        let path = libraryCacheURL.path
+        if let last = Self.lastHeaderMeasurement.withLock({ $0 }), last.path == path, last.library == library {
+            return last.bytes
+        }
+        guard let state = persistedSmallStateSnapshot(),
+              let bytes = try? PortableSnapshotPreparationRun.encoder().encode(state.snapshot).count,
+              Self.fileIdentity(at: libraryCacheURL) == library else { return nil }
+        Self.lastHeaderMeasurement.withLock { $0 = (path, library, bytes) }
+        return bytes
+    }
+
     private func recordTooLargeExport(for fingerprint: AutomaticUploadFingerprint?) {
-        guard let fingerprint, fingerprint.songStoreRevision != nil else { return }
+        guard let fingerprint, let revision = fingerprint.songStoreRevision,
+              Self.fileIdentity(at: libraryCacheURL) == fingerprint.library else { return }
+        let key = keptExportKey(for: fingerprint)
         let record = RecordedTooLargeExport(
-            exportKey: keptExportKey(for: fingerprint),
-            byteLimit: effectivePortableSnapshotByteLimit
+            exportKey: key,
+            byteLimit: effectivePortableSnapshotByteLimit,
+            songStoreRevision: revision,
+            formatVersion: fingerprint.formatVersion,
+            library: fingerprint.library,
+            headerBytes: key.songStoreRevision == nil ? nil : portableHeaderBytes(for: fingerprint.library)
         )
         guard let data = try? JSONEncoder().encode(record) else { return }
         automaticUploadDefaults.set(data, forKey: Self.automaticUploadTooLargeExportKey)
@@ -566,7 +613,9 @@ extension LibrarySnapshotSync {
         let stage = attempt.stage?.rawValue ?? "waiting"
         let restartNote = restarted ? "; restart=\(bookkeeping.consecutiveRestarts)" : ""
         let next: String
-        if let notBefore = bookkeeping.retryNotBefore {
+        if case .failure(.libraryTooLarge) = result {
+            next = "size will be rechecked before a new automatic export"
+        } else if let notBefore = bookkeeping.retryNotBefore {
             let reason = bookkeeping.consecutiveRestarts >= 2 ? " (cooldown after two restarts)" : ""
             next = "the kept stage is resumed in \(Self.minutes(notBefore.timeIntervalSince(now))) min\(reason)"
         } else if hasMatchingKeptStage() {

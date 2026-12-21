@@ -167,9 +167,8 @@ extension MusicLibrary {
         }
     }
 
-    /// 同 `encodePortableSnapshot`(抽样估大小,再 `encodeSnapshotForDisk` 的「最后一个键接数组」),只是歌不在一个
-    /// 数组里:按目录(同一个版本)的行号列表一页一页取。抽样的下标与装好时相同(歌的总数相同、同一个步长)。
-    /// 先数一数(`songCountPastTheLimit`):光凭首数就超过上限时不列行号、不抽样,直接答超限。
+    /// 先用目录索引计算下限。长歌词等大字段可能集中在固定间隔的行上，抽样外推不能证明超限。
+    /// 下限未超时，在同一目录版本里逐页编码，按实际字节数判断。
     private nonisolated static func encodePortableSnapshotFromTheCatalog(
         head: Snapshot,
         read: LibraryCatalogVersionRead,
@@ -196,37 +195,23 @@ extension MusicLibrary {
             if let isExcluded, fetched.contains(where: isExcluded) { throw CatalogExportError.excludedRow }
             return fetched
         }
-        if count > 0 {
-            let step = max(1, count / 512)
-            let sampled = Array(stride(from: 0, to: count, by: step))
-            let catalogPositions = sampled.filter { $0 < rowids.count }
-            let sampledRowids = catalogPositions.map { rowids[$0] }
-            let sampledSongs = try rows(sampledRowids)
-            var sampledRows: [Int32: Song] = [:]
-            for (rowid, song) in zip(sampledRowids, sampledSongs) { sampledRows[rowid] = song }
-            var sampledBytes = 0
-            for index in sampled {
-                let song = index < rowids.count ? sampledRows[rowids[index]] : retained[index - rowids.count]
-                guard let song else { throw CatalogExportError.rowsChanged }
-                sampledBytes += try encoder.encode(song).count + 1
-            }
-            let estimatedBytes = Double(sampledBytes) / Double(sampled.count) * Double(count)
-            if estimatedBytes > Double(byteLimit) * 1.1 { return .tooLarge(songCount: count) }
-        }
         let emptyArrayObject = try encoder.encode(head)
         let suffix = Data("\"songs\":[]}".utf8)
         guard emptyArrayObject.count > suffix.count, emptyArrayObject.suffix(suffix.count).elementsEqual(suffix),
               [UInt8(ascii: "{"), UInt8(ascii: ",")].contains(emptyArrayObject[emptyArrayObject.endIndex - suffix.count - 1])
         else { throw CatalogExportError.unexpectedHead }
+        guard emptyArrayObject.count <= byteLimit else { return .tooLarge(songCount: count) }
         let output = LibraryCatalogExportOutput(head: Data(emptyArrayObject[..<(emptyArrayObject.endIndex - 2)]))
         var isFirst = true
         func append(_ songs: [Song]) throws -> Bool {
             guard !songs.isEmpty else { return true }
             let batch = try encoder.encode(songs)
+            // 每页去掉的两个方括号正好为最后的 ]} 留出空间，页间另需一个逗号。
+            guard batch.count + (isFirst ? 0 : 1) <= byteLimit - output.count else { return false }
             if !isFirst { output.append(UInt8(ascii: ",")) }
             output.append(batch[(batch.startIndex + 1)..<(batch.endIndex - 1)])
             isFirst = false
-            return output.count <= byteLimit
+            return true
         }
         var start = 0
         var page = 0
@@ -249,12 +234,10 @@ extension MusicLibrary {
         return output.count <= byteLimit ? .snapshot(try output.finish()) : .tooLarge(songCount: count)
     }
 
-    /// 光凭计数就知道导出一定超过 `byteLimit` 时返回首数(与列行号数出来的相同);下不了结论时 nil,照旧抽样估。
+    /// 光凭计数就知道导出一定超过 `byteLimit` 时返回首数，否则返回 nil，继续按页编码。
     ///
     /// 导出里每首歌至少占 `minimumEncodedSongBytes` 个字节加它的源 id、它的 id,歌与歌之间一个逗号;头和收尾的括号不算。
-    /// 这是下限:真导出只会更大,所以这里说超限,原来那条路(抽样估或者一页页编到超过上限)也一定说超限。首数和每首的源 id
-    /// 走覆盖索引数(几十万首几十毫秒),比列整库的行号(真机 40 万首 1 秒多,占着读连接)便宜;只有离上限不到一半时才再走
-    /// id 索引加上 id 的字节数。
+    /// 这是下限，完整导出只会更大。首数和每首的源 id 走覆盖索引计数，只有下限超过容量一半时才再加上 id 的字节数。
     nonisolated static func songCountPastTheLimit(
         read: LibraryCatalogVersionRead, retained: [Song], byteLimit: Int, encoder: JSONEncoder
     ) throws -> Int? {
