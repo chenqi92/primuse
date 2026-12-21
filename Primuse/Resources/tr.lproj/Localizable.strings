@@ -5451,6 +5451,8 @@
 "karaoke_ai_remove_model" = "Yapay zekâ modelini kaldır";
 "karaoke_ai_update_model" = "Yapay zekâ modelini güncelle";
 "karaoke_ai_check_update" = "Model güncellemesini denetle";
+"karaoke_ai_keep_harmonies" = "Armonileri koru";
+"karaoke_ai_keep_harmonies_detail" = "Yalnızca ana vokali kaldırır; geri vokaller ve armoniler altyapıda kalır. Ayrı bir model kullanır.";
 "karaoke_ai_word_timing" = "Kelime zamanlaması yapay zekâ tahmini";
 "karaoke_tv_unsupported" = "Bu şarkının biçiminde Apple TV’de vokal kısılamaz.";
 "karaoke_tv_scan_title" = "iPhone ile söyle";

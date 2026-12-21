@@ -730,7 +730,7 @@ struct KaraokeRemoteMicView: View {
                 Label(
                     String(
                         format: String(localized: "karaoke_ai_download_format"),
-                        ByteCountFormatter.string(fromByteCount: KaraokeVocalModel.approximateDownloadBytes, countStyle: .file)
+                        ByteCountFormatter.string(fromByteCount: KaraokeSeparationService.shared.modelDownloadBytes, countStyle: .file)
                     ),
                     systemImage: "sparkles"
                 )

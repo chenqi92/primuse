@@ -394,6 +394,21 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    /// 「保留和声」和 AI 分离模型放在一起；搜「和声」或 harmonies 都找得到，搜 karaoke 时排在分离缓存后面。
+    func testKeepHarmoniesSitsWithTheKaraokeModel() throws {
+        let item = try XCTUnwrap(SettingsCatalog.byID["storage.karaokeKeepsHarmonies"])
+        XCTAssertEqual(item.iosPage, .storage)
+        XCTAssertEqual(item.macPage, .storage)
+        XCTAssertEqual(item.anchorID, "storage.karaokeKeepsHarmonies")
+        for query in ["保留和声", "和声", "harmonies", "backing vocals", "karaoke"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == item.id }, query)
+        }
+        let karaoke = SettingsCatalog.search("karaoke").map(\.id)
+        let cache = try XCTUnwrap(karaoke.firstIndex(of: "storage.clearKaraokeCache"))
+        let harmonies = try XCTUnwrap(karaoke.firstIndex(of: item.id))
+        XCTAssertLessThan(cache, harmonies)
+    }
+
     func testCatalogHasUniqueStableIDsAndPlatformAppropriateDestinations() {
         let all = SettingsCatalog.definitions
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)

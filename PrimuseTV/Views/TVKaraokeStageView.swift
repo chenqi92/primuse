@@ -316,6 +316,15 @@ struct TVKaraokeStageContent: View {
                             .foregroundStyle(TVColor.textMuted)
                     }
                 }
+                actionButton("karaoke_ai_keep_harmonies", symbol: "person.2.wave.2",
+                             selected: session.separation.keepsHarmonies,
+                             enabled: session.separation.canChangeModelSelection) {
+                    setKeepsHarmonies(!session.separation.keepsHarmonies)
+                }
+                Text(String(localized: "karaoke_ai_keep_harmonies_detail"))
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 if session.separation.modelState == .ready {
                     TVFocusButton(radius: 18, scale: 1.05, lift: 4, action: {
                         if session.separation.hasModelUpdate {
@@ -340,7 +349,18 @@ struct TVKaraokeStageContent: View {
     }
 
     private var modelSize: String {
-        ByteCountFormatter.string(fromByteCount: KaraokeVocalModel.approximateDownloadBytes, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: session.separation.modelDownloadBytes, countStyle: .file)
+    }
+
+    /// 「保留和声」换了模型时,这台电视上已经装着的人声轨是换之前的模型分的:关一下本机 AI 分离再打开,
+    /// 这首按新模型重新装上或重新分离。
+    private func setKeepsHarmonies(_ keeps: Bool) {
+        let separation = session.separation
+        let previous = separation.keepsHarmonies
+        separation.setKeepsHarmonies(keeps)
+        guard separation.keepsHarmonies != previous, session.localAIEnabled else { return }
+        session.localAIEnabled = false
+        session.localAIEnabled = true
     }
 
     @ViewBuilder

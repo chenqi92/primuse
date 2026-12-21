@@ -5451,6 +5451,8 @@
 "karaoke_ai_remove_model" = "Eliminar modelo de IA";
 "karaoke_ai_update_model" = "Actualizar modelo de IA";
 "karaoke_ai_check_update" = "Buscar actualización del modelo";
+"karaoke_ai_keep_harmonies" = "Conservar armonías";
+"karaoke_ai_keep_harmonies_detail" = "Quita solo la voz principal; los coros y las armonías se quedan en el acompañamiento. Usa un modelo aparte.";
 "karaoke_ai_word_timing" = "Tiempos por palabra estimados por IA";
 "karaoke_tv_unsupported" = "El formato de esta canción no permite bajar la voz en Apple TV.";
 "karaoke_tv_scan_title" = "Canta con tu iPhone";

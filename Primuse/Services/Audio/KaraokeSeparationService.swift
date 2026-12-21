@@ -14,27 +14,47 @@ import UIKit
 /// Where the AI vocal model comes from. It is an Apple-hosted, on-demand
 /// Background Assets pack (iOS / macOS / tvOS 26.4 and later), so the app binary
 /// does not carry it. Debug builds can point at a local copy instead.
+///
+/// 两个模型(`KaraokeSeparationModel`)可以同时留在本机,用哪个只看「保留和声」:关着(默认)用
+/// HTDemucs,开着用和声模型。分离、缓存键、下载和检查更新都只认选中的那一个。
 enum KaraokeVocalModel {
-    static let harmonyAssetPackID = "KaraokeHarmonyModel"
-    static let harmonyModelDirectory = "PrimuseKaraokeHarmony.mlmodelc"
-    static let harmonyCacheVersion = "harmony-conformer-fp16-v1"
+    static let harmonyAssetPackID = KaraokeSeparationModel.harmony.assetPackID
+    static let harmonyModelDirectory = KaraokeSeparationModel.harmony.modelDirectory
 
-    static let assetPackID = "KaraokeVocalModel"
+    static let assetPackID = KaraokeSeparationModel.demucs.assetPackID
     /// Compiled model directory inside the pack.
-    static let modelDirectory = "HTDemucsVocals.mlmodelc"
+    static let modelDirectory = KaraokeSeparationModel.demucs.modelDirectory
     /// What Core ML reads first from a compiled ML program.
     static let requiredModelFiles = ["coremldata.bin", "model.mil"]
-    /// Separated stems are cached per model build and installed cloud asset-pack version;
+    /// 「保留和声」只存在这台设备上;没设过时只装了和声模型的设备当作开着,其余默认关。
+    static let keepsHarmoniesKey = "karaokeKeepsHarmonies"
+
+    /// 只经 `KaraokeSeparationService.setKeepsHarmonies` 改:换模型要停下正在分的歌、清掉按旧模型记的状态。
+    static var keepsHarmonies: Bool {
+        get { UserDefaults.standard.object(forKey: keepsHarmoniesKey) as? Bool ?? resolvedDefaultKeepsHarmonies() }
+        set { UserDefaults.standard.set(newValue, forKey: keepsHarmoniesKey) }
+    }
+
+    static var selectedModel: KaraokeSeparationModel {
+        .selected(keepsHarmonies: keepsHarmonies)
+    }
+
+    /// 分离实际用的模型:Debug 下指了本地模型就是它,否则是选中的那个。
+    static var activeModel: KaraokeSeparationModel {
+        #if DEBUG
+        if let url = debugOverrideURL {
+            return url.deletingPathExtension().lastPathComponent == "PrimuseKaraokeHarmony" ? .harmony : .demucs
+        }
+        #endif
+        return selectedModel
+    }
+
+    /// Separated stems are cached per model and installed cloud asset-pack version;
     /// cloud updates automatically advance the stem cache key without requiring an app update.
     static var cacheVersion: String {
-        if isHarmonyAvailableLocally() {
-            return "\(harmonyCacheVersion)-p\(max(1, installedPackVersion(for: harmonyAssetPackID)))"
-        }
-        let ver = installedPackVersion(for: assetPackID)
-        return ver > 1 ? "htdemucs4-fp16-v\(ver)" : "htdemucs4-fp16-v1"
+        let model = activeModel
+        return model.stemCacheVersion(installedPackVersion: installedPackVersion(for: model.assetPackID))
     }
-    /// Shown before the download: the compressed harmony pack is ~25 MB.
-    static let approximateDownloadBytes: Int64 = 26_000_000
 
     private static func versionDefaultsKey(for packID: String) -> String {
         "karaokeAssetPackVersion.\(packID)"
@@ -50,13 +70,16 @@ enum KaraokeVocalModel {
     }
 
     #if DEBUG
-    /// `PRIMUSE_KARAOKE_HARMONY_MODEL` or `PRIMUSE_KARAOKE_MODEL` lets development
-    /// and build-host runs use a local `.mlmodelc` / `.mlpackage` without App Store hosting.
+    /// `PRIMUSE_KARAOKE_MODEL`(HTDemucs)或 `PRIMUSE_KARAOKE_HARMONY_MODEL`(和声模型)让开发机和编译机
+    /// 不经 App Store 托管直接用本地的 `.mlmodelc` / `.mlpackage`;两个都设了按「保留和声」挑。
     static var debugOverrideURL: URL? {
-        if let harmony = ProcessInfo.processInfo.environment["PRIMUSE_KARAOKE_HARMONY_MODEL"], !harmony.isEmpty {
-            return URL(fileURLWithPath: harmony)
+        func localModel(_ name: String) -> URL? {
+            guard let path = ProcessInfo.processInfo.environment[name], !path.isEmpty else { return nil }
+            return URL(fileURLWithPath: path)
         }
-        return ProcessInfo.processInfo.environment["PRIMUSE_KARAOKE_MODEL"].map { URL(fileURLWithPath: $0) }
+        let harmony = localModel("PRIMUSE_KARAOKE_HARMONY_MODEL")
+        let demucs = localModel("PRIMUSE_KARAOKE_MODEL")
+        return keepsHarmonies ? (harmony ?? demucs) : (demucs ?? harmony)
     }
     #endif
 
@@ -70,37 +93,23 @@ enum KaraokeVocalModel {
         return false
     }
 
-    static func isHarmonyAvailableLocally() -> Bool {
-        #if DEBUG
-        if let url = debugOverrideURL,
-           url.deletingPathExtension().lastPathComponent == "PrimuseKaraokeHarmony" {
-            return true
-        }
-        #endif
-        #if canImport(BackgroundAssets)
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            return manager.assetPackIsAvailableLocally(withID: harmonyAssetPackID)
-        }
-        #endif
-        return false
-    }
-
-    /// Whether either the harmony-preserving pack or the fallback Demucs pack is on this device.
+    /// Whether the pack of the selected model is on this device. The other model being
+    /// there does not count: separation only ever loads the selected one.
     static func isAvailableLocally() -> Bool {
         #if DEBUG
         if debugOverrideURL != nil { return true }
         #endif
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            return manager.assetPackIsAvailableLocally(withID: harmonyAssetPackID)
-                || manager.assetPackIsAvailableLocally(withID: assetPackID)
+            return manager.assetPackIsAvailableLocally(withID: selectedModel.assetPackID)
         }
         #endif
         return false
     }
 
-    /// The compiled model on this device. Prefers `KaraokeHarmonyModel` (`PrimuseKaraokeHarmony.mlmodelc`,
-    /// preserving backing harmonies) and falls back to `KaraokeVocalModel` (`HTDemucsVocals.mlmodelc`).
+    /// The compiled model of the selected pack on this device: `HTDemucsVocals.mlmodelc` from
+    /// `KaraokeVocalModel`, or with 「保留和声」 `PrimuseKaraokeHarmony.mlmodelc` from `KaraokeHarmonyModel`.
+    /// The pack API is asked for the model directory itself, which merges the whole directory.
     static func resolveModelURL() throws -> URL {
         #if DEBUG
         if let url = debugOverrideURL { return url }
@@ -108,13 +117,10 @@ enum KaraokeVocalModel {
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *),
            let manager = BackgroundAssetsPrerequisites.manager {
-            let candidates: [(id: String, dir: String)] = [
-                (harmonyAssetPackID, harmonyModelDirectory),
-                (assetPackID, modelDirectory),
-            ]
-            let fileManager = FileManager.default
-            for candidate in candidates where manager.assetPackIsAvailableLocally(withID: candidate.id) {
-                let url = try manager.url(for: FilePath(candidate.dir))
+            let model = selectedModel
+            if manager.assetPackIsAvailableLocally(withID: model.assetPackID) {
+                let url = try manager.url(for: FilePath(model.modelDirectory))
+                let fileManager = FileManager.default
                 let missing = requiredModelFiles.filter {
                     !fileManager.fileExists(atPath: url.appendingPathComponent($0).path)
                 }
@@ -122,42 +128,30 @@ enum KaraokeVocalModel {
                     return url
                 }
                 let contents = (try? fileManager.contentsOfDirectory(atPath: url.path)) ?? []
-                plog("⚠️ Karaoke: vocal model \(candidate.id) incomplete missing=\(missing) contents=\(contents.sorted())")
-                if candidate.id == assetPackID {
-                    throw KaraokeSeparationError.modelIncomplete
-                }
+                plog("Karaoke: vocal model \(model.assetPackID) incomplete missing=\(missing) contents=\(contents.sorted())")
+                throw KaraokeSeparationError.modelIncomplete
             }
         }
         #endif
         throw KaraokeSeparationError.modelUnavailable
     }
 
-    /// Downloads or updates the harmony-preserving pack if available on the active distribution channel,
-    /// falling back transparently to `KaraokeVocalModel` while external review is pending.
+    /// Downloads the pack of the selected model, or with `forceUpdate` its latest version
+    /// even when one is already here; `progress` receives 0...1.
     static func download(forceUpdate: Bool = false, progress: @escaping @Sendable (Double) -> Void) async throws {
         if !forceUpdate && isAvailableLocally() { return }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            do {
-                let ver = try await AppleHostedAssetPackResolver.ensureLocalAvailability(
-                    ofAssetPackWithID: harmonyAssetPackID,
-                    manager: manager,
-                    requireLatestVersion: true,
-                    progress: progress
-                )
-                recordInstalledPackVersion(ver, for: harmonyAssetPackID)
-                if isAvailableLocally() { return }
-            } catch {
-                plog("🎤 Karaoke: harmony pack unavailable (\(String(describing: error))), falling back to \(assetPackID)")
-            }
-            let fbVer = try await AppleHostedAssetPackResolver.ensureLocalAvailability(
-                ofAssetPackWithID: assetPackID,
+            let packID = selectedModel.assetPackID
+            plog("Karaoke: fetching vocal model \(packID) forceUpdate=\(forceUpdate)")
+            let version = try await AppleHostedAssetPackResolver.ensureLocalAvailability(
+                ofAssetPackWithID: packID,
                 manager: manager,
                 requireLatestVersion: true,
                 progress: progress
             )
-            recordInstalledPackVersion(fbVer, for: assetPackID)
-            if isAvailableLocally() { return }
+            recordInstalledPackVersion(version, for: packID)
+            if manager.assetPackIsAvailableLocally(withID: packID) { return }
         }
         #endif
         throw KaraokeSeparationError.modelUnavailable
@@ -323,8 +317,11 @@ final class KaraokeSeparationService {
     /// `KaraokeModelLoadGuard`): separating takes much longer, and the
     /// stage says why.
     private(set) var runsModelOnCPU = KaraokeModelLoadGuard.runsOnCPUOnly()
-    /// True when Apple's Background Assets catalog reports a newer separation model
-    /// (either `KaraokeVocalModel` -> `KaraokeHarmonyModel` or a newer pack version).
+    /// 「保留和声」:开着用和声模型分离,和声与背景人声留在伴奏里;关着(默认)用 HTDemucs。
+    /// 只经 `setKeepsHarmonies` 改。
+    var keepsHarmonies = KaraokeVocalModel.keepsHarmonies
+    /// True when Apple's Background Assets catalog reports a newer version of the
+    /// selected model's pack (see `keepsHarmonies`).
     var hasModelUpdate = false
     var isCheckingModelUpdate = false
     @ObservationIgnored var separator: KaraokeVocalSeparator?

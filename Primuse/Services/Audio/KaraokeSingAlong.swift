@@ -187,6 +187,21 @@ extension KaraokeSingAlong {
         tick()
     }
 
+    /// 「保留和声」换了分离模型、新模型就在本机:挂着的人声轨是换之前的模型分的,撤下来,
+    /// 这一拍按新模型装上分好的或重新分离。分离服务已经停掉了正在分的歌。
+    func separationModelDidChange() {
+        if let handoff = pendingHandoff {
+            pendingHandoff = nil
+            drop(handoff)
+        }
+        guard isEnabled, karaokeHolds == 0 else { return }
+        removeStem()
+        requestedSongIDs.removeAll()
+        retriedSongIDs.removeAll()
+        loadFailures.removeAll()
+        tick()
+    }
+
     /// 为什么没成:模型下载或这首分离失败的原因。
     var failureReason: String? {
         switch menuPhase {

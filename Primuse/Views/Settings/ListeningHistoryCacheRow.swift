@@ -51,10 +51,49 @@ struct ListeningHistoryCacheRow: View {
 struct KaraokeStorageRows: View {
     var body: some View {
         KaraokeModelStorageRow().settingsAnchor("storage.removeKaraokeModel")
+        KaraokeKeepsHarmoniesRow().settingsAnchor("storage.karaokeKeepsHarmonies")
         KaraokeSeparationCacheRow().settingsAnchor("storage.clearKaraokeCache")
     }
 }
 #endif
+
+/// 「保留和声」:AI 分离默认用 HTDemucs,把和声与背景人声也一起去掉;打开改用只去主唱的模型。
+/// 换了以后按新模型重新分离,另一个模型分好的人声轨留在分离缓存里,换回来还能用。
+struct KaraokeKeepsHarmoniesRow: View {
+    var body: some View {
+        let separation = KaraokeSeparationService.shared
+        #if os(tvOS)
+        TVSettingsToggleRow(
+            icon: "person.2.wave.2", title: String(localized: "karaoke_ai_keep_harmonies"), detail: nil,
+            note: .app("karaoke_ai_keep_harmonies_detail"), kind: .general,
+            isOn: Binding(get: { separation.keepsHarmonies }, set: { separation.setKeepsHarmonies($0) })
+        )
+        .disabled(!separation.canChangeModelSelection)
+        .accessibilityIdentifier("tv.settings.storage.karaokeKeepsHarmonies")
+        #elseif os(macOS)
+        MacSTRow(
+            String(localized: "karaoke_ai_keep_harmonies"),
+            help: String(localized: "karaoke_ai_keep_harmonies_detail")
+        ) {
+            MacSTToggle(isOn: Binding(snapshot: separation.keepsHarmonies) { [separation] in
+                separation.setKeepsHarmonies($0)
+            })
+            .disabled(!separation.canChangeModelSelection)
+        }
+        .accessibilityIdentifier("settings.storage.karaokeKeepsHarmonies")
+        #else
+        Toggle(isOn: Binding(snapshot: separation.keepsHarmonies) { [separation] in
+            separation.setKeepsHarmonies($0)
+        }) {
+            SettingsInfoLabel("karaoke_ai_keep_harmonies") {
+                Text("karaoke_ai_keep_harmonies_detail")
+            }
+        }
+        .disabled(!separation.canChangeModelSelection)
+        .accessibilityIdentifier("settings.storage.karaokeKeepsHarmonies")
+        #endif
+    }
+}
 
 struct KaraokeModelStorageRow: View {
     var body: some View {

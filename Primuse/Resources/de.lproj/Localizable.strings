@@ -5545,6 +5545,8 @@
 "karaoke_ai_remove_model" = "KI-Modell entfernen";
 "karaoke_ai_update_model" = "KI-Modell aktualisieren";
 "karaoke_ai_check_update" = "Nach Modell-Update suchen";
+"karaoke_ai_keep_harmonies" = "Harmonien behalten";
+"karaoke_ai_keep_harmonies_detail" = "Entfernt nur den Leadgesang; Backgroundgesang und Harmonien bleiben in der Begleitung. Verwendet ein eigenes Modell.";
 "karaoke_ai_word_timing" = "Worttiming von KI geschätzt";
 "karaoke_tv_unsupported" = "Bei diesem Format lässt sich der Gesang auf Apple TV nicht absenken.";
 "karaoke_tv_scan_title" = "Mit dem iPhone singen";

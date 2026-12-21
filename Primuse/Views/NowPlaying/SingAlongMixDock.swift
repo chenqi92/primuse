@@ -566,7 +566,7 @@ struct SingAlongDockPanel: View {
         VStack(spacing: 7) {
             switch action {
             case .download:
-                let bytes = ByteCountFormatter.string(fromByteCount: KaraokeVocalModel.approximateDownloadBytes, countStyle: .file)
+                let bytes = ByteCountFormatter.string(fromByteCount: KaraokeSeparationService.shared.modelDownloadBytes, countStyle: .file)
                 contextualActionButton(
                     title: String(format: String(localized: "karaoke_ai_download_format"), bytes),
                     symbol: "arrow.down.circle.fill",

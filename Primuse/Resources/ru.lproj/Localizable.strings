@@ -5451,6 +5451,8 @@
 "karaoke_ai_remove_model" = "Удалить модель ИИ";
 "karaoke_ai_update_model" = "Обновить модель ИИ";
 "karaoke_ai_check_update" = "Проверить обновление модели";
+"karaoke_ai_keep_harmonies" = "Сохранять бэк-вокал";
+"karaoke_ai_keep_harmonies_detail" = "Убирает только основной вокал, а бэк-вокал и гармонии остаются в минусовке. Использует отдельную модель.";
 "karaoke_ai_word_timing" = "Разбивка по словам оценена ИИ";
 "karaoke_tv_unsupported" = "Для формата этой песни нельзя приглушить вокал на Apple TV.";
 "karaoke_tv_scan_title" = "Пойте с iPhone";

@@ -5545,6 +5545,8 @@
 "karaoke_ai_remove_model" = "AI 모델 삭제";
 "karaoke_ai_update_model" = "AI 모델 업데이트";
 "karaoke_ai_check_update" = "모델 업데이트 확인";
+"karaoke_ai_keep_harmonies" = "화음 남기기";
+"karaoke_ai_keep_harmonies_detail" = "리드 보컬만 지우고 코러스와 화음은 반주에 남깁니다. 별도의 모델을 사용합니다.";
 "karaoke_ai_word_timing" = "단어 타이밍은 AI 추정";
 "karaoke_tv_unsupported" = "이 곡의 형식은 Apple TV에서 보컬을 줄일 수 없습니다.";
 "karaoke_tv_scan_title" = "iPhone을 마이크로 사용";

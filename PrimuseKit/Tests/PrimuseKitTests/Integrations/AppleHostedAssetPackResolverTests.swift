@@ -127,56 +127,5 @@ struct AppleHostedAssetPackResolverTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(await catalog.calls == ["lookup:\(id)", "refresh"])
     }
-
-    @available(iOS 26.4, macOS 26.4, tvOS 26.4, *)
-    @Test func cloudUpdateDetectsMigrationToHarmonyPackAndSamePackVersionBumps() {
-        // 1. Legacy user only has KaraokeVocalModel on disk, and KaraokeHarmonyModel v1 appears in cloud
-        #expect(AppleHostedAssetPackResolver.evaluateCloudUpdate(
-            primaryID: "KaraokeHarmonyModel",
-            fallbackID: "KaraokeVocalModel",
-            primaryCloudVersion: 1,
-            fallbackCloudVersion: 2,
-            primaryLocallyAvailable: false,
-            updatingIDs: [],
-            installedPrimaryVersion: 0,
-            installedFallbackVersion: 2
-        ))
-
-        // 2. Harmony v1 already installed locally and cloud is still v1
-        #expect(!AppleHostedAssetPackResolver.evaluateCloudUpdate(
-            primaryID: "KaraokeHarmonyModel",
-            fallbackID: "KaraokeVocalModel",
-            primaryCloudVersion: 1,
-            fallbackCloudVersion: 2,
-            primaryLocallyAvailable: true,
-            updatingIDs: [],
-            installedPrimaryVersion: 1,
-            installedFallbackVersion: 0
-        ))
-
-        // 3. Harmony pack bumps v1 -> v2 in cloud
-        #expect(AppleHostedAssetPackResolver.evaluateCloudUpdate(
-            primaryID: "KaraokeHarmonyModel",
-            fallbackID: "KaraokeVocalModel",
-            primaryCloudVersion: 2,
-            fallbackCloudVersion: 2,
-            primaryLocallyAvailable: true,
-            updatingIDs: [],
-            installedPrimaryVersion: 1,
-            installedFallbackVersion: 0
-        ))
-
-        // 4. AssetPackManager diff explicitly flags updatingIDs
-        #expect(AppleHostedAssetPackResolver.evaluateCloudUpdate(
-            primaryID: "KaraokeHarmonyModel",
-            fallbackID: "KaraokeVocalModel",
-            primaryCloudVersion: 1,
-            fallbackCloudVersion: 2,
-            primaryLocallyAvailable: true,
-            updatingIDs: ["KaraokeHarmonyModel"],
-            installedPrimaryVersion: 0,
-            installedFallbackVersion: 0
-        ))
-    }
 }
 #endif

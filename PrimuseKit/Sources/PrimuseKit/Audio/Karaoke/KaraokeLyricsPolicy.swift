@@ -755,3 +755,74 @@ public enum KaraokeSingAlongPolicy {
         isSingAlongEnabled && stageHasStem && stemSongMatchesPlaying && !isPlayingInstrumental
     }
 }
+
+// MARK: - AI 人声分离模型(#625)
+
+/// 卡拉OK舞台和伴唱共用的 AI 分离模型。两个都是 App Store 托管的按需资源包,可以同时留在本机;
+/// 用哪个只看「保留和声」,分离、缓存键、下载和检查更新都只认选中的那一个。
+public enum KaraokeSeparationModel: String, CaseIterable, Sendable {
+    /// HTDemucs v4:主唱、和声、背景人声都当人声分出来,伴奏里的人声去得最干净。默认用它。
+    case demucs
+    /// 保留和声的模型(HarmonyConformerUNet):只去主唱,和声与背景人声按设计留在伴奏里。
+    case harmony
+
+    /// 「保留和声」打开时用和声模型,关着(默认)用 HTDemucs。
+    public static func selected(keepsHarmonies: Bool) -> Self {
+        keepsHarmonies ? .harmony : .demucs
+    }
+
+    /// 没设过「保留和声」时的取值:只装了和声模型的设备(147 起首次下载模型的)当作开着,照旧用它;
+    /// 装着 HTDemucs、两个都装了或都没装的都按关,用 HTDemucs。
+    public static func defaultKeepsHarmonies(demucsInstalled: Bool, harmonyInstalled: Bool) -> Bool {
+        harmonyInstalled && !demucsInstalled
+    }
+
+    /// 托管资源包的 ID。
+    public var assetPackID: String {
+        switch self {
+        case .demucs: "KaraokeVocalModel"
+        case .harmony: "KaraokeHarmonyModel"
+        }
+    }
+
+    /// 资源包里编译好的模型目录。
+    public var modelDirectory: String {
+        switch self {
+        case .demucs: "HTDemucsVocals.mlmodelc"
+        case .harmony: "PrimuseKaraokeHarmony.mlmodelc"
+        }
+    }
+
+    /// 下载前写给用户看的大小(压缩后的资源包)。
+    public var approximateDownloadBytes: Int64 {
+        switch self {
+        case .demucs: 80_000_000
+        case .harmony: 26_000_000
+        }
+    }
+
+    /// 人声轨缓存键里的模型版本。两个模型的键不会重合:换了模型不会拿到另一个模型分的人声轨,换回来时
+    /// 原来那份还能直接用;云端资源包升版也换键。`installedPackVersion` 是本机记下的资源包版本,0 表示
+    /// 还没记下。写法和以前一样,之前分好的歌照样认得。
+    public func stemCacheVersion(installedPackVersion: Int) -> String {
+        switch self {
+        case .demucs:
+            installedPackVersion > 1 ? "htdemucs4-fp16-v\(installedPackVersion)" : "htdemucs4-fp16-v1"
+        case .harmony:
+            "harmony-conformer-fp16-v1-p\(max(1, installedPackVersion))"
+        }
+    }
+
+    /// 选中的模型在云端有没有比本机新的版本。只问选中的那一个:另一个模型没装不算有更新(以前只装了
+    /// HTDemucs 也一直报有更新,点了就换成和声模型)。本机还没记下版本时只认系统报的「正在更新」。
+    public static func hasCloudUpdate(
+        isInstalled: Bool,
+        installedVersion: Int,
+        cloudVersion: Int?,
+        isUpdating: Bool
+    ) -> Bool {
+        guard isInstalled, let cloudVersion else { return false }
+        if isUpdating { return true }
+        return installedVersion > 0 && cloudVersion > installedVersion
+    }
+}

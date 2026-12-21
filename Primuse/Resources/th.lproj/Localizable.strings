@@ -5451,6 +5451,8 @@
 "karaoke_ai_remove_model" = "ลบโมเดล AI";
 "karaoke_ai_update_model" = "อัปเดตโมเดล AI";
 "karaoke_ai_check_update" = "ตรวจสอบการอัปเดตโมเดล";
+"karaoke_ai_keep_harmonies" = "เก็บเสียงประสาน";
+"karaoke_ai_keep_harmonies_detail" = "ลบเฉพาะเสียงร้องหลัก ส่วนเสียงคอรัสและเสียงประสานยังอยู่ในดนตรีประกอบ ใช้โมเดลแยกต่างหาก";
 "karaoke_ai_word_timing" = "จังหวะคำประมาณโดย AI";
 "karaoke_tv_unsupported" = "รูปแบบของเพลงนี้ลดเสียงร้องบน Apple TV ไม่ได้";
 "karaoke_tv_scan_title" = "ร้องด้วย iPhone";

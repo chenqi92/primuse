@@ -232,6 +232,8 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
                 settingDivider
                 KaraokeModelStorageRow()
                 settingDivider
+                KaraokeKeepsHarmoniesRow()
+                settingDivider
                 KaraokeSeparationCacheRow()
                 settingDivider
                 ListeningHistoryCacheRow()

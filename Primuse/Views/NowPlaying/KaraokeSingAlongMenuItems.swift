@@ -173,7 +173,7 @@ enum KaraokeSingAlongText {
             case .notDownloaded, .failed:
                 notes.append(String(
                     format: String(localized: "karaoke_ai_download_on_enable_format"),
-                    ByteCountFormatter.string(fromByteCount: KaraokeVocalModel.approximateDownloadBytes, countStyle: .file)
+                    ByteCountFormatter.string(fromByteCount: KaraokeSeparationService.shared.modelDownloadBytes, countStyle: .file)
                 ))
             case .unsupportedSystem:
                 notes.append(String(localized: "sing_along_unavailable_system"))

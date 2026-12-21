@@ -5545,6 +5545,8 @@
 "karaoke_ai_remove_model" = "Supprimer le modèle IA";
 "karaoke_ai_update_model" = "Mettre à jour le modèle IA";
 "karaoke_ai_check_update" = "Rechercher une mise à jour du modèle";
+"karaoke_ai_keep_harmonies" = "Garder les harmonies";
+"karaoke_ai_keep_harmonies_detail" = "Retire seulement la voix principale ; les chœurs et les harmonies restent dans l’accompagnement. Utilise un modèle distinct.";
 "karaoke_ai_word_timing" = "Minutage des mots estimé par l’IA";
 "karaoke_tv_unsupported" = "Le format de ce morceau ne permet pas de baisser la voix sur l’Apple TV.";
 "karaoke_tv_scan_title" = "Chanter avec l’iPhone";

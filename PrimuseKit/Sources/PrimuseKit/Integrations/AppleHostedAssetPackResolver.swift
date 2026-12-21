@@ -60,52 +60,15 @@ public enum AppleHostedAssetPackResolver {
         return versionBox.get()
     }
 
-    /// 刷新云端资源包清单并判断分离模型是否有新版本（含从旧包迁移到新包，或同 ID 资源包版本递增）。
-    public static func hasCloudUpdate(
-        primaryID: String,
-        fallbackID: String,
-        installedPrimaryVersion: Int,
-        installedFallbackVersion: Int,
+    /// 刷新云端资源包清单，读出这个资源包在云端的版本（查不到是 nil），以及系统是否报它正在更新。
+    /// 只问这一个资源包；有没有新版本由调用方按本机记下的版本判断。
+    public static func cloudStatus(
+        ofAssetPackWithID id: String,
         manager: AssetPackManager
-    ) async -> (hasUpdate: Bool, currentPrimaryVersion: Int?, currentFallbackVersion: Int?) {
+    ) async -> (version: Int?, isUpdating: Bool) {
         let diff = try? await manager.checkForUpdates()
-        let primaryPack = try? await manager.assetPack(withID: primaryID)
-        let fallbackPack = try? await manager.assetPack(withID: fallbackID)
-
-        let hasUpdate = evaluateCloudUpdate(
-            primaryID: primaryID,
-            fallbackID: fallbackID,
-            primaryCloudVersion: primaryPack?.version,
-            fallbackCloudVersion: fallbackPack?.version,
-            primaryLocallyAvailable: manager.assetPackIsAvailableLocally(withID: primaryID),
-            updatingIDs: diff?.updatingIDs ?? [],
-            installedPrimaryVersion: installedPrimaryVersion,
-            installedFallbackVersion: installedFallbackVersion
-        )
-        return (hasUpdate, primaryPack?.version, fallbackPack?.version)
-    }
-
-    static func evaluateCloudUpdate(
-        primaryID: String,
-        fallbackID: String,
-        primaryCloudVersion: Int?,
-        fallbackCloudVersion: Int?,
-        primaryLocallyAvailable: Bool,
-        updatingIDs: Set<String>,
-        installedPrimaryVersion: Int,
-        installedFallbackVersion: Int
-    ) -> Bool {
-        if let primaryCloudVersion {
-            if !primaryLocallyAvailable { return true }
-            if updatingIDs.contains(primaryID) { return true }
-            if installedPrimaryVersion > 0, primaryCloudVersion > installedPrimaryVersion { return true }
-            return false
-        }
-        if let fallbackCloudVersion {
-            if updatingIDs.contains(fallbackID) { return true }
-            if installedFallbackVersion > 0, fallbackCloudVersion > installedFallbackVersion { return true }
-        }
-        return false
+        let pack = try? await manager.assetPack(withID: id)
+        return (pack?.version, diff?.updatingIDs.contains(id) ?? false)
     }
 }
 

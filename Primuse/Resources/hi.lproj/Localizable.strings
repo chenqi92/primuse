@@ -5451,6 +5451,8 @@
 "karaoke_ai_remove_model" = "AI मॉडल हटाएँ";
 "karaoke_ai_update_model" = "AI मॉडल अपडेट करें";
 "karaoke_ai_check_update" = "मॉडल अपडेट की जाँच करें";
+"karaoke_ai_keep_harmonies" = "हार्मनी बनाए रखें";
+"karaoke_ai_keep_harmonies_detail" = "सिर्फ़ मुख्य वोकल हटाता है; बैकिंग वोकल और हार्मनी संगीत में बने रहते हैं। अलग मॉडल इस्तेमाल करता है।";
 "karaoke_ai_word_timing" = "शब्दों का समय AI का अनुमान";
 "karaoke_tv_unsupported" = "इस गाने के फ़ॉर्मैट में Apple TV पर वोकल कम नहीं किया जा सकता।";
 "karaoke_tv_scan_title" = "iPhone से गाएँ";

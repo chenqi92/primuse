@@ -21,7 +21,7 @@ struct KaraokeAISeparationRow: View {
                                 || session.separation.modelState == .failed {
                         Text(String(
                             format: String(localized: "karaoke_ai_download_on_enable_format"),
-                            ByteCountFormatter.string(fromByteCount: KaraokeVocalModel.approximateDownloadBytes, countStyle: .file)
+                            ByteCountFormatter.string(fromByteCount: session.separation.modelDownloadBytes, countStyle: .file)
                         ))
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.6))
@@ -185,9 +185,16 @@ struct KaraokeStageMenu: View {
                 Text("karaoke_vocal_assist_detail")
             }
             stemExport
-            if session.separation.modelState == .ready {
+            if session.separation.modelState != .unsupportedSystem {
                 Divider()
-                modelUpdate
+                Toggle(isOn: keepsHarmonies) {
+                    Text("karaoke_ai_keep_harmonies")
+                    Text("karaoke_ai_keep_harmonies_detail")
+                }
+                .disabled(!session.separation.canChangeModelSelection)
+                if session.separation.modelState == .ready {
+                    modelUpdate
+                }
             }
         } label: {
             ImmersiveGlassActionLabel(symbol: "ellipsis", diameter: 40)
@@ -227,6 +234,19 @@ struct KaraokeStageMenu: View {
             .disabled(true)
         default:
             EmptyView()
+        }
+    }
+
+    /// 「保留和声」换了模型时,舞台上已经装着的人声轨是换之前的模型分的:关一下 AI 分离再打开,
+    /// 这首按新模型重新装上或重新分离。
+    private var keepsHarmonies: Binding<Bool> {
+        Binding(snapshot: session.separation.keepsHarmonies) { [session] keeps in
+            let separation = session.separation
+            let previous = separation.keepsHarmonies
+            separation.setKeepsHarmonies(keeps)
+            guard separation.keepsHarmonies != previous, session.aiSeparationEnabled else { return }
+            session.aiSeparationEnabled = false
+            session.aiSeparationEnabled = true
         }
     }
 

@@ -6,6 +6,22 @@ import System
 #endif
 
 extension KaraokeVocalModel {
+    /// 没设过「保留和声」时的取值。147 起只下过和声模型的设备照旧用它：开着的伴唱不会突然没了，也不用为换模型
+    /// 再下一遍；其余默认关。资源包管理器还没就绪时先按关处理、不记下来，下次再判断。
+    static func resolvedDefaultKeepsHarmonies() -> Bool {
+        #if canImport(BackgroundAssets)
+        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
+            let keeps = KaraokeSeparationModel.defaultKeepsHarmonies(
+                demucsInstalled: manager.assetPackIsAvailableLocally(withID: KaraokeSeparationModel.demucs.assetPackID),
+                harmonyInstalled: manager.assetPackIsAvailableLocally(withID: KaraokeSeparationModel.harmony.assetPackID)
+            )
+            UserDefaults.standard.set(keeps, forKey: keepsHarmoniesKey)
+            return keeps
+        }
+        #endif
+        return false
+    }
+
     /// 两代分离模型可以同时留在本机，计量和移除使用同一组资源包。
     struct LocalPacks: Sendable {
         let isInstalled: @Sendable (String) -> Bool
@@ -73,31 +89,27 @@ extension KaraokeVocalModel {
         }
     }
 
-    /// Checks Apple's Background Assets cloud catalog for either a newly published
-    /// `KaraokeHarmonyModel` (when the device currently only holds legacy `KaraokeVocalModel`)
-    /// or a newer version of the installed separation pack.
+    /// Checks Apple's Background Assets cloud catalog for a newer version of the selected
+    /// model's pack (「保留和声」 decides which). The other model not being installed is not an update.
     static func checkCloudUpdate() async -> Bool {
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *),
            let manager = BackgroundAssetsPrerequisites.manager {
-            let harmonyInstalledVer = installedPackVersion(for: harmonyAssetPackID)
-            let demucsInstalledVer = installedPackVersion(for: assetPackID)
-            let status = await AppleHostedAssetPackResolver.hasCloudUpdate(
-                primaryID: harmonyAssetPackID,
-                fallbackID: assetPackID,
-                installedPrimaryVersion: harmonyInstalledVer,
-                installedFallbackVersion: demucsInstalledVer,
-                manager: manager
+            let packID = selectedModel.assetPackID
+            let installedVersion = installedPackVersion(for: packID)
+            let cloud = await AppleHostedAssetPackResolver.cloudStatus(ofAssetPackWithID: packID, manager: manager)
+            let isInstalled = manager.assetPackIsAvailableLocally(withID: packID)
+            let hasUpdate = KaraokeSeparationModel.hasCloudUpdate(
+                isInstalled: isInstalled,
+                installedVersion: installedVersion,
+                cloudVersion: cloud.version,
+                isUpdating: cloud.isUpdating
             )
             // Seed baseline version on first check so future cloud bumps (v1 -> v2) compare accurately.
-            if !Task.isCancelled, !status.hasUpdate {
-                if isHarmonyAvailableLocally(), harmonyInstalledVer == 0, let v = status.currentPrimaryVersion {
-                    recordInstalledPackVersion(v, for: harmonyAssetPackID)
-                } else if !isHarmonyAvailableLocally(), isAvailableLocally(), demucsInstalledVer == 0, let v = status.currentFallbackVersion {
-                    recordInstalledPackVersion(v, for: assetPackID)
-                }
+            if !Task.isCancelled, !hasUpdate, isInstalled, installedVersion == 0, let version = cloud.version {
+                recordInstalledPackVersion(version, for: packID)
             }
-            return status.hasUpdate
+            return hasUpdate
         }
         #endif
         return false
@@ -105,15 +117,68 @@ extension KaraokeVocalModel {
 }
 
 extension KaraokeSeparationService {
-    func removeModel() async throws {
-        guard !isRemovingModel, downloadTask == nil else { throw KaraokeSeparationError.modelUnavailable }
-        isRemovingModel = true
-        defer { isRemovingModel = false }
+    /// 打开 AI 分离前写明要下多大:按「保留和声」选的模型。
+    var modelDownloadBytes: Int64 {
+        KaraokeSeparationModel.selected(keepsHarmonies: keepsHarmonies).approximateDownloadBytes
+    }
+
+    /// 下载、更新、删除模型时不换模型:那几件事收尾时按开始时选的模型判断。读 `modelStorageState`
+    /// 而不是 `modelState`,设置页显示这个开关时不会在主线程上头一回去问资源包。
+    var canChangeModelSelection: Bool {
+        if case .downloading = modelStorageState { return false }
+        return !isRemovingModel && downloadTask == nil
+    }
+
+    /// 「保留和声」开关:换用另一个分离模型。正在分的歌停下,内存里按旧模型记的结果清掉,之后按新模型
+    /// 重新分离;另一个模型分好的人声轨留在缓存里(键里带模型),换回来还能直接用。新模型不在本机时,
+    /// 原来模型就绪或下载失败过(在用 AI 分离)就接着下载,否则等打开 AI 分离时再下。
+    func setKeepsHarmonies(_ keeps: Bool) {
+        guard keeps != keepsHarmonies, canChangeModelSelection else { return }
+        let wasInUse = modelState == .ready || modelState == .failed
+        KaraokeVocalModel.keepsHarmonies = keeps
+        keepsHarmonies = keeps
+        cancelModelUpdateCheck()
+        // 正在分的歌写的是旧模型的缓存键,停下来,下一拍按新模型重新开始。
+        cancelSeparations()
+        separator = nil
+        separatorLoad = nil
+        replacesModelOnDownload = false
+        modelFailureReason = nil
+        plog("Karaoke: keeps harmonies \(keeps ? "on" : "off"), vocal model \(KaraokeVocalModel.selectedModel.assetPackID)")
+        guard modelState != .unsupportedSystem else { return }
+        if KaraokeVocalModel.isAvailableLocally() {
+            modelState = .ready
+            #if !os(tvOS)
+            // 模型状态没变,伴唱不会自己换掉正挂着的人声轨。
+            KaraokeSingAlong.shared.separationModelDidChange()
+            #endif
+        } else {
+            modelState = .notDownloaded
+            if wasInUse { downloadModel() }
+        }
+    }
+
+    /// 缓存键变了(换了模型版本、头一回记下资源包版本):按旧键记的「分好了」和音节起点清掉,按新键重新判断。
+    func forgetSeparatedSongs() {
+        onsetCache.removeAll()
+        for (id, state) in songStates where state == .ready {
+            songStates.removeValue(forKey: id)
+        }
+    }
+
+    private func cancelModelUpdateCheck() {
         updateCheckTask?.cancel()
         updateCheckTask = nil
         isCheckingModelUpdate = false
         lastAutomaticUpdateCheckAt = nil
         hasModelUpdate = false
+    }
+
+    func removeModel() async throws {
+        guard !isRemovingModel, downloadTask == nil else { throw KaraokeSeparationError.modelUnavailable }
+        isRemovingModel = true
+        defer { isRemovingModel = false }
+        cancelModelUpdateCheck()
         cancelSeparations()
         let id = UUID()
         try await preparationGate.acquire(id)
@@ -137,7 +202,7 @@ extension KaraokeSeparationService {
         modelState = KaraokeVocalModel.isSystemSupported ? .notDownloaded : .unsupportedSystem
     }
 
-    /// Checks Apple's Background Assets catalog for a newer separation model.
+    /// Checks Apple's Background Assets catalog for a newer version of the selected model.
     /// Automatic checks on stage/dock entry are debounced to once every 10 minutes;
     /// manual user checks pass `force: true` to poll immediately.
     @discardableResult
@@ -152,6 +217,7 @@ extension KaraokeSeparationService {
         }
         isCheckingModelUpdate = true
         if !force { lastAutomaticUpdateCheckAt = Date() }
+        let previousCacheVersion = KaraokeVocalModel.cacheVersion
         let task = Task.detached(priority: .utility) {
             await KaraokeVocalModel.checkCloudUpdate()
         }
@@ -161,6 +227,8 @@ extension KaraokeSeparationService {
         updateCheckTask = nil
         isCheckingModelUpdate = false
         hasModelUpdate = found
+        // 头一回检查会记下本机资源包的版本,缓存键可能跟着变。
+        if KaraokeVocalModel.cacheVersion != previousCacheVersion { forgetSeparatedSongs() }
         return found
     }
 
@@ -200,10 +268,7 @@ extension KaraokeSeparationService {
                 if KaraokeVocalModel.cacheVersion != previousCacheVersion {
                     // New model build/version changes `stemURL(for:)`, so clear in-memory ready states
                     // to let subsequent or active tracks re-separate with the updated model.
-                    self.onsetCache.removeAll()
-                    for (id, st) in self.songStates where st == .ready {
-                        self.songStates.removeValue(forKey: id)
-                    }
+                    self.forgetSeparatedSongs()
                 }
                 self.modelState = .ready
             } catch {
