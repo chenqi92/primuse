@@ -290,6 +290,10 @@ public struct CueTrackIdentity: Equatable, Sendable {
 /// INDEX 01. UTF-8 (with or without BOM), UTF-16 and legacy GB18030 sheets are
 /// accepted because Chinese NAS libraries commonly contain all three.
 public enum CueSheetParser {
+    /// 行首尾除了空白和换行，还去掉控制字符：有的工具在文件末尾补 NUL 或 Ctrl-Z、在行里留 BOM，
+    /// 粘在最后一行 INDEX 后面会让最后一轨读不出起点。
+    private static let lineTrimCharacters = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+
     public static func parse(data: Data) -> CueSheet? {
         guard let text = decode(data: data) else { return nil }
         return parse(text: text)
@@ -321,7 +325,7 @@ public enum CueSheetParser {
         var albumPeak: Double?
 
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = rawLine.trimmingCharacters(in: lineTrimCharacters)
             guard !line.isEmpty else { continue }
 
             let split = line.firstIndex(where: { $0.isWhitespace })
@@ -381,8 +385,8 @@ public enum CueSheetParser {
             case "INDEX":
                 guard let fileIndex = currentFileIndex, let trackIndex = currentTrackIndex else { continue }
                 let fields = remainder.split(whereSeparator: { $0.isWhitespace })
-                guard fields.count >= 2, fields[0] == "01",
-                      let time = parseTime(String(fields[1])) else { continue }
+                guard fields.count >= 2, Int(fields[0]) == 1,
+                      let time = indexTime(String(fields[1])) else { continue }
                 sheet.files[fileIndex].tracks[trackIndex].startTime = time
 
             case "REM":
@@ -462,6 +466,23 @@ public enum CueSheetParser {
             return nil
         }
         return Double(minutes * 60 + seconds) + Double(frames) / 75.0
+    }
+
+    /// INDEX 的时间。先按标准的 mm:ss:ff 读；有的工具写出秒满 60、帧满 75 或只有 mm:ss，
+    /// 别的播放器照样认，这里按每秒 75 帧进位折算，不再把这一轨整个丢掉。
+    static func indexTime(_ value: String) -> TimeInterval? {
+        if let time = parseTime(value) { return time }
+        let fields = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(fields.count) else { return nil }
+        var numbers: [Int] = []
+        for field in fields {
+            guard (1...7).contains(field.count),
+                  field.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
+                  let number = Int(field) else { return nil }
+            numbers.append(number)
+        }
+        let frames = numbers.count == 3 ? numbers[2] : 0
+        return Double((numbers[0] * 60 + numbers[1]) * 75 + frames) / 75.0
     }
 
     private static func parseFile(_ value: String) -> (name: String, type: String)? {

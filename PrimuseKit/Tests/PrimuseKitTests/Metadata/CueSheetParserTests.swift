@@ -53,6 +53,58 @@ import Testing
     #expect(CueSheetParser.parseTime("01:02:75") == nil)
 }
 
+/// 8 轨整轨表，最后一轨的 INDEX 写法由调用方给。名字都是虚构的。
+private func eightTrackSheet(lastIndex: String) -> String {
+    let starts = ["00:00:00", "03:20:00", "06:41:10", "10:02:20", "13:23:30", "16:44:40", "20:05:50"]
+    var lines = ["PERFORMER \"Sample Band\"", "TITLE \"Sample Album\"", "FILE \"Sample Album.wav\" WAVE"]
+    for (offset, start) in starts.enumerated() {
+        lines += [
+            String(format: "  TRACK %02d AUDIO", offset + 1),
+            "    TITLE \"Sample Track \(offset + 1)\"",
+            "    INDEX 01 \(start)",
+        ]
+    }
+    lines += ["  TRACK 08 AUDIO", "    TITLE \"Sample Track 8\"", "    \(lastIndex)"]
+    return lines.joined(separator: "\r\n")
+}
+
+@Test func cueLastTrackSurvivesTrailingControlCharactersAndLooseIndexes() throws {
+    let lastStart = 23.0 * 60 + 10 + 45.0 / 75.0
+    let variants: [(String, TimeInterval)] = [
+        ("INDEX 01 23:10:45\u{0}", lastStart),
+        ("INDEX 01 23:10:45\u{0}\u{0}\u{0}", lastStart),
+        ("INDEX 01 23:10:45\u{1A}", lastStart),
+        ("INDEX 01 23:10:45\u{FEFF}", lastStart),
+        ("INDEX 1 23:10:45", lastStart),
+        ("INDEX 01 23:10:75", 23.0 * 60 + 11),
+        ("INDEX 01 23:60:00", 24.0 * 60),
+        ("INDEX 01 23:10", 23.0 * 60 + 10),
+    ]
+    for (lastIndex, expected) in variants {
+        let sheet = try #require(CueSheetParser.parse(data: Data(eightTrackSheet(lastIndex: lastIndex).utf8)))
+        let tracks = try #require(sheet.files.first?.tracks)
+        #expect(tracks.count == 8)
+        #expect(tracks[7].startTime == expected, "last INDEX \(lastIndex.debugDescription)")
+        #expect(tracks[6].endTime == expected)
+        #expect(tracks[7].title == "Sample Track 8")
+    }
+
+    var utf16 = Data([0xFF, 0xFE])
+    utf16.append(try #require((eightTrackSheet(lastIndex: "INDEX 01 23:10:45") + "\u{0}").data(using: .utf16LittleEndian)))
+    let wide = try #require(CueSheetParser.parse(data: utf16))
+    #expect(wide.files.first?.tracks.count == 8)
+    #expect(wide.files.first?.tracks[7].startTime == lastStart)
+}
+
+@Test func cueIndexStillRejectsNonNumericOrNonFirstIndexes() throws {
+    for lastIndex in ["INDEX 00 23:10:45", "INDEX 02 23:10:45", "INDEX 01 23:1O:45", "INDEX 01 23", "INDEX 01 -1:10:45"] {
+        let sheet = try #require(CueSheetParser.parse(data: Data(eightTrackSheet(lastIndex: lastIndex).utf8)))
+        #expect(sheet.files.first?.tracks[7].startTime == nil, "last INDEX \(lastIndex)")
+        #expect(sheet.files.first?.tracks[6].endTime == nil)
+    }
+    #expect(CueSheetParser.indexTime("01:02:74") == CueSheetParser.parseTime("01:02:74"))
+}
+
 @Test func cueBoundarySkipsMalformedTrackWithoutIndex01() {
     let cue = #"""
     FILE album.flac WAVE
