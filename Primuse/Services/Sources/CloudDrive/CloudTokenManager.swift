@@ -8,7 +8,8 @@ import Security
 actor CloudTokenManager {
     private let sourceID: String
     static let serviceName = "com.welape.primuse.cloud"
-    private var volatileTokens: Tokens?
+    private let sourceState: CloudTokenSourceState
+    private var volatileTokens: (coordinator: CloudTokenSourceState.Coordinator, tokens: Tokens)?
     private let onRefreshedTokensPersisted: @Sendable (String, Tokens) async -> Void
     private let syncedTokensProvider: @Sendable (String) async -> SyncedTokens?
 
@@ -18,7 +19,7 @@ actor CloudTokenManager {
         syncedTokensProvider: @escaping @Sendable (String) async -> SyncedTokens? = CloudTokenManager.loadSyncedTokens
     ) {
         self.sourceID = sourceID
-        self.refreshCoordinator = CloudTokenRefreshCoordinators.shared.coordinator(for: sourceID)
+        self.sourceState = .shared(for: sourceID)
         self.onRefreshedTokensPersisted = onRefreshedTokensPersisted
         self.syncedTokensProvider = syncedTokensProvider
     }
@@ -69,14 +70,45 @@ actor CloudTokenManager {
     }
 
     func lookupTokens() -> LookupResult<Tokens> {
-        if let volatileTokens { return .found(volatileTokens) }
+        tokenRead(reusing: false).result
+    }
+
+    private func tokenRead(reusing: Bool) -> (
+        result: LookupResult<Tokens>, coordinator: CloudTokenSourceState.Coordinator, pending: Bool
+    ) {
+        sourceState.access { session in
+            if let volatileTokens, volatileTokens.coordinator === session.coordinator {
+                return (.found(volatileTokens.tokens), session.coordinator, true)
+            }
+            volatileTokens = nil
+            // 电视的 TVCredentialStore 也会直接更新钥匙串，不能跨调用复用先前读到的值。
+            #if os(tvOS)
+            let mode: Bool? = nil
+            #else
+            let mode = reusing ? CloudSyncChannel.usesSynchronizableKeychain() : nil
+            #endif
+            let result = session.lookup(reuseForSyncMode: mode, read: readStoredTokens)
+            return (result, session.coordinator, session.pendingRotation != nil)
+        }
+    }
+
+    #if DEBUG
+    private(set) var storedTokenReadsForTesting = 0
+    #endif
+
+    private func readStoredTokens() -> LookupResult<Tokens> {
+        #if DEBUG
+        storedTokenReadsForTesting += 1
+        #endif
+        let start = ContinuousClock.now
         switch keychainRead(key: tokenKey) {
         case .found(let data):
             guard let tokens = try? JSONDecoder().decode(Tokens.self, from: data) else {
                 plog("⛔ Keychain token decode failed sourceID=\(sourceID.prefix(8))…")
                 return .failed(errSecDecode)
             }
-            plog("☁️ Keychain getTokens HIT sourceID=\(sourceID.prefix(8))… hasRefresh=\(tokens.refreshToken != nil)")
+            let ms = Int((ContinuousClock.now - start) / .milliseconds(1))
+            plog("☁️ Keychain getTokens HIT sourceID=\(sourceID.prefix(8))… hasRefresh=\(tokens.refreshToken != nil) ms=\(ms)")
             return .found(tokens)
         case .notFound:
             plog("☁️ Keychain getTokens MISS sourceID=\(sourceID.prefix(8))…")
@@ -95,7 +127,11 @@ actor CloudTokenManager {
     }
 
     func requireTokens() throws -> Tokens {
-        switch lookupTokens() {
+        try requireTokens(lookupTokens())
+    }
+
+    private func requireTokens(_ result: LookupResult<Tokens>) throws -> Tokens {
+        switch result {
         case .found(let tokens): return tokens
         case .notFound: throw CloudDriveError.notAuthenticated
         case .temporarilyUnavailable(let status):
@@ -107,6 +143,15 @@ actor CloudTokenManager {
 
     @discardableResult
     func saveTokens(_ tokens: Tokens) -> Bool {
+        sourceState.access { session in
+            session = .init()
+            let persisted = writeTokens(tokens)
+            volatileTokens = persisted ? nil : (session.coordinator, tokens)
+            return persisted
+        }
+    }
+
+    private func writeTokens(_ tokens: Tokens) -> Bool {
         guard let data = try? JSONEncoder().encode(tokens) else { return false }
         let primary = keychainWrite(key: tokenKey, data: data)
         plog("☁️ Keychain saveTokens sourceID=\(sourceID.prefix(8))… ok=\(primary.safe)")
@@ -126,15 +171,15 @@ actor CloudTokenManager {
             // would delete the newly written synchronizable rotation.
             persisted = false
         }
-        volatileTokens = persisted ? nil : tokens
         return persisted
     }
 
     @discardableResult
     func deleteTokens() -> Bool {
-        let deleted = Self.keychainDelete(key: tokenKey)
-        if deleted { volatileTokens = nil }
-        return deleted
+        sourceState.replace {
+            volatileTokens = nil
+            return Self.keychainDelete(key: tokenKey)
+        }
     }
 
     func getAccessToken() -> String? {
@@ -150,116 +195,100 @@ actor CloudTokenManager {
         case force                   // 无条件刷新
     }
 
-    /// 按 sourceID 全进程共用:扫描、播放、电视端解析器各自造的 CloudTokenManager 遇到同一个源时
-    /// 只跑一个刷新任务,不会拿同一个单次有效的 refresh_token 各换一次。
-    private let refreshCoordinator: PersistedTaskDeduplicator<Tokens>
+    /// 显式换号和删除会替换协调器，旧请求即使晚到也不能把新凭据覆盖掉。
+    private func persistRotation(_ tokens: Tokens, for coordinator: CloudTokenSourceState.Coordinator) throws -> Bool {
+        try sourceState.access { session in
+            guard session.coordinator === coordinator else {
+                if case .found(let stored) = readStoredTokens(),
+                   stored.accessToken == tokens.accessToken, stored.refreshToken == tokens.refreshToken {
+                    return false
+                }
+                throw CancellationError()
+            }
+            let saved = writeTokens(tokens)
+            volatileTokens = nil
+            session.finishRotation(tokens, persisted: saved)
+            guard saved else { throw CloudDriveError.tokenPersistenceFailed }
+            return true
+        }
+    }
 
-    /// 并发去重的 token 刷新 —— proactive(getToken 本地过期) 与 reactive(服务端 401)
-    /// 两条路径共享同一个 in-flight 任务, 只发一次刷新。refresh_token 轮换型 provider
-    /// (阿里云/OneDrive/Google/Dropbox/115) 第一路刷新成功后旧 token 即失效, 多路并发
-    /// 各自刷新会 invalid_grant 把账号踢下线。独立 coordinator actor 原子地安装并
-    /// 共享包含持久化的完整任务。
     func refreshDeduped(
         _ trigger: RefreshTrigger,
         refresh: @Sendable @escaping (Tokens) async throws -> Tokens
     ) async throws -> Tokens {
-        var current = try requireTokens()
-
-        // A rotating provider can invalidate the old refresh token as soon as
-        // the remote refresh succeeds. If the subsequent Keychain write fails,
-        // saveTokens keeps the fresh pair in memory. Retry that durable write
-        // before deciding whether another remote refresh is needed; otherwise
-        // an unexpired in-memory access token would bypass persistence forever
-        // and the next process launch would fall back to the invalid old pair.
-        if let pending = volatileTokens {
-            plog("☁️ Retrying pending token persistence sourceID=\(sourceID.prefix(8))…")
-            current = try await refreshCoordinator.retryPersistence(
-                of: pending,
-                persist: { [weak self] tokens in
-                    guard let self, await self.saveTokens(tokens) else {
-                        throw CloudDriveError.tokenPersistenceFailed
-                    }
+        try Task.checkCancellation()
+        let reuse: Bool
+        if case .ifExpired = trigger { reuse = true } else { reuse = false }
+        let read = tokenRead(reusing: reuse)
+        let coordinator = read.coordinator
+        var current = try requireTokens(read.result)
+        try Task.checkCancellation()
+        // 轮换成功但落盘失败，只补写，不再消费旧的单次令牌。
+        if read.pending {
+            current = try await coordinator.retryPersistence(of: current) { [self] tokens in
+                let rotated = sourceState.access { $0.coordinator === coordinator && $0.pendingRotation != nil }
+                if try await persistRotation(tokens, for: coordinator), rotated {
+                    await onRefreshedTokensPersisted(sourceID, tokens)
                 }
-            )
+            }
+            try Task.checkCancellation()
+            try sourceState.checkCurrent(coordinator)
         }
-
-        // 是否真的需要刷新: 若别的并发刷新已把 token 换掉(reactive)或它已不过期
-        // (proactive), 直接返回最新 token —— 不刷新、也不等可能正在进行的无关刷新,
-        // 避免一个失败的并发刷新连累本来 token 还有效的调用方。
-        let needsRefresh: Bool
         switch trigger {
-        case .ifExpired: needsRefresh = current.isExpired
-        case .ifMatches(let rejected): needsRefresh = current.accessToken == rejected
-        case .force: needsRefresh = true
+        case .ifExpired where !current.isExpired: return current
+        case .ifMatches(let rejected) where current.accessToken != rejected: return current
+        default: break
         }
-        guard needsRefresh else { return current }
-        // Persistence is part of the shared task. A follower must not return a
-        // rotated token while the creator is still saving it, or miss a save
-        // failure that the creator reports to its own caller.
-        let refreshInput = current
-        return try await refreshCoordinator.run(
-            operation: { [weak self] in
+        let input = current
+        let result = try await coordinator.run(
+            operation: { [self] in
+                try sourceState.checkCurrent(coordinator)
+                if input.isExpired && input.refreshToken?.isEmpty != false {
+                    plog("Cloud access expired sourceID=\(sourceID.prefix(8))… hasRefresh=false")
+                }
                 do {
-                    return try await refresh(refreshInput)
+                    return try await refresh(input)
                 } catch CloudDriveError.tokenRefreshFailed(let reason) {
-                    // 轮换型 refresh_token 被别的设备先用掉时,服务端会说它无效;那台设备拿到的新一对
-                    // 经 iCloud 钥匙串同步过来就在钥匙串里。宣布失效之前重读一次:换过了就改用新的。
-                    guard let self else { throw CloudDriveError.tokenRefreshFailed(reason) }
-                    if let rotated = await self.tokensRotatedElsewhere(since: refreshInput) {
-                        if !rotated.isExpired, rotated.accessToken != refreshInput.accessToken {
-                            return rotated
-                        }
+                    if input.refreshToken?.isEmpty != false {
+                        plog("Cloud refresh rejected sourceID=\(sourceID.prefix(8))… hasRefresh=false expired=\(input.isExpired)")
+                    }
+                    if let rotated = await tokensRotatedElsewhere(since: input) {
+                        if !rotated.isExpired, rotated.accessToken != input.accessToken { return rotated }
+                        try sourceState.checkCurrent(coordinator)
                         return try await refresh(rotated)
                     }
-                    // 钥匙串里也没有:再看一次同步来的那一份(iCloud 凭据包,电视上是本机副本)。
-                    // 这段跑在按源去重的共享任务里,一次失败最多读一次。
-                    guard let adopted = try await self.adoptSyncedTokens(rejected: refreshInput, refresh: refresh) else {
+                    try sourceState.checkCurrent(coordinator)
+                    guard let adopted = try await adoptSyncedTokens(rejected: input, coordinator: coordinator, refresh: refresh) else {
                         throw CloudDriveError.tokenRefreshFailed(reason)
                     }
                     return adopted
                 }
             },
-            persist: { [weak self] refreshed in
-                guard let self, await self.saveTokens(refreshed) else {
-                    // saveTokens keeps the rotated token in memory so later
-                    // requests do not fall back to the now-invalid old token.
-                    throw CloudDriveError.tokenPersistenceFailed
-                }
-                if refreshed.accessToken != refreshInput.accessToken || refreshed.refreshToken != refreshInput.refreshToken {
-                    await self.onRefreshedTokensPersisted(self.sourceID, refreshed)
+            persist: { [self] refreshed in
+                guard try await persistRotation(refreshed, for: coordinator) else { return }
+                if refreshed.accessToken != input.accessToken || refreshed.refreshToken != input.refreshToken {
+                    await onRefreshedTokensPersisted(sourceID, refreshed)
                 }
             }
         )
-    }
-
-    /// iOS/macOS 轮换 OAuth token 后窄化更新 CloudKit 凭据包,使未同步到 iCloud 钥匙串的 Apple TV
-    /// 下次读取凭据包也能拿到最新 refresh_token。tvOS 交给 TVStore 按这台电视的令牌归属回写
-    /// (扫描刷新和播放刷新走同一个入口)。
-    private nonisolated static func propagateRefreshedTokensToCloudBundle(sourceID: String, tokens: Tokens) async {
-        #if os(tvOS)
-        await CloudTokenSyncHooks.current?.refreshedTokensPersisted(sourceID, tokens)
-        #else
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-              CloudSyncChannel.isEnabled(.credentials),
-              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return }
-        let credential = SourceCredential(
-            token: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            extra: tokens.extra ?? [:]
-        )
-        Task.detached(priority: .utility) {
-            _ = await LibrarySnapshotSync.shared.updateRefreshedCredential(credential, forSourceID: sourceID)
+        try Task.checkCancellation()
+        if !sourceState.access({ $0.coordinator === coordinator }) {
+            guard let stored = lookupTokens().value, stored.accessToken == result.accessToken,
+                  stored.refreshToken == result.refreshToken else { throw CancellationError() }
+            return stored
         }
-        #endif
+        return result
     }
 
     /// 同步来的那一对和被拒的不同(见 `CloudTokenSyncedFallbackPolicy`)就改用它:access token 不同直接用,
     /// 只有 refresh_token 不同就拿它再换一次。用上之后告诉平台(电视据此把这个源改回共用的那条链)。
     private func adoptSyncedTokens(
-        rejected: Tokens,
+        rejected: Tokens, coordinator: CloudTokenSourceState.Coordinator,
         refresh: @escaping @Sendable (Tokens) async throws -> Tokens
     ) async throws -> Tokens? {
         guard let synced = await syncedTokensProvider(sourceID) else { return nil }
+        try sourceState.checkCurrent(coordinator)
         let action = CloudTokenSyncedFallbackPolicy.action(
             rejectedAccessToken: rejected.accessToken,
             rejectedRefreshToken: rejected.refreshToken,
@@ -279,24 +308,10 @@ actor CloudTokenManager {
         case .adopt: adopted = candidate
         case .refresh: adopted = try await refresh(candidate)
         }
+        try sourceState.checkCurrent(coordinator)
         plog("☁️ Cloud refresh token rejected; adopted synced tokens sourceID=\(sourceID.prefix(8))… refreshed=\(action == .refresh)")
         await Self.syncedTokensAdopted(sourceID: sourceID)
         return adopted
-    }
-
-    private nonisolated static func loadSyncedTokens(sourceID: String) async -> SyncedTokens? {
-        #if os(tvOS)
-        return await CloudTokenSyncHooks.current?.syncedTokens(sourceID)
-        #else
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-              CloudSyncChannel.isEnabled(.credentials),
-              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return nil }
-        return await CloudTokenSyncHooks.downloadSyncedTokens(sourceID: sourceID)
-        #endif
-    }
-
-    private nonisolated static func syncedTokensAdopted(sourceID: String) async {
-        await CloudTokenSyncHooks.current?.syncedTokensAdopted(sourceID)
     }
 
     /// 绕过内存里待写的那份,直接读钥匙串:refresh_token 和这次拿去刷新的不一样,说明别的设备
@@ -432,6 +447,7 @@ actor CloudTokenManager {
     @discardableResult
     func saveAppCredentials(_ creds: AppCredentials) -> Bool {
         guard let data = try? JSONEncoder().encode(creds) else { return false }
+        defer { sourceState.access { $0.invalidateRead() } }
         let primary = keychainWrite(key: appCredentialsKey, data: data)
         if primary.safe { return true }
         guard !primary.targetStored else { return false }
@@ -442,7 +458,8 @@ actor CloudTokenManager {
 
     @discardableResult
     func deleteAppCredentials() -> Bool {
-        Self.keychainDelete(key: appCredentialsKey)
+        defer { sourceState.access { $0.invalidateRead() } }
+        return Self.keychainDelete(key: appCredentialsKey)
     }
 
     enum AppCredentialsEditOutcome: Sendable, Equatable {
@@ -515,18 +532,20 @@ actor CloudTokenManager {
     /// Used by source tombstone pruning, where deletion must finish before the
     /// row is removed so a Keychain failure still has a retry target.
     nonisolated static func deleteStoredCredentials(for sourceID: String) -> Bool {
-        let tokensDeleted = keychainDelete(
-            key: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
-        )
-        let appCredentialsDeleted = keychainDelete(
-            key: CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID)
-        )
-        return tokensDeleted && appCredentialsDeleted
+        CloudTokenSourceState.shared(for: sourceID).replace {
+            let tokensDeleted = keychainDelete(key: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID))
+            let appDeleted = keychainDelete(key: CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID))
+            return tokensDeleted && appDeleted
+        }
     }
 
     /// 只删本机(非同步)那一份令牌和 client 凭据,可同步项不动。电视在「最近删除」里清除一个别的设备上
     /// 还在用的源时用它:开着 iCloud 钥匙串的设备上删可同步项会连别的设备那份一起删。
     nonisolated static func deleteDeviceLocalCredentials(for sourceID: String) -> Bool {
+        CloudTokenSourceState.shared(for: sourceID).replace { deleteLocalItems(for: sourceID) }
+    }
+
+    private nonisolated static func deleteLocalItems(for sourceID: String) -> Bool {
         [
             CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
             CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID),
@@ -603,20 +622,7 @@ actor CloudTokenManager {
             break
         }
 
-        // Missing synchronizable entitlement is the expected reason for the
-        // local-only macOS fallback. A genuine miss may likewise use the other
-        // variant; every other preferred-variant error was returned above.
-        let fallback = keychainRead(key: key, synchronizable: !preferredSynchronizable)
-        switch fallback {
-        case .found:
-            return fallback
-        case .failed:
-            return fallback
-        case .temporarilyUnavailable:
-            return fallback
-        case .notFound:
-            return fallback
-        }
+        return keychainRead(key: key, synchronizable: !preferredSynchronizable)
     }
 
     private func keychainRead(key: String, synchronizable: Bool) -> LookupResult<Data> {
@@ -738,6 +744,13 @@ actor CloudTokenManager {
 
         for item in items {
             guard let account = item[kSecAttrAccount as String] as? String else { continue }
+            defer {
+                let tokenPrefix = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: "")
+                if account.hasPrefix(tokenPrefix) {
+                    let sourceID = String(account.dropFirst(tokenPrefix.count))
+                    CloudTokenSourceState.shared(for: sourceID).access { $0.invalidateRead() }
+                }
+            }
             #if os(macOS)
             let prefix = ["cloud_tokens_", "cloud_creds_"].first(where: account.hasPrefix)
             guard let prefix, !SourceCloudSyncOptOutRegistry.isOptedOut(account: String(account.dropFirst(prefix.count))),
@@ -951,21 +964,5 @@ actor CloudTokenManager {
         #else
         true
         #endif
-    }
-}
-
-/// `CloudTokenManager` 的刷新去重任务按 sourceID 共用一份(见 `refreshCoordinator`)。
-private final class CloudTokenRefreshCoordinators: @unchecked Sendable {
-    static let shared = CloudTokenRefreshCoordinators()
-    private let lock = NSLock()
-    private var coordinators: [String: PersistedTaskDeduplicator<CloudTokenManager.Tokens>] = [:]
-
-    func coordinator(for sourceID: String) -> PersistedTaskDeduplicator<CloudTokenManager.Tokens> {
-        lock.withLock {
-            if let existing = coordinators[sourceID] { return existing }
-            let created = PersistedTaskDeduplicator<CloudTokenManager.Tokens>()
-            coordinators[sourceID] = created
-            return created
-        }
     }
 }
