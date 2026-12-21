@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PrimuseKit
 
 private struct RealtimeSearchEnvelope<Payload: SubsonicResponseContainer>: Decodable {
@@ -82,6 +83,130 @@ private struct RealtimeAlbumContainer: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let album: LenientAlbumWithSongs?
+}
+
+private struct SearchFavoriteConfirmation: SubsonicResponseContainer {
+    struct Entry: Decodable {
+        let child: SubsonicChild
+        let starred: String?
+
+        private enum CodingKeys: CodingKey { case starred }
+
+        init(from decoder: Decoder) throws {
+            child = try SubsonicChild(from: decoder)
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            starred = try fields.decodeIfPresent(String.self, forKey: .starred)
+        }
+    }
+
+    let status: String
+    let error: SubsonicError?
+    let song: Entry?
+}
+
+extension SubsonicSource: SubsonicSearchFavoriteConnector {
+    func setSearchFavorite(itemID: String, isFavorite: Bool) async throws -> Song? {
+        try await submitSongFavorite(itemID: itemID, isFavorite: isFavorite)
+        // 只核对这一首，不用可能尚未更新的整份收藏覆盖本地。换了 ID 的歌交给正常同步。
+        guard isFavorite, !Task.isCancelled,
+              let reply: SearchFavoriteConfirmation = try? await requestJSON(
+                  "getSong", query: [URLQueryItem(name: "id", value: itemID)]
+              ), let child = reply.song?.child, reply.song?.starred?.isEmpty == false,
+              child.id == itemID, child.isDir != true, child.isVideo != true else { return nil }
+        return buildSong(from: child)
+    }
+}
+
+/// 仅记录在线搜索和远端专辑返回的曲目身份。服务器受理前不点亮红心，入库后以曲库为准。
+@MainActor
+final class SubsonicSearchFavorites {
+    @Observable
+    final class Target {
+        let sourceID: String
+        let scope: String
+        let itemID: String
+        var isLiked = false
+        @ObservationIgnored var isSending = false
+
+        init(sourceID: String, scope: String, itemID: String) {
+            self.sourceID = sourceID
+            self.scope = scope
+            self.itemID = itemID
+        }
+    }
+
+    private var targets: [String: Target] = [:]
+    private var order: [String] = []
+    private(set) var confirmationRevisions: [String: UInt64] = [:]
+
+    func register(_ songs: some Sequence<Song>, sources: SourcesStore) {
+        var scopes: [String: String] = [:]
+        for song in songs.lazy.prefix(LibraryScale.maxMaterializedRows) {
+            guard let source = sources.source(id: song.sourceID), source.isEnabled, !source.isDeleted,
+                  source.type.isSubsonicFamily,
+                  let itemID = ServerFavoriteWritebackPolicy.songID(
+                      fromConnectorPath: song.filePath, sourceType: source.type
+                  ) else { continue }
+            let scope = scopes[source.id] ?? MusicSourceSecurityRevision.scopedFingerprint(for: source)
+            scopes[source.id] = scope
+            if let old = targets[song.id], old.scope == scope, old.itemID == itemID { continue }
+            if targets[song.id] == nil { order.append(song.id) }
+            targets[song.id] = Target(sourceID: source.id, scope: scope, itemID: itemID)
+        }
+        let overflow = order.count - LibraryScale.maxMaterializedRows
+        if overflow > 0 {
+            for id in order.prefix(overflow) { targets[id] = nil }
+            order.removeFirst(overflow)
+        }
+    }
+
+    func target(for song: Song, library: MusicLibrary) -> Target? {
+        guard let target = targets[song.id], target.sourceID == song.sourceID,
+              ServerFavoriteWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: .subsonic) == target.itemID,
+              library.song(id: song.id) == nil else { return nil }
+        return target
+    }
+
+    func isLiked(_ id: String, library: MusicLibrary) -> Bool {
+        guard let target = targets[id], target.isLiked, library.song(id: id) == nil else { return false }
+        return currentSource(target, library: library) != nil
+    }
+
+    private func currentSource(_ target: Target, library: MusicLibrary) -> MusicSource? {
+        guard library.isReady, !library.disabledSourceIDs.contains(target.sourceID),
+              let store = library.searchSources, store.hasCompleteSnapshot,
+              let source = store.source(id: target.sourceID), source.isEnabled, !source.isDeleted,
+              !MusicSourceSecurityRevision.hasPendingChange(for: source.id),
+              MusicSourceSecurityRevision.scopedFingerprint(for: source) == target.scope else { return nil }
+        return source
+    }
+
+    func setLiked(
+        _ desired: Bool, target: Target, song: Song, library: MusicLibrary,
+        send: @MainActor (MusicSource, String, Bool) async throws -> Song?
+    ) async throws {
+        try Task.checkCancellation()
+        guard !target.isSending, self.target(for: song, library: library) === target else { throw CancellationError() }
+        guard let source = currentSource(target, library: library), !library.isBlockedFromLibrary(song) else {
+            throw SourceError.connectionFailed(String(localized: "source_unavailable"))
+        }
+        guard target.isLiked != desired else { return }
+        target.isSending = true
+        defer { target.isSending = false }
+        let confirmed = try await send(source, target.itemID, desired)
+        try Task.checkCancellation()
+        guard currentSource(target, library: library) != nil,
+              self.target(for: song, library: library) === target,
+              !library.isBlockedFromLibrary(song) else { throw CancellationError() }
+        guard desired, let confirmed, confirmed.sourceID == song.sourceID, confirmed.id == song.id else {
+            target.isLiked = desired
+            return
+        }
+        // 已回读到同一首，只收进「我喜欢」。不发第二次 star，也不改这个源的其它收藏。
+        confirmationRevisions[source.id, default: 0] &+= 1
+        library.admitCollectionOnlySongs([confirmed], sourceID: source.id, indexMaintenance: .immediate)
+        library.setLiked(songID: confirmed.id, isLiked: true, propagatesServerMutation: false)
+    }
 }
 
 extension SubsonicSource: ServerAlbumSearchingConnector {

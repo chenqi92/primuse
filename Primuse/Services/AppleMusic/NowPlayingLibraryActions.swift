@@ -21,6 +21,8 @@ final class NowPlayingLibraryActions {
     private let resolveSong: @MainActor (Song) async throws -> Song
     @ObservationIgnored
     private let likeCatalogSong: @MainActor (Song) async throws -> Void
+    @ObservationIgnored
+    private let setSearchFavorite: @MainActor (MusicSource, String, Bool) async throws -> Song?
 
     init(
         resolveSong: @escaping @MainActor (Song) async throws -> Song = {
@@ -28,10 +30,14 @@ final class NowPlayingLibraryActions {
         },
         likeCatalogSong: @escaping @MainActor (Song) async throws -> Void = {
             try await AppServices.shared.appleMusicLibrary.likeCatalogSongOnceSynced($0)
+        },
+        setSearchFavorite: @escaping @MainActor (MusicSource, String, Bool) async throws -> Song? = {
+            try await AppServices.shared.sourceManager.setSearchFavorite(source: $0, itemID: $1, desired: $2)
         }
     ) {
         self.resolveSong = resolveSong
         self.likeCatalogSong = likeCatalogSong
+        self.setSearchFavorite = setSearchFavorite
     }
 
     /// The intent and target belong to the tap, even if playback advances while the song is saved.
@@ -58,6 +64,13 @@ final class NowPlayingLibraryActions {
                 } else {
                     AppServices.shared.appleMusicLibrary.cancelPendingLike(for: song)
                 }
+                return true
+            }
+            if case .like(let desired) = action,
+               let target = library.searchFavorites.target(for: song, library: library) {
+                try await library.searchFavorites.setLiked(
+                    desired, target: target, song: song, library: library, send: setSearchFavorite
+                )
                 return true
             }
             let resolved = try await resolveSong(song)
@@ -88,6 +101,7 @@ final class NowPlayingLibraryActions {
         let appleMusic = AppServices.shared.appleMusicLibrary
         let canonical = appleMusic.canonicalLibrarySong(for: song)
         return library.isLiked(songID: canonical.id) || appleMusic.hasPendingLike(for: song)
+            || library.searchFavorites.isLiked(song.id, library: library)
     }
 
     /// The library row a like can be written to right away: the song itself, or the synced

@@ -311,6 +311,7 @@ extension SearchView {
     func playServerSearchHit(_ hit: ServerSearchHit) {
         let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id })
         let queue = index == nil ? [hit.song] : visibleServerSearchHits.map(\.song)
+        library.searchFavorites.register(queue, sources: sourcesStore)
         addRecentSearch(searchText)
         Task { await player.play(queue: queue, startingAt: index ?? 0, startsAtChosenSong: true) }
     }
@@ -324,6 +325,7 @@ extension SearchView {
                 sourceManager: sourceManager
             )
             guard !songs.isEmpty else { return }
+            library.searchFavorites.register(songs, sources: sourcesStore)
             await player.play(queue: songs, startingAt: 0, startsAtChosenSong: true)
         }
     }
@@ -336,6 +338,7 @@ extension SearchView {
                 sourceManager: sourceManager
             )
             guard !songs.isEmpty else { return }
+            library.searchFavorites.register(songs, sources: sourcesStore)
             player.appendToQueue(songs)
             QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
         }
@@ -343,10 +346,12 @@ extension SearchView {
 
     func insertServerSearchHitNext(_ hit: ServerSearchHit) {
         guard player.insertNextInQueue([hit.song]) != nil else { return }
+        library.searchFavorites.register([hit.song], sources: sourcesStore)
         QueueReceipt.announce(.next, systemImage: "text.line.first.and.arrowtriangle.forward")
     }
 
     func appendServerSearchHitToQueue(_ hit: ServerSearchHit) {
+        library.searchFavorites.register([hit.song], sources: sourcesStore)
         player.appendToQueue([hit.song])
         QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
     }

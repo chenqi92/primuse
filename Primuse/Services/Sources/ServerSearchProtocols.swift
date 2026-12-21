@@ -30,3 +30,8 @@ protocol ServerAlbumSearchingConnector: ServerSongSearchingConnector {
 
     func fetchServerAlbumSongs(albumID: String) async throws -> [Song]
 }
+
+/// 搜索结果的 ID 可能只在入库前有效。成功表示服务器已受理，未必已经出现在收藏列表。
+protocol SubsonicSearchFavoriteConnector: MusicSourceConnector {
+    func setSearchFavorite(itemID: String, isFavorite: Bool) async throws -> Song?
+}

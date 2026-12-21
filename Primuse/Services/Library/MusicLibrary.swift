@@ -3314,6 +3314,7 @@ final class MusicLibrary {
     var deviceExclusionsYieldToReplacedFiles = false
     private var artworkSongIDResolutions: [String: LibraryArtworkSongResolutionCachePolicy.Entry] = [:]
     var likedStateMutationHandler: ((_ song: Song, _ previous: Bool, _ desired: Bool) -> Void)?
+    let searchFavorites = SubsonicSearchFavorites()
     private(set) var serverFavoriteErrorMessage: String?
     @ObservationIgnored var serverRatingTargetProvider: ((Song) -> ServerSongRatingTarget?)?
     @ObservationIgnored var ratingStateMutationHandler: ((LibraryReview) -> Void)?
@@ -3840,9 +3841,8 @@ extension MusicLibrary {
     /// A song is kept out of the library when the user tombstoned it globally
     /// or excluded it on this device only. Scans, incremental flushes and
     /// imported snapshots all have to honour both sets.
-    private func isBlockedFromLibrary(_ song: Song) -> Bool {
-        deletedSongIdentities.contains(identityKey(for: song))
-            || isExcludedOnThisDevice(song)
+    func isBlockedFromLibrary(_ song: Song) -> Bool {
+        deletedSongIdentities.contains(identityKey(for: song)) || isExcludedOnThisDevice(song)
     }
 
     /// 批量准入。`prefixes` 在一批的开头按源解析一次, 于是一首歌只构造一次

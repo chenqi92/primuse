@@ -162,6 +162,9 @@ enum ServerAlbumCompletionService {
             }
         }
         guard !songs.isEmpty else { return nil }
+        if let store = library.searchSources, !catalogOnly.isEmpty {
+            library.searchFavorites.register(songs.lazy.filter { catalogOnly.contains($0.id) }, sources: store)
+        }
         return AppleMusicAlbumCompletion(songs: songs, catalogOnlySongIDs: catalogOnly)
     }
 
@@ -227,6 +230,9 @@ enum ServerAlbumCompletionService {
         }
 
         guard !catalogOnly.isEmpty || merged.count > librarySongs.count else { return nil }
+        if let store = library.searchSources, !catalogOnly.isEmpty {
+            library.searchFavorites.register(merged.lazy.filter { catalogOnly.contains($0.id) }, sources: store)
+        }
 
         for remainingLocal in librarySongs where seen.insert(remainingLocal.id).inserted {
             merged.append(remainingLocal)

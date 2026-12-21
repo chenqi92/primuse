@@ -2210,7 +2210,7 @@ struct NowPlayingView: View {
         guard let song = player.currentSong else { return false }
         if PodcastPlaybackSong.isEpisode(song) { return PodcastStore.shared.isLiked(episodeID: song.id) }
         let canonical = AppServices.shared.appleMusicLibrary.canonicalLibrarySong(for: song)
-        return library.isLiked(songID: canonical.id)
+        return library.isLiked(songID: canonical.id) || library.searchFavorites.isLiked(song.id, library: library)
     }
 
     /// 当前歌是否被标了「不喜欢」(#193) ── 只在「更多」菜单里出现, 不占播放器上的按钮位。

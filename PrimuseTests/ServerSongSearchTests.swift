@@ -284,6 +284,154 @@ struct ServerSongSearchTests {
         #expect(expanded.map(\.title) == ["某首歌"])
     }
 
+    enum FavoriteReply: CaseIterable {
+        case delayed, notStarredYet, differentID, confirmed, rejected, unstarRejected
+    }
+
+    @Test("A search result can be starred without a local file, and only a confirmed matching ID joins Liked Songs",
+          arguments: FavoriteReply.allCases)
+    @MainActor
+    func favoriteFromPlayback(_ reply: FavoriteReply) async throws {
+        let host = "favorite-search-\(UUID().uuidString.lowercased()).invalid"
+        let source = MusicSource(name: "Search", type: .subsonic, host: host, username: "reader")
+        let requests = LockedBox<[String]>([])
+        let child = #""id":"preview.a+1","title":"远灯","suffix":"m4a","duration":198"#
+        SubsonicSearchStubURLProtocol.register(host: host) { request in
+            let url = request.url!
+            let method = url.deletingPathExtension().lastPathComponent
+            let body: String
+            if ["star", "unstar", "getSong"].contains(method) {
+                let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                #expect(params.filter { $0.name == "id" }.compactMap(\.value) == ["preview.a+1"])
+                #expect(!params.contains { ["albumId", "artistId"].contains($0.name) })
+                requests.withLock { $0.append(method) }
+            }
+            switch method {
+            case "search3":
+                body = #"{"status":"ok","searchResult3":{"song":[{\#(child)}]}}"#
+            case "star" where reply == .rejected, "unstar" where reply == .unstarRejected:
+                body = #"{"status":"failed","error":{"code":50,"message":"Not allowed"}}"#
+            case "getSong" where reply == .notStarredYet:
+                body = #"{"status":"ok","song":{\#(child)}}"#
+            case "getSong" where reply == .confirmed:
+                body = #"{"status":"ok","song":{\#(child),"starred":"2026-01-01T00:00:00Z"}}"#
+            case "getSong" where reply == .differentID:
+                body = #"{"status":"ok","song":{"id":"imported","title":"远灯","starred":"2026-01-01T00:00:00Z"}}"#
+            case "getSong":
+                body = #"{"status":"failed","error":{"code":70,"message":"Not indexed yet"}}"#
+            case "getStarred2", "stream", "download":
+                Issue.record("Unexpected request for a search favorite: \(method)")
+                body = #"{"status":"ok"}"#
+            default:
+                body = #"{"status":"ok"}"#
+            }
+            return (200, Data(#"{"subsonic-response":\#(body)}"#.utf8))
+        }
+        defer { SubsonicSearchStubURLProtocol.unregister(host: host) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubsonicSearchStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let connector = SubsonicSource(
+            sourceID: source.id, sourceType: source.type, host: host, port: nil, useSsl: true,
+            basePath: nil, username: "reader", password: "test", session: session, albumCatalogStore: nil
+        )
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let hits = try await connector.searchServerSongs(query: "远灯", limit: 5)
+        let song = try #require(hits.first)
+        try await withFavoriteLibrary(source) { library, store in
+            let existing = makeSong(id: "local", sourceID: source.id, path: "/songs/old.flac", title: song.title)
+            library.addSongs([existing])
+            library.setLiked(songID: existing.id, isLiked: true, propagatesServerMutation: false)
+            var writes: [Bool] = []
+            library.likedStateMutationHandler = { _, _, desired in writes.append(desired) }
+            let actions = NowPlayingLibraryActions(
+                resolveSong: { song in
+                    guard let stored = library.song(id: song.id) else { throw CocoaError(.fileNoSuchFile) }
+                    return stored
+                },
+                setSearchFavorite: { try await manager.setSearchFavorite(source: $0, itemID: $1, desired: $2) }
+            )
+            library.searchFavorites.register(hits, sources: store)
+            #expect(library.song(id: song.id) == nil)
+            let accepted = await actions.perform(.like(true), song: song, library: library)
+            #expect(accepted == (reply != .rejected))
+            #expect((actions.failureMessage != nil) == (reply == .rejected))
+            #expect(library.isLiked(songID: existing.id))
+            #expect(writes.isEmpty)
+            #expect(library.isLiked(songID: song.id) == (reply == .confirmed))
+            #expect((library.song(id: song.id) != nil) == (reply == .confirmed))
+            #expect(NowPlayingLibraryActions.isLiked(song, library: library) == accepted)
+            if reply == .rejected {
+                #expect(requests.value == ["star"])
+            } else {
+                #expect(requests.value == ["star", "getSong"])
+                let removed = await actions.perform(.like(false), song: song, library: library)
+                #expect(removed == (reply != .unstarRejected))
+                #expect((actions.failureMessage != nil) == (reply == .unstarRejected))
+                #expect(NowPlayingLibraryActions.isLiked(song, library: library) == (reply == .unstarRejected))
+                if reply == .confirmed {
+                    #expect(writes == [false])
+                    #expect(requests.value == ["star", "getSong"])
+                } else {
+                    #expect(writes.isEmpty)
+                    #expect(requests.value == ["star", "getSong", "unstar"])
+                }
+            }
+        }
+    }
+
+    @Test("Only queued Subsonic search songs can use the online path, and account changes invalidate replies")
+    @MainActor
+    func searchFavoriteScope() async throws {
+        let source = MusicSource(name: "Search", type: .navidrome, host: "library.invalid", username: "reader")
+        try await withFavoriteLibrary(source) { library, store in
+            let song = makeSong(id: "one", sourceID: source.id, path: "/songs/one.flac", title: "纸桥")
+            let invalid = makeSong(id: "two", sourceID: source.id, path: "/songs/dir/two.flac", title: "纸桥")
+            var calls = 0
+            let actions = NowPlayingLibraryActions(
+                resolveSong: { _ in throw CocoaError(.fileNoSuchFile) },
+                setSearchFavorite: { _, _, _ in
+                    calls += 1
+                    store.updateLocal(source.id) { $0.username = "other" }
+                    return song
+                }
+            )
+            let missing = await actions.perform(.like(true), song: song, library: library)
+            #expect(!missing)
+            library.searchFavorites.register([song, invalid], sources: store)
+            let invalidResult = await actions.perform(.like(true), song: invalid, library: library)
+            let playlist = await actions.perform(.addToPlaylist, song: song, library: library)
+            #expect(!invalidResult && !playlist && calls == 0)
+            let stale = await actions.perform(.like(true), song: song, library: library)
+            let repeated = await actions.perform(.like(true), song: song, library: library)
+            #expect(!stale && !repeated && calls == 1)
+            #expect(!library.isLiked(songID: song.id))
+            #expect(!library.searchFavorites.isLiked(song.id, library: library))
+        }
+    }
+
+    @MainActor
+    private func withFavoriteLibrary(
+        _ source: MusicSource, body: @MainActor (MusicLibrary, SourcesStore) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(source.id)
+        let defaults = try #require(UserDefaults(suiteName: source.id))
+        defer {
+            CollectionOnlySongStore.shared.replace([], forSourceID: source.id)
+            defaults.removePersistentDomain(forName: source.id)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = SourcesStore(storageDirectoryURL: directory)
+        store.add(source)
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        library.searchSources = store
+        await library.whenReady()
+        try await body(library, store)
+        await library.waitForPendingIndex()
+        _ = await library.persistNowAndWait(materializePortableSnapshot: false)
+    }
+
     @Test("A revoked key stops library search and lyric fallback at the rejected endpoint")
     func revokedSubsonicKey() async throws {
         let host = "revoked-\(UUID().uuidString.lowercased()).invalid"

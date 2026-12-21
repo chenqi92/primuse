@@ -625,6 +625,11 @@ final class ServerFavoriteSyncService {
         }
     }
 
+    // 在线曲目单独确认后，之前发出的整份收藏请求不能再把它撤掉。
+    private func favoriteRevision(_ id: String) -> (local: UInt64, online: UInt64?) {
+        (mutationRevisions[id, default: 0], (library as? MusicLibrary)?.searchFavorites.confirmationRevisions[id])
+    }
+
     func refresh(
         source: MusicSource,
         applyFence: ServerMirrorApplyFence = { true },
@@ -634,24 +639,18 @@ final class ServerFavoriteSyncService {
               source.isEnabled, !source.isDeleted else { return }
         guard mutationTasks[source.id] == nil else { return }
         let sourceScopeFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
-        guard sourceScopeIsCurrent(
-            sourceID: source.id,
-            expectedFingerprint: sourceScopeFingerprint
-        ) else { return }
-        let mutationRevision = mutationRevisions[source.id, default: 0]
+        guard sourceScopeIsCurrent(sourceID: source.id, expectedFingerprint: sourceScopeFingerprint) else { return }
+        let mutationRevision = favoriteRevision(source.id)
         do {
             guard let snapshot = try await sourceManager.fetchServerFavorites(for: source) else { return }
             guard applyFence(),
                   mutationTasks[source.id] == nil,
-                  sourceScopeIsCurrent(
-                      sourceID: source.id,
-                      expectedFingerprint: sourceScopeFingerprint
-                  ),
-                  mutationRevisions[source.id, default: 0] == mutationRevision else { return }
+                  sourceScopeIsCurrent(sourceID: source.id, expectedFingerprint: sourceScopeFingerprint),
+                  favoriteRevision(source.id) == mutationRevision else { return }
             guard await reconcile(snapshot, sourceID: source.id, sourceType: source.type, songModel: songModel, applyFence: {
                 applyFence() && self.mutationTasks[source.id] == nil
                     && self.sourceScopeIsCurrent(sourceID: source.id, expectedFingerprint: sourceScopeFingerprint)
-                    && self.mutationRevisions[source.id, default: 0] == mutationRevision
+                    && self.favoriteRevision(source.id) == mutationRevision
             }) else { return plog("Server favorites source=\(LogRedactionPolicy.digest(source.id)) result=deferred server=\(snapshot.itemIDs.count)") }
             clearConfirmedStates(
                 sourceID: source.id,
@@ -677,6 +676,7 @@ final class ServerFavoriteSyncService {
                 continue
             }
             do {
+                let onlineRevision = favoriteRevision(sourceID).online
                 guard let snapshot = try await sourceManager.setServerFavorite(
                     for: mutation.song,
                     source: mutation.source,
@@ -688,7 +688,7 @@ final class ServerFavoriteSyncService {
                     discardStaleMutationState(mutation, sourceID: sourceID)
                     continue
                 }
-                try await accept(snapshot, for: mutation, sourceID: sourceID)
+                try await accept(snapshot, for: mutation, sourceID: sourceID, onlineRevision: onlineRevision)
             } catch is CancellationError {
                 if !hasPendingMutation(sourceID: sourceID, songID: mutation.song.id) {
                     if mutationScopeIsCurrent(mutation) {
@@ -712,9 +712,8 @@ final class ServerFavoriteSyncService {
             discardStaleMutationState(mutation, sourceID: sourceID)
             return
         }
-        let recoveredSnapshot = try? await sourceManager.fetchServerFavorites(
-            for: mutation.source
-        )
+        let onlineRevision = favoriteRevision(sourceID).online
+        let recoveredSnapshot = try? await sourceManager.fetchServerFavorites(for: mutation.source)
         guard mutationScopeIsCurrent(mutation) else {
             discardStaleMutationState(mutation, sourceID: sourceID)
             return
@@ -731,7 +730,7 @@ final class ServerFavoriteSyncService {
             if hasPendingMutation(sourceID: sourceID, songID: mutation.song.id) {
                 return
             }
-            if hasPendingMutations(sourceID: sourceID) {
+            if hasPendingMutations(sourceID: sourceID) || favoriteRevision(sourceID).online != onlineRevision {
                 library.setLiked(
                     songID: mutation.song.id,
                     isLiked: serverValue,
@@ -743,10 +742,10 @@ final class ServerFavoriteSyncService {
                     songID: mutation.song.id
                 )
             } else {
-                let revision = mutationRevisions[sourceID, default: 0]
+                let revision = favoriteRevision(sourceID)
                 guard await reconcile(snapshot, sourceID: sourceID, sourceType: mutation.sourceType, applyFence: {
                     self.mutationScopeIsCurrent(mutation)
-                        && self.mutationRevisions[sourceID, default: 0] == revision
+                        && self.favoriteRevision(sourceID) == revision
                 }) else { return }
                 clearConfirmedStates(
                     sourceID: sourceID,
@@ -767,9 +766,8 @@ final class ServerFavoriteSyncService {
     }
 
     private func accept(
-        _ snapshot: ServerFavoriteSnapshot,
-        for mutation: PendingMutation,
-        sourceID: String
+        _ snapshot: ServerFavoriteSnapshot, for mutation: PendingMutation,
+        sourceID: String, onlineRevision: UInt64?
     ) async throws {
         let serverValue = snapshot.itemIDs.contains(mutation.itemID)
         guard serverValue == mutation.desired else {
@@ -785,7 +783,7 @@ final class ServerFavoriteSyncService {
         if hasPendingMutation(sourceID: sourceID, songID: mutation.song.id) {
             return
         }
-        if hasPendingMutations(sourceID: sourceID) {
+        if hasPendingMutations(sourceID: sourceID) || favoriteRevision(sourceID).online != onlineRevision {
             library.setLiked(
                 songID: mutation.song.id,
                 isLiked: serverValue,
@@ -797,10 +795,10 @@ final class ServerFavoriteSyncService {
                 songID: mutation.song.id
             )
         } else {
-            let revision = mutationRevisions[sourceID, default: 0]
+            let revision = favoriteRevision(sourceID)
             guard await reconcile(snapshot, sourceID: sourceID, sourceType: mutation.sourceType, applyFence: {
                 self.mutationScopeIsCurrent(mutation)
-                    && self.mutationRevisions[sourceID, default: 0] == revision
+                    && self.favoriteRevision(sourceID) == revision
             }) else { return }
             clearConfirmedStates(
                 sourceID: sourceID,

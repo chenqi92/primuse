@@ -61,6 +61,29 @@ extension RoutedServerAlbumSearchingForwarding {
 extension RoutedSubsonicConnector: RoutedServerAlbumSearchingForwarding {}
 extension RoutedMediaServerConnector: RoutedServerAlbumSearchingForwarding {}
 
+extension RoutedSubsonicConnector: SubsonicSearchFavoriteConnector {
+    func setSearchFavorite(itemID: String, isFavorite: Bool) async throws -> Song? {
+        try await routing.withMutation { connector in
+            guard let provider = connector as? any SubsonicSearchFavoriteConnector else {
+                throw URLError(.unsupportedURL)
+            }
+            return try await provider.setSearchFavorite(itemID: itemID, isFavorite: isFavorite)
+        }
+    }
+}
+
+extension SourceManager {
+    func setSearchFavorite(source: MusicSource, itemID: String, desired: Bool) async throws -> Song? {
+        let scope = MusicSourceSecurityRevision.scopedFingerprint(for: source)
+        guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope) else { throw CancellationError() }
+        guard !isSourceManuallyOffline(source) else { throw URLError(.notConnectedToInternet) }
+        guard let provider = connector(for: source) as? any SubsonicSearchFavoriteConnector else {
+            throw SourceError.connectionFailed(String(localized: "source_unavailable"))
+        }
+        return try await provider.setSearchFavorite(itemID: itemID, isFavorite: desired)
+    }
+}
+
 struct ResolvedServerCueTrackWindow: Sendable, Equatable {
     let songID: String
     let cueStartTime: TimeInterval

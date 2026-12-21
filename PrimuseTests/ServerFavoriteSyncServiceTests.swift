@@ -187,6 +187,41 @@ final class ServerFavoriteSyncServiceTests: XCTestCase {
         XCTAssertTrue(library.isLiked(songID: song.id))
     }
 
+    func testStaleRefreshCannotRemoveNewlyConfirmedOnlineFavorite() async throws {
+        let source = makeSource(type: .subsonic, username: "reader")
+        let song = makeSong(sourceID: source.id, path: "/songs/remote.flac")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(source.id)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: source.id))
+        defer {
+            CollectionOnlySongStore.shared.replace([], forSourceID: source.id)
+            defaults.removePersistentDomain(forName: source.id)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = SourcesStore(storageDirectoryURL: directory)
+        store.add(source)
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        library.searchSources = store
+        await library.whenReady()
+        library.searchFavorites.register([song], sources: store)
+        let target = try XCTUnwrap(library.searchFavorites.target(for: song, library: library))
+        let manager = BlockingRefreshFavoriteManager()
+        let service = ServerFavoriteSyncService(
+            sourceManager: manager, sourcesStore: store, library: library, player: FavoritePublisherFake()
+        )
+        let refresh = Task { await service.refresh(source: source) }
+        await manager.waitForRefresh()
+        do {
+            try await library.searchFavorites.setLiked(true, target: target, song: song, library: library) { _, _, _ in song }
+        } catch {
+            XCTFail("Failed to confirm online favorite: \(error)")
+        }
+        manager.releaseRefresh()
+        await refresh.value
+        await library.waitForPendingIndex()
+        XCTAssertTrue(library.isLiked(songID: song.id))
+        _ = await library.persistNowAndWait(materializePortableSnapshot: false)
+    }
+
     func testAccountSwitchPreservesQueuedNewScopeStateAndBookkeeping() async {
         let accountA = makeSource(type: .navidrome, username: "account-a")
         var accountB = accountA

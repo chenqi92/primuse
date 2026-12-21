@@ -2064,7 +2064,7 @@ extension TVStore {
         (albumArtworkPaletteRevision, songArtworkPaletteRevision)
     }
 
-    func isLiked(_ id: String) -> Bool { library.isLiked(songID: id) }
+    func isLiked(_ id: String) -> Bool { library.isLiked(songID: id) || library.searchFavorites.isLiked(id, library: library) }
     /// 从这台 Apple TV 的曲库里移除这些歌,网盘、服务器上的文件不动。网盘上已经删掉、扫描又没
     /// 清掉的失效条目靠它清;记在本机排除表里,之后的扫描和手机同步过来的曲库都不会再加回来。
     func removeSongsFromThisDevice(_ songIDs: [String]) {
@@ -2124,10 +2124,8 @@ extension TVStore {
     }
 
     func toggleLiked(_ id: String) {
-        guard canMutateLibrary else {
-            playbackIssue = .failed(PMString("ext.tv.persistence.failed"))
-            return
-        }
+        guard canMutateLibrary else { playbackIssue = .failed(PMString("ext.tv.persistence.failed")); return }
+        if let song = transientServerSongs[id], toggleSearchFavorite(song) { return }
         library.toggleLiked(songID: id)
         rebuildLookupCaches()
     }
@@ -5634,10 +5632,10 @@ extension TVStore {
         guard applyFence(),
               let revision = serverFeedback.favoriteRefreshRevision(sourceID: source.id) else { return }
         do {
-            guard let snapshot = try await scanner.fetchServerFavorites(
-                source: source, credential: credential
-            ) else { return }
+            let onlineRevision = library.searchFavorites.confirmationRevisions[source.id]
+            guard let snapshot = try await scanner.fetchServerFavorites(source: source, credential: credential) else { return }
             guard applyFence(),
+                  library.searchFavorites.confirmationRevisions[source.id] == onlineRevision,
                   serverFeedback.favoriteRefreshRevision(sourceID: source.id) == revision else { return }
             applyServerFavorites(snapshot, source: source)
         } catch {
@@ -7043,6 +7041,7 @@ extension TVStore {
         pendingDeepLink = nil
         guard !hasPendingSnapshotRecovery else { return }
         let queueHits = hits.isEmpty ? [hit] : hits
+        library.searchFavorites.register(queueHits.lazy.map(\.song), sources: sourcesStore)
         transientServerSongs = Dictionary(
             queueHits.map { ($0.song.id, $0.song) },
             uniquingKeysWith: { first, _ in first }

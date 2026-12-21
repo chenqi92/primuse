@@ -2192,22 +2192,18 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return try await fetchServerFavoriteSnapshot()
     }
 
-    func setServerFavorite(
-        itemID: String,
-        isFavorite: Bool
-    ) async throws -> ServerFavoriteSnapshot {
+    func submitSongFavorite(itemID: String, isFavorite: Bool) async throws {
+        try Self.validateCollectionItemID(itemID)
         try await connect()
-        guard !itemID.isEmpty,
-              !itemID.contains("/"),
-              !itemID.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-        else {
-            throw SourceError.fileNotFound(itemID)
-        }
-
+        try Task.checkCancellation()
         let _: EmptyContainer = try await requestJSON(
             isFavorite ? "star" : "unstar",
             query: [URLQueryItem(name: "id", value: itemID)]
         )
+    }
+
+    func setServerFavorite(itemID: String, isFavorite: Bool) async throws -> ServerFavoriteSnapshot {
+        try await submitSongFavorite(itemID: itemID, isFavorite: isFavorite)
         let refreshed = try await fetchServerFavoriteSnapshot()
         guard refreshed.itemIDs.contains(itemID) == isFavorite else {
             throw SourceError.connectionFailed(String(localized: "server_favorite_refresh_mismatch"))
