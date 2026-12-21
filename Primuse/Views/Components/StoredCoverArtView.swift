@@ -160,42 +160,6 @@ enum PlaylistArtworkResource {
     case musicKit(MusicKit.Artwork)
 }
 
-@MainActor
-enum UploadedArtworkLoader {
-    static func load(
-        contentID: String?,
-        readData: @escaping @Sendable (String) async -> Data? = { contentID in
-            MetadataAssetStore.shared.customArtworkData(contentID: contentID)
-        },
-        apply: @MainActor (PlatformImage?) -> Void
-    ) async {
-        guard !Task.isCancelled else { return }
-        guard let contentID else {
-            apply(nil)
-            return
-        }
-        let image = await Task.detached(priority: .utility) { () -> PlatformImage? in
-            guard let data = await readData(contentID),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1200,
-                    kCGImageSourceShouldCacheImmediately: true,
-                  ] as CFDictionary) else { return nil }
-            #if os(macOS)
-            return PlatformImage(cgImage: frame, size: .zero)
-            #else
-            return PlatformImage(cgImage: frame)
-            #endif
-        }.value
-        // Detached reads can finish after a replacement task has displayed a
-        // newer cover. A cancelled task must leave that view state untouched.
-        guard !Task.isCancelled else { return }
-        apply(image)
-    }
-}
-
 /// App-layer half of the shared playlist artwork resolver. PrimuseKit owns the
 /// deterministic ordering; this adapter proves that each candidate can really
 /// be displayed by the same cache/source/MusicKit chain used for song covers.
@@ -598,7 +562,9 @@ struct AlbumArtworkView: View {
     var isAnimationVisible = true
 
     @Environment(MusicLibrary.self) private var library
+    @Environment(\.displayScale) private var displayScale
     @State private var uploadedImage: PlatformImage?
+    @State private var uploadIsOnScreen = true
     @State private var resolvedFallbackArtworkIdentity: String?
     @State private var reloadRevision = 0
     @State private var missingCachedAlbumIdentity: String?
@@ -613,6 +579,8 @@ struct AlbumArtworkView: View {
     private var owner: LibraryArtworkOwner {
         LibraryArtworkOwner(kind: .album, id: album.id)
     }
+
+    private var uploadPixels: Int { UploadedArtworkLoader.maximumPixels(forSide: size, displayScale: displayScale) }
 
     /// 只随这张专辑自己的封面令牌变化; 首选那首在本机读不出封面时换专辑里另一首有封面的歌,
     /// 不让一首歌拖累整张专辑。两首都由 `.task` 异步问来, 这里不读曲库。
@@ -682,10 +650,16 @@ struct AlbumArtworkView: View {
             ) else { return }
             catalogSongs = songs
         }
-        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
-            await UploadedArtworkLoader.load(contentID: uploadedContentID) {
+        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)#\(uploadPixels)#\(uploadIsOnScreen)") {
+            guard uploadIsOnScreen else { return }
+            await UploadedArtworkLoader.load(contentID: uploadedContentID, maximumPixels: uploadPixels) {
                 uploadedImage = $0
             }
+        }
+        .uploadedArtworkVisibility(isTracked: uploadedContentID != nil) { visible in
+            guard uploadedContentID != nil, visible != uploadIsOnScreen else { return }
+            uploadIsOnScreen = visible
+            if !visible { uploadedImage = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
             if presentationRole == .staticFirstFrame, albumCacheChanged(note) {
@@ -766,7 +740,9 @@ struct AlbumArtworkView: View {
         side: CGFloat, selectedSong: PrimuseKit.Song?, uploadedContentID: String?,
         automaticAnimationVisible: Bool, fallbackOwnsAutomaticLayer: Bool
     ) -> some View {
-        ZStack {
+        let upload = UploadedArtworkLoader.shown(
+            uploadedImage, contentID: uploadedContentID, isOnScreen: uploadIsOnScreen, maximumPixels: uploadPixels)
+        return ZStack {
             if showsPlaceholder {
                 CachedArtworkView(
                     coverRef: nil,
@@ -788,12 +764,14 @@ struct AlbumArtworkView: View {
                     side: side,
                     isAnimationVisible: automaticAnimationVisible
                 )
-            } else {
+            } else if UploadedArtworkLoader.mountsAutomaticLayers(
+                upload: upload, contentID: uploadedContentID, isOnScreen: uploadIsOnScreen, isStatic: true
+            ) {
                 sourceFallbackArtwork(side: side, isAnimationVisible: false)
                 cachedAlbumArtwork(side: side, isAnimationVisible: false)
             }
 
-            if let uploadedImage, uploadedContentID != nil {
+            if let uploadedImage = upload {
                 Group {
                     if ArtworkContentLayout.isRectangular(uploadedImage.size) {
                         UncroppedArtwork(image: uploadedImage) {
@@ -932,7 +910,9 @@ struct ArtistArtworkView: View {
     var presentationRole: ArtworkPresentationRole = .staticFirstFrame
 
     @Environment(MusicLibrary.self) private var library
+    @Environment(\.displayScale) private var displayScale
     @State private var uploadedImage: PlatformImage?
+    @State private var uploadIsOnScreen = true
     @State private var reloadRevision = 0
     @State private var automaticArtworkResolved: Bool?
     @State private var failedFallbacks = ArtworkFallbackAttempts()
@@ -972,6 +952,8 @@ struct ArtistArtworkView: View {
         LibraryArtworkOwner(kind: .artist, id: artist.id)
     }
 
+    private var uploadPixels: Int { UploadedArtworkLoader.maximumPixels(forSide: size, displayScale: displayScale) }
+
     var body: some View {
         let presentation = library.artworkPresentation(for: owner)
         let uploadedContentID = presentation.uploadedContentID
@@ -1008,10 +990,16 @@ struct ArtistArtworkView: View {
             ) else { return }
             catalogSongs = songs
         }
-        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
-            await UploadedArtworkLoader.load(contentID: uploadedContentID) {
+        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)#\(uploadPixels)#\(uploadIsOnScreen)") {
+            guard uploadIsOnScreen else { return }
+            await UploadedArtworkLoader.load(contentID: uploadedContentID, maximumPixels: uploadPixels) {
                 uploadedImage = $0
             }
+        }
+        .uploadedArtworkVisibility(isTracked: uploadedContentID != nil) { visible in
+            guard uploadedContentID != nil, visible != uploadIsOnScreen else { return }
+            uploadIsOnScreen = visible
+            if !visible { uploadedImage = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
             guard let contentID = uploadedContentID else { return }
@@ -1026,7 +1014,12 @@ struct ArtistArtworkView: View {
         side: CGFloat,
         presentation: MusicLibrary.ArtworkPresentation
     ) -> some View {
-        ZStack {
+        let upload = UploadedArtworkLoader.shown(
+            uploadedImage, contentID: presentation.uploadedContentID, isOnScreen: uploadIsOnScreen, maximumPixels: uploadPixels)
+        let mountsAutomatic = UploadedArtworkLoader.mountsAutomaticLayers(
+            upload: upload, contentID: presentation.uploadedContentID, isOnScreen: uploadIsOnScreen,
+            isStatic: presentationRole == .staticFirstFrame)
+        return ZStack {
             if showsPlaceholder {
                 CachedArtworkView(
                     coverRef: nil,
@@ -1039,7 +1032,8 @@ struct ArtistArtworkView: View {
                 )
             }
 
-            if currentArtist.thumbnailPath?.isEmpty != false
+            if mountsAutomatic,
+               currentArtist.thumbnailPath?.isEmpty != false
                 || automaticArtworkResolved != true,
                let fallbackSong {
                 let identity = fallbackArtworkIdentity(for: fallbackSong)
@@ -1069,21 +1063,23 @@ struct ArtistArtworkView: View {
                 )
             }
 
-            CachedArtworkView(
-                artistID: currentArtist.id,
-                artistName: currentArtist.name,
-                artworkReference: SubsonicArtistArtworkRequest.contextualReference(
-                    artist: currentArtist,
-                    song: catalogSongs.preferred(for: .artist(artist.id), library: library)
-                ),
-                size: side,
-                cornerRadius: 0,
-                showsPlaceholder: false,
-                fillsProposedSize: fillsProposedSize,
-                onResolutionChange: { automaticArtworkResolved = $0 }
-            )
+            if mountsAutomatic {
+                CachedArtworkView(
+                    artistID: currentArtist.id,
+                    artistName: currentArtist.name,
+                    artworkReference: SubsonicArtistArtworkRequest.contextualReference(
+                        artist: currentArtist,
+                        song: catalogSongs.preferred(for: .artist(artist.id), library: library)
+                    ),
+                    size: side,
+                    cornerRadius: 0,
+                    showsPlaceholder: false,
+                    fillsProposedSize: fillsProposedSize,
+                    onResolutionChange: { automaticArtworkResolved = $0 }
+                )
+            }
 
-            if let uploadedImage, presentation.uploadedContentID != nil {
+            if let uploadedImage = upload {
                 UploadedArtworkAnimation(contentID: presentation.uploadedContentID, presentationRole: presentationRole) {
                     Image(platformImage: uploadedImage).resizable().aspectRatio(contentMode: .fill)
                 }
