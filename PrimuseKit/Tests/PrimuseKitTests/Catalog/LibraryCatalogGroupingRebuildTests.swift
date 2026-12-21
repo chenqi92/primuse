@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import os
 import Testing
 @testable import PrimuseKit
@@ -8,6 +9,56 @@ import Testing
 @Suite("Library grouping rebuild cancellation")
 struct LibraryCatalogGroupingRebuildTests {
     typealias Differential = LibraryGroupingDifferentialTests
+
+    @Test("Upgrading the previous grouping splits old singles without rebuilding unaffected albums")
+    func upgradeSameNamedSingles() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var merged = LibraryGroupingConfiguration()
+        merged.artistNames.mergesSameNamedAlbums = true
+        try catalog.setGroupingConfiguration(merged)
+        let mergedID = LibraryGroupingReference.hashID("Various Artists:晚潮")
+        var songs = ["青杉", "白舟"].enumerated().map { i, artist in
+            Song(id: "s\(i)", title: "晚潮", albumID: mergedID, albumTitle: "晚潮", artistName: artist,
+                 albumArtistName: artist, fileFormat: .flac, filePath: "/mix/\(i).flac", sourceID: "nas")
+        }
+        songs += [
+            Differential.song("1", path: "/ost/1.flac", album: "远岸", artist: "青杉", track: 1),
+            Differential.song("2", path: "/ost/2.flac", album: "远岸", artist: "白舟", track: 2),
+        ]
+        try catalog.apply(upserts: songs)
+        let oldGeneration = try catalog.groupingGeneration()
+        let oldOST = try catalog.visibleAlbumIDs(forSongIDs: ["1", "2"])
+        #expect(Set(oldOST.values).count == 1)
+        #expect(try catalog.visibleAlbum(id: mergedID)?.songCount == 2)
+        try catalog.pool.write { db in
+            try LibraryCatalog.setMeta(LibraryCatalog.MetaKey.groupingFingerprint,
+                                       LibraryCatalogAmbientRulesTests.goldenDefault, in: db)
+        }
+        let config = LibraryGroupingConfiguration()
+        let opened = try LibraryCatalog(path: temporary.path)
+        #expect(try !opened.adoptGroupingConfigurationIfCurrent(config))
+        #expect(throws: LibraryCatalogError.cancelled) {
+            try opened.setGroupingConfiguration(config, isCancelled: { true })
+        }
+        #expect(try opened.groupingNeedsRebuild)
+        #expect(try opened.visibleAlbum(id: mergedID)?.songCount == 2)
+        try opened.setGroupingConfiguration(config)
+        #expect(try !opened.groupingNeedsRebuild)
+        #expect(try opened.groupingGeneration() == oldGeneration)
+        #expect(try opened.visibleAlbum(id: mergedID) == nil)
+        #expect(try opened.visibleAlbumIDs(forSongIDs: ["1", "2"]) == oldOST)
+        let split = try opened.visibleAlbumIDs(forSongIDs: ["s0", "s1"])
+        #expect(Set(split.values).count == 2)
+        for (songID, albumID) in split {
+            #expect(try opened.song(id: songID)?.albumID == albumID)
+            #expect(try opened.albumSongRowList(albumID: albumID).count == 1)
+        }
+        #expect(try opened.adoptGroupingConfigurationIfCurrent(config))
+        let incremental = try Differential.catalogSnapshot(opened)
+        try opened.rebuildGrouping()
+        #expect(try Differential.catalogSnapshot(opened) == incremental)
+    }
 
     @Test("Cancelling at any checkpoint stops the rebuild, latches, and resumes to the reference result")
     func cancellationAtEveryCheckpointResumes() throws {

@@ -695,25 +695,27 @@ extension LibraryCatalog {
 
             var artists: [Artist] = []
             if maxArtists > 0 {
-                let probe = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
-                let rows = try Int64.fetchAll(
-                    db,
-                    sql: """
-                        SELECT key FROM artist
-                        WHERE name LIKE ? ESCAPE '\\'\(probe)
-                        ORDER BY
-                            CASE
-                                WHEN name COLLATE \(noCase) = ? THEN 0
-                                WHEN name LIKE ? ESCAPE '\\' THEN 1
-                                ELSE 2
-                            END,
-                            \(Self.artistWallOrder(db))
-                        LIMIT ?
-                        """,
-                    arguments: [containsPattern, trimmed, prefixPattern, maxArtists]
-                )
-                let keys = try rows.map(Self.rowid32)
-                artists = keys.isEmpty ? [] : try Self.fetchArtists(keys: keys, splits: splits, in: db)
+                let compact = escaped.replacingOccurrences(of: " ", with: "")
+                let names = Self.searchArtistNamesSQL(splits: splits)
+                let ids = try String.fetchCursor(db, sql: """
+                    SELECT id FROM (\(names))
+                    WHERE replace(name, ' ', '') LIKE ? ESCAPE '\\'
+                    ORDER BY CASE
+                        WHEN name COLLATE \(noCase) = ? THEN 0
+                        WHEN replace(name, ' ', '') COLLATE \(noCase) = ? THEN 1
+                        WHEN replace(name, ' ', '') LIKE ? ESCAPE '\\' THEN 2
+                        ELSE 3 END, name COLLATE \(noCase), ref
+                    LIMIT ?
+                    """, arguments: [
+                        "%" + compact + "%", trimmed, trimmed.replacingOccurrences(of: " ", with: ""), compact + "%", maxArtists
+                    ])
+                while let id = try ids.next() {
+                    try Task.checkCancellation()
+                    if let artist = try Self.visibleTrackArtist(id: id, splits: splits, in: db)
+                        ?? albumArtistCredits(id: id, in: db, visit: { _ in }) {
+                        artists.append(artist)
+                    }
+                }
             }
 
             var albums: [Album] = []

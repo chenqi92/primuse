@@ -121,10 +121,10 @@ struct LibraryCatalogAmbientRulesTests {
         #expect(try catalog.groupingGeneration() == generation)
     }
 
-    @Test("The grouping fingerprint without rules is exactly what the previous version recorded")
+    @Test("Inert ambient rules preserve the grouping fingerprint, including the pre-singles version")
     func fingerprintWithoutRulesIsUnchanged() {
         // 用这次改动之前的代码(fcb594dc7)在编译机上算出来的值。
-        #expect(LibraryGroupingConfiguration().fingerprint == Self.goldenDefault)
+        #expect(LibraryGroupingConfiguration().legacyFingerprint(collectionOnlySongIDs: [], albumGroupingVersion: 2) == Self.goldenDefault)
         let tagged = LibraryGroupingConfiguration(
             unknownArtist: Self.unknownArtist,
             classification: SpokenWordClassificationInputs(
@@ -132,10 +132,11 @@ struct LibraryCatalogAmbientRulesTests {
                 separatesAmbient: false
             )
         )
-        #expect(tagged.fingerprint == Self.goldenTagged)
+        #expect(tagged.legacyFingerprint(collectionOnlySongIDs: [], albumGroupingVersion: 2) == Self.goldenTagged)
         var withRules = tagged
         withRules.classification.ambientRules = Self.titleRule("rain")
-        #expect(withRules.fingerprint == Self.goldenTagged, "rules do not count while ambient sounds are not separated")
+        #expect(withRules.legacyFingerprint(collectionOnlySongIDs: [], albumGroupingVersion: 2) == Self.goldenTagged)
+        #expect(withRules.fingerprint == tagged.fingerprint, "rules do not count while ambient sounds are not separated")
         withRules.classification.separatesAmbient = true
         var separatedWithoutRules = tagged
         separatedWithoutRules.classification.separatesAmbient = true

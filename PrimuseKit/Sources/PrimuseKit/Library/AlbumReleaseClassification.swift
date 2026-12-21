@@ -40,11 +40,63 @@ public enum AlbumReleaseClassification {
     private static let singleType = try! NSRegularExpression(pattern: #"\b(single|ep)\b|单曲|單曲|迷你专辑|迷你專輯"#, options: .caseInsensitive)
     private static let liveType = try! NSRegularExpression(pattern: #"\blive\b|现场|現場|演唱会|演唱會"#, options: .caseInsensitive)
     private static let albumType = try! NSRegularExpression(pattern: #"\balbum\b|录音室专辑|錄音室專輯"#, options: .caseInsensitive)
+
+    static func indicatesCompilation(title: String?, releaseType: String?) -> Bool {
+        let marker = #/(?i)\b(?:compilation|soundtrack|original score|ost)\b|合[辑輯]|原[声聲]|配[乐樂]/#
+        return releaseType?.contains(marker) == true || title?.contains(marker) == true
+    }
+
     private static let singleTitle = try! NSRegularExpression(pattern: #"(?:^|[\s\-–—(（\[])\b(?:single|ep)\b(?:$|[\s)）\]])|(?:单曲|單曲|迷你专辑|迷你專輯)$"#, options: .caseInsensitive)
     private static let liveTitle = try! NSRegularExpression(pattern: #"(?:^live$|^live\s+(?:at|in|from)\b|[（(\[]live\b|[\s\-–—]live$)|现场|現場|演唱会|演唱會"#, options: .caseInsensitive)
 
+    /// 只在艺人页「单曲与 EP」里细分，沿用发行分类认得出的标签和标题边界。
+    static func shortReleases(in text: String, isTitle: Bool) -> Set<ArtistShortReleases.Filter> {
+        let expression = isTitle ? singleTitle : singleType
+        var result = Set<ArtistShortReleases.Filter>()
+        for match in expression.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            result.insert(text[range].contains(#/(?i)\bep\b|迷你专辑|迷你專輯/#) ? .ep : .single)
+        }
+        return result
+    }
+
     private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {
         expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+}
+
+/// 只保存当前艺人这一排的细分。手动归入这排又没有细分依据的专辑仍在「全部」里。
+public struct ArtistShortReleases: Equatable, Sendable {
+    public enum Filter: String, CaseIterable, Sendable {
+        case all, single, ep
+    }
+
+    private let kinds: [String: Set<Filter>]
+    public let filters: [Filter]
+
+    public init(albums: [Album] = [], explicit: [String: Set<Filter>] = [:]) {
+        var kinds: [String: Set<Filter>] = [:]
+        var counts: [Filter: Int] = [:]
+        for album in albums {
+            let tags = explicit[album.id] ?? []
+            let resolved = tags.isEmpty
+                ? AlbumReleaseClassification.shortReleases(in: album.title.trimmingCharacters(in: .whitespacesAndNewlines), isTitle: true)
+                : tags
+            kinds[album.id] = resolved
+            for kind in resolved { counts[kind, default: 0] += 1 }
+        }
+        self.kinds = kinds
+        filters = Filter.allCases.filter {
+            let count = counts[$0, default: 0]
+            return $0 == .all || (count > 0 && count < albums.count)
+        }
+    }
+
+    public func albums(_ albums: [Album], showing filter: Filter) -> [Album] {
+        guard filter != .all, filters.contains(filter) else { return albums }
+        // 分类或来源刚变、这排的新标签还在读时，不用旧筛选把新专辑藏起来。
+        guard kinds.count == albums.count, albums.allSatisfy({ kinds[$0.id] != nil }) else { return albums }
+        return albums.filter { kinds[$0.id]?.contains(filter) == true }
     }
 }
 

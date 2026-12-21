@@ -3,11 +3,11 @@ import GRDB
 
 /// 搜索页专辑、艺人的预处理文本与逐字倒排,存在搜索库(`library-search.sqlite`)里,不常驻内存。
 ///
-/// 规则与原先 App 里的 `LibraryCatalogSearchIndex`(内存版)逐条相同:
+/// 索引规则:
 /// - 文本备忘(`texts`):同一段文本(按规范等价算同一段)只预处理一次;要拼音而备忘里没有拼音时
 ///   换成带拼音的那份;条数超过 `max(1024, 2 × (专辑 × 2 + 艺人))` 时只留眼前专辑、艺人用到的。
 /// - 专辑行在专辑列表换了(不是同一个数组)或要拼音而上次没备拼音时整批重排,行指向备忘里当时的那份;
-///   艺人行在艺人列表换了时重排,指向当时的那份(之后备忘换成带拼音的,艺人行不跟着换)。
+///   艺人行只在名单变化时重排,补拼音时直接复用搜索库里的姓名和专辑已备好的拼音。
 /// - 候选:查询里每个字(专辑只看字母数字,艺人看所有非空白)都出现在该行预处理文本的字里;
 ///   打分、排序与内存版相同。
 ///
@@ -30,6 +30,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private var albums: [Album] = []
     private var artists: [Artist] = []
     private var albumIncludesPinyin = false
+    private var pendingArtistPinyin: ClosedRange<Int>?
     /// 按行准备(`searchRows`,曲库目录来的专辑、艺人)时,行是按哪一代目录、带不带拼音排的。
     private var albumGeneration: Int64?
     private var artistGeneration: Int64?
@@ -176,10 +177,10 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         let albumScalars = Self.scalars(matcher.normalizedQuery, alphanumericOnly: true)
         let semanticQuery = ListeningSpaceSearchPolicy.normalized(query)
         let artistScalars = Self.scalars(semanticQuery, alphanumericOnly: false)
+        let matchesArtist = Self.artistMatcher(raw: matcher.rawQuery, folded: semanticQuery, semantic: semanticArtists)
         typealias Prepared = LibrarySearchTextMatcher.PreparedText
         typealias AlbumRow = (ordinal: Int, title: Prepared, artist: Prepared)
-        typealias ArtistRow = (ordinal: Int, text: Prepared)
-        let (albumRows, relatedIDs, artistRows) = try writer.read { db -> ([AlbumRow], Set<String>, [ArtistRow]) in
+        let (albumRows, relatedIDs, artistRows) = try writer.read { db -> ([AlbumRow], Set<String>, [Int]) in
             var albumRows: [AlbumRow] = []
             if !albumScalars.isEmpty {
                 var sql = """
@@ -212,7 +213,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                     related.insert(album.id)
                 }
             }
-            var artistRows: [ArtistRow] = []
+            var artistRows: [Int] = []
             if !artistScalars.isEmpty {
                 var sql = """
                     SELECT a.ordinal, t.raw, t.original, t.latin, t.initials, t.semantic, t.pinyin
@@ -230,7 +231,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 sql += " ORDER BY a.ordinal"
                 let rows = try Row.fetchCursor(db, sql: sql, arguments: arguments)
                 while let row = try rows.next() {
-                    artistRows.append((ordinal: row[0], text: Self.prepared(row, from: 1)))
+                    if matchesArtist(Self.prepared(row, from: 1)) { artistRows.append(row[0]) }
                 }
             }
             return (albumRows, related, artistRows)
@@ -251,15 +252,33 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         }.map(\.0)
         var seen = Set(matchedAlbums.map(\.id))
         matchedAlbums += relatedAlbums.filter { relatedIDs.contains($0.id) && seen.insert($0.id).inserted }
-        let words = semanticQuery.split(separator: " ")
-        let matchedArtists = artistRows.compactMap { row -> Artist? in
-            let text = row.text
-            let matches = semanticArtists
-                ? text.semantic.contains(semanticQuery) || (words.count > 1 && words.allSatisfy { text.semantic.contains($0) })
-                : text.raw.localizedCaseInsensitiveContains(matcher.rawQuery)
-            return matches ? artists[row.ordinal] : nil
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let matchedArtists = artistRows.map { artists[$0] }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return Output(albums: matchedAlbums, artists: matchedArtists)
+    }
+
+    /// 连写也能搜到分词的署名。只忽略空白，保留乐队名里的标点，不影响艺人分组。
+    private static func artistMatcher(
+        raw: String, folded: String, semantic: Bool
+    ) -> (LibrarySearchTextMatcher.PreparedText) -> Bool {
+        let words = folded.split(separator: " ")
+        let compact = raw.filter { !$0.isWhitespace }
+        let pinyin = folded.filter { !$0.isWhitespace }
+        return { text in
+            if semantic {
+                if text.semantic.contains(folded) || (words.count > 1 && words.allSatisfy({ text.semantic.contains($0) })) {
+                    return true
+                }
+            } else if text.raw.localizedCaseInsensitiveContains(raw) {
+                return true
+            }
+            // 仅匹配转写过的中文署名，避免把英文名的首字母、去标点形式也当成拼音。
+            if text.latin != text.original, !pinyin.isEmpty,
+               text.latin.contains(pinyin) || text.initials.contains(pinyin) {
+                return true
+            }
+            guard compact != raw || text.raw.contains(where: \.isWhitespace) else { return false }
+            return text.raw.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(compact)
+        }
     }
 
     private static func scalars(_ query: String, alphanumericOnly: Bool) -> [Unicode.Scalar] {
@@ -386,7 +405,8 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         let updateArtists = includeArtists && artistGeneration != generation
         guard try updateIndexes(
             updateAlbums: updateAlbums, updateArtists: updateArtists, storesRowText: true,
-            albumRows: albumRows, artistRows: artistRows, includesPinyin: pinyin, isCancelled: isCancelled
+            albumRows: albumRows, artistRows: artistRows, includesPinyin: pinyin,
+            includeArtists: includeArtists, isCancelled: isCancelled
         ) else { return empty }
         if updateAlbums { albumGeneration = generation }
         if updateArtists { artistGeneration = generation }
@@ -395,11 +415,12 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         let albumScalars = Self.scalars(matcher.normalizedQuery, alphanumericOnly: true)
         let semanticQuery = ListeningSpaceSearchPolicy.normalized(query)
         let artistScalars = Self.scalars(semanticQuery, alphanumericOnly: false)
+        let matchesArtist = Self.artistMatcher(raw: matcher.rawQuery, folded: semanticQuery, semantic: semanticArtists)
         typealias Prepared = LibrarySearchTextMatcher.PreparedText
         let rowText = Self.rowTextTable
         let (albumRows, relatedIDs, artistRows) = try writer.read { db
             -> ([(id: String, name: String, title: Prepared, artist: Prepared)], Set<String>,
-                [(id: String, name: String, text: Prepared)]) in
+                [(id: String, name: String)]) in
             var albums: [(id: String, name: String, title: Prepared, artist: Prepared)] = []
             if includeAlbums, !albumScalars.isEmpty {
                 var sql = """
@@ -434,7 +455,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                     related.insert(id)
                 }
             }
-            var artists: [(id: String, name: String, text: Prepared)] = []
+            var artists: [(id: String, name: String)] = []
             if includeArtists, !artistScalars.isEmpty {
                 var sql = """
                     SELECT o.rowID, o.text, t.raw, t.original, t.latin, t.initials, t.semantic, t.pinyin
@@ -454,7 +475,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 sql += " ORDER BY a.ordinal"
                 let rows = try Row.fetchCursor(db, sql: sql, arguments: arguments)
                 while let row = try rows.next() {
-                    artists.append((id: row[0], name: row[1], text: Self.prepared(row, from: 2)))
+                    if matchesArtist(Self.prepared(row, from: 2)) { artists.append((id: row[0], name: row[1])) }
                 }
             }
             return (albums, related, artists)
@@ -475,14 +496,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         }.map(\.id)
         var seen = Set(albumIDs)
         albumIDs += relatedAlbumIDs.filter { relatedIDs.contains($0) && seen.insert($0).inserted }
-        let words = semanticQuery.split(separator: " ")
-        let artistIDs = artistRows.compactMap { row -> (id: String, name: String)? in
-            let text = row.text
-            let matches = semanticArtists
-                ? text.semantic.contains(semanticQuery) || (words.count > 1 && words.allSatisfy { text.semantic.contains($0) })
-                : text.raw.localizedCaseInsensitiveContains(matcher.rawQuery)
-            return matches ? (row.id, row.name) : nil
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.id)
+        let artistIDs = artistRows.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.id)
         return RowsOutput(albumIDs: albumIDs, artistIDs: artistIDs)
     }
 
@@ -491,20 +505,23 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         albumRows: (Int) throws -> [CollectionRow],
         artistRows: (Int) throws -> [CollectionRow],
         includesPinyin: Bool,
+        includeArtists: Bool = true,
         isCancelled: () -> Bool
     ) throws -> Bool {
-        guard updateAlbums || updateArtists else { return true }
+        let expansion = includeArtists && includesPinyin && !updateArtists ? pendingArtistPinyin : nil
+        guard updateAlbums || updateArtists || expansion != nil else { return true }
         hasWrittenToDatabase = true
         let space = space
         var albumCount = indexedAlbumCount
         var artistCount = indexedArtistCount
+        var pending = pendingArtistPinyin
         do {
             // 两组行和备忘在同一事务内切换，取消或读取失败时仍可查询上一代。
             try writer.write { db in
                 if storesRowText, albumGeneration == nil, artistGeneration == nil {
                     try Self.createRowTextTable(in: db)
                 }
-                let memo = MemoContext(db: db, space: space)
+                var memo = MemoContext(db: db, space: space)
                 if updateAlbums {
                     albumCount = try memo.updateRows(
                         albumRows, albums: true, storesRowText: storesRowText,
@@ -514,20 +531,27 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 if updateArtists {
                     artistCount = try memo.updateRows(
                         artistRows, albums: false, storesRowText: storesRowText,
-                        includesPinyin: false, isCancelled: isCancelled
+                        includesPinyin: includesPinyin, isCancelled: isCancelled
                     )
+                    pending = memo.pendingArtistPinyin
+                } else if let expansion {
+                    try memo.expandArtists(in: expansion, isCancelled: isCancelled)
+                    pending = nil
                 }
-                let memoCount = try Int.fetchOne(
-                    db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
-                ) ?? 0
-                if memoCount > max(1_024, 2 * (albumCount * 2 + artistCount)) {
-                    try Self.trim(space: space, in: db)
+                if updateAlbums || updateArtists {
+                    let memoCount = try Int.fetchOne(
+                        db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
+                    ) ?? 0
+                    if memoCount > max(1_024, 2 * (albumCount * 2 + artistCount)) {
+                        try Self.trim(space: space, in: db)
+                    }
                 }
                 guard !isCancelled() else { throw CancellationError() }
             }
         } catch is CancellationError { return false }
         indexedAlbumCount = albumCount
         indexedArtistCount = artistCount
+        pendingArtistPinyin = pending
         if updateAlbums { albumIncludesPinyin = includesPinyin }
         preparationCount += (updateAlbums ? 1 : 0) + (updateArtists ? 1 : 0)
         return true
@@ -537,8 +561,9 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private struct MemoContext {
         let db: Database
         let space: String
+        var pendingArtistPinyin: ClosedRange<Int>?
 
-        func updateRows(
+        mutating func updateRows(
             _ load: (Int) throws -> [CollectionRow],
             albums: Bool, storesRowText: Bool,
             includesPinyin: Bool,
@@ -573,11 +598,15 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 for row in rows {
                     guard !isCancelled() else { throw CancellationError() }
                     try autoreleasepool {
-                        let version = try prepared(row.text, includesPinyin: includesPinyin)
+                        let hanArtist = !albums && LibrarySearchTextMatcher.containsHan(row.text)
+                        let (version, hasPinyin) = try prepared(row.text, includesPinyin: includesPinyin && (albums || hanArtist))
                         if albums {
-                            let artist = try prepared(row.secondary, includesPinyin: includesPinyin)
+                            let artist = try prepared(row.secondary, includesPinyin: includesPinyin).version
                             try upsert.execute(arguments: [space, ordinal, row.id, version, artist])
                         } else {
+                            if hanArtist, !hasPinyin {
+                                pendingArtistPinyin = (pendingArtistPinyin?.lowerBound ?? ordinal)...ordinal
+                            }
                             try upsert.execute(arguments: [space, ordinal, version])
                         }
                         try upsertText?.execute(arguments: [space, kind, ordinal, row.id, row.text])
@@ -594,7 +623,37 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
             return ordinal
         }
 
-        func prepared(_ text: String, includesPinyin: Bool) throws -> Int64 {
+        /// 字面结果已发布，按行号分批补齐尚未转写的姓名，不再向曲库加载艺人页。
+        func expandArtists(in range: ClosedRange<Int>, isCancelled: () -> Bool) throws {
+            let page = try db.makeStatement(sql: """
+                SELECT a.ordinal, t.raw FROM collectionSearchArtist a
+                JOIN collectionSearchTextVersion t ON t.id = a.version
+                WHERE a.space = ? AND a.ordinal BETWEEN ? AND ? AND t.pinyin = 0
+                ORDER BY a.ordinal LIMIT ?
+                """)
+            let update = try db.makeStatement(sql: """
+                UPDATE collectionSearchArtist SET version = ? WHERE space = ? AND ordinal = ?
+                """)
+            var next = range.lowerBound
+            while next <= range.upperBound {
+                guard !isCancelled() else { throw CancellationError() }
+                let rows = try Row.fetchAll(page, arguments: [space, next, range.upperBound, LibraryScale.importBatchSize])
+                guard !rows.isEmpty else { return }
+                for row in rows {
+                    guard !isCancelled() else { throw CancellationError() }
+                    let ordinal: Int = row[0]
+                    let name: String = row[1]
+                    next = ordinal + 1
+                    guard LibrarySearchTextMatcher.containsHan(name) else { continue }
+                    try autoreleasepool {
+                        let version = try prepared(name, includesPinyin: true).version
+                        try update.execute(arguments: [version, space, ordinal])
+                    }
+                }
+            }
+        }
+
+        func prepared(_ text: String, includesPinyin: Bool) throws -> (version: Int64, pinyin: Bool) {
             let key = LibraryCollectionSearchStore.textKey(text)
             if let row = try Row.fetchOne(db.cachedStatement(sql: """
                 SELECT m.version, v.pinyin FROM collectionSearchMemo m JOIN collectionSearchTextVersion v ON v.id = m.version
@@ -602,7 +661,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 """), arguments: [space, key]) {
                 let version: Int64 = row[0]
                 let pinyin: Int = row[1]
-                if pinyin != 0 || !includesPinyin { return version }
+                if pinyin != 0 || !includesPinyin { return (version, pinyin != 0) }
             }
             let value = LibrarySearchTextMatcher.PreparedText(text, includesPinyin: includesPinyin)
             let version = try store(value, key: key)
@@ -610,7 +669,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                 INSERT INTO collectionSearchMemo (space, textKey, version) VALUES (?, ?, ?)
                 ON CONFLICT(space, textKey) DO UPDATE SET version = excluded.version
                 """, arguments: [space, key, version])
-            return version
+            return (version, includesPinyin)
         }
 
         /// 一份预处理文本(文本 + 是否带拼音)写一次;同一份已经在(之前预处理过、后来被备忘换掉)时

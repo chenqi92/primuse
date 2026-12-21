@@ -430,6 +430,7 @@ enum LibraryCatalogSongCodec {
     struct GroupingFields {
         let rowid: Int64
         let sourceKey: Int64
+        let title: String
         let artistName: String?
         let albumTitle: String?
         let albumArtistName: String?
@@ -465,7 +466,8 @@ enum LibraryCatalogSongCodec {
                 discNumber: discNumber,
                 trackNumber: trackNumber,
                 serverAlbumID: serverCatalogAlbum?.id,
-                taggedAlbumArtistName: serverCatalogAlbum.flatMap { userEdited ? albumArtistName : $0.taggedArtist }
+                taggedAlbumArtistName: serverCatalogAlbum.flatMap { userEdited ? albumArtistName : $0.taggedArtist },
+                trackTitle: title, releaseType: releaseType
             )
         }
 
@@ -480,9 +482,9 @@ enum LibraryCatalogSongCodec {
     static let groupingColumns = """
         s.rowid, s.sourceKey, s.artistName, s.albumTitle, s.albumArtistName, s.year, s.discNumber, s.trackNumber,
         s.extra, s.folderKey, s.inferenceDirectory, s.kind, s.durationKey, s.dateAdded, s.titleHash, s.effectiveAlbumRef,
-        s.genre
+        s.genre, s.title
         """
-    static let groupingColumnCount = 17
+    static let groupingColumnCount = 18
 
     static func decodeAlbumArtistFields(
         albumArtistColumn: String?,
@@ -507,6 +509,7 @@ enum LibraryCatalogSongCodec {
             return GroupingFields(
                 rowid: row[0],
                 sourceKey: row[1],
+                title: row[17],
                 artistName: row[2],
                 albumTitle: row[3],
                 albumArtistName: row[4],
@@ -536,6 +539,7 @@ enum LibraryCatalogSongCodec {
         return GroupingFields(
             rowid: row[0],
             sourceKey: row[1],
+            title: strings[Column.title] ?? row[17],
             artistName: strings[Column.artistName] ?? row[2],
             albumTitle: strings[Column.albumTitle] ?? row[3],
             albumArtistName: strings[Column.albumArtistName] ?? row[4],

@@ -120,6 +120,9 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
         )
     }
 
+    /// 按标题强制合并时规则不变，已有的分组和缓存可继续用。
+    var albumGroupingVersion: Int { mergesSameNamedAlbums ? 2 : 3 }
+
     /// Stable input for cache invalidation. This is intentionally readable and
     /// independent of JSON key ordering so old derived indexes are never reused
     /// after an artist parsing rule changes.
@@ -132,7 +135,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
             .map { "\($0.utf8.count):\($0)" }
             .joined(separator: "|")
         // Matching semantics are part of the cache key even when saved rules have not changed.
-        var signature = rules + "|separatorWidth:1|albumGrouping:2|structuredArtists:1"
+        var signature = rules + "|separatorWidth:1|albumGrouping:\(value.albumGroupingVersion)|structuredArtists:1"
         if value.mergesCollaborativeAlbums { signature += "|mergeCollaborativeAlbums:1" }
         if value.mergesSameNamedAlbums { signature += "|mergeSameNamedAlbums:1" }
         return signature
@@ -393,6 +396,16 @@ public extension Song {
         return ArtistNameParser.displayName(
             rawName: artistName,
             sourceNames: sourceArtistNames,
+            configuration: configuration
+        )
+    }
+
+    func displayAlbumArtistName(
+        configuration: ArtistNameConfiguration = .defaultValue
+    ) -> String? {
+        ArtistNameParser.displayName(
+            rawName: albumArtistName,
+            sourceNames: sourceAlbumArtistNames,
             configuration: configuration
         )
     }

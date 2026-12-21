@@ -244,7 +244,7 @@ extension LibraryCatalog {
 
     /// 静态拆分和原生多值都已写入 albumArtistCredit。只有可见曲目艺人才可能因整名优先、
     /// 或「 • 」各段都是已知曲目艺人而多出署名。仅专辑艺人和已停用源里的艺人只需查署名索引。
-    private func albumArtistCredits(
+    func albumArtistCredits(
         id: String, in db: Database, albumOnly: Bool = false, visit: (String) -> Void
     ) throws -> Artist? {
         guard let ref = try Int64.fetchOne(db, sql: "SELECT ref FROM artistRef WHERE id = ?", arguments: [id]) else {
@@ -460,7 +460,7 @@ extension LibraryCatalog {
     }
 
     /// 可见曲目艺人里的这一位(`visibleArtist(id:)` 在同一个读里)。
-    private static func visibleTrackArtist(id: String, splits: Bool, in db: Database) throws -> Artist? {
+    static func visibleTrackArtist(id: String, splits: Bool, in db: Database) throws -> Artist? {
         let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
         guard let key = try Int64.fetchOne(db, sql: """
             SELECT key FROM artist WHERE key = (SELECT ref FROM artistRef WHERE id = ?)\(filter)

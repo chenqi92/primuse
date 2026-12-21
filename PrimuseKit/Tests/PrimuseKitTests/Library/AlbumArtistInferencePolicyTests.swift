@@ -132,6 +132,77 @@ struct AlbumArtistInferencePolicyTests {
         #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: placeholderAlbum).isEmpty)
     }
 
+    @Test func sameTitledSinglesKeepTheirOwnArtistsUnlessTitleMergingIsOn() {
+        let title = "暮色来信"
+        func single(_ id: String, _ artist: String, number: Int? = nil, server: String? = nil) -> AlbumArtistInferencePolicy.Track {
+            var song = Song(id: id, title: " \(title) ", albumTitle: title, artistName: artist,
+                            albumArtistName: number == nil ? nil : artist, trackNumber: number,
+                            fileFormat: .flac, filePath: "/music/mixed/\(id).flac", sourceID: "source")
+            song.serverCatalogAlbum = server.map { ServerCatalogAlbumReference(id: $0, taggedArtist: nil) }
+            return .init(song: song, directory: "/music/mixed")
+        }
+        let a = single("a", "声岚")
+        let b = single("b", "纸船")
+        for tracks in [
+            [a, b],
+            [single("a", "声岚", number: 1), single("b", "纸船", number: 2)],
+            [a, b, single("c", "纸船")],
+            [single("a", "声岚", server: "one"), single("b", "纸船", server: "one")],
+            [a, single("b", "声岚 & 纸船")],
+        ] {
+            for collaborative in [true, false] {
+                var options = ArtistNameConfiguration.defaultValue
+                options.mergesCollaborativeAlbums = collaborative
+                options.mergesSameNamedAlbums = false
+                let result = AlbumArtistInferencePolicy.inferredAlbumArtists(
+                    for: tracks + [neighbourFolderTrack], configuration: options
+                )
+                #expect(result.isEmpty)
+            }
+        }
+        var options = ArtistNameConfiguration.defaultValue
+        options.mergesSameNamedAlbums = true
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: [a, b, neighbourFolderTrack], configuration: options)
+                == ["a": "Various Artists", "b": "Various Artists"])
+    }
+
+    @Test func serverAlbumCreditCannotOverrideDistinctUntaggedSingles() {
+        func pair(_ release: String, tag: String?) -> [AlbumArtistInferencePolicy.Track] {
+            ["one", "two"].map { singer in
+                .init(id: singer, sourceID: "server", directory: nil, albumTitle: release,
+                      albumArtistName: tag ?? "one", trackArtistName: singer, serverAlbumID: "album",
+                      taggedAlbumArtistName: tag, trackTitle: "Evening")
+            }
+        }
+        let inferred = AlbumArtistInferencePolicy.inferredAlbumArtists(for: pair("EVENING - Single", tag: nil))
+        #expect(inferred == ["two": "two"])
+        #expect(AlbumArtistInferencePolicy.inferredAlbumArtists(for: pair("Evening", tag: "群星")).isEmpty)
+    }
+
+    @Test func titleTrackDoesNotSplitACompilationOrSoundtrack() {
+        func albums(_ otherTitle: String, albumArtist: String? = nil, releaseType: String? = nil,
+                    server: Bool = false) -> [String] {
+            var songs = [Song]()
+            for (id, title, artist) in [("a", "归舟", "声岚"), ("b", otherTitle, "纸船")] {
+                var song = Song(id: id, title: title, albumTitle: "归舟", artistName: artist, albumArtistName: albumArtist,
+                                fileFormat: .flac, filePath: "/collection/\(id).flac", sourceID: "source")
+                if server { song.serverCatalogAlbum = .init(id: "soundtrack", taggedArtist: albumArtist) }
+                if let releaseType { song.contentMetadata = SongContentMetadata(releaseType: releaseType) }
+                songs.append(song)
+            }
+            songs.append(Song(id: "other", title: "序", albumTitle: "远岸", artistName: "纸船",
+                              fileFormat: .flac, filePath: "/other/intro.flac", sourceID: "source"))
+            return LibraryGroupingReference.computeAlbumsAndArtists(songs: songs, unknownArtist: "Unknown")
+                .albums.filter { $0.title == "归舟" }.compactMap(\.artistName)
+        }
+        for server in [false, true] {
+            #expect(albums("片尾曲", server: server) == ["Various Artists"])
+            #expect(albums("归舟", albumArtist: "群星", server: server) == ["群星"])
+            #expect(albums("归舟", releaseType: "Album; Soundtrack", server: server) == ["Various Artists"])
+            #expect(albums("归舟", releaseType: "Compilation", server: server) == ["Various Artists"])
+        }
+    }
+
     @Test func multiDiscSubfoldersShareOneAlbumScopeAndInferDiscNumbers() {
         let discs = [
             track("1", directory: "/music/ost/CD1", trackArtistName: "Composer A", number: 1),

@@ -38,6 +38,38 @@ public enum LibraryAlbumArtistOrder: Sendable, Hashable {
 }
 
 extension LibraryCatalog {
+    /// 索引只需要署名。按同一套 artistRef 续读，曲目艺人优先，只有专辑署名的人每人补一行。
+    /// 命中后再按 id 解析可见的艺人，沿用专辑链接对合作署名和旧库拼接名的判断。
+    public func searchArtistNames(
+        after reference: Int64, limit: Int = LibraryScale.maxMaterializedRows
+    ) throws -> [(reference: Int64, id: String, name: String)] {
+        guard limit > 0 else { return [] }
+        return try reader.read { db in
+            let splits = try Self.visibleSplitsLibrary(in: db)
+            let names = Self.searchArtistNamesSQL(splits: splits)
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT ref, id, name FROM (\(names))
+                WHERE ref > ? AND name IS NOT NULL ORDER BY ref LIMIT ?
+                """, arguments: [reference, min(limit, LibraryScale.maxMaterializedRows)])
+            var page: [(Int64, String, String)] = []
+            while let row = try rows.next() { page.append((row[0], row[1], row[2])) }
+            return page
+        }
+    }
+
+    /// 从引用表按主键续读，只为没有可见曲目的人查署名索引，避免每页重排全部专辑署名。
+    static func searchArtistNamesSQL(splits: Bool) -> String {
+        let track = splits ? " AND \(visibleArtistProbe("artist.key"))" : ""
+        let album = splits ? " AND \(visibleAlbumProbe("c.albumKey"))" : ""
+        return """
+            SELECT r.ref, r.id, coalesce(artist.name, (
+                SELECT c.name FROM albumArtistCredit c
+                WHERE c.artistRef = r.ref AND c.name IS NOT NULL\(album) LIMIT 1
+            )) AS name
+            FROM artistRef r LEFT JOIN artist ON artist.key = r.ref\(track)
+            """
+    }
+
     /// 「专辑艺术家」列表。主线程外调用:按专辑墙的先后分块走一遍可见专辑(一块至多 `maxMaterializedRows` 张),
     /// 用参照实现同一条署名规则(`AlbumArtistCreditPolicy.resolvedCredits`)数每位署名者的专辑。
     /// `keeping`(RC-b,「不列只有单曲、EP 的人」):只留 id 在里面的人,先后与分段按留下的这些排、切,同对筛过的

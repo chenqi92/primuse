@@ -190,15 +190,22 @@ extension GroupingMaintenance {
 
     /// 一批整范围的行(各范围的行都齐)推断专辑身份,改了的回写 `effectiveAlbumRef`,新旧专辑都记脏。
     mutating func applyAlbumIdentities(
-        to rows: [LibraryCatalogSongCodec.GroupingFields], sources: [Int64: SourceInfo]
+        to rows: [LibraryCatalogSongCodec.GroupingFields], sources: [Int64: SourceInfo], upgradingSingles: Bool = false
     ) throws {
         guard !rows.isEmpty else { return }
         let folderPaths = try resolveFolderPaths(for: rows)
         let assignments = Self.albumIdentities(for: rows, sources: sources, folderPaths: folderPaths, configuration: configuration)
-        let update = try db.cachedStatement(sql: "UPDATE song SET effectiveAlbumRef = ? WHERE rowid = ?")
+        // 升级时只跟着换掉已经写回歌曲的旧派生 id，来源自己的 id 保持原样。
+        let update = try db.cachedStatement(sql: upgradingSingles ? """
+            UPDATE song SET effectiveAlbumRef = ?1,
+                albumID = CASE WHEN albumID = (SELECT id FROM album WHERE key = song.effectiveAlbumRef)
+                               THEN (SELECT id FROM album WHERE key = ?1) ELSE albumID END
+              WHERE rowid = ?2
+            """ : "UPDATE song SET effectiveAlbumRef = ? WHERE rowid = ?")
         for (row, identity) in zip(rows, assignments) {
             var albumKey: Int64?
             if let identity { albumKey = try self.albumKey(for: identity) }
+            if upgradingSingles, row.effectiveAlbumRef == albumKey { continue }
             if let albumKey { dirty.albums.insert(albumKey) }
             guard row.effectiveAlbumRef != albumKey else { continue }
             try update.execute(arguments: [albumKey, row.rowid])

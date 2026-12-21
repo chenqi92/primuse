@@ -525,9 +525,14 @@ struct SongWriteContext {
         for offset in 0..<LibraryCatalogDerivedFields.columnNames.count {
             oldValues.append(CatalogValue(existing[Self.existingDerivedColumn + offset] as DatabaseValue))
         }
-        // 推断专辑艺人读的列一列都没变(只改了歌名、播放次数、歌词这类):这一行所在范围的推断结果不会变,
-        // 新旧范围都不必重推。合并同名合作专辑时一个范围是全库同名的歌,大曲库上一批改动要重读上万行。
-        let regroups = force || Self.groupingInputIndices.contains { newValues[$0] != oldValues[$0] }
+        // 歌名只参与判断是不是同名单曲。这个判断不变时，改歌名不必重读全库同名专辑。
+        let regroups = force || Self.groupingInputIndices.contains { index in
+            guard newValues[index] != oldValues[index] else { return false }
+            guard Self.writeColumns[index] == "title" else { return true }
+            return !grouping.configuration.artistNames.mergesSameNamedAlbums
+                && AlbumArtistInferencePolicy.matchesSingleTitle(previous.title, albumTitle: previous.albumTitle)
+                != AlbumArtistInferencePolicy.matchesSingleTitle(row.song.title, albumTitle: row.song.albumTitle)
+        }
         var updateGrouping = regroups || derived.kind != LibraryCatalogContentKind.music.rawValue
         var assignments: [String] = []
         var values: [CatalogValue] = []

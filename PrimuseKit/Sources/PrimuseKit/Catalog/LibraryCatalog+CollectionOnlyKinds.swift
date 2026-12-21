@@ -10,16 +10,20 @@ import GRDB
 extension LibraryCatalog {
     /// 认作「就是按这份输入建的」的指纹:新指纹;1.15.1 及以前把仅歌单 id 也算进去的旧指纹——按当前这份仅歌单 id 算的,
     /// 和按目录里此刻是仅歌单的那几行算的(上次整库重建用的就是它们)。
-    static func acceptedGroupingFingerprints(for configuration: LibraryGroupingConfiguration, in db: Database) throws -> Set<String> {
+    static func acceptedGroupingFingerprints(
+        for configuration: LibraryGroupingConfiguration, in db: Database, albumGroupingVersion: Int? = nil
+    ) throws -> Set<String> {
+        func fingerprint(_ ids: Set<String>) -> String {
+            configuration.legacyFingerprint(collectionOnlySongIDs: ids, albumGroupingVersion: albumGroupingVersion)
+        }
         var accepted: Set<String> = [
-            configuration.fingerprint,
-            configuration.legacyFingerprint(collectionOnlySongIDs: configuration.classification.collectionOnlySongIDs),
+            fingerprint([]), fingerprint(configuration.classification.collectionOnlySongIDs),
         ]
         let stored = Set(try String.fetchAll(
             db, sql: "SELECT id FROM song WHERE kind = ?", arguments: [LibraryCatalogContentKind.collectionOnly.rawValue]
         ))
         if !stored.isEmpty {
-            accepted.insert(configuration.legacyFingerprint(collectionOnlySongIDs: stored))
+            accepted.insert(fingerprint(stored))
         }
         return accepted
     }

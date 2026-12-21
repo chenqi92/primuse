@@ -2,6 +2,22 @@ import Foundation
 import Testing
 @testable import PrimuseKit
 
+@Test func songInfoKeepsAlbumCreditsSeparateFromPerformers() {
+    var song = Song(id: "one", title: "独舞", artistName: "林俊杰", albumArtistName: "  JJ Lin  ",
+                    fileFormat: .flac, filePath: "/one.flac", sourceID: "local")
+    #expect(song.displayArtistName() == "林俊杰")
+    #expect(song.displayAlbumArtistName() == "JJ Lin")
+    song.albumArtistName = "林俊杰"
+    #expect(song.displayAlbumArtistName() == "林俊杰")
+    song.albumArtistName = " \n "
+    #expect(song.displayAlbumArtistName() == nil)
+    song.sourceAlbumArtistNames = ["North / West", "JJ Lin", "jj lin"]
+    var configuration = ArtistNameConfiguration.defaultValue
+    configuration.displaySeparator = " + "
+    #expect(song.displayAlbumArtistName(configuration: configuration) == "North / West + JJ Lin")
+    #expect(song.displayArtistName(configuration: configuration) == "林俊杰")
+}
+
 @Test func splitsDefaultSemicolonArtistText() {
     let names = ArtistNameParser.names(rawName: "陈试声; 林测")
 

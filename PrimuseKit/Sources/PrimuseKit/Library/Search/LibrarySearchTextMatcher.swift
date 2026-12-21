@@ -201,7 +201,7 @@ public struct LibrarySearchTextMatcher: Sendable {
         return String(result)
     }
 
-    private static func containsHan(_ text: String) -> Bool {
+    static func containsHan(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x3400...0x4DBF,

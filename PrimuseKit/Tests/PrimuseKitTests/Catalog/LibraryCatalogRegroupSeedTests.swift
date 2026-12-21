@@ -16,6 +16,41 @@ struct LibraryCatalogRegroupSeedTests {
         #expect(SongWriteContext.groupingInputIndices.count == names.count)
     }
 
+    @Test("A title edit can turn an apparent compilation into independent singles and back")
+    func titleEditChangesSingleGrouping() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var a = Reference.song("a", path: "/mix/a.flac", album: "归舟", artist: "声岚", albumArtist: "声岚", track: 1)
+        var b = Reference.song("b", path: "/mix/b.flac", album: "归舟", artist: "纸船", track: 2)
+        a.title = "归舟"
+        b.title = "片尾曲"
+        b.contentMetadata = SongContentMetadata(releaseType: "Single")
+        let other = Reference.song("c", path: "/other/c.flac", album: "远岸", artist: "纸船")
+        try catalog.apply(upserts: [a, b, other])
+        func credits() throws -> [String] {
+            let ids = try catalog.visibleAlbumIDs(forSongIDs: ["a", "b"])
+            #expect(ids.count == 2)
+            return try Set(ids.values).compactMap { try catalog.visibleAlbum(id: $0)?.artistName }.sorted()
+        }
+        #expect(try credits() == ["Various Artists"])
+        b.title = "归舟"
+        try catalog.apply(upserts: [b])
+        #expect(try credits() == ["声岚", "纸船"])
+        try catalog.rebuildGrouping()
+        #expect(try credits() == ["声岚", "纸船"])
+        var config = LibraryGroupingConfiguration()
+        config.artistNames.mergesSameNamedAlbums = true
+        try catalog.setGroupingConfiguration(config)
+        #expect(try credits() == ["Various Artists"])
+        config.artistNames.mergesSameNamedAlbums = false
+        config.artistNames.mergesCollaborativeAlbums = false
+        try catalog.setGroupingConfiguration(config)
+        #expect(try credits() == ["声岚", "纸船"])
+        b.title = "片尾曲"
+        try catalog.apply(upserts: [b])
+        #expect(try credits() == ["Various Artists"])
+    }
+
     @Test("A server refresh for covers and play counts preserves grouping and still publishes changes")
     func refreshAssetsWithoutRegrouping() throws {
         let temporary = try TemporaryCatalog()

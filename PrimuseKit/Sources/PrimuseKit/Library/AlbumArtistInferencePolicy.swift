@@ -62,7 +62,9 @@ public enum AlbumArtistInferencePolicy {
             discNumber: Int? = nil,
             trackNumber: Int? = nil,
             serverAlbumID: String? = nil,
-            taggedAlbumArtistName: String? = nil
+            taggedAlbumArtistName: String? = nil,
+            trackTitle: String? = nil,
+            releaseType: String? = nil
         ) {
             self.id = id
             self.sourceID = sourceID
@@ -77,13 +79,18 @@ public enum AlbumArtistInferencePolicy {
             self.serverAlbumID = serverAlbumID
             let albumArtist = AlbumArtistInferencePolicy.trimmed(albumArtistName)
             let trackArtist = AlbumArtistInferencePolicy.trimmed(trackArtistName)
-            trimmedAlbumTitle = AlbumArtistInferencePolicy.trimmed(albumTitle)
+            let title = AlbumArtistInferencePolicy.trimmed(albumTitle)
+            trimmedAlbumTitle = title
             scopeDirectory = directory.map(DiscFolderPolicy.albumScopeDirectory(ofFolder:))
             inferredDiscNumber = discNumber ?? directory.flatMap(DiscFolderPolicy.inferredDiscNumber(ofFolder:))
             effectiveArtist = albumArtist ?? trackArtist
             hasExplicitAlbumArtist = AlbumArtistInferencePolicy.isExplicit(albumArtist, beside: trackArtist)
             let tag = serverAlbumID == nil ? nil : AlbumArtistInferencePolicy.trimmed(taggedAlbumArtistName)
             explicitTaggedAlbumArtist = AlbumArtistInferencePolicy.isExplicit(tag, beside: trackArtist) ? tag : nil
+            let hasCredit = serverAlbumID == nil ? hasExplicitAlbumArtist : explicitTaggedAlbumArtist != nil
+            isTitleSingle = !hasCredit && trackArtist != nil
+                && AlbumArtistInferencePolicy.matchesSingleTitle(trackTitle, albumTitle: title)
+                && !AlbumReleaseClassification.indicatesCompilation(title: title, releaseType: releaseType)
         }
 
         /// The track as a library row hands it over. A row the user edited no
@@ -104,7 +111,8 @@ public enum AlbumArtistInferencePolicy {
                 serverAlbumID: serverAlbum?.id,
                 taggedAlbumArtistName: serverAlbum.flatMap {
                     song.userMetadataEditedAt == nil ? $0.taggedArtist : song.albumArtistName
-                }
+                },
+                trackTitle: song.title, releaseType: song.contentMetadata?.releaseType
             )
         }
 
@@ -114,6 +122,7 @@ public enum AlbumArtistInferencePolicy {
         let scopeDirectory: String?
         let inferredDiscNumber: Int?
         let effectiveArtist: String?
+        let isTitleSingle: Bool
         let hasExplicitAlbumArtist: Bool
         /// The tagged album artist of a track in a server album, when it names
         /// someone other than the track's own artist.
@@ -125,6 +134,17 @@ public enum AlbumArtistInferencePolicy {
     fileprivate static func isExplicit(_ albumArtist: String?, beside trackArtist: String?) -> Bool {
         guard let albumArtist else { return false }
         return trackArtist.map { albumArtist.caseInsensitiveCompare($0) != .orderedSame } ?? true
+    }
+
+    static func matchesSingleTitle(_ trackTitle: String?, albumTitle: String?) -> Bool {
+        guard let title = trimmed(trackTitle), let album = trimmed(albumTitle) else { return false }
+        if title == album { return true }
+        guard let prefix = album.range(of: title, options: [.anchored, .caseInsensitive, .widthInsensitive]) else {
+            return false
+        }
+        if prefix.upperBound == album.endIndex { return true }
+        let suffix = album[prefix.upperBound...]
+        return suffix.wholeMatch(of: #/(?i)\h*(?:[-–—]\h*single|[(（](?:single|单曲|單曲)[)）])/#) != nil
     }
 
     /// `ArtistIdentityPolicy.groupingKey` remembered per spelling for one
@@ -159,6 +179,14 @@ public enum AlbumArtistInferencePolicy {
         let sourceID: String
         let directory: String
         let albumTitle: String
+    }
+
+    /// 只有整组都像同名单曲才分开，合辑和原声带里的同名主打歌仍跟着其余曲目。
+    private static func separateSingles(_ tracks: [Track], keys: inout GroupingKeys) -> Bool {
+        guard tracks.count > 1, tracks.allSatisfy(\.isTitleSingle),
+              let first = tracks.first?.trackArtistName else { return false }
+        let artist = keys.key(first)
+        return tracks.dropFirst().contains { keys.key($0.trackArtistName ?? "") != artist }
     }
 
     public static func directory(ofPath path: String) -> String {
@@ -211,6 +239,7 @@ public enum AlbumArtistInferencePolicy {
     ) -> [String: String] {
         var result: [String: String] = [:]
         var keys = GroupingKeys()
+        let protectSingles = !configuration.mergesSameNamedAlbums
         // A track in a server album is only regrouped inside that album, so no
         // folder vote reaches it either.
         var unresolvedFolderScopes: [[Track]] = []
@@ -218,6 +247,7 @@ public enum AlbumArtistInferencePolicy {
             for: tracks.lazy.filter { $0.serverAlbumID == nil },
             restrictedTo: directoryAuthoritativeSourceIDs
         ) where scope.count >= 2 {
+            if protectSingles && separateSingles(scope, keys: &keys) { continue }
             guard let target = target(for: scope, keys: &keys) else {
                 result.merge(creditContainmentTargets(for: scope, keys: &keys)) { _, new in new }
                 unresolvedFolderScopes.append(scope)
@@ -249,13 +279,13 @@ public enum AlbumArtistInferencePolicy {
             // Tracks the server placed in an album stay out of the title-wide
             // verdict: a same-titled album the server keeps apart is another
             // release, not a track that is missing its tag (#462).
-            let (placed, unresolvedPlaced) = serverAlbumTargets(for: scope, keys: &keys)
+            let (placed, unresolvedPlaced) = serverAlbumTargets(for: scope, protectSingles: protectSingles, keys: &keys)
             unresolvedServerGroups.append(contentsOf: unresolvedPlaced)
             let loose = scope.contains(where: { $0.serverAlbumID != nil })
                 ? scope.filter { $0.serverAlbumID == nil } : scope
             if loose.count >= 2, let target = target(for: loose, explicitTagsOnly: true, keys: &keys) {
                 result.merge(explicitTagTargets(for: loose, target: target, keys: &keys)) { _, new in new }
-            } else {
+            } else if !protectSingles || !separateSingles(scope, keys: &keys) {
                 result.merge(creditContainmentTargets(for: scope, keys: &keys)) { _, new in new }
             }
             result.merge(placed) { _, new in new }
@@ -346,6 +376,7 @@ public enum AlbumArtistInferencePolicy {
                 guard credits.allSatisfy({ candidatesByCredit[$0]?.count == 1 }),
                       let spelling = spellingByArtist[artist] else { continue }
                 let members = credits.flatMap { tracksByCredit[$0] ?? [] }
+                if !configuration.mergesSameNamedAlbums && separateSingles(members, keys: &keys) { continue }
                 guard Set(members.compactMap(\.year).filter { $0 > 0 }).count <= 1 else { continue }
                 var numberOwner: [DiscTrack: String] = [:]
                 var conflicts = false
@@ -569,6 +600,7 @@ public enum AlbumArtistInferencePolicy {
     /// leave it as the server credited it.
     private static func serverAlbumTargets(
         for scope: [Track],
+        protectSingles: Bool,
         keys: inout GroupingKeys
     ) -> (targets: [String: String], unresolvedGroups: [[Track]]) {
         guard scope.contains(where: { $0.serverAlbumID != nil }) else { return ([:], []) }
@@ -583,6 +615,13 @@ public enum AlbumArtistInferencePolicy {
         var unresolved: [[Track]] = []
         for album in albumOrder {
             guard let tracks = tracksByAlbum[album], tracks.count >= 2 else { continue }
+            if protectSingles && separateSingles(tracks, keys: &keys) {
+                // 服务端可能把某一首的歌手补给整张专辑。只还原没有独立专辑署名的单曲。
+                for track in tracks where track.effectiveArtist != track.trackArtistName {
+                    result[track.id] = trimmed(track.trackArtistName)
+                }
+                continue
+            }
             var explicitTally = Tally()
             for track in tracks {
                 guard let tag = track.explicitTaggedAlbumArtist else { continue }

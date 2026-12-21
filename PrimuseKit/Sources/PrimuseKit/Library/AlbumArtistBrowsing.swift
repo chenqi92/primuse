@@ -317,6 +317,55 @@ public enum AlbumArtistIndexBuilder {
     }
 }
 
+/// 艺人页的发行日期。保留来源的精度，月份或日期缺失时不补一月或一日。
+public struct ArtistReleaseDate: Equatable, Comparable, Sendable {
+    public let year: Int
+    public let month: Int?
+    public let day: Int?
+
+    public init?(year: Int, month: Int? = nil, day: Int? = nil) {
+        guard (1...9999).contains(year) else { return nil }
+        if let month {
+            guard (1...12).contains(month) else { return nil }
+            if let day, !(1...Self.days(in: month, year: year)).contains(day) { return nil }
+        } else if day != nil { return nil }
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    /// 兼容年份字段里完整保留下来的 YYYYMM 或 YYYYMMDD。只用来展示，不改原来的标签。
+    public init?(tag: Int?) {
+        guard let tag else { return nil }
+        switch tag {
+        case 100_000...999_999:
+            self.init(year: tag / 100, month: tag % 100)
+        case 10_000_000...99_999_999:
+            self.init(year: tag / 10_000, month: tag / 100 % 100, day: tag % 100)
+        default:
+            self.init(year: tag)
+        }
+    }
+
+    public static func days(in month: Int, year: Int) -> Int {
+        switch month {
+        case 2: year.isMultiple(of: 400) || year.isMultiple(of: 4) && !year.isMultiple(of: 100) ? 29 : 28
+        case 4, 6, 9, 11: 30
+        default: 31
+        }
+    }
+
+    public var text: String {
+        guard let month else { return String(year) }
+        let prefix = String(format: "%04d-%02d", year, month)
+        return day.map { prefix + String(format: "-%02d", $0) } ?? prefix
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.year, lhs.month ?? 0, lhs.day ?? 0) < (rhs.year, rhs.month ?? 0, rhs.day ?? 0)
+    }
+}
+
 /// 艺人页的专辑：他发行的（专辑署名是他）与他参与的（专辑里有他唱的歌、署名是别人）。
 /// iPhone / iPad / Mac 与 Apple TV 的艺人页用同一套归属与先后，几端列出的是同一批专辑、同样的顺序。
 public enum ArtistAlbumShelfPolicy {
@@ -392,12 +441,22 @@ public enum ArtistAlbumShelfPolicy {
         )
     }
 
-    /// 新的在前；没写年份的排在最后，同一年按标题（自然顺序，「第 2 张」在「第 10 张」前面）。
+    /// 先排已知的年月日，同月只知月份的排在该月末尾，只知年份的排在该年末尾。
+    /// 同日或同样缺少日期时按标题自然顺序和专辑 id 排，和扫描顺序无关。
     public static func precedes(_ lhs: Album, _ rhs: Album) -> Bool {
-        let lhsYear = lhs.year ?? Int.min
-        let rhsYear = rhs.year ?? Int.min
-        if lhsYear != rhsYear { return lhsYear > rhsYear }
-        return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        precedes(lhs, rhs, dates: [:])
+    }
+
+    public static func precedes(_ lhs: Album, _ rhs: Album, dates: [String: ArtistReleaseDate]) -> Bool {
+        let left = dates[lhs.id] ?? ArtistReleaseDate(tag: lhs.year)
+        let right = dates[rhs.id] ?? ArtistReleaseDate(tag: rhs.year)
+        if left != right {
+            guard let left else { return false }
+            guard let right else { return true }
+            return left > right
+        }
+        let order = lhs.title.localizedStandardCompare(rhs.title)
+        return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
     }
 
     /// 发行的专辑按分类分排，依 `AlbumReleaseCategory.allCases` 的顺序（专辑、单曲与 EP、现场）；

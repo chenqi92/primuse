@@ -3,10 +3,97 @@ import GRDB
 import Testing
 @testable import PrimuseKit
 
-/// 搜索库里的专辑、艺人索引必须与原先 App 里的内存版(下面原样抄来的 `ReferenceCollectionSearchIndex`)
-/// 每一次查找的结果、准备次数、候选数都相同,包括拼音备忘的先后影响(先不带拼音查、再带拼音查、再不带)。
+/// 用内存版对照搜索结果、名单准备次数和候选数，包括先查字面、再补拼音、再用已有索引查找。
 @Suite("Album and artist search text in the search database", .serialized)
 struct LibraryCollectionSearchStoreTests {
+    @Test("An album-only credit is searchable by pinyin without another catalog pass")
+    func albumCreditPinyin() throws {
+        let fixture = try TemporaryCatalog()
+        let catalog = fixture.catalog
+        let song = Song(id: "song", title: "Synthetic", albumTitle: "Static", artistName: "Blue Night",
+                        albumArtistName: "陈星河", fileFormat: .flac, filePath: "/song.flac", sourceID: "a")
+        try catalog.apply(upserts: [song])
+        let names = try catalog.searchArtistNames(after: 0)
+        let credit = try #require(names.first { $0.name == "陈星河" })
+        #expect(try catalog.visibleArtist(id: credit.id) == nil)
+        #expect(try catalog.visibleAlbumArtist(id: credit.id)?.songCount == 1)
+
+        for includeAlbums in [false, true] {
+            let store = try LibraryCollectionSearchStore.temporary()
+            var artistReads = 0
+            func search(_ query: String, pinyin: Bool = true) throws -> LibraryCollectionSearchStore.RowsOutput {
+                try store.searchRows(
+                    query: query, generation: 1, includeAlbums: includeAlbums,
+                    albumRows: { page in
+                        #expect(includeAlbums)
+                        return page == 0 ? [.init(id: "album", text: "Static", secondary: credit.name)] : []
+                    },
+                    artistRows: { page in
+                        guard page == 0 else { return [] }
+                        artistReads += 1
+                        return names.map { .init(id: $0.id, text: $0.name) }
+                    }, includePinyin: pinyin
+                )
+            }
+            #expect(try search("陈星河").artistIDs == [credit.id])
+            #expect(try search("chenxinghe", pinyin: false).artistIDs.isEmpty)
+            let expanded = try search("chenxinghe")
+            #expect(expanded.albumIDs == (includeAlbums ? ["album"] : []))
+            #expect(expanded.artistIDs == [credit.id])
+            #expect(try search("Chen Xing He").artistIDs == [credit.id])
+            #expect(try search("cxh").artistIDs == [credit.id])
+            #expect(try search("bn").artistIDs.isEmpty)
+            #expect(artistReads == 1)
+        }
+    }
+
+    @Test("Cancelled pinyin expansion can retry across batches and reuses the warm artist index")
+    func artistPinyinExpansion() throws {
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let store = LibraryCollectionSearchStore(writer: database)
+        func writes() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        }
+        let artists = [Artist(id: "start", name: "陈星河")]
+            + (0..<LibraryScale.importBatchSize).map { Artist(id: "other\($0)", name: "Echo") }
+            + [Artist(id: "end", name: "林沐风")]
+        #expect(try store.search(query: "linmufeng", albums: [], artists: artists, includePinyin: false).artists.isEmpty)
+        var checks = 0
+        let cancelled = try store.search(query: "linmufeng", albums: [], artists: artists, isCancelled: {
+            checks += 1
+            return checks > 10
+        })
+        #expect(cancelled.artists.isEmpty)
+        #expect(try store.search(query: "cxh", albums: [], artists: artists, includePinyin: false).artists.isEmpty)
+        let expanded = try store.search(query: "linmufeng", albums: [], artists: artists)
+        #expect(expanded.artists.map(\.id) == ["end"])
+        let after = try writes()
+        #expect(try store.search(query: "cxh", albums: [], artists: artists).artists.map(\.id) == ["start"])
+        #expect(try store.search(query: "lmf", albums: [], artists: artists, includePinyin: false).artists.map(\.id) == ["end"])
+        #expect(try writes() == after)
+    }
+
+    @Test("Compact artist queries preserve punctuation and work without the album section")
+    func compactArtistSearch() throws {
+        let store = try LibraryCollectionSearchStore.temporary()
+        let rows = try LibraryCollectionSearchStore.temporary()
+        let artists = [Artist(id: "a", name: "JJ Lin"), Artist(id: "b", name: "JJ-Lin")]
+        for query in ["jjlin", "JJ Lin", "jj   lin"] {
+            for semantic in [false, true] {
+                let results = try store.search(query: query, albums: [], artists: artists, semanticArtists: semantic)
+                let ids = try rows.searchRows(
+                    query: query, generation: 1, includeAlbums: false,
+                    albumRows: { _ in Issue.record("Album section disabled"); return [] },
+                    artistRows: { $0 == 0 ? artists.map { .init(id: $0.id, text: $0.name) } : [] },
+                    semanticArtists: semantic
+                )
+                #expect(ids.artistIDs == results.artists.map(\.id))
+                #expect(ids.artistIDs == (semantic && query.contains(" ") ? ["a", "b"] : ["a"]))
+            }
+        }
+    }
+
     static let titles = [
         "灯塔夜", "灯塔夜 ", "晚风", "Moonlight", "moonlight", "Café live", "Cafe\u{301} live", "Other", "dty live",
         "Paper, Salt & Glass", "XY/ZW", "陈试声精选", "Ünïcode", "独立专辑名称", "Ångström", "第一季", "1999", "",
@@ -318,7 +405,7 @@ struct LibraryCollectionSearchStoreTests {
     }
 }
 
-// MARK: - Reference: today's App implementation (actor body, made a class), copied verbatim
+// MARK: - In-memory reference
 
 final class ReferenceCollectionSearchIndex {
     struct Output {
@@ -378,18 +465,19 @@ final class ReferenceCollectionSearchIndex {
             albumIncludesPinyin = includesPinyin
             preparationCount += 1
         }
-        if !Self.sharesStorage(artists, nextArtists) {
+        let artistsChanged = !Self.sharesStorage(artists, nextArtists)
+        if artistsChanged || (includesPinyin && artistText.contains { !$0.includesPinyin && LibrarySearchTextMatcher.containsHan($0.raw) }) {
             var rows: [LibrarySearchTextMatcher.PreparedText] = []
             var postings: [Unicode.Scalar: Set<Int>] = [:]
             for (index, artist) in nextArtists.enumerated() {
-                let row = prepared(artist.name, includesPinyin: false)
+                let row = prepared(artist.name, includesPinyin: includesPinyin && LibrarySearchTextMatcher.containsHan(artist.name))
                 rows.append(row)
                 for character in row.characters { postings[character, default: []].insert(index) }
             }
             artists = nextArtists
             artistText = rows
             artistPostings = postings
-            preparationCount += 1
+            if artistsChanged { preparationCount += 1 }
         }
         if texts.count > max(1_024, 2 * (nextAlbums.count * 2 + nextArtists.count)) {
             var retained = Set(nextAlbums.flatMap { [$0.title, $0.artistName ?? ""] })
@@ -449,7 +537,9 @@ final class ReferenceCollectionSearchIndex {
             let matches = semanticArtists
                 ? text.semantic.contains(semanticQuery) || (words.count > 1 && words.allSatisfy { text.semantic.contains($0) })
                 : text.raw.localizedCaseInsensitiveContains(matcher.rawQuery)
-            return matches ? self.artists[offset] : nil
+            let pinyin = text.includesPinyin && LibrarySearchTextMatcher.containsHan(text.raw)
+                && matcher.requiresPinyinCandidates && (matcher.score(prepared: text) ?? 0) >= 100
+            return matches || pinyin ? self.artists[offset] : nil
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return Output(albums: matchedAlbums, artists: matchedArtists)
     }

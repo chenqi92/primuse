@@ -11,11 +11,55 @@ extension LibraryCatalog {
         isCancelled: @Sendable () -> Bool = { false }
     ) throws {
         replaceGroupingConfiguration(configuration)
-        if try pool.write({ db in try recordGroupingIfCurrent(configuration, in: db) }) {
+        if try pool.write({ db in
+            try recordGroupingIfCurrent(configuration, in: db)
+                || upgradeSingleGrouping(configuration, in: db, isCancelled: isCancelled)
+        }) {
             try reconcileCollectionOnlyKinds()
             return
         }
         try rebuildGrouping(isCancelled: isCancelled)
+    }
+
+    /// 只有专辑推断从 v2 变到 v3 时，按行号分批找出可能误合并的标题。不同歌手被
+    /// 归到同一张专辑，至少有一首歌的署名与专辑不同。整组重判，保留真正的合辑。
+    private func upgradeSingleGrouping(
+        _ configuration: LibraryGroupingConfiguration, in db: Database, isCancelled: () -> Bool
+    ) throws -> Bool {
+        guard configuration.artistNames.albumGroupingVersion == 3,
+              try Self.metaValue(MetaKey.groupingRebuildPhase, in: db) == nil,
+              let stored = try Self.metaValue(MetaKey.groupingFingerprint, in: db),
+              try Self.acceptedGroupingFingerprints(for: configuration, in: db, albumGroupingVersion: 2)
+                .contains(stored) else { return false }
+
+        var grouping = GroupingMaintenance(db: db, configuration: configuration)
+        let sources = try grouping.allSources()
+        let candidates = try db.cachedStatement(sql: """
+            SELECT s.rowid, s.titleHash, s.title, s.albumTitle
+              FROM song s JOIN album a ON a.key = s.effectiveAlbumRef
+             WHERE s.rowid > ? AND s.titleHash IS NOT NULL AND s.artistName IS NOT a.artistName
+             ORDER BY s.rowid LIMIT ?
+            """)
+        var after: Int64 = 0
+        while true {
+            if isCancelled() { throw LibraryCatalogError.cancelled }
+            let rows = try Row.fetchAll(candidates, arguments: [after, LibraryScale.importBatchSize])
+            guard let last = rows.last else { break }
+            after = last[0]
+            var titles = Set<Int64>()
+            for row in rows where AlbumArtistInferencePolicy.matchesSingleTitle(row[2], albumTitle: row[3]) {
+                titles.insert(row[1])
+            }
+            for hash in titles.sorted() {
+                if isCancelled() { throw LibraryCatalogError.cancelled }
+                let tracks = try grouping.fetchGroupingRows(where: "s.titleHash = ?", arguments: [hash])
+                try grouping.applyAlbumIdentities(to: tracks, sources: sources, upgradingSingles: true)
+            }
+            try grouping.flush()
+        }
+        try Self.setMeta(MetaKey.groupingFingerprint, configuration.fingerprint, in: db)
+        if grouping.work.rowsWritten > 0 { try Self.bumpRevision(in: db) }
+        return true
     }
 
     /// 目录里的分组正是按这份输入建的(指纹认得、没有做到一半的整库重建)时,把它记成当前输入并返回 true;

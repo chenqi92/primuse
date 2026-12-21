@@ -2,6 +2,29 @@ import Foundation
 import GRDB
 
 extension LibraryCatalog {
+    /// 「单曲与 EP」在目录统计里共用一位。只读这位艺人这一排的可见歌曲标签，
+    /// 沿实际专辑归属查，避免用同名、不同版本或已停用来源的标签做判断。
+    public func artistShortReleases(_ albums: [Album]) throws -> ArtistShortReleases {
+        guard albums.count > 1 else { return ArtistShortReleases() }
+        let admitted = albums.prefix(LibraryScaleGuard.admitMaterialization(count: albums.count))
+        return try reader.read { db in
+            var tags: [String: Set<ArtistShortReleases.Filter>] = [:]
+            for ids in Self.chunks(of: admitted.map(\.id)) {
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT a.id, s.extra FROM album a CROSS JOIN song s ON s.effectiveAlbumRef = a.key
+                     WHERE a.id IN (\(Self.placeholders(ids.count)))
+                       AND s.kind = 0 AND s.sourceKey IN (\(Self.enabledSourcesSQL)) AND s.extra IS NOT NULL
+                    """, arguments: StatementArguments(Array(ids)))
+                while let row = try rows.next() {
+                    guard let type = try LibraryCatalogSongCodec.decodeReleaseType(extraBlob: row.dataNoCopy(atIndex: 1))
+                    else { continue }
+                    tags[row[0], default: []].formUnion(AlbumReleaseClassification.shortReleases(in: type, isTitle: false))
+                }
+            }
+            return ArtistShortReleases(albums: Array(admitted), explicit: tags)
+        }
+    }
+
     /// 资料库「发行日期」页的键与分段(U10),与内存里的 `ReleaseDateBrowseLayoutBuilder.layout(albums: visibleAlbums, …)`
     /// 同序、同分组:专辑先按专辑墙的「按艺术家」排(同 `albumBrowseKeys(order: .artist)` 那一条语句),再按像样的发行年份
     /// 稳定分桶,年份从新到旧,没有像样年份的最后。分段一年一段,段名是年份的 id(「year-1999」「year-unknown」),

@@ -23,15 +23,15 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
     }
 
     /// 记进 meta 的指纹:下次打开时比对,决定要不要整库重建。「仅歌单」的歌不算在里面:它们变了只按 id 改那几行
-    /// (`reconcileCollectionOnlyKinds`),不整库重建。没有仅歌单的歌时与 1.15.1 及以前记的指纹相同。
+    /// (`reconcileCollectionOnlyKinds`),不整库重建。
     var fingerprint: String { fingerprint(collectionOnlySongIDs: []) }
 
-    /// 1.15.1 及以前的指纹(把这份仅歌单 id 也算进去)。目录里记的是它、其余输入都一样时,照当前输入认,不整库重建。
-    func legacyFingerprint(collectionOnlySongIDs: Set<String>) -> String {
-        fingerprint(collectionOnlySongIDs: collectionOnlySongIDs)
+    /// 1.15.1 及以前把仅歌单 id 也算进指纹。用同一版专辑规则比较，才可跳过重建。
+    func legacyFingerprint(collectionOnlySongIDs: Set<String>, albumGroupingVersion: Int? = nil) -> String {
+        fingerprint(collectionOnlySongIDs: collectionOnlySongIDs, albumGroupingVersion: albumGroupingVersion)
     }
 
-    private func fingerprint(collectionOnlySongIDs: Set<String>) -> String {
+    private func fingerprint(collectionOnlySongIDs: Set<String>, albumGroupingVersion: Int? = nil) -> String {
         var text = ""
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -53,7 +53,8 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
         if classification.separatesAmbient, !classification.ambientRules.isEmpty {
             text += "\u{1}ambientRules:\(classification.ambientRules.fingerprint)"
         }
-        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2\u{1}structuredArtists:v1"
+        let version = albumGroupingVersion ?? artistNames.albumGroupingVersion
+        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v\(version)\u{1}structuredArtists:v1"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

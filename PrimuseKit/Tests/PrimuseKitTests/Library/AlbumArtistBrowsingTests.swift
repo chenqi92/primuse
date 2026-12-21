@@ -233,6 +233,60 @@ struct AlbumArtistBrowsingTests {
         #expect(none.isEmpty)
     }
 
+    @Test("Artist releases compare known dates first and break ties independently of scan order")
+    func artistReleasePrecisionAndTies() throws {
+        let albums = [
+            Album(id: "june", title: "Album 1", artistID: "A", year: 2000),
+            Album(id: "dec", title: "Album 2", artistID: "A", year: 200012),
+            Album(id: "b", title: "Same", artistID: "A", year: 20001209, version: "B"),
+            Album(id: "a", title: "Same", artistID: "A", year: 20001209, version: "A"),
+            Album(id: "day", title: "Late", artistID: "A", year: 20001219),
+            Album(id: "year", title: "A", artistID: "A", year: 2000),
+            Album(id: "prior", title: "Older", artistID: "A", year: 19991231),
+            Album(id: "unknown", title: "Newest in library", artistID: "A"),
+        ]
+        let dates = ["june": try #require(ArtistReleaseDate(year: 2000, month: 6))]
+        let expected = ["day", "a", "b", "dec", "june", "year", "prior", "unknown"]
+        for input in [albums, Array(albums.reversed())] {
+            let partition = ArtistAlbumShelfPolicy.partition(
+                albums: input, artistID: "A", displayName: "A", songAlbumIDs: [], isCredited: { _ in false }
+            )
+            #expect(partition.releases.first?.id == "day")
+            let ordered = input.sorted { ArtistAlbumShelfPolicy.precedes($0, $1, dates: dates) }
+            #expect(ordered.map(\.id) == expected)
+        }
+        #expect(ArtistReleaseDate(tag: 2000)?.text == "2000")
+        #expect(ArtistReleaseDate(tag: 200002)?.text == "2000-02")
+        #expect(ArtistReleaseDate(tag: 20000229)?.text == "2000-02-29")
+        for invalid in [0, -1, 200013, 20000431, 19000229, 20010229, 20000600] {
+            #expect(ArtistReleaseDate(tag: invalid) == nil)
+        }
+    }
+
+    @Test("Short release filters preserve shelf order, ambiguous manual choices and overlapping live releases")
+    func artistShortReleaseFilters() {
+        let items = [
+            Album(id: "manual", title: "Steps", songCount: 1),
+            Album(id: "live", title: "Reprise - EP", songCount: 1),
+            Album(id: "tag", title: "Other - EP", songCount: 5),
+            Album(id: "single", title: "Morning (Single)", songCount: 3),
+            Album(id: "ep", title: "远岸迷你专辑", songCount: 3),
+        ]
+        let shelves = ArtistAlbumShelfPolicy.releaseShelves(items) {
+            $0.id == "live" ? [.singleEP, .live] : [.singleEP]
+        }
+        #expect(shelves.map(\.category) == [.singleEP, .live])
+        #expect(shelves.last?.albums.map(\.id) == ["live"])
+        let selection = ArtistShortReleases(albums: items, explicit: ["tag": [.single]])
+        #expect(selection.filters == [.all, .single, .ep])
+        #expect(selection.albums(items, showing: .all) == items)
+        #expect(selection.albums(items, showing: .single).map(\.id) == ["tag", "single"])
+        #expect(selection.albums(items, showing: .ep).map(\.id) == ["live", "ep"])
+        let shorter = ArtistShortReleases(albums: [items[1], items[4]])
+        #expect(shorter.filters == [.all])
+        #expect(shorter.albums([items[1], items[4]], showing: .single).count == 2)
+    }
+
     @Test("#470: structured multi-album-artist collaborations appear under Albums for every album artist while guests stay in Appears on")
     func structuredMultiAlbumArtistsAssignToEveryCreditedArtist() throws {
         let songs = [

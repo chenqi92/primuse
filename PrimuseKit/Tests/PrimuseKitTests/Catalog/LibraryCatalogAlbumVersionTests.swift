@@ -29,6 +29,32 @@ struct LibraryCatalogAlbumVersionTests {
             .sorted()
     }
 
+    @Test("Artist short releases read visible type tags by effective album and preserve same-name versions")
+    func shortReleasesByVersion() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var single = Self.song("a", album: "Harbor - EP")
+        single.contentMetadata = SongContentMetadata(releaseType: "Single; Live")
+        var ep = Self.song("b", album: "Harbor - EP", version: "Studio")
+        ep.contentMetadata?.releaseType = "EP"
+        var hidden = Self.song("c", album: "Harbor - EP")
+        hidden.sourceID = "cloud"
+        hidden.contentMetadata = SongContentMetadata(releaseType: "EP")
+        let byTitle = Self.song("d", album: "Wind - Single")
+        try catalog.apply(upserts: [single, ep, hidden, byTitle])
+        try catalog.setSourceEnabled(false, sourceID: "cloud")
+        let revision = try catalog.groupingGeneration()
+        let identifiers = try [ep, single, byTitle].map { song in try #require(song.albumID) }
+        let albums = try catalog.albums(visibleIDs: identifiers)
+        #expect(albums.map(\.id) == identifiers)
+        let selection = try catalog.artistShortReleases(albums)
+        #expect(selection.filters == [.all, .single, .ep])
+        #expect(selection.albums(albums, showing: .single).map(\.id) == Array(identifiers.dropFirst()))
+        #expect(selection.albums(albums, showing: .ep).map(\.id) == [identifiers[0]])
+        #expect(try catalog.groupingGeneration() == revision)
+        #expect(try catalog.albums(visibleIDs: identifiers) == albums)
+    }
+
     @Test("Same title and album artist: one album per version; case and whitespace variants stay together")
     func versionsSplitAlbums() throws {
         let temporary = try TemporaryCatalog()
