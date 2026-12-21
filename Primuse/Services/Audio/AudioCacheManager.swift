@@ -288,7 +288,7 @@ enum AutomaticOfflineSongPolicy {
     }
 }
 
-struct AutomaticOfflineJobSongSnapshot: Codable, Sendable {
+struct AutomaticOfflineJobSongSnapshot: Codable, Equatable, Sendable {
     let id: String
     let title: String
     let fileFormat: AudioFormat
@@ -2090,8 +2090,8 @@ actor AudioCacheManager {
     }
 }
 
-private actor AlwaysDownloadWorker {
-    private struct Job: Codable, Sendable {
+struct AutomaticOfflineJournal: Codable, Equatable, Sendable {
+    struct Job: Codable, Equatable, Sendable {
         var song: AutomaticOfflineJobSongSnapshot
         var playlistIDs: Set<String>
         var contentSignature: String
@@ -2105,35 +2105,29 @@ private actor AlwaysDownloadWorker {
         var refreshPrepared: Bool? = nil
     }
 
-    private struct Journal: Codable, Sendable {
-        var jobs: [String: Job] = [:]
-        var completedSignatures: [String: String] = [:]
-        /// Optional keeps journals written by the first queue schema
-        /// decodable. This records the provenance of complete and partial
-        /// automatic transfers even while their playlist is disabled.
-        var lastKnownSignatures: [String: String]? = nil
-        /// Tags a source-wide retry deadline with the identity that created it,
-        /// so changing account/endpoint clears stale cooldown. This is not file
-        /// provenance; only the artifact maps below can authorize adoption.
-        var sourceIdentitySignatures: [String: String]? = nil
-        /// Provenance is earned only by a successful transfer of this exact
-        /// physical artifact. A successful song must never make every file in
-        /// the source/account namespace trustworthy.
-        var artifactProvenanceSignatures: [String: String]? = nil
-        /// Kept separately so a content revision from the same trusted account
-        /// can preserve its old playable bytes while an account/endpoint
-        /// switch must discard them before transfer.
-        var artifactSourceIdentitySignatures: [String: String]? = nil
-        /// A terminal login failure applies to the source, not one song. New
-        /// jobs inherit this durable cooldown instead of retrying credentials
-        /// once per playlist member.
-        var sourceRetryAfter: [String: Date]? = nil
-        /// Deltas at or below this sequence are already represented in this
-        /// full snapshot. Replaying an old append log after an atomic snapshot
-        /// write is therefore idempotent even if truncation was interrupted.
-        var lastAppliedDeltaSequence: UInt64? = nil
-    }
+    var jobs: [String: Job] = [:]
+    var completedSignatures: [String: String] = [:]
+    /// Optional for legacy queues. Retain provenance even while a playlist is disabled.
+    var lastKnownSignatures: [String: String]?
+    /// An endpoint change clears cooldown. Only the artifact maps authorize adoption.
+    var sourceIdentitySignatures: [String: String]?
+    /// Provenance requires a successful transfer of this exact physical artifact.
+    var artifactProvenanceSignatures: [String: String]?
+    /// A revision from the same trusted account can keep its playable bytes
+    /// while an account/endpoint switch must discard them before transfer.
+    var artifactSourceIdentitySignatures: [String: String]?
+    /// New jobs inherit a source-wide cooldown after terminal login failure.
+    var sourceRetryAfter: [String: Date]?
+    /// Skip these deltas on replay if truncation was interrupted.
+    var lastAppliedDeltaSequence: UInt64?
 
+    func needsSnapshot(after previous: Self, alreadyDirty: Bool) -> Bool {
+        alreadyDirty || self != previous
+    }
+}
+
+private actor AlwaysDownloadWorker {
+    private typealias Job = AutomaticOfflineJournal.Job
     private struct JournalDelta: Codable, Sendable {
         enum Kind: String, Codable, Sendable {
             case jobUpdate
@@ -2172,7 +2166,7 @@ private actor AlwaysDownloadWorker {
     private let sourceManager: SourceManager
     private let player: AudioPlayerService
     private let journalURL: URL
-    private var journal = Journal()
+    private var journal = AutomaticOfflineJournal()
     private var desiredBySongID: [String: AlwaysDownloadDesiredSong] = [:]
     // crash-pattern: allow song-id-collection-property offline download artifact to song IDs for explicitly pinned offline collections
     private var desiredSongIDsByArtifact: [String: [String]] = [:]
@@ -2364,6 +2358,9 @@ private actor AlwaysDownloadWorker {
         let stillMissingSongIDs = missingSongIDs.subtracting(songsCompletedDuringReplacement)
         desiredBySongID = nextDesired
         desiredSongIDsByArtifact = nextDesiredSongIDsByArtifact
+        // Compare only the synchronous reconciliation. Transfers may have
+        // persisted deltas during the awaits above, and JSON order can vary.
+        let previousJournal = journal
         var knownSignatures = journal.lastKnownSignatures ?? [:]
         for (songID, job) in journal.jobs
         where (job.refreshDisposition ?? (job.forceRedownload ? .discardUntrusted : .none)) == .none {
@@ -2474,7 +2471,9 @@ private actor AlwaysDownloadWorker {
         }
         journal.sourceIdentitySignatures = sourceIdentities
         journal.sourceRetryAfter = sourceRetryAfter
-        hasUnpersistedJournalChanges = true
+        hasUnpersistedJournalChanges = journal.needsSnapshot(
+            after: previousJournal, alreadyDirty: hasUnpersistedJournalChanges
+        )
         let preservingArtifactPaths = Set(journal.jobs.compactMap { songID, job -> String? in
             let disposition = job.refreshDisposition ?? (job.forceRedownload ? .discardUntrusted : .none)
             guard disposition == .preserveExisting else { return nil }
@@ -3025,7 +3024,7 @@ private actor AlwaysDownloadWorker {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let loadedData = try? Data(contentsOf: journalURL)
-        if let loadedData, let decoded = try? decoder.decode(Journal.self, from: loadedData) {
+        if let loadedData, let decoded = try? decoder.decode(AutomaticOfflineJournal.self, from: loadedData) {
             journal = decoded
             lastPersistedJournalData = loadedData
         }

@@ -33,6 +33,51 @@ final class OfflineDownloadStoreTests: XCTestCase {
         return (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
     }
 
+    func testOfflineJournalIgnoresOrderingWhenRebuildingTheSameQueue() throws {
+        let persisted = """
+        {
+          "jobs": {"a": {
+            "song": {"id":"a","title":"Example","fileFormat":"mp3","filePath":"a.mp3","sourceID":"s","fileSize":128},
+            "playlistIDs":["first","second"],"contentSignature":"v1","forceRedownload":false,
+            "attemptCount":1,"nextAttemptAt":"2026-01-01T00:01:00Z","enqueuedAt":"2026-01-01T00:00:00Z"
+          }},
+          "completedSignatures":{"b":"v2","c":"v3"}
+        }
+        """
+        let reordered = persisted
+            .replacingOccurrences(of: #""first","second""#, with: #""second","first""#)
+            .replacingOccurrences(of: #""b":"v2","c":"v3""#, with: #""c":"v3","b":"v2""#)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let original = try decoder.decode(AutomaticOfflineJournal.self, from: Data(persisted.utf8))
+        var rebuilt = try decoder.decode(AutomaticOfflineJournal.self, from: Data(reordered.utf8))
+        XCTAssertNotEqual(persisted, reordered)
+        XCTAssertFalse(rebuilt.needsSnapshot(after: original, alreadyDirty: false))
+        XCTAssertTrue(rebuilt.needsSnapshot(after: original, alreadyDirty: true))
+
+        rebuilt.jobs["a"]?.playlistIDs.remove("second")
+        XCTAssertTrue(rebuilt.needsSnapshot(after: original, alreadyDirty: false))
+        rebuilt = original
+        rebuilt.jobs["a"]?.nextAttemptAt.addTimeInterval(60)
+        XCTAssertTrue(rebuilt.needsSnapshot(after: original, alreadyDirty: false))
+    }
+
+    func testOfflineJournalTracksChangesOutsideThePendingQueue() {
+        let original = AutomaticOfflineJournal(completedSignatures: ["a": "v1"])
+        var changed = original
+        changed.completedSignatures["a"] = "v2"
+        XCTAssertTrue(changed.needsSnapshot(after: original, alreadyDirty: false))
+        changed = original
+        changed.artifactSourceIdentitySignatures = ["a.mp3": "new-owner"]
+        XCTAssertTrue(changed.needsSnapshot(after: original, alreadyDirty: false))
+        changed = original
+        changed.sourceRetryAfter = ["s": Date(timeIntervalSince1970: 120)]
+        XCTAssertTrue(changed.needsSnapshot(after: original, alreadyDirty: false))
+        changed = original
+        changed.lastAppliedDeltaSequence = 1
+        XCTAssertTrue(changed.needsSnapshot(after: original, alreadyDirty: false))
+    }
+
     func testCachedPlaybackProtectionDoesNotWaitForBusyCacheActor() async throws {
         let fixture = try makeFixture()
         let entered = expectation(description: "Cache maintenance is busy")
