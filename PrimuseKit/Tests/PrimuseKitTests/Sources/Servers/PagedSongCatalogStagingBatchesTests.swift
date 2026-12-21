@@ -219,6 +219,25 @@ struct PagedSongCatalogStagingBatchesTests {
         #expect(noRewrite.reachedEnd)
     }
 
+    @Test("A difference inside the content box names the field that differs")
+    func contentMetadataDifferenceNamesTheInnerField() {
+        let base = Song(id: "s", title: "Song", fileFormat: .flac, filePath: "/songs/s.flac", sourceID: "source")
+        var credited = base
+        credited.contentMetadata = SongContentMetadata(
+            releaseType: "album", artistCredits: [TrackArtistCredit(name: "Guest", role: "Featuring")]
+        )
+        var serverOnly = base
+        serverOnly.contentMetadata = SongContentMetadata(releaseType: "album")
+        let fields = PagedSongCatalogFieldDifferences.differingFields(credited, serverOnly)
+        #expect(fields.contains("contentMetadata"))
+        #expect(fields.contains("contentMetadata.artistCredits"))
+        #expect(!fields.contains("contentMetadata.releaseType"))
+        // 一边根本没有内容信息:那一边有的子字段都算不同。
+        let none = PagedSongCatalogFieldDifferences.differingFields(credited, base)
+        #expect(none.contains("contentMetadata.releaseType"))
+        #expect(PagedSongCatalogFieldDifferences.differingFields(base, base).isEmpty)
+    }
+
     @Test("The deletion plan over a missing set equals the plan over two whole sets")
     func planOverMissingEqualsPlanOverSets() {
         let existing = Set((0..<200).map { "song-\($0)" })

@@ -41,7 +41,7 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         if organizesByLibrary { try await prepareLibraryScope(refreshing: true) }
         let feed = await navidromeChangeFeed(since: marker.modifiedSince)
         try Task.checkCancellation()
-        guard feed?.isTruncated != true else { throw PagedSongCatalogError.unavailable }
+        guard feed?.isTruncated != true else { throw ledgerFallback("change feed truncated") }
         let serverCount = SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision)
         let missing = feed?.missingSongIDs ?? []
         let hinted = feed?.changedAlbumIDs ?? []
@@ -66,14 +66,18 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
             guard let listing = try await ledgerAlbumListing(
                 ledger: ledger, generation: check, committed: generation, serverCount: serverCount,
                 comparing: true, hinted: targets
-            ) else { throw PagedSongCatalogError.unavailable }
+            ) else { throw ledgerFallback("album listing incomplete") }
             let budget = min(Self.maxDeltaAlbums, SubsonicAlbumLedgerPlanner.refetchBudget(albumCount: listing.count))
-            guard listing.signatures.count <= budget else { throw PagedSongCatalogError.unavailable }
+            guard listing.signatures.count <= budget else {
+                throw ledgerFallback("\(listing.signatures.count) of \(listing.count) album(s) changed, over the budget of \(budget)")
+            }
             let vanished = try await Task.detached(priority: .utility) {
                 try ledger.vanishedAlbums(sourceID: sourceID, generation: check, limit: budget + 1)
             }.value
             let affected = Set(listing.signatures.keys).union(vanished).union(targets)
-            guard affected.count <= budget else { throw PagedSongCatalogError.unavailable }
+            guard affected.count <= budget else {
+                throw ledgerFallback("\(affected.count) album(s) to refetch, over the budget of \(budget)")
+            }
             result = try await ledgerDelta(
                 ledger: ledger, base: base, affected: affected.sorted(), missing: missing,
                 listing: listing, progress: progress
@@ -137,6 +141,12 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
             ),
             verifiedDeletedSongIDs: deleted
         )
+    }
+
+    /// 这一轮按专辑增量做不了、交回完整走查;记一行原因(真机诊断里要看得出为什么又整库走了一遍)。
+    private func ledgerFallback(_ reason: String) -> PagedSongCatalogError {
+        plog("↷ Subsonic album ledger source=\(sourceID.prefix(8)): \(reason); walking the catalogue")
+        return .unavailable
     }
 
     private struct LedgerDelta {

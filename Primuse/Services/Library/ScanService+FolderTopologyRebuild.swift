@@ -103,6 +103,8 @@ extension ScanService {
                           self.syncStates[sourceID]?.scanEpoch == state?.scanEpoch,
                           self.syncStates[sourceID]?.lastSuccessfulSyncAt == state?.lastSuccessfulSyncAt,
                           self.syncStates[sourceID]?.index.count == state?.index.count else { continue }
+                    // 这条重建是整库走查(`.deep`),大曲库上要很久:真机诊断里要看得出是它在启动后自己开的扫描。
+                    plog("🗂️ \(source.name): folder topology missing (state=\(state == nil ? "none" : "rootless")); rebuilding with a complete walk")
                     launchMode = .deep
                 }
                 guard !Task.isCancelled,

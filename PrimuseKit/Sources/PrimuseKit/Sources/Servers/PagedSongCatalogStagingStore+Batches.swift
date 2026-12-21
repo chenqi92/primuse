@@ -107,9 +107,20 @@ public final class PagedSongCatalogFieldDifferences: @unchecked Sendable {
     /// 反射只看得到盒子,所以走编码。每首歌编码一次,只在调试计数里用,而且只对前 `fieldSampleLimit` 行做。
     static func differingFields(_ left: Song, _ right: Song) -> [String] {
         guard let leftValues = fieldValues(left), let rightValues = fieldValues(right) else { return ["(unreadable)"] }
-        return Set(leftValues.keys).union(rightValues.keys)
-            .filter { leftValues[$0] != rightValues[$0] }
-            .sorted()
+        var names: [String] = []
+        for key in Set(leftValues.keys).union(rightValues.keys) where leftValues[key] != rightValues[key] {
+            names.append(key)
+            // 装在盒子里的字段(内容信息等)再分一层:真机上整页都是「contentMetadata 不同」时,
+            // 要知道差在署名、发行类型、版本还是别的,才分得清是哪一路写进来的。
+            let leftBox = leftValues[key] as? [String: NSObject]
+            let rightBox = rightValues[key] as? [String: NSObject]
+            guard leftBox != nil || rightBox != nil else { continue }
+            for subKey in Set((leftBox ?? [:]).keys).union((rightBox ?? [:]).keys)
+            where leftBox?[subKey] != rightBox?[subKey] {
+                names.append("\(key).\(subKey)")
+            }
+        }
+        return names.sorted()
     }
 
     private static func fieldValues(_ song: Song) -> [String: NSObject]? {

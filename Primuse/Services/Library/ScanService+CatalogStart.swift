@@ -454,9 +454,12 @@ extension ScanService {
             return stagedPageSongs.filter { !library.matchesStoredSong($0) }
         }
         var changed: [Song] = []
-        // 诊断(正式构建也记,只有字段名与计数):每个进程前两页里「有变化」的行差在哪些字段。真机上完整扫描时
-        // 每页两千首每轮全算有变化,一批批提交把整库的修订号一直往前推,要知道是哪一列。
-        let differences = Self.pagedPreviewWhyChangedPagesLeft > 0 ? PagedSongCatalogFieldDifferences() : nil
+        // 诊断(正式构建也记,只有字段名与计数):每个源在这个进程里头一页「有变化」的行差在哪些字段。真机上完整扫描时
+        // 每页两千首每轮全算有变化,一批批提交把整库的修订号一直往前推,要知道是哪一列。按源记:几个源接连走查时,
+        // 头两个小源不会把后面大库的那一行占掉。
+        let sourceKey = stagedPageSongs[0].sourceID
+        let differences = Self.pagedPreviewWhyChangedSources.count < Self.pagedPreviewWhyChangedSourceLimit
+            && !Self.pagedPreviewWhyChangedSources.contains(sourceKey) ? PagedSongCatalogFieldDifferences() : nil
         for (staged, stored) in zip(stagedPageSongs, storedList) {
             guard let stored else {
                 changed.append(staged)
@@ -480,14 +483,16 @@ extension ScanService {
             }
         }
         if let differences, !changed.isEmpty {
-            Self.pagedPreviewWhyChangedPagesLeft -= 1
-            plog("🔬 Paged preview why-changed page=\(stagedPageSongs.count) changed=\(changed.count) \(differences.summary())")
+            Self.pagedPreviewWhyChangedSources.insert(sourceKey)
+            plog("🔬 Paged preview why-changed source=\(LogRedactionPolicy.digest(sourceKey)) page=\(stagedPageSongs.count) "
+                 + "changed=\(changed.count) \(differences.summary(topFields: 12))")
         }
         return changed
     }
 
-    /// 这个进程里还要给几页记差在哪些字段(只记开头几页,一页一行)。
-    static var pagedPreviewWhyChangedPagesLeft = 2
+    /// 这个进程里已经记过「差在哪些字段」的源(每个源只记头一页,一页一行)。
+    static var pagedPreviewWhyChangedSources: Set<String> = []
+    static let pagedPreviewWhyChangedSourceLimit = 8
 
     /// 分页曲库提交前等目录安定下来的耐心。
     nonisolated static let pagedCommitCatalogPatience: Duration = .seconds(90)
