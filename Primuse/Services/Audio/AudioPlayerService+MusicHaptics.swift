@@ -6,11 +6,13 @@ extension AudioPlayerService {
     /// True when current playback runs through the local PCM effects graph and can drive Music Haptics.
     /// Audiobooks and podcasts never do: the spoken-word flag covers books and podcasts from the
     /// library, and a subscribed podcast episode stays excluded even if its classification says music.
+    /// Ambient sounds (rain, white noise) don't either: they have no beat to follow, only a steady buzz.
     var canRunMusicHaptics: Bool {
         #if os(iOS)
         isPlaying
             && !isLoading
             && !currentItemIsSpokenWord
+            && !currentItemIsAmbient
             && !PodcastPlaybackSong.isEpisode(currentSong)
             && !isAppleMusicMode
             && !isCastingMode
@@ -65,6 +67,7 @@ extension AudioPlayerService {
             _ = currentSong?.genre
             // Changing the classification need not change the track or its genre.
             _ = currentItemIsSpokenWord
+            _ = currentItemIsAmbient
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

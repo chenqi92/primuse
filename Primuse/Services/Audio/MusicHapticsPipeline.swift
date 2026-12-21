@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import Darwin
 import Dispatch
 import Foundation
 import PrimuseKit
@@ -10,6 +11,12 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
     struct State: Sendable {
         let written: Int64
         let endHostSeconds: TimeInterval
+        /// Batches the tap has written since the ring was made; `reset()` keeps counting.
+        let batchCount: UInt64
+        /// Frames in the newest batch.
+        let latestBatchFrames: Int
+        /// `mach_absolute_time()` when the newest batch reached the tap.
+        let latestArrivalHostTime: UInt64
     }
 
     let capacity: Int
@@ -19,6 +26,9 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private var written: Int64 = 0
     private var endHostSeconds: TimeInterval = 0
+    private var batchCount: UInt64 = 0
+    private var latestBatchFrames = 0
+    private var latestArrivalHostTime: UInt64 = 0
 
     init(capacityPowerOfTwo exponent: Int = 16) {
         capacity = 1 << max(exponent, 10)
@@ -39,6 +49,7 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
         stride: Int,
         isInterleaved: Bool,
         startHostSeconds: TimeInterval,
+        arrivalHostTime: UInt64,
         sampleRate: Double
     ) {
         guard frameCount > 0, channelCount > 0, stride > 0, lock.try() else { return }
@@ -79,6 +90,9 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
         if sampleRate.isFinite, sampleRate > 0 {
             endHostSeconds = startHostSeconds + Double(frameCount) / sampleRate
         }
+        batchCount &+= 1
+        latestBatchFrames = frameCount
+        latestArrivalHostTime = arrivalHostTime
         lock.unlock()
         semaphore.signal()
     }
@@ -94,7 +108,13 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
     func state() -> State {
         lock.lock()
         defer { lock.unlock() }
-        return State(written: written, endHostSeconds: endHostSeconds)
+        return State(
+            written: written,
+            endHostSeconds: endHostSeconds,
+            batchCount: batchCount,
+            latestBatchFrames: latestBatchFrames,
+            latestArrivalHostTime: latestArrivalHostTime
+        )
     }
 
     func copyWindow(endingAt end: Int64, count: Int, into destination: UnsafeMutablePointer<Float>) {
@@ -128,6 +148,10 @@ final class MusicHapticsAudioRing: @unchecked Sendable {
 }
 
 /// Dedicated high-priority worker thread processing 10 ms causal HPSS hops immediately on tap arrival.
+///
+/// Every hop of a tap batch is analyzed and scheduled by `MusicHapticsHopScheduler`: the tap hands
+/// over about 100 ms at a time, so the hops are spread back out at their 10 ms spacing on the
+/// haptic engine's clock instead of being played together.
 final class MusicHapticsAnalysisWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.primuse.music-haptics.analysis", qos: .userInitiated)
     private let ring: MusicHapticsAudioRing
@@ -137,6 +161,8 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
     private let sampleRate: Double
     private let generation: UInt64
     private let actuationLeadSeconds: TimeInterval
+    /// Tap buffer size the pipeline asked for, for the cadence log line.
+    private let requestedTapFrames: Int
     private let stateLock = NSLock()
     private var cancelled = false
 
@@ -147,7 +173,8 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
         neuralPredictor: MusicHapticsNeuralPredictor,
         sampleRate: Double,
         generation: UInt64,
-        actuationLeadSeconds: TimeInterval
+        actuationLeadSeconds: TimeInterval,
+        requestedTapFrames: Int
     ) {
         self.ring = ring
         self.runtimeBox = runtimeBox
@@ -156,6 +183,7 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
         self.sampleRate = sampleRate
         self.generation = generation
         self.actuationLeadSeconds = actuationLeadSeconds
+        self.requestedTapFrames = requestedTapFrames
     }
 
     var isStopped: Bool {
@@ -181,9 +209,18 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
         let fftSize = MusicHapticsAnalyzer.preferredFFTSize(forSampleRate: sampleRate)
         let analyzer = MusicHapticsAnalyzer(fftSize: fftSize)
         var scratch = Array(repeating: Float(0), count: fftSize)
-        let hopInterval = MusicHapticsMelSpec.hopSeconds // 10 ms crisp phase resolution
-        let hopFrames = Int64(max(128, Int((sampleRate * hopInterval).rounded())))
-        var cursorWritten: Int64 = 0
+        var timing = MusicHapticsHopScheduler.Timing.standard
+        timing.actuationLead = actuationLeadSeconds
+        var hops = MusicHapticsHopScheduler(
+            sampleRate: sampleRate,
+            ringCapacityFrames: ring.capacity,
+            windowFrames: fftSize,
+            timing: timing
+        )
+        // One line per pipeline start shows how the tap really batches; one more if it ever stalls.
+        var cadence = MusicHapticsTapCadence()
+        var loggedCadence = false
+        var loggedStall = false
 
         while !isStopped {
             ring.waitForSamples(timeoutMilliseconds: 40)
@@ -193,7 +230,7 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
             if snapshot.needsReset {
                 analyzer.reset()
                 neuralPredictor.reset()
-                cursorWritten = 0
+                hops.reset()
             }
             if snapshot.switchedMapping {
                 // Drop taps still scheduled by the mapping the listener just left.
@@ -208,22 +245,47 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
 
             let state = ring.state()
             guard state.written > 0 else { continue }
-
-            if cursorWritten == 0 || state.written < cursorWritten {
-                cursorWritten = max(0, state.written - hopFrames)
+            let nowHostSeconds = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            let arrivalHostSeconds: TimeInterval? = state.latestArrivalHostTime > 0
+                ? AVAudioTime.seconds(forHostTime: state.latestArrivalHostTime)
+                : nil
+            if !loggedCadence, let arrivalHostSeconds {
+                cadence.observe(
+                    batchNumber: state.batchCount,
+                    frames: state.latestBatchFrames,
+                    arrivalHostSeconds: arrivalHostSeconds
+                )
             }
-            // Prevent stale queue buildup if CPU briefly stalled (> 80 ms backlog).
-            if state.written - cursorWritten > hopFrames * 8 {
-                cursorWritten = state.written - hopFrames * 2
+            guard let plan = hops.plan(
+                written: state.written,
+                endHostSeconds: state.endHostSeconds,
+                arrivalHostSeconds: arrivalHostSeconds,
+                nowHostSeconds: nowHostSeconds,
+                outputDelay: snapshot.audioOutputDelay
+            ) else { continue }
+            if !loggedCadence, cadence.isComplete {
+                loggedCadence = true
+                plog(cadence.summary(
+                    sampleRate: sampleRate,
+                    requestedFrames: requestedTapFrames,
+                    plan: plan,
+                    outputDelay: snapshot.audioOutputDelay
+                ))
+            }
+            if plan.droppedHopCount > 0, !loggedStall {
+                loggedStall = true
+                plog("MusicHaptics: analysis stalled, skipped \(plan.droppedHopCount) hops and resumed with the newest \(plan.hopCount)")
             }
 
-            while cursorWritten + hopFrames <= state.written && !isStopped {
-                cursorWritten += hopFrames
-                let renderHostSeconds = state.endHostSeconds - Double(state.written - cursorWritten) / sampleRate
+            let submitsToNeuralModel = usesNeuralGuidance && MusicHapticsNeuralPredictor.isAvailable
+            for index in 0..<plan.hopCount {
+                if isStopped { break }
+                let hopEnd = plan.hopEnd(at: index)
+                let renderHostSeconds = plan.renderHostSeconds(at: index)
 
                 scratch.withUnsafeMutableBufferPointer { buf in
                     guard let base = buf.baseAddress else { return }
-                    ring.copyWindow(endingAt: cursorWritten, count: fftSize, into: base)
+                    ring.copyWindow(endingAt: hopEnd, count: fftSize, into: base)
                 }
 
                 let neuralGuidance = usesNeuralGuidance
@@ -233,21 +295,23 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
                     analyzer.analyzeWindow(
                         buf,
                         sampleRate: sampleRate,
-                        deltaTime: hopInterval,
+                        deltaTime: plan.deltaSeconds(at: index),
                         configuration: snapshot.configuration,
                         neuralGuidance: neuralGuidance
                     )
                 }
-                if usesNeuralGuidance, MusicHapticsNeuralPredictor.isAvailable {
+                if submitsToNeuralModel {
                     neuralPredictor.submitWindowIfIdle(hostSeconds: renderHostSeconds) { dest in
                         analyzer.copyNeuralMelWindow(into: dest)
                     }
                 }
 
-                let targetEarHostSeconds = renderHostSeconds + snapshot.audioOutputDelay - actuationLeadSeconds
+                // A hop too late to feel still feeds the analysis, so onsets and envelopes stay
+                // continuous; only its haptics are left out.
+                guard let hapticHostSeconds = plan.hapticHostSeconds(at: index) else { continue }
                 driver.apply(
                     frame: frame,
-                    targetHostSeconds: targetEarHostSeconds,
+                    targetHostSeconds: hapticHostSeconds,
                     generation: generation
                 )
             }

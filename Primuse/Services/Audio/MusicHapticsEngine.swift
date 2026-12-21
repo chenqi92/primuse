@@ -11,8 +11,10 @@ import UIKit
 /// Layered real-time Core Haptics engine driven directly from `AudioEngine` PCM audio (#469).
 ///
 /// - **Event-Driven Low-Latency Tap Pipeline**: Wakes immediately on `AVAudioNode` tap arrival
-///   (instead of sleeping 20 ms), steps in 10 ms causal HPSS hops, and schedules Core Haptics
-///   events onto `CHHapticEngine`'s clock compensated for `AVAudioSession` output latency.
+///   (instead of sleeping 20 ms), steps through every 10 ms causal HPSS hop of each tap batch, and
+///   schedules Core Haptics events onto `CHHapticEngine`'s clock 10 ms apart, delayed by the
+///   `AVAudioSession` output latency or the tap's batching, whichever is longer
+///   (`MusicHapticsHopScheduler`).
 /// - **Layer A (Controlled Harmonic Swell)**: Strictly gated during rhythmic beats for clean
 ///   beat-gap silence, blooming smoothly only on genuine dynamic crescendos / drops or orchestral swells.
 /// - **Layer B (HPSS Rhythmic Accents + Short Decay Bodies)**: Kick, punch, snare, bass attack, and
@@ -130,6 +132,10 @@ extension MusicHapticsEngine {
     /// Mechanical LRA rise latency + Core Haptics IPC lead (~9 ms) subtracted when aligning to ear arrival.
     private static let hapticActuationLeadSeconds: TimeInterval = 0.009
 
+    /// Tap buffer the pipeline asks for. Taps honour only 100–400 ms, so this usually arrives as
+    /// ~100 ms batches; `MusicHapticsHopScheduler` copes with either and the cadence is logged.
+    private static let requestedTapFrames: AVAudioFrameCount = 512
+
     func attach(to audioEngine: AudioEngine) {
         self.audioEngine = audioEngine
         audioEngine.onMusicHapticsLifecycleEvent = { [weak self] event in
@@ -246,8 +252,10 @@ extension MusicHapticsEngine {
             return
         }
 
-        let ring = MusicHapticsAudioRing(capacityPowerOfTwo: 16)
-        guard MusicHapticsTap.install(on: node, bufferSize: 512, format: format, ring: ring) else {
+        let ring = MusicHapticsAudioRing(
+            capacityPowerOfTwo: MusicHapticsHopScheduler.ringCapacityExponent(forSampleRate: format.sampleRate)
+        )
+        guard MusicHapticsTap.install(on: node, bufferSize: Self.requestedTapFrames, format: format, ring: ring) else {
             plog("⚠️ MusicHaptics: failed to install tap on \(type(of: node))")
             return
         }
@@ -282,7 +290,8 @@ extension MusicHapticsEngine {
             neuralPredictor: neuralPredictor,
             sampleRate: sampleRate,
             generation: generation,
-            actuationLeadSeconds: Self.hapticActuationLeadSeconds
+            actuationLeadSeconds: Self.hapticActuationLeadSeconds,
+            requestedTapFrames: Int(Self.requestedTapFrames)
         )
         analysisWorker = worker
         worker.start()
@@ -320,12 +329,19 @@ private enum MusicHapticsTap {
     ) -> Bool {
         var error: NSError?
         return PrimuseInstallNodeTap(node, 0, bufferSize, format, { audioBuffer, when in
+            let arrivalHostTime = mach_absolute_time()
             guard let channels = audioBuffer.floatChannelData else { return }
             let frames = Int(audioBuffer.frameLength)
             guard frames > 0 else { return }
-            let hostTime = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
-            let startHostSeconds = AVAudioTime.seconds(forHostTime: hostTime)
             let sampleRate = audioBuffer.format.sampleRate
+            let startHostSeconds: TimeInterval
+            if when.isHostTimeValid {
+                startHostSeconds = AVAudioTime.seconds(forHostTime: when.hostTime)
+            } else {
+                // Without a render timestamp, the batch's last frame was rendered just before it arrived.
+                let duration = sampleRate > 0 ? Double(frames) / sampleRate : 0
+                startHostSeconds = AVAudioTime.seconds(forHostTime: arrivalHostTime) - duration
+            }
             ring.writeMonoMix(
                 channels: channels,
                 channelCount: Int(audioBuffer.format.channelCount),
@@ -333,6 +349,7 @@ private enum MusicHapticsTap {
                 stride: audioBuffer.stride,
                 isInterleaved: audioBuffer.format.isInterleaved,
                 startHostSeconds: startHostSeconds,
+                arrivalHostTime: arrivalHostTime,
                 sampleRate: sampleRate
             )
         }, &error)

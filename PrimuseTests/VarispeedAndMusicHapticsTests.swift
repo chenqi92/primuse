@@ -300,6 +300,66 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
     }
 
+    // MARK: - Ambient sounds
+
+    /// Rain or white noise has no beat to follow, so Music Haptics stay off while one plays and
+    /// come back with the music after it.
+    func testMusicHapticsStayOffForAmbientSoundsAcrossItemChanges() throws {
+        try XCTSkipUnless(SpokenWordStore.shared.separatesAmbient, "Ambient sounds are filed with music here")
+        let player = makeHapticsPlayer()
+        defer {
+            player.isPlaying = false
+            player.currentSong = nil
+        }
+        let music = hapticsFixture("Willow Pier", genre: "Pop", path: "/Fixtures/Music/Willow Pier.mp3")
+        let rain = hapticsFixture("Slate Roof", genre: "Rain Sounds", path: "/Fixtures/Ambient/Slate Roof.m4a")
+
+        player.currentSong = music
+        player.isPlaying = true
+        XCTAssertFalse(player.currentItemIsAmbient)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+
+        player.currentSong = rain
+        XCTAssertTrue(player.currentItemIsAmbient)
+        XCTAssertFalse(player.currentItemIsSpokenWord)
+        XCTAssertFalse(player.canRunMusicHaptics)
+        XCTAssertFalse(player.musicHapticsEngine.isPlaybackEligible)
+
+        player.currentSong = music
+        XCTAssertFalse(player.currentItemIsAmbient)
+        XCTAssertEqual(player.canRunMusicHaptics, playingMusicIsEligible)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+        XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
+    }
+
+    /// Filing the playing item as an ambient sound, or back as music, turns haptics off and on
+    /// without a track change.
+    func testMusicHapticsFollowAmbientReclassificationWhilePlaying() async throws {
+        let player = makeHapticsPlayer()
+        defer {
+            player.isPlaying = false
+            player.currentSong = nil
+        }
+        player.currentSong = hapticsFixture("Fern Valley", genre: "Pop", path: "/Fixtures/Music/Fern Valley.mp3")
+        player.isPlaying = true
+        await Task.yield()
+        XCTAssertFalse(player.currentItemIsAmbient)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+
+        player.currentItemIsAmbient = true
+        try await settle { !player.musicHapticsEngine.isPlaybackEligible }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertFalse(player.canRunMusicHaptics)
+        XCTAssertFalse(player.musicHapticsEngine.isPlaybackEligible)
+
+        player.currentItemIsAmbient = false
+        try await settle { player.musicHapticsEngine.isPlaybackEligible == playingMusicIsEligible }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.canRunMusicHaptics, playingMusicIsEligible)
+        XCTAssertEqual(player.musicHapticsEngine.isPlaybackEligible, playingMusicIsEligible)
+        XCTAssertTrue(player.playbackSettings.musicHapticsEnabled)
+    }
+
     // MARK: - Classic style
 
     /// Classic is opt-in: the default stays Balanced, and a chosen Classic survives a relaunch

@@ -499,3 +499,344 @@ public struct MusicHapticsFrame: Equatable, Sendable {
         self.neuralGuidanceActive = neuralGuidanceActive
     }
 }
+
+// MARK: - Tap batches and hop scheduling
+
+/// Walks Music Haptics through every 10 ms analysis hop of the audio an `AVAudioNode` tap hands
+/// over, and decides when each hop's haptics play.
+///
+/// A tap delivers audio in batches. Apple honours tap buffer sizes only within 100–400 ms, so the
+/// 512 frames the pipeline asks for still arrive as one batch of about 100 ms (4,800 frames at
+/// 48 kHz) every 100 ms. When a batch arrives, its oldest hop was rendered about 100 ms earlier,
+/// longer than the built-in speaker takes to play it.
+///
+/// Every hop of a batch is analyzed, and all hops of one wake-up share a single offset from render
+/// time to haptic time, so the haptics keep the music's 10 ms spacing:
+///
+///     haptic time = render time + max(output delay, tap lag + margins) - actuation lead
+///
+/// The trade-off: on slow outputs (Bluetooth, about 150–300 ms) the output delay wins and the
+/// haptics land with the sound. On the speaker and wired headphones the tap lag wins, and every
+/// haptic is felt about one batch after its sound (roughly 80–100 ms) at a steady delay; the
+/// original 20 ms pipeline of builds 139–142 ran about one batch late as well. Firing the late
+/// hops right away instead would pile a batch's taps onto one instant and lose the rhythm, and
+/// skipping them (with 100 ms batches, builds 143 and later analyzed only the newest 2 of every
+/// 10 hops) misses onsets. Every beat felt evenly and a little late is better than a few on time.
+///
+/// The offset rises at once, by up to `Timing.maximumRaise` per wake-up, when a batch arrives later
+/// than the ones before, and eases back by `Timing.relaxationPerHop` per analyzed hop, at most half
+/// a hop per wake-up, so a later hop's haptics never overtake an earlier one's. Hops that still
+/// cannot be scheduled in time are analyzed for continuity but get no haptics.
+///
+/// Only a real stall, more than `Timing.maximumBacklog` of audio waiting, drops audio unanalyzed;
+/// the newest `Timing.resumeAfterStall` of it is kept.
+///
+/// Times are host-clock seconds. Frame numbers count from the last restart of the sample ring.
+public struct MusicHapticsHopScheduler: Sendable {
+    public struct Timing: Equatable, Sendable {
+        /// Taptic Engine rise time plus Core Haptics IPC: haptics are commanded this much early.
+        public var actuationLead: TimeInterval
+        /// The first hop of a wake-up is commanded at least this long after planning, which covers
+        /// its analysis and the hand-off to the haptics queue. A tap the analyzer places earlier
+        /// inside that hop than the margin allows plays as soon as the driver gets it, a few ms late.
+        public var schedulingMargin: TimeInterval
+        /// Longest render-to-haptic offset, and the furthest ahead of planning any haptic is
+        /// commanded. The Core Haptics driver plays anything 0.65 s or more ahead right away.
+        public var maximumOffset: TimeInterval
+        /// Most the offset rises from one wake-up to the next.
+        public var maximumRaise: TimeInterval
+        /// How much the offset eases back per analyzed hop once batches arrive sooner again.
+        public var relaxationPerHop: TimeInterval
+        /// More audio than this waiting for analysis is a stall.
+        public var maximumBacklog: TimeInterval
+        /// The newest audio kept when a stall is cut, about one tap batch.
+        public var resumeAfterStall: TimeInterval
+
+        public init(
+            actuationLead: TimeInterval,
+            schedulingMargin: TimeInterval,
+            maximumOffset: TimeInterval,
+            maximumRaise: TimeInterval,
+            relaxationPerHop: TimeInterval,
+            maximumBacklog: TimeInterval,
+            resumeAfterStall: TimeInterval
+        ) {
+            self.actuationLead = actuationLead
+            self.schedulingMargin = schedulingMargin
+            self.maximumOffset = maximumOffset
+            self.maximumRaise = maximumRaise
+            self.relaxationPerHop = relaxationPerHop
+            self.maximumBacklog = maximumBacklog
+            self.resumeAfterStall = resumeAfterStall
+        }
+
+        public static let standard = Timing(
+            actuationLead: 0.009,
+            schedulingMargin: 0.012,
+            maximumOffset: 0.6,
+            maximumRaise: 0.03,
+            relaxationPerHop: 0.0005,
+            maximumBacklog: 0.5,
+            resumeAfterStall: 0.1
+        )
+    }
+
+    /// The hops one wake-up analyzes, oldest first, and when their haptics play.
+    public struct Plan: Equatable, Sendable {
+        /// Frame where the first hop's analysis window ends.
+        public let firstHopEnd: Int64
+        public let hopFrames: Int64
+        /// Hops to analyze.
+        public let hopCount: Int
+        /// Leading hops analyzed only to keep the analysis continuous: too late for haptics.
+        public let lateHopCount: Int
+        /// Hops a stall dropped unanalyzed before `firstHopEnd`.
+        public let droppedHopCount: Int
+        /// How long before planning the first hop's audio was rendered.
+        public let lag: TimeInterval
+        /// Render-to-haptic offset shared by every hop of the plan, before the actuation lead.
+        public let offset: TimeInterval
+        /// Audio time from the previously analyzed hop to the first hop; longer after a stall.
+        public let firstHopDelta: TimeInterval
+        let endFrame: Int64
+        let endHostSeconds: TimeInterval
+        let sampleRate: Double
+        let actuationLead: TimeInterval
+
+        public var hopSeconds: TimeInterval { Double(hopFrames) / sampleRate }
+
+        public func hopEnd(at index: Int) -> Int64 {
+            firstHopEnd + Int64(index) * hopFrames
+        }
+
+        /// When the last frame of the hop's window was rendered.
+        public func renderHostSeconds(at index: Int) -> TimeInterval {
+            endHostSeconds - Double(endFrame - hopEnd(at: index)) / sampleRate
+        }
+
+        /// When the hop's haptics are commanded; nil for a late hop.
+        public func hapticHostSeconds(at index: Int) -> TimeInterval? {
+            guard index >= lateHopCount else { return nil }
+            return renderHostSeconds(at: index) + offset - actuationLead
+        }
+
+        /// Audio time the analyzer advances for the hop.
+        public func deltaSeconds(at index: Int) -> TimeInterval {
+            index == 0 ? firstHopDelta : hopSeconds
+        }
+    }
+
+    /// Longest batch a tap delivers (Apple's documented upper bound).
+    public static let longestTapBatch: TimeInterval = 0.4
+    /// A render timestamp further than this from its batch's arrival is not on the host clock
+    /// (real ones sit within tens of milliseconds). Kept below `Timing.maximumOffset` minus one
+    /// batch, so a skewed clock can never leave every hop too late to schedule.
+    public static let renderClockSkewLimit: TimeInterval = 0.5
+
+    public let sampleRate: Double
+    public let hopFrames: Int64
+    public let timing: Timing
+    /// Most audio analyzed after one wake-up; more is a stall.
+    public let maximumBacklogFrames: Int64
+    /// Hops kept when a stall is cut.
+    public let resumeHopCount: Int64
+    private var lastHopEnd: Int64?
+    private var hasAnalyzedHop = false
+    private var currentOffset: TimeInterval?
+
+    /// - Parameters:
+    ///   - ringCapacityFrames: Size of the sample ring the hops are read from. A stall is cut
+    ///     before the ring could overwrite the oldest waiting window while the longest batch lands.
+    ///   - windowFrames: Analysis window (FFT) length; each hop reads this many frames back.
+    public init(
+        sampleRate: Double,
+        ringCapacityFrames: Int,
+        windowFrames: Int,
+        hopSeconds: TimeInterval = MusicHapticsMelSpec.hopSeconds,
+        timing: Timing = .standard
+    ) {
+        let rate = sampleRate.isFinite && sampleRate > 0 ? min(sampleRate, 10_000_000) : 48_000
+        let nominalHop = hopSeconds.isFinite && hopSeconds > 0 ? min(hopSeconds, 1) : 0.01
+        let hop = Int64(max(128, Int((rate * nominalHop).rounded())))
+        let ringSafe = Int64(max(0, ringCapacityFrames)) - Int64(max(0, windowFrames))
+            - Int64((rate * Self.longestTapBatch).rounded(.up))
+        let backlogSeconds = timing.maximumBacklog.isFinite ? max(0, min(timing.maximumBacklog, 60)) : 0.5
+        let backlog = max(hop, min(Int64((rate * backlogSeconds).rounded()), ringSafe))
+        let resumeSeconds = timing.resumeAfterStall.isFinite ? max(0, min(timing.resumeAfterStall, 60)) : 0.1
+        let resume = Int64((rate * resumeSeconds / Double(hop)).rounded())
+        self.sampleRate = rate
+        self.hopFrames = hop
+        self.timing = timing
+        maximumBacklogFrames = backlog
+        resumeHopCount = min(max(1, resume), max(1, backlog / hop))
+    }
+
+    /// Power-of-two sample ring size for this rate: a second of audio, which holds the stall
+    /// backlog, the longest tap batch and an analysis window. 2^16 frames up to 48 kHz.
+    public static func ringCapacityExponent(forSampleRate sampleRate: Double) -> Int {
+        guard sampleRate.isFinite, sampleRate > 1 else { return 16 }
+        return min(20, max(16, Int(log2(sampleRate).rounded(.up))))
+    }
+
+    /// Forgets the position and the offset: the next plan starts at the ring's first frame.
+    /// Call on seeks, track changes and route changes.
+    public mutating func reset() {
+        lastHopEnd = nil
+        hasAnalyzedHop = false
+        currentOffset = nil
+    }
+
+    /// Plans the whole hops that arrived since the previous plan. Assumes the caller analyzes
+    /// every hop of the returned plan; nil while less than one hop is waiting.
+    ///
+    /// - Parameters:
+    ///   - written: Frames written to the ring since it last restarted.
+    ///   - endHostSeconds: When the newest of them was rendered.
+    ///   - arrivalHostSeconds: When the newest batch reached the tap, to catch render timestamps
+    ///     that are not on the host clock.
+    ///   - nowHostSeconds: The moment of planning.
+    ///   - outputDelay: Buffering and hardware latency from the tap to the listener's ears.
+    public mutating func plan(
+        written: Int64,
+        endHostSeconds: TimeInterval,
+        arrivalHostSeconds: TimeInterval? = nil,
+        nowHostSeconds now: TimeInterval,
+        outputDelay: TimeInterval
+    ) -> Plan? {
+        guard written > 0, now.isFinite else { return nil }
+        if let lastHopEnd, written < lastHopEnd {
+            // The ring restarted (seek, track change) before a reset reached the caller.
+            reset()
+        }
+        let previousEnd = lastHopEnd ?? 0
+        let waiting = (written - previousEnd) / hopFrames
+        guard waiting > 0 else { return nil }
+
+        let dropped = written - previousEnd > maximumBacklogFrames ? max(0, waiting - resumeHopCount) : 0
+        let count = waiting - dropped
+        let firstHopEnd = previousEnd + (dropped + 1) * hopFrames
+        let lastEnd = firstHopEnd + (count - 1) * hopFrames
+        let anchor = Self.renderAnchor(
+            endHostSeconds: endHostSeconds,
+            arrivalHostSeconds: arrivalHostSeconds,
+            nowHostSeconds: now
+        )
+        let hopSeconds = Double(hopFrames) / sampleRate
+        let firstRender = anchor - Double(written - firstHopEnd) / sampleRate
+        let lastRender = anchor - Double(written - lastEnd) / sampleRate
+        let lag = now - firstRender
+
+        // Offset that commands the first hop `schedulingMargin` after now.
+        let required = lag + timing.actuationLead + timing.schedulingMargin
+        let outputFloor = outputDelay.isFinite ? max(0, outputDelay) : 0
+        var offset = min(max(outputFloor, required), timing.maximumOffset)
+        if let previous = currentOffset {
+            let relaxation = min(timing.relaxationPerHop * Double(count), hopSeconds / 2)
+            offset = min(max(offset, previous - relaxation), previous + timing.maximumRaise)
+        }
+        // Keep the newest hop inside the driver's scheduling window as well.
+        let newestAhead = lastRender + offset - timing.actuationLead - now
+        if newestAhead > timing.maximumOffset {
+            offset -= newestAhead - timing.maximumOffset
+        }
+        // Hop k is commanded k hops after the first, so the first ceil(deficit / hop) come too late.
+        let deficit = required - offset
+        let late = deficit > 0 ? Int64(min(Double(count), (deficit / hopSeconds).rounded(.up))) : 0
+
+        let firstHopDelta = hasAnalyzedHop ? Double(firstHopEnd - previousEnd) / sampleRate : hopSeconds
+        lastHopEnd = lastEnd
+        hasAnalyzedHop = true
+        currentOffset = offset
+        return Plan(
+            firstHopEnd: firstHopEnd,
+            hopFrames: hopFrames,
+            hopCount: Int(count),
+            lateHopCount: Int(late),
+            droppedHopCount: Int(dropped),
+            lag: lag,
+            offset: offset,
+            firstHopDelta: firstHopDelta,
+            endFrame: written,
+            endHostSeconds: anchor,
+            sampleRate: sampleRate,
+            actuationLead: timing.actuationLead
+        )
+    }
+
+    /// When the newest frame was rendered. A timestamp far from its batch's arrival is not on the
+    /// host clock, so the batch is taken to have been rendered just before it arrived.
+    static func renderAnchor(
+        endHostSeconds: TimeInterval,
+        arrivalHostSeconds: TimeInterval?,
+        nowHostSeconds: TimeInterval
+    ) -> TimeInterval {
+        let validEnd: TimeInterval? = endHostSeconds.isFinite && endHostSeconds > 0 ? endHostSeconds : nil
+        guard let arrival = arrivalHostSeconds, arrival.isFinite, arrival > 0 else {
+            return validEnd ?? nowHostSeconds
+        }
+        guard let end = validEnd, abs(arrival - end) <= renderClockSkewLimit else { return arrival }
+        return end
+    }
+}
+
+/// How the tap actually delivers audio, for one log line per pipeline start: the frames of the
+/// first few batches and the time between their arrivals.
+public struct MusicHapticsTapCadence: Sendable {
+    /// Batches described in the log line.
+    public static let batchesToReport = 6
+
+    public private(set) var batchFrames: [Int] = []
+    /// Time between consecutive arrivals; a wake-up that found several new batches averages them.
+    public private(set) var arrivalIntervals: [TimeInterval] = []
+    private var lastBatchNumber: UInt64 = 0
+    private var lastArrivalHostSeconds: TimeInterval = 0
+
+    public init() {
+        batchFrames.reserveCapacity(Self.batchesToReport)
+        arrivalIntervals.reserveCapacity(Self.batchesToReport)
+    }
+
+    public var isComplete: Bool { batchFrames.count >= Self.batchesToReport }
+
+    /// Notes the newest batch the ring holds. Returns true when this completes the report.
+    /// `batchNumber` counts batches written to the ring, starting at 1.
+    @discardableResult
+    public mutating func observe(batchNumber: UInt64, frames: Int, arrivalHostSeconds: TimeInterval) -> Bool {
+        guard !isComplete, frames > 0, arrivalHostSeconds.isFinite, batchNumber > lastBatchNumber else {
+            return false
+        }
+        if lastBatchNumber > 0 {
+            let batches = Double(batchNumber - lastBatchNumber)
+            arrivalIntervals.append((arrivalHostSeconds - lastArrivalHostSeconds) / batches)
+        }
+        batchFrames.append(frames)
+        lastBatchNumber = batchNumber
+        lastArrivalHostSeconds = arrivalHostSeconds
+        return isComplete
+    }
+
+    /// The log line: requested and delivered batch sizes, arrival intervals, and how the first
+    /// plan after them lines haptics up with the audio.
+    public func summary(
+        sampleRate: Double,
+        requestedFrames: Int,
+        plan: MusicHapticsHopScheduler.Plan,
+        outputDelay: TimeInterval
+    ) -> String {
+        let frames = batchFrames.map { String($0) }.joined(separator: "/")
+        let rate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 0
+        let batchSeconds = rate > 0 ? Double(batchFrames.last ?? 0) / rate : 0
+        let intervals = arrivalIntervals.map { Self.milliseconds($0) }.joined(separator: "/")
+        var line = "MusicHaptics tap: requested \(requestedFrames) frames, got \(frames)"
+        line += " at \(Int(rate)) Hz (\(Self.milliseconds(batchSeconds)) ms), arrivals \(intervals) ms apart;"
+        line += " first hop rendered \(Self.milliseconds(plan.lag)) ms before analysis,"
+        line += " output delay \(Self.milliseconds(outputDelay)) ms,"
+        line += " haptics \(Self.milliseconds(plan.offset)) ms after render,"
+        line += " \(plan.hopCount) hops this wake-up, \(plan.lateHopCount) late"
+        return line
+    }
+
+    private static func milliseconds(_ seconds: TimeInterval) -> String {
+        String(format: "%.1f", seconds * 1000)
+    }
+}
