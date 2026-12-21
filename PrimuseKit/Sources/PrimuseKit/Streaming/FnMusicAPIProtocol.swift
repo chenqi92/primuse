@@ -434,41 +434,39 @@ public struct FnConnectResolver: Sendable {
 
     private let dataLoader: DataLoader
     private let lookupTimeout: TimeInterval
-    private let probeTimeout: TimeInterval
+    private let probeTimeout: TimeInterval?
     private let relayProbeTimeout: TimeInterval
+    private let uptime: @Sendable () -> TimeInterval
     private let diagnosticLogger: DiagnosticLogger?
 
+    /// An explicit probeTimeout overrides both direct requests independently of the host class.
     public init(
         session: URLSession = .shared,
         lookupTimeout: TimeInterval = 10,
-        probeTimeout: TimeInterval = 2,
+        probeTimeout: TimeInterval? = nil,
         relayProbeTimeout: TimeInterval = 10,
         diagnosticLogger: DiagnosticLogger? = nil
     ) {
-        self.dataLoader = {
-            try await StreamResolverHTTPTransport.data(
-                for: $0,
-                session: session,
-                redirectMode: .fnMusic
-            )
-        }
-        self.lookupTimeout = lookupTimeout
-        self.probeTimeout = probeTimeout
-        self.relayProbeTimeout = relayProbeTimeout
-        self.diagnosticLogger = diagnosticLogger
+        self.init(
+            data: { try await StreamResolverHTTPTransport.data(for: $0, session: session, redirectMode: .fnMusic) },
+            lookupTimeout: lookupTimeout, probeTimeout: probeTimeout, relayProbeTimeout: relayProbeTimeout,
+            diagnosticLogger: diagnosticLogger
+        )
     }
 
     public init(
         data: @escaping DataLoader,
         lookupTimeout: TimeInterval = 10,
-        probeTimeout: TimeInterval = 2,
+        probeTimeout: TimeInterval? = nil,
         relayProbeTimeout: TimeInterval = 10,
+        uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         diagnosticLogger: DiagnosticLogger? = nil
     ) {
         self.dataLoader = data
         self.lookupTimeout = lookupTimeout
         self.probeTimeout = probeTimeout
         self.relayProbeTimeout = relayProbeTimeout
+        self.uptime = uptime
         self.diagnosticLogger = diagnosticLogger
     }
 
@@ -634,26 +632,15 @@ public struct FnConnectResolver: Sendable {
 
     private func probe(_ candidate: Candidate, accessCode: String?) async -> ProbeResult {
         guard !Task.isCancelled else { return .failed }
+        let started = uptime()
         let accessCodeResult = await probeAccessCode(candidate, accessCode: accessCode)
-        if accessCodeResult == .accessCodeChallenge {
-            return .accessCodeChallenge
-        }
-        guard accessCodeResult == .reachable else { return .failed }
+        guard accessCodeResult == .reachable else { return accessCodeResult }
         guard !Task.isCancelled else { return .failed }
 
-        guard let url = FnMusicAPIProtocol.endpointURL(
-            serverBaseURL: candidate.endpoint.baseURL,
-            path: "/sys/config"
-        ) else { return .failed }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = candidate.endpoint.usesRelay ? relayProbeTimeout : probeTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let url = FnMusicAPIProtocol.endpointURL(serverBaseURL: candidate.endpoint.baseURL, path: "/sys/config"),
+              var request = probeRequest(url, endpoint: candidate.endpoint, accessCode: accessCode,
+                                         elapsed: uptime() - started) else { return .failed }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        applyConnectionHeaders(
-            to: &request,
-            endpoint: candidate.endpoint,
-            accessCode: accessCode
-        )
         FnMusicAPIProtocol.applyAuthx(to: &request)
 
         do {
@@ -672,17 +659,8 @@ public struct FnConnectResolver: Sendable {
     }
 
     private func probeAccessCode(_ candidate: Candidate, accessCode: String?) async -> ProbeResult {
-        guard let url = URL(string: "/access_code_verify", relativeTo: candidate.endpoint.baseURL)?.absoluteURL else {
-            return .failed
-        }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = candidate.endpoint.usesRelay ? relayProbeTimeout : probeTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        applyConnectionHeaders(
-            to: &request,
-            endpoint: candidate.endpoint,
-            accessCode: accessCode
-        )
+        guard let url = URL(string: "/access_code_verify", relativeTo: candidate.endpoint.baseURL)?.absoluteURL,
+              let request = probeRequest(url, endpoint: candidate.endpoint, accessCode: accessCode) else { return .failed }
 
         do {
             let (_, response) = try await load(request, stage: "access-code", candidate: candidate)
@@ -702,20 +680,34 @@ public struct FnConnectResolver: Sendable {
         }
     }
 
-    private func applyConnectionHeaders(
-        to request: inout URLRequest,
-        endpoint: FnMusicResolvedEndpoint,
-        accessCode: String?
-    ) {
-        if let cookie = FnMusicAPIProtocol.authenticationCookie(
-            token: nil,
-            usesRelay: endpoint.usesRelay
-        ) {
+    // A cold remote handshake can borrow from the Music check. Keep the previous
+    // two-step allowance (2 + 2 seconds) for each remote candidate.
+    private static func directProbeTimeout(host: String, elapsed: TimeInterval) -> TimeInterval {
+        let step: TimeInterval = 2
+        let remaining = max(0, 2 * step - elapsed)
+        switch SourceAddressInputPolicy.hostClass(of: host) {
+        case .loopback, .lan: return step
+        case .overlay: return min(remaining, SourceRoutePathCondition.tunnelProbeTimeout)
+        case .public: return min(remaining, SourceRoutePathCondition.remoteProbeTimeout)
+        }
+    }
+
+    private func probeRequest(
+        _ url: URL, endpoint: FnMusicResolvedEndpoint, accessCode: String?, elapsed: TimeInterval = 0
+    ) -> URLRequest? {
+        let timeout = endpoint.usesRelay ? relayProbeTimeout
+            : probeTimeout ?? Self.directProbeTimeout(host: url.host ?? "", elapsed: elapsed)
+        guard timeout > 0 else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        if let cookie = FnMusicAPIProtocol.authenticationCookie(token: nil, usesRelay: endpoint.usesRelay) {
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
         for (name, value) in FnMusicAPIProtocol.accessCodeHeaders(accessCode) {
             request.setValue(value, forHTTPHeaderField: name)
         }
+        return request
     }
 
     /// Keep connection evidence without exporting hosts, credentials, response
@@ -725,19 +717,19 @@ public struct FnConnectResolver: Sendable {
         stage: String,
         candidate: Candidate? = nil
     ) async throws -> (Data, URLResponse) {
-        let started = ProcessInfo.processInfo.systemUptime
+        let started = uptime()
         let route = candidate?.diagnosticLabel ?? "discovery"
         do {
             let result = try await dataLoader(request)
             let status = (result.1 as? HTTPURLResponse).map { String($0.statusCode) } ?? "none"
             let envelope = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any]
             let code = Self.int(envelope?["code"]).map(String.init) ?? "none"
-            let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
+            let elapsed = Int((uptime() - started) * 1_000)
             diagnosticLogger?("FN Connect stage=\(stage) route=\(route) status=\(status) code=\(code) elapsed_ms=\(elapsed)")
             return result
         } catch {
             let nsError = error as NSError
-            let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
+            let elapsed = Int((uptime() - started) * 1_000)
             diagnosticLogger?("FN Connect stage=\(stage) route=\(route) error=\(nsError.domain)/\(nsError.code) cancelled=\(Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) elapsed_ms=\(elapsed)")
             throw error
         }

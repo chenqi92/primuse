@@ -322,6 +322,11 @@ public enum ServerSongCatalogMergePolicy {
             refreshed.artistName = incoming.artistName
             refreshed.sourceArtistNames = incoming.sourceArtistNames
             if refreshed.artistName != existing.artistName { refreshed.artistPinyin = nil }
+        } else if followsServerCatalog, incoming.artistName == existing.artistName,
+                  let names = incoming.sourceArtistNames, names != existing.sourceArtistNames,
+                  incoming.contentMetadata?.artistCredits != nil {
+            // 显示署名可以没变，服务端的主艺人、成员和次序仍可能变了。
+            refreshed.sourceArtistNames = names
         }
         if followsServerCatalog,
            adoptsServerText(existing: existing.albumTitle, incoming: incoming.albumTitle) {
@@ -360,7 +365,7 @@ public enum ServerSongCatalogMergePolicy {
         if refreshed.sampleRate == nil { refreshed.sampleRate = incoming.sampleRate }
         if refreshed.bitDepth == nil { refreshed.bitDepth = incoming.bitDepth }
         if refreshed.audioCodec == nil { refreshed.audioCodec = incoming.audioCodec }
-        refreshed.contentMetadata = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: incoming.contentMetadata)
+        refreshed.contentMetadata = mergedRecordingMetadata(existing: existing, incoming: incoming)
         if refreshed.revision == nil { refreshed.revision = incoming.revision }
         if refreshed.lastModified == nil { refreshed.lastModified = incoming.lastModified }
         // Account-scoped server statistics can change while the media object
@@ -392,6 +397,25 @@ public enum ServerSongCatalogMergePolicy {
             refreshed.coverArtFileName = reference
         }
         return refreshed
+    }
+
+    private static func mergedRecordingMetadata(existing: Song, incoming: Song) -> SongContentMetadata? {
+        var merged = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: incoming.contentMetadata)
+        guard let prior = existing.contentMetadata?.artistCredits, prior.contains(where: { $0.sourceArtistID == nil }),
+              let metadata = incoming.contentMetadata, !metadata.isFileInspectionComplete,
+              let linked = metadata.artistCredits, !linked.isEmpty,
+              linked.allSatisfy({ $0.sourceArtistID?.isEmpty == false }),
+              existing.sourceID == incoming.sourceID, existing.id == incoming.id, !existing.isCueTrack else { return merged }
+
+        // 服务端给出带 ID 的新名单时，沿用文件 FEATURING / PERSONNEL 的独立角色。
+        // 没有 ID 的普通 Artist 来源不明，不按名字把旧成员补回去。
+        let roles = prior.filter { credit in
+            guard credit.sourceArtistID == nil else { return false }
+            let role = credit.role.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !role.isEmpty && role.caseInsensitiveCompare("Artist") != .orderedSame
+        }
+        if !roles.isEmpty { merged?.artistCredits = linked + roles }
+        return merged
     }
 
     /// Server references are paths or URLs; artwork cached on this device is

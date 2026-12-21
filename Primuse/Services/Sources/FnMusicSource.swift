@@ -22,6 +22,7 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
     private let loginTimeout: TimeInterval
     /// Route generation on which the session was last proven.
     private var verifiedRouteGeneration: UInt64?
+    private var activeLoginID: UUID?
 
     static let connectionTimeout: TimeInterval = 60
 
@@ -147,6 +148,7 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
             try await Self.waitForLogin(operation.task)
             try Task.checkCancellation()
             verifiedRouteGeneration = routeGeneration
+            activeLoginID = operation.id
             await finishLoginWaiter(waiterID, operationID: operation.id, failed: false)
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
@@ -215,6 +217,7 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
 
     func scanSongs(from path: String) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         try await connect()
+        let initialLoginID = activeLoginID
         albumDetailFailures = 0
         albumDetailUnavailable = false
         albumListPrimed = false
@@ -284,7 +287,10 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
                             albumArtistName: track.albumGUID.flatMap { cueAlbumArtists[$0] }
                         ))
                     }
-                    self.recordCatalogDrift(walk.driftObserved || !cueCatalog.complete)
+                    // 同一轮分页中重新登录后，即使总数相同也不能证明前后可见的是同一批歌。
+                    let sessionChanged = initialLoginID != self.activeLoginID
+                    if sessionChanged { plog("fnMusic: login changed during catalogue walk; skipping removals") }
+                    self.recordCatalogDrift(walk.driftObserved || !cueCatalog.complete || sessionChanged)
                     continuation.finish()
                 } catch {
                     Task.isCancelled

@@ -454,12 +454,11 @@ extension ScanService {
             return stagedPageSongs.filter { !library.matchesStoredSong($0) }
         }
         var changed: [Song] = []
-        // 诊断(正式构建也记,只有字段名与计数):每个源在这个进程里头一页「有变化」的行差在哪些字段。真机上完整扫描时
-        // 每页两千首每轮全算有变化,一批批提交把整库的修订号一直往前推,要知道是哪一列。按源记:几个源接连走查时,
-        // 头两个小源不会把后面大库的那一行占掉。
+        // 新曲目没有旧值可以对照，不占用每个源一次的字段采样。
         let sourceKey = stagedPageSongs[0].sourceID
-        let differences = Self.pagedPreviewWhyChangedSources.count < Self.pagedPreviewWhyChangedSourceLimit
-            && !Self.pagedPreviewWhyChangedSources.contains(sourceKey) ? PagedSongCatalogFieldDifferences() : nil
+        let shouldSample = Self.pagedPreviewWhyChangedSources.count < Self.pagedPreviewWhyChangedSourceLimit
+            && !Self.pagedPreviewWhyChangedSources.contains(sourceKey)
+        var sample: [(Song, Song)] = []
         for (staged, stored) in zip(stagedPageSongs, storedList) {
             guard let stored else {
                 changed.append(staged)
@@ -478,14 +477,19 @@ extension ScanService {
             library.applyAutomaticArtistArtwork(to: &prepared)
             if stored != prepared {
                 changed.append(song)
-                // 只比前一百行:逐字段比要把两首歌各编码一次,这一段在主线程上,多了会把要测的卡顿本身拉长。
-                if changed.count <= 100 { differences?.recordPreview(existing: stored, incoming: prepared) }
+                if shouldSample, sample.count < 100 { sample.append((stored, prepared)) }
             }
         }
-        if let differences, !changed.isEmpty {
+        if !sample.isEmpty {
             Self.pagedPreviewWhyChangedSources.insert(sourceKey)
+            // 字段对照需要把两条记录各编码一次，留在主线程外，只记录字段名和数量。
+            let summary = await Task.detached(priority: .utility) { [sample] in
+                let differences = PagedSongCatalogFieldDifferences()
+                for (stored, prepared) in sample { differences.recordPreview(existing: stored, incoming: prepared) }
+                return differences.summary(topFields: 12)
+            }.value
             plog("🔬 Paged preview why-changed source=\(LogRedactionPolicy.digest(sourceKey)) page=\(stagedPageSongs.count) "
-                 + "changed=\(changed.count) \(differences.summary(topFields: 12))")
+                 + "changed=\(changed.count) \(summary)")
         }
         return changed
     }
@@ -666,6 +670,44 @@ extension ScanService {
         }
 
         var libraryCount: Int { catalog?.start.libraryRowCount ?? songs.count - hidden.count }
+
+        // 直接遍历起步索引，正常走查只为缺失行分配空间。重复的隐藏条目只计一次。
+        func deletionDecision(
+            walkedIDs: Set<String>?, snapshot: [Song], previousCounts: [String: Int], previousRevision: String?
+        ) async -> (plan: ServerCatalogDeletionConfirmationPolicy.Plan, kept: Set<String>?, reconciliation: SourceSyncReconciliation?) {
+            let start = catalog?.start
+            let hidden = hidden
+            let songs = songs
+            return await Task.detached(priority: .utility) {
+                let observed = walkedIDs ?? Set(snapshot.lazy.map(\.id))
+                var missing: Set<String> = []
+                let count: Int
+                if let start {
+                    start.forEachLibraryID { if !observed.contains($0) { missing.insert($0) } }
+                    var extra: Set<String> = []
+                    for song in hidden {
+                        if let position = start.position(of: song.id), start.isLibraryRow(at: position) { continue }
+                        extra.insert(song.id)
+                        if !observed.contains(song.id) { missing.insert(song.id) }
+                    }
+                    count = start.libraryRowCount + extra.count
+                } else {
+                    let known = Set(songs.lazy.map(\.id))
+                    count = known.count
+                    missing = known.subtracting(observed)
+                }
+                let plan = ServerCatalogDeletionConfirmationPolicy.plan(
+                    missing: missing, existingCount: count, previousMissingCounts: previousCounts,
+                    previousEvidenceRevision: previousRevision, currentRevision: UUID().uuidString, authority: .authoritative
+                )
+                let kept = plan.hasPendingConfirmations ? observed.union(plan.pendingSongIDs) : nil
+                let reconciliation = plan.holdsMassDisappearance ? SourceSyncReconciliation(
+                    kind: .serverCatalogMassDisappearance,
+                    unresolvedStableKeys: Array(plan.pendingSongIDs), detectedAt: Date()
+                ) : nil
+                return (plan, kept, reconciliation)
+            }.value
+        }
 
         func removesAny(notIn kept: Set<String>, pruning: Bool) async -> Bool {
             let songs = songs

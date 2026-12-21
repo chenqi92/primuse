@@ -78,6 +78,100 @@ struct TrackArtistCreditTests {
         #expect(LibraryGroupingReference.resolvedArtistNames(for: stored, unknownArtist: "Unknown") == ["Host", "Guest", "Voice"])
     }
 
+    private func serverTrack(_ artists: [TrackArtistCredit], display: String = "Band") -> Song {
+        Song(id: "track", title: "Session", artistName: display, sourceArtistNames: artists.map(\.name),
+             duration: 180, fileFormat: .flac, filePath: "track.flac", sourceID: "server",
+             dateAdded: Date(timeIntervalSince1970: 100), revision: "r1",
+             contentMetadata: .init(releaseType: "album", artistCredits: artists))
+    }
+
+    @Test func repeatedServerWalksAndFileReadsKeepIndependentRecordingRoles() throws {
+        let host = try #require(TrackArtistCredit(sourceArtistID: "a", name: "Host"))
+        let partner = try #require(TrackArtistCredit(sourceArtistID: "b", name: "Partner"))
+        let server = serverTrack([host, partner])
+        let roles = EmbeddedTagMetadataParser.metadata(fromOrderedTagValues: [
+            ("FEATURING", "Guest"), ("PERSONNEL", "Guest - Piano"), ("PERSONNEL", "Voice - Vocals")
+        ]).artistCredits
+        let tags = SongContentMetadata(isFileInspectionComplete: true, releaseType: "album", artistCredits: roles)
+        let temporary = try TemporaryCatalog()
+        var track = server
+        track.contentMetadata = .mergingTrackMetadata(for: track, incoming: tags)
+        for _ in 0..<3 {
+            try temporary.catalog.apply(upserts: [track])
+            let stored = try #require(try temporary.catalog.song(id: track.id))
+            let preview = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: server)
+            let applied = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: preview)
+            #expect(preview == stored)
+            #expect(applied == stored)
+            #expect(applied.contentMetadata?.artistCredits == [host, partner] + roles)
+            track = applied
+            track.contentMetadata = .mergingTrackMetadata(for: track, incoming: tags)
+            #expect(track == stored)
+        }
+
+        track.contentMetadata = .mergingTrackMetadata(for: track, incoming: .init(artistCredits: []))
+        let cleared = ServerSongCatalogMergePolicy.merged(existing: track, incoming: server)
+        #expect(cleared.contentMetadata?.artistCredits == [host, partner])
+    }
+
+    @Test func serverArtistEditsReplaceOnlyLinkedCreditsInServerOrder() throws {
+        let first = try #require(TrackArtistCredit(sourceArtistID: "a", name: "First"))
+        let second = try #require(TrackArtistCredit(sourceArtistID: "b", name: "Second"))
+        let renamed = try #require(TrackArtistCredit(sourceArtistID: "b", name: "Renamed"))
+        let added = try #require(TrackArtistCredit(sourceArtistID: "c", name: "New"))
+        let guest = TrackArtistCredit(name: "Guest", role: "Featuring")
+        var stored = serverTrack([first, second])
+        stored.contentMetadata = .mergingTrackMetadata(for: stored, incoming: .init(artistCredits: [guest]))
+        var other = serverTrack([first])
+        other.id = "other"
+
+        for row in [serverTrack([first, renamed]), serverTrack([renamed, first]),
+                    serverTrack([renamed, first, added]), serverTrack([renamed, added]),
+                    serverTrack([renamed, added], display: "Renamed with New")] {
+            let page = ServerSongCatalogMergePolicy.mergedSnapshot(existing: [stored, other], candidate: [row, other])
+            let applied = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: page[0])
+            #expect(page[1] == other)
+            #expect(applied != stored)
+            #expect(applied == page[0])
+            #expect(applied.sourceArtistNames == row.sourceArtistNames)
+            #expect(applied.displayArtistName() == row.artistName)
+            #expect(applied.contentMetadata?.artistCredits == (row.contentMetadata?.artistCredits ?? []) + [guest])
+            #expect(ServerSongCatalogMergePolicy.merged(existing: applied, incoming: row) == applied)
+            stored = applied
+        }
+        #expect(LibraryGroupingReference.resolvedArtistNames(for: stored, unknownArtist: "Unknown") == ["Renamed", "New", "Guest"])
+
+        stored.userMetadataEditedAt = Date(timeIntervalSince1970: 200)
+        let edited = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: serverTrack([added, renamed]))
+        #expect(edited.artistName == stored.artistName)
+        #expect(edited.sourceArtistNames == stored.sourceArtistNames)
+        #expect(edited.contentMetadata?.artistCredits == [added, renamed, guest])
+    }
+
+    @Test func missingArtistIDsAndReplacementsDoNotRevivePreviousMembers() throws {
+        let host = try #require(TrackArtistCredit(sourceArtistID: "a", name: "Host"))
+        let removed = try #require(TrackArtistCredit(sourceArtistID: "b", name: "Removed"))
+        let unknown = TrackArtistCredit(name: "Unlinked", role: "Artist")
+        let guest = TrackArtistCredit(name: "Guest", role: "Featuring")
+        var stored = serverTrack([host, removed])
+        stored.contentMetadata?.artistCredits = [host, removed, unknown, guest]
+        let current = serverTrack([host])
+        let refreshed = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: current)
+        #expect(refreshed.contentMetadata?.artistCredits == [host, guest])
+        #expect(refreshed.sourceArtistNames == ["Host"])
+        for row in [serverTrack([unknown]), serverTrack([host, unknown]), serverTrack([])] {
+            let merged = ServerSongCatalogMergePolicy.merged(existing: stored, incoming: row)
+            #expect(merged.contentMetadata?.artistCredits == row.contentMetadata?.artistCredits)
+            #expect(merged.sourceArtistNames == row.sourceArtistNames)
+        }
+        var replacement = current
+        replacement.revision = "r2"
+        #expect(ServerSongCatalogMergePolicy.merged(existing: stored, incoming: replacement).contentMetadata == current.contentMetadata)
+        var anotherSource = current
+        anotherSource.sourceID = "another"
+        #expect(ServerSongCatalogMergePolicy.merged(existing: stored, incoming: anotherSource).contentMetadata == current.contentMetadata)
+    }
+
     @Test func emptyCreditInspectionStaysInSQLite() throws {
         let catalog = try TemporaryCatalog()
         var song = Song(id: "empty", title: "Track", duration: 20, fileFormat: .flac,

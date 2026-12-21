@@ -3932,32 +3932,16 @@ extension ScanService {
                 prunableSongIDs = snapshotIDs.union(outcome.retainedMissingSongIDs)
                 plog("⏸ \(source.name): picked-files scan keeps \(outcome.retainedMissingSongIDs.count) song(s) missing from the authorized files, removes \(outcome.removedSongIDs.count) confirmed (stored=\(stored?.kind.rawValue ?? "nil"))")
             }
-            if pickedFilesHold == nil,
-               allowsAuthoritativeCatalogPrune,
-               let previousState = workingState,
-               !(connector is any ResumableSnapshotMusicSourceConnector) {
-                // 不先拼出整源的 id 数组再建集合。文件走查直接用这一轮遇到的歌的 id:
-                // 「开始时有、这一轮没遇到」与拿整份终态快照算出来的是同一批。
-                let existingIDs = known.ids
-                let snapshotIDs = walkedSongIDs ?? Set(lastSongs.lazy.map(\.id))
-                let plan = ServerCatalogDeletionConfirmationPolicy.plan(
-                    existingSongIDs: existingIDs,
-                    authoritativeSongIDs: snapshotIDs,
-                    previousMissingCounts: previousState.missingCatalogSongIDs,
-                    previousEvidenceRevision: previousState.deletionEvidenceRevision,
-                    currentRevision: UUID().uuidString,
-                    authority: .authoritative
-                )
-                deletionPlan = plan
-                if plan.hasPendingConfirmations {
-                    prunableSongIDs = ServerCatalogDeletionConfirmationPolicy.retainedAuthoritativeSongIDs(
-                        existingSongIDs: existingIDs,
-                        authoritativeSongIDs: snapshotIDs,
-                        confirmedDeletionSongIDs: plan.confirmedDeletionSongIDs
-                    )
-                    plog("⏸ \(source.name): keeping \(plan.pendingSongIDs.count) song(s) missing from the walk until another complete scan confirms (mass=\(plan.isMassDisappearance))")
-                }
+            let mergeBaseState = workingState ?? storedState.flatMap { state in
+                state.matchesIdentityScope(
+                    sourceID: source.id,
+                    identityScopeFingerprint: identityScopeFingerprint
+                ) ? state : nil
             }
+            // 飞牛的本地曲库可能先于同步状态恢复。只有来源身份一致或根本没有旧状态时才保护旧行，
+            // 扫描范围不匹配时从零开始确认，不继承旧范围的缺失次数。
+            let restoredFnCatalog = source.type == .fnMusic && known.libraryCount > 0
+                && (storedState == nil || mergeBaseState != nil)
             let heldDisappearance: SourceSyncReconciliation?
             if let pickedFilesHold {
                 heldDisappearance = pickedFilesHold.reconciliation.map { kind in
@@ -3967,22 +3951,26 @@ extension ScanService {
                         detectedAt: Date()
                     )
                 }
-            } else {
-                heldDisappearance = deletionPlan.flatMap { plan in
-                    plan.holdsMassDisappearance
-                        ? SourceSyncReconciliation(
-                            kind: .serverCatalogMassDisappearance,
-                            unresolvedStableKeys: Array(plan.pendingSongIDs),
-                            detectedAt: Date()
-                        )
-                        : nil
+            } else if allowsAuthoritativeCatalogPrune,
+                      workingState != nil || restoredFnCatalog,
+                      !(connector is any ResumableSnapshotMusicSourceConnector) {
+                let decision = await known.deletionDecision(
+                    walkedIDs: walkedSongIDs, snapshot: lastSongs,
+                    previousCounts: workingState?.missingCatalogSongIDs ?? [:],
+                    previousRevision: workingState?.deletionEvidenceRevision
+                )
+                try checkScanCommitFence(
+                    sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                    expectedScopeDirectories: directories, sourceStore: sourceStore
+                )
+                deletionPlan = decision.plan
+                prunableSongIDs = decision.kept
+                heldDisappearance = decision.reconciliation
+                if decision.plan.hasPendingConfirmations {
+                    plog("⏸ \(source.name): keeping \(decision.plan.pendingSongIDs.count) song(s) missing from the walk until another complete scan confirms (mass=\(decision.plan.isMassDisappearance))")
                 }
-            }
-            let mergeBaseState = workingState ?? storedState.flatMap { state in
-                state.matchesIdentityScope(
-                    sourceID: source.id,
-                    identityScopeFingerprint: identityScopeFingerprint
-                ) ? state : nil
+            } else {
+                heldDisappearance = nil
             }
             let startIndex = catalogStart.start
             let committedAt = Date()

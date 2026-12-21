@@ -542,6 +542,28 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         }
     }
 
+    func testPreviewSamplesExistingChangesAfterAllNewPagesAndLongNewPrefixes() async throws {
+        let previous = ScanService.pagedPreviewWhyChangedSources
+        ScanService.pagedPreviewWhyChangedSources = []
+        defer { ScanService.pagedPreviewWhyChangedSources = previous }
+        let server = MusicSource(id: "preview-sample", name: "Sample", type: .navidrome)
+        let song = Self.row("old", "Original", album: "Album", artist: "Artist", path: "/old.flac", source: server.id)
+        let (library, _) = try makeLaunchedTwin("preview-sample", songs: [song])
+        await library.waitForCatalogMirror()
+        let rig = makeRig("preview-sample", items: [], enriches: false, library: library, server: server)
+        let incoming = (0..<120).map { index in
+            Self.row("new-\(index)", "New \(index)", album: nil, artist: nil, path: "/\(index).flac", source: server.id)
+        }
+        let newPage = await rig.scan.filterChangedPagedPreviewSongs(incoming, library: library)
+        XCTAssertEqual(newPage, incoming)
+        XCTAssertFalse(ScanService.pagedPreviewWhyChangedSources.contains(server.id))
+        var renamed = try XCTUnwrap(library.storedSong(id: song.id))
+        renamed.title = "New title"
+        let mixed = await rig.scan.filterChangedPagedPreviewSongs(incoming + [renamed], library: library)
+        XCTAssertEqual(mixed, incoming + [renamed])
+        XCTAssertTrue(ScanService.pagedPreviewWhyChangedSources.contains(server.id))
+    }
+
     func testLargeLibraryPreviewPagesLandTogetherWithTheSameResult() async throws {
         let scenario = try await makeFourChangedPagesScenario("s2-preview")
         let trio = try await launchTrio(scenario.storage, "s2-preview")

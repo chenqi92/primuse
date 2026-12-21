@@ -22,10 +22,11 @@ final class FnMusicSourceTests: XCTestCase {
     }
 
     func testCatalogAndAlbumPagingReadAllRowsWithLargePagesAndLegacyFallback() async throws {
-        for (count, serverPageSize) in [(2_001, 2_000), (121, 50)] {
+        for (count, serverPageSize, reauthenticate) in [(2_001, 2_000, false), (121, 50, false), (121, 50, true)] {
             let source = makeSource()
             let host = await source.sourceID
-            FnMusicSourceURLProtocol.setCatalog(count: count, maximumPageSize: serverPageSize, host: host)
+            FnMusicSourceURLProtocol.setCatalog(count: count, maximumPageSize: serverPageSize, host: host,
+                                                rejectSecondPageOnce: reauthenticate)
             var scanned: [ConnectorScannedSong] = []
             for try await item in try await source.scanSongs(from: "/") { scanned.append(item) }
             XCTAssertEqual(scanned.count, count)
@@ -33,9 +34,9 @@ final class FnMusicSourceTests: XCTestCase {
             XCTAssertEqual(scanned.last?.song.title, "Song \(count - 1)")
             XCTAssertEqual(scanned.last?.song.albumArtistName, "Album artist \(count - 1)")
             let drift = await source.takeCatalogDriftObservation()
-            XCTAssertFalse(drift)
+            XCTAssertEqual(drift, reauthenticate)
             let expected = serverPageSize == 2_000 ? [2_000, 2_000] : [2_000, 50, 50]
-            XCTAssertEqual(FnMusicSourceURLProtocol.pageSizes(path: "/track/list", host: host), expected)
+            XCTAssertEqual(FnMusicSourceURLProtocol.pageSizes(path: "/track/list", host: host), reauthenticate ? expected + [50] : expected)
             XCTAssertEqual(FnMusicSourceURLProtocol.pageSizes(path: "/album/list", host: host), expected)
             await source.disconnect()
         }
@@ -417,17 +418,22 @@ final class FnMusicSourceTests: XCTestCase {
     }
 
     func testFnMusicMassDisappearanceStillWaitsForConfirmation() async throws {
-        let fixture = try makeScanFixture(count: 100, failAfterPage: false)
-        XCTAssertTrue(fixture.start())
-        await fixture.scan.waitForActiveScansToComplete()
-        await fixture.connector.setCatalog(count: 1)
-        XCTAssertTrue(fixture.start())
-        await fixture.scan.waitForActiveScansToComplete()
-        await fixture.library.waitForPendingIndex()
-
-        XCTAssertNil(fixture.scan.scanStates[fixture.source.id]?.failureMessage)
-        XCTAssertEqual(fixture.library.songs.count, 100)
-        XCTAssertEqual(fixture.store.source(id: fixture.source.id)?.songCount, 100)
+        for lostSyncState in [false, true] {
+            let fixture = try makeScanFixture(count: 100, failAfterPage: false)
+            XCTAssertTrue(fixture.start())
+            await fixture.scan.waitForActiveScansToComplete()
+            await fixture.library.waitForPendingIndex()
+            let next = lostSyncState ? try makeScanFixture(count: 1, failAfterPage: false, source: fixture.source) : fixture
+            await next.connector.setCatalog(count: 1)
+            for expected in [100, 100, 1] {
+                XCTAssertTrue(next.start(using: fixture))
+                await next.scan.waitForActiveScansToComplete()
+                await fixture.library.waitForPendingIndex()
+                XCTAssertNil(next.scan.scanStates[fixture.source.id]?.failureMessage)
+                XCTAssertEqual(fixture.library.songs.count, expected, "lostSyncState=\(lostSyncState)")
+                XCTAssertEqual(fixture.store.source(id: fixture.source.id)?.songCount, expected)
+            }
+        }
     }
 
     func testUnchangedFnMusicRescanDoesNotInvalidateLibrary() async throws {
@@ -933,24 +939,17 @@ final class FnMusicSourceTests: XCTestCase {
         let library: MusicLibrary
         let store: SourcesStore
         let manager: SourceManager
-
-        @MainActor func start() -> Bool {
-            scan.scanSource(source, sourceManager: manager, library: library, sourceStore: store)
+        @MainActor func start(using prior: ScanFixture? = nil) -> Bool {
+            let input = prior ?? self
+            return scan.scanSource(source, sourceManager: input.manager, library: input.library, sourceStore: input.store)
         }
-
         @MainActor func resume() {
-            scan.resumePendingScans(
-                sourceManager: manager, library: library, sourceStore: store, scraperService: nil
-            )
+            scan.resumePendingScans(sourceManager: manager, library: library, sourceStore: store, scraperService: nil)
         }
     }
 
     private func makeScanFixture(
-        count: Int,
-        failAfterPage: Bool,
-        source: MusicSource? = nil,
-        resumeAfter: Date? = nil,
-        root: URL? = nil
+        count: Int, failAfterPage: Bool, source: MusicSource? = nil, resumeAfter: Date? = nil, root: URL? = nil
     ) throws -> ScanFixture {
         let root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent("FnMusicScan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -960,22 +959,17 @@ final class FnMusicSourceTests: XCTestCase {
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
         if let resumeAfter {
-            try FileManager.default.createDirectory(
-                at: root.appendingPathComponent("Primuse"), withIntermediateDirectories: true
-            )
+            let directory = root.appendingPathComponent("Primuse")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var checkpoint = ScanCheckpointPreparationPolicy.preparingCheckpoint(
                 existing: nil, directories: ["/"], mode: .automatic,
                 scopeFingerprint: ScanService.scopeFingerprint(for: source, directories: ["/"])
             )
             checkpoint.automaticResumeAfter = resumeAfter
-            try ScanCheckpointFileStore.writeSnapshot(
-                [source.id: checkpoint], to: root.appendingPathComponent("Primuse/scan-checkpoints.json")
-            )
+            try ScanCheckpointFileStore.writeSnapshot([source.id: checkpoint], to: directory.appendingPathComponent("scan-checkpoints.json"))
         }
         let scan = ScanService(fileManager: FnMusicScanFileManager(root: root), connectorProvider: { _ in connector },
-                               diagnosticProvider: { source, _ in
-            SourceDiagnosticReport(source: source, startedAt: Date(), checks: [])
-        })
+                               diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
         return ScanFixture(source: source, connector: connector, scan: scan, library: library, store: store,
                            manager: SourceManager(sourcesProvider: { [] }))
     }
@@ -1859,6 +1853,7 @@ final class FnMusicSourceURLProtocol: URLProtocol, @unchecked Sendable {
         var catalogRows: [Int: [String: Any]] = [:]
         var albumTracks: [[String: Any]] = []
         var catalogCount = 0
+        var rejectSecondPageOnce = false
         var maximumPageSize = 2_000
         var catalogPageSizes: [String: [Int]] = [:]
     }
@@ -1902,10 +1897,11 @@ final class FnMusicSourceURLProtocol: URLProtocol, @unchecked Sendable {
     static func setFavoriteRows(_ rows: [[String: Any]], host: String) {
         lock.withLock { states[host]?.favoriteRows = rows }
     }
-    static func setCatalog(count: Int, maximumPageSize: Int, host: String) {
+    static func setCatalog(count: Int, maximumPageSize: Int, host: String, rejectSecondPageOnce: Bool = false) {
         lock.withLock {
             states[host]?.catalogCount = count
             states[host]?.maximumPageSize = maximumPageSize
+            states[host]?.rejectSecondPageOnce = rejectSecondPageOnce
         }
     }
     static func setAlbumTracks(_ tracks: [[String: Any]], host: String) {
@@ -1981,6 +1977,10 @@ final class FnMusicSourceURLProtocol: URLProtocol, @unchecked Sendable {
                 let requestedSize = Int(query.first { $0.name == "size" }?.value ?? "") ?? 50
                 let pageNumber = Int(query.first { $0.name == "page" }?.value ?? "") ?? 1
                 state.catalogPageSizes[path, default: []].append(requestedSize)
+                if !isAlbum, pageNumber == 2, state.rejectSecondPageOnce {
+                    state.rejectSecondPageOnce = false
+                    return (401, jsonHeaders, Data())
+                }
                 let size = requestedSize > state.maximumPageSize ? 50 : requestedSize
                 let start = min((pageNumber - 1) * size, state.catalogCount)
                 let rows = (start..<min(start + size, state.catalogCount)).map { index -> [String: Any] in

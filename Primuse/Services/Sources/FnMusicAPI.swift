@@ -309,6 +309,10 @@ actor FnMusicAPI {
     }
 
     func libraryPayload(_ request: FnMusicLibraryRequest) async throws -> Data {
+        // 歌单明细一页可有数千首。调度器已经拿到了去掉外层状态的 JSON，直接交给曲库解析。
+        if request.method == "GET" {
+            return try await scheduledRead(path: request.path, queryItems: request.queryItems, includeCookie: true, cookieToken: nil)
+        }
         let payload = try await requestJSON(
             method: request.method, path: request.path, queryItems: request.queryItems,
             body: request.body?.mapValues { $0 as Any }
@@ -493,41 +497,33 @@ actor FnMusicAPI {
         cookieToken: String? = nil
     ) async throws -> Any {
         if method == "GET" {
-            let endpoint = try await endpointProvider.endpoint()
-            let executor = ServerRequestScheduler.shared.executor(baseURL: endpoint.baseURL, account: "fnmusic:" + requestAccount)
-            let recovery = FnRequestRecovery()
-            let data = try await executor.execute(replay: .idempotent, recover: { error in
-                guard await self.usesFNConnect, FnMusicAPIProtocol.isRouteFailure(error),
-                      await recovery.claim() else { return false }
-                await self.endpointProvider.invalidate()
-                return true
-            }, operation: {
-                try await self.readJSONData(path: path, queryItems: queryItems, includeCookie: includeCookie, cookieToken: cookieToken)
-            })
+            let data = try await scheduledRead(path: path, queryItems: queryItems, includeCookie: includeCookie, cookieToken: cookieToken)
             return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         }
         do {
-            return try await requestJSONOnce(
-                method: method,
-                path: path,
-                queryItems: queryItems,
-                body: body,
-                includeCookie: includeCookie,
-                cookieToken: cookieToken
-            )
+            return try await requestJSONOnce(method: method, path: path, queryItems: queryItems, body: body,
+                                             includeCookie: includeCookie, cookieToken: cookieToken)
         } catch {
             try Task.checkCancellation()
             guard usesFNConnect, FnMusicAPIProtocol.isRouteFailure(error) else { throw error }
             await endpointProvider.invalidate()
-            return try await requestJSONOnce(
-                method: method,
-                path: path,
-                queryItems: queryItems,
-                body: body,
-                includeCookie: includeCookie,
-                cookieToken: cookieToken
-            )
+            return try await requestJSONOnce(method: method, path: path, queryItems: queryItems, body: body,
+                                             includeCookie: includeCookie, cookieToken: cookieToken)
         }
+    }
+
+    private func scheduledRead(path: String, queryItems: [URLQueryItem], includeCookie: Bool, cookieToken: String?) async throws -> Data {
+        let endpoint = try await endpointProvider.endpoint()
+        let executor = ServerRequestScheduler.shared.executor(baseURL: endpoint.baseURL, account: "fnmusic:" + requestAccount)
+        let recovery = FnRequestRecovery()
+        return try await executor.execute(replay: .idempotent, recover: { error in
+            guard await self.usesFNConnect, FnMusicAPIProtocol.isRouteFailure(error),
+                  await recovery.claim() else { return false }
+            await self.endpointProvider.invalidate()
+            return true
+        }, operation: {
+            try await self.readJSONData(path: path, queryItems: queryItems, includeCookie: includeCookie, cookieToken: cookieToken)
+        })
     }
 
     private func readJSONData(path: String, queryItems: [URLQueryItem], includeCookie: Bool, cookieToken: String?) async throws -> Data {
@@ -597,8 +593,8 @@ actor FnMusicAPI {
             throw error
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let diagnosticEnvelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let code = intValue(diagnosticEnvelope?["code"]).map(String.init) ?? "none"
+        let parsed = Result { try JSONSerialization.jsonObject(with: data) as? [String: Any] }
+        let code = intValue((try? parsed.get())?["code"]).map(String.init) ?? "none"
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
         plog("\(context) event=response status=\(status) code=\(code) elapsed_ms=\(elapsed)")
         guard let http = response as? HTTPURLResponse else {
@@ -618,7 +614,7 @@ actor FnMusicAPI {
         guard (200...299).contains(http.statusCode) else {
             throw SourceError.connectionFailed(PMString("error.fnMusic.http", String(http.statusCode)))
         }
-        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let envelope = try parsed.get(),
               let code = intValue(envelope["code"]) else {
             throw SourceError.connectionFailed(PMString("error.catalog.invalidFnMusicJSON"))
         }

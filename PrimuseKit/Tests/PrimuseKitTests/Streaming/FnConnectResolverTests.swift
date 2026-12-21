@@ -311,6 +311,73 @@ struct FnConnectResolverTests {
         #expect(log.messages.first?.contains("stage=discovery route=discovery status=200 code=3000009") == true)
     }
 
+    @Test func coldPublicOrOverlayRouteCanFinishBothChecksWithoutRelay() async throws {
+        for (field, host, access, config) in [
+            ("publicIpv4", "203.0.113.10", 2.5, 0.25),
+            ("ddns", "music.example.test", 0.25, 3.25),
+            ("publicIpv4", "100.96.0.7", 2.5, 0.25)
+        ] {
+            let clock = FnConnectProbeClock()
+            let resolver = FnConnectResolver(data: { request in
+                let url = try #require(request.url)
+                if url.path == "/api/v1/fn/con" {
+                    return FnConnectDelayedLookup.response(request, json:
+                        #"{"code":0,"data":{"\#(field)":["\#(host)"]}}"#)
+                }
+                #expect(url.host == host)
+                #expect(url.scheme == "https")
+                if url.path == "/access_code_verify" {
+                    try clock.respond(after: access, to: request)
+                    return FnConnectDelayedLookup.response(request, json: "", status: 204)
+                }
+                #expect(url.path == "/music/api/v1/sys/config")
+                try clock.respond(after: config, to: request)
+                return FnConnectDelayedLookup.response(request, json: #"{"code":0}"#)
+            }, uptime: { clock.now })
+            let endpoint = try await resolver.resolve("livingroom-nas")
+            #expect(endpoint.route == .direct)
+            #expect(endpoint.baseURL.host == host)
+            #expect(clock.now == access + config)
+        }
+    }
+
+    @Test func exhaustedDirectWindowStillLeavesRelayItsOwnTimeout() async throws {
+        let cases: [(String, TimeInterval, TimeInterval?, TimeInterval)] = [
+            ("203.0.113.10", 9, nil, 4),
+            ("203.0.113.10", 3.5, nil, 4),
+            ("100.96.0.7", 3.5, nil, 3),
+            ("203.0.113.10", 1.5, 1, 1)
+        ]
+        for (host, access, override, remoteWait) in cases {
+            let clock = FnConnectProbeClock()
+            let expectedWait = 2 * (override ?? 2) + remoteWait
+            let resolver = FnConnectResolver(data: { request in
+                let url = try #require(request.url)
+                if url.path == "/api/v1/fn/con" {
+                    return FnConnectDelayedLookup.response(request, json:
+                        #"{"code":0,"data":{"ipv4":["192.168.50.20"],"publicIpv4":["\#(host)"]}}"#)
+                }
+                let verifying = url.path == "/access_code_verify"
+                if url.host == "192.168.50.20" {
+                    #expect(verifying)
+                    try clock.respond(after: 9, to: request)
+                } else if url.host == host {
+                    try clock.respond(after: verifying ? access : 1, to: request)
+                } else {
+                    #expect(url.host == "livingroom-nas.5ddd.com")
+                    #expect(request.value(forHTTPHeaderField: "Cookie") == "mode=relay")
+                    if verifying { #expect(clock.now == expectedWait) }
+                    try clock.respond(after: 6, to: request)
+                }
+                return FnConnectDelayedLookup.response(request, json: verifying ? "" : #"{"code":0}"#,
+                                                       status: verifying ? 204 : 200)
+            }, probeTimeout: override, uptime: { clock.now })
+            let endpoint = try await resolver.resolve("livingroom-nas")
+            #expect(endpoint.route == .relay)
+            #expect(clock.now == expectedWait + 12)
+        }
+    }
+
     @Test func slowRelayRemainsUsableAfterDirectRoutesFail() async throws {
         let resolver = FnConnectResolver(data: { request in
             let url = try #require(request.url)
@@ -441,6 +508,17 @@ struct FnConnectResolverTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FnConnectURLProtocol.self]
         return URLSession(configuration: configuration)
+    }
+}
+
+private final class FnConnectProbeClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var elapsed: TimeInterval = 0
+    var now: TimeInterval { lock.withLock { elapsed } }
+
+    func respond(after delay: TimeInterval, to request: URLRequest) throws {
+        lock.withLock { elapsed += min(delay, request.timeoutInterval) }
+        if delay > request.timeoutInterval { throw URLError(.timedOut) }
     }
 }
 

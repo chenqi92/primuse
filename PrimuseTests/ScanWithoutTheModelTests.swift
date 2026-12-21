@@ -274,7 +274,15 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
     }
 
     func testAnInterruptedScanResumesAndASecondSourceScansMeanwhileLikeTheLoadedLibrary() async throws {
-        let name = "s7f-resume"
+        try await checkInterruptedScan(otherFinishesFirst: true)
+    }
+
+    func testAnInterruptedScanResumesWhenTheSecondSourceFinishesAfterTheInterruption() async throws {
+        try await checkInterruptedScan(otherFinishesFirst: false)
+    }
+
+    private func checkInterruptedScan(otherFinishesFirst: Bool) async throws {
+        let name = otherFinishesFirst ? "s7f-resume" : "s7f-resume-nas-first"
         let nas = Self.source("\(name)-nas")
         let other = Self.source("\(name)-other", root: "/Other")
         let nasTree = Self.tree(directories: 12, filesPerDirectory: 8)
@@ -282,23 +290,43 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         let storage = try await scanFixture(name, sources: [nas, other], trees: [nas.id: nasTree, other.id: otherTree])
         var nasPhase = nasTree
         for file in 0..<8 { nasPhase["/Music/D9/f\(file).flac"] = nil }
-        for file in 0..<4 { nasPhase["/Music/D3/n\(file).flac"] = (300, "r1") }
+        let nasAdditions = (0..<4).map { "/Music/D3/n\($0).flac" }
+        for path in nasAdditions { nasPhase[path] = (300, "r1") }
         nasPhase["/Music/D7/f0.flac"] = (1_000, "r9")
         var otherPhase = otherTree
         for file in 0..<6 { otherPhase["/Other/D1/f\(file).flac"] = nil }
-        otherPhase["/Other/D2/added.flac"] = (10, "r1")
+        let otherAddition = "/Other/D2/added.flac"
+        otherPhase[otherAddition] = (10, "r1")
 
         let trio = try await launchTrio(storage, name)
         let scanners = trio.all.enumerated().map {
             scanner("\(name)-\($0.offset)", sources: [nas, other], trees: [nas.id: nasPhase, other.id: otherPhase])
         }
         // 第一轮:D7 列不出来(超时),这一轮按没走完收场,读到的行照样入库、不删;另一个源同时扫完、删掉 D1。
-        for scanner in scanners { await scanner.connectors[nas.id]!.setFailing(["/Music/D7"]) }
+        // 新行按提交顺序追加。两源同时走查,只在读到新增文件前让后提交的源等另一源结束,
+        // 使三个库经历相同的写入顺序。两种先后各跑一次。
+        let nasBatch = (id: nas.id, directory: "/Music/D3", paths: nasAdditions)
+        let otherBatch = (id: other.id, directory: "/Other/D2", paths: [otherAddition])
+        let (first, second) = otherFinishesFirst ? (otherBatch, nasBatch) : (nasBatch, otherBatch)
+        let expectedPaths = first.paths + second.paths
+        for scanner in scanners {
+            await scanner.connectors[nas.id]!.setFailing(["/Music/D7"])
+            await scanner.connectors[first.id]!.beforeListing(first.directory) { [weak scan = scanner.scan] in
+                XCTAssertNotNil(scan?.activeTasks[second.id], "both scans must be active")
+            }
+            await scanner.connectors[second.id]!.beforeListing(second.directory) { [weak scan = scanner.scan] in
+                await scan?.activeTasks[first.id]?.value
+            }
+        }
         var landings: [Landing] = []
         for (library, scanner) in zip(trio.all, scanners) {
             landings.append(try await land(library) { try await self.runScans(scanner, [nas.id, other.id], library: library) })
         }
         assertSameScan(landings, scanners, sourceIDs: [nas.id, other.id], "interrupted + second source")
+        for landing in landings {
+            let additions = landing.changeSets.flatMap(\.upserts).map(\.filePath).filter(expectedPaths.contains)
+            XCTAssertEqual(additions, expectedPaths, "new rows committed before resume")
+        }
         XCTAssertNotNil(scanners[0].scan.scanStates[nas.id]?.failureMessage, "the walk did not finish")
         XCTAssertFalse(merged(landings[0]).deletes.isEmpty, "the other source pruned")
         assertOutsideTheModel(trio, "interrupted + second source")
@@ -312,6 +340,7 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(merged(resumed[0]).deletes.count, 8, "the resumed walk removed D9")
         assertOutsideTheModel(trio, "resumed")
         try await assertEverythingEqualAfterLoading(trio, songIDs: [], "resume")
+        XCTAssertEqual(trio.loaded.songs.suffix(expectedPaths.count).map(\.filePath), expectedPaths)
     }
 
     func testAScanWhoseCatalogCannotAnswerHoldsTheModelAtItsStartLikeBefore() async throws {
@@ -687,6 +716,7 @@ actor ScanTreeConnector: MusicSourceConnector {
     let sourceID: String
     private var tree: ScanWithoutTheModelTests.Tree
     private var failing: Set<String> = []
+    private var listingHook: (path: String, action: @MainActor @Sendable () async -> Void)?
 
     init(sourceID: String, tree: ScanWithoutTheModelTests.Tree) {
         self.sourceID = sourceID
@@ -695,10 +725,17 @@ actor ScanTreeConnector: MusicSourceConnector {
 
     func setTree(_ tree: ScanWithoutTheModelTests.Tree) { self.tree = tree }
     func setFailing(_ directories: Set<String>) { failing = directories }
+    func beforeListing(_ path: String, perform action: @escaping @MainActor @Sendable () async -> Void) {
+        listingHook = (path, action)
+    }
 
     func connect() async throws {}
     func disconnect() async {}
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        if let hook = listingHook, hook.path == path {
+            listingHook = nil
+            await hook.action()
+        }
         if failing.contains(path) { throw URLError(.timedOut) }
         let prefix = path.hasSuffix("/") ? path : path + "/"
         var directories = Set<String>()
