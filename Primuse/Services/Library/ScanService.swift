@@ -3157,27 +3157,10 @@ extension ScanService {
         // 先问服务器"自上次以来变了什么"。答得上来就不用把 7 万首再拉一遍;
         // 答不上来 (没有基线、到了该走一次全量的时候、服务器不认这个过滤)
         // 就落回下面的完整分页遍历。
-        if source.type.usesPagedCatalogStaging,
-           checkpoint?.permitsStatefulRefresh != false,
-           checkpoint?.subsonicCatalogState == nil,
-           let incrementalConnector = connector as? any IncrementalSongCatalogConnector,
-           let previousState = syncStates[source.id],
-           previousState.isUsable(sourceID: source.id, scopeFingerprint: scopeFingerprint),
-           !SourceSyncFolderTopologyPolicy.requiresRebuild(
-               sourceType: source.type,
-               state: previousState
-           ),
-           let marker = previousState.catalogSyncMarker,
-           ServerCatalogIncrementalSyncPolicy.refusal(
-               mode: mode,
-               marker: marker,
-               lastFullScanAt: previousState.lastFullScanAt,
-               requiresDeepScan: previousState.requiresDeepScan, requiresAlbumLedger: source.type.isSubsonicFamily
-           ) == nil,
-           // 还有歌在等完整走查确认删除时不走增量：目录没动时这一轮不列 id，会把缺席
-           // 读成「都还在」、把攒下的证词清零，Jellyfin/Emby 少了一大批就永远确认不了
-           // （#155）。新提交会顺带置 `requiresDeepScan`，这里兜住旧版本写下的状态。
-           previousState.reconciliation?.kind != .serverCatalogMassDisappearance {
+        // 走不了增量的原因(没有基线、账本、点了完整扫描……)在 `catalogIncrementalEligibility` 里记一行。
+        if case let .incremental(incrementalConnector, previousState, marker) = catalogIncrementalEligibility(
+            source: source, connector: connector, checkpoint: checkpoint, mode: mode, scopeFingerprint: scopeFingerprint
+        ) {
             let handled = await performCatalogIncrementalSync(
                 source: source,
                 generation: generation,
@@ -4947,6 +4930,8 @@ extension ScanService {
                     }
                     catalogDriftObserved = true
                 }
+                let driftVerifiedItemCount = Self.driftVerifiedItemCount(
+                    finalRevision: finalRevisionAfterPage, expected: expectedCatalogCount, staged: stageSnapshot.stagedItemCount)
                 try checkScanCommitFence(
                     sourceID: source.id,
                     generation: generation,
@@ -4987,7 +4972,8 @@ extension ScanService {
                             scraperService: scraperService, sourceManager: sourceManager,
                             scopeFingerprint: scopeFingerprint, identityScopeFingerprint: identityScopeFingerprint,
                             initialRevision: initialRevision, stageSnapshot: stageSnapshot,
-                            driftObserved: catalogDriftObserved, expectedCount: expectedCatalogCount
+                            driftObserved: catalogDriftObserved, expectedCount: expectedCatalogCount,
+                            driftVerifiedItemCount: driftVerifiedItemCount
                         ),
                         onCommitted: { scanCommitted = true }
                     )
@@ -5070,6 +5056,8 @@ extension ScanService {
                     identityScopeFingerprint: identityScopeFingerprint, index: stagedCommit.index,
                     previousState: previousState, committedAt: committedAt, driftObserved: catalogDriftObserved,
                     deletionPlan: deletionPlan, initialRevision: initialRevision, stageSessionID: stageSnapshot.stageSessionID,
+                    ledgerSurvivesDrift: await subsonicAlbumLedgerSurvivesDrift(source: source, driftObserved: catalogDriftObserved,
+                        stageSessionID: stageSnapshot.stageSessionID, verifiedItemCount: driftVerifiedItemCount),
                     itemCount: catalogDriftObserved ? stageSnapshot.stagedItemCount : max(expectedCatalogCount, stageSnapshot.stagedItemCount)
                 )
                 try await completeScan(

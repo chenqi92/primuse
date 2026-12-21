@@ -37,6 +37,28 @@ struct SubsonicAlbumLedgerStoreTests {
         #expect(try store.committed(sourceID: "nav", generation: "walk-1") == committed)
     }
 
+    @Test("A walk the server rescanned under keeps its ledger only when every count agrees")
+    func driftedWalkCounts() throws {
+        let store = try makeStore()
+        try walk(store)
+        // 三首歌(重读的那首只算一次)、开走时服务端也报 3 首:对得上。
+        #expect(try store.walkCountsAgree(sourceID: "nav", generation: "walk-1", itemCount: 3))
+        // 收尾时服务端报的数、或者暂存的条目数不是 3:留不下。
+        #expect(try !store.walkCountsAgree(sourceID: "nav", generation: "walk-1", itemCount: 4))
+        #expect(try !store.walkCountsAgree(sourceID: "nav", generation: "other", itemCount: 3))
+
+        // 开走时服务端报的是 5 首:哪怕账本里正好 3 首、收尾也报 3 首,也不算对上。
+        let shifted = try makeStore()
+        try walk(shifted, serverCount: 5)
+        #expect(try !shifted.walkCountsAgree(sourceID: "nav", generation: "walk-1", itemCount: 3))
+
+        // 作废了的走查(某一页记不下)什么都不算。
+        let invalid = try makeStore()
+        try walk(invalid)
+        try invalid.invalidateWalk(sourceID: "nav", generation: "walk-1")
+        #expect(try !invalid.walkCountsAgree(sourceID: "nav", generation: "walk-1", itemCount: 3))
+    }
+
     @Test("A walk whose count differs from the server is not comparable")
     func countComparability() throws {
         let store = try makeStore()

@@ -73,6 +73,67 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         XCTAssertEqual(scans.claim(sourceID, identity: "another-account", isScanning: false), .request)
     }
 
+    /// 四十多万首的库整库走一遍要很久,期间服务端定时重扫一次(`lastScan` 变了、歌数没变)就算漂移。
+    /// 前后歌数、暂存条目数、账本记下的歌都对得上时账本照样留下,下一轮按专辑增量;对不上的照旧不留。
+    func testDriftedWalkKeepsTheAlbumLedgerWhenEveryCountAgrees() async throws {
+        let startRevision = try await source.stableSongCatalogRevision()
+        let revision = try XCTUnwrap(startRevision)
+        let generation = "drift-walk"
+        let listed = try await source.recordAlbumListing(ledger: ledger, generation: generation, committed: nil,
+            serverCount: SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision))
+        XCTAssertEqual(listed, 2)
+        let rows = try await walkPage()
+        try ledger.recordWalk(sourceID: sourceID, generation: generation, members: rows.map {
+            (songID: SubsonicSongIdentityCarryPolicy.serverSongID(fromPath: $0.filePath) ?? "", albumID: $0.serverCatalogAlbum?.id)
+        })
+        server.rescan()
+        let finalRevision = try await source.stableSongCatalogRevision()
+        XCTAssertNotEqual(finalRevision, revision)
+        let verified = ScanService.driftVerifiedItemCount(finalRevision: finalRevision, expected: 3, staged: 3)
+        XCTAssertEqual(verified, 3)
+        XCTAssertNil(ScanService.driftVerifiedItemCount(finalRevision: finalRevision, expected: 4, staged: 3))
+        XCTAssertNil(ScanService.driftVerifiedItemCount(finalRevision: finalRevision, expected: 3, staged: 2))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drift-ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scan = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        ScanService.subsonicAlbumLedgerForTesting = ledger
+        defer { ScanService.subsonicAlbumLedgerForTesting = nil }
+        let navidrome = MusicSource(id: sourceID, name: "W1", type: .navidrome, host: host, username: "qa")
+        let mismatched = await scan.subsonicAlbumLedgerSurvivesDrift(
+            source: navidrome, driftObserved: true, stageSessionID: generation, verifiedItemCount: 4
+        )
+        XCTAssertFalse(mismatched)
+        let survives = await scan.subsonicAlbumLedgerSurvivesDrift(
+            source: navidrome, driftObserved: true, stageSessionID: generation, verifiedItemCount: verified
+        )
+        XCTAssertTrue(survives)
+        func committedState(ledgerSurvivesDrift: Bool) -> SourceSyncState {
+            scan.pagedCandidateSyncState(
+                sourceID: sourceID, scopeFingerprint: "scope", identityScopeFingerprint: "scope", index: SourceSyncIndex(),
+                previousState: nil, committedAt: Date(), driftObserved: true,
+                deletionPlan: ServerCatalogDeletionConfirmationPolicy.Plan(), initialRevision: revision,
+                stageSessionID: generation, ledgerSurvivesDrift: ledgerSurvivesDrift, itemCount: rows.count
+            )
+        }
+        XCTAssertNil(committedState(ledgerSurvivesDrift: false).catalogSyncMarker?.albumLedgerGeneration)
+        let kept = committedState(ledgerSurvivesDrift: true)
+        let marker = try XCTUnwrap(kept.catalogSyncMarker)
+        XCTAssertEqual(marker.albumLedgerGeneration, generation)
+        XCTAssertNil(ServerCatalogIncrementalSyncPolicy.refusal(
+            mode: .automatic, marker: marker, lastFullScanAt: kept.lastFullScanAt,
+            requiresDeepScan: kept.requiresDeepScan, requiresAlbumLedger: true
+        ))
+
+        // 下一轮:按专辑增量,只拉新加的那一张。
+        server.addAlbum("C", tracks: ["c1"])
+        server.rescan()
+        let changes = try await incremental(marker, rows)
+        XCTAssertEqual(changes.upserts.map(\.song.title), ["Track c1"])
+        XCTAssertEqual(server.getAlbumCalls, ["C"])
+        XCTAssertEqual(try ledger.committed(sourceID: sourceID, generation: generation)?.countComparable, true)
+    }
+
     func testLedgerProgressCountsOnlyNonemptyPagesBeforeReadingSongs() async throws {
         var pages = 0
         let count = try await source.recordAlbumListing(ledger: ledger, generation: "page", committed: nil, serverCount: 3) { pages += 1 }

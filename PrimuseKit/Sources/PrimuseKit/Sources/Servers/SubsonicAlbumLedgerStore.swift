@@ -222,6 +222,27 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         }
     }
 
+    /// 走查途中服务端重扫过(`lastScan` 变了)时,这一版账本还能不能转正:走查开始时服务端报的歌数、
+    /// 账本记下的(去重后的)歌数,都等于 `itemCount`。对上了,转正后 `countComparable` 为真,之后每一轮增量
+    /// 都拿服务端的歌数对账,走查期间漏记或多记的歌会让数对不上、退回完整走查。
+    public func walkCountsAgree(sourceID: String, generation: String, itemCount: Int) throws -> Bool {
+        try database.read { db in
+            guard try Self.pendingWalkIsOpen(db, sourceID: sourceID, generation: generation),
+                  let serverItemCount = try Int.fetchOne(
+                      db,
+                      sql: "SELECT serverItemCount FROM ledgerPendingHeads WHERE sourceID = ? AND generation = ?",
+                      arguments: [sourceID, generation]
+                  ),
+                  serverItemCount == itemCount else { return false }
+            let recorded = try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(DISTINCT songID) FROM ledgerPendingSongs WHERE sourceID = ? AND albumID IS NOT NULL",
+                arguments: [sourceID]
+            ) ?? 0
+            return recorded == itemCount
+        }
+    }
+
     /// 正在记的、还能用的走查账本版本;完整走查提交时写进同步状态。
     public func openWalkGeneration(sourceID: String) throws -> String? {
         try database.read { db in

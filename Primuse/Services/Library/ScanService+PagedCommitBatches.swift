@@ -21,6 +21,8 @@ struct PagedBatchedCommit {
     let stageSnapshot: PagedSongCatalogStageSnapshot
     let driftObserved: Bool
     let expectedCount: Int
+    /// 漂移的走查收尾时,服务端前后报的歌数与暂存条目数都相同时的那个数(`ScanService.driftVerifiedItemCount`)。
+    var driftVerifiedItemCount: Int? = nil
 }
 
 /// 分批提交的可恢复错误。暂存页与上次确认的比对位置留给下一轮。
@@ -386,12 +388,17 @@ extension ScanService {
         }
         try stillCurrent()
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+        let ledgerSurvivesDrift = await subsonicAlbumLedgerSurvivesDrift(
+            source: source, driftObserved: driftObserved, stageSessionID: commit.stageSnapshot.stageSessionID,
+            verifiedItemCount: commit.driftVerifiedItemCount
+        )
+        try stillCurrent()
         let candidateState = pagedCandidateSyncState(
             sourceID: sourceID, scopeFingerprint: commit.scopeFingerprint,
             identityScopeFingerprint: commit.identityScopeFingerprint, index: index,
             previousState: previousState, committedAt: committedAt, driftObserved: driftObserved,
             deletionPlan: deletionPlan, initialRevision: commit.initialRevision,
-            stageSessionID: commit.stageSnapshot.stageSessionID,
+            stageSessionID: commit.stageSnapshot.stageSessionID, ledgerSurvivesDrift: ledgerSurvivesDrift,
             itemCount: driftObserved ? commit.stageSnapshot.stagedItemCount : max(commit.expectedCount, commit.stageSnapshot.stagedItemCount)
         )
         try await withContinuedProcessingHeartbeat(sourceID: sourceID) {
@@ -553,6 +560,7 @@ extension ScanService {
         deletionPlan: ServerCatalogDeletionConfirmationPolicy.Plan,
         initialRevision: String?,
         stageSessionID: String? = nil,
+        ledgerSurvivesDrift: Bool = false,
         itemCount: Int
     ) -> SourceSyncState {
         SourceSyncState(
@@ -595,7 +603,7 @@ extension ScanService {
                 now: committedAt,
                 // Subsonic 系:这次走查从头记全了专辑账本,下一次扫描就能按专辑增量。
                 albumLedgerGeneration: subsonicAlbumLedgerWalkGeneration(
-                    sourceID: sourceID, stageSessionID: stageSessionID, driftObserved: catalogDriftObserved
+                    sourceID: sourceID, stageSessionID: stageSessionID, driftObserved: catalogDriftObserved && !ledgerSurvivesDrift
                 )
             )
         )
