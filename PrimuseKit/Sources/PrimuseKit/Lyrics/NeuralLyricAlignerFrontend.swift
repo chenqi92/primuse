@@ -629,7 +629,8 @@ public enum NeuralLyricAlignerFrontend {
         predictions: TrackPredictions? = nil,
         tier: WordTimingTier = .audioDSP,
         coveredDuration: TimeInterval? = nil,
-        isTruncatedPrefix: Bool = false
+        isTruncatedPrefix: Bool = false,
+        infersVoices: Bool = true
     ) -> WordLyricsTimingOverlay {
         let duration = Double(profile.frameCount) * profile.frameDuration
         let safeLimit = isTruncatedPrefix ? max(0, min(duration, coveredDuration ?? duration) - 0.12) : .infinity
@@ -663,7 +664,8 @@ public enum NeuralLyricAlignerFrontend {
             lines: lines,
             windows: coveredWindows,
             profile: profile,
-            predictions: predictions
+            predictions: predictions,
+            infersVoices: infersVoices
         )
     }
 

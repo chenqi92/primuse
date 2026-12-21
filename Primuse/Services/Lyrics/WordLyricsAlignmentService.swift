@@ -321,6 +321,16 @@ extension WordLyricsAlignmentService {
     private struct OverlayKey: Hashable {
         let songKey: String
         let lyricsFingerprint: String
+        let infersVoices: Bool
+
+        @MainActor init(song: Song, lines: [LyricLine]) {
+            songKey = WordLyricsAlignmentService.songCacheKey(for: song)
+            lyricsFingerprint = WordLyricsTimingOverlay.fingerprint(for: lines)
+            infersVoices = LyricAcousticStructureInference.allowsVoiceInference(for: song)
+        }
+
+        // 署名可能单独修正，音频和歌词指纹没变时也不能读回旧的自动分声部结果。
+        var diskSongKey: String { infersVoices ? songKey : songKey + "-solo" }
     }
 
     // MARK: - Model Pack Lifecycle
@@ -455,8 +465,7 @@ extension WordLyricsAlignmentService {
     /// Synchronous read of the best alignment currently ready in memory.
     func overlay(for song: Song?, lines: [LyricLine]) -> WordLyricsTimingOverlay? {
         guard let song, !lines.isEmpty else { return nil }
-        let fp = WordLyricsTimingOverlay.fingerprint(for: lines)
-        return memoryCache[OverlayKey(songKey: Self.songCacheKey(for: song), lyricsFingerprint: fp)]
+        return memoryCache[OverlayKey(song: song, lines: lines)]
     }
 
     /// Ensures the highest available alignment tier is computed and cached for `(song, lines)`.
@@ -479,10 +488,10 @@ extension WordLyricsAlignmentService {
             return
         }
         StreamingLyricsProgressRelay.shared.ensureObserving()
-        let songKey = Self.songCacheKey(for: song)
-        cancelStaleJobs(exceptSongKey: songKey)
-        let fingerprint = WordLyricsTimingOverlay.fingerprint(for: lines)
-        let key = OverlayKey(songKey: songKey, lyricsFingerprint: fingerprint)
+        let key = OverlayKey(song: song, lines: lines)
+        cancelStaleJobs(exceptSongKey: key.songKey)
+        let songKey = key.diskSongKey
+        let fingerprint = key.lyricsFingerprint
 
         // Wait for the first pack lookup before choosing a cache key. A track
         // change or background transition must also cancel this pending request.
@@ -590,7 +599,11 @@ extension WordLyricsAlignmentService {
             let covered = Double(prepared.audio.samples.count) / prepared.audio.sampleRate
             let isPrefix = prepared.audio.isTruncatedPrefix
             let dspOverlay = await Task.detached(priority: .utility) {
-                NeuralLyricAlignerFrontend.alignBufferedLines(lines: lines, profile: prepared.profile, predictions: prepared.predictions, tier: dspTier, coveredDuration: covered, isTruncatedPrefix: isPrefix)
+                NeuralLyricAlignerFrontend.alignBufferedLines(
+                    lines: lines, profile: prepared.profile, predictions: prepared.predictions,
+                    tier: dspTier, coveredDuration: covered, isTruncatedPrefix: isPrefix,
+                    infersVoices: key.infersVoices
+                )
             }.value
             guard !Task.isCancelled else { return }
 

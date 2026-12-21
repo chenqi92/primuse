@@ -39,12 +39,18 @@ public enum LyricAcousticStructureInference {
 
     // MARK: - Full-Overlay Structural & Phonetic Enrichment
 
+    /// 单人署名时，同一歌手换音区不足以判成对唱。歌词自带的声部和角色前缀仍然有效。
+    public static func allowsVoiceInference(for song: Song) -> Bool {
+        song.effectiveArtistNames().count != 1
+    }
+
     public static func enrich(
         overlay: WordLyricsTimingOverlay,
         lines: [LyricLine],
         windows: [KaraokeLineWindow],
         profile: VocalAcousticProfile,
-        predictions: NeuralLyricAlignerFrontend.TrackPredictions?
+        predictions: NeuralLyricAlignerFrontend.TrackPredictions?,
+        infersVoices: Bool = true
     ) -> WordLyricsTimingOverlay {
         var result = overlay
         let windowByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.lineID, $0) })
@@ -126,7 +132,7 @@ public enum LyricAcousticStructureInference {
         let hasSourceVoiceRoles = lines.contains { $0.voice != .primary }
         if !hasSourceVoiceRoles {
             var mergedVoices = explicitVoices
-            if let predictions,
+            if infersVoices, let predictions,
                let inferredVoices = inferVoices(
                    lines: lines,
                    syllablesByLineID: result.syllablesByLineID,

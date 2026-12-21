@@ -158,6 +158,37 @@ struct LyricAcousticStructureInferenceTests {
         #expect(snapshot.hasDuetParts)
         #expect(snapshot.windows.map(\.voice) == presented.map(\.voice))
 
+        // 同样的两组稳定音色在独唱录音中也可能来自真假声切换。
+        func aligned(_ lines: [LyricLine], artists: [String]) -> [LyricLine] {
+            let song = Song(
+                id: "harbor", title: "纸船", artistName: artists.first, sourceArtistNames: artists,
+                albumArtistName: "群星", fileFormat: .flac, filePath: "harbor.flac", sourceID: "local"
+            )
+            let timing = NeuralLyricAlignerFrontend.alignBufferedLines(
+                lines: lines, profile: profile, predictions: duetPred,
+                infersVoices: LyricAcousticStructureInference.allowsVoiceInference(for: song)
+            )
+            return SimulatedWordLyricsPolicy.presentation(of: lines, enabled: true, overlay: timing).lines
+        }
+        let solo = aligned(rawLines, artists: ["青舟"])
+        #expect(!PlayerLyricsDocument(solo).isDuet)
+        #expect(solo.allSatisfy { $0.voice == .primary })
+        #expect(solo.map(\.syllables) == presented.map(\.syllables))
+        #expect(aligned(rawLines, artists: ["青舟", "云帆"]).map(\.voice) == presented.map(\.voice))
+        #expect(aligned(rawLines, artists: []).map(\.voice) == presented.map(\.voice))
+
+        var tagged = rawLines
+        tagged[0].text = "男：" + tagged[0].text
+        tagged[1].text = "女：" + tagged[1].text
+        tagged[4].text = "合唱：" + tagged[4].text
+        let roles = aligned(tagged, artists: ["纸船乐队"])
+        #expect(roles.map(\.voice) == [.primary, .secondary, .primary, .primary, .group])
+        #expect(PlayerLyricsDocument(roles).isDuet)
+        var authored = rawLines
+        authored[2].voice = .secondary
+        authored[3].voice = .group
+        #expect(aligned(authored, artists: ["纸船乐队"]).map(\.voice) == authored.map(\.voice))
+
         // Solo song (all lines share nearly identical singer timbre) must NOT false-split into duet!
         var soloVf = [Float](repeating: 0, count: 600 * 18)
         for vIdx in 0..<600 {
@@ -247,6 +278,16 @@ struct LyricAcousticStructureInferenceTests {
     }
 
     /// #617：多音字模型在别的文字上标出的和声区间不能拿来切句，也不能把区间后面的字丢掉。
+    @Test("An English lead cannot be reduced to its first letter or contraction prefix")
+    func englishLeadSurvivesSpuriousBackingRange() throws {
+        for (text, split) in [("Yellow lanterns drift", 1), ("I’ll follow paper boats", 2)] {
+            #expect(LyricAcousticStructureInference.modelBackingSplit(in: text, range: split..<text.count) == nil)
+        }
+        let authored = try #require(LyricAcousticStructureInference.splitTrailingParenthetical(in: "Quiet sails (echo)"))
+        #expect(authored.lead == "Quiet sails")
+        #expect(authored.backing == "(echo)")
+    }
+
     @Test("Model-tagged backing span only splits Han-dominant lines and never drops trailing words")
     func modelBackingSpanIsLimitedToHanLines() throws {
         // 虚构的西班牙语歌词：切在单词中间、或者从词边界一直到句尾，都不切。
