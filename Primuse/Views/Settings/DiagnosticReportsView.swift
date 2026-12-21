@@ -13,6 +13,7 @@ struct DiagnosticReportsView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @State private var reports: [DiagnosticReport] = []
     @State private var metricReports: [DiagnosticReport] = []
+    @State private var reportRevision = 0
     @State private var showClearConfirm = false
     @State private var showClearLogsConfirm = false
     @State private var reportToDelete: DiagnosticReport?
@@ -127,7 +128,7 @@ struct DiagnosticReportsView: View {
             }
             #endif
         }
-        .task { reload() }
+        .task(id: reportRevision) { await loadReports() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload() }
         }
@@ -364,15 +365,24 @@ struct DiagnosticReportsView: View {
     #endif
 
     private func clearAll() {
-        do { try service.clearAll() } catch { cleanupError = error.localizedDescription }
-        reload()
+        Task {
+            do { try await service.clearAll() } catch { cleanupError = error.localizedDescription }
+            reload()
+        }
     }
 
     private func reload() {
+        reportRevision &+= 1
+    }
+
+    private func loadReports() async {
         refreshDiagnosticMode()
-        reports = service.reports()
-        metricReports = service.metricReports()
-        Task { logSize = await FileLogger.shared.storedLogSize() }
+        let snapshot = await service.reportSnapshot()
+        guard !Task.isCancelled else { return }
+        reports = snapshot.crashes
+        metricReports = snapshot.metrics
+        let size = await FileLogger.shared.storedLogSize()
+        if !Task.isCancelled { logSize = size }
     }
 }
 

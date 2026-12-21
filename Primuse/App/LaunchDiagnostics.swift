@@ -17,10 +17,8 @@ final class LaunchSafeModeState {
 /// 启动哨兵。每次启动在盘上立一份记录，活过 `healthyAfter` 秒才销掉，所以留在
 /// 盘上的只会是**没跑完的那次启动**；下次启动把它读出来报给用户。
 ///
-/// 为什么需要它：被系统按内存上限回收、watchdog 终止、非正常退出这几种"闪退"
-/// **不产生崩溃报告**，Xcode Organizer 的 Crashes 里一条都没有，测试者又够不着
-/// app 里的诊断页——除了猜就只剩这条路。哨兵里记的是阶段轨迹、每一步的时刻、
-/// 最后一次看到的内存占用和剩余空间，足够把"死在界面上"和"死在启动链上"分开。
+/// 系统终止进程时不一定留下可用的崩溃栈。哨兵保留阶段、时间、内存和剩余空间，
+/// 供下次启动时与系统报告对照，单凭中止记录无法判断退出原因。
 ///
 /// 只有前台启动才立哨兵。后台启动（续扫的 BGProcessingTask、iCloud 静默推送、
 /// Siri）没人在看屏幕，之后被系统回收是常态，而且它从不经过 `didEnterBackground`——
@@ -308,12 +306,12 @@ enum LaunchDiagnostics {
 
     private static func exportDiagnosticsForRetrieval() {
         let summary = previousAbort?.details
-        let logURL = FileLogger.shared.logFileURL
         // 不走 `AppServices.shared`：那会在 `didFinishLaunching` 里把整张服务图
         // 提前构造出来，正好是这时候最不该做的事。目录自己算。
-        let reports = diagnosticReportURLs(limit: exportedReportLimit)
         Task.detached(priority: .utility) {
             guard let directory = retrievalDirectory() else { return }
+            let logURL = FileLogger.shared.logFileURL
+            let reports = diagnosticReportURLs(limit: exportedReportLimit)
             if let summary {
                 try? Data(summary.utf8).write(
                     to: directory.appendingPathComponent("last-launch-abort.txt"),

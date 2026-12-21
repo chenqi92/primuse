@@ -188,26 +188,27 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testMetricsOnlyRemainAvailableWithoutCrashReports() throws {
+    func testMetricsOnlyRemainAvailableWithoutCrashReports() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
-        for index in 0..<3 {
-            service.persistData(Data("{\"sample\":\(index)}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
-        }
+        let samples = (0..<3).map { Data("{\"sample\":\($0)}".utf8) }
+        service.enqueueReports(samples, prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
         XCTAssertTrue(service.reports().isEmpty)
         XCTAssertEqual(service.metricReports().count, 3)
         XCTAssertTrue(service.metricReports().allSatisfy { $0.sizeBytes > 0 })
     }
 
     @MainActor
-    func testDeletingOneMetricPreservesOtherReports() throws {
+    func testDeletingOneMetricPreservesOtherReports() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
-        service.persistData(Data("{\"crash\":1}".utf8))
-        service.persistData(Data("{\"metric\":1}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
-        service.persistData(Data("{\"metric\":2}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
+        service.enqueueReports([Data("{\"crash\":1}".utf8)])
+        let metrics = [Data("{\"metric\":1}".utf8), Data("{\"metric\":2}".utf8)]
+        service.enqueueReports(metrics, prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
         let deleted = try XCTUnwrap(service.metricReports().first)
         try service.delete(deleted)
         XCTAssertFalse(FileManager.default.fileExists(atPath: deleted.url.path))
@@ -218,18 +219,24 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testClearAllRemovesBothCategoriesAndPreservesUnrelatedFiles() throws {
+    func testClearAllDrainsPendingBatchesAndPreservesUnrelatedFilesAndLaterReports() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let unrelated = directory.appendingPathComponent("unrelated.txt")
         try Data("keep".utf8).write(to: unrelated)
         let service = CrashDiagnosticsService(directory: directory)
-        service.persistData(Data("{}".utf8))
-        service.persistData(Data("{}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
-        try service.clearAll()
+        service.enqueueReports(Array(repeating: Data("{}".utf8), count: 12))
+        service.enqueueReports([Data("{}".utf8)], prefix: CrashDiagnosticsService.metricFilePrefix)
+        try await service.clearAll()
         XCTAssertTrue(service.reports().isEmpty)
         XCTAssertTrue(service.metricReports().isEmpty)
         XCTAssertEqual(try String(contentsOf: unrelated, encoding: .utf8), "keep")
+
+        let later = Data("{\"later\":1}".utf8)
+        service.enqueueReports([later])
+        await service.waitForPendingReports()
+        XCTAssertEqual(try service.reports().map { try Data(contentsOf: $0.url) }, [later])
+        XCTAssertTrue(service.metricReports().isEmpty)
     }
 
     func testClearLogsRemovesAllGenerationsAndPendingDuplicatesBeforeExport() async throws {
@@ -286,8 +293,9 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
-        service.persistData(Data("{}".utf8))
-        service.persistData(Data("{}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
+        service.enqueueReports([Data("{}".utf8)])
+        service.enqueueReports([Data("{}".utf8)], prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
         let uploadedURLs = (service.reports() + service.metricReports()).map(\.url)
         let logger = FileLogger(directory: directory)
         logger.log("before upload", file: "fixture.swift", line: 1)
@@ -301,8 +309,9 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
             XCTAssertTrue(uploadedURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
             let pendingLog = try await logger.exportData()
             XCTAssertTrue(String(decoding: pendingLog, as: UTF8.self).contains("before upload"))
-            service.persistData(Data("{\"new\":1}".utf8))
-            service.persistData(Data("{\"new\":1}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
+            service.enqueueReports([Data("{\"new\":1}".utf8)])
+            service.enqueueReports([Data("{\"new\":1}".utf8)], prefix: CrashDiagnosticsService.metricFilePrefix)
+            await service.waitForPendingReports()
             logger.log("during upload", file: "fixture.swift", line: 2)
             logger.log("during upload", file: "fixture.swift", line: 2)
             return "PM-CLEANUP"
@@ -436,7 +445,7 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testStartupRemovesWeekOldReportsAndMetricsOnly() throws {
+    func testStartupRemovesWeekOldReportsAndMetricsOnly() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let oldDate = Date().addingTimeInterval(-8 * 24 * 3600)
@@ -448,6 +457,7 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
         try writeFixture(unrelated, modifiedAt: oldDate)
 
         let service = CrashDiagnosticsService(directory: directory)
+        await service.waitForPendingReports()
         XCTAssertTrue(oldReports.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
         XCTAssertEqual(service.reports().map { $0.url.resolvingSymlinksInPath() }, [fresh.resolvingSymlinksInPath()])
         XCTAssertTrue(service.metricReports().isEmpty)
@@ -455,10 +465,11 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testReportRetentionUsesLastWriteAndKeepsSevenDayBoundary() throws {
+    func testReportRetentionUsesLastWriteAndKeepsSevenDayBoundary() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
+        await service.waitForPendingReports()
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
         let expired = directory.appendingPathComponent("crash-expired.json")
@@ -468,14 +479,35 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
         try writeFixture(boundary, modifiedAt: cutoff)
         try writeFixture(future, modifiedAt: now.addingTimeInterval(3600))
 
-        service.pruneExpiredReports(now: now)
+        service.pruneReports(now: now)
         XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: boundary.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: future.path))
     }
 
     @MainActor
-    func testListingAndReceivingReportsPrunesExpiredFilesWithoutRestart() throws {
+    func testStartupRecoversBothLimitsAfterInterruptedDelivery() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let limits = [("crash-", CrashDiagnosticsService.maxReports), ("metrics-", CrashDiagnosticsService.maxMetricReports)]
+        for (prefix, limit) in limits {
+            for index in 0..<(limit + 3) {
+                let url = directory.appendingPathComponent("\(prefix)\(index).json")
+                try Data("{}".utf8).write(to: url)
+                try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_000_000 + Double(index))],
+                                                      ofItemAtPath: url.path)
+            }
+        }
+        let service = CrashDiagnosticsService(directory: directory, channel: .testFlight)
+        let snapshot = await service.reportSnapshot()
+        XCTAssertEqual(snapshot.crashes.count, CrashDiagnosticsService.maxReports)
+        XCTAssertEqual(snapshot.metrics.count, CrashDiagnosticsService.maxMetricReports)
+        XCTAssertEqual(snapshot.crashes.last?.url.lastPathComponent, "crash-3.json")
+        XCTAssertEqual(snapshot.metrics.last?.url.lastPathComponent, "metrics-3.json")
+    }
+
+    @MainActor
+    func testListingAndReceivingReportsPrunesExpiredFilesWithoutRestart() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
@@ -490,7 +522,8 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: metric.path))
 
         try writeFixture(report, modifiedAt: oldDate)
-        service.persistData(Data("{}".utf8))
+        service.enqueueReports([Data("{}".utf8)])
+        await service.waitForPendingReports()
         XCTAssertFalse(FileManager.default.fileExists(atPath: report.path))
         XCTAssertEqual(service.reports().count, 1)
     }

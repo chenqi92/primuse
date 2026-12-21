@@ -20,10 +20,8 @@ private let crashLog = Logger(subsystem: "com.welape.yuanyin", category: "Crash"
 /// 最后写入超过七天的报告自动清理，另外最多保留 50 份。
 ///
 /// 另外收系统每天投递一次的**指标载荷** (`metrics-<unix-ts>-<uuid8>.json`)。
-/// 它不是崩溃报告, 但被系统按内存上限回收、watchdog 终止、非正常退出这几种
-/// "闪退"根本不产生崩溃报告, 只会计在指标载荷的 `applicationExitMetrics` 里,
-/// 内存峰值也只在这里。丢掉它, 用户报"闪退"而 Organizer 的 Crashes 一条没有
-/// 时就只剩猜。两类分开存、分开计数, 避免将日常指标误认为崩溃报告。
+/// 看门狗终止有时能拿到带 terminationReason 的崩溃栈，缺栈时仍可从
+/// `applicationExitMetrics` 核对退出类型和次数。指标与崩溃报告分别计数和保留。
 ///
 /// 不要换成系统 27 的 `MetricKit.MetricManager`。它内部注册一个订阅者, 在 init
 /// 里就把指标和诊断两条序列都建好, 不读 `metricReports` 也会把每份指标载荷转成
@@ -34,11 +32,11 @@ private let crashLog = Logger(subsystem: "com.welape.yuanyin", category: "Crash"
 final class CrashDiagnosticsService: NSObject {
     /// 启动哨兵在主执行器之外也要拼出这个目录, 所以它不跟着类型留在 MainActor 上。
     nonisolated static let directoryName = "DiagnosticReports"
-    static let maxReports = 50
+    nonisolated static let maxReports = 50
     /// 限制系统集中投递时的文件数量；时间保留规则与诊断报告一致。
-    static let maxMetricReports = 14
-    static let metricFilePrefix = "metrics-"
-    private static let crashFilePrefix = "crash-"
+    nonisolated static let maxMetricReports = 14
+    nonisolated static let metricFilePrefix = "metrics-"
+    private nonisolated static let crashFilePrefix = "crash-"
     private var isRegistered = false
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     /// block-based observer 的令牌 —— 必须持有并在 deinit 注销,否则观察者永远
@@ -49,14 +47,19 @@ final class CrashDiagnosticsService: NSObject {
     /// 同一个写法。
     private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
     private var lastMemoryPressureHandledAt: Date?
-    private let directoryOverride: URL?
+    private nonisolated let directoryOverride: URL?
+    private nonisolated let reportQueue = DispatchQueue(
+        label: "com.welape.yuanyin.diagnostic-reports", qos: .utility, autoreleaseFrequency: .workItem
+    )
     nonisolated let collectsSystemReports: Bool
 
     init(directory: URL? = nil, channel: AppDistributionChannel? = nil) {
         directoryOverride = directory
         collectsSystemReports = (channel ?? Bundle.main.distributionChannel) != .appStore
         super.init()
-        if collectsSystemReports { pruneExpiredReports() }
+        if collectsSystemReports {
+            reportQueue.async { [self] in pruneReports() }
+        }
     }
 
     deinit {
@@ -135,17 +138,33 @@ final class CrashDiagnosticsService: NSObject {
         collectReports { !$0.hasPrefix(Self.metricFilePrefix) }
     }
 
-    /// 系统每天投递一次的指标载荷。发给开发者时随崩溃报告一起带上:
-    /// 没有崩溃报告的"闪退"只能从它的 `applicationExitMetrics` 认出来。
+    /// 系统每天投递一次的指标载荷，包括没有单独崩溃栈的退出计数。
     func metricReports() -> [DiagnosticReport] {
         collectReports { $0.hasPrefix(Self.metricFilePrefix) }
     }
 
-    func pruneExpiredReports(now: Date = Date()) {
-        _ = collectReports(now: now) { _ in true }
+    struct Snapshot: Sendable {
+        let crashes: [DiagnosticReport]
+        let metrics: [DiagnosticReport]
     }
 
-    private func collectReports(now: Date = Date(), _ includesFilename: (String) -> Bool) -> [DiagnosticReport] {
+    nonisolated func reportSnapshot() async -> Snapshot {
+        await withCheckedContinuation { continuation in
+            reportQueue.async { [self] in
+                continuation.resume(returning: readSnapshot(now: Date()))
+            }
+        }
+    }
+
+    private nonisolated func readSnapshot(now: Date) -> Snapshot {
+        let all = collectReports(now: now) { _ in true }
+        return Snapshot(
+            crashes: all.filter { !$0.url.lastPathComponent.hasPrefix(Self.metricFilePrefix) },
+            metrics: all.filter { $0.url.lastPathComponent.hasPrefix(Self.metricFilePrefix) }
+        )
+    }
+
+    private nonisolated func collectReports(now: Date = Date(), _ includesFilename: (String) -> Bool) -> [DiagnosticReport] {
         guard collectsSystemReports else { return [] }
         guard let dir = reportsDirectory() else { return [] }
         let fm = FileManager.default
@@ -165,16 +184,20 @@ final class CrashDiagnosticsService: NSObject {
             .sorted { $0.date > $1.date }
     }
 
-    /// 用户在 settings 里点 "清空"。删全部本地报告。
-    func clearAll() throws {
-        for report in reports() + metricReports() {
-            try delete(report)
+    /// 清空与系统投递按入队顺序执行，先前收到的报告不会在清空后重新出现。
+    func clearAll() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reportQueue.async { [self] in
+                continuation.resume(with: Result {
+                    for report in collectReports({ _ in true }) { try delete(report) }
+                    crashLog.notice("Cleared all diagnostic reports")
+                })
+            }
         }
-        crashLog.notice("Cleared all diagnostic reports")
     }
 
-    func delete(_ report: DiagnosticReport) throws {
-        guard let directory = reportsDirectory(),
+    nonisolated func delete(_ report: DiagnosticReport) throws {
+        guard collectsSystemReports, let directory = reportsDirectory(),
               report.url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
               report.url.pathExtension == "json" else { return }
         do {
@@ -184,7 +207,7 @@ final class CrashDiagnosticsService: NSObject {
         }
     }
 
-    private func reportsDirectory() -> URL? {
+    private nonisolated func reportsDirectory() -> URL? {
         let dir: URL
         if let directoryOverride {
             dir = directoryOverride
@@ -194,36 +217,50 @@ final class CrashDiagnosticsService: NSObject {
             ) else { return nil }
             dir = containerURL.appendingPathComponent(Self.directoryName, isDirectory: true)
         }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    func persistData(_ data: Data) {
-        persistData(data, prefix: Self.crashFilePrefix)
-    }
-
-    func persistData(_ data: Data, prefix: String) {
-        guard collectsSystemReports else { return }
-        guard let dir = reportsDirectory() else { return }
-        let stamp = Int(Date().timeIntervalSince1970)
-        let unique = UUID().uuidString.prefix(8)
-        let filename = "\(prefix)\(stamp)-\(unique).json"
-        let url = dir.appendingPathComponent(filename)
-        do {
-            try data.write(to: url, options: .atomic)
-            crashLog.notice("Wrote diagnostic payload to \(filename)")
-            pruneOldReports()
-        } catch {
-            crashLog.error("Failed to write diagnostic payload: \(error.localizedDescription)")
+    /// MetricKit 可在启动时一次投递多天的报告。整批写完只枚举一次目录。
+    nonisolated func enqueueReports(_ payloads: [Data], prefix: String = crashFilePrefix) {
+        guard collectsSystemReports, !payloads.isEmpty else { return }
+        reportQueue.async { [self] in
+            persistBatch(payloads, prefix: prefix)
         }
     }
 
-    private func pruneOldReports() {
-        prune(reports(), keeping: Self.maxReports)
-        prune(metricReports(), keeping: Self.maxMetricReports)
+    nonisolated func waitForPendingReports() async {
+        await withCheckedContinuation { continuation in
+            reportQueue.async { continuation.resume() }
+        }
     }
 
-    private func prune(_ all: [DiagnosticReport], keeping limit: Int) {
+    private nonisolated func persistBatch(_ payloads: [Data], prefix: String) {
+        guard let dir = reportsDirectory() else { return }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            crashLog.error("Failed to create report directory: \(error.localizedDescription)")
+            return
+        }
+        let stamp = Int(Date().timeIntervalSince1970)
+        for data in payloads {
+            let filename = "\(prefix)\(stamp)-\(UUID().uuidString.prefix(8)).json"
+            do {
+                try data.write(to: dir.appendingPathComponent(filename), options: .atomic)
+            } catch {
+                crashLog.error("Failed to write diagnostic payload: \(error.localizedDescription)")
+            }
+        }
+        pruneReports()
+    }
+
+    nonisolated func pruneReports(now: Date = Date()) {
+        let snapshot = readSnapshot(now: now)
+        prune(snapshot.crashes, keeping: Self.maxReports)
+        prune(snapshot.metrics, keeping: Self.maxMetricReports)
+    }
+
+    private nonisolated func prune(_ all: [DiagnosticReport], keeping limit: Int) {
         guard all.count > limit else { return }
         for report in all.dropFirst(limit) {
             try? FileManager.default.removeItem(at: report.url)
@@ -234,31 +271,12 @@ final class CrashDiagnosticsService: NSObject {
 extension CrashDiagnosticsService: MXMetricManagerSubscriber {
     nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
         guard collectsSystemReports else { return }
-        // `applicationExitMetrics` 是唯一能把"闪退"分类的数据: 前后台各自的
-        // 内存上限终止、watchdog、非正常退出、真崩溃分别多少次; `memoryMetrics`
-        // 还带当天的内存峰值。这两项决定了一份"进主页就退出"的反馈到底该往
-        // 内存、系统终止还是代码崩溃上查, 所以必须留下来。
-        let datas = payloads.map { $0.jsonRepresentation() }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            crashLog.notice("Received \(datas.count) metric payloads")
-            for data in datas {
-                self.persistData(data, prefix: Self.metricFilePrefix)
-            }
-        }
+        enqueueReports(payloads.map { $0.jsonRepresentation() }, prefix: Self.metricFilePrefix)
     }
 
     nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
         guard collectsSystemReports else { return }
-        // payload.jsonRepresentation() 给完整结构化数据,可直接写盘
-        let datas = payloads.map { $0.jsonRepresentation() }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            crashLog.notice("Received \(datas.count) diagnostic payloads")
-            for data in datas {
-                self.persistData(data)
-            }
-        }
+        enqueueReports(payloads.map { $0.jsonRepresentation() })
     }
 }
 
