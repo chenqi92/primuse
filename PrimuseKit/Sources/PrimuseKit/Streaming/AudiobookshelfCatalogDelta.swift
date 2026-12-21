@@ -46,11 +46,20 @@ public struct AudiobookshelfCatalogDelta: Sendable {
     /// Includes removed books and shows. Only expand replacements after a complete, consistent listing.
     public let affectedItems: Set<String>
     public let replacements: [Replacement]
+    fileprivate let upgrades: AudiobookshelfInventory?
+
+    public var hasSignatureUpgrades: Bool { upgrades != nil }
+
+    /// The old scan has no listing fingerprint. Copy verified signatures into the next committed index in small chunks.
+    public func upgradedSignatures(for itemIDs: Set<String>) throws -> [String: String] {
+        guard let upgrades, !itemIDs.isEmpty else { return [:] }
+        return try upgrades.upgradedSignatures(for: itemIDs)
+    }
 }
 
 /// A private SQLite temporary database per pass. It closes with the pass, including on cancellation.
 /// The durable baseline is the revision of each track already in the committed scan index.
-private final class AudiobookshelfInventory: Sendable {
+fileprivate final class AudiobookshelfInventory: Sendable {
     private let db: DatabaseQueue
 
     init() throws {
@@ -59,10 +68,11 @@ private final class AudiobookshelfInventory: Sendable {
             try db.execute(sql: """
                 CREATE TABLE remoteItems (
                     id TEXT PRIMARY KEY, library TEXT NOT NULL, signature TEXT NOT NULL,
-                    tracks INTEGER NOT NULL, versioned INTEGER NOT NULL
+                    tracks INTEGER NOT NULL, versioned INTEGER NOT NULL, legacyKey TEXT NOT NULL,
+                    title TEXT NOT NULL, book INTEGER NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE localItems (
-                    id TEXT PRIMARY KEY, signature TEXT NOT NULL, tracks INTEGER NOT NULL
+                    id TEXT PRIMARY KEY, signature TEXT NOT NULL, tracks INTEGER NOT NULL, title TEXT
                 ) WITHOUT ROWID;
                 """)
         }
@@ -70,12 +80,15 @@ private final class AudiobookshelfInventory: Sendable {
 
     func append(_ rows: [AudiobookshelfCatalogItem], library: AudiobookshelfLibrary) throws {
         try db.write { db in
-            let insert = try db.makeStatement(sql: "INSERT OR IGNORE INTO remoteItems VALUES (?,?,?,?,?)")
+            let insert = try db.makeStatement(sql: "INSERT OR IGNORE INTO remoteItems VALUES (?,?,?,?,?,?,?,?)")
             for row in rows {
                 guard (row.reportedSongCount ?? 0) >= 0, row.libraryID.isEmpty || row.libraryID == library.id,
                       row.mediaType.rawValue == library.mediaType.rawValue else { throw AudiobookshelfDeltaError.unstableListing }
+                let stamp = (row.updatedAt?.timeIntervalSince1970 ?? 0) * 1000
+                let millis = Int64(exactly: stamp.rounded(.towardZero)) ?? 0
+                let legacyKey = "\(row.mediaType.rawValue):\(millis)"
                 try insert.execute(arguments: [row.id, library.id, row.catalogSignature(in: library),
-                                               row.reportedSongCount ?? -1, row.updatedAt != nil])
+                                               row.reportedSongCount ?? -1, millis > 0, legacyKey, row.title, row.mediaType == .book])
                 guard db.changesCount == 1 else { throw AudiobookshelfDeltaError.unstableListing }
             }
         }
@@ -91,16 +104,17 @@ private final class AudiobookshelfInventory: Sendable {
     }
 
     /// Collapse consecutive files from the same book before writing. Files may arrive out of order.
-    func compare(count: Int, local: (Int) -> (path: String, revision: String?)) throws {
+    func compare(count: Int, title: (Int) -> String?, local: (Int) -> (path: String, revision: String?)) throws {
         try db.write { db in
             let insert = try db.makeStatement(sql: """
-                INSERT INTO localItems VALUES (?,?,?)
+                INSERT INTO localItems VALUES (?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET tracks=tracks+excluded.tracks,
-                    signature=CASE WHEN signature=excluded.signature THEN signature ELSE '' END
+                    signature=CASE WHEN signature=excluded.signature AND title IS excluded.title THEN signature ELSE '' END
                 """)
             var lastID = "", lastSignature = "", tracks = 0
+            var lastTitle: String?
             func flush() throws {
-                if tracks > 0 { try insert.execute(arguments: [lastID, lastSignature, tracks]) }
+                if tracks > 0 { try insert.execute(arguments: [lastID, lastSignature, tracks, lastTitle]) }
             }
             for index in 0..<count {
                 if index.isMultiple(of: 500) { try Task.checkCancellation() }
@@ -108,10 +122,24 @@ private final class AudiobookshelfInventory: Sendable {
                 guard let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: row.path) else {
                     throw AudiobookshelfDeltaError.needsFullWalk
                 }
-                let signature = row.revision?.split(separator: ":").last.map(String.init) ?? ""
-                if id != lastID || lastSignature != signature {
+                let fields = row.revision?.split(separator: ":", omittingEmptySubsequences: false) ?? []
+                var signature = ""
+                var localTitle: String?
+                if fields.count == 4, fields[0] == "audiobookshelf", fields[3].hasPrefix("abs2-") {
+                    signature = String(fields[3])
+                } else if fields.count == 3, fields[0] == "audiobookshelf",
+                          let stamp = Int64(fields[1]), stamp > 0, let size = Int64(fields[2]), size >= 0,
+                          let ref = AudiobookshelfAPIProtocol.trackReference(from: row.path) {
+                    switch ref.kind {
+                    case .file: signature = "book:\(stamp)"
+                    case .episode: signature = "podcast:\(stamp)"
+                    }
+                    localTitle = title(index)
+                }
+                if id != lastID || lastSignature != signature || lastTitle != localTitle {
                     try flush()
                     lastID = id
+                    lastTitle = localTitle
                     lastSignature = signature
                     tracks = 0
                 }
@@ -129,17 +157,40 @@ private final class AudiobookshelfInventory: Sendable {
         let previousCount: Int
     }
 
-    func changes(forced: Set<String>) throws -> [Change] {
+    func upgradedSignatures(for ids: Set<String>) throws -> [String: String] {
+        guard ids.count <= 500 else { throw AudiobookshelfDeltaError.needsFullWalk }
+        return try db.read { db in
+            var result = [String: String]()
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            let cursor = try Row.fetchCursor(db, sql: "SELECT id, signature FROM upgrades WHERE id IN (\(placeholders))",
+                                             arguments: StatementArguments(ids))
+            while let row = try cursor.next() { result[row["id"]] = row["signature"] }
+            return result
+        }
+    }
+
+    func changes(forced: Set<String>) throws -> (changes: [Change], migrated: Bool) {
         try db.write { db in
             let limit = LibraryScale.maxMaterializedRows
             if !forced.isEmpty {
                 let force = try db.makeStatement(sql: "UPDATE remoteItems SET versioned=0 WHERE id=?")
                 for id in forced { try force.execute(arguments: [id]) }
             }
+            // Require a known positive count, matching kind and timestamp on every file. Never migrate an event hint.
+            try db.execute(sql: """
+                CREATE TABLE upgrades(id TEXT PRIMARY KEY, signature TEXT NOT NULL) WITHOUT ROWID;
+                INSERT INTO upgrades SELECT r.id, r.signature FROM remoteItems r JOIN localItems l ON l.id=r.id
+                WHERE r.versioned=1 AND r.tracks>0 AND r.tracks=l.tracks AND r.legacyKey=l.signature
+                    AND (l.title IS NULL OR l.title=r.title);
+                """)
+            let migrated = db.changesCount > 0
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT r.id, r.library, r.signature, r.tracks, coalesce(l.tracks,0) AS prior
                 FROM remoteItems r LEFT JOIN localItems l ON r.id=l.id
-                WHERE (l.id IS NULL AND r.tracks!=0) OR r.signature!=l.signature OR r.tracks!=l.tracks OR (r.versioned=0 AND r.tracks!=0)
+                WHERE (l.id IS NULL AND r.tracks!=0)
+                   OR (r.signature!=l.signature AND NOT EXISTS (SELECT 1 FROM upgrades WHERE id=r.id))
+                   OR (r.tracks!=l.tracks AND (r.tracks>=0 OR r.book=0))
+                   OR (r.versioned=0 AND r.tracks!=0)
                 UNION ALL
                 SELECT l.id, NULL, NULL, 0, l.tracks
                 FROM localItems l LEFT JOIN remoteItems r ON l.id=r.id WHERE r.id IS NULL
@@ -156,7 +207,7 @@ private final class AudiobookshelfInventory: Sendable {
                 changes.append(Change(id: row["id"], libraryID: row["library"], signature: row["signature"],
                                       trackCount: count, previousCount: prior))
             }
-            return changes
+            return (changes, migrated)
         }
     }
 }
@@ -214,11 +265,12 @@ extension AudiobookshelfServiceClient {
     public func catalogDelta(
         libraries: [AudiobookshelfLibrary], localCount: Int, blockSize: Int = pageSize, forced: Set<String> = [],
         progress: (@Sendable (Int, Int) -> Void)? = nil,
+        legacyTitle: @Sendable (Int) -> String? = { _ in nil },
         local: @Sendable (Int) -> (path: String, revision: String?)
     ) async throws -> AudiobookshelfCatalogDelta {
         let snapshot = try await inventory(libraries: libraries, blockSize: blockSize, progress: progress)
-        try snapshot.store.compare(count: localCount, local: local)
-        let changes = try snapshot.store.changes(forced: forced)
+        try snapshot.store.compare(count: localCount, title: legacyTitle, local: local)
+        let (changes, migrated) = try snapshot.store.changes(forced: forced)
         var replacements = [AudiobookshelfCatalogDelta.Replacement]()
         var count = changes.reduce(localCount) { $0 - $1.previousCount }
         var budget = LibraryScale.maxMaterializedRows
@@ -229,7 +281,10 @@ extension AudiobookshelfServiceClient {
             // An empty podcast may omit numEpisodes. Read that show alone, without expanding unrelated books.
             var end = start + 1
             if pending[start].trackCount > 0 {
-                while end < pending.count, end - start < Self.expandedBatchSize, pending[end].trackCount > 0 { end += 1 }
+                while end < pending.count, end - start < catalogExpansionPageLimit, pending[end].trackCount > 0 { end += 1 }
+            } else if libraries.first(where: { $0.id == pending[start].libraryID })?.mediaType == .book {
+                while end < pending.count, end - start < 4, pending[end].trackCount < 0,
+                      pending[end].libraryID == pending[start].libraryID { end += 1 }
             }
             let batch = pending[start..<end]
             start = end
@@ -253,6 +308,7 @@ extension AudiobookshelfServiceClient {
             guard after.revision == snapshot.revision else { throw AudiobookshelfDeltaError.unstableListing }
         }
         let affected = Set(changes.map(\.id))
-        return .init(revision: snapshot.revision, trackCount: count, affectedItems: affected, replacements: replacements)
+        return .init(revision: snapshot.revision, trackCount: count, affectedItems: affected, replacements: replacements,
+                     upgrades: migrated ? snapshot.store : nil)
     }
 }

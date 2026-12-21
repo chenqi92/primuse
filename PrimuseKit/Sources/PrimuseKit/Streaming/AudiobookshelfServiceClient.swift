@@ -455,12 +455,14 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
 
     /// 服务端的一条进度展开到本机的条目上。书:所在文件得到文件内的位置,它之前的文件算听完,
     /// 之后的不动(播放到那里时自然会写);整本听完则每个文件都算听完。播客:只关系到那一集。
-    public func trackProgress(from progress: AudiobookshelfMediaProgress) -> [AudiobookshelfTrackProgress] {
+    public func trackProgress(from progress: AudiobookshelfMediaProgress, episodeIndex: [String: Int]? = nil) -> [AudiobookshelfTrackProgress] {
         guard progress.libraryItemID == id, progress.currentTime.isFinite, progress.currentTime >= 0 else { return [] }
         switch mediaType {
         case .podcast:
             guard let episodeID = progress.episodeID,
-                  let episode = episodes.first(where: { $0.id == episodeID }) else { return [] }
+                  let i = episodeIndex.map({ $0[episodeID] }) ?? episodes.firstIndex(where: { $0.id == episodeID }),
+                  episodes.indices.contains(i), episodes[i].id == episodeID else { return [] }
+            let episode = episodes[i]
             let duration = episode.audioFile.duration > 0 ? episode.audioFile.duration : progress.duration
             return [AudiobookshelfTrackProgress(
                 kind: .episode(id: episodeID),
@@ -742,10 +744,8 @@ public actor AudiobookshelfServiceClient {
     public static let pageSize = 500
     /// 列表只给精简形态时(2.x 起列表接口一律精简),展开形态按批取:一次请求 50 条。
     static let expandedBatchSize = 50
-    /// 批量接口不可用时逐条取,同时取几条。
-    static let expandedFetchConcurrency = 4
-    /// 服务端没有批量取条目的接口(或拒绝了它):这个客户端之后直接逐条取。
-    private var batchExpandUnavailable = false
+    static let expandedFetchConcurrency = 6
+    var batchExpandUnavailable = false
 
     private let sourceID: String
     public let baseURL: URL?
@@ -877,9 +877,7 @@ public actor AudiobookshelfServiceClient {
         var lastError: Error?
     }
 
-    /// 精简行换成展开形态。先用批量接口一次取一批;服务端没有这个接口、拒绝了它,或某一批
-    /// 没取回来,剩下的逐条取(同时几条,各重试一次)。单条取不回来只跳过它,不让一本书拖垮
-    /// 整轮扫描;鉴权失败和取消照原样抛出。
+    /// 批量缺失的条目限并发补取，鉴权失败和取消立即终止。
     func expandedItems(ids: [String], expectedEpisodes: [String: Int]) async throws -> ExpansionOutcome {
         func complete(_ item: AudiobookshelfCatalogItem) -> Bool {
             guard !item.needsExpandedFetch else { return false }
@@ -892,6 +890,7 @@ public actor AudiobookshelfServiceClient {
             var missed: [String] = []
             var start = 0
             while start < ids.count {
+                try Task.checkCancellation()
                 let end = min(start + Self.expandedBatchSize, ids.count)
                 let chunk = Array(ids[start..<end])
                 do {
@@ -922,6 +921,7 @@ public actor AudiobookshelfServiceClient {
                 group.addTask { (id, await self.expandedItemResult(id: id)) }
             }
             while let finished = try await group.next() {
+                try Task.checkCancellation()
                 let (id, result) = finished
                 switch result {
                 case .success(let item):
@@ -961,8 +961,8 @@ public actor AudiobookshelfServiceClient {
             } catch {
                 lastError = error
                 if Self.isFatalExpansionError(error) { break }
-                if let serviceError = error as? AudiobookshelfServiceError,
-                   case .badServerResponse(404) = serviceError { break }
+                if case let .badServerResponse(status) = error as? AudiobookshelfServiceError,
+                   status == 403 || status == 404 { break }
             }
         }
         return .failure(lastError)
@@ -1529,7 +1529,7 @@ public actor AudiobookshelfServiceClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 600
-        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.httpMaximumConnectionsPerHost = expandedFetchConcurrency
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         return URLSession(configuration: configuration)

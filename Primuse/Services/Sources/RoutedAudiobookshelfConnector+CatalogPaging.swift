@@ -13,6 +13,15 @@ extension RoutedAudiobookshelfConnector: ResumablePagedSongCatalogConnector {
         }
     }
 
+    func verificationItemIDs(from path: String, pageSize: Int) async throws -> [String] {
+        try await routing.withRead { connector in
+            guard let scanner = connector as? any ResumablePagedSongCatalogConnector else {
+                throw PagedSongCatalogError.unavailable
+            }
+            return try await scanner.verificationItemIDs(from: path, pageSize: pageSize)
+        }
+    }
+
     func preferredSongCatalogPageSize() async throws -> Int {
         try await routing.withRead { connector in
             guard let scanner = connector as? any ResumablePagedSongCatalogConnector else {

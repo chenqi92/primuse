@@ -26,8 +26,13 @@ public struct AudiobookshelfCatalogBlock: Sendable {
 }
 
 extension AudiobookshelfCatalogItem {
+    public func episodeIndex(forProgressCount count: Int) -> [String: Int]? {
+        guard mediaType == .podcast, count > 1 else { return nil }
+        return Dictionary(episodes.indices.lazy.map { (episodes[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// 精简清单里报的「这一条会展开出几首」:播客是单集数,书是不含被排除文件的文件数(`numTracks`,
-    /// 老版本只有全部文件数);已经是完整形态的直接数。报不出来为 nil(分页时按一整页算)。
+    /// 老版本只有全部文件数);已经是完整形态的直接数。报不出来为 nil。
     public var reportedSongCount: Int? {
         guard !mediaIsComplete else { return mediaType == .podcast ? episodes.count : audioFiles.count }
         return reportedAudioFileCount
@@ -35,6 +40,11 @@ extension AudiobookshelfCatalogItem {
 }
 
 extension AudiobookshelfServiceClient {
+    /// 一次交付一个批次。只支持逐本读取的服务器每三轮就能显示一次进度。
+    public var catalogExpansionPageLimit: Int {
+        batchExpandUnavailable ? Self.expandedFetchConcurrency * 3 : Self.expandedBatchSize
+    }
+
     public func libraryProbe(libraryID: String) async throws -> AudiobookshelfLibraryProbe {
         let payload = try await authorizedJSON(
             path: "/api/libraries/\(AudiobookshelfAPIProtocol.encodedPathComponent(libraryID))/items",

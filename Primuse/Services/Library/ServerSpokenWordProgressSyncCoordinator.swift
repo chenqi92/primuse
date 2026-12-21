@@ -274,14 +274,20 @@ extension ServerSpokenWordProgressSyncCoordinator {
                       !validated.excludedServerLibraryIDs.contains(song.serverLibraryID ?? "") else { return nil }
                 return (song.id, song)
             }, uniquingKeysWith: { first, _ in first })
+            func song(for id: String) -> Song? {
+                // tvOS 的曲库通常存短 ID，迁移中的快照也可能保留服务端长 ID。
+                byID[id] ?? byID[TVScanPipelinePolicy.canonicalSongID(id)]
+            }
             guard await store.adoptServerProgressInBatches(matched, audiobookshelf: true, isCurrent: {
                 current() != nil
             }, resolve: { id, progress in
-                guard byID[id] != nil, id != protectedAtStart, id != self.protectedSongID() else { return nil }
+                let playing = self.protectedSongID()
+                guard let song = song(for: id), song.id != protectedAtStart, song.id != playing,
+                      id != protectedAtStart, id != playing else { return nil }
                 hasListeningProgress = true
-                return (id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
+                return (song.id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
             }, didAdopt: { id, _ in
-                if let song = byID[id] { self.didAdopt(song) }
+                if let song = song(for: id) { self.didAdopt(song) }
             }) != nil else { return }
         }
         store.persistLocally(waitForWrite: false)
@@ -307,5 +313,127 @@ extension ServerSpokenWordProgressSyncCoordinator {
         guard adopted != nil else { return }
         store.persistLocally(waitForWrite: false)
         if hasListeningProgress { didFinishAdopting() }
+    }
+}
+
+/// 每轮重新读取 /me。短期只复用完全相同的进度换算结果，不挤掉播放、章节和文字稿需要的条目。
+actor AudiobookshelfProgressReader {
+    private struct Projection {
+        let records: [AudiobookshelfMediaProgress]
+        let tracks: [[ServerListeningProgress]]
+        let libraryID: String
+        let expires: ContinuousClock.Instant
+    }
+    private var cached: [String: Projection] = [:]
+
+    func cachedTracks(
+        for id: String, records: [AudiobookshelfMediaProgress], excluding: Set<String>
+    ) -> [ServerListeningProgress]? {
+        guard let hit = cached[id], hit.expires > .now, hit.records == records else { return nil }
+        if excluding.contains(hit.libraryID) { return [] }
+        return hit.tracks.isEmpty ? nil : hit.tracks.flatMap { $0 }
+    }
+
+    func read(
+        _ records: [AudiobookshelfMediaProgress], client: AudiobookshelfServiceClient, excluding: Set<String>
+    ) async throws -> [ServerListeningProgress] {
+        try Task.checkCancellation()
+        var ids = [String]()
+        var indices = [String: [Int]]()
+        for (index, record) in records.enumerated() where record.lastUpdate != nil {
+            if indices[record.libraryItemID] == nil { ids.append(record.libraryItemID) }
+            indices[record.libraryItemID, default: []].append(index)
+        }
+        guard !ids.isEmpty else { return [] }
+        var output = [[ServerListeningProgress]](repeating: [], count: records.count)
+        var next: [String: Projection] = [:]
+        var available = AudiobookshelfRecentItems.defaultMaximumTracks
+        var pending = [String]()
+        var received = false
+        var failure: Error?
+
+        func accept(_ value: Projection, id: String, positions: [Int]) {
+            received = true
+            if !excluding.contains(value.libraryID) {
+                for (i, tracks) in zip(positions, value.tracks) { output[i] = tracks }
+            }
+            let weight = max(positions.count, value.tracks.reduce(0) { $0 + $1.count })
+            if weight <= available, next.count < AudiobookshelfAPIProtocol.recentProgressItemLimit {
+                next[id] = value
+                available -= weight
+            }
+        }
+
+        for id in ids {
+            guard let positions = indices[id], let hit = cached[id], hit.expires > .now,
+                  !hit.tracks.isEmpty || excluding.contains(hit.libraryID),
+                  hit.records.elementsEqual(positions.lazy.map({ records[$0] })) else {
+                pending.append(id)
+                continue
+            }
+            accept(hit, id: id, positions: positions)
+        }
+
+        var start = 0
+        while start < pending.count {
+            try Task.checkCancellation()
+            var end = start
+            var duration: TimeInterval = 0
+            // 进度没有文件数，播客和时长未知的书每批至多四个，长书按总时长缩小批次。
+            while end < pending.count, end - start < AudiobookshelfAPIProtocol.recentProgressItemLimit {
+                guard let group = indices[pending[end]], let index = group.first else { throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount")) }
+                let record = records[index]
+                let seconds = group.count > 500 ? .infinity
+                    : record.episodeID == nil && record.duration > 0 ? record.duration : 12 * 3600
+                if end > start, duration + seconds > 48 * 3600 { break }
+                duration += seconds
+                end += 1
+            }
+            let batch = Array(pending[start..<end])
+            start = end
+            let items: [String: AudiobookshelfCatalogItem]
+            do {
+                items = try await client.expandedCatalogItems(ids: batch).items
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || (error as? URLError)?.code == .cancelled
+                    || (error as? AudiobookshelfServiceError) == .authenticationFailed { throw error }
+                switch error {
+                case AudiobookshelfServiceError.badServerResponse(403), AudiobookshelfServiceError.badServerResponse(404):
+                    continue
+                default:
+                    failure = error
+                    continue
+                }
+            }
+            for id in batch {
+                try Task.checkCancellation()
+                guard let item = items[id], let positions = indices[id] else { continue }
+                let group = positions.map { records[$0] }
+                if excluding.contains(item.libraryID) {
+                    accept(Projection(records: group, tracks: [], libraryID: item.libraryID,
+                                      expires: .now + .seconds(120)), id: id, positions: positions)
+                    continue
+                }
+                let episodeIndex = item.episodeIndex(forProgressCount: group.count)
+                let tracks = group.map { record -> [ServerListeningProgress] in
+                    guard let stamp = record.lastUpdate else { return [] }
+                    return item.trackProgress(from: record, episodeIndex: episodeIndex).map { track in
+                        ServerListeningProgress(
+                            songPath: AudiobookshelfAPIProtocol.trackPath(
+                                itemID: id, kind: track.kind, fileExtension: track.fileExtension
+                            ), position: track.position, duration: track.duration,
+                            isFinished: track.isFinished, updatedAt: stamp
+                        )
+                    }
+                }
+                accept(Projection(records: group, tracks: tracks, libraryID: item.libraryID,
+                                  expires: .now + .seconds(120)), id: id, positions: positions)
+            }
+        }
+        try Task.checkCancellation()
+        if !received, let failure { throw failure }
+        cached = next
+        return output.flatMap { $0 }
     }
 }

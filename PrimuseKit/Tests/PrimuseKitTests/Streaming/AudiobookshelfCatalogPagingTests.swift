@@ -142,6 +142,55 @@ struct AudiobookshelfCatalogPagingTests {
         return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
     }
 
+    @Test("Versioned legacy books above the delta budget seed signatures without a detail walk")
+    func legacyBooks() async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/libraries/lib/items")
+            let rows = (0..<51).map { i -> [String: Any] in
+                ["id": "b\(i)", "libraryId": "lib", "updatedAt": 1_700_000_000_000, "mediaType": "book",
+                 "media": ["numTracks": 100, "metadata": ["title": "Book \(i)"]] as [String: Any]]
+            }
+            return try Self.response(url, json: ["results": rows, "total": rows.count] as [String: Any])
+        }
+        let library = AudiobookshelfLibrary(id: "lib", name: "Books", mediaType: .book)
+        let delta = try await client.catalogDelta(libraries: [library], localCount: 5100, legacyTitle: { "Book \($0 / 100)" }) { i in
+            ("/audiobookshelf/items/b\(i / 100)/files/\(i).mp3", "audiobookshelf:1700000000000:\(i)")
+        }
+        #expect(delta.replacements.isEmpty)
+        #expect(delta.affectedItems.isEmpty)
+        #expect(delta.trackCount == 5100)
+        let upgraded = try delta.upgradedSignatures(for: ["b0", "b50", "removed"])
+        #expect(upgraded.count == 2)
+        #expect(upgraded["b0"]?.hasPrefix("abs2-") == true)
+        #expect(upgraded["b50"] != upgraded["b0"])
+    }
+
+    @Test("Legacy migration rejects mixed timestamps, changed titles, counts and forced items")
+    func unsafeLegacyBooks() async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            let expanded = url.path == "/api/items/batch/get"
+            let rows = (0..<6).map { i -> [String: Any] in
+                var media: [String: Any] = ["metadata": ["title": "Book"], "numTracks": 2]
+                if expanded { media["audioFiles"] = [["ino": "a"], ["ino": "b"]] }
+                return ["id": "b\(i)", "libraryId": "lib", "updatedAt": 1_700_000_000_000,
+                        "mediaType": "book", "media": media]
+            }
+            if expanded { return try Self.response(url, json: ["libraryItems": rows]) }
+            return try Self.response(url, json: ["results": rows, "total": rows.count] as [String: Any])
+        }
+        let library = AudiobookshelfLibrary(id: "lib", name: "Books", mediaType: .book)
+        let delta = try await client.catalogDelta(libraries: [library], localCount: 11, forced: ["b1"],
+                                                  legacyTitle: { $0 / 2 == 2 ? "Old" : "Book" }) { i in
+            let revision = i == 6 ? "audiobookshelf:1699999999000:10" : i == 8 ? "bad:1700000000000:10" : "audiobookshelf:1700000000000:10"
+            return ("/audiobookshelf/items/b\(i / 2)/files/\(i).mp3", revision)
+        }
+        #expect(delta.affectedItems == ["b1", "b2", "b3", "b4", "b5"])
+        #expect(delta.trackCount == 12)
+        #expect(try delta.upgradedSignatures(for: ["b0", "b1"]).count == 1)
+    }
+
     @Test("Library scans recover an expired legacy token or JWT without changing authentication mode",
           arguments: [false, true])
     func expiredLibrarySession(jwt: Bool) async throws {

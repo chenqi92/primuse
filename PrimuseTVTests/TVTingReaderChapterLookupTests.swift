@@ -46,7 +46,7 @@ final class TVTingReaderChapterLookupTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let sources = SourcesStore(storageDirectoryURL: directory)
         let library = MusicLibrary(storageDirectory: directory)
-        let abs = MusicSource(id: "abs-source", name: "ABS", type: .audiobookshelf)
+        let abs = MusicSource(id: "abs-source", name: "ABS", type: .audiobookshelf, host: "books.invalid", authType: .apiKey)
         try sources.addDurably(abs)
         let path = AudiobookshelfAPIProtocol.trackPath(itemID: "li_1", kind: .file(ino: "99"), fileExtension: "m4b")
         let longID = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: abs.id, trackPath: path))
@@ -59,6 +59,41 @@ final class TVTingReaderChapterLookupTests: XCTestCase {
         let found = await store.tingReaderChapterSongs(sourceID: abs.id, ids: [longID])
         XCTAssertEqual(found?.map(\.filePath), [path])
         XCTAssertTrue(store.tingReaderProgressSync.hasSources)
+
+        let transport = AudiobookshelfRequestTransport(data: { request in
+            let url = try XCTUnwrap(request.url)
+            let payload: [String: Any]
+            if url.path == "/api/me" {
+                let record: [String: Any] = ["libraryItemId": "li_1", "lastUpdate": 1_730_000_000_000,
+                                             "currentTime": 180, "duration": 900]
+                payload = ["mediaProgress": [record]]
+            } else {
+                XCTAssertEqual(url.path, "/api/items/batch/get")
+                let file: [String: Any] = ["ino": "99", "duration": 900, "metadata": ["ext": ".m4b"]]
+                let item: [String: Any] = ["id": "li_1", "mediaType": "book", "media": ["audioFiles": [file]]]
+                payload = ["libraryItems": [item]]
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (try JSONSerialization.data(withJSONObject: payload), response)
+        }, download: { _ in throw URLError(.unsupportedURL) })
+        let reader = TVSourceAssetReader(audiobookshelfTransport: transport)
+        let spoken = SpokenWordStore(storeURL: directory.appendingPathComponent("spoken.json"))
+        var playing: String? = song.id
+        var adopted: [String] = []
+        let sync = ServerSpokenWordProgressSyncCoordinator(
+            defaults: defaults, store: spoken, sources: { [abs] },
+            songs: { await store.tingReaderChapterSongs(sourceID: $0, ids: $1) },
+            fetch: { _ in [] }, fetchAudiobookshelf: {
+                try await reader.recentAudiobookshelfProgress(source: $0, credential: SourceCredential(token: "fixture"))
+            }, protectedSongID: { playing }, didAdopt: { adopted.append($0.id) }
+        )
+        await sync.refresh(manual: true)
+        XCTAssertNil(spoken.position(forSongID: song.id))
+        playing = nil
+        await sync.refresh(manual: true)
+        XCTAssertEqual(adopted, [song.id])
+        XCTAssertEqual(spoken.position(forSongID: song.id)?.position, 180)
+        XCTAssertNil(spoken.position(forSongID: longID))
 
         store.setSleepTimer(minutes: 15)
         XCTAssertEqual(store.sleepTimerMinutes, 15)

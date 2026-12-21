@@ -289,6 +289,85 @@ final class PodcastReliabilityTests: XCTestCase {
 
     // MARK: - Audiobookshelf Progress Sync
 
+    func testAudiobookshelfRoutedProgressBatchesFiftyBooksAndRetriesOnlyMissingOrChangedItems() async throws {
+        actor Server {
+            var batches: [[String]] = []
+            var details: [String] = []
+            var reads = 0
+
+            func respond(to request: URLRequest) throws -> (Data, URLResponse) {
+                let url = try XCTUnwrap(request.url)
+                let payload: Any
+                var status = 200
+                func book(_ id: String) -> [String: Any] {
+                    let file: [String: Any] = ["ino": id, "duration": 90, "metadata": ["ext": ".mp3"]]
+                    return ["id": id, "libraryId": id == "b48" ? "hidden" : "books", "mediaType": "book",
+                            "media": ["audioFiles": [file]]]
+                }
+                switch url.path {
+                case "/api/libraries":
+                    payload = ["libraries": [["id": "books", "mediaType": "book", "name": "Books"]]]
+                case "/api/me":
+                    reads += 1
+                    let rows = (0..<51).map { i -> [String: Any] in
+                        ["libraryItemId": "b\(i)", "currentTime": reads >= 3 && i == 2 ? 37 : 12,
+                         "duration": 90, "lastUpdate": 1_700_000_000_000 - i * 1000]
+                    }
+                    payload = ["mediaProgress": rows]
+                case "/api/items/batch/get":
+                    let data = try XCTUnwrap(request.httpBody)
+                    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String]])
+                    let ids = try XCTUnwrap(json["libraryItemIds"])
+                    batches.append(ids)
+                    payload = ["libraryItems": ids.reversed().filter { reads > 1 || $0 != "b49" }.map(book)]
+                default:
+                    details.append(url.lastPathComponent)
+                    status = reads == 1 ? 500 : 200
+                    payload = book(url.lastPathComponent)
+                }
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+                return (try JSONSerialization.data(withJSONObject: payload), response)
+            }
+        }
+
+        let server = Server()
+        let source = MusicSource(id: UUID().uuidString, name: "Books", type: .audiobookshelf, host: "books.invalid")
+        let connector = AudiobookshelfSource(
+            sourceID: source.id, host: "books.invalid", port: nil, useSSL: true, basePath: nil,
+            username: "", secret: "fixture", authType: .apiKey, excludedLibraryIDs: ["hidden"],
+            transport: AudiobookshelfRequestTransport(data: { try await server.respond(to: $0) },
+                                                       download: { _ in throw URLError(.unsupportedURL) })
+        )
+        let router = SourceConnectionRouter(sourceID: source.id, candidates: [
+            .init(kind: .localAddress, endpoint: nil, connector: connector),
+            .init(kind: .publicAddress, endpoint: nil, connector: connector)
+        ], runtime: SourceConnectionRuntime(), endpointProbe: { _ in }) { _ in }
+        let provider = RoutedAudiobookshelfConnector(
+            sourceID: source.id, routing: router, routedSupportsSidecarWriting: false, routedPreferredDeleteBatchSize: 1
+        )
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in provider })
+        let first = try await manager.fetchRecentAudiobookshelfProgress(for: source)
+        XCTAssertEqual(first.count, 48)
+        XCTAssertTrue(first.first?.songPath.contains("/b0/") == true)
+        let next = try await manager.fetchRecentAudiobookshelfProgress(for: source)
+        XCTAssertEqual(next.count, 49)
+        XCTAssertTrue(next.last?.songPath.contains("/b49/") == true)
+        let changed = try await manager.fetchRecentAudiobookshelfProgress(for: source)
+        guard changed.count == 49 else { return XCTFail("Missing progress after a partial retry") }
+        XCTAssertEqual(changed[2].position, 37)
+        let again = try await manager.fetchRecentAudiobookshelfProgress(for: source)
+        XCTAssertEqual(again, changed)
+        let filtered = try await connector.fetchServerListeningProgress(for: [changed[0].songPath, changed[2].songPath])
+        XCTAssertEqual(filtered, [changed[0], changed[2]])
+        let batches = await server.batches
+        XCTAssertEqual(batches.first?.count, 50)
+        XCTAssertEqual(Array(batches.dropFirst()), [["b49"], ["b2"]])
+        let details = await server.details
+        XCTAssertEqual(details, ["b49", "b49"])
+        let reads = await server.reads
+        XCTAssertEqual(reads, 5)
+    }
+
     func testAudiobookshelfBoundaryAndShortPositionsReplaceOnlyOlderProgress() async throws {
         let store = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("spoken.json"))
         let path = AudiobookshelfAPIProtocol.trackPath(itemID: "one", kind: .file(ino: "two"), fileExtension: "mp3")
@@ -506,6 +585,31 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertEqual(store.position(forSongID: song1.id)?.position ?? -1, 420, accuracy: 0.5)
         XCTAssertNil(store.position(forSongID: song2.id))
         XCTAssertNil(store.position(forSongID: songExcluded.id))
+    }
+
+    func testAudiobookshelfUsesStoredTVIDAndProtectsThePlayingChapter() async throws {
+        let abs = MusicSource(id: "books", name: "Books", type: .audiobookshelf)
+        let path = AudiobookshelfAPIProtocol.trackPath(itemID: "item", kind: .file(ino: "11"), fileExtension: "mp3")
+        let longID = try XCTUnwrap(AudiobookshelfAPIProtocol.songID(sourceID: abs.id, trackPath: path))
+        let id = TVScanPipelinePolicy.canonicalSongID(longID)
+        let song = Song(id: id, title: "Chapter", fileFormat: .mp3, filePath: path, sourceID: abs.id)
+        let store = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("spoken.json"))
+        var playing: String? = id
+        var adopted = [String]()
+        let sync = ServerSpokenWordProgressSyncCoordinator(
+            defaults: try makeDefaults(), store: store, sources: { [abs] },
+            songs: { _, ids in ids == [longID] ? [song] : [] }, fetch: { _ in [] },
+            fetchAudiobookshelf: { _ in
+                [ServerListeningProgress(songPath: path, position: 120, duration: 900, isFinished: false, updatedAt: Date())]
+            }, protectedSongID: { playing }, didAdopt: { adopted.append($0.id) }
+        )
+        await sync.refresh(manual: true)
+        XCTAssertNil(store.position(forSongID: id))
+        playing = nil
+        await sync.refresh(manual: true)
+        XCTAssertEqual(adopted, [id])
+        XCTAssertEqual(store.position(forSongID: id)?.position, 120)
+        XCTAssertNil(store.position(forSongID: longID))
     }
 
     func testAudiobookshelfSyncRecordsFailureAndSkipsCooldownWhenLibraryUnavailable() async throws {

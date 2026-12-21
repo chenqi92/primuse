@@ -122,8 +122,9 @@ private struct ServerCatalogPullToRefreshModifier: ViewModifier {
             content.refreshable {
                 guard await shouldRefresh?() ?? true else { return }
                 await alsoRefresh?()
-                await progressSync.refresh(manual: true)
+                async let listening: Void = progressSync.refresh(manual: true)
                 await ManualCatalogRefreshController.shared.refreshNow()
+                await listening
             }
         } else if let alsoRefresh {
             content.refreshable {

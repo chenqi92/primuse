@@ -54,6 +54,18 @@ public enum AudiobookshelfCatalogPaging {
         max(0, localOffset) / max(1, blockSize)
     }
 
+    /// 老版书库缺少 numTracks 时限制为小批，集数未知的播客仍单独展开。
+    public static func expansionCount(
+        rows: ArraySlice<AudiobookshelfCatalogItem>, isFirstPage: Bool, songTarget: Int, maximumItems: Int
+    ) -> Int {
+        let candidates = rows.prefix(maximumItems)
+        if !isFirstPage, candidates.first?.mediaType == .book, candidates.first?.reportedSongCount == nil {
+            return candidates.prefix(4).prefix { $0.mediaType == .book && $0.reportedSongCount == nil }.count
+        }
+        return itemCount(reportedSongCounts: candidates.map(\.reportedSongCount), isFirstPage: isFirstPage,
+                         songTarget: songTarget, maximumItems: maximumItems)
+    }
+
     /// 这一页取几条。从当前条目起逐条加上「这一条会展开出几首」,加到不少于 `songTarget` 就停;
     /// 至少一条,至多 `maximumItems` 条。报不出数的条目按一整页算(一条一页,最保守:播客的单集数
     /// 只在不为 0 时才随清单返回)。偏移 0 的首页固定一条:收尾时要把首页再读一遍核对,一条最省,

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import ImageIO
 import PrimuseKit
@@ -588,9 +587,7 @@ enum ConnectorLibraryFolderHierarchy {
     }
 
     private static func digest(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).prefix(16)
-            .map { String(format: "%02x", $0) }
-            .joined()
+        LibraryGroupingReference.hashID(value)
     }
 }
 
@@ -1770,15 +1767,18 @@ protocol ResumablePagedSongCatalogConnector: MusicSourceConnector {
     func stableSongCatalogRevision() async throws -> String?
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage
     func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage
+    /// Re-read the first page IDs in server order for the final drift check.
+    func verificationItemIDs(from path: String, pageSize: Int) async throws -> [String]
     func preferredSongCatalogPageSize() async throws -> Int
-    /// Rows the flattened catalogue is expected to yield, when the provider
-    /// reports a total. It turns the scan card from an open-ended counter into
-    /// real progress, which is the difference between "1106" and "1106 / 70234"
-    /// on a library that takes minutes to walk. Nil keeps the open counter.
+    /// Expected rows after flattening the catalogue. Nil keeps an open counter
+    /// for providers that cannot report a total.
     func expectedSongCatalogCount() async throws -> Int?
 }
 
 extension ResumablePagedSongCatalogConnector {
+    func verificationItemIDs(from path: String, pageSize: Int) async throws -> [String] {
+        try await songCatalogPage(from: path, offset: 0, pageSize: pageSize).itemIDs
+    }
     func expectedSongCatalogCount() async throws -> Int? { nil }
     func preferredSongCatalogPageSize() async throws -> Int { SubsonicCatalogPagingPolicy.pageSize }
     func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {

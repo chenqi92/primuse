@@ -16,6 +16,10 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
     }
 
     override func tearDown() async throws {
+        // 上层会删除临时库目录，先等已提交分页的后台回收完成。
+        await withCheckedContinuation { finished in
+            SourceCacheReclamationQueue.enqueue { finished.resume() }
+        }
         server = nil
         try await super.tearDown()
     }
@@ -101,9 +105,9 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         try await runScan(rig)
         XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
         XCTAssertEqual(songCount(rig), 20)
-        // 首页一条(B1);B2+B3 凑到 4 首;B4;P1 单独就超过;P2(下一条 P3 会超过);P3;最后收尾再读一次首页。
+        // 首页一条(B1);B2+B3 凑到 4 首;B4;P1 单独就超过;P2(下一条 P3 会超过);P3;收尾只核对精简清单。
         let pages = await server.expandedBatches
-        XCTAssertEqual(pages, [["B1"], ["B2", "B3"], ["B4"], ["P1"], ["P2"], ["P3"], ["B1"]])
+        XCTAssertEqual(pages, [["B1"], ["B2", "B3"], ["B4"], ["P1"], ["P2"], ["P3"]])
         // 文件夹层级随走查提交,回前台不会再触发整源重建。
         XCTAssertFalse(SourceSyncFolderTopologyPolicy.requiresRebuild(
             sourceType: .audiobookshelf, state: rig.scan.syncStates[rig.source.id]
@@ -167,9 +171,9 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         await server.resetLog()
         try await runScan(rig)
         XCTAssertEqual(songCount(rig), 20)
-        // 从失败的那一页接着走,书一本都不再取;最后的 B1 是收尾时的首页核对。
+        // 从失败的那一页接着走,书一本都不再取，收尾也无需展开。
         let resumed = await server.expandedBatches
-        XCTAssertEqual(resumed, [["P1"], ["P2"], ["P3"], ["B1"]])
+        XCTAssertEqual(resumed, [["P1"], ["P2"], ["P3"]])
     }
 
     func testUnchangedCatalogAndSingleBookChangesOnlyFetchAffectedDetails() async throws {

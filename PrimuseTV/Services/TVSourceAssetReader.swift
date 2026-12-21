@@ -50,7 +50,8 @@ actor TVSourceAssetReader {
     private final class CachedAudiobookshelfClient {
         let identity: String
         let client: AudiobookshelfServiceClient
-        var items: [String: AudiobookshelfCatalogItem] = [:]
+        var items = AudiobookshelfRecentItems()
+        let progressReader = AudiobookshelfProgressReader()
         var transcriptCheckedAt: [String: Date] = [:]
 
         init(identity: String, client: AudiobookshelfServiceClient) {
@@ -70,11 +71,15 @@ actor TVSourceAssetReader {
     ) async {
         guard source.type == .audiobookshelf,
               let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return }
-        let cache = audiobookshelfCache(for: source, credential: credential)
         do {
-            guard let item = try await audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache) else { return }
-            guard let payload = item.serverProgress(for: reference.kind, position: position, isFinished: isFinished) else { return }
-            try await cache.client.updateMediaProgress(
+            // Only retry the read on an alternate endpoint. Never replay an ambiguous progress write.
+            let (client, item) = try await readAudiobookshelf(source) { route in
+                let cache = self.audiobookshelfCache(for: route, credential: credential)
+                let item = try await self.audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache)
+                return (cache.client, item)
+            }
+            guard let item, let payload = item.serverProgress(for: reference.kind, position: position, isFinished: isFinished) else { return }
+            try await client.updateMediaProgress(
                 itemID: item.id,
                 episodeID: payload.episodeID,
                 currentTime: payload.currentTime,
@@ -102,12 +107,12 @@ actor TVSourceAssetReader {
     private func audiobookshelfItem(
         for reference: AudiobookshelfAPIProtocol.TrackReference, lastModified: Date?, in cache: CachedAudiobookshelfClient
     ) async throws -> AudiobookshelfCatalogItem? {
-        if let item = cache.items[reference.itemID],
+        if let item = cache.items.item(for: reference.itemID),
            (lastModified ?? .distantPast).timeIntervalSinceReferenceDate
                <= (item.updatedAt ?? .distantPast).timeIntervalSinceReferenceDate,
            item.audioFile(for: reference.kind) != nil { return item }
         let item = try await cache.client.item(id: reference.itemID)
-        cache.items[reference.itemID] = item
+        if let item { cache.items.insert(item) } else { cache.items.remove(id: reference.itemID) }
         return item
     }
 
@@ -116,8 +121,10 @@ actor TVSourceAssetReader {
     ) async -> (chapters: [MediaChapter], showNotes: String?) {
         guard source.type == .audiobookshelf,
               let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return ([], nil) }
-        let cache = audiobookshelfCache(for: source, credential: credential)
-        guard let item = try? await audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache) else { return ([], nil) }
+        guard let item = try? await readAudiobookshelf(source, operation: { route in
+            let cache = self.audiobookshelfCache(for: route, credential: credential)
+            return try await self.audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache)
+        }) else { return ([], nil) }
         let notes: String?
         switch reference.kind {
         case .episode(let id): notes = item.episodes.first { $0.id == id }?.showNotes
@@ -138,44 +145,54 @@ actor TVSourceAssetReader {
 
     func recentAudiobookshelfProgress(source: MusicSource, credential: SourceCredential?) async throws -> [ServerListeningProgress] {
         guard source.type == .audiobookshelf else { return [] }
-        let cache = audiobookshelfCache(for: source, credential: credential)
-        let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await cache.client.mediaProgress())
-        let excluded = Set(source.excludedServerLibraryIDs)
-        var result: [ServerListeningProgress] = []
-        var missingItemIDs: Set<String> = []
-        for progress in records {
-            guard let stamp = progress.lastUpdate,
-                  !missingItemIDs.contains(progress.libraryItemID) else { continue }
-            let item: AudiobookshelfCatalogItem?
-            if let cached = cache.items[progress.libraryItemID] {
-                item = cached
-            } else {
-                do {
-                    let fetched = try await cache.client.item(id: progress.libraryItemID)
-                    cache.items[progress.libraryItemID] = fetched
-                    item = fetched
-                } catch AudiobookshelfServiceError.badServerResponse(403),
-                        AudiobookshelfServiceError.badServerResponse(404) {
-                    missingItemIDs.insert(progress.libraryItemID)
+        return try await readAudiobookshelf(source) { route in
+            let cache = self.audiobookshelfCache(for: route, credential: credential)
+            let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await cache.client.mediaProgress())
+            return try await cache.progressReader.read(records, client: cache.client, excluding: Set(source.excludedServerLibraryIDs))
+        }
+    }
+
+    private func audiobookProgress(
+        _ reference: AudiobookshelfAPIProtocol.TrackReference, modified: Date?,
+        source: MusicSource, credential: SourceCredential?
+    ) async throws -> (AudiobookshelfCatalogItem?, [AudiobookshelfMediaProgress]) {
+        try await readAudiobookshelf(source) { route in
+            let cache = self.audiobookshelfCache(for: route, credential: credential)
+            let records = try await cache.client.mediaProgress().filter { $0.libraryItemID == reference.itemID }
+            guard !records.isEmpty else { return (nil, []) }
+            let item = try await self.audiobookshelfItem(for: reference, lastModified: modified, in: cache)
+            return (item, records)
+        }
+    }
+
+    private func readAudiobookshelf<T: Sendable>(
+        _ source: MusicSource, operation: (MusicSource) async throws -> T
+    ) async throws -> T {
+        guard source.usesConnectionRoutes else { return try await operation(source) }
+        let runtime = SourceConnectionRuntime.shared
+        let routes = await runtime.connectionAttemptCandidates(for: source)
+        var lastError: Error = TVScanError.connectFailed
+        for route in routes {
+            try Task.checkCancellation()
+            guard let candidate = await source.reachableConnectionSource(for: route) else { continue }
+            do {
+                let result = try await operation(candidate)
+                await runtime.record(route.kind, for: source.id)
+                return result
+            } catch {
+                lastError = error
+                let local = await runtime.activeKind(for: source.id) == .localAddress
+                if TVSourceConnectionFailoverPolicy.abandonsStalledPrivateRoute(
+                    after: error, kind: route.kind, hasAlternative: routes.count > 1, routeEstablished: local
+                ) {
+                    await runtime.recordLocalHandshakeFailure(for: source.id)
                     continue
                 }
-            }
-            guard let item, !excluded.contains(item.libraryID) else { continue }
-            for track in item.trackProgress(from: progress) {
-                result.append(ServerListeningProgress(
-                    songPath: AudiobookshelfAPIProtocol.trackPath(
-                        itemID: item.id,
-                        kind: track.kind,
-                        fileExtension: track.fileExtension
-                    ),
-                    position: track.position,
-                    duration: track.duration,
-                    isFinished: track.isFinished,
-                    updatedAt: stamp
-                ))
+                guard await TVSourceConnectionFailoverPolicy.confirmsUnreachableEndpoint(after: error, endpoint: route.endpoint)
+                else { throw error }
             }
         }
-        return result
+        throw lastError
     }
 
     /// 把本机这一章的位置报到 Ting Reader。服务端按章记,不用换算时间轴。
@@ -226,14 +243,16 @@ actor TVSourceAssetReader {
                 )
             case .audiobookshelf:
                 guard let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return nil }
-                let cache = audiobookshelfCache(for: source, credential: credential)
-                let records = try await cache.client.mediaProgress().filter { $0.libraryItemID == reference.itemID }
+                let (item, records) = try await audiobookProgress(
+                    reference, modified: song.lastModified, source: source, credential: credential
+                )
                 guard !records.isEmpty else { return nil }
-                guard let item = try await audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache) else { return nil }
+                guard let item else { return nil }
+                let episodeIndex = item.episodeIndex(forProgressCount: records.count)
                 // 书是整本一条进度,播客每集一条;换算到这个文件 / 这一集。
                 for record in records {
                     guard let stamp = record.lastUpdate,
-                          let track = item.trackProgress(from: record).first(where: { $0.kind == reference.kind }) else {
+                          let track = item.trackProgress(from: record, episodeIndex: episodeIndex).first(where: { $0.kind == reference.kind }) else {
                         continue
                     }
                     return TVServerSpokenWordProgress(
@@ -284,14 +303,16 @@ actor TVSourceAssetReader {
                 return result
             case .audiobookshelf:
                 guard let reference = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { return nil }
-                let cache = audiobookshelfCache(for: source, credential: credential)
-                let records = try await cache.client.mediaProgress().filter { $0.libraryItemID == reference.itemID }
+                let (item, records) = try await audiobookProgress(
+                    reference, modified: song.lastModified, source: source, credential: credential
+                )
                 guard !records.isEmpty else { return [:] }
-                guard let item = try await audiobookshelfItem(for: reference, lastModified: song.lastModified, in: cache) else { return nil }
+                guard let item else { return nil }
+                let episodeIndex = item.episodeIndex(forProgressCount: records.count)
                 var result: [String: TVServerSpokenWordProgress] = [:]
                 for record in records {
                     guard let stamp = record.lastUpdate else { continue }
-                    for track in item.trackProgress(from: record) {
+                    for track in item.trackProgress(from: record, episodeIndex: episodeIndex) {
                         let path = AudiobookshelfAPIProtocol.trackPath(
                             itemID: item.id,
                             kind: track.kind,
@@ -479,7 +500,7 @@ actor TVSourceAssetReader {
     ) async throws -> ServerLyricsReadResult {
         let cache = audiobookshelfCache(for: source, credential: credential)
         var refreshed = false
-        var item = cache.items[reference.itemID]
+        var item = cache.items.item(for: reference.itemID)
         if item?.listsLibraryFiles != true {
             item = try await fetchAudiobookshelfTranscriptItem(reference.itemID, in: cache)
             refreshed = true
@@ -513,7 +534,7 @@ actor TVSourceAssetReader {
     ) async throws -> AudiobookshelfCatalogItem? {
         let item = try await cache.client.item(id: id)
         cache.transcriptCheckedAt[id] = Date()
-        cache.items[id] = item
+        if let item { cache.items.insert(item) } else { cache.items.remove(id: id) }
         return item
     }
 

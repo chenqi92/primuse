@@ -4370,7 +4370,7 @@ extension ScanService {
                 plog("🗑️ \(source.name): removing \(deletionPlan.confirmedDeletionSongIDs.count) song(s) the server no longer lists")
             }
 
-            var mergedIndex = previousState.index
+            var mergedIndex = changes.upgradedIndex ?? previousState.index
             if source.type == .audiobookshelf {
                 for id in deletionPlan.confirmedDeletionSongIDs { mergedIndex["hierarchy-song:\(id)"] = nil }
             }
@@ -4930,15 +4930,15 @@ extension ScanService {
                         throw PagedSongCatalogError.snapshotChangedDuringPagination
                     }
                 }
-                let finalFirstPage = try await connector.songCatalogPage(
+                // 核对的是条目顺序。支持精简清单的服务端无需再传首页的音频文件和章节。
+                let finalFirstPageIDs = try await connector.verificationItemIDs(
                     from: catalogPath,
-                    offset: 0,
                     pageSize: pageSize
                 )
                 let finalRevisionAfterPage = try await connector.stableSongCatalogRevision()
                 if finalRevisionBeforePage != initialRevision
                     || finalRevisionAfterPage != initialRevision
-                    || finalFirstPage.itemIDs != stageSnapshot.firstPageItemIDs {
+                    || finalFirstPageIDs != stageSnapshot.firstPageItemIDs {
                     // Every page was read, just not from one still catalogue.
                     // A drift-tolerant walk keeps what it saw and gives up the
                     // right to remove anything.

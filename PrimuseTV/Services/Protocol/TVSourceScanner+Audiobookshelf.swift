@@ -26,22 +26,37 @@ extension TVSourceScanner {
         if !reread, !existing.isEmpty {
             let delta: AudiobookshelfCatalogDelta?
             do {
-                delta = try await client.catalogDelta(libraries: libraries, localCount: existing.count, forced: hints) {
+                delta = try await client.catalogDelta(
+                    libraries: libraries, localCount: existing.count, forced: hints, legacyTitle: { existing[$0].albumTitle }
+                ) {
                     (existing[$0].filePath, existing[$0].revision)
                 }
             } catch AudiobookshelfDeltaError.needsFullWalk {
                 delta = nil
             }
             if let delta {
-                for song in existing {
+                for start in stride(from: 0, to: existing.count, by: 500) {
                     try Task.checkCancellation()
-                    if let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: song.filePath),
-                       !delta.affectedItems.contains(id) { keep(song) }
+                    let slice = existing[start...].prefix(500)
+                    let kept = try await Task.detached(priority: .utility) {
+                        let rows = slice.compactMap { song -> (Song, String)? in
+                            guard let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: song.filePath),
+                                  !delta.affectedItems.contains(id) else { return nil }
+                            return (song, id)
+                        }
+                        let signatures = try delta.upgradedSignatures(for: Set(rows.map(\.1)))
+                        return rows.map { song, id in
+                            var kept = song
+                            if let signature = signatures[id] { kept.revision?.append(":" + signature) }
+                            return kept
+                        }
+                    }.value
+                    for song in kept { keep(song) }
                 }
-                let progress: [AudiobookshelfMediaProgress] = delta.replacements.isEmpty ? [] : (try? await client.mediaProgress()) ?? []
+                let progress = delta.replacements.isEmpty ? [:] : await client.progressByItem()
                 for change in delta.replacements {
                     try await publish(change.item, in: change.library, signature: change.signature,
-                                      sourceID: source.id, progress: progress, onSong: onSong)
+                                      sourceID: source.id, progress: progress[change.item.id] ?? [], onSong: onSong)
                 }
                 indexed = delta.trackCount
                 audiobookEventHints.removeValue(forKey: source.id)
@@ -50,7 +65,7 @@ extension TVSourceScanner {
         }
 
         // Bound expansion by the number of tracks, not the number of books.
-        let progress = (try? await client.mediaProgress()) ?? []
+        let progress = await client.progressByItem()
         for library in libraries {
             var walk = CatalogWalkDriftTracker()
             var received = 0, page = 0
@@ -64,10 +79,10 @@ extension TVSourceScanner {
                 var start = 0
                 while start < block.rows.count {
                     try Task.checkCancellation()
-                    let n = AudiobookshelfCatalogPaging.itemCount(
-                        reportedSongCounts: block.rows[start...].map(\.reportedSongCount),
-                        isFirstPage: false, songTarget: AudiobookshelfCatalogPaging.Configuration.standard.pageSongTarget,
-                        maximumItems: size
+                    let n = AudiobookshelfCatalogPaging.expansionCount(
+                        rows: block.rows[start...], isFirstPage: false,
+                        songTarget: AudiobookshelfCatalogPaging.Configuration.standard.pageSongTarget,
+                        maximumItems: await client.catalogExpansionPageLimit
                     )
                     let rows = Array(block.rows[start..<(start + n)])
                     let details = try await client.expandedCatalogItems(for: rows)
@@ -76,7 +91,7 @@ extension TVSourceScanner {
                         guard let item = row.needsExpandedFetch ? details.items[row.id] : row else { continue }
                         if let count = row.reportedSongCount, count != item.reportedSongCount { catalogDriftObserved = true }
                         try await publish(item, in: library, signature: row.catalogSignature(in: library),
-                                          sourceID: source.id, progress: progress, onSong: onSong)
+                                          sourceID: source.id, progress: progress[item.id] ?? [], onSong: onSong)
                     }
                     start += n
                 }
@@ -100,14 +115,21 @@ extension TVSourceScanner {
             item.catalogSongs(sourceID: sourceID, libraryID: library.id, signature: signature)
         }.value
         for track in tracks { try await onSong(track) }
-        for record in progress where record.libraryItemID == item.id {
+        let episodeIndex = item.episodeIndex(forProgressCount: progress.count)
+        for record in progress {
             try Task.checkCancellation()
             guard let stamp = record.lastUpdate else { continue }
-            let entries: [SpokenWordStore.ServerProgress] = item.trackProgress(from: record).map { track in
+            let entries: [SpokenWordStore.ServerProgress] = item.trackProgress(from: record, episodeIndex: episodeIndex).map { track in
                 let id = AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: item.id, kind: track.kind)
-                return (id, track.position, track.duration, track.isFinished, stamp)
+                return (TVScanPipelinePolicy.canonicalSongID(id), track.position, track.duration, track.isFinished, stamp)
             }
             await Self.adoptListeningProgress(entries, service: "Audiobookshelf")
         }
+    }
+}
+
+private extension AudiobookshelfServiceClient {
+    func progressByItem() async -> [String: [AudiobookshelfMediaProgress]] {
+        Dictionary(grouping: (try? await mediaProgress()) ?? [], by: \.libraryItemID)
     }
 }

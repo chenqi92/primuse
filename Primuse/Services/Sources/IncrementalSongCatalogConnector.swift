@@ -11,6 +11,7 @@ struct SongCatalogChanges: Sendable {
     /// 其余本机认得的歌都算还在,确认没了的才进删除对账。
     // crash-pattern: allow song-id-collection-property 一轮增量里服务端确认删掉的歌,受重拉专辑数上限约束,用完即丢
     var verifiedDeletedSongIDs: Set<String>? = nil
+    var upgradedIndex: SourceSyncIndex? = nil
 
     /// 删除对账要的「服务端此刻还有的歌」:列全了 id 就用列出来的;只确认了个别删除时,本机认得的其余歌都算还在。
     func songIDsStillOnServer(knownSongIDs: Set<String>) -> Set<String> {

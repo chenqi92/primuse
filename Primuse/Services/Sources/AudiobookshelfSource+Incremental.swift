@@ -13,6 +13,7 @@ extension AudiobookshelfCatalogConnector {
         let connector = try await connectedAudiobookshelf()
         return try await connector.compareBooks(
             localCount: knownSongs.count, progress: progress,
+            legacyTitle: { knownSongs[$0].albumTitle },
             local: { (knownSongs[$0].id, knownSongs[$0].filePath) }, revision: { knownSongs[$0].revision }
         )
     }
@@ -47,6 +48,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
     func noteChangedItems(_ ids: Set<String>) {
         eventHints.formUnion(ids.prefix(max(0, 256 - eventHints.count)))
         recentItems.removeAll()
+        progressReader = AudiobookshelfProgressReader()
     }
 
     func connectedAudiobookshelf() async throws -> AudiobookshelfSource {
@@ -60,6 +62,10 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
     ) async throws -> SongCatalogChanges {
         try await compareBooks(
             localCount: knownEntries.count, progress: progress,
+            index: index, legacyTitle: { i in
+                guard let path = index["hierarchy-song:\(knownEntries[i].id)"]?.parentPath else { return nil }
+                return index["hierarchy-folder:\(path)"]?.displayName
+            },
             local: { (knownEntries[$0].id, knownEntries[$0].filePath) },
             revision: { index["hierarchy-song:\(knownEntries[$0].id)"]?.revision }
         )
@@ -67,6 +73,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
 
     fileprivate func compareBooks(
         localCount: Int, progress: SongCatalogChangeProgress?,
+        index: SourceSyncIndex? = nil, legacyTitle: @Sendable (Int) -> String?,
         local: @Sendable (Int) -> (id: String, path: String), revision: @Sendable (Int) -> String?
     ) async throws -> SongCatalogChanges {
         try await connect()
@@ -76,7 +83,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
         do {
             delta = try await client.catalogDelta(
                 libraries: libraries, localCount: localCount, blockSize: catalogPaging.listBlockSize,
-                forced: hints, progress: progress
+                forced: hints, progress: progress, legacyTitle: legacyTitle
             ) { i in
                 (local(i).path, revision(i))
             }
@@ -84,6 +91,23 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
             throw PagedSongCatalogError.unavailable
         }
         try Task.checkCancellation()
+        var upgradedIndex: SourceSyncIndex?
+        if delta.hasSignatureUpgrades, var updated = index {
+            for start in stride(from: 0, to: localCount, by: 500) {
+                try Task.checkCancellation()
+                let batch = (start..<min(localCount, start + 500)).compactMap { i -> (String, String)? in
+                    let entry = local(i)
+                    guard let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: entry.path) else { return nil }
+                    return (entry.id, id)
+                }
+                let signatures = try delta.upgradedSignatures(for: Set(batch.map(\.1)))
+                for (songID, id) in batch {
+                    guard let signature = signatures[id] else { continue }
+                    updated["hierarchy-song:\(songID)"]?.revision?.append(":" + signature)
+                }
+            }
+            upgradedIndex = updated
+        }
         var upserts = [ConnectorScannedSong]()
         for change in delta.replacements {
             upserts += scannedSongs(for: change.item, in: change.library, signature: change.signature)
@@ -99,6 +123,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
                    delta.affectedItems.contains(id), !present.contains(entry.id) { removed.insert(entry.id) }
             }
             recentItems.removeAll()
+            progressReader = AudiobookshelfProgressReader()
             catalogLayout = nil
             catalogTrackTotal = nil
         }
@@ -111,7 +136,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
         return SongCatalogChanges(
             upserts: upserts, authoritativeSongIDs: nil, hierarchyItems: upserts.flatMap(\.providerHierarchyItems),
             marker: ServerCatalogSyncMarker(catalogRevision: delta.revision, modifiedSince: Date(), itemCount: delta.trackCount),
-            verifiedDeletedSongIDs: removed
+            verifiedDeletedSongIDs: removed, upgradedIndex: upgradedIndex
         )
     }
 }

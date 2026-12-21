@@ -126,6 +126,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     var observedLibraries: [ServerLibraryDescriptor]?
     /// 章节、进度换算、文字稿要用的条目只留最近用过的几个(有上限,见 `AudiobookshelfRecentItems`);走查不往里放,没有的用到时再取一次。
     var recentItems = AudiobookshelfRecentItems()
+    var progressReader = AudiobookshelfProgressReader()
     var eventHints: Set<String> = []
     /// 分页走查的布局与精简清单缓存(见 `AudiobookshelfSource+CatalogPaging.swift`)。
     let catalogPaging: AudiobookshelfCatalogPaging.Configuration
@@ -160,7 +161,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 600
-        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.httpMaximumConnectionsPerHost = 6
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         let session = URLSession(
@@ -230,6 +231,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         connected = false
         verifiedRouteGeneration = nil
         recentItems.removeAll()
+        progressReader = AudiobookshelfProgressReader()
         eventHints.removeAll()
         catalogLayout = nil
         catalogTrackTotal = nil
@@ -479,6 +481,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             throw MusicServerDeletionError.notPermitted(.audiobookshelf)
         }
         recentItems.remove(id: reference.itemID)
+        progressReader = AudiobookshelfProgressReader()
         let suffix = (path as NSString).pathExtension
         try? FileManager.default.removeItem(at: audioCacheDirectory.appendingPathComponent(
             CacheFileNamePolicy.make(path: path, preferredExtension: suffix.isEmpty ? "bin" : suffix)
@@ -540,39 +543,25 @@ extension AudiobookshelfSource: CatalogDriftReportingConnector {
 
 extension AudiobookshelfSource: ServerListeningProgressConnector {
     func fetchServerListeningProgress(for songPaths: [String]) async throws -> [ServerListeningProgress] {
-        let wanted = Set(songPaths)
-        var wantedItemIDs: Set<String> = []
-        for path in songPaths {
-            if let reference = AudiobookshelfAPIProtocol.trackReference(from: path) {
-                wantedItemIDs.insert(reference.itemID)
-            }
+        guard !songPaths.isEmpty else { return [] }
+        if songPaths.count == 1 {
+            return try await fetchServerBookListeningProgress(containing: songPaths[0]).filter { $0.songPath == songPaths[0] }
         }
-        guard !wantedItemIDs.isEmpty else { return [] }
         try await connect()
-        // 按条目分组:每个有进度的条目只取一次(缓存有上限,不分组会来回淘汰重取)。
-        var progressByItem: [String: [AudiobookshelfMediaProgress]] = [:]
-        for progress in try await client.mediaProgress()
-        where wantedItemIDs.contains(progress.libraryItemID) && progress.lastUpdate != nil {
-            progressByItem[progress.libraryItemID, default: []].append(progress)
-        }
-        var result: [ServerListeningProgress] = []
-        for (itemID, entries) in progressByItem {
-            guard let item = try await catalogItem(id: itemID) else { continue }
-            for progress in entries {
-                guard let stamp = progress.lastUpdate else { continue }
-                for track in item.trackProgress(from: progress) {
-                    let path = AudiobookshelfAPIProtocol.trackPath(
-                        itemID: item.id, kind: track.kind, fileExtension: track.fileExtension
-                    )
-                    guard wanted.contains(path) else { continue }
-                    result.append(ServerListeningProgress(
-                        songPath: path, position: track.position, duration: track.duration,
-                        isFinished: track.isFinished, updatedAt: stamp
-                    ))
-                }
+        let progress = try await client.mediaProgress()
+        guard !progress.isEmpty else { return [] }
+        let reported = Set(progress.lazy.map(\.libraryItemID))
+        var wantedIDs = Set<String>()
+        var wantedPaths = Set<String>()
+        for path in songPaths {
+            if let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: path), reported.contains(id) {
+                wantedIDs.insert(id)
+                wantedPaths.insert(path)
             }
         }
-        return result
+        let records = progress.filter { wantedIDs.contains($0.libraryItemID) }
+        let result = try await progressReader.read(records, client: client, excluding: excludedLibraryIDs)
+        return result.filter { wantedPaths.contains($0.songPath) }
     }
 
     /// 一个条目在服务端只有一条进度(整本书的时间轴),换算成各个文件:当前文件之前的算听完。
@@ -580,11 +569,17 @@ extension AudiobookshelfSource: ServerListeningProgressConnector {
     func fetchServerBookListeningProgress(containing songPath: String) async throws -> [ServerListeningProgress] {
         guard let reference = AudiobookshelfAPIProtocol.trackReference(from: songPath) else { return [] }
         try await connect()
+        let records = try await client.mediaProgress().filter { $0.libraryItemID == reference.itemID && $0.lastUpdate != nil }
+        guard !records.isEmpty else { return [] }
+        if let hit = await progressReader.cachedTracks(for: reference.itemID, records: records, excluding: excludedLibraryIDs) {
+            return hit
+        }
+        guard let item = try await catalogItem(id: reference.itemID), !excludedLibraryIDs.contains(item.libraryID) else { return [] }
+        let episodeIndex = item.episodeIndex(forProgressCount: records.count)
         var result: [ServerListeningProgress] = []
-        for progress in try await client.mediaProgress() where progress.libraryItemID == reference.itemID {
-            guard let stamp = progress.lastUpdate,
-                  let item = try await catalogItem(id: progress.libraryItemID) else { continue }
-            for track in item.trackProgress(from: progress) {
+        for progress in records {
+            guard let stamp = progress.lastUpdate else { continue }
+            for track in item.trackProgress(from: progress, episodeIndex: episodeIndex) {
                 result.append(ServerListeningProgress(
                     songPath: AudiobookshelfAPIProtocol.trackPath(
                         itemID: item.id,
@@ -734,41 +729,26 @@ extension AudiobookshelfSource: AudiobookshelfProgressConnector {
     func fetchRecentListeningProgress() async throws -> [ServerListeningProgress] {
         try await connect()
         let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await client.mediaProgress())
-        var result: [ServerListeningProgress] = []
-        var missingItemIDs: Set<String> = []
-        for progress in records {
-            guard let stamp = progress.lastUpdate,
-                  !missingItemIDs.contains(progress.libraryItemID) else { continue }
-            let item: AudiobookshelfCatalogItem?
-            do {
-                item = try await catalogItem(id: progress.libraryItemID)
-            } catch AudiobookshelfServiceError.badServerResponse(403),
-                    AudiobookshelfServiceError.badServerResponse(404) {
-                missingItemIDs.insert(progress.libraryItemID)
-                continue
+        return try await progressReader.read(records, client: client, excluding: excludedLibraryIDs)
+    }
+}
+
+extension RoutedAudiobookshelfConnector: AudiobookshelfProgressConnector {
+    func fetchRecentListeningProgress() async throws -> [ServerListeningProgress] {
+        try await routing.withRead { connector in
+            guard let provider = connector as? any AudiobookshelfProgressConnector else {
+                throw PagedSongCatalogError.unavailable
             }
-            guard let item, !excludedLibraryIDs.contains(item.libraryID) else { continue }
-            for track in item.trackProgress(from: progress) {
-                result.append(ServerListeningProgress(
-                    songPath: AudiobookshelfAPIProtocol.trackPath(
-                        itemID: item.id,
-                        kind: track.kind,
-                        fileExtension: track.fileExtension
-                    ),
-                    position: track.position,
-                    duration: track.duration,
-                    isFinished: track.isFinished,
-                    updatedAt: stamp
-                ))
-            }
+            return try await provider.fetchRecentListeningProgress()
         }
-        return result
     }
 }
 
 extension SourceManager {
     func fetchRecentAudiobookshelfProgress(for source: MusicSource) async throws -> [ServerListeningProgress] {
-        guard let provider = connector(for: source) as? any AudiobookshelfProgressConnector else { return [] }
+        guard let provider = connector(for: source) as? any AudiobookshelfProgressConnector else {
+            throw PagedSongCatalogError.unavailable
+        }
         return try await provider.fetchRecentListeningProgress()
     }
 }
