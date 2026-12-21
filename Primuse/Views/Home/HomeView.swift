@@ -110,6 +110,7 @@ private struct HomeLibraryRevisionObserver: View {
     let onPlaylistRevisionChange: () -> Void
     let onScanningChange: (Bool) -> Void
     let onFavoritesChange: () -> Void // 收藏对上目录要读目录的专辑、艺人修订(每批写入都变):只在这一层读,首页整页不跟着重算
+    @AppStorage(PlaylistListOrder.storageKey) private var playlistOrder = PlaylistListOrder.custom.rawValue // 歌单页换了排序,首页歌单跟着重排
 
     var body: some View {
         Color.clear
@@ -122,6 +123,7 @@ private struct HomeLibraryRevisionObserver: View {
                 onScanningChange(!idle)
             }
             .onChange(of: [library.playlistCollectionRevision, PlaylistHiddenState.shared.revision]) { _, _ in onPlaylistRevisionChange() }
+            .onChange(of: playlistOrder) { _, _ in onFavoritesChange() }
             .onChange(of: [FavoriteCollectionStore.shared.catalogLikes.current(library: library, favorites: .shared)?.generation,
                            library.playlistDisplay.revision]) { _, _ in onFavoritesChange() }
     }
@@ -4052,7 +4054,7 @@ struct HomeView: View {
         let recentSongs = makeRecentSongs()
         let allPlaylists = library.playlistsForDisplay
         let likedPlaylist = allPlaylists.first { $0.id == MusicLibrary.likedSongsPlaylistID }
-        let playlistTiles = homePlaylistTiles(allPlaylists)
+        let playlistTiles = Self.homePlaylistTiles(allPlaylists) { library.playlistCountForDisplay($0) }
         let baseFinishedAt = Date()
 
         let heroFinishedAt = Date()
@@ -4098,14 +4100,9 @@ struct HomeView: View {
 
     private func updateHomeFavorites() {
         let listed = library.playlistsForDisplay
-        model.snapshot.playlists = homePlaylistTiles(listed)
+        model.snapshot.playlists = Self.homePlaylistTiles(listed) { library.playlistCountForDisplay($0) }
         model.snapshot.likedPlaylist = listed.first { $0.id == MusicLibrary.likedSongsPlaylistID }
         model.snapshot.quickItems = makeHomeQuickItems(allPlaylists: listed)
-    }
-
-    func homePlaylistTiles(_ listed: [Playlist]) -> [HomePlaylistTile] {
-        PlaylistHiddenState.shared.visible(listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
-            .sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.playlistPoolLimit).map(makeHomePlaylistTile)
     }
 
     private func makeHomePlaylistTile(_ playlist: Playlist) -> HomePlaylistTile {

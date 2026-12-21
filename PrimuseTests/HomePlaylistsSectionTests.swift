@@ -29,14 +29,40 @@ final class HomePlaylistsSectionTests: LibraryReleasedTwinTestCase {
             created.append(playlist)
         }
         let liked = Playlist(id: MusicLibrary.likedSongsPlaylistID, name: "Liked")
-        let visible = PlaylistHiddenState.shared
-            .visible(([liked] + created).filter { $0.id != MusicLibrary.likedSongsPlaylistID })
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(HomeView.playlistPoolLimit)
+        let visible = HomeView.homePlaylistTiles([liked] + created, order: .dateUpdated) { _ in 0 }.map(\.playlist)
         XCTAssertEqual(visible.count, 30)
         XCTAssertEqual(visible.first?.name, "Playlist 35")
         XCTAssertEqual(visible.last?.name, "Playlist 6")
         XCTAssertFalse(visible.contains { $0.id == MusicLibrary.likedSongsPlaylistID })
+    }
+
+    /// 首页歌单跟歌单页同一个排序方式:自定义顺序不重排,其余几种和歌单页一样排,歌曲数取首页卡片上的数。
+    func testHomePlaylistsFollowThePlaylistPageOrder() {
+        func playlist(_ name: String, created: Double, updated: Double) -> Playlist {
+            var playlist = Playlist(name: name)
+            playlist.createdAt = Date(timeIntervalSince1970: created)
+            playlist.updatedAt = Date(timeIntervalSince1970: updated)
+            return playlist
+        }
+        // 自定义顺序里 Charlie 排第一;三张里 Bravo 最近更新(服务端同步过),Alpha 最早建、歌最多。
+        let charlie = playlist("Charlie", created: 300, updated: 400)
+        let alpha = playlist("Alpha", created: 100, updated: 500)
+        let bravo = playlist("Bravo", created: 200, updated: 900)
+        let listed = [charlie, alpha, bravo]
+        let counts = [charlie.id: 5, alpha.id: 40, bravo.id: 12]
+        func names(_ order: PlaylistListOrder) -> [String] {
+            HomeView.homePlaylistTiles(listed, order: order) { counts[$0] ?? 0 }.map(\.playlist.name)
+        }
+
+        XCTAssertEqual(names(.custom), ["Charlie", "Alpha", "Bravo"])
+        XCTAssertEqual(names(.name), ["Alpha", "Bravo", "Charlie"])
+        XCTAssertEqual(names(.dateAdded), ["Charlie", "Bravo", "Alpha"])
+        XCTAssertEqual(names(.dateUpdated), ["Bravo", "Alpha", "Charlie"])
+        XCTAssertEqual(names(.songCount), ["Alpha", "Bravo", "Charlie"])
+        XCTAssertEqual(
+            HomeView.homePlaylistTiles(listed, order: .songCount) { counts[$0] ?? 0 }.map(\.songCount),
+            [40, 12, 5]
+        )
     }
 
     func testHomePlaylistsSectionRendersViewAllLinkAndNavigatesToPlaylistList() async throws {

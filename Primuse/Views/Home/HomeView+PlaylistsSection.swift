@@ -2,6 +2,19 @@ import PrimuseKit
 import SwiftUI
 
 extension HomeView {
+    /// 首页「我的歌单」和歌单页、Mac 侧栏用同一个排序方式（`PlaylistListOrder`），「自定义顺序」就是 `listed` 原来的先后。
+    /// 按歌曲数排时用首页卡片上显示的那个数，不在主线程把每张歌单从头数一遍。
+    static func homePlaylistTiles(
+        _ listed: [Playlist],
+        order: PlaylistListOrder = .resolved(UserDefaults.standard.string(forKey: PlaylistListOrder.storageKey) ?? ""),
+        songCount: (String) -> Int
+    ) -> [HomePlaylistTile] {
+        let visible = PlaylistHiddenState.shared.visible(listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
+        return order.sorted(visible, songCount: songCount).prefix(playlistPoolLimit).map {
+            HomePlaylistTile(playlist: $0, songCount: songCount($0.id))
+        }
+    }
+
     @ViewBuilder
     func playlistsSection(_ style: HomeSectionLayoutStyle) -> some View {
         let tiles = model.snapshot.playlists
