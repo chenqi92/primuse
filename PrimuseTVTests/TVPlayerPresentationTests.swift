@@ -85,7 +85,7 @@ final class TVPlayerCoverHostTests: XCTestCase {
     }
 
     func testPlayerCoversTheTopmostPageAndClosingReturnsToIt() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         let probe = Probe()
         try await withHost(probe: probe, store: store) { host in
             probe.showsPage = true
@@ -103,7 +103,7 @@ final class TVPlayerCoverHostTests: XCTestCase {
     }
 
     func testPlayerClosesWhenThePlayQueueEnds() async throws {
-        let store = try makeStore()
+        let store = try await makeStore()
         store.nowPlaying.songID = "queue-ending"
         store.nowPlaying.title = "Queue Ending"
         store.hasNowPlaying = true
@@ -117,17 +117,179 @@ final class TVPlayerCoverHostTests: XCTestCase {
         }
     }
 
+    func testLyricsWindowSurvivesSwitchToShorterDocumentWithReusedIDs() async throws {
+        let store = try await makeStore()
+        defer { store.engine.stop() }
+        store.lyrics = (0..<4_000).map { index in
+            TVLyricLine(id: "repeated", time: Double(index), text: "Paper moon \(index)")
+        }
+        let window = TVNowPlayingView.LyricsWindow(store: store, time: 2_000, showsMarkers: true,
+                                                   showsRestingMarkers: true)
+        store.lyrics = [TVLyricLine(id: "repeated", time: 0, text: "Starlit harbor")]
+        let replacement = TVNowPlayingView.LyricsWindow(store: store, time: 2_000, showsMarkers: true,
+                                                        showsRestingMarkers: true)
+        XCTAssertLessThan(window.rows.count, 40)
+        XCTAssertEqual(Set(window.rows.map(\.id)).count, window.rows.count)
+        guard case let .line(_, prior, handover) = window.rows[window.center],
+              case let .line(_, current, _) = replacement.rows[replacement.center] else {
+            return XCTFail("Expected a lyric line in both versions")
+        }
+        XCTAssertEqual(prior.text, "Paper moon 2000")
+        XCTAssertEqual(handover, 2_001)
+        XCTAssertEqual(replacement.rows.count, 1)
+        XCTAssertEqual(current.text, "Starlit harbor")
+    }
+
+    func testLyricsWindowCentersDuetAndInterludesWhenEnabled() async throws {
+        let store = try await makeStore()
+        defer { store.engine.stop() }
+        store.lyrics = [
+            TVLyricLine(time: 10, text: "Amber sails", endTimestamp: 15),
+            TVLyricLine(time: 12, text: "Teal sky", voice: .secondary, endTimestamp: 16),
+            TVLyricLine(time: 36, text: "Morning tide")
+        ]
+        func window(at time: Double, markers: Bool = true) -> TVNowPlayingView.LyricsWindow {
+            TVNowPlayingView.LyricsWindow(store: store, time: time, showsMarkers: markers, showsRestingMarkers: false)
+        }
+
+        let intro = window(at: 0)
+        XCTAssertEqual(intro.rows[intro.center].id, .intro)
+        let duet = window(at: 13)
+        XCTAssertEqual(duet.concurrent?.rows, [0, 1])
+        XCTAssertEqual(duet.rows[duet.center].id, .line(0))
+        let interlude = window(at: 22)
+        XCTAssertEqual(interlude.rows[interlude.center].id, .interlude(1))
+        let hidden = window(at: 22, markers: false)
+        XCTAssertEqual(hidden.rows[hidden.center].id, .line(1))
+        XCTAssertFalse(hidden.interludeActive)
+        let resumed = window(at: 36)
+        XCTAssertEqual(resumed.rows[resumed.center].id, .line(2))
+    }
+
+    private struct MeasuredLine: UIViewRepresentable {
+        let view: UIView
+        func makeUIView(context: Context) -> UIView { view }
+        func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+
+    @Observable final class CenterProbe {
+        var center = 0
+    }
+
+    private struct MeasuredLyrics: View {
+        let probe: CenterProbe
+        let lines: [UIView]
+
+        var body: some View {
+            let first = max(0, probe.center - 1)
+            TVNowPlayingView.CenteredLyricsLayout(center: probe.center - first) {
+                ForEach(first..<lines.count, id: \.self) { index in
+                    MeasuredLine(view: lines[index]).frame(height: [170, 86, 38][index])
+                }
+            }
+            .animation(.smooth(duration: 0.55, extraBounce: 0), value: probe.center)
+            .frame(width: 720, height: 840)
+            .ignoresSafeArea()
+        }
+    }
+
+    func testLyricLayoutMovesSmoothlyBetweenUnevenFirstAndLastLines() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let probe = CenterProbe()
+        let lines = [UIView(), UIView(), UIView()]
+        let host = UIHostingController(rootView: MeasuredLyrics(probe: probe, lines: lines))
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        func frame(_ index: Int) -> CGRect {
+            let layer = lines[index].layer
+            let displayed = layer.presentation() ?? layer
+            return displayed.convert(displayed.bounds, to: host.view.layer.presentation() ?? host.view.layer)
+        }
+        try await waitUntil { lines.allSatisfy { $0.window === window && $0.bounds.height > 0 } }
+        let center = host.view.bounds.midY
+        try await waitUntil { abs(frame(0).midY - center) < 1 }
+        XCTAssertEqual(frame(1).minY - frame(0).maxY, 30, accuracy: 1)
+        let start = frame(1).midY
+        probe.center = 1
+        try await waitUntil { frame(1).midY < start - 1 && frame(1).midY > center + 1 }
+        try await waitUntil { abs(frame(1).midY - center) < 1 }
+        XCTAssertEqual(frame(1).height, 86, accuracy: 1)
+        let lastStart = frame(2).midY
+        probe.center = 2
+        try await waitUntil { frame(2).midY < lastStart - 1 && frame(2).midY > center + 1 }
+        try await waitUntil { abs(frame(2).midY - center) < 1 }
+        XCTAssertEqual(frame(2).minY - frame(1).maxY, 30, accuracy: 1)
+    }
+
+    func testPlayerCanReplaceLyricsMidScrollAndCloseDuringASeek() async throws {
+        let store = try await makeStore()
+        store.nowPlaying.songID = "night-lanterns"
+        store.nowPlaying.title = "Night Lanterns"
+        store.hasNowPlaying = true
+        store.engine.beginExternalPlayback(
+            duration: 600,
+            transport: .init(pause: {}, resume: {}, seek: { _ in }, stop: {})
+        )
+        store.engine.updateExternalPlayback(currentTime: 0, duration: 600, isPlaying: true)
+        let long: [TVLyricLine] = (0..<240).map { index in
+            let time = Double(index) * 2
+            let text = "Silver lantern \(index) turns"
+            return TVLyricLine(time: time, text: text, syllables: [.init(w: text, start: time, end: time + 1)],
+                               background: [TVLyricLine(time: time, text: "Echo")])
+        }
+        let short = [
+            TVLyricLine(time: 10, text: "Teal dawn", endTimestamp: 12),
+            TVLyricLine(time: 32, text: "A rising sail")
+        ]
+        store.lyrics = long
+        try await withHost(probe: Probe(), store: store) { host in
+            let player = TVPlayerPresentationCenter.shared
+            player.present()
+            let page = try await waitFor { host.presentedViewController }
+            try await waitUntil { page.viewIfLoaded?.window != nil && !page.isBeingPresented }
+            for step in 0..<3 {
+                store.engine.seek(to: Double(470 - step * 2))
+                try await Task.sleep(for: .milliseconds(80))
+                store.lyrics = short
+                store.engine.seek(to: 16)
+                try await Task.sleep(for: .milliseconds(80))
+                store.lyrics = [TVLyricLine(time: 0, text: "Blue glass", isSynchronized: false)]
+                try await Task.sleep(for: .milliseconds(80))
+                store.lyrics = long
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            XCTAssertTrue(host.presentedViewController === page)
+            store.engine.seek(to: 460)
+            try await Task.sleep(for: .milliseconds(80))
+            player.dismiss()
+            store.lyrics = []
+            try await waitUntil { host.presentedViewController == nil }
+        }
+    }
+
     // MARK: - 辅助
 
-    private func makeStore() throws -> TVStore {
+    private func makeStore() async throws -> TVStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
         let store = TVStore(sourcesStore: SourcesStore(storageDirectoryURL: directory),
                             library: library,
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
-        addTeardownBlock { @MainActor [weak library] in
-            if library == nil { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { @MainActor in
+            await library.waitForCatalogMirror()
+            let catalog = library.catalogHost?.mirror.caughtUpCatalog?.live
+            await library.stopCatalogMirror()
+            catalog?.close()
+            try? FileManager.default.removeItem(at: directory)
         }
         return store
     }

@@ -71,9 +71,6 @@ struct TVNowPlayingView: View {
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
-    /// 展开着的那一行提示点(正在走的前奏或间奏)。跟着歌词位置变,变的时候和滚动同一次动画,
-    /// 下面几句被推开、拉回也走同一条曲线。
-    @State private var expandedLyricsMarker: TVLyricsAnchor?
     /// 按歌手名打开的艺人页(多位艺人时先选一位)。
     @State private var artistLink: TVArtistLinkPresentation?
     @State private var showShelf = tvDebugShelfLaunch.show
@@ -1475,178 +1472,150 @@ struct TVNowPlayingView: View {
     }
 
     private var lyricsList: some View {
-        let position = lyricsPosition()
-        let cur = position.current
-        let followsPlayback = store.lyricsFollowPlayback
-        // 跟手机端一致:整列歌词放进可滚动容器,随播放进度平滑把当前行滚到视觉中心
-        //(`scrollTo(anchor:.center)` + `.smooth`),不再按 index 重算固定窗口硬跳。
-        // 前奏与长间奏里滚到那一行提示点上(和 iPhone、Mac 同一套判定)。
-        return ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                let isDuet = Self.isDuetLyrics(store.lyrics)
-                // 行间距由每一行自己在上面留(`lyricsRowSpacing`):收起的提示点高度为 0,不多出一份间距。
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 260)   // 顶部留白:首行也能滚到中心
-                    // 提示点各占一行、和歌词行同在一个 ForEach 里,惰性堆栈里还没建出来也能按身份滚过去。
-                    // 没轮到的收起,不显示也不占位置。它们只是装饰:不可聚焦,不抢遥控器焦点。
-                    ForEach(lyricsListEntries()) { entry in
-                        switch entry.id {
-                        case .line(let i):
-                            lyricLine(
-                                index: i,
-                                current: cur,
-                                concurrent: position.concurrent,
-                                isDuet: isDuet,
-                                interludeActive: position.anchor?.isMarker == true
-                            )
-                                .id(entry.id)
-                                .padding(.top, Self.lyricsRowSpacing)
-                        case .intro, .interlude:
-                            if let window = entry.window {
-                                interludeMarker(
-                                    window,
-                                    isActive: expandedLyricsMarker == entry.id,
-                                    voice: entry.voice,
-                                    isDuet: isDuet
-                                )
-                                .id(entry.id)
+        let lyrics = store.lyrics
+        let isDuet = Self.isDuetLyrics(lyrics)
+        let songID = store.currentSongID
+        let _ = WordLyricsAlignmentService.shared.alignmentRevision
+        let overlay = showsSimulatedWordTiming ? TVSimulatedWordLyrics.overlay(for: store, lines: lyrics) : nil
+        return Group {
+            if store.lyricsFollowPlayback {
+                let time = isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime()
+                let window = LyricsWindow(store: store, time: time, showsMarkers: showsLyricsInterlude,
+                                          showsRestingMarkers: showsLyricsInterludeAlways)
+                CenteredLyricsLayout(center: window.center) {
+                    ForEach(window.rows) { row in
+                        switch row {
+                        case .line(let index, let line, let handoverTime):
+                            lyricLine(line, index: index, songID: songID, handoverTime: handoverTime,
+                                      overlay: overlay, isDuet: isDuet, window: window)
+                        case .marker(let interval, let voice):
+                            interludeMarker(interval, isActive: window.anchor == row.id, voice: voice, isDuet: isDuet)
+                        }
+                    }
+                }
+                .animation(reduceMotion || isPlaybackContentCovered ? nil : .smooth(duration: 0.55, extraBounce: 0),
+                           value: window.anchor)
+            } else {
+                // 纯文本仍可手动浏览整篇。延迟创建的行只能读取与下标同一版的歌词。
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 30) {
+                        ForEach(lyrics.indices, id: \.self) { @Sendable index in
+                            LazyItemCell {
+                                lyricLine(lyrics[index], index: index, songID: songID, handoverTime: nil,
+                                          overlay: overlay, isDuet: isDuet, window: nil)
                             }
                         }
                     }
-                    Color.clear.frame(height: 360)   // 底部留白:末行也能滚到中心
-                        .padding(.top, Self.lyricsRowSpacing)
+                    .padding(.top, 290)
+                    .padding(.bottom, 390)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollDisabled(followsPlayback)
-            .focusable(!followsPlayback)
-            .mask(
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0), .init(color: .black, location: 0.16),
-                    .init(color: .black, location: 0.84), .init(color: .clear, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-            )
-            .onChange(of: position.anchor) { _, new in
-                // 提示点那一行展开或收起与滚动放在同一次动画里。
-                let update = {
-                    let marker = new?.isMarker == true ? new : nil
-                    if expandedLyricsMarker != marker { expandedLyricsMarker = marker }
-                    if followsPlayback, let new { proxy.scrollTo(new, anchor: .center) }
-                }
-                if reduceMotion {
-                    update()
-                } else {
-                    withAnimation(.smooth(duration: 0.55, extraBounce: 0), update)
-                }
-            }
-            .onChange(of: isPlaybackContentCovered) { wasCovered, nowCovered in
-                guard wasCovered, !nowCovered, followsPlayback else { return }
-                let target = lyricsPosition().anchor
-                let marker = target?.isMarker == true ? target : nil
-                if expandedLyricsMarker != marker { expandedLyricsMarker = marker }
-                if let target {
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            }
-            .onChange(of: store.lyricsRevision) {
-                let anchor = lyricsPosition().anchor
-                // 换了歌词直接到位,不做展开动画。
-                expandedLyricsMarker = anchor?.isMarker == true ? anchor : nil
-                guard store.lyricsFollowPlayback, let anchor else { return }
-                Task { @MainActor in
-                    await Task.yield()
-                    proxy.scrollTo(anchor, anchor: .center)
-                }
-            }
-            .onAppear {
-                expandedLyricsMarker = position.anchor?.isMarker == true ? position.anchor : nil
-                guard followsPlayback, let anchor = position.anchor else { return }
-                Task { @MainActor in
-                    await Task.yield()
-                    proxy.scrollTo(anchor, anchor: .center)
-                }
+                .focusable()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .id(store.lyricsRevision)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0), .init(color: .black, location: 0.16),
+                .init(color: .black, location: 0.84), .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        )
     }
 
-    /// 逐字扫光的时钟。被全屏效果盖住时停在盖上那一刻，不读 `store`:读了就随每次进度回调重算。
+    /// 逐字扫光的时钟。被全屏效果盖住时停在盖上那一刻，不读 store，避免随进度回调重算。
     private func karaokeTime(at date: Date) -> TimeInterval {
         isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime(at: date)
     }
 
-    /// 歌词列表里的一行:一句歌词,或第一句前、某一句后的提示点。
-    private enum TVLyricsAnchor: Hashable {
-        case intro
-        case line(Int)
-        case interlude(afterLine: Int)
-
-        var isMarker: Bool {
-            if case .line = self { return false }
-            return true
+    /// 同步歌词不接受手动滚动。用同一帧的锚点、行和间奏排版，避免切歌后仍向旧的惰性列表发滚动请求。
+    struct LyricsWindow {
+        enum Anchor: Hashable {
+            case line(Int), intro, interlude(Int)
         }
-    }
 
-    /// 歌词行与行之间的距离。每一行(和展开的提示点)在自己上面留这么多。
-    private static let lyricsRowSpacing: CGFloat = 30
+        enum Row: Identifiable {
+            case line(Int, TVLyricLine, handoverTime: TimeInterval?)
+            case marker(LyricPlaybackPositionPolicy.InterludeWindow, LyricVoice)
 
-    private struct TVLyricsListEntry: Identifiable {
-        let id: TVLyricsAnchor
-        /// 提示点的时间窗;歌词行是 nil。
-        let window: LyricPlaybackPositionPolicy.InterludeWindow?
-        /// 提示点跟着挨着的那一句站在同一侧(对唱时跟那一句那边)。
-        let voice: LyricVoice
-    }
-
-    private struct TVLyricsPosition: Equatable {
-        /// 当前或刚结束的歌词行，用于相邻行的明暗距离。对唱两人同时在唱时是最早开口的那一行。
-        var current: Int?
-        /// 滚到哪:当前这一句,或正在走的那一行提示点。
-        var anchor: TVLyricsAnchor?
-        /// 对唱两人时间重叠时同时在唱的几行;只有一行在唱时为 nil。
-        var concurrent: LyricActiveRows? = nil
-    }
-
-    private func lyricsPosition() -> TVLyricsPosition {
-        let time = isCoveredWithSnapshot ? coveredPlayback.lyricTime : store.interpolatedTime()
-        switch store.lyricScrollTarget(at: time) {
-        case .line(let index)?:
-            // 对唱两人时间重叠时几行同时在唱:都亮着,滚动对准最早开口的那一行(和 iPhone、Mac 同一套)。
-            let rows = store.lyricActiveRows(aroundFrontier: index, at: time)
-            return TVLyricsPosition(
-                current: rows.anchor,
-                anchor: .line(rows.anchor),
-                concurrent: rows.isConcurrent ? rows : nil
-            )
-        case .interlude(let index)?:
-            // 关掉了间奏提示点就没有那一行可停,照旧停在上一句。
-            return TVLyricsPosition(
-                current: index,
-                anchor: showsLyricsInterlude ? .interlude(afterLine: index) : .line(index)
-            )
-        case .intro?:
-            return TVLyricsPosition(current: nil, anchor: showsLyricsInterlude ? .intro : nil)
-        case nil:
-            return TVLyricsPosition(current: nil, anchor: nil)
-        }
-    }
-
-    private func lyricsListEntries() -> [TVLyricsListEntry] {
-        let lyrics = store.lyrics
-        // 纯文本歌词不滚动,也就没有提示点。
-        let showsMarkers = showsLyricsInterlude && store.lyricsFollowPlayback
-        var entries: [TVLyricsListEntry] = []
-        entries.reserveCapacity(lyrics.count + 1)
-        if showsMarkers, let first = lyrics.first, let intro = store.lyricIntroWindow {
-            entries.append(TVLyricsListEntry(id: .intro, window: intro, voice: first.voice))
-        }
-        for (index, line) in lyrics.enumerated() {
-            entries.append(TVLyricsListEntry(id: .line(index), window: nil, voice: line.voice))
-            if showsMarkers, let window = store.lyricInterludeWindow(afterLine: index) {
-                entries.append(TVLyricsListEntry(id: .interlude(afterLine: index), window: window, voice: line.voice))
+            var id: Anchor {
+                switch self {
+                case .line(let index, _, _): .line(index)
+                case .marker(let interval, _): interval.afterLine.map(Anchor.interlude) ?? .intro
+                }
             }
         }
-        return entries
+
+        let current: Int?
+        let concurrent: LyricActiveRows?
+        let anchor: Anchor?
+        let rows: [Row]
+        var center: Int { rows.firstIndex { $0.id == anchor } ?? 0 }
+        var interludeActive: Bool {
+            if case .line? = anchor { return false }
+            return anchor != nil
+        }
+
+        @MainActor
+        init(store: TVStore, time: TimeInterval, showsMarkers: Bool, showsRestingMarkers: Bool) {
+            let lyrics = store.lyrics
+            switch store.lyricScrollTarget(at: time) {
+            case .line(let index)?:
+                let active = store.lyricActiveRows(aroundFrontier: index, at: time)
+                current = active.anchor
+                concurrent = active.isConcurrent ? active : nil
+                anchor = .line(active.anchor)
+            case .interlude(let index)?:
+                current = index
+                concurrent = nil
+                anchor = showsMarkers ? .interlude(index) : .line(index)
+            case .intro?:
+                current = nil
+                concurrent = nil
+                anchor = showsMarkers ? .intro : nil
+            case nil:
+                current = nil
+                concurrent = nil
+                anchor = nil
+            }
+            // 最小字号 40pt，另留 30pt 行距。上下各 12 句覆盖半屏和动画途中的相邻行。
+            let lower = max(0, (current ?? 0) - 12)
+            let upper = min(lyrics.count, (current ?? 0) + 13)
+            var entries: [Row] = []
+            if showsMarkers, lower == 0, showsRestingMarkers || anchor == .intro,
+               let first = lyrics.first, let intro = store.lyricIntroWindow {
+                entries.append(.marker(intro, first.voice))
+            }
+            for i in lower..<upper {
+                let line = lyrics[i]
+                entries.append(.line(i, line, handoverTime: store.lyricHandoverTime(afterLine: i)))
+                if showsMarkers, showsRestingMarkers || anchor == .interlude(i),
+                   let interval = store.lyricInterludeWindow(afterLine: i) {
+                    entries.append(.marker(interval, line.voice))
+                }
+            }
+            rows = entries
+        }
+    }
+
+    /// 按实际行高让当前行居中，保留换行、和声、译文和注音占用的高度。
+    struct CenteredLyricsLayout: Layout {
+        let center: Int
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            proposal.replacingUnspecifiedDimensions()
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard subviews.indices.contains(center) else { return }
+            let rowProposal = ProposedViewSize(width: bounds.width, height: nil)
+            let heights = subviews.map { $0.sizeThatFits(rowProposal).height }
+            let spacing: CGFloat = 30
+            var y = bounds.midY - heights[center] / 2 - heights.prefix(center).reduce(0, +) - CGFloat(center) * spacing
+            for (index, row) in subviews.enumerated() {
+                row.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: rowProposal)
+                y += heights[index] + spacing
+            }
+        }
     }
 
     /// 前奏与长间奏里的三个点(和 iPhone、Mac 同一个 `LyricInterludeDots`),按电视歌词字号放大。
@@ -1661,7 +1630,6 @@ struct TVNowPlayingView: View {
         let side = LyricDuetLayoutPolicy.side(for: voice, preferred: .leading, isDuet: isDuet)
         let size = TVLyricsFontLevel.resolved(lyricsFontLevelRawValue).pointSize
         let markerHeight = (size * 0.92).rounded()
-        let spacing = Self.lyricsRowSpacing
         return LyricInterludeDots(
             isActive: isActive,
             // 被全屏效果或遮罩盖住时停住,不跟前面的效果抢主线程。
@@ -1680,10 +1648,6 @@ struct TVNowPlayingView: View {
         )
         .frame(maxWidth: .infinity, alignment: side.frameAlignment)
         .frame(height: markerHeight)
-        // 展开时自带上面那份行间距,和歌词行一样。
-        .padding(.top, spacing)
-        .opacity(isActive || showsLyricsInterludeAlways ? 1 : 0)
-        .frame(height: isActive || showsLyricsInterludeAlways ? markerHeight + spacing : 0, alignment: .top)
         .allowsHitTesting(false)
     }
 
@@ -1695,30 +1659,28 @@ struct TVNowPlayingView: View {
 
     @ViewBuilder
     private func lyricLine(
+        _ line: TVLyricLine,
         index i: Int,
-        current cur: Int?,
-        concurrent: LyricActiveRows?,
+        songID: String?,
+        handoverTime nextLineTime: TimeInterval?,
+        overlay: WordLyricsTimingOverlay?,
         isDuet: Bool,
-        interludeActive: Bool
+        window: LyricsWindow?
     ) -> some View {
-        // 按「罗马音显示」换过正文或附属罗马音；当前行、时间仍按原来那一行。
-        let source = TVLyricsRomanizationController.shared.displayLine(store.lyrics[i], songID: store.currentSongID)
-        let _ = WordLyricsAlignmentService.shared.alignmentRevision
-        let alignmentOverlay = showsSimulatedWordTiming
-            ? TVSimulatedWordLyrics.overlay(for: store, lines: store.lyrics)
-            : nil
+        let cur = window?.current
+        let concurrent = window?.concurrent
+        let interludeActive = window?.interludeActive == true
+        let source = TVLyricsRomanizationController.shared.displayLine(line, songID: songID)
         let ln = TVSimulatedWordLyrics.displayLine(
             source,
             window: showsSimulatedWordTiming ? simulatedWordWindows[source.id] : nil,
-            overlay: alignmentOverlay
+            overlay: overlay
         )
         let side = LyricDuetLayoutPolicy.side(for: ln.voice, preferred: .leading, isDuet: isDuet)
         let textAlignment = side.textAlignment, flowAlignment = side.flowAlignment
-        // 下一句开唱时这一行让位，唱过的字要在那之前落回原大小。对唱时另一声部开口不算接走。
-        let nextLineTime = store.lyricHandoverTime(afterLine: i)
         let isCur = !interludeActive && (cur == i || concurrent?.contains(i) == true)
         let dist = cur.map { abs(i - $0) }
-        let dimmedForInterlude = interludeActive && !reduceLyricsTransparency && store.lyricsFollowPlayback
+        let dimmedForInterlude = interludeActive && !reduceLyricsTransparency
         let baseOpacity = isCur ? 1 : dist.map { max(0.32, 0.72 - Double($0) * 0.09) } ?? 0.82
         let opacity = dimmedForInterlude ? max(0.26, baseOpacity * 0.72) : baseOpacity
         // 字号固定、靠 scaleEffect 缩放——缩放能平滑动画,直接换 font size 会硬跳。
