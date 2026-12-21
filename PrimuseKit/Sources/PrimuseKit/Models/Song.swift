@@ -1400,12 +1400,12 @@ public enum MediaMetadataTextRepair {
     }
 }
 
-/// Keeps explicit user edits authoritative when a fresh source record or a
-/// background metadata result is merged into the library.
+/// 合并源记录或后台补全结果时，用户明确编辑过的字段优先。
 public enum SongUserMetadataPolicy {
     public static func preservingUserEdits(from existing: Song, in incoming: Song) -> Song {
         var result = incoming
         if StoredArtworkOrigin.preservesLocalChoice(existing.coverArtFileName)
+            || AppleMusicLibraryIdentity.retainsScrapedCover(from: existing, in: incoming)
             || SourceArtworkPolicy.refersToSameMusicKitAsset(existing.coverArtFileName, incoming.coverArtFileName) {
             result.coverArtFileName = existing.coverArtFileName
         }

@@ -559,26 +559,26 @@ enum LyricsLoader {
     static func resolveAppleMusicLyrics(
         for song: Song,
         allowsAutomaticOnlineLyrics: Bool,
+        store: MetadataAssetStore = .shared,
         fetchEmbedded: () async -> [LyricLine]?,
         fetchOnline: () async -> [LyricLine]?
     ) async -> [LyricLine] {
-        guard !Task.isCancelled else { return [] }
-        if let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id), !cached.isEmpty {
-            return cached
-        }
-        if let embedded = await fetchEmbedded(), !embedded.isEmpty {
+        guard !Task.isCancelled, await !store.hasUserClearedLyrics(forSongID: song.id) else { return [] }
+        if let cached = await store.cachedLyrics(forSongID: song.id), !cached.isEmpty { return cached }
+        let embedded = await fetchEmbedded()
+        guard !Task.isCancelled, await !store.hasUserClearedLyrics(forSongID: song.id) else { return [] }
+        if let embedded, !embedded.isEmpty {
+            let wrote = await store.replaceLyricsIfUnchanged(
+                embedded, forSongID: song.id, expectedFingerprint: nil, force: false, preservingSelection: true)
             guard !Task.isCancelled else { return [] }
-            let wrote = await MetadataAssetStore.shared.replaceLyricsIfUnchanged(
-                embedded, forSongID: song.id, expectedFingerprint: nil, force: false
-            )
-            guard !Task.isCancelled else { return [] }
-            return wrote ? embedded : await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id) ?? []
+            return wrote ? embedded : await store.cachedLyrics(forSongID: song.id) ?? []
         }
+        // 媒体库读取可能排队，等待期间另一处加载或编辑已经写入。
+        if let cached = await store.cachedLyrics(forSongID: song.id), !cached.isEmpty { return cached }
         guard allowsAutomaticOnlineLyrics, !Task.isCancelled else { return [] }
         let online = await fetchOnline()
-        guard !Task.isCancelled else { return [] }
-        // 手动编辑或另一处加载可能在请求期间写入歌词，以最新缓存为准。
-        return await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id) ?? online ?? []
+        guard !Task.isCancelled, await !store.hasUserClearedLyrics(forSongID: song.id) else { return [] }
+        return await store.cachedLyrics(forSongID: song.id) ?? online ?? []
     }
 
     /// 另一个加载器或编辑器已写入时，显示缓存中胜出的文档；写入被拒不代表没有歌词。
@@ -1273,21 +1273,20 @@ extension LyricsLoader {
         guard NetworkMonitor.shared.allowsAutomaticInternetRequests else { return nil }
         guard !Task.isCancelled else { return nil }
 
-        guard let online = await AutomaticOnlineLyricsLedger.shared.serverFallbackLyrics(songID: song.id, fetch: {
+        let ledger = AutomaticOnlineLyricsLedger.shared
+        let fetch: @Sendable () async -> [LyricLine]? = {
             await AppServices.shared.scraperService.fetchOnlineLyrics(
-                title: song.title,
-                artist: song.artistName,
-                album: song.albumTitle,
+                title: song.title, artist: song.artistName, album: song.albumTitle,
                 duration: song.duration > 0 ? song.duration : nil
             )
-        }), !online.isEmpty else { return nil }
-        guard !Task.isCancelled else { return nil }
-
+        }
+        if song.sourceID == AppleMusicLibraryIdentity.sourceID, expectedFingerprint == nil {
+            return await ledger.appleMusicFallbackLyrics(songID: song.id, fetch: fetch)
+        }
+        guard let online = await ledger.serverFallbackLyrics(songID: song.id, fetch: fetch),
+              !online.isEmpty, !Task.isCancelled else { return nil }
         let wrote = await MetadataAssetStore.shared.replaceLyricsIfUnchanged(
-            online,
-            forSongID: song.id,
-            expectedFingerprint: expectedFingerprint,
-            force: false
+            online, forSongID: song.id, expectedFingerprint: expectedFingerprint, force: false
         )
         if wrote { return online }
         // 并发的编辑/刮削写入赢了：以最新缓存为准，不覆盖它。

@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import MusicKit
 import PrimuseKit
 import XCTest
@@ -121,6 +123,188 @@ final class AppleMusicLibraryReconciliationTests: XCTestCase {
             XCTAssertEqual(library.songCountsBySourceID()[sourceID], 2)
             XCTAssertEqual(library.rawSongIDs(forPlaylist: mirrorID), existing.map(\.id))
         }
+    }
+}
+
+@MainActor
+final class AppleMusicImportedMetadataTests: XCTestCase {
+    private func song(_ itemID: String = UUID().uuidString) -> PrimuseKit.Song {
+        PrimuseKit.Song(
+            id: AppleMusicLibraryService.primuseSongID(forItemID: itemID),
+            title: "纸船", albumTitle: "虚构的港湾", artistName: "灯塔合奏团",
+            fileFormat: .mp3, filePath: itemID, sourceID: AppleMusicLibraryIdentity.sourceID
+        )
+    }
+
+    private func artwork() throws -> Data {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 12, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(red: 0.9, green: 0.3, blue: 0.4, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        let data = NSMutableData()
+        let output = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(output, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        return data as Data
+    }
+
+    private func temporaryStore() -> MetadataAssetStore {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return MetadataAssetStore(storageDirectory: root)
+    }
+
+    func testLeavingPlaybackDuringLookupKeepsLyricsOnlyForTheRequestedImport() async {
+        let store = temporaryStore()
+        let ledger = AutomaticOnlineLyricsLedger()
+        let first = song(), next = song()
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let request = Task {
+            defer { started.continuation.finish() }
+            return await LyricsLoader.resolveAppleMusicLyrics(
+                for: first, allowsAutomaticOnlineLyrics: true, store: store, fetchEmbedded: { [] },
+                fetchOnline: {
+                    await ledger.appleMusicFallbackLyrics(songID: first.id, store: store) {
+                        started.continuation.yield()
+                        for await _ in resume.stream { break }
+                        return [LyricLine(timestamp: 1, text: "纸帆沿岸转过弯")]
+                    }
+                }
+            )
+        }
+        for await _ in started.stream { break }
+        request.cancel()
+        let other = await ledger.appleMusicFallbackLyrics(songID: next.id, store: store) {
+            [LyricLine(timestamp: 2, text: "蓝色时针停在港口")]
+        }
+        resume.continuation.yield()
+        resume.continuation.finish()
+        let cancelled = await request.value
+        XCTAssertTrue(cancelled.isEmpty)
+        let replay = await LyricsLoader.resolveAppleMusicLyrics(
+            for: first, allowsAutomaticOnlineLyrics: true, store: store,
+            fetchEmbedded: { XCTFail("Already cached"); return nil },
+            fetchOnline: { XCTFail("Must not repeat the lookup"); return nil }
+        )
+        let nextCache = await store.cachedLyrics(forSongID: next.id)
+        XCTAssertEqual(replay.map(\.text), ["纸帆沿岸转过弯"])
+        XCTAssertEqual(other?.map(\.text), ["蓝色时针停在港口"])
+        XCTAssertEqual(nextCache?.map(\.text), other?.map(\.text))
+    }
+
+    func testEditOrClearDuringOnlineLookupWinsOverLateLyrics() async {
+        let store = temporaryStore()
+        let ledger = AutomaticOnlineLyricsLedger()
+        for clear in [false, true] {
+            let id = song().id
+            let result = await ledger.appleMusicFallbackLyrics(songID: id, store: store) {
+                if clear {
+                    await store.markLyricsCleared(forSongID: id)
+                } else {
+                    await store.cacheLyrics([LyricLine(timestamp: 2, text: "自绘的灯影")], forSongID: id, origin: .user)
+                }
+                return [LyricLine(timestamp: 1, text: "渡口驶来星星")]
+            }
+            let cached = await store.cachedLyrics(forSongID: id)
+            let cleared = await store.hasUserClearedLyrics(forSongID: id)
+            XCTAssertEqual(cleared, clear)
+            XCTAssertEqual(result?.map(\.text), clear ? nil : ["自绘的灯影"])
+            XCTAssertEqual(cached?.map(\.text), result?.map(\.text))
+        }
+    }
+
+    func testEmptyFileReadCannotHideANewerDocumentOrUndoAClear() async {
+        let store = temporaryStore()
+        for clear in [false, true] {
+            let item = song()
+            let result = await LyricsLoader.resolveAppleMusicLyrics(
+                for: item, allowsAutomaticOnlineLyrics: false, store: store,
+                fetchEmbedded: {
+                    if clear {
+                        await store.markLyricsCleared(forSongID: item.id)
+                        return [LyricLine(timestamp: 3, text: "渐远的白云")]
+                    }
+                    await store.cacheLyrics([LyricLine(timestamp: 1, text: "海岸线外")], forSongID: item.id, origin: .user)
+                    return nil
+                }, fetchOnline: { XCTFail("Editor must not start a search"); return nil }
+            )
+            XCTAssertEqual(result.map(\.text), clear ? [] : ["海岸线外"])
+        }
+    }
+
+    func testShortPictureDescriptionOnlyRecoversCompleteImages() throws {
+        let jpeg = try artwork()
+        let prefix = Data("Cover (front)\0".utf8)
+        XCTAssertEqual(AppleMusicLocalFileReader.embeddedArtwork(jpeg), jpeg)
+        XCTAssertEqual(AppleMusicLocalFileReader.embeddedArtwork(prefix + jpeg), jpeg)
+        XCTAssertEqual(AppleMusicLocalFileReader.embeddedArtwork((prefix + jpeg).dropFirst(2)), jpeg)
+        XCTAssertNil(AppleMusicLocalFileReader.embeddedArtwork(prefix + jpeg.dropLast(2)))
+        XCTAssertNil(AppleMusicLocalFileReader.embeddedArtwork(prefix + Data([0xff, 0xd9])))
+        XCTAssertNil(AppleMusicLocalFileReader.embeddedArtwork(Data(repeating: 65, count: 64) + jpeg))
+    }
+
+    func testScrapedArtworkRequiresTheMatchingLibraryRowAndItsReference() async throws {
+        let store = temporaryStore()
+        var item = song()
+        let data = try artwork()
+        let reference = await store.storeAttributedCover(data, songID: nil, origin: .scraped)
+        item.coverArtFileName = try XCTUnwrap(reference)
+        let found = await AppleMusicLocalFileReader.scrapedArtwork(
+            for: item, songID: item.id, amID: item.filePath, store: store)
+        let other = await AppleMusicLocalFileReader.scrapedArtwork(
+            for: item, songID: item.id, amID: song().filePath, store: store)
+        XCTAssertEqual(found, data)
+        XCTAssertNil(other)
+        await store.cacheCover(data, forSongID: item.id)
+        item.coverArtFileName = nil
+        let stale = await AppleMusicLocalFileReader.scrapedArtwork(
+            for: item, songID: item.id, amID: item.filePath, store: store)
+        XCTAssertNil(stale)
+    }
+
+    func testMissingCoverOnlyFillsTheSameUneditedImportedFile() {
+        let item = song()
+        XCTAssertNil(PlaybackArtworkAutoFill.searchTerms(for: item))
+        XCTAssertNotNil(PlaybackArtworkAutoFill.searchTerms(for: item, isImportedFile: true))
+        XCTAssertTrue(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: item, stored: item))
+        XCTAssertFalse(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: song(), stored: item))
+        XCTAssertFalse(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: item, stored: nil))
+        var updated = item
+        updated.albumTitle = nil
+        XCTAssertNil(PlaybackArtworkAutoFill.searchTerms(for: updated, isImportedFile: true))
+        updated.albumTitle = "另一张专辑"
+        XCTAssertFalse(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: item, stored: updated))
+        updated = item
+        updated.coverArtFileName = ""
+        XCTAssertFalse(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: item, stored: updated))
+        updated.coverArtFileName = "selected-" + String(repeating: "d", count: 64) + ".jpg"
+        XCTAssertFalse(PlaybackArtworkAutoFill.acceptsImportedCover(for: item, playing: item, stored: updated))
+        XCTAssertNil(PlaybackArtworkAutoFill.searchTerms(for: updated, isImportedFile: true))
+    }
+
+    func testSyncKeepsScrapedCoverOnlyWhileSameImportStillLacksArtwork() {
+        var existing = song()
+        var incoming = existing
+        existing.coverArtFileName = "scraped-" + String(repeating: "b", count: 64) + ".jpg"
+        func merged(_ row: PrimuseKit.Song) -> String? {
+            SongUserMetadataPolicy.preservingUserEdits(from: existing, in: row).coverArtFileName
+        }
+        XCTAssertEqual(merged(incoming), existing.coverArtFileName)
+        XCTAssertNil(merged(song()))
+        incoming.coverArtFileName = "musicKit://artwork/replacement"
+        XCTAssertEqual(merged(incoming), incoming.coverArtFileName)
+        incoming.coverArtFileName = ""
+        XCTAssertEqual(merged(incoming), "")
+        incoming.coverArtFileName = nil
+        incoming.albumTitle = "新专辑"
+        XCTAssertNil(merged(incoming))
+        incoming.albumTitle = existing.albumTitle
+        existing.fileSize = 4_000
+        incoming.fileSize = 8_000
+        XCTAssertNil(merged(incoming))
     }
 }
 

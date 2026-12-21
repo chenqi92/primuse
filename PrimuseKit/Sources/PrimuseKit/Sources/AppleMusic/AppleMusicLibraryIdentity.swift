@@ -15,6 +15,17 @@ public enum AppleMusicLibraryIdentity {
         playlistID == systemPlaylistID
             || playlistID.hasPrefix(userPlaylistIDPrefix)
     }
+
+    /// 同一条目同步时仍缺图，才沿用按专辑和歌手补到的封面。MusicKit 后来提供的封面优先。
+    static func retainsScrapedCover(from existing: Song, in incoming: Song) -> Bool {
+        guard incoming.sourceID == sourceID, existing.sourceID == sourceID, incoming.coverArtFileName == nil,
+              StoredArtworkOrigin.resolve(existing.coverArtFileName) == .scraped,
+              existing.id == incoming.id, !existing.filePath.isEmpty, existing.filePath == incoming.filePath,
+              existing.albumTitle == incoming.albumTitle,
+              (existing.albumArtistName ?? existing.artistName) == (incoming.albumArtistName ?? incoming.artistName)
+        else { return false }
+        return !ServerSongCatalogMergePolicy.contentChanged(existing: existing, incoming: incoming)
+    }
 }
 
 /// Preferences that affect the platform-neutral music-library projection.

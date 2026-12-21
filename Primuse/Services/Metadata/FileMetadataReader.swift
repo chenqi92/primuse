@@ -2132,12 +2132,11 @@ enum FileMetadataReader {
         return end + 1
     }
 
-    private static func normalizedEmbeddedImageData(_ data: Data) -> Data? {
+    static func normalizedEmbeddedImageData(_ data: Data) -> Data? {
         if isSupportedImageData(data) { return data }
 
         for signature in embeddedImageSignatures {
-            if let range = data.range(of: signature, options: [], in: data.startIndex..<data.endIndex),
-               range.lowerBound < min(data.count, 64) {
+            if let range = data.prefix(64 + signature.count - 1).range(of: signature) {
                 let sliced = data.subdata(in: range.lowerBound..<data.endIndex)
                 if isSupportedImageData(sliced) { return sliced }
             }

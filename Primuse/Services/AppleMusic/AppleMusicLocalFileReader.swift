@@ -111,8 +111,26 @@ enum AppleMusicLocalFileReader {
         let metadata = file.assetURL.isFileURL
             ? await FileMetadataReader.read(from: file.assetURL)
             : await FileMetadataReader.readAssetMetadata(at: file.assetURL)
-        guard let data = metadata.coverArtData, !data.isEmpty else { return nil }
-        return data
+        return embeddedArtwork(metadata.coverArtData)
+    }
+
+    /// 系统资产的图片值有时保留了标签里的图片描述。只接受紧跟短前缀、能完整解码的图片。
+    static func embeddedArtwork(_ data: Data?) -> Data? {
+        guard let data, !data.isEmpty else { return nil }
+        let bytes = data.startIndex == 0 ? data : Data(data)
+        if ArtworkImageCompatibility.isCompleteImage(bytes) { return bytes }
+        guard let image = FileMetadataReader.normalizedEmbeddedImageData(bytes),
+              image.count < bytes.count, ArtworkImageCompatibility.isCompleteImage(image) else { return nil }
+        return image
+    }
+
+    /// 只读这条资料库记录明确指向的刮削封面。普通 songID 镜像可能是上次同步留下的旧图。
+    static func scrapedArtwork(
+        for row: PrimuseKit.Song?, songID: String, amID: String, store: MetadataAssetStore = .shared
+    ) async -> Data? {
+        guard let row, row.id == songID, row.sourceID == AppleMusicLibraryIdentity.sourceID,
+              row.filePath == amID, StoredArtworkOrigin.resolve(row.coverArtFileName) == .scraped else { return nil }
+        return await store.coverData(named: row.coverArtFileName)
     }
 
     #if os(iOS)

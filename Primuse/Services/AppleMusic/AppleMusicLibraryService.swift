@@ -1283,15 +1283,13 @@ extension AppleMusicLibraryService {
         return URL(string: "music://music.apple.com/search?term=\(encoded)")
     }
 
-    /// 这首歌的歌词。Apple 在 MusicKit Swift API 里没有公开官方歌词正文
-    /// (`Song.hasLyrics` 只是 Bool), 所以只有用户自己导入 Music.app 的本机文件
-    /// 能拿到 ── 读文件里内嵌的歌词 (含同步时间戳与内嵌翻译)。流媒体曲目返回
-    /// nil, NowPlayingView 显示空歌词页, 用户仍可走在线歌词刮削。
+    /// 只读导入文件的歌词。在线兜底和用户版本的选择由 LyricsLoader 处理。
     func fetchLyrics(for song: PrimuseKit.Song) async -> [LyricLine]? {
         await ensureLocalFileProvenanceLoaded()
-        guard let file = localFile(for: song) else { return nil }
+        guard !Task.isCancelled, song.sourceID == Self.systemSourceID, let file = localFile(for: song) else { return nil }
         let lines = await AppleMusicLocalFileReader.lyrics(of: file)
-        plog("📜 Apple Music imported-file lyrics '\(song.title)': \(lines?.count ?? 0) lines")
+        guard !Task.isCancelled, localFile(for: song)?.persistentID == file.persistentID else { return nil }
+        plog("Apple Music imported-file lyrics: \(lines?.count ?? 0) lines")
         return lines
     }
 
@@ -1308,29 +1306,31 @@ extension AppleMusicLibraryService {
         return localFile(for: song)?.assetURL
     }
 
-    /// 先读导入封面缓存，再查系统媒体条目及已匹配的音频文件。能使用 ArtworkImage
-    /// 的调用方在 MusicKit 已提供封面时跳过后两步。
+    /// 系统与导入缓存未命中时，也识别曲库里已补齐的封面。
     func importedArtworkData(songID: String, amID: String, skipIfMusicKitArtworkExists: Bool = true) async -> Data? {
+        guard !Task.isCancelled, !amID.isEmpty, songID == Self.primuseSongID(forItemID: amID) else { return nil }
+        let store = MetadataAssetStore.shared
         let cacheKey = Self.importedArtworkCacheKey(songID: songID)
-        if let cached = await MetadataAssetStore.shared.cachedCoverData(forSongID: cacheKey) {
-            return cached
-        }
-        guard !amID.isEmpty, !Task.isCancelled else { return nil }
+        if let cached = await store.cachedCoverData(forSongID: cacheKey) { return Task.isCancelled ? nil : cached }
         if skipIfMusicKitArtworkExists, await musicKitArtwork(amID: amID) != nil { return nil }
+        guard !Task.isCancelled else { return nil }
+        let generation = songArtworkGeneration(amID: amID)
+        let row = library.song(id: songID)
+        if let saved = await AppleMusicLocalFileReader.scrapedArtwork(for: row, songID: songID, amID: amID) {
+            return !Task.isCancelled && library.song(id: songID)?.coverArtFileName == row?.coverArtFileName ? saved : nil
+        }
         // 整库那遍 MPMediaQuery 由同步来做; 这里只用已经对上的文件, 没对上就按条目 id 去问媒体库。
-        let file = library.song(id: songID).flatMap { localFile(for: $0) }
+        let file = row.flatMap { localFile(for: $0) }
             ?? localFileIDsBySongID[songID].flatMap { localFiles[$0] }
         var persistentIDs = file.map { [$0.persistentID] } ?? []
         for candidate in Self.persistentIDCandidates(amID) where !persistentIDs.contains(candidate) {
             persistentIDs.append(candidate)
         }
-        guard !persistentIDs.isEmpty || file != nil else { return nil }
+        guard !persistentIDs.isEmpty, !Task.isCancelled else { return nil }
         guard let data = await AppleMusicLocalFileReader.artworkData(
-            persistentIDs: persistentIDs,
-            file: file,
-            maximumPixels: Self.importedArtworkPixels
-        ), !Task.isCancelled else { return nil }
-        _ = await MetadataAssetStore.shared.cacheCover(data, forSongID: cacheKey)
+            persistentIDs: persistentIDs, file: file, maximumPixels: Self.importedArtworkPixels
+        ), !Task.isCancelled, generation == songArtworkGeneration(amID: amID) else { return nil }
+        _ = await store.cacheCover(data, forSongID: cacheKey)
         return data
     }
 

@@ -17,6 +17,27 @@ actor AutomaticOnlineLyricsLedger {
     private var lastAttempt: [String: Date] = [:]
     private var inFlight: [String: (token: UUID, task: Task<[LyricLine]?, Never>)] = [:]
 
+    /// 导入文件没有内嵌歌词时，发起查询的播放页可能已经退出。
+    /// 写入也归同一份共享任务，避免取到了歌词却只留下六小时的冷却记录。
+    func appleMusicFallbackLyrics(
+        songID: String,
+        store: MetadataAssetStore = .shared,
+        fetch: @escaping @Sendable () async -> [LyricLine]?
+    ) async -> [LyricLine]? {
+        guard !Task.isCancelled else { return nil }
+        let lines = await serverFallbackLyrics(songID: songID) {
+            guard let online = await fetch(), !online.isEmpty else { return nil }
+            if await store.replaceLyricsIfUnchanged(
+                online, forSongID: songID, expectedFingerprint: nil, force: false, preservingSelection: true
+            ) {
+                return online
+            }
+            guard await !store.hasUserClearedLyrics(forSongID: songID) else { return nil }
+            return await store.cachedLyrics(forSongID: songID)
+        }
+        return Task.isCancelled ? nil : lines
+    }
+
     /// 服务端源确认没有歌词后的在线兜底：播放页、锁屏、小组件、手表各自加载同一首歌时，
     /// 同一时间只问一轮，后到的等着用同一份结果；空结果不锁住后续 6 小时的查询。
     /// 问到的歌词由调用方写进缓存，之后的加载在缓存那一层就命中了。
