@@ -9209,3 +9209,6 @@
 "playlist_resume_marker" = "Burada kalmıştınız";
 "playlist_open" = "Çalma listesini aç";
 "playlist_page_continue_eyebrow" = "Dinlemeye Devam Et";
+"playlist_page_album_count_format" = "%lld albümden";
+"playlist_page_in_progress" = "Yarım kalan çalma listeleri";
+"playlist_page_progress_format" = "%2$lld parçadan %1$lld.";

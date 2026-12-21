@@ -108,26 +108,36 @@ struct TVPlaylistPoster: View {
 
 // MARK: - 「上次听到这里」
 
-/// 舞台和详情页上的那一行：取色竖条、「上次听到第 N 首」、歌名和听到的时间。只是提示，不要求选。
+/// 舞台和详情页上的那一小块：那首歌的封面（取色描边）、「上次听到第 N 首」、歌名和听到的时间。只是提示，不要求选。
 struct TVPlaylistResumeLine: View {
+    @Environment(TVStore.self) private var store
+    let songID: String
     let index: Int
     let title: String
     let position: Double
     let tint: Color
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(tint)
-                .frame(width: 4, height: 46)
+        let song = store.song(songID)
+        let album = song.flatMap(store.albumOf)
+        HStack(alignment: .center, spacing: 16) {
+            TVArtworkView(coverKey: album?.id ?? songID, artist: album?.artist ?? song?.artist ?? "",
+                          album: album?.title ?? "", songID: songID, coverRef: song?.coverRef,
+                          tint: album?.tint ?? tint, tint2: album?.tint2 ?? .black,
+                          glyph: album?.glyph ?? "♪", size: 64, radius: 8)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(tint.tvLifted(0.55), lineWidth: 3)
+                }
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: String(format: String(localized: "playlist_resume_heading_format"), index + 1))
                     .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(TVColor.textMuted)
+                    .foregroundStyle(TVColor.text)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(verbatim: title)
-                        .tvFont(size: 26, design: .serif, relativeTo: .body)
-                        .foregroundStyle(TVColor.text)
+                        .tvFont(.caption)
+                        .foregroundStyle(TVColor.textMuted)
                         .lineLimit(1)
                     if position > 0 {
                         Text(verbatim: TVFmt.time(position))
@@ -146,38 +156,52 @@ struct TVPlaylistResumeLine: View {
     }
 }
 
-/// 歌单封面左下角的「继续听」：这张歌单记着听到一半（不是刚从第一首开头放起）。只看本机的记录和第一首，不为每张卡算整张歌单。
-struct TVPlaylistContinueBadge: View {
-    @Environment(TVStore.self) private var store
-    let playlist: TVPlaylist
+/// 舞台和详情页标题上面那一行：一道取色短线加字距拉开的小字（杂志封面的栏目名）。
+struct TVPlaylistKicker: View {
+    let text: String
+    let tint: Color
 
     var body: some View {
-        if let point = PlaylistResumeLedger.shared.point(for: playlist.id), hasProgress(point) {
-            VStack {
-                Spacer(minLength: 0)
-                HStack {
-                    Label(String(localized: "playlist_page_continue_eyebrow"), systemImage: "play.circle.fill")
-                        .tvFont(.meta, weight: .semibold)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.55), in: Capsule())
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(12)
-            .accessibilityHidden(true)
+        HStack(spacing: 14) {
+            Rectangle().fill(tint.tvLifted(0.5)).frame(width: 44, height: 2).accessibilityHidden(true)
+            Text(verbatim: text)
+                .tvFont(.caption, weight: .semibold)
+                .tracking(3)
+                .foregroundStyle(tint.tvLifted(0.6))
+                .lineLimit(1)
         }
     }
+}
 
-    private func hasProgress(_ point: PlaylistResumePoint) -> Bool {
-        guard PlaylistResumePolicy.startPosition(point) == 0 else { return true }
-        switch playlist.kind {
-        case .normal, .liked, .disliked:
-            return store.library.playlistMemberIDs(playlist.id).first != point.songID
-        case .smart, .rated:
-            return true
+// MARK: - 封面墙要的数据
+
+/// 一张歌单前面一段的封面（按专辑去重）、专辑数和总时长。歌单比 `PlaylistCoverWallPolicy.scanLimit` 长时
+/// 只看前面那一段，专辑数和时长不算（nil），不为一面墙读完整张。
+struct TVPlaylistWallScan: Equatable {
+    var covers: [PlaylistWallCover] = []
+    var albumCount: Int?
+    var duration: TimeInterval?
+}
+
+extension TVStore {
+    /// 在主线程外读这张歌单前面一段的歌，取封面墙要的东西。
+    func playlistWallScan(_ songIDs: [String]) async -> TVPlaylistWallScan {
+        let scanLimit = PlaylistCoverWallPolicy.scanLimit
+        let prefix = Array(songIDs.prefix(scanLimit))
+        guard !prefix.isEmpty, let songs = await library.visibleSongsOffTheMain(ids: prefix, limit: scanLimit) else {
+            return TVPlaylistWallScan()
         }
+        let whole = songIDs.count <= scanLimit
+        return TVPlaylistWallScan(
+            covers: PlaylistCoverWallPolicy.covers(from: songs),
+            albumCount: whole ? Set(songs.map { PlaylistWallCover(song: $0).id }).count : nil,
+            duration: whole ? songs.reduce(0) { $0 + TimeInterval.sanitized($1.duration) } : nil
+        )
+    }
+
+    /// 墙上要亮的那一格：上次听到那首的专辑。
+    func playlistWallCover(songID: String) -> PlaylistWallCover? {
+        library.visibleSong(id: songID).map(PlaylistWallCover.init(song:))
     }
 }
 
@@ -190,29 +214,63 @@ struct TVPlaylistFeature: Equatable {
     let songIDs: [String]
     let offer: PlaylistResumePolicy.Offer?
     let resumeTitle: String?
+    let wall: TVPlaylistWallScan
+    /// 主舞台下面「听到一半的歌单」那一排（不含舞台上这一张），至多 `TVPlaylistProgress.limit` 张。
+    let inProgress: [TVPlaylistProgress]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.playlist.id == rhs.playlist.id && lhs.playlist.count == rhs.playlist.count
-            && lhs.offer == rhs.offer && lhs.resumeTitle == rhs.resumeTitle
+            && lhs.offer == rhs.offer && lhs.resumeTitle == rhs.resumeTitle && lhs.wall == rhs.wall
+            && lhs.playlist.artworkSignature == rhs.playlist.artworkSignature && lhs.inProgress == rhs.inProgress
+    }
+}
+
+/// 「听到一半的歌单」里的一张：听到第几首、一共几首。
+struct TVPlaylistProgress: Identifiable, Equatable {
+    static let limit = 6
+    let playlist: TVPlaylist
+    let index: Int
+    let total: Int
+    var id: String { playlist.id }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.playlist.id == rhs.playlist.id && lhs.index == rhs.index && lhs.total == rhs.total
             && lhs.playlist.artworkSignature == rhs.playlist.artworkSignature
     }
 }
 
 extension TVStore {
     /// 主舞台：最近几张记着进度的歌单里，第一张还在、那首还在、值得问一句的；都不是就放「我喜欢」。
-    func playlistFeature(candidates: [TVPlaylist], liked: TVPlaylist) -> TVPlaylistFeature {
-        for point in PlaylistResumeLedger.shared.recent(limit: 6) {
+    /// 顺带排出「听到一半的歌单」，再在主线程外读舞台那张的封面墙。
+    func playlistFeature(candidates: [TVPlaylist], liked: TVPlaylist) async -> TVPlaylistFeature {
+        var featured: (TVPlaylist, [String], PlaylistResumePolicy.Offer)?
+        var inProgress: [TVPlaylistProgress] = []
+        for point in PlaylistResumeLedger.shared.recent(limit: TVPlaylistProgress.limit + 2) {
             guard let playlist = candidates.first(where: { $0.id == point.playlistID }) else { continue }
             let ids = playlistTrackIDs(playlist)
-            guard let offer = playlistResumeOffer(playlist.id, songIDs: ids), offer.prompts else { continue }
-            return TVPlaylistFeature(playlist: playlist, songIDs: ids, offer: offer, resumeTitle: song(offer.songID)?.title)
+            guard let offer = playlistResumeOffer(playlist.id, songIDs: ids) else { continue }
+            if featured == nil, offer.prompts {
+                featured = (playlist, ids, offer)
+            } else if inProgress.count < TVPlaylistProgress.limit {
+                inProgress.append(TVPlaylistProgress(playlist: playlist, index: offer.index, total: ids.count))
+            }
         }
-        return TVPlaylistFeature(playlist: liked, songIDs: playlistTrackIDs(liked), offer: nil, resumeTitle: nil)
+        let playlist = featured?.0 ?? liked
+        let ids = featured?.1 ?? playlistTrackIDs(liked)
+        let offer = featured?.2
+        var wall = await playlistWallScan(ids)
+        if let offer {
+            wall.covers = PlaylistCoverWallPolicy.promoting(playlistWallCover(songID: offer.songID), in: wall.covers)
+        }
+        return TVPlaylistFeature(
+            playlist: playlist, songIDs: ids, offer: offer, resumeTitle: offer.flatMap { song($0.songID)?.title },
+            wall: wall, inProgress: inProgress
+        )
     }
 }
 
-/// 歌单页顶上的全出血舞台，和首页新风格的主舞台同一套：海报铺满靠右、取色光晕、钉在屏幕上的背景、衬线大标题。
-/// 有能接着听的歌单时问一句「继续播放 / 从头播放」，没有就是「我喜欢」。
+/// 歌单页顶上的全出血舞台，拼贴海报的样子：这张歌单各张专辑的封面斜着铺成一面墙（靠右，往左淡进底色），
+/// 左边是栏目名、衬线大标题和「上次听到」那一小块。背景钉在屏幕上、往下滚时压暗，同首页新风格（`TVStageBackdrop`）。
 struct TVPlaylistsStage: View {
     @Environment(TVStore.self) private var store
     let feature: TVPlaylistFeature
@@ -221,7 +279,7 @@ struct TVPlaylistsStage: View {
     let openPlayer: () -> Void
     let open: (TVPlaylist) -> Void
 
-    static let height: CGFloat = 540
+    static let height: CGFloat = 600
 
     enum FocusID {
         static let primary = "playlists.stage.primary"
@@ -237,41 +295,48 @@ struct TVPlaylistsStage: View {
             let height = max(1, geometry.size.height)
             ZStack(alignment: .leading) {
                 TVStageBackdrop(
-                    artID: playlist.id + "#" + playlist.artworkSignature,
-                    tint: tint, tint2: tint2, width: width, stageHeight: height, room: room
+                    artID: playlist.id + "#" + playlist.artworkSignature + "#" + (feature.wall.covers.first?.id ?? ""),
+                    tint: tint, tint2: tint2, width: width, stageHeight: height, room: room, artworkFraction: 0.8
                 ) { canvas in
-                    TVPlaylistPoster(playlist: playlist, width: canvas.artworkWidth, height: canvas.height, pixels: 900)
+                    TVPlaylistCoverWall(
+                        covers: feature.wall.covers, size: CGSize(width: canvas.artworkWidth, height: canvas.height),
+                        columns: 7, tint: tint, tint2: tint2,
+                        highlight: feature.offer == nil ? nil : UnitPoint(x: 0.5, y: 0.32)
+                    ) {
+                        TVPlaylistPoster(playlist: playlist, width: canvas.artworkWidth, height: canvas.height, pixels: 900)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Label(feature.offer == nil ? playlist.stageEyebrow.title : String(localized: "playlist_page_continue_eyebrow"),
-                          systemImage: feature.offer == nil ? playlist.stageEyebrow.symbol : "play.circle.fill")
-                        .tvFont(.caption, weight: .semibold)
-                        .foregroundStyle(TVColor.text.opacity(0.85))
-                        .lineLimit(1)
+                    TVPlaylistKicker(
+                        text: feature.offer == nil ? playlist.stageEyebrow.title : String(localized: "playlist_page_continue_eyebrow"),
+                        tint: tint
+                    )
 
                     Text(verbatim: playlist.name)
-                        .tvFont(size: 72, weight: .bold, design: .serif, relativeTo: .largeTitle)
-                        .tracking(-0.8)
+                        .tvFont(size: 92, weight: .heavy, design: .serif, relativeTo: .largeTitle)
+                        .tracking(-1.5)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.66)
+                        .minimumScaleFactor(0.55)
+                        .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
 
-                    Text(verbatim: PMString("ext.tv.songsCount", playlist.count))
-                        .tvFont(size: 30, weight: .medium, relativeTo: .title3)
+                    Text(verbatim: specs)
+                        .tvFont(size: 28, weight: .medium, relativeTo: .title3)
                         .foregroundStyle(TVColor.textMuted)
                         .monospacedDigit()
+                        .lineLimit(1)
 
                     if let offer = feature.offer {
-                        TVPlaylistResumeLine(index: offer.index, title: feature.resumeTitle ?? "",
+                        TVPlaylistResumeLine(songID: offer.songID, index: offer.index, title: feature.resumeTitle ?? "",
                                              position: offer.position, tint: tint)
-                            .padding(.top, 2)
+                            .padding(.top, 4)
                     }
 
-                    actions(tint: tint)
+                    actions
                         .padding(.top, 10)
                 }
                 .foregroundStyle(TVColor.text)
-                .frame(width: min(900, width * 0.5), alignment: .leading)
+                .frame(width: min(760, width * 0.42), alignment: .leading)
                 .padding(.leading, TVSpace.pageH)
                 .padding(.bottom, 10)
             }
@@ -282,7 +347,17 @@ struct TVPlaylistsStage: View {
         .focusSection()
     }
 
-    private func actions(tint: Color) -> some View {
+    /// 「42 首 · 2 小时 51 分 · 来自 18 张专辑」：大歌单只看了前面一段时不写后两项。
+    private var specs: String {
+        var parts = [PMString("ext.tv.songsCount", feature.playlist.count)]
+        if let duration = feature.wall.duration, duration > 0 { parts.append(duration.formattedDuration) }
+        if let albums = feature.wall.albumCount, albums > 1 {
+            parts.append(String(format: String(localized: "playlist_page_album_count_format"), albums))
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    private var actions: some View {
         let playlist = feature.playlist
         let ids = feature.songIDs
         return TVButtonFlow(spacing: 12, lineSpacing: 12) {

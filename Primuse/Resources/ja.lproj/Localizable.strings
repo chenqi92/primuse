@@ -9304,3 +9304,6 @@
 "playlist_resume_marker" = "前回ここまで";
 "playlist_open" = "プレイリストを開く";
 "playlist_page_continue_eyebrow" = "続きを聴く";
+"playlist_page_album_count_format" = "%lld 枚のアルバムから";
+"playlist_page_in_progress" = "途中のプレイリスト";
+"playlist_page_progress_format" = "%2$lld 曲中 %1$lld 曲目";

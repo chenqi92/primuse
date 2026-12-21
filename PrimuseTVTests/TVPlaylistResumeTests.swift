@@ -44,11 +44,12 @@ final class TVPlaylistResumeTests: XCTestCase {
                        "排进来的别处的歌不算这张歌单的进度")
 
         let index = TVPlaylistIndex(ordered: store.normalPlaylists, rated: [], ratingsEnabled: false)
-        let feature = store.playlistFeature(candidates: index.stageCandidates, liked: index.liked)
+        let feature = await store.playlistFeature(candidates: index.stageCandidates, liked: index.liked)
         XCTAssertEqual(feature.playlist.id, playlistID)
         XCTAssertEqual(feature.offer?.index, 2)
         XCTAssertEqual(feature.offer?.position, 95)
         XCTAssertEqual(feature.resumeTitle, "山谷回声")
+        XCTAssertEqual(feature.wall.covers.first?.songID, "resume-2", "封面墙上亮着的那一格是上次听到那首的专辑")
 
         recorder.arm(playlistID: playlistID, songID: "resume-2", position: 95)
         recorder.begin(playlistID: playlistID)

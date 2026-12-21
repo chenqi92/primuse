@@ -9303,3 +9303,6 @@
 "playlist_resume_marker" = "Vous vous êtes arrêté ici";
 "playlist_open" = "Ouvrir la liste de lecture";
 "playlist_page_continue_eyebrow" = "Reprendre l’écoute";
+"playlist_page_album_count_format" = "Tiré de %lld albums";
+"playlist_page_in_progress" = "Listes en cours";
+"playlist_page_progress_format" = "Titre %1$lld sur %2$lld";

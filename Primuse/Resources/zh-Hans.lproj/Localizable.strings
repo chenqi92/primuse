@@ -9396,3 +9396,6 @@
 "playlist_resume_marker" = "上次听到这里";
 "playlist_open" = "打开歌单";
 "playlist_page_continue_eyebrow" = "继续听";
+"playlist_page_album_count_format" = "来自 %lld 张专辑";
+"playlist_page_in_progress" = "听到一半的歌单";
+"playlist_page_progress_format" = "第 %1$lld / %2$lld 首";

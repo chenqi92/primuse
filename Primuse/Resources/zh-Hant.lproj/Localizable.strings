@@ -9280,3 +9280,6 @@
 "playlist_resume_marker" = "上次聽到這裡";
 "playlist_open" = "打開播放清單";
 "playlist_page_continue_eyebrow" = "繼續聽";
+"playlist_page_album_count_format" = "來自 %lld 張專輯";
+"playlist_page_in_progress" = "聽到一半的播放清單";
+"playlist_page_progress_format" = "第 %1$lld / %2$lld 首";

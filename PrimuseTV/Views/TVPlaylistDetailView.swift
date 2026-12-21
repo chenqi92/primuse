@@ -2,9 +2,10 @@
 import SwiftUI
 import PrimuseKit
 
-/// 歌单详情：和首页新风格同一套样子。歌单海报从左边铺满整屏高、往右羽化，衬线大标题、取色光晕；右边是曲目。
-/// 上次从这张歌单听到一半时，右边的曲目一打开就滚到那一首、标着「上次听到这里」，左边问一句「继续播放 / 从头播放」，
-/// 不选也没关系（各端同一套 `PlaylistResumePolicy`）。往右进曲目时焦点先落在那一首上。
+/// 歌单详情，拼贴海报的样子：这张歌单各张专辑的封面斜着铺满整屏（`TVPlaylistCoverWall`），左下是杂志封面式的
+/// 衬线大标题，右边曲目压在半透明的暗底上。上次从这张歌单听到一半时，那首的专辑在墙上亮一圈，右边的曲目一打开就滚到
+/// 那一首、标着「上次听到这里」，左边问一句「继续播放 / 从头播放」，不选也没关系（各端同一套 `PlaylistResumePolicy`）。
+/// 往右进曲目时焦点先落在那一首上。
 struct TVPlaylistDetailView: View {
     @Environment(TVStore.self) private var store
     let playlist: TVPlaylist
@@ -14,6 +15,7 @@ struct TVPlaylistDetailView: View {
     @State private var request = 0
     @State private var offer: PlaylistResumePolicy.Offer?
     @State private var offerEvaluated = false
+    @State private var resumeCover: PlaylistWallCover?
     @State private var enteredTracks = false
     /// 打开时焦点先落在左边的「继续播放」上，等它落稳了才让「往右进曲目先到上次那一首」生效：两处的默认焦点不抢。
     @State private var trackFocusArmed = false
@@ -36,10 +38,12 @@ struct TVPlaylistDetailView: View {
                 restart: { start { store.playPlaylistFromStart(playlist.id, songIDs: ids, shuffled: false) } }
             ) : nil
         }
+        let covers = PlaylistCoverWallPolicy.promoting(resumeCover, in: content?.wall.covers ?? [])
         TVPlaylistDetailLayout(
-            eyebrow: playlist.stageEyebrow, title: playlist.name, subtitle: description,
-            count: content == nil ? nil : ids.count, duration: content?.duration ?? 0,
-            tint: tint, tint2: tint2, artID: playlist.id + "#" + playlist.artworkSignature,
+            kicker: playlist.stageEyebrow.title, title: playlist.name, subtitle: description,
+            count: content == nil ? nil : ids.count, duration: content?.wall.duration ?? 0,
+            albumCount: content?.wall.albumCount, tint: tint, tint2: tint2,
+            covers: covers, litResume: resumeCover != nil && offer != nil,
             resume: resume, revealIndex: offer?.index,
             warmStartSongID: ids.skippingDisliked(excluded).first,
             retry: failed ? { request += 1 } : nil,
@@ -51,8 +55,9 @@ struct TVPlaylistDetailView: View {
         } rows: {
             TVPlaylistRows(count: ids.count, revealing: offer?.index) { index, onFocus in
                 if let song = store.song(ids[index]) {
+                    let isResume = index == offer?.index
                     VStack(alignment: .leading, spacing: 10) {
-                        if index == offer?.index {
+                        if isResume {
                             TVPlaylistResumeMarker(tint: tint)
                         }
                         TVSongRow(song: song, ordinal: index + 1, largestOrdinal: ids.count, playInList: { selected in
@@ -63,6 +68,9 @@ struct TVPlaylistDetailView: View {
                             if focused { enteredTracks = true }
                             onFocus(focused)
                         }, focusBinding: $focusedTrack, focusID: "\(index)", serverPlaylistID: playlist.id)
+                        // 封面墙上的曲目：先垫一层暗底，字才不和后面的封面打架。上次那首垫取色。
+                        .background(isResume ? tint.opacity(0.3) : TVColor.bg.opacity(0.62),
+                                    in: RoundedRectangle(cornerRadius: TVRadius.card, style: .continuous))
                     }
                 }
             }
@@ -85,6 +93,7 @@ struct TVPlaylistDetailView: View {
             if let result, !offerEvaluated {
                 offerEvaluated = true
                 offer = store.playlistResumeOffer(playlist.id, songIDs: result.songIDs)
+                resumeCover = offer.flatMap { store.playlistWallCover(songID: $0.songID) }
             }
         }
     }
@@ -97,11 +106,11 @@ struct TVPlaylistDetailView: View {
     }
 }
 
-/// 详情页要的东西：可见曲目（保留成员顺序和重复项）和总时长。
+/// 详情页要的东西：可见曲目（保留成员顺序和重复项）和封面墙（封面、专辑数、总时长）。
 struct TVPlaylistDetailContent: Equatable {
     // crash-pattern: allow song-id-collection-property 单张歌单详情页的可见曲目，上界为单张歌单
     let songIDs: [String]
-    let duration: TimeInterval
+    let wall: TVPlaylistWallScan
 }
 
 extension TVStore {
@@ -110,7 +119,7 @@ extension TVStore {
         await playlistDetailContent(playlist)?.songIDs
     }
 
-    /// 可见曲目连同总时长：按批在主线程外读，一批至多 `LibraryScale.maxMaterializedRows` 首，读不出就是 nil。
+    /// 可见曲目连同封面墙：按批在主线程外读，一批至多 `LibraryScale.maxMaterializedRows` 首，读不出就是 nil。
     func playlistDetailContent(_ playlist: TVPlaylist) async -> TVPlaylistDetailContent? {
         let members: [String]
         switch playlist.kind {
@@ -125,25 +134,31 @@ extension TVStore {
             guard let stored = await library.playlistMemberIDsOffTheMain(playlist.id) else { return nil }
             members = stored
         }
-        let page = LibraryScale.maxMaterializedRows
         if playlist.kind == .smart || playlist.kind == .rated {
-            // 匹配结果本来就只有可见的歌，顺序照匹配的；总时长只在一批读得完时才算，大的不为一行字多读几万首。
-            guard members.count <= page else { return TVPlaylistDetailContent(songIDs: members, duration: 0) }
-            let visible = await library.visibleSongsOffTheMain(ids: members) ?? []
+            // 匹配结果本来就只有可见的歌，顺序照匹配的；封面墙只读前面一段（`playlistWallScan`）。
+            let wall = await playlistWallScan(members)
             guard !Task.isCancelled else { return nil }
-            return TVPlaylistDetailContent(
-                songIDs: members, duration: visible.reduce(0) { $0 + TimeInterval.sanitized($1.duration) }
-            )
+            return TVPlaylistDetailContent(songIDs: members, wall: wall)
         }
+        // 自己的歌单本来就要一批批读出可见的歌：顺手取封面、数专辑、加时长，不另读一遍。
         var result: [String] = []
-        var duration: TimeInterval = 0
+        var wall = TVPlaylistWallScan(albumCount: 0, duration: 0)
+        var albums = Set<String>()
+        let page = LibraryScale.maxMaterializedRows
         for start in stride(from: 0, to: members.count, by: page) {
             let batch = Array(members[start..<min(start + page, members.count)])
             guard !Task.isCancelled, let visible = await library.visibleSongsOffTheMain(ids: batch) else { return nil }
             result.append(contentsOf: visible.map(\.id))
-            duration += visible.reduce(0) { $0 + TimeInterval.sanitized($1.duration) }
+            for song in visible {
+                let cover = PlaylistWallCover(song: song)
+                if albums.insert(cover.id).inserted, wall.covers.count < PlaylistCoverWallPolicy.coverLimit {
+                    wall.covers.append(cover)
+                }
+                wall.duration = (wall.duration ?? 0) + TimeInterval.sanitized(song.duration)
+            }
         }
-        return TVPlaylistDetailContent(songIDs: result, duration: duration)
+        wall.albumCount = albums.count
+        return TVPlaylistDetailContent(songIDs: result, wall: wall)
     }
 }
 
@@ -158,9 +173,8 @@ struct TVApplePlaylistDetail: View {
     var body: some View {
         let (tint, tint2) = TVLibraryTint.colors(playlist.id)
         TVPlaylistDetailLayout(
-            eyebrow: (PMString("ext.tv.playlists.appleMusic"), "music.note.list"),
-            title: playlist.name, subtitle: playlist.curatorName,
-            count: tracks?.count, duration: 0, tint: tint, tint2: tint2, artID: playlist.id,
+            kicker: PMString("ext.tv.playlists.appleMusic"), title: playlist.name, subtitle: playlist.curatorName,
+            count: tracks?.count, duration: 0, albumCount: nil, tint: tint, tint2: tint2, covers: [], litResume: false,
             retry: failed ? { request += 1 } : nil,
             play: { shuffled in
                 store.playAppleMusicPlaylist(playlist, shuffled: shuffled)
@@ -191,7 +205,8 @@ struct TVApplePlaylistDetail: View {
                             Spacer()
                         }
                         .padding(.horizontal, 22).padding(.vertical, 18)
-                        .background(focused ? TVColor.surfaceStrong : TVColor.card, in: .rect(cornerRadius: TVRadius.card))
+                        .background(focused ? TVColor.surfaceStrong : TVColor.bg.opacity(0.62),
+                                    in: .rect(cornerRadius: TVRadius.card))
                     }
                 }
             }
@@ -221,9 +236,9 @@ private struct TVPlaylistResumeMarker: View {
     var body: some View {
         Label(String(localized: "playlist_resume_marker"), systemImage: "clock.arrow.circlepath")
             .tvFont(.meta, weight: .semibold)
-            .foregroundStyle(TVColor.text)
+            .foregroundStyle(tint.tvPrefersDarkText ? Color(hex: "#1b1816") : .white)
             .padding(.horizontal, 14).padding(.vertical, 6)
-            .background(tint.opacity(0.55), in: Capsule())
+            .background(tint, in: Capsule())
             .padding(.leading, 8).padding(.top, 6)
     }
 }
@@ -256,96 +271,49 @@ private struct TVPlaylistRows<Row: View>: View {
     }
 }
 
-/// 详情页整屏的样子：左边海报铺满整屏高并往右羽化，取色光晕，左下托字、右边托曲目的暗晕。不随焦点和滚动动。
-private struct TVPlaylistDetailBackdrop<Poster: View>: View {
-    let tint: Color
-    let tint2: Color
-    let artID: String
-    @ViewBuilder let poster: (CGSize) -> Poster
-    @Environment(\.colorScheme) private var colorScheme
-
-    private static var posterHorizontalStops: [Gradient.Stop] {
-        [
-            .init(color: .white, location: 0),
-            .init(color: .white, location: 0.42),
-            .init(color: .white.opacity(0.55), location: 0.7),
-            .init(color: .clear, location: 1)
-        ]
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let size = geometry.size
-            let dark = colorScheme == .dark
-            let posterSize = CGSize(width: max(1, size.width * 0.6), height: max(1, size.height))
-            ZStack(alignment: .topLeading) {
-                TVColor.bg
-                RadialGradient(colors: [tint.opacity(dark ? 0.44 : 0.22), .clear], center: .init(x: 0.78, y: 0.16),
-                               startRadius: 10, endRadius: size.width * 0.52)
-                RadialGradient(colors: [tint2.opacity(dark ? 0.42 : 0.2), .clear], center: .init(x: 0.24, y: 0.9),
-                               startRadius: 10, endRadius: size.width * 0.46)
-                poster(posterSize)
-                    .frame(width: posterSize.width, height: posterSize.height)
-                    .clipped()
-                    .mask {
-                        LinearGradient(stops: Self.posterHorizontalStops, startPoint: .leading, endPoint: .trailing)
-                    }
-                    .id(artID)
-                    .transition(.opacity)
-                // 左下托住标题和按钮。
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.34),
-                    .init(color: TVColor.bg.opacity(dark ? 0.55 : 0.62), location: 0.72),
-                    .init(color: TVColor.bg.opacity(dark ? 0.86 : 0.9), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [TVColor.bg.opacity(dark ? 0.6 : 0.72), .clear], center: .init(x: 0.18, y: 0.82),
-                               startRadius: 20, endRadius: size.width * 0.4)
-                // 右边托住曲目：海报到这里已经淡没，再压一点，长列表才不花。
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.38),
-                    .init(color: TVColor.bg.opacity(dark ? 0.46 : 0.56), location: 0.6),
-                    .init(color: TVColor.bg.opacity(dark ? 0.6 : 0.68), location: 1)
-                ], startPoint: .leading, endPoint: .trailing)
-            }
-            .frame(width: size.width, height: size.height)
-            .drawingGroup()
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 private enum TVPlaylistDetailFocus {
     static let primary = "playlist.detail.primary"
 }
 
-private struct TVPlaylistDetailLayout<Poster: View, Accessory: View, Rows: View>: View {
+/// 详情页整屏：封面墙铺满（拼不成墙时是一张大图），左边从上到下压暗托住标题，右边压暗托住曲目。
+private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: View>: View {
     @Environment(\.dismiss) private var dismiss
-    var eyebrow: (title: String, symbol: String)
+    @Environment(\.colorScheme) private var colorScheme
+    var kicker: String
     var title: String
     var subtitle: String
     var count: Int?
     var duration: TimeInterval
+    var albumCount: Int?
     var tint: Color
     var tint2: Color
-    var artID: String
+    var covers: [PlaylistWallCover]
+    /// `covers` 的第一张是上次听到那首的专辑：墙上那一格亮起来。
+    var litResume: Bool
     var resume: TVPlaylistDetailResume? = nil
     var revealIndex: Int? = nil
     var warmStartSongID: String? = nil
     var retry: (() -> Void)? = nil
     var play: (Bool) -> Void
-    @ViewBuilder var poster: (CGSize) -> Poster
+    @ViewBuilder var fallback: (CGSize) -> Fallback
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var rows: () -> Rows
     @FocusState private var focusedButton: String?
 
     var body: some View {
         ZStack {
-            TVPlaylistDetailBackdrop(tint: tint, tint2: tint2, artID: artID, poster: poster)
+            TVColor.bg.ignoresSafeArea()
+            GeometryReader { geometry in
+                TVPlaylistCoverWall(covers: covers, size: geometry.size, columns: 9, tint: tint, tint2: tint2,
+                                    highlight: litResume ? UnitPoint(x: 0.34, y: 0.34) : nil) {
+                    fallback(geometry.size)
+                }
+            }
+            .ignoresSafeArea()
+            scrim.ignoresSafeArea()
             HStack(alignment: .bottom, spacing: 70) {
                 info
-                    .frame(width: 700, alignment: .bottomLeading)
+                    .frame(width: 720, alignment: .bottomLeading)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .focusSection()
                 trackColumn
@@ -353,59 +321,72 @@ private struct TVPlaylistDetailLayout<Poster: View, Accessory: View, Rows: View>
                     .focusSection()
             }
             .foregroundStyle(TVColor.text)
-            .padding(.leading, 10).padding(.trailing, 0).padding(.vertical, 6)
+            .padding(.leading, 10).padding(.vertical, 6)
             // 只有放得了时才有那颗按钮：空歌单、读取失败时不指定，焦点交给右边的「返回」「重试」。
             .defaultFocus($focusedButton, (count ?? 0) > 0 && retry == nil ? TVPlaylistDetailFocus.primary : nil)
         }
         .onExitCommand { dismiss() }
     }
 
+    /// 封面墙上的两层压暗：左边整列从上到下压深托住大标题，中间留一道让墙透出来，右边托住曲目。
+    private var scrim: some View {
+        let strength = colorScheme == .dark ? 1.0 : 1.08
+        return ZStack {
+            LinearGradient(stops: [
+                .init(color: TVColor.bg.opacity(0.88 * strength), location: 0),
+                .init(color: TVColor.bg.opacity(0.5 * strength), location: 0.36),
+                .init(color: TVColor.bg.opacity(0.78 * strength), location: 0.56),
+                .init(color: TVColor.bg.opacity(0.9 * strength), location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.42),
+                .init(color: TVColor.bg.opacity(0.7), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var specs: String {
         var parts: [String] = []
         if let count { parts.append(PMString("ext.tv.songsCount", count)) }
         if duration > 0 { parts.append(duration.formattedDuration) }
+        if let albumCount, albumCount > 1 {
+            parts.append(String(format: String(localized: "playlist_page_album_count_format"), albumCount))
+        }
         return parts.joined(separator: "  ·  ")
     }
 
     private var info: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(eyebrow.title, systemImage: eyebrow.symbol)
-                .tvFont(.caption, weight: .semibold)
-                .foregroundStyle(TVColor.text.opacity(0.9))
-                .lineLimit(1)
-                .padding(.horizontal, 16).padding(.vertical, 7)
-                .background(TVColor.bg.opacity(0.44), in: Capsule())
+            TVPlaylistKicker(text: kicker, tint: tint)
 
             Text(verbatim: title)
-                .tvFont(size: 76, weight: .bold, design: .serif, relativeTo: .largeTitle)
-                .tracking(-0.8)
+                .tvFont(size: 100, weight: .heavy, design: .serif, relativeTo: .largeTitle)
+                .tracking(-2)
                 .lineLimit(3)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.5)
                 .fixedSize(horizontal: false, vertical: true)
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
 
             if !specs.isEmpty {
                 Text(verbatim: specs)
                     .tvFont(size: 28, weight: .medium, relativeTo: .title3)
                     .foregroundStyle(TVColor.textMuted)
                     .monospacedDigit()
+                    .lineLimit(1)
             }
 
             if !subtitle.isEmpty {
-                HStack(alignment: .top, spacing: 14) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(tint.opacity(0.85))
-                        .frame(width: 4)
-                    Text(verbatim: subtitle)
-                        .tvFont(size: 23, design: .serif, relativeTo: .caption)
-                        .foregroundStyle(TVColor.text.opacity(0.86))
-                        .lineLimit(3)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                Text(verbatim: subtitle)
+                    .tvFont(size: 25, design: .serif, relativeTo: .body)
+                    .foregroundStyle(TVColor.text.opacity(0.88))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let resume {
-                TVPlaylistResumeLine(index: resume.offer.index, title: resume.title,
+                TVPlaylistResumeLine(songID: resume.offer.songID, index: resume.offer.index, title: resume.title,
                                      position: resume.offer.position, tint: tint)
                     .padding(.top, 6)
             }

@@ -9209,3 +9209,6 @@
 "playlist_resume_marker" = "Tu skończyłeś";
 "playlist_open" = "Otwórz playlistę";
 "playlist_page_continue_eyebrow" = "Słuchaj dalej";
+"playlist_page_album_count_format" = "Z %lld albumów";
+"playlist_page_in_progress" = "Rozpoczęte playlisty";
+"playlist_page_progress_format" = "Utwór %1$lld z %2$lld";

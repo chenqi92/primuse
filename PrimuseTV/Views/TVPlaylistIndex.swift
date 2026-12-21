@@ -25,7 +25,7 @@ struct TVPlaylistIndex {
         smart = ordered.filter { $0.kind == .smart }
     }
 
-    /// 主舞台可以挑的歌单：记着进度、还在的那几张。
+    /// 主舞台和「听到一半的歌单」可以挑的歌单：记着进度、还在的那几张。
     var stageCandidates: [TVPlaylist] { [liked] + ratings + mine + smart }
 
     private static func empty(id: String, name: String, kind: TVPlaylistKind) -> TVPlaylist {
@@ -33,9 +33,9 @@ struct TVPlaylistIndex {
     }
 }
 
-/// 一级页「歌单」：和首页新风格同一套版式。顶上是全出血主舞台（最近能接着听的歌单，没有就是「我喜欢」），
-/// 下面一排「我喜欢」和星级的取色方块，再往下是自己的歌单和智能歌单两排封面。主舞台的背景铺到顶栏底下、钉在屏幕上，
-/// 往下滚时压暗（同首页，见 `TVStageBackdrop`）。
+/// 一级页「歌单」，拼贴海报的样子。顶上是全出血主舞台：最近能接着听的那张歌单（没有就是「我喜欢」），
+/// 它各张专辑的封面斜着铺成一面墙，背景钉在屏幕上、往下滚时压暗（同首页新风格）。下面依次是
+/// 「听到一半的歌单」（带进度）、「我的私藏」、「我喜欢 · 星级精选」、「智能歌单」几排海报。
 struct TVPlaylistsView: View {
     @Environment(TVStore.self) private var store
     var focusRequest = 0
@@ -73,7 +73,7 @@ struct TVPlaylistsView: View {
             TVColor.bg.ignoresSafeArea()
             GeometryReader { geo in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
                         Group {
                             if let feature {
                                 TVPlaylistsStage(feature: feature, room: TVHomeStageRoom(geo), focus: $focusedID,
@@ -84,9 +84,12 @@ struct TVPlaylistsView: View {
                         }
                         .modifier(TVHomeStageTopTracking(tab: .playlists))
 
-                        LazyVStack(alignment: .leading, spacing: 44) {
-                            collectionTiles(index)
+                        LazyVStack(alignment: .leading, spacing: 40) {
+                            if let progress = feature?.inProgress, !progress.isEmpty {
+                                inProgressRow(progress)
+                            }
                             mineShelf(index.mine)
+                            collectionsShelf(index)
                             if !index.smart.isEmpty {
                                 TVPlaylistShelf(title: String(localized: "smart_playlists_section"), count: index.smart.count) {
                                     ForEach(index.smart) { card($0) }
@@ -107,7 +110,9 @@ struct TVPlaylistsView: View {
             }
         }
         .task(id: featureKey) {
-            feature = store.playlistFeature(candidates: index.stageCandidates, liked: index.liked)
+            let next = await store.playlistFeature(candidates: index.stageCandidates, liked: index.liked)
+            guard !Task.isCancelled else { return }
+            if next != feature { feature = next }
         }
         .task(id: focusRequest) {
             guard focusRequest > 0, appliedFocusRequest != focusRequest else { return }
@@ -136,48 +141,37 @@ struct TVPlaylistsView: View {
         selected = playlist
     }
 
-    // MARK: - 「我喜欢」与星级
+    // MARK: - 听到一半的歌单
 
-    /// 主舞台下面紧挨着的一排取色方块。星级没打开时最后一块是打开它的开关。
-    private func collectionTiles(_ index: TVPlaylistIndex) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 28) {
-                collectionTile(index.liked)
-                if ratingsEnabled {
-                    ForEach(index.ratings) { collectionTile($0) }
-                } else {
-                    TVPlaylistCollectionTile(
-                        title: String(localized: "library_review_feature_title"),
-                        subtitle: PMString("ext.tv.playlists.rated"),
-                        symbol: "star", tint: TVColor.surfaceStrong, tint2: TVColor.surface, dashed: true,
-                        focus: $focusedID, focusID: "playlists.ratings.enable"
-                    ) { ratingsEnabled = true }
+    private func inProgressRow(_ items: [TVPlaylistProgress]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("playlist_page_in_progress").tvFont(.sectionTitle)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 28) {
+                    ForEach(items) { item in
+                        let focusID = "playlists.progress.\(item.playlist.id)"
+                        TVPlaylistProgressCard(item: item, focus: $focusedID, focusID: focusID) {
+                            open(item.playlist, from: focusID)
+                        }
+                    }
                 }
+                .padding(.vertical, 26)
+                .padding(.horizontal, 20)
             }
-            .padding(.vertical, 26)
-            .padding(.horizontal, 20)
+            .scrollClipDisabled()
+            .padding(.horizontal, -20)
+            .focusSection()
         }
-        .scrollClipDisabled()
-        .padding(.horizontal, -20)
-        .focusSection()
     }
 
-    private func collectionTile(_ playlist: TVPlaylist) -> some View {
-        let (tint, tint2) = store.playlistTints(playlist)
-        return TVPlaylistCollectionTile(
-            title: playlist.name, subtitle: PMString("ext.tv.songsCount", playlist.count),
-            symbol: playlist.stageEyebrow.symbol, tint: tint, tint2: tint2,
-            focus: $focusedID, focusID: "playlists.tile.\(playlist.id)"
-        ) { open(playlist, from: "playlists.tile.\(playlist.id)") }
-        .accessibilityIdentifier("tv.playlists.index.\(playlist.id)")
-    }
-
-    // MARK: - 自己的歌单
+    // MARK: - 海报几排
 
     private func mineShelf(_ mine: [TVPlaylist]) -> some View {
         TVPlaylistShelf(title: PMString("ext.tv.playlists.collection"), count: mine.count) {
             if mine.isEmpty {
-                TVPlaylistCreateCard(width: TVPlaylistShelfMetrics.cardWidth) { showsCreate = true }
+                TVPlaylistDashedCard(title: String(localized: "new_playlist"), systemImage: "plus",
+                                     caption: String(localized: "no_playlists")) { showsCreate = true }
+                    .accessibilityIdentifier("tv.playlists.createCard")
             } else {
                 ForEach(mine) { card($0) }
             }
@@ -189,18 +183,37 @@ struct TVPlaylistsView: View {
         }
     }
 
+    /// 「我喜欢」和三档星级；星级没打开时最后一张是打开它的开关。
+    private func collectionsShelf(_ index: TVPlaylistIndex) -> some View {
+        TVPlaylistShelf(title: String(localized: "playlist_liked_name") + " · " + PMString("ext.tv.playlists.rated"),
+                        count: 0) {
+            card(index.liked)
+                .accessibilityIdentifier("tv.playlists.index.\(index.liked.id)")
+            if ratingsEnabled {
+                ForEach(index.ratings) { rating in
+                    card(rating).accessibilityIdentifier("tv.playlists.index.\(rating.id)")
+                }
+            } else {
+                TVPlaylistDashedCard(title: String(localized: "library_review_feature_title"), systemImage: "star",
+                                     caption: PMString("ext.tv.playlists.rated")) { ratingsEnabled = true }
+            }
+        } actions: {
+            EmptyView()
+        }
+    }
+
     private func card(_ playlist: TVPlaylist) -> some View {
-        TVPlaylistCard(playlist: playlist, width: TVPlaylistShelfMetrics.cardWidth, aspect: 1, action: openPlayer,
+        TVPlaylistCard(playlist: playlist, width: TVPlaylistShelfMetrics.cardWidth, action: openPlayer,
                        onModalPresentationChanged: onModalPresentationChanged)
     }
 }
 
 enum TVPlaylistShelfMetrics {
-    /// 一排里一张封面的宽度（方形）：1920 宽的屏上一屏露出五张多一点，看得出还能往右翻。
-    static let cardWidth: CGFloat = 280
+    /// 一排里一张海报的宽度：1920 宽的屏上一屏露出六张多一点，看得出还能往右翻。
+    static let cardWidth: CGFloat = 260
 }
 
-/// 一排横向滚动的歌单封面：标题、个数，右边可以放几颗按钮（往上按就到）。
+/// 一排横向滚动的歌单海报：标题、个数，右边可以放几颗按钮（往上按就到）。
 struct TVPlaylistShelf<Cards: View, Actions: View>: View {
     let title: String
     let count: Int
@@ -223,7 +236,7 @@ struct TVPlaylistShelf<Cards: View, Actions: View>: View {
             }
             .focusSection()
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 36) { cards() }
+                LazyHStack(alignment: .top, spacing: 32) { cards() }
                     .padding(.vertical, 30)
                     .padding(.horizontal, 20)
             }
@@ -234,85 +247,80 @@ struct TVPlaylistShelf<Cards: View, Actions: View>: View {
     }
 }
 
-/// 「我喜欢」和星级那一排的方块：取色渐变、角上一个放大的淡字形、名字和首数。
-struct TVPlaylistCollectionTile: View {
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let tint: Color
-    let tint2: Color
-    var dashed = false
+/// 「听到一半的歌单」里的一张：小海报、名字、听到第几首、一道取色进度条。按下打开歌单（那边问继续还是从头）。
+struct TVPlaylistProgressCard: View {
+    @Environment(TVStore.self) private var store
+    let item: TVPlaylistProgress
     let focus: FocusState<String?>.Binding
     let focusID: String
     let action: () -> Void
 
     var body: some View {
-        TVFocusButton(radius: 26, scale: 1.05, lift: 8, action: action, focusBinding: focus, focusID: focusID) { focused in
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: [tint, tint2], startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [.white.opacity(focused ? 0.26 : 0.16), .clear],
-                               center: .init(x: 0.18, y: 0.1), startRadius: 4, endRadius: 300)
-                Image(systemName: symbol)
-                    .font(.system(size: 150, weight: .semibold))
-                    .foregroundStyle(.white.opacity(dashed ? 0.10 : 0.16))
-                    .rotationEffect(.degrees(-12))
-                    .offset(x: 250, y: -54)
-                    .accessibilityHidden(true)
+        let (tint, _) = store.playlistTints(item.playlist)
+        let fraction = item.total > 0 ? CGFloat(item.index + 1) / CGFloat(item.total) : 0
+        TVFocusButton(radius: 20, scale: 1.04, lift: 6, action: action, focusBinding: focus, focusID: focusID) { focused in
+            HStack(spacing: 20) {
+                TVPlaylistMosaic(playlist: item.playlist, side: 104)
+                    .frame(width: 104, height: 104)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 30, weight: .semibold))
-                        .padding(.bottom, 8)
-                        .accessibilityHidden(true)
-                    Text(verbatim: title).tvFont(.cardTitle, weight: .bold).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(verbatim: subtitle).tvFont(.caption).monospacedDigit().opacity(0.82).lineLimit(1)
+                    Text(verbatim: item.playlist.name)
+                        .tvFont(size: 26, weight: .heavy, design: .serif, relativeTo: .headline)
+                        .lineLimit(1)
+                    Text(verbatim: String(format: String(localized: "playlist_page_progress_format"),
+                                          item.index + 1, item.total))
+                        .tvFont(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(focused ? TVColor.text : TVColor.textMuted)
+                    Capsule()
+                        .fill(TVColor.surfaceStrong)
+                        .frame(height: 6)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(tint.tvLifted(0.35)).frame(width: 200 * fraction)
+                        }
+                        .frame(width: 200)
+                        .padding(.top, 4)
                 }
-                .foregroundStyle(dashed ? TVColor.text : .white)
-                .padding(26)
+                .frame(width: 220, alignment: .leading)
             }
-            .frame(width: 380, height: 210)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay {
-                if dashed {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(TVColor.textFaint.opacity(0.5), style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
-                }
-            }
+            .padding(14)
+            .padding(.trailing, 10)
+            .background(focused ? TVColor.surfaceStrong : TVColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(Text(verbatim: subtitle))
+        .accessibilityLabel(Text(verbatim: item.playlist.name))
+        .accessibilityValue(Text(verbatim: String(format: String(localized: "playlist_page_progress_format"),
+                                                  item.index + 1, item.total)))
         .accessibilityAddTraits(.isButton)
     }
 }
 
-/// 一张歌单都还没有时，「我的私藏」那一排放一张虚线的「新建歌单」。
-struct TVPlaylistCreateCard: View {
-    let width: CGFloat
+/// 虚线框的海报位：一张歌单都还没有时的「新建歌单」、星级没打开时的「评分与评论」。
+struct TVPlaylistDashedCard: View {
+    let title: String
+    let systemImage: String
+    let caption: String
     let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button(action: action) {
-                ZStack {
-                    TVColor.surface
-                    VStack(spacing: 14) {
-                        Image(systemName: "plus").font(.system(size: 56, weight: .medium))
-                        Text("new_playlist").tvFont(.cardTitle)
-                    }
-                    .foregroundStyle(TVColor.textMuted)
-                }
-                .frame(width: width, height: width)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(TVColor.textFaint.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
-                }
+        let width = TVPlaylistShelfMetrics.cardWidth
+        Button(action: action) {
+            VStack(spacing: 14) {
+                Image(systemName: systemImage).font(.system(size: 52, weight: .medium))
+                Text(verbatim: title).tvFont(.cardTitle).multilineTextAlignment(.center).lineLimit(2)
+                Text(verbatim: caption).tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
             }
-            .buttonStyle(.card)
-            .accessibilityIdentifier("tv.playlists.createCard")
-            Text("no_playlists").tvFont(.caption).foregroundStyle(TVColor.textFaint)
+            .padding(.horizontal, 18)
+            .foregroundStyle(TVColor.textMuted)
+            .frame(width: width, height: width + TVPlaylistCard.bandHeight)
+            .background(TVColor.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(TVColor.textFaint.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
+            }
         }
-        .frame(width: width, alignment: .leading)
+        .buttonStyle(.card)
     }
 }
 #endif

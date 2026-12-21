@@ -76,7 +76,6 @@ struct TVPrivatePlaylistsView: View {
                                     TVPlaylistCard(
                                         playlist: p,
                                         width: cell,
-                                        aspect: 1,
                                         action: openPlayer
                                     )
                                 }
@@ -90,6 +89,8 @@ struct TVPrivatePlaylistsView: View {
                 }
             }
         }
+        // 打开时焦点落在选中的筛选上，往下就是第一排海报。
+        .defaultFocus($focusedFilter, filter)
         .onExitCommand { dismiss() }
         .tvFullScreenCover(item: $appleSelection) { playlist in
             TVApplePlaylistDetail(playlist: playlist, openPlayer: openPlayer)
@@ -247,7 +248,8 @@ extension PlaylistListOrder {
     }
 }
 
-/// 我的私藏。长按管理歌单，按下进入曲目详情。
+/// 歌单海报：上面是这张歌单里四张专辑的封面拼成的方块（自选封面、服务端封面或不到四张时就是那一张），
+/// 下面一条取色的标题栏，写名字、首数，听到一半的再写一句「继续听」。长按管理歌单，按下进入曲目详情。
 struct TVPlaylistCard: View {
     @Environment(TVStore.self) private var store
     let playlist: TVPlaylist
@@ -256,44 +258,63 @@ struct TVPlaylistCard: View {
     @State private var showsRename = false
     @State private var showsDescription = false
     var width: CGFloat = 300
-    var compact = false
-    /// 封面的高宽比：歌单页的几排和「查看全部」是方形（1），别处照旧。
-    var aspect: CGFloat? = nil
     var action: () -> Void = {}
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
 
+    /// 标题栏的高度。
+    static let bandHeight: CGFloat = 96
+
     var body: some View {
-        let h = width * (aspect ?? (compact ? 0.68 : 0.8))
+        let (tint, _) = store.playlistTints(playlist)
+        let ink: Color = tint.tvPrefersDarkText ? Color(hex: "#1b1816") : .white
         VStack(alignment: .leading, spacing: 0) {
             Button { showsDetail = true } label: {
-                ZStack {
-                    TVPlaylistArtworkView(playlist: playlist, size: width, height: h)
-                    TVPlaylistContinueBadge(playlist: playlist)
-                    if playlist.kind == .smart {
-                        VStack {
-                            HStack {
-                                Spacer()
-                                HStack(spacing: 5) {
-                                    Image(systemName: "sparkles").font(.system(size: 20))
-                                    Text(PMString("ext.tv.playlists.smart")).tvFont(.meta, weight: .medium)
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack {
+                        TVPlaylistMosaic(playlist: playlist, side: width)
+                        if playlist.kind == .smart {
+                            VStack {
+                                HStack {
+                                    Spacer()
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "sparkles").font(.system(size: 20))
+                                        Text(PMString("ext.tv.playlists.smart")).tvFont(.meta, weight: .medium)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(.black.opacity(0.5), in: Capsule())
                                 }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(.black.opacity(0.5), in: Capsule())
+                                Spacer()
                             }
-                            Spacer()
+                            .padding(12)
                         }
-                        .padding(12)
+                        if playlist.kind == .disliked {
+                            LinearGradient(colors: [Color.gray.opacity(0.75), .clear],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: "hand.thumbsdown.fill").font(.system(size: 64))
+                                .foregroundStyle(.white.opacity(0.92))
+                        }
                     }
-                    if playlist.kind == .disliked {
-                        LinearGradient(colors: [Color.gray.opacity(0.75), .clear],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "hand.thumbsdown.fill").font(.system(size: 64))
-                            .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: width, height: width)
+                    .clipped()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: playlist.name)
+                            .tvFont(size: 26, weight: .heavy, design: .serif, relativeTo: .headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(verbatim: subtitle)
+                            .tvFont(.caption)
+                            .monospacedDigit()
+                            .opacity(0.86)
+                            .lineLimit(1)
                     }
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 18)
+                    .frame(width: width, height: Self.bandHeight, alignment: .leading)
+                    .background(tint)
                 }
-                .frame(width: width, height: h)
-                .clipShape(RoundedRectangle(cornerRadius: aspect == nil ? TVRadius.cover : 18, style: .continuous))
+                .frame(width: width, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.card)
             .contextMenu {
@@ -327,14 +348,6 @@ struct TVPlaylistCard: View {
             .accessibilityLabel(Text(playlist.name))
             .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(playlist.name).tvFont(.cardTitle)
-                    .foregroundStyle(TVColor.text).lineLimit(compact ? 1 : 2, reservesSpace: true)
-                Text(PMString("ext.tv.songsCount", playlist.count)).tvFont(.caption)
-                    .foregroundStyle(TVColor.textFaint)
-            }
-            .padding(.top, 12).padding(.horizontal, 2)
-            .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
         .tvFullScreenCover(isPresented: $showsDetail) {
@@ -357,6 +370,23 @@ struct TVPlaylistCard: View {
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, onStarted: action))
         .accessibilityLabel(Text(playlist.name))
         .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
+    }
+
+    /// 「26 首」，听到一半的写成「26 首 · 继续听」（只看本机的记录和第一首，不为每张卡读整张歌单）。
+    private var subtitle: String {
+        let count = PMString("ext.tv.songsCount", playlist.count)
+        guard let point = PlaylistResumeLedger.shared.point(for: playlist.id), hasProgress(point) else { return count }
+        return count + " · " + String(localized: "playlist_page_continue_eyebrow")
+    }
+
+    private func hasProgress(_ point: PlaylistResumePoint) -> Bool {
+        guard PlaylistResumePolicy.startPosition(point) == 0 else { return true }
+        switch playlist.kind {
+        case .normal, .liked, .disliked:
+            return store.library.playlistMemberIDs(playlist.id).first != point.songID
+        case .smart, .rated:
+            return true
+        }
     }
 
 }

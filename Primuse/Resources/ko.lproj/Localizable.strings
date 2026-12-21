@@ -9303,3 +9303,6 @@
 "playlist_resume_marker" = "지난번 여기까지";
 "playlist_open" = "재생 목록 열기";
 "playlist_page_continue_eyebrow" = "이어 듣기";
+"playlist_page_album_count_format" = "앨범 %lld장에서";
+"playlist_page_in_progress" = "듣던 중인 재생 목록";
+"playlist_page_progress_format" = "%2$lld곡 중 %1$lld번째";
