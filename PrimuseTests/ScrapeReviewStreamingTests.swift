@@ -125,6 +125,119 @@ private final class ShownTitleCounts {
     var counts: [Int] = []
 }
 
+@MainActor
+final class ScrapeMediaServerWritebackTests: XCTestCase {
+    @MainActor
+    private final class Server {
+        var states: [ScrapeWritebackCenter.StepState] = []
+        var uploads: [Data?] = []
+        var sawCancellation = false
+
+        func run(
+            _ response: MediaServerWritebackResult,
+            cover: Data = Data([1, 2, 3]),
+            fields: Set<TagMetadataWritebackField> = [.cover],
+            waitFor: AsyncStream<Void>? = nil
+        ) async {
+            let request = ScrapeMediaServerWriteback(sourceType: .jellyfin, fields: fields, cover: cover)
+            await ScrapeWritebackCenter.writeMediaServer(request, state: { states.append($0) }) { payload in
+                await self.send(payload, waitFor: waitFor)
+                return response
+            }
+        }
+
+        private func send(_ payload: Data?, waitFor: AsyncStream<Void>?) async {
+            uploads.append(payload)
+            if let waitFor { for await _ in waitFor {} }
+            sawCancellation = Task.isCancelled
+        }
+    }
+
+    func testSlowUploadWaitsForConfirmationAndCancellationRejectsLateSuccess() async {
+        for cancel in [false, true] {
+            let server = Server()
+            let gate = AsyncStream<Void>.makeStream()
+            let task = Task { await server.run(.init(coverWritten: true), waitFor: gate.stream) }
+            let deadline = ContinuousClock.now + .seconds(2)
+            while server.uploads.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+            XCTAssertEqual(server.states, [.running])
+            XCTAssertEqual(server.uploads, [Data([1, 2, 3])])
+            if cancel { task.cancel() }
+            gate.continuation.finish()
+            await task.value
+            XCTAssertEqual(server.sawCancellation, cancel)
+            XCTAssertEqual(server.states.count, 2)
+            XCTAssertEqual(server.states.last?.isSettled, true)
+            XCTAssertEqual(server.states.last?.hasFailure, cancel)
+            if !cancel { XCTAssertEqual(server.states.last, .done) }
+            XCTAssertEqual(server.uploads.count, 1)
+        }
+    }
+
+    func testCancelledBeforeSendNeverStartsAnUpload() async {
+        let server = Server()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await server.run(.init(coverWritten: true))
+        }
+        await task.value
+        XCTAssertTrue(server.uploads.isEmpty)
+        XCTAssertEqual(server.states.last?.hasFailure, true)
+    }
+
+    func testTimeoutAndHTTPFailureSettleOnceAndAllowTheNextExplicitSave() async {
+        for reason in ["Cover: " + URLError(.timedOut).localizedDescription, "Cover: HTTP 404"] {
+            let server = Server()
+            await server.run(.init(errors: [reason]))
+            XCTAssertEqual(server.states, [.running, .failed(reason)])
+            XCTAssertEqual(server.uploads.count, 1)
+            await server.run(.init(fieldResults: [.init(field: .cover, disposition: .written)]))
+            XCTAssertEqual(server.states, [.running, .failed(reason), .running, .done])
+            XCTAssertEqual(server.uploads.count, 2)
+        }
+    }
+
+    func testCoverDiagnosticNeverAttributesAnotherFieldsStatusOrIncludesRawText() {
+        let timeout = "Cover: " + URLError(.timedOut).localizedDescription
+        let result = MediaServerWritebackResult(errors: ["Metadata: HTTP 404", timeout])
+        XCTAssertEqual(ScrapeMediaServerWriteback.diagnostic(for: result),
+                       "coverError=true reportedTimeout=true http=-")
+        let denied = MediaServerWritebackResult(errors: ["Cover: HTTP 403 https://fixture.invalid/private"])
+        XCTAssertEqual(ScrapeMediaServerWriteback.diagnostic(for: denied),
+                       "coverError=true reportedTimeout=false http=403")
+    }
+
+    func testMissingOrContradictedCoverReceiptIsNotSuccess() async {
+        let responses: [MediaServerWritebackResult] = [
+            .init(), .init(unsupported: ["unavailable"]), .init(metadataWritten: true),
+            .init(coverWritten: true, fieldResults: [.init(field: .cover, disposition: .failed("rejected"))]),
+            .init(fieldResults: [.init(field: .cover, disposition: .localOnly)])
+        ]
+        for response in responses {
+            let server = Server()
+            await server.run(response)
+            XCTAssertEqual(server.states.last?.hasFailure, true)
+            XCTAssertEqual(server.uploads.count, 1)
+        }
+        let mixed = Server()
+        await mixed.run(.init(metadataWritten: true, fieldResults: [.init(field: .title, disposition: .written)]),
+                        fields: [.cover, .title])
+        XCTAssertEqual(mixed.states.last?.hasFailure, true)
+    }
+
+    func testOnlyACompatibleStillIsSentForAnAnimatedCover() async throws {
+        let gif = try XCTUnwrap(Data(base64Encoded: "R0lGODlhAQABAIAAAP8AAAAAACH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7"))
+        XCTAssertTrue(LibraryArtworkImageProcessor.isAnimatedUpload(gif))
+        let server = Server()
+        await server.run(.init(coverWritten: true), cover: gif)
+        XCTAssertEqual(server.uploads.count, 1)
+        let payload = try XCTUnwrap(server.uploads.first ?? nil)
+        XCTAssertTrue(LibraryArtworkImageProcessor.isReusablePortableJPEG(payload))
+        XCTAssertTrue(LibraryArtworkImageProcessor.isAnimatedUpload(gif))
+        XCTAssertEqual(server.states, [.running, .done])
+    }
+}
+
 private actor PartialCatalogs {
     private(set) var catalogs: [ScrapeReviewCatalog] = []
     func append(_ catalog: ScrapeReviewCatalog) { catalogs.append(catalog) }

@@ -145,6 +145,8 @@ extension ScrapeWritebackCenter {
     }
 
     private func runManual(jobID: UUID, write: ManualWrite) async {
+        defer { finish(jobID) }
+        guard !Task.isCancelled else { return }
         let draft = write.draft
         let lib = write.library
         let sm = write.sourceManager
@@ -164,7 +166,8 @@ extension ScrapeWritebackCenter {
         if !usesMediaServerWriteback, draft.cover != nil {
             supportsSidecarCover = await sm.supportsSidecarWriting(for: song)
         }
-        if (usesMediaServerWriteback && (tagsSelected || draft.cover != nil)) || supportsSidecarCover || !localTags.isEmpty {
+        let hasSourceStep = (usesMediaServerWriteback && (tagsSelected || draft.cover != nil)) || supportsSidecarCover || !localTags.isEmpty
+        if hasSourceStep {
             update(jobID) { $0.steps.append(Step(kind: .source, state: .waiting)) }
         }
 
@@ -199,15 +202,20 @@ extension ScrapeWritebackCenter {
         var coverReference: String?
         if let cover = draft.cover {
             setState(.running, for: .cover, in: jobID)
+            let start = ContinuousClock.now
             do {
                 let data = try await write.images.data(for: cover)
+                try Task.checkCancellation()
+                pdiag("ScrapeWriteback stage=coverLoad bytes=\(data.count) elapsed=\(start.duration(to: .now))")
                 if let reference = await MetadataAssetStore.shared.storeAttributedCover(data, songID: songID, origin: .selected) {
                     coverData = data
                     coverReference = reference
                 } else {
-                    setState(.failed(String(localized: "scrape_song_failed")), for: .cover, in: jobID)
+                    plog("ScrapeWriteback stage=coverStore failed bytes=\(data.count)")
+                    setState(.failed(String(localized: "scrape_tally_failure_cover")), for: .cover, in: jobID)
                 }
             } catch {
+                plog("ScrapeWriteback stage=coverLoad failed code=\((error as NSError).code) elapsed=\(start.duration(to: .now))")
                 setState(.failed(error.localizedDescription), for: .cover, in: jobID)
             }
         }
@@ -235,38 +243,24 @@ extension ScrapeWritebackCenter {
         }
         if coverReference != nil {
             SongTagEditStore.shared.recordUserChosenCovers(songIDs: [songID])
-            setState(.done, for: .cover, in: jobID)
+            let location = usesMediaServerWriteback ? String(localized: "source_apple_music_in_primuse_section") : nil
+            setState(.done, for: .cover, in: jobID, detail: location)
         }
         if tagsSelected { setState(.done, for: .metadata, in: jobID) }
         update(jobID) { $0.song = appliedFinal }
         write.onApplied(appliedFinal)
 
-        guard step(.source, in: jobID) != nil else {
-            finish(jobID)
-            return
-        }
+        guard hasSourceStep else { return }
         let needsCover = coverData != nil
         if usesMediaServerWriteback, tagsChanged || needsCover {
-            setState(.running, for: .source, in: jobID)
-            let original = current
             let updated = appliedFinal
-            let serverCover = coverData
-            let result = await Task.detached(priority: .utility) {
-                await sm.writeScrapedMetadataToMediaServer(
-                    original: original,
-                    updated: updated,
-                    coverData: serverCover,
-                    lyricsLines: nil
-                )
-            }.value
-            if !result.unsupported.isEmpty {
-                plog("ℹ️ Media-server writeback limitations for '\(updated.title)': \(result.unsupported)")
-            }
-            if result.errors.isEmpty {
-                setState(.done, for: .source, in: jobID)
-            } else {
-                plog("⚠️ Media-server writeback errors for '\(updated.title)': \(result.errors)")
-                setState(.failed(result.errors.joined(separator: "\n")), for: .source, in: jobID)
+            let request = ScrapeMediaServerWriteback(
+                sourceType: await sm.source(withID: song.sourceID)?.type,
+                fields: TagMetadataWritebackField.changedFields(from: current, to: updated, includesCover: needsCover),
+                cover: coverData
+            )
+            await Self.writeMediaServer(request, state: { setState($0, for: .source, in: jobID) }) { payload in
+                await sm.writeScrapedMetadataToMediaServer(original: current, updated: updated, coverData: payload, lyricsLines: nil)
             }
         } else if (supportsSidecarCover && needsCover) || !localTags.isEmpty {
             setState(.running, for: .source, in: jobID)
@@ -283,7 +277,15 @@ extension ScrapeWritebackCenter {
             // 封面没准备好、标签也没变：没有要写回的东西。
             update(jobID) { $0.steps.removeAll { $0.kind == .source } }
         }
-        finish(jobID)
+    }
+
+    static func writeMediaServer(
+        _ request: ScrapeMediaServerWriteback, state: (StepState) -> Void,
+        perform: @Sendable (Data?) async -> MediaServerWritebackResult
+    ) async {
+        state(.running)
+        let failure = await request.write(perform: perform)
+        state(failure.map(StepState.failed) ?? .done)
     }
 
     private struct WriteFailure: Error {
@@ -570,14 +572,11 @@ extension ScrapeWritebackCenter {
         change(&jobs[index])
     }
 
-    private func step(_ kind: StepKind, in jobID: UUID) -> Step? {
-        jobs.first { $0.id == jobID }?.steps.first { $0.kind == kind }
-    }
-
-    private func setState(_ state: StepState, for kind: StepKind, in jobID: UUID) {
+    private func setState(_ state: StepState, for kind: StepKind, in jobID: UUID, detail: String? = nil) {
         update(jobID) { job in
             guard let index = job.steps.firstIndex(where: { $0.kind == kind }) else { return }
             job.steps[index].state = state
+            job.steps[index].detail = detail
         }
     }
 

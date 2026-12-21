@@ -84,6 +84,79 @@ struct TagMetadataWritebackReport: Sendable {
     }
 }
 
+/// 本机保留选中的动图。标签编辑和刮削只向音乐源提交同一套有大小上限的静态副本。
+private func writebackCover(_ data: Data) -> Data? {
+    LibraryArtworkImageProcessor.isAnimatedUpload(data)
+        ? SidecarWriteService.embeddableCoverData(data) : data
+}
+
+struct ScrapeMediaServerWriteback: Sendable {
+    let sourceType: MusicSourceType?
+    let fields: Set<TagMetadataWritebackField>
+    let cover: Data?
+
+    /// 连接器的写入不是幂等操作。超时或取消时可能已经写入，不能从这里重发。
+    func write(perform: @Sendable (Data?) async -> MediaServerWritebackResult) async -> String? {
+        let cancelled = String(localized: "source_address_probe_cancelled")
+        guard !Task.isCancelled else { return cancelled }
+        let payload = cover.flatMap(writebackCover)
+        guard !Task.isCancelled else { return cancelled }
+        guard !fields.isEmpty, fields.contains(.cover) == (payload?.isEmpty == false) else {
+            plog("ScrapeWriteback stage=prepare failed coverBytes=\(cover?.count ?? 0)")
+            return String(localized: "metadata_writeback_error_invalid_state")
+        }
+
+        let start = ContinuousClock.now
+        let result = await perform(payload)
+        let context = "server=\(sourceType?.rawValue ?? "unknown") coverBytes=\(payload?.count ?? 0) elapsed=\(start.duration(to: .now))"
+        if let failure = Task.isCancelled ? cancelled : failureMessage(result) {
+            plog("ScrapeWriteback stage=server \(context) cancelled=\(Task.isCancelled) \(Self.diagnostic(for: result))")
+            return failure
+        }
+        pdiag("ScrapeWriteback stage=server \(context) confirmed=true")
+        return nil
+    }
+
+    private func failureMessage(_ result: MediaServerWritebackResult) -> String? {
+        if !result.errors.isEmpty { return result.errors.joined(separator: "\n") }
+        if !result.unsupported.isEmpty { return result.unsupported.joined(separator: "\n") }
+        let unverified = String(localized: "metadata_writeback_error_invalid_state")
+        for field in fields {
+            if let receipt = result.fieldResults.last(where: { $0.field == field }) {
+                switch receipt.disposition {
+                case .written: continue
+                case .failed(let message), .unsupported(let message): return message
+                case .localOnly, .unchanged: return unverified
+                }
+            }
+            if field == .cover {
+                guard result.coverWritten else { return unverified }
+            } else {
+                guard result.metadataWritten, fields.subtracting([.cover]).count == 1 else { return unverified }
+            }
+        }
+        return nil
+    }
+
+    // 连接器只返回展示用的错误文字。诊断只摘取已知标记，不据此判断是否写入或重发。
+    static func diagnostic(for result: MediaServerWritebackResult) -> String {
+        let coverErrors = result.errors.filter { $0.hasPrefix("Cover: ") }
+        let errors = coverErrors.isEmpty ? result.errors : coverErrors
+        let timeout = URLError(.timedOut).localizedDescription
+        let timedOut = errors.contains { $0 == timeout || $0.hasSuffix(": " + timeout) }
+        var status = "-"
+        for message in errors {
+            guard let marker = message.range(of: "HTTP ") else { continue }
+            let digits = message[marker.upperBound...].prefix(while: \.isNumber)
+            if digits.count == 3, let code = Int(digits), (100...599).contains(code) {
+                status = String(code)
+                break
+            }
+        }
+        return "coverError=\(!coverErrors.isEmpty) reportedTimeout=\(timedOut) http=\(status)"
+    }
+}
+
 enum TagMetadataWritebackCoordinator {
     /// `connector` 为 nil 时只做不必碰音乐源的那部分(只读源、旁路文件源只改文字),
     /// 见 `TagWritebackKeepPolicy.needsSource`。
@@ -110,13 +183,8 @@ enum TagMetadataWritebackCoordinator {
             }
         )
 
-        // Music containers and server cover APIs receive a compatible still;
-        // the editor persists the original animation as the selected artwork.
         let sourceCover = await Task.detached(priority: .utility) {
-            coverData.flatMap { data in
-                LibraryArtworkImageProcessor.isAnimatedUpload(data)
-                    ? SidecarWriteService.embeddableCoverData(data) : data
-            }
+            coverData.flatMap(writebackCover)
         }.value
         switch mode {
         case .embedded:
