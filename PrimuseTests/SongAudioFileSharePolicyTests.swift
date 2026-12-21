@@ -1,4 +1,5 @@
 import PrimuseKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import Primuse
 
@@ -12,6 +13,37 @@ final class SongAudioFileSharePolicyTests: XCTestCase {
     ) -> Song {
         Song(id: "song", title: "Song", artistName: "Artist", duration: 200, fileFormat: format, filePath: path,
              sourceID: "source", cueSheetPath: cueSheetPath, cueStartTime: cueStartTime)
+    }
+
+    @MainActor
+    func testRelayLinkKeepsTheFragmentAndEscapedPathInOneMessage() {
+        let url = "https://share.example.invalid/s/a%2Fb#k=" + String(repeating: "Z", count: 41) + "-_"
+        let button = MediaShareLinkButton(urlString: url, title: "月港")
+        XCTAssertEqual(button.shareText, "月港\n" + url)
+    }
+
+    @MainActor
+    func testChatExtensionsCanReadTheExportByFileURLOrAudioType() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("月港 - 星船.flac")
+        let bytes = Data("fLaC".utf8) + Data(repeating: 42, count: 8192)
+        try bytes.write(to: url)
+
+        let provider = SongAudioActivitySheet.provider(for: url)
+        let type = try XCTUnwrap(UTType(filenameExtension: "flac"))
+        XCTAssertEqual(provider.suggestedName, url.lastPathComponent)
+        XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+        let received = expectation(description: "The file representation carries the exported bytes")
+        provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { copy, error in
+            defer { received.fulfill() }
+            XCTAssertNil(error)
+            guard let copy else { return XCTFail("Missing FLAC attachment") }
+            XCTAssertEqual(copy.pathExtension, "flac")
+            XCTAssertEqual(try? Data(contentsOf: copy), bytes)
+        }
+        wait(for: [received], timeout: 5)
     }
 
     func testFileBackedSourcesCanHandOverTheOriginalFile() {

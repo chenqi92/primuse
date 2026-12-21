@@ -1953,9 +1953,7 @@ struct MediaRelayShareSheet: View {
             if record.allowsImport == true {
                 Label("relay_share_allow_import", systemImage: "square.and.arrow.down")
             }
-            ShareLink(item: record.publicURLString, subject: Text(verbatim: record.title)) {
-                Label("server_share_system_share", systemImage: "square.and.arrow.up")
-            }
+            MediaShareLinkButton(urlString: record.publicURLString, title: record.title)
             Button(role: .destructive) {
                 Task { await revoke(record) }
             } label: {
@@ -1990,9 +1988,7 @@ struct MediaRelayShareSheet: View {
                         }
                         HStack {
                             if record.isComplete {
-                                ShareLink(item: record.publicURLString) {
-                                    Label("server_share_system_share", systemImage: "square.and.arrow.up")
-                                }
+                                MediaShareLinkButton(urlString: record.publicURLString, title: record.title)
                             } else {
                                 Label("relay_share_pending_cleanup", systemImage: "clock.badge.exclamationmark")
                                     .font(.caption)

@@ -216,27 +216,35 @@ struct ListeningShareExportView: View {
     }
 }
 
-struct ListeningShareLinkButton: View {
-    let url: URL
+struct MediaShareLinkButton: View {
+    let urlString: String
     let title: String
-    private var shareText: String { title + "\n" + url.absoluteString }
+    var isListeningShare = false
+    // 把标题和完整片段作为同一段文字交给聊天应用，避免单独的 URL 被转换成网页卡片。
+    var shareText: String { title + "\n" + urlString }
     #if os(iOS)
     @State private var sharing = false
     #endif
 
     var body: some View {
         #if os(iOS)
-        Button { sharing = true } label: {
-            Label(ListeningShareText.string("shareLink"), systemImage: "link")
-        }
+        Button { sharing = true } label: { label }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("sharing.shareLink")
         .sheet(isPresented: $sharing) { ShareSheet(items: [shareText]) }
         #else
-        ShareLink(item: shareText, subject: Text(verbatim: title)) {
-            Label(ListeningShareText.string("shareLink"), systemImage: "link")
+        ShareLink(item: isListeningShare ? shareText : urlString, subject: Text(verbatim: title)) {
+            label
         }
         #endif
+    }
+
+    @ViewBuilder private var label: some View {
+        if isListeningShare {
+            Label(ListeningShareText.string("shareLink"), systemImage: "link")
+        } else {
+            Label("server_share_system_share", systemImage: "square.and.arrow.up")
+        }
     }
 }
 
@@ -258,7 +266,7 @@ struct ListeningSharePublishedLinkView: View {
             .accessibilityIdentifier("sharing.copyCode")
             Text(code).font(.caption.monospaced()).textSelection(.enabled)
         }
-        ListeningShareLinkButton(url: url, title: title)
+        MediaShareLinkButton(urlString: url.absoluteString, title: title, isListeningShare: true)
         MediaRelayQRCodeView(value: (try? ListeningShareCode.appImportURL(for: url))?.absoluteString ?? url.absoluteString)
             .frame(maxWidth: .infinity)
             .accessibilityLabel(ListeningShareText.string("importShare"))
@@ -918,7 +926,7 @@ private struct ListeningShareLinksView: View {
                                         copiedID = record.id
                                     }
                                 }
-                                ListeningShareLinkButton(url: url, title: record.title)
+                                MediaShareLinkButton(urlString: url.absoluteString, title: record.title, isListeningShare: true)
                             }
                             Spacer()
                             Button(ListeningShareText.string("revoke"), role: .destructive) {

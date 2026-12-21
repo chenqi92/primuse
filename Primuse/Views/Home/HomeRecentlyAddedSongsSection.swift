@@ -331,6 +331,7 @@ struct HomeRecentlyAddedSongsView: View {
     #endif
 
     @State private var list: LibraryListModel<LibrarySongListQuery>?
+    @State private var sharedSong: Song?
     @State private var searchText = ""
     @State private var appliedSearchText = ""
 
@@ -412,6 +413,10 @@ struct HomeRecentlyAddedSongsView: View {
             list?.deactivate()
             list = nil
         }
+        // 列表刷新或回收原歌曲行时，保留分享页和它打开的系统面板。
+        .sheet(item: $sharedSong) { song in
+            SongShareSheet(song: song)
+        }
         .accessibilityIdentifier("home.recentSongs.all")
     }
 
@@ -427,6 +432,7 @@ struct HomeRecentlyAddedSongsView: View {
                     isPlaying: player.currentSong?.id == song.id,
                     trackNumber: position + 1,
                     largestTrackNumber: list.count,
+                    shareSelection: $sharedSong,
                     context: SongRowView.context(
                         for: song,
                         sourcesStore: sourcesStore,

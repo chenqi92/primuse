@@ -69,7 +69,7 @@ struct SongRowView: View {
 
     /// 非 nil 时这一行能多选：菜单中的「选择」选中这一行并进入多选。
     var selection: SongSelectionModel? = nil
-
+    var shareSelection: Binding<Song?>? = nil
     /// 歌单页专属：非 nil 时单曲菜单多一项「移出歌单」。行自己不知道它属于
     /// 哪个歌单，也不该知道镜像 / 智能歌单能不能改成员，所以由歌单页决定传不传。
     var onRemoveFromPlaylist: (() -> Void)? = nil
@@ -857,10 +857,8 @@ struct SongRowView: View {
             ) { showAddToPlaylist = true }
             #endif
 
-            Button {
-                presentedShareSong = song
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
+            Button("share", systemImage: "square.and.arrow.up") {
+                (shareSelection ?? $presentedShareSong).wrappedValue = song
             }
         }
 
@@ -2431,6 +2429,7 @@ extension SongRowView {
         isPinned: Bool = false,
         queueSwipeActionsEnabled: Bool = true,
         listAppearance: SongListAppearance = .list,
+        shareSelection: Binding<Song?>? = nil,
         context: RowContext
     ) {
         self.song = song
@@ -2443,6 +2442,7 @@ extension SongRowView {
         self.showsActions = showsActions
         self.actionsOnly = actionsOnly
         self.selection = selection
+        self.shareSelection = shareSelection
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
         self.onMoveToTop = onMoveToTop
         self.onUnpin = onUnpin

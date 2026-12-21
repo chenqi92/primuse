@@ -3,6 +3,9 @@ import PrimuseKit
 import SwiftUI
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
+import UniformTypeIdentifiers
 #endif
 
 /// 哪些歌能把原文件交出去,交出去叫什么名字(分享页的「音频文件」,#605)。
@@ -111,8 +114,10 @@ struct SongAudioFileShareSection: View {
             }
             #if os(iOS)
             .sheet(item: $prepared) { file in
-                ShareSheet(items: [file.url])
-                    .presentationDetents([.medium, .large])
+                SongAudioActivitySheet(url: file.url) { message in
+                    errorMessage = message
+                }
+                .presentationDetents([.medium, .large])
             }
             #endif
             .onDisappear { task?.cancel() }
@@ -235,5 +240,36 @@ struct SongAudioFileShareSection: View {
 private struct PreparedSongAudioFile: Identifiable {
     let url: URL
     var id: URL { url }
+}
+#endif
+
+#if os(iOS)
+struct SongAudioActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+    let onFailure: @MainActor @Sendable (String) -> Void
+
+    static func provider(for url: URL) -> NSItemProvider {
+        // 有的扩展按音频类型取文件，有的只接收文件 URL。两种表示指向同一份导出副本。
+        let type = UTType(filenameExtension: url.pathExtension) ?? .data
+        let item = NSItemProvider(contentsOf: url, contentType: type, openInPlace: false, coordinated: false, visibility: .all)
+        item.registerObject(url as NSURL, visibility: .all)
+        item.suggestedName = url.lastPathComponent
+        item.preferredPresentationStyle = .attachment
+        return item
+    }
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let configuration = UIActivityItemsConfiguration(itemProviders: [Self.provider(for: url)])
+        let controller = UIActivityViewController(activityItemsConfiguration: configuration)
+        controller.completionWithItemsHandler = { _, _, _, error in
+            if let error, (error as? CocoaError)?.code != .userCancelled {
+                let message = error.localizedDescription
+                Task { @MainActor in onFailure(message) }
+            }
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 #endif

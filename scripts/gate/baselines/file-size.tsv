@@ -132,7 +132,7 @@ Primuse/Views/Settings/ScrobbleSettingsView.swift	1161
 Primuse/Views/Settings/SettingsView.swift	4054
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
-Primuse/Views/Sharing/ServerMediaShareSheet.swift	2862
+Primuse/Views/Sharing/ServerMediaShareSheet.swift	2858
 Primuse/Views/Sources/AddSourceView.swift	2989
 Primuse/Views/Sources/BrowserChrome.swift	1433
 Primuse/Views/Sources/CloudDriveConnectionView.swift	1170
