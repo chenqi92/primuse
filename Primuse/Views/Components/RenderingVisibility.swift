@@ -3,6 +3,25 @@ import SwiftUI
 import AppKit
 #endif
 
+extension EnvironmentValues {
+    /// 画面只关心能否播放动效，离开前台后不必再为 inactive → background 排版一次。
+    var isRenderingSceneActive: Bool { scenePhase == .active }
+}
+
+/// 仅动态封面、艺人授权或需要回前台重试的封面订阅场景变化。
+struct ArtworkSceneObserver: ViewModifier {
+    @Environment(\.isRenderingSceneActive) private var active
+    let onActivity: (Bool) -> Void
+    let onReactivate: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: active, initial: true) { previous, current in
+            onActivity(current)
+            if current && !previous { onReactivate() }
+        }
+    }
+}
+
 extension View {
     /// Scene activity alone does not describe visibility of secondary Mac windows.
     func onRenderingVisibilityChange(_ action: @escaping (Bool) -> Void) -> some View {

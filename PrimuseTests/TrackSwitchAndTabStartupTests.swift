@@ -105,6 +105,34 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         XCTAssertEqual(state.offset, offset)
     }
 
+    func testCarouselKeepsOppositePreviewUntilIdleAndDoesNotWarmAnUnvisitedSide() {
+        let state = NowPlayingCarouselState()
+        defer { state.reset() }
+        state.pagesDidChange([.panel(.sound), .panel(.explore), .player, .panel(.upNext), .panel(.stage)])
+        func swipe(_ translation: Double) {
+            state.beginDrag()
+            state.drag(translation: translation, pageWidth: 390)
+            state.endDrag(translation: translation, predictedEndTranslation: translation, velocity: 0, pageWidth: 390)
+            XCTAssertFalse(state.isSettling)
+        }
+        swipe(390)
+        XCTAssertTrue(state.warmPanels.isEmpty)
+        swipe(-390)
+        XCTAssertEqual(state.warmPanels, [.explore])
+        swipe(-390)
+        XCTAssertEqual(state.restingPage, .panel(.upNext))
+        XCTAssertEqual(state.warmPanels, [.explore])
+        swipe(390)
+        XCTAssertEqual(state.warmPanels, [.explore, .upNext])
+        swipe(390)
+        XCTAssertEqual(state.warmPanels, [.upNext])
+        state.trimWarmPanels()
+        XCTAssertTrue(state.warmPanels.isEmpty)
+        state.warm(.sound)
+        state.pagesDidChange([.panel(.explore), .player])
+        XCTAssertTrue(state.warmPanels.isEmpty)
+    }
+
     func testCarouselDragKeepsMountedContentStable() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let size = CGSize(width: 390, height: 760)
@@ -123,7 +151,7 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
                 return AnyView(NowPlayingCarouselPanelPage(
                     panel: panel, side: layout.side(of: panel)!, safeInsets: .init(), appearance: appearance,
                     showsNowPlayingStrip: false, onExpand: {}, onReturnToPlayer: {}
-                ) { Text(panel.rawValue) })
+                ) { Text(panel.rawValue) }.nowPlayingCarouselHorizontalRegion())
             }
         ) {
             Color.black.overlay(alignment: .top) { PlayerSheetGrabber(color: .gray) }
@@ -143,8 +171,10 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         XCTAssertEqual(state.pages, layout.pages)
         state.warm(.explore)
         state.warm(.lyrics)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
         state.beginDrag()
         try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(state.gestureRegions.contains(center))
         let initial = builds
         XCTAssertGreaterThanOrEqual(initial, 2)
         let path = (0..<120).map { sin(Double($0) * .pi / 30) * 360 }
@@ -157,6 +187,12 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         print("Carousel drag: \(path.count) samples, \(cpu) ms main thread, \(builds - initial) panel rebuilds")
         XCTAssertEqual(builds, initial)
         XCTAssertEqual(state.restingPage, .player)
+        state.settle(on: .panel(.explore), animated: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(state.gestureRegions.contains(center))
+        state.returnToPlayer(animated: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(state.gestureRegions.contains(center))
     }
 
     func testCompactTabBarHoldsAccessorySlotUntilPlaybackSessionRestores() throws {

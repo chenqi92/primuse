@@ -230,7 +230,7 @@ final class NowPlayingCarouselState {
     /// 拖动、转到位途中不变,转到位那一刻才换:手指一按、一松都不让面里的内容重建。
     private(set) var restingPage: NowPlayingCarouselPage = .player
     var topBarStage: NowPlayingCarouselTopBarPolicy.HideStage = .visible
-    /// 预先挂上的相邻几面(停稳一会儿后挂上,往那边翻时不用现建)。
+    /// 相邻的预热面。经过播放器时暂留另一侧，空闲后收回。
     private(set) var warmPanels: Set<NowPlayingCarouselPanel> = []
     /// 从舞台进卡拉 OK 全屏时,面里那一份先卸下(会话停掉),全屏那一份才挂上;全屏收起后再挂回来。
     var isKaraokeHandedOff = false
@@ -299,6 +299,7 @@ extension NowPlayingCarouselState {
     /// 认定是横拖的那一下。上一次还没转到位就又按住:停在原地,从这里接着拖;跳过好几页的那一段被按住时
     /// 直接落到目标页(中间几页没挂,不能从半路接着拖)。
     func beginDrag() {
+        UserScrollActivityMonitor.shared.recordInteraction()
         lastDragActivityAt = Date()
         lastPageDragAt = lastDragActivityAt
         let isJump = departingIndex.map { abs($0 - (settledIndex ?? $0)) > 1 } ?? false
@@ -340,8 +341,6 @@ extension NowPlayingCarouselState {
         #endif
     }
 
-    /// 松手:按拖过的距离与惯性挑停在哪一页(一次最多一页),弹簧从手指的速度起步,手感连着,
-    /// 不会松手那一下先顿住再转。
     /// 手指在转轮上挪过(拖动手势挪够 10 点才回调，所以一定不是点按)，不管这一下能不能翻页。
     func noteTouchMovement() {
         lastDragActivityAt = Date()
@@ -441,6 +440,10 @@ extension NowPlayingCarouselState {
     /// 页序变了(设置里改了排布、这首歌某一面没卡片了):预先挂的面只留还相邻的。
     func pagesDidChange(_ newPages: [NowPlayingCarouselPage]) {
         pages = newPages
+        trimWarmPanels()
+    }
+
+    func trimWarmPanels() {
         let neighbors = neighborPanels(of: settledPage)
         if !warmPanels.isSubset(of: neighbors) { warmPanels = warmPanels.intersection(neighbors) }
     }
@@ -504,8 +507,7 @@ extension NowPlayingCarouselState {
             isSettling = false
             departingPage = nil
             restingPage = page
-            let neighbors = neighborPanels(of: page)
-            if !warmPanels.isSubset(of: neighbors) { warmPanels = warmPanels.intersection(neighbors) }
+            trimWarmPanels()
         }
     }
 
@@ -524,6 +526,7 @@ extension NowPlayingCarouselState {
             return
         }
         run = NowPlayingCarouselOffsetRun(from: offset, to: target, initialVelocity: velocity, spring: spring)
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: spring.duration)
         if !isSettling { isSettling = true }
         startLink()
         #if DEBUG
@@ -531,12 +534,16 @@ extension NowPlayingCarouselState {
         #endif
     }
 
-    /// 转到位:刚离开的那一页紧挨着停着的这一页就留着(往回翻不用重挂),不相邻的预挂面卸下;
-    /// 「停稳才干活」的那些事这时才换到新的一页。
+    /// 从播放器滑向一侧再马上折返时，另一侧仍在。只复用已经挂好的面，跨页跳转不多挂。
     private func finishSettling() {
         var warm = warmPanels
         if let panel = departingPage?.panel { warm.insert(panel) }
-        warm.formIntersection(neighborPanels(of: settledPage))
+        var keep = neighborPanels(of: settledPage)
+        if departingPage == .player, let from = departingIndex, let to = settledIndex, abs(from - to) == 1 {
+            let opposite = from - (to - from)
+            if pages.indices.contains(opposite), let panel = pages[opposite].panel { keep.insert(panel) }
+        }
+        warm.formIntersection(keep)
         if warm != warmPanels { warmPanels = warm }
         if departingPage != nil { departingPage = nil }
         if isSettling { isSettling = false }
@@ -550,7 +557,6 @@ extension NowPlayingCarouselState {
         motionStats?.frames += 1
         #endif
         guard var run = self.run else {
-            // 拖动中链接只为让屏幕按高刷走,偏移由手势回调写;不拖了又没有要转的就停。
             if !isDragging { stopLink() }
             return
         }
@@ -990,20 +996,14 @@ struct NowPlayingCarouselContainer<Center: View>: View {
     /// 拖动、转到位途中、播放页没露在外面(收着、被弹出页盖着)时不挂。
     private func warmUpNeighbors(pages: [NowPlayingCarouselPage], settledIndex: Int) async {
         guard isActive, isSurfaceExposed, !state.isDragging, !state.isSettling else { return }
-        do {
-            try await Task.sleep(for: NowPlayingCarouselState.warmUpDelay)
-        } catch {
-            return
-        }
+        do { try await Task.sleep(for: NowPlayingCarouselState.warmUpDelay) } catch { return }
+        guard !Task.isCancelled, !state.isDragging, !state.isSettling else { return }
+        state.trimWarmPanels()
         for index in NowPlayingCarouselPagingPolicy.neighborIndices(of: settledIndex, pageCount: pages.count) {
             guard !Task.isCancelled else { return }
             guard let panel = pages[index].panel, !state.warmPanels.contains(panel) else { continue }
             state.warm(panel)
-            do {
-                try await Task.sleep(for: NowPlayingCarouselState.warmUpStagger)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: NowPlayingCarouselState.warmUpStagger) } catch { return }
         }
     }
 
@@ -1098,14 +1098,13 @@ private struct NowPlayingCarouselPageMotion: ViewModifier {
         // 减弱动态效果时露着的页留在原处交叉淡入淡出;看不见的页照样挪到屏幕外,
         // 它们记下的横向内容区(滑杆、横向滚动条)才不会挡住停着那一页上的横滑。
         let shift = reducesMotion && isOnScreen ? 0 : CGFloat(progress * direction) * width
-        // 两种都套同样几层,换减弱动态效果的设置时页的身份不变。
+        // 整页一起平移，避免预排好的隐藏歌词逐行跟着横移更新几何信息。
         content
-            .offset(x: shift)
-            .opacity(
-                reducesMotion
-                    ? NowPlayingCarouselPagingPolicy.crossfadeOpacity(progress: progress)
-                    : (isOnScreen ? 1 : 0)
-            )
+            .geometryGroup()
+            .visualEffect { effect, _ in effect.offset(x: shift) }
+            .opacity(reducesMotion
+                ? NowPlayingCarouselPagingPolicy.crossfadeOpacity(progress: progress)
+                : (isOnScreen ? 1 : 0))
             .scrollDisabled(freezesScrollingWhileDragging && state.isDragging)
     }
 }

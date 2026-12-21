@@ -323,7 +323,6 @@ private struct PMScreenChangeTransition: ViewModifier {
     func body(content: Content) -> some View {
         if PMFoldableDevice.isFoldable {
             // 在这次更新里就比：没有铰链读数时新尺寸的第一帧已经是过渡的起点，不会先清楚地闪一下再糊上去。
-            let _ = tracker.setRefresh { windowRevision &+= 1 }
             let _ = tracker.observe(
                 isRegularWidth: horizontalSizeClass == .regular,
                 isRegularHeight: verticalSizeClass == .regular,
@@ -339,6 +338,10 @@ private struct PMScreenChangeTransition: ViewModifier {
                         .accessibilityHidden(true)
                 }
                 .modifier(PMHingeObservation(tracker: tracker))
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) { note in
+                    guard let scene = note.object as? UIScene, scene === tracker.window?.windowScene else { return }
+                    tracker.cancelPendingSettle()
+                }
         } else {
             content
         }
@@ -370,6 +373,11 @@ struct PMHingeReading {
     var status: ScreenChangeTransitionPolicy.HingeSequencer.HingeStatus
     var degrees: Double
 
+    init(status: ScreenChangeTransitionPolicy.HingeSequencer.HingeStatus, degrees: Double) {
+        self.status = status
+        self.degrees = degrees
+    }
+
     #if canImport(SwiftUI, _version: 8.0.85)
     @available(iOS 27.1, *)
     init(_ hinge: DeviceHinge) {
@@ -399,11 +407,21 @@ final class PMScreenChangeTracker {
     private(set) var axis: ScreenChangeTransitionPolicy.Axis = .horizontal
     /// 这一次归位接在系统的开合过渡之后（按铰链定的时间），先淡进起点。
     private(set) var rampsIn = false
-    /// 求值之外定下了归位（铰链回报、到点复查）时请根视图重新求值；根视图每次求值时交进来。
+    /// 只让当前窗口的探针通知根视图，避免定时复查持有已经退场的页面。
     private var requestRefresh: (() -> Void)?
+    private var pendingCheck: Task<Void, Never>?
 
     func setRefresh(_ refresh: @escaping () -> Void) {
         requestRefresh = refresh
+    }
+
+    func cancelPendingSettle() {
+        pendingCheck?.cancel()
+        pendingCheck = nil
+        last = nil
+        let status = sequencer.status
+        sequencer = .init()
+        _ = sequencer.hingeChanged(to: status, at: Self.now)
     }
     private var last: ScreenChangeTransitionPolicy.Canvas?
     private var sequencer = ScreenChangeTransitionPolicy.HingeSequencer()
@@ -472,18 +490,25 @@ final class PMScreenChangeTracker {
     ) {
         switch decision {
         case .fire(let axis, let reason):
+            pendingCheck?.cancel()
+            pendingCheck = nil
+            guard window?.windowScene?.activationState == .foregroundActive else { return }
             generation &+= 1
             self.axis = axis
             rampsIn = sequencer.hasHinge
             plog("🪟 settle FIRE #\(generation) axis=\(axis) rampIn=\(rampsIn) — \(reason)")
             if !inRootEvaluation { requestRefresh?() }
         case .recheck(let delay, let reason):
+            guard window?.windowScene?.activationState != .background else { return }
             #if DEBUG
             plog("🪟 settle wait \(Int(delay * 1000))ms — \(reason)")
             #endif
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard let self else { return }
+            // 换屏时铰链和窗口会连续报告多个尺寸，只让最近一次复查驱动整屏过渡。
+            pendingCheck?.cancel()
+            pendingCheck = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.pendingCheck = nil
                 self.handle(self.sequencer.tick(at: Self.now), inRootEvaluation: false)
             }
         case .skip(let reason):
@@ -614,7 +639,9 @@ private struct PMScreenChangeWindowProbe: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window == nil { tracker?.cancelPendingSettle() }
             tracker?.window = window
+            tracker?.setRefresh { [weak self] in self?.onChange?() }
             #if DEBUG
             observeSceneActivation()
             #endif
@@ -665,7 +692,8 @@ private struct PMScreenChangeWindowProbe: UIViewRepresentable {
             guard signature != lastSignature else { return }
             lastSignature = signature
             DispatchQueue.main.async { [weak self] in
-                self?.onChange?()
+                guard let self, self.window != nil else { return }
+                self.onChange?()
             }
         }
     }

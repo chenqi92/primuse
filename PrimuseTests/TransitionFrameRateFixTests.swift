@@ -13,6 +13,7 @@ private final class RenderHostTestDriver {
     var coversUnderlying = false
     var capsule = CGRect(x: 16, y: 740, width: 360, height: 56)
     var scheme: ColorScheme = .light
+    var phase: ScenePhase = .active
 }
 
 @Observable
@@ -239,10 +240,9 @@ final class TransitionFrameRateFixTests: XCTestCase {
             .environment(services.appleMusic).environment(services.dlnaRenderer)
             .environment(player.audioEngine).environment(player.equalizerService).environment(player.audioEffectsService)
             .environment(services.visualizer).environment(services.audioCacheSync).environment(services.radioStationsStore)
-            .environment(\.scenePhase, .active)
             .defaultAppStorage(defaults)
         let previous = scene.keyWindow
-        let host = UIHostingController(rootView: root)
+        let host = UIHostingController(rootView: root.environment(\.scenePhase, .active))
         let window = UIWindow(windowScene: scene)
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -289,6 +289,27 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertTrue(stage() === prepared)
         XCTAssertTrue(prepared.isUserInteractionEnabled)
         XCTAssertFalse(prepared.accessibilityElementsHidden)
+        if !interruptFirstExpansion {
+            let start = ContinuousClock.now
+            for phase in [ScenePhase.inactive, .background] {
+                host.rootView = root.environment(\.scenePhase, phase)
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            let elapsed = start.duration(to: .now)
+            print("Player scene transition playing=\(isPlaying) elapsed=\(elapsed)")
+            XCTAssertLessThan(elapsed, .seconds(5))
+            for phase in [ScenePhase.inactive, .active] {
+                host.rootView = root.environment(\.scenePhase, phase)
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(player.isPlaying, isPlaying)
+            XCTAssertTrue(driver.presented && driver.covering)
+            XCTAssertTrue(stage() === prepared)
+            XCTAssertTrue(prepared.isUserInteractionEnabled)
+        }
         driver.presented = false
         for _ in 0..<30 where driver.covering { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertFalse(driver.covering)
@@ -358,6 +379,21 @@ final class TransitionFrameRateFixTests: XCTestCase {
             var bodyEvaluations = 0
             var observedSchemes: [ColorScheme] = []
             var observedStates: [Int] = []
+            var observedPhases: [ScenePhase] = []
+            var animationChanges: [Bool] = []
+            var retries = 0
+        }
+
+        struct SceneConsumer: View {
+            let probe: Probe
+            @Environment(\.scenePhase) private var phase
+
+            var body: some View {
+                Color.clear
+                    .onChange(of: phase, initial: true) { _, value in probe.observedPhases.append(value) }
+                    .modifier(ArtworkSceneObserver(onActivity: { probe.animationChanges.append($0) },
+                                                   onReactivate: { probe.retries += 1 }))
+            }
         }
 
         struct EquatableSurface: View, @MainActor Equatable {
@@ -373,7 +409,7 @@ final class TransitionFrameRateFixTests: XCTestCase {
 
             var body: some View {
                 let _ = { probe.bodyEvaluations += 1 }()
-                Color.clear
+                SceneConsumer(probe: probe)
                     .onChange(of: colorScheme, initial: true) { _, scheme in
                         probe.observedSchemes.append(scheme)
                     }
@@ -400,6 +436,7 @@ final class TransitionFrameRateFixTests: XCTestCase {
                     coversUnderlyingContent: driver.coversUnderlying
                 )
                 .environment(\.colorScheme, driver.scheme)
+                .environment(\.scenePhase, driver.phase)
             }
         }
 
@@ -448,6 +485,21 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertFalse(controller.view.isUserInteractionEnabled)
         XCTAssertTrue(controller.view.accessibilityElementsHidden)
         XCTAssertFalse(controller.view.accessibilityViewIsModal)
+
+        // 从后台回来也会经过 inactive。麦克风要收到 background，动效只停一次、重试一次。
+        for next in [ScenePhase.inactive, .background, .inactive, .active] {
+            driver.phase = next
+            for _ in 0..<40 where probe.observedPhases.last != next {
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(probe.observedPhases.last, next)
+            XCTAssertEqual(controller.rootView.content.instance, initialInstance)
+        }
+        XCTAssertEqual(probe.observedPhases, [.active, .inactive, .background, .inactive, .active])
+        XCTAssertEqual(probe.animationChanges, [true, false, true])
+        XCTAssertEqual(probe.retries, 1)
+        XCTAssertEqual(probe.bodyEvaluations, initialEvaluations)
 
         // Changing a relevant environment value or Equatable content must still propagate immediately.
         driver.scheme = .dark

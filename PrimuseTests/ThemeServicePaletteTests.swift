@@ -6,6 +6,39 @@ import XCTest
 
 @MainActor
 final class ThemeServicePaletteTests: XCTestCase {
+    func testRapidSkipsApplyOnlyLastControlTintAndResetCancelsPendingTint() async throws {
+        let theme = ThemeService()
+        theme.setColorMode(.automatic, animated: false)
+        let store = MetadataAssetStore.shared
+        let red = UUID().uuidString, blue = UUID().uuidString
+        defer {
+            store.invalidateCoverCacheSync(forSongID: red)
+            store.invalidateCoverCacheSync(forSongID: blue)
+        }
+        await store.cacheCover(try XCTUnwrap(solidImage(.red).pngData()), forSongID: red)
+        await store.cacheCover(try XCTUnwrap(solidImage(.blue).pngData()), forSongID: blue)
+
+        func skip(to id: String) async throws {
+            ManualTrackTraversal.note(.forward)
+            _ = ManualTrackTraversal.take()
+            theme.updateFromCoverArt(fileName: nil, songID: id)
+            for _ in 0..<80 where theme.colorID != id { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(theme.colorID, id)
+        }
+        let initial = theme.uiAccentColor
+        try await skip(to: red)
+        XCTAssertEqual(theme.uiAccentColor, initial)
+        try await skip(to: blue)
+        XCTAssertEqual(theme.uiAccentColor, initial)
+        for _ in 0..<120 where theme.uiAccentColor == initial { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertLessThan(circularHueDistance(hue(of: theme.uiAccentColor), 2 / 3), 0.04)
+
+        try await skip(to: red)
+        theme.resetToDefault(animated: false)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(theme.uiAccentColor, theme.baseLegibleAccent)
+    }
+
     func testArtistMeshPreservesMultipleColorsAndWhiteTextContrast() {
         let palette = [LiquidBackdropColor(red: 0.98, green: 0.9, blue: 0.4),
                        LiquidBackdropColor(red: 0.1, green: 0.2, blue: 0.9),

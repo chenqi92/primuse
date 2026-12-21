@@ -86,7 +86,7 @@ struct CachedArtworkView: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var animationSceneActive = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.defersUncachedRowArtwork) private var defersUncachedRowArtwork
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
@@ -397,10 +397,8 @@ struct CachedArtworkView: View {
             view.preference(key: ArtworkImagePreferenceKey.self, value: reportedArtworkImage)
         }
         .task(id: loadTaskIdentity) {
-            await loadImage(
-                for: loadIdentity,
-                taskIdentity: loadTaskIdentity
-            )
+            guard isArtworkVisible, !Task.isCancelled else { return }
+            await loadImage(for: loadIdentity, taskIdentity: loadTaskIdentity)
         }
         .modifier(OptionalAnimatedArtworkTasks(
             isEnabled: presentationRole == .animatedHero,
@@ -409,18 +407,7 @@ struct CachedArtworkView: View {
             onLoad: { await loadAnimatedArtwork(for: $0) },
             onExpire: { await expireAnimatedArtwork(for: $0) },
             onPolicySignal: { animationPolicyRevision &+= 1 },
-            onDisable: {
-                motionArtworkVideoURL = nil
-                motionCoverPosterURL = nil
-                animatedArtworkData = nil
-                animatedArtworkDescriptor = nil
-                animatedArtworkIdentity = nil
-                animatedArtworkStaticIdentity = nil
-                animatedArtworkEndpointsKey = nil
-                animatedArtworkContentKey = nil
-                animatedArtworkExpiresAt = nil
-                animatedArtworkGeneration = nil
-            }
+            onDisable: { resetAnimatedArtwork() }
         ))
         .modifier(OptionalAppleMusicArtworkTask(
             isEnabled: sourceID == AppleMusicLibraryService.systemSourceID
@@ -441,10 +428,15 @@ struct CachedArtworkView: View {
         .onAppear {
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
         }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
-            if !effectiveTracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
+        .if(presentationRole == .animatedHero || artistID != nil || !effectiveTracksScrollVisibility) { view in
+            view.modifier(ArtworkSceneObserver(onActivity: { active in
+                if presentationRole == .animatedHero { animationSceneActive = active }
+            }, onReactivate: {
+                if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
+                if isArtworkVisible, !effectiveTracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource {
+                    cacheInvalidationRevision &+= 1
+                }
+            }))
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
             guard shouldReload(after: note) else { return }
@@ -495,7 +487,7 @@ struct CachedArtworkView: View {
         #endif
         .onDisappear {
             releaseStaticArtwork()
-            clearAnimatedArtworkCache()
+            if presentationRole == .animatedHero { clearAnimatedArtworkCache() }
         }
     }
 
@@ -699,7 +691,7 @@ struct CachedArtworkView: View {
     }
 
     private var appleMusicArtworkIdentity: String {
-        guard !StoredArtworkOrigin.preservesLocalChoice(coverRef),
+        guard isArtworkVisible, !StoredArtworkOrigin.preservesLocalChoice(coverRef),
               sourceID == AppleMusicLibraryService.systemSourceID,
               let filePath, !filePath.isEmpty else { return "" }
         return filePath
@@ -713,6 +705,7 @@ struct CachedArtworkView: View {
     }
 
     private func resolveAppleMusicArtwork(for identity: String) async {
+        guard isArtworkVisible, !Task.isCancelled else { return }
         guard !identity.isEmpty else {
             resolvedAppleMusicArtwork = nil
             resolvedAppleMusicArtworkID = nil
@@ -806,7 +799,7 @@ struct CachedArtworkView: View {
     }
 
     private var loadTaskIdentity: String {
-        "\(loadIdentity)#highResolution\(loadsHighResolution)#visible\(isArtworkVisible)"
+        isArtworkVisible ? "\(loadIdentity)#highResolution\(loadsHighResolution)" : ""
     }
 
     /// 还没有封面、看得见的单曲封面位。专辑、艺人封面不在内。
@@ -939,7 +932,8 @@ struct CachedArtworkView: View {
     }
 
     private var animationLoadIdentity: String {
-        guard presentationRole == .animatedHero else { return "" }
+        guard presentationRole == .animatedHero, animationSceneActive, isArtworkVisible,
+              isAnimationVisible, loadsHighResolution else { return "" }
         return [
             loadIdentity,
             loadedIdentity ?? "",
@@ -952,13 +946,10 @@ struct CachedArtworkView: View {
             motionArtworkDiskKeys.joined(separator: "\u{1E}"),
             // 歌曲、专辑的视频动态封面设了或移除了要重新挑。
             motionCoverLookupEnabled ? String(MotionCoverStore.shared.revision) : "-",
-            String(loadsHighResolution),
-            String(isAnimationVisible),
             String(animationRequiresPlayback),
             String(isPlaying),
             String(reduceMotion),
             String(playAnimatedImages),
-            String(scenePhase == .active),
             String(ProcessInfo.processInfo.isLowPowerModeEnabled),
             Self.thermalCondition(ProcessInfo.processInfo.thermalState).rawValue,
             String(NetworkMonitor.shared.pathGeneration),
@@ -982,7 +973,7 @@ struct CachedArtworkView: View {
             isEnabled: animatedArtworkEnabled,
             presentationRole: presentationRole,
             isVisible: loadsHighResolution && isAnimationVisible,
-            isSceneActive: scenePhase == .active,
+            isSceneActive: animationSceneActive,
             requiresPlayback: animationRequiresPlayback,
             isPlaying: isPlaying,
             reduceMotion: reduceMotion,
@@ -1577,6 +1568,10 @@ struct CachedArtworkView: View {
                 forKey: animatedArtworkContentKey as NSString
             )
         }
+        resetAnimatedArtwork()
+    }
+
+    private func resetAnimatedArtwork() {
         motionArtworkVideoURL = nil
         motionCoverPosterURL = nil
         animatedArtworkData = nil
@@ -1594,14 +1589,15 @@ struct CachedArtworkView: View {
     /// memory-pressure eviction can actually release them. Also stop the body
     /// from immediately retaining another cache hit while the card is hidden.
     private func releaseStaticArtwork() {
+        guard isArtworkVisible else { return }
         if effectiveTracksScrollVisibility || !crossfadesArtwork { isArtworkVisible = false }
         image = nil
-        loadedIdentity = nil
-        displayedArtworkIdentity = nil
-        holdsPreviousArtwork = false
-        placeholderRevealed = false
-        resolvedAppleMusicArtwork = nil
-        resolvedAppleMusicArtworkID = nil
+        if loadedIdentity != nil { loadedIdentity = nil }
+        if displayedArtworkIdentity != nil { displayedArtworkIdentity = nil }
+        if holdsPreviousArtwork { holdsPreviousArtwork = false }
+        if placeholderRevealed { placeholderRevealed = false }
+        if resolvedAppleMusicArtwork != nil { resolvedAppleMusicArtwork = nil }
+        if resolvedAppleMusicArtworkID != nil { resolvedAppleMusicArtworkID = nil }
     }
 
     @MainActor

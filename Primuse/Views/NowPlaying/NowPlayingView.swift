@@ -1682,7 +1682,7 @@ struct NowPlayingView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.showsArtworkLyricsKey)
@@ -1960,7 +1960,7 @@ struct NowPlayingView: View {
 
     private var isVisualSceneActive: Bool {
         #if os(iOS)
-        scenePhase == .active && !isPlayerDormant
+        isRenderingSceneActive && !isPlayerDormant
         #else
         true
         #endif
@@ -4489,7 +4489,7 @@ struct NowPlayingView: View {
 
                 NowPlayingLandscapeFullscreenObserver(
                     layoutMode: playerLayoutMode,
-                    isSceneActive: scenePhase == .active,
+                    isSceneActive: isRenderingSceneActive,
                     isPlayerDormant: isPlayerDormant,
                     enteredFullscreenForLandscape: enteredFullscreenForLandscape,
                     onAction: { applyLandscapeFullscreenAction($0) }
@@ -10748,7 +10748,7 @@ struct NowPlayingView: View {
         onBackgroundTap backgroundTapOverride: (() -> Void)? = nil
     ) -> some View {
         // 常驻列表的休眠只切换跟随任务和正在唱的行，不把休眠状态当成整份歌词的输入。
-        let activeScene = presentation == nil ? isVisualSceneActive : scenePhase == .active
+        let activeScene = presentation == nil ? isVisualSceneActive : isRenderingSceneActive
         return LyricsScrollView(
             document: romanizedLyricsDocument,
             showsSimulatedWordTiming: usesSimulatedWordTiming,
@@ -13256,12 +13256,9 @@ struct NowPlayingView: View {
     }
 
     private func setLyrics(_ value: [LyricLine]) {
-        // 同一首歌又拿到内容一样的歌词（本机先命中、服务端随后返回同一份）时不重排：
-        // lyricsRevision 一变，滚动位置和逐行跟随都会重置一遍，看起来就是歌词跳了一下。
-        // 行 id 每次解析都不同，按内容指纹和来源比较。
-        if !value.isEmpty,
-           lyricsSongID != nil,
-           lyricsSongID == player.currentSong?.id,
+        // 行 id 每次解析都不同，同一首歌按内容和来源去重，避免重置跟随位置。
+        let songID = player.currentSong?.id
+        if !value.isEmpty, lyricsSongID != nil, lyricsSongID == songID,
            value.first?.documentSource == lyrics.first?.documentSource,
            LyricsDocumentFingerprint(lines: value) == LyricsDocumentFingerprint(lines: lyrics) {
             clearLyricsResolution()
@@ -13269,16 +13266,18 @@ struct NowPlayingView: View {
             return
         }
         clearLyricsResolution()
+        // 上一首预热完的隐藏歌词仍在树上，新歌也要从零行开始分批排版。
+        if !value.isEmpty, lyrics.isEmpty || lyricsSongID != songID, !lyricsPresentation.isVisible, usesPersistentPhoneLyrics {
+            lyricsPresentation.hiddenRowLimit = 0
+        }
         lyricsWritingDirection = LyricWritingDirectionPolicy.resolve(in: value)
         lyricRomanizationOverlay = .empty
         lyrics = value
         presentBundledTranslationVisibility()
-        lyricsSongID = player.currentSong?.id
+        lyricsSongID = songID
         lyricsRevision &+= 1
         let wordLevelCount = value.filter { $0.isWordLevel }.count
         plog("📜 setLyrics: lines=\(value.count) wordLevelLines=\(wordLevelCount) direction=\(String(describing: lyricsWritingDirection)) firstSyllables=\(value.first?.syllables?.count ?? -1)")
-        // currentLineIndex / hasWordLevelLyrics 已迁移到 LyricsScrollView 子 view,
-        // 子 view 自己 onChange(of: songID) 重置 + computed property 算 hasWord。
         // 按显示的那份时间跳:CUE 分轨读到整个文件的歌词时已平移到这一轨(#426),也带着按首偏移。
         consumePendingLyricsJump(from: presentedLyrics)
     }

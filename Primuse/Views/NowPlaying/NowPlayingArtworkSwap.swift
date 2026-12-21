@@ -8,6 +8,9 @@ enum ManualTrackTraversal {
     private static var last: (direction: ArtworkSwapDirection, at: TimeInterval)?
 
     static func note(_ direction: ArtworkSwapDirection) {
+        #if os(iOS)
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: PMMotion.trackSwap.settleDuration)
+        #endif
         last = (direction, ProcessInfo.processInfo.systemUptime)
     }
 

@@ -686,14 +686,18 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     struct Root: View {
         let content: Content
         let environment: EnvironmentValues
+        let scene: PlayerHostScene
 
         var body: some View {
-            content.equatable().environment(\.self, environment)
+            content.equatable()
+                .modifier(PlayerHostSceneModifier(scene: scene))
+                .environment(\.self, environment)
         }
     }
 
     @MainActor
     final class Coordinator {
+        let scene = PlayerHostScene()
         var lastContent: Content
         var lastSignature: PlayerHostEnvironmentSignature?
         private(set) var rootAssignmentCount = 0
@@ -724,7 +728,9 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
         let signature = PlayerHostEnvironmentSignature(context.environment)
         context.coordinator.recordInitialMount(content: content, signature: signature)
-        let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
+        let scene = context.coordinator.scene
+        scene.phase = context.environment.scenePhase
+        let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment, scene: scene))
         motion.capsule = capsule
         motion.containerSize = containerSize
         motion.attach(stageView: controller.stageView)
@@ -736,9 +742,11 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     }
 
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
+        let scene = context.coordinator.scene
+        if scene.phase != context.environment.scenePhase { scene.phase = context.environment.scenePhase }
         let signature = PlayerHostEnvironmentSignature(context.environment)
         if context.coordinator.shouldAssignRoot(content: content, signature: signature) {
-            controller.rootView = Root(content: content, environment: context.environment)
+            controller.rootView = Root(content: content, environment: context.environment, scene: scene)
         }
         motion.capsule = capsule
         motion.containerSize = containerSize
@@ -779,7 +787,7 @@ struct NowPlayingArtworkPrewarmer: View {
     var isActive = true
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isRenderingSceneActive) private var sceneActive
 
     private var prewarmsCard: Bool {
         guard let placement = NowPlayingCapsuleGeometry.shared.placement(in: nil) else { return false }
@@ -796,14 +804,14 @@ struct NowPlayingArtworkPrewarmer: View {
             song?.id ?? "",
             song?.coverArtFileName ?? "",
             String(player.coverRevision),
-            isActive && scenePhase == .active ? "active" : "inactive",
+            isActive && sceneActive ? "active" : "inactive",
         ].joined(separator: "|")
         Color.clear
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: identity) {
-                guard isActive, scenePhase == .active, player.hasCurrentSong else { return }
+                guard isActive, sceneActive, player.hasCurrentSong else { return }
                 _ = Self.preparePlayerTypes
                 guard let song, song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
                 for delay in [600, 3_000] {

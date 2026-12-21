@@ -1146,7 +1146,7 @@ struct LibraryReadyContent<Content: View>: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isRenderingSceneActive) private var sceneActive
     @State private var startupPlayback = LibraryStartupPlaybackCoordinator()
     @State private var isVisible = false
     var startupSection: LibrarySection? = nil
@@ -1227,14 +1227,14 @@ struct LibraryReadyContent<Content: View>: View {
         }
         .onAppear {
             isVisible = true
-            startupPlayback.setContext(isVisible: true, isActive: scenePhase == .active)
+            startupPlayback.setContext(isVisible: true, isActive: sceneActive)
         }
         .onDisappear {
             isVisible = false
             startupPlayback.setContext(isVisible: false, isActive: false)
         }
-        .onChange(of: scenePhase) { _, phase in
-            startupPlayback.setContext(isVisible: isVisible, isActive: phase == .active)
+        .onChange(of: sceneActive) { _, active in
+            startupPlayback.setContext(isVisible: isVisible, isActive: active)
         }
         .onChange(of: LibraryStartupPlaybackCoordinator.intent(of: player)) { _, intent in
             startupPlayback.cancelIfSuperseded(by: intent)
@@ -1262,7 +1262,7 @@ struct LibraryReadyContent<Content: View>: View {
 }
 
 struct ContentView: View {
-    @Environment(\.scenePhase) private var navigationScenePhase
+    @Environment(\.isRenderingSceneActive) private var navigationSceneActive
     @StateObject private var homeModel: HomeView.Model
 
     init(homeModel: @autoclosure @escaping () -> HomeView.Model = HomeView.Model()) {
@@ -1511,7 +1511,7 @@ struct ContentView: View {
 
     /// 只在底部标签栏布局、设置标签看得见时预建。
     private var prewarmsSettingsTab: Bool {
-        navigationScenePhase == .active && library.isReady && rootLayout == .standardTabs
+        navigationSceneActive && library.isReady && rootLayout == .standardTabs
             && tabConfiguration.isVisible(.settings)
     }
 
@@ -1620,36 +1620,38 @@ struct ContentView: View {
         }
     }
 
-    private var tabRoot: some View { TabSelectionHost { selectableTabs } }
-    private var selectableTabs: some View {
-        TabView(selection: searchAwareTabSelection) {
-            Tab(String(localized: "home_title"), systemImage: "house.fill", value: 0) {
-                visibleTabPage(.home)
-            }
-            .hidden(!tabConfiguration.isVisible(.home))
-            Tab(String(localized: "library_title"), systemImage: "books.vertical", value: 1) {
-                visibleTabPage(.library)
-            }
-            .hidden(!tabConfiguration.isVisible(.library))
-            Tab(String(localized: "search_title"), systemImage: "magnifyingglass", value: 2, role: searchTabRole) {
-                visibleTabPage(.search)
-            }
-            .hidden(!tabConfiguration.isVisible(.search))
-            Tab(String(localized: "settings_title"), systemImage: "gearshape", value: 3) {
-                visibleTabPage(.settings)
-            }
-            .hidden(!tabConfiguration.isVisible(.settings))
+    @TabContentBuilder<Int> private var navigationTabs: some TabContent<Int> {
+        Tab(String(localized: "home_title"), systemImage: "house.fill", value: 0) {
+            visibleTabPage(.home)
         }
-        .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
-        .softNavigationScrollEdges()
-        // 系统的标签页换页没有过渡：点底部标签时旧页淡出、新页淡入放大（`TabSwitchFadeThrough`）。
-        .tabSwitchFadeThroughAnchor()
-        .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
-            updateMinimalNavigationDetailTransition(id: transitionID, scope: detailScope, event: event)
+        .hidden(!tabConfiguration.isVisible(.home))
+        Tab(String(localized: "library_title"), systemImage: "books.vertical", value: 1) {
+            visibleTabPage(.library)
         }
-        .environment(\.minimalNavigationRootSettledHandler) { scope in
-            settleMinimalNavigationRoot(scope: scope)
+        .hidden(!tabConfiguration.isVisible(.library))
+        Tab(String(localized: "search_title"), systemImage: "magnifyingglass", value: 2, role: searchTabRole) {
+            visibleTabPage(.search)
         }
+        .hidden(!tabConfiguration.isVisible(.search))
+        Tab(String(localized: "settings_title"), systemImage: "gearshape", value: 3) {
+            visibleTabPage(.settings)
+        }
+        .hidden(!tabConfiguration.isVisible(.settings))
+    }
+
+    private var tabRoot: some View {
+        // 选择变化只重算绑定，复用标签内容及外层环境里的导航回调。
+        let tabs = navigationTabs
+        return TabSelectionHost { TabView(selection: searchAwareTabSelection) { tabs } }
+            .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
+            .softNavigationScrollEdges()
+            .tabSwitchFadeThroughAnchor()
+            .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
+                updateMinimalNavigationDetailTransition(id: transitionID, scope: detailScope, event: event)
+            }
+            .environment(\.minimalNavigationRootSettledHandler) { scope in
+                settleMinimalNavigationRoot(scope: scope)
+            }
     }
 
     @ViewBuilder
@@ -2184,7 +2186,7 @@ struct ContentView: View {
             onToggleLike: handleIOSKeyboardToggleLike,
             onNavigateBack: handleIOSKeyboardNavigateBack
         ))
-        .task(id: navigationScenePhase == .active ? pendingSupplementaryTab : nil) {
+        .task(id: navigationSceneActive ? pendingSupplementaryTab : nil) {
             await presentPendingSupplementaryTab()
         }
         .environment(\.librarySearchNavigation, searchNavigation)
@@ -2203,10 +2205,8 @@ struct ContentView: View {
         .serverCatalogRefreshFeedback()
         .smartNudges()
         .appleMusicSubscriptionOffer()
-        .onChange(of: player.currentSong?.id) { oldID, newID in
-            if oldID != nil, newID == nil {
-                showNowPlaying = false
-            }
+        .onChange(of: player.hasCurrentSong) { _, hasSong in
+            if !hasSong { showNowPlaying = false }
         }
         // 播放页背景选了图时，没展开前先备好，点迷你条拉起来就是那张图，不先露出底色。
         // 设置页也在这里预先建一次，见 `SettingsTabPrewarmer`。
@@ -2500,7 +2500,7 @@ struct ContentView: View {
     }
 
     private func presentPendingSupplementaryTab() async {
-        guard navigationScenePhase == .active, let destination = pendingSupplementaryTab else { return }
+        guard navigationSceneActive, let destination = pendingSupplementaryTab else { return }
         // Cold-start shortcuts can arrive while the launch report or another sheet owns presentation.
         // Keep the request until that presentation has finished, instead of losing a rejected sheet.
         while !Task.isCancelled {
@@ -2841,7 +2841,7 @@ struct PlayerOverlay: View {
     let onOpenArtist: (PrimuseKit.Artist) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isRenderingSceneActive) private var sceneActive
     /// 系统竖栏的设备(iPhone Duo):状态栏竖排到侧边时顶上光秃秃的,见 `PlayerBareTopEdgeReader`。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @State private var topEdgeIsBare = false
@@ -2958,8 +2958,8 @@ struct PlayerOverlay: View {
         .onChange(of: player.currentSong?.id) { _, _ in
             stopHiddenActivity()
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
+        .onChange(of: sceneActive) { _, active in
+            if active {
                 completeEntranceIfPossible()
                 return
             }
@@ -3052,7 +3052,7 @@ struct PlayerOverlay: View {
         guard !activity.isInteracting || activity.isLive else { return }
         guard PlayerOverlayDeferredContentPolicy.allowsLoading(
             isPresented: isPresented,
-            isSceneActive: scenePhase == .active,
+            isSceneActive: sceneActive,
             isVisible: presentationPhase == .visible,
             isDismissing: dismissalState.isDismissing
         ) else { return }
@@ -3101,7 +3101,7 @@ struct PlayerOverlay: View {
         dormancyTask?.cancel()
         dormancyTask = nil
         guard activity.isLive else { return }
-        guard collapsedByAnimation, scenePhase == .active else {
+        guard collapsedByAnimation, sceneActive else {
             activity.isLive = false
             return
         }
@@ -3224,7 +3224,7 @@ struct PlayerOverlay: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             // 首次展开未停稳就收回时，保留已经搭好的休眠界面。
-            if !isResident, scenePhase == .active, PlayerCoveredSettlePolicy.canKeepMounted(player) { isResident = true }
+            if !isResident, sceneActive, PlayerCoveredSettlePolicy.canKeepMounted(player) { isResident = true }
             isPresented = false
         }
     }

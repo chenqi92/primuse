@@ -49,17 +49,12 @@ final class ThemeService {
     /// Identity token for SwiftUI animation tracking
     private(set) var colorID: String = "default"
 
-    /// Invalidates detached extraction work when the playing song changes while
-    /// an older cover is still being sampled.
-    private var updateGeneration: UInt = 0
+    /// 切歌时同时取消取色和待刷新的控件色，代次拦住已经完成的旧任务。
+    @ObservationIgnored private var updateGeneration: UInt = 0
+    @ObservationIgnored private var artworkUpdateTask: Task<Void, Never>?
 
     /// 上次写给小组件的主题色与封面色,没变就不再写、不刷新小组件(同一张专辑连着播时)。
     @ObservationIgnored private var publishedWidgetTints: [BrandTintStore.RGB?]?
-
-    /// Cancels remote artwork IO and color extraction when playback advances.
-    /// The generation check below remains the final guard because cancellation
-    /// can arrive after a download or decode has already completed.
-    private var artworkUpdateTask: Task<Void, Never>?
 
     /// User-chosen base accent. When set, this
     /// replaces the static brand color as the fallback whenever a song's
@@ -141,11 +136,7 @@ extension ThemeService {
 
     // MARK: - Public API
 
-    func updateFromCoverArt(
-        fileName: String?,
-        songID: String? = nil,
-        appleMusicID: String? = nil
-    ) {
+    func updateFromCoverArt(fileName: String?, songID: String? = nil, appleMusicID: String? = nil) {
         let generation = beginArtworkUpdate()
         // 取到的颜色也记到正在播的这一条所属的那一类名下:电台、有声书、播客的「跟随封面」
         // 各跟各的,放别的内容时不跟着变(#313)。音乐不记。
@@ -285,12 +276,8 @@ extension ThemeService {
                     }
                     return
                 }
-                self.applyArtworkTheme(
-                    result,
-                    liquidPalette: palettes.backdrop,
-                    progressGradient: progressGradient,
-                    identity: capturedSongID ?? capturedFileName ?? "default"
-                )
+                self.applyArtworkTheme(result, liquidPalette: palettes.backdrop, progressGradient: progressGradient,
+                                       identity: capturedSongID ?? capturedFileName ?? "default")
             }
         }
     }
@@ -536,11 +523,7 @@ extension ThemeService {
     }
 
     private func applyThemeChange(animated: Bool, _ body: () -> Void) {
-        if animated {
-            withAnimation(.easeInOut(duration: 0.6), body)
-        } else {
-            body()
-        }
+        if animated { withAnimation(.easeInOut(duration: 0.6), body) } else { body() }
     }
 
     /// `keepsLyricsTint`:只是主题色回到固定色,正在播的封面没变时,歌词、进度条的封面色留着。
@@ -570,6 +553,23 @@ extension ThemeService {
         publishWidgetTints()
     }
 
+    /// 根视图的 tint 会刷新整棵导航树。连续切歌时只让最后一首刷新控件，播放页仍立即换色。
+    private func applyControlTint(_ tint: Color) {
+        #if os(iOS)
+        let monitor = UserScrollActivityMonitor.shared
+        if colorMode == .automatic, !LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) {
+            let generation = updateGeneration
+            artworkUpdateTask = Task { @MainActor [weak self] in
+                await monitor.waitUntilSettled(maximumHold: 1.6)
+                guard !Task.isCancelled, let self, self.updateGeneration == generation else { return }
+                withAnimation(.easeInOut(duration: 0.6)) { self.artworkLegibleAccent = tint }
+            }
+            return
+        }
+        #endif
+        artworkLegibleAccent = tint
+    }
+
     private func applyArtworkTheme(
         _ result: ColorResult,
         liquidPalette: [LiquidBackdropColor] = [],
@@ -582,7 +582,7 @@ extension ThemeService {
             coverLiquidPalette = liquidPalette
             progressArtworkGradient = progressGradient
             artworkAccentColor = result.accent
-            artworkLegibleAccent = legibleAccent
+            applyControlTint(legibleAccent)
             artworkSecondaryAccent = result.secondary
             artworkSecondaryDarkAccent = result.secondaryDark
             artworkDarkAccent = result.dark

@@ -139,7 +139,7 @@ struct PlayerOverlayMount: View {
     let onOpenAlbum: (PrimuseKit.Album) -> Void
     let onOpenArtist: (PrimuseKit.Artist) -> Void
     @Environment(AudioPlayerService.self) private var player
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isRenderingSceneActive) private var sceneActive
     @State private var isResident = false
     @State private var canPrepare = true
     @State private var preparation: PlayerOverlayPreparation?
@@ -152,7 +152,7 @@ struct PlayerOverlayMount: View {
     }
 
     private var waitsForIdle: Bool {
-        canPrepare && !isResident && !isPresented && scenePhase == .active && allowsResidency
+        canPrepare && !isResident && !isPresented && sceneActive && allowsResidency
             && !player.isLoading && !player.isLiveRadio
     }
 
@@ -168,8 +168,8 @@ struct PlayerOverlayMount: View {
                     onOpenArtist: onOpenArtist
                 )
                 .environment(preparation)
-                .task(id: scenePhase) {
-                    guard !isPresented, scenePhase == .active else { return }
+                .task(id: sceneActive) {
+                    guard !isPresented, sceneActive else { return }
                     await preparation?.prepareWhileIdle()
                 }
             }
@@ -301,6 +301,20 @@ struct PlayerCoveredHomeScope<Content: View>: View {
     }
 }
 
+/// 场景离开前台时仍要通知歌词、动效和麦克风，但不必替换播放器的整棵视图。
+@MainActor @Observable
+final class PlayerHostScene {
+    var phase: ScenePhase = .inactive
+}
+
+struct PlayerHostSceneModifier: ViewModifier {
+    let scene: PlayerHostScene
+
+    func body(content: Content) -> some View {
+        content.environment(\.scenePhase, scene.phase)
+    }
+}
+
 /// 播放页内部实际消费的动态环境签名。外层 `GeometryReader` 或 `PlayerOverlay` 仅因相位、胶囊外框刷新时，
 /// 只要内容与这些环境值均未变化，就不必把整包 `EnvironmentValues` 重新灌入 `UIHostingController`。
 struct PlayerHostEnvironmentSignature: Equatable {
@@ -310,7 +324,6 @@ struct PlayerHostEnvironmentSignature: Equatable {
     let playerSurfaceIsAwake: Bool
     let lyricsTypeface: LyricsTypeface
     let duoMusicStyle: DuoMusicStyle
-    let scenePhase: ScenePhase
     let layoutDirection: LayoutDirection
     let dynamicTypeSize: DynamicTypeSize
     let horizontalSizeClass: UserInterfaceSizeClass?
@@ -339,7 +352,6 @@ struct PlayerHostEnvironmentSignature: Equatable {
         playerSurfaceIsAwake = env.playerSurfaceIsAwake
         lyricsTypeface = env.lyricsTypeface
         duoMusicStyle = env.duoMusicStyle
-        scenePhase = env.scenePhase
         layoutDirection = env.layoutDirection
         dynamicTypeSize = env.dynamicTypeSize
         horizontalSizeClass = env.horizontalSizeClass

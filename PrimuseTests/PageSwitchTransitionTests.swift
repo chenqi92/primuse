@@ -16,6 +16,35 @@ final class PageSwitchTransitionTests: XCTestCase {
         previousKeyWindow?.makeKey()
     }
 
+    func testLeavingDuringFoldDropsPendingRootAnimationAndNextFoldSettlesOnce() async throws {
+        let window = try await host(Color.clear)
+        let tracker = PMScreenChangeTracker()
+        tracker.window = window
+        var refreshes = 0
+        tracker.setRefresh { refreshes += 1 }
+        func resize(_ width: CGFloat) {
+            window.bounds.size.width = width
+            tracker.observe(isRegularWidth: width > 600, isRegularHeight: true, revision: 0)
+        }
+        resize(390)
+        tracker.hingeChanged(.init(status: .closed, degrees: 0))
+        tracker.hingeChanged(.init(status: .fullyOpen, degrees: 180))
+        resize(710)
+        resize(735)
+        tracker.cancelPendingSettle()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(tracker.generation, 0)
+        XCTAssertEqual(refreshes, 0)
+
+        resize(735)
+        tracker.hingeChanged(.init(status: .closed, degrees: 0))
+        resize(428)
+        resize(390)
+        for _ in 0..<100 where refreshes == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(tracker.generation, 1)
+    }
+
     func testTappedHomeFaceSwitchCoversTheFaceBelowTheFilterBarAndNudgesTheNewFaceIn() async throws {
         let motion = HomeFaceSwitchMotion()
         let window = try await host(ScrollView {

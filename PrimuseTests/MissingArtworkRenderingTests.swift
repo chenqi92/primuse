@@ -130,6 +130,50 @@ final class MissingArtworkRenderingTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testSceneRoundTripRetriesOnlyUnresolvedRowsAndDoesNotReloadTheGrid() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let songID = "scene-artwork-\(UUID().uuidString)"
+        var rowAttempts = 0
+        var gridAttempts = 0
+        let content = HStack {
+            CachedArtworkView(coverRef: nil, songID: songID, size: 48,
+                              onResolutionChange: { _ in rowAttempts += 1 })
+                .tracksScrollVisibility(false)
+            CachedArtworkView(coverRef: nil, songID: songID + "-grid", size: 48,
+                              onResolutionChange: { _ in gridAttempts += 1 })
+        }
+        .environment(AppServices.shared.sourceManager)
+        .environment(AppServices.shared.musicLibrary)
+        let host = UIHostingController(rootView: content.environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        for _ in 0..<100 where rowAttempts == 0 || gridAttempts == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(rowAttempts, 1)
+        XCTAssertEqual(gridAttempts, 1)
+        for phase in [ScenePhase.inactive, .background, .inactive] {
+            host.rootView = content.environment(\.scenePhase, phase)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(40))
+            XCTAssertEqual(rowAttempts, 1)
+        }
+        host.rootView = content.environment(\.scenePhase, .active)
+        for _ in 0..<100 where rowAttempts == 1 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(rowAttempts, 2)
+        XCTAssertEqual(gridAttempts, 1)
+    }
+
     func testCancelledThumbnailDoesNotDecodeOrPoisonALaterCacheRead() async throws {
         let id = "cancelled-thumbnail-\(UUID())"
         let data = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).pngData { context in
