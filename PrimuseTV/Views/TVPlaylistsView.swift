@@ -18,7 +18,7 @@ struct TVPrivatePlaylistsView: View {
     @FocusState private var isOrderMenuFocused: Bool
     @FocusState private var isCreateFocused: Bool
     @State private var showsCreate = false
-    private let cols = 4
+    private let cols = 5
     private let gap: CGFloat = 36
 
     var body: some View {
@@ -27,16 +27,20 @@ struct TVPrivatePlaylistsView: View {
             .filter { $0.kind != .disliked || showsDislikedPlaylist }
         let playlists = stored.filter { $0.kind != .liked }
         ZStack {
-            TVColor.bg.ignoresSafeArea()
+            TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.32)
             GeometryReader { geo in
                 let contentW = geo.size.width - TVSpace.pageH * 2
                 let cell = (contentW - gap * CGFloat(cols - 1)) / CGFloat(cols)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 30) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            TVEyebrow(text: PMString("ext.tv.playlists.collection"))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(PMString("ext.tv.playlists.collection"), systemImage: "music.note.list")
+                                .tvFont(.caption, weight: .semibold)
+                                .foregroundStyle(TVColor.text.opacity(0.85))
                             Text(PMString("ext.tv.playlists.title", playlists.count))
-                                .tvFont(.pageTitle).foregroundStyle(TVColor.text)
+                                .tvFont(size: 60, weight: .bold, design: .serif, relativeTo: .largeTitle)
+                                .tracking(-0.6)
+                                .foregroundStyle(TVColor.text)
                         }
                         HStack(spacing: 16) {
                             TVSelectionButton(title: PMString("ext.tv.library.filter.all"), selected: filter == 0) { filter = 0 }
@@ -72,6 +76,7 @@ struct TVPrivatePlaylistsView: View {
                                     TVPlaylistCard(
                                         playlist: p,
                                         width: cell,
+                                        aspect: 1,
                                         action: openPlayer
                                     )
                                 }
@@ -252,15 +257,18 @@ struct TVPlaylistCard: View {
     @State private var showsDescription = false
     var width: CGFloat = 300
     var compact = false
+    /// 封面的高宽比：歌单页的几排和「查看全部」是方形（1），别处照旧。
+    var aspect: CGFloat? = nil
     var action: () -> Void = {}
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
-        let h = compact ? width * 0.68 : width * 0.8
+        let h = width * (aspect ?? (compact ? 0.68 : 0.8))
         VStack(alignment: .leading, spacing: 0) {
             Button { showsDetail = true } label: {
                 ZStack {
                     TVPlaylistArtworkView(playlist: playlist, size: width, height: h)
+                    TVPlaylistContinueBadge(playlist: playlist)
                     if playlist.kind == .smart {
                         VStack {
                             HStack {
@@ -285,7 +293,7 @@ struct TVPlaylistCard: View {
                     }
                 }
                 .frame(width: width, height: h)
-                .clipShape(RoundedRectangle(cornerRadius: TVRadius.cover, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: aspect == nil ? TVRadius.cover : 18, style: .continuous))
             }
             .buttonStyle(.card)
             .contextMenu {
@@ -505,6 +513,8 @@ struct TVPlaylistArtworkView: View {
     let playlist: TVPlaylist
     let size: CGFloat
     let height: CGFloat
+    /// 解码的最大边长（像素）。铺满半屏的背景会被羽化、压暗，用不着按原尺寸的两倍去解。
+    var pixelLimit: Int? = nil
 
     @State private var image: UIImage?
     @State private var reloadRevision = 0
@@ -532,7 +542,7 @@ struct TVPlaylistArtworkView: View {
     }
 
     var body: some View {
-        let maxPixelSize = max(320, Int((max(size, height) * 2).rounded(.up)))
+        let maxPixelSize = min(pixelLimit ?? .max, max(320, Int((max(size, height) * 2).rounded(.up))))
         let cacheKey = "playlist:\(cacheIdentity)@\(maxPixelSize)"
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: cacheKey)
         ZStack {

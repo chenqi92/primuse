@@ -62,20 +62,68 @@ struct TVHomeStageBackdrop: View {
     let stageHeight: CGFloat
     let room: TVHomeStageRoom
 
+    var body: some View {
+        TVStageBackdrop(artID: artID, tint: tint, tint2: tint2, width: width, stageHeight: stageHeight, room: room) { canvas in
+            ZStack(alignment: .top) {
+                TVBorderlessArtwork(album: album, song: song, width: canvas.artworkWidth, height: canvas.height, showsPlaceholder: false)
+                    .environment(\.tvHomeMainCover, true)
+                    .opacity(artist != nil ? 0.52 : 1)
+
+                if let artist {
+                    TVArtistArtworkView(artist: artist, size: min(370, stageHeight * 0.66))
+                        .shadow(color: .black.opacity(0.62), radius: 36, y: 16)
+                        .frame(width: canvas.artworkWidth, height: canvas.band)
+                        .offset(y: canvas.above / 2)
+                }
+            }
+        }
+    }
+}
+
+/// 舞台背景一层的画布：整屏高，舞台在里面的位置，靠右那块封面的宽度。
+struct TVStageBackdropCanvas {
+    let width: CGFloat
+    let height: CGFloat
+    /// 舞台上沿以上还有多少屏幕。
+    let above: CGFloat
+    /// 屏幕上沿到舞台下沿。
+    let band: CGFloat
+    /// 封面那块的宽度（靠右）。
+    let artworkWidth: CGFloat
+}
+
+/// 首页和歌单页共用的全出血舞台背景：两团取自封面的光晕、靠右铺满整屏高并左缘羽化的封面、左边托字的柔暗晕，
+/// 整层钉在屏幕上（舞台滚走多少就反向挪多少）、按滚动距离压暗、往下淡进页面底色。封面画什么由调用方给。
+struct TVStageBackdrop<Artwork: View>: View {
+    /// 换了这个才交叉淡入换图。
+    let artID: String
+    let tint: Color
+    let tint2: Color
+    let width: CGFloat
+    /// 舞台在滚动里的高度。
+    let stageHeight: CGFloat
+    let room: TVHomeStageRoom
+    /// 封面那块占整宽的比例。
+    var artworkFraction: CGFloat = 0.68
+    @ViewBuilder let artwork: (TVStageBackdropCanvas) -> Artwork
+
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let above = room.above
         let below = max(0, room.toBottom - stageHeight)
-        let canvas = above + stageHeight + below
+        let canvas = TVStageBackdropCanvas(
+            width: width, height: above + stageHeight + below, above: above,
+            band: above + stageHeight, artworkWidth: width * artworkFraction
+        )
         ZStack(alignment: .topLeading) {
-            ambientGlow(canvas: canvas, above: above)
-            artwork(canvas: canvas, band: above + stageHeight, above: above)
+            ambientGlow(canvas: canvas.height, above: above)
+            artworkLayer(canvas)
                 .id(artID)
                 .transition(.opacity)
-            textAura(canvas: canvas, above: above)
+            textAura(canvas: canvas.height, above: above)
         }
-        .frame(width: width, height: canvas, alignment: .top)
+        .frame(width: width, height: canvas.height, alignment: .top)
         .mask {
             LinearGradient(stops: TVHomeStageBackdropPolicy.fade(above: above, stage: stageHeight, below: below)
                 .map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
@@ -131,30 +179,20 @@ struct TVHomeStageBackdrop: View {
         .frame(width: width, height: canvas)
     }
 
-    private static let coverHorizontalStops: [Gradient.Stop] = [
-        .init(color: .clear, location: 0.0),
-        .init(color: .white.opacity(0.38), location: 0.24),
-        .init(color: .white.opacity(0.92), location: 0.50),
-        .init(color: .white, location: 1.0)
-    ]
+    private static var coverHorizontalStops: [Gradient.Stop] {
+        [
+            .init(color: .clear, location: 0.0),
+            .init(color: .white.opacity(0.38), location: 0.24),
+            .init(color: .white.opacity(0.92), location: 0.50),
+            .init(color: .white, location: 1.0)
+        ]
+    }
 
-    private func artwork(canvas: CGFloat, band: CGFloat, above: CGFloat) -> some View {
-        let canvasW = width * 0.68
-        return ZStack(alignment: .top) {
-            TVBorderlessArtwork(album: album, song: song, width: canvasW, height: canvas, showsPlaceholder: false)
-                .environment(\.tvHomeMainCover, true)
-                .opacity(artist != nil ? 0.52 : 1)
-
-            if let artist {
-                TVArtistArtworkView(artist: artist, size: min(370, stageHeight * 0.66))
-                    .shadow(color: .black.opacity(0.62), radius: 36, y: 16)
-                    .frame(width: canvasW, height: band)
-                    .offset(y: above / 2)
-            }
-        }
-        .frame(width: canvasW, height: canvas, alignment: .top)
-        .mask { featherMask(horizontal: Self.coverHorizontalStops, vertical: topStops(above: above)) }
-        .frame(width: width, height: canvas, alignment: .topTrailing)
+    private func artworkLayer(_ canvas: TVStageBackdropCanvas) -> some View {
+        artwork(canvas)
+            .frame(width: canvas.artworkWidth, height: canvas.height, alignment: .top)
+            .mask { featherMask(horizontal: Self.coverHorizontalStops, vertical: topStops(above: canvas.above)) }
+            .frame(width: width, height: canvas.height, alignment: .topTrailing)
     }
 
     /// 铺满整屏高的图：上沿铺到顶栏底下时只略压淡托住顶栏的字；下沿交给整层的淡出。

@@ -411,7 +411,7 @@ final class TVMusicPanelTests: XCTestCase {
                             named: "HomeBlock", store: store, defaults: defaults)
     }
 
-    func testIndexLimitsPrivateCardsAndKeepsRatingsIndependentOfLikes() {
+    func testIndexGroupsPlaylistsAndKeepsRatingsIndependentOfLikes() {
         func playlist(_ id: String, _ kind: TVPlaylistKind, count: Int) -> TVPlaylist {
             TVPlaylist(id: id, name: id, kind: kind, count: count, artworkSignature: id, artworkCandidates: [])
         }
@@ -423,11 +423,13 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertEqual(index.liked.count, 7)
         XCTAssertEqual(index.ratings.map(\.id), ["rating:5", "rating:4", "rating:3"])
         XCTAssertEqual(index.ratings[1].count, 4)
-        XCTAssertEqual(index.preview.map(\.id), ["smart", "0", "1", "2", "3"])
+        XCTAssertEqual(index.mine.map(\.id), (0..<30).map(String.init), "自己的歌单整排都在，「不喜欢的歌」不在")
+        XCTAssertEqual(index.smart.map(\.id), ["smart"])
+        XCTAssertEqual(index.stageCandidates.first?.id, "like")
         let empty = TVPlaylistIndex(ordered: [], rated: [], ratingsEnabled: false)
         XCTAssertEqual(empty.liked.count, 0)
         XCTAssertTrue(empty.ratings.isEmpty)
-        XCTAssertTrue(empty.preview.isEmpty)
+        XCTAssertTrue(empty.mine.isEmpty)
     }
 
     func testBrowsingCollectionsKeepsTheQueueAndUsesLiveRatingThresholds() async throws {
@@ -465,8 +467,8 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertEqual(index.ratings.map(\.count), [1, 2, 3])
         XCTAssertEqual(store.playlistTrackIDs(index.liked), ["panel-5"])
         XCTAssertEqual(store.playlistTrackIDs(index.ratings[1]), ["panel-0", "panel-1"])
-        XCTAssertEqual(index.preview.count, 5)
-        let playlist = try XCTUnwrap(index.preview.last)
+        XCTAssertEqual(index.mine.count, 6)
+        let playlist = try XCTUnwrap(index.mine.last)
         let tracks = await store.playlistDetailIDs(playlist)
         XCTAssertEqual(tracks, Array(songs.suffix(playlist.count)).map(\.id))
         defaults.set(false, forKey: LibraryReviewPreferences.enabledKey)
@@ -479,6 +481,17 @@ final class TVMusicPanelTests: XCTestCase {
                             named: "Empty", store: store, defaults: defaults)
         try await checkPage(TVPlaylistDetailView(playlist: playlist, openPlayer: { XCTFail("Unexpected playback") }),
                             named: "Details", store: store, defaults: defaults)
+        // 上次听到最长那张歌单第 4 首的 1:35：一级页主舞台换成它，详情页问一句继续还是从头。
+        let longest = try XCTUnwrap(index.mine.max { $0.count < $1.count })
+        let fetchedIDs = await store.playlistDetailIDs(longest)
+        let longestIDs = try XCTUnwrap(fetchedIDs)
+        PlaylistResumeLedger.shared.save(PlaylistResumePoint(playlistID: longest.id, songID: longestIDs[3],
+                                                             position: 95, duration: 240))
+        defer { PlaylistResumeLedger.shared.remove(playlistID: longest.id) }
+        XCTAssertEqual(store.playlistResumeOffer(longest.id, songIDs: longestIDs)?.index, 3)
+        try await checkPage(TVPlaylistsView(focusRequest: 1), named: "IndexResume", store: store, defaults: defaults)
+        try await checkPage(TVPlaylistDetailView(playlist: longest, openPlayer: { XCTFail("Unexpected playback") }),
+                            named: "DetailsResume", store: store, defaults: defaults)
         let audio = TVSoundSettings(defaults: defaults, control: TVDSPControl())
         audio.profile.select(.jazz)
         try await checkPage(TVSoundView(sound: audio), named: "Sound", store: store, defaults: defaults)

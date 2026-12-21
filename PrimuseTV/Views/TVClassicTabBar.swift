@@ -206,7 +206,8 @@ struct TVTabBar: View {
         .frame(maxWidth: .infinity)
         // 和全宽首页、曲库共用一份横向边距，保留系统的上方安全区。
         .ignoresSafeArea(.container, edges: .horizontal)
-        .background(TVTabBarBackdrop(style: active == .home ? .home(stageAtTop: TVHomeTopChrome.shared.stageAtTop) : .solid))
+        .background(TVTabBarBackdrop(style: TVHomeTopChromePolicy.hasStage(active)
+            ? .home(stageAtTop: TVHomeTopChrome.shared.stageAtTop(active)) : .solid))
         .focusSection()
     }
 }
@@ -269,19 +270,34 @@ private struct TVTabBarBackdrop: View {
 final class TVHomeTopChrome {
     /// nil：首页现在没有主舞台（经典首页、曲库还没好、首页不在）；true：主舞台停在最上面；false：往下滚走了。
     var stageAtTop: Bool? = nil
+    /// 歌单页的主舞台，取值同上。两页各报各的：换页时退场那页的 onDisappear 晚到，不会把刚进来那页的值冲掉。
+    var playlistsStageAtTop: Bool? = nil
 }
 
 extension TVHomeTopChrome {
     static let shared = TVHomeTopChrome()
+
+    func stageAtTop(_ tab: TVRoot.Tab) -> Bool? {
+        tab == .playlists ? playlistsStageAtTop : stageAtTop
+    }
+
+    func setStageAtTop(_ value: Bool?, for tab: TVRoot.Tab) {
+        if tab == .playlists { playlistsStageAtTop = value } else { stageAtTop = value }
+    }
 }
 
 enum TVHomeTopChromePolicy {
     /// 主舞台往上滚过这么多就算离开：再往上，舞台上的眉标和标题就钻到页签底下了。
     static let scrolledAwayThreshold: CGFloat = 24
 
-    /// 这一页的背景和主舞台铺到顶栏、侧栏标签底下（只有首页的两种新风格）。
+    /// 这一页的背景和主舞台铺到顶栏、侧栏标签底下（首页的两种新风格、歌单页）。
     static func bleedsUnderTopChrome(_ item: TVRoot.Tab, style: TVHomeStyle) -> Bool {
-        item == .home && style != .classic
+        item == .playlists || (item == .home && style != .classic)
+    }
+
+    /// 顶栏的底跟着这一页的主舞台变（首页没有主舞台时报 nil，照实底）。
+    static func hasStage(_ item: TVRoot.Tab) -> Bool {
+        item == .home || item == .playlists
     }
 
     /// `stageMinY` 是主舞台在纵向滚动里的上沿，没滚动时是 0。
@@ -304,8 +320,9 @@ struct TVTabBarClearance: ViewModifier {
     }
 }
 
-/// 挂在首页主舞台上：报告它是不是还停在最上面（`TVHomeTopChrome`）。
+/// 挂在首页（或歌单页）的主舞台上：报告它是不是还停在最上面（`TVHomeTopChrome`）。
 struct TVHomeStageTopTracking: ViewModifier {
+    var tab: TVRoot.Tab = .home
     @State private var atTop = true
 
     func body(content: Content) -> some View {
@@ -313,10 +330,10 @@ struct TVHomeStageTopTracking: ViewModifier {
             .onGeometryChange(for: Bool.self) { proxy in
                 TVHomeTopChromePolicy.isAtTop(stageMinY: proxy.frame(in: .scrollView).minY)
             } action: { atTop = $0 }
-            .onChange(of: atTop) { _, top in TVHomeTopChrome.shared.stageAtTop = top }
+            .onChange(of: atTop) { _, top in TVHomeTopChrome.shared.setStageAtTop(top, for: tab) }
             // 侧栏换页不拆首页，回来时只有 onAppear：在这里重新报一次。
-            .onAppear { TVHomeTopChrome.shared.stageAtTop = atTop }
-            .onDisappear { TVHomeTopChrome.shared.stageAtTop = nil }
+            .onAppear { TVHomeTopChrome.shared.setStageAtTop(atTop, for: tab) }
+            .onDisappear { TVHomeTopChrome.shared.setStageAtTop(nil, for: tab) }
     }
 }
 
@@ -324,6 +341,7 @@ struct TVHomeStageTopTracking: ViewModifier {
 /// 挂在首页纵向滚动的顶边上，`safeAreaTop` 是滚动区上沿到屏幕上沿的距离。经典顶栏下不画：那里由顶栏自己垫回底色。
 struct TVHomeTopScrim: View {
     let safeAreaTop: CGFloat
+    var tab: TVRoot.Tab = .home
     @Environment(\.tvUsesSystemSidebar) private var usesSystemSidebar
 
     var body: some View {
@@ -339,8 +357,8 @@ struct TVHomeTopScrim: View {
         .frame(height: safeAreaTop + 50)
         .offset(y: -safeAreaTop)
         .ignoresSafeArea(edges: .horizontal)
-        .opacity(TVHomeTopChrome.shared.stageAtTop == false ? 1 : 0)
-        .animation(.easeInOut(duration: 0.3), value: TVHomeTopChrome.shared.stageAtTop)
+        .opacity(TVHomeTopChrome.shared.stageAtTop(tab) == false ? 1 : 0)
+        .animation(.easeInOut(duration: 0.3), value: TVHomeTopChrome.shared.stageAtTop(tab))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
