@@ -154,6 +154,9 @@ struct LyricAcousticStructureInferenceTests {
 
         #expect(presented.map(\.voice) == [.primary, .secondary, .primary, .secondary, .group])
         #expect(KaraokeDuetGatePolicy.hasDuetParts(presented))
+        let snapshot = KaraokeLyricsSnapshot(lines: rawLines, overlay: overlay)
+        #expect(snapshot.hasDuetParts)
+        #expect(snapshot.windows.map(\.voice) == presented.map(\.voice))
 
         // Solo song (all lines share nearly identical singer timbre) must NOT false-split into duet!
         var soloVf = [Float](repeating: 0, count: 600 * 18)
@@ -171,6 +174,38 @@ struct LyricAcousticStructureInferenceTests {
         #expect(soloPresented.allSatisfy { $0.voice == .primary })
     }
 
+    @Test("A solo vocal changing register within phrases keeps the preferred alignment")
+    func variableTimbreDoesNotMoveUnmarkedLyricsToOppositeSides() {
+        let lines = ["纸灯落进海湾", "星屑停在船边", "晨光翻过高塔", "云影敲响石阶"].enumerated().map {
+            LyricLine(id: String($0.offset), timestamp: Double($0.offset) * 3, text: $0.element)
+        }
+        let frameCount = 1200
+        let dim = LyricAcousticStructureInference.voiceFeatureDim
+        var features = [Float](repeating: 0, count: frameCount / 4 * dim)
+        // 两段的行均值正交，但后一段在每句内部持续变换音色。
+        for frame in 0..<(frameCount / 4) {
+            let base = frame * dim
+            if frame < 150 {
+                features[base] = 1
+            } else {
+                features[base + 1] = 0.75
+                features[base + 2] = (frame / 5).isMultiple(of: 2) ? 0.6614 : -0.6614
+            }
+        }
+        let predictions = NeuralLyricAlignerFrontend.TrackPredictions(
+            onsetProbabilities: (0..<frameCount).map { $0.isMultiple(of: 50) ? 0.9 : 0 },
+            vocalActivityProbabilities: [Float](repeating: 0.95, count: frameCount),
+            voiceFeatures: features
+        )
+        let overlay = NeuralLyricAlignerFrontend.alignBufferedLines(
+            lines: lines, profile: NeuralLyricAlignerFrontend.makeVocalProfile(from: predictions), predictions: predictions
+        )
+        let timed = SimulatedWordLyricsPolicy.presentation(of: lines, enabled: true, overlay: overlay)
+        #expect(timed.tier == .audioDSP)
+        #expect(timed.lines.map(\.timestamp) == lines.map(\.timestamp))
+        #expect(!PlayerLyricsDocument(timed.lines).isDuet)
+    }
+
     @Test("Inline trailing parenthetical backing vocal splits into timed x-bg background sub-line")
     func splitsInlineParentheticalBackingVocal() throws {
         let totalFrames = 600 // 6.0 s
@@ -185,6 +220,8 @@ struct LyricAcousticStructureInferenceTests {
             vf[vIdx * 18 + 0] = 1.0
             vf[vIdx * 18 + 17] = 0.86 // backing_vocal_prob
         }
+        vf[55 * 18 + 17] = 0.95 // A transient without adjacent backing frames.
+        vf[91 * 18 + 17] = 0.99 // The loudest note is late in the backing phrase.
 
         let pred = NeuralLyricAlignerFrontend.TrackPredictions(
             onsetProbabilities: onset,

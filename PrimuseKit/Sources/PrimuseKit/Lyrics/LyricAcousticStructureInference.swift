@@ -116,7 +116,7 @@ public enum LyricAcousticStructureInference {
                 result.syllablesByLineID[line.id] = syllables
             }
 
-            if line.endTime == nil, let lastEnd = syllables.last?.end, lastEnd > line.timestamp + 0.12 {
+            if line.endTime == nil, let lastEnd = syllables.last?.end, lastEnd > window.start + 0.12 {
                 result.endTimeByLineID[line.id] = min(window.end, lastEnd)
             }
         }
@@ -236,7 +236,8 @@ public enum LyricAcousticStructureInference {
         window: KaraokeLineWindow,
         predictions: NeuralLyricAlignerFrontend.TrackPredictions
     ) -> [LyricSyllable] {
-        guard !syllables.isEmpty else { return syllables }
+        guard !syllables.isEmpty, predictions.frameCount >= 3,
+              predictions.vocalActivityProbabilities.count >= predictions.frameCount else { return syllables }
         var out = syllables
         let romTokens = romanizationTokens(romanization, matchingCount: syllables.count)
         let fd = max(0.005, predictions.frameDuration)
@@ -246,15 +247,16 @@ public enum LyricAcousticStructureInference {
         if let ph = predictions.phonemeProbabilities, ph.count >= totalF * phonemeClassCount, out.count >= 2 {
             for i in 1..<out.count {
                 let prevEndMin = out[i - 1].start + 0.055
-                let nextStartMax = (i + 1 < out.count ? out[i + 1].start : window.end) - 0.065
+                let nextStartMax = min(out[i].end - 0.02, (i + 1 < out.count ? out[i + 1].start : window.end) - 0.055)
                 let baseStart = out[i].start
                 let searchLo = max(prevEndMin, baseStart - 0.08)
                 let searchHi = min(nextStartMax, baseStart + 0.08)
                 guard searchHi > searchLo + 0.02 else { continue }
 
                 let sig = expectedSignature(for: out[i].text, romanizationToken: romTokens?[i])
-                let fLo = max(1, min(totalF - 2, Int((searchLo / fd).rounded())))
-                let fHi = max(fLo, min(totalF - 2, Int((searchHi / fd).rounded())))
+                let fLo = max(1, Int((searchLo / fd).rounded(.up)))
+                let fHi = min(totalF - 2, Int((searchHi / fd).rounded(.down)))
+                guard fLo <= fHi else { continue }
                 var bestF = Int((baseStart / fd).rounded())
                 var bestScore: Float = -1e9
 
@@ -286,10 +288,10 @@ public enum LyricAcousticStructureInference {
 
         // 2. Refine each syllable's explicit release end using v2 `releaseProbabilities` peak when present.
         if let rel = predictions.releaseProbabilities, rel.count >= totalF {
-            let handoverCap = (window.end - window.start >= 0.55) ? max(window.start + 0.20, window.end - 0.08) : window.end
+            let handoverCap = window.sweepEnd
             for i in out.indices {
                 let start = out[i].start
-                let limit = i + 1 < out.count ? out[i + 1].start : handoverCap
+                let limit = min(out[i].end + 0.08, i + 1 < out.count ? out[i + 1].start : handoverCap)
                 guard limit > start + 0.09 else { continue }
                 let fLo = max(0, min(totalF - 1, Int(((start + 0.05) / fd).rounded())))
                 let fHi = max(fLo, min(totalF - 1, Int((limit / fd).rounded())))
@@ -297,24 +299,28 @@ public enum LyricAcousticStructureInference {
                 var peakP: Float = 0.32
                 for f in fLo...fHi {
                     let p = rel[f]
-                    if p > peakP {
-                        peakP = p
-                        peakF = f
-                    }
+                    guard p > peakP, f + 7 < totalF else { continue }
+                    // 颤音或和声换气也会触发 release，只有随后主唱持续衰减才截短拖音。
+                    let activity = predictions.vocalActivityProbabilities
+                    let after = activity[(f + 2)...(f + 7)].reduce(0, +) / 6
+                    let before = activity[max(0, f - 8)...f].max() ?? 0
+                    guard after < 0.48, before - after > 0.16 else { continue }
+                    peakP = p
+                    peakF = f
                 }
                 if peakF >= 0 {
-                    let releaseTime = min(limit, max(start + 0.07, Double(peakF) * fd + 0.02))
-                    // Only tighten or lock when vocal activity genuinely decays after release peak.
-                    let checkF = min(totalF - 1, peakF + 4)
-                    if predictions.vocalActivityProbabilities[checkF] < 0.48 || i == out.count - 1 {
-                        out[i].end = releaseTime
-                    }
+                    out[i].end = min(limit, max(start + 0.07, Double(peakF) * fd + 0.02))
                 } else if i == out.count - 1 {
                     out[i].end = min(out[i].end, handoverCap)
                 }
             }
         }
 
+        // 搜索时保留标签前的起音，避免漏掉首字后把整句错排一位。显示时限制提前量，
+        // 同时为紧接下一字的短音保留扫字时间。
+        if !window.hasExplicitEnd, let first = out.first {
+            out[0].start = max(first.start, min(window.sweepStart, first.end - 0.04))
+        }
         return out
     }
 
@@ -326,19 +332,20 @@ public enum LyricAcousticStructureInference {
         windowByID: [String: KaraokeLineWindow],
         predictions: NeuralLyricAlignerFrontend.TrackPredictions
     ) -> [String: LyricVoice]? {
-        guard let vf = predictions.voiceFeatures else { return nil }
+        guard let vf = predictions.voiceFeatures, predictions.frameCount > 0,
+              predictions.vocalActivityProbabilities.count >= predictions.frameCount else { return nil }
         let vfFrames = vf.count / voiceFeatureDim
         guard vfFrames >= 8 else { return nil }
 
         struct LineVoiceSample {
             let lineID: String
-            let order: Int
             let embedding: [Float]
+            let coherence: Float
             let duetOverlap: Float
         }
 
         var samples: [LineVoiceSample] = []
-        for (order, line) in lines.enumerated() where line.isSynchronized {
+        for line in lines where line.isSynchronized {
             guard let window = windowByID[line.id] else { continue }
             let start = syllablesByLineID[line.id]?.first?.start ?? window.start
             let end = syllablesByLineID[line.id]?.last?.end ?? window.end
@@ -352,7 +359,7 @@ public enum LyricAcousticStructureInference {
             for vfIdx in f0...f1 {
                 let audioF = min(predictions.frameCount - 1, vfIdx * 4 + 2)
                 let w = predictions.vocalActivityProbabilities[audioF]
-                guard w >= 0.30 else { continue }
+                guard w >= 0.30, !predictions.isBackingVocal(at: audioF) else { continue }
                 let base = vfIdx * voiceFeatureDim
                 for d in 0..<speakerEmbeddingDim {
                     embAcc[d] += vf[base + d] * w
@@ -366,8 +373,8 @@ public enum LyricAcousticStructureInference {
             let unitEmb = embAcc.map { $0 / norm }
             samples.append(LineVoiceSample(
                 lineID: line.id,
-                order: order,
                 embedding: unitEmb,
+                coherence: norm / weightSum,
                 duetOverlap: duetAcc / weightSum
             ))
         }
@@ -424,7 +431,19 @@ public enum LyricAcousticStructureInference {
             return assignments.isEmpty ? nil : assignments
         }
 
-        // Earliest-appearing singer (or majority on tie) is `.primary` (v1), partner is `.secondary` (v2).
+        // 逐行归一化会掩盖同一句里音色的起伏。把行向量的原长度乘回去，得到
+        // 各帧与所属声部中心的平均相似度，避免把独唱的主歌和副歌排到两边。
+        var similarity = [Float](repeating: 0, count: 2)
+        for (sample, label) in zip(soloSamples, labels) {
+            similarity[label] += sample.coherence * dot(sample.embedding, label == 0 ? c0 : c1)
+        }
+        let minimumSimilarity: Float = 0.85
+        guard similarity[0] >= minimumSimilarity * Float(count0),
+              similarity[1] >= minimumSimilarity * Float(count1) else {
+            return assignments.isEmpty ? nil : assignments
+        }
+
+        // Earliest-appearing singer is `.primary` (v1), partner is `.secondary` (v2).
         let firstCluster = labels[0]
         for (i, s) in soloSamples.enumerated() {
             assignments[s.lineID] = (labels[i] == firstCluster) ? .primary : .secondary
@@ -620,20 +639,16 @@ public enum LyricAcousticStructureInference {
             let vfFrames = vf.count / voiceFeatureDim
             let f0 = max(0, min(vfFrames - 1, Int(((window.start + span * 0.30) / voiceFrameDuration).rounded())))
             let f1 = max(f0, min(vfFrames - 1, Int((window.end / voiceFrameDuration).rounded())))
-            var bestBgFrame = -1
-            var maxBgProb: Float = 0.40
             if f1 > f0 {
-                for f in f0...f1 {
-                    let pBg = vf[f * voiceFeatureDim + speakerEmbeddingDim + 1]
-                    if pBg > maxBgProb {
-                        maxBgProb = pBg
-                        bestBgFrame = f
-                    }
+                // 跟随第一段持续伴唱的起点，避免把最响的尾字当成首字。
+                for f in f0..<f1 where predictions.isBackingVocal(at: f * 4) {
+                    let audioFrame = f * 4
+                    guard audioFrame < predictions.vocalActivityProbabilities.count,
+                          predictions.vocalActivityProbabilities[audioFrame] >= 0.30 else { continue }
+                    let start = Double(f) * voiceFrameDuration
+                    splitRatio = max(0.32, min(0.82, (start - window.start) / span))
+                    break
                 }
-            }
-            if bestBgFrame >= 0 {
-                let tBg = Double(bestBgFrame) * voiceFrameDuration
-                splitRatio = max(0.32, min(0.82, (tBg - window.start) / span))
             }
         }
 

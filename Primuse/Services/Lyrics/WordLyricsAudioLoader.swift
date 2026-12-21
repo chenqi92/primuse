@@ -38,7 +38,9 @@ enum WordLyricsAudioLoader {
         let prefix = StreamingLyricsPrefixNaming.parse(url: audioFile.url)
         let start = max(0, song.cueStartTime.flatMap { $0.isFinite ? $0 : nil } ?? 0)
         let end = [song.cueEndTime, prefix.maxDurationCap].compactMap { $0 }.filter { $0.isFinite && $0 > start }.min()
-        let decoders = [decodeWithAVAudioFile, decodeWithFFmpeg, decodeWithSFB]
+        // DTS-CD 可带有合法的双声道 PCM 文件头。系统解码能读到结尾，却会把压缩帧当作人声样本。
+        let dts = isDTSCarrier(audioFile.url, format: song.fileFormat)
+        let decoders = dts ? [decodeWithFFmpeg] : [decodeWithAVAudioFile, decodeWithFFmpeg, decodeWithSFB]
         for decode in decoders {
             try Task.checkCancellation()
             do {
@@ -54,6 +56,13 @@ enum WordLyricsAudioLoader {
             }
         }
         throw WordLyricsAlignmentError.unreadableAudio
+    }
+
+    static func isDTSCarrier(_ url: URL, format: PrimuseKit.AudioFormat) -> Bool {
+        let fileType = PrimuseKit.AudioFormat.from(fileExtension: url.pathExtension)
+        if format == .dts || fileType == .dts { return true }
+        guard format == .wav || fileType == .wav else { return false }
+        return (try? FFmpegDecoderBridge.dtsSyncResult(for: url).boolValue) == true
     }
 
     static func decodeStem(_ data: Data) throws -> [Float]? {

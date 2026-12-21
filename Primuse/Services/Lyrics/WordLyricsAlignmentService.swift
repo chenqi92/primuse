@@ -682,7 +682,7 @@ extension WordLyricsAlignmentService {
         baseOverlay: WordLyricsTimingOverlay
     ) async {
         let ctcTier: WordTimingTier = audio.isSeparatedVocal ? .ctcVocal : .ctcMix
-        let windows = KaraokeLineWindowPolicy.windows(in: lines)
+        let windows = baseOverlay.alignmentWindows(in: lines)
         guard !windows.isEmpty else { return }
         let plan = CTCChunkPlan.make(
             windows: windows,
@@ -696,7 +696,9 @@ extension WordLyricsAlignmentService {
             let vocab = try await predictor.vocabulary(for: model)
             let sampleRate = model.manifest.sampleRate
             let chunkLen = model.manifest.chunkSamples
-            var accumulated = baseOverlay.syllablesByLineID
+            var overlay = baseOverlay
+            overlay.tier = ctcTier
+            overlay.lyricsFingerprint = fingerprint
 
             for (chunkIndex, chunk) in plan.chunks.enumerated() {
                 try Task.checkCancellation()
@@ -717,8 +719,8 @@ extension WordLyricsAlignmentService {
                 )
                 try Task.checkCancellation()
 
-                let alignedChunk: [String: [LyricSyllable]] = await Task.detached(priority: .utility) {
-                    var result: [String: [LyricSyllable]] = [:]
+                let alignedChunk = await Task.detached(priority: .utility) {
+                    var result: [(Int, CTCForcedAligner.LineOutcome)] = []
                     for wIdx in chunk.windowIndices {
                         let window = windows[wIdx]
                         let line = lines[window.lineIndex]
@@ -729,27 +731,23 @@ extension WordLyricsAlignmentService {
                             emissions: emissions,
                             profile: profile
                         ) {
-                            result[line.id] = outcome.syllables
+                            result.append((wIdx, outcome))
                         }
                     }
                     return result
                 }.value
 
-                for (id, syllables) in alignedChunk {
-                    accumulated[id] = syllables
+                for (index, outcome) in alignedChunk {
+                    overlay.upgradeTiming(outcome, in: windows[index])
                 }
 
                 let isLast = chunkIndex == plan.chunks.count - 1
-                var overlay = baseOverlay
-                overlay.tier = ctcTier
-                overlay.lyricsFingerprint = fingerprint
-                overlay.syllablesByLineID = accumulated
                 overlay.isPartial = !isLast
                 self.storeOverlay(overlay, for: key)
 
                 if isLast {
                     let versionKey = Self.cacheVersionKey(tier: ctcTier, modelVersion: model.manifest.version)
-                    await Task.detached(priority: .utility) {
+                    await Task.detached(priority: .utility) { [overlay] in
                         WordLyricsAlignmentDiskCache.save(overlay, songKey: songKey, versionKey: versionKey)
                     }.value
                 }

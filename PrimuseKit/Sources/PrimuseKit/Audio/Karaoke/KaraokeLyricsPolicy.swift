@@ -48,6 +48,10 @@ public struct KaraokeLineWindow: Equatable, Sendable {
     public func contains(_ time: TimeInterval) -> Bool {
         time >= start && time < end
     }
+
+    // 为接唱留出首字的提前量。已注明结束时间的行可以与另一声部重叠。
+    var sweepStart: TimeInterval { max(0, start - 0.04) }
+    var sweepEnd: TimeInterval { hasExplicitEnd ? end : max(start + 0.02, end - 0.08) }
 }
 
 /// A value snapshot keeps deferred lyric layouts on the same set of rows and
@@ -68,7 +72,7 @@ public struct KaraokeLyricsSnapshot: Equatable, Sendable {
         onsets: [KaraokeOnset]? = nil,
         overlay: WordLyricsTimingOverlay? = nil
     ) {
-        let windows = KaraokeLineWindowPolicy.windows(in: lines)
+        var windows = overlay?.alignmentWindows(in: lines) ?? KaraokeLineWindowPolicy.windows(in: lines)
         let byIndex = Dictionary(uniqueKeysWithValues: windows.map { ($0.lineIndex, $0) })
         var inferred = false
         let hasExplicitVoice = lines.contains { $0.voice != .primary }
@@ -84,8 +88,11 @@ public struct KaraokeLyricsSnapshot: Equatable, Sendable {
             }
             return KaraokeSweepPolicy.sweepLine(line, window: window)
         }
+        if !hasExplicitVoice, overlay?.voiceByLineID.isEmpty == false {
+            for i in windows.indices { windows[i].voice = self.lines[windows[i].lineIndex].voice }
+        }
         self.windows = windows
-        hasDuetParts = KaraokeDuetGatePolicy.hasDuetParts(lines)
+        hasDuetParts = KaraokeDuetGatePolicy.hasDuetParts(self.lines)
         usesInferredWordTiming = inferred
     }
 

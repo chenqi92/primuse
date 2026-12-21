@@ -6,6 +6,180 @@ import Testing
 struct WordLyricsAlignmentTests {
     static let sampleRate = 16_000.0
 
+    private typealias Predictions = NeuralLyricAlignerFrontend.TrackPredictions
+
+    @Test("Independent early and late LRC entries follow the voice without shifting source, native or paired rows")
+    func adjustsOnlyUnambiguousEntries() throws {
+        var vocal = [Float](repeating: 0.02, count: 1600)
+        var onset = vocal
+        for start in [160, 520, 860, 1160, 1460] {
+            for f in start..<(start + 125) { vocal[f] = 0.91 }
+            for f in stride(from: start, to: start + 120, by: 30) { onset[f] = 0.94 }
+        }
+        let predictions = Predictions(onsetProbabilities: onset, vocalActivityProbabilities: vocal)
+        let profile = NeuralLyricAlignerFrontend.makeVocalProfile(from: predictions)
+        let lines = [
+            LyricLine(id: "a", timestamp: 1, text: "北风推船"),
+            LyricLine(id: "b", timestamp: 6, text: "云帆向南"),
+            LyricLine(id: "c", timestamp: 8, text: "纸灯轻晃", endTimestamp: 10),
+            LyricLine(id: "d", timestamp: 11, text: "山湾如墨"),
+            LyricLine(id: "e", timestamp: 11, text: "Inky bay"),
+            LyricLine(id: "f", timestamp: 14, text: "光"),
+        ]
+        let full = NeuralLyricAlignerFrontend.alignBufferedLines(lines: lines, profile: profile, predictions: predictions)
+        let cached = try JSONDecoder().decode(WordLyricsTimingOverlay.self, from: JSONEncoder().encode(full))
+        let displayed = SimulatedWordLyricsPolicy.presentation(of: lines, enabled: true, overlay: cached).lines
+        #expect(lines.map(\.timestamp) == [1, 6, 8, 11, 11, 14])
+        #expect(displayed.map(\.timestamp) == [1.6, 5.2, 8, 11, 11, 14.6])
+        #expect(displayed.map(\.text) == lines.map(\.text))
+        #expect(displayed[1].syllables?.first?.start == 5.2)
+        #expect(LyricPlaybackPositionPolicy.activeLineIndex(in: displayed, at: 1.5) == nil)
+        #expect(LyricPlaybackPositionPolicy.activeLineIndex(in: displayed, at: 5.3) == 1)
+        let stage = KaraokeLyricsSnapshot(lines: lines, overlay: cached)
+        #expect(stage.windows[0].end == 5.2)
+        #expect(stage.windows[1].start == 5.2)
+        let partial = NeuralLyricAlignerFrontend.alignBufferedLines(
+            lines: lines, profile: profile, predictions: predictions, coveredDuration: 5.4, isTruncatedPrefix: true
+        )
+        #expect(partial.startTimeByLineID == ["a": 1.6])
+        #expect(partial.syllablesByLineID["b"] == nil)
+        var native = lines[0]
+        native.syllables = [LyricSyllable(text: native.text, start: 1, end: 2.7)]
+        #expect(cached.applying(to: native) == nil)
+        #expect(cached.alignmentWindows(in: [native])[0].start == 1)
+    }
+
+    @Test("A repeated phrase can resolve a continuous handover only with one matching rhythm")
+    func repeatedPhraseRequiresDistinctAnchors() throws {
+        let lines = [
+            LyricLine(id: "a", timestamp: 1, text: "月光绕过小镇"),
+            LyricLine(id: "b", timestamp: 5.9, text: "晚风捎来贝壳"),
+            LyricLine(id: "c", timestamp: 10, text: "晚风捎来贝壳"),
+        ]
+        let vocal = [Float](repeating: 0.95, count: 1600)
+        func align(_ offsets: [Int]) -> WordLyricsTimingOverlay {
+            var onset = [Float](repeating: 0, count: vocal.count)
+            for f in offsets {
+                for base in [500, 1000] {
+                    onset[base + f - 1] = 0.7
+                    onset[base + f] = 0.95
+                    onset[base + f + 1] = 0.7
+                }
+            }
+            let p = Predictions(onsetProbabilities: onset, vocalActivityProbabilities: vocal)
+            return NeuralLyricAlignerFrontend.alignBufferedLines(
+                lines: lines, profile: NeuralLyricAlignerFrontend.makeVocalProfile(from: p), predictions: p
+            )
+        }
+        let matched = align([0, 64, 123, 157, 192, 249])
+        #expect(matched.startTimeByLineID["b"] == 5)
+        #expect(matched.syllablesByLineID["b"]?.first?.start == 5)
+        let ambiguous = align(Array(stride(from: 0, through: 350, by: 35)))
+        #expect(ambiguous.startTimeByLineID.isEmpty)
+    }
+
+    @Test("Weak rapid syllables stay distinct and a release spike cannot cut off a held note")
+    func rapidSoftEntryAndSustainedFinal() throws {
+        var vocal = [Float](repeating: 0, count: 980)
+        var onset = vocal
+        var release = vocal
+        let starts = [100, 109, 119, 127, 139, 149, 160, 171]
+        for f in 35..<52 { vocal[f] = 0.36 }
+        for f in 52..<75 { vocal[f] = 0.97 }
+        onset[35] = 0.46
+        onset[52] = 0.96
+        for f in 100..<171 { vocal[f] = 0.38 }
+        for f in 171..<547 { vocal[f] = 0.94 }
+        for f in starts { onset[f] = f == 171 ? 0.94 : 0.46 }
+        release[223] = 0.94
+        release[545] = 0.74
+        let p = Predictions(onsetProbabilities: onset, vocalActivityProbabilities: vocal, releaseProbabilities: release)
+        let line = LyricLine(id: "swift", timestamp: 1, text: "长桥灯火穿过小城")
+        let profile = NeuralLyricAlignerFrontend.makeVocalProfile(from: p)
+        #expect(profile.onsets.filter { $0.time < 1 }.map(\.time) == [0.52])
+        let result = NeuralLyricAlignerFrontend.alignBufferedLines(
+            lines: [line], profile: profile, predictions: p
+        )
+        let timed = try #require(result.syllablesByLineID[line.id])
+        #expect(timed.count == starts.count)
+        for (s, f) in zip(timed, starts) { #expect(abs(s.start - Double(f) * 0.01) < 0.03) }
+        #expect(zip(timed, timed.dropFirst()).allSatisfy { $0.end <= $1.start && $0.end > $0.start })
+        let last = try #require(timed.last)
+        #expect(abs(last.end - 5.47) < 0.04)
+    }
+
+    @Test("A late row label keeps its first attack in the search and never borrows a word across a rest")
+    func firstAttackBeforeLabelAndLongRest() throws {
+        var vocal = [Float](repeating: 0.02, count: 650)
+        var onset = vocal
+        for f in 100..<220 { vocal[f] = 0.9 }
+        for f in 400..<525 { vocal[f] = 0.9 }
+        for f in [100, 130, 160, 190, 400, 430, 460, 490] { onset[f] = 0.98 }
+        let predictions = Predictions(onsetProbabilities: onset, vocalActivityProbabilities: vocal)
+        let lines = [
+            LyricLine(id: "late", timestamp: 1.18, text: "纸船靠岸"),
+            LyricLine(id: "next", timestamp: 4.18, text: "竹影轻摇"),
+        ]
+        let overlay = NeuralLyricAlignerFrontend.alignBufferedLines(
+            lines: lines, profile: NeuralLyricAlignerFrontend.makeVocalProfile(from: predictions), predictions: predictions
+        )
+        for (i, line) in lines.enumerated() {
+            let words = try #require(overlay.syllablesByLineID[line.id])
+            #expect(words.count == 4)
+            #expect(abs(words[0].start - line.timestamp) <= 0.08)
+            for j in 1...3 { #expect(abs(words[j].start - (Double(i * 3 + 1) + Double(j) * 0.30)) < 0.02) }
+        }
+        #expect(try #require(overlay.endTimeByLineID["late"]) < 2.3)
+    }
+
+    @Test("CTC fallback and out-of-window emissions retain the first pass and split backing")
+    func ctcPreservesCalibratedRows() {
+        let window = KaraokeLineWindow(lineIndex: 0, lineID: "a", voice: .primary, start: 2, end: 4)
+        let original = [LyricSyllable(text: "帆", start: 2, end: 3)]
+        var overlay = WordLyricsTimingOverlay(
+            tier: .audioDSP, lyricsFingerprint: "x", syllablesByLineID: ["a": original],
+            startTimeByLineID: ["a": 2], endTimeByLineID: ["a": 3]
+        )
+        let update = [LyricSyllable(text: "帆", start: 2.06, end: 3.5)]
+        overlay.upgradeTiming(.init(syllables: update, usedCTC: false, meanTokenLogProb: -30), in: window)
+        #expect(overlay.syllablesByLineID["a"] == original)
+        let shifted = [LyricSyllable(text: "帆", start: 2.85, end: 3.6)]
+        overlay.upgradeTiming(.init(syllables: shifted, usedCTC: true, meanTokenLogProb: -1), in: window)
+        #expect(overlay.syllablesByLineID["a"] == original)
+        let valid = CTCForcedAligner.LineOutcome(syllables: update, usedCTC: true, meanTokenLogProb: -1)
+        overlay.backgroundByLineID["a"] = [LyricLine(timestamp: 3.1, text: "咿呀")]
+        overlay.upgradeTiming(valid, in: window)
+        #expect(overlay.syllablesByLineID["a"] == original)
+        overlay.backgroundByLineID["a"] = nil
+        overlay.upgradeTiming(valid, in: window)
+        #expect(overlay.syllablesByLineID["a"] == update)
+        #expect(overlay.endTimeByLineID["a"] == 3.5)
+    }
+
+    @Test("An overlapping CTC chunk can improve either side of a handover without crossing it")
+    func independentCTCChunksRespectTheSameHandover() throws {
+        let rows = [LyricLine(id: "a", timestamp: 1, text: "桥"), LyricLine(id: "b", timestamp: 3, text: "灯")]
+        let windows = KaraokeLineWindowPolicy.windows(in: rows)
+        let a = [LyricSyllable(text: "桥", start: 1, end: 2.75)]
+        let b = [LyricSyllable(text: "灯", start: 3, end: 4)]
+        var overlay = WordLyricsTimingOverlay(tier: .audioDSP, lyricsFingerprint: "x", syllablesByLineID: ["a": a, "b": b])
+        func update(_ text: String, from start: Double, to end: Double, at i: Int) {
+            let value = LyricSyllable(text: text, start: start, end: end)
+            overlay.upgradeTiming(.init(syllables: [value], usedCTC: true, meanTokenLogProb: -1), in: windows[i])
+        }
+        update("灯", from: 2.82, to: 4.15, at: 1)
+        update("桥", from: 1.03, to: 3.05, at: 0)
+        let first = try #require(overlay.applying(to: rows[0]))
+        let second = try #require(overlay.applying(to: rows[1]))
+        let end = try #require(first.endTime)
+        let start = try #require(second.syllables?.first?.start)
+        #expect(end > 2.75 && end <= start)
+        #expect(start < 3 && second.endTime == 4.15)
+        update("灯", from: 2.78, to: 2.88, at: 1)
+        update("风", from: 3, to: 4.5, at: 1)
+        #expect(overlay.applying(to: rows[1]) == second)
+    }
+
     /// Synthesises a clean singing-like mono track with arbitrary per-note start/end,
     /// pitches, vibrato depth and optional background noise.
     static func synthesizeSinging(
@@ -284,7 +458,7 @@ struct WordLyricsAlignmentTests {
                 LyricSyllable(text: "四", start: 13.0, end: 14.0, endTiming: .inferred),
             ]),
         ]
-        let newLines = [
+        var newLines = [
             LyricLine(id: "l1", timestamp: 10, text: "一二", syllables: [
                 LyricSyllable(text: "一", start: 10.0, end: 10.3, endTiming: .explicit),
                 LyricSyllable(text: "二", start: 10.3, end: 11.8, endTiming: .explicit),
@@ -294,6 +468,9 @@ struct WordLyricsAlignmentTests {
                 LyricSyllable(text: "四", start: 12.2, end: 13.9, endTiming: .explicit),
             ]),
         ]
+        newLines[0].timestamp = 10.5
+        newLines[0].endTimestamp = 11.8
+        newLines[1].timestamp = 11.9
         let merged = WordLyricsLiveMergePolicy.merge(
             displayed: oldLines,
             updated: newLines,

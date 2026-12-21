@@ -26,8 +26,8 @@ public enum WordTimingTier: Int, Codable, Comparable, Hashable, Sendable {
 /// from source lyrics so editing, export and native word-timed documents stay untouched.
 public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     /// Bumped whenever the unified alignment algorithm changes incompatibly.
-    /// v4: model-tagged backing vocals are only split off Han-dominant lines (#617).
-    public static let currentEngineVersion = "word-align-v4"
+    /// v6: calibrate phrase entries and releases, and require consistent singer evidence.
+    public static let currentEngineVersion = "word-align-v6"
 
     public var tier: WordTimingTier
     public var engineVersion: String
@@ -37,6 +37,8 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
     public var isPartial: Bool
     /// Optional TTML-equivalent inferred singer roles (`.primary` / `.secondary` / `.group`).
     public var voiceByLineID: [String: LyricVoice]
+    /// Only confirmed vocal entries change the displayed row. The source stays on its original clock.
+    public var startTimeByLineID: [String: TimeInterval]
     /// Optional acoustic vocal-end timestamps enabling 4 s TTML interlude markers on plain LRC.
     public var endTimeByLineID: [String: TimeInterval]
     /// Optional split inline parenthetical backing-vocal sub-lines (`x-bg`).
@@ -53,6 +55,7 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
         syllablesByLineID: [String: [LyricSyllable]],
         isPartial: Bool = false,
         voiceByLineID: [String: LyricVoice] = [:],
+        startTimeByLineID: [String: TimeInterval] = [:],
         endTimeByLineID: [String: TimeInterval] = [:],
         backgroundByLineID: [String: [LyricLine]] = [:],
         leadTextByLineID: [String: String] = [:],
@@ -64,6 +67,7 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
         self.syllablesByLineID = syllablesByLineID
         self.isPartial = isPartial
         self.voiceByLineID = voiceByLineID
+        self.startTimeByLineID = startTimeByLineID
         self.endTimeByLineID = endTimeByLineID
         self.backgroundByLineID = backgroundByLineID
         self.leadTextByLineID = leadTextByLineID
@@ -72,7 +76,7 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case tier, engineVersion, lyricsFingerprint, syllablesByLineID, isPartial
-        case voiceByLineID, endTimeByLineID, backgroundByLineID, leadTextByLineID, leadTranslationByLineID
+        case voiceByLineID, startTimeByLineID, endTimeByLineID, backgroundByLineID, leadTextByLineID, leadTranslationByLineID
     }
 
     public init(from decoder: Decoder) throws {
@@ -83,6 +87,7 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
         syllablesByLineID = try c.decode([String: [LyricSyllable]].self, forKey: .syllablesByLineID)
         isPartial = try c.decodeIfPresent(Bool.self, forKey: .isPartial) ?? false
         voiceByLineID = try c.decodeIfPresent([String: LyricVoice].self, forKey: .voiceByLineID) ?? [:]
+        startTimeByLineID = try c.decodeIfPresent([String: TimeInterval].self, forKey: .startTimeByLineID) ?? [:]
         endTimeByLineID = try c.decodeIfPresent([String: TimeInterval].self, forKey: .endTimeByLineID) ?? [:]
         backgroundByLineID = try c.decodeIfPresent([String: [LyricLine]].self, forKey: .backgroundByLineID) ?? [:]
         leadTextByLineID = try c.decodeIfPresent([String: String].self, forKey: .leadTextByLineID) ?? [:]
@@ -130,6 +135,8 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
         for (lineID, syllables) in newer.syllablesByLineID { combined[lineID] = syllables }
         var voices = voiceByLineID
         for (k, v) in newer.voiceByLineID { voices[k] = v }
+        var starts = startTimeByLineID
+        for (k, v) in newer.startTimeByLineID { starts[k] = v }
         var ends = endTimeByLineID
         for (k, v) in newer.endTimeByLineID { ends[k] = v }
         var bgs = backgroundByLineID
@@ -145,6 +152,7 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
             syllablesByLineID: combined,
             isPartial: newer.isPartial,
             voiceByLineID: voices,
+            startTimeByLineID: starts,
             endTimeByLineID: ends,
             backgroundByLineID: bgs,
             leadTextByLineID: leads,
@@ -180,8 +188,11 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
             manual.text = leadTrans
             timed.manualTranslation = manual
         }
+        if let start = startTimeByLineID[line.id], line.endTime == nil {
+            timed.timestamp = start
+        }
         timed.syllables = aligned
-        if timed.endTime == nil, let inferredEnd = endTimeByLineID[line.id], inferredEnd > timed.timestamp {
+        if line.endTime == nil, let inferredEnd = endTimeByLineID[line.id], inferredEnd > timed.timestamp {
             timed.endTimestamp = inferredEnd
         }
         if !preservesExplicitVoice, timed.voice == .primary, let inferredVoice = voiceByLineID[line.id] {
@@ -195,6 +206,34 @@ public struct WordLyricsTimingOverlay: Equatable, Codable, Sendable {
             timed.romanizationSyllables = projected
         }
         return timed
+    }
+
+    /// A corrected entry is also the preceding row's handover, including for a later CTC pass.
+    public func alignmentWindows(in lines: [LyricLine]) -> [KaraokeLineWindow] {
+        guard !startTimeByLineID.isEmpty else { return KaraokeLineWindowPolicy.windows(in: lines) }
+        var adjusted = lines
+        for i in lines.indices where lines[i].endTime == nil && !lines[i].containsWordLevelContent {
+            if let start = startTimeByLineID[lines[i].id] { adjusted[i].timestamp = start }
+        }
+        return KaraokeLineWindowPolicy.windows(in: adjusted)
+    }
+
+    /// A failed CTC path returns a plain DSP sweep. Keep the richer first pass in that case,
+    /// and when the token stream includes a speaker prefix or a separately timed backing part.
+    public mutating func upgradeTiming(_ outcome: CTCForcedAligner.LineOutcome, in window: KaraokeLineWindow) {
+        let id = window.lineID
+        guard outcome.usedCTC, let prior = syllablesByLineID[id], leadTextByLineID[id] == nil, backgroundByLineID[id] == nil,
+              let first = outcome.syllables.first, let last = outcome.syllables.last,
+              first.start >= max(0, window.start - 0.30), last.start < window.sweepEnd,
+              prior.map(\.text) == outcome.syllables.map(\.text),
+              startTimeByLineID[id].map({ abs(first.start - $0) <= 0.20 }) ?? true else { return }
+        var aligned = outcome.syllables
+        aligned[0].start = max(first.start, window.sweepStart)
+        aligned[aligned.count - 1].end = min(last.end, window.sweepEnd)
+        guard aligned.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.end > $0.start }),
+              zip(aligned, aligned.dropFirst()).allSatisfy({ $0.end <= $1.start }) else { return }
+        syllablesByLineID[id] = aligned
+        if !window.hasExplicitEnd { endTimeByLineID[id] = aligned.last?.end }
     }
 }
 
@@ -620,7 +659,12 @@ public enum WordLyricsLiveMergePolicy {
             }
             // Only freeze the single line currently mid-flight; upcoming lines upgrade immediately.
             if playbackTime >= oldStart + 0.12 && playbackTime < oldEnd - 0.05 {
+                merged[index].timestamp = oldLine.timestamp
+                merged[index].endTimestamp = oldLine.endTimestamp
                 merged[index].syllables = oldSyllables
+                if oldLine.romanization == newLine.romanization {
+                    merged[index].romanizationSyllables = oldLine.romanizationSyllables
+                }
             }
         }
         return merged

@@ -172,16 +172,16 @@ public struct VocalAcousticProfile: Sendable {
         guard frameCount > 4 else {
             return ActiveRegion(start: window.start, end: window.end, peakDB: noiseFloorDB, silenceGaps: [])
         }
+        let isNeural = fftSize == 0
         let searchStart = frameIndex(for: max(0, window.start - 0.18))
-        let searchEnd = frameIndex(for: window.end + 0.06)
+        let searchEnd = frameIndex(for: window.end + (isNeural ? -0.01 : 0.06))
         guard searchEnd > searchStart + 2 else {
             return ActiveRegion(start: window.start, end: window.end, peakDB: noiseFloorDB, silenceGaps: [])
         }
 
         let slice = Array(voiceEnergyDB[searchStart...searchEnd]).sorted()
         let peakDB = slice[min(slice.count - 1, Int(Double(slice.count) * 0.90))]
-        let isNeural = (fftSize == 0)
-        let lineFloorDB = max(noiseFloorDB + 6.0, peakDB - (isNeural ? 24.0 : 18.0))
+        let lineFloorDB = isNeural ? max(noiseFloorDB + 10.0, min(-31.5, peakDB - 24)) : max(noiseFloorDB + 6, peakDB - 18)
         // Neural profiles map pVocalActivity [0,1] linearly to [-45,0] dB, so p=0.25 sits at -33.75 dB.
         let tailFloorDB = isNeural
             ? max(noiseFloorDB + 9.5, peakDB - 33.0)
@@ -222,13 +222,18 @@ public struct VocalAcousticProfile: Sendable {
             }
         }
 
-        let activeStart = max(window.start - 0.18, min(window.end - 0.12, time(for: activeStartFrame)))
+        let activeStart = max(0, window.start - 0.18, min(window.end - 0.12, time(for: activeStartFrame)))
         var activeEnd = max(activeStart + 0.15, min(window.end, time(for: activeEndFrame)))
         if let lastOnset = onsets.last(where: { $0.time >= window.start - 0.15 && $0.time <= window.end - 0.06 && $0.strength >= 0.42 })?.time {
             if isNeural && (window.hasExplicitEnd || rawSpan < 4.0) {
                 activeEnd = max(activeEnd, min(window.end, lastOnset + 0.28))
             } else if !window.hasExplicitEnd && rawSpan >= 4.0 {
-                activeEnd = min(activeEnd, max(activeStart + 0.45, lastOnset + 1.35))
+                // 保留连续的人声拖音。只有低置信的伴奏残响沿用固定尾长。
+                let cap = max(activeStart + 0.45, lastOnset + 1.35)
+                if activeEnd > cap {
+                    let held = isNeural && vocalEnd(startingAt: lastOnset, limit: cap, linePeakDB: peakDB) >= cap
+                    if !held { activeEnd = cap }
+                }
             }
         }
 
@@ -249,6 +254,13 @@ public struct VocalAcousticProfile: Sendable {
                     gapStart = nil
                 }
             }
+        }
+        // 长停顿后紧贴下一行的起音属于下一句，不能拿来补本句尾字。
+        if isNeural, !window.hasExplicitEnd, let gap = gaps.last, gap.upperBound >= window.end - 0.40,
+           gap.upperBound - gap.lowerBound >= 0.55, gap.lowerBound > activeStart + 0.45,
+           voiceEnergyDB[frameIndex(for: gap.lowerBound)...frameIndex(for: gap.upperBound)].min() ?? 0 < -36 {
+            activeEnd = min(activeEnd, gap.lowerBound + 0.04)
+            gaps.removeLast()
         }
         return ActiveRegion(start: activeStart, end: activeEnd, peakDB: peakDB, silenceGaps: gaps)
     }
@@ -748,10 +760,9 @@ public enum AudioWordTimingAligner {
         guard !units.isEmpty else { return nil }
 
         let region = profile.activeRegion(for: window)
-        // Leave 80 ms before a tight line handover so the final syllable completes its sweep cleanly.
-        let effectiveEnd = (window.end - region.start >= 0.55 && region.end > window.end - 0.08)
-            ? max(region.start + 0.22, window.end - 0.08) : region.end
-        let lineOnsets = sliceOnsets(profile.onsets, in: (region.start - 0.12)...max(region.start, region.end - 0.03))
+        let effectiveEnd = min(region.end, window.sweepEnd)
+        let earliest = region.start - 0.12
+        let lineOnsets = sliceOnsets(profile.onsets, in: earliest...max(earliest, effectiveEnd - 0.03))
         let starts = solveStartTimes(
             units: units, activeStart: region.start, activeEnd: effectiveEnd,
             silenceGaps: region.silenceGaps, onsets: lineOnsets
@@ -761,7 +772,7 @@ public enum AudioWordTimingAligner {
         syllables.reserveCapacity(units.count)
         for (index, unit) in units.enumerated() {
             let start = starts[index]
-            let nextStart = index + 1 < starts.count ? starts[index + 1] : max(effectiveEnd, start + 0.10)
+            let nextStart = index + 1 < starts.count ? starts[index + 1] : min(window.end, max(effectiveEnd, start + 0.06))
             let rawEnd = profile.vocalEnd(startingAt: start, limit: nextStart, linePeakDB: region.peakDB)
             let end = max(start + 0.02, min(nextStart, rawEnd))
             syllables.append(LyricSyllable(text: unit.text, start: start, end: end, endTiming: .explicit))
@@ -860,7 +871,7 @@ public enum AudioWordTimingAligner {
             trimmedOnsets = onsets
         }
 
-        // Prefix cumulative strength of real onsets for O(1) skipped-onset penalty queries.
+        // Prefix sums keep skipped-onset costs constant-time after locating the two bounds.
         let onsetTimes = trimmedOnsets.map(\.time)
         var onsetStrengthPrefix = [Double](repeating: 0, count: trimmedOnsets.count + 1)
         for i in 0..<trimmedOnsets.count {
@@ -870,8 +881,8 @@ public enum AudioWordTimingAligner {
             let lo = a + 0.045
             let hi = b - 0.045
             guard hi > lo, !onsetTimes.isEmpty else { return 0 }
-            let startIdx = upperBound(onsetTimes, value: lo)
-            let endIdx = lowerBound(onsetTimes, value: hi)
+            let startIdx = bound(onsetTimes, value: lo, afterEqual: true)
+            let endIdx = bound(onsetTimes, value: hi, afterEqual: false)
             guard endIdx > startIdx else { return 0 }
             return onsetStrengthPrefix[endIdx] - onsetStrengthPrefix[startIdx]
         }
@@ -912,7 +923,8 @@ public enum AudioWordTimingAligner {
         for k in 1..<count {
             let prevUnit = units[k - 1]
             let effWeight = max(0.6, prevUnit.syllableWeight + prevUnit.trailingPauseWeight)
-            let minDur = max(0.055, min(0.095, 0.06 * prevUnit.syllableWeight))
+            // 快句里固定的最短字长可能淘汰整条路径，连带让前面已命中的起音也退回均分。
+            let minDur = min(max(0.025, baseRate * 0.65), max(0.055, min(0.095, 0.06 * prevUnit.syllableWeight)))
             let hasPause = prevUnit.trailingPauseWeight > 0
             let prevOptions = options[k - 1]
             let currOptions = options[k]
@@ -926,7 +938,7 @@ public enum AudioWordTimingAligner {
                 if k == count - 1 {
                     let tailDur = max(0.03, activeEnd - curr.time)
                     let expTail = max(0.14, units[k].syllableWeight * baseRate)
-                    let minTail = min(activeSpan * 0.30, max(0.20, 0.50 * expTail))
+                    let minTail = min(activeSpan * 0.30, max(0.06, min(0.20, baseRate * 0.70), 0.50 * expTail))
                     let ratio = log(tailDur / expTail)
                     let baseTail = ratio < 0 ? 0.85 * huber(ratio, delta: 0.65) : 0.14 * huber(ratio, delta: 1.2)
                     let crushPenalty = tailDur < minTail ? 2.60 * ((minTail - tailDur) / max(0.05, minTail)) : 0
@@ -987,20 +999,18 @@ public enum AudioWordTimingAligner {
 
         // Backtrack lowest-cost complete path.
         var bestCand = -1
-        var bestBeam = -1
         var bestCost = Double.infinity
         for (j, states) in beams[count - 1].enumerated() {
             if let first = states.first, first.cost < bestCost {
                 bestCost = first.cost
                 bestCand = j
-                bestBeam = 0
             }
         }
         guard bestCand >= 0, bestCost.isFinite else { return fallbackTimes }
 
         var times = [TimeInterval](repeating: 0, count: count)
         var candIdx = bestCand
-        var beamIdx = bestBeam
+        var beamIdx = 0
         for k in stride(from: count - 1, through: 0, by: -1) {
             times[k] = options[k][candIdx].time
             let state = beams[k][candIdx][beamIdx]
@@ -1036,22 +1046,12 @@ public enum AudioWordTimingAligner {
         if list.count > limit { list.removeLast() }
     }
 
-    private static func lowerBound(_ sorted: [TimeInterval], value: TimeInterval) -> Int {
+    private static func bound(_ sorted: [TimeInterval], value: TimeInterval, afterEqual: Bool) -> Int {
         var lo = 0
         var hi = sorted.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if sorted[mid] < value { lo = mid + 1 } else { hi = mid }
-        }
-        return lo
-    }
-
-    private static func upperBound(_ sorted: [TimeInterval], value: TimeInterval) -> Int {
-        var lo = 0
-        var hi = sorted.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if sorted[mid] <= value { lo = mid + 1 } else { hi = mid }
+            if sorted[mid] < value || (afterEqual && sorted[mid] == value) { lo = mid + 1 } else { hi = mid }
         }
         return lo
     }

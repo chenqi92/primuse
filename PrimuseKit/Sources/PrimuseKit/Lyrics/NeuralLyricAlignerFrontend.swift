@@ -565,12 +565,28 @@ public enum NeuralLyricAlignerFrontend {
         onsetThreshold: Float = defaultOnsetThreshold,
         minPeakDistanceFrames: Int = defaultMinPeakDistanceFrames
     ) -> VocalAcousticProfile {
+        let adaptive = onsetThreshold == defaultOnsetThreshold && predictions.frameDuration == frameDuration
         let onsets = pickOnsets(
             onsetProbabilities: predictions.onsetProbabilities,
             frameDuration: predictions.frameDuration,
-            threshold: onsetThreshold,
+            threshold: adaptive ? 0.16 : onsetThreshold,
             minDistanceFrames: minPeakDistanceFrames
-        )
+        ).filter { peak in
+            guard adaptive, peak.strength < Double(onsetThreshold) else { return true }
+            // 轻声句的起音峰也会跟着变弱。局部确实有人声、且附近没有强峰时才补回。
+            let f = Int((peak.time / frameDuration).rounded())
+            let activity = predictions.vocalActivityProbabilities
+            guard f >= 6, f + 8 < activity.count, f + 8 < predictions.frameCount else { return false }
+            let vocal = activity[f...(f + 8)].reduce(0, +) / 9
+            guard (0.24...0.68).contains(vocal),
+                  predictions.onsetProbabilities[(f - 6)...(f + 8)].max() ?? 1 < 0.50 else { return false }
+            // 从静音升到强唱时，模型会在同一字前面多报一个很弱的峰。
+            if activity[(f - 6)..<f].reduce(0, +) / 6 < 0.20,
+               predictions.onsetProbabilities[(f + 8)...min(f + 20, predictions.frameCount - 1)].contains(where: { $0 > 0.65 }) {
+                return false
+            }
+            return !predictions.isBackingVocal(at: f)
+        }
         let energyDB = predictions.vocalActivityProbabilities.map { prob -> Float in
             let clamped = min(1.0, max(0.0, prob))
             return profileNoiseFloorDB + profileDynamicRangeDB * clamped
@@ -615,55 +631,151 @@ public enum NeuralLyricAlignerFrontend {
         coveredDuration: TimeInterval? = nil,
         isTruncatedPrefix: Bool = false
     ) -> WordLyricsTimingOverlay {
-        let windows = KaraokeLineWindowPolicy.windows(in: lines)
-        guard isTruncatedPrefix else {
-            let base = AudioWordTimingAligner.align(lines: lines, profile: profile, tier: tier)
-            return LyricAcousticStructureInference.enrich(
-                overlay: base,
-                lines: lines,
-                windows: windows,
-                profile: profile,
-                predictions: predictions
+        let duration = Double(profile.frameCount) * profile.frameDuration
+        let safeLimit = isTruncatedPrefix ? max(0, min(duration, coveredDuration ?? duration) - 0.12) : .infinity
+        var overlay = WordLyricsTimingOverlay(
+            tier: tier, lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
+            syllablesByLineID: [:], isPartial: isTruncatedPrefix
+        )
+        if let predictions, profile.fftSize == 0 {
+            overlay.startTimeByLineID = calibratedStarts(
+                lines: lines, profile: profile, predictions: predictions, safeLimit: safeLimit
             )
         }
-        let rawCovered = coveredDuration ?? (Double(profile.frameCount) * profile.frameDuration)
-        let safeLimit = max(0, rawCovered - 0.12)
-        var byID: [String: [LyricSyllable]] = [:]
+        let windows = overlay.alignmentWindows(in: lines)
         var coveredWindows: [KaraokeLineWindow] = []
-        byID.reserveCapacity(windows.count)
-
-        for window in windows {
+        for var window in windows {
             let line = lines[window.lineIndex]
-            guard line.syllables?.isEmpty ?? true else { continue }
-            guard window.start + 0.30 <= safeLimit else { continue }
-            let clampedWindow = window.end > safeLimit
-                ? KaraokeLineWindow(
-                    lineIndex: window.lineIndex,
-                    lineID: window.lineID,
-                    voice: window.voice,
-                    start: window.start,
-                    end: safeLimit,
-                    hasExplicitEnd: false
-                )
-                : window
-            coveredWindows.append(clampedWindow)
-            if let timed = AudioWordTimingAligner.alignLine(line, window: clampedWindow, profile: profile)?.syllables {
-                byID[line.id] = timed
+            guard !line.containsWordLevelContent, window.start + 0.30 <= safeLimit else { continue }
+            if window.end > safeLimit {
+                window.end = safeLimit
+                window.hasExplicitEnd = false
+            }
+            if let timed = AudioWordTimingAligner.alignLine(line, window: window, profile: profile)?.syllables {
+                overlay.syllablesByLineID[line.id] = timed
+                coveredWindows.append(window)
+            } else {
+                overlay.startTimeByLineID[line.id] = nil
             }
         }
-        let partial = WordLyricsTimingOverlay(
-            tier: tier,
-            lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
-            syllablesByLineID: byID,
-            isPartial: true
-        )
         return LyricAcousticStructureInference.enrich(
-            overlay: partial,
+            overlay: overlay,
             lines: lines,
             windows: coveredWindows,
             profile: profile,
             predictions: predictions
         )
+    }
+
+    /// 行首优先用停顿后的明确起音。连唱没有停顿时，只采信同句重复演唱的节奏证据。
+    private static func calibratedStarts(
+        lines: [LyricLine], profile: VocalAcousticProfile, predictions: TrackPredictions, safeLimit: TimeInterval
+    ) -> [String: TimeInterval] {
+        let activity = predictions.vocalActivityProbabilities
+        guard activity.count == predictions.frameCount, activity.count == profile.frameCount,
+              profile.frameDuration == frameDuration, predictions.frameDuration == frameDuration,
+              !profile.onsets.isEmpty else { return [:] }
+        var starts: [String: TimeInterval] = [:]
+        var repeats: [String: [Phrase]] = [:]
+        var firstCandidate = 0
+        for (index, line) in lines.enumerated() {
+            let label = line.timestamp
+            guard line.isSynchronized, label.isFinite, label >= 0, label + 0.30 <= safeLimit,
+                  line.endTime == nil, !line.containsWordLevelContent, !line.isBackingVocal,
+                  line.background?.isEmpty != false, !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let previous = index > 0 ? lines[index - 1] : nil
+            let next = index + 1 < lines.count ? lines[index + 1] : nil
+            let before = previous.map { label - $0.timestamp } ?? .infinity
+            let after = next.map { $0.timestamp - label } ?? .infinity
+            guard min(before, after) > 0.30 else { continue }
+            let lo = max(label - min(1.20, (before - 0.30) / 2), previous?.endTime ?? 0)
+            let hi = min(label + min(1.20, (after - 0.30) / 2), safeLimit - 0.30)
+            while firstCandidate < profile.onsets.count && profile.onsets[firstCandidate].time < label - 1.20 {
+                firstCandidate += 1
+            }
+            let nearby = profile.onsets[firstCandidate...].prefix { $0.time <= hi }
+            // 若原标签本身有起音，前一个音节的停顿不足以推翻它。
+            let anchored = nearby.contains { abs($0.time - label) <= 0.12 && $0.strength >= 0.40 }
+            var confirmed = anchored
+            for onset in nearby {
+                guard onset.time >= lo, onset.strength >= 0.36 else { continue }
+                let f = profile.frameIndex(for: onset.time)
+                // 标签有时落在第二、三个字上。只有更早的起音前有整段静音，才允许改用它。
+                if anchored {
+                    guard onset.time < label - 0.45, f >= 45,
+                          activity[(f - 45)..<(f - 5)].reduce(0, +) / 40 < 0.10 else { continue }
+                }
+                guard f >= 23, f + 16 < activity.count, !predictions.isBackingVocal(at: f),
+                      activity[(f - 23)..<(f - 5)].reduce(0, +) / 18 < 0.24,
+                      activity[(f + 1)...(f + 16)].reduce(0, +) / 16 >= 0.54 else { continue }
+                // 标签和候选之间不能另有一段人声（后移）或另一处长停顿（前移）。
+                let t = profile.frameIndex(for: label)
+                if t < f - 5, activity[t..<(f - 5)].contains(where: { $0 >= 0.55 }) { continue }
+                if t > f + 16, activity[(f + 8)...t].filter({ $0 < 0.22 }).count >= 12 { continue }
+                confirmed = true
+                if abs(onset.time - label) >= 0.30 { starts[line.id] = onset.time }
+                break
+            }
+            if after >= 1.8, line.text.count >= 5, line.voice == .primary {
+                let end = min(safeLimit, label + min(after - 0.08, 4.5))
+                let peaks = profile.onsets[firstCandidate...].prefix { $0.time < end }.filter {
+                    $0.time >= lo && $0.strength >= 0.40 && !predictions.isBackingVocal(at: profile.frameIndex(for: $0.time))
+                }
+                if peaks.count >= 5 {
+                    repeats[line.text, default: []].append(Phrase(
+                        id: line.id, label: label, latest: hi, peaks: peaks, confirmed: confirmed
+                    ))
+                }
+            }
+        }
+        for phrases in repeats.values where phrases.count > 1 {
+            let templates = Array(phrases.lazy.compactMap(\.rhythm).prefix(3))
+            for phrase in phrases where !phrase.confirmed {
+                if let match = phrase.matchingStart(templates) { starts[phrase.id] = match }
+            }
+        }
+        return starts
+    }
+
+    private struct Phrase {
+        let id: String
+        let label: TimeInterval
+        let latest: TimeInterval
+        let peaks: [SingingOnset]
+        let confirmed: Bool
+
+        /// 用标签附近的强起音作参照。只比较后续的相对间隔，不复制另一遍的绝对时间。
+        var rhythm: [TimeInterval]? {
+            guard let entry = peaks.first(where: { abs($0.time - label) <= 0.10 && $0.strength >= 0.65 }) else { return nil }
+            var offsets: [TimeInterval] = []
+            for peak in peaks where peak.strength >= 0.60 {
+                let delta = peak.time - entry.time
+                if delta >= (offsets.last ?? 0) + 0.17, delta <= 3.5 { offsets.append(delta) }
+            }
+            return offsets.count >= 4 ? offsets : nil
+        }
+
+        func matchingStart(_ templates: some Sequence<[TimeInterval]>) -> TimeInterval? {
+            var candidates = Set<TimeInterval>()
+            for offsets in templates {
+                for entry in peaks where entry.time <= min(latest, label) {
+                    var cursor = peaks.startIndex
+                    var hits = 0
+                    for delta in offsets {
+                        let expected = entry.time + delta
+                        while cursor < peaks.count && peaks[cursor].time < expected - 0.14 { cursor += 1 }
+                        if cursor < peaks.count, peaks[cursor].time <= expected + 0.14 {
+                            hits += 1
+                            cursor += 1
+                        }
+                    }
+                    if hits >= 4, hits * 5 >= offsets.count * 4 { candidates.insert(entry.time) }
+                    if candidates.count > 1 { return nil }
+                }
+            }
+            guard let start = candidates.first, abs(start - label) >= 0.30 else { return nil }
+            return start
+        }
     }
 
     // MARK: - Cached Static Filterbank & Window
@@ -727,4 +839,14 @@ public enum NeuralLyricAlignerFrontend {
         }
         return filters
     }()
+}
+
+extension NeuralLyricAlignerFrontend.TrackPredictions {
+    func isBackingVocal(at frame: Int) -> Bool {
+        guard let voiceFeatures else { return false }
+        let dim = LyricAcousticStructureInference.voiceFeatureDim
+        let offset = frame / 4 * dim + dim - 1
+        guard offset >= dim, offset + dim < voiceFeatures.count else { return false }
+        return voiceFeatures[offset] >= 0.55 && max(voiceFeatures[offset - dim], voiceFeatures[offset + dim]) >= 0.45
+    }
 }

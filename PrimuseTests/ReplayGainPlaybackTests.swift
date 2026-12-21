@@ -654,7 +654,7 @@ final class SplitTrackAllSourcesAndFormatsPlaybackTests: XCTestCase {
         let dtsWavURL = dir.appendingPathComponent("Album-dtscd.wav")
         try wrapInRIFFWaveHeader(payload: dtsRawData, sampleRate: 44_100, channels: 2, bitsPerSample: 16).write(to: dtsWavURL)
         XCTAssertTrue(FFmpegAudioDecoder.dataContainsDTSSync(try Data(contentsOf: dtsWavURL)))
-
+        XCTAssertTrue(WordLyricsAudioLoader.isDTSCarrier(dtsWavURL, format: .wav))
         let mlpURL = dir.appendingPathComponent("Album.mlp")
         try inflateZlib(base64: Self.mlpAlbumZlib).write(to: mlpURL)
         let thdURL = dir.appendingPathComponent("Album.thd")
