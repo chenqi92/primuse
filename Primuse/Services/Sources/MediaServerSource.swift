@@ -5537,7 +5537,7 @@ struct PlexAudioItem: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         librarySectionID = try container.decodeLossyStringIfPresent(forKey: .librarySectionID)
-        ratingKey = try container.decode(String.self, forKey: .ratingKey)
+        ratingKey = try container.decodeLossyString(forKey: .ratingKey)
         title = try container.decode(String.self, forKey: .title)
         // Plex sends this one as a number on some builds and as a numeric
         // string on others, like the view counters below it.

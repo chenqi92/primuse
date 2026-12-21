@@ -288,6 +288,32 @@ private final class FakeCatalogServer: @unchecked Sendable {
     }
 }
 
+final class PlexCatalogDecodingTests: XCTestCase {
+    func testMixedRatingKeysPreserveEveryTrackAndItsIdentity() throws {
+        let data = Data(#"""
+        {"MediaContainer":{"totalSize":3,"Metadata":[
+          {"ratingKey":"0044","title":"First"},
+          {"ratingKey":44,"title":"Second"},
+          {"ratingKey":"track-3","title":"Third"}
+        ]}}
+        """#.utf8)
+        let page = try JSONDecoder().decode(PlexTrackResponse.self, from: data)
+        XCTAssertEqual(page.items.map(\.ratingKey), ["0044", "44", "track-3"])
+        XCTAssertEqual(page.items.map(\.title), ["First", "Second", "Third"])
+    }
+
+    func testMissingOrMalformedRatingKeyStillRejectsThePage() throws {
+        let invalidKeys: [Any?] = [nil, NSNull(), false, 1.5, ["id": 44]]
+        for key in invalidKeys {
+            var second: [String: Any] = ["title": "Second"]
+            second["ratingKey"] = key
+            let tracks = [["ratingKey": "valid", "title": "First"], second]
+            let data = try JSONSerialization.data(withJSONObject: ["MediaContainer": ["Metadata": tracks]])
+            XCTAssertThrowsError(try JSONDecoder().decode(PlexTrackResponse.self, from: data), String(describing: key))
+        }
+    }
+}
+
 final class MediaServerPlaylistDescriptionTests: XCTestCase {
     func testMediaServersImportEditAndClearDescriptions() async throws {
         for kind: MediaServerSource.Kind in [.jellyfin, .emby, .plex] {
