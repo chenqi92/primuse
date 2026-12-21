@@ -242,6 +242,66 @@ extension WatchPlayerStore {
     }
 }
 
+final class HoldProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (requests: 0, returned: 0)
+
+    func record(request: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if request { counts.requests += 1 } else { counts.returned += 1 }
+    }
+
+    var requests: Int { lock.lock(); defer { lock.unlock() }; return counts.requests }
+    var returned: Int { lock.lock(); defer { lock.unlock() }; return counts.returned }
+}
+
+/// A transfer handed over after the refresh task ended keeps one finish-work assertion until every
+/// state still in flight is written. Realtime messages take none, and an expiring activity lets go.
+@MainActor
+func checkHeldDelivery() async {
+    func settle(_ done: () -> Bool) async {
+        for _ in 0..<400 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    let probe = HoldProbe()
+    let delivery = WatchStateDelivery(hold: { body in
+        probe.record(request: true)
+        DispatchQueue.global().async { body(false); probe.record(request: false) }
+    })
+    delivery.begin(holdingProcess: true)
+    delivery.begin()
+    delivery.begin(holdingProcess: true)
+    try? await Task.sleep(for: .milliseconds(50))
+    precondition(probe.requests == 1 && probe.returned == 0 && !delivery.isIdle)
+    delivery.finish()
+    delivery.finish()
+    try? await Task.sleep(for: .milliseconds(50))
+    precondition(probe.returned == 0, "The assertion must outlive every write still in flight")
+    delivery.finish()
+    await settle { probe.returned == 1 }
+    precondition(delivery.isIdle && probe.requests == 1 && probe.returned == 1)
+    delivery.begin()
+    delivery.finish()
+    precondition(probe.requests == 1, "Realtime messages must not take an assertion")
+    let expiring = WatchStateDelivery(hold: { body in
+        probe.record(request: true)
+        DispatchQueue.global().async { body(false); probe.record(request: false) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { body(true) }
+    })
+    expiring.begin(holdingProcess: true)
+    await settle { probe.returned == 2 }
+    precondition(probe.requests == 2 && probe.returned == 2 && !expiring.isIdle)
+    expiring.finish()
+    precondition(expiring.isIdle)
+
+    // Even without an expiration callback, a stalled write must release its assertion.
+    delivery.begin(holdingProcess: true)
+    await settle { probe.returned == 3 }
+    precondition(probe.returned == 3 && !delivery.isIdle)
+    delivery.finish()
+    precondition(delivery.isIdle)
+}
+
 @main struct WatchConnectionSmoke {
     @MainActor
     static func main() async {
@@ -292,6 +352,7 @@ extension WatchPlayerStore {
         WatchPlayerStore().checkPresentation()
         await WatchPlayerStore().checkPriorityDelivery()
         await WatchPlayerStore().checkDelayedPause()
-        print("Watch connection: cold start, active, dimmed, background, recovery, sustained disconnect passed")
+        await checkHeldDelivery()
+        print("Watch connection: cold start, active, dimmed, background, recovery, sustained disconnect, held delivery passed")
     }
 }

@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Foundation
 import PrimuseKit
 
@@ -24,6 +25,25 @@ struct WatchCommand: Sendable {
 struct WatchOutputRoute: Equatable {
     let name: String
     let kind: String
+}
+
+extension WatchSessionBridge {
+    static func readOutputRoute() -> WatchOutputRoute {
+        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else {
+            return WatchOutputRoute(name: "", kind: "")
+        }
+        let kind: String
+        switch port.portType {
+        case .builtInSpeaker, .builtInReceiver: kind = "iphone"
+        case .headphones, .usbAudio, .lineOut: kind = "headphones"
+        case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: kind = "bluetooth"
+        case .airPlay: kind = "airplay"
+        case .carAudio: kind = "car"
+        case .HDMI: kind = "display"
+        default: kind = "other"
+        }
+        return WatchOutputRoute(name: port.portName, kind: kind)
+    }
 }
 
 /// 推给手表的附加状态, 跟着每条状态消息一起走。旧版手表不认这些键, 照常显示。

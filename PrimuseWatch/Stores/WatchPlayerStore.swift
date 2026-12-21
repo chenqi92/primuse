@@ -609,7 +609,7 @@ extension WatchPlayerStore {
             applyLibraryUserInfo(kind: kind, message: message)
             return
         }
-        receivePhoneState(message)
+        receivePhoneState(message, holdsProcess: false)
     }
 
     nonisolated private func applyLibraryUserInfo(kind: String, message: [String: Any]) {
@@ -644,8 +644,8 @@ extension WatchPlayerStore {
         receivePhoneState(applicationContext)
     }
 
-    nonisolated private func receivePhoneState(_ state: [String: Any], checked: Bool = false) {
-        stateDelivery.begin()
+    nonisolated private func receivePhoneState(_ state: [String: Any], checked: Bool = false, holdsProcess: Bool = true) {
+        stateDelivery.begin(holdingProcess: holdsProcess)
         let snap = ContextSnapshot(state)
         let cover = Self.decodeCoverUpdate(state["coverJPEG"] as? Data)
         Task { @MainActor [self] in

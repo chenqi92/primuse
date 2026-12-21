@@ -3,12 +3,55 @@ import os
 
 /// WCSession may clear hasContentPending before the main actor has applied the
 /// message and the App Group write has finished.
+///
+/// A transfer can also reach the delegate after the refresh task was completed,
+/// while the app is still briefly running in the background. watchOS may then
+/// suspend it between the hand-off and the App Group write, and the widget keeps
+/// the previous state until an unrelated later wake. A held delivery keeps a
+/// finish-work assertion until the write is done. Realtime messages arrive while
+/// the app is reachable, usually in the foreground, and are not held.
 struct WatchStateDelivery: Sendable {
-    private let pending = OSAllocatedUnfairLock(initialState: 0)
+    typealias Hold = @Sendable (_ body: @escaping @Sendable (_ expired: Bool) -> Void) -> Void
 
-    func begin() { pending.withLock { $0 += 1 } }
-    func finish() { pending.withLock { $0 -= 1 } }
-    var isIdle: Bool { pending.withLock { $0 == 0 } }
+    private let pending = OSAllocatedUnfairLock(initialState: (count: 0, release: DispatchSemaphore?.none))
+    private let hold: Hold
+
+    init(hold: @escaping Hold = WatchStateDelivery.expiringActivity) {
+        self.hold = hold
+    }
+
+    func begin(holdingProcess: Bool = false) {
+        let release: DispatchSemaphore? = pending.withLock { state in
+            state.count += 1
+            guard holdingProcess, state.release == nil else { return nil }
+            state.release = DispatchSemaphore(value: 0)
+            return state.release
+        }
+        guard let release else { return }
+        // A delayed App Group write must not hold a worker until the system watchdog fires.
+        let deadline = DispatchTime.now() + .milliseconds(400)
+        hold { expired in
+            if expired { release.signal() } else { _ = release.wait(timeout: deadline) }
+        }
+    }
+
+    func finish() {
+        let release: DispatchSemaphore? = pending.withLock { state in
+            state.count -= 1
+            guard state.count == 0 else { return nil }
+            defer { state.release = nil }
+            return state.release
+        }
+        release?.signal()
+    }
+
+    var isIdle: Bool { pending.withLock { $0.count == 0 } }
+
+    static let expiringActivity: Hold = { body in
+        #if os(watchOS)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Apply iPhone playback state", using: body)
+        #endif
+    }
 }
 
 /// A failed activation leaves WCSession in the same state as an activation

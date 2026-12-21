@@ -342,21 +342,31 @@ public struct WatchComplicationDelivery: Sendable {
     }
 
     private var delivered = State(songID: "", isPlaying: false)
-    private var beforeMessage: State?
     private var pending: (state: State, channel: Channel)?
+    private var realtimeMessage: (anchor: TimeInterval, previous: State)?
+    private var queuedStackPause = false
     private var hasPlayed = false
     private var lastTransfer: TimeInterval?
 
     public init() {}
 
+    /// 普通传输可能仍在排队。手表短暂可达时，可以随这次唤醒交付暂停，不必等下一次后台调度。
+    public var needsPauseOnContact: Bool {
+        if let pending { return pending.channel == .smartStack && !pending.state.isPlaying }
+        return queuedStackPause
+    }
+
     public mutating func update(
         _ state: State, isLoading: Bool, realtime: Bool, enabled: Bool,
-        remaining: Int, hasWidget: Bool = false, uptime: TimeInterval, retry: Bool = false
+        remaining: Int, hasWidget: Bool = false, uptime: TimeInterval, messageAnchor: TimeInterval? = nil
     ) -> Action {
-        // 即时通道没有成功回调。仅在最新一次投递失败时撤销该次去重。
-        if retry, let beforeMessage { delivered = beforeMessage }
-        beforeMessage = realtime && !isLoading ? delivered : nil
-        if realtime && !isLoading { delivered = state }
+        if realtime || isLoading || state != delivered || !hasWidget || enabled { queuedStackPause = false }
+        if realtime && !isLoading {
+            realtimeMessage = (messageAnchor ?? uptime, delivered)
+            delivered = state
+        } else if isLoading || state != delivered {
+            realtimeMessage = nil
+        }
         // 手机冷启动时恢复的暂停曲目只写 applicationContext。
         if !isLoading && state.isPlaying { hasPlayed = true }
         guard !realtime, !isLoading, hasPlayed, state != delivered,
@@ -374,15 +384,26 @@ public struct WatchComplicationDelivery: Sendable {
         return .schedule(.seconds(delay))
     }
 
+    /// 同状态的后台封面补发保留回退机会。连续暂停、播放、再暂停时只认最后一次即时消息。
+    public mutating func messageFailed(anchor: TimeInterval) -> Bool {
+        guard let sent = realtimeMessage, sent.anchor == anchor else { return false }
+        realtimeMessage = nil
+        delivered = sent.previous
+        return true
+    }
+
+    /// 只有实际发出即时消息才取消待发状态，不能仅凭此刻可达就丢掉它。
     public mutating func take(
-        _ current: State, isLoading: Bool, reachable: Bool, enabled: Bool,
+        _ current: State, isLoading: Bool, enabled: Bool,
         remaining: Int, hasWidget: Bool = false, uptime: TimeInterval
     ) -> Channel? {
         defer { pending = nil }
-        guard let pending, pending.state == current, !isLoading, !reachable,
+        guard let pending, pending.state == current, !isLoading,
               let channel = Channel(enabled: enabled, remaining: remaining, hasWidget: hasWidget),
               pending.channel == channel || channel == .priority else { return nil }
         delivered = current
+        realtimeMessage = nil
+        queuedStackPause = channel == .smartStack && !current.isPlaying
         lastTransfer = uptime
         return channel
     }

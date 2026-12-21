@@ -61,6 +61,7 @@ final class WatchSessionBridge: NSObject {
     private var cachedLyricsHasBackground = false
     private var lyricsLoadTask: Task<Void, Never>?
     private var stateTickerTask: Task<Void, Never>?
+    private var transportObservationArmed = false
 
     private override init() {
         if WCSession.isSupported() {
@@ -178,6 +179,7 @@ final class WatchSessionBridge: NSObject {
         // 状态与队列独立去重。暂停时挂起，恢复后立即补发变化。
         stateTickerTask = Task { [weak self] in
             while !Task.isCancelled {
+                self?.observeTransportChange()
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled, let self else { return }
                 guard let player = self.player else { continue }
@@ -244,6 +246,21 @@ final class WatchSessionBridge: NSObject {
             }
         }
         for await _ in wakeUps { break }
+    }
+
+    /// 播放中的暂停、换歌当场推送，不等下一拍: 本机暂停后音频约 0.35 秒停下，之后 iPhone 随时可能被挂起，
+    /// 0.25 秒合并后的那条表盘传输要在这之前交给系统。同一时刻只挂一个观察，触发后由下一拍重新挂上。
+    private func observeTransportChange() {
+        guard !transportObservationArmed, let player else { return }
+        transportObservationArmed = true
+        withObservationTracking {
+            _ = (player.isPlaying, player.isLoading, player.currentSong?.id)
+        } onChange: {
+            Task { @MainActor in
+                WatchSessionBridge.shared.transportObservationArmed = false
+                WatchSessionBridge.shared.pushIfMeaningfulChange()
+            }
+        }
     }
 
     /// 检查"meaningful state" 是否变了 (排除 currentTime 这种自然流逝的字段)。
@@ -405,7 +422,7 @@ final class WatchSessionBridge: NSObject {
                                          realtime: realtime, enabled: enabled,
                                          remaining: enabled ? session.remainingComplicationUserInfoTransfers : 0,
                                          hasWidget: !realtime && !enabled && session.receivedApplicationContext["hasNowPlayingWidget"] as? Bool == true,
-                                         uptime: ProcessInfo.processInfo.systemUptime, retry: retry)
+                                         uptime: ProcessInfo.processInfo.systemUptime, messageAnchor: anchor)
         latestState = payload
         if realtime {
             session.sendMessage(payload, replyHandler: nil, errorHandler: Self.failureHandler(anchor))
@@ -432,7 +449,7 @@ final class WatchSessionBridge: NSObject {
               session.isWatchAppInstalled, let player else { return }
         let state = WatchComplicationDelivery.State(songID: player.currentSong?.id ?? "", isPlaying: player.isPlaying)
         guard let channel = complication.take(
-            state, isLoading: player.isLoading, reachable: session.isReachable,
+            state, isLoading: player.isLoading,
             enabled: session.isComplicationEnabled, remaining: session.remainingComplicationUserInfoTransfers,
             hasWidget: session.receivedApplicationContext["hasNowPlayingWidget"] as? Bool == true,
             uptime: ProcessInfo.processInfo.systemUptime
@@ -454,12 +471,12 @@ final class WatchSessionBridge: NSObject {
         }
     }
 
-    // WCSession 在后台调用。只为最新快照回退，避免旧消息的失败回调倒灌过时状态。
+    // WCSession 在后台调用。之后同一状态的推送可能已按这条去重，撤回假定后补发最新快照，不倒灌失败的旧消息。
     nonisolated private static func failureHandler(_ anchor: TimeInterval) -> @Sendable (Error) -> Void {
         { error in
             Task { @MainActor in
                 plog("⌚️ sendMessage failed: \(error.localizedDescription)")
-                guard shared.latestState["currentTimeAnchor"] as? TimeInterval == anchor else { return }
+                guard shared.complication.messageFailed(anchor: anchor) else { return }
                 shared.deliver(shared.latestState, retry: true)
             }
         }
@@ -644,23 +661,6 @@ final class WatchSessionBridge: NSObject {
         guard let player, !player.isLiveRadio, !player.currentItemIsSpokenWord else { return }
         if mode == .shuffle, player.queueCount < 2 { return }
         player.applyPlaybackOrderMode(mode)
-    }
-
-    private static func readOutputRoute() -> WatchOutputRoute {
-        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else {
-            return WatchOutputRoute(name: "", kind: "")
-        }
-        let kind: String
-        switch port.portType {
-        case .builtInSpeaker, .builtInReceiver: kind = "iphone"
-        case .headphones, .usbAudio, .lineOut: kind = "headphones"
-        case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: kind = "bluetooth"
-        case .airPlay: kind = "airplay"
-        case .carAudio: kind = "car"
-        case .HDMI: kind = "display"
-        default: kind = "other"
-        }
-        return WatchOutputRoute(name: port.portName, kind: kind)
     }
 
     /// 当前这句之后的下一句(手表歌词面板里淡显在下面)。
@@ -851,7 +851,7 @@ extension WatchSessionBridge: WCSessionDelegate {
             }
             let last = Self.shared.latestState["currentTimeAnchor"] as? TimeInterval ?? 0
             let stale = Date().timeIntervalSince1970 - last > 4
-            Self.shared.pushIfMeaningfulChange(force: session.isReachable && stale)
+            Self.shared.pushIfMeaningfulChange(force: session.isReachable && (stale || Self.shared.complication.needsPauseOnContact))
             Self.shared.pushLibraryDigest()
         }
     }
