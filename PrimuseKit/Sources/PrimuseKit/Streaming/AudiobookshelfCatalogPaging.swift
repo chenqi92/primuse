@@ -32,7 +32,7 @@ public enum AudiobookshelfCatalogPaging {
     }
 
     public static func totalItems(_ libraryItemCounts: [Int]) -> Int {
-        libraryItemCounts.reduce(0) { $0 + max(0, $1) }
+        libraryItemCounts.reduce(0) { $0 + min(max(0, $1), Int.max - $0) }
     }
 
     /// 偏移越过最后一个库的末尾时为 nil。空库直接跳过。
@@ -41,8 +41,8 @@ public enum AudiobookshelfCatalogPaging {
         var start = 0
         for (index, rawCount) in libraryItemCounts.enumerated() {
             let count = max(0, rawCount)
-            if offset < start + count {
-                let local = offset - start
+            let local = offset - start
+            if local < count {
                 return Position(libraryIndex: index, localOffset: local, remainingInLibrary: count - local)
             }
             start += count
@@ -84,7 +84,7 @@ public enum AudiobookshelfCatalogPaging {
         var taken = 0
         for reported in reportedSongCounts.prefix(available) {
             let weight = reported.map { max(0, $0) } ?? target
-            if taken > 0, songs + weight > target { break }
+            if taken > 0, weight > target - songs { break }
             songs += weight
             taken += 1
             if songs >= target { break }
@@ -94,8 +94,8 @@ public enum AudiobookshelfCatalogPaging {
 
     /// 取了 `itemCount` 条之后的下一页偏移;走到最后一个库的末尾为 nil。
     public static func nextOffset(after offset: Int, itemCount: Int, totalItems: Int) -> Int? {
-        let next = offset + max(0, itemCount)
-        return next >= totalItems ? nil : next
+        let (next, overflow) = offset.addingReportingOverflow(max(0, itemCount))
+        return overflow || next >= totalItems ? nil : next
     }
 
     /// 一个库在修订号里的样子:条目数和最新入库的那一条。
@@ -117,7 +117,8 @@ public enum AudiobookshelfCatalogPaging {
     /// 「漂移」、永远删不掉东西;增删书或节目会改条目数或最新的那一条,那一轮只增改不删。
     public static func revision(_ libraries: [LibraryMarker]) -> String {
         let parts = libraries.sorted { $0.id < $1.id }.map { library -> String in
-            let stamp = library.newestAddedAt.map { String(Int64(($0.timeIntervalSince1970 * 1_000).rounded())) } ?? "-"
+            let stamp = library.newestAddedAt.flatMap { Int64(exactly: ($0.timeIntervalSince1970 * 1_000).rounded()) }
+                .map(String.init) ?? "-"
             return "\(library.id)=\(library.itemCount)@\(library.newestItemID ?? "-"):\(stamp)"
         }
         return (["abs-catalog-v1"] + parts).joined(separator: "|")

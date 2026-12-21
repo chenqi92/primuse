@@ -26,6 +26,45 @@ public struct AudiobookshelfCatalogBlock: Sendable {
 }
 
 extension AudiobookshelfCatalogItem {
+    /// 书按文件 ino、播客按单集 id 生成歌曲。缺一轨会改变后续章节的起点，重复键也无法唯一映射进度。
+    static func catalogMedia(_ media: [String: Any], type: MediaType, expected: Int?) -> (
+        files: [AudiobookshelfAudioFile], episodes: [AudiobookshelfEpisode], complete: Bool, reported: Int?
+    ) {
+        let raw = media[type == .book ? "audioFiles" : "episodes"]
+        let reported = expected ?? (type == .book ? absInt(media["numAudioFiles"]) : nil)
+        // 精简行的零首可以直接跳过；实际给了坏行时，不能让零首绕过详情补取。
+        let incomplete = (files: [AudiobookshelfAudioFile](), episodes: [AudiobookshelfEpisode](),
+                          complete: false, reported: raw is [Any] && reported == 0 ? nil : reported)
+        guard let rows = raw as? [[String: Any]] else { return incomplete }
+        var seen = Set<String>()
+        switch type {
+        case .book:
+            var files: [AudiobookshelfAudioFile] = []
+            for row in rows where row["exclude"] as? Bool != true {
+                guard let file = AudiobookshelfAudioFile(json: row), seen.insert(file.ino).inserted else { return incomplete }
+                files.append(file)
+            }
+            guard files.count >= (expected ?? 0) else { return incomplete }
+            return (AudiobookshelfTrackOrder.ordered(files), [], true, reported)
+        case .podcast:
+            // 单集的时间轴彼此独立。清单不完整也要允许已入库的其他单集按 ID 找到音频。
+            var episodes: [AudiobookshelfEpisode] = []
+            var ambiguous = Set<String>()
+            for row in rows {
+                guard let episode = AudiobookshelfEpisode(json: row) else { continue }
+                guard seen.insert(episode.id).inserted else { ambiguous.insert(episode.id); continue }
+                episodes.append(episode)
+            }
+            if !ambiguous.isEmpty { episodes.removeAll { ambiguous.contains($0.id) } }
+            episodes.sort { lhs, rhs in
+                if let l = lhs.publishedAt, let r = rhs.publishedAt, l != r { return l < r }
+                return lhs.index < rhs.index
+            }
+            let complete = episodes.count == rows.count && episodes.count >= (expected ?? 0)
+            return ([], episodes, complete, complete ? reported : incomplete.reported)
+        }
+    }
+
     public func episodeIndex(forProgressCount count: Int) -> [String: Int]? {
         guard mediaType == .podcast, count > 1 else { return nil }
         return Dictionary(episodes.indices.lazy.map { (episodes[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -106,23 +145,35 @@ extension AudiobookshelfServiceClient {
         return count
     }
 
-    /// 展开结果有时不再带 numEpisodes。保留本页清单里的数量，避免把缺集当成服务端删除。
+    typealias ExpectedMedia = (type: AudiobookshelfCatalogItem.MediaType, minimum: Int)
+
+    /// 展开结果有时不再带 numTracks 或 numEpisodes。旧版的 numAudioFiles 包含排除项，不能当作可播放轨数。
     public func expandedCatalogItems(for rows: [AudiobookshelfCatalogItem]) async throws
         -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
-        let pending = rows.filter(\.needsExpandedFetch)
-        var expected: [String: Int] = [:]
-        for item in pending where item.mediaType == .podcast {
-            expected[item.id] = max(item.reportedAudioFileCount ?? 0, item.episodes.count)
+        var ids: [String] = []
+        var seen = Set<String>()
+        var expected: [String: ExpectedMedia] = [:]
+        for item in rows where item.needsExpandedFetch {
+            if seen.insert(item.id).inserted { ids.append(item.id) }
+            if item.mediaType == .podcast || item.reportedPlayableCount != nil {
+                let minimum = max(item.reportedPlayableCount ?? 0, item.episodes.count, expected[item.id]?.minimum ?? 0)
+                expected[item.id] = (item.mediaType, minimum)
+            }
         }
-        return try await expandedCatalogItems(ids: pending.map(\.id), expectedEpisodes: expected)
+        return try await expandedCatalogItems(ids: ids, expected: expected)
     }
 
     /// 精简行换成完整形态(批量接口每批 50 个,不支持时逐条)。一条都没取回来、又有错误时抛那个错误;
     /// 部分没取回来时 `missingCount` 是没取回来的条数。
     public func expandedCatalogItems(ids: [String], expectedEpisodes: [String: Int] = [:]) async throws
         -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
+        try await expandedCatalogItems(ids: ids, expected: expectedEpisodes.mapValues { (.podcast, $0) })
+    }
+
+    private func expandedCatalogItems(ids: [String], expected: [String: ExpectedMedia]) async throws
+        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
         guard !ids.isEmpty else { return ([:], 0) }
-        let outcome = try await expandedItems(ids: ids, expectedEpisodes: expectedEpisodes)
+        let outcome = try await expandedItems(ids: ids, expected: expected)
         if outcome.items.isEmpty, let error = outcome.lastError { throw error }
         let missing = ids.reduce(into: 0) { count, id in
             if outcome.items[id] == nil { count += 1 }

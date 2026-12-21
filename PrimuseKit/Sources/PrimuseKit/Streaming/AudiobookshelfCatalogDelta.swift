@@ -237,7 +237,7 @@ extension AudiobookshelfServiceClient {
                 try Task.checkCancellation()
                 let block = try await libraryItemBlock(libraryID: library.id, blockIndex: page, blockSize: blockSize)
                 guard let total = block.total else { throw AudiobookshelfDeltaError.needsFullWalk }
-                guard total >= received, expected == nil || total == expected,
+                guard total >= received, total <= Int.max - itemCount, expected == nil || total == expected,
                       block.rows.count == min(blockSize, total - received) else {
                     throw AudiobookshelfDeltaError.unstableListing
                 }

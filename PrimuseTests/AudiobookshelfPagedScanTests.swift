@@ -159,6 +159,44 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(paths.first?.contains("/last-book/") == true)
     }
 
+    func testDuplicateAcrossListBlocksKeepsRawOffsetsAndExpandsEachBookOnce() async throws {
+        let items = ["A", "B", "B", "C", "D", "E"].map { FakeAudiobookshelfServer.Item(id: $0, tracks: 1) }
+        await server.addLibrary(id: "books", name: "Books", mediaType: "book", items: items)
+        let rig = try makeRig("abs-block-overlap")
+        let first = try await rig.connector.songCatalogPage(from: "/", offset: 0)
+        let middle = try await rig.connector.songCatalogPage(from: "/", offset: XCTUnwrap(first.nextOffset))
+        let last = try await rig.connector.songCatalogPage(from: "/", offset: XCTUnwrap(middle.nextOffset))
+        XCTAssertEqual(first.itemIDs + middle.itemIDs + last.itemIDs, items.map(\.id))
+        XCTAssertEqual(middle.nextOffset, 5)
+        XCTAssertTrue(middle.withholdsRemovals)
+        XCTAssertNil(last.nextOffset)
+        let songs = first.songs + middle.songs + last.songs
+        XCTAssertEqual(songs.count, 5)
+        XCTAssertEqual(Set(songs.map(\.song.id)).count, 5)
+        let batches = await server.expandedBatches
+        XCTAssertEqual(batches, [["A"], ["B", "C", "D"], ["E"]])
+    }
+
+    func testRepeatedBookAcrossScanPagesDefersRemovalUntilStableWalk() async throws {
+        let items = ["A", "B", "C", "D", "E", "F", "G"].map { FakeAudiobookshelfServer.Item(id: $0, tracks: 1) }
+        await server.addLibrary(id: "books", name: "Books", mediaType: "book", items: items)
+        let rig = try makeRig("abs-page-overlap")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 7)
+        // 第二页以 E 结束，第三页又从 E 开始；F 暂时不可见。
+        await server.replace("F", with: .init(id: "E", tracks: 1))
+        try await runScan(rig, mode: .deep)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        let previous = AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: "F", kind: .file(ino: "F-0"))
+        XCTAssertNotNil(rig.library.song(id: previous))
+        XCTAssertEqual(songCount(rig), 7)
+        await server.replace("E", with: .init(id: "H", tracks: 1))
+        try await runScan(rig, mode: .deep)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertNil(rig.library.song(id: previous))
+        XCTAssertEqual(songCount(rig), 7)
+    }
+
     func testAnInterruptedWalkResumesFromTheStagedPage() async throws {
         await seedServer()
         let rig = try makeRig("abs-resume")

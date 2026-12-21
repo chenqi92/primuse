@@ -103,21 +103,21 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         let libraryIndex = placed.position.libraryIndex
         let library = layout.libraries[libraryIndex]
         let remaining = max(0, layout.itemCounts[libraryIndex] - placed.position.localOffset)
-        var seen = Set<String>()
-        let rows = placed.rows.filter { seen.insert($0.id).inserted }
-        // 同一页里出现重复的条目:服务端这段顺序不稳,按漂移处理。
-        if rows.count != placed.rows.count { libraryMoved = true }
-        guard !rows.isEmpty, remaining > 0 else {
+        guard !placed.rows.isEmpty, remaining > 0 else {
             // 布局说这里还有条目,服务端却列不出来(刚删掉):回到循环顶重定布局,保留已暂存的页。
             throw PagedSongCatalogError.snapshotChangedDuringPagination
         }
         let take = AudiobookshelfCatalogPaging.expansionCount(
-            rows: rows[...],
+            rows: placed.rows[...],
             isFirstPage: offset == 0,
             songTarget: catalogPaging.pageSongTarget,
-            maximumItems: min(rows.count, remaining, widest)
+            maximumItems: min(remaining, widest)
         )
-        let chosen = Array(rows.prefix(take))
+        // 偏移和暂存校验都按服务端的原始行数算。只对本页要展开的条目去重，避免把下一页的书提前读进来。
+        let window = placed.rows.prefix(take)
+        var seen = Set<String>()
+        let chosen = window.filter { seen.insert($0.id).inserted }
+        if chosen.count != window.count { libraryMoved = true }
         let expansion = try await client.expandedCatalogItems(for: chosen)
         var songs: [ConnectorScannedSong] = []
         for row in chosen {
@@ -128,13 +128,13 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
             songs.append(contentsOf: scannedSongs(for: item, in: library, signature: row.catalogSignature(in: library)))
         }
         let nextOffset = AudiobookshelfCatalogPaging.nextOffset(
-            after: offset, itemCount: chosen.count, totalItems: AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
+            after: offset, itemCount: window.count, totalItems: AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
         )
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog("📚 abs page lib=\(library.id.prefix(8)) start=\(placed.position.localOffset) items=\(chosen.count) songs=\(songs.count) unread=\(expansion.missingCount) moved=\(libraryMoved) next=\(nextOffset.map(String.init) ?? "end") ms=\(elapsed)")
         return PagedSongCatalogPage(
             songs: songs,
-            itemIDs: chosen.map(\.id),
+            itemIDs: window.map(\.id),
             nextOffset: nextOffset,
             withholdsRemovals: libraryMoved || expansion.missingCount > 0
         )

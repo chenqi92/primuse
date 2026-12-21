@@ -260,6 +260,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     public let mediaIsComplete: Bool
     /// 精简形态里报的音频文件数,用来判断是不是真的没有文件。
     public let reportedAudioFileCount: Int?
+    let reportedPlayableCount: Int?
     /// 条目文件夹里登记过的全部文件,找音频旁边的文字稿用。
     public let libraryFiles: [AudiobookshelfLibraryFile]
     /// 这份 JSON 里有没有 `libraryFiles`。精简形态没有,这时看不出旁边有没有文字稿。
@@ -274,9 +275,8 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.id = id
         self.libraryID = absNonemptyString(json["libraryId"]) ?? ""
         let declared = absNonemptyString(json["mediaType"])?.lowercased()
-        let episodeRows = media["episodes"] as? [[String: Any]]
         let episodeCount = absInt(media["numEpisodes"])
-        self.mediaType = declared == "podcast" || (declared == nil && (episodeRows != nil || episodeCount != nil)) ? .podcast : .book
+        self.mediaType = declared == "podcast" || (declared == nil && (media["episodes"] is [Any] || episodeCount != nil)) ? .podcast : .book
         self.title = absNonemptyString(metadata["title"]) ?? id
         self.subtitle = absNonemptyString(metadata["subtitle"])
         self.description = absNonemptyString(metadata["description"]) ?? absNonemptyString(metadata["descriptionPlain"])
@@ -300,35 +300,25 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.updatedAt = absDate(json["updatedAt"]) ?? absDate(media["updatedAt"])
         self.hasCover = absNonemptyString(media["coverPath"]) != nil
         self.duration = absDouble(media["duration"]) ?? 0
-        let files = (media["audioFiles"] as? [[String: Any]])?.compactMap(AudiobookshelfAudioFile.init(json:)) ?? []
-        self.audioFiles = AudiobookshelfTrackOrder.ordered(files.filter { !$0.excluded })
+        self.reportedPlayableCount = mediaType == .book ? absInt(media["numTracks"]) : episodeCount
+        let listing = Self.catalogMedia(media, type: mediaType, expected: reportedPlayableCount)
+        self.audioFiles = listing.files
+        self.episodes = listing.episodes
+        self.mediaIsComplete = listing.complete
+        self.reportedAudioFileCount = listing.reported
         self.chapters = (media["chapters"] as? [[String: Any]])?
             .compactMap(AudiobookshelfChapter.init(json:))
             .sorted { $0.start < $1.start } ?? []
-        self.episodes = episodeRows?
-            .compactMap(AudiobookshelfEpisode.init(json:))
-            .sorted { lhs, rhs in
-                if let l = lhs.publishedAt, let r = rhs.publishedAt, l != r { return l < r }
-                return lhs.index < rhs.index
-            } ?? []
         let listedFiles = json["libraryFiles"] as? [[String: Any]]
         self.listsLibraryFiles = listedFiles != nil
         self.libraryFiles = listedFiles?.compactMap(AudiobookshelfLibraryFile.init(json:)) ?? []
         self.isSingleFileItem = (json["isFile"] as? Bool) ?? false
-        switch self.mediaType {
-        case .book:
-            self.mediaIsComplete = media["audioFiles"] is [[String: Any]]
-            self.reportedAudioFileCount = absInt(media["numTracks"]) ?? absInt(media["numAudioFiles"])
-        case .podcast:
-            self.mediaIsComplete = episodeRows?.count == episodes.count && (episodeCount ?? 0) <= episodes.count
-            self.reportedAudioFileCount = episodeCount
-        }
     }
 
     /// 是不是精简形态里报了文件、展开形态却还没拿到。
     public var needsExpandedFetch: Bool {
         guard !mediaIsComplete else { return false }
-        return (reportedAudioFileCount ?? 1) > 0
+        return reportedAudioFileCount != 0
     }
 
     /// 书里各文件在整本书时间轴上的起点,按服务端的文件顺序累加。
@@ -396,6 +386,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     }
 
     public func makeSongs(sourceID: String) -> [Song] {
+        guard mediaIsComplete else { return [] }
         switch mediaType {
         case .book: return bookSongs(sourceID: sourceID)
         case .podcast: return episodeSongs(sourceID: sourceID)
@@ -834,8 +825,11 @@ public actor AudiobookshelfServiceClient {
               let list = dictionary["libraries"] as? [[String: Any]] else {
             throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.responseNotJSON"))
         }
-        return list.compactMap(AudiobookshelfLibrary.init(json:))
-            .sorted { $0.displayOrder < $1.displayOrder }
+        let libraries = list.compactMap(AudiobookshelfLibrary.init(json:))
+        guard libraries.count == list.count, Set(libraries.map(\.id)).count == libraries.count else {
+            throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
+        }
+        return libraries.sorted { $0.displayOrder < $1.displayOrder }
     }
 
     /// 一页条目。列表给的是完整条目时直接用;只给了精简 media 的,逐条取展开形态。
@@ -874,11 +868,11 @@ public actor AudiobookshelfServiceClient {
     }
 
     /// 批量缺失的条目限并发补取，鉴权失败和取消立即终止。
-    func expandedItems(ids: [String], expectedEpisodes: [String: Int]) async throws -> ExpansionOutcome {
+    func expandedItems(ids: [String], expected: [String: ExpectedMedia]) async throws -> ExpansionOutcome {
         func complete(_ item: AudiobookshelfCatalogItem) -> Bool {
             guard !item.needsExpandedFetch else { return false }
-            guard let expected = expectedEpisodes[item.id] else { return true }
-            return item.mediaType == .podcast && item.episodes.count >= expected
+            guard let listing = expected[item.id] else { return true }
+            return item.mediaType == listing.type && (item.reportedSongCount ?? 0) >= listing.minimum
         }
         var outcome = ExpansionOutcome()
         var remaining = ids
@@ -890,8 +884,10 @@ public actor AudiobookshelfServiceClient {
                 let end = min(start + Self.expandedBatchSize, ids.count)
                 let chunk = Array(ids[start..<end])
                 do {
-                    for item in try await batchItems(ids: chunk) where chunk.contains(item.id) && complete(item) {
-                        outcome.items[item.id] = item
+                    var seen = Set<String>()
+                    for item in try await batchItems(ids: chunk) where chunk.contains(item.id) {
+                        // 同一条目的多个版本不能按返回顺序选一个，交给单条接口确认。
+                        outcome.items[item.id] = seen.insert(item.id).inserted && complete(item) ? item : nil
                     }
                     missed += chunk.filter { outcome.items[$0] == nil }
                 } catch {
@@ -1543,7 +1539,7 @@ func absNonemptyString(_ value: Any?) -> String? {
 /// ino 在不同版本里是字符串或数字。
 func absIDString(_ value: Any?) -> String? {
     if let string = absNonemptyString(value) { return string }
-    if let number = value as? NSNumber { return number.stringValue }
+    if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }
     return nil
 }
 
@@ -1573,7 +1569,8 @@ func absDouble(_ value: Any?) -> Double? {
 /// 服务端的时间全是毫秒时间戳;顺便认 ISO 字符串。
 func absDate(_ value: Any?) -> Date? {
     if let milliseconds = absDouble(value), milliseconds > 0 {
-        return Date(timeIntervalSince1970: milliseconds > 10_000_000_000 ? milliseconds / 1_000 : milliseconds)
+        let date = Date(timeIntervalSince1970: milliseconds > 10_000_000_000 ? milliseconds / 1_000 : milliseconds)
+        return Int64(exactly: (date.timeIntervalSince1970 * 1_000).rounded()) == nil ? nil : date
     }
     guard let string = absNonemptyString(value) else { return nil }
     let fractional = ISO8601DateFormatter()

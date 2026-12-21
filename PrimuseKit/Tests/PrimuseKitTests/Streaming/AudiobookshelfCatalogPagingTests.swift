@@ -57,6 +57,23 @@ struct AudiobookshelfCatalogPagingTests {
                                  songTarget: 2_000, maximumItems: 500) == 0)
     }
 
+    @Test("异常的远端计数和时间戳不能使页宽、偏移或修订号溢出")
+    func extremeCatalogNumbers() throws {
+        let odd = try #require(AudiobookshelfCatalogItem(json: [
+            "id": "odd", "addedAt": "1e20", "updatedAt": 1e30,
+            "media": ["numTracks": String(Int.max)],
+        ]))
+        #expect(Paging.itemCount(reportedSongCounts: [1, odd.reportedSongCount], isFirstPage: false,
+                                 songTarget: 2_000, maximumItems: 2) == 1)
+        #expect(Paging.totalItems([1, Int.max]) == Int.max)
+        #expect(Paging.position(of: 2, libraryItemCounts: [1, Int.max])?.localOffset == 1)
+        #expect(Paging.nextOffset(after: Int.max - 1, itemCount: 2, totalItems: Int.max) == nil)
+        #expect(odd.updatedAt == nil && odd.addedAt == nil)
+        let marker = Paging.LibraryMarker(id: "b", itemCount: 1, newestItemID: odd.id,
+                                          newestAddedAt: Date(timeIntervalSince1970: 1e20))
+        #expect(Paging.revision([marker]) == "abs-catalog-v1|b=1@odd:-")
+    }
+
     @Test("The next offset ends exactly at the last item")
     func nextOffsets() {
         #expect(Paging.nextOffset(after: 0, itemCount: 1, totalItems: 5) == 1)
@@ -318,6 +335,121 @@ struct AudiobookshelfCatalogPagingTests {
         #expect(result.missingCount == 1)
         let empty = try await client.expandedCatalogItems(ids: [])
         #expect(empty.items.isEmpty && empty.missingCount == 0)
+    }
+
+    @Test("缺失或重复的歌曲标识不能产生重号歌曲或错位章节")
+    func invalidTrackIdentities() throws {
+        let invalid: [[String: Any]] = [
+            ["audioFiles": [["ino": 7], ["ino": " 7 "]]],
+            ["audioFiles": [["duration": 10], ["ino": 8]]],
+            ["audioFiles": [["ino": true]], "numTracks": 0],
+            ["audioFiles": [["ino": "a"]], "numTracks": 2],
+            ["episodes": [["id": "ep", "audioFile": ["ino": 7]], ["id": " ep ", "audioFile": ["ino": 8]]]],
+            ["episodes": [["audioFile": ["ino": 7]]], "numEpisodes": 0],
+        ]
+        for media in invalid {
+            let item = try #require(AudiobookshelfCatalogItem(json: ["id": "item", "media": media]))
+            #expect(item.needsExpandedFetch)
+            #expect(item.makeSongs(sourceID: "src").isEmpty)
+            #expect(item.reportedSongCount != 0)
+        }
+        let sharedFile: [[String: Any]] = ["ep1", "ep2"].map { ["id": $0, "audioFile": ["ino": 7]] }
+        let show = try #require(AudiobookshelfCatalogItem(json: ["id": "show", "media": ["episodes": sharedFile]]))
+        #expect(Set(show.makeSongs(sourceID: "src").map(\.id)).count == 2)
+        let broken = sharedFile + [["id": "ep2", "audioFile": ["ino": 8]], ["id": "ep3"]]
+        let partial = try #require(AudiobookshelfCatalogItem(json: ["id": "show", "media": ["episodes": broken]]))
+        #expect(partial.needsExpandedFetch && partial.makeSongs(sourceID: "src").isEmpty)
+        #expect(partial.audioFile(for: .episode(id: "ep1"))?.ino == "7")
+        #expect(partial.audioFile(for: .episode(id: "ep2")) == nil)
+    }
+
+    @Test("批量详情少轨时单独复核，仍重号则保留未读标记", arguments: [true, false])
+    func bookChapterRecovery(recovered: Bool) async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            let first: [String: Any] = ["ino": 7, "index": 1, "duration": 10]
+            let second: [String: Any] = ["ino": recovered ? "8" : "7", "index": 2, "duration": 10]
+            switch url.path {
+            case "/api/libraries/books/items":
+                let row: [String: Any] = ["id": "book", "media": ["numTracks": 2]]
+                return try Self.response(url, json: ["results": [row]])
+            case "/api/items/batch/get":
+                let short: [String: Any] = ["id": "book", "media": ["audioFiles": [first]]]
+                return try Self.response(url, json: ["libraryItems": [short]])
+            case "/api/items/book":
+                let media: [String: Any] = [
+                    "audioFiles": [second, first, ["exclude": true]],
+                    "chapters": [["id": 1, "start": 0, "end": 10, "title": "A"],
+                                 ["id": 1, "start": 10, "end": 20, "title": "B"]],
+                ]
+                return try Self.response(url, json: ["id": "book", "media": media] as [String: Any])
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let page = try await client.libraryItemsPage(libraryID: "books", page: 0)
+        #expect(page.rawCount == 1)
+        #expect(page.unexpandedItemCount == (recovered ? 0 : 1))
+        let songs = page.items.flatMap { $0.makeSongs(sourceID: "src") }
+        #expect(songs.map(\.title) == (recovered ? ["A", "B"] : []))
+        #expect(Set(songs.map(\.id)).count == songs.count)
+    }
+
+    @Test("冲突的批量详情只补取对应条目，正常书目不受影响")
+    func conflictingBatchIDs() async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            func book(_ id: String, _ ino: Int) -> [String: Any] {
+                ["id": id, "media": ["audioFiles": [["ino": ino]]]]
+            }
+            switch url.path {
+            case "/api/items/batch/get":
+                return try Self.response(url, json: ["libraryItems": [book("a", 1), book("b", 2), book("a", 3)]])
+            case "/api/items/a": return try Self.response(url, json: book("a", 4))
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let result = try await client.expandedCatalogItems(ids: ["a", "b"])
+        #expect(result.missingCount == 0)
+        #expect(result.items["a"]?.audioFiles.map(\.ino) == ["4"])
+        #expect(result.items["b"]?.audioFiles.map(\.ino) == ["2"])
+    }
+
+    @Test("重复或缺失的书库 ID 不得缩小扫描范围", arguments: [" b ", " "])
+    func invalidLibraryIdentities(second: String) async throws {
+        let client = Self.client { request in
+            try Self.response(#require(request.url), json: ["libraries": [["id": "b"], ["id": second]]])
+        }
+        await #expect(throws: AudiobookshelfServiceError.self) { _ = try await client.libraries() }
+    }
+
+    @Test("条目 ID 缺失时拒绝续扫块，旧版分页保留原始条数和未读标记")
+    func missingBookID() async throws {
+        let client = Self.client { request in
+            let media = ["audioFiles": [["ino": 1]]]
+            let rows: [[String: Any]] = [["id": "a", "media": media], ["media": media]]
+            return try Self.response(#require(request.url), json: ["results": rows])
+        }
+        await #expect(throws: AudiobookshelfServiceError.self) {
+            _ = try await client.libraryItemBlock(libraryID: "books", blockIndex: 0, blockSize: 2)
+        }
+        let page = try await client.libraryItemsPage(libraryID: "books", page: 0)
+        #expect(page.items.map(\.id) == ["a"])
+        #expect(page.rawCount == 2 && page.unexpandedItemCount == 1)
+    }
+
+    @Test("增量清单拒绝跨页重复和跨库总数溢出", arguments: [true, false])
+    func unstableInventory(duplicate: Bool) async throws {
+        let client = Self.client { request in
+            let url = try #require(request.url)
+            let second = url.path == "/api/libraries/b/items"
+            let total = duplicate ? 2 : (second ? Int.max : 1)
+            let row = ["id": second ? "second" : "first", "mediaType": "book"]
+            return try Self.response(url, json: ["results": [row], "total": total] as [String: Any])
+        }
+        let libraries = ["a", "b"].map { AudiobookshelfLibrary(id: $0, name: $0, mediaType: .book) }
+        await #expect(throws: AudiobookshelfDeltaError.unstableListing) {
+            _ = try await client.catalogDelta(libraries: libraries, localCount: 0, blockSize: 1, progress: { _, _ in }) { _ in ("", nil) }
+        }
     }
 
     @Test("Only a full episode list can replace an existing show", arguments: [true, false])
