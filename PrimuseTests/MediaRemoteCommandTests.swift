@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import MediaPlayer
 import PrimuseKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import Primuse
 
@@ -569,5 +572,64 @@ final class MediaRemoteCommandTests: XCTestCase {
         XCTAssertNil(mediaRemote.repeatHandler)
         XCTAssertNil(mediaRemote.playbackRateHandler)
         XCTAssertNil(mediaRemote.likeHandler)
+    }
+
+    func testNowPlayingPublishesArtworkWhenArtworkCacheImmediatelyEvicts() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        let song = makeSong("evicted-artwork-\(UUID().uuidString)")
+        let coverData = try makeSolidPNGData(width: 32, height: 32)
+        cleanups.append { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: song.id) }
+        let cached = await MetadataAssetStore.shared.cacheCover(coverData, forSongID: song.id)
+        XCTAssertTrue(cached)
+        // Drain the async `.primuseArtworkDidCache` notification queued by cacheCover
+        // before assigning currentSong so retryNowPlayingArtwork does not cancel our load.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        // Setting totalCostLimit below the decoded bitmap cost forces NSCache to drop the
+        // entry during setObject, reproducing macOS memory-pressure immediate eviction.
+        player.nowPlayingArtworkCache.totalCostLimit = 1
+        player.currentSong = song
+        player.updateNowPlayingInfo()
+        player.updateNowPlayingArtworkIfNeeded()
+        while let task = player.nowPlayingArtworkLoadTask {
+            await task.value
+        }
+
+        XCTAssertEqual(player.publishedArtworkSongID, song.id)
+        let published = try XCTUnwrap(
+            mediaRemote.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork,
+            "Decoded artwork must still publish to Now Playing when NSCache immediately evicts it"
+        )
+        XCTAssertGreaterThan(published.bounds.width, 0)
+
+        player.updateNowPlayingInfo()
+        XCTAssertTrue(
+            mediaRemote.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork === published,
+            "Subsequent Now Playing refreshes for the same song must keep the published artwork"
+        )
+    }
+
+    private func makeSolidPNGData(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1.0)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ))
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }
