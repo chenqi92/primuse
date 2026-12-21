@@ -36,12 +36,17 @@ public struct ProgressScrubSession: Equatable, Sendable {
     public private(set) var intent: ProgressScrubGestureIntent = .undecided
     public private(set) var preview: TimeInterval?
     private var touchDownLocation: Double?
+    /// 按在播放头上起手时播放头的时间:拖动按位移从这里推,不跳到手指底下。
+    private let playheadAnchor: TimeInterval?
 
     /// `startsAtLeadingEdge`:起手点落在播放页左边沿那一条里(`NowPlayingInteractionPolicy.startsAtLeadingEdge`)。
     /// 那一下是侧滑收起、手指刚好擦过进度条,整下都不预览、不跳(当成「不是横着拖」)。
-    public init(interactionID: String?, startsAtLeadingEdge: Bool = false) {
+    /// `playheadAnchor`:起手按在播放头上(`NowPlayingInteractionPolicy.startsOnPlayhead`)时它的时间。
+    /// 歌刚开始时播放头就在左边沿那一条里,按着它拖是有意拖进度,不再拦下。
+    public init(interactionID: String?, startsAtLeadingEdge: Bool = false, playheadAnchor: TimeInterval? = nil) {
         self.interactionID = interactionID
-        if startsAtLeadingEdge { intent = .vertical }
+        self.playheadAnchor = playheadAnchor?.isFinite == true ? playheadAnchor : nil
+        if startsAtLeadingEdge, self.playheadAnchor == nil { intent = .vertical }
     }
 
     public mutating func update(
@@ -62,10 +67,9 @@ public struct ProgressScrubSession: Equatable, Sendable {
             preview = nil
             return
         }
-        preview = NowPlayingInteractionPolicy.scrubValue(
-            location: touchDownLocation.map { $0 + horizontalTranslation } ?? location,
-            trackWidth: trackWidth,
-            duration: duration
+        preview = scrubbedValue(
+            horizontalTranslation: horizontalTranslation, location: location,
+            trackWidth: trackWidth, duration: duration
         )
     }
 
@@ -86,6 +90,21 @@ public struct ProgressScrubSession: Equatable, Sendable {
             startedInteractionID: interactionID,
             currentInteractionID: currentInteractionID
         ) else { return nil }
+        return scrubbedValue(
+            horizontalTranslation: horizontalTranslation, location: location,
+            trackWidth: trackWidth, duration: duration
+        )
+    }
+
+    private func scrubbedValue(
+        horizontalTranslation: Double, location: Double, trackWidth: Double, duration: TimeInterval
+    ) -> TimeInterval? {
+        if let playheadAnchor {
+            return NowPlayingInteractionPolicy.relativeScrubValue(
+                from: playheadAnchor, horizontalTranslation: horizontalTranslation,
+                trackWidth: trackWidth, duration: duration
+            )
+        }
         return NowPlayingInteractionPolicy.scrubValue(
             location: touchDownLocation.map { $0 + horizontalTranslation } ?? location,
             trackWidth: trackWidth,
@@ -161,6 +180,25 @@ public enum NowPlayingInteractionPolicy {
         ) < leadingEdgeScrubGuard
     }
     public static let minimumScrubHitTargetSize: Double = 44
+
+    /// 起手点离播放头不超过半个最小点按尺寸,算按在播放头上。`touchX` 是相对进度条左端的位置。
+    public static func startsOnPlayhead(
+        touchX: Double, trackWidth: Double, value: TimeInterval, duration: TimeInterval
+    ) -> Bool {
+        guard touchX.isFinite, trackWidth.isFinite, trackWidth > 0,
+              value.isFinite, duration.isFinite, duration > 0 else { return false }
+        let playheadX = min(max(value / duration, 0), 1) * trackWidth
+        return abs(touchX - playheadX) <= minimumScrubHitTargetSize / 2
+    }
+
+    /// 按住播放头拖:从起手时的时间按位移推,夹在整首以内。
+    public static func relativeScrubValue(
+        from anchor: TimeInterval, horizontalTranslation: Double, trackWidth: Double, duration: TimeInterval
+    ) -> TimeInterval? {
+        guard anchor.isFinite, horizontalTranslation.isFinite, trackWidth.isFinite, trackWidth > 0,
+              duration.isFinite, duration > 0 else { return nil }
+        return min(max(anchor + horizontalTranslation / trackWidth * duration, 0), duration)
+    }
 
     public static func shouldSeekFromLyricTap(
         settingEnabled: Bool,

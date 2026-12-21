@@ -72,3 +72,22 @@ struct NowPlayingEdgeSwipeZone: Equatable {
 extension EnvironmentValues {
     @Entry var nowPlayingEdgeSwipeZone: NowPlayingEdgeSwipeZone? = nil
 }
+
+extension ProgressScrubSession {
+    /// 进度条起手。按在播放头上就从播放头按位移推，不跳到手指底下，左边沿那一条里也照样能拖
+    /// (歌刚开始时播放头就在那里)；别处起手照旧落到手指那里，从左边沿起手的一划整下不拖进度。
+    static func starting(
+        interactionID: String?, edgeSwipeZone: NowPlayingEdgeSwipeZone?, startGlobalX: CGFloat,
+        trackFrame: CGRect, value: TimeInterval, duration: TimeInterval
+    ) -> ProgressScrubSession {
+        let onPlayhead = NowPlayingInteractionPolicy.startsOnPlayhead(
+            touchX: Double(startGlobalX - trackFrame.minX), trackWidth: Double(trackFrame.width),
+            value: value, duration: duration
+        )
+        return ProgressScrubSession(
+            interactionID: interactionID,
+            startsAtLeadingEdge: edgeSwipeZone?.contains(globalX: startGlobalX) == true,
+            playheadAnchor: onPlayhead ? value : nil
+        )
+    }
+}

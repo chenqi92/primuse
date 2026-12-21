@@ -147,6 +147,55 @@ struct NowPlayingInteractionPolicyTests {
             location: 204, trackWidth: 300, duration: 200) == nil)
     }
 
+    /// iPhone 竖屏:播放页 402 点宽,进度条从 26 点到 376 点。歌刚开始时播放头落在左边沿防误触那一条里。
+    @Test func dragThatStartsOnThePlayheadNearTheLeadingEdgeMovesFromThePlayhead() throws {
+        let trackMinX = 26.0, trackWidth = 350.0, duration = 270.0, playhead = 3.0
+        let startX = 34.0
+        #expect(NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: startX, containerWidth: 402, layoutIsRightToLeft: false))
+        #expect(NowPlayingInteractionPolicy.startsOnPlayhead(
+            touchX: startX - trackMinX, trackWidth: trackWidth, value: playhead, duration: duration))
+
+        var session = ProgressScrubSession(interactionID: "song-a", startsAtLeadingEdge: true, playheadAnchor: playhead)
+        session.update(horizontalTranslation: 0, verticalTranslation: 0,
+                       location: startX - trackMinX, trackWidth: trackWidth, duration: duration)
+        session.update(horizontalTranslation: 10, verticalTranslation: 1,
+                       location: startX - trackMinX + 10, trackWidth: trackWidth, duration: duration)
+        let expected = playhead + 10 / trackWidth * duration
+        let preview = try #require(session.preview)
+        #expect(abs(preview - expected) < 0.000_1)
+        let committed = try #require(session.committedValue(currentInteractionID: "song-a",
+            horizontalTranslation: 10, verticalTranslation: 1,
+            location: startX - trackMinX + 10, trackWidth: trackWidth, duration: duration))
+        #expect(abs(committed - expected) < 0.000_1)
+    }
+
+    @Test func swipeFromTheLeadingEdgeAwayFromThePlayheadStillNeverSeeks() {
+        #expect(!NowPlayingInteractionPolicy.startsOnPlayhead(touchX: 4, trackWidth: 350, value: 135, duration: 270))
+        var session = ProgressScrubSession(interactionID: "song-a", startsAtLeadingEdge: true, playheadAnchor: nil)
+        session.update(horizontalTranslation: 0, verticalTranslation: 0, location: 4, trackWidth: 350, duration: 270)
+        session.update(horizontalTranslation: 120, verticalTranslation: 3, location: 124, trackWidth: 350, duration: 270)
+        #expect(session.preview == nil)
+        #expect(session.committedValue(currentInteractionID: "song-a", horizontalTranslation: 200,
+            verticalTranslation: 4, location: 204, trackWidth: 350, duration: 270) == nil)
+    }
+
+    @Test func playheadHitAreaIsHalfTheMinimumTargetAndRelativeScrubStaysInTheSong() {
+        // 播放头在 175 点(整首一半)。
+        #expect(NowPlayingInteractionPolicy.startsOnPlayhead(touchX: 197, trackWidth: 350, value: 135, duration: 270))
+        #expect(!NowPlayingInteractionPolicy.startsOnPlayhead(touchX: 197.5, trackWidth: 350, value: 135, duration: 270))
+        #expect(!NowPlayingInteractionPolicy.startsOnPlayhead(touchX: 10, trackWidth: 350, value: 3, duration: 0))
+        #expect(NowPlayingInteractionPolicy.relativeScrubValue(
+            from: 3, horizontalTranslation: -80, trackWidth: 350, duration: 270) == 0)
+        #expect(NowPlayingInteractionPolicy.relativeScrubValue(
+            from: 260, horizontalTranslation: 80, trackWidth: 350, duration: 270) == 270)
+
+        // 按住播放头稍微一拖只挪一点,不先跳到手指底下。
+        var session = ProgressScrubSession(interactionID: "song-a", playheadAnchor: 135)
+        session.update(horizontalTranslation: 0, verticalTranslation: 0, location: 190, trackWidth: 350, duration: 270)
+        session.update(horizontalTranslation: 9, verticalTranslation: 0, location: 199, trackWidth: 350, duration: 270)
+        #expect(session.preview.map { abs($0 - (135 + 9.0 / 350 * 270)) < 0.000_1 } == true)
+    }
+
     @Test func leadingEdgeGuardFollowsLayoutDirection() {
         #expect(NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 30, containerWidth: 390, layoutIsRightToLeft: false))
         #expect(!NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 60, containerWidth: 390, layoutIsRightToLeft: false))

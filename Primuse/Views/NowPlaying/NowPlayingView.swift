@@ -14681,8 +14681,8 @@ struct ProgressSlider: View {
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($isPressing) { _, pressing, _ in pressing = true }
                     .onChanged { gesture in
-                        var session = scrubSession ?? ProgressScrubSession(
-                            interactionID: interactionID, startsAtLeadingEdge: edgeSwipeZone?.contains(globalX: gesture.startLocation.x) == true)
+                        var session = scrubSession ?? ProgressScrubSession.starting(interactionID: interactionID, edgeSwipeZone: edgeSwipeZone,
+                            startGlobalX: gesture.startLocation.x, trackFrame: geo.frame(in: .global), value: displayValue, duration: safeTotal)
                         session.update(
                             horizontalTranslation: Double(gesture.translation.width),
                             verticalTranslation: Double(gesture.translation.height),
