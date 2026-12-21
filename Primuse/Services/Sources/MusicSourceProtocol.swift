@@ -2231,21 +2231,21 @@ protocol ServerMediaSharingConnector: MusicSourceConnector {
     func createServerMediaShare(_ request: ServerMediaShareRequest) async throws -> ServerMediaShare
 }
 
-/// Authoritative favorite item IDs for one media-server account. Favorites are
-/// user data rather than ordinary playlists, so mutations must round-trip to
-/// the server and return a refreshed snapshot before the local liked state is
-/// considered confirmed.
+/// One account's favorites. A mutation is confirmed by the server's refreshed snapshot.
 struct ServerFavoriteSnapshot: Sendable {
     let itemIDs: [String]
     /// 有条目认不出、被跳过时为 false：这份清单只能证明哪些歌被收藏，证明不了哪些被取消。
     let isComplete: Bool
     // crash-pattern: allow library-array-property bounded by collection-only online tracks inside a single server favorites response
     let playableSongs: [String: Song]
+    let subsonicStamps: [SubsonicStarredStamp]
 
-    init(itemIDs: [String], isComplete: Bool = true, playableSongs: [String: Song] = [:]) {
+    init(itemIDs: [String], isComplete: Bool = true, playableSongs: [String: Song] = [:],
+         subsonicStamps: [SubsonicStarredStamp] = []) {
         self.itemIDs = itemIDs
         self.isComplete = isComplete
         self.playableSongs = playableSongs
+        self.subsonicStamps = subsonicStamps
     }
 }
 

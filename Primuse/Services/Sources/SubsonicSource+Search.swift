@@ -120,12 +120,46 @@ extension SubsonicSource: SubsonicSearchFavoriteConnector {
 /// 仅记录在线搜索和远端专辑返回的曲目身份。服务器受理前不点亮红心，入库后以曲库为准。
 @MainActor
 final class SubsonicSearchFavorites {
+    /// 只折叠大小写和空格。保留现场版、混音、翻唱等能区分录音的字样。
+    fileprivate struct Recording: Hashable {
+        let title: String
+        let artist: String
+        let album: String
+
+        init?(_ song: Song) {
+            func clean(_ text: String?) -> String {
+                (text ?? "").lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            }
+            title = clean(song.title)
+            artist = clean(song.artistName)
+            album = clean(song.albumTitle)
+            guard !title.isEmpty, title != "unknown", !artist.isEmpty, !album.isEmpty,
+                  song.duration.isFinite, song.duration > 0 else { return nil }
+        }
+    }
+
+    fileprivate struct PendingImport {
+        let recording: Recording
+        let duration: TimeInterval
+        let requested: Date
+
+        init?(_ song: Song, requested: Date) {
+            guard let key = Recording(song) else { return nil }
+            recording = key
+            duration = song.duration
+            // Subsonic 的时间通常只有秒级精度。
+            self.requested = Date(timeIntervalSince1970: floor(requested.timeIntervalSince1970))
+        }
+    }
+
     @Observable
     final class Target {
         let sourceID: String
         let scope: String
         let itemID: String
         var isLiked = false
+        fileprivate var imported: Song?
+        @ObservationIgnored fileprivate var pending: PendingImport?
         @ObservationIgnored var isSending = false
 
         init(sourceID: String, scope: String, itemID: String) {
@@ -168,8 +202,10 @@ final class SubsonicSearchFavorites {
     }
 
     func isLiked(_ id: String, library: MusicLibrary) -> Bool {
-        guard let target = targets[id], target.isLiked, library.song(id: id) == nil else { return false }
-        return currentSource(target, library: library) != nil
+        guard let target = targets[id], target.isLiked, library.song(id: id) == nil,
+              currentSource(target, library: library) != nil else { return false }
+        if let imported = target.imported { return library.isLiked(songID: imported.id) }
+        return true
     }
 
     private func currentSource(_ target: Target, library: MusicLibrary) -> MusicSource? {
@@ -183,6 +219,7 @@ final class SubsonicSearchFavorites {
 
     func setLiked(
         _ desired: Bool, target: Target, song: Song, library: MusicLibrary,
+        readFavorites: @MainActor (MusicSource) async throws -> ServerFavoriteSnapshot? = { _ in nil },
         send: @MainActor (MusicSource, String, Bool) async throws -> Song?
     ) async throws {
         try Task.checkCancellation()
@@ -190,9 +227,39 @@ final class SubsonicSearchFavorites {
         guard let source = currentSource(target, library: library), !library.isBlockedFromLibrary(song) else {
             throw SourceError.connectionFailed(String(localized: "source_unavailable"))
         }
-        guard target.isLiked != desired else { return }
+        guard isLiked(song.id, library: library) != desired else { return }
         target.isSending = true
         defer { target.isSending = false }
+        if !desired, target.pending != nil {
+            let revision = library.playlistMembershipRevision
+            let snapshot: ServerFavoriteSnapshot?
+            do {
+                snapshot = try await readFavorites(source)
+            } catch {
+                if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+                // 不支持读取收藏的服务器仍可按原始 ID 接受 unstar。
+                snapshot = nil
+            }
+            try Task.checkCancellation()
+            guard currentSource(target, library: library) != nil,
+                  self.target(for: song, library: library) === target,
+                  !library.isBlockedFromLibrary(song) else { throw CancellationError() }
+            if let snapshot, target.pending != nil, revision == library.playlistMembershipRevision {
+                // 只补本次点击的那一首。读取期间的其它收藏变更不能被快照覆盖。
+                try associate(snapshot, sourceID: source.id, library: library, only: target) { imported in
+                    try admit(imported, library: library)
+                    confirmationRevisions[source.id, default: 0] &+= 1
+                    library.setLiked(songID: imported.id, isLiked: true, propagatesServerMutation: false)
+                    return library.isLiked(songID: imported.id)
+                }
+            }
+        }
+        if let imported = target.imported {
+            if desired { try admit(imported, library: library) }
+            library.setLiked(songID: imported.id, isLiked: desired, propagatesServerMutation: true)
+            return
+        }
+        let requested = Date()
         let confirmed = try await send(source, target.itemID, desired)
         try Task.checkCancellation()
         guard currentSource(target, library: library) != nil,
@@ -200,12 +267,70 @@ final class SubsonicSearchFavorites {
               !library.isBlockedFromLibrary(song) else { throw CancellationError() }
         guard desired, let confirmed, confirmed.sourceID == song.sourceID, confirmed.id == song.id else {
             target.isLiked = desired
+            target.pending = desired ? PendingImport(song, requested: requested) : nil
             return
         }
         // 已回读到同一首，只收进「我喜欢」。不发第二次 star，也不改这个源的其它收藏。
         confirmationRevisions[source.id, default: 0] &+= 1
         library.admitCollectionOnlySongs([confirmed], sourceID: source.id, indexMaintenance: .immediate)
         library.setLiked(songID: confirmed.id, isLiked: true, propagatesServerMutation: false)
+    }
+
+    // 仅在收藏中出现的行取消后可能被释放。再次点亮时用已确认的入库 ID，避免重复提交在线歌曲。
+    private func admit(_ song: Song, library: MusicLibrary) throws {
+        guard !library.isBlockedFromLibrary(song) else { throw CancellationError() }
+        if library.song(id: song.id) == nil {
+            library.admitCollectionOnlySongs([song], sourceID: song.sourceID, indexMaintenance: .immediate)
+        }
+        guard let saved = library.song(id: song.id), saved.sourceID == song.sourceID,
+              saved.filePath == song.filePath else { throw CancellationError() }
+    }
+
+    /// 在同步写入前关联。收藏前就存在的录音、多个在线请求或多个候选都不能用来改写收藏目标。
+    func associate(
+        _ snapshot: ServerFavoriteSnapshot, sourceID: String, library: MusicLibrary,
+        only: Target? = nil, admitted: (Song) throws -> Bool
+    ) rethrows {
+        guard !targets.isEmpty, snapshot.isComplete, !snapshot.subsonicStamps.isEmpty,
+              snapshot.subsonicStamps.count == snapshot.itemIDs.count,
+              snapshot.playableSongs.count == snapshot.itemIDs.count else { return }
+        var requests: [Recording: (target: Target, pending: PendingImport)] = [:]
+        var conflicts = Set<Recording>()
+        for (id, target) in targets {
+            guard target.sourceID == sourceID, let pending = target.pending,
+                  currentSource(target, library: library) != nil, library.song(id: id) == nil else { continue }
+            if requests.updateValue((target, pending), forKey: pending.recording) != nil {
+                conflicts.insert(pending.recording)
+            }
+        }
+        guard let earliest = requests.values.lazy.map({ $0.pending.requested }).min() else { return }
+        // 只为当前待关联的请求保留候选，不为整份收藏建索引。
+        var matches: [Recording: Song] = [:]
+        let now = Date()
+        for stamp in snapshot.subsonicStamps {
+            guard let created = stamp.created, created >= earliest,
+                  let starred = stamp.starred, starred >= earliest, let itemID = stamp.id,
+                  let song = snapshot.playableSongs[itemID], song.sourceID == sourceID,
+                  let key = Recording(song), let (target, pending) = requests[key],
+                  !conflicts.contains(key), abs(song.duration - pending.duration) <= 2 else { continue }
+            guard created >= pending.requested, starred >= pending.requested,
+                  created <= now, starred <= now,
+                  max(created, starred).timeIntervalSince(pending.requested) <= 15 * 60,
+                  itemID != target.itemID, !library.isLiked(songID: song.id),
+                  ServerFavoriteWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: .subsonic) == itemID,
+                  matches[key] == nil else {
+                conflicts.insert(key)
+                continue
+            }
+            matches[key] = song
+        }
+        for (key, song) in matches {
+            guard !conflicts.contains(key), let target = requests[key]?.target,
+                  only == nil || only === target, !snapshot.itemIDs.contains(target.itemID),
+                  !library.isBlockedFromLibrary(song), try admitted(song) else { continue }
+            target.imported = song
+            target.pending = nil
+        }
     }
 }
 

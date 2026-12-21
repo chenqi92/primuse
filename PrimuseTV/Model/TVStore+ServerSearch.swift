@@ -5,11 +5,16 @@ import PrimuseKit
 extension TVStore {
     func toggleSearchFavorite(_ song: Song) -> Bool {
         guard let target = library.searchFavorites.target(for: song, library: library) else { return false }
-        let desired = !target.isLiked
+        let desired = !library.searchFavorites.isLiked(song.id, library: library)
         Task { @MainActor [weak self] in
             guard let self, canMutateLibrary else { return }
             do {
-                try await library.searchFavorites.setLiked(desired, target: target, song: song, library: library) {
+                try await library.searchFavorites.setLiked(desired, target: target, song: song, library: library, readFavorites: { source in
+                    let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
+                    let snapshot = try await self.scanner.fetchServerFavorites(source: source, credential: credential)
+                    guard self.canMutateLibrary else { throw CancellationError() }
+                    return snapshot
+                }) {
                     source, itemID, liked in
                     let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
                     // 只在连接阶段选线路，提交后即使响应丢失也不换线重发。

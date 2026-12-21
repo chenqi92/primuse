@@ -518,6 +518,8 @@ final class IncomingRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
             after.append(CollectionOnlySongStore.shared.songIDs(forSourceID: Self.sourceA))
         }
         XCTAssertEqual(released[0].changeSets.flatMap(\.deletingIDs).sorted(), ["s7c-only-1", "s7c-only-3", "s7c-only-4"])
+        XCTAssertEqual(released[0].removedSongs.flatMap { $0.map(\.id) }.sorted(), ["s7c-only-1", "s7c-only-3", "s7c-only-4"])
+        XCTAssertFalse(released[0].notes.contains { $0.hasPrefix("pruned ") }, "Releasing collection rows must keep online queue entries")
         XCTAssertEqual(after, Array(repeating: ["s7c-only-2"], count: 3), "only the referenced one stays registered")
         assertSameLanding(released[1], released[0], "released released")
         assertSameLanding(released[2], released[0], "released never loaded")

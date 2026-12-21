@@ -2220,7 +2220,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return ServerFavoriteSnapshot(
             itemIDs: starred.starred2.map { SubsonicStarredStamp.oldestFirst($0.songIDs, stamps: $0.stamps) } ?? [],
             isComplete: (starred.starred2?.unreadableSongCount ?? 0) == 0,
-            playableSongs: playableSongs
+            playableSongs: playableSongs, subsonicStamps: starred.starred2?.stamps ?? []
         )
     }
 

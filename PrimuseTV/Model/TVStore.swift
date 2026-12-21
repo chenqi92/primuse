@@ -5646,13 +5646,11 @@ extension TVStore {
 
     /// 清单不完整（有条目认不出被跳过）时只加不撤：被跳过的那几条里可能就有本机已喜欢的歌。
     private func applyServerFavorites(_ snapshot: ServerFavoriteSnapshot, source: MusicSource) {
-        library.admitCollectionOnlySongs(
-            snapshot.itemIDs.compactMap { snapshot.playableSongs[$0] },
-            sourceID: source.id,
-            indexMaintenance: .immediate
-        )
+        let incoming = snapshot.itemIDs.compactMap { snapshot.playableSongs[$0] }
+        library.admitCollectionOnlySongs(incoming, sourceID: source.id, indexMaintenance: .immediate)
         library.catalogHost?.flushAuthoritativeWritesSync()
         let songIDs = serverFavoriteMatchedSongIDs(snapshot: snapshot, source: source)
+        library.searchFavorites.associate(snapshot, sourceID: source.id, library: library) { songIDs.contains($0.id) }
         library.replaceLikedSongs(fromSourceID: source.id, with: songIDs)
         library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
     }

@@ -245,12 +245,11 @@ extension MusicLibrary {
     func releasingCollectionOnlySongsWithoutTheModel(_ released: Set<String>, retained: Set<String>, sourceID: String) -> Bool {
         guard appliesIncomingSongsWithoutTheModel,
               let lookup = smallStateWritesWithoutTheModel else { return false }
-        // 剪枝按「这个源留下的 id」丢本机保留行。保留行都在 `locallyRemovedSongIDs` 里(账本有身份时就是这样)时一行也不丢,
-        // 留下的那一份只要它;不都在时(账本里没有身份、只剩保留行)判不了,照旧排队。
+        // 只通知下面按 ID 放掉的行。发出整源扫描完成的通知会把仍在播放的未入库歌曲从队列中清掉。
         let kept = locallyRemovedSongIDs(forSourceID: sourceID)
         let batch = IncomingSongBatch(
-            rows: [], affectedSourceIDs: [sourceID], notifyRemovals: true, pruneMissingSongs: true,
-            authoritativeIncomingIDs: kept, mergeServerCatalogRows: false, indexMaintenance: .immediate,
+            rows: [], affectedSourceIDs: [sourceID], notifyRemovals: true, pruneMissingSongs: false,
+            authoritativeIncomingIDs: nil, mergeServerCatalogRows: false, indexMaintenance: .immediate,
             derivedFieldsArePrepared: false
         )
         guard deviceLocalExcludedSongsByID.values.allSatisfy({ $0.sourceID != sourceID || kept.contains($0.id) }) else {

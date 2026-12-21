@@ -23,6 +23,8 @@ final class NowPlayingLibraryActions {
     private let likeCatalogSong: @MainActor (Song) async throws -> Void
     @ObservationIgnored
     private let setSearchFavorite: @MainActor (MusicSource, String, Bool) async throws -> Song?
+    @ObservationIgnored
+    private let readFavorites: @MainActor (MusicSource) async throws -> ServerFavoriteSnapshot?
 
     init(
         resolveSong: @escaping @MainActor (Song) async throws -> Song = {
@@ -33,11 +35,15 @@ final class NowPlayingLibraryActions {
         },
         setSearchFavorite: @escaping @MainActor (MusicSource, String, Bool) async throws -> Song? = {
             try await AppServices.shared.sourceManager.setSearchFavorite(source: $0, itemID: $1, desired: $2)
+        },
+        readFavorites: @escaping @MainActor (MusicSource) async throws -> ServerFavoriteSnapshot? = {
+            try await AppServices.shared.sourceManager.fetchServerFavorites(for: $0)
         }
     ) {
         self.resolveSong = resolveSong
         self.likeCatalogSong = likeCatalogSong
         self.setSearchFavorite = setSearchFavorite
+        self.readFavorites = readFavorites
     }
 
     /// The intent and target belong to the tap, even if playback advances while the song is saved.
@@ -69,7 +75,7 @@ final class NowPlayingLibraryActions {
             if case .like(let desired) = action,
                let target = library.searchFavorites.target(for: song, library: library) {
                 try await library.searchFavorites.setLiked(
-                    desired, target: target, song: song, library: library, send: setSearchFavorite
+                    desired, target: target, song: song, library: library, readFavorites: readFavorites, send: setSearchFavorite
                 )
                 return true
             }

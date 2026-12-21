@@ -908,10 +908,10 @@ final class ServerFavoriteSyncService {
         let likedAfter = Set(retainedLikes + serverLikes)
         // 「服务器上收藏了 N 首、本机对上 M 首」: 用户说两边对不上时先看这一行。
         plog("Server favorites source=\(LogRedactionPolicy.digest(sourceID)) result=reconciled server=\(snapshot.itemIDs.count) matched=\(serverLikes.count) added=\(likedAfter.subtracting(likedBefore).count) removed=\(likedBefore.subtracting(likedAfter).count) complete=\(snapshot.isComplete)")
-        library.replaceLikedSongs(
-            fromSourceID: sourceID,
-            with: retainedLikes + serverLikes
-        )
+        if let music = library as? MusicLibrary {
+            music.searchFavorites.associate(snapshot, sourceID: sourceID, library: music) { likedAfter.contains($0.id) }
+        }
+        library.replaceLikedSongs(fromSourceID: sourceID, with: retainedLikes + serverLikes)
         library.releaseUnreferencedCollectionOnlySongs(sourceID: sourceID)
         return true
     }

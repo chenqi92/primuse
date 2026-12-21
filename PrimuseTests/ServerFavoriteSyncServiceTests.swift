@@ -3,6 +3,20 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
+extension MusicLibrary {
+    /// 收藏写回会触发后台目录读写，先让这些任务结束，再由测试删除临时库。
+    @MainActor
+    func finishFavoriteTest() async {
+        await waitForPendingIndex()
+        _ = await persistNowAndWait(materializePortableSnapshot: false)
+        await waitForCatalogMirror()
+        guard let mirror = catalogHost?.mirror else { return }
+        await mirror.stop()
+        await mirror.waitForLocalizedIndexVerificationForTesting()
+        mirror.caughtUpCatalog?.close()
+    }
+}
+
 @MainActor
 final class ServerFavoriteSyncServiceTests: XCTestCase {
     func testRefreshRechecksFenceAfterPreparingCatalog() async {
@@ -219,7 +233,7 @@ final class ServerFavoriteSyncServiceTests: XCTestCase {
         await refresh.value
         await library.waitForPendingIndex()
         XCTAssertTrue(library.isLiked(songID: song.id))
-        _ = await library.persistNowAndWait(materializePortableSnapshot: false)
+        await library.finishFavoriteTest()
     }
 
     func testAccountSwitchPreservesQueuedNewScopeStateAndBookkeeping() async {
