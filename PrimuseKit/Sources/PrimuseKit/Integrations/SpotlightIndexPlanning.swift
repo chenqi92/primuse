@@ -17,10 +17,13 @@ public struct SpotlightIndexRecord: Codable, Equatable, Sendable {
 public struct SpotlightIndexManifest: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public let signaturesByIdentifier: [String: String]
+    /// Only writes checkpointed for this system request can satisfy it on resume.
+    public let recoveryRevision: UUID?
 
-    public init(schemaVersion: Int, signaturesByIdentifier: [String: String]) {
+    public init(schemaVersion: Int, signaturesByIdentifier: [String: String], recoveryRevision: UUID? = nil) {
         self.schemaVersion = schemaVersion
         self.signaturesByIdentifier = signaturesByIdentifier
+        self.recoveryRevision = recoveryRevision
     }
 }
 
@@ -57,6 +60,29 @@ public enum SpotlightIndexPlanner {
         schemaVersion: Int,
         forceFullRebuild: Bool = false
     ) -> SpotlightIndexPlan {
+        let (ordered, wanted) = snapshot(currentRecords, schemaVersion: schemaVersion, revision: nil)
+        return changes(ordered, wanted: wanted, previousManifest: previousManifest, forceFullRebuild: forceFullRebuild)
+    }
+
+    public static func synchronizationPlan(
+        currentRecords: [SpotlightIndexRecord], storedManifest: SpotlightIndexManifest?,
+        schemaVersion: Int, forceFullRebuild: Bool, found: [String: String]?,
+        rewriteHints: Set<String>, recovery: SpotlightIndexRecoveryRequest?,
+        isManagedIdentifier: (String) -> Bool
+    ) -> (previous: SpotlightIndexManifest?, plan: SpotlightIndexPlan) {
+        let (ordered, wanted) = snapshot(currentRecords, schemaVersion: schemaVersion, revision: recovery?.revision)
+        let previous = storedManifest.map {
+            SpotlightIndexVerification.reconciledManifest(
+                $0, wanted: wanted, found: found, rewriteHints: rewriteHints,
+                recovery: recovery, isManagedIdentifier: isManagedIdentifier
+            )
+        }
+        return (previous, changes(ordered, wanted: wanted, previousManifest: previous, forceFullRebuild: forceFullRebuild))
+    }
+
+    private static func snapshot(
+        _ currentRecords: [SpotlightIndexRecord], schemaVersion: Int, revision: UUID?
+    ) -> ([String], SpotlightIndexManifest) {
         var currentSignatures: [String: String] = [:]
         currentSignatures.reserveCapacity(currentRecords.count)
         var orderedIdentifiers: [String] = []
@@ -67,12 +93,18 @@ public enum SpotlightIndexPlanner {
             }
         }
 
-        let nextManifest = SpotlightIndexManifest(
-            schemaVersion: schemaVersion,
-            signaturesByIdentifier: currentSignatures
-        )
+        return (orderedIdentifiers, SpotlightIndexManifest(
+            schemaVersion: schemaVersion, signaturesByIdentifier: currentSignatures, recoveryRevision: revision
+        ))
+    }
+
+    private static func changes(
+        _ orderedIdentifiers: [String], wanted nextManifest: SpotlightIndexManifest,
+        previousManifest: SpotlightIndexManifest?, forceFullRebuild: Bool
+    ) -> SpotlightIndexPlan {
+        let currentSignatures = nextManifest.signaturesByIdentifier
         let requiresFullRebuild = forceFullRebuild
-            || previousManifest?.schemaVersion != schemaVersion
+            || previousManifest?.schemaVersion != nextManifest.schemaVersion
 
         if requiresFullRebuild {
             return SpotlightIndexPlan(
@@ -103,23 +135,26 @@ public enum SpotlightIndexPlanner {
 /// The manifest an interrupted synchronization leaves behind, so the next run
 /// continues where this one stopped instead of rebuilding from nothing.
 ///
-/// Every item the plan touches is first recorded as unconfirmed: whatever
-/// happens to it in the index before the next checkpoint, a later plan upserts
-/// it again if it is still in the library and deletes it otherwise. An item
-/// moves to its real signature only after the batch carrying it has been
-/// committed. Query visibility is verified separately from these write acknowledgments.
+/// Pending writes stay unconfirmed until their batch commits. A committed
+/// text-only version can resume at the thumbnail pass for the same request.
 public struct SpotlightIndexCheckpoint: Equatable, Sendable {
     /// No real signature is empty, so an unconfirmed item never matches.
     public static let unconfirmedSignature = ""
+    public static let textOnlySignatureSuffix = "~text"
 
     public let schemaVersion: Int
+    private let recoveryRevision: UUID?
     public private(set) var signaturesByIdentifier: [String: String]
 
     public init(plan: SpotlightIndexPlan, previousManifest: SpotlightIndexManifest?) {
         var signatures = plan.requiresFullRebuild
             ? [:]
             : previousManifest?.signaturesByIdentifier ?? [:]
+        recoveryRevision = plan.nextManifest.recoveryRevision
+        let resuming = recoveryRevision != nil && recoveryRevision == previousManifest?.recoveryRevision
         for identifier in plan.identifiersToUpsert {
+            if resuming, let signature = plan.nextManifest.signaturesByIdentifier[identifier],
+               signatures[identifier] == signature + Self.textOnlySignatureSuffix { continue }
             signatures[identifier] = Self.unconfirmedSignature
         }
         for identifier in plan.identifiersToDelete {
@@ -132,8 +167,13 @@ public struct SpotlightIndexCheckpoint: Equatable, Sendable {
     public var manifest: SpotlightIndexManifest {
         SpotlightIndexManifest(
             schemaVersion: schemaVersion,
-            signaturesByIdentifier: signaturesByIdentifier
+            signaturesByIdentifier: signaturesByIdentifier,
+            recoveryRevision: recoveryRevision
         )
+    }
+
+    public func needsOnlyThumbnail(for identifier: String) -> Bool {
+        signaturesByIdentifier[identifier]?.hasSuffix(Self.textOnlySignatureSuffix) == true
     }
 
     /// Records committed upserts. A signature other than the one the plan
@@ -254,14 +294,15 @@ public enum SpotlightIndexVerification {
         return missing.isEmpty && outdated.isEmpty ? .consistent : .needsRewrite(missing: missing, outdated: outdated)
     }
 
-    /// A fresh system query supersedes old rewrite hints and interrupted local
-    /// checkpoints. Explicit system reindex requests still require a new write.
+    /// Queries supersede local hints, but cannot prove that a requested rewrite
+    /// was committed after the system asked for it.
     public static func reconciledManifest(
         _ stored: SpotlightIndexManifest,
         wanted: SpotlightIndexManifest,
         found: [String: String]?,
         rewriteHints: Set<String>,
-        requiredRewrites: Set<String> = []
+        recovery: SpotlightIndexRecoveryRequest? = nil,
+        isManagedIdentifier: (String) -> Bool = { _ in false }
     ) -> SpotlightIndexManifest {
         var signatures = stored.signaturesByIdentifier
         if let found {
@@ -273,10 +314,9 @@ public enum SpotlightIndexVerification {
                 signatures[identifier] = SpotlightIndexCheckpoint.unconfirmedSignature
             }
         }
-        for identifier in requiredRewrites where signatures[identifier] != nil {
-            signatures[identifier] = SpotlightIndexCheckpoint.unconfirmedSignature
-        }
-        return SpotlightIndexManifest(schemaVersion: stored.schemaVersion, signaturesByIdentifier: signatures)
+        recovery?.reconcile(&signatures, stored: stored, wanted: wanted, found: found, isManagedIdentifier: isManagedIdentifier)
+        return SpotlightIndexManifest(schemaVersion: stored.schemaVersion, signaturesByIdentifier: signatures,
+                                      recoveryRevision: stored.recoveryRevision)
     }
 
     /// 查不到的条目改回未确认, 下一轮计划会重新写它们。清单里没有的标识不加进去。
@@ -290,7 +330,8 @@ public enum SpotlightIndexVerification {
         }
         return SpotlightIndexManifest(
             schemaVersion: manifest.schemaVersion,
-            signaturesByIdentifier: signatures
+            signaturesByIdentifier: signatures,
+            recoveryRevision: manifest.recoveryRevision
         )
     }
 }

@@ -178,7 +178,7 @@ final class SpotlightIndexService {
     private nonisolated static let checkpointInterval: Duration = .seconds(8)
     /// Manifest signature of an item indexed without the thumbnail it should
     /// have: it differs from the real one, so the next run adds the cover.
-    private nonisolated static let textOnlySignatureSuffix = "~text"
+    private nonisolated static let textOnlySignatureSuffix = SpotlightIndexCheckpoint.textOnlySignatureSuffix
     /// 「Spotlight 搜索结果显示封面」。用户在设置里翻的开关, 只在翻动时写。
     nonisolated static let showsArtworkKey = "primuse.spotlight.showsArtwork"
     private nonisolated static let synchronizationPendingKey =
@@ -1015,30 +1015,15 @@ final class SpotlightIndexService {
         let forceFullRebuild = storedManifest != nil && !clientStateMatches
         let initiallyFound = await querySignatures()
         guard !Task.isCancelled else { return false }
-        let wanted = SpotlightIndexPlanner.makePlan(currentRecords: prepared.records, previousManifest: nil,
-                                                     schemaVersion: schemaVersion).nextManifest
+        let (previousManifest, plan) = SpotlightIndexPlanner.synchronizationPlan(
+            currentRecords: prepared.records, storedManifest: storedManifest,
+            schemaVersion: schemaVersion, forceFullRebuild: forceFullRebuild, found: initiallyFound,
+            rewriteHints: missingFromIndex, recovery: recovery,
+            isManagedIdentifier: { parse(uniqueIdentifier: $0) != nil }
+        )
+        let wanted = plan.nextManifest
         let verification = SpotlightIndexVerification.compare(manifest: wanted, found: initiallyFound)
         logVerification("before sync artwork=\(prepared.showsArtwork)", wanted: wanted, found: initiallyFound, outcome: verification)
-        let requiredRewrites = recovery.map {
-            $0.allItems ? Set(wanted.signaturesByIdentifier.keys) : $0.identifiers
-        } ?? []
-        let previousManifest = storedManifest.map { manifest in
-            SpotlightIndexVerification.reconciledManifest(manifest, wanted: wanted, found: initiallyFound,
-                rewriteHints: missingFromIndex, requiredRewrites: requiredRewrites)
-        }
-        var plan = SpotlightIndexPlanner.makePlan(
-            currentRecords: prepared.records,
-            previousManifest: previousManifest,
-            schemaVersion: schemaVersion,
-            forceFullRebuild: forceFullRebuild
-        )
-        if let recovery, !plan.requiresFullRebuild {
-            let requested = recovery.allItems ? Set((initiallyFound ?? [:]).keys).union(recovery.identifiers) : recovery.identifiers
-            let deleted = requested.filter { parse(uniqueIdentifier: $0) != nil && wanted.signaturesByIdentifier[$0] == nil }
-            plan = SpotlightIndexPlan(identifiersToUpsert: plan.identifiersToUpsert,
-                identifiersToDelete: Array(Set(plan.identifiersToDelete).union(deleted)).sorted(),
-                requiresFullRebuild: false, nextManifest: plan.nextManifest)
-        }
         spotlightDiagnostic("plan desired=\(prepared.records.count) upsert=\(plan.identifiersToUpsert.count) delete=\(plan.identifiersToDelete.count) full=\(plan.requiresFullRebuild) artwork=\(prepared.showsArtwork) clientStateMatches=\(clientStateMatches)")
 
         var lastReport = ContinuousClock.now
@@ -1073,7 +1058,7 @@ final class SpotlightIndexService {
             let verified = initiallyFound.map {
                 SpotlightIndexVerification.compare(manifest: plan.nextManifest, found: $0) == .consistent
             } ?? false
-            if verified, storedManifest != plan.nextManifest {
+            if verified, storedManifest?.signaturesByIdentifier != plan.nextManifest.signaturesByIdentifier {
                 do {
                     try saveManifest(plan.nextManifest, to: manifestURL)
                     try await applyBatch(to: index, deletingIdentifiers: [], searchableItems: [],
@@ -1202,6 +1187,11 @@ final class SpotlightIndexService {
                               searchableItems.count < maxItemsPerBatch,
                               thumbnailCacheMissCount < maxThumbnailCacheMissesPerBatch {
                             let identifier = identifiers[upsertCursor]
+                            if recovery != nil, pass == .cachedOnly, progress.needsOnlyThumbnail(for: identifier) {
+                                deferredThumbnails.append(identifier)
+                                upsertCursor += 1
+                                continue
+                            }
                             guard let payload = prepared.payloadsByIdentifier[identifier],
                                   let signature = signatures[identifier] else {
                                 spotlightDiagnostic("payload missing; sync remains pending")
@@ -1233,6 +1223,7 @@ final class SpotlightIndexService {
                     if missingPayload {
                         return false
                     }
+                    if searchableItems.isEmpty { continue }
 
                     try await applyBatch(
                         to: index,
@@ -1808,6 +1799,9 @@ final class SpotlightIndexService {
     ) -> Data {
         var hasher = SHA256()
         hasher.update(data: Data("schema:\(manifest.schemaVersion)\n".utf8))
+        if let revision = manifest.recoveryRevision {
+            hasher.update(data: Data("recovery:\(revision.uuidString)\n".utf8))
+        }
         for identifier in manifest.signaturesByIdentifier.keys.sorted() {
             hasher.update(data: Data(identifier.utf8))
             hasher.update(data: Data([0]))

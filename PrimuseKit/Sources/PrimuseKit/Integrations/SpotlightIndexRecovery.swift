@@ -4,6 +4,33 @@ public struct SpotlightIndexRecoveryRequest: Codable, Equatable, Sendable {
     public let revision: UUID
     public let allItems: Bool
     public let identifiers: Set<String>
+
+    func reconcile(
+        _ signatures: inout [String: String], stored: SpotlightIndexManifest,
+        wanted: SpotlightIndexManifest, found: [String: String]?, isManagedIdentifier: (String) -> Bool
+    ) {
+        let resuming = stored.recoveryRevision == revision
+        for id in wanted.signaturesByIdentifier.keys where allItems || identifiers.contains(id) {
+            // An old item can already have the right version before the first batch.
+            // Keep only versions this revision wrote and the query did not contradict.
+            if !resuming || stored.signaturesByIdentifier[id] != signatures[id] {
+                signatures[id] = SpotlightIndexCheckpoint.unconfirmedSignature
+            }
+        }
+
+        // Missing from the library but still in Spotlight: include these keys in
+        // the ordinary deletion plan, even if the previous manifest lost them.
+        if allItems, let found {
+            for id in found.keys where wanted.signaturesByIdentifier[id] == nil && isManagedIdentifier(id) {
+                signatures[id] = SpotlightIndexCheckpoint.unconfirmedSignature
+            }
+        }
+        for id in identifiers where wanted.signaturesByIdentifier[id] == nil && isManagedIdentifier(id) {
+            if !resuming || found == nil || found?[id] != nil {
+                signatures[id] = SpotlightIndexCheckpoint.unconfirmedSignature
+            }
+        }
+    }
 }
 
 /// System requests are acknowledged only after this journal is durable. A

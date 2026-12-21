@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PrimuseKit
 
@@ -337,7 +338,8 @@ struct SpotlightIndexVerificationTests {
             found: wanted.signaturesByIdentifier, rewriteHints: ["song:a"])
         #expect(clean == wanted)
         let required = SpotlightIndexVerification.reconciledManifest(wanted, wanted: wanted,
-            found: wanted.signaturesByIdentifier, rewriteHints: [], requiredRewrites: ["song:a"])
+            found: wanted.signaturesByIdentifier, rewriteHints: [],
+            recovery: .init(revision: UUID(), allItems: false, identifiers: ["song:a"]))
         #expect(required.signaturesByIdentifier["song:a"] == "")
     }
 
