@@ -19,7 +19,7 @@ extension SourceManager: ServerRatingManaging {}
 /// Portable reviews carry identity and clocks, never permission to replay writes.
 @MainActor
 final class ServerRatingSyncService {
-    private struct Entry: Codable {
+    private struct Entry: ServerRatingOutboxEntry, Sendable {
         let id: UUID
         let target: ServerSongRatingTarget
         let version: TimeInterval
@@ -31,16 +31,12 @@ final class ServerRatingSyncService {
         var blockedByConflict = false
     }
 
-    private struct Storage: Codable {
-        var migratedExistingRatings = false
-        var entries: [Entry] = []
-    }
-
     private let sourceManager: any ServerRatingManaging
     private let sourcesStore: any ServerFavoriteSourcesProviding
     private let library: MusicLibrary
-    private let defaults: UserDefaults
-    private let storageKey: String
+    private let outbox: ServerRatingOutbox<Entry>
+    private var pendingTargets: [String: Set<ServerSongRatingTarget>] = [:]
+    private var checkedReview: (id: UUID, revision: Int)?
     private var entries: [ServerSongRatingTarget: Entry] = [:] {
         didSet { entriesChangeCount &+= 1 }
     }
@@ -64,17 +60,11 @@ final class ServerRatingSyncService {
         self.sourceManager = sourceManager
         self.sourcesStore = sourcesStore
         self.library = library
-        self.defaults = defaults
-        storageKey = library.serverRatingStorageKey
-        let savedData = defaults.data(forKey: storageKey)
-        let storage = savedData.flatMap {
-            try? JSONDecoder().decode(Storage.self, from: $0)
-        } ?? Storage(migratedExistingRatings: savedData != nil)
+        outbox = ServerRatingOutbox(defaults: defaults, key: library.serverRatingStorageKey)
+        let storage = outbox.load()
         migratedExistingRatings = storage.migratedExistingRatings
-        for entry in storage.entries {
-            if let existing = entries[entry.target], existing.version > entry.version { continue }
-            entries[entry.target] = entry
-        }
+        entries = storage.entries
+        rebuildPendingTargets()
     }
 
     func target(for song: Song) -> ServerSongRatingTarget? {
@@ -421,7 +411,18 @@ final class ServerRatingSyncService {
                 blockedByConflict: entry.blockedByConflict
             )
         }
-        if changed { persist() }
+        if changed {
+            rebuildPendingTargets()
+            persist()
+        }
+    }
+
+    private func rebuildPendingTargets() {
+        checkedReview = nil
+        pendingTargets.removeAll()
+        for entry in entries.values where entry.pending && !entry.blockedByConflict {
+            pendingTargets[entry.target.sourceID, default: []].insert(entry.target)
+        }
     }
 
     /// `resume(sourceID:)` 此刻有没有要做的(AM-a):还没迁移过本机原有的评分,或者这个源有记着的评分条目。
@@ -466,10 +467,11 @@ final class ServerRatingSyncService {
             review: review,
             baseline: entries[target]?.baseline
         )
-        entries[target] = entry
+        if let replaced = entries.updateValue(entry, forKey: target) { freshMutations.remove(replaced.id) }
+        pendingTargets[source.id, default: []].insert(target)
         freshMutations.insert(entry.id)
         if startImmediately {
-            persist()
+            persist(target)
             start(sourceID: source.id)
         }
     }
@@ -492,9 +494,8 @@ final class ServerRatingSyncService {
                 library.onReady { [weak self] in self?.resume(sourceID: sourceID) }
             }
         }
-        drainLoop: while let entry = entries.values.first(where: {
-            $0.target.sourceID == sourceID && $0.pending && !$0.blockedByConflict
-                && !attempted.contains($0.id)
+        drainLoop: while let entry = pendingTargets[sourceID]?.lazy.compactMap({ self.entries[$0] }).first(where: {
+            !attempted.contains($0.id)
         }) {
             // 曲库没装好时「这条评分还作不作数」答不出(评价、歌曲都查不到):不能当成作废了结。留着,装好再排。
             // 每一轮都问:上一条的网络往返期间状态可能变了。
@@ -519,6 +520,7 @@ final class ServerRatingSyncService {
                 finish(entry)
                 continue
             }
+            guard currentSource(for: entry) != nil else { continue }
             do {
                 let remote = try await sourceManager.fetchServerRating(target: entry.target, source: source)
                 guard currentSource(for: entry) != nil else { continue }
@@ -526,7 +528,7 @@ final class ServerRatingSyncService {
                     park(entry, fresh: fresh)
                     break drainLoop
                 }
-                guard currentAfterFetch else { continue }
+                guard currentAfterFetch, currentSource(for: entry) != nil else { continue }
                 if remote == entry.rating {
                     finish(entry, confirmed: remote ?? 0)
                     continue
@@ -535,12 +537,15 @@ final class ServerRatingSyncService {
                     // Another client changed the value since this edit was queued.
                     // Keep the local choice, but require a new edit before overwriting it.
                     entries[entry.target]?.blockedByConflict = true
-                    persist()
+                    pendingTargets[sourceID]?.remove(entry.target)
+                    persist(entry.target)
                     library.presentServerRatingError()
                     continue
                 }
-                entries[entry.target]?.baseline = remote ?? 0
-                persist()
+                if entry.baseline != (remote ?? 0) {
+                    entries[entry.target]?.baseline = remote ?? 0
+                    persist(entry.target)
+                }
                 let confirmed = try await sourceManager.setServerRating(
                     target: entry.target, source: source, rating: entry.rating
                 )
@@ -551,17 +556,16 @@ final class ServerRatingSyncService {
                 entries[entry.target]?.baseline = confirmed ?? 0
                 switch await currentForDrain(entry) {
                 case true?: finish(entry, confirmed: confirmed ?? 0)
-                case false?: persist()
+                case false?: persist(entry.target)
                 case nil:
                     // 写已经确认;这一条留着,下一次读回的值等于它时了结,不再写。
-                    persist()
+                    persist(entry.target)
                     park(entry, fresh: false)
                     break drainLoop
                 }
             } catch {
                 // 答不了时按还作数处理:只是记下、照旧提示,不了结也不重写。
                 guard currentSource(for: entry) != nil, await currentForDrain(entry) != false else { continue }
-                persist()
                 if fresh { library.presentServerRatingError() }
                 plog("Server rating sync failed: \(String(describing: type(of: error)))")
             }
@@ -582,14 +586,13 @@ final class ServerRatingSyncService {
     private func finish(_ entry: Entry, confirmed: Int? = nil) {
         guard entries[entry.target]?.id == entry.id else { return }
         entries[entry.target]?.pending = false
+        pendingTargets[entry.target.sourceID]?.remove(entry.target)
         if let confirmed { entries[entry.target]?.baseline = confirmed }
-        persist()
+        persist(entry.target)
     }
 
-    private func persist() {
-        let storage = Storage(migratedExistingRatings: migratedExistingRatings, entries: Array(entries.values))
-        guard let data = try? JSONEncoder().encode(storage) else { return }
-        defaults.set(data, forKey: storageKey)
+    private func persist(_ changed: ServerSongRatingTarget? = nil) {
+        outbox.save(entries, migratedExistingRatings: migratedExistingRatings, changed: changed)
     }
 }
 
@@ -701,10 +704,9 @@ extension ServerRatingSyncService {
             }
             persist()
         }
-        let sourceIDs = Set(entries.values.filter {
-            $0.pending && !$0.blockedByConflict && (sourceID == nil || $0.target.sourceID == sourceID)
-        }.map(\.target.sourceID))
-        for id in sourceIDs { start(sourceID: id) }
+        for (id, targets) in pendingTargets where !targets.isEmpty && (sourceID == nil || id == sourceID) {
+            start(sourceID: id)
+        }
         return .done
     }
 
@@ -735,19 +737,33 @@ extension ServerRatingSyncService {
         return (candidates, previouslyBoundTargets)
     }
 
-    /// 上传逐条核对用的(原 `isCurrent(entry)`):模型在内存里照旧;不在时小状态那一半(条目还是这一条、曲库里的评价还是这个
-    /// 时钟与值)照旧判,「这首 / 这张专辑还在不在」从目录答。nil:答不了 —— 调用方不了结、不上传,停下等下一次。
+    /// 同一个服务端条目可能有多首本机歌曲。主线程外合并它们的评分，网络往返间只要
+    /// 本机评分没变，就不重复遍历。歌曲有没有被移除仍然每次都要查。
+    private func reviewIsCurrent(_ entry: Entry) async -> Bool {
+        guard entries[entry.target]?.id == entry.id else { return false }
+        let revision = library.libraryReviewRevision
+        if checkedReview?.id == entry.id, checkedReview?.revision == revision { return true }
+        let reviews = library.libraryReviewsBySubject.values
+        let match = await Task.detached(priority: .userInitiated) {
+            var winner: LibraryReview?
+            for review in reviews where review.serverRatingTarget == entry.target {
+                winner = winner.map { LibraryReviewReconciliationPolicy.winner(local: $0, remote: review) } ?? review
+            }
+            return winner
+        }.value
+        guard entries[entry.target]?.id == entry.id else { return false }
+        let current = revision == library.libraryReviewRevision ? match : library.review(forServerRatingTarget: entry.target)
+        guard current?.ratingVersion == entry.version, current?.rating == entry.rating else { return false }
+        checkedReview = (entry.id, library.libraryReviewRevision)
+        return true
+    }
+
+    /// nil 表示目录此刻答不了，不了结也不上传。
     private func currentForDrain(_ entry: Entry) async -> Bool? {
-        func smallStateHolds() -> Bool {
-            guard entries[entry.target]?.id == entry.id,
-                  let review = library.review(forServerRatingTarget: entry.target),
-                  review.ratingVersion == entry.version, review.rating == entry.rating else { return false }
-            return true
-        }
         guard library.isUsable else { return nil }
-        guard smallStateHolds() else { return false }
+        guard await reviewIsCurrent(entry) else { return false }
         guard let present = await itemPresence(of: [entry])?.first else { return nil }
-        guard smallStateHolds() else { return false }
+        guard await reviewIsCurrent(entry) else { return false }
         return present
     }
 

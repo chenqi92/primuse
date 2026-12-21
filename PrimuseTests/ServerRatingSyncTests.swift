@@ -36,6 +36,28 @@ final class ServerRatingSyncTests: XCTestCase {
         }
     }
 
+    func testIncomingReviewDuringRatingReadInvalidatesPreviousCheck() async throws {
+        try await withRig { rig in
+            let gate = RatingGate()
+            rig.manager.beforeRead = { await gate.enter() }
+            rig.edit(5, comment: "keep")
+            await gate.waitUntilEntered()
+            rig.manager.beforeRead = nil
+            // 读请求发出后另一台设备更新同一首；本机原有写回条目的 ID 并没有变。
+            var incoming = LibraryReview(subject: rig.subject, rating: 2, comment: "keep",
+                                         updatedAt: Date().addingTimeInterval(60), deletedAt: nil)
+            incoming.serverRatingTarget = rig.target
+            rig.library.applyRemoteLibraryReview(incoming)
+            gate.release()
+            await rig.settle()
+            XCTAssertTrue(rig.manager.writes.isEmpty)
+            XCTAssertEqual(rig.library.libraryReview(for: rig.subject)?.rating, 2)
+            rig.edit(3, comment: "keep")
+            await rig.settle()
+            XCTAssertEqual(rig.manager.writes.map(\.rating), [3])
+        }
+    }
+
     func testOfflineClearPersistsAndRetriesAfterRestart() async throws {
         try await withRig { rig in
             rig.edit(5, comment: "keep")

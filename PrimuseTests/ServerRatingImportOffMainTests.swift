@@ -296,8 +296,9 @@ final class ServerRatingImportOffMainTests: XCTestCase {
                                    lyricsSearchIndexRefresh: { _, _, _ in })
         let sources = OffMainSourcesFake()
         sources.items[source.id] = source
+        let manager = OffMainManagerFake()
         let service = ServerRatingSyncService(
-            sourceManager: OffMainManagerFake(), sourcesStore: sources, library: library, defaults: defaults
+            sourceManager: manager, sourcesStore: sources, library: library, defaults: defaults
         )
         library.serverRatingTargetProvider = { [weak service] in service?.target(for: $0) }
         library.ratingStateMutationHandler = { [weak service] in service?.localRatingDidChange($0) }
@@ -374,6 +375,37 @@ final class ServerRatingImportOffMainTests: XCTestCase {
         // 旧写法在主线程上给全部三万首建键、逐首查表,Debug 下每一步都是几百毫秒;现在主线程只处理那二十首/一张。
         XCTAssertLessThan(songGap, .milliseconds(200), "song ratings: longest main-actor stall")
         XCTAssertLessThan(albumGap, .milliseconds(200), "album ratings: longest main-actor stall")
+
+        // 改最后一首，避免只验证目录开头。第一笔写回期间连续改星，含清空和重新评分。
+        let last = LibraryReviewSubject.song("big-\(count - 1)")
+        let base = try XCTUnwrap(defaults.data(forKey: library.serverRatingStorageKey))
+        #if DEBUG
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let previousTrace = LibraryCatalog.mainThreadPooledStatementsForTesting
+        defer { LibraryCatalog.mainThreadPooledStatementsForTesting = previousTrace }
+        LibraryCatalog.mainThreadPooledStatementsForTesting = []
+        _ = try catalog.songCount(.everything)
+        XCTAssertFalse((LibraryCatalog.mainThreadPooledStatementsForTesting ?? []).isEmpty)
+        #endif
+        manager.duringFirstWrite = {
+            #if DEBUG
+            LibraryCatalog.mainThreadPooledStatementsForTesting = []
+            #endif
+            for rating: Int? in [1, 2, 3, 4, 5, nil, 2] {
+                library.updateLibraryReview(for: last, rating: rating, comment: "keep")
+                XCTAssertEqual(library.libraryReview(for: last)?.rating, rating)
+            }
+            #if DEBUG
+            XCTAssertEqual(LibraryCatalog.mainThreadPooledStatementsForTesting, [])
+            #endif
+        }
+        library.updateLibraryReview(for: last, rating: 5, comment: "keep")
+        await service.waitForPendingMutations(sourceID: sourceID)
+        XCTAssertEqual(manager.writes, [5, 2])
+        XCTAssertEqual(library.libraryReview(for: last)?.rating, 2)
+        XCTAssertEqual(library.libraryReview(for: last)?.comment, "keep")
+        XCTAssertEqual(library.libraryReview(for: .song("big-0"))?.rating, 1)
+        XCTAssertEqual(defaults.data(forKey: library.serverRatingStorageKey), base, "no full outbox rewrite")
         _ = await library.persistNowAndWait()
     }
 }
@@ -412,6 +444,14 @@ private final class OffMainSourcesFake: ServerFavoriteSourcesProviding {
 
 @MainActor
 private final class OffMainManagerFake: ServerRatingManaging {
+    var duringFirstWrite: (() -> Void)?
+    var writes: [Int] = []
     func fetchServerRating(target: ServerSongRatingTarget, source: MusicSource) async throws -> Int? { nil }
-    func setServerRating(target: ServerSongRatingTarget, source: MusicSource, rating: Int?) async throws -> Int? { rating }
+    func setServerRating(target: ServerSongRatingTarget, source: MusicSource, rating: Int?) async throws -> Int? {
+        writes.append(rating ?? 0)
+        let action = duringFirstWrite
+        duringFirstWrite = nil
+        action?()
+        return rating
+    }
 }
