@@ -166,29 +166,66 @@ public extension LibrarySongListFolderOrder {
     /// 降序时,同一类(普通文件夹、歌单、「未分类」「其他」……)里的先后整段倒过来;别的情况照索引给的先后
     /// (同一类里按名字正序、数字按数值比)。升序、曲目顺序时一点不动。
     static func childNodes(_ nodes: [LibraryFolderNode], listOrder: LibrarySongSortOrder?) -> [LibraryFolderNode] {
-        guard let listOrder, !listOrder.isAscending, nodes.count > 1,
-              listOrder.criterion == .title || listOrder.criterion == .fileName else { return nodes }
+        guard reversesNames(listOrder), nodes.count > 1 else { return nodes }
         var result = nodes
         var start = 0
         while start < result.count {
-            let rank = kindRank(result[start].kind)
+            let rank = LibraryFolderIndexBuilder.nodeSortRank(result[start].kind)
             var end = start + 1
-            while end < result.count, kindRank(result[end].kind) == rank { end += 1 }
+            while end < result.count, LibraryFolderIndexBuilder.nodeSortRank(result[end].kind) == rank { end += 1 }
             result[start..<end].reverse()
             start = end
         }
         return result
     }
 
-    /// 与索引排子节点时的分类先后相同(`LibraryFolderIndex` 建索引时的 `nodeSortRank`):同一类才按名字比。
-    private static func kindRank(_ kind: LibraryFolderNodeKind) -> Int {
-        switch kind {
-        case .scanRoot, .folder, .librarySongs: return 0
-        case .playlist: return 1
-        case .notInPlaylist: return 2
-        case .uncategorized: return 3
-        case .other: return 4
-        case .source: return 5
+    private static func reversesNames(_ order: LibrarySongSortOrder?) -> Bool {
+        guard let order, !order.isAscending else { return false }
+        return order.criterion == .title || order.criterion == .fileName
+    }
+
+    /// 索引已按种类分段。降序只记录各段的边界,取行时在同一段内反向读,不复制整层节点。
+    struct ChildIDs: RandomAccessCollection, Sendable {
+        private let ids: [LibraryFolderNodeID]
+        private let reversedGroups: [Range<Int>]
+
+        public init(index: LibraryFolderIndex?, parent: LibraryFolderNodeID?, listOrder: LibrarySongSortOrder?) {
+            let children: [LibraryFolderNodeID]
+            if let parent {
+                children = index?.childIDs(of: parent) ?? []
+            } else {
+                children = index?.sourceNodeIDs ?? []
+            }
+            ids = children
+            guard LibrarySongListFolderOrder.reversesNames(listOrder), children.count > 1 else {
+                reversedGroups = []
+                return
+            }
+            var groups: [Range<Int>] = []
+            var start = 0
+            while start < children.count {
+                let rank = LibraryFolderIndexBuilder.nodeSortRank(children[start].kind)
+                var lower = start + 1
+                var upper = children.count
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    if LibraryFolderIndexBuilder.nodeSortRank(children[middle].kind) == rank {
+                        lower = middle + 1
+                    } else {
+                        upper = middle
+                    }
+                }
+                groups.append(start..<lower)
+                start = lower
+            }
+            reversedGroups = groups
+        }
+
+        public var startIndex: Int { ids.startIndex }
+        public var endIndex: Int { ids.endIndex }
+        public subscript(position: Int) -> LibraryFolderNodeID {
+            guard let group = reversedGroups.first(where: { $0.contains(position) }) else { return ids[position] }
+            return ids[group.upperBound - 1 - (position - group.lowerBound)]
         }
     }
 }

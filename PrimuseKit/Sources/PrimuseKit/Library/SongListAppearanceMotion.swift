@@ -405,3 +405,18 @@ public enum SongListScrollWindow {
         return max(0, target)
     }
 }
+
+/// 给惰性列表提供从零开始的行号,避免每次刷新都把 enumerated() 转成整份数组。
+public struct EnumeratedRows<Base: RandomAccessCollection>: RandomAccessCollection where Base.Index == Int {
+    private let base: Base
+
+    public init(_ base: Base) { self.base = base }
+
+    public var startIndex: Int { base.startIndex }
+    public var endIndex: Int { base.endIndex }
+    public subscript(position: Int) -> (offset: Int, element: Base.Element) {
+        (position - base.startIndex, base[position])
+    }
+}
+
+extension EnumeratedRows: Sendable where Base: Sendable {}

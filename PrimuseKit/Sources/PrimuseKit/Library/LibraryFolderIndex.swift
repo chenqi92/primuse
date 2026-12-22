@@ -829,6 +829,27 @@ public final class LibraryFolderIndex: Sendable {
         partitions[sourceID].flatMap { $0.nodes[$0.sourceNodeID] }
     }
 
+    func childIDs(of id: LibraryFolderNodeID) -> [LibraryFolderNodeID] {
+        guard let partition = partitions[id.sourceID] else { return [] }
+        return partition.childIDs[partition.resolve(id)] ?? []
+    }
+
+    /// 包含起点的深度优先遍历。每层只保存一个迭代器,查到封面或可播放歌曲即可停。
+    public func subtreeIDs(of id: LibraryFolderNodeID) -> some Sequence<LibraryFolderNodeID> {
+        let partition = partitions[id.sourceID]
+        let roots = node(withID: id).map { [$0.id] } ?? []
+        return sequence(state: [roots.makeIterator()]) { stack in
+            while !stack.isEmpty {
+                if let current = stack[stack.count - 1].next() {
+                    if let children = partition?.childIDs[current] { stack.append(children.makeIterator()) }
+                    return current
+                }
+                stack.removeLast()
+            }
+            return nil
+        }
+    }
+
     public func children(of id: LibraryFolderNodeID) -> [LibraryFolderNode] {
         guard let partition = partitions[id.sourceID] else { return [] }
         return (partition.childIDs[partition.resolve(id)] ?? []).compactMap { partition.nodes[$0] }
@@ -901,7 +922,7 @@ public final class LibraryFolderIndex: Sendable {
         guard scope == .descendants else { return members.direct[resolved] ?? [] }
         var result = ContiguousArray<Int32>()
         result.reserveCapacity(partition.nodes[resolved]?.descendantSongCount ?? 0)
-        for nodeID in partition.subtree(of: resolved) { result.append(contentsOf: members.direct[nodeID] ?? []) }
+        for nodeID in subtreeIDs(of: resolved) { result.append(contentsOf: members.direct[nodeID] ?? []) }
         return result
     }
 
@@ -915,10 +936,8 @@ public final class LibraryFolderIndex: Sendable {
         guard scope == .descendants else { return partition.directSongIDs[resolved] ?? [] }
         var result: [String] = []
         result.reserveCapacity(partition.nodes[resolved]?.descendantSongCount ?? 0)
-        var pending = [resolved]
-        while let current = pending.popLast() {
+        for current in subtreeIDs(of: resolved) {
             result.append(contentsOf: partition.directSongIDs[current] ?? [])
-            if let children = partition.childIDs[current] { pending.append(contentsOf: children.reversed()) }
         }
         return result
     }
@@ -938,7 +957,8 @@ public final class LibraryFolderIndex: Sendable {
         result.reserveCapacity(limit)
         var visited = 0
         if let members = partition.catalogMembers {
-            for nodeID in partition.subtree(of: resolved) {
+            for nodeID in subtreeIDs(of: resolved) {
+                if isCancelled() { return result }
                 guard let rowids = members.direct[nodeID] else { continue }
                 var start = rowids.startIndex
                 while start < rowids.endIndex {
@@ -955,17 +975,14 @@ public final class LibraryFolderIndex: Sendable {
             }
             return result
         }
-        var pending = [resolved]
-        while let current = pending.popLast() {
+        for current in subtreeIDs(of: resolved) {
+            if isCancelled() { return result }
             for songID in partition.directSongIDs[current] ?? [] {
                 visited &+= 1
                 if visited.isMultiple(of: 512), isCancelled() { return result }
                 guard matches(songID) else { continue }
                 result.append(songID)
                 if result.count == limit { return result }
-            }
-            if let children = partition.childIDs[current] {
-                pending.append(contentsOf: children.reversed())
             }
         }
         return result
@@ -1003,7 +1020,7 @@ public final class LibraryFolderIndex: Sendable {
             }
             return false
         }
-        for nodeID in partition.subtree(of: resolved) {
+        for nodeID in subtreeIDs(of: resolved) {
             let done = try partition.catalogMembers.map { members in
                 try scan(members.direct[nodeID] ?? []) { try members.catalog.coverSongIDs(rowids: $0) }
             } ?? scan(partition.directSongIDs[nodeID] ?? []) { try catalog.coverSongIDs(ids: $0) }
@@ -1126,7 +1143,7 @@ public enum LibraryFolderBrowsePolicy {
     }
 
     public static func sortedNodes(_ nodes: [LibraryFolderNode], order: HomeFolderSongOrder) -> [LibraryFolderNode] {
-        guard order.isOriginalName || order.titleLanguagePriority != nil || order.criterion == .title else { return nodes }
+        guard order.sortsFolderNames else { return nodes }
         let entries = nodes.map { node in
             let name = node.displayName ?? ""
             return (
@@ -1157,35 +1174,28 @@ public enum LibraryFolderBrowsePolicy {
         index.songIDs(in: nodeID, scope: scope).filter(isVisible)
     }
 
-    public static func collapsedScanRoot(
-        in index: LibraryFolderIndex,
-        for nodeID: LibraryFolderNodeID
-    ) -> LibraryFolderNode? {
+    public static func collapsedScanRoot(in index: LibraryFolderIndex, for nodeID: LibraryFolderNodeID) -> LibraryFolderNode? {
         guard nodeID.kind == .source else { return nil }
-        let roots = index.children(of: nodeID).filter { $0.kind == .scanRoot }
-        return roots.count == 1 ? roots[0] : nil
+        let roots = index.childIDs(of: nodeID).filter { $0.kind == .scanRoot }
+        return roots.count == 1 ? index.node(withID: roots[0]) : nil
     }
 
     /// Flatten navigation without changing persisted folder identities or
     /// assigning an unresolved song to a physical directory.
-    public static func displayedChildren(
-        in index: LibraryFolderIndex,
-        of nodeID: LibraryFolderNodeID
-    ) -> [LibraryFolderNode] {
-        let children = index.children(of: nodeID)
+    public static func displayedChildIDs(in index: LibraryFolderIndex, of nodeID: LibraryFolderNodeID) -> [LibraryFolderNodeID] {
+        let children = index.childIDs(of: nodeID)
         guard nodeID.kind == .source else { return children }
-        let root = collapsedScanRoot(in: index, for: nodeID)
-        return children.flatMap { child -> [LibraryFolderNode] in
-            if child.kind == .other || child.kind == .uncategorized { return [] }
-            if child.id == root?.id { return index.children(of: child.id) }
-            return [child]
-        }
+        let visible = children.filter { $0.kind != .other && $0.kind != .uncategorized }
+        guard let root = collapsedScanRoot(in: index, for: nodeID) else { return visible }
+        if visible.count == 1 { return index.childIDs(of: root.id) }
+        return visible.flatMap { $0 == root.id ? index.childIDs(of: $0) : [$0] }
     }
 
-    public static func displayedChildCount(
-        in index: LibraryFolderIndex,
-        of nodeID: LibraryFolderNodeID
-    ) -> Int {
+    public static func displayedChildren(in index: LibraryFolderIndex, of nodeID: LibraryFolderNodeID) -> [LibraryFolderNode] {
+        displayedChildIDs(in: index, of: nodeID).compactMap(index.node(withID:))
+    }
+
+    public static func displayedChildCount(in index: LibraryFolderIndex, of nodeID: LibraryFolderNodeID) -> Int {
         guard nodeID.kind == .source else {
             return index.node(withID: nodeID)?.childNodeCount ?? 0
         }
@@ -1677,7 +1687,7 @@ public enum LibraryFolderIndexBuilder {
         )
     }
 
-    private static func nodeSortRank(_ kind: LibraryFolderNodeKind) -> Int {
+    static func nodeSortRank(_ kind: LibraryFolderNodeKind) -> Int {
         switch kind {
         case .scanRoot, .folder, .librarySongs: return 0
         case .playlist: return 1
@@ -2357,18 +2367,6 @@ private final class LibraryFolderSourcePartition: Sendable {
         return catalogMembers.songIDs(rowids: catalogMembers.direct[resolved] ?? [])
     }
 
-    /// 一个节点(连同子树)按 `songIDs(in:scope:)` 的先后访问到的节点。
-    func subtree(of id: LibraryFolderNodeID) -> [LibraryFolderNodeID] {
-        var visited: [LibraryFolderNodeID] = []
-        var pending = [id]
-        while let current = pending.popLast() {
-            visited.append(current)
-            if let children = childIDs[current] {
-                pending.append(contentsOf: children.reversed())
-            }
-        }
-        return visited
-    }
 }
 
 /// 目录版分区的成员:每个节点的直接歌曲只存 4 字节的行号(文件夹里的顺序),按 id 找节点走
@@ -2531,6 +2529,7 @@ public enum HomeFolderSongOrder: Hashable, Sendable {
     }
 
     public var criterion: LibrarySongSortCriterion? { listOrder?.criterion }
+    public var sortsFolderNames: Bool { isOriginalName || titleLanguagePriority != nil || criterion == .title }
 
     /// Picking a criterion starts from its natural direction; picking the
     /// current one again leaves the order as it is.
