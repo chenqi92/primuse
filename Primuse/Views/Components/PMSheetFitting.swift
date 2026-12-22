@@ -29,15 +29,21 @@ private struct PMContentFittingSheetDetents: ViewModifier {
     @State private var bottomSafeArea: CGFloat = 0
     /// 改停的高度。nil 时还是原来的半屏 / 全屏两档。
     @State private var fittedHeight: CGFloat?
+    /// 内容比整屏还高，直接用系统的全屏档。`.height` 要一个超过上限的高度时会被压成和 `.large` 一样高，
+    /// 量到的差值却一直补不上，于是接连改档，面板停在两个重合的档位之间。
+    @State private var fillsHeight = false
     /// 面板此刻停在哪一档。只在停在最矮那一档时才按量出来的差值调整：拉到全屏时量到的空白
     /// 与改停的高度无关。
     @State private var selection: PresentationDetent = .medium
     /// 最多调几次：`.height` 量的高度含不含底部安全区因系统版本而异，第一次按差值加上去，
     /// 还差的那一点下一次补齐；再往后内容自己变化（比如按钮排法变了）也只再跟几次，不会来回抖。
     @State private var adjustments = 0
+    /// 面板自己所在的那扇窗。iPad 多窗口下前台不止一扇，不能按场景去全局里找。
+    @State private var localWindow = PMSheetLocalWindow()
 
     func body(content: Content) -> some View {
         content
+            .background { PMSheetWindowProbe(localWindow: localWindow, onAttach: fit) }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
             } action: { _, value in
@@ -60,31 +66,87 @@ private struct PMContentFittingSheetDetents: ViewModifier {
             .onChange(of: visibleHeight) { _, _ in
                 fit()
             }
-            .environment(\.pmSheetContentOverflowed, fittedHeight != nil)
+            .environment(\.pmSheetContentOverflowed, fillsHeight || fittedHeight != nil)
             .presentationDetents(
-                fittedHeight.map { [.height($0), .large] } ?? [.medium, .large],
+                fillsHeight ? [.large] : fittedHeight.map { [.height($0), .large] } ?? [.medium, .large],
                 selection: $selection
             )
     }
 
     private func fit() {
-        // 内容还没量出来（第一帧是 0）时不动。
-        guard visibleHeight > 0, requiredHeight > 1, adjustments < 4 else { return }
+        // 内容还没量出来（第一帧是 0）、面板还没进窗口时不动；进了窗口探针会再叫一次。
+        guard visibleHeight > 0, requiredHeight > 1, adjustments < 4,
+              let limit = localWindow.fullSheetHeight else { return }
         let overflow = requiredHeight - visibleHeight
-        if let fittedHeight {
+        if fillsHeight {
+            // 内容变矮，或转屏后装得下了，才离开全屏档。
+            guard requiredHeight < limit - 1 else { return }
+            adjustments += 1
+            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: limit)
+        } else if let fittedHeight {
             // 已经改停过、此刻也停在这一档：还差就补，多出来的空白也收回。
             guard selection == .height(fittedHeight), abs(overflow) > 1 else { return }
             adjustments += 1
-            let height = max(fittedHeight + overflow.rounded(.up), 1)
-            self.fittedHeight = height
-            selection = .height(height)
+            settle(at: max(fittedHeight + overflow.rounded(.up), 1), limit: limit)
         } else {
             // 还停在半屏：只有真的装不下才改停。
             guard selection == .medium, overflow > 1 else { return }
             adjustments += 1
-            let height = max((requiredHeight - bottomSafeArea).rounded(.up), 1)
+            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: limit)
+        }
+    }
+
+    private func settle(at height: CGFloat, limit: CGFloat) {
+        if height + bottomSafeArea >= limit {
+            fittedHeight = nil
+            fillsHeight = true
+            selection = .large
+        } else {
+            fillsHeight = false
             fittedHeight = height
             selection = .height(height)
+        }
+    }
+}
+
+@MainActor
+private final class PMSheetLocalWindow {
+    weak var probe: UIView?
+
+    /// 全屏档大约有多高：所在窗口的高度减去顶部安全区。用到时现读，窗口改了大小也是新的。
+    var fullSheetHeight: CGFloat? {
+        guard let window = probe?.window else { return nil }
+        return window.bounds.height - window.safeAreaInsets.top
+    }
+}
+
+/// 垫在面板内容背后、不接触摸的探针，只为拿到面板所在的窗口。
+private struct PMSheetWindowProbe: UIViewRepresentable {
+    let localWindow: PMSheetLocalWindow
+    let onAttach: () -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.onAttach = onAttach
+        localWindow.probe = view
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onAttach = onAttach
+        localWindow.probe = uiView
+    }
+
+    final class ProbeView: UIView {
+        var onAttach: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            // 可能落在 SwiftUI 的更新过程里，推到下一拍再改状态。
+            Task { @MainActor [weak self] in self?.onAttach?() }
         }
     }
 }

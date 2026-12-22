@@ -171,6 +171,7 @@ struct SearchResultLayoutEditor: View {
                             Label(section.title, systemImage: section.icon)
                         }
                         .disabled(!canToggle(section))
+                        .accessibilityIdentifier("search.layout.section.\(section.rawValue)")
                     }
                     .onMove(perform: move)
                 } header: {

@@ -427,9 +427,14 @@ private final class SongLocationEvidenceFixture {
     static var showsContentTags: Bool {
         ProcessInfo.processInfo.environment["PRIMUSE_LOCATION_CONTENT_TAGS"] == "1"
     }
+    /// `PRIMUSE_LOCATION_PAGE=artistAlbums`：一位艺人自己的几张专辑，加上他在别人专辑里客串的几张。
+    static var showsArtistAlbums: Bool {
+        ProcessInfo.processInfo.environment["PRIMUSE_LOCATION_PAGE"] == "artistAlbums"
+    }
+    static let featuredArtistName = "Fixture Soloist"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-        ProcessInfo.processInfo.environment["PRIMUSE_LOCATION_CONTENT_TAGS"] == "1"
-            ? "song-content-fixture" : "song-location-fixture"
+        SongLocationEvidenceFixture.showsArtistAlbums ? "artist-albums-fixture"
+            : SongLocationEvidenceFixture.showsContentTags ? "song-content-fixture" : "song-location-fixture"
     )
     let library: MusicLibrary
     let player: AudioPlayerService
@@ -459,7 +464,38 @@ private final class SongLocationEvidenceFixture {
         )
     }
 
+    /// 自己的六张专辑每张两首；另外四位艺人各一张专辑，每张一首自己唱、一首请他客串（署名写成多值）。
+    private static func artistAlbumSongs() -> [Song] {
+        func song(_ id: String, _ title: String, album: String, owner: String, artists: [String], track: Int, year: Int) -> Song {
+            Song(id: "artist-albums-\(id)-\(track)", title: title, albumTitle: album,
+                 artistName: artists.joined(separator: " / "), sourceArtistNames: artists, albumArtistName: owner,
+                 trackNumber: track, duration: 180, fileFormat: .flac,
+                 filePath: "/artist-albums/\(owner)/\(album)/\(track).flac", sourceID: "location-fixture", year: year,
+                 dateAdded: Date(timeIntervalSinceReferenceDate: 800_000_000))
+        }
+        var songs: [Song] = []
+        for index in 1...6 {
+            for track in 1...2 {
+                songs.append(song("own-\(index)", "Harbor Song \(index)-\(track)", album: "Solo Record \(index)",
+                                  owner: featuredArtistName, artists: [featuredArtistName], track: track, year: 2010 + index))
+            }
+        }
+        for index in 1...4 {
+            let host = "Fixture Host \(index)"
+            songs.append(song("guest-\(index)", "Lantern Song \(index)", album: "Host Record \(index)",
+                              owner: host, artists: [host], track: 1, year: 2000 + index))
+            songs.append(song("guest-\(index)", "Lantern Duet \(index)", album: "Host Record \(index)",
+                              owner: host, artists: [host, featuredArtistName], track: 2, year: 2000 + index))
+        }
+        return songs
+    }
+
     func prepare() async {
+        if Self.showsArtistAlbums {
+            library.addSongs(Self.artistAlbumSongs(), affectedSourceIDs: ["location-fixture"])
+            await library.waitForPendingIndex()
+            return
+        }
         let folders = ProcessInfo.processInfo.environment["PRIMUSE_LOCATION_FOLDERS"] == "1"
         if folders, sources.source(id: "location-fixture") == nil {
             sources.add(MusicSource(
@@ -692,6 +728,8 @@ struct SongLocationEvidenceHost: View {
             if let album = fixture.library.catalogAlbums().first { AlbumDetailView(album: album) }
         case "artist":
             if let artist = fixture.library.catalogArtists().first { ArtistDetailView(artist: artist) }
+        case "artistAlbums":
+            ArtistAlbumsNavigationEvidence()
         case "artistOfflineFailure":
             if let artist = fixture.library.catalogArtists().first {
                 ArtistDetailView(artist: artist).environment(fixture.offlineFailureSourceManager)
@@ -699,6 +737,20 @@ struct SongLocationEvidenceHost: View {
         default:
             SongListView(locationRequest: $request)
         }
+    }
+}
+
+/// 从一行艺人推进真实的艺人页，再推进真实的专辑页；返回时回到这一行。
+private struct ArtistAlbumsNavigationEvidence: View {
+    @Environment(MusicLibrary.self) private var library
+
+    var body: some View {
+        List(library.catalogArtists().filter { $0.name == SongLocationEvidenceFixture.featuredArtistName }) { artist in
+            NavigationLink(artist.name, value: artist)
+                .accessibilityIdentifier("locationFixture.artist")
+        }
+        .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
+        .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
     }
 }
 
