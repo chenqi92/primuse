@@ -34,32 +34,6 @@ final class ArtistSongsCache {
     }
 }
 
-private struct ArtistAlbumShelves {
-    struct Key: Equatable {
-        let albumsRevision: Int
-        let albumCreditsRevision: UInt64
-        let artistID: String
-        let artistName: String
-    }
-
-    var release: [Album] = []
-    var appearsOn: [Album] = []
-}
-
-/// 只在重绘时读写, 不参与 Observation。
-@MainActor
-private final class ArtistAlbumShelvesCache {
-    private var key: ArtistAlbumShelves.Key?
-    private var cached = ArtistAlbumShelves()
-
-    func shelves(for key: ArtistAlbumShelves.Key, make: () -> ArtistAlbumShelves) -> ArtistAlbumShelves {
-        if key == self.key { return cached }
-        cached = make()
-        self.key = key
-        return cached
-    }
-}
-
 struct ArtistDetailView: View {
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
@@ -113,7 +87,9 @@ struct ArtistDetailView: View {
     @State private var showsSectionsEditor = false
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var listeningSnapshot = ArtistListeningSnapshot()
-    @State private var albumShelvesCache = ArtistAlbumShelvesCache()
+    @AppStorage(ArtistReleaseDates.storageKey) private var datePreferences = Data()
+    @State private var releaseDates: [String: ArtistReleaseDate] = [:]
+    @State private var editingDate: Album?
     /// 歌曲模型不在内存里时从曲库目录取的两排专辑(`ArtistCatalogShelves`)。
     @State private var catalogShelves: ArtistCatalogShelves?
     @State private var similarArtists: [Artist] = []
@@ -168,19 +144,13 @@ struct ArtistDetailView: View {
     }
     #endif
 
-    /// 发行与参与的专辑要把整库专辑筛一遍、排一遍, 一次重绘却会问好几回 (头部计数、
-    /// 各个货架、最常听), 所以按专辑表与署名索引的修订号记住结果。
-    private var albumShelves: ArtistAlbumShelves {
-        ArtistAlbumShelves(release: catalogShelves?.release ?? [], appearsOn: catalogShelves?.appearsOn ?? [])
-    }
-
-    private var releaseAlbums: [Album] { albumShelves.release }
+    private var releaseAlbums: [Album] { catalogShelves?.release ?? [] }
     private var sectionLayout: ArtistPageSectionLayout { .decode(sectionLayoutRawValue) }
 
     private func releases(in category: AlbumReleaseCategory) -> [Album] {
         releaseAlbums.filter { ReleaseCategoryCatalog.categories(for: $0, in: library).contains(category) }
     }
-    private var appearsOnAlbums: [Album] { albumShelves.appearsOn }
+    private var appearsOnAlbums: [Album] { catalogShelves?.appearsOn ?? [] }
 
     /// 专辑货架那几块(最常听、三种发行、参与作品)各自的专辑;别的块没有专辑。
     private func shelfAlbums(_ section: ArtistPageSection, mostPlayedLimit: Int) -> [Album] {
@@ -199,7 +169,7 @@ struct ArtistDetailView: View {
                 let left = listeningSnapshot.playCountsByAlbumID[lhs.id, default: 0]
                 let right = listeningSnapshot.playCountsByAlbumID[rhs.id, default: 0]
                 if left != right { return left > right }
-                return albumOrder(lhs, rhs)
+                return ArtistAlbumShelfPolicy.precedes(lhs, rhs, dates: releaseDates)
             }
     }
 
@@ -355,8 +325,9 @@ struct ArtistDetailView: View {
                   loadedSongs.loadedKey == CatalogSongGroup.artist(artist.id).readKey(library: library),
                   catalogShelves?.key != key, let loaded = await ArtistCatalogShelves.load(key, songs: songs, library: library),
                   !Task.isCancelled else { return }
-            catalogShelves = loaded
+            updateShelves(loaded)
         }
+        .onChange(of: datePreferences) { if let catalogShelves { updateShelves(catalogShelves) } }
         .artistSimilarArtistsLoader(artist: artist, similarArtists: $similarArtists)
         #if os(iOS)
         .navigationDestination(isPresented: $showsAllSongs) {
@@ -379,6 +350,13 @@ struct ArtistDetailView: View {
             ServerMediaShareSheet(target: target)
         }
         .sheet(isPresented: $showsSectionsEditor) { ArtistPageSectionsEditor() }
+        .sheet(item: $editingDate) { album in
+            if let date = releaseDates[album.id] ?? ArtistReleaseDate(tag: album.year) {
+                ArtistReleaseDateEditor(album: album, date: date) {
+                    datePreferences = ArtistReleaseDates.setting($0, for: album.id, in: datePreferences)
+                }
+            }
+        }
         #if os(iOS)
         .sheet(isPresented: $showsPageAppearance) { ArtistPageAppearanceEditor(artist: artist) }
         #endif
@@ -507,7 +485,7 @@ struct ArtistDetailView: View {
                         switch section {
                         case .latestRelease:
                             if let latestRelease = releaseAlbums.first {
-                                ArtistFeaturedReleaseCard(album: latestRelease)
+                                ArtistFeaturedReleaseCard(album: latestRelease, releaseDate: releaseDates[latestRelease.id])
                                     .padding(.horizontal, 20)
                             }
                         case .popular:
@@ -758,25 +736,27 @@ struct ArtistDetailView: View {
                 }
             }
 
-            if let collection, expandedAlbumCollections.contains(collection) {
-                ArtistAlbumsGrid(albums: albums)
-                    .padding(.horizontal, 20)
-                    .accessibilityIdentifier("artist.albums.\(collection.rawValue).grid")
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(albums) { album in
-                            NavigationLink(value: album) {
-                                albumShelfTile(album, showsPlayCount: showsPlayCount)
+            ArtistReleaseSelection(section: collection, albums: albums, library: library) { visible in
+                if let collection, expandedAlbumCollections.contains(collection) {
+                    ArtistAlbumsGrid(albums: visible, dates: releaseDates, editDate: { editingDate = $0 })
+                        .padding(.horizontal, 20)
+                        .accessibilityIdentifier("artist.albums.\(collection.rawValue).grid")
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(visible) { album in
+                                NavigationLink(value: album) {
+                                    albumShelfTile(album, showsPlayCount: showsPlayCount)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { ArtistAlbumActions(album: album, editDate: { editingDate = $0 }) }
                             }
-                            .buttonStyle(.plain)
-                            .contextMenu { AlbumReleaseCategoryMenu(album: album) }
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
+                    .pmStopsAtVerticalBar()
+                    .contentMargins(.horizontal, 0, for: .scrollContent)
                 }
-                .pmStopsAtVerticalBar()
-                .contentMargins(.horizontal, 0, for: .scrollContent)
             }
         }
     }
@@ -798,7 +778,7 @@ struct ArtistDetailView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } else {
-                Text(verbatim: ArtistAlbumsGrid.subtitle(for: album))
+                Text(verbatim: releaseDates[album.id]?.text ?? ArtistAlbumsGrid.subtitle(for: album))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -847,10 +827,7 @@ struct ArtistDetailView: View {
                             default:
                                 let albums = shelfAlbums(section, mostPlayedLimit: 4)
                                 if !albums.isEmpty {
-                                    macAlbumSection(
-                                        title: NSLocalizedString(section.titleKey, comment: ""), albums: albums,
-                                        showsPlayCount: section == .mostPlayedAlbums
-                                    )
+                                    macAlbumSection(section, albums: albums)
                                 }
                             }
                         }
@@ -975,25 +952,20 @@ struct ArtistDetailView: View {
         }
     }
 
-    private func macAlbumSection(
-        title: String,
-        albums: [Album],
-        showsPlayCount: Bool = false
-    ) -> some View {
+    private func macAlbumSection(_ section: ArtistPageSection, albums: [Album]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            macSectionTitle(title)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 132), spacing: 18, alignment: .top)],
-                alignment: .leading,
-                spacing: 22
-            ) {
-                ForEach(albums) { album in
-                    NavigationLink(value: album) {
-                        macAlbumTile(album, showsPlayCount: showsPlayCount)
+            macSectionTitle(NSLocalizedString(section.titleKey, comment: ""))
+            ArtistReleaseSelection(section: section, albums: albums, library: library) { visible in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 18, alignment: .top)],
+                          alignment: .leading, spacing: 22) {
+                    ForEach(visible) { album in
+                        NavigationLink(value: album) {
+                            macAlbumTile(album, showsPlayCount: section == .mostPlayedAlbums)
+                        }
+                        .buttonStyle(.plain)
+                        .pmHoverLift()
+                        .contextMenu { ArtistAlbumActions(album: album, editDate: { editingDate = $0 }) }
                     }
-                    .buttonStyle(.plain)
-                    .pmHoverLift()
-                    .contextMenu { AlbumReleaseCategoryMenu(album: album) }
                 }
             }
         }
@@ -1106,7 +1078,7 @@ struct ArtistDetailView: View {
 
             Text(verbatim: showsPlayCount
                 ? LibraryCountText.plays(listeningSnapshot.playCountsByAlbumID[album.id, default: 0])
-                : ArtistAlbumsGrid.subtitle(for: album)
+                : releaseDates[album.id]?.text ?? ArtistAlbumsGrid.subtitle(for: album)
             )
             .font(.system(size: 10.5))
             .foregroundStyle(PMColor.textFaint)
@@ -1158,8 +1130,17 @@ struct ArtistDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private func albumOrder(_ lhs: Album, _ rhs: Album) -> Bool {
-        ArtistAlbumShelfPolicy.precedes(lhs, rhs)
+    private func updateShelves(_ shelves: ArtistCatalogShelves) {
+        let dates = ArtistReleaseDates.resolve(
+            albums: shelves.release + shelves.appearsOn, songs: songs, preferences: datePreferences,
+            cachedDate: ArtistReleaseDates.cachedAlbumDate
+        )
+        let needsSort = !dates.isEmpty || !releaseDates.isEmpty
+        releaseDates = dates
+        func order(_ a: Album, _ b: Album) -> Bool { ArtistAlbumShelfPolicy.precedes(a, b, dates: dates) }
+        catalogShelves = needsSort ? ArtistCatalogShelves(
+            key: shelves.key, release: shelves.release.sorted(by: order), appearsOn: shelves.appearsOn.sorted(by: order)
+        ) : shelves
     }
 
     private func refreshListeningSnapshot() async {
@@ -1217,6 +1198,8 @@ private struct ArtistScrollEdgeEffectModifier: ViewModifier {
 
 struct ArtistAlbumsGrid: View {
     let albums: [Album]
+    var dates: [String: ArtistReleaseDate] = [:]
+    var editDate: ((Album) -> Void)?
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1224,11 +1207,13 @@ struct ArtistAlbumsGrid: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 240 : 104), spacing: 10)], spacing: 14) {
             ForEach(albums) { album in
-                NavigationLink(value: album) { AlbumCardView(album: album, subtitle: Self.subtitle(for: album), usesCoverZoomSource: true) }
+                NavigationLink(value: album) {
+                    AlbumCardView(album: album, subtitle: dates[album.id]?.text ?? Self.subtitle(for: album), usesCoverZoomSource: true)
+                }
                     .buttonStyle(.pmPressable)
                     .accessibilityIdentifier("artist.album.\(album.id)")
                     .contextMenu {
-                        AlbumReleaseCategoryMenu(album: album)
+                        ArtistAlbumActions(album: album, editDate: editDate)
                         LibraryCollectionMenuItems(
                             isLiked: LibraryFavoritesStore.shared.isLiked(album),
                             toggleLike: { LibraryFavoritesStore.shared.toggle(album) },

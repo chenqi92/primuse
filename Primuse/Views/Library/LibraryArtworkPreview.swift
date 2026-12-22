@@ -25,6 +25,82 @@ struct LibraryArtworkPreviewSelection: Sendable {
     var artistFallbackSongs: [String: [Song]] = [:]
 }
 
+@MainActor
+final class LibraryArtworkPreviewSessionStore {
+    private struct InFlight {
+        let build: SessionStableSnapshotBuild
+        let task: Task<LibraryArtworkPreviewSelection, Never>
+        var consumers = 0
+    }
+
+    static let shared = LibraryArtworkPreviewSessionStore()
+
+    private var cache = SessionStableSnapshotCache<LibraryArtworkPreviewSelection>()
+    private var inFlight: InFlight?
+
+    func cachedSelection(for revision: String) -> LibraryArtworkPreviewSelection? {
+        cache.cachedValue(for: revision)
+    }
+
+    func invalidateForManualRefresh() {
+        cache.invalidateForManualRefresh()
+        inFlight?.task.cancel()
+    }
+
+    func selection(
+        for revision: String,
+        build: @escaping @Sendable (String) -> LibraryArtworkPreviewSelection
+    ) async -> LibraryArtworkPreviewSelection? {
+        guard !Task.isCancelled else { return nil }
+        if let cached = cache.cachedValue(for: revision) {
+            return cached
+        }
+
+        let operation: InFlight
+        if let current = inFlight, !current.task.isCancelled,
+           current.build.revision == revision,
+           cache.isCurrentBuild(current.build) {
+            operation = current
+        } else if let current = inFlight {
+            current.task.cancel()
+            _ = await current.task.value
+            guard !Task.isCancelled else { return nil }
+            if inFlight?.build == current.build {
+                inFlight = nil
+            }
+            return await selection(for: revision, build: build)
+        } else {
+            let buildContext = cache.beginBuild(for: revision)
+            operation = InFlight(
+                build: buildContext,
+                task: Task.detached(priority: .utility) {
+                    build(buildContext.randomSeed)
+                }
+            )
+            inFlight = operation
+        }
+
+        // 同一份预览可以由多个窗口等待，最后一个离开时才中止目录遍历。
+        inFlight?.consumers += 1
+        let value = await withTaskCancellationHandler {
+            await operation.task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.inFlight?.build == operation.build else { return }
+                self.inFlight?.consumers -= 1
+                if self.inFlight?.consumers == 0 { operation.task.cancel() }
+            }
+        }
+        if inFlight?.build == operation.build {
+            inFlight = nil
+            if !operation.task.isCancelled, value.revision == revision {
+                cache.commit(value, for: operation.build)
+            }
+        }
+        return Task.isCancelled ? nil : cache.cachedValue(for: revision)
+    }
+}
+
 enum LibraryArtworkPreviewBuilder {
     static func hasReference(_ value: String?) -> Bool {
         guard let value else { return false }
@@ -50,8 +126,7 @@ enum LibraryArtworkPreviewBuilder {
         for item in items {
             let itemID = id(item)
             guard !itemID.isEmpty else { continue }
-            let hint = autoreleasepool { hasArtworkHint(item) }
-            accumulator.offer(id: itemID, item: item, hasArtworkHint: hint)
+            accumulator.offer(id: itemID, item: item, hasArtworkHint: autoreleasepool { hasArtworkHint(item) })
         }
         return accumulator.items
     }
@@ -91,14 +166,17 @@ struct LibraryArtworkPreviewAccumulator<Item> {
         return lhs.id < rhs.id
     }
 
-    mutating func offer(id itemID: String, item: Item, hasArtworkHint hint: Bool) {
+    mutating func offer(id itemID: String, item: Item, hasArtworkHint hint: @autoclosure () -> Bool) {
         guard maximumCount > 0, !itemID.isEmpty else { return }
         var rank = seedHash
         for byte in itemID.utf8 {
             rank ^= UInt64(byte)
             rank = rank &* 1_099_511_628_211
         }
-        let candidate: RankedItem = (id: itemID, item: item, hasArtworkHint: hint, rank: rank)
+        // 即使有图也排不进前三时，无需为这张专辑或艺人查文件。
+        if selected.count == maximumCount, let worst = selected.last, worst.hasArtworkHint,
+           rank > worst.rank || (rank == worst.rank && itemID >= worst.id) { return }
+        let candidate: RankedItem = (id: itemID, item: item, hasArtworkHint: hint(), rank: rank)
         if let existingIndex = selected.firstIndex(where: { $0.id == itemID }) {
             guard Self.precedes(candidate, selected[existingIndex]) else { return }
             selected.remove(at: existingIndex)
@@ -140,13 +218,17 @@ extension LibraryArtworkPreviewBuilder {
             hasReference(row.coverArtFileName)
                 || (row.sourceID == AppleMusicLibraryIdentity.sourceID && !row.filePath.isEmpty)
         }
+        try Task.checkCancellation()
         let allPlaylistMemberIDs = playlistMemberIDs.isEmpty ? Set<String>() : Set(playlistMemberIDs.values.joined())
         var albumIDsWithSongArtworkHint = Set<String>()
         var artistIDsWithSongArtworkHint = Set<String>()
         var playlistSongIDsWithArtworkHint = Set<String>()
         var songs = LibraryArtworkPreviewAccumulator<String>(randomSeed: "\(randomSeed)#songs")
         let scope: LibrarySongScope = allPlaylistMemberIDs.isEmpty ? .visibleMusic : .visible
+        var scanned = 0
         try catalog.forEachArtworkPreviewSong(scope) { row in
+            scanned += 1
+            if scanned.isMultiple(of: 256) { try Task.checkCancellation() }
             let hasHint = autoreleasepool { hint(row) }
             if hasHint && allPlaylistMemberIDs.contains(row.id) { playlistSongIDsWithArtworkHint.insert(row.id) }
             guard row.isMusic else { return }
@@ -159,21 +241,19 @@ extension LibraryArtworkPreviewBuilder {
             entry.value.contains(where: playlistSongIDsWithArtworkHint.contains) ? entry.key : nil
         })
 
-        var albums = LibraryArtworkPreviewAccumulator<Int32>(randomSeed: "\(randomSeed)#albums")
-        var albumIDByKey: [Int32: String] = [:]
+        var albums = LibraryArtworkPreviewAccumulator<(key: Int32, id: String)>(randomSeed: "\(randomSeed)#albums")
         let albumKeys = Array(try catalog.albumKeys(visibleOnly: true).keys)
         for start in stride(from: 0, to: albumKeys.count, by: LibraryScale.maxMaterializedRows) {
+            try Task.checkCancellation()
             let chunk = albumKeys[start..<min(albumKeys.count, start + LibraryScale.maxMaterializedRows)]
             for album in try catalog.albumIDs(keys: chunk) {
-                let hasHint = albumOverrideIDs.contains(album.id)
+                albums.offer(id: album.id, item: (album.key, album.id), hasArtworkHint:
+                    albumOverrideIDs.contains(album.id)
                     || albumIDsWithSongArtworkHint.contains(album.id)
-                    || MetadataAssetStore.shared.hasAlbumCover(forAlbumID: album.id)
-                albums.offer(id: album.id, item: album.key, hasArtworkHint: hasHint)
-                albumIDByKey[album.key] = album.id
+                    || MetadataAssetStore.shared.hasAlbumCover(forAlbumID: album.id))
             }
         }
-        var artists = LibraryArtworkPreviewAccumulator<Int32>(randomSeed: "\(randomSeed)#artists")
-        var artistIDByKey: [Int32: String] = [:]
+        var artists = LibraryArtworkPreviewAccumulator<(key: Int32, id: String)>(randomSeed: "\(randomSeed)#artists")
         // 专辑艺术家列表里曲目艺人的键大于 0(艺人表),只当过专辑艺人的是 -(序号 + 1)(列表里整项留着)。
         let keeping = try fullReleaseChoices.map { choices -> Set<String> in
             guard let ids = try FullReleaseAlbumArtistMemo.shared.artistIDs(catalog: catalog, choices: choices) else {
@@ -184,6 +264,7 @@ extension LibraryArtworkPreviewBuilder {
         let browse = albumArtists ? try catalog.albumArtistBrowse(keeping: keeping) : nil
         let artistKeys = try browse.map { Array($0.keys) } ?? Array(catalog.artistKeys(visibleOnly: true).keys)
         for start in stride(from: 0, to: artistKeys.count, by: LibraryScale.maxMaterializedRows) {
+            try Task.checkCancellation()
             let chunk = artistKeys[start..<min(artistKeys.count, start + LibraryScale.maxMaterializedRows)]
             var rows = try catalog.artistIDsAndThumbnails(keys: chunk.filter { $0 > 0 })
             if let browse {
@@ -193,12 +274,11 @@ extension LibraryArtworkPreviewBuilder {
                 }
             }
             for artist in rows {
-                let hasHint = artistOverrideIDs.contains(artist.id)
+                artists.offer(id: artist.id, item: (artist.key, artist.id), hasArtworkHint:
+                    artistOverrideIDs.contains(artist.id)
                     || hasReference(artist.thumbnailPath)
                     || artistIDsWithSongArtworkHint.contains(artist.id)
-                    || MetadataAssetStore.shared.hasArtistImage(forArtistID: artist.id)
-                artists.offer(id: artist.id, item: artist.key, hasArtworkHint: hasHint)
-                artistIDByKey[artist.key] = artist.id
+                    || MetadataAssetStore.shared.hasArtistImage(forArtistID: artist.id))
             }
         }
         let selectedPlaylists = select(playlists, randomSeed: "\(randomSeed)#playlists", id: \Playlist.id) { playlist in
@@ -210,14 +290,16 @@ extension LibraryArtworkPreviewBuilder {
             station.logoData.map(ArtworkImageCompatibility.isCompleteImage) == true || hasReference(station.logoFileName)
         }
 
-        let selectedAlbumIDs = albums.items.compactMap { albumIDByKey[$0] }
-        let selectedArtistIDs = artists.items.compactMap { artistIDByKey[$0] }
+        let selectedAlbumIDs = albums.items.map(\.id)
+        let selectedArtistIDs = artists.items.map(\.id)
         let fallbackAlbumIDs = pinnedAlbumIDs.union(selectedAlbumIDs)
         let fallbackArtistIDs = pinnedArtistIDs.union(selectedArtistIDs)
         var albumGroups: [String: LibraryArtworkPreviewAccumulator<String>] = [:]
         var artistGroups: [String: LibraryArtworkPreviewAccumulator<String>] = [:]
         if !fallbackAlbumIDs.isEmpty || !fallbackArtistIDs.isEmpty {
             try catalog.forEachArtworkPreviewSong(.visibleMusic) { row in
+                scanned += 1
+                if scanned.isMultiple(of: 256) { try Task.checkCancellation() }
                 if let albumID = row.albumID, fallbackAlbumIDs.contains(albumID) {
                     albumGroups[albumID, default: .init(randomSeed: "\(randomSeed)#album#\(albumID)")]
                         .offer(id: row.id, item: row.id, hasArtworkHint: hint(row))
@@ -241,11 +323,11 @@ extension LibraryArtworkPreviewBuilder {
             revision: revision,
             userRevision: userRevision,
             songs: songs.items.compactMap { songsByID[$0] },
-            albums: try catalog.albums(keys: albums.items, visibleCounts: true),
+            albums: try catalog.albums(keys: albums.items.map(\.key), visibleCounts: true),
             artists: try browse.map { browse in
-                let byKey = try catalog.albumArtists(keys: artists.items, in: browse)
-                return artists.items.compactMap { byKey[$0] }
-            } ?? catalog.artists(keys: artists.items, visibleCounts: true),
+                let byKey = try catalog.albumArtists(keys: artists.items.map(\.key), in: browse)
+                return artists.items.compactMap { byKey[$0.key] }
+            } ?? catalog.artists(keys: artists.items.map(\.key), visibleCounts: true),
             playlists: selectedPlaylists,
             radioStations: selectedRadioStations,
             albumFallbackSongs: albumGroups.mapValues { $0.items.compactMap { songsByID[$0] } },

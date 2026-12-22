@@ -140,9 +140,7 @@ extension SearchCollectionCatalogScope {
     }
 }
 
-/// 搜索页专辑、艺人的命中在歌曲模型不在内存里时从曲库目录来(Q5,6c 单元 4 U7):同一个搜索库、同一套预处理与
-/// 打分(`LibraryCollectionSearchStore.searchRows`),专辑按专辑墙的先后、艺人按艺人列表的先后一块块准备,
-/// 不留整份数组;命中的 id 再按 id 从目录取。成员、先后(含同分时的先后)与模型在内存里时相同。
+/// 专辑与艺人分批建索引。艺人独立于专辑区块，关闭专辑结果也能搜到只在专辑上署名的人。
 actor LibraryCatalogCollectionSearch {
     static let shared = LibraryCatalogCollectionSearch()
 
@@ -176,7 +174,7 @@ actor LibraryCatalogCollectionSearch {
         do {
             let catalog = try await scope.reader.catalogHandle()
             var albumKeys: ContiguousArray<Int32>?
-            var artistKeys: ContiguousArray<Int32>?
+            var artistReference: Int64 = 0
             let chunk = LibraryScale.maxMaterializedRows
             let ids = try store.searchRows(
                 query: query,
@@ -187,11 +185,11 @@ actor LibraryCatalogCollectionSearch {
                     return try catalog.albums(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])
                         .map { .init(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "") }
                 },
-                artistRows: { index in
-                    if artistKeys == nil { artistKeys = try catalog.artistKeys(visibleOnly: true).keys }
-                    guard let keys = artistKeys, index * chunk < keys.count else { return [] }
-                    return try catalog.artists(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])
-                        .map { .init(id: $0.id, text: $0.name) }
+                artistRows: { _ in
+                    let page = try catalog.searchArtistNames(after: artistReference)
+                    guard let last = page.last else { return [] }
+                    artistReference = last.reference
+                    return page.map { .init(id: $0.id, text: $0.name) }
                 },
                 relatedAlbumIDs: relatedAlbums.map(\.id),
                 semanticArtists: semanticArtists,
@@ -201,8 +199,12 @@ actor LibraryCatalogCollectionSearch {
             guard !Task.isCancelled else { return empty }
             let albums = try catalog.albums(visibleIDs: ids.albumIDs.prefix(LibraryScale.maxMaterializedRows))
             var artists: [Artist] = []
-            for id in ids.artistIDs.prefix(LibraryScale.maxMaterializedRows) {
-                if let artist = try catalog.visibleArtist(id: id) { artists.append(artist) }
+            for id in ids.artistIDs {
+                guard !Task.isCancelled else { return empty }
+                if let artist = try catalog.visibleArtist(id: id) ?? catalog.visibleAlbumArtist(id: id) {
+                    artists.append(artist)
+                    if artists.count == LibraryScale.maxMaterializedRows { break }
+                }
             }
             return LibraryCatalogSearchIndex.Output(albums: albums, artists: artists)
         } catch {

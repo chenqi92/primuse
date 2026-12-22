@@ -13,6 +13,47 @@ import XCTest
 /// 「Various Artists」、只在合辑里唱过的人;模型放掉之后、这次启动没装模型两种状态,不装、不读整库数组。
 @MainActor
 final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
+    func testArtistReleaseDatesUseLocalMonthAndDayWithoutChangingAlbumIdentity() throws {
+        let first = Album(id: "one", title: "A", year: 2000)
+        let second = Album(id: "two", title: "Z", year: 2000)
+        let variant = Album(id: "edition", title: "Z", year: 2000, version: "Limited")
+        let apple = Song(
+            id: "cached", title: "Opening", albumID: first.id, albumTitle: first.title,
+            fileFormat: .m4a, filePath: "cache", sourceID: AppleMusicLibraryService.systemSourceID
+        )
+        let local = Song(
+            id: "local", title: "Closing", albumID: second.id, albumTitle: second.title,
+            fileFormat: .flac, filePath: "/local", sourceID: "nas", dateAdded: .distantFuture
+        )
+        let albums = [first, second, variant]
+        let cached = try XCTUnwrap(ISO8601DateFormatter().date(from: "2000-06-08T00:00:00Z"))
+        func dates(_ data: Data) -> [String: ArtistReleaseDate] {
+            ArtistReleaseDates.resolve(albums: albums, songs: [apple, local], preferences: data) { song in
+                XCTAssertEqual(song.id, apple.id)
+                return cached
+            }
+        }
+        let original = dates(Data())
+        XCTAssertEqual(original[first.id]?.text, "2000-06-08")
+        XCTAssertNil(original[second.id])
+        let june = try XCTUnwrap(ArtistReleaseDate(year: 2000, month: 6))
+        let december = try XCTUnwrap(ArtistReleaseDate(year: 2000, month: 12, day: 9))
+        let a = ArtistReleaseDates.setting(june, for: first.id, in: Data())
+        let b = ArtistReleaseDates.setting(december, for: second.id, in: a)
+        let adjusted = dates(b)
+        XCTAssertEqual(adjusted[first.id]?.text, "2000-06")
+        XCTAssertEqual(adjusted[second.id]?.text, "2000-12-09")
+        XCTAssertNil(adjusted[variant.id])
+        let ordered = albums.sorted { ArtistAlbumShelfPolicy.precedes($0, $1, dates: adjusted) }
+        XCTAssertEqual(ordered, [second, first, variant])
+        let reset = ArtistReleaseDates.setting(nil, for: first.id, in: b)
+        XCTAssertEqual(dates(reset)[first.id], original[first.id])
+        XCTAssertEqual(dates(reset)[second.id], december)
+        let corrected = Album(id: second.id, title: second.title, year: 2001)
+        let next = ArtistReleaseDates.resolve(albums: [corrected], songs: [], preferences: b) { _ in nil }
+        XCTAssertNil(next[corrected.id])
+    }
+
     /// 夹具之外:Ada 的一张现场专辑、一张单曲(按专辑名认出分类),Solo 1 也署名在一张合作专辑上(「Ada/Solo 1」按分隔符拆开)。
     static func detailFixture(prefix: String) -> [Song] {
         var songs = catalogFixture(prefix: prefix)

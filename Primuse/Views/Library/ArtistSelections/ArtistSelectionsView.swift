@@ -1,6 +1,60 @@
 import SwiftUI
 import PrimuseKit
 
+/// 筛选只作用于当前艺人的「单曲与 EP」这一排，保留整排的分类、顺序和展开状态。
+struct ArtistReleaseSelection<Content: View>: View {
+    let section: ArtistPageSection?
+    let albums: [Album]
+    let library: MusicLibrary
+    @ViewBuilder let content: ([Album]) -> Content
+    @State private var releases = ArtistShortReleases()
+    @State private var filter: ArtistShortReleases.Filter = .all
+
+    private struct Request: Equatable {
+        let revision: UInt64?
+        let ids: [String]
+    }
+
+    var body: some View {
+        if section == .singlesAndEPs, albums.count > 1 {
+            let request = Request(revision: library.catalogHost?.revisions.everything, ids: albums.map(\.id))
+            VStack(alignment: .leading, spacing: 12) {
+                if releases.filters.count > 1 {
+                    Picker("release_category_single_ep", selection: $filter) {
+                        ForEach(releases.filters, id: \.self) { choice in
+                            switch choice {
+                            case .all: Text("release_category_all").tag(choice)
+                            case .single: Text("rg_mode_track").tag(choice)
+                            case .ep: Text(verbatim: "EP").tag(choice)
+                            }
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    #if !os(tvOS)
+                    .frame(maxWidth: 420)
+                    #endif
+                    #if os(iOS)
+                    .padding(.horizontal, 20)
+                    #endif
+                    .accessibilityIdentifier("artist.albums.releaseFilter")
+                }
+                content(releases.albums(albums, showing: filter))
+            }
+            .task(id: request) {
+                let input = albums
+                let answer = try? await library.readableCatalogReader?.read { try $0.artistShortReleases(input) }
+                guard !Task.isCancelled else { return }
+                let resolved = answer ?? ArtistShortReleases()
+                if !resolved.filters.contains(filter) { filter = .all }
+                releases = resolved
+            }
+        } else {
+            content(albums)
+        }
+    }
+}
+
 struct ArtistFavoriteAction: View {
     let name: String
     private var liked: Bool { LibraryFavoritesStore.shared.isLiked(artistNamed: name) }
@@ -442,7 +496,9 @@ struct ArtistSelectionSongBrowser: View {
     let library: MusicLibrary
     let artistID: String?
     @Binding var search: String
+    var libraryScope: LibrarySongScope = .visible
     var selected: ((String) -> Bool)? = nil
+    var alreadyIncluded: ((String) -> Bool)? = nil
     let pick: (Song) -> Void
     @State private var list: LibraryListModel<ArtistSelectionQuery>?
 
@@ -468,7 +524,8 @@ struct ArtistSelectionSongBrowser: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(0..<list.count, id: \.self) { index in
-                                ArtistSelectionSongRow(list: list, index: index, selected: selected, pick: pick)
+                                ArtistSelectionSongRow(list: list, index: index, selected: selected,
+                                                       alreadyIncluded: alreadyIncluded, pick: pick)
                             }
                         }
                         .padding()
@@ -486,7 +543,7 @@ struct ArtistSelectionSongBrowser: View {
             guard !Task.isCancelled,
                   let reader = await library.untilTheCatalogAnswers({ library.readableCatalogReader }) else { return }
             let next = LibraryListModel(
-                query: ArtistSelectionQuery(artistID: artistID, search: search),
+                query: ArtistSelectionQuery(artistID: artistID, search: search, libraryScope: libraryScope),
                 reader: reader, revisions: library.catalogHost?.revisions, pageSize: 64, prefetchDistance: 64
             )
             await next.reload()
@@ -503,11 +560,13 @@ private struct ArtistSelectionSongRow: View {
     let list: LibraryListModel<ArtistSelectionQuery>
     let index: Int
     let selected: ((String) -> Bool)?
+    let alreadyIncluded: ((String) -> Bool)?
     let pick: (Song) -> Void
 
     var body: some View {
         if let song = list.item(at: index) {
-            let checked = selected?(song.id) == true
+            let included = alreadyIncluded?(song.id) == true
+            let checked = included || selected?(song.id) == true
             Button { pick(song) } label: {
                 HStack {
                     ArtistSelectionSongLabel(song: song)
@@ -520,6 +579,7 @@ private struct ArtistSelectionSongRow: View {
                 .contentShape(Rectangle())
             }
             .artistSelectionRowStyle()
+            .disabled(included)
             .accessibilityAddTraits(checked ? .isSelected : [])
         } else {
             ProgressView().frame(height: ArtistSelectionLayout.thumbnail)

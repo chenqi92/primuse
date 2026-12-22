@@ -562,7 +562,7 @@ struct MacSidebar: View {
     @ViewBuilder
     private func playlistContextMenu(for playlist: Playlist) -> some View {
         // 侧栏每次重绘都会给每一行求一遍菜单, 这里只数个数; 歌在点下去时才取。
-        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        let isEmpty = library.playableSongCount(forPlaylist: playlist.id) == 0
 
         Button {
             select(.playlist(playlist))
@@ -630,7 +630,7 @@ struct MacSidebar: View {
     /// 「不喜欢的歌」: 能打开、播放、同步到服务器、从侧栏藏起来; 不能改名、删除。
     @ViewBuilder
     private func dislikedPlaylistContextMenu(_ playlist: Playlist) -> some View {
-        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        let isEmpty = library.playableSongCount(forPlaylist: playlist.id) == 0
         Button { select(.playlist(playlist)) } label: { Label("open", systemImage: "arrow.right.circle") }
         Button { playPlaylist(playlist) } label: { Label("play_all", systemImage: "play.fill") }
             .disabled(isEmpty)

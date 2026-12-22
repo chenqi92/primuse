@@ -33,6 +33,11 @@ enum SearchHistoryStore {
 struct MacSearchFlowLayout: Layout {
     var spacing: CGFloat = 8
     var rowSpacing: CGFloat = 8
+    var constrainsItemWidth = false
+
+    private func itemSize(_ subview: LayoutSubview, width: CGFloat) -> CGSize {
+        subview.sizeThatFits(constrainsItemWidth ? ProposedViewSize(width: width, height: nil) : .unspecified)
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? 480
@@ -46,7 +51,7 @@ struct MacSearchFlowLayout: Layout {
         var lineHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = itemSize(subview, width: bounds.width)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += lineHeight + rowSpacing
@@ -67,7 +72,7 @@ struct MacSearchFlowLayout: Layout {
         var count = 1
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = itemSize(subview, width: maxWidth)
             if x > 0, x + size.width > maxWidth {
                 height += lineHeight + rowSpacing
                 x = 0

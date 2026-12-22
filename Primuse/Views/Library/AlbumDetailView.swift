@@ -890,7 +890,7 @@ struct AlbumDetailView: View {
                         .accessibilityAddTraits(.isHeader)
                 }
 
-                ForEach(Array(disc.songs.enumerated()), id: \.element.id) { index, song in
+                ForEach(EnumeratedRows(disc.songs), id: \.element.id) { index, song in
                     let trackNumber = AlbumTrackOrder.displayNumber(for: song, indexInDisc: index)
                     Group {
                         if isCatalogOnly(song) {

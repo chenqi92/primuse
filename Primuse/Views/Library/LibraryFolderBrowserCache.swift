@@ -90,23 +90,16 @@ extension LibraryFolderBrowserCache {
         index?.node(withID: id)
     }
 
-    func children(of id: LibraryFolderNodeID) -> [LibraryFolderNode] {
-        index?.children(of: id) ?? []
+    func childIDs(of parent: LibraryFolderNodeID?) -> LibrarySongListFolderOrder.ChildIDs {
+        .init(index: index, parent: parent, listOrder: followsListSort ? sortOrder.libraryOrder : nil)
     }
 
-    func rootNodes(sourceID: String?) -> [LibraryFolderNode] {
-        guard let index else { return [] }
-        return LibraryFolderBrowsePolicy.rootNodes(in: index, sourceID: sourceID)
-    }
-
-    /// 页面上列出的一层子文件夹:跟着列表排序、按标题或文件名降序时同一类里倒过来排
-    /// (`LibrarySongListFolderOrder.childNodes`),否则照索引的先后。
-    func children(of id: LibraryFolderNodeID, listOrder: LibrarySongSortOrder) -> [LibraryFolderNode] {
-        LibrarySongListFolderOrder.childNodes(children(of: id), listOrder: followsListSort ? listOrder : nil)
-    }
-
-    func rootNodes(sourceID: String?, listOrder: LibrarySongSortOrder) -> [LibraryFolderNode] {
-        LibrarySongListFolderOrder.childNodes(rootNodes(sourceID: sourceID), listOrder: followsListSort ? listOrder : nil)
+    func rootIDs(sourceID: String?) -> LibrarySongListFolderOrder.ChildIDs {
+        guard let sourceID else { return childIDs(of: nil) }
+        guard let source = index?.sourceNode(for: sourceID) else {
+            return .init(index: nil, parent: nil, listOrder: nil)
+        }
+        return childIDs(of: source.id)
     }
 
     func setFollowsListSort(_ follows: Bool, persist: Bool = true) {

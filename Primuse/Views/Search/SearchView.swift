@@ -579,6 +579,7 @@ struct SearchView: View {
     private var hiddenLibrarySectionsRawValue = ""
     @State private var songsToAddToPlaylist: [PrimuseKit.Song] = [] // crash-pattern: allow library-array-property bounded songs selected in search result action to add to playlist
     @State private var showsAddToPlaylist = false
+    @State private var folderToAddToPlaylist: BatchAddToPlaylistSheet.FolderBatch?
     /// 正在加进 Apple Music 资料库的那首目录歌。
     @State private var savingAppleMusicSongID: MusicItemID?
     /// 对 Apple Music 目录歌做完一件事后底部那条提示(加进资料库的进度与结果)。
@@ -874,6 +875,7 @@ struct SearchView: View {
 
     private var intelligentArtistIDs: Set<String> {
         var primaryIDs = Set(searchResults.flatMap { library.artistIDs(for: $0.song) })
+        primaryIDs.formUnion(keywordArtists.map(\.id))
         let query = renderedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         primaryIDs.formUnion(semanticArtists.filter {
             $0.name.localizedCaseInsensitiveContains(query)
@@ -1429,6 +1431,9 @@ struct SearchView: View {
         .onReceive(NotificationCenter.default.publisher(for: .primuseLibrarySearchIndexDidChange)) { _ in
             guard !searchText.isEmpty else { return }
             performSearch(query: searchText)
+        }
+        .sheet(item: $folderToAddToPlaylist) { batch in
+            BatchAddToPlaylistSheet(songs: [], folderBatch: batch)
         }
         .sheet(isPresented: $showsAddToPlaylist) {
             BatchAddToPlaylistSheet(songs: songsToAddToPlaylist)
@@ -3652,9 +3657,8 @@ struct SearchView: View {
     private var matchingArtists: [PrimuseKit.Artist] {
         let query = renderedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard scope == nil, !query.isEmpty, resultLayout.shows(.artists) else { return [] }
-        // 名字命中的那批搜索时已在后台筛好排好;这里不再每次重绘都把整库艺术家逐个比对
-        // (一次 body 要读三四遍)。按 id 取回库里现在那一份,已经不在库里的去掉。
-        var artists = keywordArtists.compactMap { library.visibleArtist(id: $0.id) }
+        // 搜索时已在后台按曲目和专辑两种署名回查可见性，目录变动会重新搜索。
+        var artists = keywordArtists
         var seen = Set(artists.map(\.id))
         for result in searchResults {
             for id in library.artistIDs(for: result.song) {
@@ -5147,24 +5151,17 @@ struct SearchView: View {
         playCollection(library.albumSongs(album.id))
     }
 
-    /// `songs` 是调用方已经取好的(歌单、目录那一行要先数歌);专辑、艺人的在主线程外读(`SearchResultSongsReader`)。
-    /// 卡片、「⋯」菜单和点下去的动作共用这一份,body 里与点按时都不在主线程上读目录。
-    private func resultActions(
-        _ target: SearchResultActionTarget,
-        songs resolvedSongs: [PrimuseKit.Song]? = nil
-    ) -> some View {
-        SearchResultSongsReader(target: target, resolved: resolvedSongs) { songs in
-            HStack(spacing: 6) {
-                Button { playCollection(songs) } label: {
-                    Image(systemName: "play.fill").frame(width: 32, height: 32).contentShape(Rectangle())
-                }
-                .disabled(!songs.contains(where: \.isPlayable))
-                .accessibilityLabel(Text("play_all"))
-                .help(Text("play_all"))
-                resultMoreMenu(target, songs: songs)
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+    private func resultActions(_ target: SearchResultActionTarget, songs: [PrimuseKit.Song]? = nil) -> some View {
+        SearchResultSongsReader(target: target, resolved: songs) { songs in
+            SearchResultButtons(
+                target: target, count: songs.count, canPlay: songs.contains(where: \.isPlayable),
+                allLiked: !songs.isEmpty && songs.allSatisfy { library.isLiked(songID: $0.id) },
+                play: { playCollection(songs) },
+                like: { library.likeSongs(songs.map(\.id)) },
+                add: { songsToAddToPlaylist = songs; showsAddToPlaylist = true },
+                insert: { player.insertNextInQueue(songs) },
+                append: { player.appendToQueue(songs) }
+            )
         }
     }
 
@@ -5173,57 +5170,14 @@ struct SearchView: View {
                     context: SongRowView.context(for: song, sourcesStore: sourcesStore, backfill: backfill))
     }
 
-    private func resultMoreMenu(
-        _ target: SearchResultActionTarget,
-        songs: [PrimuseKit.Song]
-    ) -> some View {
-        let allLiked = !songs.isEmpty && songs.allSatisfy { library.isLiked(songID: $0.id) }
-        return Menu {
-            if case .album = target {
-                Button { playCollection(songs) } label: {
-                    Label("play_all", systemImage: "play.fill")
-                }
-                .disabled(!songs.contains(where: \.isPlayable))
-                Divider()
-            }
-            Button {
-                PMHaptics.likeToggled(isLiked: true)
-                library.likeSongs(songs.map(\.id))
-            } label: {
-                Label(String(format: String(localized: allLiked ? "search_all_songs_liked_format" : "search_like_all_songs_format"), songs.count),
-                      systemImage: LikeSymbolStyle.current.symbol(isLiked: allLiked))
-            }
-            .disabled(allLiked)
-            Button {
-                songsToAddToPlaylist = songs
-                showsAddToPlaylist = true
-            } label: {
-                Label("add_to_playlist", systemImage: "text.badge.plus")
-            }
-            Button { player.insertNextInQueue(songs) } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            Button { player.appendToQueue(songs) } label: {
-                Label("add_to_queue", systemImage: "text.badge.plus")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .disabled(songs.isEmpty)
-        .accessibilityLabel(Text("a11y_more_actions"))
-        .accessibilityIdentifier(target.moreMenuAccessibilityIdentifier)
-    }
-
     private func collectionResultRow(_ result: SearchCollectionResult) -> some View {
-        let songs = result.songs(in: library)
+        let songs = result.folder == nil ? result.songs(in: library) : []
+        let count = result.folder?.count ?? songs.count
         return HStack(spacing: 12) {
             #if os(macOS)
             // 压进详情栈的 path: 返回键和标题栏里接着搜都能把它退掉。
             NavigationLink(value: MacSearchCollectionDestination(result: result)) {
-                collectionResultLabel(result, songCount: songs.count)
+                collectionResultLabel(result, songCount: count)
             }
             .buttonStyle(.plain)
             #else
@@ -5231,11 +5185,17 @@ struct SearchView: View {
                 SearchCollectionDestinationView(result: result)
                     .onAppear { addRecentSearch(searchText) }
             } label: {
-                collectionResultLabel(result, songCount: songs.count)
+                collectionResultLabel(result, songCount: count)
             }
             .buttonStyle(.plain)
             #endif
-            resultActions(.collection(result), songs: songs)
+            if let folder = result.folder {
+                SearchFolderButtons(result: result, folder: folder, onPlay: { addRecentSearch(searchText) }) {
+                    folderToAddToPlaylist = $0
+                }
+            } else {
+                resultActions(.collection(result), songs: songs)
+            }
         }
     }
 
@@ -5286,7 +5246,7 @@ struct SearchView: View {
         let hits = matchingCollections(section)
         let shown = expandedCollections.contains(section) ? hits : Array(hits.prefix(4))
         if !shown.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 HStack {
                     macSectionLabel(section.title)
                     Spacer()

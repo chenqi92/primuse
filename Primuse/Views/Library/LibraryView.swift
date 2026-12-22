@@ -624,69 +624,6 @@ struct LibraryHubStartupPreview: Codable, Equatable {
     }
 }
 
-@MainActor
-private final class LibraryArtworkPreviewSessionStore {
-    private struct InFlight {
-        let build: SessionStableSnapshotBuild
-        let task: Task<LibraryArtworkPreviewSelection, Never>
-    }
-
-    static let shared = LibraryArtworkPreviewSessionStore()
-
-    private var cache = SessionStableSnapshotCache<LibraryArtworkPreviewSelection>()
-    private var inFlight: InFlight?
-
-    func cachedSelection(for revision: String) -> LibraryArtworkPreviewSelection? {
-        cache.cachedValue(for: revision)
-    }
-
-    func invalidateForManualRefresh() {
-        cache.invalidateForManualRefresh()
-        inFlight?.task.cancel()
-    }
-
-    func selection(
-        for revision: String,
-        build: @escaping @Sendable (String) -> LibraryArtworkPreviewSelection
-    ) async -> LibraryArtworkPreviewSelection? {
-        if let cached = cache.cachedValue(for: revision) {
-            return cached
-        }
-
-        let operation: InFlight
-        if let current = inFlight,
-           current.build.revision == revision,
-           cache.isCurrentBuild(current.build) {
-            operation = current
-        } else if let current = inFlight {
-            current.task.cancel()
-            _ = await current.task.value
-            guard !Task.isCancelled else { return nil }
-            if inFlight?.build == current.build {
-                inFlight = nil
-            }
-            return await selection(for: revision, build: build)
-        } else {
-            let buildContext = cache.beginBuild(for: revision)
-            operation = InFlight(
-                build: buildContext,
-                task: Task.detached(priority: .utility) {
-                    build(buildContext.randomSeed)
-                }
-            )
-            inFlight = operation
-        }
-
-        let value = await operation.task.value
-        let accepted = value.revision == revision && cache.commit(value, for: operation.build)
-        if inFlight?.build == operation.build {
-            inFlight = nil
-        }
-        if accepted { return value }
-        return cache.cachedValue(for: revision)
-    }
-}
-
 /// 资料库浏览区的一段: 要么是整幅的「快速访问」货架, 要么是一串等高的分类入口。
 private struct LibraryBrowseRun: Identifiable {
     let id: String
@@ -2091,6 +2028,9 @@ struct LibraryView: View {
         } catch {
             return
         }
+        #if os(iOS)
+        await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
+        #endif
         guard !Task.isCancelled, artworkPreviewRevision == revision,
               let releasedCatalog = library.catalogHost?.mirror.readableCatalog else { return }
         let shownSelection = artworkPreviewSelection

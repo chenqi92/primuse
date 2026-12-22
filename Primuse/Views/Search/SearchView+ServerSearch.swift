@@ -152,7 +152,7 @@ extension SearchView {
                         serverSearchAlbumStrip(albums)
                             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
-                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+                    ForEach(EnumeratedRows(hits), id: \.element.id) { index, hit in
                         serverSearchRow(hit, number: index + 1)
                     }
                 }
@@ -166,7 +166,7 @@ extension SearchView {
 
     private func serverSearchAlbumStrip(_ albums: [ServerSearchAlbumHit]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(albums) { album in
                     NavigationLink(value: ServerAlbumCompletionService.catalogAlbum(for: album)) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -422,7 +422,7 @@ extension SearchView {
                 }
                 if !hits.isEmpty {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+                        ForEach(EnumeratedRows(hits), id: \.element.id) { index, hit in
                             macServerSearchRow(hit, ordinal: index + 1, largestOrdinal: hits.count)
                         }
                     }
@@ -483,7 +483,7 @@ extension SearchView {
         let fits = max(1, Int((width + spacing) / (cardWidth + spacing)))
         let shown = showsAll ? albums : Array(albums.prefix(fits))
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: spacing) {
+            LazyHStack(alignment: .top, spacing: spacing) {
                 ForEach(shown) { album in
                     NavigationLink(value: ServerAlbumCompletionService.catalogAlbum(for: album)) {
                         VStack(alignment: .leading, spacing: 6) {

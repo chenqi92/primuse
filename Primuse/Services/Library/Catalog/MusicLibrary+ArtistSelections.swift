@@ -51,13 +51,14 @@ struct ArtistSelectionDraft: Identifiable {
 struct ArtistSelectionQuery: LibraryListQuery {
     let artistID: String?
     let search: String
+    var libraryScope: LibrarySongScope = .visible
 
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
         var rows: LibraryRowList
         if let artistID {
             rows = try catalog.artistSelectionRowList(artistID: artistID)
         } else {
-            rows = try catalog.rowList(.visible)
+            rows = try catalog.rowList(libraryScope)
         }
         if let query = LibraryFindPolicy.query(search) {
             rows = try catalog.songRowList(rows, matching: query)
@@ -66,7 +67,7 @@ struct ArtistSelectionQuery: LibraryListQuery {
     }
 
     func materialize(_ ids: [Int32], catalog: LibraryCatalog, rowCache: LibraryRowCache) throws -> [Int32: Song] {
-        try LibrarySongListQuery(.scope(.visible)).materialize(ids, catalog: catalog, rowCache: rowCache)
+        try LibrarySongListQuery(.scope(libraryScope)).materialize(ids, catalog: catalog, rowCache: rowCache)
     }
 
     func isAffected(by change: LibraryCatalogChange) -> Bool {

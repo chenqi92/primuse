@@ -10,6 +10,75 @@ import XCTest
 /// 这里的证明是放掉之后的答案与装着时相同,读到空的就对不上。
 @MainActor
 final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
+    func testLeavingTheLastPreviewStopsTheScanAndAllowsARetry() async {
+        let store = LibraryArtworkPreviewSessionStore()
+        let began = expectation(description: "开始生成预览")
+        let pending = Task {
+            await store.selection(for: "library") { _ in
+                began.fulfill()
+                for _ in 0..<1_000 {
+                    if Task.isCancelled { break }
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                XCTAssertTrue(Task.isCancelled)
+                return LibraryArtworkPreviewSelection(revision: "library", userRevision: "abandoned")
+            }
+        }
+        await fulfillment(of: [began], timeout: 3)
+        pending.cancel()
+        let stale = await pending.value
+        XCTAssertNil(stale)
+        XCTAssertNil(store.cachedSelection(for: "library"))
+        let fresh = await store.selection(for: "library") { _ in
+            LibraryArtworkPreviewSelection(revision: "library", userRevision: "fresh")
+        }
+        XCTAssertEqual(fresh?.userRevision, "fresh")
+        XCTAssertEqual(store.cachedSelection(for: "library")?.userRevision, "fresh")
+    }
+
+    func testLeavingOneWindowKeepsTheOtherWindowsPreview() async {
+        let store = LibraryArtworkPreviewSessionStore()
+        let began = expectation(description: "开始生成预览")
+        let finish = DispatchSemaphore(value: 0)
+        let first = Task {
+            await store.selection(for: "library") { _ in
+                began.fulfill()
+                XCTAssertEqual(finish.wait(timeout: .now() + 3), .success)
+                return LibraryArtworkPreviewSelection(revision: "library", userRevision: "shared")
+            }
+        }
+        await fulfillment(of: [began], timeout: 3)
+        Task { @MainActor in
+            first.cancel()
+            await Task.yield()
+            finish.signal()
+        }
+        let result = await store.selection(for: "library") { _ in
+            XCTFail("重复发起了同一份扫描")
+            return LibraryArtworkPreviewSelection()
+        }
+        let cancelled = await first.value
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(result?.userRevision, "shared")
+        XCTAssertEqual(store.cachedSelection(for: "library")?.userRevision, "shared")
+    }
+
+    func testTopThreeSkipsUncompetitiveCoverLookupsWithoutLosingLateArtwork() {
+        let ids = (0..<128).map { "album-\($0)" }
+        let ranked = LibraryArtworkPreviewBuilder.select(ids, maximumCount: ids.count, randomSeed: "covers",
+                                                         id: { $0 }, hasArtworkHint: { _ in true })
+        var probes = 0
+        var firstSeen = false
+        let result = LibraryArtworkPreviewBuilder.select(ranked + [ranked[0]], randomSeed: "covers", id: { $0 }) { id in
+            probes += 1
+            if id != ranked[0] { return true }
+            defer { firstSeen = true }
+            return firstSeen
+        }
+        XCTAssertEqual(result, Array(ranked.prefix(3)))
+        XCTAssertEqual(probes, 5)
+    }
+
     func testHubPreviewSkipsEquivalentDataAndWritesChangedCovers() async throws {
         let (library, _) = try makeLaunchedTwin("hub-cache", songs: Self.fixture(prefix: "hub-cache"))
         await library.waitForCatalogMirror()

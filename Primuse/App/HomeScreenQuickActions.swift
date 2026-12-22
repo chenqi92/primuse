@@ -109,7 +109,9 @@ final class HomeScreenQuickActionCenter {
         }
         var likedCountIsKnown = true
         if stillOffered(.shuffleLiked, {
-            let known = library.knownSongCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+            let known = library.currentPlaylistVisibleSummary(
+                MusicLibrary.likedSongsPlaylistID, key: library.playlistVisibleSummaryKey
+            )?.playableCount
             likedCountIsKnown = known != nil
             return known
         }) {

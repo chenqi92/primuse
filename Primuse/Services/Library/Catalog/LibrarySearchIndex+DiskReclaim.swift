@@ -22,8 +22,12 @@ extension LibrarySearchIndex {
             do {
                 let directory = databaseDirectoryURL()
                 try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+                // 异步读主要用于增量索引和恢复，连接池等待队列和后台写入任务用同一优先级。
+                var configuration = Configuration()
+                configuration.qos = .utility
                 let pool = try DatabasePool(
-                    path: directory.appendingPathComponent("library-search.sqlite").path
+                    path: directory.appendingPathComponent("library-search.sqlite").path,
+                    configuration: configuration
                 )
                 try? Self.applyJournalLimit(to: pool)
                 try Self.migrate(pool)

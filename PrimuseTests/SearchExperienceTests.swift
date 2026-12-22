@@ -273,6 +273,64 @@ final class SearchExperienceTests: XCTestCase {
         XCTAssertEqual(Set(results.flatMap(\.folderSongIDs)), ["a-track", "b-track"])
     }
 
+    func testFolderResultsRankBeforeLoadingMembersAndCheckOnlyAsManySongsAsNeeded() async throws {
+        let source = LibraryFolderSourceDescriptor(
+            sourceID: "files", displayName: "Files", scanRoots: ["/Music"], pathSemantics: .hierarchical
+        )
+        let songs = (0..<2_048).map { i in
+            Song(id: "id-\(i)", title: "Sail \(i)", fileFormat: .flac,
+                 filePath: "/Music/Coast/Coast \(i)/Song.flac", sourceID: "files")
+        }
+        let index = LibraryFolderIndexBuilder.build(sources: [source], songs: songs)
+        let playlists = [Playlist(id: "first", name: "Coast"), Playlist(id: "second", name: "Coast"),
+                         Playlist(id: "near", name: "A Coast")]
+        func matches(_ limit: Int) -> [SearchCollectionResult] {
+            SearchCatalogTextPolicy.collections(query: "coast", playlists: playlists, smartPlaylists: [],
+                                                folderIndex: index, limit: limit)
+        }
+        XCTAssertTrue(matches(0).isEmpty)
+        let results = matches(6)
+        XCTAssertEqual(results.map(\.title), ["Coast", "Coast", "Coast", "A Coast", "Coast 0", "Coast 1"])
+        XCTAssertEqual(results.prefix(2).map(\.id), [.playlist("first"), .playlist("second")])
+        let folder = try XCTUnwrap(results[2].folder)
+        XCTAssertTrue(folder.index === index)
+        XCTAssertEqual(folder.count, songs.count)
+        var probes = 0
+        let status = folder.status(liked: []) { _ in
+            probes += 1
+            return probes == 2
+        }
+        XCTAssertEqual(probes, 2)
+        XCTAssertTrue(status.canPlay)
+        XCTAssertFalse(status.allLiked)
+        let resolved = await folder.resolve()
+        XCTAssertEqual(resolved, songs.map(\.id))
+        let allLiked = folder.status(liked: Set(resolved)) { _ in false }
+        XCTAssertTrue(allLiked.allLiked)
+        XCTAssertFalse(allLiked.canPlay)
+    }
+
+    func testFolderBatchResolvesServerItemsInBoundedPagesAndPreservesOrder() throws {
+        let ids = (0..<1_025).map { "s-\($0)" }
+        let batch = BatchAddToPlaylistSheet.FolderBatch(sourceID: "cloud", ids: ids)
+        var pageSizes: [Int] = []
+        let prepared = try batch.serverItems(type: .navidrome, restored: ["s-2"]) { page in
+            pageSizes.append(page.count)
+            return page.map { id in
+                Song(id: id, title: "Wave", fileFormat: .flac,
+                     filePath: id == "s-800" ? "/unknown" : "/songs/\(id).flac", sourceID: "cloud")
+            }
+        }
+        XCTAssertEqual(prepared.items, ids.filter { $0 != "s-2" && $0 != "s-800" })
+        XCTAssertEqual(prepared.skipped, 1)
+        XCTAssertEqual(pageSizes.reduce(0, +), ids.count - 1)
+        XCTAssertLessThanOrEqual(pageSizes.max() ?? 0, 256)
+        XCTAssertThrowsError(try batch.serverItems(type: .navidrome, restored: []) { page in
+            page.map { Song(id: $0, title: "Wave", fileFormat: .flac, filePath: "/songs/other.flac", sourceID: "other") }
+        })
+        XCTAssertThrowsError(try batch.serverItems(type: .navidrome, restored: []) { _ in [] })
+    }
+
     func testCatalogNamesFoldCaseWidthAndAccents() {
         XCTAssertTrue(SearchCatalogTextPolicy.matches("ＣＡＦÉ 晚间精选", query: "cafe"))
         XCTAssertTrue(SearchCatalogTextPolicy.matches("Jazz for a Rainy Night", query: "rainy jazz"))

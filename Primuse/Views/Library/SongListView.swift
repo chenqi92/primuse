@@ -2337,7 +2337,7 @@ struct SongListView: View {
     private func resolvedMacFolderPath(
         to nodeID: LibraryFolderNodeID
     ) -> [LibraryFolderNodeID] {
-        let rootIDs = Set(folderCache.rootNodes(sourceID: folderRootSourceID).map(\.id))
+        let rootIDs = folderCache.rootIDs(sourceID: folderRootSourceID)
         guard !rootIDs.isEmpty else { return [] }
 
         var reversedPath: [LibraryFolderNodeID] = []
@@ -4934,7 +4934,7 @@ private struct LibraryFolderRootContent: View {
     let onOpenFolder: ((LibraryFolderNodeID) -> Void)?
 
     var body: some View {
-        let nodes = folderCache.rootNodes(sourceID: rootSourceID, listOrder: folderCache.sortOrder.libraryOrder)
+        let nodes = folderCache.rootIDs(sourceID: rootSourceID)
         if nodes.isEmpty {
             ContentUnavailableView(
                 "no_songs",
@@ -4945,16 +4945,16 @@ private struct LibraryFolderRootContent: View {
             .padding(.top, 48)
         } else {
             LazyVStack(spacing: 0) {
-                ForEach(nodes) { node in
+                ForEach(nodes, id: \.self) { id in
                     LibraryFolderNodeBranch(
-                        nodeID: node.id,
+                        nodeID: id,
                         depth: 0,
                         folderCache: folderCache,
                         listCache: listCache,
                         selection: selection,
                         onOpenFolder: onOpenFolder
                     )
-                    .id(node.id)
+                    .id(id)
                 }
             }
         }
@@ -4989,30 +4989,30 @@ private struct MacLibraryFolderInlineContent: View {
 
                 LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                let children = folderCache.children(of: nodeID, listOrder: folderCache.sortOrder.libraryOrder)
+                let children = folderCache.childIDs(of: nodeID)
                 if !children.isEmpty {
                     sectionHeader("library_browse_folder")
-                    ForEach(children) { child in
+                    ForEach(children, id: \.self) { id in
                         LibraryFolderNodeBranch(
-                            nodeID: child.id,
+                            nodeID: id,
                             depth: 0,
                             folderCache: folderCache,
                             listCache: listCache,
                             selection: selection,
                             onOpenFolder: onOpenFolder
                         )
-                        .id(child.id)
+                        .id(id)
                     }
                 }
-
-                if !visibleSongIDs.isEmpty {
+                let ids = visibleSongIDs
+                if !ids.isEmpty {
                     sectionHeader("tab_songs")
-                    ForEach(Array(visibleSongIDs.enumerated()), id: \.element) { index, songID in
+                    ForEach(EnumeratedRows(ids), id: \.element) { index, songID in
                         LibraryFolderSongRow(
                             songID: songID,
                             ordinal: index + 1,
-                            totalCount: visibleSongIDs.count,
-                            orderedIDs: { visibleSongIDs },
+                            totalCount: ids.count,
+                            orderedIDs: { ids },
                             listCache: listCache,
                             folderCache: folderCache, nodeID: nodeID,
                             selection: selection,
@@ -5025,7 +5025,7 @@ private struct MacLibraryFolderInlineContent: View {
                 if folderCache.isCatalogPending(nodeID) {
                     // 目录那条路上这个文件夹的歌还在排(第一次):转圈,不画成空文件夹(U9b)。
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
-                } else if children.isEmpty && visibleSongIDs.isEmpty {
+                } else if children.isEmpty && ids.isEmpty {
                     ContentUnavailableView(
                         "no_songs",
                         systemImage: "folder",
@@ -5248,16 +5248,16 @@ private struct LibraryFolderNodeBranch: View {
 
                 if showsExpandedChildren {
                     LazyVStack(spacing: 0) {
-                        ForEach(folderCache.children(of: node.id, listOrder: folderCache.sortOrder.libraryOrder)) { child in
+                        ForEach(folderCache.childIDs(of: node.id), id: \.self) { id in
                             AnyView(LibraryFolderNodeBranch(
-                                nodeID: child.id,
+                                nodeID: id,
                                 depth: depth + 1,
                                 folderCache: folderCache,
                                 listCache: listCache,
                                 selection: selection,
                                 onOpenFolder: onOpenFolder
                             ))
-                            .id(child.id)
+                            .id(id)
                         }
                     }
                 }
@@ -5653,26 +5653,27 @@ private struct LibraryFolderNodeView: View {
 
                     LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                    let children = folderCache.children(of: nodeID, listOrder: folderCache.sortOrder.libraryOrder)
+                    let children = folderCache.childIDs(of: nodeID)
                     if !children.isEmpty {
                         sectionHeader("library_browse_folder")
-                        ForEach(children) { child in
+                        ForEach(children, id: \.self) { id in
                             LibraryFolderNodeBranch(
-                                nodeID: child.id,
+                                nodeID: id,
                                 depth: 0,
                                 folderCache: folderCache,
                                 listCache: listCache,
                                 selection: selection,
                                 onOpenFolder: nil
                             )
-                            .id(child.id)
+                            .id(id)
                         }
                     }
 
-                    if !visibleSongIDs.isEmpty {
+                    let ids = visibleSongIDs
+                    if !ids.isEmpty {
                         sectionHeader("tab_songs")
                         if songListAppearance == .list {
-                            folderSongRows
+                            folderSongRows(ids)
                         } else {
                             // 外层还带着子目录与标题，时间线与封面单独排成一个栈；每首歌仍带自己的定位身份。
                             // 外层左右各留了 8 点：时间线再补一点凑成与歌曲页相同的留白，封面抵掉它贴到屏幕边。
@@ -5682,7 +5683,7 @@ private struct LibraryFolderNodeView: View {
                                     ? -8
                                     : SongTimelineRowMetrics.timelineHorizontalInset - 8
                             ) {
-                                folderSongRows
+                                folderSongRows(ids)
                             }
                         }
                     }
@@ -5690,7 +5691,7 @@ private struct LibraryFolderNodeView: View {
                     if folderCache.isCatalogPending(nodeID) {
                         // 目录那条路上这个文件夹的歌还在排(第一次):转圈,不画成空文件夹(U9b)。
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
-                    } else if children.isEmpty && visibleSongIDs.isEmpty {
+                    } else if children.isEmpty && ids.isEmpty {
                         ContentUnavailableView(
                             "no_songs",
                             systemImage: "folder",
@@ -5715,9 +5716,8 @@ private struct LibraryFolderNodeView: View {
         }
     }
 
-    private var folderSongRows: some View {
-        let ids = visibleSongIDs
-        return ForEach(Array(ids.enumerated()), id: \.element) { index, songID in
+    private func folderSongRows(_ ids: [String]) -> some View {
+        ForEach(EnumeratedRows(ids), id: \.element) { index, songID in
             LibraryFolderSongRow(
                 songID: songID,
                 ordinal: index + 1,

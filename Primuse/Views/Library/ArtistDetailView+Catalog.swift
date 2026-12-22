@@ -299,7 +299,7 @@ struct ArtistAllSongsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                        ForEach(EnumeratedRows(songs), id: \.element.id) { index, song in
                             SongRowView(
                                 song: song,
                                 isPlaying: player.currentSong?.id == song.id,

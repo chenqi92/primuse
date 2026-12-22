@@ -358,13 +358,13 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
         try await waitUntil("title ascending answered") { cache.hasCatalogAnswer(in: leaf, scope: .visible) }
         let ascIDs = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
-        let ascChildren = cache.children(of: leaf, listOrder: cache.sortOrder.libraryOrder).map(\.id)
+        let ascChildren = Array(cache.childIDs(of: leaf))
         XCTAssertNotEqual(ascIDs, trackIDs)
 
         cache.setSortOrder(.titleDescending)
         XCTAssertEqual(LibrarySongSortOrderPreference.load(), .titleDescending)
         XCTAssertEqual(cache.catalog?.listOrder, .titleDescending)
-        let descChildren = cache.children(of: leaf, listOrder: cache.sortOrder.libraryOrder).map(\.id)
+        let descChildren = Array(cache.childIDs(of: leaf))
         XCTAssertEqual(ascChildren.count, 2)
         XCTAssertEqual(descChildren, Array(ascChildren.reversed()))
         _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
@@ -495,8 +495,11 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
 
     private func searchFolderResult(_ library: MusicLibrary, ids: [String]) throws -> SearchCollectionResult {
         let first = try XCTUnwrap(ids.first)
-        let node = try XCTUnwrap(memoryIndex(library).nodeID(containingSongID: first))
-        return SearchCollectionResult(target: .folder(node), title: "Long Folder", detail: "", folderSongIDs: ids)
+        let songs = ids.compactMap { library.song(id: $0) }
+        let index = LibraryFolderIndexBuilder.build(sources: [Self.folderSource], songs: songs)
+        let node = try XCTUnwrap(index.nodeID(containingSongID: first))
+        return SearchCollectionResult(target: .folder(node), title: "Long Folder", detail: "",
+                                      folder: SearchFolderSelection(index: index, nodeID: node))
     }
 
     private func searchFolderSources(_ name: String) -> SourcesStore {

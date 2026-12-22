@@ -801,7 +801,7 @@ struct GenreDetailView: View {
 
             let lastID = ids.last
             LazyVStack(spacing: 0) {
-                ForEach(Array(ids.enumerated()), id: \.element) { index, songID in
+                ForEach(EnumeratedRows(ids), id: \.element) { index, songID in
                     if let song = library.unobservedVisibleSong(id: songID) {
                         SongRowView(
                             song: song,

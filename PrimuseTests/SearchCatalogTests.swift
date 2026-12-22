@@ -9,6 +9,28 @@ import XCTest
 /// 不装、不读整库数组。
 @MainActor
 final class SearchCatalogTests: LibraryReadyCatalogFixture {
+    func testSearchFindsAlbumCreditsWithoutShowingAlbumResults() async throws {
+        let songs = (1...5).map { track in
+            Song(id: "s\(track)", title: "Track \(track)", albumTitle: "和自己对话", artistName: "林俊杰",
+                 albumArtistName: "JJ Lin", trackNumber: track, fileFormat: .flac,
+                 filePath: "/Music/Album/\(track).flac", sourceID: Self.sourceA)
+        }
+        let (library, _) = try makeLaunchedTwin("artist-credits", songs: songs)
+        await library.waitForCatalogMirror()
+        let scope = try XCTUnwrap(SearchCatalogSupport.collectionScope(library, albums: false, artists: true))
+        for query in ["jjlin", "JJ Lin", "林俊杰"] {
+            let result = await LibraryCatalogCollectionSearch.shared.search(
+                query: query, scope: scope, relatedAlbums: [], semanticArtists: false, includePinyin: false
+            )
+            XCTAssertTrue(result.albums.isEmpty)
+            XCTAssertEqual(result.artists.map(\.name), [query == "林俊杰" ? "林俊杰" : "JJ Lin"])
+            let artist = try XCTUnwrap(result.artists.first)
+            XCTAssertEqual(artist.songCount, 5)
+            let tracks = await library.artistSongsOffTheMain(artist.id)
+            XCTAssertEqual(Set(try XCTUnwrap(tracks).map(\.id)), Set(songs.map(\.id)))
+        }
+    }
+
     func testSearchSuggestionsOnlyUseCurrentVisibleMusicAndSkipDislikes() async throws {
         let songs = Self.catalogFixture(prefix: "suggest")
         let (library, _) = try makeLaunchedTwin("suggest", songs: songs)
@@ -44,14 +66,17 @@ final class SearchCatalogTests: LibraryReadyCatalogFixture {
         output.albums.map { "album \($0.id)" } + output.artists.map { "artist \($0.id)" }
     }
 
-    /// 模型在内存里时搜索页交给 `LibraryCatalogSearchIndex` 的那份(整份 `visibleAlbums` / `visibleArtists`)。
+    /// 用夹具的两份完整名单作对照。共用的名字保留曲目艺术家的歌曲数。
     private func expected(_ library: MusicLibrary) async -> Expected {
         var expected = Expected()
         let index = LibraryCatalogSearchIndex()
+        let tracks = library.visibleArtists
+        let trackIDs = Set(tracks.map(\.id))
+        let artists = tracks + library.visibleAlbumArtists.filter { !trackIDs.contains($0.id) }
         for query in Self.queries {
             for pinyin in [false, true] {
                 let output = await index.search(
-                    query: query, albums: library.visibleAlbums, artists: library.visibleArtists, includePinyin: pinyin
+                    query: query, albums: library.visibleAlbums, artists: artists, includePinyin: pinyin
                 )
                 expected.collections["\(query) \(pinyin)"] = picture(output)
             }

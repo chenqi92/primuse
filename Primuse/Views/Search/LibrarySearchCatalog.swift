@@ -87,6 +87,28 @@ enum SearchResultActionTarget {
     }
 }
 
+/// 搜索行只保留索引快照和节点,打开详情或执行操作时才取整组 ID。
+struct SearchFolderSelection: Hashable, Sendable {
+    let index: LibraryFolderIndex
+    let nodeID: LibraryFolderNodeID
+
+    var count: Int { index.node(withID: nodeID)?.descendantSongCount ?? 0 }
+    var songIDs: [String] { index.songIDs(in: nodeID, scope: .descendants) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.nodeID == rhs.nodeID && lhs.index === rhs.index
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(nodeID)
+        hasher.combine(ObjectIdentifier(index))
+    }
+
+    func resolve() async -> [String] {
+        await Task.detached(priority: .userInitiated) { songIDs }.value
+    }
+}
+
 struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     enum Target: Hashable, Sendable {
         case playlist(String)
@@ -97,7 +119,8 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     let target: Target
     let title: String
     let detail: String
-    var folderSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs of a matched folder search result
+    var folder: SearchFolderSelection?
+    var folderSongIDs: [String] { folder?.songIDs ?? [] }
     var relatedConcept: String?
     /// 不是按名字、而是因为收着搜到的这首歌列出来的歌单：点开歌单时定位到这一首。
     var locatedSongID: String?
@@ -159,44 +182,57 @@ enum SearchCatalogTextPolicy {
         folderIndex: LibraryFolderIndex?,
         limit: Int = 60
     ) -> [SearchCollectionResult] {
-        var results = playlists.filter {
-            !$0.isDeleted && matches($0.name, query: query)
-        }.map {
-            SearchCollectionResult(target: .playlist($0.id), title: $0.name, detail: "")
+        let normalized = ListeningSpaceSearchPolicy.normalized(query)
+        guard limit > 0, !normalized.isEmpty else { return [] }
+        let words = normalized.split(separator: " ")
+        var best: [(result: SearchCollectionResult, exact: Bool)] = []
+        // 同名时保留遍历先后,只维护最终可能显示的前 limit 条。
+        func consider(_ title: String, _ make: () -> SearchCollectionResult) {
+            let text = ListeningSpaceSearchPolicy.normalized(title)
+            guard text.contains(normalized) || (words.count > 1 && words.allSatisfy({ text.contains($0) })) else { return }
+            let exact = text == normalized
+            var lower = 0
+            var upper = best.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                let other = best[middle]
+                let precedes = exact != other.exact ? exact : title.localizedStandardCompare(other.result.title) == .orderedAscending
+                if precedes { upper = middle } else { lower = middle + 1 }
+            }
+            guard lower < limit else { return }
+            if best.count == limit { best.removeLast() }
+            best.insert((make(), exact), at: lower)
         }
-        results += smartPlaylists.filter {
-            !$0.isDeleted && matches($0.name, query: query)
-        }.map {
-            SearchCollectionResult(target: .smartPlaylist($0.id), title: $0.name, detail: "")
+        for playlist in playlists where !playlist.isDeleted {
+            guard !Task.isCancelled else { return [] }
+            consider(playlist.name) { SearchCollectionResult(target: .playlist(playlist.id), title: playlist.name, detail: "") }
         }
-        if let index = folderIndex {
-            var pending = index.sourceNodes
-            while let node = pending.popLast() {
+        for playlist in smartPlaylists where !playlist.isDeleted {
+            guard !Task.isCancelled else { return [] }
+            consider(playlist.name) { SearchCollectionResult(target: .smartPlaylist(playlist.id), title: playlist.name, detail: "") }
+        }
+        guard let index = folderIndex else { return best.map(\.result) }
+        for source in index.sourceNodeIDs.reversed() {
+            for id in index.subtreeIDs(of: source) {
                 guard !Task.isCancelled else { return [] }
-                pending.append(contentsOf: index.children(of: node.id).reversed())
-                guard node.kind == .folder || node.kind == .scanRoot,
-                      node.descendantSongCount > 0,
-                      let name = node.displayName,
-                      matches(name, query: query) else { continue }
-                var ancestors: [String] = []
-                var parentID = node.parentID
-                while let id = parentID, let parent = index.node(withID: id) {
-                    if let name = parent.displayName { ancestors.append(name) }
-                    parentID = parent.parentID
+                guard let node = index.node(withID: id), node.descendantSongCount > 0 else { continue }
+                guard node.kind == .folder || node.kind == .scanRoot, let name = node.displayName else { continue }
+                consider(name) {
+                    var ancestors: [String] = []
+                    var parentID = node.parentID
+                    while let id = parentID, let parent = index.node(withID: id) {
+                        if let name = parent.displayName { ancestors.append(name) }
+                        parentID = parent.parentID
+                    }
+                    return SearchCollectionResult(
+                        target: .folder(node.id), title: name,
+                        detail: ancestors.reversed().joined(separator: " › "),
+                        folder: SearchFolderSelection(index: index, nodeID: node.id)
+                    )
                 }
-                results.append(SearchCollectionResult(
-                    target: .folder(node.id), title: name,
-                    detail: ancestors.reversed().joined(separator: " › "),
-                    folderSongIDs: index.songIDs(in: node.id, scope: .descendants)
-                ))
             }
         }
-        return Array(results.sorted {
-            let lhsExact = ListeningSpaceSearchPolicy.normalized($0.title) == ListeningSpaceSearchPolicy.normalized(query)
-            let rhsExact = ListeningSpaceSearchPolicy.normalized($1.title) == ListeningSpaceSearchPolicy.normalized(query)
-            if lhsExact != rhsExact { return lhsExact }
-            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }.prefix(max(0, limit)))
+        return best.map(\.result)
     }
 }
 
@@ -351,7 +387,7 @@ struct SearchCollectionDetailView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
                 Divider().padding(.leading, 20)
-                ForEach(Array(ids.enumerated()), id: \.element) { index, songID in
+                ForEach(EnumeratedRows(ids), id: \.element) { index, songID in
                     // 定位的滚动目标挂在每行最外层:懒加载还没建出来的行也找得到。
                     // 那一页还在取时占一行的位;取完了已删、不可见的歌不占位。
                     VStack(spacing: 0) {
@@ -380,7 +416,13 @@ struct SearchCollectionDetailView: View {
             }
         }
         .task(id: result.id) {
-            songIDs = result.songIDs(in: library)
+            if let folder = result.folder {
+                let ids = await folder.resolve()
+                guard !Task.isCancelled else { return }
+                songIDs = ids
+            } else {
+                songIDs = result.songIDs(in: library)
+            }
             if let initialLocation, consumedInitialLocationID != initialLocation.id {
                 consumedInitialLocationID = initialLocation.id
                 songLocation.locate(initialLocation.songID)
