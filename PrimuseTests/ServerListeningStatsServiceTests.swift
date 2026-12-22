@@ -304,6 +304,48 @@ final class ServerListeningStatsServiceTests: XCTestCase {
         }
     }
 
+    func testMusicFilteringSharesTheScanUntilClassificationOrSnapshotChanges() async throws {
+        try await withSnapshotStore { store, directory in
+            let source = makeSource()
+            let now = Date()
+            try await store.save(makeSnapshot(source: source, account: "a", fetchedAt: now))
+            let service = ServerListeningStatsService(snapshotStore: store, now: { now }) { _ in
+                self.makePayload(account: "b", playCount: 12)
+            }
+            _ = await service.loadCachedIfNeeded(for: source)
+            let spoken = SpokenWordStore(storeURL: directory.appendingPathComponent("spoken.json"))
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: directory.lastPathComponent))
+            defer { defaults.removePersistentDomain(forName: directory.lastPathComponent) }
+            let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"),
+                                           temporaryLedger: true, defaults: defaults, spokenWordStore: spoken)
+            defer { history.flush() }
+            let first = try XCTUnwrap(service.musicPayloadTask(for: source, history: history))
+            XCTAssertEqual(first, service.musicPayloadTask(for: source, history: history))
+            let initial = await first.value
+            XCTAssertEqual(initial.tracks.map(\.playCount), [3])
+            let song = Song(id: "track-1", title: "Track", albumTitle: "Album", artistName: "Artist",
+                            duration: 180, fileFormat: .mp3, filePath: "/track-1.mp3", sourceID: source.id)
+            let revision = history.snapshotRevision
+            history.record(song: song, startedAt: now, listenedSec: 120)
+            XCTAssertNotEqual(revision.history, history.snapshotRevision.history)
+            XCTAssertEqual(first, service.musicPayloadTask(for: source, history: history))
+
+            spoken.setKind(.spokenWord, forSongIDs: [song.id])
+            history.refreshClassification()
+            let classified = try XCTUnwrap(service.musicPayloadTask(for: source, history: history))
+            XCTAssertNotEqual(first, classified)
+            let filtered = await classified.value
+            XCTAssertTrue(filtered.tracks.isEmpty)
+            await service.refreshSourceSnapshot(source)
+            let refreshed = try XCTUnwrap(service.musicPayloadTask(for: source, history: history))
+            let replacement = await refreshed.value
+            XCTAssertEqual(replacement.accountFingerprint, "b")
+            XCTAssertNil(service.musicPayloadTask(for: makeSource(username: "other"), history: history))
+            try await service.clearCache()
+            XCTAssertNil(service.musicPayloadTask(for: source, history: history))
+        }
+    }
+
     private func withSnapshotStore(
         _ body: (
             ServerListeningStatsSnapshotStore,

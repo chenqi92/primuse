@@ -80,13 +80,20 @@ extension MetadataBackfillService {
     }
 
     /// 同 `selectBatch(_:cursor:)`,歌从目录按库内顺序流式来:三遍按优先级,每一遍从游标(行号)往下;源集合、停用源、
-    /// 目录里的歌数变了,从数组切到目录,或者游标停的那一行不在了、换了歌,都从头选。
+    /// 查询范围内的歌数变了,从数组切到目录,或者游标停的那一行不在了、换了歌,都从头选。
     nonisolated static func selectBatchFromCatalog(
         _ input: BatchSelectionInput, from selection: CatalogBatchSelection, cursor: inout BatchSelectionCursor
     ) throws -> [Song] {
         guard let store = input.maintenance else { throw LibraryCatalogReaderError.unavailable }
         let catalog = selection.catalog
-        let total = try catalog.songCount(.everything)
+        // 单源补读直接按源索引遍历。尚未落库的更新可能把歌曲移入或移出该源，须按原行序叠加后再筛选。
+        let scope: LibrarySongScope
+        if let sourceID = input.scopedSourceID, selection.pending.isEmpty {
+            scope = .source(sourceID)
+        } else {
+            scope = .everything
+        }
+        let total = try catalog.songCount(scope)
         let pendingBaseOffset = 1_000_000_000
         let renamedTargets = CatalogSongStreamSnapshot.renamedTargets(from: selection.pending)
         var restarts = !cursor.usesCatalog
@@ -114,9 +121,10 @@ extension MetadataBackfillService {
         while cursor.priority < 3 {
             var reachedLimit = false
             var cancelled = false
+            let resumed = cursor.offset > 0
             var seenPending = Set<String>()
             if cursor.offset < pendingBaseOffset {
-                try catalog.forEachSongMaintenance(.everything, afterRowid: Int32(clamping: cursor.offset)) { rowid, song, stored in
+                try catalog.forEachSongMaintenance(scope, afterRowid: Int32(clamping: cursor.offset)) { rowid, song, stored in
                     visited += 1
                     if visited % 512 == 0, Task.isCancelled {
                         cancelled = true
@@ -152,19 +160,21 @@ extension MetadataBackfillService {
                     }
                     return true
                 }
-            } else if !selection.pending.isEmpty {
-                // Already past catalog rows in this priority pass; mark catalog-existing IDs among pending keys.
-                let pendingKeys = Array(selection.pending.keys)
-                for song in try catalog.songs(ids: pendingKeys) {
-                    seenPending.insert(song.id)
-                }
             }
             if cancelled || reachedLimit { return picked }
             if !selection.pending.isEmpty {
                 let sortedPendingIDs = selection.pending.keys.sorted()
                 let startIndex = max(0, cursor.offset >= pendingBaseOffset ? (cursor.offset - pendingBaseOffset) : 0)
-                if startIndex < sortedPendingIDs.count {
-                    for idx in startIndex..<sortedPendingIDs.count {
+                for start in stride(from: startIndex, to: sortedPendingIDs.count, by: LibraryScale.importBatchSize) {
+                    if Task.isCancelled { return picked }
+                    let end = min(start + LibraryScale.importBatchSize, sortedPendingIDs.count)
+                    // 续选时本轮只看到了游标之后的行。按页核对行号，避免把前一批已经读过的更新又当作新歌。
+                    if resumed {
+                        let ids = sortedPendingIDs[start..<end]
+                        let rows = try catalog.rowids(forIDs: Array(ids))
+                        for (id, row) in zip(ids, rows) where row != nil { seenPending.insert(id) }
+                    }
+                    for idx in start..<end {
                         let id = sortedPendingIDs[idx]
                         cursor.offset = pendingBaseOffset + idx + 1
                         cursor.previousSongID = id

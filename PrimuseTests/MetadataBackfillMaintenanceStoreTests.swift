@@ -22,6 +22,62 @@ final class MetadataBackfillMaintenanceStoreTests: XCTestCase {
         try LibraryCatalog(path: directory.appendingPathComponent("library-catalog.sqlite").path)
     }
 
+    @MainActor
+    private func localBatch(limit: Int) -> MetadataBackfillService.BatchSelectionInput {
+        .init(songs: [], limit: limit, scopedSourceID: "local", allowedSourceIDs: nil,
+              sourceIDs: ["local", "server"], bareOnlySourceIDs: ["local"], disabledSourceIDs: [],
+              manuallyReadingSongIDs: [], pendingFlushSongIDs: [], failedSongIDs: [],
+              sourceIssueSongIDs: [], sessionGivenUpIDs: [], transientFailureCounts: [:],
+              sourceTransientFailureCounts: [:], artworkGivenUpIDs: [], titleCheckedIDs: [],
+              albumArtistCheckedIDs: [], albumArtistUnconfirmedIDs: [], artistCheckedIDs: [],
+              incompleteSongIDs: [], maintenance: MetadataBackfillMaintenanceStore(storage: .memory))
+    }
+
+    private func bareSong(_ id: String, source: String) -> Song {
+        Song(id: id, title: "Track", fileFormat: .flac, filePath: "/Music/\(id).flac", sourceID: source)
+    }
+
+    @MainActor
+    func testLocalBackfillAdvancesWhenAnUnrelatedServerAddsSongs() throws {
+        let catalog = try makeCatalog()
+        _ = try catalog.apply(upserts: [
+            bareSong("a", source: "local"), bareSong("b", source: "server"), bareSong("c", source: "local")
+        ])
+        let selection = MetadataBackfillService.CatalogBatchSelection(catalog: catalog, pending: [:], admits: { _ in true })
+        let input = localBatch(limit: 1)
+        var cursor = MetadataBackfillService.BatchSelectionCursor()
+        func next() throws -> [String] {
+            try MetadataBackfillService.selectBatchFromCatalog(input, from: selection, cursor: &cursor).map(\.id)
+        }
+        XCTAssertEqual(try next(), ["a"])
+        _ = try catalog.apply(upserts: [bareSong("d", source: "server")])
+        XCTAssertEqual(try next(), ["c"])
+        XCTAssertEqual(try next(), [])
+    }
+
+    @MainActor
+    func testLocalBackfillAppliesPendingSourceMovesInCatalogOrder() throws {
+        let catalog = try makeCatalog()
+        _ = try catalog.apply(upserts: [
+            bareSong("a", source: "server"), bareSong("b", source: "local"), bareSong("c", source: "local")
+        ])
+        let selection = MetadataBackfillService.CatalogBatchSelection(catalog: catalog, pending: [
+            "a": .present(bareSong("a", source: "local")),
+            "b": .present(bareSong("b", source: "server")),
+            "d": .present(bareSong("d", source: "local"))
+        ], admits: { _ in true })
+        var cursor = MetadataBackfillService.BatchSelectionCursor()
+        let batch = try MetadataBackfillService.selectBatchFromCatalog(localBatch(limit: 8), from: selection, cursor: &cursor)
+        XCTAssertEqual(batch.map(\.id), ["a", "c", "d"])
+
+        let input = localBatch(limit: 1)
+        cursor = MetadataBackfillService.BatchSelectionCursor()
+        for expected in [["a"], ["c"], ["d"], []] {
+            let next = try MetadataBackfillService.selectBatchFromCatalog(input, from: selection, cursor: &cursor)
+            XCTAssertEqual(next.map(\.id), expected)
+        }
+    }
+
     func testMemoryStorageBehavesLikeTheOldSets() {
         let store = MetadataBackfillMaintenanceStore(storage: .memory)
         let failed = MetadataBackfillFlagSet(.failed, store)

@@ -162,14 +162,7 @@ final class ServerListeningStatsService {
 
     private(set) var sourceID: String?
     private(set) var snapshot: ServerListeningStatsSnapshot?
-    @ObservationIgnored private var perSourceMusicPayloadCache: [
-        String: (
-            snapshotID: String,
-            fetchedAt: Date,
-            revision: PlayHistoryStore.SnapshotRevision,
-            payload: ServerListeningStatsPayload
-        )
-    ] = [:]
+    @ObservationIgnored private var perSourceMusicPayloadCache: [String: MusicPayloadWork] = [:]
     @ObservationIgnored private var sourceStatesByID: [String: SourceSnapshotState] = [:]
     @ObservationIgnored private var inFlightSourceTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastBackgroundAttemptBySourceID: [String: Date] = [:]
@@ -208,6 +201,16 @@ extension ServerListeningStatsService {
         var errorMessage: String?
 
         var isStale: Bool { !staleReasons.isEmpty }
+    }
+
+    private struct MusicPayloadWork {
+        let snapshotID: String
+        let account: String
+        let fetchedAt: Date
+        let history: ObjectIdentifier
+        let classificationRevision: Int
+        let catalog: ObjectIdentifier?
+        let task: Task<ServerListeningStatsPayload, Never>
     }
 
     static let freshnessInterval: TimeInterval = 24 * 60 * 60
@@ -259,33 +262,39 @@ extension ServerListeningStatsService {
     }
 
     func musicPayload(for source: MusicSource) async -> ServerListeningStatsPayload? {
-        let epoch = cacheGeneration
-        let current = state(for: source)
-        guard let snapshot = current.snapshot, snapshot.isValid(for: source) else { return nil }
-        let history = PlayHistoryStore.shared
-        let revision = history.snapshotRevision
+        guard let task = musicPayloadTask(for: source, history: .shared) else { return nil }
+        let payload = await task.value
+        // 刷新、换账号或清缓存后，旧扫描不能再把结果放回去。
+        guard perSourceMusicPayloadCache[source.id]?.task == task else { return nil }
+        return payload
+    }
+
+    func musicPayloadTask(for source: MusicSource, history: PlayHistoryStore) -> Task<ServerListeningStatsPayload, Never>? {
+        guard let snapshot = state(for: source).snapshot else { return nil }
+        // 服务器快照只按曲库和分类规则筛选。本机新增收听记录不改变歌曲类型。
+        let revision = history.classificationRevision
+        let catalog = history.catalogSongLookup.map { ObjectIdentifier($0.catalog) }
         if let cached = perSourceMusicPayloadCache[source.id],
            cached.snapshotID == snapshot.id,
+           cached.account == snapshot.payload.accountFingerprint,
            cached.fetchedAt == snapshot.fetchedAt,
-           cached.revision == revision {
-            return cached.payload
+           cached.history == ObjectIdentifier(history),
+           cached.classificationRevision == revision,
+           cached.catalog == catalog {
+            return cached.task
         }
-        // 认「哪些是音乐」要把这个源的每首歌按路径对一遍(真机一个 34 万首的源,在主线程上 2.3 s;播放记录一变就重来一次):
-        // 在主线程外算,算完按开始算时的快照与修订号记进缓存。
+        // 在第一次挂起前登记任务，首页和统计页同时读取时只遍历一次来源。
         let payload = snapshot.payload
         let sourceID = snapshot.sourceID
         let classification = history.classification
-        let filtered = await Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             Self.musicPayload(payload, sourceID: sourceID, classification: classification)
-        }.value
-        guard epoch == cacheGeneration else { return nil }
-        perSourceMusicPayloadCache[source.id] = (
-            snapshotID: snapshot.id,
-            fetchedAt: snapshot.fetchedAt,
-            revision: revision,
-            payload: filtered
+        }
+        perSourceMusicPayloadCache[source.id] = MusicPayloadWork(
+            snapshotID: snapshot.id, account: payload.accountFingerprint, fetchedAt: snapshot.fetchedAt,
+            history: ObjectIdentifier(history), classificationRevision: revision, catalog: catalog, task: task
         )
-        return filtered
+        return task
     }
 
     /// Loads the persisted snapshot from disk if not yet in memory, without starting a network request.
