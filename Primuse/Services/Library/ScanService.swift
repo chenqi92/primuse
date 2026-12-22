@@ -1055,9 +1055,9 @@ extension ScanService {
             completedEmptyTopologyRebuildScopes[current.id] = MusicSourceScopeFingerprint.make(for: current)
         }
         Task { [weak self] in
-            do {
-                try await self?.persistSyncState(state)
-            } catch {
+            // 存这一刻内存里的那份：排队期间状态被作废了（紧接着又改了目录）就没有了，不能把旧的写回去。
+            guard let self, let carried = self.syncStates[current.id] else { return }
+            do { try await self.persistSyncState(carried) } catch {
                 plog("⚠️ Source sync state rescope not persisted source=\(current.id.prefix(8)): \(error.localizedDescription)")
             }
         }

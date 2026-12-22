@@ -72,8 +72,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertEqual(fixture.scan.scanStates[fixture.source.id]?.canResume, true)
         XCTAssertFalse(fixture.scan.hasResumableScanWork)
         fixture.scan.resumePendingScans(
-            sourceManager: fixture.manager, library: fixture.library,
-            sourceStore: fixture.store, scraperService: nil
+            sourceManager: fixture.manager, library: fixture.library, sourceStore: fixture.store, scraperService: nil
         )
         XCTAssertNotEqual(fixture.scan.scanStates[fixture.source.id]?.isScanning, true)
         XCTAssertFalse(fixture.scan.scanSource(
@@ -133,9 +132,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertTrue(fixture.start())
         try await fixture.waitUntilConnectorIsWaiting()
         var edited = try XCTUnwrap(fixture.store.source(id: fixture.source.id))
-        edited.extraConfig = MusicSource.encodeScannedDirectories(
-            ["/Other"], into: edited.extraConfig, type: edited.type
-        )
+        edited.extraConfig = MusicSource.encodeScannedDirectories(["/Other"], into: edited.extraConfig, type: edited.type)
 
         post(edited, origin: "remote")
         try await waitUntil { fixture.scan.scanStates[edited.id]?.isScanning != true }
@@ -176,9 +173,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertFalse(fixture.scan.libraryFolderSyncIndex(for: row.id).isEmpty)
 
         var edited = row
-        edited.extraConfig = MusicSource.encodeScannedDirectories(
-            ["/Other"], into: edited.extraConfig, type: edited.type
-        )
+        edited.extraConfig = MusicSource.encodeScannedDirectories(["/Other"], into: edited.extraConfig, type: edited.type)
         post(edited, origin: "remote")
         try await settle()
         XCTAssertTrue(fixture.scan.libraryFolderSyncIndex(for: row.id).isEmpty)
@@ -202,6 +197,35 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertFalse(fixture.scan.libraryFolderSyncIndex(for: fixture.source.id).isEmpty)
     }
 
+    /// 换地址后紧接着改扫描目录，中间不让出主线程：换地址排队的那次保存不能在作废之后把旧层级写回内存或磁盘。
+    func testDirectoryEditRightAfterRouteEditIsNotUndoneByTheQueuedSave() async throws {
+        let fixture = try makeFixture(pausedPaths: [])
+        let id = fixture.source.id
+        XCTAssertTrue(fixture.start())
+        await fixture.scan.waitForActiveScansToComplete()
+        let kept = Song(id: "kept", title: "Kept", fileFormat: .flac, filePath: "/Music/Sub/kept.flac", sourceID: id)
+        fixture.library.addSongs([kept], affectedSourceIDs: [id])
+        let legacy = fixture.root.appendingPathComponent("Primuse/source-sync-states.json")
+        let directory = SourceSyncStateDirectory.directory(forLegacySnapshot: legacy)
+        func persisted() -> SourceSyncState? { SourceSyncStateDirectory.loadDirectory(directory, removesOrphans: false).states[id] }
+
+        // 只换地址：层级留着，磁盘上也换到新地址的作用域。
+        fixture.store.update(id) { $0.host = "nas.example.com" }
+        let scope = ScanService.scopeFingerprint(for: try XCTUnwrap(fixture.store.source(id: id)), directories: ["/Music"])
+        try await waitUntil { persisted()?.scopeFingerprint == scope }
+        XCTAssertEqual(persisted()?.index.isEmpty, false)
+
+        fixture.store.update(id) { $0.host = "nas2.example.com" }
+        fixture.store.update(id) {
+            $0.extraConfig = MusicSource.encodeScannedDirectories(["/Other"], into: $0.extraConfig, type: $0.type)
+        }
+        try await waitUntil { persisted() == nil }
+        try await settle()
+        XCTAssertNil(persisted())
+        XCTAssertTrue(fixture.scan.libraryFolderSyncIndex(for: id).isEmpty)
+        XCTAssertEqual(fixture.library.songs.map(\.id), ["kept"])
+    }
+
     func testLocalDirectoryEditStillDropsFolderTopology() async throws {
         let fixture = try makeFixture(pausedPaths: [])
         XCTAssertTrue(fixture.start())
@@ -209,26 +233,21 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertFalse(fixture.scan.libraryFolderSyncIndex(for: fixture.source.id).isEmpty)
 
         fixture.store.update(fixture.source.id) {
-            $0.extraConfig = MusicSource.encodeScannedDirectories(
-                ["/Other"], into: $0.extraConfig, type: $0.type
-            )
+            $0.extraConfig = MusicSource.encodeScannedDirectories(["/Other"], into: $0.extraConfig, type: $0.type)
         }
         try await settle()
         XCTAssertTrue(fixture.scan.libraryFolderSyncIndex(for: fixture.source.id).isEmpty)
     }
 
     func testRemoteEchoOfLocalRowNeitherNotifiesNorRewritesIt() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SourceEcho-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SourceEcho-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = SourcesStore(storageDirectoryURL: root)
         store.add(MusicSource(id: "source", name: "NAS", type: .webdav, extraConfig: "[\"/Music\"]"))
         let stored = try XCTUnwrap(store.source(id: "source"))
 
         var notifications = 0
-        let token = NotificationCenter.default.addObserver(
-            forName: .primuseSourcesDidChange, object: nil, queue: nil
-        ) { _ in notifications += 1 }
+        let token = NotificationCenter.default.addObserver(forName: .primuseSourcesDidChange, object: nil, queue: nil) { _ in notifications += 1 }
         defer { NotificationCenter.default.removeObserver(token) }
 
         // CloudKit 载荷去掉了设备本地字段; 拉回来时会用本地值补回, 结果与本地行相等。
@@ -251,8 +270,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
 
     /// 只有本机新建的源记为「本机建的」:首扫靠它决定要不要先等别的设备的结果。
     func testOnlySourcesAddedOnThisDeviceCountAsCreatedHere() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SourceCreated-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SourceCreated-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = SourcesStore(storageDirectoryURL: root)
 
@@ -278,11 +296,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
     // MARK: - Helpers
 
     private func post(_ source: MusicSource, origin: String) {
-        NotificationCenter.default.post(
-            name: .primuseSourcesDidChange,
-            object: nil,
-            userInfo: ["ids": [source.id], "sources": [source.id: source], "origin": origin]
-        )
+        NotificationCenter.default.post(name: .primuseSourcesDidChange, object: nil, userInfo: ["ids": [source.id], "sources": [source.id: source], "origin": origin])
     }
 
     /// 给挂在主队列上的观察者一个运行的机会。
@@ -299,6 +313,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
     }
 
     private struct Fixture {
+        let root: URL
         let source: MusicSource
         let connector: PausableScanConnector
         let scan: ScanService
@@ -349,7 +364,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         // This fixture starts in normal mode even when its XCTest host previously entered recovery.
         scan.automaticScansAllowed = { true }
         return Fixture(
-            source: source, connector: connector, scan: scan, library: library, store: store,
+            root: root, source: source, connector: connector, scan: scan, library: library, store: store,
             manager: SourceManager(sourcesProvider: { [] })
         )
     }
@@ -470,12 +485,8 @@ private actor PausableScanConnector: MusicSourceConnector {
         return [RemoteFileItem(name: "Sub", path: "/Music/Sub", isDirectory: true, size: 0, modifiedDate: nil)]
     }
     func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
-    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
-        .init { $0.finish() }
-    }
-    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
-        .init { $0.finish() }
-    }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }
 
 /// #155：Navidrome 上删了文件、服务端扫过一次之后 `getScanStatus.lastScan` 就停住了。以前
@@ -733,22 +744,14 @@ private actor StillScanMarkerCatalogConnector: ResumablePagedSongCatalogConnecto
     func disconnect() async { }
     func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
     func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
-    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
-        .init { $0.finish() }
-    }
-    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
-        .init { $0.finish() }
-    }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 
-    func stableSongCatalogRevision() async throws -> String? {
-        "2026-10-01T08:00:00Z|\(songIDs.count)"
-    }
+    func stableSongCatalogRevision() async throws -> String? { "2026-10-01T08:00:00Z|\(songIDs.count)" }
 
     func expectedSongCatalogCount() async throws -> Int? { songIDs.count }
 
-    func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
-        try await songCatalogPage(from: path, offset: offset, pageSize: preferredWidth)
-    }
+    func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage { try await songCatalogPage(from: path, offset: offset, pageSize: preferredWidth) }
 
     func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
         pageRequests.append((offset, pageSize))
@@ -857,9 +860,7 @@ final class SourceDeviceSettingsTests: XCTestCase {
         // 本机停用:不改修改时间,通知标成只在这台设备上。
         let before = try XCTUnwrap(upgraded.source(id: onID))
         var origins: [String] = []
-        let token = NotificationCenter.default.addObserver(
-            forName: .primuseSourcesDidChange, object: nil, queue: nil
-        ) { note in
+        let token = NotificationCenter.default.addObserver(forName: .primuseSourcesDidChange, object: nil, queue: nil) { note in
             origins.append((note.userInfo?["origin"] as? String) ?? "")
         }
         defer { NotificationCenter.default.removeObserver(token) }
@@ -926,9 +927,7 @@ final class SourceDeviceSettingsTests: XCTestCase {
         XCTAssertFalse(SourcesStore(storageDirectoryURL: root).syncsViaICloud(id))
 
         var uploads: [Bool] = []
-        let token = NotificationCenter.default.addObserver(
-            forName: .primuseSourceCloudSyncPreferenceDidChange, object: nil, queue: nil
-        ) { note in
+        let token = NotificationCenter.default.addObserver(forName: .primuseSourceCloudSyncPreferenceDidChange, object: nil, queue: nil) { note in
             uploads.append((note.userInfo?["uploadsLocal"] as? Bool) ?? false)
         }
         defer { NotificationCenter.default.removeObserver(token) }
@@ -950,9 +949,7 @@ final class SourceDeviceSettingsTests: XCTestCase {
         store.update(id) { $0.name = "Edited while off" }
 
         var uploads: [Bool] = []
-        let token = NotificationCenter.default.addObserver(
-            forName: .primuseSourceCloudSyncPreferenceDidChange, object: nil, queue: nil
-        ) { note in
+        let token = NotificationCenter.default.addObserver(forName: .primuseSourceCloudSyncPreferenceDidChange, object: nil, queue: nil) { note in
             uploads.append((note.userInfo?["uploadsLocal"] as? Bool) ?? false)
         }
         defer { NotificationCenter.default.removeObserver(token) }
