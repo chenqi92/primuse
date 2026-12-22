@@ -1,3 +1,4 @@
+import PrimuseKit
 import SwiftUI
 
 struct PlaybackAudioOutputSection: View {
@@ -22,6 +23,9 @@ struct PlaybackAudioOutputSection: View {
                 ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .settingsAnchor("playback.dsdMode")
+            #if os(iOS)
+            CurrentBluetoothGlyphPicker()
+            #endif
             if player?.needsHighFidelityDirectDSPOptIn == true {
                 Button("output_mode_high_fidelity_dsp_optin_action") {
                     playbackSettings.confirmHighFidelityDirectDSP()
@@ -43,3 +47,42 @@ struct PlaybackAudioOutputSection: View {
         }
     }
 }
+
+#if os(iOS)
+struct CurrentBluetoothGlyphPicker: View {
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
+    private let glyphs = BluetoothOutputGlyphs.shared
+
+    var body: some View {
+        if let player, player.castingRenderer == nil,
+           let device = player.equalizerService.currentOutputDevice,
+           let selection = glyphs.selection(for: device) {
+            Picker(selection: Binding(
+                get: { glyphs.selection(for: device) ?? selection },
+                set: { choice in
+                    guard player.castingRenderer == nil else { return }
+                    EQOutputDeviceMonitor.selectBluetoothGlyph(choice, for: device)
+                }
+            )) {
+                ForEach(EQOutputDevice.BluetoothGlyphPreference.allCases, id: \.self) { option in
+                    if option == .automatic {
+                        Text("ai_route_follow_default").tag(option)
+                    } else {
+                        Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("player_airplay_bluetooth_glyph_title")
+                    Text(verbatim: device.eqDisplayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .id(device.id)
+            .accessibilityIdentifier("playback.currentBluetoothGlyph")
+        }
+    }
+}
+#endif

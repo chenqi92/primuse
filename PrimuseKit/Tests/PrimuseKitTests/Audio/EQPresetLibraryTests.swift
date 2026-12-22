@@ -30,6 +30,7 @@ struct EQPresetLibraryTests {
         #expect(dac.playerSymbolName == "cable.connector")
     }
 
+    @MainActor
     @Test func thirdPartyEarbudsUseUnrestrictedEarbudsSymbolAndRespectPreference() {
         func symbol(
             _ name: String,
@@ -50,6 +51,7 @@ struct EQPresetLibraryTests {
         #expect(EQOutputDevice.BluetoothGlyphPreference.resolved(rawValue: "unknown") == .automatic)
     }
 
+    @MainActor
     @Test func speakerPreferenceDrawsGenericBluetoothDevicesAsSpeakers() {
         func symbol(_ name: String, _ kind: EQOutputDevice.Kind = .bluetooth) -> String? {
             EQOutputDevice(id: name, name: name, kind: kind).playerSymbolName(bluetoothPreference: .speaker)
@@ -68,6 +70,85 @@ struct EQPresetLibraryTests {
         #expect(EQOutputDevice.BluetoothGlyphPreference.speaker.previewSymbolName == "hifispeaker")
         #expect(EQOutputDevice.BluetoothGlyphPreference.earbuds.previewSymbolName == "earbuds")
         #expect(EQOutputDevice.BluetoothGlyphPreference.automatic.previewSymbolName == "headphones")
+    }
+
+    @MainActor
+    @Test func bluetoothGlyphFollowsUIDAcrossRenamesAndRestartsWithoutChangingAudioOrGlobalPreference() throws {
+        let suite = "BluetoothGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = EQOutputDevice(id: "uid-A", name: "Living Room", kind: .bluetooth)
+        let second = EQOutputDevice(id: "uid-B", name: first.name, kind: .bluetooth)
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+
+        glyphs.updateOutput(first, portUID: first.id)
+        #expect(first.playerSymbolName(bluetoothPreference: .earbuds, deviceGlyphs: glyphs) == "earbuds")
+        glyphs.select(.speaker, for: first)
+        #expect(first.playerSymbolName(bluetoothPreference: .earbuds, deviceGlyphs: glyphs) == "hifispeaker")
+        #expect(first.playerSymbolName == "headphones")
+        let saved = try #require(defaults.persistentDomain(forName: suite))
+        #expect(saved.count == 1)
+        #expect(saved.values.first as? String == "speaker")
+        #expect(!saved.keys.contains { $0.contains(first.name) || $0.contains(first.id) })
+
+        glyphs.updateOutput(nil, portUID: nil)
+        glyphs.updateOutput(second, portUID: second.id)
+        #expect(second.playerSymbolName(bluetoothPreference: .earbuds, deviceGlyphs: glyphs) == "earbuds")
+        glyphs.select(.headphones, for: second)
+        glyphs.select(.earbuds, for: first)
+        #expect(second.playerSymbolName(bluetoothPreference: .speaker, deviceGlyphs: glyphs) == "headphones")
+
+        let reopened = BluetoothOutputGlyphs(defaults: defaults)
+        let renamed = EQOutputDevice(id: first.id, name: "Office", kind: .bluetooth)
+        reopened.updateOutput(renamed, portUID: renamed.id)
+        #expect(reopened.selection(for: renamed) == .speaker)
+        reopened.select(.automatic, for: renamed)
+        #expect(renamed.playerSymbolName(bluetoothPreference: .earbuds, deviceGlyphs: reopened) == "earbuds")
+        #expect(defaults.persistentDomain(forName: suite)?.count == 1)
+        reopened.updateOutput(second, portUID: second.id)
+        #expect(reopened.selection(for: second) == .headphones)
+        reopened.updateOutput(first, portUID: first.id)
+        #expect(reopened.selection(for: first) == .automatic)
+    }
+
+    @MainActor
+    @Test func bluetoothGlyphRequiresOneReliableUnrecognizedBluetoothOutput() throws {
+        let suite = "BluetoothGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        let fallback = EQOutputDevice(id: "BluetoothA2DPOutput|Room", name: "Room", kind: .bluetooth)
+        let device = EQOutputDevice(id: "port-01", name: "Room", kind: .bluetooth)
+        for uid: String? in [nil, "", "  ", "another-uid"] {
+            glyphs.updateOutput(fallback, portUID: uid)
+            #expect(glyphs.selection(for: fallback) == nil)
+            glyphs.select(.speaker, for: fallback)
+        }
+        let nameOnly = EQOutputDevice(id: "Room", name: "Room", kind: .bluetooth)
+        glyphs.updateOutput(nameOnly, portUID: nameOnly.id)
+        #expect(glyphs.selection(for: nameOnly) == nil)
+        #expect(defaults.persistentDomain(forName: suite)?.isEmpty != false)
+
+        glyphs.updateOutput(device, portUID: device.id)
+        glyphs.select(.earbuds, for: device)
+        glyphs.updateOutput(device, portUID: nil)
+        #expect(glyphs.selection(for: device) == nil)
+        #expect(device.playerSymbolName(bluetoothPreference: .speaker, deviceGlyphs: glyphs) == "hifispeaker")
+        for kind: EQOutputDevice.Kind in [.airPlay, .carAudio, .headphones, .builtInSpeaker, .usb, .hdmi, .other] {
+            let other = EQOutputDevice(id: device.id, name: device.name, kind: kind)
+            glyphs.updateOutput(other, portUID: other.id)
+            #expect(glyphs.selection(for: other) == nil)
+            #expect(other.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == other.playerSymbolName)
+        }
+        for name in ["AirPods Pro", "Beats Studio", "Room Speaker", "Galaxy Buds2"] {
+            let known = EQOutputDevice(id: device.id, name: name, kind: .bluetooth)
+            glyphs.updateOutput(known, portUID: known.id)
+            #expect(glyphs.selection(for: known) == nil)
+            #expect(known.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == known.playerSymbolName)
+            glyphs.select(.speaker, for: known)
+        }
+        glyphs.updateOutput(device, portUID: device.id)
+        #expect(glyphs.selection(for: device) == .earbuds)
     }
 
     @Test func namesAreTrimmedCollapsedAndCapped() {

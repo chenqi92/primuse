@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Observation
 
 /// 一台输出设备在均衡器眼里的身份。换输出时靠 `id` 找它绑定的预设,
 /// `name` 只用来在设置里认出它(每次连上都会刷新成系统给的最新名字)。
@@ -51,15 +53,25 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
-    /// 播放页上代表这台设备的 SF Symbol:隔空播放键换成它,底部状态行写设备名时配它。
+    /// 自动识别也供音频路由判断使用，不受任何显示偏好影响。
+    public var playerSymbolName: String? {
+        resolvedSymbol(bluetoothPreference: .automatic)
+    }
+
+    /// 隔空播放键、状态行和声音面板共用的显示图标。
+    @MainActor
+    public func playerSymbolName(
+        bluetoothPreference: BluetoothGlyphPreference,
+        deviceGlyphs: BluetoothOutputGlyphs = .shared
+    ) -> String? {
+        let choice = deviceGlyphs.selection(for: self) ?? .automatic
+        return resolvedSymbol(bluetoothPreference: choice == .automatic ? bluetoothPreference : choice)
+    }
+
     /// 系统不告诉 App 设备型号,只能按名字认几种常见的(AirPods、Beats、HomePod、Apple TV、音箱、入耳耳机),
     /// 认不出按种类给。手机自己的扬声器是 nil;隔空播放认不出型号时是 `airplayaudio`
     /// (HomePod、Apple TV 默认按房间起名,多半认不出)。
-    public var playerSymbolName: String? {
-        playerSymbolName(bluetoothPreference: .automatic)
-    }
-
-    public func playerSymbolName(bluetoothPreference: BluetoothGlyphPreference) -> String? {
+    private func resolvedSymbol(bluetoothPreference: BluetoothGlyphPreference) -> String? {
         let lowered = name.lowercased()
         switch kind {
         case .builtInSpeaker:
@@ -110,6 +122,58 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             "入耳", "耳塞", "豆"
         ]
         return keywords.contains(where: lowered.contains)
+    }
+}
+
+/// 只跟踪当前输出。UID 由系统路由提供，缺失时不能沿用均衡器按名称生成的备用 ID。
+@MainActor @Observable
+public final class BluetoothOutputGlyphs {
+    private let defaults: UserDefaults
+    private var current: Output?
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+}
+
+extension BluetoothOutputGlyphs {
+    public static let shared = BluetoothOutputGlyphs()
+
+    private struct Output {
+        let device: EQOutputDevice
+        let key: String
+        var selection: EQOutputDevice.BluetoothGlyphPreference
+    }
+
+    public func updateOutput(_ device: EQOutputDevice?, portUID: String?) {
+        guard let device, device.kind == .bluetooth,
+              let uid = portUID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !uid.isEmpty, uid == device.id, uid != device.name,
+              device.playerSymbolName == EQOutputDevice.BluetoothGlyphPreference.headphones.previewSymbolName else {
+            if current != nil { current = nil }
+            return
+        }
+        guard current?.device != device else { return }
+        // 独立本机键，不写入可同步的全局图标和可导出的均衡器预设。
+        let digest = SHA256.hash(data: Data(uid.utf8))
+        let key = "localBluetoothGlyph_" + Data(digest).base64EncodedString()
+        current = Output(device: device, key: key, selection: .resolved(rawValue: defaults.string(forKey: key)))
+    }
+
+    /// nil 表示不可设置，automatic 表示跟随全局偏好。
+    public func selection(for device: EQOutputDevice) -> EQOutputDevice.BluetoothGlyphPreference? {
+        guard current?.device == device else { return nil }
+        return current?.selection
+    }
+
+    public func select(_ choice: EQOutputDevice.BluetoothGlyphPreference, for device: EQOutputDevice) {
+        guard let output = current, output.device == device, output.selection != choice else { return }
+        if choice == .automatic {
+            defaults.removeObject(forKey: output.key)
+        } else {
+            defaults.set(choice.rawValue, forKey: output.key)
+        }
+        current?.selection = choice
     }
 }
 

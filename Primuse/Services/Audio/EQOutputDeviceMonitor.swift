@@ -118,10 +118,31 @@ final class EQOutputDeviceMonitor {
     private static func readDevice() -> EQOutputDevice? {
         #if DEBUG
         if let name = ProcessInfo.processInfo.environment["PRIMUSE_EQ_TEST_USB_OUTPUT"] {
+            BluetoothOutputGlyphs.shared.updateOutput(nil, portUID: nil)
             return EQOutputDevice(id: "test.usb." + name, name: name, kind: .usb)
         }
         #endif
-        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else { return nil }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let device = outputs.first.map { outputDevice($0) }
+        BluetoothOutputGlyphs.shared.updateOutput(device, portUID: singlePortUID(outputs))
+        return device
+    }
+
+    private static func singlePortUID(_ outputs: [AVAudioSessionPortDescription]) -> String? {
+        guard outputs.count == 1, let port = outputs.first else { return nil }
+        let uid = port.uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty, uid != port.portType.rawValue else { return nil }
+        return uid
+    }
+
+    static func selectBluetoothGlyph(_ choice: EQOutputDevice.BluetoothGlyphPreference, for device: EQOutputDevice) {
+        // 选择菜单展开期间可能换了设备，路由通知也可能还在排队。
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
+        BluetoothOutputGlyphs.shared.select(choice, for: device)
+    }
+
+    private static func outputDevice(_ port: AVAudioSessionPortDescription) -> EQOutputDevice {
         let kind = kind(of: port.portType)
         if kind == .builtInSpeaker {
             return EQOutputDevice(id: EQOutputDevice.builtInID, name: port.portName, kind: kind)
