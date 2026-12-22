@@ -181,6 +181,36 @@ final class SongLocationUITests: XCTestCase {
         }
     }
 
+    /// 存着能手动检查的音乐源时，歌曲页和文件夹页都带下拉刷新。进、出多选都不能让列表回到第一首。
+    func testSelectionKeepsTheDistantSongInViewWithACheckableSource() {
+        for (appearance, folders) in [("list", false), ("artwork", false), ("timeline", false), ("list", true)] {
+            let step = folders ? "folder" : appearance
+            let app = launch("songs", appearance: appearance, folders: folders, checkableSource: true)
+            defer { app.terminate() }
+            tapLocate(app)
+            // 文件夹页的歌曲行没有 `songRow.` 标识，按歌名找。
+            let row = folders ? targetRow(app) : app.buttons["songRow.location-3990"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15), step)
+            wait(for: [expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)], timeout: 15)
+            let first = folders ? app.scrollViews.staticTexts["Track 0020"].firstMatch
+                : app.buttons["songRow.location-0"].firstMatch
+            row.press(forDuration: 1)
+            let select = app.buttons["选择"].firstMatch
+            XCTAssertTrue(select.waitForExistence(timeout: 5), step)
+            select.tap()
+            let cancel = app.buttons["取消"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5), step)
+            wait(for: [expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)], timeout: 5)
+            XCTAssertFalse(first.exists && first.isHittable, "\(step): selecting must not return to the first song")
+            attach(app, "selection-keeps-position-\(step)")
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), step)
+            wait(for: [expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)], timeout: 5)
+            XCTAssertFalse(first.exists && first.isHittable, "\(step): leaving selection must not return to the first song")
+            app.terminate()
+        }
+    }
+
     private func chooseAppearance(_ title: String, in app: XCUIApplication) {
         openMoreMenu(app)
         let picker = app.buttons["列表样式"].firstMatch
@@ -539,11 +569,12 @@ final class SongLocationUITests: XCTestCase {
 
     private func launch(_ page: String, appearance: String? = "list", colorScheme: String = "dark",
                         coverWall: Bool = false, folders: Bool = false, target: String? = nil,
-                        playerGestures: Bool = false) -> XCUIApplication {
+                        playerGestures: Bool = false, checkableSource: Bool = false) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
         app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "songLocation"
         app.launchEnvironment["PRIMUSE_LOCATION_PAGE"] = page
         if folders { app.launchEnvironment["PRIMUSE_LOCATION_FOLDERS"] = "1" }
+        if checkableSource { app.launchEnvironment["PRIMUSE_LOCATION_CHECKABLE_SOURCE"] = "1" }
         if let target { app.launchEnvironment["PRIMUSE_LOCATION_TARGET"] = target }
         if coverWall {
             app.launchEnvironment["PRIMUSE_LOCATION_COVER_WALL"] = "1"

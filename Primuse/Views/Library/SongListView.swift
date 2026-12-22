@@ -2105,7 +2105,7 @@ struct SongListView: View {
                 #endif
             #else
             iosSongList
-                .serverCatalogPullToRefresh(isEnabled: !selection.isActive)
+                .songListPullToRefresh(selection: selection)
                 .pmAppearFade(.contentAppear)
                 #if DEBUG
                 .onAppear { LibrarySectionSwitchTrace.mark("songs content") }
@@ -5708,7 +5708,7 @@ private struct LibraryFolderNodeView: View {
                 .padding(.bottom, 112)
                 #endif
             }
-            .serverCatalogPullToRefresh(isEnabled: !selection.isActive)
+            .songListPullToRefresh(selection: selection)
             .pmExtendsUnderVerticalBar()
             .background(LibraryFolderNodePresentation.background.ignoresSafeArea())
         } else {

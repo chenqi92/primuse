@@ -139,6 +139,120 @@ private struct SelectableLocationFixture: View {
     }
 }
 
+/// 歌曲页与文件夹页共用的下拉刷新(`songListPullToRefresh`):进出多选时列表还是同一张、停在原处,多选时下拉不刷新。
+@MainActor
+final class SongListPullToRefreshSelectionTests: XCTestCase {
+    func testSelectingKeepsTheSameScrollViewAndOffset() async throws {
+        for available in [true, false] {
+            let selection = SongSelectionModel()
+            let probe = SongListRefreshProbe()
+            let host = try show(
+                SongListRefreshFixture(selection: selection, probe: probe)
+                    .songListPullToRefresh(selection: selection)
+                    .environment(\.manualCatalogCheckAvailable, available)
+            )
+            let scrollView = try XCTUnwrap(firstScrollView(in: host.view))
+            scrollView.setContentOffset(CGPoint(x: 0, y: 12_000), animated: false)
+            try await waitUntil { probe.offset > 11_000 }
+            XCTAssertEqual(probe.offersRefresh, available)
+
+            for active in [true, false] {
+                if active { selection.activate(seed: "row-300") } else { selection.deactivate() }
+                try await waitUntil { probe.isSelecting == active }
+                host.view.layoutIfNeeded()
+                XCTAssertTrue(firstScrollView(in: host.view) === scrollView,
+                              "source available \(available), selecting \(active): the list was rebuilt")
+                XCTAssertEqual(scrollView.contentOffset.y, 12_000, accuracy: 1)
+            }
+            XCTAssertEqual(probe.appearances, 1)
+        }
+    }
+
+    func testPullingWhileSelectingRefreshesNothing() async throws {
+        let selection = SongSelectionModel()
+        let probe = SongListRefreshProbe()
+        _ = try show(
+            SongListRefreshFixture(selection: selection, probe: probe)
+                .serverCatalogPullToRefresh(shouldRefresh: { !selection.isActive }, alsoRefresh: { probe.refreshes += 1 })
+                .environment(\.manualCatalogCheckAvailable, false)
+        )
+        try await waitUntil { probe.refresh != nil }
+        let refresh = try XCTUnwrap(probe.refresh)
+        selection.activate()
+        await refresh()
+        XCTAssertEqual(probe.refreshes, 0, "a pull during selection must not start a refresh")
+        selection.deactivate()
+        await refresh()
+        XCTAssertEqual(probe.refreshes, 1, "the same pull works again after selection ends")
+    }
+
+    private func show(_ view: some View) throws -> UIViewController {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let original = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            window.rootViewController = nil
+            original?.makeKeyAndVisible()
+        }
+        return host
+    }
+
+    private func firstScrollView(in view: UIView) -> UIScrollView? {
+        if let scrollView = view as? UIScrollView { return scrollView }
+        for subview in view.subviews {
+            if let found = firstScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
+    }
+}
+
+@MainActor
+private final class SongListRefreshProbe {
+    var offset: CGFloat = 0
+    var isSelecting = false
+    var appearances = 0
+    var refreshes = 0
+    var refresh: RefreshAction?
+    var offersRefresh: Bool { refresh != nil }
+}
+
+private struct SongListRefreshFixture: View {
+    let selection: SongSelectionModel
+    let probe: SongListRefreshProbe
+    @State private var position = ScrollPosition(idType: Int.self)
+    @Environment(\.refresh) private var refresh
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(0..<4_000, id: \.self) { index in
+                    Text(verbatim: "row-\(index)").frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in probe.offset = offset }
+        .onChange(of: selection.isActive) { _, active in probe.isSelecting = active }
+        .onAppear {
+            probe.appearances += 1
+            probe.refresh = refresh
+        }
+    }
+}
+
 /// 从艺人起播(艺人页全部播放、随机、常听歌曲,「全部歌曲」里点一首,资料库里艺人的菜单)跳过「不喜欢」的歌,
 /// 和整张专辑、整个歌单同一条规则:点的那一首照放、起点按跳过之后的位置算,歌全是不喜欢的照常放。
 @MainActor

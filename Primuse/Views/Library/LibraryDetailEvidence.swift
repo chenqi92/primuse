@@ -651,6 +651,8 @@ struct SongLocationEvidenceHost: View {
                 .environment(fixture.player)
                 .environment(fixture.sources)
                 .environment(fixture.folderModel)
+                .environment(\.manualCatalogCheckAvailable,
+                              ProcessInfo.processInfo.environment["PRIMUSE_LOCATION_CHECKABLE_SOURCE"] == "1" ? true : nil)
                 .onOpenLibraryDestination { link in
                     guard case .song(let songID) = link else { return }
                     playerPresented = false

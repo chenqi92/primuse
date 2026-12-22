@@ -89,6 +89,9 @@ extension View {
     /// pages that already had a pull of their own. The gesture is only offered
     /// while some source can be checked; the source list is loaded before the
     /// first frame, so this does not flip during launch.
+    ///
+    /// Changing `isEnabled` while the page is open rebuilds the page and loses its scroll
+    /// position. For a mode the person enters and leaves, use `shouldRefresh`.
     func serverCatalogPullToRefresh(
         isEnabled: Bool = true,
         shouldRefresh: (@MainActor () -> Bool)? = nil,
@@ -101,6 +104,11 @@ extension View {
         ))
     }
 
+    /// 歌曲页与文件夹页的下拉刷新。多选时手势还在、只是不刷新：在多选时把它拆掉会重建整张列表，滚动位置回到第一首。
+    func songListPullToRefresh(selection: SongSelectionModel) -> some View {
+        serverCatalogPullToRefresh(shouldRefresh: { !selection.isActive })
+    }
+
     func homePullToOverview(
         state: HomePullToOverviewState,
         isEnabled: Bool,
@@ -110,15 +118,21 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    /// 测试与取证页固定「有没有能手动检查的音乐源」；nil 时看 App 里实际的音乐源。
+    @Entry var manualCatalogCheckAvailable: Bool? = nil
+}
+
 private struct ServerCatalogPullToRefreshModifier: ViewModifier {
     let isEnabled: Bool
     let alsoRefresh: (@MainActor () async -> Void)?
     let shouldRefresh: (@MainActor () -> Bool)?
+    @Environment(\.manualCatalogCheckAvailable) private var checkAvailable
 
     func body(content: Content) -> some View {
         let coordinator = AppServices.shared.serverCatalogAutoRefresh
         let progressSync = AppServices.shared.tingReaderProgressSync
-        if isEnabled, coordinator.hasManuallyCheckableSources || progressSync.hasSources {
+        if isEnabled, checkAvailable ?? (coordinator.hasManuallyCheckableSources || progressSync.hasSources) {
             content.refreshable {
                 guard await shouldRefresh?() ?? true else { return }
                 await alsoRefresh?()
