@@ -113,16 +113,19 @@ public struct ShufflePlayCounts: Sendable {
 /// 所以仍然是随机、每首都在, 只是权重大的更常排在前面。
 public enum WeightedShufflePolicy {
     /// 一首歌在这一档偏好下的权重, 始终是有限正数。
-    /// - 歌: 1 + 次数(少听优先取倒数)。听过 20 次与没听过的两首, 先轮到前者的机会约 95%。
+    /// - 歌: 次数开方后平滑压缩。25 次的权重是未听过的 3 倍，极端次数也不超过 5 倍，
+    ///   避免少数歌反复排在最前，刚听过的歌仍能靠近期降权让位。少听优先取倒数。
     /// - 歌手: 名下次数相加后差距大得多, 取平方根, 免得前几位常听歌手把一整轮占满。
     public static func weight(playCount: Int, preference: ShufflePreference) -> Double {
-        let plays = 1 + Double(max(0, playCount))
+        let plays = Double(max(0, playCount))
         switch preference {
         case .uniform: return 1
-        case .frequentSongs: return plays
-        case .rareSongs: return 1 / plays
-        case .frequentArtists: return plays.squareRoot()
-        case .rareArtists: return 1 / plays.squareRoot()
+        case .frequentSongs, .rareSongs:
+            let root = plays.squareRoot()
+            let boost = 1 + 4 * root / (root + 5)
+            return preference == .frequentSongs ? boost : 1 / boost
+        case .frequentArtists: return (1 + plays).squareRoot()
+        case .rareArtists: return 1 / (1 + plays).squareRoot()
         }
     }
 

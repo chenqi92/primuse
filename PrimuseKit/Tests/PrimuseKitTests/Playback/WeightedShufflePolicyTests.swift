@@ -139,8 +139,14 @@ struct WeightedShufflePolicyTests {
             #expect(WeightedShufflePolicy.weight(playCount: 0, preference: preference) == 1)
             #expect(WeightedShufflePolicy.weight(playCount: -5, preference: preference) == 1)
         }
-        #expect(WeightedShufflePolicy.weight(playCount: 20, preference: .frequentSongs) == 21)
-        #expect(WeightedShufflePolicy.weight(playCount: 20, preference: .rareSongs) < WeightedShufflePolicy.weight(playCount: 1, preference: .rareSongs))
+        var previous = 1.0
+        for plays in [1, 5, 20, 100, 1_000, 10_000, Int.max] {
+            let frequent = WeightedShufflePolicy.weight(playCount: plays, preference: .frequentSongs)
+            let rare = WeightedShufflePolicy.weight(playCount: plays, preference: .rareSongs)
+            #expect(frequent > previous && frequent <= 5)
+            #expect(abs(frequent * rare - 1) < 1e-12)
+            previous = frequent
+        }
         #expect(WeightedShufflePolicy.weight(playCount: 99, preference: .frequentArtists) == 10)
         #expect(WeightedShufflePolicy.weight(playCount: 7, preference: .uniform) == 1)
     }
@@ -159,22 +165,72 @@ struct WeightedShufflePolicyTests {
             meanUnplayed += Self.meanPosition(of: unplayed, in: order)
             meanPlayed += Self.meanPosition(of: Set(songs.map(\.songID)).subtracting(unplayed), in: order)
         }
-        // 期望约 87% 的前一半是没听过的; 完全随机是 50%。
-        #expect(Double(unplayedInFirstHalf) / (20 * 50) > 0.8)
-        #expect(meanUnplayed / 20 < 35)
-        #expect(meanPlayed / 20 > 64)
+        // 两组各占一半。没听过的歌整体靠前，但听过的歌也应有机会进入前半段。
+        #expect((0.60...0.80).contains(Double(unplayedInFirstHalf) / (20 * 50)))
+        #expect((meanPlayed - meanUnplayed) / 20 > 16)
     }
 
-    @Test("Most-played first leads with the most-played song")
+    @Test("A favorite moves up on average without always leading the queue")
     func frequentSongsFavorPlayed() {
         let songs = Self.candidates([100] + Array(repeating: 0, count: 99))
+        let seeds = UInt64(200)..<328
         var meanPosition = 0.0
-        for seed in UInt64(200)..<230 {
+        for seed in seeds {
             var generator = SeededGenerator(state: seed)
             let order = WeightedShufflePolicy.shuffled(songs, preference: .frequentSongs, counts: .empty, candidate: { $0 }, using: &generator)
             meanPosition += Double(order.firstIndex { $0.songID == "s0" } ?? 99)
         }
-        #expect(meanPosition / 30 < 5)
+        #expect((10.0...32.0).contains(meanPosition / Double(seeds.count)))
+    }
+
+    @Test("Extreme counts favor a small group without making the same songs open every shuffle")
+    func openingTracksAcrossRounds() {
+        let fixtures: [(ShufflePreference, [Int])] = [
+            (.rareSongs, [0, 0, 1, 1] + Array(repeating: 50, count: 96)),
+            (.frequentSongs, [500, 1_000, 5_000, 10_000] + Array(repeating: 3, count: 96)),
+        ]
+        let rounds = 512, openingCount = 10
+        for (preference, plays) in fixtures {
+            let songs = Self.candidates(plays)
+            let indices = Array(songs.indices)
+            var hits = Array(repeating: 0, count: songs.count)
+            var favoredStarts = 0
+            var lookups = 0
+            for seed in 1...rounds {
+                var generator = SeededGenerator(state: UInt64(seed))
+                let order = WeightedShufflePolicy.shuffled(
+                    indices, preference: preference, counts: .empty,
+                    candidate: { index in
+                        lookups += 1
+                        return songs[index]
+                    },
+                    using: &generator
+                )
+                if order[0] < 4 { favoredStarts += 1 }
+                for index in order.prefix(openingCount) { hits[index] += 1 }
+            }
+            // 均匀时这四首合计占 4% 的位置。偏好应有提升，也要给其他歌曲留出开场机会。
+            let share = Double(hits.prefix(4).reduce(0, +)) / Double(rounds * openingCount)
+            #expect((0.06...0.16).contains(share))
+            #expect(favoredStarts < rounds / 5)
+            #expect((hits.max() ?? 0) < rounds * 2 / 5)
+            #expect(lookups == songs.count * rounds)
+        }
+    }
+
+    @Test("Recent playback still cools down even the most extreme song preference")
+    func recencyOutweighsLifetimeOutliers() {
+        let signals = SmartShuffleSignals(
+            recency: SmartShuffleRecency(songLastPlayedAt: ["recent": 900], referenceTimestamp: 1_000),
+            isLiked: { $0 == "recent" }
+        )
+        for preference in [ShufflePreference.frequentSongs, .rareSongs] {
+            let frequent = preference == .frequentSongs
+            let recent = WeightedShufflePolicy.weight(playCount: frequent ? .max : 1, preference: preference)
+                * signals.multiplier(songID: "recent", artistKey: nil, albumID: nil, preference: preference)
+            let fresh = WeightedShufflePolicy.weight(playCount: frequent ? 0 : .max, preference: preference)
+            #expect(recent < fresh)
+        }
     }
 
     @Test("Artist preferences weigh each song by its artist's total plays")

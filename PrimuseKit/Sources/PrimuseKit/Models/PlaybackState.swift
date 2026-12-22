@@ -58,6 +58,54 @@ public enum PlaybackOrderMode: String, CaseIterable, Sendable {
     }
 }
 
+/// 播放页合并键的常用方式。独立保存，替换按钮布局或临时选用其他方式时都保留。
+public struct PlaybackModeCycle: RawRepresentable, Equatable, Sendable {
+    public static let storageKey = "primuse.player.controls.playModeCycle.v1"
+    public private(set) var modes = PlaybackOrderMode.allCases
+
+    public init() {}
+
+    public init?(rawValue: String) {
+        let names = rawValue.components(separatedBy: ",")
+        let selected = PlaybackOrderMode.allCases.filter { names.contains($0.rawValue) }
+        guard selected.count >= 2, selected.count == names.count else { return nil }
+        modes = selected
+    }
+
+    public var rawValue: String { modes.map(\.rawValue).joined(separator: ",") }
+
+    public func canToggle(_ mode: PlaybackOrderMode) -> Bool {
+        modes.count > 2 || !modes.contains(mode)
+    }
+
+    public mutating func setEnabled(_ enabled: Bool, for mode: PlaybackOrderMode) {
+        guard canToggle(mode) else { return }
+        modes = PlaybackOrderMode.allCases.filter { $0 == mode ? enabled : modes.contains($0) }
+    }
+
+    /// 队列或系统控制可能已切到常用方式以外，仍从当前档位向后找。
+    public func next(after current: PlaybackOrderMode, allowsShuffle: Bool) -> PlaybackOrderMode {
+        var candidate = current
+        for _ in PlaybackOrderMode.allCases {
+            candidate = candidate.next(allowsShuffle: allowsShuffle)
+            if modes.contains(candidate) { return candidate }
+        }
+        return current
+    }
+
+    public enum Menu: Sendable {
+        case allModes, selectedModes, shufflePreferences
+    }
+
+    public func menu(shuffleEnabled: Bool, behavior: RepeatBehavior, abRepeatTakesOver: Bool) -> Menu {
+        guard !abRepeatTakesOver, behavior.eachTrackStop == nil else { return .allModes }
+        let mode = PlaybackOrderMode(shuffleEnabled: shuffleEnabled, repeatMode: behavior.repeatMode)
+        if mode == .shuffle { return .shufflePreferences }
+        guard modes != PlaybackOrderMode.allCases, modes.contains(mode) else { return .allModes }
+        return .selectedModes
+    }
+}
+
 /// 随机键（顺序 / 随机）这一刻的样子。像循环键一样每种状态一个图标，不只靠亮不亮区分：
 /// 沉浸模式这类封面色场上，亮色和暗色常常分不开。队列只有一首时随机打不开，换成「只有一首」，
 /// 和单曲循环的图标分开。
