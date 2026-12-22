@@ -109,6 +109,133 @@ final class PageSwitchTransitionTests: XCTestCase {
         var writes: [Int] = []
     }
 
+    func testRapidTabReturnsCancelOnlyReappearingThumbnailsAndBoundRetention() {
+        let queue = TabThumbnailRelease()
+        let owners = (0..<49).map { _ in NSObject() }
+        let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36)).image { _ in }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let cover = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 900), format: format).image { _ in }
+        var released: Set<Int> = []
+        XCTAssertFalse(queue.postpone(owners[0], image: thumbnail) { XCTFail("ordinary scrolling") })
+        queue.begin()
+        XCTAssertFalse(queue.postpone(owners[0], image: cover) { XCTFail("full-size cover") })
+        for index in 0..<48 {
+            XCTAssertTrue(queue.postpone(owners[index], image: thumbnail) { released.insert(index) })
+        }
+        XCTAssertFalse(queue.postpone(owners[48], image: thumbnail) { XCTFail("over capacity") })
+        queue.cancel(owners[7])
+        queue.begin()
+        XCTAssertTrue(queue.postpone(owners[48], image: thumbnail) { released.insert(48) })
+        XCTAssertTrue(released.isEmpty)
+        queue.flush()
+        XCTAssertEqual(released, Set(0..<49).subtracting([7]))
+        XCTAssertFalse(queue.postpone(owners[7], image: thumbnail) { XCTFail("transition ended") })
+    }
+
+    func testReturningToHeroReclaimsItsBitmapBudgetWithoutReleasingTheVisibleCard() throws {
+        let queue = TabThumbnailRelease()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let card = UIGraphicsImageRenderer(size: CGSize(width: 768, height: 768), format: format).image { _ in }
+        let bitmap = try XCTUnwrap(card.cgImage)
+        let capacity = 12 * 1024 * 1024 / (bitmap.bytesPerRow * bitmap.height)
+        let owners = (0...capacity).map { _ in NSObject() }
+        queue.begin()
+        var released: [Int] = []
+        for i in owners.indices {
+            XCTAssertEqual(queue.postpone(owners[i], image: card) { released.append(i) }, i < capacity)
+        }
+        queue.cancel(owners[0])
+        queue.begin()
+        XCTAssertTrue(queue.postpone(owners[capacity], image: card) { released.append(capacity) })
+        queue.flush()
+        XCTAssertEqual(released.sorted(), Array(1...capacity))
+        queue.begin()
+        XCTAssertTrue(queue.postpone(owners[0], image: card) {})
+        queue.flush()
+    }
+
+    func testThumbnailReturningDuringFlushCancelsItsPendingRelease() {
+        let queue = TabThumbnailRelease()
+        let owners = [NSObject(), NSObject()]
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36)).image { _ in }
+        var released: [Int] = []
+        queue.begin()
+        for i in owners.indices {
+            XCTAssertTrue(queue.postpone(owners[i], image: image) {
+                released.append(i)
+                queue.cancel(owners[1 - i])
+            })
+        }
+        queue.flush()
+        queue.flush()
+        XCTAssertEqual(released.count, 1)
+    }
+
+    func testThumbnailFlushDefersReplacementsAndNewOwnersUntilNextBatch() {
+        let queue = TabThumbnailRelease()
+        let owners = (0..<4).map { _ in NSObject() }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36)).image { _ in }
+        var original: [Int] = []
+        var next: [Int] = []
+        queue.begin()
+        for i in 0..<2 {
+            XCTAssertTrue(queue.postpone(owners[i], image: image) {
+                original.append(i)
+                guard original.count == 1 else { return }
+                queue.begin()
+                // 不依赖字典顺序：替换尚未执行的项、重新登记当前项、再加入新封面。
+                for j in [1 - i, i, 2] {
+                    XCTAssertTrue(queue.postpone(owners[j], image: image) { next.append(j) })
+                }
+                queue.flush()
+            })
+        }
+        queue.flush()
+        XCTAssertEqual(original.count, 1)
+        XCTAssertTrue(next.isEmpty)
+        XCTAssertTrue(queue.postpone(owners[3], image: image) { next.append(3) })
+        queue.flush()
+        queue.flush()
+        XCTAssertEqual(original.count, 1)
+        XCTAssertEqual(next.sorted(), [0, 1, 2, 3])
+    }
+
+    func testThumbnailFlushSharesCountAndByteLimitsWithNextBatch() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        for side: CGFloat in [36, 768] {
+            let queue = TabThumbnailRelease()
+            let size = CGSize(width: side, height: side)
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in }
+            let bitmap = try XCTUnwrap(image.cgImage)
+            let limit = min(48, 12 * 1024 * 1024 / (bitmap.bytesPerRow * bitmap.height))
+            let owners = (0..<(limit + 2)).map { _ in NSObject() }
+            var released = 0
+            var next = 0
+            queue.begin()
+            for i in 0..<limit {
+                XCTAssertTrue(queue.postpone(owners[i], image: image) {
+                    released += 1
+                    guard released == 1 else { return }
+                    queue.begin()
+                    XCTAssertTrue(queue.postpone(owners[limit], image: image) { next += 1 })
+                    XCTAssertFalse(queue.postpone(owners[limit + 1], image: image) { XCTFail("over capacity") })
+                    queue.cancel(owners[(i + 1) % limit])
+                    XCTAssertTrue(queue.postpone(owners[limit + 1], image: image) { next += 1 })
+                })
+            }
+            queue.flush()
+            XCTAssertEqual(released, limit - 1)
+            XCTAssertEqual(next, 0)
+            queue.flush()
+            XCTAssertEqual(next, 2)
+        }
+    }
+
     func testTabSwitchCoversThePageAboveTheTabBarButNotForSearch() async throws {
         let window = try await host(TabView(selection: .constant(0)) {
             Tab("A", systemImage: "house", value: 0) { Color.red }

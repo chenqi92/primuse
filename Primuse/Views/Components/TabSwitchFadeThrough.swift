@@ -78,6 +78,73 @@ struct TabSelectionHost<Content: View>: View {
     var body: some View { content() }
 }
 
+/// 标签换页会让旧页的缩略图一起消失。短时间切回时保留原图层，普通列表滚出仍立即释放。
+@MainActor
+final class TabThumbnailRelease {
+    static let shared = TabThumbnailRelease()
+    // 首页轮播卡比列表图标大，按原来 48 张 256² RGBA 图的总量共用额度。
+    private static let byteLimit = 48 * 256 * 256 * 4
+    private var bytes = 0
+    private var deadline: ContinuousClock.Instant?
+    private typealias Batch = [ObjectIdentifier: (bytes: Int, release: () -> Void)]
+    private var pending: Batch = [:]
+    private var draining: Batch?
+    private var cleanup: Task<Void, Never>?
+
+    func begin() {
+        deadline = .now + .seconds(TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration)
+        // 连续横拖时，从最后一次换页算释放上限，避免刚切回就批量清空缩略图。
+        if cleanup != nil {
+            cleanup?.cancel()
+            cleanup = nil
+            if !pending.isEmpty { scheduleCleanup() }
+        }
+    }
+
+    func postpone(_ owner: AnyObject, image: UIImage, release: @escaping () -> Void) -> Bool {
+        cancel(owner)
+        guard let deadline, ContinuousClock.now < deadline, pending.count + (draining?.count ?? 0) < 48,
+              let bitmap = image.cgImage, max(bitmap.width, bitmap.height) <= 768 else { return false }
+        let cost = bitmap.bytesPerRow * bitmap.height
+        guard cost <= Self.byteLimit - bytes else { return false }
+        pending[ObjectIdentifier(owner)] = (cost, release)
+        bytes += cost
+        if cleanup == nil { scheduleCleanup() }
+        return true
+    }
+
+    private func scheduleCleanup() {
+        cleanup = Task { @MainActor [weak self] in
+            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 2)
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    func cancel(_ owner: AnyObject) {
+        guard !pending.isEmpty || draining != nil else { return }
+        let key = ObjectIdentifier(owner)
+        if let entry = pending.removeValue(forKey: key) ?? draining?.removeValue(forKey: key) {
+            bytes -= entry.bytes
+        }
+    }
+
+    func flush() {
+        guard draining == nil else { return }
+        cleanup?.cancel()
+        cleanup = nil
+        deadline = nil
+        // 释放回调中可能切回或再次离屏。未执行项仍可取消，同一封面重新登记时只进下一批。
+        draining = pending
+        pending = [:]
+        defer { draining = nil }
+        while let entry = draining?.popFirst()?.value {
+            bytes -= entry.bytes
+            entry.release()
+        }
+    }
+}
+
 /// 底部标签换页的「淡出淡入」（规则见 `TabSwitchTransitionPolicy`）：换之前截下旧页盖住内容区，换完旧页先淡出，
 /// 新页随后淡入并从略小一点放大到原大。系统的标签页（`TabView`）本身换页没有过渡。
 ///
@@ -97,6 +164,9 @@ enum TabSwitchFadeThrough {
     static func begin(from: Int, to: Int) {
         pendingCover?.removeFromSuperview()
         pendingCover = nil
+        if from != to {
+            TabThumbnailRelease.shared.begin()
+        }
         guard TabSwitchTransitionPolicy.animates(from: from, to: to) else { return }
         let windows = anchors.allObjects.compactMap(\.window)
         guard let window = windows.first(where: \.isKeyWindow) ?? windows.first,
