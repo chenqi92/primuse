@@ -1210,7 +1210,7 @@ struct LibraryArtworkEditorSheet: View {
                 if !folderPictures.isEmpty {
                     Section("artwork_choose_folder_image") {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
+                            LazyHStack(alignment: .top, spacing: 12) {
                                 ForEach(folderPictures) { picture in
                                     folderPictureChoice(picture, size: 76, isSelected: false)
                                 }
@@ -1421,7 +1421,7 @@ struct LibraryArtworkEditorSheet: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(PMColor.text)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
+                            LazyHStack(alignment: .top, spacing: 12) {
                                 ForEach(folderPictures) { picture in
                                     folderPictureChoice(
                                         picture,

@@ -419,3 +419,155 @@ extension MotionCoverStore {
         return total
     }
 }
+
+/// 播放页切换布局、进入后台时会撤掉封面视图。已发出的当前曲目请求仍可完成缓存和锁屏补发，
+/// 重新出现的视图复用这一份结果。专辑页等普通请求仍归各自的视图管理。
+@MainActor
+final class PlaybackMotionArtworkStore {
+    static let shared = PlaybackMotionArtworkStore()
+    static let maximumAge: TimeInterval = 24 * 60 * 60
+    private static let failureInterval: TimeInterval = 5 * 60
+
+    struct Request: Equatable {
+        let diskKey: String
+        let songID: String?
+        let albumID: String?
+        let allowExpensiveNetwork: Bool
+    }
+
+    struct Asset: Sendable {
+        enum Content: Sendable {
+            case video(URL)
+            case animation(Data, ArtworkDescriptor)
+        }
+
+        let content: Content
+        let expiresAt: Date
+        let generation: String?
+    }
+
+    static func playbackEligibility(
+        for request: Request, source: MotionArtworkEndpoint
+    ) -> @MainActor () -> Bool {
+        let preferences = AnimatedArtworkPreferences.shared
+        let player = AppServices.shared.playerService
+        let network = NetworkMonitor.shared
+        return {
+            guard let songID = request.songID, player.currentSong?.id == songID,
+                  preferences.animatedArtworkEnabled,
+                  preferences.activeMotionArtworkEndpoints.contains(source),
+                  !preferences.animatedArtworkUnmeteredOnly || !request.allowExpensiveNetwork,
+                  network.isReachable, !network.isConstrained,
+                  request.allowExpensiveNetwork || network.isOnUnmeteredNetwork,
+                  !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
+            switch ProcessInfo.processInfo.thermalState {
+            case .nominal, .fair: return true
+            default: return false
+            }
+        }
+    }
+
+    private struct Pending {
+        let id: UUID
+        let request: Request
+        let isCurrent: @MainActor () -> Bool
+        let task: Task<Asset?, Error>
+    }
+
+    private var pending: Pending?
+
+    func download(
+        _ request: Request,
+        cache: ArtworkAnimationDiskCache,
+        whileCurrent isCurrent: (@MainActor () -> Bool)?,
+        resolve: @escaping @MainActor () async throws -> MotionArtworkEndpointResolveResult
+    ) async throws -> Asset? {
+        try Task.checkCancellation()
+        guard let isCurrent else {
+            return try await Self.fetch(request, cache: cache, isCurrent: { true }, resolve: resolve)
+        }
+        guard isCurrent() else { throw CancellationError() }
+
+        let work: Task<Asset?, Error>
+        if let pending, pending.request == request, pending.isCurrent() {
+            work = pending.task
+        } else {
+            pending?.task.cancel()
+            let id = UUID()
+            work = Task(priority: .utility) { [weak self] in
+                defer { if self?.pending?.id == id { self?.pending = nil } }
+                return try await Self.fetch(request, cache: cache, isCurrent: isCurrent, resolve: resolve)
+            }
+            pending = Pending(id: id, request: request, isCurrent: isCurrent, task: work)
+            observeCurrentRequest(id)
+        }
+        let asset = try await work.value
+        try Task.checkCancellation()
+        return asset
+    }
+
+    private func observeCurrentRequest(_ id: UUID) {
+        guard let pending, pending.id == id else { return }
+        let valid = withObservationTracking {
+            pending.isCurrent()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeCurrentRequest(id) }
+        }
+        if !valid {
+            self.pending = nil
+            pending.task.cancel()
+        }
+    }
+
+    private static func fetch(
+        _ request: Request,
+        cache: ArtworkAnimationDiskCache,
+        isCurrent: @MainActor () -> Bool,
+        resolve: @MainActor () async throws -> MotionArtworkEndpointResolveResult
+    ) async throws -> Asset? {
+        func checkRequest() throws {
+            guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+        }
+        try checkRequest()
+        let result: MotionArtworkEndpointResolveResult
+        do {
+            result = try await resolve()
+        } catch {
+            try checkRequest()
+            // 传输层自己中止时，后续来源仍可用，也不能把这次中止记作「没有封面」。
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return nil }
+            let invalidAsset = (error as? MotionArtworkEndpointClientError) == .notAnimatedImage
+            let expiry = Date().addingTimeInterval(invalidAsset ? maximumAge : failureInterval)
+            _ = try? await cache.storeNegativeIfAssetMissing(forKey: request.diskKey, expiresAt: expiry)
+            return nil
+        }
+        try checkRequest()
+        let now = Date()
+        let limit = now.addingTimeInterval(maximumAge)
+        let key = request.diskKey
+        switch result {
+        case .video(let data):
+            let generation = try await cache.storeAsset(data, forKey: key, expiresAt: limit)
+            guard let url = try await cache.assetFileURL(forKey: key, generation: generation) else { return nil }
+            try checkRequest()
+            MotionCoverServiceMaterialRegistry.shared.noteVideo(at: url, songID: request.songID, albumID: request.albumID)
+            return Asset(content: .video(url), expiresAt: limit, generation: generation)
+        case .downloaded(let payload):
+            let expiry = min(limit, payload.asset.expiresAt ?? limit)
+            guard expiry > now else {
+                _ = try? await cache.storeNegativeIfAssetMissing(forKey: key, expiresAt: now.addingTimeInterval(failureInterval))
+                return nil
+            }
+            let generation = try? await cache.storeAsset(payload.data, forKey: key, expiresAt: expiry)
+            try checkRequest()
+            MotionCoverServiceMaterialRegistry.shared.noteAnimation(payload.data, songID: request.songID, albumID: request.albumID)
+            return Asset(content: .animation(payload.data, payload.descriptor), expiresAt: expiry, generation: generation)
+        case .notFound, .ambiguous, .unsupported:
+            _ = try? await cache.storeNegativeIfAssetMissing(forKey: key, expiresAt: limit)
+        case .temporarilyUnavailable(let retryAfter):
+            let retry = retryAfter.flatMap { $0 > now ? min($0, limit) : nil } ?? now.addingTimeInterval(failureInterval)
+            _ = try? await cache.storeNegativeIfAssetMissing(forKey: key, expiresAt: retry)
+        }
+        return nil
+    }
+}

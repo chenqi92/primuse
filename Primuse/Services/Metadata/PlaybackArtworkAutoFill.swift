@@ -22,15 +22,18 @@ enum PlaybackArtworkAutoFill {
 
     /// 播放器读这首的系统封面读出来是空的时候调用。
     static func noteMissingArtwork(for song: Song) {
-        guard isEnabled, searchTerms(for: song) != nil, !attempted.contains(song.id) else { return }
+        guard isEnabled, !attempted.contains(song.id) else { return }
+        let file = song.sourceID == AppleMusicLibraryIdentity.sourceID
+            ? AppServices.shared.appleMusicLibrary.loadedImportedFilePlaybackURL(for: song) : nil
+        guard searchTerms(for: song, isImportedFile: file != nil) != nil else { return }
         pending?.cancel()
-        pending = Task { await fill(song) }
+        pending = Task { await fill(song, importedFile: file) }
     }
 
-    /// 要找的专辑名和歌手；这首不该自动找时为 nil。
-    static func searchTerms(for song: Song) -> (album: String, artist: String)? {
+    /// 资料库里的普通流媒体仍由 MusicKit 提供封面，只有已确认的本机导入文件可自动补图。
+    static func searchTerms(for song: Song, isImportedFile: Bool = false) -> (album: String, artist: String)? {
         guard (song.coverArtFileName ?? "").isEmpty,
-              song.sourceID != AppleMusicLibraryIdentity.sourceID,
+              song.sourceID != AppleMusicLibraryIdentity.sourceID || (isImportedFile && song.coverArtFileName == nil),
               !PodcastPlaybackSong.isEpisode(song),
               !SpokenWordStore.shared.isSpokenWord(song) else { return nil }
         let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -39,12 +42,25 @@ enum PlaybackArtworkAutoFill {
         return (album, artist)
     }
 
-    private static func fill(_ song: Song) async {
+    static func acceptsImportedCover(for requested: Song, playing: Song?, stored: Song?) -> Bool {
+        guard let playing, let stored, requested.sourceID == AppleMusicLibraryIdentity.sourceID,
+              let terms = searchTerms(for: requested, isImportedFile: true) else { return false }
+        return [playing, stored].allSatisfy { row in
+            guard row.id == requested.id, row.filePath == requested.filePath, row.sourceID == requested.sourceID,
+                  row.userMetadataEditedAt == requested.userMetadataEditedAt,
+                  let current = searchTerms(for: row, isImportedFile: true) else { return false }
+            return current == terms
+        }
+    }
+
+    private static func fill(_ song: Song, importedFile: URL?) async {
         try? await Task.sleep(for: settleDelay)
         let services = AppServices.shared
         let player = services.playerService
-        guard !Task.isCancelled, player.currentSong?.id == song.id, !player.isLiveRadio,
-              let terms = searchTerms(for: song) else { return }
+        let imported = importedFile != nil
+        guard !Task.isCancelled, isEnabled, player.currentSong?.id == song.id, !player.isLiveRadio,
+              !imported || services.appleMusicLibrary.loadedImportedFilePlaybackURL(for: song) == importedFile,
+              let terms = searchTerms(for: song, isImportedFile: imported) else { return }
         // 没网、没开封面来源时不记「找过」：联网、开了来源之后再放这首还会找。
         guard !NetworkMonitor.shared.isUnsatisfied,
               ScraperAvailability.hasEnabledSource(for: .cover),
@@ -55,15 +71,31 @@ enum PlaybackArtworkAutoFill {
             plog("🎨 PlaybackArtworkAutoFill: no cover found song=\(song.id.prefix(12))")
             return
         }
-        guard let reference = await MetadataAssetStore.shared.storeAttributedCover(data, songID: song.id, origin: .scraped) else {
+        let store = MetadataAssetStore.shared
+        if imported {
+            let cacheKey = AppleMusicLibraryService.importedArtworkCacheKey(songID: song.id)
+            guard await store.cachedCoverData(forSongID: cacheKey) == nil, !Task.isCancelled,
+                  player.currentSong?.id == song.id else { return }
+        }
+        // 导入文件按曲库里的明确引用读取。写图期间不能碰用户可能刚选好的歌曲封面镜像。
+        guard let reference = await store.storeAttributedCover(data, songID: imported ? nil : song.id, origin: .scraped) else {
             return
         }
         let library = services.musicLibrary
         library.flushPendingAssetReferencePatches()
-        var current = library.storedSong(id: song.id) ?? song
+        let stored = library.storedSong(id: song.id)
+        if imported {
+            guard !Task.isCancelled, isEnabled, !player.isLiveRadio,
+                  ScraperSettings.load().fieldRules[.cover].mode != .skip,
+                  services.appleMusicLibrary.cachedMusicKitArtwork(amID: song.filePath) == nil,
+                  services.appleMusicLibrary.loadedImportedFilePlaybackURL(for: song) == importedFile,
+                  acceptsImportedCover(for: song, playing: player.currentSong, stored: stored) else { return }
+        }
+        var current = stored ?? song
         // 找的这几秒里别处（手动刮削、扫描）已经给了封面：不盖掉。
         guard (current.coverArtFileName ?? "").isEmpty else { return }
         library.updateAssetReferences(songID: song.id, coverRef: reference)
+        if imported { library.flushPendingAssetReferencePatches() }
         CachedArtworkView.invalidateCache(for: song.id)
         current.coverArtFileName = reference
         if player.currentSong?.id == song.id {

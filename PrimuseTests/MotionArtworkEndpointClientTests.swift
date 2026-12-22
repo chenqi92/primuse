@@ -181,11 +181,42 @@ final class MotionArtworkEndpointClientTests: XCTestCase {
         config.dynamicCover = .init(url: endpoint.absoluteString, method: "GET",
             rule: .init(fields: ["coverUrl": .init(path: "url"), "kind": .init(value: "video")], array: true))
         let scraper = ConfigurableScraper(config: config, session: session, requestPool: .init())
-        let client = makeClient()
-        let result = try await client.resolve(endpoint: endpoint, input: lookupInput(), requestKey: host,
-            allowExpensiveNetwork: false, scraper: scraper)
-        guard case .video(let bytes) = result else { return XCTFail("Expected video") }
-        XCTAssertEqual(bytes, try Data(contentsOf: file))
+        let (waitForReopen, reopen) = AsyncStream<Void>.makeStream()
+        defer { reopen.finish() }
+        let client = makeClient(beforeResolveReturn: { for await _ in waitForReopen {} })
+        let input = lookupInput()
+        let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let cache = ArtworkAnimationDiskCache(directory: cacheRoot)
+        let store = PlaybackMotionArtworkStore()
+        let request = PlaybackMotionArtworkStore.Request(diskKey: host, songID: host, albumID: nil, allowExpensiveNetwork: false)
+        let first = Task {
+            try await store.download(request, cache: cache, whileCurrent: { true }) {
+                try await client.resolve(endpoint: endpoint, input: input, requestKey: host,
+                                         allowExpensiveNetwork: false, scraper: scraper)
+            }
+        }
+        for _ in 0..<200 where MotionArtworkEndpointURLProtocol.requests(url: media).isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(MotionArtworkEndpointURLProtocol.requests(url: media).count, 1)
+        first.cancel()
+        Task { @MainActor in reopen.finish() }
+        let result = try await store.download(request, cache: cache, whileCurrent: { true }) {
+            XCTFail("Reopening the player must join the ongoing transfer")
+            return .notFound
+        }
+        do { _ = try await first.value; XCTFail("A dismissed view must not install its result") }
+        catch is CancellationError {}
+        guard case .video(let url) = result?.content else { return XCTFail("Expected video") }
+        XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: file))
+        let registry = MotionCoverServiceMaterialRegistry.shared
+        for _ in 0..<100 where registry.material(songID: host, albumID: nil) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let material = try XCTUnwrap(registry.material(songID: host, albumID: nil))
+        XCTAssertTrue(material.isVideo)
+        XCTAssertEqual(try Data(contentsOf: material.fileURL), try Data(contentsOf: file))
         XCTAssertEqual(MotionArtworkEndpointURLProtocol.requests(url: endpoint).count, 1)
         XCTAssertEqual(MotionArtworkEndpointURLProtocol.requests(url: media).count, 1)
     }
@@ -955,18 +986,8 @@ final class MotionArtworkEndpointClientTests: XCTestCase {
         let client = makeClient()
         let input = lookupInput()
 
-        async let first = client.resolve(
-            endpoint: endpoint,
-            input: input,
-            requestKey: "disk-key",
-            allowExpensiveNetwork: true
-        )
-        async let second = client.resolve(
-            endpoint: endpoint,
-            input: input,
-            requestKey: "disk-key",
-            allowExpensiveNetwork: true
-        )
+        async let first = client.resolve(endpoint: endpoint, input: input, requestKey: "disk-key", allowExpensiveNetwork: true)
+        async let second = client.resolve(endpoint: endpoint, input: input, requestKey: "disk-key", allowExpensiveNetwork: true)
         let values = try await [first, second]
         XCTAssertEqual(values.count, 2)
         for value in values {
@@ -991,21 +1012,11 @@ final class MotionArtworkEndpointClientTests: XCTestCase {
         let client = makeClient()
         let input = lookupInput()
         let first = Task {
-            try await client.resolve(
-                endpoint: endpoint,
-                input: input,
-                requestKey: "shared-cancel-key",
-                allowExpensiveNetwork: true
-            )
+            try await client.resolve(endpoint: endpoint, input: input, requestKey: "shared-cancel-key", allowExpensiveNetwork: true)
         }
         try await waitForRequests(host: endpoint.host!, count: 1)
         let second = Task {
-            try await client.resolve(
-                endpoint: endpoint,
-                input: input,
-                requestKey: "shared-cancel-key",
-                allowExpensiveNetwork: true
-            )
+            try await client.resolve(endpoint: endpoint, input: input, requestKey: "shared-cancel-key", allowExpensiveNetwork: true)
         }
         try await Task.sleep(for: .milliseconds(10))
         first.cancel()
@@ -1033,23 +1044,13 @@ final class MotionArtworkEndpointClientTests: XCTestCase {
         let client = makeClient()
         let input = lookupInput()
         let first = Task {
-            try await client.resolve(
-                endpoint: endpoint,
-                input: input,
-                requestKey: "restart-key",
-                allowExpensiveNetwork: true
-            )
+            try await client.resolve(endpoint: endpoint, input: input, requestKey: "restart-key", allowExpensiveNetwork: true)
         }
         try await waitForRequests(host: endpoint.host!, count: 1)
         first.cancel()
         await assertCancelled(first)
 
-        let restarted = try await client.resolve(
-            endpoint: endpoint,
-            input: input,
-            requestKey: "restart-key",
-            allowExpensiveNetwork: true
-        )
+        let restarted = try await client.resolve(endpoint: endpoint, input: input, requestKey: "restart-key", allowExpensiveNetwork: true)
         guard case .downloaded = restarted else {
             return XCTFail("A replacement flight should succeed")
         }
@@ -1119,18 +1120,16 @@ final class MotionArtworkEndpointClientTests: XCTestCase {
 
     func testTransportFailureRemainsDistinctFromCancellation() async {
         let endpoint = URL(string: "https://motion-transport-failure.invalid/lookup")!
-        MotionArtworkEndpointURLProtocol.configure(url: endpoint, failure: .timedOut)
-        do {
-            _ = try await makeClient().lookup(
-                endpoint: endpoint,
-                input: lookupInput(),
-                allowExpensiveNetwork: true
-            )
-            XCTFail("Expected a transport failure")
-        } catch let error as URLError {
-            XCTAssertEqual(error.code, .timedOut)
-        } catch {
-            XCTFail("Unexpected error: \(error)")
+        for code in [URLError.Code.timedOut, .cancelled] {
+            MotionArtworkEndpointURLProtocol.configure(url: endpoint, failure: code)
+            do {
+                _ = try await makeClient().lookup(endpoint: endpoint, input: lookupInput(), allowExpensiveNetwork: true)
+                XCTFail("Expected a transport failure")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, code)
+            } catch {
+                XCTFail("Unexpected error: \(error)")
+            }
         }
     }
 

@@ -259,7 +259,14 @@ struct NowPlayingArtworkSwapHost<Layer: View>: View {
             size: NowPlayingView.artworkRenderSize,
             displayScale: displayScale
         )
-        guard succeeded, !Task.isCancelled, Self.usesSoftCardLook,
+        guard succeeded, !Task.isCancelled else { return }
+        #if os(iOS)
+        let style = PlayerAppearancePreferences.artworkStyle(
+            rawValue: UserDefaults.standard.string(forKey: PlayerAppearancePreferences.artworkStyleKey) ?? ""
+        )
+        await WidgetPlaybackCoverCache.shared.prewarm(song: song, pixelSize: style.bleeds ? 600 : 300)
+        #endif
+        guard !Task.isCancelled, Self.usesSoftCardLook,
               let glow = ArtworkCardGlowSubject(song: song, coverRevision: revision) else { return }
         _ = await ArtworkCardGlowLoader.load(glow, sourceManager: nil)
     }

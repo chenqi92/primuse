@@ -1,7 +1,9 @@
 import CoreGraphics
 import CoreImage
+import CryptoKit
 import Foundation
 import ImageIO
+import os
 import PrimuseKit
 import WidgetKit
 
@@ -346,6 +348,52 @@ extension SpokenWordBookProgressIndex {
                                   updatedAt: position?.updatedAt, finishedAt: date)
         }
         return result
+    }
+}
+
+/// 切歌时小组件的快照和封面要一起发布。只复用已编码的几张小图，预热不写共享目录。
+nonisolated struct WidgetPlaybackCoverCache: Sendable {
+    static let shared = WidgetPlaybackCoverCache()
+
+    private struct Key: Equatable, Sendable {
+        let digest: SHA256.Digest
+        let pixels: Int
+        let whole: Bool
+    }
+
+    private let entries = OSAllocatedUnfairLock(initialState: [(Key, Data)]())
+
+    func jpeg(
+        from data: Data,
+        pixelSize: Int,
+        keepsWholeCover: Bool,
+        render: (Data, Int, Bool) -> Data? = { WidgetBookCoverRenderer.squareJPEG(
+            from: $0, pixelSize: $1, keepsWholeCover: $2
+        ) }
+    ) -> Data? {
+        guard data.count <= 4 * 1024 * 1024 else { return render(data, pixelSize, keepsWholeCover) }
+        let key = Key(digest: SHA256.hash(data: data), pixels: pixelSize, whole: keepsWholeCover)
+        if let hit = entries.withLock({ $0.first { $0.0 == key }?.1 }) { return hit }
+        guard let jpeg = render(data, pixelSize, keepsWholeCover) else { return nil }
+        if jpeg.count <= 256 * 1024 {
+            entries.withLock {
+                guard !$0.contains(where: { $0.0 == key }) else { return }
+                if $0.count == 6 { $0.removeFirst() }
+                $0.append((key, jpeg))
+            }
+        }
+        return jpeg
+    }
+
+    @concurrent
+    func prewarm(song: Song, pixelSize: Int) async {
+        guard !Task.isCancelled, WidgetSettings.syncEnabled(),
+              WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey),
+              WidgetSettings.sharedDataScope().includesCover,
+              let data = MetadataAssetStore.shared.displayCoverData(songID: song.id, reference: song.coverArtFileName),
+              data.count <= 4 * 1024 * 1024, !Task.isCancelled,
+              !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return }
+        _ = jpeg(from: data, pixelSize: pixelSize, keepsWholeCover: false)
     }
 }
 

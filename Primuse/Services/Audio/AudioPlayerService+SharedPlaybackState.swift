@@ -858,8 +858,6 @@ extension AudioPlayerService {
         size: CGFloat = 300,
         keepsWholeCover: Bool = false
     ) -> String? {
-        // 封面解码 / 重绘 / JPEG 编码 / 原子写盘目前都在主 actor 上完成,
-        // 先把这段开销标成独立区间, 设备上才能量出它在切歌时占了多少帧。
         let coverSignpost = PrimuseSignposts.hitch.beginInterval("player.widgetCover")
         defer { PrimuseSignposts.hitch.endInterval("player.widgetCover", coverSignpost) }
         guard let containerURL = FileManager.default.containerURL(
@@ -882,7 +880,7 @@ extension AudioPlayerService {
         let destinationURL = containerURL.appendingPathComponent(fileName)
 
         #if os(iOS) || os(macOS)
-        guard let jpegData = WidgetBookCoverRenderer.squareJPEG(
+        guard let jpegData = WidgetPlaybackCoverCache.shared.jpeg(
             from: data,
             pixelSize: Int(size),
             keepsWholeCover: keepsWholeCover

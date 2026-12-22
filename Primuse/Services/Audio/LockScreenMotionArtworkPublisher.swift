@@ -109,6 +109,7 @@ final class LockScreenMotionArtworkPublisher {
             return
         }
         let key = request.key
+        if let preparingKey, preparingKey != key { cancelPreparation() }
         if let prepared = rememberedMaterial(key) {
             for (entryKey, value) in prepared.entries { info[entryKey] = value }
             publishedKey = key
@@ -118,14 +119,13 @@ final class LockScreenMotionArtworkPublisher {
         guard failedKey != key, preparingKey != key else { return }
         if prefetchingKey == key, let task = prefetchTask {
             // 提前准备的那一份还没做完：接过来当这首的准备，做完照常补发，不另做一份。
-            preparation?.cancel()
             preparation = task
             preparingKey = key
             prefetchTask = nil
             prefetchingKey = nil
             return
         }
-        startPreparation(request, publishedImage: Self.stillSourceImage(for: request, published: published))
+        startPreparation(request, artwork: published)
     }
 
     /// 队列里下一首的锁屏素材提前准备好，切歌那一刻和方形封面同一份「正在播放」发出去。
@@ -137,16 +137,8 @@ final class LockScreenMotionArtworkPublisher {
         guard rememberedMaterial(key, touch: false) == nil, preparingKey != key, prefetchingKey != key else { return }
         prefetchTask?.cancel()
         prefetchingKey = key
-        let supported = Self.supportedAspects()
-        let composition = request.composesWallpaper ? Self.tallComposition() : nil
-        let publishedImage = Self.stillSourceImage(for: request, published: artwork)
-        // 比当前这首的准备更不急：放在后台优先级。
         prefetchTask = Task(priority: .background) { [weak self] in
-            let material = await Self.prepareMaterial(
-                from: request.candidates, publishedImage: publishedImage,
-                supported: supported,
-                composition: composition
-            )
+            let material = await Self.prepareAfterTransition(request, artwork: artwork)
             guard !Task.isCancelled else { return }
             self?.finishPrefetch(material, request: request)
         }
@@ -335,19 +327,24 @@ final class LockScreenMotionArtworkPublisher {
 
     // MARK: - Preparation
 
-    private func startPreparation(_ request: MaterialRequest, publishedImage: CGImage?) {
-        let key = request.key
-        preparation?.cancel()
-        preparingKey = key
-        let supported = Self.supportedAspects()
-        let composition = request.composesWallpaper ? Self.tallComposition() : nil
-        // 读图、找主体、合成都不急：切歌那一刻让给起播。
+    private static func prepareAfterTransition(
+        _ request: MaterialRequest, artwork: MPMediaItemArtwork?
+    ) async -> PreparedMaterial? {
+        #if os(iOS)
+        // 静态封面已经发给系统。手动连切时先让出动画窗口，避免为跳过的曲目取大图和找主体。
+        await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 0.75)
+        #endif
+        guard !Task.isCancelled else { return nil }
+        return await prepareMaterial(
+            from: request.candidates, publishedImage: stillSourceImage(for: request, published: artwork),
+            supported: supportedAspects(), composition: request.composesWallpaper ? tallComposition() : nil
+        )
+    }
+
+    private func startPreparation(_ request: MaterialRequest, artwork: MPMediaItemArtwork?) {
+        preparingKey = request.key
         preparation = Task(priority: .utility) { [weak self] in
-            let material = await Self.prepareMaterial(
-                from: request.candidates, publishedImage: publishedImage,
-                supported: supported,
-                composition: composition
-            )
+            let material = await Self.prepareAfterTransition(request, artwork: artwork)
             guard !Task.isCancelled else { return }
             self?.finishPreparation(material, request: request)
         }

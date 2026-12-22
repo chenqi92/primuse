@@ -1,3 +1,4 @@
+import ImageIO
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -10,6 +11,13 @@ import XCTest
 import AppKit
 #else
 import UIKit
+#endif
+
+#if os(iOS)
+@MainActor @Observable
+private final class ArtworkTestPlayback {
+    var songID = ""
+}
 #endif
 
 @MainActor
@@ -130,6 +138,128 @@ final class MissingArtworkRenderingTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testTrackChangeCancelsThePendingCoverWithoutRecordingAMiss() async throws {
+        let id = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = ArtworkAnimationDiskCache(directory: root)
+        let store = PlaybackMotionArtworkStore()
+        let request = PlaybackMotionArtworkStore.Request(diskKey: id, songID: id, albumID: nil, allowExpensiveNetwork: false)
+        let track = ArtworkTestPlayback()
+        track.songID = id
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let view = Task {
+            try await store.download(request, cache: cache, whileCurrent: { track.songID == id }) {
+                signal.finish()
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                    XCTFail("Switching songs should cancel the transfer")
+                } catch is CancellationError {}
+                return .notFound
+            }
+        }
+        for await _ in started {}
+        track.songID = "next"
+        do {
+            _ = try await view.value
+            XCTFail("An old request must not publish its result")
+        } catch is CancellationError {}
+        let record = try await cache.lookup(forKey: id)
+        XCTAssertNil(record)
+    }
+
+    func testInterruptedSourceDoesNotBlockFallbackOrOverwriteAConcurrentHit() async throws {
+        let id = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = ArtworkAnimationDiskCache(directory: root)
+        let store = PlaybackMotionArtworkStore()
+        let request = PlaybackMotionArtworkStore.Request(diskKey: id, songID: id, albumID: nil, allowExpensiveNetwork: false)
+        for error in [CancellationError() as any Error, URLError(.cancelled)] {
+            let result = try await store.download(request, cache: cache, whileCurrent: nil) { throw error }
+            XCTAssertNil(result)
+            let record = try await cache.lookup(forKey: id)
+            XCTAssertNil(record)
+        }
+        let replacement = Data("new cover".utf8)
+        _ = try await store.download(request, cache: cache, whileCurrent: nil) {
+            try await cache.storeAsset(replacement, forKey: id)
+            return .notFound
+        }
+        let record = try await cache.lookup(forKey: id)
+        XCTAssertEqual(record, .asset(replacement))
+    }
+
+    func testFirstHeroMountReadsAnimationEvenWhenTheThumbnailIsInMemory() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let id = "animated-hero-\(UUID().uuidString)"
+        let store = MetadataAssetStore.shared
+        let side: CGFloat = 96
+        let size = CGSize(width: side, height: side)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        func solid(_ color: UIColor) -> UIImage {
+            renderer.image { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+        }
+        let png = try XCTUnwrap(solid(.green).pngData())
+        let stored = await store.cacheCover(png, forSongID: id)
+        XCTAssertTrue(stored)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            store.invalidateCoverCacheSync(forSongID: id)
+        }
+        var warmed = false
+        func cover(_ role: ArtworkPresentationRole) -> some View {
+            CachedArtworkView(coverRef: nil, songID: id, size: side, cornerRadius: 0,
+                              presentationRole: role, animationRequiresPlayback: true, isPlaying: false,
+                              onResolutionChange: { if $0 { warmed = true } })
+                .tracksScrollVisibility(false)
+                .environment(AppServices.shared.sourceManager)
+                .environment(AppServices.shared.musicLibrary)
+                .environment(\.scenePhase, .active)
+                .id(role)
+        }
+        let host = UIHostingController(rootView: cover(.staticFirstFrame))
+        host.safeAreaRegions = []
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for _ in 0..<100 where !warmed { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(warmed)
+
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, 2, nil))
+        for color in [UIColor.red, .blue] {
+            CGImageDestinationAddImage(destination, try XCTUnwrap(solid(color).cgImage),
+                                       [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.5]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let replaced = await store.cacheCover(data as Data, forSongID: id)
+        XCTAssertTrue(replaced)
+        host.rootView = cover(.animatedHero)
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(25))
+            let snapshot = renderer.image { _ in host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true) }
+            var rgba = [UInt8](repeating: 0, count: 4)
+            try rgba.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(try XCTUnwrap(snapshot.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            if rgba[0] > 200 && rgba[1] < 50 && rgba[2] < 50 { return }
+        }
+        XCTFail("The first hero must show the red animation frame instead of keeping the green thumbnail")
+    }
+
     func testSceneRoundTripRetriesOnlyUnresolvedRowsAndDoesNotReloadTheGrid() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })

@@ -4,9 +4,42 @@ import AppKit
 #endif
 
 extension EnvironmentValues {
+    @Entry var defersThumbnailRelease = false
+
     /// 画面只关心能否播放动效，离开前台后不必再为 inactive → background 排版一次。
     var isRenderingSceneActive: Bool { scenePhase == .active }
 }
+
+#if os(iOS) || os(macOS)
+extension CachedArtworkView {
+    /// 惰性容器会保留旧行的闭包。把位图放在引用类型里，行离屏时能真正释放它。
+    @MainActor
+    final class DecodedArtworkState {
+        var image: PlatformImage?
+        var cachedIdentity: String?
+        private var releaseScheduled = false
+        private var pendingRelease: (@MainActor () -> Void)?
+
+        func cancelRelease() {
+            pendingRelease = nil
+        }
+
+        /// Duo 分栏转场时，边缘行可能在一次布局里移出又移回。同步清空封面会重启
+        /// 加载任务、再次触发布局。等本轮布局结束，只释放仍在屏幕外的行。
+        func releaseAfterLayout(_ release: @escaping @MainActor () -> Void) {
+            pendingRelease = release
+            guard !releaseScheduled else { return }
+            releaseScheduled = true
+            DispatchQueue.main.async { [self] in
+                releaseScheduled = false
+                let action = pendingRelease
+                pendingRelease = nil
+                action?()
+            }
+        }
+    }
+}
+#endif
 
 /// 仅动态封面、艺人授权或需要回前台重试的封面订阅场景变化。
 struct ArtworkSceneObserver: ViewModifier {

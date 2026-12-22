@@ -755,7 +755,7 @@ actor MotionArtworkEndpointClient {
                 redirectCount: redirectCount + 1
             )
         } catch {
-            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+            if Task.isCancelled || OperationCancellationPolicy.isCancellation(error) {
                 throw CancellationError()
             }
             if (error as? URLError)?.code == .dataLengthExceedsMaximum {

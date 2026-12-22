@@ -228,9 +228,11 @@ def artwork_lifetime(output):
         state = '@State private var decodedArtworkState = DecodedArtworkState()\n'
         if 'private var decodedArtworkRevision' in source:
             state += '@State private var decodedArtworkRevision = 0\n'
-        observable = re.search(r'@Observable\s+fileprivate final class DecodedArtworkState', source)
+        holder = 'final class DecodedArtworkState'
+        owner = source if holder in source else ARTWORK.with_name('RenderingVisibility.swift').read_text()
+        observable = re.search(r'@Observable\s+(?:fileprivate )?final class DecodedArtworkState', owner)
         state += block(source, 'private var image:') + ('\n@MainActor @Observable\n' if observable else '\n@MainActor\n')
-        state += block(source, 'fileprivate final class DecodedArtworkState')
+        state += block(owner, holder)
     else:
         state = '@State private var image: PlatformImage?'
     fixture = fixture.replace('/* PRODUCTION_IMAGE_STATE */', state)

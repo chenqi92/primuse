@@ -89,6 +89,7 @@ struct CachedArtworkView: View {
     @State private var animationSceneActive = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.defersUncachedRowArtwork) private var defersUncachedRowArtwork
+    @Environment(\.defersThumbnailRelease) private var defersThumbnailRelease
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
     @Environment(\.motionCoverLookupEnabled) private var motionCoverLookupEnabled
     @Environment(\.tracksArtworkScrollVisibility) private var environmentTracksScrollVisibility
@@ -116,8 +117,6 @@ struct CachedArtworkView: View {
         return library.song(id: songID)
     }
 
-    // Keep the bitmap in a reference holder: closures retained by a lazy
-    // container otherwise capture old View / State values containing it.
     @State private var decodedArtworkState = DecodedArtworkState()
     /// 图换了才加一, body 读它来订阅。持有者不做成 @Observable: 在 .task、出现回调里
     /// 改 Observable 属性时 SwiftUI 会当场把整张视图图更新一遍, 一屏格子同时出现就是
@@ -136,10 +135,6 @@ struct CachedArtworkView: View {
         }
     }
 
-    @MainActor
-    fileprivate final class DecodedArtworkState {
-        var image: PlatformImage?; var cachedIdentity: String?
-    }
     @State private var isArtworkVisible = true
     @State private var motionArtworkVideoURL: URL?
     /// 用户自己设的视频动态封面的首帧截图，见 `MotionArtworkVideoView.posterURL`。
@@ -223,7 +218,6 @@ struct CachedArtworkView: View {
 
     private nonisolated static let staticAnimationNegativeTTL: TimeInterval = 24 * 60 * 60
     private nonisolated static let transientAnimationFailureTTL: TimeInterval = 5 * 60
-    private nonisolated static let configuredMotionArtworkMaximumPositiveTTL: TimeInterval = 24 * 60 * 60
 
     /// Deduplicates in-flight source fetches: multiple views requesting the same cover
     /// share a single network request instead of each fetching independently.
@@ -426,6 +420,7 @@ struct CachedArtworkView: View {
             if isResolved { onResolutionChange(true) }
         }
         .onAppear {
+            if defersThumbnailRelease { decodedArtworkState.cancelRelease() }
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
         }
         .if(presentationRole == .animatedHero || artistID != nil || !effectiveTracksScrollVisibility) { view in
@@ -477,7 +472,12 @@ struct CachedArtworkView: View {
                 )
             }
         }
-        .onAppear { isArtworkVisible = true }
+        .onAppear {
+            #if os(iOS)
+            TabThumbnailRelease.shared.cancel(decodedArtworkState)
+            #endif
+            if !isArtworkVisible { isArtworkVisible = true }
+        }
         #if os(macOS)
         .if(effectiveTracksScrollVisibility) { view in
             view.onScrollVisibilityChange(threshold: 0.01) { visible in
@@ -486,7 +486,15 @@ struct CachedArtworkView: View {
         }
         #endif
         .onDisappear {
-            releaseStaticArtwork()
+            #if os(iOS)
+            if presentationRole == .staticFirstFrame, !holdsPreviousArtwork, let image,
+               TabThumbnailRelease.shared.postpone(decodedArtworkState, image: image, release: releaseStaticArtwork) { return }
+            #endif
+            if defersThumbnailRelease, presentationRole == .staticFirstFrame {
+                decodedArtworkState.releaseAfterLayout(releaseStaticArtwork)
+            } else {
+                releaseStaticArtwork()
+            }
             if presentationRole == .animatedHero { clearAnimatedArtworkCache() }
         }
     }
@@ -517,35 +525,16 @@ struct CachedArtworkView: View {
             // 用 GeometryReader 拿到容器真实边长再喂给它, 让 Apple Music 封面
             // 跟其它来源的封面一样填满 cell。ArtworkImage 自身按 display scale
             // 解码, 所以传点数即可, 不用再乘 scale。
-            if let motionArtworkVideoURL {
-                MotionArtworkVideoView(
-                    url: motionArtworkVideoURL,
-                    displayMode: animationPlaybackPolicy.displayMode,
-                    posterURL: motionCoverPosterURL
-                ) {
-                    appleMusicArtworkView(artwork)
-                }
-            } else if let animatedArtworkData, let animatedArtworkDescriptor {
-                AnimatedArtworkDataView(
-                    data: animatedArtworkData,
-                    descriptor: animatedArtworkDescriptor,
-                    cacheKey: animatedArtworkContentKey ?? animatedArtworkIdentity ?? animationCacheKey,
-                    presentationRole: presentationRole,
-                    isVisible: isAnimationVisible,
-                    requiresPlayback: animationRequiresPlayback,
-                    isPlaying: isPlaying,
-                    maximumPixelSize: animationMaximumPixelSize
-                ) {
-                    appleMusicArtworkView(artwork)
-                }
-            } else {
-                appleMusicArtworkView(artwork)
-            }
+            animatedArtwork { appleMusicArtworkView(artwork) }
         } else if let image = displayedImage {
             if effectiveTracksScrollVisibility {
                 decodedArtwork(image).id(artworkGeneration).pmFadeTransition()
             } else {
                 decodedArtwork(image)
+            }
+        } else if presentationRole == .animatedHero, motionArtworkVideoURL != nil || animatedArtworkData != nil {
+            animatedArtwork {
+                if showsPlaceholder { placeholderView } else { Color.clear }
             }
         } else if showsPlaceholder && (placeholderRevealed || hasNoArtworkSource) {
             if effectiveTracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
@@ -567,35 +556,29 @@ struct CachedArtworkView: View {
         }
     }
 
-    @ViewBuilder
     private func animatedOrStaticArtwork(_ image: PlatformImage) -> some View {
+        animatedArtwork {
+            Image(platformImage: image).renderingMode(.original).resizable().aspectRatio(contentMode: .fill)
+        }
+    }
+
+    @ViewBuilder
+    private func animatedArtwork<Fallback: View>(@ViewBuilder fallback: @escaping () -> Fallback) -> some View {
         if let motionArtworkVideoURL {
             MotionArtworkVideoView(
-                url: motionArtworkVideoURL,
-                displayMode: animationPlaybackPolicy.displayMode,
-                posterURL: motionCoverPosterURL
-            ) {
-                Image(platformImage: image).renderingMode(.original).resizable().aspectRatio(contentMode: .fill)
-            }
+                url: motionArtworkVideoURL, displayMode: animationPlaybackPolicy.displayMode,
+                posterURL: motionCoverPosterURL, fallback: fallback
+            )
         } else if let animatedArtworkData, let animatedArtworkDescriptor {
             AnimatedArtworkDataView(
-                data: animatedArtworkData,
-                descriptor: animatedArtworkDescriptor,
-                cacheKey: animatedArtworkContentKey ?? animationCacheKey,
-                presentationRole: presentationRole,
-                isVisible: isAnimationVisible,
-                requiresPlayback: animationRequiresPlayback,
-                isPlaying: isPlaying,
-                maximumPixelSize: animationMaximumPixelSize
-            ) {
-                Image(platformImage: image).renderingMode(.original)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            }
+                data: animatedArtworkData, descriptor: animatedArtworkDescriptor,
+                cacheKey: animatedArtworkContentKey ?? animatedArtworkIdentity ?? animationCacheKey,
+                presentationRole: presentationRole, isVisible: isAnimationVisible,
+                requiresPlayback: animationRequiresPlayback, isPlaying: isPlaying,
+                maximumPixelSize: animationMaximumPixelSize, fallback: fallback
+            )
         } else {
-            Image(platformImage: image).renderingMode(.original)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+            fallback()
         }
     }
 
@@ -1222,7 +1205,8 @@ struct CachedArtworkView: View {
             )
         }
 
-        guard hasResolvedArtwork else { return }
+        // 播放页即使没有静态图，也能用视频预览或动图首帧铺底。
+        guard hasResolvedArtwork || (animationRequiresPlayback && songID != nil) else { return }
         await loadConfiguredMotionArtwork(
             for: identity,
             fetchPolicy: fetchPolicy,
@@ -1288,7 +1272,6 @@ struct CachedArtworkView: View {
     ) async {
         let endpoints = motionArtworkEndpoints
         guard motionArtworkServiceEnabled,
-              hasResolvedArtwork,
               !endpoints.isEmpty,
               let input = motionArtworkLookupInput else {
             return
@@ -1356,7 +1339,7 @@ struct CachedArtworkView: View {
                 ) {
                     let expiration = record.expiresAt
                         ?? cacheLookupNow.addingTimeInterval(
-                            Self.configuredMotionArtworkMaximumPositiveTTL
+                            PlaybackMotionArtworkStore.maximumAge
                         )
                     var generation = record.generation
                     if record.expiresAt == nil,
@@ -1392,105 +1375,52 @@ struct CachedArtworkView: View {
 
         // 这次不联网：这个源跳过，后面的源也许还有缓存。
         guard allowsRemoteFetch, fetchPolicy.shouldFetchRemoteAnimation else { return .missing }
-        let now = Date()
-        let allowExpensiveNetwork = !animatedArtworkUnmeteredOnly
+        let hint = await motionArtworkSong()
+        guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
 
+        let request = PlaybackMotionArtworkStore.Request(
+            diskKey: diskKey, songID: songID, albumID: albumID ?? hint?.albumID,
+            allowExpensiveNetwork: !animatedArtworkUnmeteredOnly
+        )
+        let eligibility = animationRequiresPlayback && songID != nil
+            ? PlaybackMotionArtworkStore.playbackEligibility(for: request, source: source) : nil
+        let cookie = sourceConfig.flatMap { motionArtworkCookie(for: $0.id) }
         do {
-            let scraper = sourceConfig.map {
-                ConfigurableScraper(config: $0, cookie: motionArtworkCookie(for: $0.id), allowExpensiveNetwork: allowExpensiveNetwork)
-            }
-            let hint = await motionArtworkSong()
-            let resolution = try await MotionArtworkEndpointClient.shared.resolve(
-                endpoint: endpoint,
-                input: input,
-                requestKey: diskKey,
-                allowExpensiveNetwork: allowExpensiveNetwork,
-                scraper: scraper,
-                title: hint?.title,
-                trackArtist: hint?.artistName ?? input.albumArtist,
-                durationMs: hint.flatMap { $0.duration.isFinite ? Int(min(max($0.duration, 0), 86_400) * 1_000) : nil }
-            )
-            guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
-            switch resolution {
-            case .video(let data):
-                let expiration = Date().addingTimeInterval(Self.configuredMotionArtworkMaximumPositiveTTL)
-                let generation = try await Self.animationDiskCache.storeAsset(data, forKey: diskKey, expiresAt: expiration)
-                guard let url = try await Self.animationDiskCache.assetFileURL(forKey: diskKey, generation: generation) else {
-                    return .missing
+            let asset = try await PlaybackMotionArtworkStore.shared.download(
+                request, cache: Self.animationDiskCache, whileCurrent: eligibility
+            ) {
+                let scraper = sourceConfig.map {
+                    ConfigurableScraper(config: $0, cookie: cookie, allowExpensiveNetwork: request.allowExpensiveNetwork)
                 }
-                guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
+                return try await MotionArtworkEndpointClient.shared.resolve(
+                    endpoint: endpoint, input: input, requestKey: diskKey,
+                    allowExpensiveNetwork: request.allowExpensiveNetwork, scraper: scraper,
+                    title: hint?.title, trackArtist: hint?.artistName ?? input.albumArtist,
+                    durationMs: hint.flatMap { $0.duration.isFinite ? Int(min(max($0.duration, 0), 86_400) * 1_000) : nil }
+                )
+            }
+            guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
+            guard let asset else { return .missing }
+            switch asset.content {
+            case .video(let url):
                 motionArtworkVideoURL = url
                 motionCoverPosterURL = nil
-                animatedArtworkIdentity = diskKey
-                animatedArtworkStaticIdentity = loadIdentity
-                animatedArtworkEndpointsKey = endpointsKey
-                animatedArtworkExpiresAt = expiration
-                animatedArtworkGeneration = generation
-                noteServiceMaterialForLockScreen(videoAt: url)
-                return .found
-            case .downloaded(let payload):
-                let expiration = Self.configuredMotionArtworkExpiration(
-                    providerExpiration: payload.asset.expiresAt,
-                    now: Date()
-                )
-                guard expiration > Date() else {
-                    try? await storeMotionArtworkNegative(
-                        forKey: diskKey,
-                        expiresAt: Date().addingTimeInterval(
-                            Self.transientAnimationFailureTTL
-                        )
-                    )
-                    return .missing
-                }
-                let generation = try? await Self.animationDiskCache.storeAsset(
-                    payload.data,
-                    forKey: diskKey,
-                    expiresAt: expiration
-                )
-                guard let contentKey = await Self.animationContentKey(
-                    for: payload.data,
-                    cacheKey: diskKey
-                ) else { return .missing }
-                guard !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
-                animatedArtworkData = payload.data
-                animatedArtworkDescriptor = payload.descriptor
-                animatedArtworkIdentity = diskKey
-                animatedArtworkStaticIdentity = loadIdentity
-                animatedArtworkEndpointsKey = endpointsKey
+            case .animation(let data, let descriptor):
+                guard let contentKey = await Self.animationContentKey(for: data, cacheKey: diskKey),
+                      !Task.isCancelled, animationLoadIdentity == identity else { return .abandoned }
+                animatedArtworkData = data
+                animatedArtworkDescriptor = descriptor
                 animatedArtworkContentKey = contentKey
-                animatedArtworkExpiresAt = expiration
-                animatedArtworkGeneration = generation
-                noteServiceMaterialForLockScreen(animation: payload.data)
-                return .found
-            case .notFound, .ambiguous(_), .unsupported:
-                try? await storeMotionArtworkNegative(
-                    forKey: diskKey,
-                    expiresAt: now.addingTimeInterval(Self.staticAnimationNegativeTTL)
-                )
-                return .missing
-            case .temporarilyUnavailable(let retryAfter):
-                try? await storeMotionArtworkNegative(
-                    forKey: diskKey,
-                    expiresAt: Self.transientNegativeExpiry(
-                        retryAfter: retryAfter,
-                        now: now
-                    )
-                )
-                return .missing
             }
+            animatedArtworkIdentity = diskKey
+            animatedArtworkStaticIdentity = loadIdentity
+            animatedArtworkEndpointsKey = endpointsKey
+            animatedArtworkExpiresAt = asset.expiresAt
+            animatedArtworkGeneration = asset.generation
+            return .found
         } catch is CancellationError {
             return .abandoned
-        } catch let error as MotionArtworkEndpointClientError where error == .notAnimatedImage {
-            try? await storeMotionArtworkNegative(
-                forKey: diskKey,
-                expiresAt: now.addingTimeInterval(Self.staticAnimationNegativeTTL)
-            )
-            return .missing
         } catch {
-            try? await storeMotionArtworkNegative(
-                forKey: diskKey,
-                expiresAt: now.addingTimeInterval(Self.transientAnimationFailureTTL)
-            )
             return .missing
         }
     }
@@ -1504,34 +1434,6 @@ struct CachedArtworkView: View {
         } else if let url {
             registry.noteVideo(at: url, songID: songID, albumID: resolvedAlbumID)
         }
-    }
-
-    private func storeMotionArtworkNegative(
-        forKey key: String,
-        expiresAt: Date
-    ) async throws {
-        try await Self.animationDiskCache.storeNegative(
-            forKey: key,
-            expiresAt: expiresAt
-        )
-    }
-
-    private nonisolated static func transientNegativeExpiry(
-        retryAfter: Date?,
-        now: Date
-    ) -> Date {
-        let fallback = now.addingTimeInterval(transientAnimationFailureTTL)
-        guard let retryAfter, retryAfter > now else { return fallback }
-        return min(retryAfter, now.addingTimeInterval(staticAnimationNegativeTTL))
-    }
-
-    private nonisolated static func configuredMotionArtworkExpiration(
-        providerExpiration: Date?,
-        now: Date
-    ) -> Date {
-        let localLimit = now.addingTimeInterval(configuredMotionArtworkMaximumPositiveTTL)
-        guard let providerExpiration else { return localLimit }
-        return min(providerExpiration, localLimit)
     }
 
     @MainActor
@@ -1584,10 +1486,7 @@ struct CachedArtworkView: View {
         animatedArtworkGeneration = nil
     }
 
-    /// Lazy containers keep a card's State after it scrolls off screen. The
-    /// shared cache must be the only owner of reusable offscreen bitmaps, so
-    /// memory-pressure eviction can actually release them. Also stop the body
-    /// from immediately retaining another cache hit while the card is hidden.
+    /// 离屏后让缓存独占位图，避免惰性容器里的 State 阻碍内存回收。
     private func releaseStaticArtwork() {
         guard isArtworkVisible else { return }
         if effectiveTracksScrollVisibility || !crossfadesArtwork { isArtworkVisible = false }
@@ -1712,7 +1611,9 @@ struct CachedArtworkView: View {
     private func loadImage(for identity: String, taskIdentity: String) async {
         guard isArtworkVisible, !Task.isCancelled else { return }
         let key = cacheKey
-        if !effectiveTracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
+        // 大封面内存命中也得发布 loadedIdentity，动态封面任务才会在这次播放开始。
+        if presentationRole == .staticFirstFrame, !effectiveTracksScrollVisibility,
+           !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
            decodedArtworkState.image == nil, !key.isEmpty, !hasNoArtworkSource, appleMusicArtwork == nil,
            let cached = Self.memoryCache.object(forKey: key as NSString) {
             decodedArtworkState.image = cached; decodedArtworkState.cachedIdentity = artworkContentIdentity
@@ -1857,15 +1758,10 @@ struct CachedArtworkView: View {
         }
     }
 
-    /// 封面落地的统一入口。
-    ///
-    /// 内存命中与低分辨率复用保持瞬间显示 —— 几万首歌的列表快速滚动时，缓存好的图
-    /// 每复用一次就重播一次淡入既错又掉帧。只有从占位首次取得封面才淡入；常驻位
-    /// 换歌后的第一次替换走换歌档，与上一首的封面交叉淡入。
+    /// 缓存命中立即显示。占位首次取得封面才淡入，常驻位换歌与上一首交叉淡入。
     private func showArtwork(_ decoded: PlatformImage, decodedAsynchronously: Bool) {
         if holdsPreviousArtwork {
-            // 三件事必须同一个事务：离场的旧视图渲染的仍是上一首的图，入场的新视图
-            // 渲染新图，两者在同一个 ZStack 里对着淡。
+            // 同一事务里保留旧图退场、新图入场。
             withAnimation(PMMotion.trackChange.animation) {
                 holdsPreviousArtwork = false
                 image = decoded
@@ -1873,8 +1769,6 @@ struct CachedArtworkView: View {
             }
         } else if decodedAsynchronously && image == nil && cachedLowerResolutionImage() == nil
                     && placeholderRevealed {
-            // 占位已经露出来了（加载慢），从占位淡入；宽限期内就到手的图直接出现，
-            // 和内存命中一样看不出加载过。
             withAnimation(PMMotion.contentAppear.animation) { image = decoded }
         } else {
             // Resolution changes keep the same layer and must not inherit

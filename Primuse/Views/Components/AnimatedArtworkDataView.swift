@@ -207,6 +207,7 @@ struct MotionArtworkVideoView<Fallback: View>: View {
                             }
                         }
                     } catch {
+                        guard !Task.isCancelled else { return }
                         plog("🎞️ motion artwork video failed to prepare file=\(url.lastPathComponent) error=\(error)")
                     }
                 }

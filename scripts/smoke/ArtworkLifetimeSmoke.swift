@@ -43,6 +43,10 @@ private struct ArtworkProbe: View {
     @State private var isArtworkVisible = true
     @State private var resolvedAppleMusicArtwork: Int?
     @State private var resolvedAppleMusicArtworkID: String?
+    private enum Role { case staticFirstFrame, animatedHero }
+    private let presentationRole = Role.staticFirstFrame
+    private let effectiveTracksScrollVisibility = true
+    private let defersThumbnailRelease = false
     private let crossfadesArtwork = false
     private var artworkContentIdentity: String { "\(id)" }
     private var cacheKey: String { "\(id)" }
