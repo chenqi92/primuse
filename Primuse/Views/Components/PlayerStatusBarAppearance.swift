@@ -65,15 +65,22 @@ final class PlayerRenderHostController<Content: View>: UIViewController, PlayerS
 
     private func syncViewInteractionAndAccessibility() {
         guard let hostView = viewIfLoaded else { return }
+        var accessibilityChanged = false
         if hostView.isUserInteractionEnabled != isInteractive {
             hostView.isUserInteractionEnabled = isInteractive
         }
         let hidesAccessibility = !isInteractive
         if hostView.accessibilityElementsHidden != hidesAccessibility {
             hostView.accessibilityElementsHidden = hidesAccessibility
+            accessibilityChanged = true
         }
         if hostView.accessibilityViewIsModal != coversUnderlyingContent {
             hostView.accessibilityViewIsModal = coversUnderlyingContent
+            accessibilityChanged = true
+        }
+        // 这两项直接改在 UIView 上，外层 SwiftUI 不知道；挂上窗口后变了要告诉系统重新取一遍元素。
+        if accessibilityChanged, hostView.window != nil {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
         }
     }
 
@@ -693,11 +700,21 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
         let content: Content
         let environment: EnvironmentValues
         let scene: PlayerHostScene
+        /// 播放页自己这个宿主的值。系统开始读辅助功能元素时才变成 true。
+        @Environment(\.accessibilityEnabled) private var hostAccessibilityEnabled
+
+        /// `environment` 是上次赋值时拍下的整包环境。播放页常在辅助功能启用之前就预备好，照搬那时的
+        /// false 会让 SwiftUI 一直不给里面的控件生成辅助功能元素，读屏和语音控制都看不到播放页。
+        private var resolvedEnvironment: EnvironmentValues {
+            var values = environment
+            values.accessibilityEnabled = environment.accessibilityEnabled || hostAccessibilityEnabled
+            return values
+        }
 
         var body: some View {
             content.equatable()
                 .modifier(PlayerHostSceneModifier(scene: scene))
-                .environment(\.self, environment)
+                .environment(\.self, resolvedEnvironment)
         }
     }
 

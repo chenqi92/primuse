@@ -491,6 +491,7 @@ struct PlayerHostEnvironmentSignature: Equatable {
     let displayScale: CGFloat
     let reduceMotion: Bool
     let reduceTransparency: Bool
+    let accessibilityEnabled: Bool
     let voiceOverEnabled: Bool
     let switchControlEnabled: Bool
     let colorSchemeContrast: ColorSchemeContrast
@@ -519,6 +520,7 @@ struct PlayerHostEnvironmentSignature: Equatable {
         displayScale = env.displayScale
         reduceMotion = env.accessibilityReduceMotion
         reduceTransparency = env.accessibilityReduceTransparency
+        accessibilityEnabled = env.accessibilityEnabled
         voiceOverEnabled = env.accessibilityVoiceOverEnabled
         switchControlEnabled = env.accessibilitySwitchControlEnabled
         colorSchemeContrast = env.colorSchemeContrast

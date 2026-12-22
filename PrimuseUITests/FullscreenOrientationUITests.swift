@@ -284,15 +284,22 @@ final class FullscreenOrientationUITests: XCTestCase {
         app.launchEnvironment["PRIMUSE_EVIDENCE_MINI_PLAYER"] = "1"
         app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
         app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "home"
+        app.launchEnvironment["PRIMUSE_DIAGNOSTIC_LOGGING"] = "off"
         app.launchArguments = [
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
             "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
             "-primuse.launch.backgroundLaunchRepairDone", "NO",
             "-primuse.navigation.mode.v1", "standard", "-primuse.player.artworkStyle", "card",
-            "-primuse.playback.autoplayOnLaunch", "NO", "-primuse.player.pinsMiniPlayer", "NO"
+            "-primuse.playback.autoplayOnLaunch", "NO", "-primuse.player.pinsMiniPlayer", "NO",
+            // 本机存过的按钮摆法、转轮、精简歌词与横竖屏设置会换掉播放页顶部，固定成默认。
+            "-primuse.player.controls.music.v1", quotedArgument("{}"),
+            "-primuse.player.controls.music.lyrics.v1", quotedArgument("{}"),
+            "-primuse.player.carousel.enabled", "NO", "-primuse.interface.orientation", "automatic",
+            "-primuse.player.followsDeviceOrientation", "NO", "-primuse.player.entersFullscreenInLandscape", "NO"
         ]
         app.launch()
+        dismissStoredSourceAuthenticationAlerts(in: app)
         let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
         // 开场期间辅助功能树已包含迷你条，等它能响应点击再记下初始位置。
         let readyToOpen = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -311,12 +318,21 @@ final class FullscreenOrientationUITests: XCTestCase {
         func checkBar(covered: Bool) {
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let tappable = mini.exists && mini.isHittable
-                if covered { return !tappable && app.buttons.matching(identifier: "nowPlaying.more").firstMatch.isHittable }
+                // 常驻的歌词面也有同名按钮，第一个可能是屏外那份。
+                if covered {
+                    return !tappable && app.buttons.matching(identifier: "nowPlaying.more")
+                        .allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
+                }
                 return tappable && abs(mini.frame.midY - frame.midY) <= 1
             }, object: nil)
             let result = XCTWaiter.wait(for: [ready], timeout: 6)
-            if result != .completed { add(XCTAttachment(string: app.debugDescription)) }
-            XCTAssertEqual(result, .completed)
+            guard result != .completed else { return }
+            add(XCTAttachment(string: app.debugDescription))
+            // 分清是迷你条没让开、播放页没交出辅助功能元素，还是只有「更多」这一颗不对。
+            let mores = app.buttons.matching(identifier: "nowPlaying.more").allElementsBoundByIndex
+                .filter(\.exists).map { "\($0.frame) hittable=\($0.isHittable)" }.joined(separator: "; ")
+            let bar = mini.exists ? "\(mini.frame) hittable=\(mini.isHittable)" : "missing"
+            XCTFail("covered=\(covered) expected=\(frame) mini=\(bar) more=[\(mores)]")
         }
         func open() {
             originalTap.tap()

@@ -6,6 +6,7 @@ final class SleepTimerUITests: XCTestCase {
         continueAfterFailure = false
         let app = timerApp()
         app.launch()
+        dismissStoredSourceAuthenticationAlerts(in: app)
         try openTimer(app)
         guard !app.buttons["sleepTimer.cancel"].exists else {
             app.buttons["sleepTimer.close"].tap()
@@ -93,6 +94,7 @@ final class SleepTimerUITests: XCTestCase {
             "-primuse.appearance", "dark"
         ]
         app.launch()
+        dismissStoredSourceAuthenticationAlerts(in: app)
         try openTimer(app)
         guard !app.buttons["sleepTimer.cancel"].exists else {
             app.buttons["sleepTimer.close"].tap()
@@ -114,6 +116,7 @@ final class SleepTimerUITests: XCTestCase {
         continueAfterFailure = false
         let app = timerApp()
         app.launch()
+        dismissStoredSourceAuthenticationAlerts(in: app)
         try openTimer(app)
         guard !app.buttons["sleepTimer.cancel"].exists else {
             app.buttons["sleepTimer.close"].tap()
@@ -130,6 +133,7 @@ final class SleepTimerUITests: XCTestCase {
             if !app.buttons["sleepTimer.close"].exists {
                 app.terminate()
                 app.launch()
+                dismissStoredSourceAuthenticationAlerts(in: app)
                 do { try self.openTimer(app) } catch { self.restoreNormalLaunch(app); return }
             }
             if app.buttons["sleepTimer.cancel"].exists { app.buttons["sleepTimer.cancel"].tap() }
@@ -155,24 +159,47 @@ final class SleepTimerUITests: XCTestCase {
 
     private func timerApp() -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "home"
+        // 用固定的暂停歌曲，不依赖本机曲库和上次的播放记录。
+        app.launchEnvironment = [
+            "PRIMUSE_VISUAL_EVIDENCE": "nowPlayingTransition", "PRIMUSE_EVIDENCE_MINI_PLAYER": "1",
+            "PRIMUSE_OPEN_PAGE": "home", "PRIMUSE_DIAGNOSTIC_LOGGING": "off", "PRIMUSE_NO_NOTIFICATION_PROMPT": "1"
+        ]
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.launch.backgroundLaunchRepairDone", "NO",
+            "-primuse.navigation.mode.v1", "standard", "-primuse.playback.autoplayOnLaunch", "NO",
+            "-primuse.player.controls.music.v1", "\"{}\""
+        ]
         return app
     }
 
     private func openTimer(_ app: XCUIApplication) throws {
-        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放' AND label != '正在播放'" )).firstMatch
-        guard mini.waitForExistence(timeout: 30) else {
-            throw XCTSkip("Requires an existing paused music item in the library")
-        }
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "正在播放: Transition Evidence")).firstMatch
+        guard mini.wait(for: \.isHittable, toEqual: true, timeout: 30) else { throw MissingFixture() }
         mini.press(forDuration: 1)
         let timer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '睡眠定时器'" )).firstMatch
-        XCTAssertTrue(timer.waitForExistence(timeout: 5))
+        scrollMenu(to: timer, from: app.buttons["迷你歌词"].firstMatch, in: app)
         timer.tap()
-        let custom = app.buttons["自定义…"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        let custom = app.buttons["自定义…"].firstMatch
+        scrollMenu(to: custom, from: app.buttons["15 分钟"].firstMatch, in: app)
         custom.tap()
         XCTAssertTrue(app.buttons["sleepTimer.close"].waitForExistence(timeout: 5))
+    }
+
+    private struct MissingFixture: Error {}
+
+    /// 大字号下菜单一屏放不下，把要点的那一项滚出来。以首屏第一项定手指落点，不跟着滚走的行跑。
+    private func scrollMenu(to item: XCUIElement, from top: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(top.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: top.frame.midX, dy: top.frame.midY))
+        let start = end.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.32))
+        for _ in 0..<8 {
+            if item.exists && item.isHittable { break }
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 550, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(item.exists && item.isHittable)
     }
 
     private func restore(_ app: XCUIApplication, hours: String, minutes: String) {

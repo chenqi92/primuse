@@ -614,6 +614,49 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(try shown(CGPoint(x: bar.midX, y: bar.maxY - 4)), [0, 255, 0])
     }
 
+    func testPreparedPlayerTurnsOnAccessibilityWhenTheSystemStartsReadingIt() async throws {
+        final class Observations { var values: [Bool] = []; var mounts = 0 }
+        struct Surface: View, @MainActor Equatable {
+            let observations: Observations
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.observations === rhs.observations }
+            @Environment(\.accessibilityEnabled) private var enabled
+            var body: some View {
+                Color.clear.onAppear { observations.mounts += 1 }
+                    .onChange(of: enabled, initial: true) { _, value in observations.values.append(value) }
+            }
+        }
+        struct Harness: View {
+            let enabled: Bool
+            let motion: PlayerOverlayMotion
+            let observations: Observations
+            var body: some View {
+                PlayerRenderHost(content: Surface(observations: observations), motion: motion, capsule: .zero, containerSize: .zero)
+                    .environment(\.accessibilityEnabled, enabled)
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let motion = PlayerOverlayMotion(), observations = Observations()
+        let host = UIHostingController(rootView: Harness(enabled: false, motion: motion, observations: observations))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { motion.stop(); window.isHidden = true; window.rootViewController = nil }
+        motion.setProgress(1)
+        for _ in 0..<50 where observations.mounts == 0 {
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(observations.mounts, 1)
+        // The page is prepared before accessibility is on; the value captured then must not stick.
+        host.rootView = Harness(enabled: true, motion: motion, observations: observations)
+        for _ in 0..<50 where observations.values.last != true {
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(observations.values.last, true)
+        XCTAssertEqual(observations.mounts, 1)
+    }
+
     func testReplacingPlayerHostsCannotDelegateStatusBarBackToEachOther() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
