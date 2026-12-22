@@ -476,11 +476,7 @@ struct MacSourcesView: View {
             }
 
             SourceScanStateReader(sourceID: source.id) { scanning in
-                cardBody(
-                    source,
-                    scanning: scanning,
-                    displayedSongCount: displayedSongCount(source, scanning: scanning)
-                )
+                cardBody(source, scanning: scanning)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
 
@@ -613,15 +609,9 @@ struct MacSourcesView: View {
     }
 
     // MARK: - Card body
-    private func displayedSongCount(_ source: MusicSource, scanning: ScanService.ScanState?) -> Int {
-        if let scanning, scanning.isScanning || scanning.canResume {
-            return scanning.scannedCount
-        }
-        return source.songCount
-    }
-
+    /// 歌曲数一直写库里已有的总数；扫描进度只在 `scanBox` 里，那个数随阶段数的是专辑、目录或分页。
     @ViewBuilder
-    private func cardBody(_ source: MusicSource, scanning: ScanService.ScanState?, displayedSongCount: Int) -> some View {
+    private func cardBody(_ source: MusicSource, scanning: ScanService.ScanState?) -> some View {
         if let failureMessage = scanning?.failureMessage, !failureMessage.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
@@ -678,15 +668,15 @@ struct MacSourcesView: View {
                 .pmAppearFade(.contentAppear)
         } else if source.type == .appleMusic {
             // Apple Music 没有连接器扫描, 卡片正文直接显示订阅资料库的同步状态。
-            appleMusicSyncStatus(songCount: displayedSongCount)
+            appleMusicSyncStatus(songCount: source.songCount)
                 .pmAppearFade(.contentAppear)
         } else {
             SourceMetadataStatusCard(sourceID: source.id, openDetails: {
                 inspectingMetadataSource = source
             }) {
                 HStack(spacing: 6) {
-                    if displayedSongCount > 0 {
-                        SourceCardCountText(source: source, songCount: displayedSongCount)
+                    if source.songCount > 0 {
+                        SourceCardCountText(source: source, songCount: source.songCount)
                             .foregroundStyle(PMColor.text)
                             .monospacedDigit()
                         Text(verbatim: "·")

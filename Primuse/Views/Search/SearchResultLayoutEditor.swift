@@ -64,6 +64,74 @@ struct SearchResultLayoutButton: View {
     }
 }
 
+#if os(iOS)
+/// 「调整搜索结果」是否开着。搜索页只往里写, 不读, 开合不会让搜索页重算。
+@MainActor @Observable
+final class SearchResultLayoutPresenter {
+    var isPresented = false
+}
+
+extension EnvironmentValues {
+    /// 根视图替搜索页弹出「调整搜索结果」。为空时(搜索页自己就在补充标签页的 sheet 里)由搜索页弹。
+    @Entry var searchResultLayoutPresenter: SearchResultLayoutPresenter? = nil
+}
+
+/// 挂在根视图标签栏与侧栏两种布局的外面: iPad 窗口变宽变窄时搜索页会换成另一个实例,
+/// 面板由这里弹就不跟着关掉。状态归这个窗口自己, 离开搜索页时收起。
+struct SearchResultLayoutEditorHost: ViewModifier {
+    let selection: AppTabSelection
+    let storedTab: Int
+    @Environment(MusicLibrary.self) private var library
+    @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(MusicIntelligenceService.self) private var intelligence
+    @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey) private var hiddenLibrarySectionsRawValue = ""
+    @State private var presenter = SearchResultLayoutPresenter()
+
+    func body(content: Content) -> some View {
+        let isSearchSelected = selection.value(stored: storedTab) == AppNavigationTab.search.rawValue
+        content
+            .environment(\.searchResultLayoutPresenter, presenter)
+            .sheet(isPresented: $presenter.isPresented) {
+                SearchResultLayoutEditor(library: library, sourcesStore: sourcesStore, intelligence: intelligence,
+                                         hiddenLibrarySectionsRawValue: hiddenLibrarySectionsRawValue)
+            }
+            .onChange(of: isSearchSelected) { _, isSelected in
+                if !isSelected { presenter.isPresented = false }
+            }
+    }
+}
+#endif
+
+extension SearchResultLayoutEditor {
+    /// 按曲库、音乐源与智能搜索的现状决定列哪几行。
+    init(
+        library: MusicLibrary,
+        sourcesStore: SourcesStore,
+        intelligence: MusicIntelligenceService,
+        hiddenLibrarySectionsRawValue: String
+    ) {
+        self.init(
+            showsIntelligentRow: intelligence.isSemanticSearchConfigured,
+            showsAppleMusicRow: AppleMusicCatalogSearchAvailabilityPolicy.isEnabled(
+                catalogSearchEnabled: true,
+                sourceInstalled: library.appleMusicSourceInstalled,
+                disabledSourceIDs: library.disabledSourceIDs
+            ),
+            showsServerSearchRow: ServerSearchAvailabilityPolicy.hasSearchableSource(
+                in: sourcesStore.sources,
+                disabledSourceIDs: library.disabledSourceIDs
+            ),
+            showsRadioRow: SearchResultAvailabilityPolicy.isAvailable(
+                .radio, hiddenLibrarySectionsRawValue: hiddenLibrarySectionsRawValue
+            ),
+            showsSpokenWordRow: SearchResultAvailabilityPolicy.isAvailable(
+                .spokenWord, hiddenLibrarySectionsRawValue: hiddenLibrarySectionsRawValue
+            ),
+            showsAmbientRow: library.hasAmbientContent
+        )
+    }
+}
+
 /// 搜索结果各块的先后与显隐。iOS 从搜索页右上角以 sheet 打开,
 /// Mac 从筛选按钮那一行的末尾以 popover 打开。
 ///

@@ -296,18 +296,18 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
             renderer.scale = 1
             return try XCTUnwrap(renderer.uiImage?.cgImage)
         }
-        func geometry(_ image: CGImage) throws -> (top: Int, height: Int) {
+        func geometry(_ image: CGImage, _ name: String) throws -> (top: Int, height: Int) {
             let pixels = try rgbaPixels(from: image)
             let ink = pixels.indices.filter { pixels[$0].alpha > 100 }
+            let covered = pixels.indices.filter { pixels[$0].alpha > 0 }
             let minX = try XCTUnwrap(ink.map { $0 % image.width }.min())
             let maxX = try XCTUnwrap(ink.map { $0 % image.width }.max())
             let quarter = max(1, (maxX - minX + 1) / 4)
             func top(in range: Range<Int>) throws -> Int {
-                try XCTUnwrap(ink.first { range.contains($0 % image.width) }) / image.width
+                try XCTUnwrap(covered.first { range.contains($0 % image.width) }) / image.width
             }
-            // Identical letters share a baseline throughout the sweep, including
-            // letters that have not yet been highlighted.
-            XCTAssertEqual(try top(in: minX..<(minX + quarter)), try top(in: (maxX - quarter)..<maxX))
+            // 唱过的字叠了两层，边缘的透明度更高；按有没有着色比较，首尾字母才不受叠加影响。
+            XCTAssertEqual(try top(in: minX..<(minX + quarter)), try top(in: (maxX - quarter)..<maxX), name)
             let top = try XCTUnwrap(ink.first) / image.width
             let bottom = try XCTUnwrap(ink.last) / image.width
             return (top, bottom - top + 1)
@@ -316,10 +316,10 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
         let ordinary = try render(duration: 0.4, progress: 0.75)
         let earlyHeld = try render(duration: 2, progress: 0.15)
         let held = try render(duration: 2, progress: 0.75)
-        let stillBounds = try geometry(still)
-        let ordinaryBounds = try geometry(ordinary)
-        let earlyBounds = try geometry(earlyHeld)
-        let heldBounds = try geometry(held)
+        let stillBounds = try geometry(still, "still")
+        let ordinaryBounds = try geometry(ordinary, "ordinary-word")
+        let earlyBounds = try geometry(earlyHeld, "held-word-early")
+        let heldBounds = try geometry(held, "held-word-late")
         XCTAssertLessThanOrEqual(ordinaryBounds.height - stillBounds.height, 2)
         XCTAssertGreaterThan(heldBounds.height, ordinaryBounds.height + 1)
         XCTAssertLessThan(heldBounds.top, earlyBounds.top)

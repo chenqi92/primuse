@@ -99,7 +99,7 @@ Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934
 Primuse/Views/Mac/MacSettingsView.swift	10040
-Primuse/Views/Mac/MacSourcesView.swift	1391
+Primuse/Views/Mac/MacSourcesView.swift	1381
 Primuse/Views/Mac/PlayerMoreMenu.swift	2275
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2387
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
@@ -120,7 +120,7 @@ Primuse/Views/Podcast/PodcastComponents.swift	1395
 Primuse/Views/Podcast/PodcastLibraryView.swift	1904
 Primuse/Views/Radio/RadioStationsView.swift	2189
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
-Primuse/Views/Search/SearchView.swift	5341
+Primuse/Views/Search/SearchView.swift	5338
 Primuse/Views/Settings/AISettingsView.swift	2588
 Primuse/Views/Settings/DuplicateSongsView.swift	1779
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1056

@@ -587,6 +587,7 @@ struct SearchView: View {
     @State private var expandedCollections: Set<SearchResultSection> = []
     #if os(iOS)
     @Environment(\.appNavigationMode) private var appNavigationMode
+    @Environment(\.searchResultLayoutPresenter) private var resultLayoutPresenter
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @AppStorage(SearchResultDisplayMode.storageKey) private var resultDisplayMode: SearchResultDisplayMode = .continuous
     @State private var selectedResultSection: SearchResultSection?
@@ -750,19 +751,15 @@ struct SearchView: View {
     }
 
     private var resultLayoutEditor: SearchResultLayoutEditor {
-        SearchResultLayoutEditor(
-            showsIntelligentRow: intelligence.isSemanticSearchConfigured,
-            showsAppleMusicRow: AppleMusicCatalogSearchAvailabilityPolicy.isEnabled(
-                catalogSearchEnabled: true,
-                sourceInstalled: library.appleMusicSourceInstalled,
-                disabledSourceIDs: library.disabledSourceIDs
-            ),
-            showsServerSearchRow: hasSearchableServerSource,
-            showsRadioRow: radioSearchAvailable,
-            showsSpokenWordRow: spokenWordSearchAvailable,
-            showsAmbientRow: library.hasAmbientContent
-        )
+        SearchResultLayoutEditor(library: library, sourcesStore: sourcesStore, intelligence: intelligence,
+                                 hiddenLibrarySectionsRawValue: hiddenLibrarySectionsRawValue)
     }
+
+    #if os(iOS)
+    private func presentResultLayoutEditor() {
+        if let resultLayoutPresenter { resultLayoutPresenter.isPresented = true } else { showsResultLayoutEditor = true }
+    }
+    #endif
 
     private var resultTabLayout: SearchResultTabLayout {
         let available = Set(orderedResultSections.filter { section in
@@ -1579,7 +1576,7 @@ struct SearchView: View {
             if !usesMinimalNavigation {
                 ToolbarItem(placement: .topBarTrailing) {
                     HiddenWhileSelectingSongs(selection: selection) {
-                        SearchResultLayoutButton { showsResultLayoutEditor = true }
+                        SearchResultLayoutButton { presentResultLayoutEditor() }
                     }
                 }
             }
@@ -1604,7 +1601,7 @@ struct SearchView: View {
         .onChange(of: requestsResultLayoutEditor) { _, requested in
             guard requested else { return }
             requestsResultLayoutEditor = false
-            showsResultLayoutEditor = true
+            presentResultLayoutEditor()
         }
         .onChange(of: path.count) { old, new in
             if old == 0, new > 0, renderedQuery == searchText { addRecentSearch(searchText) }
@@ -1614,7 +1611,7 @@ struct SearchView: View {
             // 取证用：`PRIMUSE_DEBUG_SHEET=searchLayout` 打开搜索页后直接弹出「调整搜索结果」。
             guard ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_SHEET"] == "searchLayout" else { return }
             try? await Task.sleep(for: .seconds(2))
-            showsResultLayoutEditor = true
+            presentResultLayoutEditor()
         }
         #endif
         #endif

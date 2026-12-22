@@ -9,6 +9,14 @@ enum SourceCardCountStyle {
         source.type.declaredListeningContentKind == .spokenWord
             || SpokenWordStore.shared.wholeSourceKind(sourceID: source.id) == .spokenWord
     }
+
+    /// 歌曲、章节那一格写多少：一直是库里已有的总数，扫描中途入库了多少它自己会跟着涨，扫完少了也照实少。
+    /// 扫描状态里的 `scannedCount` 随阶段数的是专辑、目录或分页，不能当歌曲数写在这里，进度由卡片底下那行显示。
+    /// 库里还一首都没有、这一轮又没扫完时返回 nil（写「—」）：这时的 0 只是还不知道，不是没有歌。
+    static func displayedTotal(settled: Int, scan: ScanService.ScanState?) -> Int? {
+        guard settled <= 0, let scan, scan.isScanning || scan.canResume else { return settled }
+        return nil
+    }
 }
 
 /// 卡片和概览共用内容计数。停用的源不归书，书数写「—」，章数用源自己记的条数。
@@ -31,17 +39,17 @@ struct SourceSongCountMetric: View {
                 alignment: alignment
             )
             if placement == .card { SourceMetricSeparator() }
-            scanCount(counts?.chapters ?? source.songCount, label: String(localized: "chapters_title"))
+            total(counts?.chapters ?? source.songCount, label: String(localized: "chapters_title"))
         } else {
-            scanCount(source.songCount, label: String(localized: "tab_songs"))
+            total(source.songCount, label: String(localized: "tab_songs"))
             if placement == .overview { SourceAlbumArtistMetrics(source: source) }
         }
     }
 
-    private func scanCount(_ settled: Int, label: String) -> some View {
+    private func total(_ settled: Int, label: String) -> some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            let scanned = scanning.flatMap { $0.isScanning || $0.canResume ? $0.scannedCount : nil }
-            SourceMetricTile(value: (scanned ?? settled).formatted(), label: label, alignment: alignment)
+            let shown = SourceCardCountStyle.displayedTotal(settled: settled, scan: scanning)
+            SourceMetricTile(value: shown?.formatted() ?? "—", label: label, alignment: alignment)
         }
     }
 }

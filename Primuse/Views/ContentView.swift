@@ -2171,9 +2171,9 @@ struct ContentView: View {
         }
         // iPhone Duo 合上、展开时整屏做一次归位（模糊、沿开合方向拉伸后回到原样），播放页也在里面。
         .pmScreenChangeTransition()
-        .sheet(item: $supplementaryTab) { tab in
-            supplementaryTabSheet(tab)
-        }
+        // 挂在补充标签页里面一层：那张 sheet 里的搜索页读不到它，面板仍由搜索页自己弹。
+        .modifier(SearchResultLayoutEditorHost(selection: tabSelection, storedTab: storedTab))
+        .sheet(item: $supplementaryTab) { tab in supplementaryTabSheet(tab) }
         .sheet(isPresented: $showsKeyboardQueue) {
             QueueView(player: player)
                 .queueSheetPresentation()
@@ -3521,8 +3521,8 @@ extension ContentView {
         let page = parts[0].lowercased()
         let needle = parts.count > 1 ? parts[1].lowercased() : ""
 
-        // 等曲库里有歌（最多一分钟），再给界面一点时间把标签页搭好。
-        for _ in 0..<30 where library.catalogVisibleSongCount() == 0 {
+        // 等曲库里有歌（最多一分钟），再给界面一点时间把标签页搭好。空曲库也能搜，搜索页等到曲库可用就行。
+        for _ in 0..<30 where library.catalogVisibleSongCount() == 0 && !(page == "search" && library.isUsable) {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
         }

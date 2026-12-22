@@ -126,6 +126,27 @@ final class SourceCountRefreshTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(library.sourceIDsWithPlayableSongs, known)
     }
 
+    /// 卡片上的歌曲数、章节数不跟着扫描进度走：增量扫描先数专辑或目录时，已有的总数不能变成 0 或 1。
+    func testCardKeepsTheStoredTotalWhileAScanCountsOtherUnits() {
+        var scan = ScanService.ScanState(isScanning: true)
+        for progress in [0, 1, 342] {
+            scan.scannedCount = progress
+            XCTAssertEqual(SourceCardCountStyle.displayedTotal(settled: 17_125, scan: scan), 17_125)
+        }
+        XCTAssertNil(SourceCardCountStyle.displayedTotal(settled: 0, scan: scan), "a first import has no total yet")
+
+        scan.isScanning = false
+        scan.hasPendingWork = true
+        XCTAssertTrue(scan.canResume)
+        XCTAssertEqual(SourceCardCountStyle.displayedTotal(settled: 17_125, scan: scan), 17_125)
+        XCTAssertNil(SourceCardCountStyle.displayedTotal(settled: 0, scan: scan))
+
+        scan.hasPendingWork = false
+        XCTAssertEqual(SourceCardCountStyle.displayedTotal(settled: 17_100, scan: scan), 17_100, "a finished scan may lower the total")
+        XCTAssertEqual(SourceCardCountStyle.displayedTotal(settled: 0, scan: scan), 0)
+        XCTAssertEqual(SourceCardCountStyle.displayedTotal(settled: 0, scan: nil), 0)
+    }
+
     #if DEBUG
     /// 一次刷新只做一次整表聚合读(以前入库批次一次最多三次:总数、可播放数、有等待中的写时再读一遍总数),
     /// 在路上的写还没落盘(要把覆盖层算进总数)时也是。

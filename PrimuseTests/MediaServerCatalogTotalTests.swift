@@ -624,6 +624,9 @@ private final class AddedDateURLProtocol: URLProtocol, @unchecked Sendable {
         case "ping.view":
             body["type"] = fixture.legacy ? "subsonic" : "navidrome"
             body["openSubsonic"] = !fixture.legacy
+        case "getMusicFolders.view" where !fixture.legacy:
+            // Navidrome 建目录前先问有哪些库；单库服务器只回一项，编号是数字。
+            body["musicFolders"] = ["musicFolder": [["id": 1, "name": "Music Library"]]]
         case "getAlbumList2.view":
             body["albumList2"] = ["album": param("offset") == "0" ? albums : []]
         case "search3.view":
