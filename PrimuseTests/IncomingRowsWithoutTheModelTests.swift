@@ -474,6 +474,64 @@ final class IncomingRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
         try await assertEverythingEqualAfterLoading(trio, songIDs: songs.map(\.id) + flushes.flatMap { $0.rows.map(\.id) }, "scan")
     }
 
+    func testPruneRechecksRestoredPlaylistAndCommitsAllRemovalsInLibraryOrder() async throws {
+        let source = "s7a-prune"
+        let replaced = Self.row("z-match", "First Light", album: "Morning", artist: "Ada", path: "/z.flac", source: source)
+        let kept = Self.row("kept", "Stay", album: "Present", artist: "Ada", path: "/k.flac", source: source)
+        let rated = Self.row("a-rated", "Only Rated", album: "  Other  ", artist: "Bea", path: "/a.flac", source: source)
+        let missing = Self.row("m-gone", "Missing", album: nil, artist: "Cai", path: "/m.flac", source: source)
+        let copy = Self.row("copy", replaced.title, album: replaced.albumTitle, artist: replaced.artistName, path: "/copy.flac")
+        let disabled = Self.row("disabled", missing.title, album: nil, artist: missing.artistName,
+                                path: "/disabled.flac", source: Self.sourceB)
+        let (library, _) = try makeLaunchedTwin("prune", songs: [copy, disabled], extra: [replaced, kept, rated, missing])
+        let members = [missing.id, kept.id, replaced.id]
+        let playlist = library.createPlaylist(name: "Restore", songIDs: members)
+        library.deletePlaylist(id: playlist.id)
+        library.updateLibraryReview(for: .song(rated.id), rating: 4, comment: "Remember")
+        library.recordPlayback(of: rated.id)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        let prepared = await library.prepareIncomingSongsOffMain([])
+        func prepare() async throws -> MusicLibrary.IncomingSongsPreparation {
+            let result = await library.prepareScanCommitWithoutTheModel(
+                prepared, sourceID: source, prunes: true, authoritativeIncomingIDs: [kept.id]
+            )
+            return try XCTUnwrap(result)
+        }
+
+        XCTAssertFalse(library.manualPlaylistMemberIDs().contains(replaced.id))
+        let stale = try await prepare()
+        library.restorePlaylist(id: playlist.id)
+        XCTAssertTrue(library.manualPlaylistMemberIDs().contains(replaced.id))
+        let rejected = await land(library) {
+            XCTAssertFalse(library.applyPreparedIncomingSongs(stale))
+        }
+        XCTAssertTrue(rejected.changeSets.isEmpty && rejected.notes.isEmpty)
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: playlist.id), members)
+        XCTAssertTrue(library.carriedSongMarksForTesting.isEmpty)
+        XCTAssertTrue(library.recentPlaybackSongIDsForSync.contains(rated.id))
+
+        let fresh = try await prepare()
+        let removed = [replaced.id, rated.id, missing.id]
+        library.dirtyAlbumInferenceTitles.removeAll()
+        let applied = await land(library) {
+            XCTAssertTrue(library.applyPreparedIncomingSongs(fresh))
+            XCTAssertEqual(library.dirtyAlbumInferenceTitles, ["Morning", "Other"])
+        }
+        XCTAssertEqual(applied.changeSets.count, 1)
+        XCTAssertEqual(applied.changeSets.first?.deletingIDs, Set(removed))
+        XCTAssertEqual(applied.removedSongs.map { $0.map(\.id) }, [removed])
+        XCTAssertEqual(applied.notes.map { $0.components(separatedBy: " ")[0] }, ["removed", "pruned"])
+        let after = library.rawSongIDs(forPlaylist: playlist.id)
+        let pending = try XCTUnwrap(after.first)
+        XCTAssertEqual(library.playlistPendingEntries[pending]?.formerSongID, missing.id)
+        XCTAssertEqual(after, [pending, kept.id, copy.id])
+        XCTAssertEqual(library.carriedSongMarksForTesting[rated.id]?.rating, 4)
+        XCTAssertFalse(library.recentPlaybackSongIDsForSync.contains(rated.id))
+        await library.waitForCatalogMirror()
+        XCTAssertEqual(library.songs.map(\.id), [copy.id, disabled.id, kept.id])
+    }
+
     /// 仅歌单的歌:新来的入库(登记成仅歌单,目录里归到仅歌单那一类,不进歌曲列表);之后没人引用的放掉(按 id 从旧库删,
     /// 发删除与剪枝的通知),被歌单引用的留下。三个库相同;没装模型的两个不排队、不占用、不装。
     func testCollectionOnlySongsAdmittedAndReleasedWhileTheModelIsOutLikeTheLoadedLibrary() async throws {

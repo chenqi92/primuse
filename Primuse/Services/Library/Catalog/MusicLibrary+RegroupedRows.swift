@@ -48,11 +48,12 @@ extension MusicLibrary {
     static var regroupedRowsRefusalsForTesting: [String]?
     #endif
 
-    /// 推断要看、而 `sharesGroupingInputs` 不看的那几样:年份、碟号、曲号、服务器专辑。只改了它们时存着的 id 照旧沿用,
+    /// 推断用、而 `sharesGroupingInputs` 没比较的字段。只改了它们时存着的 id 照旧沿用,
     /// 可同标题兄弟行的专辑艺人推断可能跟着变(模型在内存里时随后的整库重新分组会纠正兄弟行),所以也走这条路。
     nonisolated static func changesInferenceInputs(_ previous: Song, _ updated: Song) -> Bool {
         previous.year != updated.year || previous.discNumber != updated.discNumber
             || previous.trackNumber != updated.trackNumber || previous.serverCatalogAlbum != updated.serverCatalogAlbum
+            || previous.contentMetadata?.releaseType != updated.contentMetadata?.releaseType
     }
 
     /// 路上(还没被目录确认)的写多于这么多条时这条路不读:每一条都要在目录里核对位置,条数一多主线程上就是整批的按 id 读。

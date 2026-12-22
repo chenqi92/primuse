@@ -231,11 +231,16 @@ extension MusicLibrary {
         return applyIncomingRows(preparation.batch, admission: admission, base: preparation.base, started: .now)
     }
 
-    /// 手动歌单(没删的、允许手动加歌的)里的成员:`reassignPlaylistMembers` 只换这些歌单里的。读之前在主线程上取一份。
-    func manualPlaylistMemberIDs() -> Set<String> {
+    /// 目录准备时取手动歌单的成员。提交前只取仍被引用的待移除 ID。
+    func manualPlaylistMemberIDs(among candidates: Set<String>? = nil) -> Set<String> {
         var ids = Set<String>()
         for playlist in allPlaylists where !playlist.isDeleted && playlist.allowsManualSongMembership {
-            ids.formUnion(playlistSongIDs[playlist.id] ?? [])
+            guard let members = playlistSongIDs[playlist.id] else { continue }
+            if let candidates {
+                for id in members where candidates.contains(id) { ids.insert(id) }
+            } else {
+                ids.formUnion(members)
+            }
         }
         return ids
     }
@@ -270,13 +275,14 @@ extension MusicLibrary {
         // 只剪这个源的(同 `addSongs` 只剪受影响的源);库内顺序。
         base.removed = Self.inLibraryOrder(present.filter { $0.sourceID == sourceID }, rowids: base.rowids)
         base.stored = [:]
-        if let why = incomingRowsBlocker(base) {
+        let removals = incomingRemovals(base.removed)
+        if let why = incomingRowsBlocker(base, removals: removals) {
             noteIncomingRowsRefusal(why, batch)
             return false
         }
         CollectionOnlySongStore.shared.replace(retained, forSourceID: sourceID)
         guard !present.isEmpty else { return true }
-        commitIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: started)
+        commitIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: started, removals: removals)
         plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) stage=collection-only result=released released=\(present.count) retained=\(retained.count)")
         return true
     }
@@ -398,10 +404,23 @@ extension MusicLibrary {
 
     // MARK: Apply
 
+    typealias IncomingRemovals = (ids: Set<String>, referenced: [Song])
+
+    /// 恢复软删除的歌单不一定会改成员 ID。按提交时的有效歌单核对，只给命中的行做替换和占位。
+    private func incomingRemovals(_ removed: [Song]) -> IncomingRemovals {
+        var ids = Set<String>()
+        ids.reserveCapacity(removed.count)
+        for song in removed { ids.insert(song.id) }
+        guard !ids.isEmpty, !playlistSongIDs.isEmpty else { return (ids, []) }
+        let referenced = manualPlaylistMemberIDs(among: ids)
+        guard !referenced.isEmpty else { return (ids, []) }
+        return (ids, referenced.count == removed.count ? removed : removed.filter { referenced.contains($0.id) })
+    }
+
     /// 落地之前(还什么都没动)查一遍要用的都齐了没有:被手动歌单引用的要删的歌,另一份的候选要读过、覆盖它们的标题粗键。
     /// nil = 齐了;否则是为什么不能这样落地。
-    func incomingRowsBlocker(_ base: IncomingRowsBase) -> String? {
-        let referenced = removedSongsReferencedByManualPlaylists(base.removed)
+    func incomingRowsBlocker(_ base: IncomingRowsBase, removals: IncomingRemovals? = nil) -> String? {
+        let referenced = (removals ?? incomingRemovals(base.removed)).referenced
         guard !referenced.isEmpty else { return nil }
         let keys = Set(referenced.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
         guard base.siblingCandidates != nil, keys.isSubset(of: base.siblingKeys) else {
@@ -419,18 +438,20 @@ extension MusicLibrary {
             admitted.stored = base.stored.compactMapValues { admittedOutsideTheModel($0) }
             admitted.removed = base.removed.filter { admittedOutsideTheModel($0) != nil }
         }
-        if let why = incomingRowsBlocker(admitted) {
+        let removals = incomingRemovals(admitted.removed)
+        if let why = incomingRowsBlocker(admitted, removals: removals) {
             noteIncomingRowsRefusal(why, batch)
             return false
         }
-        commitIncomingRows(batch, admission: admission, base: admitted, started: started)
+        commitIncomingRows(batch, admission: admission, base: admitted, started: started, removals: removals)
         return true
     }
 
     /// 与 `addSongs` 同样的改动、同样的先后;不同在两处:没有数组可改(行按 id 交给旧库与目录),改动先交(`persistSongChanges`)
     /// 再清歌单与最近播放 —— 「在不在曲库里」这时按 id 问目录,先交了才认得出这一批的新行与剪掉的行(同 6b 删歌)。
     func commitIncomingRows(
-        _ batch: IncomingSongBatch, admission: IncomingAdmission, base: IncomingRowsBase, started: ContinuousClock.Instant
+        _ batch: IncomingSongBatch, admission: IncomingAdmission, base: IncomingRowsBase, started: ContinuousClock.Instant,
+        removals: IncomingRemovals? = nil
     ) {
         let playlistCleanupWasVerified = playlistCleanupIsVerified
         if batch.pruneMissingSongs, !deviceLocalExcludedSongsByID.isEmpty {
@@ -440,7 +461,7 @@ extension MusicLibrary {
         if !admission.replacedExclusions.isEmpty { releaseDeviceLocalExclusions(admission.replacedExclusions) }
 
         let removed = base.removed
-        let removedIDs = Set(removed.map(\.id))
+        let (removedIDs, referenced) = removals ?? incomingRemovals(removed)
         // 库里此刻的样子:读出来的行,随着这一批逐首落地跟着变(同一首交来两次时第二次对着第一次的结果)。
         var current = base.stored
         for id in removedIDs { current[id] = nil }
@@ -512,12 +533,11 @@ extension MusicLibrary {
         }
         persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true)
 
-        let referenced = removedSongsReferencedByManualPlaylists(removed)
         let replacements = referenced.isEmpty ? [:] : siblingReplacements(
             for: referenced, base: base, current: current, changed: changedIDs, appendedOrder: appendedOrder,
             removedIDs: removedIDs
         )
-        reassignPlaylistMembers(ofRemoved: removed, leavingPlaceholders: true, preparedReplacements: replacements)
+        reassignPlaylistMembers(ofRemoved: referenced, leavingPlaceholders: true, preparedReplacements: replacements)
         recordCarriedMarks(of: removed, origin: .removedSource)
         if removed.isEmpty {
             carryPlaylistCleanupVerification(playlistCleanupWasVerified)
@@ -719,13 +739,8 @@ extension MusicLibrary {
     }
 
     func noteDirtyAlbumInferenceTitle(_ rawTitle: String?) {
-        var repaired = Song(id: "t", title: "t", albumTitle: rawTitle, fileFormat: .mp3, filePath: "t", sourceID: "s")
-        MediaMetadataTextRepair.repairFileBackedMetadata(in: &repaired)
-        for candidate in [rawTitle, repaired.albumTitle] {
-            if let title = LibraryGroupingReference.albumArtistInferenceTitle(candidate) {
-                dirtyAlbumInferenceTitles.insert(title)
-            }
-        }
+        guard let title = LibraryGroupingReference.albumArtistInferenceTitle(rawTitle) else { return }
+        dirtyAlbumInferenceTitles.insert(title)
     }
 
     func reconcileDirtyAlbumIDsInCatalog() async {
