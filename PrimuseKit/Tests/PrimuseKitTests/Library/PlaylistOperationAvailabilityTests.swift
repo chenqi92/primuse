@@ -105,6 +105,59 @@ struct PlaylistOperationAvailabilityTests {
         #expect(Policy.orderedTargets(targets, importedName: "").map(\.id) == targets.map(\.id))
     }
 
+    @Test func fillsEveryGapInSourceOrderWithoutMovingLocalMembers() {
+        let b = song("b", "Blue", ["Ann"], 180)
+        let e = song("e", "Echo", ["Ed"])
+        let local = song("local", "Local")
+        let existing = [b, local, e]
+        let a = pending("a", "Amber")
+        let c = song("c", "Cedar")
+        let d = pending("d", "Dune")
+        let f = song("f", "Forest")
+        let incoming = [a, song("copy", "Blue", ["Ann"], 181), c, b, d, e, f, c]
+        let plan = Policy.plan(existing: existing, incoming: incoming)
+        let restored = [a, b, local, c, d, e, f]
+        #expect(plan.memberIDs == restored.map(\.id))
+        #expect(plan.appendedSongCount == 2)
+        #expect(plan.appendedPendingIDs == [a.id, d.id])
+        #expect(plan.alreadyPresentCount == 4)
+        let repeated = Policy.plan(existing: restored, incoming: incoming)
+        #expect(!repeated.hasChanges)
+        #expect(repeated.memberIDs == plan.memberIDs)
+    }
+
+    @Test func bothResolvedAndStillGrayMembersCanLocateMissingNeighbors() {
+        let p = pending("old", "Pine", ["Pat"])
+        let y = pending("y", "Yarrow", ["Ann"])
+        let incoming = [song("a", "A"), pending("new", "Pine", ["Pat"]), song("b", "B"),
+                        song("real", "Yarrow", ["Ann"]), song("c", "C")]
+        let plan = Policy.plan(existing: [p, y], incoming: incoming)
+        #expect(plan.memberIDs == ["a", p.id, "b", "real", "c"])
+        #expect(plan.resolvedPendingIDs == [y.id])
+        #expect(plan.appendedSongCount == 3)
+        #expect(plan.appendedPendingIDs.isEmpty)
+    }
+
+    @Test func missingPlatformDetailsUseTheOriginalIDAcrossReimports() {
+        func track(_ id: String, _ title: String = "") -> Policy.Member {
+            .init(pending: .init(title: title, artists: [], origin: "netease", externalID: id))
+        }
+        let older = track("1")
+        let first = track("2")
+        let last = track("3")
+        let fuller = track("1", "Rain")
+        let plan = Policy.plan(existing: [older], incoming: [first, track("1"), fuller, last, track("2")])
+        #expect(plan.memberIDs == [first.id, older.id, last.id])
+        #expect(plan.pendingDetails == [older.id: fuller.id])
+        #expect(plan.appendedPendingIDs == [first.id, last.id])
+        let hit = Policy.Member(id: "local", key: key("Rain"), importKey: .external("netease", "1"))
+        let resolved = Policy.plan(existing: [older], incoming: [first, fuller, hit, last])
+        #expect(resolved.memberIDs == [first.id, hit.id, last.id])
+        #expect(resolved.pendingDetails.isEmpty)
+        #expect(resolved.resolvedPendingIDs == [older.id])
+        #expect(!Policy.plan(existing: [older], incoming: [track("1")]).hasChanges)
+    }
+
     @Test func onlySongsTheListDoesNotHaveYetAreAppendedAndTheExistingOrderStays() {
         let existing = [song("b", "Blue", ["Ann"], 200), song("a", "Amber", ["Ben"], 180)]
         let incoming = [
@@ -220,9 +273,9 @@ struct PlaylistOperationAvailabilityTests {
         #expect(!Policy.isImportable(candidate(.newPlaylist, matched: 0, missing: 0), keepingMissing: true))
     }
 
-    @Test func theLikedListOnlyTakesMatchedSongs() {
+    @Test func theLikedListCanKeepAnEntirelyMissingImport() {
         #expect(Policy.isImportable(candidate(.likedSongs, name: ""), keepingMissing: true))
-        #expect(!Policy.isImportable(candidate(.likedSongs, matched: 0, missing: 5), keepingMissing: true))
+        #expect(Policy.isImportable(candidate(.likedSongs, matched: 0, missing: 5), keepingMissing: true))
     }
 
     @Test func aMergeNeedsATargetAndSomethingNew() {
@@ -235,7 +288,7 @@ struct PlaylistOperationAvailabilityTests {
     @Test func eachSkippedCopySaysWhy() {
         #expect(Policy.skipReason(candidate(.newPlaylist, name: ""), keepingMissing: true) == .missingName)
         #expect(Policy.skipReason(candidate(.newPlaylist, matched: 0, missing: 4), keepingMissing: false) == .nothingToWrite)
-        #expect(Policy.skipReason(candidate(.likedSongs, matched: 0, missing: 4), keepingMissing: true) == .nothingToWrite)
+        #expect(Policy.skipReason(candidate(.likedSongs, matched: 0, missing: 4), keepingMissing: false) == .nothingToWrite)
         #expect(Policy.skipReason(candidate(.existingPlaylist, target: false), keepingMissing: true) == .missingTarget)
         #expect(Policy.skipReason(candidate(.existingPlaylist, mergeHasChanges: false), keepingMissing: true) == .nothingNew)
         #expect(Policy.skipReason(candidate(.existingPlaylist, mergeHasChanges: true), keepingMissing: true) == nil)
@@ -255,8 +308,7 @@ struct PlaylistOperationAvailabilityTests {
         #expect(summary.importableCount == 3)
         #expect(summary.skippedCount == 2)
         #expect(summary.songCount == 21)
-        // 「我喜欢」不留置灰。
-        #expect(summary.pendingCount == 5)
+        #expect(summary.pendingCount == 12)
 
         let withoutPending = Policy.summary([candidate(.newPlaylist, matched: 1, missing: 9)], keepingMissing: false)
         #expect(withoutPending.pendingCount == 0)

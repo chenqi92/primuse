@@ -45,7 +45,7 @@ extension PlaylistListView {
     /// 「不喜欢的歌」的右键菜单:能播、能同步到服务器、能藏起来;不能改名、删除、移进分组。
     @ViewBuilder
     func macDislikedPlaylistContextMenu(_ playlist: Playlist) -> some View {
-        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        let isEmpty = library.playableSongCount(forPlaylist: playlist.id) == 0
         Button { playPlaylist(playlist) } label: { Label("play_all", systemImage: "play.fill") }
             .disabled(isEmpty)
         Button { playPlaylist(playlist, shuffled: true) } label: { Label("shuffle", systemImage: "shuffle") }

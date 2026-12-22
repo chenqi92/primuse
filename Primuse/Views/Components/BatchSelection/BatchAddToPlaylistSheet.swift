@@ -7,6 +7,41 @@ import PrimuseKit
 /// List 版；两端都是「先选目标、再确认」，避免误触一下就把几百首歌灌进去。
 struct BatchAddToPlaylistSheet: View {
     let songs: [Song] // crash-pattern: allow library-array-property bounded user-selected batch of songs to append to a playlist
+    struct FolderBatch: Identifiable {
+        let id = UUID()
+        let sourceID: String
+        let ids: [String]
+
+        /// 本地歌单只用 ID。确认写入服务器后才分批核对来源、转换路径,仍一次提交并按原顺序追加。
+        nonisolated func serverItems(
+            type: MusicSourceType, restored: Set<String>, read: ([String]) throws -> [Song?]
+        ) throws -> (items: [String], skipped: Int) {
+            var items: [String] = []
+            var firstPath: String?
+            var skipped = 0
+            for start in stride(from: 0, to: ids.count, by: 256) {
+                try Task.checkCancellation()
+                let page = ids[start..<min(start + 256, ids.count)].filter { !restored.contains($0) }
+                if page.isEmpty { continue }
+                let songs = try read(page)
+                guard songs.count == page.count else { throw LibraryCatalogReaderError.unavailable }
+                for song in songs {
+                    guard let song, song.sourceID == sourceID else { throw LibraryCatalogReaderError.unavailable }
+                    if firstPath == nil { firstPath = song.filePath }
+                    if let item = ServerPlaylistWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: type) {
+                        items.append(item)
+                    } else {
+                        skipped += 1
+                    }
+                }
+            }
+            if items.isEmpty, let firstPath { throw SourceError.fileNotFound(firstPath) }
+            return (items, skipped)
+        }
+    }
+    var folderBatch: FolderBatch? = nil
+    private var songCount: Int { folderBatch?.ids.count ?? songs.count }
+
     /// 加入成功后回调，供调用方顺势退出选择模式。
     var onFinish: () -> Void = {}
 
@@ -34,11 +69,17 @@ struct BatchAddToPlaylistSheet: View {
     /// 这批歌都来自同一台 Subsonic 系服务器时, 也能加进它上面的歌单(#162)。
     private var serverPlaylists: [Playlist] {
         guard let sourcesStore, sourceManager != nil else { return [] }
+        if let batch = folderBatch {
+            guard let source = sourcesStore.source(id: batch.sourceID), source.isEnabled, !source.isDeleted,
+                  ServerPlaylistWritebackPolicy.supports(source.type) else { return [] }
+            return ServerPlaylistAppendService.targets(ids: batch.ids, sourceID: source.id, library: library)
+        }
         return ServerPlaylistAppendService.targets(for: songs, library: library, sourcesStore: sourcesStore)
     }
 
     private var serverSectionTitle: String {
-        sourcesStore.flatMap { ServerPlaylistAppendService.source(for: songs, sourcesStore: $0)?.name }
+        if let folderBatch, let source = sourcesStore?.source(id: folderBatch.sourceID) { return source.name }
+        return sourcesStore.flatMap { ServerPlaylistAppendService.source(for: songs, sourcesStore: $0)?.name }
             ?? String(localized: "playlist_kind_server_mirror")
     }
 
@@ -65,7 +106,7 @@ struct BatchAddToPlaylistSheet: View {
     }
 
     private var songCountText: String {
-        String(format: String(localized: "batch_selected_count_format"), songs.count)
+        String(format: String(localized: "batch_selected_count_format"), songCount)
     }
 
     var body: some View {
@@ -88,7 +129,7 @@ struct BatchAddToPlaylistSheet: View {
             guard !trimmedNewName.isEmpty else { return }
             targetID = library.createPlaylist(name: trimmedNewName).id
         }
-        library.add(songIDs: songs.map(\.id), toPlaylist: targetID)
+        library.add(songIDs: folderBatch?.ids ?? songs.map(\.id), toPlaylist: targetID)
         onFinish()
         dismiss()
     }
@@ -100,17 +141,31 @@ struct BatchAddToPlaylistSheet: View {
         Task { @MainActor in
             defer { isAppending = false }
             do {
-                let skippedCount = try await ServerPlaylistAppendService.append(
-                    songs,
-                    toMirrorPlaylist: playlistID,
-                    library: library,
-                    sourcesStore: sourcesStore,
-                    sourceManager: sourceManager
-                )
+                let skippedCount: Int
+                if let batch = folderBatch {
+                    guard let source = sourcesStore.source(id: batch.sourceID), source.isEnabled, !source.isDeleted,
+                          ServerPlaylistWritebackPolicy.supports(source.type),
+                          let lookup = library.lookupOutsideTheModel else { throw LibraryCatalogReaderError.unavailable }
+                    skippedCount = try await ServerPlaylistAppendService.append(
+                        ids: batch.ids, to: playlistID, source: source, library: library
+                    ) { restored, serverID in
+                        let prepared = try await Task.detached(priority: .userInitiated) { [type = source.type] in
+                            try batch.serverItems(type: type, restored: restored) { try lookup.songs(ids: $0) }
+                        }.value
+                        try Task.checkCancellation()
+                        let playlist = try await sourceManager.appendPlaylistItems(prepared.items, to: serverID, source: source)
+                        return (playlist, prepared.skipped)
+                    }
+                } else {
+                    skippedCount = try await ServerPlaylistAppendService.append(
+                        songs, toMirrorPlaylist: playlistID, library: library, sourcesStore: sourcesStore,
+                        sourceManager: sourceManager
+                    )
+                }
                 guard skippedCount == 0 else {
                     partialAppendMessage = String(
                         format: String(localized: "server_playlist_append_partial_message %lld %lld"),
-                        songs.count - skippedCount, skippedCount
+                        songCount - skippedCount, skippedCount
                     )
                     return
                 }
@@ -177,7 +232,7 @@ struct BatchAddToPlaylistSheet: View {
                     } header: {
                         Text(verbatim: serverSectionTitle)
                     } footer: {
-                        if let sourceID = songs.first?.sourceID, sourcesStore?.source(id: sourceID).map({ ServerPlaylistWritebackPolicy.supportsRemoving($0.type) }) != true {
+                        if let sourceID = folderBatch?.sourceID ?? songs.first?.sourceID, sourcesStore?.source(id: sourceID).map({ ServerPlaylistWritebackPolicy.supportsRemoving($0.type) }) != true {
                             Text("server_playlist_append_footer")
                         }
                     }
@@ -268,7 +323,7 @@ struct BatchAddToPlaylistSheet: View {
             )
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     if targetPlaylists.isEmpty {
                         Text("playlist_picker_empty_hint")
                             .font(.system(size: 12))

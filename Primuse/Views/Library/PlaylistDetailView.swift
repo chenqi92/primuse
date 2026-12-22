@@ -79,6 +79,7 @@ struct PlaylistDetailView: View {
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var songloftHistory: SongloftPlaylistHistoryTarget?
     @State private var showCopyToServer = false
+    @State var showsSongPicker = false
     @State private var showsDescriptionEditor = false
     @State private var descriptionExpanded = false
     /// 「⋯」里点了「重命名」。
@@ -547,9 +548,8 @@ struct PlaylistDetailView: View {
             dismiss()
             #endif
         }
-        .sheet(isPresented: $showsDescriptionEditor) {
-            PlaylistDescriptionEditor(playlist: currentPlaylist ?? playlist)
-        }
+        .sheet(isPresented: $showsDescriptionEditor) { PlaylistDescriptionEditor(playlist: currentPlaylist ?? playlist) }
+        .sheet(isPresented: $showsSongPicker) { PlaylistSongAdditionSheet(playlistID: playlist.id) }
         .pmToastHost(feedbackToasts)
         .batchScrapeResultSheet($scrapeResultReport)
         .songBatchActions(
@@ -575,9 +575,7 @@ struct PlaylistDetailView: View {
         .sheet(item: $serverMediaShareTarget) { ServerMediaShareSheet(target: $0) }
         .sheet(item: $songloftHistory) { SongloftPlaylistHistorySheet(target: $0, play: playSong) }
         .sheet(isPresented: $showCopyToServer) { PlaylistCopyToServerSheet(playlistIDs: [playlist.id]) }
-        .onChange(of: scraperService.completionRevision) { _, _ in
-            showScrapeCompletion()
-        }
+        .onChange(of: scraperService.completionRevision) { _, _ in showScrapeCompletion() }
         .onChange(of: scraperService.activeRunID) { _, activeRunID in
             if scraperService.activeOriginPlaylistID == playlist.id {
                 trackedScrapeRunID = activeRunID
@@ -633,7 +631,7 @@ struct PlaylistDetailView: View {
             .padding(.vertical, PMSpace.l)
             #endif
             List {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                ForEach(EnumeratedRows(entries), id: \.element.id) { index, entry in
                     inlineReorderRow(entry, index: index, count: entries.count)
                         .listRowSeparator(.visible)
                         .listRowBackground(Color.clear)
@@ -1024,6 +1022,7 @@ struct PlaylistDetailView: View {
     @ViewBuilder
     private var playlistListSections: some View {
         if !isFinding {
+            if !selection.isActive { playlistAddSongsButton }
             if hasSongsFromUnreachableSources {
                 unreachableSongsNotice
                     .padding(.horizontal)
@@ -1059,7 +1058,7 @@ struct PlaylistDetailView: View {
         // 置顶的歌给「取消置顶」, 其余给「置顶」; 镜像与文件夹歌单都没有。
         let pinned = pinnedSongIDSet
         return LazyVStack(spacing: 0) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            ForEach(EnumeratedRows(entries), id: \.element.id) { index, entry in
                 switch entry {
                 case .song(let song):
                     songRow(
@@ -1141,7 +1140,7 @@ struct PlaylistDetailView: View {
         VStack(spacing: 8) {
             CollectionCoverWallHeader(
                 title: currentPlaylist?.name ?? playlist.name,
-                subtitle: LibraryCountText.songs(wallSongs.count),
+                subtitle: LibraryCountText.songs(library.songCount(forPlaylist: playlist.id)),
                 songs: wallSongs,
                 nowPlaying: player.currentSong,
                 wallHeight: horizontalSizeClass == .regular ? 340 : 300,
@@ -1195,7 +1194,7 @@ struct PlaylistDetailView: View {
                         .fontWeight(.bold)
                         .lineLimit(titleLineLimit)
 
-                    Text(LibraryCountText.songs(songs.count))
+                    Text(LibraryCountText.songs(library.songCount(forPlaylist: playlist.id)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1684,7 +1683,7 @@ struct PlaylistDetailView: View {
         let duration = sortedSongsCache.totalDuration(
             for: .init(content: library.playlistContentVersion, playlistID: playlist.id)
         ) { storedSongs.reduce(0) { $0 + $1.duration } }
-        return "\(LibraryCountText.songs(songs.count)) · \(duration.formattedShort) · \(playlistKindLabel)"
+        return "\(LibraryCountText.songs(library.songCount(forPlaylist: playlist.id))) · \(duration.formattedShort) · \(playlistKindLabel)"
     }
 
     /// 镜像歌单标出来源, 让用户知道这份内容为什么不可编辑。服务端镜像用音乐源
@@ -1711,7 +1710,7 @@ struct PlaylistDetailView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("tab_playlists")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: "\(LibraryCountText.songs(songs.count)) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
+                    Text(verbatim: "\(LibraryCountText.songs(library.songCount(forPlaylist: playlist.id))) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
                         .font(.system(size: 12))
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
@@ -1750,6 +1749,7 @@ struct PlaylistDetailView: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("playlistDetail.filterCount").macSongToolbarRole(.leading)
             }
+            if !selection.isActive { playlistAddSongsButton }
             macFindField
             Menu {
                 sortMenuOptions
@@ -2563,7 +2563,7 @@ struct PlaylistReorderSheet: View {
     private var iosBody: some View {
         NavigationStack {
             List {
-                ForEach(Array(localSongs.enumerated()), id: \.element.id) { index, song in
+                ForEach(EnumeratedRows(localSongs), id: \.element.id) { index, song in
                     HStack(spacing: 10) {
                         CachedArtworkView(
                             coverRef: song.coverArtFileName,
@@ -2700,7 +2700,7 @@ struct PlaylistReorderSheet: View {
             // 原生 List 的拖动排序:插入线、拖到边缘自动滚动都由系统负责,
             // 上千首的歌单也能一次拖到位。
             List {
-                ForEach(Array(localSongs.enumerated()), id: \.element.id) { index, song in
+                ForEach(EnumeratedRows(localSongs), id: \.element.id) { index, song in
                     macSongRow(song, index: index, ordinalWidth: ordinalWidth)
                         .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
                         .listRowSeparator(.hidden)

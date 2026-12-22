@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PrimuseKit
 
@@ -74,6 +75,21 @@ struct ServerPlaylistIdentityTests {
     @Test("Only the final extension is stripped from a dotted item ID")
     func keepsDotsInsideItemID() {
         #expect(ServerPlaylistIdentity.serverItemID(fromFilePath: "/items/a.b.c.mp3") == "a.b.c")
+    }
+
+    @Test("Mirroring matches connector paths and preserves system filename semantics")
+    func matchesSystemFilenames() {
+        let paths = [
+            "/songs/0123456789abcdef0123456789abcdef.flac", "/items/A_9.x-y.M4A", "/songs/item..mp3",
+            "/songs/.hidden", "/songs/.hidden.mp3", "/items/name.", "/items/..", "/items/bare",
+            "/items/a%2Fb.aac", "/songs/曲目 1.flac", "/目录/cafe\u{301}.ogg", "/items/sub.dir/track/",
+            "/songs/track.mp3?format=flac", "track.part.mp3", "/", ""
+        ]
+        for path in paths {
+            let component = (path as NSString).lastPathComponent
+            let stem = (component as NSString).deletingPathExtension
+            #expect(ServerPlaylistIdentity.serverItemID(fromFilePath: path) == (stem.isEmpty ? nil : stem))
+        }
     }
 
     @Test("A failed detail fetch keeps the existing mirror while omitted IDs are pruned")

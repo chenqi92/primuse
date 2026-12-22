@@ -987,7 +987,7 @@ struct PlaylistListView: View {
     private var macBrowseBody: some View {
         let sections = pageSections
         return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 macPageHeader
 
                 if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty && listedDislikedPlaylist == nil {
@@ -1374,7 +1374,7 @@ struct PlaylistListView: View {
     @ViewBuilder
     private func playlistContextMenu(for playlist: Playlist) -> some View {
         // 菜单跟着每张卡片一起求值, 这里只数个数; 歌在点下去时才取。
-        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        let isEmpty = library.playableSongCount(forPlaylist: playlist.id) == 0
 
         Button {
             playPlaylist(playlist)
@@ -1434,7 +1434,7 @@ struct PlaylistListView: View {
             } label: {
                 Label("server_playlist_copy_action", systemImage: "server.rack")
             }
-            .disabled(library.songCount(forPlaylist: playlist.id) == 0)
+            .disabled(library.playableSongCount(forPlaylist: playlist.id) == 0)
         }
     }
 

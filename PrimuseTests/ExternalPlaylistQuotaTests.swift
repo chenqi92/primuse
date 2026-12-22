@@ -8,6 +8,46 @@ final class ExternalPlaylistQuotaTests: XCTestCase {
     private let qq = "https://y.qq.com/n/ryqq/playlist/123"
     private let youtube = "https://www.youtube.com/playlist?list=PLfixture"
 
+    private var netEasePage: String {
+        #"{"playlist":{"name":"Fixture","trackIds":[{"id":1},{"id":2},{"id":3}],"tracks":[{"id":2,"name":"B","ar":[{"name":"Artist"}],"dt":180000}]}}"#
+    }
+
+    func testNetEaseKeepsIDsThroughMissingDetailsAndRequestFailure() async throws {
+        for reply in [PlaylistReply(body: #"{"songs":[]}"#), .init(status: 404),
+                      .init(status: 429, headers: ["Retry-After": "3600"])] {
+            let fixture = PlaylistFixture([.init(body: netEasePage), reply])
+            let list = try await fixture.fetcher().fetch(sharedText: netEase)
+            XCTAssertEqual(list.tracks.map(\.externalID), ["1", "2", "3"])
+            XCTAssertEqual(list.tracks.map(\.title), ["", "B", ""])
+            XCTAssertTrue(list.isPartial)
+            if reply.status == 429 { XCTAssertEqual(list.partialReason?.canRetry(), false) }
+        }
+        let cancelled = PlaylistFixture([.init(body: netEasePage), .init(error: .init(.cancelled))])
+        do { _ = try await cancelled.fetcher().fetch(sharedText: netEase); XCTFail("Expected cancellation") }
+        catch is CancellationError { }
+    }
+
+    @MainActor
+    func testNetEaseIDOnlyLikeCanAcquireMetadataAndLightUp() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false })
+        let song = Song(id: "local", title: "A", artistName: "Artist", duration: 180,
+                        fileFormat: .flac, filePath: "/a.flac", sourceID: "source")
+        library.addSongs([song])
+        await library.waitForPendingIndex()
+        let missing = PlaylistPendingEntry(title: "", artists: [], origin: "netease", externalID: "1")
+        library.importLikedMembers([.pending(missing)])
+        let fixture = PlaylistFixture([.init(body: #"{"songs":[{"id":1,"name":"A","ar":[{"name":"Artist"}],"dt":180000}]}"#)])
+        library.retryMissingNetEaseDetails(in: library.playlistPendingEntries, fetcher: fixture.fetcher())
+        await library.netEaseDetailsRetry?.value
+        await library.waitForPendingPlaylistResolution()
+        XCTAssertEqual(fixture.requests.count, 1)
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID), ["local"])
+        XCTAssertNil(library.pendingEntry(id: missing.id))
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("Persistence failed") }
+    }
+
     func testPermanentHTTPFailuresAreNotReplayed() async throws {
         for status in [400, 401, 403, 404] {
             let fixture = PlaylistFixture([.init(status: status)])

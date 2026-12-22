@@ -42,7 +42,7 @@ struct PlaylistPendingEntryRow: View {
                     if let trackNumber {
                         SongRowTrackNumber(number: trackNumber, largestNumber: largestTrackNumber)
                     }
-                    Text(entry.title.isEmpty ? String(localized: "unknown_title") : entry.title)
+                    Text(entry.title.isEmpty ? entry.externalID ?? String(localized: "unknown_title") : entry.title)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

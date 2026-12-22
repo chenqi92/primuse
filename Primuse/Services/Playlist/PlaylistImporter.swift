@@ -166,10 +166,24 @@ enum PlaylistImporter {
                 displayTitle: track.title,
                 displayArtist: track.artistName,
                 matchedSong: nil,
-                matchKind: nil
+                matchKind: nil,
+                pendingTemplate: filePlaceholder(track.title, track.artistName, duration: track.durationSec.map(Double.init), songID: track.songID)
             )
         }
         return ImportPreview(suggestedName: file.playlist.name, entries: entries)
+    }
+
+    nonisolated static func filePlaceholder(
+        _ title: String, _ artist: String?, duration: Double?, songID: String? = nil
+    ) -> PlaylistPendingEntry {
+        PlaylistPendingEntry(title: title, artists: artist?.components(separatedBy: " / ") ?? [],
+                             duration: duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+                             origin: "file", formerSongID: songID)
+    }
+
+    nonisolated static func extInfDuration(_ info: String?) -> Double? {
+        guard let info, let comma = info.firstIndex(of: ",") else { return nil }
+        return Double(info[..<comma].trimmingCharacters(in: .whitespaces))
     }
 
     // MARK: - m3u8 parser
@@ -209,9 +223,9 @@ enum PlaylistImporter {
         }
         guard !rawEntries.isEmpty else { throw ImportError.empty }
 
-        let parsedRows = rawEntries.map { raw -> (path: String, title: String, artist: String?) in
+        let parsedRows = rawEntries.map { raw -> (path: String, title: String, artist: String?, duration: Double?) in
             let (displayTitle, displayArtist) = parseExtInf(raw.extInf, fallbackPath: raw.path)
-            return (raw.path, displayTitle, displayArtist)
+            return (raw.path, displayTitle, displayArtist, extInfDuration(raw.extInf))
         }
         var wantedBasenames = Set<String>()
         var wantedTitles = Set<String>()
@@ -246,7 +260,8 @@ enum PlaylistImporter {
                 displayTitle: displayTitle,
                 displayArtist: displayArtist,
                 matchedSong: nil,
-                matchKind: nil
+                matchKind: nil,
+                pendingTemplate: filePlaceholder(displayTitle, displayArtist, duration: row.duration)
             )
         }
         return ImportPreview(suggestedName: playlistName, entries: entries)
@@ -333,15 +348,14 @@ enum PlaylistImporter {
 
     // MARK: - Apply
 
-    /// 把 preview 里匹配到的歌曲创建成新歌单 (用 `playlistName`)。
-    /// 未匹配的条目会被丢弃。返回新创建的 Playlist。
+    /// 按预览顺序创建歌单。
     /// `keepingMissing` 为真时, 没对上的条目以置灰占位按原位置写进去, 以后曲库里
     /// 有了会自动点亮。
     @discardableResult
     static func createPlaylist(
         from preview: ImportPreview,
         named playlistName: String,
-        keepingMissing: Bool = false,
+        keepingMissing: Bool = true,
         library: MusicLibrary
     ) -> Playlist {
         guard keepingMissing else {
@@ -366,7 +380,7 @@ enum PlaylistImporter {
     /// 按导入顺序排好的成员: 对上的歌, 以及(`keepingMissing` 时)没对上的置灰占位。
     static func members(of preview: ImportPreview, keepingMissing: Bool) -> [MusicLibrary.PlaylistImportMember] {
         preview.entries.compactMap { entry -> MusicLibrary.PlaylistImportMember? in
-            if let song = entry.matchedSong { return .song(song.id) }
+            if let song = entry.matchedSong { return .song(song.id, importKey: entry.pendingTemplate?.importKey) }
             guard keepingMissing else { return nil }
             return entry.pendingEntry.map { .pending($0) }
         }
@@ -382,8 +396,8 @@ enum PlaylistImporter {
     ) -> MusicLibrary.PlaylistImportWrite? {
         switch destination {
         case .likedSongs:
-            let songIDs = preview.entries.compactMap { $0.matchedSong?.id }
-            return songIDs.isEmpty ? nil : .likedSongs(songIDs: songIDs)
+            let members = members(of: preview, keepingMissing: keepingMissing)
+            return members.isEmpty ? nil : .likedSongs(members: members)
         case .existingPlaylist:
             guard let mergeTargetID else { return nil }
             return .merge(members: members(of: preview, keepingMissing: keepingMissing), playlistID: mergeTargetID)
@@ -395,10 +409,8 @@ enum PlaylistImporter {
         }
     }
 
-    /// 把 preview 里匹配到的歌曲加入「我喜欢」。已经喜欢的不会重复, 未匹配的
-    /// 条目会被丢弃。
-    static func addToLikedSongs(from preview: ImportPreview, library: MusicLibrary) {
-        library.likeSongs(preview.entries.compactMap { $0.matchedSong?.id })
+    static func addToLikedSongs(from preview: ImportPreview, keepingMissing: Bool = true, library: MusicLibrary) {
+        library.importLikedMembers(members(of: preview, keepingMissing: keepingMissing))
     }
 
     /// 「我喜欢」在应用各语言下的名字。标记字段出现之前导出的文件只能靠歌单名

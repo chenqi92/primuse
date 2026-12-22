@@ -33,10 +33,30 @@ public enum ServerPlaylistIdentity {
     /// playlist response can report a different (or missing) suffix than the
     /// catalogue scan did.
     public static func serverItemID(fromFilePath filePath: String) -> String? {
+        // 歌单对照逐行查集合。常见的服务端文件名直接取原生字符串，避免每行都桥接
+        // NSString 路径、再为集合查找做 Unicode 规范化。特殊文件名仍按系统路径规则处理。
+        let bytes = filePath.utf8
+        if let slash = bytes.lastIndex(of: UInt8(ascii: "/")) {
+            let name = bytes[bytes.index(after: slash)...]
+            let dot = UInt8(ascii: ".")
+            if name.first != dot, name.last != dot, let suffix = name.lastIndex(of: dot),
+               name.allSatisfy(isConnectorFilenameByte) {
+                return String(decoding: name[..<suffix], as: UTF8.self)
+            }
+        }
         let last = (filePath as NSString).lastPathComponent
         guard last.isEmpty == false else { return nil }
         let stripped = (last as NSString).deletingPathExtension
         return stripped.isEmpty ? nil : stripped
+    }
+
+    private static func isConnectorFilenameByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+             UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"):
+            true
+        default: false
+        }
     }
 
     /// 服务端曲目 ID → 本地 `Song.id`, 只收 `wanted` 里的 ID(歌单真正引用到的那些)。

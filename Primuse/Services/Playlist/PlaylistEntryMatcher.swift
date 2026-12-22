@@ -85,6 +85,19 @@ struct PlaylistEntryMatcher: Sendable {
             && ExternalTrackMatchPolicy.normalize(title) == ExternalTrackMatchPolicy.normalize(song.title)
     }
 
+    func matchPending(_ entry: PlaylistPendingEntry) -> Match {
+        if entry.origin == "file", entry.duration == nil {
+            // 和文件导入时一致，只有歌名、歌手都吻合而且唯一才自动认领。
+            let matches = match(entry.matchSubject).confident.filter {
+                Self.fileMetadataMatches($0, title: entry.title, artist: entry.artistLine)
+            }
+            if matches.count == 1 { return Match(confident: matches) }
+        }
+        return matchImportedTrack(ExternalPlaylistTrack(
+            title: entry.title, artists: entry.artists, album: entry.album, duration: entry.duration
+        ))
+    }
+
     func matchImportedTrack(_ track: ExternalPlaylistTrack) -> Match {
         var suggestions: [Song] = []
         var confirmed: [String: Song] = [:]
@@ -228,5 +241,35 @@ final class PlaylistEntryMatchKeyCache: @unchecked Sendable {
         defer { lock.unlock() }
         guard entries.count > songIDs.count else { return }
         entries = entries.filter { songIDs.contains($0.key) }
+    }
+}
+
+extension MusicLibrary {
+    /// 预览和实际写入使用同一份合并规则。导入「我喜欢」还要单独通知收藏变更。
+    func playlistImportMergePlan(
+        _ members: [PlaylistImportMember], intoPlaylist playlistID: String,
+        storedRow: ((String) -> Song?)? = nil, importingLikes: Bool = false
+    ) -> PlaylistImportMergePolicy.Plan? {
+        guard let playlist = allPlaylists.first(where: { $0.id == playlistID }),
+              !playlist.isDeleted, playlist.allowsManualSongMembership,
+              (playlistID == Self.likedSongsPlaylistID) == importingLikes else { return nil }
+        typealias Member = PlaylistImportMergePolicy.Member
+        let waiting = pendingCloudEntries(forPlaylist: playlistID)
+        let lookup = storedRow ?? storedSong(id:)
+        let cache = playlistEntryMatchKeyCache
+        let existing = (playlistSongIDs[playlistID] ?? []).map { id -> Member in
+            if let entry = playlistPendingEntries[id] ?? waiting[id] { return Member(pending: entry) }
+            return Member(id: id, key: lookup(id).map { cache.key(for: $0) })
+        }
+        let incoming = members.compactMap { member -> Member? in
+            switch member {
+            case .song(let id, let importKey):
+                guard let song = lookup(id) else { return nil }
+                return Member(id: id, key: cache.key(for: song), importKey: importKey)
+            case .pending(let entry):
+                return Member(pending: entry)
+            }
+        }
+        return PlaylistImportMergePolicy.plan(existing: existing, incoming: incoming)
     }
 }

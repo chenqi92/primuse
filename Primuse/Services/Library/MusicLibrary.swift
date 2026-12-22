@@ -915,7 +915,7 @@ actor LibrarySearchIndex {
                     upserts: upserts,
                     deletingIDs: work.mutations.deletingIDs
                 ), !Task.isCancelled,
-                synchronizeLyricsRefreshes(work.lyricsRefreshes),
+                await synchronizeLyricsRefreshes(work.lyricsRefreshes),
                 !Task.isCancelled else { break }
                 if let firstGeneration = work.firstGeneration {
                     Self.markIncrementalPreparationCompleted(
@@ -1051,7 +1051,7 @@ actor LibrarySearchIndex {
 
     private func synchronizeLyricsRefreshes(
         _ refreshes: [String: PendingLyricsRefresh]
-    ) -> Bool {
+    ) async -> Bool {
         guard !refreshes.isEmpty else { return true }
         guard let pool = dbPool else { return false }
         let store = assetStore
@@ -1060,15 +1060,14 @@ actor LibrarySearchIndex {
             for (songID, refresh) in refreshes {
                 if Task.isCancelled { return false }
                 let signature = store.cachedLyricsSearchSignature(
-                    songID: songID,
-                    lyricsFileName: nil
+                    songID: songID, lyricsFileName: nil
                 )
                 // Keep the signature namespace identical to the background
                 // indexer so a notification and recovery pass cannot alternate
                 // between two signatures for the same lyric.
                 let resolvedSignature = signature.map { "file:\($0)" }
                     ?? "inline:\(Self.digest(refresh.fallbackText ?? ""))"
-                if try Self.lyricsSignature(songID: songID, in: pool) == resolvedSignature {
+                if try await Self.lyricsSignature(songID: songID, in: pool) == resolvedSignature {
                     continue
                 }
                 let lines = store.cachedLyricsForSearch(songID: songID, lyricsFileName: nil)
@@ -1080,6 +1079,7 @@ actor LibrarySearchIndex {
                     lines: lines
                 ))
             }
+            guard !Task.isCancelled else { return false }
             try Self.upsertLyricsDocuments(documents, in: pool)
             return true
         } catch {
@@ -1752,11 +1752,11 @@ actor LibrarySearchIndex {
         }
     }
 
+    // 这是写回前的单行检查，复用写连接，不和交互搜索争用已占满的读连接池。
     private static func lyricsSignature(
-        songID: String,
-        in pool: DatabasePool
-    ) throws -> String? {
-        try pool.read { db in
+        songID: String, in pool: DatabasePool
+    ) async throws -> String? {
+        try await pool.writeWithoutTransaction { db in
             try String.fetchOne(
                 db,
                 sql: "SELECT signature FROM lyricsSearchDocuments WHERE songID = ?",
@@ -3260,8 +3260,12 @@ final class MusicLibrary {
     var playlistPendingEntries: [String: PlaylistPendingEntry] = [:] {
         didSet { playlistPendingRevision &+= 1 }
     }
-    @ObservationIgnored private var playlistPendingRevision: UInt64 = 0
+    private(set) var playlistPendingRevision: UInt64 = 0
     @ObservationIgnored var playlistPendingResolutionTask: Task<Void, Never>?
+    #if os(iOS) || os(macOS)
+    @ObservationIgnored var netEaseDetailsRetry: Task<Void, Never>?
+    @ObservationIgnored var nextNetEaseDetailsRetry = Date.distantPast
+    #endif
     @ObservationIgnored var playlistPendingResolutionGeneration: UInt64 = 0
     @ObservationIgnored var playlistPendingCheckedState: PendingEntryCheckState?
     @ObservationIgnored var playlistPendingMatchPassCount = 0
@@ -3801,10 +3805,7 @@ extension MusicLibrary {
         let entries: [String: PlaylistPendingEntry]
     }
 
-    /// Persistent record of a sync entry that couldn't be resolved to a
-    /// local song yet. Retained until either (a) a song matching the
-    /// identity is added to the library, or (b) `firstSeenAt` exceeds
-    /// `pendingIdentityTTL`.
+    /// 歌单成员一直保留到匹配或移除，只有播放历史会到期。
     struct PendingSongIdentity: Codable, Sendable, Hashable {
         var identity: SongIdentity
         var firstSeenAt: Date
@@ -5656,8 +5657,9 @@ extension MusicLibrary {
             }
             guard playlistSongIDs[playlistID] == recovery.prunedMemberships?[playlistID]
                 ?? original.filter({ !removedIDs.contains($0) }) else { continue }
+            let waiting = Set(waitingSongIdentities(forPlaylist: playlistID).map(\.songID))
             playlistSongIDs[playlistID] = original.filter {
-                presentAfter.contains($0) || playlistPendingEntries[$0] != nil
+                presentAfter.contains($0) || playlistPendingEntries[$0] != nil || waiting.contains($0)
             }
         }
         playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
@@ -7590,7 +7592,7 @@ extension MusicLibrary {
         _ = visibleSongCollectionRevision
         _ = songReplacementToken
         _ = playlistSongIDs
-        _ = playlistPendingEntries
+        _ = playlistPendingRevision
         _ = mirrorSongExclusions
         return PlaylistContentVersion(key: playlistMaterializationKey)
     }
@@ -7624,11 +7626,16 @@ extension MusicLibrary {
             playlistID: playlistID,
             limit: artworkCandidateLimit
         )
-        if let lookup = lookupOutsideTheModel,
-           considerVisibleMembersOutsideTheModel(playlistMemberIDs(playlistID), lookup: lookup, into: &accumulator) {
-            return (accumulator.artworkCandidates, accumulator.visibleCount)
+        if let lookup = lookupOutsideTheModel {
+            _ = considerVisibleMembersOutsideTheModel(playlistMemberIDs(playlistID), lookup: lookup, into: &accumulator)
         }
-        return (accumulator.artworkCandidates, accumulator.visibleCount)
+        return (accumulator.artworkCandidates, accumulator.visibleCount + pendingEntryCount(forPlaylist: playlistID))
+    }
+
+    func playableSongCount(forPlaylist playlistID: String) -> Int {
+        _ = visibleSongCollectionRevision
+        _ = playlistSongIDs
+        return playlistVisibleSummary(playlistID).playableCount
     }
 
     func songCount(forPlaylist playlistID: String) -> Int {
@@ -8735,18 +8742,10 @@ extension MusicLibrary {
         var entries = playlistSongIDs[playlistID] ?? []
         var seen = Set(entries)
         var addedIDs: [String] = []
-        var changedSongs: [Song] = []
         entries.reserveCapacity(entries.count + songIDs.count)
-        for songID in songIDs where librarySongIsStored(songID, access) {
-            if seen.insert(songID).inserted {
-                entries.append(songID)
-                addedIDs.append(songID)
-                if playlistID == Self.likedSongsPlaylistID,
-                   propagatesLikedMutation,
-                   let song = storedLibrarySong(songID, access) {
-                    changedSongs.append(song)
-                }
-            }
+        for songID in songIDs where seen.insert(songID).inserted && librarySongIsStored(songID, access) {
+            entries.append(songID)
+            addedIDs.append(songID)
         }
         guard !addedIDs.isEmpty else { return }
         playlistSongIDs[playlistID] = entries
@@ -8756,19 +8755,18 @@ extension MusicLibrary {
         persistPlaylistDurabilityLedger()
         persistSnapshot()
         notifyPlaylistsChanged([playlistID])
-        for song in changedSongs {
-            likedStateMutationHandler?(song, false, true)
+        if needsRows { publishNewLikes(addedIDs, access: access) }
+    }
+
+    private func publishNewLikes(_ ids: [String], access: SmallStateSongAccess? = nil) {
+        guard !ids.isEmpty, let rows = access ?? songAccessForSmallState(ids, orDeferring: { [weak self] in
+            guard let self else { return }
+            self.publishNewLikes(ids.filter { self.isLiked(songID: $0) })
+        }) else { return }
+        for id in ids {
+            if let song = storedLibrarySong(id, rows) { likedStateMutationHandler?(song, false, true) }
         }
-        if playlistID == Self.likedSongsPlaylistID, propagatesLikedMutation {
-            // 喜欢与不喜欢互斥(#193): 用户自己喜欢上的(心形、批量加入、导入)不再算不喜欢。
-            // 服务端写回失败时的回滚、对账也走这里(不外传),那不是用户改了主意 ——
-            // 点了不喜欢、取消星标没写成功,回滚把喜欢放回来时不能顺手把不喜欢抹掉。
-            remove(
-                songIDs: addedIDs,
-                fromPlaylist: Self.dislikedSongsPlaylistID,
-                propagatesLikedMutation: false
-            )
-        }
+        remove(songIDs: ids, fromPlaylist: Self.dislikedSongsPlaylistID, propagatesLikedMutation: false)
     }
 
     private func validUniqueSongIDs(_ songIDs: [String], access: SmallStateSongAccess = .memory) -> [String] {
@@ -8805,6 +8803,12 @@ extension MusicLibrary {
         add(songIDs: songIDs, toPlaylist: Self.likedSongsPlaylistID)
     }
 
+    func importLikedMembers(_ members: [PlaylistImportMember]) {
+        guard !members.isEmpty, !deferringSmallStateMutation({ [weak self] in self?.importLikedMembers(members) }) else { return }
+        ensureLikedPlaylist()
+        mergeImportedPlaylist(members, intoPlaylist: Self.likedSongsPlaylistID, importingLikes: true)
+    }
+
     func toggleLiked(songID: String) {
         // 一次点按的意思按调用方此刻看得见的状态定:界面上是没点亮的心,点下去就是「喜欢」。
         // S2: 发布之前「我喜欢」还是空的(`isLiked` 恒为 false),排队的必须是「设成这个值」。排成「发布之后
@@ -8814,20 +8818,18 @@ extension MusicLibrary {
     }
 
     func isLiked(songID: String) -> Bool {
-        // 读一次存储属性把 Observation 依赖登记上 (喜欢/取消喜欢时行要刷新),
-        // 判定本身走按修订号缓存的 Set,不再逐个比对整张「我喜欢」曲目表。
+        likedSongIDSnapshot().contains(songID)
+    }
+
+    /// 登记成员变化的观察,同一修订号的行与后台查询共享一份只读快照。
+    func likedSongIDSnapshot() -> Set<String> {
         let membership = playlistSongIDs
         if let cached = likedSongIDLookup, cached.revision == playlistMembershipRevision {
-            return cached.ids.contains(songID)
+            return cached.ids
         }
         let ids = Set(membership[Self.likedSongsPlaylistID] ?? [])
         likedSongIDLookup = (playlistMembershipRevision, ids)
-        return ids.contains(songID)
-    }
-
-    /// 「我喜欢」里现在的全部歌曲 id(album.nfo 写回据此比对哪些歌的红心变了)。
-    func likedSongIDSnapshot() -> Set<String> {
-        Set(playlistSongIDs[Self.likedSongsPlaylistID] ?? [])
+        return ids
     }
 
     func likedSongIDs(fromSourceID sourceID: String) -> [String]? {
@@ -9174,6 +9176,10 @@ extension MusicLibrary {
         entries.removeAll { removalSet.contains($0) }
         guard entries.count != originalCount else { return }
         playlistSongIDs[playlistID] = entries
+        removeWaitingMembers(removalSet, from: playlistID)
+        if removedSongIDs.contains(where: { playlistPendingEntries[$0] != nil }) {
+            playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
+        }
 
         // 移出去的歌不再算置顶: 以后再加回来是一首新加的歌, 不该自己跳回最上面。
         allPlaylists[existingIndex].pinnedSongIDs.removeAll { removalSet.contains($0) }
@@ -9207,42 +9213,8 @@ extension MusicLibrary {
 
     /// 导入时的一个成员: 已经对上的歌, 或者要置灰保留的占位。
     enum PlaylistImportMember: Sendable {
-        case song(String)
+        case song(String, importKey: PlaylistPendingEntry.ImportKey? = nil)
         case pending(PlaylistPendingEntry)
-    }
-
-    /// 歌单的完整条目, 按歌单顺序, 包括置灰的占位。停用源里的歌与
-    /// `songs(forPlaylist:)` 一样不出现。
-
-    func entries(forPlaylist playlistID: String) -> [PlaylistEntry] {
-        _ = visibleSongCollectionRevision
-        _ = playlistSongIDs
-        _ = playlistPendingEntries
-        let memberIDs = playlistMemberIDs(playlistID)
-        guard !memberIDs.isEmpty else { return [] }
-        let nonPendingIDs = memberIDs.filter { !PlaylistPendingEntry.isPendingID($0) }
-        var resolvedVisible: [String: Song] = [:]
-        if !nonPendingIDs.isEmpty,
-           let lookup = rangeLookupOutsideTheModel,
-           let songs = visibleSongsOutsideTheModel(ids: nonPendingIDs, lookup: lookup) {
-            for song in songs { resolvedVisible[song.id] = song }
-        }
-        return memberIDs.compactMap { id -> PlaylistEntry? in
-            if let song = resolvedVisible[id] ?? unobservedVisibleSong(id: id) {
-                return .song(song)
-            }
-            if let pending = playlistPendingEntries[id] {
-                return .pending(pending)
-            }
-            return nil
-        }
-    }
-
-    func pendingEntryCount(forPlaylist playlistID: String) -> Int {
-        guard !playlistPendingEntries.isEmpty else { return 0 }
-        return (playlistSongIDs[playlistID] ?? []).reduce(0) { count, id in
-            playlistPendingEntries[id] == nil ? count : count + 1
-        }
     }
 
     func pendingEntry(id: String) -> PlaylistPendingEntry? {
@@ -9262,69 +9234,52 @@ extension MusicLibrary {
     }
 
     /// 导入时能合并进去的歌单(#174): 用户自己的歌单。镜像与文件夹歌单的内容跟着来源走,
-    /// 「我喜欢」有自己的导入去向(只收对上的歌、不留占位)。
+    /// 「我喜欢」有自己的导入去向。
     var playlistImportMergeTargets: [Playlist] {
         playlists.filter { $0.allowsManualSongMembership && $0.id != Self.likedSongsPlaylistID }
     }
 
-    /// 合并会怎么改这个歌单, 只算不写。规则见 `PlaylistImportMergePolicy`。
-    func playlistImportMergePlan(
-        _ members: [PlaylistImportMember],
-        intoPlaylist playlistID: String, storedRow: ((String) -> Song?)? = nil
-    ) -> PlaylistImportMergePolicy.Plan? {
-        guard let playlist = allPlaylists.first(where: { $0.id == playlistID }),
-              !playlist.isDeleted,
-              playlist.allowsManualSongMembership,
-              playlistID != Self.likedSongsPlaylistID
-        else { return nil }
-        let keyCache = playlistEntryMatchKeyCache
-        let existing = (playlistSongIDs[playlistID] ?? []).map { id in
-            if let entry = playlistPendingEntries[id] {
-                return PlaylistImportMergePolicy.Member(id: id, key: ExternalTrackMatchPolicy.Key(entry.matchSubject))
-            }
-            return PlaylistImportMergePolicy.Member(id: id, key: (storedRow.map { $0(id) } ?? storedSong(id: id)).map { keyCache.key(for: $0) })
-        }
-        let incoming = members.compactMap { member -> PlaylistImportMergePolicy.Member? in
-            switch member {
-            case .song(let id):
-                // 预览拍的是当时的曲库; 这期间被删掉的歌不再写进去。
-                guard let song = storedRow.map({ $0(id) }) ?? storedSong(id: id) else { return nil }
-                return PlaylistImportMergePolicy.Member(id: id, key: keyCache.key(for: song))
-            case .pending(let entry):
-                return PlaylistImportMergePolicy.Member(id: entry.id, key: ExternalTrackMatchPolicy.Key(entry.matchSubject))
-            }
-        }
-        return PlaylistImportMergePolicy.plan(existing: existing, incoming: incoming)
-    }
-
-    /// 导入的歌单合并进已有歌单: 原有的歌与顺序不动, 已经有的不再加, 原来置灰的这次
-    /// 对上了就原位点亮, 其余接在末尾。一次发布、一次持久化, 和手动加歌一样推给别的设备。
-    func mergeImportedPlaylist(_ members: [PlaylistImportMember], intoPlaylist playlistID: String) {
+    /// 重新导入时按共同成员补齐缺口，保留原有成员的相对顺序。
+    func mergeImportedPlaylist(
+        _ members: [PlaylistImportMember], intoPlaylist playlistID: String, importingLikes: Bool = false
+    ) {
         // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 歌曲模型放掉之后要比的那些行入口处按 id 读一次(`songAccessForSmallState`)。
         guard let access = songAccessForSmallState(importMergeAskedIDs(members, intoPlaylist: playlistID), orDeferring: { [weak self] in
-            self?.mergeImportedPlaylist(members, intoPlaylist: playlistID)
+            self?.mergeImportedPlaylist(members, intoPlaylist: playlistID, importingLikes: importingLikes)
         }) else { return }
-        guard let plan = stageImportMerge(members, intoPlaylist: playlistID, access: access) else { return }
+        let previous = importingLikes ? Set(playlistSongIDs[playlistID] ?? []) : []
+        guard let plan = stageImportMerge(members, intoPlaylist: playlistID, access: access, importingLikes: importingLikes) else { return }
         if plan.resolvedPendingCount > 0 {
             playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
         }
         commitPlaylistEdits([playlistID])
+        if importingLikes {
+            let added = plan.memberIDs.filter { !previous.contains($0) && !PlaylistPendingEntry.isPendingID($0) }
+            publishNewLikes(added, access: access)
+        }
     }
 
     /// 合并的内存部分。没有改动时返回 nil, 什么都不写。
     private func stageImportMerge(
         _ members: [PlaylistImportMember],
-        intoPlaylist playlistID: String, access: SmallStateSongAccess = .memory
+        intoPlaylist playlistID: String, access: SmallStateSongAccess, importingLikes: Bool = false
     ) -> PlaylistImportMergePolicy.Plan? {
         guard let index = allPlaylists.firstIndex(where: { $0.id == playlistID }),
-              let plan = playlistImportMergePlan(members, intoPlaylist: playlistID, storedRow: access.storedRowLookup),
+              let plan = playlistImportMergePlan(members, intoPlaylist: playlistID, storedRow: access.storedRowLookup, importingLikes: importingLikes),
               plan.hasChanges
         else { return nil }
-        if !plan.appendedPendingIDs.isEmpty {
+        if !plan.resolvedPendingIDs.isEmpty { removeWaitingMembers(Set(plan.resolvedPendingIDs), from: playlistID) }
+        if !plan.appendedPendingIDs.isEmpty || !plan.pendingDetails.isEmpty {
             var pendingByID: [String: PlaylistPendingEntry] = [:]
             for case .pending(let entry) in members { pendingByID[entry.id] = entry }
             for id in plan.appendedPendingIDs {
                 if let entry = pendingByID[id] { playlistPendingEntries[id] = entry }
+            }
+            for (id, incomingID) in plan.pendingDetails {
+                guard var entry = pendingByID[incomingID], let old = playlistPendingEntries[id] else { continue }
+                entry.id = id
+                entry.createdAt = old.createdAt
+                playlistPendingEntries[id] = entry
             }
         }
         playlistSongIDs[playlistID] = plan.memberIDs
@@ -9337,7 +9292,9 @@ extension MusicLibrary {
     enum PlaylistImportWrite: Sendable {
         case newPlaylist(name: String, members: [PlaylistImportMember])
         case merge(members: [PlaylistImportMember], playlistID: String)
-        case likedSongs(songIDs: [String])
+        case likedSongs(members: [PlaylistImportMember])
+
+        static func likedSongs(songIDs: [String]) -> Self { .likedSongs(members: songIDs.map { .song($0) }) }
     }
 
     /// 一次导入好几份歌单: 按顺序写(后一份合并时看得到前一份刚加的歌), 整批只排序、
@@ -9346,7 +9303,7 @@ extension MusicLibrary {
         // S2: 目标歌单与歌曲行都要等发布之后才在库里。S7c: 新建歌单只问存在性,合并导入才读整行(`importAccessForSmallState`)。
         guard let access = importAccessForSmallState(writes, orDeferring: { [weak self] in self?.importPlaylists(writes) }) else { return }
         var changedIDs: [String] = []
-        var likedSongIDs: [String] = []
+        var likedMembers: [PlaylistImportMember] = []
         var resolvedPending = false
         for write in writes {
             switch write {
@@ -9359,16 +9316,16 @@ extension MusicLibrary {
                 guard let plan = stageImportMerge(members, intoPlaylist: playlistID, access: access) else { continue }
                 if plan.resolvedPendingCount > 0 { resolvedPending = true }
                 if !changedIDs.contains(playlistID) { changedIDs.append(playlistID) }
-            case .likedSongs(let songIDs):
-                likedSongIDs.append(contentsOf: songIDs)
+            case .likedSongs(let members):
+                likedMembers.append(contentsOf: members)
             }
         }
         if resolvedPending {
             playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
         }
         if !changedIDs.isEmpty { commitPlaylistEdits(changedIDs) }
-        if !likedSongIDs.isEmpty { likeSongs(likedSongIDs) }
-        plog("🎵 Batch playlist import: \(writes.count) playlist(s), \(changedIDs.count) written, \(likedSongIDs.count) liked song(s)")
+        importLikedMembers(likedMembers)
+        plog("🎵 Batch playlist import: \(writes.count) playlist(s), \(changedIDs.count) written, \(likedMembers.count) liked member(s)")
     }
 
     /// 导入成员拆成歌单里的 id 序列(占位用自己的 id 占位)和要登记的占位元数据。
@@ -9380,7 +9337,7 @@ extension MusicLibrary {
         songIDs.reserveCapacity(members.count)
         for member in members {
             switch member {
-            case .song(let id):
+            case .song(let id, _):
                 songIDs.append(id)
             case .pending(let entry):
                 songIDs.append(entry.id)
@@ -9400,7 +9357,8 @@ extension MusicLibrary {
               !allPlaylists[index].isDeleted,
               let members = playlistSongIDs[playlistID],
               members.contains(pendingID) else { return }
-        let alreadyPresent = members.contains(songID)
+        let alreadyPresent = members.contains(songID) && pendingID != songID
+        removeWaitingMembers([pendingID], from: playlistID)
         var next: [String] = []
         next.reserveCapacity(members.count)
         for id in members {
@@ -9418,6 +9376,7 @@ extension MusicLibrary {
         persistPlaylistDurabilityLedger()
         persistSnapshot()
         notifyPlaylistsChanged([playlistID])
+        if playlistID == Self.likedSongsPlaylistID, !alreadyPresent { publishNewLikes([songID]) }
     }
 
     /// 曲库变了(扫描、回填、启用了一个源)之后, 在后台把占位和曲库重新对一遍:
@@ -9496,9 +9455,7 @@ extension MusicLibrary {
                 if let song = matcher.matchServerEntry(entry) { outcome.resolved[id] = song.id }
                 continue
             }
-            let match = matcher.matchImportedTrack(ExternalPlaylistTrack(
-                title: entry.title, artists: entry.artists, album: entry.album, duration: entry.duration
-            ))
+            let match = matcher.matchPending(entry)
             if let best = match.best {
                 outcome.resolved[id] = best.id
             } else {
@@ -9514,6 +9471,7 @@ extension MusicLibrary {
     /// 这个歌单时, 点亮后的成员表会随那次保存一起同步。
     func applyPendingResolutions(_ outcome: PendingEntryMatchOutcome, presentSongIDs: Set<String>? = nil) {
         var membershipChanged = false
+        var newLikes: [String] = []
         if !outcome.resolved.isEmpty {
             for (playlistID, members) in playlistSongIDs
             where members.contains(where: { outcome.resolved[$0] != nil }) {
@@ -9527,7 +9485,10 @@ extension MusicLibrary {
                         continue
                     }
                     // 同一首已经在歌单里(手动加过, 或者两个占位对到同一首)时只摘掉占位。
-                    if present.insert(songID).inserted { next.append(songID) }
+                    if present.insert(songID).inserted {
+                        next.append(songID)
+                        if playlistID == Self.likedSongsPlaylistID { newLikes.append(songID) }
+                    }
                 }
                 if next != members {
                     playlistSongIDs[playlistID] = next
@@ -9544,6 +9505,7 @@ extension MusicLibrary {
         }
         if membershipChanged {
             playlistPendingEntries = Self.referencedPendingEntries(playlistPendingEntries, memberships: playlistSongIDs)
+            publishNewLikes(newLikes)
             plog("🎵 Lit \(outcome.resolved.count) pending playlist entr(y/ies)")
         }
         if membershipChanged || suggestionsChanged {
@@ -10027,10 +9989,7 @@ extension MusicLibrary {
     /// only on the other device is kept in the local pending bucket but is
     /// silently removed from the next CloudKit payload.
     func pendingSongIdentities(forPlaylist playlistID: String) -> [SongIdentity] {
-        let cutoff = Date().addingTimeInterval(-Self.pendingIdentityTTL)
-        return (pendingPlaylistIdentities[playlistID] ?? [])
-            .filter { $0.firstSeenAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate }
-            .map(\.identity)
+        waitingSongIdentities(forPlaylist: playlistID)
     }
 
     /// Snapshot of recent playback song IDs — used by CloudKit sync.
@@ -10096,7 +10055,9 @@ extension MusicLibrary {
             }
         } else {
             var seen = Set<String>()
-            playlistSongIDs[playlist.id] = songIDs.filter { seen.insert($0).inserted }
+            let members = songIDs.filter { seen.insert($0).inserted }
+            playlistSongIDs[playlist.id] = members
+            updatePendingPlaylistIdentities(playlistID: playlist.id, with: legacyMissingMembers(members, in: playlist.id))
         }
         if playlist.isPurged {
             playlistSongIDs[playlist.id] = nil
@@ -10224,7 +10185,10 @@ extension MusicLibrary {
             merged = orderedCandidates.filter { seen.insert($0).inserted }
         }
         playlistSongIDs[reconciled.id] = merged
-        updatePendingPlaylistIdentities(playlistID: reconciled.id, with: unresolved)
+        var remaining = unresolved.filter { seen.contains($0.songID) }
+        let incomingIDs = Set(remaining.map(\.songID))
+        remaining += waiting.filter { seen.contains($0.songID) && replacements[$0.songID] == nil && !incomingIDs.contains($0.songID) }
+        updatePendingPlaylistIdentities(playlistID: reconciled.id, with: remaining)
         if reconciled.isPurged {
             playlistSongIDs[reconciled.id] = nil
             pendingPlaylistIdentities[reconciled.id] = nil
@@ -10336,7 +10300,9 @@ extension MusicLibrary {
                 if seen.insert(songID).inserted { resolved.append(songID) }
             } else if let entry = PlaylistPendingEntry(syncIdentity: identity) {
                 // 别的设备上置灰的条目: 原位保留成本机的占位, 由本机曲库去点亮。
-                if playlistPendingEntries[entry.id] == nil { playlistPendingEntries[entry.id] = entry }
+                if playlistPendingEntries[entry.id] == nil || (playlistPendingEntries[entry.id]?.title.isEmpty == true && entry.hasPlayableMetadata) {
+                    playlistPendingEntries[entry.id] = entry
+                }
                 if seen.insert(entry.id).inserted { resolved.append(entry.id) }
             } else {
                 unresolved.append(identity)
@@ -10670,7 +10636,7 @@ extension MusicLibrary {
 
     private func updatePendingPlaylistIdentities(playlistID: String, with unresolved: [SongIdentity]) {
         let existing = pendingPlaylistIdentities[playlistID] ?? []
-        let merged = mergePendingIdentities(existing: existing, fresh: unresolved)
+        let merged = mergePendingIdentities(existing: existing, fresh: unresolved, expires: false)
         if merged.isEmpty {
             pendingPlaylistIdentities[playlistID] = nil
         } else {
@@ -10684,7 +10650,7 @@ extension MusicLibrary {
 
     private func mergePendingIdentities(
         existing: [PendingSongIdentity],
-        fresh: [SongIdentity]
+        fresh: [SongIdentity], expires: Bool = true
     ) -> [PendingSongIdentity] {
         let now = Date()
         let cutoff = now.addingTimeInterval(-Self.pendingIdentityTTL)
@@ -10698,7 +10664,7 @@ extension MusicLibrary {
             guard !seen.contains(identity) else { continue }
             seen.insert(identity)
             let firstSeenAt = existingByIdentity[identity]?.firstSeenAt ?? now
-            guard firstSeenAt > cutoff else { continue }
+            guard !expires || firstSeenAt > cutoff else { continue }
             result.append(PendingSongIdentity(identity: identity, firstSeenAt: firstSeenAt))
         }
         return result
@@ -10707,7 +10673,7 @@ extension MusicLibrary {
     /// Re-attempt resolution for every persisted pending identity. Called
     /// after any songs-collection mutation (scan finishes, backfill
     /// applies a batch). Identities that now resolve replace their reserved
-    /// playlist slots / are promoted into history; identities that have aged
+    /// playlist slots / are promoted into history; only history entries aged
     /// past `pendingIdentityTTL` are dropped.
     func flushPendingIdentities(exactIDOnly: Bool = false) -> Bool {
         guard !pendingPlaylistIdentities.isEmpty || !pendingHistoryIdentities.isEmpty else { return false }
@@ -10734,12 +10700,7 @@ extension MusicLibrary {
             var stillPending: [PendingSongIdentity] = []
             var newlyResolved: [String] = []
             var replacements: [String: String] = [:]
-            var expired = Set<String>()
             for entry in pending {
-                if entry.firstSeenAt < cutoff {
-                    expired.insert(entry.identity.songID)
-                    continue
-                }
                 if let songID = resolveIdentity(entry.identity, using: resolutionIndex, exactIDOnly: exactIDOnly) {
                     newlyResolved.append(songID)
                     replacements[entry.identity.songID] = songID
@@ -10748,11 +10709,10 @@ extension MusicLibrary {
                 }
             }
             resolvedCount += newlyResolved.count
-            if !replacements.isEmpty || !expired.isEmpty {
+            if !replacements.isEmpty {
                 func replacingSlots(_ ids: [String]) -> [String] {
                     var seen = Set<String>()
                     return ids.compactMap { id in
-                        guard !expired.contains(id) else { return nil }
                         let resolved = replacements[id] ?? id
                         return seen.insert(resolved).inserted ? resolved : nil
                     }
@@ -10767,8 +10727,10 @@ extension MusicLibrary {
                     playlistSyncBaseSongIDs[playlistID] = replacingSlots(base)
                 }
             }
-            if stillPending != pending { changed = true }
-            pendingPlaylistIdentities[playlistID] = stillPending.isEmpty ? nil : stillPending
+            if stillPending != pending {
+                changed = true
+                pendingPlaylistIdentities[playlistID] = stillPending.isEmpty ? nil : stillPending
+            }
         }
 
         // Playback history: resolved entries prepend (most-recent-first
@@ -10815,7 +10777,7 @@ extension MusicLibrary {
         schedulePlaylistPendingResolution()
         scheduleCarriedMarksResolution()
         guard !pendingPlaylistIdentities.isEmpty || !pendingHistoryIdentities.isEmpty else { return }
-        let exactIDOnly = !allowsPendingIdentityFlush
+        let exactIDOnly = !allowsPendingIdentityFlush && pendingPlaylistIdentities.isEmpty
         pendingIdentityFlushTask?.cancel()
         pendingIdentityFlushTask = Task { @MainActor [weak self, timer = BackgroundMaintenanceTimer(delay: delay)] in
             guard (try? await Task.sleep(for: timer.delay)) != nil, let self, !Task.isCancelled else { return }
@@ -11462,7 +11424,8 @@ extension MusicLibrary {
 
         mutating func cleanImportedPlaylistsAndHistory(presentIDs: Set<String>) {
             for (playlistID, ids) in playlistSongIDs {
-                let cleaned = ids.filter { presentIDs.contains($0) || playlistPendingEntries[$0] != nil }
+                let waiting = Set((pendingPlaylistIdentities[playlistID] ?? []).map { $0.identity.songID })
+                let cleaned = ids.filter { presentIDs.contains($0) || playlistPendingEntries[$0] != nil || waiting.contains($0) }
                 if cleaned.count != ids.count { playlistSongIDs[playlistID] = cleaned }
             }
             playlistPendingEntries = MusicLibrary.referencedPendingEntries(
@@ -15164,7 +15127,7 @@ extension MusicLibrary {
 
     /// 一批 id 各自存着的那一行,与输入一一对应;目录那一边一次查回来。条数由调用方给的 id 决定
     /// (一张歌单的全部成员,与内存里逐首取出的那一份同样大)。
-    fileprivate func storedSongsOutsideTheModel(
+    func storedSongsOutsideTheModel(
         _ ids: [String], lookup: LibraryCatalogSongLookup, observed: Bool
     ) -> [Song?]? {
         if observed { observeCatalogSongs() }

@@ -12,7 +12,7 @@ extension MusicLibrary {
 
     /// 「不喜欢」里的条目数:看得见的歌加上歌被移出曲库后留下的置灰占位。
     var dislikedPlaylistEntryCount: Int {
-        songCount(forPlaylist: Self.dislikedSongsPlaylistID) + pendingEntryCount(forPlaylist: Self.dislikedSongsPlaylistID)
+        songCount(forPlaylist: Self.dislikedSongsPlaylistID)
     }
 
     /// 歌单页上的「不喜欢的歌」。名字按这台设备的语言写:记录歌单是第一次标记时按当时的语言建的,

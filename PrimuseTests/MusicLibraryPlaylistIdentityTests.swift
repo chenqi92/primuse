@@ -2,7 +2,6 @@ import Foundation
 import os
 import PrimuseKit
 import XCTest
-import UIKit
 @testable import Primuse
 
 @MainActor
@@ -20,9 +19,17 @@ final class MusicLibraryPlaylistIdentityTests: XCTestCase {
 
         XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), ["b", "a", "waiting"])
         XCTAssertEqual(library.songs(forPlaylist: playlist.id).map(\.id), ["b", "a"])
-        XCTAssertEqual(library.entries(forPlaylist: playlist.id).map(\.id), ["b", "a"])
+        XCTAssertEqual(library.entries(forPlaylist: playlist.id).map(\.id), ["b", "a", "waiting"])
+        XCTAssertEqual(library.songCount(forPlaylist: playlist.id), 3)
+        XCTAssertEqual(library.playableSongCount(forPlaylist: playlist.id), 2)
         XCTAssertTrue(library.isLiked(songID: "a"))
         XCTAssertTrue(library.isLiked(songID: "b"))
+        library.addSongs([makeSong("waiting")], pruneMissingSongs: false)
+        await library.waitForPendingIndex()
+        XCTAssertEqual(library.songCount(forPlaylist: playlist.id), 3)
+        library.flushPendingIdentitiesForTesting(exactIDOnly: true)
+        XCTAssertEqual(library.songs(forPlaylist: playlist.id).map(\.id), ["b", "a", "waiting"])
+        XCTAssertEqual(library.pendingEntryCount(forPlaylist: playlist.id), 0)
         guard case .success = await library.persistNowAndWait() else {
             return XCTFail("Playlist fixture persistence failed")
         }
@@ -95,6 +102,7 @@ final class MusicLibraryPlaylistIdentityTests: XCTestCase {
             let expected = ["b", "a", pending.id, "hidden"]
             XCTAssertEqual(library.songIDs(forPlaylist: playlist.id), expected)
             XCTAssertEqual(library.entries(forPlaylist: playlist.id).map(\.id), ["b", "a", pending.id])
+            XCTAssertEqual(library.songCount(forPlaylist: playlist.id), 3)
             XCTAssertEqual(library.songs.count, 3)
             library.updateDisabledSourceIDs([])
             await library.waitForPendingIndex()

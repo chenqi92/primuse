@@ -405,7 +405,7 @@ struct SmartPlaylistDetailView: View {
                 .padding(.top, 40)
         } else {
             LazyVStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(EnumeratedRows(rows), id: \.element.id) { index, row in
                     let song = row.song
                     SongRowView(
                         song: song,

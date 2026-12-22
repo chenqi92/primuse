@@ -16484,27 +16484,23 @@ extension SourceManager {
     /// 往服务端歌单里追加这些歌。歌必须都来自 `source`; 源在请求途中被停用、
     /// 删除或换了账户时按取消处理, 回来的明细不再落地。对不上服务端曲目 id 的
     /// 歌只跳过它自己, 其余照加, 跳过的首数随结果带回; 一首都对不上才报错。
-    func appendSongs(
-        _ songs: [Song],
-        toServerPlaylist serverPlaylistID: String,
-        source: MusicSource
-    ) async throws -> (playlist: ServerPlaylist, skippedCount: Int) {
+    func appendSongs(_ songs: [Song], toServerPlaylist id: String, source: MusicSource) async throws
+        -> (playlist: ServerPlaylist, skippedCount: Int) {
         guard ServerPlaylistWritebackPolicy.supports(source.type),
               songs.allSatisfy({ $0.sourceID == source.id }) else { throw CancellationError() }
-        let itemIDs = songs.compactMap { song in
-            ServerPlaylistWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: source.type)
-        }
-        if itemIDs.isEmpty, let first = songs.first { throw SourceError.fileNotFound(first.filePath) }
+        let items = songs.compactMap { ServerPlaylistWritebackPolicy.songID(fromConnectorPath: $0.filePath, sourceType: source.type) }
+        if items.isEmpty, let first = songs.first { throw SourceError.fileNotFound(first.filePath) }
+        return (try await appendPlaylistItems(items, to: id, source: source), songs.count - items.count)
+    }
+
+    func appendPlaylistItems(_ items: [String], to id: String, source: MusicSource) async throws -> ServerPlaylist {
         let expectedScope = Self.audioCacheScopeSignature(for: source)
-        guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: expectedScope),
-              let conn = connector(for: source) as? any ServerPlaylistAppendingConnector else {
-            throw CancellationError()
-        }
-        let playlist = try await conn.appendToServerPlaylist(id: serverPlaylistID, itemIDs: itemIDs)
-        guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: expectedScope) else {
-            throw CancellationError()
-        }
-        return (playlist, songs.count - itemIDs.count)
+        guard ServerPlaylistWritebackPolicy.supports(source.type),
+              await sourceScopeIsCurrent(sourceID: source.id, expectedScope: expectedScope),
+              let conn = connector(for: source) as? any ServerPlaylistAppendingConnector else { throw CancellationError() }
+        let playlist = try await conn.appendToServerPlaylist(id: id, itemIDs: items)
+        guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: expectedScope) else { throw CancellationError() }
+        return playlist
     }
 
     func removeSongs(_ songs: [Song], fromServerPlaylist id: String, source: MusicSource) async throws -> ServerPlaylistRemovalResult {

@@ -19,7 +19,7 @@ extension MusicLibrary {
         return additional + waiting.map(\.identity)
     }
 
-    /// 这张歌单还在等认领的身份,不按 30 天的期限筛(合并用的就是这一份)。CloudKit 排落地计划时据此一起读候选。
+    /// CloudKit 排落地计划时把这张歌单还在等认领的身份一起读出。
     func waitingSongIdentities(forPlaylist playlistID: String) -> [SongIdentity] {
         pendingPlaylistIdentities[playlistID]?.map(\.identity) ?? []
     }
@@ -50,12 +50,12 @@ extension MusicLibrary {
     /// 合并导入要比的歌:导入里已经对上的歌,和目标歌单现在的成员(按它们的歌名、艺人、时长认重复)。
     func importMergeAskedIDs(_ members: [PlaylistImportMember], intoPlaylist playlistID: String) -> [String] {
         var asked = playlistSongIDs[playlistID] ?? []
-        for case .song(let id) in members { asked.append(id) }
+        for case .song(let id, _) in members { asked.append(id) }
         return asked
     }
 
     /// 批量导入一次问齐整批歌:新建歌单只问「在不在曲库里」(`presentSongIDsOutsideTheModel`,零整行解码),只有合并进已有
-    /// 歌单的那几份才解码整行算匹配键(`rowsForWritingWithoutTheModel`)。去「我喜欢」的那几份由 `likeSongs` 自己读。
+    /// 歌单的那几份才解码整行算匹配键(`rowsForWritingWithoutTheModel`)。去「我喜欢」的那几份由 `importLikedMembers` 一起读。
     func importAccessForSmallState(
         _ writes: [PlaylistImportWrite], orDeferring work: @escaping @MainActor () -> Void,
         caller: StaticString = #function
@@ -65,7 +65,7 @@ extension MusicLibrary {
         for write in writes {
             switch write {
             case .newPlaylist(_, let members):
-                for case .song(let id) in members { presenceIDs.append(id) }
+                for case .song(let id, _) in members { presenceIDs.append(id) }
             case .merge(let members, let playlistID):
                 mergeIDs.append(contentsOf: importMergeAskedIDs(members, intoPlaylist: playlistID))
             case .likedSongs:
@@ -323,6 +323,9 @@ extension MusicLibrary {
                 if generation == self.playlistPendingResolutionGeneration { self.playlistPendingResolutionTask = nil }
                 return
             }
+            #if os(iOS) || os(macOS)
+            self.retryMissingNetEaseDetails(in: entries)
+            #endif
             let matchQuery = await Task.detached(priority: .utility) { Self.pendingMatchQuery(entries) }.value
             guard !Task.isCancelled, generation == self.playlistPendingResolutionGeneration,
                   entries == self.playlistPendingEntries, self.matchesPlaceholdersWithoutTheModel,

@@ -122,15 +122,13 @@ public enum PlaylistBatchImportPolicy {
             self.missingCount = missingCount
             self.mergeHasChanges = mergeHasChanges
         }
-
-        var keepsMissing: Bool { destination != .likedSongs }
     }
 
     /// 确认时这一份为什么会被跳过。
     public enum SkipReason: Sendable, Equatable {
         /// 新建歌单没有名字。
         case missingName
-        /// 没有能写进去的歌：一首都没对上，又不保留置灰（「我喜欢」从不保留置灰）。
+        /// 没有能写进去的歌或要保留的占位。
         case nothingToWrite
         /// 要合并的歌单里已经都有了。
         case nothingNew
@@ -138,19 +136,18 @@ public enum PlaylistBatchImportPolicy {
         case missingTarget
     }
 
-    /// - 「我喜欢」只收对上的歌，至少要有一首；
     /// - 合并要有目标，而且不是每首都已经在里面；
     /// - 新建要有名字，至少一首对上的歌，或者保留置灰时至少有一条。
     public static func skipReason(_ candidate: Candidate, keepingMissing: Bool) -> SkipReason? {
+        let hasContent = candidate.matchedCount > 0 || (keepingMissing && candidate.missingCount > 0)
         switch candidate.destination {
         case .likedSongs:
-            return candidate.matchedCount > 0 ? nil : .nothingToWrite
+            return hasContent ? nil : .nothingToWrite
         case .existingPlaylist:
             guard candidate.hasMergeTarget else { return .missingTarget }
             return candidate.mergeHasChanges == false ? .nothingNew : nil
         case .newPlaylist:
             guard !candidate.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .missingName }
-            let hasContent = candidate.matchedCount > 0 || (keepingMissing && candidate.missingCount > 0)
             return hasContent ? nil : .nothingToWrite
         }
     }
@@ -190,7 +187,7 @@ public enum PlaylistBatchImportPolicy {
             case .likedSongs: summary.likedCount += 1
             }
             summary.songCount += candidate.matchedCount
-            if keepingMissing, candidate.keepsMissing { summary.pendingCount += candidate.missingCount }
+            if keepingMissing { summary.pendingCount += candidate.missingCount }
         }
         return summary
     }
@@ -238,109 +235,146 @@ public enum PlaylistImportMergePolicy {
         return sameName + targets.filter { !sameNameIDs.contains($0.id) }
     }
 
-    /// 歌单里的一条：曲库里的歌，或置灰占位（id 带 `pending:` 前缀）。`key` 为 nil 表示
-    /// 拿不到元数据（歌所在的源暂时不在库里），只能按 id 认。
     public struct Member: Sendable, Equatable {
-        public let id: String
+        public fileprivate(set) var id: String
         public let key: ExternalTrackMatchPolicy.Key?
+        public let importKey: PlaylistPendingEntry.ImportKey?
+        public let isPending: Bool
 
-        public init(id: String, key: ExternalTrackMatchPolicy.Key?) {
+        public init(id: String, key: ExternalTrackMatchPolicy.Key?, importKey: PlaylistPendingEntry.ImportKey? = nil) {
             self.id = id
             self.key = key
+            self.importKey = importKey
+            isPending = PlaylistPendingEntry.isPendingID(id)
         }
 
-        public var isPending: Bool { PlaylistPendingEntry.isPendingID(id) }
+        /// iCloud 等待认领的歌曲仍沿用原始歌曲 id。
+        public init(pending entry: PlaylistPendingEntry) {
+            id = entry.id
+            key = ExternalTrackMatchPolicy.Key(entry.matchSubject)
+            importKey = entry.importKey
+            isPending = true
+        }
     }
 
     public struct Plan: Sendable, Equatable {
         /// 合并后的完整成员，按歌单顺序。
         public var memberIDs: [String]
-        /// 接在末尾的歌。
+        /// 新增的可播放歌曲。
         public var appendedSongCount = 0
-        /// 接在末尾的置灰占位。调用方要把它们的元数据登记进占位表。
+        /// 新增的置灰占位。调用方要把它们的元数据登记进占位表。
         public var appendedPendingIDs: [String] = []
         /// 原来置灰、这次导入的歌对上了，原位换成歌的条数。
-        public var resolvedPendingCount = 0
+        public var resolvedPendingIDs: [String] = []
+        public var resolvedPendingCount: Int { resolvedPendingIDs.count }
+        /// 原来只有平台 id 的占位，沿用原 id，补上本次取到的详情。
+        public var pendingDetails: [String: String] = [:]
         /// 歌单里已经有了而没有再加的条数。
         public var alreadyPresentCount = 0
 
         public var hasChanges: Bool {
-            appendedSongCount > 0 || !appendedPendingIDs.isEmpty || resolvedPendingCount > 0
+            appendedSongCount > 0 || !appendedPendingIDs.isEmpty || resolvedPendingCount > 0 || !pendingDetails.isEmpty
         }
     }
 
-    /// 怎么算「已经有了」：
-    /// - 歌对歌：同一个 id，或规则判为「就是它」（别的源里的同一首）。只是「可能是」的
-    ///   不算 —— 现场版、另一个版本照样加进去。
-    /// - 置灰占位：歌单里有「可能是」它的歌或占位就不再加。它本来就是灰的、点不了，
-    ///   多一条只是重复；上次导入时用户亲手确认成某首歌的，这次又会以占位的样子回来。
-    /// - 导入的歌正好是歌单里某条占位（「就是它」）：原位点亮，不再接到末尾。
+    /// 先按原位置去重、点亮，再一次拼出结果。这样连续漏掉很多歌时也不用反复挪动数组。
     public static func plan(existing: [Member], incoming: [Member]) -> Plan {
-        var plan = Plan(memberIDs: existing.map(\.id))
-        var presentIDs = Set(plan.memberIDs)
-        var buckets: [String: [Slot]] = [:]
+        var plan = Plan(memberIDs: [])
+        var members = existing
+        var byID: [String: Int] = [:]
+        var byImportKey: [PlaylistPendingEntry.ImportKey: Int] = [:]
+        var byTitle: [String: [Int]] = [:]
 
-        func register(_ key: ExternalTrackMatchPolicy.Key?, at position: Int, isPending: Bool) {
-            guard let key, key.isMatchable else { return }
-            buckets[key.coreTitle, default: []].append(Slot(position: position, key: key, isPending: isPending))
-        }
-
-        func append(_ member: Member) {
-            register(member.key, at: plan.memberIDs.count, isPending: member.isPending)
-            plan.memberIDs.append(member.id)
-            if member.isPending {
-                plan.appendedPendingIDs.append(member.id)
-            } else {
-                plan.appendedSongCount += 1
+        func register(_ member: Member, at position: Int) {
+            byID[member.id] = position
+            if let key = member.importKey { byImportKey[key] = position }
+            if let key = member.key, key.isMatchable {
+                byTitle[key.coreTitle, default: []].append(position)
             }
         }
 
-        for (position, member) in existing.enumerated() {
-            register(member.key, at: position, isPending: member.isPending)
+        func match(_ member: Member) -> Int? {
+            if let position = byID[member.id] { return position }
+            if let key = member.importKey {
+                if case .song(let id) = key, let position = byID[id] { return position }
+                if let position = byImportKey[key] { return position }
+            }
+            if !member.isPending, let position = byImportKey[.song(member.id)] { return position }
+            guard let key = member.key, key.isMatchable, let candidates = byTitle[key.coreTitle] else { return nil }
+            var pending: Int?
+            for position in candidates {
+                let candidate = members[position]
+                guard let other = candidate.key else { continue }
+                let verdict = ExternalTrackMatchPolicy.verdict(key, other)
+                if member.isPending {
+                    if key == other || verdict >= .probable { return position }
+                } else if verdict == .confident {
+                    // 其他音乐源里的同一首优先于占位。版本不同或仅可能匹配的歌仍分别保留。
+                    if !candidate.isPending { return position }
+                    if pending == nil { pending = position }
+                }
+            }
+            return pending
         }
 
+        for (position, member) in existing.enumerated() { register(member, at: position) }
+        var gaps: [(before: Int, end: Int)] = []
+        var lastAnchor = -1
         for member in incoming {
-            guard presentIDs.insert(member.id).inserted else {
-                plan.alreadyPresentCount += 1
+            guard let position = match(member) else {
+                register(member, at: members.count)
+                members.append(member)
                 continue
             }
-            guard let key = member.key, key.isMatchable else {
-                append(member)
-                continue
-            }
-            let slots = buckets[key.coreTitle] ?? []
-            if member.isPending {
-                let duplicate = slots.contains {
-                    $0.key == key || ExternalTrackMatchPolicy.verdict(key, $0.key) >= .probable
+            // 只用原歌单里顺序向前的共同成员定位。重复项和用户调过序的成员不能把插入位置往回拉。
+            if position < existing.count, position > lastAnchor {
+                if members.count > (gaps.last?.end ?? existing.count) {
+                    gaps.append((before: position, end: members.count))
                 }
-                if duplicate {
-                    plan.alreadyPresentCount += 1
-                } else {
-                    append(member)
+                lastAnchor = position
+            }
+            let previous = members[position]
+            if previous.isPending && !member.isPending {
+                if position < existing.count {
+                    plan.resolvedPendingIDs.append(previous.id)
+                    plan.pendingDetails[previous.id] = nil
                 }
-                continue
-            }
-            if slots.contains(where: { !$0.isPending && ExternalTrackMatchPolicy.verdict(key, $0.key) == .confident }) {
+                members[position] = member
+                register(member, at: position)
+            } else {
+                if previous.isPending, previous.key?.isMatchable != true, member.key?.isMatchable == true {
+                    var updated = member
+                    if position < existing.count {
+                        plan.pendingDetails[previous.id] = member.id
+                        updated.id = previous.id
+                    }
+                    members[position] = updated
+                    register(updated, at: position)
+                }
                 plan.alreadyPresentCount += 1
-                continue
             }
-            if let slot = slots.firstIndex(where: {
-                $0.isPending && ExternalTrackMatchPolicy.verdict(key, $0.key) == .confident
-            }) {
-                let position = slots[slot].position
-                plan.memberIDs[position] = member.id
-                buckets[key.coreTitle]?[slot] = Slot(position: position, key: key, isPending: false)
-                plan.resolvedPendingCount += 1
-                continue
-            }
-            append(member)
         }
-        return plan
-    }
 
-    private struct Slot {
-        let position: Int
-        let key: ExternalTrackMatchPolicy.Key
-        let isPending: Bool
+        plan.memberIDs.reserveCapacity(members.count)
+        var oldStart = 0
+        var newStart = existing.count
+        func insertNew(until end: Int) {
+            for member in members[newStart..<end] {
+                plan.memberIDs.append(member.id)
+                if member.isPending { plan.appendedPendingIDs.append(member.id) }
+                else { plan.appendedSongCount += 1 }
+            }
+            newStart = end
+        }
+        for gap in gaps {
+            plan.memberIDs.append(contentsOf: members[oldStart..<gap.before].lazy.map(\.id))
+            insertNew(until: gap.end)
+            oldStart = gap.before
+        }
+        for position in oldStart..<existing.count {
+            plan.memberIDs.append(members[position].id)
+        }
+        insertNew(until: members.count)
+        return plan
     }
 }

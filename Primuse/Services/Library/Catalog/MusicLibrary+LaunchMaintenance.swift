@@ -115,6 +115,15 @@ extension MusicLibrary {
         let identities: Set<SongIdentity>
         let exactIDOnly: Bool
         let catalog: ServerSyncReadToken
+        let attempts: Int
+        let retryAt: ContinuousClock.Instant
+
+        /// 批量入库会推进写序号。换库、重建、切换匹配方式或更改本机排除时，之前的结果不再适用。
+        func stillApplies(to token: ServerSyncReadToken, exact: Bool, asked: Set<SongIdentity>) -> Bool {
+            exactIDOnly == exact && identities == asked && catalog.pendingWrites == token.pendingWrites
+                && catalog.catalog == token.catalog && catalog.spell == token.spell
+                && catalog.exclusions == token.exclusions && catalog.sequence <= token.sequence
+        }
     }
 
     /// 等认领的云端身份重试一次(`schedulePendingIdentityFlush` 到点),经曲库目录读取候选并匹配。
@@ -122,17 +131,35 @@ extension MusicLibrary {
         exactIDOnly: Bool, timer: BackgroundMaintenanceTimer, identities: () -> [SongIdentity],
         flush: (_ exactIDOnly: Bool) -> Void, reschedule: (Duration) -> Void
     ) async {
+        guard !Task.isCancelled else { return }
         let site = LaunchMaintenanceSite.pendingIdentities
         var reason = "the catalog cannot answer the identities now"
         let started = ContinuousClock.now
         let asked = identities()
-        // 后台每次唤醒都会来一趟(SYQ 上约 8 分钟一次),认不出的那几个每次都要整库读 2 秒多。
-        if let miss = pendingIdentityCatalogMiss, appliesSmallStateWithoutTheModel, miss.identities == Set(asked),
-           miss.exactIDOnly == exactIDOnly, let catalog = serverSyncReadToken(), catalog == miss.catalog {
-            Self.noteLaunchMaintenance(site, "skipped", detail: "reason=neither the identities nor the catalog "
-                + "changed since the last read found none identities=\(asked.count)")
-            return
+        let keys = Set(asked)
+        var attempts = 1
+        if let miss = pendingIdentityCatalogMiss, appliesSmallStateWithoutTheModel, let catalog = serverSyncReadToken(),
+           miss.stillApplies(to: catalog, exact: exactIDOnly, asked: keys) {
+            if catalog == miss.catalog {
+                Self.noteLaunchMaintenance(site, "skipped", detail: "reason=unchanged identities=\(asked.count)")
+                return
+            }
+            attempts = min(3, miss.attempts + 1)
+            // 只改了写序号时，先用行号查少量确切 ID。新到的原曲立即认领；路径与标签在固定期限后重查。
+            if started < miss.retryAt, keys.count <= 100, let reader = readableCatalogReader,
+               let present = try? await reader.existingSongIDs(keys.map(\.songID)), present.isEmpty,
+               pendingIdentityCatalogMiss == miss, catalog == serverSyncReadToken(), Set(identities()) == keys {
+                guard !Task.isCancelled else { return }
+                let remaining = miss.retryAt - ContinuousClock.now
+                if remaining > .zero {
+                    // 前台的 reschedule 只处理允许后台匹配的情况。即使这是最后一批，也要再唤醒一次。
+                    schedulePendingIdentityFlush(after: remaining)
+                    Self.noteLaunchMaintenance(site, "waiting", detail: "reason=no new matching ID identities=\(asked.count)")
+                    return
+                }
+            }
         }
+        guard !Task.isCancelled else { return }
         pendingIdentityCatalogMiss = nil
         #if DEBUG
         let unavailable = Self.catalogIdentityResolutionUnavailableForTesting
@@ -140,12 +167,15 @@ extension MusicLibrary {
         let unavailable = false
         #endif
         if !unavailable, let resolution = await prepareCatalogIdentityResolution(for: asked) {
+            guard !Task.isCancelled else { return }
             let current = identities()
-            if Set(current).isSubset(of: Set(asked)), readyToResolveRemoteIdentities(resolution) {
+            if Set(current).isSubset(of: keys), readyToResolveRemoteIdentities(resolution) {
                 resolvingRemoteIdentities(resolution) { flush(exactIDOnly) }
                 let stillWaiting = Set(identities())
-                if stillWaiting == Set(asked), let catalog = serverSyncReadToken() {
-                    pendingIdentityCatalogMiss = .init(identities: stillWaiting, exactIDOnly: exactIDOnly, catalog: catalog)
+                if !stillWaiting.isEmpty, stillWaiting == keys, let catalog = serverSyncReadToken() {
+                    let wait = Duration.seconds(20 << (attempts - 1))
+                    pendingIdentityCatalogMiss = .init(identities: stillWaiting, exactIDOnly: exactIDOnly,
+                        catalog: catalog, attempts: attempts, retryAt: .now + wait)
                 }
                 let milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
                 Self.noteLaunchMaintenance(site, "without the song model", detail: "identities=\(current.count) "

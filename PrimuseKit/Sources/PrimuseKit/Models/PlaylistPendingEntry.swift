@@ -85,6 +85,18 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    public enum ImportKey: Hashable, Sendable {
+        case external(String, String)
+        case song(String)
+        case metadata(String, [String], String?, Double?)
+    }
+
+    public var importKey: ImportKey {
+        if let origin, let externalID, !externalID.isEmpty { return .external(origin, externalID) }
+        if let formerSongID, !formerSongID.isEmpty { return .song(formerSongID) }
+        return .metadata(title, artists, album, duration)
+    }
+
     // MARK: - Cross-device
 
     /// 跨设备同步时的形态：songID 保留占位 id，文件路径为空，其余是元数据。
@@ -96,7 +108,9 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
             artistName: artists.isEmpty ? nil : artistLine,
             duration: duration ?? 0,
             cloudAccountID: nil,
-            filePath: ""
+            filePath: "",
+            pendingOrigin: origin, pendingExternalID: externalID, pendingAlbum: album,
+            pendingFormerSongID: formerSongID
         )
     }
 
@@ -106,10 +120,13 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
         self.init(
             id: identity.songID,
             title: identity.title,
-            artists: identity.artistName.map { [$0] } ?? [],
+            artists: identity.artistName?.components(separatedBy: " / ") ?? [],
+            album: identity.pendingAlbum,
             duration: identity.duration > 0 ? identity.duration : nil,
-            origin: "sync",
-            createdAt: receivedAt
+            origin: identity.pendingOrigin ?? "sync",
+            externalID: identity.pendingExternalID,
+            createdAt: receivedAt,
+            formerSongID: identity.pendingFormerSongID
         )
     }
 }

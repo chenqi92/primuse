@@ -519,10 +519,9 @@ public enum ExternalPlaylistDecoder {
         var tracksByID: [String: ExternalPlaylistTrack] = [:]
         var orderFromTracks: [String] = []
         for raw in (playlist["tracks"] as? [[String: Any]]) ?? [] {
-            guard let track = netEaseTrack(raw, artistsKey: "ar", albumKey: "al", durationKey: "dt"),
-                  let id = track.externalID else { continue }
-            tracksByID[id] = track
+            guard let id = idString(raw["id"]) else { continue }
             orderFromTracks.append(id)
+            if let track = netEaseTrack(raw, artistsKey: "ar", albumKey: "al", durationKey: "dt") { tracksByID[id] = track }
         }
         var trackIDs = ((playlist["trackIds"] as? [[String: Any]]) ?? []).compactMap { idString($0["id"]) }
         if trackIDs.isEmpty { trackIDs = orderFromTracks }

@@ -171,21 +171,40 @@ struct ExternalPlaylistFetcher: Sendable {
         let detail = try ExternalPlaylistDecoder.netEasePlaylist(
             try await data(for: ExternalPlaylistRequests.netEasePlaylist(id: id))
         )
-        var tracksByID = detail.tracksByID
-        let missing = detail.trackIDs.prefix(Self.maximumTracks).filter { tracksByID[$0] == nil }
-        var start = missing.startIndex
-        while start < missing.endIndex {
-            try Task.checkCancellation()
-            let end = missing.index(start, offsetBy: ExternalPlaylistRequests.netEaseSongDetailBatchSize, limitedBy: missing.endIndex) ?? missing.endIndex
-            let batch = Array(missing[start..<end])
-            let details = try ExternalPlaylistDecoder.netEaseSongDetails(
-                try await data(for: ExternalPlaylistRequests.netEaseSongDetails(ids: batch))
-            )
-            tracksByID.merge(details) { current, _ in current }
-            start = end
+        let ids = detail.trackIDs.prefix(Self.maximumTracks)
+        let missing = ids.filter { detail.tracksByID[$0] == nil }
+        let (details, failure) = try await netEaseDetails(missing)
+        let tracks = ids.map { id in
+            detail.tracksByID[id] ?? details[id] ?? ExternalPlaylistTrack(title: "", artists: [], externalID: id)
         }
-        let tracks = detail.trackIDs.prefix(Self.maximumTracks).compactMap { tracksByID[$0] }
-        return ExternalPlaylist(name: detail.name, platform: .netease, tracks: tracks)
+        let incomplete = tracks.contains { $0.title.isEmpty }
+        return ExternalPlaylist(name: detail.name, platform: .netease, tracks: tracks,
+                                partialReason: failure ?? (incomplete ? .incomplete : nil))
+    }
+
+    func netEaseDetails(_ ids: [String]) async throws -> ([String: ExternalPlaylistTrack], ExternalPlaylist.PartialReason?) {
+        var tracks: [String: ExternalPlaylistTrack] = [:]
+        let batchSize = ExternalPlaylistRequests.netEaseSongDetailBatchSize
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            try Task.checkCancellation()
+            let batch = Array(ids[start..<min(start + batchSize, ids.count)])
+            do {
+                let details = try ExternalPlaylistDecoder.netEaseSongDetails(
+                    try await data(for: ExternalPlaylistRequests.netEaseSongDetails(ids: batch))
+                )
+                tracks.merge(details) { current, _ in current }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let failure as HTTPResponseFailure where failure.isRateLimitFailure || failure.statusCode == 503 {
+                try Task.checkCancellation()
+                return (tracks, .rateLimited(statusCode: failure.statusCode,
+                    retryAt: Date().addingTimeInterval(failure.retryAfter ?? Self.service.policy.defaultCooldown)))
+            } catch {
+                try Task.checkCancellation()
+                return (tracks, .incomplete)
+            }
+        }
+        return (tracks, nil)
     }
 
     private func fetchQQ(id: String) async throws -> ExternalPlaylist {
@@ -500,5 +519,44 @@ struct ExternalPlaylistFetcher: Sendable {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue(ExternalPlaylistRequests.browserUserAgent, forHTTPHeaderField: "User-Agent")
         return try await send(request, replay: .idempotent).response.url ?? url
+    }
+}
+
+extension MusicLibrary {
+    /// 只在曲库发生变化时补读已知的网易云数字 ID，不把本地歌名、路径发给平台。
+    func retryMissingNetEaseDetails(in entries: [String: PlaylistPendingEntry], fetcher: ExternalPlaylistFetcher = .init()) {
+        guard netEaseDetailsRetry == nil, Date() >= nextNetEaseDetailsRetry,
+              !OfflineModeState.decode(UserDefaults.standard.data(forKey: OfflineModeState.storageKey)).isGlobalOffline
+        else { return }
+        var ids = Set<String>()
+        for entry in entries.values where entry.origin == ExternalPlaylistPlatform.netease.rawValue && entry.title.isEmpty {
+            guard let id = entry.externalID, let number = UInt64(id), String(number) == id else { continue }
+            ids.insert(id)
+            if ids.count == ExternalPlaylistFetcher.maximumTracks { break }
+        }
+        guard !ids.isEmpty else { return }
+        nextNetEaseDetailsRetry = Date().addingTimeInterval(15 * 60)
+        netEaseDetailsRetry = Task { @MainActor [weak self] in
+            defer { self?.netEaseDetailsRetry = nil }
+            guard let (tracks, _) = try? await fetcher.netEaseDetails(ids.sorted()), !Task.isCancelled,
+                  let self, !tracks.isEmpty else { return }
+            var changed = false
+            for (key, var entry) in entries {
+                guard entry.title.isEmpty, entry.origin == ExternalPlaylistPlatform.netease.rawValue,
+                      let id = entry.externalID, let track = tracks[id],
+                      self.playlistPendingEntries[key] == entry else { continue }
+                entry.title = track.title
+                entry.artists = track.artists
+                entry.album = track.album
+                entry.duration = track.duration
+                self.playlistPendingEntries[key] = entry
+                changed = true
+            }
+            if changed {
+                self.playlistCollectionRevision &+= 1
+                self.persistSnapshot()
+                self.schedulePlaylistPendingResolution(after: .zero)
+            }
+        }
     }
 }

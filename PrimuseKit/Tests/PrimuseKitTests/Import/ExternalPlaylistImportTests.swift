@@ -451,6 +451,15 @@ import Testing
         #expect(ExternalTrackMatchPolicy.Key(restored.matchSubject).artistTokens == ["陈试声", "某人"])
     }
 
+    @Test func idOnlyNetEasePlaceholderSurvivesCloudEncoding() throws {
+        let original = PlaylistPendingEntry(title: "", artists: [], origin: "netease", externalID: "123")
+        let data = try JSONEncoder().encode(original.syncIdentity)
+        let restored = try #require(PlaylistPendingEntry(syncIdentity: JSONDecoder().decode(SongIdentity.self, from: data)))
+        #expect(restored.importKey == original.importKey)
+        #expect(restored.id == original.id)
+        #expect(!restored.hasPlayableMetadata)
+    }
+
     @Test func ordinaryIdentityIsNotPending() {
         let identity = SongIdentity(songID: "abc", title: "某首歌", artistName: nil, duration: 1, cloudAccountID: nil, filePath: "")
         #expect(PlaylistPendingEntry(syncIdentity: identity) == nil)

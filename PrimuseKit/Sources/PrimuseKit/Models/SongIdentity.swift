@@ -24,6 +24,10 @@ public struct SongIdentity: Codable, Hashable, Sendable {
     public let duration: Double
     public let cloudAccountID: String?
     public let filePath: String
+    public let pendingOrigin: String?
+    public let pendingExternalID: String?
+    public let pendingAlbum: String?
+    public let pendingFormerSongID: String?
 
     public init(
         songID: String,
@@ -31,7 +35,11 @@ public struct SongIdentity: Codable, Hashable, Sendable {
         artistName: String?,
         duration: Double,
         cloudAccountID: String?,
-        filePath: String
+        filePath: String,
+        pendingOrigin: String? = nil,
+        pendingExternalID: String? = nil,
+        pendingAlbum: String? = nil,
+        pendingFormerSongID: String? = nil
     ) {
         self.songID = songID
         self.title = title
@@ -39,6 +47,10 @@ public struct SongIdentity: Codable, Hashable, Sendable {
         self.duration = duration
         self.cloudAccountID = cloudAccountID
         self.filePath = filePath
+        self.pendingOrigin = pendingOrigin
+        self.pendingExternalID = pendingExternalID
+        self.pendingAlbum = pendingAlbum
+        self.pendingFormerSongID = pendingFormerSongID
     }
 }
 

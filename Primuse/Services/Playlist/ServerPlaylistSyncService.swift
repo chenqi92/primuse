@@ -21,7 +21,8 @@ enum ServerPlaylistSyncService {
         sourceManager: SourceManager,
         library: MusicLibrary,
         applyFence: ServerMirrorApplyFence = { true },
-        songModel: ServerMirrorSongModelAccess? = nil
+        songModel: ServerMirrorSongModelAccess? = nil,
+        automaticRefresh: Bool = false
     ) async -> SyncResult {
         var result = SyncResult()
         guard source.type.isServerLibrary else { return result }
@@ -37,6 +38,8 @@ enum ServerPlaylistSyncService {
             // 进度回调只在这次读取期间被调用, 读完就不再持有闸门。
             snapshot = try await withoutActuallyEscaping(applyFence) { fence in
                 try await sourceManager.fetchServerPlaylists(for: source) { @MainActor playlist in
+                    // 自动刷新逐张让出时间，避免滑动期间接着解析下一张大歌单。
+                    if automaticRefresh { await UserScrollActivityMonitor.shared.waitUntilSettled() }
                     guard !Task.isCancelled, fence() else { return }
                     applier.enqueue(playlist)
                 }
@@ -60,11 +63,7 @@ enum ServerPlaylistSyncService {
             return result
         }
         // 对照在主线程外算; 算的这一会儿源可能被停用或被新一轮扫描接手, 回来再过一次闸。
-        var prepared = await ServerPlaylistMirror.prepareOffMain(
-            snapshot: snapshot,
-            source: source,
-            library: library
-        )
+        var prepared = await ServerPlaylistMirror.prepareOffMain(snapshot: snapshot, source: source, library: library)
         // 落地会改一批歌单、牵动首页和歌单页：算好时正赶上交互（滑动、播放页转场），等停稳再落。
         await UserScrollActivityMonitor.shared.waitUntilSettled()
         guard !Task.isCancelled, applyFence() else {
@@ -102,18 +101,17 @@ enum ServerPlaylistSyncService {
 @MainActor
 enum ServerPlaylistAppendService {
     /// 这批歌可以加进去的服务端镜像歌单。歌必须全部来自同一个支持追加的源。
-    static func targets(
-        for songs: [Song],
-        library: MusicLibrary,
-        sourcesStore: SourcesStore
-    ) -> [Playlist] {
+    static func targets(for songs: [Song], library: MusicLibrary, sourcesStore: SourcesStore) -> [Playlist] {
         guard let source = source(for: songs, sourcesStore: sourcesStore) else { return [] }
-        let selected = Set(songs.map(\.id))
-        return library.playlists.filter { playlist in
-            guard ServerPlaylistWritebackPolicy.serverPlaylistID(fromMirrorPlaylistID: playlist.id, sourceID: source.id) != nil
+        return targets(ids: songs.map(\.id), sourceID: source.id, library: library)
+    }
+
+    static func targets(ids: [String], sourceID: String, library: MusicLibrary) -> [Playlist] {
+        library.playlists.filter { playlist in
+            guard ServerPlaylistWritebackPolicy.serverPlaylistID(fromMirrorPlaylistID: playlist.id, sourceID: sourceID) != nil
             else { return false }
             return !ServerPlaylistMirror.readOnlyPlaylistIDs.contains(playlist.id)
-                || selected.isSubset(of: library.locallyRemovedMirrorSongs(in: playlist.id))
+                || ids.allSatisfy(library.locallyRemovedMirrorSongs(in: playlist.id).contains)
         }
     }
 
@@ -138,36 +136,32 @@ enum ServerPlaylistAppendService {
 
     /// 返回因为对不上服务端曲目而没加进去的首数。
     @discardableResult
-    static func append(
-        _ songs: [Song],
-        toMirrorPlaylist playlistID: String,
-        library: MusicLibrary,
-        sourcesStore: SourcesStore,
-        sourceManager: SourceManager
-    ) async throws -> Int {
-        guard let source = source(for: songs, sourcesStore: sourcesStore),
-              let serverPlaylistID = ServerPlaylistWritebackPolicy.serverPlaylistID(
-                  fromMirrorPlaylistID: playlistID,
-                  sourceID: source.id
-              ) else { throw CancellationError() }
-        let selected = Set(songs.map(\.id))
-        let hidden = library.locallyRemovedMirrorSongs(in: playlistID).intersection(selected)
+    static func append(_ songs: [Song], toMirrorPlaylist playlistID: String, library: MusicLibrary,
+                       sourcesStore: SourcesStore, sourceManager: SourceManager) async throws -> Int {
+        guard let source = source(for: songs, sourcesStore: sourcesStore) else { throw CancellationError() }
+        return try await append(ids: songs.map(\.id), to: playlistID, source: source, library: library) { restored, serverID in
+            let remaining = songs.filter { !restored.contains($0.id) }
+            return try await sourceManager.appendSongs(remaining, toServerPlaylist: serverID, source: source)
+        }
+    }
+
+    static func append(ids: [String], to playlistID: String, source: MusicSource, library: MusicLibrary,
+                       write: (Set<String>, String) async throws -> (ServerPlaylist, Int)) async throws -> Int {
+        guard let serverID = ServerPlaylistWritebackPolicy.serverPlaylistID(
+            fromMirrorPlaylistID: playlistID, sourceID: source.id
+        ) else { throw CancellationError() }
+        let hidden = library.locallyRemovedMirrorSongs(in: playlistID).intersection(ids)
         // Restore from the latest raw mirror, including its original ordering.
         // A song since removed on the server goes through the normal append path.
         let restorable = hidden.isEmpty ? [] : hidden.intersection(library.rawSongIDs(forPlaylist: playlistID))
-        let toAppend = songs.filter { !restorable.contains($0.id) }
-        if toAppend.isEmpty {
+        if ids.allSatisfy(restorable.contains) {
             try library.setMirrorSongs(hidden, hidden: false, in: playlistID)
             return 0
         }
-        let (refreshed, skippedCount) = try await sourceManager.appendSongs(
-            toAppend,
-            toServerPlaylist: serverPlaylistID,
-            source: source
-        )
+        let (refreshed, skippedCount) = try await write(restorable, serverID)
         try library.setMirrorSongs(hidden, hidden: false, in: playlistID)
         ServerPlaylistMirror.applyAppended(refreshed, source: source, library: library)
-        plog("Server playlists source=\(LogRedactionPolicy.digest(source.id)) playlist=\(LogRedactionPolicy.digest(refreshed.id)) stage=append result=complete tracks=\(songs.count - skippedCount) skipped=\(skippedCount)")
+        plog("Server playlists source=\(LogRedactionPolicy.digest(source.id)) playlist=\(LogRedactionPolicy.digest(refreshed.id)) stage=append result=complete tracks=\(ids.count - skippedCount) skipped=\(skippedCount)")
         return skippedCount
     }
 }
@@ -1114,7 +1108,7 @@ final class ServerMirrorRefreshCoordinator {
 
     private func start(after delay: Duration) {
         guard runningTask == nil else { return }
-        runningTask = Task { @MainActor [weak self] in
+        runningTask = Task(priority: .utility) { @MainActor [weak self] in
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }

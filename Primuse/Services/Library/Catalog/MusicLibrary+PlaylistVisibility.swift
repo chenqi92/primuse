@@ -13,13 +13,16 @@ import PrimuseKit
 extension MusicLibrary {
     struct PlaylistVisibleSummary {
         let key: PlaylistVisibleSummaryKey
-        let count: Int
+        let playableCount: Int
+        let pendingCount: Int
+        var count: Int { playableCount + pendingCount }
         let firstSongID: String?
     }
 
     /// 一张歌单可见成员的缓存键:成员、可见索引与目录、本地节目各自的版本。
     struct PlaylistVisibleSummaryKey: Equatable, Sendable {
         let membershipRevision: UInt64
+        let pendingRevision: UInt64
         let visibleIndexGeneration: UInt64
         let localPodcastRevision: UInt64
     }
@@ -53,6 +56,7 @@ extension MusicLibrary {
     var playlistVisibleSummaryKey: PlaylistVisibleSummaryKey {
         PlaylistVisibleSummaryKey(
             membershipRevision: playlistMembershipRevision,
+            pendingRevision: playlistPendingRevision,
             visibleIndexGeneration: visibleSongIndexGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0),
             localPodcastRevision: localPodcastContentRevision
         )
@@ -64,11 +68,14 @@ extension MusicLibrary {
         return cached
     }
 
-    /// 算出的可见成员记成这张歌单的那份;`visible` 为 nil(目录答不了)时数作 0、不记。
+    /// 目录答不了时仍能数出已知的占位，不缓存不完整的结果。
     func recordPlaylistVisibleSummary(
         _ playlistID: String, visible: [String]?, key: PlaylistVisibleSummaryKey
     ) -> PlaylistVisibleSummary {
-        let summary = PlaylistVisibleSummary(key: key, count: visible?.count ?? 0, firstSongID: visible?.first)
+        let summary = PlaylistVisibleSummary(
+            key: key, playableCount: visible?.count ?? 0,
+            pendingCount: pendingMemberCount(playlistID, visible: visible), firstSongID: visible?.first
+        )
         if visible != nil { playlistVisibleSummaries[playlistID] = summary }
         return summary
     }
@@ -115,7 +122,7 @@ extension MusicLibrary {
         currentPlaylistVisibleSummary(playlistID, key: playlistVisibleSummaryKey)?.count
     }
 
-    /// 这些歌单各有几首可见的歌,同 `songCount(forPlaylist:)`(目录答不了的数作 0、不记缓存)。缓存对得上的当场答,
+    /// 各歌单的可见歌曲加占位数，同 `songCount(forPlaylist:)`。缓存对得上的当场答，
     /// 其余的按 id 读目录在全局队列上做。nil:任务被取消(没数完的不当成 0 交出去)。
     func songCountsOffTheMain(forPlaylists playlistIDs: [String]) async -> [String: Int]? {
         let key = playlistVisibleSummaryKey
@@ -136,7 +143,7 @@ extension MusicLibrary {
         }
         guard !asked.isEmpty else { return counts }
         guard let lookup = lookupOutsideTheModel else {
-            for entry in asked { counts[entry.id] = 0 }
+            for entry in asked { counts[entry.id] = pendingMemberCount(entry.id, visible: nil) }
             return counts
         }
         let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
@@ -159,7 +166,7 @@ extension MusicLibrary {
                 counts[entry.id] = recordPlaylistVisibleSummary(entry.id, visible: visibleMemberIDs(from: members), key: key).count
             case .failure(let error):
                 noteCatalogByIDReadFailure(error)
-                counts[entry.id] = 0
+                counts[entry.id] = pendingMemberCount(entry.id, visible: nil)
             }
         }
         return counts
@@ -348,6 +355,75 @@ extension MusicLibrary {
         _ = catalogHost?.revisions.isReadable
         if lookupOutsideTheModel != nil { playlistDisplay.requestCount(id, in: self) }
         return nil
+    }
+
+    /// 歌单顺序下的全部展示行，跳过停用源，保留未匹配的曲目。
+    func entries(forPlaylist playlistID: String) -> [PlaylistEntry] {
+        _ = visibleSongCollectionRevision
+        _ = playlistSongIDs
+        let waiting = pendingCloudEntries(forPlaylist: playlistID)
+        let memberIDs = playlistMemberIDs(playlistID)
+        guard !memberIDs.isEmpty else { return [] }
+        if let lookup = rangeLookupOutsideTheModel,
+           let rows = storedSongsOutsideTheModel(memberIDs, lookup: lookup, observed: true) {
+            return zip(memberIDs, rows).compactMap { id, song -> PlaylistEntry? in
+                if let song { return isVisibleOutsideTheModel(song) ? .song(song) : nil }
+                return (playlistPendingEntries[id] ?? waiting[id]).map(PlaylistEntry.pending)
+            }
+        }
+        return memberIDs.compactMap { id -> PlaylistEntry? in
+            if let song = unobservedVisibleSong(id: id) { return .song(song) }
+            return (playlistPendingEntries[id] ?? waiting[id]).map(PlaylistEntry.pending)
+        }
+    }
+
+    /// 普通 iCloud 成员继续用原身份同步，保留云账号、路径和三方合并基线。
+    func pendingCloudEntries(forPlaylist id: String) -> [String: PlaylistPendingEntry] {
+        var entries: [String: PlaylistPendingEntry] = [:]
+        for item in pendingPlaylistIdentities[id] ?? [] {
+            let identity = item.identity
+            entries[identity.songID] = PlaylistPendingEntry(
+                id: identity.songID, title: identity.title, artists: identity.artistName.map { [$0] } ?? [],
+                duration: identity.duration > 0 ? identity.duration : nil, origin: "sync", createdAt: item.firstSeenAt
+            )
+        }
+        return entries
+    }
+
+    func legacyMissingMembers(_ ids: [String], in playlistID: String) -> [SongIdentity] {
+        let previous = Dictionary(waitingSongIdentities(forPlaylist: playlistID).map { ($0.songID, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        let present = presentSongIDsOutsideTheModel(ids)
+        return ids.compactMap { id in
+            guard playlistPendingEntries[id] == nil, !(present?.contains(id) ?? (songForSynchronization(id: id) != nil)) else { return nil }
+            return previous[id] ?? SongIdentity(songID: id, title: "", artistName: nil, duration: 0, cloudAccountID: nil, filePath: "")
+        }
+    }
+
+    func removeWaitingMembers(_ ids: Set<String>, from playlistID: String) {
+        guard let waiting = pendingPlaylistIdentities[playlistID] else { return }
+        let kept = waiting.filter { !ids.contains($0.identity.songID) }
+        if kept.count != waiting.count { pendingPlaylistIdentities[playlistID] = kept.isEmpty ? nil : kept }
+    }
+
+    func pendingEntryCount(forPlaylist id: String) -> Int {
+        if let summary = currentPlaylistVisibleSummary(id, key: playlistVisibleSummaryKey) { return summary.pendingCount }
+        return pendingMemberCount(id, visible: nil)
+    }
+
+    private func pendingMemberCount(_ id: String, visible: [String]?) -> Int {
+        let waiting = pendingPlaylistIdentities[id] ?? []
+        guard !playlistPendingEntries.isEmpty || !waiting.isEmpty else { return 0 }
+        var pendingIDs = Set(waiting.map { $0.identity.songID })
+        if !pendingIDs.isEmpty {
+            // 同 ID 的歌可能已入库，但后台的身份重试还没运行。
+            if let visible { pendingIDs.subtract(visible) }
+            else if let present = presentSongIDsOutsideTheModel(Array(pendingIDs)) { pendingIDs.subtract(present) }
+        }
+        let excluded = locallyRemovedMirrorSongs(in: id)
+        return (playlistSongIDs[id] ?? []).reduce(into: 0) { count, member in
+            if (playlistPendingEntries[member] != nil || pendingIDs.contains(member)), !excluded.contains(member) { count += 1 }
+        }
     }
 
     struct MirrorPlaylistBatchItem {

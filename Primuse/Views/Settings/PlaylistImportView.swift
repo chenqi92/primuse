@@ -257,9 +257,7 @@ struct PlaylistImportView: View {
         }
     }
 
-    /// 加入「我喜欢」不需要名字, 至少要匹配到一首; 新建歌单需要名字, 保留置灰条目时
-    /// 一首都没对上也可以建 —— 以后曲库里有了会自己亮。
-    /// 和批量导入的每一份是同一套规则(`PlaylistBatchImportPolicy`)。
+    /// 单份与批量导入共用确认规则，保留置灰时允许整份都未匹配。
     private var canConfirmImport: Bool {
         guard !isParsing, let preview else { return false }
         return PlaylistBatchImportPolicy.isImportable(
@@ -274,10 +272,6 @@ struct PlaylistImportView: View {
             ),
             keepingMissing: keepMissing
         )
-    }
-
-    private var keepsMissingEntries: Bool {
-        destination != .likedSongs && keepMissing
     }
 
     /// 显式标成 LocalizedStringKey: 直接把三元表达式塞给 Text / Button 会被推断成
@@ -351,6 +345,7 @@ struct PlaylistImportView: View {
     private var mergeSummary: String? {
         guard destination == .existingPlaylist, let mergePlan else { return nil }
         guard mergePlan.hasChanges else { return String(localized: "playlist_import_merge_nothing_new") }
+        if Self.mergedSongCount(mergePlan) == 0 && mergePlan.appendedPendingIDs.isEmpty { return nil }
         var parts = [String(
             format: String(localized: "playlist_import_merge_summary_format"),
             Self.mergedSongCount(mergePlan),
@@ -371,7 +366,7 @@ struct PlaylistImportView: View {
         return parts.joined(separator: " ")
     }
 
-    /// 合并后歌单里多出来的能播的歌: 接在末尾的, 加上原位点亮的占位。置灰的另算。
+    /// 合并后新增的可播放歌曲，包括原位点亮的占位。
     private static func mergedSongCount(_ plan: PlaylistImportMergePolicy.Plan) -> Int {
         plan.appendedSongCount + plan.resolvedPendingCount
     }
@@ -711,7 +706,7 @@ struct PlaylistImportView: View {
                 case .likedSongs:
                     EmptyView()
                 }
-                if destination != .likedSongs, p.missingCount > 0 {
+                if p.missingCount > 0 {
                     Toggle("playlist_import_keep_missing", isOn: $keepMissing)
                         .font(.system(size: 12))
                         .toggleStyle(.checkbox)
@@ -897,11 +892,13 @@ struct PlaylistImportView: View {
         if destination == .existingPlaylist {
             let added = mergePlan.map(Self.mergedSongCount) ?? 0
             let pending = mergePlan?.appendedPendingIDs.count ?? 0
+            if pending == 0 && added == 0 { return String(localized: "playlist_import_merge") }
             return pending > 0
                 ? String(format: String(localized: "playlist_import_merge_confirm_with_pending_format"), added, pending)
                 : String(format: String(localized: "playlist_import_merge_confirm_format"), added)
         }
-        if keepsMissingEntries, let missing = preview?.missingCount, missing > 0 {
+        if keepMissing, let missing = preview?.missingCount, missing > 0 {
+            if destination == .likedSongs { return String(localized: "add") }
             return String(
                 format: String(localized: "playlist_import_create_with_pending_format"),
                 matchedCount,
@@ -1182,11 +1179,11 @@ struct PlaylistImportView: View {
     }
 
     private var unmatchedHintKey: LocalizedStringKey {
-        keepsMissingEntries ? "playlist_import_pending_kept_hint" : "playlist_import_unmatched_skip_hint"
+        keepMissing ? "playlist_import_pending_kept_hint" : "playlist_import_unmatched_skip_hint"
     }
 
     private var missingFooterKey: LocalizedStringKey {
-        keepsMissingEntries ? "playlist_import_keep_missing_footer" : "playlist_import_missing_footer"
+        keepMissing ? "playlist_import_keep_missing_footer" : "playlist_import_missing_footer"
     }
 
     private var destinationSection: some View {
@@ -1200,7 +1197,7 @@ struct PlaylistImportView: View {
             case .likedSongs:
                 EmptyView()
             }
-            if destination != .likedSongs, (preview?.missingCount ?? 0) > 0 {
+            if (preview?.missingCount ?? 0) > 0 {
                 Toggle("playlist_import_keep_missing", isOn: $keepMissing)
             }
         } header: {
@@ -1438,7 +1435,7 @@ struct PlaylistImportView: View {
                     displayArtist: m.displayArtist,
                     matchedSong: m.matchedSong,
                     matchKind: m.matchKindRaw.flatMap { PlaylistImporter.ImportEntry.MatchKind(rawValue: $0) },
-                    suggestedSong: m.suggestedSong
+                    suggestedSong: m.suggestedSong, pendingTemplate: m.pendingTemplate
                 )
             }
         )
@@ -1477,6 +1474,7 @@ struct PlaylistImportView: View {
         var matchedSong: Song?
         var matchKindRaw: String?  // PlaylistImporter.ImportEntry.MatchKind.rawValue
         var suggestedSong: Song? = nil
+        var pendingTemplate: PlaylistPendingEntry? = nil
     }
 
     /// 文件里按路径/原样标题都没对上的条目, 再用导入外部歌单的那套规则(繁简、全半角、
@@ -1494,7 +1492,7 @@ struct PlaylistImportView: View {
                 .components(separatedBy: " / ")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-            let match = matcher.matchImportedTrack(.init(title: raw.displayTitle, artists: artists))
+            let match = matcher.matchImportedTrack(.init(title: raw.displayTitle, artists: artists, duration: raw.pendingTemplate?.duration))
             var updated = raw
             if let best = match.best {
                 updated.matchedSong = best
@@ -1553,6 +1551,7 @@ struct PlaylistImportView: View {
             let path: String
             let title: String
             let artist: String?
+            let duration: Double?
         }
         let suggestedName: String
         let kindMarker: String?
@@ -1586,7 +1585,8 @@ struct PlaylistImportView: View {
             if let s = index.matchByTitleArtist(title: entry.title, artist: entry.artist) {
                 return RawMatch(displayTitle: entry.title, displayArtist: entry.artist, matchedSong: s, matchKindRaw: "fuzzy")
             }
-            return RawMatch(displayTitle: entry.title, displayArtist: entry.artist, matchedSong: nil, matchKindRaw: nil)
+            return RawMatch(displayTitle: entry.title, displayArtist: entry.artist, matchedSong: nil, matchKindRaw: nil,
+                            pendingTemplate: PlaylistImporter.filePlaceholder(entry.title, entry.artist, duration: entry.duration, songID: entry.songID))
         }
         return RawImportResult(suggestedName: parsed.suggestedName, kindMarker: parsed.kindMarker, matches: matches)
     }
@@ -1786,7 +1786,7 @@ struct PlaylistImportView: View {
         guard !file.tracks.isEmpty else { throw OffMainImportError.empty }
 
         let entries = file.tracks.map { track in
-            ParsedImportFile.Entry(songID: track.songID, path: track.filePath, title: track.title, artist: track.artistName)
+            ParsedImportFile.Entry(songID: track.songID, path: track.filePath, title: track.title, artist: track.artistName, duration: track.durationSec.map(Double.init))
         }
         return ParsedImportFile(
             suggestedName: file.playlist.name,
@@ -1832,7 +1832,7 @@ struct PlaylistImportView: View {
 
         let entries = rawEntries.map { raw -> ParsedImportFile.Entry in
             let (displayTitle, displayArtist) = Self.parseExtInf(raw.extInf, fallbackPath: raw.path)
-            return ParsedImportFile.Entry(songID: nil, path: raw.path, title: displayTitle, artist: displayArtist)
+            return ParsedImportFile.Entry(songID: nil, path: raw.path, title: displayTitle, artist: displayArtist, duration: PlaylistImporter.extInfDuration(raw.extInf))
         }
         return ParsedImportFile(suggestedName: playlistName, kindMarker: kindMarker, entries: entries)
     }
@@ -1847,7 +1847,7 @@ struct PlaylistImportView: View {
         guard let preview, canConfirmImport else { return }
         switch destination {
         case .likedSongs:
-            PlaylistImporter.addToLikedSongs(from: preview, library: library)
+            PlaylistImporter.addToLikedSongs(from: preview, keepingMissing: keepMissing, library: library)
         case .existingPlaylist:
             guard let mergeTargetID else { return }
             PlaylistImporter.mergePlaylist(
@@ -2025,7 +2025,7 @@ struct PlaylistImportView: View {
                 : playlist.name,
             entries: rows.map { row in
                 PlaylistImporter.ImportEntry(
-                    displayTitle: row.track.title,
+                    displayTitle: row.track.title.isEmpty ? row.track.externalID ?? String(localized: "unknown_title") : row.track.title,
                     displayArtist: row.track.artists.isEmpty ? nil : row.track.artistLine,
                     matchedSong: row.matched,
                     matchKind: row.matched == nil ? nil : .fuzzy,
@@ -2606,10 +2606,9 @@ struct PlaylistImportView: View {
             .map { $0.joined(separator: " · ") }
     }
 
-    /// 只有某一份真有没对上的歌、又不是去「我喜欢」时才需要这个开关。
     private var batchHasMissingEntries: Bool {
         batchItems.contains { item in
-            item.destination != .likedSongs && (item.prepared?.preview.missingCount ?? 0) > 0
+            (item.prepared?.preview.missingCount ?? 0) > 0
         }
     }
 
@@ -2890,7 +2889,7 @@ struct PlaylistImportView: View {
             }
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(batchItems) { item in
                         macBatchRow(item)
                         if item.id != batchItems.last?.id {

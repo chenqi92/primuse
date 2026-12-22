@@ -1689,11 +1689,11 @@ final class AppServices {
                 guard let manager, let library else { return }
                 // AM-a: 歌曲模型不在内存里时各步先读网络;落地真要整库数组时才经 `songModel` 占用(一轮最多一次)。
                 await ServerPlaylistSyncService.sync(
-                    source: source,
-                    sourceManager: manager,
+                    source: source, sourceManager: manager,
                     library: library,
                     applyFence: applyFence,
-                    songModel: songModel
+                    songModel: songModel,
+                    automaticRefresh: true
                 )
                 guard applyFence() else { return }
                 await favoriteSync?.refresh(source: source, applyFence: applyFence, songModel: songModel)

@@ -154,3 +154,104 @@ final class FolderPlaylistSongOrderTests: XCTestCase {
         await library.stopCatalogMirror()
     }
 }
+
+@MainActor
+final class PlaylistSongAdditionTests: XCTestCase {
+    private func track(_ id: String, artist: String = "North", source: String = "files") -> Song {
+        Song(id: id, title: "Track \(id)", artistName: artist, fileFormat: .mp3, filePath: "/\(id).mp3", sourceID: source)
+    }
+
+    func testPickerOnlyOffersOrdinaryWritablePlaylists() {
+        XCTAssertTrue(PlaylistSongAdditionDraft.allows(Playlist(name: "Empty")))
+        XCTAssertFalse(PlaylistSongAdditionDraft.allows(nil))
+        XCTAssertFalse(PlaylistSongAdditionDraft.allows(Playlist(name: "Deleted", isDeleted: true)))
+        XCTAssertFalse(PlaylistSongAdditionDraft.allows(Playlist(name: "Purged", isPurged: true)))
+        let node = LibraryFolderNodeID(sourceID: "files", kind: .folder, normalizedRelativePath: "/Live")
+        XCTAssertFalse(PlaylistSongAdditionDraft.allows(Playlist(name: "Live", folderBinding: .init(nodeID: node))))
+        var selection = Playlist(name: "Artist")
+        selection.artistSelectionKey = "artist"
+        XCTAssertFalse(PlaylistSongAdditionDraft.allows(selection))
+        for id in [MusicLibrary.likedSongsPlaylistID, MusicLibrary.dislikedSongsPlaylistID,
+                   MusicLibrary.shuffleLinkNextPlaylistID, MusicLibrary.shuffleLinkPreviousPlaylistID,
+                   AppleMusicLibraryIdentity.systemPlaylistID, AppleMusicLibraryIdentity.userPlaylistIDPrefix + "mix",
+                   ServerPlaylistIdentity.playlistID(sourceID: "server", serverPlaylistID: "mix")] {
+            XCTAssertFalse(PlaylistSongAdditionDraft.allows(Playlist(id: id, name: "Protected")), id)
+        }
+    }
+
+    func testSelectionPersistsAcrossPagesAndArtistSearchWithoutLoadingTheWholeCatalog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false })
+        let songs = (0..<512).map { track(String($0)) }
+        let guest = track("guest", artist: "South", source: "other")
+        library.addSongs(songs + [guest, track("hidden", artist: "South", source: "muted")])
+        await library.waitForPendingIndex()
+        library.updateDisabledSourceIDs(["muted"])
+        await library.waitForCatalogMirror()
+        let reader = try XCTUnwrap(library.readableCatalogReader)
+        func browser(_ text: String) async -> LibraryListModel<ArtistSelectionQuery> {
+            let list = LibraryListModel(query: ArtistSelectionQuery(artistID: nil, search: text, libraryScope: .visibleMusic),
+                                        reader: reader, revisions: nil, pageSize: 64, prefetchDistance: 64)
+            await list.reload()
+            return list
+        }
+        let target = library.createPlaylist(name: "Mix")
+        var draft = PlaylistSongAdditionDraft()
+        let all = await browser("")
+        XCTAssertEqual(all.count, 513)
+        let page = await all.waitForItem(at: 384)
+        let first = try XCTUnwrap(page)
+        draft.toggle(first)
+        XCTAssertLessThan(all.materializedCount, all.count)
+        all.deactivate()
+        let filtered = await browser("South")
+        XCTAssertEqual(filtered.count, 1)
+        let hit = await filtered.waitForItem(at: 0)
+        let second = try XCTUnwrap(hit)
+        XCTAssertEqual(second.id, guest.id)
+        draft.toggle(second)
+        filtered.deactivate()
+        XCTAssertTrue(draft.isSelected(first.id))
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: target.id), [])
+        try await draft.append(to: target.id, in: library)
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: target.id), [first.id, second.id])
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("Persistence failed") }
+        await library.stopCatalogMirror()
+    }
+
+    func testAppendPreservesPendingRowsAndRechecksSourcesAndConcurrentEdits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false })
+        let a = track("a"), b = track("b"), c = track("c"), d = track("d"), hidden = track("e", source: "other")
+        library.addSongs([a, b, c, d, hidden])
+        await library.waitForPendingIndex()
+        let pending = PlaylistPendingEntry(title: "Missing", artists: [])
+        let mix = library.createPlaylist(name: "Mix", members: [.song(a.id), .pending(pending)])
+        var draft = PlaylistSongAdditionDraft()
+        draft.updateExisting(Set(library.rawSongIDs(forPlaylist: mix.id)))
+        for item in [a, c, b, c, hidden, d, c] { draft.toggle(item) }
+        XCTAssertEqual(draft.ids, [b.id, hidden.id, d.id, c.id])
+        library.add(songID: d.id, toPlaylist: mix.id)
+        library.updateDisabledSourceIDs(["other"])
+        await library.waitForCatalogMirror()
+        try await draft.append(to: mix.id, in: library)
+        let after = library.playlist(id: mix.id)
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: mix.id), [a.id, pending.id, d.id, b.id, c.id])
+        try await draft.append(to: mix.id, in: library)
+        XCTAssertEqual(library.playlist(id: mix.id), after)
+        XCTAssertEqual(library.pendingEntry(id: pending.id), pending)
+        draft.updateExisting(Set(library.rawSongIDs(forPlaylist: mix.id)))
+        XCTAssertEqual(draft.ids, [hidden.id])
+        library.deletePlaylist(id: mix.id)
+        draft.toggle(track("next"))
+        do {
+            try await draft.append(to: mix.id, in: library)
+            XCTFail("Deleted playlist accepted a write")
+        } catch LibraryCatalogReaderError.unavailable {}
+        XCTAssertTrue(library.playlist(id: mix.id)?.isDeleted == true)
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("Persistence failed") }
+        await library.stopCatalogMirror()
+    }
+}

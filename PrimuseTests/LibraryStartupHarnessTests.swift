@@ -75,6 +75,52 @@ final class LibraryStartupHarnessTests: XCTestCase {
                            in domainMask: FileManager.SearchPathDomainMask) -> [URL] { [root] }
     }
 
+    private struct SequentialPlaylists: ServerPlaylistConnector {
+        let sourceID: String
+        let beforeSecondRequest: @MainActor @Sendable () -> Void
+
+        func connect() async throws {}
+        func disconnect() async {}
+        func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+        func localURL(for path: String) async throws -> URL { throw URLError(.unsupportedURL) }
+        func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { throw URLError(.unsupportedURL) }
+        func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { throw URLError(.unsupportedURL) }
+        func fetchServerPlaylists() async throws -> ServerPlaylistSnapshot {
+            try await fetchServerPlaylists(progress: { _ in })
+        }
+        func fetchServerPlaylists(progress: @escaping ServerPlaylistProgress) async throws -> ServerPlaylistSnapshot {
+            let first = ServerPlaylist(id: "first", name: "First", trackIDs: [])
+            await UserScrollActivityMonitor.shared.recordInteraction()
+            await progress(first)
+            await beforeSecondRequest()
+            let second = ServerPlaylist(id: "second", name: "Second", trackIDs: [])
+            await progress(second)
+            return ServerPlaylistSnapshot(playlists: [first, second])
+        }
+    }
+
+    func testOnlyAutomaticMirrorRefreshWaitsBetweenPlaylistRequests() async throws {
+        let directory = try Self.makeStorageDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = makePlaylistFixtureLibrary(at: directory)
+        await library.waitForPendingIndex()
+        let source = MusicSource(id: UUID().uuidString, name: "Mirror", type: .navidrome, host: "https://fixture.invalid")
+        for automatic in [true, false] {
+            var settled: Bool?
+            let connector = SequentialPlaylists(sourceID: source.id) {
+                let now = Date()
+                settled = LibraryPublishTimingPolicy.isSettled(UserScrollActivityMonitor.shared.activity(now: now), now: now)
+            }
+            let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+            let result = await ServerPlaylistSyncService.sync(
+                source: source, sourceManager: manager, library: library, automaticRefresh: automatic
+            )
+            XCTAssertEqual(settled, automatic)
+            XCTAssertEqual(result.syncedPlaylistCount, 2)
+        }
+        await Self.drainLaunchCacheWrites(library)
+    }
+
     func testMirrorRefreshWaitsOutInteractionWindowsWithoutBeingCancelled() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PlayerMirror-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

@@ -147,7 +147,7 @@ struct PlaylistCopyToServerSheet: View {
         var groups: [CandidateGroup] = []
         for playlist in library.playlists
         where ServerPlaylistCopyService.canCopy(playlistID: playlist.id, to: target)
-            && library.songCount(forPlaylist: playlist.id) > 0 {
+            && library.playableSongCount(forPlaylist: playlist.id) > 0 {
             let title = originTitle(of: playlist)
             if let index = groups.firstIndex(where: { $0.title == title }) {
                 groups[index].playlists.append(playlist)
